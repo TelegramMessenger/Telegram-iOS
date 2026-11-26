@@ -175,7 +175,7 @@ func _internal_refreshTranscriptionModels(postbox: Postbox, network: Network) ->
 }
 
 /// One request, and what it leaves stored; true when the server answered.
-private func requestTranscriptionModels(postbox: Postbox, network: Network, clientVersion: Int32, appBuild: String, now: Int32) -> Signal<Bool, NoError> {
+func requestTranscriptionModels(postbox: Postbox, network: Network, clientVersion: Int32, appBuild: String, now: Int32) -> Signal<Bool, NoError> {
     return network.request(Api.functions.messages.getTranscriptionModels(version: clientVersion), automaticFloodWait: false)
     |> map { models -> [TelegramEngine.Messages.TranscriptionModel]? in
         return models.compactMap { model -> TelegramEngine.Messages.TranscriptionModel? in
@@ -204,6 +204,93 @@ private func requestTranscriptionModels(postbox: Postbox, network: Network, clie
                 transaction.putItemCacheEntry(id: key, entry: entry)
             }
             return true
+        }
+    }
+}
+
+func setCachedTranscriptionModels(transaction: Transaction, _ models: CachedTranscriptionModels) {
+    if let entry = CodableEntry(models) {
+        transaction.putItemCacheEntry(id: transcriptionModelsCacheKey(), entry: entry)
+    }
+}
+
+/// The transcription models' attempts on the refresh machine (launch sync time, Part 4; the old path's
+/// `TranscriptionModelsSynchronizer` keeps its own): the last request, whether it failed, and whether a refresh was asked
+/// for since.
+final class TranscriptionModelsSchedule {
+    struct Attempts {
+        var lastAttempt: Int32?
+        var lastAttemptFailed: Bool
+        var refreshRequested: Bool
+    }
+
+    private let attempts = Atomic<Attempts>(value: Attempts(lastAttempt: nil, lastAttemptFailed: false, refreshRequested: false))
+
+    var current: Attempts {
+        return self.attempts.with { $0 }
+    }
+
+    func requestRefresh() {
+        let _ = self.attempts.modify { attempts in
+            var attempts = attempts
+            attempts.refreshRequested = true
+            return attempts
+        }
+    }
+
+    fileprivate func started(at now: Int32) {
+        let _ = self.attempts.modify { attempts in
+            var attempts = attempts
+            attempts.lastAttempt = now
+            attempts.refreshRequested = false
+            return attempts
+        }
+    }
+
+    fileprivate func finished(failed: Bool) {
+        let _ = self.attempts.modify { attempts in
+            var attempts = attempts
+            attempts.lastAttemptFailed = failed
+            return attempts
+        }
+    }
+}
+
+/// One refresh of the speech model list for the refresh machine, on the integration guide's schedule
+/// (`transcriptionModelsNextRequest`): no request while the next one is not due (the answer carries the wait), else one
+/// request, whose answer carries the wait until the next. A failed request is retried on that schedule too (an hour
+/// later, never within a minute of the last: the method's flood limit), so it is reported as an answer with that wait.
+/// `enabled` false (a test-DC account): nothing, no wait.
+func synchronizeTranscriptionModelsOnce(postbox: Postbox, network: Network, schedule: TranscriptionModelsSchedule, enabled: Bool) -> Signal<RefreshOutcome, NoError> {
+    guard enabled else {
+        return .single(.answered(nextMillis: nil))
+    }
+    return _internal_cachedTranscriptionModels(postbox: postbox)
+    |> take(1)
+    |> mapToSignal { stored -> Signal<RefreshOutcome, NoError> in
+        let client = transcriptionModelsClient()
+        let now = Int32(Date().timeIntervalSince1970)
+        if client.version == 0 {
+            // The app hasn't said which library it has yet.
+            return .single(.answered(nextMillis: 60 * 1000))
+        }
+        let attempts = schedule.current
+        let next = transcriptionModelsNextRequest(stored: stored, version: client.version, appBuild: client.appBuild, lastAttempt: attempts.lastAttempt, lastAttemptFailed: attempts.lastAttemptFailed, refreshRequested: attempts.refreshRequested)
+        if next > now {
+            return .single(.answered(nextMillis: Int(next - now) * 1000))
+        }
+        schedule.started(at: now)
+        Logger.shared.log("TranscriptionModels", "asking with version \(client.version)")
+        return requestTranscriptionModels(postbox: postbox, network: network, clientVersion: client.version, appBuild: client.appBuild, now: now)
+        |> mapToSignal { success -> Signal<RefreshOutcome, NoError> in
+            schedule.finished(failed: !success)
+            return _internal_cachedTranscriptionModels(postbox: postbox)
+            |> take(1)
+            |> map { stored -> RefreshOutcome in
+                let attempts = schedule.current
+                let next = transcriptionModelsNextRequest(stored: stored, version: client.version, appBuild: client.appBuild, lastAttempt: attempts.lastAttempt, lastAttemptFailed: attempts.lastAttemptFailed, refreshRequested: attempts.refreshRequested)
+                return .answered(nextMillis: max(0, Int(next) - Int(Int32(Date().timeIntervalSince1970))) * 1000)
+            }
         }
     }
 }

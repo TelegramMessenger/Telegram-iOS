@@ -5,11 +5,14 @@
 
 #include "api/audio/audio_frame.h"
 #include "audio/utility/audio_frame_operations.h"
+#include "api/audio/audio_view.h"
+#include "common_audio/include/audio_util.h"
 #include "common_audio/resampler/include/push_resampler.h"
 #include "modules/audio_mixer/frame_combiner.h"
 #include "rtc_base/logging.h"
 
 #include <algorithm>
+#include <span>
 #include <atomic>
 #include <cstdlib>
 #include <cstring>
@@ -335,7 +338,7 @@ private:
             }
             _mixList.push_back(&frame);
         }
-        _combiner.Combine(rtc::ArrayView<webrtc::AudioFrame *const>(_mixList.data(), _mixList.size()), 1, (int)Core::kSampleRate, _mixList.size(), &_mixed);
+        _combiner.Combine(std::span<webrtc::AudioFrame *const>(_mixList.data(), _mixList.size()), 1, (int)Core::kSampleRate, _mixList.size(), &_mixed);
         std::memcpy(_mono, _mixed.data(), sizeof(_mono));
     }
 
@@ -349,14 +352,13 @@ private:
         if (sampleRate == Core::kSampleRate) {
             return;
         }
-        if (_resampler.InitializeIfNeeded((int)Core::kSampleRate, (int)sampleRate, channels) != 0) {
+        // PushResampler converts 10 ms blocks: a device block of another length, or a rate or channel count it cannot
+        // take, plays silence, as a failed initialisation or a short resample did before.
+        if (frames != sampleRate / 100 || frames > webrtc::kMaxSamplesPerChannel10ms || channels == 0 || channels > webrtc::kMaxNumberOfAudioChannels) {
             std::memset(samples, 0, frames * channels * sizeof(int16_t));
             return;
         }
-        const int written = _resampler.Resample(_interleaved, Core::kBlockSamples * channels, samples, frames * channels);
-        if (written != (int)(frames * channels)) {
-            std::memset(samples, 0, frames * channels * sizeof(int16_t));
-        }
+        _resampler.Resample(webrtc::InterleavedView<const int16_t>(_interleaved, Core::kBlockSamples, channels), webrtc::InterleavedView<int16_t>(samples, frames, channels));
     }
 
     Clock const &_clock;

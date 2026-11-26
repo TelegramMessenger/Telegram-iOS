@@ -257,6 +257,18 @@ extension ChatControllerImpl {
             }
             return
         }
+        if !self.presentationInterfaceState.voiceMessagesAvailable, let audioRecorderValue = self.audioRecorderValue {
+            // A chat that doesn't accept voice messages (the user, 2026-11-26): its only recording is dictation's (a long
+            // press on the greyed mic), so whatever ends it (the app going to the background, a call taking the audio,
+            // the discard alert's pause, VoiceOver's send) leaves no voice draft and sends no voice. It stops here; the
+            // input panel takes the live card's text into the field.
+            audioRecorderValue.stop()
+            self.dismissAllTooltips()
+            self.recorderDataDisposable.set(nil)
+            self.recorderFeedback = nil
+            self.audioRecorder.set(.single(nil))
+            return
+        }
         
         var updatedAction = action
         var isScheduledMessages = false

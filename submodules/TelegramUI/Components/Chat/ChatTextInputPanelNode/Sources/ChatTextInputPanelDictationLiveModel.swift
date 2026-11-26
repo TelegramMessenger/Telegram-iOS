@@ -455,12 +455,13 @@ struct ChatInputDictationLanguageMenuItem: Equatable {
     var isChecked: Bool
 }
 
-/// The live card's language menu: the dictation's candidates, then the language heard (tinylid can find one outside
-/// them) and the one picked, one row per language, only languages dictation writes (`transcribed`, when known). The
-/// check is on the language heard, else the one picked, else the first candidate.
-func chatInputDictationLanguageMenu(candidates: [String], picked: String?, heard: String?, transcribed: [String]) -> [ChatInputDictationLanguageMenuItem] {
+/// The live card's language menu: the dictation's candidates, the remembered language (it starts the dictation but is
+/// no candidate: once tinylid moves away it can be picked back, the review of phase 3), then the language heard (tinylid
+/// can find one outside them) and the one picked, one row per language, only languages dictation writes
+/// (`transcribed`, when known). The check is on the language heard, else the one picked, else the first candidate.
+func chatInputDictationLanguageMenu(candidates: [String], remembered: String? = nil, picked: String?, heard: String?, transcribed: [String]) -> [ChatInputDictationLanguageMenuItem] {
     var identifiers: [String] = []
-    for identifier in candidates + [heard, picked].compactMap({ $0 }) {
+    for identifier in candidates + [remembered, heard, picked].compactMap({ $0 }) {
         if !transcribed.isEmpty && !transcribed.contains(where: { ChatInputDictationLanguages.isSameLanguage($0, identifier) }) {
             continue
         }
@@ -485,6 +486,64 @@ func chatInputDictationLanguageMenu(candidates: [String], picked: String?, heard
 /// (its session failed, or its text was taken): a new card would fail or repeat the same way, layout after layout.
 func chatInputDictationLiveStarts(isLocked: Bool, hasCard: Bool, resumesUnheardDraft: Bool, cardEndedForRecorder: Bool) -> Bool {
     return isLocked && !hasCard && !resumesUnheardDraft && !cardEndedForRecorder
+}
+
+/// The user, 2026-11-26: in a chat whose user doesn't accept voice messages the mic is greyed, and a tap says why; where
+/// the composer can dictate, a long press starts a pinned recording whose words the live card writes out, for a text.
+func chatInputDictationRecordsWhileVoiceForbidden(voiceMessagesAvailable: Bool, canDictate: Bool) -> Bool {
+    return !voiceMessagesAvailable && canDictate
+}
+
+/// A way out of such a recording: the stop (or pause) button, or the send arrow.
+enum ChatInputDictationForbiddenVoiceExit {
+    case stop
+    case send
+}
+
+enum ChatInputDictationForbiddenVoiceAction: Equatable {
+    /// The card's text goes down into the field; the audio is thrown away.
+    case takeIntoField
+    /// The text is sent (never the voice).
+    case sendText
+    /// Nothing was heard: the recording goes, and the card with it.
+    case discard
+    /// Nothing written yet, the recognizer still on it: the recording goes, and the card waits for its last word (text
+    /// into the field, or none: dismissed, `chatInputDictationLiveFinalAction`).
+    case awaitText
+}
+
+/// What a way out of a recording in a chat that doesn't accept voice does (the user, 2026-11-26: "The text drops into
+/// the message field and the audio is thrown away"). `isHearing`: the card's recognizer is still on it, so speech it
+/// hasn't written yet (its latency, its model still downloading) is waited for (the review of 38914d642c): its text goes
+/// into the field, or with none the recording is simply dismissed (the user, 2026-11-26); the send arrow can't send words
+/// not written yet, so they wait too. Nothing heard and nothing coming: discarded.
+func chatInputDictationForbiddenVoiceAction(_ exit: ChatInputDictationForbiddenVoiceExit, hasText: Bool, isHearing: Bool) -> ChatInputDictationForbiddenVoiceAction {
+    guard hasText else {
+        return isHearing ? .awaitText : .discard
+    }
+    switch exit {
+    case .stop:
+        return .takeIntoField
+    case .send:
+        return .sendText
+    }
+}
+
+enum ChatInputDictationLiveFinalAction: Equatable {
+    /// No text: no recognized-text UI (over a voice draft, the draft keeps its own controls).
+    case endCard
+    /// A card waiting to go into the field (a chat that doesn't accept voice): its text goes there.
+    case takeIntoField
+    case keepCard
+}
+
+/// The card's recognizer has said its last word (the user, 2026-11-26: "if we recognized no text or only whitespace,
+/// then there should be no recognized-text UI"). `hasText`: anything but whitespace, held text included.
+func chatInputDictationLiveFinalAction(hasText: Bool, awaitsText: Bool) -> ChatInputDictationLiveFinalAction {
+    guard hasText else {
+        return .endCard
+    }
+    return awaitsText ? .takeIntoField : .keepCard
 }
 
 /// What a failed dictation says.

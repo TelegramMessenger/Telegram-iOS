@@ -26,10 +26,12 @@ namespace Model
 
 open SyncCore
 
-/-- A stored entry of an operation log, and a local change: its slot and its index in the logs. -/
+/-- A stored entry of an operation log: its slot, its index in the logs, and whether it is a pull (its adder's fetch of the
+server's copy, launch sync time Part 4c) rather than a local change. -/
 structure ObEntry where
   slot : Outbox.Slot
   index : Nat
+  pull : Bool
   deriving DecidableEq, Repr, Inhabited
 
 /-- What the host feeds the machine for a stored entry. -/
@@ -104,9 +106,9 @@ def OutboxWorld.rejectRequest (w : OutboxWorld) (r : Token × List ObEntry) : Ou
   { w with answered := w.answered ++ [(r.1, r.2, false)],
            inbox := w.inbox ++ [.answered r.1 (.failed (.definite 400 "REJECTED"))] }
 
-/-- A local change: an entry of slot `k` joins the logs. -/
-def OutboxWorld.change (w : OutboxWorld) (k : Outbox.Slot) : OutboxWorld :=
-  { w with stored := w.stored ++ [⟨k, w.nextIndex⟩], changes := w.changes ++ [⟨k, w.nextIndex⟩],
+/-- A local change, or a pull (`pull`): an entry of slot `k` joins the logs. -/
+def OutboxWorld.change (w : OutboxWorld) (k : Outbox.Slot) (pull : Bool) : OutboxWorld :=
+  { w with stored := w.stored ++ [⟨k, w.nextIndex, pull⟩], changes := w.changes ++ [⟨k, w.nextIndex, pull⟩],
            nextIndex := w.nextIndex + 1 }
 
 def OutboxWorld.killed (w : OutboxWorld) : OutboxWorld :=
@@ -123,13 +125,13 @@ inductive ObChoice where
   | fire (i : Nat)
   /-- The host feeds stored entry `i`, which the machine does not hold. -/
   | want (i : Nat)
-  /-- The environment: a local change of slot `k`. -/
-  | change (k : Outbox.Slot)
+  /-- The environment: a local change of slot `k`, or a pull its adder writes (`pull`). -/
+  | change (k : Outbox.Slot) (pull : Bool)
   deriving DecidableEq, Repr, Inhabited
 
 def ObChoice.quiescent : ObChoice → Bool
   | .perform _ | .answer _ | .deliver _ | .fire _ | .want _ => true
-  | .fail _ | .reject _ | .change _ => false
+  | .fail _ | .reject _ | .change _ _ => false
 
 def OutboxWorld.next (w : OutboxWorld) : ObChoice → Option OutboxWorld
   | .perform i => w.effects[i]?.map fun effect => { w with effects := w.effects.eraseIdx i }.performEffect effect
@@ -144,9 +146,9 @@ def OutboxWorld.next (w : OutboxWorld) : ObChoice → Option OutboxWorld
     { w with timers := w.timers.eraseIdx i, inbox := w.inbox ++ [.timerFired token] }
   | .want i =>
     match w.core, w.stored[i]? with
-    | some core, some x => if core.covers x.entry then none else some (w.feed (.added x.entry))
+    | some core, some x => if core.covers x.entry then none else some (w.feed (.added x.entry x.pull))
     | _, _ => none
-  | .change k => some (w.change k)
+  | .change k pull => some (w.change k pull)
 
 /-- The combined world: the M3 world and the outbox's. -/
 structure OWorld where
@@ -200,8 +202,8 @@ inductive OReachable : OWorld → Prop
 
 /-! ### `no_lost_change`'s vocabulary (spec section 7) -/
 
-/-- The local changes `no_lost_change` speaks of: every change of a tag that is not in the background. -/
-def OutboxWorld.localChanges (w : OutboxWorld) : List ObEntry := w.changes.filter (!·.background)
+/-- The local changes `no_lost_change` speaks of: every change of a tag that is not in the background, pulls aside. -/
+def OutboxWorld.localChanges (w : OutboxWorld) : List ObEntry := w.changes.filter fun c => !c.background && !c.pull
 
 /-- The change's entry is still in the operation logs. -/
 def OutboxWorld.inOutbox (w : OutboxWorld) (c : ObEntry) : Prop := c ∈ w.stored

@@ -107,12 +107,23 @@ def rLaunched := ((r0.next (.inner (.main .launch))).bind (·.next .hold)).getD 
 
 -- The outbox: a background tag's entry is not given while held, a user's change is.
 def o0 : OHeldWorld := { w := { main := World.initial Shape.small 1700000000 Limits.small {}, ob := {} } }
-def oChanged := ((((o0.next (.inner (.main .launch))).bind (·.next (.inner (.ob (.change ⟨.peerStories, .peer 1⟩))))).bind
-  (·.next (.inner (.ob (.change ⟨.consumeContents, .peer 1⟩))))).bind (·.next .hold)).getD o0
+def oChanged := ((((o0.next (.inner (.main .launch))).bind (·.next (.inner (.ob (.change ⟨.peerStories, .peer 1⟩ false))))).bind
+  (·.next (.inner (.ob (.change ⟨.consumeContents, .peer 1⟩ false))))).bind (·.next .hold)).getD o0
 #guard oChanged.held && oChanged.w.ob.stored.length == 2
 #guard (oChanged.next (.inner (.ob (.want 0)))).isNone
 #guard (oChanged.next (.inner (.ob (.want 1)))).isSome
 #guard ((oChanged.next .release).bind (·.next (.inner (.ob (.want 0))))).isSome
+
+-- The per-kind hold (launch sync time, Part 4c): while held, a pull of an edit tag is not given, an edit of the same tag
+-- is, and an installed sticker tag's entry is held whole; the release gives them; a pull is not a local change.
+def oKinds := (((((o0.next (.inner (.main .launch))).bind (·.next (.inner (.ob (.change ⟨.savedGifs, .global⟩ true))))).bind
+  (·.next (.inner (.ob (.change ⟨.savedGifs, .global⟩ false))))).bind
+  (·.next (.inner (.ob (.change ⟨.installedStickers, .global⟩ false))))).bind (·.next .hold)).getD o0
+#guard oKinds.held && oKinds.w.ob.stored.length == 3 && oKinds.w.ob.localChanges.length == 2
+#guard (oKinds.next (.inner (.ob (.want 0)))).isNone
+#guard (oKinds.next (.inner (.ob (.want 1)))).isSome
+#guard (oKinds.next (.inner (.ob (.want 2)))).isNone
+#guard ((oKinds.next .release).bind (·.next (.inner (.ob (.want 0))))).isSome
 
 /-! ### Seeded random sessions -/
 

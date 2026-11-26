@@ -113,6 +113,7 @@ ffmpeg_header_paths = [
     "libswresample/swresample.h",
 ]
 
+# The genrule's archives. `ffmpeg_lib` below lists them again in link order: add a new one there too.
 ffmpeg_libs = [
     "libavutil.a",
     "libavcodec.a",
@@ -303,7 +304,13 @@ genrule(
 
 cc_library(
     name = "ffmpeg_lib",
-    srcs = ffmpeg_libs,
+    # Each archive before the ones it calls: GNU ld (Linux) reads archives once, in order, so libavutil last.
+    srcs = [
+        "libavformat.a",
+        "libavcodec.a",
+        "libswresample.a",
+        "libavutil.a",
+    ],
     visibility = [
         "//visibility:public",
     ]

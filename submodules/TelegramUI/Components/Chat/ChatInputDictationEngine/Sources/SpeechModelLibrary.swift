@@ -80,6 +80,9 @@ public final class SpeechModelRequest {
 public final class SpeechModelLibrary {
     private struct Manifest: Codable {
         var downloaded: [SpeechModelRecord] = []
+        /// The codes each downloaded file named when it loaded (`noteLanguages`), by document id. Optional: a manifest
+        /// written before has none (and an older build reading this one ignores it).
+        var fileLanguages: [String: [String]]?
     }
 
     private final class Download {
@@ -117,6 +120,10 @@ public final class SpeechModelLibrary {
         }
     }
 
+    /// A stalled download is given up after this long without progress (the guide of 2026-11-24, §2.3: 2 minutes; was
+    /// 20 s).
+    public static let defaultStallTimeout: Double = 120.0
+
     public let folder: URL
     private let stallTimeout: Double
     private let callbackQueue: DispatchQueue
@@ -139,13 +146,20 @@ public final class SpeechModelLibrary {
     /// launch (or Delete Downloaded), so a broken upload doesn't cost a full download at every use.
     private var badCopies: [Int64: Int] = [:]
     private let maxBadCopies = 2
+    /// Background updates that failed this launch: at `maxFailedUpdates` one isn't started again until the next launch
+    /// (tinylid's, on any network, looped through failure, list refresh and update; the review of phase 2). An explicit
+    /// request still tries.
+    private var failedUpdates: [Int64: Int] = [:]
+    private let maxFailedUpdates = 2
 
     /// The catalog as of the last change of the list or the refusals, for readers on any thread without a queue hop
     /// (the composer asks on every layout). Nil until the manifest is read.
     private let catalogLock = NSLock()
     private var cachedCatalog: SpeechModelCatalog?
+    /// Under `catalogLock`: some language model (a tinyasr pack, not tinylid or the VAD) is on the device.
+    private var cachedHasPack = false
 
-    public init(folder: URL, stallTimeout: Double = 20.0, callbackQueue: DispatchQueue, log: ((String) -> Void)?) {
+    public init(folder: URL, stallTimeout: Double = SpeechModelLibrary.defaultStallTimeout, callbackQueue: DispatchQueue, log: ((String) -> Void)?) {
         self.folder = folder
         self.stallTimeout = stallTimeout
         self.callbackQueue = callbackQueue
@@ -194,21 +208,45 @@ public final class SpeechModelLibrary {
 
     private var allowsUpdatesValue: (() -> Bool)?
 
+    /// The files changed: a download landed, a file was pruned, deleted or refused (called on `callbackQueue`).
+    public var filesChanged: (() -> Void)? {
+        get {
+            return self.queue.sync { self.filesChangedValue }
+        }
+        set {
+            self.queue.sync {
+                self.filesChangedValue = newValue
+            }
+        }
+    }
+
+    private var filesChangedValue: (() -> Void)?
+
     private var updatesAllowed: Bool {
         return self.allowsUpdatesValue?() ?? true
     }
 
-    /// Starts, when allowed, the download of every listed record whose line an older file serves: of a pack's line only
-    /// its newest record (`SpeechModelCatalog.packs`). The server lists Uzbek's version 2 beside its version 3; taking
-    /// version 2 as an "update" of version 3's file replaced it, and the next update fetched version 3 again.
+    /// Starts the download of every listed record whose line an older file serves: of a pack's line only its newest record
+    /// (`SpeechModelCatalog.packs`; the server lists Uzbek's version 2 beside its version 3, and taking version 2 as an
+    /// "update" of version 3's file replaced it, and the next update fetched version 3 again). tinylid's on any network
+    /// (the guide of 2026-11-24, §2.3: an old file doesn't know the newer languages); the rest only when allowed.
     public func downloadUpdates() {
         self.queue.async {
             self.loadManifestIfNeeded()
-            guard self.isManifestLoaded, self.updatesAllowed else {
+            guard self.isManifestLoaded else {
                 return
             }
-            let newestPacks = Set(SpeechModelCatalog(records: self.records).packs.map(\.documentId))
-            for record in self.records where (record.pack == nil || newestPacks.contains(record.documentId)) && self.ownFile(record) == nil && self.servingFile(record) != nil {
+            let allowed = self.updatesAllowed
+            // Of every line only its newest record (a pack's, tinylid's, the VAD's): two of one line replaced each other.
+            let catalog = self.currentCatalog()
+            let newest = Set(catalog.packs.map(\.documentId) + [catalog.languageIdentifier, catalog.voiceActivity].compactMap { $0?.documentId })
+            for record in self.records where newest.contains(record.documentId) && self.ownFile(record) == nil && self.servingFile(record) != nil {
+                guard allowed || record.isLanguageIdentifier else {
+                    continue
+                }
+                if self.downloads[record.documentId] == nil && (self.failedUpdates[record.documentId] ?? 0) >= self.maxFailedUpdates {
+                    continue
+                }
                 self.startDownload(record, keep: true)
             }
         }
@@ -244,16 +282,39 @@ public final class SpeechModelLibrary {
         }
         return self.queue.sync {
             self.loadManifestIfNeeded()
-            return SpeechModelCatalog(records: self.records)
+            return self.currentCatalog()
         }
     }
 
-    /// Queue only: after any change of `records` or the refusals.
+    /// Some language model (a tinyasr pack's file, listed or not; not tinylid or the VAD) is on the device: dictation is
+    /// offered then whatever the keyboards (the user, 2026-11-26). Any thread, cached: the composer asks on every layout.
+    /// False until the manifest is read.
+    public var hasDownloadedPack: Bool {
+        self.catalogLock.lock()
+        defer {
+            self.catalogLock.unlock()
+        }
+        return self.cachedHasPack
+    }
+
+    /// Queue only: the list, with the downloaded packs it doesn't name (the guide's §3.3: usable unless superseded).
+    private func currentCatalog() -> SpeechModelCatalog {
+        return SpeechModelCatalog(records: self.records, unlisted: self.manifest.downloaded)
+    }
+
+    /// Queue only: after any change of `records`, the downloaded files or the refusals.
     private func refreshCatalog() {
-        let catalog: SpeechModelCatalog? = self.isManifestLoaded ? SpeechModelCatalog(records: self.records) : nil
+        let catalog: SpeechModelCatalog? = self.isManifestLoaded ? self.currentCatalog() : nil
+        let hasPack = self.isManifestLoaded && self.manifest.downloaded.contains(where: { $0.pack != nil })
         self.catalogLock.lock()
         self.cachedCatalog = catalog
+        self.cachedHasPack = hasPack
         self.catalogLock.unlock()
+        if let filesChanged = self.filesChangedValue {
+            self.callbackQueue.async {
+                filesChanged()
+            }
+        }
     }
 
     public func isDownloaded(_ record: SpeechModelRecord) -> Bool {
@@ -284,7 +345,8 @@ public final class SpeechModelLibrary {
                 // `updatingOlder` (a language checked in Speech to Text, an explicit action): the newest file is
                 // downloaded now, on any network, and waited for, rather than the older one serving.
                 if !updatingOlder, let older = self.servingFile(record) {
-                    if self.updatesAllowed {
+                    // tinylid's update downloads at once on any network (§2.3), the older file serving meanwhile.
+                    if self.updatesAllowed || record.isLanguageIdentifier {
                         self.log?("models: \(record.fileName) served by the older \(older.lastPathComponent) while it downloads")
                         self.startDownload(record, keep: true)
                     } else {
@@ -321,6 +383,58 @@ public final class SpeechModelLibrary {
         }
     }
 
+    /// The file at `url` loaded and named `codes` as its languages (`DictationModelStore.loaded`, `tinyasr_lang`): kept
+    /// while the file is on the device, across launches (the guide's §3.1: once a model is loaded, its file's own list
+    /// wins). A file the library doesn't hold is ignored.
+    public func noteLanguages(_ codes: [String], ofFileAt url: URL) {
+        self.queue.sync {
+            self.loadManifestIfNeeded()
+            guard let record = self.manifest.downloaded.first(where: { self.fileURL($0).standardizedFileURL.path == url.standardizedFileURL.path }) else {
+                return
+            }
+            let key = String(record.documentId)
+            guard self.manifest.fileLanguages?[key] != codes else {
+                return
+            }
+            self.log?("models: \(record.fileName) writes \(codes)")
+            var languages = self.manifest.fileLanguages ?? [:]
+            languages[key] = codes
+            self.manifest.fileLanguages = languages
+            self.saveManifest()
+        }
+    }
+
+    /// The codes the file serving `record` (its own, else an older one of its line) named when it loaded; nil until it
+    /// has loaded once.
+    public func fileLanguages(for record: SpeechModelRecord) -> [String]? {
+        return self.queue.sync {
+            self.loadManifestIfNeeded()
+            guard let url = self.servingFile(record), let serving = self.manifest.downloaded.first(where: { self.fileURL($0) == url }) else {
+                return nil
+            }
+            return self.manifest.fileLanguages?[String(serving.documentId)]
+        }
+    }
+
+    /// `fileLanguages(for:)` of each of `records`' packs that has them, for routing (`SpeechRouting.fileLanguages`).
+    public func fileLanguages(of records: [SpeechModelRecord]) -> [TinyASRPack: [String]] {
+        var result: [TinyASRPack: [String]] = [:]
+        for record in records {
+            if let pack = record.pack, let codes = self.fileLanguages(for: record) {
+                result[pack] = codes
+            }
+        }
+        return result
+    }
+
+    /// `record`'s document came bad `maxBadCopies` times this launch: it isn't downloaded again until the next launch (or
+    /// Delete All Models), so asking for it fails at once.
+    public func hasGivenUp(on record: SpeechModelRecord) -> Bool {
+        return self.queue.sync {
+            (self.badCopies[record.documentId] ?? 0) >= self.maxBadCopies
+        }
+    }
+
     /// The file at `url` didn't load (the model store reports it): it counts as missing (the guide). It goes, with its
     /// cached download, and counts as a bad copy, so it is downloaded again at its next use, `maxBadCopies` times a
     /// launch at most. That may be an older file serving its line, and then the line's current one downloads.
@@ -341,8 +455,13 @@ public final class SpeechModelLibrary {
         }
     }
 
-    /// Deletes every file no list names, by document or by line: a line's older file keeps serving until its new one is
-    /// in (which then replaces it). An empty set never deletes anything (an empty answer isn't a list).
+    /// Deletes the files nothing uses (an empty set never deletes anything: an empty answer isn't a list). tinylid and the
+    /// VAD: kept while a list names them, by document or by line. A pack: kept while it is one of the catalog's packs
+    /// (listed, or downloaded and no longer listed: the guide of 2026-11-24, §3.3, keeps those usable unless superseded;
+    /// until then they were deleted); a file serving a pack's line, older or withdrawn-newer (it serves until the listed
+    /// one is in, which then replaces it), whatever `lines` says (it can lag); or one another account's list names while
+    /// this one's doesn't. This list's superseded records go (the old `id` beside `id-ms`: kept, it was never used,
+    /// updated or deleted; the review of phase 1).
     public func prune(keeping documentIds: Set<Int64>, lines: Set<String> = []) {
         guard !documentIds.isEmpty else {
             return
@@ -352,9 +471,28 @@ public final class SpeechModelLibrary {
             guard self.isManifestLoaded else {
                 return
             }
-            let gone = self.manifest.downloaded.filter { !documentIds.contains($0.documentId) && !lines.contains($0.line) && self.downloads[$0.documentId] == nil }
+            let catalog = self.currentCatalog()
+            let packIds = Set(catalog.packs.map(\.documentId))
+            let packLines = Set(catalog.packs.map(\.line))
+            let listedHere = Set(catalog.records.map(\.documentId))
+            let gone = self.manifest.downloaded.filter { record in
+                if self.downloads[record.documentId] != nil {
+                    return false
+                }
+                if record.pack == nil {
+                    return !documentIds.contains(record.documentId) && !lines.contains(record.line)
+                }
+                // Kept: a pack of the catalog; a file serving one's line (an older or withdrawn file of a listed line,
+                // whatever `lines` says: they come from a second subscription that can lag; the re-review of
+                // 21de266078); one another account's list names that this one doesn't (this one's own superseded
+                // records go).
+                if packIds.contains(record.documentId) || packLines.contains(record.line) {
+                    return false
+                }
+                return !(documentIds.contains(record.documentId) && !listedHere.contains(record.documentId))
+            }
             for record in gone {
-                self.log?("models: pruned \(record.fileName) (no list names it)")
+                self.log?("models: pruned \(record.fileName) (nothing uses it)")
                 self.removeFile(record)
             }
             self.manifest.downloaded.removeAll(where: { record in gone.contains(where: { $0.documentId == record.documentId }) })
@@ -382,6 +520,7 @@ public final class SpeechModelLibrary {
             self.log?("models: deleted \(self.manifest.downloaded.count) downloaded files")
             self.manifest = Manifest()
             self.badCopies = [:]
+            self.failedUpdates = [:]
             self.saveManifest()
             self.refreshCatalog()
         }
@@ -606,7 +745,9 @@ public final class SpeechModelLibrary {
         }
         self.manifest.downloaded.removeAll(where: { $0.documentId == record.documentId || $0.line == record.line })
         self.manifest.downloaded.append(record)
+        self.failedUpdates.removeValue(forKey: record.documentId)
         self.saveManifest()
+        self.refreshCatalog()
         download.fetcher?.discardFetched(record)
         let waiting = download.waiting
         self.endDownload(download)
@@ -624,6 +765,9 @@ public final class SpeechModelLibrary {
 
     private func fail(_ download: Download) {
         let waiting = download.waiting
+        if download.keep && waiting.isEmpty {
+            self.failedUpdates[download.record.documentId, default: 0] += 1
+        }
         self.endDownload(download)
         if let downloadFailed = self.downloadFailedValue {
             let record = download.record
@@ -719,9 +863,10 @@ public final class SpeechModelLibrary {
             }
         }
         self.isManifestLoaded = true
-        self.refreshCatalog()
-        // Entries whose file is gone, and files no entry names (a partial unzip, a file the manifest never got to).
+        // Entries whose file is gone, and files no entry names (a partial unzip, a file the manifest never got to); the
+        // catalog after that (it reads the manifest's unlisted packs: the review of phase 2).
         self.manifest.downloaded.removeAll(where: { !fileManager.fileExists(atPath: self.fileURL($0).path) })
+        self.refreshCatalog()
         let named = Set(self.manifest.downloaded.map { self.fileURL($0).lastPathComponent } + ["manifest.json"])
         for name in (try? fileManager.contentsOfDirectory(atPath: self.folder.path)) ?? [] where !named.contains(name) {
             self.log?("models: removing the leftover \(name)")
@@ -731,6 +876,11 @@ public final class SpeechModelLibrary {
     }
 
     private func saveManifest() {
+        // A file's languages go with it.
+        if let languages = self.manifest.fileLanguages {
+            let present = Set(self.manifest.downloaded.map { String($0.documentId) })
+            self.manifest.fileLanguages = languages.filter { present.contains($0.key) }
+        }
         // Never over a manifest that couldn't be read.
         guard self.isManifestLoaded, let data = try? JSONEncoder().encode(self.manifest) else {
             return

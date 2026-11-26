@@ -1497,10 +1497,18 @@ private final class ItemSelectionRecognizer: UIGestureRecognizer {
     }
 }
 
+/// A list menu's standard widths (`ContextController.Items`): its floor, 220pt or `minimumListWidth`, and the width its
+/// items are laid out in, 240pt (longer titles truncate); `listWidthIncrease` widens both.
+func contextMenuListStandardWidths(minimumListWidth: CGFloat?, listWidthIncrease: CGFloat) -> (min: CGFloat, max: CGFloat) {
+    return ((minimumListWidth ?? 220.0) + listWidthIncrease, 240.0 + listWidthIncrease)
+}
+
 public final class ContextControllerActionsStackNodeImpl: ASDisplayNode, ContextControllerActionsStackNode {
     public var usesClearGlass: Bool = false
     public var glassBlurRadius: CGFloat?
     public var minimumListWidth: CGFloat?
+    /// `ContextController.Items.listWidthIncrease`: added to a list's floor and to the width its items are laid out in.
+    public var listWidthIncrease: CGFloat = 0.0
 
     final class NavigationContainer: ASDisplayNode, ASGestureRecognizerDelegate {
         let backgroundContainer: GlassBackgroundContainerView
@@ -2137,8 +2145,9 @@ public final class ContextControllerActionsStackNodeImpl: ASDisplayNode, Context
                 itemContainerConstrainedSize = CGSize(width: constrainedSize.width, height: fittedHeight)
             } else {
                 itemContainerConstrainedSize = CGSize(width: constrainedSize.width, height: itemConstrainedHeight)
-                standardMinWidth = self.minimumListWidth ?? 220.0
-                standardMaxWidth = 240.0
+                let widths = contextMenuListStandardWidths(minimumListWidth: self.minimumListWidth, listWidthIncrease: self.listWidthIncrease)
+                standardMinWidth = widths.min
+                standardMaxWidth = widths.max
                 additionalBottomInset = 0.0
                 if let listNode = itemContainer.node as? ContextControllerActionsListStackItem.Node {
                     listNode.maximumWidth = self.maximumListWidth

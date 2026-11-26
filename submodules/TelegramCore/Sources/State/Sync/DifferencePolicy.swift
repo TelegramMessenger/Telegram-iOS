@@ -106,10 +106,28 @@ struct MainAppPollRead {
 
 /// updates.getDifference from `state`, with the `date` `policy` sends and `pts_total_limit` when there is one: flags.0
 /// marks it present (audit Q14); a set bit with no value cannot be serialized, and a value without the bit is not
-/// sent. Builds the request; nothing is sent before the signal is started.
-func requestDifference(network: Network, from state: AuthorizedAccountState.State, ptsTotalLimit: Int32?, policy: DifferencePolicy) -> Signal<Api.updates.Difference, MTRpcError> {
+/// sent. Builds the request; nothing is sent before the signal is started. The main app's account network notes each
+/// start and its first answer or error in its launch timeline (`LaunchSyncTimeline`; a retry is a poll of its own).
+/// `started` gets the request's id when it is handed to the network (`Network.request`), in the signal's start.
+func requestDifference(network: Network, from state: AuthorizedAccountState.State, ptsTotalLimit: Int32?, policy: DifferencePolicy, started: ((NetworkRequestId) -> Void)? = nil) -> Signal<Api.updates.Difference, MTRpcError> {
     let flags: Int32 = ptsTotalLimit != nil ? (1 << 0) : 0
-    return network.request(Api.functions.updates.getDifference(flags: flags, pts: state.pts, ptsLimit: nil, ptsTotalLimit: ptsTotalLimit, date: policy.requestDate(storedDate: state.date), qts: state.qts, qtsLimit: nil))
+    // The account's first poll of the process is the main session's launch lead (launch sync time, Part 3).
+    let request = network.request(Api.functions.updates.getDifference(flags: flags, pts: state.pts, ptsLimit: nil, ptsTotalLimit: ptsTotalLimit, date: policy.requestDate(storedDate: state.date), qts: state.qts, qtsLimit: nil), asLaunchLead: true, started: started)
+    guard let launchTimeline = network.launchTimeline else {
+        return request
+    }
+    return Signal { subscriber in
+        launchTimeline.notePollQueued()
+        return request.start(next: { value in
+            launchTimeline.notePollAnswered()
+            subscriber.putNext(value)
+        }, error: { error in
+            launchTimeline.notePollAnswered()
+            subscriber.putError(error)
+        }, completed: {
+            subscriber.putCompletion()
+        })
+    }
 }
 
 /// `request` with 406 AUTH_KEY_DUPLICATED as nil and every other error retried (`retryRequest`, which never gives up),

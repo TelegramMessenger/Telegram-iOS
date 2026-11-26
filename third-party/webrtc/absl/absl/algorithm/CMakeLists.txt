@@ -23,6 +23,7 @@ absl_cc_library(
     ${ABSL_DEFAULT_COPTS}
   DEPS
     absl::config
+    absl::core_headers
   PUBLIC
 )
 
@@ -48,9 +49,11 @@ absl_cc_library(
     ${ABSL_DEFAULT_COPTS}
   DEPS
     absl::algorithm
+    absl::config
     absl::core_headers
+    absl::hardening
+    absl::iterator_traits_internal
     absl::meta
-    absl::nullability
   PUBLIC
 )
 
@@ -63,9 +66,11 @@ absl_cc_test(
     ${ABSL_TEST_COPTS}
   DEPS
     absl::algorithm_container
-    absl::base
+    absl::config
     absl::core_headers
     absl::memory
+    absl::meta
+    absl::random_random
     absl::span
     GTest::gmock_main
 )

@@ -252,18 +252,22 @@ below), so a reversal finds the same row; a departing one hands over to the near
 halt, no viewport track. Below `scrollTo`, the pin latch and a scroll hold; not for pinned lists.
 `CentredAnchorTests`.
 
-`.preserveItem(identity)` (opt-in, News's per-row Expand / Collapse swipe) keeps that row's top at its distance
-from the top inset edge, but never above the edge: a row partly under it lands on it, so a collapsed row stays
-in view. A `.fixed` anchor (the placement needs no new height), projected exactly as `.preserveVisibleContent`'s
-witness (inset compensation, pin slack, `additionalScrollDistance`), with the same end clipping, no halt and no
-viewport track. A row the old window did not load, one wholly above the edge, or one leaving makes the pass a
-`.preserveVisibleContent` one. `PreservedItemAnchorTests`.
+`.preserveItem(identity)` (opt-in; no app client since News dropped its per-row Expand / Collapse swipe on
+2026-11-24) keeps that row's top at its distance from the top inset edge, but never above the edge: a row partly
+under it lands on it, so a collapsed row stays in view. A `.fixed` anchor (the placement needs no new height),
+projected exactly as `.preserveVisibleContent`'s witness (inset compensation, pin slack, `additionalScrollDistance`),
+with the same end clipping, no halt and no viewport track. A row the old window did not load, one wholly above the
+edge, or one leaving makes the pass a `.preserveVisibleContent` one. `PreservedItemAnchorTests`.
 
 `minimumContentHeight` (opt-in, the chat list; `ListViewImpl.keepMinimalScrollHeightWithTopInset`): while the first
 row is loaded, the content from its top counts as at least that tall (`effectiveMaxY(of:)`), so a list shorter than it
 scrolls by the rest and rests anywhere in that range. Every reader of the loaded bottom goes through it: the maximum
-edge, both bottom underfill placements and the whole-collection test, a held build's maximum slack. Setting it outside a
-pass re-declares the edges. `MinimumContentHeightTests`.
+edge, both bottom underfill placements and the whole-collection test, a held build's maximum slack. A host whose minimum
+follows its size or insets hands it to the pass that applies them (`applyChanges(minimumContentHeight:)`, chat list v2),
+which reads it with that pass's geometry. Setting the property outside a pass re-declares the edges at once, from the
+current geometry: set just before such a pass, it first declared edges mixing the new minimum with the old viewport (no
+visible effect, checked from the code 2026-11-25, but a flight could re-bake for it). A pass changing only the minimum declares it as
+the setter does. `MinimumContentHeightTests`, `MinimumContentHeightInPassTests`.
 
 `reachedLoadedEdges`/`onLoadedEdgeReached` (transitions only): lines at `loadedEdgeMargin` and
 `logicalSize.height - loadedEdgeMargin` (positive loads later), independent of insets and engine limits,

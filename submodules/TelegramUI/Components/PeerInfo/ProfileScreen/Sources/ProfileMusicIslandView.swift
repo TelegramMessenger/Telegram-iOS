@@ -8,8 +8,8 @@ import ProfileModel
 import ProfileMusicAnalysis
 
 /// The music island (slice 8b, F §2.7): a 24 pt glass capsule under the status with the three bars, "Title - Artist" and
-/// the progress filling the whole island. Tap plays or pauses, a horizontal drag seeks, a long press opens the track menu
-/// (spec §2.8). The page sizes and places it; the island lays its content out in its bounds.
+/// the progress filling the whole island. Tap plays or pauses, a horizontal drag seeks, a long press opens the playlist
+/// (the user, 2026-11-26: no track menu). The page sizes and places it; the island lays its content out in its bounds.
 final class ProfileMusicIslandView: UIView, UIGestureRecognizerDelegate {
     struct Style: Equatable {
         var ink: UIColor
@@ -35,8 +35,7 @@ final class ProfileMusicIslandView: UIView, UIGestureRecognizerDelegate {
 
     var onTap: ((Bool) -> Void)?
     var onSeek: ((Double) -> Void)?
-    var onMenu: ((UIView) -> Void)?
-    /// VoiceOver's way to the track menu's "Show Playlist" (a long press is out of its reach).
+    /// The playlist: a long press, and VoiceOver's "Show Playlist" (a long press is out of its reach).
     var onShowPlaylist: (() -> Void)?
     /// The page's VoiceOver strings: the actions play and pause (the hint), "Show Playlist".
     var playLabel = ""
@@ -64,17 +63,10 @@ final class ProfileMusicIslandView: UIView, UIGestureRecognizerDelegate {
     private var barsLink: SharedDisplayLinkDriver.Link?
     private var barsTime: Double = 0.0
 
-    /// The long press's menu morphs out of the island's glass, which holds its bars, label and fill
-    /// (`docs/context-menu-liquid-morph.md`): the menu's reference view.
-    var menuSourceView: UIView {
-        return self.glass
-    }
-
     override init(frame: CGRect) {
         super.init(frame: frame)
         self.addSubview(self.container)
         self.container.contentView.addSubview(self.glass)
-        self.glass.morphsIntoContextMenu = true
         self.fillLayer.anchorPoint = CGPoint()
         self.fillClipLayer.masksToBounds = true
         self.fillClipLayer.addSublayer(self.fillLayer)
@@ -403,7 +395,7 @@ final class ProfileMusicIslandView: UIView, UIGestureRecognizerDelegate {
 
     @objc private func longPressed(_ recognizer: UILongPressGestureRecognizer) {
         if recognizer.state == .began {
-            self.onMenu?(self)
+            self.onShowPlaylist?()
         }
     }
 

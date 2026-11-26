@@ -229,6 +229,11 @@ final class ChatTextInputPanelDictation {
     /// the chat's: the recognizer listens to a fork of what it hears, and the voice is sent as usual unless the text is
     /// taken instead.
     final class Live {
+        /// Its sessions' slot in Debug Settings ▸ "Record Dictation Audio" (`ChatInputDictationSession.archiveTake`).
+        let archiveTake = UUID().uuidString
+        /// A chat that doesn't accept voice, stopped before the recognizer wrote a word: the recording is gone and the
+        /// card waits for its last word, to go into the field with it or to go (`chatInputDictationLiveFinalAction`).
+        var awaitsTextForField = false
         /// The recorder, and what it has heard from its first moment (each recognizer, one per language tried, gets a
         /// fork): another pair when the recording goes on in a recorder made from its voice draft.
         var recorder: ManagedAudioRecorder
@@ -367,6 +372,13 @@ final class ChatTextInputPanelDictation {
     var sendSparkles: ChatInputDictationSendSparklesView?
     /// The plane in flight on the send button while a message is rewritten on send (and while it lands or departs).
     var sendFlight: ChatInputDictationSendFlightView?
+    /// The glass note over the send button: the hint that the chat rewrites what is sent, or that the send menu turned
+    /// that off.
+    var alwaysAINotice: ChatTextInputAlwaysAINoticeView?
+    /// Whether this opening of the chat has decided on the hint (it comes once per opening, a couple of times in all).
+    var hasCheckedAlwaysAIHint = false
+    /// The chat was just turned on: the hint comes then, whatever the chat's count.
+    var isAlwaysAIHintRequested = false
     var aiSend: AISend?
     /// The rewrite failed: this text goes as it is on the next tap on send.
     var aiSendBypassPlainText: String?
@@ -583,15 +595,15 @@ final class ChatTextInputPanelDictation {
         return fieldFrame.minY - live.card.occupiedHeight
     }
 
-    /// The placeholder while listening and nothing has been heard yet: "Downloading… N%" while the models download, where
-    /// the words will appear (spec 2026-11-16). With text written (a switch to another pack) the text stays and the
-    /// placeholder isn't seen.
+    /// The placeholder while listening and nothing has been heard yet: "Downloading models… N%" while the models download
+    /// (tinylid and the VAD, or a language's pack: the user, 2026-11-26), where the words will appear (spec 2026-11-16).
+    /// With text written (a switch to another pack) the text stays and the placeholder isn't seen.
     func placeholderOverride(strings: PresentationStrings) -> String? {
         guard let current = self.current, current.showsListeningControls else {
             return nil
         }
         if let progress = current.downloadProgress {
-            return ChatInputDictationDownloadText.text(progress: progress, format: { strings.Chat_Dictation_Downloading($0).string })
+            return ChatInputDictationDownloadText.text(progress: progress, format: { strings.Chat_Dictation_DownloadingModels($0).string })
         }
         return strings.Chat_Dictation_Listening
     }
@@ -600,7 +612,7 @@ final class ChatTextInputPanelDictation {
 
     /// Whether a recording here may turn into dictation.
     func canDictate(interfaceState: ChatPresentationInterfaceState) -> Bool {
-        guard let panel = self.panel, let richTextInputNode = panel.richTextInputNode, panel.context != nil else {
+        guard let panel = self.panel, panel.context != nil else {
             return false
         }
         // Off when Live Text While Recording is: no target, and the language model is not got ready either.
@@ -612,31 +624,26 @@ final class ChatTextInputPanelDictation {
         if panel.context?.getAppConfigValue(ChatInputDictationModels.killswitchKey) != nil {
             return false
         }
-        // "Force SpeechAnalyzer": the languages it supports are offered too (their list read in the background, ahead of
-        // a recording; until it is in, only the packs').
-        let speechAnalyzer = self.isSpeechAnalyzerForced()
-        if speechAnalyzer {
-            ChatInputDictationSpeechAnalyzer.warm()
-        }
-        guard ChatInputDictationLanguages.isOffered(appLanguage: interfaceState.strings.baseLanguageCode, keyboards: UITextInputMode.activeInputModes.compactMap { $0.primaryLanguage }, transcribedLanguages: ChatInputDictationLanguages.transcribedLanguages(speechAnalyzer: speechAnalyzer)) else {
+        // The `speech_to_text` gate (the guide of 2026-11-24, §2.1): enabled, Premium only, or disabled.
+        if let context = panel.context, !ChatInputDictationModels.speechToTextAllows(context: context) {
             return false
         }
-        // Words are drawn into the field through the TextKit 1 text view.
-        if richTextInputNode.usesNativeRichTextEngine {
+        // Hidden when it can't write any of the person's languages (the user, 2026-11-26): no card, no failure; the mic
+        // records voice.
+        let speechSettings = ChatInputDictationModels.speechSettings
+        guard ChatInputDictationLanguages.isOffered(systemLanguage: Locale.preferredLanguages.first, keyboards: ChatInputDictationLanguages.dictationKeyboards(inputModes: UITextInputMode.activeInputModes.compactMap { $0.primaryLanguage }, appLanguage: interfaceState.strings.baseLanguageCode), checkedLanguages: speechSettings.autoDetect ? [] : speechSettings.enabledLanguages, transcribedLanguages: ChatInputDictationLanguages.transcribedLanguages, hasDownloadedModel: ChatInputDictationModels.hasDownloadedPack) else {
+            return false
+        }
+        // Words are drawn into the field through the TextKit 1 text view: never the native editor's. Before the field's
+        // node is made (a chat being pushed makes it as it appears), the editor it will be: the mic is right from the
+        // first frame (the user, 2026-11-26: it was greyed until then in a chat that doesn't accept voice).
+        if panel.usesNativeTextInput {
             return false
         }
         if interfaceState.editMessageState != nil || interfaceState.interfaceState.mediaDraftState != nil {
             return false
         }
         return true
-    }
-
-    /// "Force SpeechAnalyzer" now (`ChatInputDictationModels.isSpeechAnalyzerForced`, the one place that answers it).
-    func isSpeechAnalyzerForced() -> Bool {
-        guard let context = self.panel?.context else {
-            return false
-        }
-        return ChatInputDictationModels.isSpeechAnalyzerForced(context: context)
     }
 
     /// A voice message is being recorded by someone who could dictate: tinylid, Silero VAD, and the recognizer of the
@@ -646,7 +653,12 @@ final class ChatTextInputPanelDictation {
             return
         }
         self.languageModelRecorder = recorder
-        ChatInputDictationModels.prepare(leadingLanguage: panel.dictationLanguageUsage?.lastDictationLanguage)
+        // The dictation's likely start: the keyboard's language with it up, else the one tinylid was last sure of.
+        var leadingLanguage = panel.dictationLanguageUsage?.lastDictationLanguage
+        if let richTextInputNode = panel.richTextInputNode, richTextInputNode.isInputFirstResponder, let keyboardLanguage = richTextInputNode.primaryLanguage {
+            leadingLanguage = keyboardLanguage
+        }
+        ChatInputDictationModels.prepare(leadingLanguage: leadingLanguage)
     }
 
     /// The voice recording state as the panel lays it out: keeps what the recording hears while it is held, and once
@@ -655,8 +667,14 @@ final class ChatTextInputPanelDictation {
     func recordingUpdated(recorder: ManagedAudioRecorder?, isLocked: Bool, canDictate: Bool) {
         guard let recorder, canDictate, self.current == nil else {
             self.recordingTap = nil
-            if recorder == nil, let live = self.live, !live.isRecordingOver {
-                self.liveRecordingStopped(live)
+            if recorder == nil, let live = self.live, !live.isRecordingOver, !live.awaitsTextForField {
+                if self.panel?.presentationInterfaceState?.voiceMessagesAvailable == false {
+                    // A chat that doesn't accept voice: the chat ended the recording without a voice draft (the app went
+                    // to the background, a call took the audio, VoiceOver's send): its text goes into the field.
+                    self.forbiddenVoiceRecordingEnded(.stop)
+                } else {
+                    self.liveRecordingStopped(live)
+                }
             }
             return
         }
@@ -715,20 +733,24 @@ final class ChatTextInputPanelDictation {
             return ChatInputDictationLanguages(locales: [])
         }
         var inputLanguage: String?
+        var keyboardIsUp = false
         if let richTextInputNode = panel.richTextInputNode, richTextInputNode.isInputFirstResponder {
             inputLanguage = richTextInputNode.primaryLanguage
+            keyboardIsUp = true
         }
         if inputLanguage == nil {
             inputLanguage = interfaceState.interfaceState.inputLanguage
         }
+        // The keyboard down: the language tinylid was last sure of starts the dictation; up: its language leads (the
+        // user, 2026-11-25).
         let languages = ChatInputDictationLanguages.dictationCandidates(
             remembered: panel.dictationLanguageUsage?.lastDictationLanguage,
             currentKeyboard: inputLanguage,
-            appLanguage: interfaceState.strings.baseLanguageCode,
-            keyboards: UITextInputMode.activeInputModes.compactMap { $0.primaryLanguage },
-            speechAnalyzer: self.isSpeechAnalyzerForced()
+            keyboardIsUp: keyboardIsUp,
+            // Telegram's own language as if it were a keyboard (the user, 2026-11-26).
+            keyboards: ChatInputDictationLanguages.dictationKeyboards(inputModes: UITextInputMode.activeInputModes.compactMap { $0.primaryLanguage }, appLanguage: interfaceState.strings.baseLanguageCode)
         )
-        dictationLog("languages: last \(panel.dictationLanguageUsage?.lastDictationLanguage ?? "-"), keyboard \(inputLanguage ?? "-"), auto-detect \(ChatInputDictationModels.speechSettings.autoDetect) -> \(languages.locales.map(\.identifier))")
+        dictationLog("languages: last \(panel.dictationLanguageUsage?.lastDictationLanguage ?? "-"), keyboard \(inputLanguage ?? "-"), auto-detect \(ChatInputDictationModels.speechSettings.autoDetect) -> \(languages.locales.map(\.identifier)), remembered \(languages.remembered ?? "-")")
         return languages
     }
 
@@ -755,7 +777,10 @@ final class ChatTextInputPanelDictation {
         #endif
 
         // Debug builds: a launch-environment clip and candidate list can stand in for the microphone and the languages.
-        let session = ChatInputDictationSession(audio: ChatInputDictationDebugOverrides.audio(recordingTap.tap), languages: ChatInputDictationDebugOverrides.languages(languages), speechAnalyzer: self.isSpeechAnalyzerForced())
+        let session = ChatInputDictationSession(audio: ChatInputDictationDebugOverrides.audio(recordingTap.tap), languages: ChatInputDictationDebugOverrides.languages(languages))
+        session.languageConfirmed = { [weak panel] language in
+            panel?.recordDictationLanguage(language)
+        }
         let current = Session(session: session, recorder: recordingTap.recorder, composition: composition)
         self.current = current
         self.bind(session, to: current)

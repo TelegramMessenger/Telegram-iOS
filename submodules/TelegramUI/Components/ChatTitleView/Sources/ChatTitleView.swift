@@ -174,6 +174,8 @@ enum ChatTitleCredibilityIcon: Equatable {
     case none
     case fake
     case scam
+    /// The server marked the chat as spam (`PeerStatusSettings.Flags.spam`).
+    case spam
     case verified
     case premium
     case emojiStatus(PeerEmojiStatus)
@@ -309,7 +311,9 @@ public final class ChatTitleView: UIView, NavigationBarTitleView {
                                 }
                                 if peer.id != self.context.account.peerId {
                                     let premiumConfiguration = PremiumConfiguration.with(appConfiguration: self.context.currentAppConfiguration.with { $0 })
-                                    if peer.isFake {
+                                    if let cachedData = peerView.cachedData as? CachedUserData, let peerStatusSettings = cachedData.peerStatusSettings, peerStatusSettings.contains(.spam) {
+                                        titleCredibilityIcon = .spam
+                                    } else if peer.isFake {
                                         titleCredibilityIcon = .fake
                                     } else if peer.isScam {
                                         titleCredibilityIcon = .scam
@@ -938,6 +942,8 @@ public final class ChatTitleView: UIView, NavigationBarTitleView {
             titleCredibilityContent = .text(color: self.theme.chat.message.incoming.scamColor, string: self.strings.Message_FakeAccount.uppercased())
         case .scam:
             titleCredibilityContent = .text(color: self.theme.chat.message.incoming.scamColor, string: self.strings.Message_ScamAccount.uppercased())
+        case .spam:
+            titleCredibilityContent = .text(color: self.theme.chat.message.incoming.scamColor, string: self.strings.Chat_SpamBadge.uppercased())
         case let .emojiStatus(emojiStatus):
             titleCredibilityContent = .animation(content: .customEmoji(fileId: emojiStatus.fileId), size: CGSize(width: 32.0, height: 32.0), placeholderColor: self.theme.list.mediaPlaceholderColor, themeColor: self.theme.list.itemAccentColor, loopMode: .count(2))
         }
@@ -954,6 +960,8 @@ public final class ChatTitleView: UIView, NavigationBarTitleView {
             titleVerifiedContent = .text(color: self.theme.chat.message.incoming.scamColor, string: self.strings.Message_FakeAccount.uppercased())
         case .scam:
             titleVerifiedContent = .text(color: self.theme.chat.message.incoming.scamColor, string: self.strings.Message_ScamAccount.uppercased())
+        case .spam:
+            titleVerifiedContent = .text(color: self.theme.chat.message.incoming.scamColor, string: self.strings.Chat_SpamBadge.uppercased())
         case let .emojiStatus(emojiStatus):
             titleVerifiedContent = .animation(content: .customEmoji(fileId: emojiStatus.fileId), size: CGSize(width: 32.0, height: 32.0), placeholderColor: self.theme.list.mediaPlaceholderColor, themeColor: self.theme.list.itemAccentColor, loopMode: .count(2))
         }

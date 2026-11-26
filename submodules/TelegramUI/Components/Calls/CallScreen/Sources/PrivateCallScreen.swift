@@ -766,6 +766,17 @@ public final class PrivateCallScreen: OverlayMaskContainerView, AVPictureInPictu
         }
     }
     
+    #if targetEnvironment(macCatalyst)
+    public override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if self.window != nil {
+            DispatchQueue.main.async { [weak self] in
+                self?.update(transition: .immediate)
+            }
+        }
+    }
+    #endif
+
     private func update(transition: ComponentTransition) {
         guard let params = self.params else {
             return
@@ -1059,11 +1070,24 @@ public final class PrivateCallScreen: OverlayMaskContainerView, AVPictureInPictu
             }
         }
         
+        var isConferencePossible = false
+        if case .active = params.state.lifecycleState, params.state.isConferencePossible {
+            isConferencePossible = true
+        }
+        let conferenceButtonDiameter: CGFloat = 40.0
+        let windowControlsInset = catalystWindowControlsInset(in: self, rowTop: params.insets.top + 3.0)
         let backButtonFrame: CGRect
         if let sideColumnBackButtonFrame = self.sideColumnBackButtonFrame {
             // iPhone Duo: the back button is a circle in the side strip, as every screen's is.
             let backButtonSize = self.backButtonView.updateCircle(text: params.state.strings.Common_Back, diameter: sideColumnBackButtonFrame.width)
             backButtonFrame = CGRect(origin: sideColumnBackButtonFrame.origin, size: backButtonSize)
+        } else if windowControlsInset > 0.0 {
+            let size = self.backButtonView.updateCircle(text: params.state.strings.Common_Back, diameter: conferenceButtonDiameter)
+            let rightEdge = params.size.width - params.insets.right - 10.0 - (isConferencePossible ? conferenceButtonDiameter + 8.0 : 0.0)
+            let fitsInTopRow = rightEdge - size.width >= windowControlsInset
+            let x = fitsInTopRow ? rightEdge - size.width : params.size.width - params.insets.right - 10.0 - size.width
+            let y = params.insets.top + (fitsInTopRow ? 3.0 : 47.0)
+            backButtonFrame = CGRect(x: x, y: currentAreControlsHidden ? -size.height - 3.0 : y, width: size.width, height: size.height)
         } else {
             let backButtonSize = self.backButtonView.update(text: params.state.strings.Common_Back)
             
@@ -1078,10 +1102,6 @@ public final class PrivateCallScreen: OverlayMaskContainerView, AVPictureInPictu
         transition.setFrame(view: self.backButtonView, frame: backButtonFrame)
         genericAlphaTransition.setAlpha(view: self.backButtonView, alpha: (currentAreControlsHidden || self.isAnimatedOutToGroupCall) ? 0.0 : 1.0)
         
-        var isConferencePossible = false
-        if case .active = params.state.lifecycleState, params.state.isConferencePossible {
-            isConferencePossible = true
-        }
         
         if isConferencePossible {
             let conferenceButtonView: ConferenceButtonView
@@ -1103,7 +1123,7 @@ public final class PrivateCallScreen: OverlayMaskContainerView, AVPictureInPictu
                 }
             }
             
-            let conferenceButtonSize = CGSize(width: 40.0, height: 40.0)
+            let conferenceButtonSize = CGSize(width: conferenceButtonDiameter, height: conferenceButtonDiameter)
             conferenceButtonView.update(size: conferenceButtonSize, transition: conferenceButtonTransition)
             
             let conferenceButtonY: CGFloat
@@ -1483,14 +1503,13 @@ public final class PrivateCallScreen: OverlayMaskContainerView, AVPictureInPictu
         } else {
             titleY = collapsedAvatarFrame.maxY + 39.0
         }
-        let titleFrame = CGRect(
+        var titleFrame = CGRect(
             origin: CGPoint(
                 x: contentCenterX - titleSize.width * 0.5,
                 y: titleY
             ),
             size: titleSize
         )
-        transition.setFrame(view: self.titleView, frame: titleFrame)
         genericAlphaTransition.setAlpha(view: self.titleView, alpha: (currentAreControlsHidden || self.isAnimatedOutToGroupCall || (havePrimaryVideo && self.isEmojiKeyExpanded)) ? 0.0 : 1.0)
         
         var emojiViewSizeValue: CGSize?
@@ -1570,6 +1589,13 @@ public final class PrivateCallScreen: OverlayMaskContainerView, AVPictureInPictu
             }
         }
         
+        let keyNeedsSeparateRow = windowControlsInset > 0.0 && !self.isEmojiKeyExpanded && (emojiViewSizeValue?.width ?? 0.0) > backButtonFrame.minX - 8.0 - windowControlsInset
+        let compactKeyY = max(params.insets.top + 47.0, backButtonFrame.maxY + 4.0)
+        if havePrimaryVideo && !currentAreControlsHidden && windowControlsInset > 0.0 {
+            let rowBottom = keyNeedsSeparateRow ? compactKeyY + (emojiViewSizeValue?.height ?? 0.0) : backButtonFrame.maxY
+            titleFrame.origin.y = max(titleFrame.minY, rowBottom + 6.0)
+        }
+        transition.setFrame(view: self.titleView, frame: titleFrame)
         let statusFrame = CGRect(
             origin: CGPoint(
                 x: contentCenterX - statusSize.width * 0.5,
@@ -1599,7 +1625,12 @@ public final class PrivateCallScreen: OverlayMaskContainerView, AVPictureInPictu
                     emojiViewY = params.insets.top + 14.0
                 }
                 
-                let emojiViewFrame = CGRect(origin: CGPoint(x: floor(contentCenterX - emojiViewSize.width * 0.5), y: emojiViewY), size: emojiViewSize)
+                var emojiX = floor(contentCenterX - emojiViewSize.width * 0.5)
+                if windowControlsInset > 0.0 && !keyNeedsSeparateRow {
+                    emojiX = max(windowControlsInset, min(emojiX, backButtonFrame.minX - 8.0 - emojiViewSize.width))
+                }
+                let y = keyNeedsSeparateRow && !currentAreControlsHidden ? compactKeyY : emojiViewY
+                let emojiViewFrame = CGRect(origin: CGPoint(x: emojiX, y: y), size: emojiViewSize)
                 
                 if case let .curve(duration, curve) = transition.animation, emojiViewWasExpanded {
                     let distance = CGPoint(x: emojiViewFrame.midX - emojiView.center.x, y: emojiViewFrame.midY - emojiView.center.y)

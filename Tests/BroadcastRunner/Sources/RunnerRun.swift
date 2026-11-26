@@ -178,7 +178,7 @@ public enum RunnerRun {
         queue.sync {
             if unified {
                 let streamEnvironment = RunnerEnvironment(queue: queue, server: server, format: .unified)
-                let streamController = BroadcastPlaybackController(format: .unified, environment: streamEnvironment, bandwidthStore: HLSBandwidthStore())
+                let streamController = BroadcastPlaybackController(format: .unified, environment: streamEnvironment)
                 let rejoin = RunnerRejoin(delayMs: rejoinDelayMs, schedule: { delay, action in
                     let _ = streamEnvironment.schedule(after: delay, action)
                 }, rejoined: {
@@ -228,7 +228,7 @@ public enum RunnerRun {
                 }, setMode: { mode, keep in
                     links.session?.setMode(mode, keepBroadcastIfWasEnabled: keep)
                 })
-                let session = BroadcastListenerSession(platform: listenerPlatform, bandwidthStore: HLSBandwidthStore())
+                let session = BroadcastListenerSession(platform: listenerPlatform)
                 session.levelsUpdated = { samples in
                     let levels = samples.map { BroadcastAudioLevel(ssrc: $0.ssrc, level: $0.level, voice: $0.voice) }
                     BroadcastRunnerHarnessRecordLevels(harness, levels, levels.count)

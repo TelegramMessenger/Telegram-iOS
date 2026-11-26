@@ -129,6 +129,10 @@
 
 - (GPUImageFramebuffer *)fetchFramebufferForSize:(CGSize)framebufferSize onlyTexture:(BOOL)onlyTexture
 {
+#if TARGET_OS_MACCATALYST
+    // Catalyst: OpenGL ES is unavailable on Mac Catalyst; this GL code path is compiled out.
+    return nil;
+#else
     GPUTextureOptions defaultTextureOptions;
     defaultTextureOptions.minFilter = GL_LINEAR;
     defaultTextureOptions.magFilter = GL_LINEAR;
@@ -139,6 +143,7 @@
     defaultTextureOptions.type = GL_UNSIGNED_BYTE;
     
     return [self fetchFramebufferForSize:framebufferSize textureOptions:defaultTextureOptions onlyTexture:onlyTexture];
+#endif
 }
 
 - (void)returnFramebufferToCache:(GPUImageFramebuffer *)framebuffer
@@ -163,6 +168,9 @@
 
 - (void)purgeAllUnassignedFramebuffers
 {
+#if TARGET_OS_MACCATALYST
+    // Catalyst: OpenGL ES is unavailable on Mac Catalyst; this GL code path is compiled out.
+#else
     runAsynchronouslyOnVideoProcessingQueue(^{
 //    dispatch_async(framebufferCacheQueue, ^{
         [framebufferCache removeAllObjects];
@@ -175,6 +183,7 @@
 #else
 #endif
     });
+#endif
 }
 
 - (void)addFramebufferToActiveImageCaptureList:(GPUImageFramebuffer *)framebuffer

@@ -694,6 +694,36 @@ func truthAnswer(_ request: TruthRequest, world: TruthWorld, limits: TruthLimits
             }
             return .recentStory(.init(flags: 0, maxId: nil))
         }
+    case let .getAvailableReactions(hash):
+        // The refresh machine's entries (launch sync time, Part 4a): each answer's hash is the entry's version
+        // (`TruthWorld.refreshVersions`), not modified when the app asked with it. No reactions, no bots, no top peers:
+        // the oracle judges the versions only.
+        let version = world.refreshVersion(.availableReactions)
+        if hash == version {
+            return Api.messages.AvailableReactions.availableReactionsNotModified
+        }
+        return Api.messages.AvailableReactions.availableReactions(.init(hash: version, reactions: []))
+    case let .getAttachMenuBots(hash):
+        let version = world.refreshVersion(.attachMenuBots)
+        if hash == Int64(version) {
+            return Api.AttachMenuBots.attachMenuBotsNotModified
+        }
+        return Api.AttachMenuBots.attachMenuBots(.init(hash: Int64(version), bots: [], users: []))
+    case let .getAppConfig(hash):
+        // The configuration carries the session's `pts_total_limit` (`TruthWorld.appConfigurationPtsTotalLimit`): a new
+        // one replaces the stored one whole, and without it the app would fall back to its default limit.
+        let version = world.refreshVersion(.appConfiguration)
+        if hash == version {
+            return Api.help.AppConfig.appConfigNotModified
+        }
+        var values: [Api.JSONObjectValue] = []
+        if let limit = world.appConfigurationPtsTotalLimit {
+            values.append(.jsonObjectValue(.init(key: "pts_total_limit", value: .jsonNumber(.init(value: Double(limit))))))
+        }
+        return Api.help.AppConfig.appConfig(.init(hash: version, config: .jsonObject(.init(value: values))))
+    case .getTopPeers:
+        // Always in full (the app asks with hash 0: a not-modified answer would clear its list).
+        return Api.contacts.TopPeers.topPeers(.init(categories: [], chats: [], users: []))
     case .other:
         return nil
     }
@@ -792,7 +822,7 @@ private func truthDifference(after pts: Int32, date: Int32, ptsTotalLimit: Int32
             world.noteDeliveredRead(chat, inbox: outbox ? nil : maxId, outbox: outbox ? maxId : nil)
         case let .readContents(_, _, ids):
             otherUpdates.append(.updateReadMessagesContents(.init(flags: 0, messages: ids, pts: entry.pts, ptsCount: entry.ptsCount, date: nil)))
-        case .readTopic, .pinnedOrder, .draft, .chatFolders, .stickerSets, .story, .savedPinnedOrder, .reaction, .pollVote:
+        case .readTopic, .pinnedOrder, .draft, .chatFolders, .stickerSets, .story, .savedPinnedOrder, .reaction, .pollVote, .refresh:
             break
         case .folder:
             otherUpdates.append(truthFolderUpdate(entry))
@@ -904,7 +934,7 @@ private func truthChannelDifference(_ channelId: Int64, after pts: Int32, limit:
             }
         case let .delete(_, ids):
             otherUpdates.append(StateSyncApi.updateDeleteChannelMessages(channelId: channelId, messages: ids, pts: entry.pts, ptsCount: entry.ptsCount))
-        case .read, .readTopic, .folder, .pinnedOrder, .draft, .chatFolders, .stickerSets, .story, .savedPinnedOrder, .readContents, .reaction, .pollVote:
+        case .read, .readTopic, .folder, .pinnedOrder, .draft, .chatFolders, .stickerSets, .story, .savedPinnedOrder, .readContents, .reaction, .pollVote, .refresh:
             // A channel's reads, reads of contents and reactions are pushed, never in its log; the outbox's entries are the
             // account's (M6b).
             break

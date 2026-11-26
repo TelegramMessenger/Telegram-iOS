@@ -866,7 +866,15 @@ public final class StoryPeerListComponent: Component {
             let collapsedItemOffsetY: CGFloat = -66.0
             let titleContentSpacing: CGFloat = 8.0
             
-            let collapsedItemCount: CGFloat = CGFloat(min(self.sortedItems.count - collapseStartIndex, 3))
+            let maximumItemCount = min(self.sortedItems.count - collapseStartIndex, 3)
+            #if targetEnvironment(macCatalyst)
+            // A narrow Mac sidebar can have Compose, Edit and the proxy button on the same side.
+            let decorationWidth = titleContentSpacing + realTitleContentWidth - titleSize.width
+            let avatarWidth = StoryPeerListTitleLayout.availableContentWidth(minX: component.minTitleX, maxX: component.maxTitleX) - decorationWidth
+            let collapsedItemCount = CGFloat(StoryPeerListTitleLayout.collapsedAvatarCount(itemCount: maximumItemCount, availableWidth: avatarWidth, itemWidth: collapsedItemWidth, itemDistance: collapsedItemDistance))
+            #else
+            let collapsedItemCount = CGFloat(maximumItemCount)
+            #endif
             
             let targetActivityFraction: CGFloat = component.titleHasActivity ? 1.0 : 0.0
             
@@ -989,6 +997,9 @@ public final class StoryPeerListComponent: Component {
             // fits. Decided from where the layout is headed, so an animation in progress does not flip it midway.
             let targetCentralContentWidth = activityCollapsedContentWidth * targetActivityFraction + targetCollapsedContentWidth * (1.0 - targetActivityFraction) + titleContentSpacing + realTitleContentWidth
             let showsTitleText = StoryPeerListTitleLayout.showsTitleText(contentWidth: targetCentralContentWidth, minX: component.minTitleX, maxX: component.maxTitleX)
+            #if targetEnvironment(macCatalyst)
+            component.externalState.collapsedWidth = targetCentralContentWidth - (showsTitleText ? 0.0 : titleSize.width)
+            #endif
             let titleTextFraction = max(self.titleTextFraction(showsTitleText, at: timestamp), min(1.0, max(0.0, collapsedState.maxFraction)))
             let hiddenTitleWidth = titleSize.width * (1.0 - titleTextFraction)
             let titleWidth = collapsedState.titleWidth - hiddenTitleWidth

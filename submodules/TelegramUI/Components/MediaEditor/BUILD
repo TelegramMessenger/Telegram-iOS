@@ -77,6 +77,7 @@ swift_library(
         "//submodules/FileMediaResourceStatus",
         "//submodules/TelegramUI/Components/MediaEditor/ImageObjectSeparation",
         "//submodules/TelegramUI/Components/MediaAssetsContext",
+        "//submodules/TelegramUI/Components/MediaEditor/StoryCaptionsModel",
     ],
     visibility = [
         "//visibility:public",

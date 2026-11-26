@@ -593,6 +593,12 @@ open class NavigationController: UINavigationController, ContainableController, 
             } else {
                 minHeight = 40.0
             }
+            #if targetEnvironment(macCatalyst)
+            if layout.safeInsets.top > 0.0 {
+                // The call label occupies the bottom of the banner, below the native titlebar.
+                minHeight = max(minHeight, 24.0) + max(layout.safeInsets.top, layout.statusBarHeight ?? 0.0)
+            }
+            #endif
             var inCallStatusBarFrame = CGRect(origin: CGPoint(), size: CGSize(width: layout.size.width, height: max(layout.statusBarHeight ?? 0.0, max(minHeight, layout.safeInsets.top))))
             if !isLandscape {
                 if layout.deviceMetrics.hasTopNotch {
@@ -1636,6 +1642,15 @@ open class NavigationController: UINavigationController, ContainableController, 
         if let rootContainer = self.rootContainer, case let .flat(container) = rootContainer {
             container.endNavigationBarTransitionNow()
         }
+    }
+
+    /// A screen expanding out of another as a card, or closing back into it, is running in the root stack: its views stay
+    /// where they are, so a screen moving away meanwhile would leave them behind.
+    public var isRunningExpansionTransition: Bool {
+        if let rootContainer = self.rootContainer, case let .flat(container) = rootContainer {
+            return container.isRunningExpansionTransition
+        }
+        return false
     }
 
     public func beginVerticalExpansionPop(from controller: ViewController, anchor: CGPoint) -> Bool {

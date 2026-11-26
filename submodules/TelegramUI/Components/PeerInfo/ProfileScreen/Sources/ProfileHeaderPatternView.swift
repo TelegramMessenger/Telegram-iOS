@@ -8,16 +8,20 @@ import EmojiTextAttachmentView
 import LokiRng
 import ProfileModel
 
-/// The pattern behind the avatar, as today's cover draws it (`PeerInfoCoverComponent`; the user, 2026-11-16: "ближе к
-/// старым профилям по цветам и расстановке"): 5 rings of 6 icons, every other ring turned by half a step, the first 22 pt
-/// off the avatar's edge, 28 pt apart, 26 pt icons sized 0.7…1 by today's seeded sequence, at 0.8, under a 380 pt wide
-/// radial fade as tall as today's cover (254, or 327 for a collectible with buttons). A collectible status's pattern is
-/// drawn in its pattern colour; a profile colour's background emoji is overlaid in black over today's white glow behind
-/// the avatar. The motion is the prototype's `PatternRings`.
+/// The pattern behind the avatar, as today's cover draws it (`PeerInfoCoverComponent`, with today's colours): 5 rings
+/// of 6 icons, every other ring turned by half a step, the first
+/// 22 pt off the avatar's edge, 28 pt apart, 26 pt icons sized 0.7…1 by today's seeded sequence, at 0.8, under a 380 pt
+/// wide radial fade (0.6 at the avatar's centre to 0) as tall as today's cover (254, or 327 for a collectible with
+/// buttons). A collectible status's pattern is drawn in its pattern colour; a profile colour's background emoji is today's
+/// black overlay (`overlayBlendMode`) over the gradient and the white glow behind the avatar.
 ///
-/// Screen-fixed like the gifts' containers, below them, so the drops refract it. The rings follow the avatar: as it is
-/// drawn into the island they contract to its moving centre, the inner ring first, turning as they go and shrinking;
-/// a pull spreads them, the photo sends them out as it opens; edit mode, search and selection fade them.
+/// The overlay is computed here, per icon, from the colour under it (`Inputs.background` and the glow): a compositing
+/// filter does not reach the page's colours from this view (measured: icons drawn plain black, #602A64 where today's are
+/// #953698 on a purple profile). The collapse is today's: the rings close in on the shrinking avatar, the outer ones later
+/// (`patternScaleValueAt`), and fade; nothing turns or shrinks.
+///
+/// Screen-fixed like the gifts' containers, below them, so the drops refract it. The photo fades it as it opens; edit
+/// mode, search and selection fade it.
 final class ProfileHeaderPatternView: UIView {
     struct Pattern: Equatable {
         /// The icon; nil: today's glow alone (a profile colour without a background emoji).
@@ -44,19 +48,18 @@ final class ProfileHeaderPatternView: UIView {
     }
 
     struct Inputs {
-        /// The avatar's resting radius: the first ring lies 22 pt off it.
-        var restRadius: CGFloat
         /// The avatar's current centre and radius (`ProfileCollapse`), in this view's coordinates (the screen's).
         var center: CGPoint
         var radius: CGFloat
-        /// 0…1: the avatar drawn into the island.
+        /// 0…1: the avatar drawn into the island (today's title collapse).
         var suction: CGFloat
-        /// The pull's stretch (pt), the photo's expansion 0…1.
-        var stretch: CGFloat
+        /// The photo's expansion 0…1.
         var expand: CGFloat
         var isHidden: Bool
         /// The page has action buttons: a collectible's fade is today's taller cover then.
         var hasButtons: Bool
+        /// The page's colour behind the pattern at a y of this view, for a profile colour's overlay.
+        var background: (CGFloat) -> ProfileRGB
     }
 
     private static let ringCount = 5
@@ -65,18 +68,22 @@ final class ProfileHeaderPatternView: UIView {
     private static let firstRingGap: CGFloat = 22.0
     private static let ringDistance: CGFloat = 28.0
     private static let iconSize: CGFloat = 26.0
-    private static let iconAlpha: Float = 0.8
+    private static let iconAlpha: CGFloat = 0.8
+    private static let fadeAlpha: CGFloat = 0.6
     private static let fadeWidth: CGFloat = 380.0
     private static let fadeHeight: CGFloat = 254.0
     private static let collectibleFadeHeight: CGFloat = 327.0
+    /// Where a ring closes in to as the avatar collapses (today's 20 pt).
+    private static let collapsedDistance: CGFloat = 20.0
     /// Today's glow behind the avatar on a profile colour: 300 pt, white at 0.4 falling off as the square of six steps.
     private static let glowSize: CGFloat = 300.0
+    private static let glowAlpha: CGFloat = 0.4
+    private static let glowSteps = 6
 
     private let context: AccountContext
-    /// The radial fade, its mask the icons. Every fade of the pattern's own is this layer's opacity: the view's is the
-    /// chat-to-profile expansion's (`patternViews`).
-    private let contentsLayer: SimpleGradientLayer
-    private let maskLayer: SimpleLayer
+    /// The icons, each tinted (`contentsMultiplyColor`) and faded on its own. Every fade of the pattern's own is this
+    /// layer's opacity: the view's is the chat-to-profile expansion's (`patternViews`).
+    private let contentsLayer: SimpleLayer
     private let glowLayer: SimpleGradientLayer
     private var iconLayers: [SimpleLayer] = []
     /// Each icon's size factor, 0.7…1, in today's order from today's seeded sequence (`LokiRng(123, 0, 0)`).
@@ -94,35 +101,30 @@ final class ProfileHeaderPatternView: UIView {
 
     init(context: AccountContext) {
         self.context = context
-        self.contentsLayer = SimpleGradientLayer()
-        self.contentsLayer.type = .radial
-        self.contentsLayer.startPoint = CGPoint(x: 0.5, y: 0.5)
-        self.contentsLayer.endPoint = CGPoint(x: 1.0, y: 1.0)
-        self.maskLayer = SimpleLayer()
+        self.contentsLayer = SimpleLayer()
         self.glowLayer = SimpleGradientLayer()
         self.glowLayer.type = .radial
         self.glowLayer.startPoint = CGPoint(x: 0.5, y: 0.5)
         self.glowLayer.endPoint = CGPoint(x: 1.0, y: 1.0)
-        let steps = 6
+        let steps = ProfileHeaderPatternView.glowSteps
         self.glowLayer.colors = (0 ..< steps).map { i in
             let step = 1.0 - CGFloat(i) / CGFloat(steps - 1)
-            return UIColor(white: 1.0, alpha: 0.4 * step * step).cgColor
+            return UIColor(white: 1.0, alpha: ProfileHeaderPatternView.glowAlpha * step * step).cgColor
         }
 
         super.init(frame: CGRect())
 
         self.isUserInteractionEnabled = false
-        // The expansion fades this view: per layer, so the overlay keeps blending with the backdrop under it rather
-        // than with a transparent group.
+        // The expansion fades this view: per layer, so the icons keep their colours over the page under them rather than
+        // a transparent group's.
         self.layer.allowsGroupOpacity = false
-        self.contentsLayer.mask = self.maskLayer
         // Today's order: the glow under the pattern.
         self.layer.addSublayer(self.glowLayer)
         self.layer.addSublayer(self.contentsLayer)
 
         for _ in 0 ..< ProfileHeaderPatternView.ringCount * ProfileHeaderPatternView.iconsPerRing {
             let iconLayer = SimpleLayer()
-            self.maskLayer.addSublayer(iconLayer)
+            self.contentsLayer.addSublayer(iconLayer)
             self.iconLayers.append(iconLayer)
         }
     }
@@ -142,17 +144,6 @@ final class ProfileHeaderPatternView: UIView {
         }
         let fileChanged = pattern?.fileId != self.pattern?.fileId
         self.pattern = pattern
-
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        if let color = pattern?.color {
-            self.contentsLayer.compositingFilter = nil
-            self.contentsLayer.colors = [color.withAlphaComponent(0.6).cgColor, color.withAlphaComponent(0.0).cgColor]
-        } else {
-            self.contentsLayer.compositingFilter = "overlayBlendMode"
-            self.contentsLayer.colors = [UIColor(white: 0.0, alpha: 0.6).cgColor, UIColor(white: 0.0, alpha: 0.0).cgColor]
-        }
-        CATransaction.commit()
 
         guard fileChanged else {
             return
@@ -196,8 +187,38 @@ final class ProfileHeaderPatternView: UIView {
         }
         CATransaction.commit()
         if animated, image != nil {
-            self.maskLayer.animateAlpha(from: 0.0, to: 1.0, duration: 0.25)
+            self.contentsLayer.animateAlpha(from: 0.0, to: CGFloat(self.contentsLayer.opacity), duration: 0.25)
         }
+    }
+
+    /// Today's window over the rings (`PeerInfoCoverComponent.patternScaleValueAt`, not reversed): how far a ring at
+    /// `t` (its distance over twice the first's) has closed in at `fraction` of the collapse.
+    private static func closing(fraction: CGFloat, t: CGFloat) -> CGFloat {
+        let windowSize: CGFloat = 0.8
+        let windowPosition = (1.0 - fraction) * -windowSize + fraction * 1.0
+        let windowT = max(0.0, min(windowSize, t - windowPosition)) / windowSize
+        return 1.0 - bezierPoint(0.6, 0.0, 0.4, 1.0, windowT)
+    }
+
+    /// Today's glow at `distance` from its centre: its six stops, linear between them.
+    private static func glow(atDistance distance: CGFloat) -> CGFloat {
+        let radius = ProfileHeaderPatternView.glowSize * 0.5
+        let position = max(0.0, min(1.0, distance / radius)) * CGFloat(ProfileHeaderPatternView.glowSteps - 1)
+        let lower = floor(position)
+        let value: (CGFloat) -> CGFloat = { index in
+            let step = 1.0 - index / CGFloat(ProfileHeaderPatternView.glowSteps - 1)
+            return ProfileHeaderPatternView.glowAlpha * step * step
+        }
+        let upper = min(lower + 1.0, CGFloat(ProfileHeaderPatternView.glowSteps - 1))
+        return value(lower) + (value(upper) - value(lower)) * (position - lower)
+    }
+
+    /// Core Animation's `overlayBlendMode` of black over `base`: 0 below the middle, 2·c − 1 above.
+    private static func blackOverlay(_ base: ProfileRGB) -> ProfileRGB {
+        let channel: (CGFloat) -> CGFloat = { c in
+            return c <= 0.5 ? 0.0 : 2.0 * c - 1.0
+        }
+        return ProfileRGB(r: channel(base.r), g: channel(base.g), b: channel(base.b))
     }
 
     func update(inputs: Inputs) {
@@ -210,51 +231,56 @@ final class ProfileHeaderPatternView: UIView {
         }
 
         let isCollectible = self.pattern?.color != nil
-        let fadeSize = CGSize(width: ProfileHeaderPatternView.fadeWidth, height: isCollectible && inputs.hasButtons ? ProfileHeaderPatternView.collectibleFadeHeight : ProfileHeaderPatternView.fadeHeight)
-        let fadeFrame = CGRect(x: inputs.center.x - fadeSize.width * 0.5, y: inputs.center.y - fadeSize.height * 0.5, width: fadeSize.width, height: fadeSize.height)
-        self.contentsLayer.frame = fadeFrame
-        self.maskLayer.frame = CGRect(origin: CGPoint(), size: fadeSize)
-        let localCenter = CGPoint(x: fadeSize.width * 0.5, y: fadeSize.height * 0.5)
+        let hasGlow = self.pattern?.hasGlow ?? false
+        let fadeHalf = CGSize(width: ProfileHeaderPatternView.fadeWidth * 0.5, height: (isCollectible && inputs.hasButtons ? ProfileHeaderPatternView.collectibleFadeHeight : ProfileHeaderPatternView.fadeHeight) * 0.5)
+        self.contentsLayer.frame = self.bounds
 
         let glowSide = ProfileHeaderPatternView.glowSize
         self.glowLayer.frame = CGRect(x: inputs.center.x - glowSide * 0.5, y: inputs.center.y - glowSide * 0.5, width: glowSide, height: glowSide)
+        let shown: CGFloat = (1.0 - C.smooth(C.ramp(inputs.expand, 0.0, 0.3))) * (inputs.isHidden ? 0.0 : 1.0)
+        // Today's: the glow leaves with the title's collapse.
+        let glowAlpha = hasGlow ? shown * (1.0 - max(0.0, min(1.0, inputs.suction))) : 0.0
 
-        let firstDistance = inputs.restRadius + ProfileHeaderPatternView.firstRingGap
-        // The avatar's growth in a pull carries the rings out with its edge, and the pull spreads them, outer ones more.
-        let grow = max(inputs.radius - inputs.restRadius, 0.0)
-        let stretch = max(inputs.stretch, 0.0)
-        // The photo sends them out as it opens.
-        let scatter = C.smooth(C.ramp(inputs.expand, 0.0, 0.5))
+        // Today's rings on the avatar as it is now: its radius sets the first ring, the collapse closes them in.
+        let firstDistance = inputs.radius + ProfileHeaderPatternView.firstRingGap
+        let fraction = max(0.0, min(1.0, inputs.suction)) * 1.6
         let span = CGFloat.pi * 2.0 / CGFloat(ProfileHeaderPatternView.iconsPerRing)
+        let tint = self.pattern?.color.map { $0.cgColor }
 
         var index = 0
         for ring in 0 ..< ProfileHeaderPatternView.ringCount {
-            let r = CGFloat(ring)
-            // Drawn in with the avatar, the inner ring first (it is done at 0.55 of the suction, the outer at 0.83).
-            let e = C.smooth(C.ramp(inputs.suction, 0.07 * r, 0.55 + 0.07 * r))
-            let ringAlpha = 1.0 - C.smooth(C.ramp(e, 0.55, 1.0))
+            let baseDistance = firstDistance + CGFloat(ring) * ProfileHeaderPatternView.ringDistance
+            let closed = ProfileHeaderPatternView.closing(fraction: fraction, t: max(0.0, min(1.0, baseDistance / (firstDistance * 2.0))))
+            let distance = baseDistance * (1.0 - closed) + ProfileHeaderPatternView.collapsedDistance * closed
             for i in 0 ..< ProfileHeaderPatternView.iconsPerRing {
                 var angle = -CGFloat.pi * 0.5 + CGFloat(i) * span
                 if ring % 2 != 0 {
                     angle += span * 0.5
                 }
-                // A spiral into the avatar, each side its own way (as the drops are drawn in).
-                angle += 1.2 * e * e * (cos(angle) < 0.0 ? -1.0 : 1.0)
-                var distance = firstDistance + r * ProfileHeaderPatternView.ringDistance + grow + stretch * (0.25 + 0.1 * r) + scatter * (90.0 + 30.0 * r)
-                distance *= 1.0 - e
-                let position = CGPoint(x: localCenter.x + cos(angle) * distance, y: localCenter.y + sin(angle) * distance)
-                let side = floor(ProfileHeaderPatternView.iconSize * ProfileHeaderPatternView.iconScales[index]) * (1.0 - 0.5 * e)
+                let offset = CGPoint(x: cos(angle) * distance, y: sin(angle) * distance)
+                let position = CGPoint(x: inputs.center.x + offset.x, y: inputs.center.y + offset.y)
+                let side = floor(ProfileHeaderPatternView.iconSize * ProfileHeaderPatternView.iconScales[index])
+                // The cover's radial fade where the icon is: 0.6 at the avatar's centre to 0 at the ellipse.
+                let reach = sqrt(pow(offset.x / fadeHalf.width, 2.0) + pow(offset.y / fadeHalf.height, 2.0))
+                let alpha = ProfileHeaderPatternView.iconAlpha * ProfileHeaderPatternView.fadeAlpha * max(0.0, 1.0 - reach) * (1.0 - closed)
+
                 let iconLayer = self.iconLayers[index]
                 iconLayer.bounds = CGRect(origin: CGPoint(), size: CGSize(width: side, height: side))
                 iconLayer.position = position
-                iconLayer.opacity = ProfileHeaderPatternView.iconAlpha * Float(ringAlpha)
+                if let tint {
+                    iconLayer.layerTintColor = tint
+                } else {
+                    // Today's black overlay of the gradient and the glow under the icon.
+                    let base = inputs.background(position.y)
+                    let glow = glowAlpha * ProfileHeaderPatternView.glow(atDistance: sqrt(offset.x * offset.x + offset.y * offset.y))
+                    let lit = ProfileRGB.mix(base, .white, glow)
+                    iconLayer.layerTintColor = UIColor(ProfileHeaderPatternView.blackOverlay(lit)).cgColor
+                }
+                iconLayer.opacity = Float(alpha)
                 index += 1
             }
         }
 
-        let shown: CGFloat = (1.0 - C.smooth(C.ramp(inputs.expand, 0.0, 0.3))) * (inputs.isHidden ? 0.0 : 1.0)
-        // The glow leaves with the avatar's first half of the suction (today's: with the title's collapse).
-        let glowAlpha = (self.pattern?.hasGlow ?? false) ? shown * (1.0 - C.smooth(C.ramp(inputs.suction, 0.0, 0.5))) : 0.0
         let isShown = !inputs.isHidden
         let previousOpacity = self.contentsLayer.presentation()?.opacity ?? self.contentsLayer.opacity
         let previousGlowOpacity = self.glowLayer.presentation()?.opacity ?? self.glowLayer.opacity

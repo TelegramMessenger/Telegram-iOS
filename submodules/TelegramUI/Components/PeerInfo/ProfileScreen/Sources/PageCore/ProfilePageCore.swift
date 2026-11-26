@@ -116,6 +116,23 @@ final class ProfilePageCore {
     /// tab strip and the header; it moves with the scroll so it stays at the screen's top.
     let pocketView = EdgeEffectView()
     var pocketHeight: CGFloat = 0.0
+    /// The header's colours over a standard page (`ProfileColorExtent.header`), made by the first coloured header and
+    /// kept; whether it shows now (the reveal of a chat tab's wallpaper fades it with the backdrop).
+    var headerColorView: ProfileHeaderColorView?
+    var isHeaderColorShown = false
+    /// The same profile's colours and their edge, while it is coloured in its header only: the pattern's overlay and the
+    /// bar's colour as they scroll away.
+    var headerColorGradient: ProfileGradient?
+    var headerColorFade: ProfileHeaderColorFade?
+    /// The pocket's colour while the header keeps its colours: the profile's top colour, opaque, over the pocket's page
+    /// colour, as much as the colours are left as the header collapses (`profileHeaderColorPresence`, in
+    /// `applyHeaderMotion`), so the bar's colour leaves with the scroll, never on a timer. In the pocket, so it moves
+    /// and fades with it.
+    let headerColorPocketView = EdgeEffectView()
+    var headerColorPocketColor: UIColor?
+    /// The photo opens into the standard page (a standard profile's, a header-only coloured one's): the header turns
+    /// to the look over it as the photo starts to open or close, in one switch with the colours' fade.
+    var photoOpensIntoStandardPage = false
     /// The scrolls at which the header is collapsed and at which the buttons are hidden too (`profileCollapse`), for
     /// the release's settle; the pin a release without velocity still owes (UIKit ignores a new target then); and the
     /// settle a release decided, which the pan's end starts.
@@ -225,6 +242,9 @@ final class ProfilePageCore {
         self.pocketView.isUserInteractionEnabled = false
         self.pocketView.alpha = 0.0
         self.pageContentView.addSubview(self.pocketView)
+        self.headerColorPocketView.isUserInteractionEnabled = false
+        self.headerColorPocketView.alpha = 0.0
+        self.pocketView.addSubview(self.headerColorPocketView)
         self.wirePage()
         self.wireHeader()
     }

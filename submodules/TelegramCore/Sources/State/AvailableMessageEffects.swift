@@ -216,94 +216,60 @@ func _internal_setCachedAvailableMessageEffects(transaction: Transaction, availa
     }
 }
 
-func managedSynchronizeAvailableMessageEffects(postbox: Postbox, network: Network) -> Signal<Never, NoError> {
-    let poll = Signal<Never, NoError> { subscriber in
-        let signal: Signal<Never, NoError> = _internal_cachedAvailableMessageEffects(postbox: postbox)
-        |> mapToSignal { current in
-            let sourceHash: Int32
-            #if DEBUG
-            sourceHash = 0
-            #else
-            sourceHash = current?.hash ?? 0
-            #endif
-            return (network.request(Api.functions.messages.getAvailableEffects(hash: sourceHash))
-            |> map(Optional.init)
-            |> `catch` { _ -> Signal<Api.messages.AvailableEffects?, NoError> in
-                return .single(nil)
-            }
-            |> mapToSignal { result -> Signal<Never, NoError> in
-                return postbox.transaction { transaction -> Signal<Never, NoError> in
-                    guard let result = result else {
-                        return .complete()
-                    }
-                    switch result {
-                    case let .availableEffects(availableEffectsData):
-                        let (hash, effects, documents) = (availableEffectsData.hash, availableEffectsData.effects, availableEffectsData.documents)
-                        var files: [Int64: TelegramMediaFile] = [:]
-                        for document in documents {
-                            if let file = telegramMediaFileFromApiDocument(document, altDocuments: []) {
-                                files[file.fileId.id] = file
-                            }
-                        }
-                        
-                        var parsedEffects: [AvailableMessageEffects.MessageEffect] = []
-                        for effect in effects {
-                            if let parsedEffect = AvailableMessageEffects.MessageEffect(apiMessageEffect: effect, files: files) {
-                                parsedEffects.append(parsedEffect)
-                            }
-                        }
-                        _internal_setCachedAvailableMessageEffects(transaction: transaction, availableMessageEffects: AvailableMessageEffects(
-                            hash: hash,
-                            messageEffects: parsedEffects
-                        ))
-                    case .availableEffectsNotModified:
-                        break
-                    }
-                    
-                    /*var signals: [Signal<Never, NoError>] = []
-                    
-                    if let availableMessageEffects = _internal_cachedAvailableMessageEffects(transaction: transaction) {
-                        var resources: [MediaResource] = []
-                        
-                        for messageEffect in availableMessageEffects.messageEffects {
-                            if let staticIcon = messageEffect.staticIcon {
-                                resources.append(staticIcon.resource)
-                            }
-                            if messageEffect.effectSticker.isPremiumSticker {
-                                if let effectFile = messageEffect.effectSticker.videoThumbnails.first {
-                                    resources.append(effectFile.resource)
-                                }
-                            } else {
-                                if let effectAnimation = messageEffect.effectAnimation {
-                                    resources.append(effectAnimation.resource)
-                                }
-                            }
-                        }
-                        
-                        for resource in resources {
-                            signals.append(
-                                fetchedMediaResource(mediaBox: postbox.mediaBox, userLocation: .other, userContentType: .other, reference: .standalone(resource: resource))
-                                |> ignoreValues
-                                |> `catch` { _ -> Signal<Never, NoError> in
-                                    return .complete()
-                                }
-                            )
-                        }
-                    }
-                    
-                    return combineLatest(signals)
-                    |> ignoreValues*/
-                    
-                    return .complete()
-                }
-                |> switchToLatest
-            })
-        }
-                
-        return signal.start(completed: {
-            subscriber.putCompletion()
-        })
+/// One refresh of the available message effects (launch sync time, Part 4b): `messages.getAvailableEffects` with the
+/// stored hash when `sendsHash` (a debug build asks with 0, as the loop always did), the answer stored, then the outcome;
+/// an error stores nothing.
+func synchronizeMessageEffectsOnce(postbox: Postbox, network: Network, sendsHash: Bool) -> Signal<RefreshOutcome, NoError> {
+    return _internal_cachedAvailableMessageEffects(postbox: postbox)
+    |> mapToSignal { current -> Signal<RefreshAnswer<Api.messages.AvailableEffects>, NoError> in
+        let sourceHash: Int32
+        #if DEBUG
+        sourceHash = 0
+        #else
+        sourceHash = sendsHash ? (current?.hash ?? 0) : 0
+        #endif
+        return refreshAnswer(network.request(Api.functions.messages.getAvailableEffects(hash: sourceHash)))
     }
+    |> mapToSignal { answer -> Signal<RefreshOutcome, NoError> in
+        let result: Api.messages.AvailableEffects
+        switch answer {
+        case let .error(error):
+            return .single(refreshOutcome(failure: error))
+        case let .value(value):
+            result = value
+        }
+        return postbox.transaction { transaction -> RefreshOutcome in
+            switch result {
+            case let .availableEffects(availableEffectsData):
+                let (hash, effects, documents) = (availableEffectsData.hash, availableEffectsData.effects, availableEffectsData.documents)
+                var files: [Int64: TelegramMediaFile] = [:]
+                for document in documents {
+                    if let file = telegramMediaFileFromApiDocument(document, altDocuments: []) {
+                        files[file.fileId.id] = file
+                    }
+                }
+                
+                var parsedEffects: [AvailableMessageEffects.MessageEffect] = []
+                for effect in effects {
+                    if let parsedEffect = AvailableMessageEffects.MessageEffect(apiMessageEffect: effect, files: files) {
+                        parsedEffects.append(parsedEffect)
+                    }
+                }
+                _internal_setCachedAvailableMessageEffects(transaction: transaction, availableMessageEffects: AvailableMessageEffects(
+                    hash: hash,
+                    messageEffects: parsedEffects
+                ))
+            case .availableEffectsNotModified:
+                break
+            }
+            return .answered(nextMillis: nil)
+        }
+    }
+}
+
+func managedSynchronizeAvailableMessageEffects(postbox: Postbox, network: Network) -> Signal<Never, NoError> {
+    let poll = synchronizeMessageEffectsOnce(postbox: postbox, network: network, sendsHash: true)
+    |> ignoreValues
     
     return (
     	poll

@@ -1,11 +1,12 @@
 import Foundation
 import ChatInputDictationEngine
 
-/// The line shown while a dictation's or a message's speech models download
-/// (`docs/superpowers/specs/2026-11-16-tinyasr-server-models-design.md`, decision 2): "Downloading… 40%", where the
-/// words will appear. Values only.
+/// The line shown while a dictation's speech models download
+/// (`docs/superpowers/specs/2026-11-16-tinyasr-server-models-design.md`, decision 2): "Downloading models… 40%" (the
+/// user, 2026-11-26: tinylid and the VAD, and a language's pack alike; "Downloading… 40%" before), where the words will
+/// appear. Values only.
 public enum ChatInputDictationDownloadText {
-    /// `format`: the localized string with the percent put in (`strings.Chat_Dictation_Downloading($0).string`). The
+    /// `format`: the localized string with the percent put in (`strings.Chat_Dictation_DownloadingModels($0).string`). The
     /// percent is whole, floored, within 0...100.
     public static func text(progress: Double, format: (String) -> String) -> String {
         let percent = Int((min(max(progress, 0.0), 1.0) * 100.0).rounded(.down))

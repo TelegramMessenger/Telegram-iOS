@@ -16,8 +16,7 @@ final class MessageTranscriberTests: XCTestCase {
 
     /// `prepare`: what a step's models answer (the app downloads them); all present unless given. The default route's
     /// candidates are en, ru.
-    /// `cancelAfter`: the job is cancelled that many seconds in. `timeout`: how long the test waits for the outcome.
-    private func transcribe(_ samples: [Float], store: DictationModelStore? = nil, cancelAfterFirstUpdate: Bool = false, cancelAfter: Double? = nil, configure: (inout MessageTranscriber.Configuration) -> Void = { _ in }, prepare: ((MessageTranscriber.Need, (Double) -> Void) -> Bool)? = nil, analyzer: MessageTranscriber.Analyzer? = nil, timeout: Double = 120.0) -> Run {
+    private func transcribe(_ samples: [Float], store: DictationModelStore? = nil, cancelAfterFirstUpdate: Bool = false, configure: (inout MessageTranscriber.Configuration) -> Void = { _ in }, prepare: ((MessageTranscriber.Need, (Double) -> Void) -> Bool)? = nil) -> Run {
         let queue = DispatchQueue(label: "MessageTranscriberTests")
         var run = Run()
         let needsLock = NSLock()
@@ -32,7 +31,7 @@ final class MessageTranscriberTests: XCTestCase {
             needs.append(need)
             needsLock.unlock()
             return prepare?(need, progress) ?? true
-        }, configuration: configuration, analyzer: analyzer, log: { line in
+        }, configuration: configuration, log: { line in
             queue.async {
                 run.logs.append(line)
             }
@@ -50,12 +49,7 @@ final class MessageTranscriberTests: XCTestCase {
             run.outcome = outcome
             done.fulfill()
         })
-        if let cancelAfter {
-            DispatchQueue.global().asyncAfter(deadline: .now() + cancelAfter) {
-                transcriber.cancel()
-            }
-        }
-        self.wait(for: [done], timeout: timeout)
+        self.wait(for: [done], timeout: 120.0)
         needsLock.lock()
         let asked = needs
         needsLock.unlock()
@@ -110,6 +104,31 @@ final class MessageTranscriberTests: XCTestCase {
         let samples = try XCTUnwrap(MessageAudioDecoder.decode(url: url))
         XCTAssertEqual(Double(samples.count), 16000.0, accuracy: 800.0)
         XCTAssertEqual(TestResources.rmsDecibels(samples), -9.03, accuracy: 3.0)
+    }
+
+    /// A long message decodes into one buffer sized from the file's length up front, not one that doubles as it grows
+    /// (a 20-minute message is 73 MB of samples; growing, up to twice that sat in memory at once). 13 s: the converter's
+    /// pieces (about 20,000 samples) make a doubled buffer overshoot there.
+    func testTheDecoderSizesItsBufferFromTheFile() throws {
+        let url = MessageTranscriberTests.temporaryURL("long.wav")
+        defer { try? FileManager.default.removeItem(at: url) }
+        do {
+            // Written and closed (the file is finished when it goes) before it is read.
+            let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 48000.0, channels: 1))
+            let file = try AVAudioFile(forWriting: url, settings: [AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 48000.0, AVNumberOfChannelsKey: 1, AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false], commonFormat: .pcmFormatFloat32, interleaved: false)
+            let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 48000 * 13))
+            buffer.frameLength = 48000 * 13
+            let data = try XCTUnwrap(buffer.floatChannelData?[0])
+            for i in 0 ..< 48000 * 13 {
+                data[i] = 0.5 * sin(2.0 * Float.pi * 440.0 * Float(i) / 48000.0)
+            }
+            try file.write(from: buffer)
+        }
+        let samples = try XCTUnwrap(MessageAudioDecoder.decode(url: url))
+        XCTAssertEqual(Double(samples.count), 208000.0, accuracy: 2080.0)
+        // The reserve is the file's length and one converter piece for the tail (about 20,000 samples), not a doubling
+        // (327,672 here before).
+        XCTAssertLessThan(samples.capacity, samples.count + 32000, "capacity \(samples.capacity) for \(samples.count)")
     }
 
     func testDecoderFailsOnAFileThatIsNotAudio() throws {
@@ -172,10 +191,10 @@ final class MessageTranscriberTests: XCTestCase {
         XCTAssertEqual(run.updates, [])
     }
 
-    /// A language outside tinylid v12's 15 comes out as `other`, which is never a pack language.
+    /// Arabic, which no pack of these five writes: tinylid `dc720ee` names it (v12 heard `other`).
     func testArabicMessageGoesToTheServer() {
         let run = self.transcribe(TestResources.clip("ar.wav"))
-        XCTAssertEqual(run.outcome, .server(.otherLanguage("other")), "\(run.logs)")
+        XCTAssertEqual(run.outcome, .server(.otherLanguage("ar")), "\(run.logs)")
         XCTAssertEqual(run.updates, [])
     }
 
@@ -191,16 +210,17 @@ final class MessageTranscriberTests: XCTestCase {
         var count = 0
     }
 
-    /// tinylid unsure between ru and uk: both go to tinyasr, which keeps the surest.
+    /// tinylid unsure between ru and uk: `routeAmong`'s pack with its most likely language alone, ru, goes to tinyasr (one
+    /// language per tinyasr file since 2026-11-24; before, both, and tinyasr kept the surest).
     func testUnsureUsesRouteAmong() {
         let run = self.transcribe(TestResources.clip("ru.wav"), configure: { configuration in
             configuration.identify = { _ in ["ru": 0.45, "uk": 0.40, "en": 0.05] }
         })
-        XCTAssertTrue(run.logs.contains(where: { $0.contains("route en-ru-uk [ru,uk]") }), "\(run.logs)")
+        XCTAssertTrue(run.logs.contains(where: { $0.contains("route en-ru-uk [ru]") }), "\(run.logs)")
         guard case let .transcribed(language, text, _)? = run.outcome else {
             return XCTFail("\(String(describing: run.outcome)) \(run.logs)")
         }
-        XCTAssertTrue(["ru", "uk"].contains(language), language)
+        XCTAssertEqual(language, "ru")
         XCTAssertGreaterThanOrEqual(MessageTranscriberTests.share(text, 0x0400 ... 0x04FF), 0.8, text)
     }
 
@@ -215,12 +235,23 @@ final class MessageTranscriberTests: XCTestCase {
         XCTAssertEqual(other.outcome, .server(.otherLanguage("other")), "\(other.logs)")
     }
 
-    /// Review I3: `other` on top goes to the server even when another language passes routeAmong's 0.10.
-    func testOtherOnTopGoesToTheServer() {
+    /// The guide of 2026-11-24, §8.3, replacing review I3 (made under the 2026-11-17 guide: `other` on top was unknown at
+    /// any share): `other` on top is an unknown language only at 0.60; under it the verdict is unsure, and `routeAmong`
+    /// takes the most likely language a model has.
+    func testOtherOnTopUnderTheBarIsUnsure() {
         let run = self.transcribe(TestResources.clip("ru.wav"), configure: { configuration in
             configuration.identify = { _ in ["other": 0.55, "fa": 0.20, "ru": 0.25] }
         })
-        XCTAssertEqual(run.outcome, .server(.otherLanguage("other")), "\(run.logs)")
+        guard case let .transcribed(language, text, _)? = run.outcome else {
+            XCTFail("\(String(describing: run.outcome)) \(run.logs)")
+            return
+        }
+        XCTAssertEqual(language, "ru")
+        XCTAssertFalse(text.isEmpty)
+        let sure = self.transcribe(TestResources.clip("ru.wav"), configure: { configuration in
+            configuration.identify = { _ in ["other": 0.65, "ru": 0.35] }
+        })
+        XCTAssertEqual(sure.outcome, .server(.otherLanguage("other")), "\(sure.logs)")
     }
 
     /// Under 0.5 s of speech there is no verdict: the default route (the first candidate a pack has, alone).
@@ -304,238 +335,55 @@ final class MessageTranscriberTests: XCTestCase {
         XCTAssertEqual(run.outcome, .server(.noModel))
     }
 
-    // MARK: - SpeechAnalyzer forced (the user, 2026-11-18)
+    // MARK: - The route
 
     private let enru = TinyASRPack(name: "en-ru-uk", languages: ["en", "ru", "uk"])
     private let esitpt = TinyASRPack(name: "en-es-it-pt", languages: ["es", "it", "pt"])
 
-    private func decide(_ scores: [String: Double]?, speech: Double = 5.0, analyzer: SpeechAnalyzerLanguages?) -> MessageTranscriber.Route {
+    private func decide(_ scores: [String: Double]?, speech: Double = 5.0) -> MessageTranscriber.Route {
         let routing = SpeechRouting(packs: [self.enru, self.esitpt], downloaded: [], candidates: ["en", "ru"], systemLanguages: [], siblingRule: false)
-        return MessageTranscriber.decide(scores: scores, speechSeconds: speech, routing: routing, speechAnalyzer: analyzer, sureBar: 0.60)
+        return MessageTranscriber.decide(scores: scores, speechSeconds: speech, routing: routing, sureBar: 0.60)
     }
 
-    /// The flag off: as before.
-    func testTheRouteWithoutSpeechAnalyzer() {
-        XCTAssertEqual(self.decide(["ru": 0.9, "en": 0.1], analyzer: nil), MessageTranscriber.Route(route: .pack(self.enru, languages: ["ru"]), usual: .pack(self.enru, languages: ["ru"]), server: nil, install: nil))
-        XCTAssertEqual(self.decide(["de": 0.9, "en": 0.1], analyzer: nil), MessageTranscriber.Route(route: nil, usual: nil, server: .otherLanguage("de"), install: nil))
-        XCTAssertEqual(self.decide(["other": 0.9, "en": 0.1], analyzer: nil), MessageTranscriber.Route(route: nil, usual: nil, server: .otherLanguage("other"), install: nil))
-        XCTAssertEqual(self.decide(nil, analyzer: nil), MessageTranscriber.Route(route: .pack(self.enru, languages: ["en"]), usual: .pack(self.enru, languages: ["en"]), server: nil, install: nil))
+    /// Sure → `routeFor`; unsure → `routeAmong` (its pack's most likely language alone since 2026-11-24); no verdict →
+    /// the default route; `other` on top, or a language no pack writes → the server.
+    func testTheRoute() {
+        XCTAssertEqual(self.decide(["ru": 0.9, "en": 0.1]), MessageTranscriber.Route(route: .pack(self.enru, languages: ["ru"]), server: nil))
+        XCTAssertEqual(self.decide(["ru": 0.45, "uk": 0.40, "en": 0.15]), MessageTranscriber.Route(route: .pack(self.enru, languages: ["ru"]), server: nil))
+        XCTAssertEqual(self.decide(["de": 0.9, "en": 0.1]), MessageTranscriber.Route(route: nil, server: .otherLanguage("de")))
+        XCTAssertEqual(self.decide(["other": 0.9, "en": 0.1]), MessageTranscriber.Route(route: nil, server: .otherLanguage("other")))
+        XCTAssertEqual(self.decide(nil), MessageTranscriber.Route(route: .pack(self.enru, languages: ["en"]), server: nil))
     }
 
-    /// A sure language with Apple's model installed: SpeechAnalyzer, even where a pack writes it; the pack (or the
-    /// server) should Apple write nothing.
-    func testASureInstalledLanguageGoesToSpeechAnalyzer() {
-        let analyzer = SpeechAnalyzerLanguages(supported: ["ru", "de"], installed: ["ru", "de"])
-        XCTAssertEqual(self.decide(["ru": 0.9, "en": 0.1], analyzer: analyzer), MessageTranscriber.Route(route: .system("ru"), usual: .pack(self.enru, languages: ["ru"]), server: nil, install: nil))
-        XCTAssertEqual(self.decide(["de": 0.9, "en": 0.1], analyzer: analyzer), MessageTranscriber.Route(route: .system("de"), usual: nil, server: .otherLanguage("de"), install: nil))
+    /// The guide of 2026-11-24, §8.3: a message is someone else's speech, so its routing has no candidates (never the
+    /// keyboard's; the server's chat languages aren't asked, as on Android): with no verdict it starts on the first
+    /// downloaded model, else the first listed, in its first language.
+    func testAMessageStartsOnTheFirstDownloadedModel() {
+        let downloaded = MessageTranscriber.routing(packs: [self.enru, self.esitpt], downloaded: [self.esitpt])
+        XCTAssertEqual(downloaded.candidates, [])
+        XCTAssertFalse(downloaded.siblingRule)
+        XCTAssertEqual(MessageTranscriber.decide(scores: nil, speechSeconds: 5.0, routing: downloaded, sureBar: 0.60), MessageTranscriber.Route(route: .pack(self.esitpt, languages: ["es"]), server: nil))
+        let none = MessageTranscriber.routing(packs: [self.enru, self.esitpt], downloaded: [])
+        XCTAssertEqual(MessageTranscriber.decide(scores: nil, speechSeconds: 5.0, routing: none, sureBar: 0.60), MessageTranscriber.Route(route: .pack(self.enru, languages: ["en"]), server: nil))
     }
 
-    /// Apple's model not installed: the install is asked for, and the message goes the usual way.
-    func testASureLanguageNotInstalledAsksForItsModelAndGoesTheUsualWay() {
-        let analyzer = SpeechAnalyzerLanguages(supported: ["ru", "de"], installed: [])
-        XCTAssertEqual(self.decide(["ru": 0.9, "en": 0.1], analyzer: analyzer), MessageTranscriber.Route(route: .pack(self.enru, languages: ["ru"]), usual: .pack(self.enru, languages: ["ru"]), server: nil, install: "ru"))
-        XCTAssertEqual(self.decide(["de": 0.9, "en": 0.1], analyzer: analyzer), MessageTranscriber.Route(route: nil, usual: nil, server: .otherLanguage("de"), install: "de"))
+    /// §8.3: `other` on top is an unknown language only when sure (60%); under that the verdict is unsure (`routeAmong`,
+    /// as any other); `nospeech` on top takes the starting route. Before, `other` on top was unknown at any share.
+    func testOtherUnderTheBarIsUnsure() {
+        // As the app routes a message (no candidates): with en-ru-uk on the device (the review of phase 4, finding 5: the
+        // test's own candidates made it pass).
+        let downloaded = MessageTranscriber.routing(packs: [self.enru, self.esitpt], downloaded: [self.enru])
+        XCTAssertEqual(MessageTranscriber.decide(scores: ["other": 0.45, "ru": 0.35, "en": 0.20], speechSeconds: 5.0, routing: downloaded, sureBar: 0.60), MessageTranscriber.Route(route: .pack(self.enru, languages: ["ru"]), server: nil))
+        XCTAssertEqual(self.decide(["other": 0.65, "ru": 0.35]), MessageTranscriber.Route(route: nil, server: .otherLanguage("other")))
+        XCTAssertEqual(self.decide(["nospeech": 0.70, "ru": 0.30]), MessageTranscriber.Route(route: .pack(self.enru, languages: ["en"]), server: nil))
     }
 
-    /// Apple writes a message only in a language tinylid is sure of: unsure (`routeAmong`), no verdict (the default
-    /// route) and `other` on top go as before, and ask for nothing.
-    func testOnlyASureLanguageGoesToSpeechAnalyzer() {
-        let analyzer = SpeechAnalyzerLanguages(supported: ["ru", "uk", "en"], installed: ["ru", "uk", "en"])
-        XCTAssertEqual(self.decide(["ru": 0.45, "uk": 0.40, "en": 0.15], analyzer: analyzer), MessageTranscriber.Route(route: .pack(self.enru, languages: ["ru", "uk", "en"]), usual: .pack(self.enru, languages: ["ru", "uk", "en"]), server: nil, install: nil))
-        XCTAssertEqual(self.decide(nil, analyzer: analyzer), MessageTranscriber.Route(route: .pack(self.enru, languages: ["en"]), usual: .pack(self.enru, languages: ["en"]), server: nil, install: nil))
-        XCTAssertEqual(self.decide(["other": 0.9, "ru": 0.1], analyzer: analyzer), MessageTranscriber.Route(route: nil, usual: nil, server: .otherLanguage("other"), install: nil))
-    }
-
-    /// The transcriber with SpeechAnalyzer forced (fakes for tinylid and Apple): Apple's text and word times are the
-    /// message's; Apple writing nothing leaves it to the pack; not installed asks for the model and runs the pack.
-    func testSpeechAnalyzerWritesTheMessage() throws {
-        let words = DictationTranscript(finalized: "привет мир", volatile: "", segments: [
-            DictationTranscript.Segment(range: NSRange(location: 0, length: 6), start: 0.2, end: 0.6),
-            DictationTranscript.Segment(range: NSRange(location: 7, length: 3), start: 0.7, end: 1.0)
-        ])
-        let fake = FakeMessageAnalyzer(languages: SpeechAnalyzerLanguages(supported: ["ru"], installed: ["ru"]), result: words)
-        let run = self.transcribe(TestResources.clip("ru.wav"), configure: { configuration in
-            configuration.identify = { _ in ["ru": 0.95, "uk": 0.05] }
-        }, analyzer: fake.value)
-        XCTAssertEqual(run.outcome, .transcribed(language: "ru", text: "привет мир", words: [TinyASRWord(text: "привет", start: 0.2, end: 0.6), TinyASRWord(text: "мир", start: 0.7, end: 1.0)]), "\(run.logs)")
-        XCTAssertEqual(fake.transcribed, ["ru"])
-        XCTAssertEqual(fake.requested, [])
-        // The pack wasn't needed.
-        XCTAssertFalse(run.needs.contains(.recognizer(TestResources.pack("en-ru-uk"))), "\(run.needs)")
-    }
-
-    func testSpeechAnalyzerWritingNothingLeavesTheMessageToThePack() {
-        let fake = FakeMessageAnalyzer(languages: SpeechAnalyzerLanguages(supported: ["ru"], installed: ["ru"]), result: nil)
-        let run = self.transcribe(TestResources.clip("ru.wav"), configure: { configuration in
-            configuration.identify = { _ in ["ru": 0.95, "uk": 0.05] }
-        }, analyzer: fake.value)
-        guard case let .transcribed(language, text, _)? = run.outcome else {
-            return XCTFail("\(String(describing: run.outcome)) \(run.logs)")
-        }
-        XCTAssertEqual(language, "ru")
-        XCTAssertGreaterThan(MessageTranscriberTests.share(text, 0x0400 ... 0x04FF), 0.8, text)
-        XCTAssertEqual(fake.transcribed, ["ru"])
-    }
-
-    func testSpeechAnalyzerNotInstalledAsksForTheModelAndRunsThePack() {
-        let fake = FakeMessageAnalyzer(languages: SpeechAnalyzerLanguages(supported: ["ru"], installed: []), result: nil)
-        let run = self.transcribe(TestResources.clip("ru.wav"), configure: { configuration in
-            configuration.identify = { _ in ["ru": 0.95, "uk": 0.05] }
-        }, analyzer: fake.value)
-        guard case .transcribed? = run.outcome else {
-            return XCTFail("\(String(describing: run.outcome)) \(run.logs)")
-        }
-        XCTAssertEqual(fake.transcribed, [])
-        XCTAssertEqual(fake.requested, ["ru"])
-    }
-
-    // MARK: - The review of Force SpeechAnalyzer (fix pass)
-
-    /// I3: what Apple serves is read only after a sure verdict: an unsure message, one with `other` on top and one with
-    /// too little speech for a verdict never ask SpeechAnalyzer anything.
-    func testWhatAppleServesIsReadOnlyAfterASureVerdict() {
-        let languages = SpeechAnalyzerLanguages(supported: ["ru", "uk", "en"], installed: ["ru", "uk", "en"])
-        let unsure = FakeMessageAnalyzer(languages: languages, result: nil)
-        let _ = self.transcribe(TestResources.clip("ru.wav"), configure: { configuration in
-            configuration.identify = { _ in ["ru": 0.45, "uk": 0.40, "en": 0.15] }
-        }, analyzer: unsure.value)
-        XCTAssertEqual(unsure.reads, 0)
-        let other = FakeMessageAnalyzer(languages: languages, result: nil)
-        let otherRun = self.transcribe(TestResources.clip("ru.wav"), configure: { configuration in
-            configuration.identify = { _ in ["other": 0.9, "ru": 0.1] }
-        }, analyzer: other.value)
-        XCTAssertEqual(otherRun.outcome, .server(.otherLanguage("other")))
-        XCTAssertEqual(other.reads, 0)
-        let short = FakeMessageAnalyzer(languages: languages, result: nil)
-        let tone = (0 ..< 960).map { Float(0.2 * sin(Double($0) * 2.0 * Double.pi * 440.0 / 16000.0)) }
-        let _ = self.transcribe(tone + [Float](repeating: 0.0, count: 32000), analyzer: short.value)
-        XCTAssertEqual(short.reads, 0)
-        let sure = FakeMessageAnalyzer(languages: languages, result: nil)
-        let _ = self.transcribe(TestResources.clip("ru.wav"), configure: { configuration in
-            configuration.identify = { _ in ["ru": 0.95, "uk": 0.05] }
-        }, analyzer: sure.value)
-        XCTAssertEqual(sure.reads, 1)
-    }
-
-    /// I3: a read that never answers is given up on at `analyzerReadTimeout`: the message goes as with the flag off (its
-    /// pack), and Apple writes nothing.
-    func testAReadThatNeverAnswersGoesTheUsualWay() {
-        let fake = FakeMessageAnalyzer(languages: SpeechAnalyzerLanguages(supported: ["ru"], installed: ["ru"]), result: nil, answersLanguages: false)
-        let run = self.transcribe(TestResources.clip("ru.wav"), configure: { configuration in
-            configuration.identify = { _ in ["ru": 0.95, "uk": 0.05] }
-            configuration.analyzerReadTimeout = 0.3
-        }, analyzer: fake.value, timeout: 20.0)
-        guard case let .transcribed(language, text, _)? = run.outcome else {
-            return XCTFail("\(String(describing: run.outcome)) \(run.logs)")
-        }
-        XCTAssertEqual(language, "ru")
-        XCTAssertGreaterThan(MessageTranscriberTests.share(text, 0x0400 ... 0x04FF), 0.8, text)
-        XCTAssertEqual(fake.reads, 1)
-        XCTAssertEqual(fake.transcribed, [])
-        XCTAssertTrue(run.logs.contains(where: { $0.contains("not read in 0.3 s") }), "\(run.logs)")
-    }
-
-    /// I3: the job cancelled while the read is out ends at once.
-    func testACancelDuringTheReadEndsTheJob() {
-        let fake = FakeMessageAnalyzer(languages: SpeechAnalyzerLanguages(supported: ["ru"], installed: ["ru"]), result: nil, answersLanguages: false)
-        let start = CFAbsoluteTimeGetCurrent()
-        let run = self.transcribe(TestResources.clip("ru.wav"), cancelAfter: 0.3, configure: { configuration in
-            configuration.identify = { _ in ["ru": 0.95, "uk": 0.05] }
-            configuration.analyzerReadTimeout = 10.0
-        }, analyzer: fake.value, timeout: 20.0)
-        XCTAssertEqual(run.outcome, .cancelled)
-        XCTAssertLessThan(CFAbsoluteTimeGetCurrent() - start, 5.0)
-    }
-
-    /// M5: the job cancelled during Apple's pass: cancelled, not left to the pack.
-    func testACancelDuringApplesPassEndsTheJob() {
-        let fake = FakeMessageAnalyzer(languages: SpeechAnalyzerLanguages(supported: ["ru"], installed: ["ru"]), result: nil, waitsForCancel: true)
-        let run = self.transcribe(TestResources.clip("ru.wav"), cancelAfter: 0.3, configure: { configuration in
-            configuration.identify = { _ in ["ru": 0.95, "uk": 0.05] }
-        }, analyzer: fake.value, timeout: 20.0)
-        XCTAssertEqual(run.outcome, .cancelled)
-        XCTAssertEqual(fake.transcribed, ["ru"])
-        XCTAssertFalse(run.needs.contains(.recognizer(TestResources.pack("en-ru-uk"))), "\(run.needs)")
-    }
-
-    /// M5: a German message (no pack writes German) that Apple, its model installed, writes nothing for goes to the
-    /// server, as without the flag.
-    func testAGermanMessageAppleDoesntWriteGoesToTheServer() {
-        let fake = FakeMessageAnalyzer(languages: SpeechAnalyzerLanguages(supported: ["de"], installed: ["de"]), result: nil)
-        let run = self.transcribe(TestResources.clip("de.wav"), configure: { configuration in
-            configuration.identify = { _ in ["de": 0.9, "en": 0.1] }
-        }, analyzer: fake.value)
-        XCTAssertEqual(run.outcome, .server(.otherLanguage("de")), "\(run.logs)")
-        XCTAssertEqual(fake.transcribed, ["de"])
-        XCTAssertEqual(fake.requested, [])
-    }
-}
-
-/// Apple's SpeechAnalyzer for a message, faked: the languages it says it serves (`answersLanguages` false: the read
-/// never answers), what it writes (nil: nothing; `waitsForCancel`: nothing until the job is cancelled), and what it was
-/// asked. Called on the transcriber's queue.
-private final class FakeMessageAnalyzer: @unchecked Sendable {
-    private let lock = NSLock()
-    private let languages: SpeechAnalyzerLanguages
-    private let result: DictationTranscript?
-    private let answersLanguages: Bool
-    private let waitsForCancel: Bool
-    private var _transcribed: [String] = []
-    private var _requested: [String] = []
-    private var _reads = 0
-
-    init(languages: SpeechAnalyzerLanguages, result: DictationTranscript?, answersLanguages: Bool = true, waitsForCancel: Bool = false) {
-        self.languages = languages
-        self.result = result
-        self.answersLanguages = answersLanguages
-        self.waitsForCancel = waitsForCancel
-    }
-
-    /// How often what it serves was read.
-    var reads: Int {
-        self.lock.lock()
-        defer { self.lock.unlock() }
-        return self._reads
-    }
-
-    var transcribed: [String] {
-        self.lock.lock()
-        defer { self.lock.unlock() }
-        return self._transcribed
-    }
-
-    var requested: [String] {
-        self.lock.lock()
-        defer { self.lock.unlock() }
-        return self._requested
-    }
-
-    var value: MessageTranscriber.Analyzer {
-        return MessageTranscriber.Analyzer(languages: { [self] completion in
-            self.lock.lock()
-            self._reads += 1
-            self.lock.unlock()
-            if self.answersLanguages {
-                let languages = self.languages
-                DispatchQueue.global().async {
-                    completion(languages)
-                }
-            }
-        }, transcribe: { [self] language, _, isCancelled in
-            self.lock.lock()
-            self._transcribed.append(language)
-            self.lock.unlock()
-            if self.waitsForCancel {
-                while !isCancelled() {
-                    usleep(10000)
-                }
-                return nil
-            }
-            return self.result
-        }, requestModel: { [self] language in
-            self.lock.lock()
-            self._requested.append(language)
-            self.lock.unlock()
-        })
+    /// The review of phase 4, finding 5: an unsure verdict with no model of it on the device isn't transcribed (§7.3,
+    /// §8.3), and the reason doesn't name a language a listed model writes ("Russian can't be transcribed on this phone
+    /// yet" was false): an unknown language ("other"). A language no model writes keeps its name.
+    func testAnUnsureVerdictWithNoModelHereIsAnUnknownLanguage() {
+        let routing = MessageTranscriber.routing(packs: [self.enru, self.esitpt], downloaded: [])
+        XCTAssertEqual(MessageTranscriber.decide(scores: ["ru": 0.55, "uk": 0.40, "en": 0.05], speechSeconds: 5.0, routing: routing, sureBar: 0.60), MessageTranscriber.Route(route: nil, server: .otherLanguage("other")))
+        XCTAssertEqual(MessageTranscriber.decide(scores: ["de": 0.50, "en": 0.30, "ru": 0.20], speechSeconds: 5.0, routing: routing, sureBar: 0.60), MessageTranscriber.Route(route: nil, server: .otherLanguage("de")))
     }
 }

@@ -2,6 +2,7 @@ import Foundation
 internal import TelegramApi
 import Postbox
 import SwiftSignalKit
+import MtProtoKit
 
 public final class EmojiSearchCategories: Equatable, Codable {
     public enum Kind: Int64 {
@@ -127,104 +128,108 @@ func _internal_setCachedEmojiSearchCategories(transaction: Transaction, categori
     }
 }
 
-func managedSynchronizeEmojiSearchCategories(postbox: Postbox, network: Network, kind: EmojiSearchCategories.Kind) -> Signal<Never, NoError> {
-    let poll = Signal<Never, NoError> { subscriber in
-        let signal: Signal<Never, NoError> = _internal_cachedEmojiSearchCategories(postbox: postbox, kind: kind)
-        |> mapToSignal { current in
-            let signal: Signal<Api.messages.EmojiGroups, NoError>
-            switch kind {
-            case .emoji:
-                signal = network.request(Api.functions.messages.getEmojiGroups(hash: current?.hash ?? 0))
-                |> `catch` { _ -> Signal<Api.messages.EmojiGroups, NoError> in
-                    return .single(.emojiGroupsNotModified)
-                }
-            case .status:
-                signal = network.request(Api.functions.messages.getEmojiStatusGroups(hash: current?.hash ?? 0))
-                |> `catch` { _ -> Signal<Api.messages.EmojiGroups, NoError> in
-                    return .single(.emojiGroupsNotModified)
-                }
-            case .avatar:
-                signal = network.request(Api.functions.messages.getEmojiProfilePhotoGroups(hash: current?.hash ?? 0))
-                |> `catch` { _ -> Signal<Api.messages.EmojiGroups, NoError> in
-                    return .single(.emojiGroupsNotModified)
-                }
-            case .combinedChatStickers:
-                signal = network.request(Api.functions.messages.getEmojiStickerGroups(hash: current?.hash ?? 0))
-                |> `catch` { _ -> Signal<Api.messages.EmojiGroups, NoError> in
-                    return .single(.emojiGroupsNotModified)
+/// One refresh of an emoji group list (launch sync time, Part 4b): the kind's request with the stored hash when
+/// `sendsHash`, the answer stored, the groups' icon documents resolved (`messages.getCustomEmojiDocuments` for the unknown
+/// ones), then the outcome; the icons' downloads go on in the same signal after it. As the loop always did, an error runs
+/// the same follow-up over the cached groups before it reports the failure.
+func synchronizeEmojiSearchCategoriesOnce(postbox: Postbox, network: Network, kind: EmojiSearchCategories.Kind, sendsHash: Bool) -> Signal<RefreshOutcome, NoError> {
+    return _internal_cachedEmojiSearchCategories(postbox: postbox, kind: kind)
+    |> mapToSignal { current -> Signal<RefreshAnswer<Api.messages.EmojiGroups>, NoError> in
+        let hash = sendsHash ? (current?.hash ?? 0) : 0
+        let signal: Signal<Api.messages.EmojiGroups, MTRpcError>
+        switch kind {
+        case .emoji:
+            signal = network.request(Api.functions.messages.getEmojiGroups(hash: hash))
+        case .status:
+            signal = network.request(Api.functions.messages.getEmojiStatusGroups(hash: hash))
+        case .avatar:
+            signal = network.request(Api.functions.messages.getEmojiProfilePhotoGroups(hash: hash))
+        case .combinedChatStickers:
+            signal = network.request(Api.functions.messages.getEmojiStickerGroups(hash: hash))
+        }
+        return refreshAnswer(signal)
+    }
+    |> mapToSignal { answer -> Signal<RefreshOutcome, NoError> in
+        let result: Api.messages.EmojiGroups
+        let outcome: RefreshOutcome
+        switch answer {
+        case let .error(error):
+            result = .emojiGroupsNotModified
+            outcome = refreshOutcome(failure: error)
+        case let .value(value):
+            result = value
+            outcome = .answered(nextMillis: nil)
+        }
+        return postbox.transaction { transaction -> [Int64] in
+            switch result {
+            case let .emojiGroups(emojiGroupsData):
+                let (hash, groups) = (emojiGroupsData.hash, emojiGroupsData.groups)
+                let categories = EmojiSearchCategories(
+                    hash: hash,
+                    groups: groups.compactMap { item -> EmojiSearchCategories.Group? in
+                        switch item {
+                        case let .emojiGroup(emojiGroupData):
+                            let (title, iconEmojiId, emoticons) = (emojiGroupData.title, emojiGroupData.iconEmojiId, emojiGroupData.emoticons)
+                            return EmojiSearchCategories.Group(
+                                id: iconEmojiId,
+                                title: title,
+                                identifiers: emoticons,
+                                kind: .generic
+                            )
+                        case let .emojiGroupGreeting(emojiGroupGreetingData):
+                            let (title, iconEmojiId, emoticons) = (emojiGroupGreetingData.title, emojiGroupGreetingData.iconEmojiId, emojiGroupGreetingData.emoticons)
+                            return EmojiSearchCategories.Group(
+                                id: iconEmojiId,
+                                title: title,
+                                identifiers: emoticons,
+                                kind: .greeting
+                            )
+                        case let .emojiGroupPremium(emojiGroupPremiumData):
+                            let (title, iconEmojiId) = (emojiGroupPremiumData.title, emojiGroupPremiumData.iconEmojiId)
+                            return EmojiSearchCategories.Group(
+                                id: iconEmojiId,
+                                title: title,
+                                identifiers: [],
+                                kind: .premium
+                            )
+                        }
+                    }
+                )
+                _internal_setCachedEmojiSearchCategories(transaction: transaction, categories: categories, kind: kind)
+            case .emojiGroupsNotModified:
+                break
+            }
+            
+            var fileIds: [Int64] = []
+            if let cached = _internal_cachedEmojiSearchCategories(transaction: transaction, kind: kind) {
+                for group in cached.groups {
+                    fileIds.append(group.id)
                 }
             }
-        
-            return signal
-            |> mapToSignal { result -> Signal<Never, NoError> in
-                return postbox.transaction { transaction -> Signal<Never, NoError> in
-                    switch result {
-                    case let .emojiGroups(emojiGroupsData):
-                        let (hash, groups) = (emojiGroupsData.hash, emojiGroupsData.groups)
-                        let categories = EmojiSearchCategories(
-                            hash: hash,
-                            groups: groups.compactMap { item -> EmojiSearchCategories.Group? in
-                                switch item {
-                                case let .emojiGroup(emojiGroupData):
-                                    let (title, iconEmojiId, emoticons) = (emojiGroupData.title, emojiGroupData.iconEmojiId, emojiGroupData.emoticons)
-                                    return EmojiSearchCategories.Group(
-                                        id: iconEmojiId,
-                                        title: title,
-                                        identifiers: emoticons,
-                                        kind: .generic
-                                    )
-                                case let .emojiGroupGreeting(emojiGroupGreetingData):
-                                    let (title, iconEmojiId, emoticons) = (emojiGroupGreetingData.title, emojiGroupGreetingData.iconEmojiId, emojiGroupGreetingData.emoticons)
-                                    return EmojiSearchCategories.Group(
-                                        id: iconEmojiId,
-                                        title: title,
-                                        identifiers: emoticons,
-                                        kind: .greeting
-                                    )
-                                case let .emojiGroupPremium(emojiGroupPremiumData):
-                                    let (title, iconEmojiId) = (emojiGroupPremiumData.title, emojiGroupPremiumData.iconEmojiId)
-                                    return EmojiSearchCategories.Group(
-                                        id: iconEmojiId,
-                                        title: title,
-                                        identifiers: [],
-                                        kind: .premium
-                                    )
-                                }
-                            }
-                        )
-                        _internal_setCachedEmojiSearchCategories(transaction: transaction, categories: categories, kind: kind)
-                    case .emojiGroupsNotModified:
-                        break
+            return fileIds
+        }
+        |> mapToSignal { fileIds -> Signal<RefreshOutcome, NoError> in
+            return _internal_resolveInlineStickers(postbox: postbox, network: network, fileIds: fileIds)
+            |> mapToSignal { files -> Signal<RefreshOutcome, NoError> in
+                var fetchSignals: Signal<Never, NoError> = .complete()
+                for (_, file) in files {
+                    let signal = fetchedMediaResource(mediaBox: postbox.mediaBox, userLocation: .other, userContentType: .other, reference: .standalone(resource: file.resource))
+                    |> ignoreValues
+                    |> `catch` { _ -> Signal<Never, NoError> in
+                        return .complete()
                     }
-                    
-                    var fileIds: [Int64] = []
-                    if let cached = _internal_cachedEmojiSearchCategories(transaction: transaction, kind: kind) {
-                        for group in cached.groups {
-                            fileIds.append(group.id)
-                        }
-                    }
-                    return _internal_resolveInlineStickers(postbox: postbox, network: network, fileIds: fileIds)
-                    |> mapToSignal { files -> Signal<Never, NoError> in
-                        var fetchSignals: Signal<Never, NoError> = .complete()
-                        for (_, file) in files {
-                            let signal = fetchedMediaResource(mediaBox: postbox.mediaBox, userLocation: .other, userContentType: .other, reference: .standalone(resource: file.resource))
-                            |> ignoreValues
-                            |> `catch` { _ -> Signal<Never, NoError> in
-                                return .complete()
-                            }
-                            fetchSignals = fetchSignals |> then(signal)
-                        }
-                        return fetchSignals
-                    }
+                    fetchSignals = fetchSignals |> then(signal)
                 }
-                |> switchToLatest
+                return .single(outcome)
+                |> then(refreshQuiet(fetchSignals))
             }
         }
-                
-        return signal.start(completed: {
-            subscriber.putCompletion()
-        })
     }
+}
+
+func managedSynchronizeEmojiSearchCategories(postbox: Postbox, network: Network, kind: EmojiSearchCategories.Kind) -> Signal<Never, NoError> {
+    let poll = synchronizeEmojiSearchCategoriesOnce(postbox: postbox, network: network, kind: kind, sendsHash: true)
+    |> ignoreValues
     
     return (
     	poll

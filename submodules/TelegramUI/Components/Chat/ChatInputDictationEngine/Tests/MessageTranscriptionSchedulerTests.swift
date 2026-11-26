@@ -181,14 +181,16 @@ final class MessageTranscriptionSchedulerTests: XCTestCase {
     /// tinyasr.
     func testGateFollowsTheSetting() {
         typealias Gate = LocalMessageTranscriptionGate
-        XCTAssertTrue(Gate.isEnabled(setting: true, killswitchValue: nil, modelsAvailable: true, deviceSupported: true))
-        XCTAssertFalse(Gate.isEnabled(setting: false, killswitchValue: nil, modelsAvailable: true, deviceSupported: true))
-        XCTAssertFalse(Gate.isEnabled(setting: true, killswitchValue: nil, modelsAvailable: false, deviceSupported: true))
-        XCTAssertFalse(Gate.isEnabled(setting: true, killswitchValue: nil, modelsAvailable: true, deviceSupported: false))
-        XCTAssertEqual(Gate.maximumDuration, 300.0)
+        XCTAssertTrue(Gate.isEnabled(setting: true, killswitchValue: nil, speechToTextAllows: true, modelsAvailable: true, deviceSupported: true))
+        XCTAssertFalse(Gate.isEnabled(setting: false, killswitchValue: nil, speechToTextAllows: true, modelsAvailable: true, deviceSupported: true))
+        XCTAssertFalse(Gate.isEnabled(setting: true, killswitchValue: nil, speechToTextAllows: true, modelsAvailable: false, deviceSupported: true))
+        XCTAssertFalse(Gate.isEnabled(setting: true, killswitchValue: nil, speechToTextAllows: true, modelsAvailable: true, deviceSupported: false))
+        // 20 minutes since 2026-11-25 (5 before): about 212 MB over the loaded model at its peak, measured on the Mac
+        // (`MessageMemoryMeasurementTests`); the guide's 82 minutes would be about 650 MB on a 3 GB phone.
+        XCTAssertEqual(Gate.maximumDuration, 1200.0)
     }
 
     func testKillswitchWins() {
-        XCTAssertFalse(LocalMessageTranscriptionGate.isEnabled(setting: true, killswitchValue: true, modelsAvailable: true, deviceSupported: true))
+        XCTAssertFalse(LocalMessageTranscriptionGate.isEnabled(setting: true, killswitchValue: true, speechToTextAllows: true, modelsAvailable: true, deviceSupported: true))
     }
 }

@@ -2602,7 +2602,7 @@ public final class AccountViewTracker {
                 filterPredicate: filterPredicate,
                 count: count,
                 summaryComponents: chatListMessageCounterSummaryComponents,
-                extractCachedData: shouldLoadCanMessagePeer ? extractCachedDataIsPremiumRequiredToMessage : nil,
+                extractCachedData: shouldLoadCanMessagePeer ? extractCachedDataIsPremiumRequiredToMessage : extractCachedDataIsSpam,
                 accountPeerId: shouldLoadCanMessagePeer ? account.peerId : nil
             ))
         } else {
@@ -2618,7 +2618,7 @@ public final class AccountViewTracker {
                 index: index,
                 count: count,
                 summaryComponents: chatListMessageCounterSummaryComponents,
-                extractCachedData: shouldLoadCanMessagePeer ? extractCachedDataIsPremiumRequiredToMessage : nil,
+                extractCachedData: shouldLoadCanMessagePeer ? extractCachedDataIsPremiumRequiredToMessage : extractCachedDataIsSpam,
                 accountPeerId: shouldLoadCanMessagePeer ? account.peerId : nil
             ))
         } else {
@@ -2705,23 +2705,37 @@ public final class AccountViewTracker {
 
 public final class ExtractedChatListItemCachedData: Hashable {
     public let isPremiumRequiredToMessage: Bool
+    /// The server marked the chat as spam (`PeerStatusSettings.Flags.spam`).
+    public let isSpam: Bool
     
-    public init(isPremiumRequiredToMessage: Bool) {
+    public init(isPremiumRequiredToMessage: Bool, isSpam: Bool) {
         self.isPremiumRequiredToMessage = isPremiumRequiredToMessage
+        self.isSpam = isSpam
     }
     
     public static func ==(lhs: ExtractedChatListItemCachedData, rhs: ExtractedChatListItemCachedData) -> Bool {
-        return true
+        // `isPremiumRequiredToMessage` is not compared, as before `isSpam`.
+        return lhs.isSpam == rhs.isSpam
     }
     
     public func hash(into hasher: inout Hasher) {
         hasher.combine(self.isPremiumRequiredToMessage)
+        hasher.combine(self.isSpam)
     }
 }
 
 private func extractCachedDataIsPremiumRequiredToMessage(_ cachedData: CachedPeerData) -> AnyHashable? {
     if let cachedData = cachedData as? CachedUserData {
-        return ExtractedChatListItemCachedData(isPremiumRequiredToMessage: cachedData.flags.contains(.premiumRequired))
+        return ExtractedChatListItemCachedData(isPremiumRequiredToMessage: cachedData.flags.contains(.premiumRequired), isSpam: cachedData.peerStatusSettings?.flags.contains(.spam) ?? false)
+    }
+    return nil
+}
+
+/// The chat lists that do not ask whether Premium is required to message a peer still show the SPAM badge: only the
+/// spam mark is extracted, and only for a marked chat (no value for any other, as before the mark).
+private func extractCachedDataIsSpam(_ cachedData: CachedPeerData) -> AnyHashable? {
+    if let cachedData = cachedData as? CachedUserData, let peerStatusSettings = cachedData.peerStatusSettings, peerStatusSettings.flags.contains(.spam) {
+        return ExtractedChatListItemCachedData(isPremiumRequiredToMessage: false, isSpam: true)
     }
     return nil
 }

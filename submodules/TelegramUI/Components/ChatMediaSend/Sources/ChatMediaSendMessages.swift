@@ -249,12 +249,18 @@ func chatMediaSendGifValues(_ values: MediaEditorValues?, converted: ChatMediaSe
     return base.withUpdatedQualityPreset(.animation).withUpdatedVideoIsMuted(true)
 }
 
-private func chatMediaSendLibraryFileName(_ fileName: String?) -> String {
-    if let fileName, !fileName.isEmpty {
-        return (fileName as NSString).lastPathComponent
-    } else {
+// A library video sent as a video is always re-encoded to MP4, so its name keeps the asset's stem with an ".mp4"
+// extension. The original ".mov" would contradict the content, and the server refuses a self-destructing video named
+// "….mov" (TTL_MEDIA_INVALID, bugs.telegram.org/c/68342).
+func chatMediaSendLibraryFileName(_ fileName: String?) -> String {
+    guard let fileName, !fileName.isEmpty else {
         return "video.mp4"
     }
+    let stem = ((fileName as NSString).lastPathComponent as NSString).deletingPathExtension
+    if stem.isEmpty {
+        return "video.mp4"
+    }
+    return stem + ".mp4"
 }
 
 private func chatMediaSendItemMedia(item: ChatMediaSendItem, forceHd: Bool, storeResourceData: (EngineMediaResource.Id, Data) -> Void) -> (media: EngineRawMedia, stickerFiles: [TelegramMediaFile])? {

@@ -778,7 +778,9 @@ public final class CoreVirtualListView: UIView {
     /// With the first row loaded, the content from its top is treated as at least this tall
     /// (`ListViewImpl.keepMinimalScrollHeightWithTopInset`): a list shorter than that can scroll by the rest and rest
     /// anywhere in it. Read wherever the loaded bottom is (`effectiveMaxY(of:)`: the maximum edge, the underfill
-    /// placements, a held build's slack), so they agree. 0: none.
+    /// placements, a held build's slack), so they agree. 0: none. A host that changes it with the size or the insets hands
+    /// it to that pass (`applyChanges(minimumContentHeight:)`); set here, it re-declares the edges at once, from the
+    /// current geometry.
     public var minimumContentHeight: CGFloat = 0 {
         didSet {
             guard minimumContentHeight != oldValue, !isApplyingChanges, !activeWindow.isEmpty else { return }
@@ -968,9 +970,10 @@ public final class CoreVirtualListView: UIView {
     // That is deliberately the same conflation `scrollViewDidEndDecelerating` has — UIKit fires it on
     // an interrupted deceleration too, and ListViewImpl separates the cases with its own
     // `!scrollView.isTracking` guard (Display/Source/ListView.swift:940). A host wanting "settled, and
-    // the user is not already dragging again" applies the same guard; it can, because
-    // `onWillBeginDragging` is emitted BEFORE the catch (PhysicsScrollEngine.swift:163-167), so its
-    // tracking flag is already true by the time this arrives.
+    // the user is not already dragging again" cannot read that off a drag flag: a touch catches the
+    // flight at touch DELIVERY (`noteTouchDown`), before any drag begins, and other recognizers'
+    // arbitration can hold the drag's begin while the finger stays down. It reads the finger instead
+    // (`PhysicsScrollEngine.isTouchDown`, and `onTouchUp` for the lift), as `ChatListV2ListView` does.
     //
     // A `.stepped` or UIKit deceleration publishes no flight; its end arrives here too, through
     // `engine.onDidEndDecelerating`. A drag released with no momentum produces neither and never reaches
@@ -1407,6 +1410,7 @@ public final class CoreVirtualListView: UIView {
                       compensatesInsetChange: Bool = true,
                       absorbsEdgeChangeIntoOverscroll: Bool = false,
                       animatesInsertions: Bool = true,
+                      minimumContentHeight newMinimumContentHeight: CGFloat? = nil,
                       transition: CoreListTransition) {
         let animationDuration = transition.duration
         if isApplyingChanges {
@@ -1420,11 +1424,25 @@ public final class CoreVirtualListView: UIView {
                                    compensatesInsetChange: compensatesInsetChange,
                                    absorbsEdgeChangeIntoOverscroll: absorbsEdgeChangeIntoOverscroll,
                                    animatesInsertions: animatesInsertions,
+                                   minimumContentHeight: newMinimumContentHeight,
                                    transition: transition)
             }
             return
         }
+        if let newMinimumContentHeight, newMinimumContentHeight != minimumContentHeight, newItems == nil, newSize == nil,
+           newInsets == nil, scrollTo == nil, additionalScrollDistance == 0.0, dirtyIndices.isEmpty, !attachmentsAreDirty {
+            // Only the minimum changes: the setter declares its edges at once, from the current geometry, which no pass
+            // is about to change.
+            minimumContentHeight = newMinimumContentHeight
+            return
+        }
         isApplyingChanges = true
+        if let newMinimumContentHeight {
+            // Inside the pass, where the setter declares nothing (`isApplyingChanges`): the edges this pass declares read
+            // the minimum with the pass's own size and insets. Set through the property just before a pass that changes
+            // them, the setter first declared edges mixing the new minimum with the old viewport.
+            minimumContentHeight = newMinimumContentHeight
+        }
         // BEFORE anything this pass writes: the transaction's first writer records the bases the render
         // tree was committed against, and this pass samples each animating row's rendered contribution
         // against them. That is the one form that stays right after a pass or rebalance earlier in the

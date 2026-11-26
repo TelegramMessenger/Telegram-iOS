@@ -423,6 +423,12 @@ public extension TelegramEngine {
             return _internal_dismissPeerStatusOptions(account: self.account, peerId: peerId)
         }
 
+        /// "Not Spam" on a chat the server marked as spam: moves it to the main list, resets its notification
+        /// settings and clears the mark.
+        public func reportPeerNotSpam(peerId: PeerId) -> Signal<Never, NoError> {
+            return _internal_reportPeerNotSpam(account: self.account, peerId: peerId)
+        }
+
         public func reportRepliesMessage(messageId: MessageId, deleteMessage: Bool, deleteHistory: Bool, reportSpam: Bool) -> Signal<Never, NoError> {
             return _internal_reportRepliesMessage(account: self.account, messageId: messageId, deleteMessage: deleteMessage, deleteHistory: deleteHistory, reportSpam: reportSpam)
         }

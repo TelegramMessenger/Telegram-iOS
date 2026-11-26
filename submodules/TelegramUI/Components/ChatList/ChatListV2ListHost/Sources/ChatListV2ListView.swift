@@ -16,6 +16,8 @@ public final class ChatListV2ListView: UIView {
     /// The stories pull's temporary top inset.
     public private(set) var storiesInset: CGFloat = 0.0
     public private(set) var isTracking = false
+    /// A flight ended under a finger that has not dragged (a catch): `onScrollingEnded` waits for the lift.
+    private var scrollEndAwaitsTouchUp = false
     /// Tests only: a logic test cannot drag or fling.
     public var isMovingOverride: Bool?
 
@@ -95,6 +97,8 @@ public final class ChatListV2ListView: UIView {
                 return
             }
             self.isTracking = true
+            // The drag's end reports the scroll's end.
+            self.scrollEndAwaitsTouchUp = false
             self.settledReportGeneration += 1
             self.onDragBegan?()
         }
@@ -113,7 +117,23 @@ public final class ChatListV2ListView: UIView {
             guard let self else {
                 return
             }
-            // Also fires for a caught flight, after the catch's drag began.
+            if self.isTracking {
+                return
+            }
+            // A touch that catches a flight ends it at touch-down, before any drag begins (and the pager or the pop
+            // recognizer can hold the drag's begin while the finger stays down): the end waits for the lift, or the
+            // screen would snap the list to the header's folds under the finger. A drag that follows reports it.
+            if self.coreList.physicsScrollEngine?.isTouchDown == true {
+                self.scrollEndAwaitsTouchUp = true
+                return
+            }
+            self.onScrollingEnded?()
+        }
+        self.coreList.physicsScrollEngine?.onTouchUp = { [weak self] in
+            guard let self, self.scrollEndAwaitsTouchUp else {
+                return
+            }
+            self.scrollEndAwaitsTouchUp = false
             if !self.isTracking {
                 self.onScrollingEnded?()
             }
@@ -183,8 +203,9 @@ public final class ChatListV2ListView: UIView {
         self.topFillMirror.frame = self.coreList.frame
         // A list shorter than the screen still scrolls far enough to fold the search field, and no further: its rows
         // never go under the header (`ChatListNode.keepMinimalScrollHeightWithTopInset` made the content the viewport's
-        // height, so such a list scrolled by both insets). The resting insets: the stories pull adds nothing.
-        self.coreList.minimumContentHeight = self.keepsMinimalScrollHeight ? max(0.0, size.height - insets.top - insets.bottom + ChatListV2HeaderMetrics.searchFold) : 0.0
+        // height, so such a list scrolled by both insets). The resting insets: the stories pull adds nothing. Handed to
+        // the pass, which reads it with the size and insets it applies.
+        let minimumContentHeight = self.keepsMinimalScrollHeight ? max(0.0, size.height - insets.top - insets.bottom + ChatListV2HeaderMetrics.searchFold) : 0.0
         self.items = items
         self.insets = insets
         let target: CoreListScrollTarget?
@@ -198,6 +219,7 @@ public final class ChatListV2ListView: UIView {
             newSize: size,
             newInsets: self.coreListInsets,
             scrollTo: target,
+            minimumContentHeight: minimumContentHeight,
             transition: transition
         )
         self.reportPass(transition: transition)

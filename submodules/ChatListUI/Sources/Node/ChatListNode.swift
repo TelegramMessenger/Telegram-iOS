@@ -623,7 +623,8 @@ private func mappedInsertEntries(context: AccountContext, nodeInteraction: ChatL
                             requiresPremiumForMessaging: peerEntry.requiresPremiumForMessaging,
                             displayAsTopicList: peerEntry.displayAsTopicList,
                             tags: chatListItemTags(location: location, accountPeerId: context.account.peerId, isPremium: isPremium, peer: peer.chatMainPeer, isUnread: combinedReadState?.isUnread ?? false, isMuted: isRemovedFromTotalUnreadCount, isContact: isContact, hasUnseenMentions: hasUnseenMentions, chatListFilters: chatListFilters),
-                            isSideListAllThreadsItem: peerEntry.isSideListAllThreadsItem
+                            isSideListAllThreadsItem: peerEntry.isSideListAllThreadsItem,
+                            isSpam: peerEntry.isSpam
                         )),
                         editing: editing,
                         hasActiveRevealControls: hasActiveRevealControls,
@@ -1003,7 +1004,8 @@ private func mappedUpdateEntries(context: AccountContext, nodeInteraction: ChatL
                                 requiresPremiumForMessaging: peerEntry.requiresPremiumForMessaging,
                                 displayAsTopicList: peerEntry.displayAsTopicList,
                                 tags: chatListItemTags(location: location, accountPeerId: context.account.peerId, isPremium: isPremium, peer: peer.chatMainPeer, isUnread: combinedReadState?.isUnread ?? false, isMuted: isRemovedFromTotalUnreadCount, isContact: isContact, hasUnseenMentions: hasUnseenMentions, chatListFilters: chatListFilters),
-                                isSideListAllThreadsItem: peerEntry.isSideListAllThreadsItem
+                                isSideListAllThreadsItem: peerEntry.isSideListAllThreadsItem,
+                                isSpam: peerEntry.isSpam
                             )),
                             editing: editing,
                             hasActiveRevealControls: hasActiveRevealControls,
@@ -1565,6 +1567,9 @@ public final class ChatListNode: ListViewImpl {
     
     public var contentOffsetChanged: ((ListViewVisibleContentOffset) -> Void)?
     public private(set) var pinnedScrollFraction: CGFloat = 0.0
+    /// A picker drawing the chat list's rows (`ChatListNodePeersFilter.displayChatListRows`): the list index past the
+    /// run of rows shown pinned that its top row starts (0 if that row isn't pinned). Nil elsewhere.
+    private var peerSelectionPinnedRunEnd: Int?
     public var pinnedHeaderDisplayFractionUpdated: ((ContainedViewLayoutTransition) -> Void)?
     public var contentScrollingEnded: ((ListView) -> Bool)?
     public var didBeginInteractiveDragging: ((ListView) -> Void)?
@@ -2125,8 +2130,7 @@ public final class ChatListNode: ListViewImpl {
             if isPositive {
                 let _ = self.context.engine.accountData.confirmBotConnectionReview(botId: newBotConnectionReview.botId).startStandalone()
             } else {
-                let _ = removeNewBotConnectionReviews(postbox: self.context.account.postbox, botIds: [newBotConnectionReview.botId]).startStandalone()
-                let _ = self.context.engine.accountData.setAccountConnectedBot(bot: nil).startStandalone()
+                chatListDismissNewBotConnectionReview(context: self.context, botId: newBotConnectionReview.botId)
             }
         }, openChatFolderUpdates: { [weak self] in
             guard let self else {
@@ -3469,26 +3473,7 @@ public final class ChatListNode: ListViewImpl {
             }
             strongSelf.scrolledAtTopValue = atTop
             
-            var maxPinnedOffset: CGFloat = 0.0
-            strongSelf.forEachItemNode { itemNode in
-                if let itemNode = itemNode as? ChatListItemNode, let item = itemNode.item {
-                    if item.isPinned {
-                        if case let .groupReference(groupReference) = item.content, groupReference.hiddenByDefault {
-                        } else {
-                            maxPinnedOffset = max(maxPinnedOffset, itemNode.frame.maxY)
-                        }
-                    }
-                }
-            }
-            maxPinnedOffset = max(0.0, maxPinnedOffset)
-            var pinnedScrollFraction = 1.0
-            if strongSelf.insets.top == 0.0 {
-                pinnedScrollFraction = 0.0
-            } else {
-                if maxPinnedOffset < strongSelf.insets.top {
-                    pinnedScrollFraction = maxPinnedOffset / strongSelf.insets.top
-                }
-            }
+            let pinnedScrollFraction = strongSelf.currentPinnedScrollFraction()
             
             strongSelf.contentOffsetChanged?(offset)
             strongSelf.pinnedScrollFraction = pinnedScrollFraction
@@ -3639,6 +3624,33 @@ public final class ChatListNode: ListViewImpl {
         }
     }
     
+    private func currentPinnedScrollFraction() -> CGFloat {
+        var maxPinnedOffset: CGFloat = 0.0
+        self.forEachItemNode { itemNode in
+            if let itemNode = itemNode as? ChatListItemNode, let item = itemNode.item {
+                if let peerSelectionPinnedRunEnd = self.peerSelectionPinnedRunEnd, let index = itemNode.index, index >= peerSelectionPinnedRunEnd {
+                    return
+                }
+                if item.isPinned {
+                    if case let .groupReference(groupReference) = item.content, groupReference.hiddenByDefault {
+                    } else {
+                        maxPinnedOffset = max(maxPinnedOffset, itemNode.frame.maxY)
+                    }
+                }
+            }
+        }
+        maxPinnedOffset = max(0.0, maxPinnedOffset)
+        var pinnedScrollFraction = 1.0
+        if self.insets.top == 0.0 {
+            pinnedScrollFraction = 0.0
+        } else {
+            if maxPinnedOffset < self.insets.top {
+                pinnedScrollFraction = maxPinnedOffset / self.insets.top
+            }
+        }
+        return pinnedScrollFraction
+    }
+    
     public func updateThemeAndStrings(theme: PresentationTheme, fontSize: PresentationFontSize, strings: PresentationStrings, dateTimeFormat: PresentationDateTimeFormat, nameSortOrder: PresentationPersonNameOrder, nameDisplayOrder: PresentationPersonNameOrder, disableAnimations: Bool) {
         if theme !== self.currentState.presentationData.theme || strings !== self.currentState.presentationData.strings || dateTimeFormat != self.currentState.presentationData.dateTimeFormat {
             self.theme = theme
@@ -3763,6 +3775,32 @@ public final class ChatListNode: ListViewImpl {
                         }
                     }
                     
+                    var peerSelectionPinnedRunEnd: Int?
+                    if case let .peers(filter, _, _, _, _, _, _) = strongSelf.mode, filter.contains(.displayChatListRows), case .chatList = strongSelf.location {
+                        // A picker drawing the chat list's rows lists Saved Messages and the chats picked from search
+                        // first, pinned only if they show so, so its pinned rows needn't run from the top as the chat
+                        // list's do. Only the run its top row starts colours the header and what is above that row.
+                        var runEnd = 0
+                        entries: for (index, entry) in transition.chatListView.filteredEntries.reversed().enumerated() {
+                            switch entry {
+                            case .HeaderEntry:
+                                continue
+                            case let .PeerEntry(peerEntry) where peerEntry.threadInfo == nil && chatListPeerSelectionRowIsPinned(peerEntry):
+                                runEnd = index + 1
+                            default:
+                                break entries
+                            }
+                        }
+                        pinnedOverscroll = runEnd != 0
+                        peerSelectionPinnedRunEnd = runEnd
+                    }
+                    if strongSelf.peerSelectionPinnedRunEnd != peerSelectionPinnedRunEnd {
+                        strongSelf.peerSelectionPinnedRunEnd = peerSelectionPinnedRunEnd
+                        // The list laid its rows out before this run was known.
+                        strongSelf.pinnedScrollFraction = strongSelf.currentPinnedScrollFraction()
+                        strongSelf.pinnedHeaderDisplayFractionUpdated?(.immediate)
+                    }
+
                     if pinnedOverscroll != (strongSelf.keepTopItemOverscrollBackground != nil) {
                         if pinnedOverscroll {
                             strongSelf.keepTopItemOverscrollBackground = ListViewKeepTopItemOverscrollBackground(color: strongSelf.theme.chatList.pinnedItemBackgroundColor, direction: true)
@@ -3786,89 +3824,8 @@ public final class ChatListNode: ListViewImpl {
                         strongSelf._contentsReady.set(true)
                     }
                     
-                    var isEmpty = false
-                    var isLoading = false
-                    var hasArchiveInfo = false
-                    if transition.chatListView.filteredEntries.isEmpty {
-                        isEmpty = true
-                    } else {
-                        if transition.chatListView.filteredEntries.count <= 2 {
-                            isEmpty = true
-                            loop1: for entry in transition.chatListView.filteredEntries {
-                                switch entry {
-                                case .HeaderEntry, .HoleEntry:
-                                    break
-                                default:
-                                    if case .ArchiveIntro = entry {
-                                        hasArchiveInfo = true
-                                    }
-                                    isEmpty = false
-                                    break loop1
-                                }
-                            }
-                            isLoading = true
-                            var hasHoles = false
-                            loop2: for entry in transition.chatListView.filteredEntries {
-                                switch entry {
-                                case .HoleEntry:
-                                    hasHoles = true
-                                case .HeaderEntry:
-                                    break
-                                default:
-                                    isLoading = false
-                                    break loop2
-                                }
-                            }
-                            if !hasHoles {
-                                isLoading = false
-                            }
-                        } else {
-                            for entry in transition.chatListView.filteredEntries.reversed().prefix(2) {
-                                if case .ArchiveIntro = entry {
-                                    hasArchiveInfo = true
-                                    break
-                                }
-                            }
-                        }
-                    }
-                
-                    let isEmptyState: ChatListNodeEmptyState
-                    if transition.chatListView.isLoading {
-                        isEmptyState = .empty(isLoading: true, hasArchiveInfo: hasArchiveInfo)
-                    } else if isEmpty {
-                        isEmptyState = .empty(isLoading: isLoading, hasArchiveInfo: false)
-                    } else {
-                        var containsChats = false
-                        var threadCount = 0
-                        var hasGeneral = false
-                        var hasArchive = false
-                        loop: for entry in transition.chatListView.filteredEntries {
-                            switch entry {
-                            case .GroupReferenceEntry, .HoleEntry, .PeerEntry, .ContactEntry:
-                                if case .GroupReferenceEntry = entry {
-                                    hasArchive = true
-                                } else {
-                                    containsChats = true
-                                }
-                                if case .forum = strongSelf.location {
-                                    if case let .PeerEntry(peerEntry) = entry, let threadInfo = peerEntry.threadInfo {
-                                        if threadInfo.id == 1 {
-                                            hasGeneral = true
-                                        }
-                                        threadCount += 1
-                                        if threadCount > 1 {
-                                            break loop
-                                        }
-                                    }
-                                } else {
-                                    break loop
-                                }
-                            case .ArchiveIntro, .EmptyIntro, .SectionHeader, .HeaderEntry, .AdditionalCategory, .TopPeer:
-                                break
-                            }
-                        }
-                        isEmptyState = .notEmpty(containsChats: containsChats || hasArchive, onlyArchive: hasArchive && !containsChats, onlyGeneralThread: hasGeneral && threadCount == 1)
-                    }
+                    // The shared rule (`chatListNodeEmptyState`), which chat list v2 applies to the same entries.
+                    let isEmptyState = chatListNodeEmptyState(entries: transition.chatListView.filteredEntries, isLoading: transition.chatListView.isLoading, location: strongSelf.location)
                     
                     var insertedPeerIds: [EnginePeer.Id] = []
                     for item in transition.insertItems {

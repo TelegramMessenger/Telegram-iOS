@@ -5,9 +5,8 @@ import Speech
 import ChatInputDictationEngine
 
 /// Apple's recognizers as the on-device stand-in that writes while a tinyasr pack downloads (the user's decisions,
-/// 2026-11-18; `DictationCoordinator`'s stand-in). Without "Force SpeechAnalyzer" Apple is never a route; with it,
-/// `AnalyzerRecognizer` is also the recognizer of a system route (`ChatInputDictationSpeechAnalyzer`). The audio never
-/// leaves the phone:
+/// 2026-11-18; `DictationCoordinator`'s stand-in). Apple is never a route (the user removed "Force SpeechAnalyzer" on
+/// 2026-11-25). The audio never leaves the phone:
 /// - iOS 26+: SpeechAnalyzer's `DictationTranscriber`, only when Apple's model for the locale is installed already
 ///   (`AssetInventory`); its download is never asked for. It needs no Speech Recognition permission: Apple's "Asking
 ///   Permission to Use Speech Recognition" says that process "only applies to speech recognition using
@@ -121,7 +120,7 @@ func speechFrameworkStandInLocale(language: String, locale: Locale) -> (locale: 
     })
 }
 
-/// The phone's region code ("BR"), for the stand-in's locale and SpeechAnalyzer's install.
+/// The phone's region code ("BR"), for the stand-in's locale.
 func dictationDeviceRegion() -> String? {
     return (Locale.current as NSLocale).countryCode
 }
@@ -143,13 +142,6 @@ enum ChatInputDictationStandInPath {
     case analyzer
     /// `SFSpeechRecognizer` (only with Speech Recognition granted already).
     case speechFramework
-}
-
-/// Speech Recognition denied or restricted: the person said no to speech recognition, so neither the stand-in nor a
-/// forced SpeechAnalyzer runs (the stand-in's ruling, kept for the flag), though SpeechAnalyzer needs no permission.
-func dictationSpeechRecognitionRefused() -> Bool {
-    let status = SFSpeechRecognizer.authorizationStatus()
-    return status == .denied || status == .restricted
 }
 
 /// Speech Recognition as dictation reads it, fresh at each dictation (never remembered).
@@ -370,10 +362,9 @@ private func splitLastWord(_ text: String) -> (String, String) {
 }
 
 /// Appended to, finished and cancelled from the main queue, made on a task of its own. Its audio is converted and handed
-/// to the analyzer on a serial queue of its own (`feedQueue`, the review of "Force SpeechAnalyzer", M2: a whole capture
-/// or message, or a switch's replay, is never converted on the main queue), user-initiated as the dictation the person
-/// watches is (the review of the flag's fix pass, M-d), in order, `finish()` queued behind it; its converter is behind a
-/// lock.
+/// to the analyzer on a serial queue of its own (`feedQueue`: the replay of the whole capture is never converted on the
+/// main queue), user-initiated as the dictation the person watches is, in order, `finish()` queued behind it; its
+/// converter is behind a lock.
 @available(iOS 26.0, *)
 final class AnalyzerRecognizer: DictationRecognizing, @unchecked Sendable {
     let language: String
@@ -420,18 +411,16 @@ final class AnalyzerRecognizer: DictationRecognizing, @unchecked Sendable {
         var isDownloading = false
         if let supportedLocale = await DictationTranscriber.supportedLocale(equivalentTo: locale) {
             let status = await AssetInventory.status(forModules: [AnalyzerRecognizer.transcriber(locale: supportedLocale)])
-            // `.supported` for a locale whose install request found nothing to install counts too (the device finding).
-            if ChatInputDictationSpeechAnalyzer.isInstalled(status, locale: supportedLocale) {
-                return .chosen(supportedLocale, status == .installed ? "the given locale" : "the given locale, nothing to install")
+            if status == .installed {
+                return .chosen(supportedLocale, "the given locale")
             }
             given = "\(supportedLocale.identifier) \(status)"
             isDownloading = status == .downloading
         }
-        // With the locales an install request found nothing to install for (its region may not be the given one's).
-        let installed = await DictationTranscriber.installedLocales + ChatInputDictationSpeechAnalyzer.installMarks.identifiers(language: language).map { Locale(identifier: $0) }
+        let installed = await DictationTranscriber.installedLocales
         if let choice = DictationStandInLocale.choose(language: language, candidate: locale, deviceRegion: dictationDeviceRegion(), available: installed) {
             let status = await AssetInventory.status(forModules: [AnalyzerRecognizer.transcriber(locale: choice.locale)])
-            if ChatInputDictationSpeechAnalyzer.isInstalled(status, locale: choice.locale) {
+            if status == .installed {
                 return .chosen(choice.locale, "\(choice.reason.rawValue); \(given)")
             }
             given += ", \(choice.locale.identifier) \(status)"
@@ -441,8 +430,7 @@ final class AnalyzerRecognizer: DictationRecognizing, @unchecked Sendable {
     }
 
     /// No recognizer when no locale of the language has Apple's model installed: `notOnDevice`; or when the one it would
-    /// use is being downloaded, or the analyzer didn't start (no audio format, its start threw): `unavailableNow`, which
-    /// the heal of a "nothing to install" mark counts as a timeout (the user, 2026-11-21).
+    /// use is being downloaded, or the analyzer didn't start (no audio format, its start threw): `unavailableNow`.
     static func make(language: String, locale: Locale, callbacks: DictationRecognizerCallbacks) async -> (recognizer: AnalyzerRecognizer?, refusal: ChatInputDictationStandInRefusal?) {
         let chosenLocale: Locale
         switch await AnalyzerRecognizer.standInLocale(language: language, locale: locale) {
@@ -529,25 +517,6 @@ final class AnalyzerRecognizer: DictationRecognizing, @unchecked Sendable {
     func append(_ samples: [Float]) {
         self.feedQueue.async {
             self.feed(samples)
-        }
-    }
-
-    /// `samples` in pieces of `piece`, cut and converted on the feed queue.
-    func appendAll(_ samples: [Float], piece: Int) {
-        self.feedQueue.async {
-            var offset = 0
-            while offset < samples.count && !self.cancelled {
-                let next = min(offset + piece, samples.count)
-                self.feed(Array(samples[offset ..< next]))
-                offset = next
-            }
-        }
-    }
-
-    /// `completion` on the main queue once everything appended before has been handed to the analyzer.
-    func whenFed(_ completion: @escaping () -> Void) {
-        self.feedQueue.async {
-            DispatchQueue.main.async(execute: completion)
         }
     }
 

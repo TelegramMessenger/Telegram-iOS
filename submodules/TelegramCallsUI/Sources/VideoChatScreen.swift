@@ -273,6 +273,17 @@ final class VideoChatScreenComponent: Component {
         var environment: ViewControllerComponentContainer.Environment?
         weak var state: EmptyComponentState?
         var isUpdating: Bool = false
+
+        #if targetEnvironment(macCatalyst)
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if self.window != nil {
+                DispatchQueue.main.async { [weak self] in
+                    self?.state?.updated(transition: .immediate)
+                }
+            }
+        }
+        #endif
         
         private var verticalPanState: PanState?
         var notifyDismissedInteractivelyOnPanGestureApply: Bool = false
@@ -2405,15 +2416,6 @@ final class VideoChatScreenComponent: Component {
                 containerSize: CGSize(width: navigationButtonDiameter, height: navigationButtonDiameter)
             )
             
-            let navigationLeftButtonFrame = CGRect(origin: CGPoint(x: leftInset + floor((navigationButtonAreaWidth - navigationLeftButtonSize.width) * 0.5) - navigationButtonInset, y: topInset + floor((navigationBarHeight - navigationLeftButtonSize.height) * 0.5)), size: navigationLeftButtonSize)
-            if let navigationLeftButtonView = self.navigationLeftButton.view {
-                if navigationLeftButtonView.superview == nil {
-                    self.containerView.addSubview(navigationLeftButtonView)
-                }
-                transition.setFrame(view: navigationLeftButtonView, frame: navigationLeftButtonFrame)
-                alphaTransition.setAlpha(view: navigationLeftButtonView, alpha: self.isAnimatedOutFromPrivateCall ? 0.0 : 1.0)
-            }
-            
             // iPhone Duo, unfolded portrait: the status island is wider than the side controls column's inset, so the
             // close button keeps the island's inset from the edge instead of adding it to the column's.
             let navigationRightButtonRowInset = max(rightInset, max(environment.safeInsets.right, 16.0) + environment.navigationBarTrailingButtonsInset)
@@ -2499,6 +2501,33 @@ final class VideoChatScreenComponent: Component {
                 }
             }
             
+            var navigationLeftButtonFrame = CGRect(origin: CGPoint(x: leftInset + floor((navigationButtonAreaWidth - navigationLeftButtonSize.width) * 0.5) - navigationButtonInset, y: topInset + floor((navigationBarHeight - navigationLeftButtonSize.height) * 0.5)), size: navigationLeftButtonSize)
+            let windowControlsInset = catalystWindowControlsInset(in: self.containerView, rowTop: topInset)
+            var inlineTitleArea: CGRect?
+            if windowControlsInset > 0.0 {
+                let trailingStart = (navigationSidebarButtonFrame ?? navigationRightButtonFrame).minX
+                navigationLeftButtonFrame.origin.x = trailingStart - 8.0 - navigationLeftButtonFrame.width
+                let titleStart = max(leftInset, windowControlsInset) + 6.0
+                let titleWidth = navigationLeftButtonFrame.minX - 6.0 - titleStart
+                if navigationLeftButtonFrame.minX < windowControlsInset {
+                    navigationLeftButtonFrame.origin = CGPoint(x: availableSize.width - rightInset - navigationLeftButtonFrame.width, y: navigationHeight)
+                    inlineTitleArea = CGRect(x: leftInset, y: navigationHeight, width: max(1.0, navigationLeftButtonFrame.minX - 6.0 - leftInset), height: 40.0)
+                    navigationHeight += 40.0
+                } else if titleWidth >= 72.0 {
+                    inlineTitleArea = CGRect(x: titleStart, y: topInset, width: titleWidth, height: navigationBarHeight)
+                } else {
+                    inlineTitleArea = CGRect(x: leftInset, y: navigationHeight, width: max(1.0, availableSize.width - leftInset - rightInset), height: 40.0)
+                    navigationHeight += 40.0
+                }
+            }
+            if let navigationLeftButtonView = self.navigationLeftButton.view {
+                if navigationLeftButtonView.superview == nil {
+                    self.containerView.addSubview(navigationLeftButtonView)
+                }
+                transition.setFrame(view: navigationLeftButtonView, frame: navigationLeftButtonFrame)
+                alphaTransition.setAlpha(view: navigationLeftButtonView, alpha: self.isAnimatedOutFromPrivateCall ? 0.0 : 1.0)
+            }
+
             var idleTitleStatusText: [AnimatedTextComponent.Item] = []
             if let callState = self.callState {
                 if callState.networkState == .connected, let members = self.members {
@@ -2538,6 +2567,9 @@ final class VideoChatScreenComponent: Component {
                 }
             }
             
+            if let inlineTitleArea {
+                maxTitleWidth = inlineTitleArea.width
+            }
             let titleSize = self.title.update(
                 transition: transition,
                 component: AnyComponent(VideoChatTitleComponent(
@@ -2584,7 +2616,9 @@ final class VideoChatScreenComponent: Component {
                 containerSize: CGSize(width: maxTitleWidth, height: 100.0)
             )
             var titleFrame = CGRect(origin: CGPoint(x: 0.0, y: topInset + floor((navigationBarHeight - titleSize.height) * 0.5)), size: titleSize)
-            if isLandscape {
+            if let inlineTitleArea {
+                titleFrame.origin = CGPoint(x: floor(inlineTitleArea.midX - titleSize.width * 0.5), y: floor(inlineTitleArea.midY - titleSize.height * 0.5))
+            } else if isLandscape {
                 titleFrame.origin.x = navigationLeftButtonFrame.maxX + 20.0
             } else {
                 titleFrame.origin.x = leftInset + floor((availableSize.width - leftInset - rightInset - titleSize.width) * 0.5)
@@ -2667,7 +2701,7 @@ final class VideoChatScreenComponent: Component {
                     containerSize: CGSize(width: min(400.0, availableSize.width - leftInset - rightInset - 16.0 * 2.0), height: 10000.0)
                 )
                 var encryptionKeyFrameValue = CGRect(origin: CGPoint(x: 0.0, y: 0.0), size: encryptionKeySize)
-                if isLandscape {
+                if isLandscape && inlineTitleArea == nil {
                     let maxEncryptionKeyX: CGFloat
                     if let navigationSidebarButtonFrame {
                         maxEncryptionKeyX = navigationSidebarButtonFrame.minX - 8.0 - encryptionKeySize.width

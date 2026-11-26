@@ -270,44 +270,9 @@ final class ProfileMusicHandler {
         self.context.sharedContext.mediaManager.setPlaylist((self.context, PeerMessagesMediaPlaylist(context: self.context, location: location, chatLocationContextHolder: nil)), type: .music, control: .playback(.play))
     }
 
-    /// The island's track menu (ruling 6, F §5.2): the list's tracks as loaded (at most 10), the playing one checked, a pick
-    /// playing it from its start; then "Show Playlist", today's overlay. It grows out of the island.
-    func openMenu(sourceView: UIView, presentationData: PresentationData) {
-        guard let controller = self.controller else {
-            return
-        }
-        let strings = presentationData.strings
-        var items: [ContextMenuItem] = []
-        for file in self.tracks.prefix(10) {
-            let content = ProfileScreenComponent.View.musicContent(file, strings: strings)
-            let isPlaying = self.isPlaying(file)
-            items.append(.action(ContextMenuActionItem(text: content.title, textLayout: .secondLineWithValue(content.artist), icon: { theme in
-                guard isPlaying else {
-                    return nil
-                }
-                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Check"), color: theme.contextMenu.primaryColor)
-            }, action: { [weak self] _, f in
-                f(.default)
-                HapticFeedback().impact(.light, intensity: 0.4)
-                self?.play(file: file)
-            })))
-        }
-        if !items.isEmpty {
-            items.append(.separator)
-        }
-        items.append(.action(ContextMenuActionItem(text: strings.Profile_Music_ShowPlaylist, icon: { theme in
-            return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/List"), color: theme.contextMenu.primaryColor)
-        }, action: { [weak self] _, f in
-            f(.default)
-            self?.openPlaylist()
-        })))
-        let source: ContextContentSource = .reference(HeaderContextReferenceContentSource(controller: controller, sourceView: sourceView))
-        let contextController = makeContextController(presentationData: presentationData, source: source, items: .single(ContextController.Items(content: .list(items))), gesture: nil)
-        controller.presentInGlobalOverlay(contextController)
-    }
-
-    /// "Show Playlist" (ruling 6): today's overlay player over the profile, keeping a session already this peer's and
-    /// starting it otherwise (`displaySavedMusic`, `PeerInfoScreen.swift:3181-3238`).
+    /// The playlist (a long press on the island, VoiceOver's "Show Playlist"): today's overlay player over the profile
+    /// (`displaySavedMusic`, `PeerInfoScreen.swift:3181-3238`), at the playing track when this peer's music plays. It never
+    /// starts playback, unlike today's (the user, 2026-11-26): the player is left as it is, a track picked in the list plays.
     func openPlaylist() {
         guard let savedMusicContext = self.savedMusicContext, let controller = self.controller else {
             return
@@ -337,10 +302,8 @@ final class ProfileMusicHandler {
                     initialId = itemId.messageId.id
                 }
                 playlistLocation = .savedMusic(context: playingContext, at: initialId, canReorder: canReorder)
-            } else if !listState.files.isEmpty {
-                context.sharedContext.mediaManager.setPlaylist((context, PeerMessagesMediaPlaylist(context: context, location: playlistLocation, chatLocationContextHolder: nil)), type: .music, control: .playback(.play))
-            } else {
-                // An answered-empty list has nothing to play or show (P §5 #3).
+            } else if listState.files.isEmpty {
+                // An answered-empty list has nothing to show (P §5 #3).
                 return
             }
             Queue.mainQueue().after(0.1) {

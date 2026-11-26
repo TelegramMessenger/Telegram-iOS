@@ -261,6 +261,9 @@ const NSUInteger PGPhotoEnhanceSegments = 4;
 
 - (void)_render
 {
+#if TARGET_OS_MACCATALYST
+    // Catalyst: OpenGL ES is unavailable on Mac Catalyst; this GL code path is compiled out.
+#else
     [GPUImageContext setActiveShaderProgram:_dataProgram];
     
     _outputFramebuffer = [[GPUImageContext sharedFramebufferCache] fetchFramebufferForSize:_imageSize onlyTexture:false];
@@ -303,10 +306,15 @@ const NSUInteger PGPhotoEnhanceSegments = 4;
     
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
     [_firstInputFramebuffer unlock];
+#endif
 }
 
 - (GLubyte *)_rawBytes
 {
+#if TARGET_OS_MACCATALYST
+    // Catalyst: OpenGL ES is unavailable on Mac Catalyst; this GL code path is compiled out.
+    return NULL;
+#else
     if ((_rawBytesForImage == NULL) && (![GPUImageContext supportsFastTextureUpload]))
     {
         _rawBytesForImage = (GLubyte *)calloc((NSInteger)(_imageSize.width * _imageSize.height) * 4, sizeof(GLubyte));
@@ -335,6 +343,7 @@ const NSUInteger PGPhotoEnhanceSegments = 4;
     }
     
     return _rawBytesForImage;
+#endif
 }
 
 @end

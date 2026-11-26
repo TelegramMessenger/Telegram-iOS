@@ -54,7 +54,7 @@ public:
         if (peak <= 0.01f) {
             return _history.update(0.0f);
         }
-        return _history.update(_vad.Analyze(frameView));
+        return _history.update(_vad.Analyze(webrtc::DeinterleavedView<const float>(buffer->channels(), buffer->num_frames(), buffer->num_channels())));
     }
 
 private:

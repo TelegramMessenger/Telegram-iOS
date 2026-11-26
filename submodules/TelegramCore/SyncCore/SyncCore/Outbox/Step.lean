@@ -225,7 +225,7 @@ def State.onTimerFired (s : State) (t : Token) : Stepped H :=
   else Stepped.none s
 
 def State.step (s : State) : Input H → Stepped H
-  | .added e => s.onAdded e
+  | .added e _ => s.onAdded e
   | .removed k => s.onRemoved k
   | .answered t answer =>
     match s.running.find? (·.token == t) with

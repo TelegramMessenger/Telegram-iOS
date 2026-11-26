@@ -75,7 +75,7 @@ final class StateSyncFixture {
     /// opens. A replaced shared logger must outlive every queue that may still log through it, so
     /// it is a process-lifetime constant, as in `NetworkEngineStateStoreTests`. Set
     /// `STATE_SYNC_LOG=1` in the test environment to see TelegramCore's log on the console.
-    private static let logger: Logger = {
+    static let logger: Logger = {
         let path = NSTemporaryDirectory() + "state-sync-fixture-logs-\(getpid())"
         try? FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true)
         let logger = Logger(rootPath: path, basePath: path)

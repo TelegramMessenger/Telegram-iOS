@@ -685,6 +685,13 @@ final class GiftsListView: UIView {
                                         subject: .profileGift(self.peerId, product),
                                         allSubjects: allSubjects,
                                         index: index,
+                                        allSubjectsUpdates: self.profileGifts.state
+                                        |> map { [peerId = self.peerId] state -> [GiftViewScreen.Subject] in
+                                            return state.filteredGifts.map { .profileGift(peerId, $0) }
+                                        },
+                                        loadMoreSubjects: { [weak self] in
+                                            self?.profileGifts.loadMore()
+                                        },
                                         profileGiftsContext: self.profileGifts,
                                         updateSavedToProfile: { [weak self] reference, added in
                                             guard let self else {

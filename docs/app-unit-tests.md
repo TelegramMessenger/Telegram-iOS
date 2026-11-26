@@ -234,6 +234,11 @@ the button cover the toggle, while one line of text already clears the row and k
 placement of the icons before a chat header's title: a secret chat's lock next to the name, and a third-party
 verification icon to the left of the lock, never on top of it.
 
+`//submodules/TelegramUI/Components/Chat/ChatEmptyNode:ChatEmptyNodeTests` covers where the empty private chat's greeting
+sticker comes from (`chatEmptyNodeGreetingSticker`, #308): the prefetch manager's preloaded sticker, or a random
+greeting sticker when that is nil (it is until the first one is prepared, which a chat opened at launch from a t.me link
+precedes), shown as soon as the greeting stickers are stored.
+
 `//submodules/TelegramUI/Components/Chat/ChatHistoryListViewBackend:ChatHistoryListViewBackendTests` drives the real
 CoreList chat backend (`CoreListChatHistoryBackend`, through `chatHistoryTransaction`) with rows whose nodes are bare
 `ChatMessageItemView` subclasses, built synchronously as the chat's are. It pins which rows are told they arrived
@@ -347,6 +352,11 @@ caption must not drag the keyboard and the panel with it (#287). The test applie
 above a caption panel view), hit-tests from its root and asks `doesViewTreeDisableInteractiveTransitionGestureRecognizer`
 of the hit view, as `Window1` does. It cannot build a real `AttachmentPanel` (that needs an `AccountContext`), so the
 call in `loadTextNodeIfNeeded` is checked on the simulator, not by the test.
+
+`//submodules/WebUI:WebUITests` covers the glass of a Mini App header's back and "…" buttons over a header colour the
+app sets (`webAppHeaderButtonsGlass`, #301): the header's own colour a step lighter on a dark header and a step darker
+on a light one, dark exactly when the header's title is white, with glyphs of the title's colour. `WebAppController`
+itself needs an `AccountContext`, so passing it to the bar (`updateNavigationBarTheme`) is checked on the simulator.
 
 `//submodules/TelegramUI/Components/Chat/ChatSideListPanel:ChatSideListPanelTests` covers
 `ChatSideListWindowPresence`, which keeps the chat side list's view out of the window while the list is closed. The

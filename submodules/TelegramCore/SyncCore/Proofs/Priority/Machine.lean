@@ -80,17 +80,28 @@ theorem Outbox.held_sends_subset (s : Outbox.State) (b : Bool) (x : Outbox.Input
   · simp [Outbox.Stepped.none] at he
   · exact he
 
-/-- Only a user's change is never held: a read-state push, an outbox entry of a tag that is not background, and every
-history want but preload and revalidation step as before. -/
+/-- Only a user's change is never held: a read-state push, an outbox edit of a tag not held whole, and every history
+want but preload and revalidation step as before. -/
 theorem only_background_held :
     (∀ (k : ReadState.Key) (m : Nat), readStateInputHeld (.changed k m : ReadState.Input H) = false) ∧
-    (∀ e : Outbox.Entry, (Outbox.Tag.rule e.slot.tag).background = false →
-      outboxInputHeld (.added e : Outbox.Input H) = false) ∧
+    (∀ e : Outbox.Entry, outboxTagHeldWhole e.slot.tag = false →
+      outboxInputHeld (.added e false : Outbox.Input H) = false) ∧
     (∀ (src : History.Source) (e : History.Entry), historyClass src ≠ .background →
       historyInputHeld (.wanted src e : History.Input H) = false) := by
   refine ⟨fun _ _ => rfl, fun e he => ?_, fun src e hs => ?_⟩
-  · simp [outboxInputHeld, outboxClass, he]
+  · simp [outboxInputHeld, outboxEntryHeld, he]
   · simp [historyInputHeld, hs]
+
+/-- `edits_not_held` (launch sync time, Part 4c): an outbox edit (an entry not known as a pull) of a tag not held whole
+steps as it would unheld, so a user's edit goes out during a catch-up. -/
+theorem edits_not_held (s : Outbox.State) (b : Bool) (e : Outbox.Entry) (he : outboxTagHeldWhole e.slot.tag = false) :
+    s.stepHeld b (.added e false : Outbox.Input H) = s.step (.added e false) :=
+  Outbox.stepHeld_unheld s b _ (only_background_held.2.1 e he)
+
+/-- `pulls_held` (Part 4c): while held, an outbox pull of any tag is kept (the host gives it again at the release). -/
+theorem pulls_held (s : Outbox.State) (e : Outbox.Entry) :
+    s.stepHeld true (.added e true : Outbox.Input H) = (Outbox.Stepped.none s : Outbox.Stepped H) :=
+  Outbox.hold_keeps_wants s _ (by simp [outboxInputHeld, outboxEntryHeld])
 
 /-! ### The phase and the hold -/
 

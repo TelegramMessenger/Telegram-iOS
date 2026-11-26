@@ -13,13 +13,6 @@
 #include <new>
 #include <vector>
 
-// The host webrtc build leaves out audio_device_impl.cc; audio_device_data_observer.cc references its factory from an
-// overload this test never calls. Every host binary supplies the stub.
-namespace webrtc {
-rtc::scoped_refptr<AudioDeviceModule> AudioDeviceModule::Create(AudioDeviceModule::AudioLayer, TaskQueueFactory *) {
-    return nullptr;
-}
-} // namespace webrtc
 
 namespace {
 

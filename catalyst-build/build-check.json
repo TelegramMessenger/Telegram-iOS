@@ -1,0 +1,13 @@
+{
+  "bundle_id": "org.example.TelegramCatalyst",
+  "api_id": "12345",
+  "api_hash": "00000000000000000000000000000000",
+  "team_id": "EXAMPLE1234",
+  "is_internal_build": "true",
+  "is_appstore_build": "false",
+  "appstore_id": "0",
+  "app_specific_url_scheme": "tgexample",
+  "premium_iap_product_id": "",
+  "enable_siri": false,
+  "enable_icloud": false
+}

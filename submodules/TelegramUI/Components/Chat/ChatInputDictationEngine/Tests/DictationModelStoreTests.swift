@@ -8,7 +8,7 @@ final class DictationModelStoreTests: XCTestCase {
         for pack in TestResources.allPacks {
             packs[pack] = TestResources.modelURL(pack.name + ".tzf")
         }
-        return DictationModelStore.Locations(languageIdentifier: TestResources.url(TestResources.tinylidModelPath), voiceActivity: TestResources.voiceActivityModelURL, packs: packs)
+        return DictationModelStore.Locations(languageIdentifier: TestResources.tinylidModelURL, voiceActivity: TestResources.voiceActivityModelURL, packs: packs)
     }
 
     private func load(_ store: DictationModelStore, _ pack: TinyASRPack) -> TinyASRModels? {
@@ -35,6 +35,38 @@ final class DictationModelStoreTests: XCTestCase {
         XCTAssertEqual(store.loadedPacks, [TestResources.pack("en-es-it-pt")])
         store.releaseLoadedModels()
         XCTAssertEqual(store.loadedPacks, [])
+    }
+
+    /// A loaded pack reports its file's own codes (the guide's §3.1), for the library to keep: the Uzbek model names
+    /// English, which its record doesn't.
+    func testALoadReportsTheFilesOwnCodes() {
+        let store = DictationModelStore(locations: DictationModelStoreTests.embeddedLocations())
+        var reported: [(URL, [String])] = []
+        store.loaded = { url, codes in
+            reported.append((url, codes))
+        }
+        XCTAssertNotNil(self.load(store, TestResources.pack("uz")))
+        XCTAssertEqual(reported.map(\.0), [TestResources.modelURL("uz.tzf")])
+        XCTAssertEqual(reported.map(\.1), [["en", "uz-Latn", "uz-Latin-Russian", "uz-Cyrl"]])
+        // Loaded already: not again.
+        XCTAssertNotNil(self.load(store, TestResources.pack("uz")))
+        XCTAssertEqual(reported.count, 1)
+    }
+
+    /// With Auto-Detect off and several languages checked, tinylid chooses among those alone (`TinyLIDIdentifier`'s
+    /// `restrictedTo`, `tinylid_restrict`): the user's rule of 2026-11-24, one language per tinyasr session, means the
+    /// dictation must know which. Ukrainian speech among ru and en counts as Russian.
+    func testARestrictedIdentifierChoosesAmongItsLanguages() {
+        let store = DictationModelStore(locations: DictationModelStoreTests.embeddedLocations())
+        let done = self.expectation(description: "scores")
+        var restricted: [String: Double]?
+        TinyLIDIdentifier(store: store, restrictedTo: ["ru", "en"]).identify(TestResources.clip("uk.wav"), exact: false) { scores in
+            restricted = scores
+            done.fulfill()
+        }
+        self.wait(for: [done], timeout: 60.0)
+        XCTAssertEqual(restricted?.max(by: { $0.value < $1.value })?.key, "ru", "\(restricted ?? [:])")
+        XCTAssertEqual(restricted?["uk"] ?? 1.0, 0.0, accuracy: 1e-6)
     }
 
     /// The store loads a pack with the device's threads (`DictationDeviceCapability.tinyASRThreads`).

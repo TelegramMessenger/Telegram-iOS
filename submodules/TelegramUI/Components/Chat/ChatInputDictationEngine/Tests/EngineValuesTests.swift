@@ -30,8 +30,23 @@ final class EngineValuesTests: XCTestCase {
         XCTAssertEqual(TinyASREvent.parse(#"[{"type":"language","lang":"uk"}]"#), [.language("uk")])
     }
 
-    /// A label is its own code where the pack has it; else the code the person's keyboard asks for (the user,
-    /// 2026-11-21: Uzbek by keyboard, else Latin), else the Latin one, else the first; nil where the pack has none.
+    /// The guide's §3.2 (2026-11-24; the user: "Follow the guide"): the variant picked, if the pack has it; else the
+    /// model's default, the language's own code ("ar") or the one in its likely script by CLDR with nothing more
+    /// ("uz-Latn"; Serbian is Cyrillic); else the pack's first code for it. No keyboard counts any more.
+    func testAVariantIsThePickElseTheModelsDefault() {
+        let arabic = ["ar", "ar-EG", "ar-Levantine", "ar-Gulf"]
+        XCTAssertEqual(TinyASRLanguageCodes.code(for: "ar", in: arabic, preferred: [:]), "ar")
+        XCTAssertEqual(TinyASRLanguageCodes.code(for: "ar", in: arabic, preferred: ["ar": "ar-EG"]), "ar-EG")
+        XCTAssertEqual(TinyASRLanguageCodes.code(for: "ar", in: arabic, preferred: ["ar": "ar-levantine"]), "ar-Levantine")
+        XCTAssertEqual(TinyASRLanguageCodes.code(for: "ar", in: arabic, preferred: ["ar": "ar-SA"]), "ar")
+        XCTAssertEqual(TinyASRLanguageCodes.code(for: "sr", in: ["sr-Latn", "sr-Cyrl"], preferred: [:]), "sr-Cyrl")
+        XCTAssertEqual(TinyASRLanguageCodes.code(for: "uz", in: ["uz-Latin-Russian", "uz-Cyrl", "uz-Latn"], preferred: [:]), "uz-Latn")
+        XCTAssertEqual(TinyASRLanguageCodes.code(for: "xx", in: ["xx-Foo", "xx-Bar"], preferred: [:]), "xx-Foo")
+        XCTAssertEqual(TinyASRLanguageCodes.defaultCode(for: "uz", in: ["en", "uz-Latn", "uz-Latin-Russian", "uz-Cyrl"]), "uz-Latn")
+        XCTAssertEqual(TinyASRLanguageCodes.defaultCode(for: "ar", in: arabic), "ar")
+    }
+
+    /// A label is its own code where the pack has it, else the default above; nil where the pack has none.
     func testALabelIsThePacksCode() {
         let uzbek = ["en", "uz-Latn", "uz-Latin-Russian", "uz-Cyrl"]
         XCTAssertEqual(TinyASRLanguageCodes.code(for: "ru", in: ["en", "ru", "uk"], preferred: [:]), "ru")
@@ -83,12 +98,13 @@ final class EngineValuesTests: XCTestCase {
         XCTAssertEqual(DictationLanguageLabel.label(forIdentifier: "zh-HK"), "yue")
         XCTAssertEqual(DictationLanguageLabel.label(forIdentifier: "yue-CN"), "yue")
         // Every mapped label of v12's languages is one tinylid really has.
-        let lid = try XCTUnwrap(TinyLIDModel(data: try Data(contentsOf: TestResources.url(TestResources.tinylidModelPath))))
+        let lid = try XCTUnwrap(TinyLIDModel(data: try Data(contentsOf: TestResources.tinylidModelURL)))
         for identifier in ["en-US", "ru_RU", "uk-UA", "es-ES", "it-IT", "pt-BR", "zh-Hans-CN", "zh-HK", "de-DE", "fr-FR", "ja-JP", "ko-KR", "uz-UZ", "fa-IR", "km-KH"] {
             XCTAssertTrue(lid.languages.contains(DictationLanguageLabel.label(forIdentifier: identifier)), identifier)
         }
-        // A language outside its 15 has no class: `other` stands for it.
-        XCTAssertFalse(lid.languages.contains(DictationLanguageLabel.label(forIdentifier: "ar-SA")))
+        // Arabic has a class since `dc720ee` (59 languages); one outside them has none: `other` stands for it.
+        XCTAssertTrue(lid.languages.contains(DictationLanguageLabel.label(forIdentifier: "ar-SA")))
+        XCTAssertFalse(lid.languages.contains(DictationLanguageLabel.label(forIdentifier: "sw-KE")))
         XCTAssertTrue(lid.languages.contains("other"))
     }
 

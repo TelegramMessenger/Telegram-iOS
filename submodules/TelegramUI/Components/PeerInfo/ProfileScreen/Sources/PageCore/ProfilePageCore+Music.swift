@@ -304,13 +304,6 @@ extension ProfilePageCore {
             island.onSeek = { [weak handler] seconds in
                 handler?.seek(to: seconds)
             }
-            island.onMenu = { [weak self, weak handler, weak island] view in
-                guard let self, let presentationData = self.presentationData else {
-                    return
-                }
-                // The island's glass: the menu morphs out of it.
-                handler?.openMenu(sourceView: island?.menuSourceView ?? view, presentationData: presentationData)
-            }
             island.onShowPlaylist = { [weak handler] in
                 handler?.openPlaylist()
             }

@@ -15,6 +15,9 @@ public struct PeerStatusSettings: PostboxCoding, Equatable {
         public static let addExceptionWhenAddingContact = Flags(rawValue: 1 << 5)
         public static let autoArchived = Flags(rawValue: 1 << 7)
         public static let suggestAddMembers = Flags(rawValue: 1 << 8)
+        /// The server marked the chat as spam (`peerSettings.spam`, `dialog.spam`): the SPAM badge and the spam bar.
+        /// Only "Not Spam" (`messages.reportNotSpam`) clears it; hiding the bar and unarchiving keep it.
+        public static let spam = Flags(rawValue: 1 << 9)
 
     }
     

@@ -4902,73 +4902,17 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
     }
     
     /// Escape on a hardware keyboard, when no screen in front registered its own: the screen on top closes
-    /// (`chatListEscapeAction`). A list missing from the navigation stack only toggles its search, as before.
+    /// (`chatListEscapeResolution`, shared with chat list v2). A list missing from the navigation stack only toggles its
+    /// search, as before.
     private func escapePressed() {
-        guard let navigationController = self.navigationController as? NavigationController else {
+        guard let resolution = chatListEscapeResolution(list: self, isSearchActive: !self.displayNavigationBar, hasInlineList: self.chatListDisplayNode.inlineStackContainerNode != nil) else {
             self.toggleSearch()
             return
         }
-        // The root list is in the stack as the tab bar holding it.
-        let tabBarController = self.parent as? TabBarController
-        let listController: ViewController
-        if let tabBarController {
-            listController = tabBarController
-        } else {
-            listController = self
-        }
-        let controllers = navigationController.viewControllers.compactMap { $0 as? ViewController }
-        guard let index = controllers.firstIndex(where: { $0 === listController }) else {
-            self.toggleSearch()
-            return
-        }
-        
-        let above = controllers[(index + 1)...]
-        let coveringController: ViewController?
-        let besideController: ViewController?
-        if navigationController.isMasterDetailSplit && listController.navigationPresentation == .master {
-            // A list in the master column: the details column (screens neither in the master column nor in a modal)
-            // stays beside it.
-            coveringController = above.last(where: { $0.navigationPresentation == .master || $0._presentedInModal })
-            besideController = controllers.last(where: { $0.navigationPresentation != .master && !$0._presentedInModal })
-        } else {
-            // A phone's single stack, or a list pushed into a split view's details column (a forum opened from a
-            // link): what is above it in its own column covers it.
-            let isSplit = navigationController.isMasterDetailSplit
-            coveringController = above.last(where: { !isSplit || $0.navigationPresentation != .master })
-            besideController = nil
-        }
-        
-        // A screen presented in the window over the navigation, or by one of these screens, that hides what is under
-        // it (the media viewer, a story, a sheet). A toast or a tooltip does not.
-        var isUnderPresentedScreen = false
-        let isCovering: (ContainableController) -> Bool = { controller in
-            return controller.blocksBackgroundWhenInOverlay || controller.isOpaqueWhenInOverlay
-        }
-        self.view.windowHost?.forEachController { controller in
-            if !controllers.contains(where: { $0 === controller }) && isCovering(controller) {
-                isUnderPresentedScreen = true
-            }
-        }
-        for controller in [listController, self, coveringController, besideController] {
-            controller?.forEachController { presented in
-                if isCovering(presented) {
-                    isUnderPresentedScreen = true
-                }
-                return true
-            }
-        }
-        
-        let state = ChatListEscapeState(
-            isUnderPresentedScreen: isUnderPresentedScreen,
-            isSearchActive: !self.displayNavigationBar,
-            hasCoveringScreen: coveringController != nil,
-            hasBesideScreen: besideController != nil,
-            canLeave: self.chatListDisplayNode.inlineStackContainerNode != nil || (tabBarController == nil && index > 0)
-        )
-        switch chatListEscapeAction(state) {
+        switch resolution.action {
         case .closeScreen:
-            if let controller = coveringController ?? besideController {
-                self.closeFromEscape(controller, navigationController: navigationController)
+            if let controller = resolution.target {
+                chatListCloseFromEscape(controller, navigationController: resolution.navigationController)
             }
         case .deactivateSearch:
             self.deactivateSearch(animated: true)
@@ -4991,24 +4935,6 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
             self.activateSearch()
         } else {
             self.deactivateSearch(animated: true)
-        }
-    }
-    
-    /// Through the screen's own Back action: a chat's sends a forum topic shown beside its topic list back to all
-    /// topics, and holds the navigation while a voice message is being recorded. Not `executeBack()`, which without a
-    /// back button runs the left item, in a chat's selection mode its Clear All.
-    private func closeFromEscape(_ controller: ViewController, navigationController: NavigationController) {
-        if let navigationBar = controller.navigationBar {
-            navigationBar.backPressed()
-            return
-        }
-        let close: () -> Void = { [weak navigationController, weak controller] in
-            if let navigationController, let controller {
-                navigationController.filterController(controller, animated: true)
-            }
-        }
-        if controller.attemptNavigation(close) {
-            close()
         }
     }
     
@@ -6479,6 +6405,16 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
     override public func tabBarDeactivateSearch() {
         self.deactivateSearch(animated: true)
     }
+
+    /// The tab bar's swipe between tabs takes the horizontal swipes the folder pager leaves on the root list in its
+    /// plain state: both ways without folders, to the previous tab at the first folder and to the next one at the last
+    /// (`ChatListControllerNode.tabBarSwipeAllowedDirections`).
+    override public func tabBarSwipeAllowedDirections(at point: CGPoint) -> InteractiveTransitionGestureRecognizerDirections {
+        guard self.isNodeLoaded, case .chatList(.root) = self.location, !self.previewing, !self.isSideList, !self.isSearchActive else {
+            return []
+        }
+        return self.chatListDisplayNode.tabBarSwipeAllowedDirections(at: point)
+    }
     
     private var playedSignUpCompletedAnimation = false
     public func playSignUpCompletedAnimation() {
@@ -7252,9 +7188,11 @@ private final class ChatListLocationContext {
         if let rightButton = self.rightButton {
             result.append(rightButton)
         }
+        #if !targetEnvironment(macCatalyst)
         if let storyButton = self.storyButton {
             result.append(storyButton)
         }
+        #endif
         if let proxyButton = self.proxyButton {
             result.append(proxyButton)
         }

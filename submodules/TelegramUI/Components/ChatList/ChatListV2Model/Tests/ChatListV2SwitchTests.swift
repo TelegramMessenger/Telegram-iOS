@@ -1,8 +1,9 @@
 import XCTest
 import ChatListV2Model
 
-/// Chat list v2's switch (spec section 5): the debug flag opens it, the server's killswitch closes it, a fresh store
-/// uses the last killswitch value the server sent, and the decision is made once per process.
+/// Chat list v2's switch (spec section 5): v2 is the default since 2026-11-25; the server's killswitch closes it, and so
+/// does Debug Settings ▸ "Chat list: legacy screen". A fresh store uses the last killswitch value the server sent, and
+/// the decision is made once per process.
 final class ChatListV2SwitchTests: XCTestCase {
     func test_key() {
         XCTAssertEqual(ChatListV2Switch.appConfigurationKey, "ios_killswitch_disable_chat_list_v2")
@@ -26,21 +27,30 @@ final class ChatListV2SwitchTests: XCTestCase {
         }), false)
     }
 
-    func test_opensV2_onlyWithTheDebugFlag() {
-        XCTAssertFalse(ChatListV2Switch.opensV2(debugFlag: false, serverKillswitch: false, rememberedKillswitch: nil))
-        XCTAssertTrue(ChatListV2Switch.opensV2(debugFlag: true, serverKillswitch: false, rememberedKillswitch: nil))
-        XCTAssertFalse(ChatListV2Switch.opensV2(debugFlag: true, serverKillswitch: true, rememberedKillswitch: nil))
+    func test_opensV2_byDefault() {
+        XCTAssertTrue(ChatListV2Switch.opensV2(debugOptOut: false, serverKillswitch: false, rememberedKillswitch: nil))
+    }
+
+    func test_opensV2_theServerKillswitchKeepsTheOldScreen() {
+        XCTAssertFalse(ChatListV2Switch.opensV2(debugOptOut: false, serverKillswitch: true, rememberedKillswitch: nil))
+    }
+
+    func test_opensV2_theDebugOptOutKeepsTheOldScreen() {
+        XCTAssertFalse(ChatListV2Switch.opensV2(debugOptOut: true, serverKillswitch: false, rememberedKillswitch: nil))
+        XCTAssertFalse(ChatListV2Switch.opensV2(debugOptOut: true, serverKillswitch: nil, rememberedKillswitch: nil))
     }
 
     func test_opensV2_serverValueWinsOverRemembered() {
-        XCTAssertTrue(ChatListV2Switch.opensV2(debugFlag: true, serverKillswitch: false, rememberedKillswitch: true))
-        XCTAssertFalse(ChatListV2Switch.opensV2(debugFlag: true, serverKillswitch: true, rememberedKillswitch: false))
+        XCTAssertTrue(ChatListV2Switch.opensV2(debugOptOut: false, serverKillswitch: false, rememberedKillswitch: true))
+        XCTAssertFalse(ChatListV2Switch.opensV2(debugOptOut: false, serverKillswitch: true, rememberedKillswitch: false))
     }
 
+    /// A login or Clear Database: the configuration is the default until the server's arrives, so the last value the
+    /// server sent decides; with none seen yet (a first login on the device) v2 opens.
     func test_opensV2_freshStoreUsesRememberedKillswitch() {
-        XCTAssertFalse(ChatListV2Switch.opensV2(debugFlag: true, serverKillswitch: nil, rememberedKillswitch: true))
-        XCTAssertTrue(ChatListV2Switch.opensV2(debugFlag: true, serverKillswitch: nil, rememberedKillswitch: false))
-        XCTAssertTrue(ChatListV2Switch.opensV2(debugFlag: true, serverKillswitch: nil, rememberedKillswitch: nil))
+        XCTAssertFalse(ChatListV2Switch.opensV2(debugOptOut: false, serverKillswitch: nil, rememberedKillswitch: true))
+        XCTAssertTrue(ChatListV2Switch.opensV2(debugOptOut: false, serverKillswitch: nil, rememberedKillswitch: false))
+        XCTAssertTrue(ChatListV2Switch.opensV2(debugOptOut: false, serverKillswitch: nil, rememberedKillswitch: nil))
     }
 
     private func withDefaults(_ body: (UserDefaults) -> Void) {

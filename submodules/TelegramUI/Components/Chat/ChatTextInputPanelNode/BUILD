@@ -61,6 +61,8 @@ swift_library(
         "//submodules/TelegramUI/Components/Chat/ChatInputPanelNode",
         "//submodules/TelegramUI/Components/Chat/ChatOverscrollIsland",
         "//submodules/TelegramNotices",
+        "//submodules/TelegramUI/Components/PremiumAlertController",
+        "//submodules/TelegramUI/Components/AlertComponent",
         "//submodules/AnimatedCountLabelNode",
         "//submodules/TelegramStringFormatting",
         "//submodules/TelegramUI/Components/TextNodeWithEntities",

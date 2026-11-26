@@ -791,16 +791,17 @@ private final class WalletCollectibleContentComponent: Component {
             })
         }
 
-        /// The gift when it is the user's lot on sale (`my_sale`): the wallet's copy (which carries a sale made here before
+        /// The gift when it is the user's lot on sale (it has a TON price; the server does not always set `my_sale` on
+        /// a wallet's lot): the wallet's copy (which carries a sale made here before
         /// the network confirms it) first, then the gift as the server reports it now.
         private func listedGift() -> StarGift.UniqueGift? {
             guard let component = self.component else {
                 return nil
             }
             if let gift = component.collectible.nft?.gift {
-                return gift.flags.contains(.isMySale) ? gift : nil
+                return gift.hasWalletListedPrice ? gift : nil
             }
-            if let gift = self.uniqueGift, gift.flags.contains(.isMySale) {
+            if let gift = self.uniqueGift, gift.hasWalletListedPrice {
                 return gift
             }
             return nil
@@ -2666,5 +2667,12 @@ private final class WalletCollectibleContextReferenceContentSource: ContextRefer
             contentAreaInScreenSpace: mainWindowScreenBounds,
             actionsPosition: .bottom
         )
+    }
+}
+
+private extension StarGift.UniqueGift {
+    /// A gift in the user's wallet is on sale when it has a TON price, whether or not the server set `my_sale`.
+    var hasWalletListedPrice: Bool {
+        return self.resellAmounts?.contains(where: { $0.currency == .ton && $0.amount.value > 0 }) == true
     }
 }

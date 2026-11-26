@@ -384,9 +384,9 @@ enum StateSyncApi {
         return .forumTopics(.init(flags: 0, topIcons: nil, count: Int32(topics.count), topics: topics, messages: [], chats: [], users: [], pts: pts))
     }
     
-    /// `forumTopic#fcdad815` created by `peer` itself, nothing unread, no icon (`icon_emoji_id` flags.0) or draft
-    /// (flags.4); `short` flags.5 and `title_missing` flags.7 when asked.
-    static func forumTopic(id: Int32, peer: Api.Peer, title: String, topMessage: Int32, short: Bool = false, titleMissing: Bool = false, unreadMentionsCount: Int32 = 0, unreadReactionsCount: Int32 = 0, unreadPollVotesCount: Int32 = 0) -> Api.ForumTopic {
+    /// `forumTopic#fcdad815` created by `peer` itself, nothing unread unless asked, no icon (`icon_emoji_id` flags.0) or
+    /// draft (flags.4); `short` flags.5 and `title_missing` flags.7 when asked.
+    static func forumTopic(id: Int32, peer: Api.Peer, title: String, topMessage: Int32, short: Bool = false, titleMissing: Bool = false, readInboxMaxId: Int32 = 0, unreadCount: Int32 = 0, unreadMentionsCount: Int32 = 0, unreadReactionsCount: Int32 = 0, unreadPollVotesCount: Int32 = 0) -> Api.ForumTopic {
         var flags: Int32 = 0
         if short {
             flags |= 1 << 5
@@ -394,7 +394,7 @@ enum StateSyncApi {
         if titleMissing {
             flags |= 1 << 7
         }
-        return .forumTopic(.init(flags: flags, id: id, date: 1, peer: peer, title: title, iconColor: 0, iconEmojiId: nil, topMessage: topMessage, readInboxMaxId: 0, readOutboxMaxId: 0, unreadCount: 0, unreadMentionsCount: unreadMentionsCount, unreadReactionsCount: unreadReactionsCount, unreadPollVotesCount: unreadPollVotesCount, fromId: peer, notifySettings: self.emptyNotifySettings(), draft: nil))
+        return .forumTopic(.init(flags: flags, id: id, date: 1, peer: peer, title: title, iconColor: 0, iconEmojiId: nil, topMessage: topMessage, readInboxMaxId: readInboxMaxId, readOutboxMaxId: 0, unreadCount: unreadCount, unreadMentionsCount: unreadMentionsCount, unreadReactionsCount: unreadReactionsCount, unreadPollVotesCount: unreadPollVotesCount, fromId: peer, notifySettings: self.emptyNotifySettings(), draft: nil))
     }
 
     /// Answer to `help.test`.

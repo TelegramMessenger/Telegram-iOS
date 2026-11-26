@@ -344,6 +344,10 @@ private final class BrowserScreenComponent: CombinedComponent {
             
             let collapseFraction = context.component.presentationState.isSearching ? 0.0 : context.component.panelCollapseFraction
             
+            #if targetEnvironment(macCatalyst)
+            navigationRightItems.insert(contentsOf: navigationLeftItems, at: 0)
+            navigationLeftItems.removeAll()
+            #endif
             let navigationBar = navigationBar.update(
                 component: BrowserNavigationBarComponent(
                     theme: environment.theme,

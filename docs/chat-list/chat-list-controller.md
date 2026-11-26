@@ -459,6 +459,14 @@ The header follows the list through one call, `ChatListNavigationBar.View.applyS
   than one folder or story posting is available (and no call); root only; none when the list is pulled past the strip;
   while the list is moving only towards the next folder; one folder → only from the left edge (the camera); disabled in
   edit mode. It fails at once on movement towards a disallowed side or when vertical movement dominates (2 pt).
+  **Where the list is a tab and the tab bar takes swipes** (`TabBarController.takesSwipesBetweenTabs`: compact width,
+  the horizontal bar), the swipe away from the other folders at the first and the last folder is the tab bar's swipe
+  between tabs, and so is every swipe without folders (`ChatListControllerNode.tabBarSwipeAllowedDirections`); the
+  pager then has none with one folder and no rightward direction at the first folder, so it never opens the camera
+  there. Elsewhere (regular width, iPhone Duo's vertical bar, a list that is no tab) the rules above stand, and so
+  they do everywhere while the server's killswitch `ios_killswitch_disable_tab_swipe` is set (any value): the tab bar
+  then takes no swipe and loads no tab ahead of one (`TabBarControllerImpl.swipesBetweenTabsDisabled`, read at every
+  swipe).
 - **Who wins a horizontal swipe** (derived from code):
 
 | Folders | Start | Row | Winner |
@@ -466,9 +474,10 @@ The header follows the list through one call, `ChatListNavigationBar.View.applyS
 | more than one | middle of the screen | closed | pager |
 | more than one | left or right edge zone (width/6, 22–80 pt) | closed | the row's swipe |
 | any | anywhere | already open | the row |
-| first folder, posting available | middle, rightward | closed | pager → story camera |
-| one | left edge, rightward | — | story camera |
-| one | middle | — | the row |
+| first folder, posting available | middle, rightward | closed | pager → story camera; in a tab that takes swipes, the tab bar → the previous tab |
+| one | left edge, rightward | — | story camera; in a tab that takes swipes, the row's swipe |
+| one | middle | — | the row; in a tab that takes swipes, the tab bar |
+| last folder | middle, leftward | closed | pager (rubber band); in a tab that takes swipes, the tab bar → the next tab |
 
   On pushed lists (archive, forums) the navigation back swipe applies instead: from anywhere over rows without leading
   options, only from the 16 pt edge over rows with them, never over an open row.

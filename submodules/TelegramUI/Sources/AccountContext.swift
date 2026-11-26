@@ -3,6 +3,7 @@ import PasscodeUI
 import LocalAuthentication
 import Foundation
 import SwiftSignalKit
+import TelegramAudio
 import UIKit
 import TelegramCore
 import Display
@@ -446,6 +447,15 @@ public final class AccountContextImpl: AccountContext {
             // Switches off the on-disk archive of compiled Metal pipelines (now, and on later launches until the key
             // is removed); pipelines are then compiled on first use as before.
             MetalEngine.shared.pipelineCache.setArchiveDisabled(value.data?["ios_killswitch_disable_metal_pipeline_cache"] != nil)
+
+            // The concurrent audio session's killswitch, for the next launch: the session is chosen before any
+            // configuration loads (`ConcurrentAudioSessionSwitch`). A test-server account's configuration is not
+            // production's, and a fresh store's default configuration states nothing.
+            if !temp, !account.testingEnvironment, let killswitch = ConcurrentAudioSessionSwitch.serverKillswitch(hasServerConfiguration: value.data != nil, appConfigurationValue: { key in
+                return value.data?[key]
+            }) {
+                ConcurrentAudioSessionSwitch.rememberKillswitch(killswitch)
+            }
             
             // Chat list v2's killswitch as this account's server stated it, for the launch after a login or Clear
             // Database, whose configuration is the default until the server's arrives (`ChatListV2SwitchMemory`). A

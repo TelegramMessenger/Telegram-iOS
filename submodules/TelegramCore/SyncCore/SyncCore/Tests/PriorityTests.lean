@@ -96,8 +96,16 @@ def rs1 : ReadState.State := ((ReadState.initial.step (.changed { peer := 1, thr
 #guard ((rs1.stepHeld false (.validate { peer := 2, thread := none } 3) : ReadState.Stepped Nat)) ==
   rs1.step (.validate { peer := 2, thread := none } 3)
 #guard readStateInputHeld (.validate { peer := 2, thread := none } 3 : ReadState.Input Nat)
-#guard (Outbox.Tag.rule .peerStories).background && outboxInputHeld (.added ⟨⟨.peerStories, .peer 1⟩, 1, 1⟩ : Outbox.Input Nat)
-#guard !outboxInputHeld (.added ⟨⟨.consumeContents, .peer 1⟩, 1, 1⟩ : Outbox.Input Nat)
+#guard (Outbox.Tag.rule .peerStories).background && outboxInputHeld (.added ⟨⟨.peerStories, .peer 1⟩, 1, 1⟩ false : Outbox.Input Nat)
+#guard !outboxInputHeld (.added ⟨⟨.consumeContents, .peer 1⟩, 1, 1⟩ false : Outbox.Input Nat)
+-- The per-kind hold (launch sync time, Part 4c): a pull of an edit tag is held, an edit of it is not; every entry of a
+-- background tag or an installed sticker tag is; a pinned chat's entry never is.
+#guard outboxInputHeld (.added ⟨⟨.savedGifs, .global⟩, 1, 1⟩ true : Outbox.Input Nat)
+#guard !outboxInputHeld (.added ⟨⟨.savedGifs, .global⟩, 1, 1⟩ false : Outbox.Input Nat)
+#guard outboxInputHeld (.added ⟨⟨.installedStickers, .global⟩, 1, 1⟩ false : Outbox.Input Nat)
+#guard outboxInputHeld (.added ⟨⟨.peerStories, .peer 1⟩, 1, 1⟩ false : Outbox.Input Nat)
+#guard !outboxInputHeld (.added ⟨⟨.pinnedChats, .folder 0⟩, 1, 1⟩ false : Outbox.Input Nat)
+#guard outboxEntryHeld .chatListFilters true && !outboxEntryHeld .chatListFilters false
 #guard historyClass .preload == .background && historyClass .validation == .visible
 #guard historyClass .view == .visible && historyClass .opener == .visible && historyClass .thread == .visible &&
   historyClass .sparse == .visible

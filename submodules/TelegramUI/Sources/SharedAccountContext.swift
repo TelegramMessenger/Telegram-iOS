@@ -217,7 +217,8 @@ public final class SharedAccountContextImpl: SharedAccountContext {
     private var didPublishActiveAccounts = false
     private let launchPrimaryAccountContextPromise = Promise<AccountContext?>()
     /// The primary account's context on a cold start with several accounts, as soon as it is ready and before
-    /// `activeAccountContexts` publishes it with all the others: the app's root and the Settings tab's avatar use it.
+    /// `activeAccountContexts` publishes it with all the others: the app's root, the Settings tab's avatar and the wakeup
+    /// manager (which keeps the primary's connection from here, `AppDelegate`) use it.
     /// `activeAccountContexts` still publishes every account at once, which its users that look an account up by id
     /// (incoming calls, notifications) rely on.
     public var launchPrimaryAccountContext: Signal<AccountContext?, NoError> {
@@ -614,6 +615,10 @@ public final class SharedAccountContextImpl: SharedAccountContext {
                 ManagedAudioSessionImpl.respectsSystemRecordingInput = settings.respectSystemMicrophone
                 MediaEditorVideoExport.forceLegacyStoryWriter = settings.storyLegacyVideoWriter
                 MediaEditorVideoExport.forceLegacyChatWriter = settings.chatLegacyVideoWriter
+                // Read at the next launch, before these settings load (see MediaManager.swift).
+                if UserDefaults.standard.bool(forKey: ExperimentalUISettings.concurrentAudioSessionDefaultsKey) != settings.concurrentAudioSession {
+                    UserDefaults.standard.set(settings.concurrentAudioSession, forKey: ExperimentalUISettings.concurrentAudioSessionDefaultsKey)
+                }
             }
         })
         
@@ -935,11 +940,17 @@ public final class SharedAccountContextImpl: SharedAccountContext {
                 }
                 if case .primary = stage {
                     if let primary = self.activeAccountsValue!.primary {
+                        launchSyncMark(accountId: primary.account.id, .primaryReady)
                         self.launchPrimaryAccountContextPromise.set(.single(primary))
                     }
                     return
                 }
                 if hadUpdates || !self.didPublishActiveAccounts {
+                    if !self.didPublishActiveAccounts {
+                        for (id, _, _) in self.activeAccountsValue!.accounts {
+                            launchSyncMark(accountId: id, .accountsPublished)
+                        }
+                    }
                     self.didPublishActiveAccounts = true
                     self.launchPrimaryAccountContextPromise.set(.never())
                     self.activeAccountsValue!.accounts.sort(by: { $0.2 < $1.2 })
@@ -2723,18 +2734,22 @@ public final class SharedAccountContextImpl: SharedAccountContext {
         return createChannelController(context: context, mode: .community, completion: completion)
     }
     
-    /// Decides chat list v2 for this process from the primary account's configuration at launch, the debug flag and
-    /// the last killswitch value that account's server sent (`ChatListV2Switch`); later calls return the first
-    /// decision.
+    public func openRequestedPeerSelection(context: AccountContext, botId: EnginePeer.Id?, botName: String, peerType: ReplyMarkupButtonRequestPeerType, maxQuantity: Int32, push: @escaping (ViewController) -> Void, present: @escaping (ViewController) -> Void, completion: @escaping ([EnginePeer.Id]) -> Void) {
+        openRequestedPeerSelectionImpl(context: context, presentationData: context.sharedContext.currentPresentationData.with { $0 }, botId: botId, botName: botName, peerType: peerType, maxQuantity: maxQuantity, push: push, present: present, completion: completion)
+    }
+    
+    /// Decides chat list v2 (the default) for this process from the primary account's configuration at launch, the last
+    /// killswitch value that account's server sent and the debug opt-out (`ChatListV2Switch`); later calls return the
+    /// first decision.
     func latchChatListV2(appConfiguration: AppConfiguration, accountId: AccountRecordId) -> Bool {
         return self.chatListV2Latch.decide {
-            let debugFlag = self.immediateExperimentalUISettings.chatListV2
+            let debugOptOut = self.immediateExperimentalUISettings.chatListLegacy
             let serverKillswitch = ChatListV2Switch.serverKillswitch(hasServerConfiguration: appConfiguration.data != nil, appConfigurationValue: { key in
                 return appConfiguration.data?[key]
             })
             let rememberedKillswitch = ChatListV2SwitchMemory().remembered(accountId: accountId.int64)
-            let result = ChatListV2Switch.opensV2(debugFlag: debugFlag, serverKillswitch: serverKillswitch, rememberedKillswitch: rememberedKillswitch)
-            Logger.shared.log("ChatListV2", "opens v2: \(result) (debug flag \(debugFlag), server \(String(describing: serverKillswitch)), remembered \(String(describing: rememberedKillswitch)))")
+            let result = ChatListV2Switch.opensV2(debugOptOut: debugOptOut, serverKillswitch: serverKillswitch, rememberedKillswitch: rememberedKillswitch)
+            Logger.shared.log("ChatListV2", "opens v2: \(result) (debug opt-out \(debugOptOut), server \(String(describing: serverKillswitch)), remembered \(String(describing: rememberedKillswitch)))")
             return result
         }
     }
@@ -2794,7 +2809,7 @@ public final class SharedAccountContextImpl: SharedAccountContext {
             theme = makeChatMessageFeedItemTheme(presentationData.theme)
             self.chatMessageFeedItemTheme = (presentationData.theme, theme)
         }
-        return self.makeStandaloneChatMessageItem(context: context, messages: messages, theme: theme, strings: presentationData.strings, wallpaper: presentationData.chatWallpaper, fontSize: presentationData.chatFontSize, chatBubbleCorners: feedCorners, dateTimeFormat: presentationData.dateTimeFormat, nameOrder: presentationData.nameDisplayOrder, forcedResourceStatus: nil, tapMessage: nil, clickThroughMessage: nil, backgroundNode: nil, availableReactions: nil, accountPeer: accountPeer, isCentered: false, isPreview: false, isStandalone: true, rank: nil, rankRole: nil, isGiftMessageComposerPreview: false, activateGiftMessageInput: nil, feedActions: actions, requestUpdate: nil)
+        return self.makeStandaloneChatMessageItem(context: context, messages: messages, theme: theme, strings: presentationData.strings, wallpaper: presentationData.chatWallpaper, fontSize: presentationData.chatFontSize, chatBubbleCorners: feedCorners, dateTimeFormat: presentationData.dateTimeFormat, nameOrder: presentationData.nameDisplayOrder, forcedResourceStatus: nil, tapMessage: nil, clickThroughMessage: nil, backgroundNode: nil, availableReactions: nil, accountPeer: accountPeer, isCentered: false, isPreview: false, isStandalone: true, rank: nil, rankRole: nil, isGiftMessageComposerPreview: false, activateGiftMessageInput: nil, feedActions: actions, requestUpdate: actions.requestUpdate)
     }
 
     /// The item behind both the preview and the feed bubble; `feedActions` is set for the feed, which draws no

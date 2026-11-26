@@ -537,7 +537,7 @@ extension ReplayContext {
     /// Requests a chat folder sync when an operation asked for one or could not apply a folder change.
     func requestChatListFiltersSyncIfNeeded() {
         if syncChatListFilters {
-            requestChatListFiltersSync(transaction: transaction)
+            requestChatListFiltersSync(transaction: transaction, isPull: true)
         }
     }
     

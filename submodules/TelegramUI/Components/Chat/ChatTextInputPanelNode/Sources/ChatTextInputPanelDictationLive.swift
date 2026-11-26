@@ -183,6 +183,16 @@ extension ChatTextInputPanelDictation {
         return self.live?.isRecordingOver == true || self.isSplittingBack || self.isMergingIntoField
     }
 
+    /// The voice draft's send once over the card, in `view`, while the card has settled over the draft (not going down
+    /// into the field or coming up out of it): centred on record more, as far above it as record more is above the field's
+    /// glass (the user, 2026-11-26; `ChatInputDictationLiveCard.sendOnceFrame`). Nil otherwise.
+    func liveCardSendOnceFrame(size: CGSize, in view: UIView) -> CGRect? {
+        guard let live = self.live, live.isRecordingOver, !self.isSplittingBack, !self.isMergingIntoField, live.card.window != nil, let frame = live.card.sendOnceFrame(size: size) else {
+            return nil
+        }
+        return live.card.convert(frame, to: view)
+    }
+
     /// The second field is going down into the field or coming up out of it: the field's corner button (expand) is out
     /// of sight meanwhile. It sits on the field's own edge, which grows the other way than the island coming down, so it
     /// would ride up across the merging glass; it comes back in its corner once the field has landed.
@@ -608,7 +618,12 @@ extension ChatTextInputPanelDictation {
         let languages = live.pickedLocale.map { live.languages.picked($0) } ?? live.languages
         // Debug builds: a launch-environment clip can stand in for the microphone.
         let audio = ChatInputDictationDebugOverrides.audio(live.source.fork())
-        let session = ChatInputDictationSession(audio: audio, languages: languages, speechAnalyzer: self.isSpeechAnalyzerForced())
+        let session = ChatInputDictationSession(audio: audio, languages: languages)
+        // One recording, one slot in Debug Settings ▸ "Record Dictation Audio", however many times it is heard again.
+        session.archiveTake = live.archiveTake
+        session.languageConfirmed = { [weak self] language in
+            self?.panel?.recordDictationLanguage(language)
+        }
         live.session = session
         // Where the recognizer starts hearing is settled once the fork is attached, before its first transcript.
         live.sessionTranscript = { transcript in
@@ -675,6 +690,18 @@ extension ChatTextInputPanelDictation {
             let wasDownloading = live.downloadProgress != nil
             live.downloadProgress = nil
             live.card.setListening(false)
+            let hasText = !live.transcript.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || live.heldText != nil
+            switch chatInputDictationLiveFinalAction(hasText: hasText, awaitsText: live.awaitsTextForField) {
+            case .endCard:
+                // Nothing recognized: no card, no Enhance (the user, 2026-11-26); a voice draft keeps its own controls.
+                self.endLive(live)
+                return
+            case .takeIntoField:
+                self.takeLiveIntoField(enhancing: false)
+                return
+            case .keepCard:
+                break
+            }
             if wasDownloading {
                 // The download line goes from an empty card.
                 self.layoutLive(transition: .immediate)
@@ -692,6 +719,9 @@ extension ChatTextInputPanelDictation {
                 // Nothing was written out: the card goes, quietly; the recording goes on as the voice message it is
                 // (on-device only, an offline first lock fails to download the models).
                 self.endLive(live)
+            } else if live.awaitsTextForField {
+                // A chat that doesn't accept voice, waiting for it: what was written goes into the field.
+                self.takeLiveIntoField(enhancing: false)
             } else {
                 self.layoutLive(transition: .immediate)
             }
@@ -1390,6 +1420,44 @@ extension ChatTextInputPanelDictation {
         live.recorder.stop()
     }
 
+    /// A recording in a chat that doesn't accept voice messages ends (the user, 2026-11-26: "The text drops into the
+    /// message field and the audio is thrown away"): its stop (or pause) takes the card's text into the field, its send
+    /// arrow sends the text, and with nothing heard it goes, card and all. Never the voice.
+    func forbiddenVoiceRecordingEnded(_ exit: ChatInputDictationForbiddenVoiceExit) {
+        guard let panel = self.panel, let interfaceInteraction = panel.interfaceInteraction else {
+            return
+        }
+        let hasText = self.live.map { live in
+            !chatInputDictationKeptText(live.transcript, trimRange: live.trimRange).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        } ?? false
+        let live = self.live
+        switch chatInputDictationForbiddenVoiceAction(exit, hasText: hasText, isHearing: live?.session != nil) {
+        case .takeIntoField:
+            self.takeLiveIntoField(enhancing: false)
+        case .sendText:
+            self.sendLiveText()
+        case .awaitText:
+            if let live, let session = live.session {
+                // The recording goes now (the audio is thrown away); the recognizer finishes what it heard, and its last
+                // word decides (`session.finished`).
+                live.awaitsTextForField = true
+                live.card.setListening(false)
+                self.dropLiveRecording(live)
+                session.stop()
+                return
+            }
+        case .discard:
+            break
+        }
+        if let live, self.live === live {
+            // Nothing heard, or the card couldn't go (its text kept off by a cut): the recording goes, the card with it.
+            self.liveRecordingWillFinish()
+            interfaceInteraction.finishMediaRecording(.dismiss)
+        } else if live == nil {
+            interfaceInteraction.finishMediaRecording(.dismiss)
+        }
+    }
+
     /// The field's own send button: the text goes as a message, the voice does not. The second field drops into the
     /// input field and the text goes from there, as typed text does.
     private func sendLiveText() {
@@ -1582,7 +1650,7 @@ extension ChatTextInputPanelDictation {
         self.haptic.impact(.medium)
 
         // Never started when the recognizer had already finished: it only carries the text to its end.
-        let session = liveSession ?? ChatInputDictationSession(audio: live.source.fork(), languages: live.languages, speechAnalyzer: self.isSpeechAnalyzerForced())
+        let session = liveSession ?? ChatInputDictationSession(audio: live.source.fork(), languages: live.languages)
         let current = Session(session: session, recorder: live.recorder, composition: composition)
         current.showsListeningControls = false
         current.enhancesWhenFinished = enhancing
@@ -1594,7 +1662,7 @@ extension ChatTextInputPanelDictation {
             replaceVoiceDraft(nil, written.state, transition)
             current.transcript = transcript
             current.writtenPlainText = written.state.content.plainText
-        } else {
+        } else if !live.awaitsTextForField {
             self.dropLiveRecording(live)
         }
         self.current = current
@@ -1828,7 +1896,7 @@ extension ChatTextInputPanelDictation {
             return
         }
         let presentationData = context.sharedContext.currentPresentationData.with { $0 }.withUpdated(theme: interfaceState.theme)
-        let menu = chatInputDictationLanguageMenu(candidates: live.languages.locales.map(\.identifier), picked: live.pickedLocale?.identifier, heard: live.session?.language ?? live.heardLanguage, transcribed: ChatInputDictationLanguages.menuLanguages(speechAnalyzer: self.isSpeechAnalyzerForced()))
+        let menu = chatInputDictationLanguageMenu(candidates: live.languages.locales.map(\.identifier), remembered: live.languages.remembered, picked: live.pickedLocale?.identifier, heard: live.session?.language ?? live.heardLanguage, transcribed: ChatInputDictationLanguages.transcribedLanguages)
         guard !menu.isEmpty else {
             return
         }
@@ -1890,10 +1958,11 @@ extension ChatTextInputPanelDictation {
             // stays as it is meanwhile, and goes from there (its lines break as the field's on the way).
             return
         }
-        // "Downloading… N%" while the session's models download, where the words will appear.
+        // "Downloading models… N%" while the session's models download (tinylid and the VAD, or a language's pack: the
+        // user, 2026-11-26), where the words will appear.
         let listening: String
         if let progress = live.downloadProgress {
-            listening = ChatInputDictationDownloadText.text(progress: progress, format: { strings.Chat_Dictation_Downloading($0).string })
+            listening = ChatInputDictationDownloadText.text(progress: progress, format: { strings.Chat_Dictation_DownloadingModels($0).string })
         } else {
             listening = strings.Chat_Dictation_Listening
         }
@@ -1965,6 +2034,12 @@ extension ChatTextInputPanelDictation {
             // it), once this layout of the composer's is done.
             Queue.mainQueue().justDispatch { [weak self] in
                 self?.panel?.updateHeight(true)
+            }
+        } else if live.isRecordingOver, abs(live.card.occupiedHeight - previousOccupiedHeight) > 0.5 {
+            // Over a voice draft the draft's send once stands above the card (`liveCardSendOnceFrame`): it moves with
+            // the card's top, once this layout is done.
+            Queue.mainQueue().justDispatch { [weak self] in
+                self?.panel?.requestLayout(transition: .animated(duration: 0.2, curve: .easeInOut))
             }
         }
     }

@@ -199,12 +199,9 @@ final class BroadcastListenerSessionTests: XCTestCase {
         return .data(bytes: bytes, responseTimestamp: 0.0, info: BroadcastPartInfo())
     }
 
-    // On a 20 Mbit/s estimate, so every channel takes its ceiling.
     private func make() -> (Platform, BroadcastListenerSession) {
         let platform = Platform()
-        let store = HLSBandwidthStore()
-        let _ = store.sample(durationMs: 1000.0, bytes: 2_500_000, networkClass: .unknown, defaultEstimate: 500_000.0, now: 0.0)
-        let session = BroadcastListenerSession(platform: platform, bandwidthStore: store)
+        let session = BroadcastListenerSession(platform: platform)
         return (platform, session)
     }
 

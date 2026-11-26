@@ -28,6 +28,8 @@ private enum ChatReportPeerTitleButton: Equatable {
     /// A bot the account was invited to (`peerSettings.bot_inviter_id`): reports the inviter, blocks the bot.
     case reportBotInviteSpam
     case unarchive
+    /// The spam bar (`PeerStatusSettings.Flags.spam`): clears the server's mark and moves the chat to the main list.
+    case notSpam
     case addMembers
     case restartTopic
     case setPhoto
@@ -56,6 +58,8 @@ private enum ChatReportPeerTitleButton: Equatable {
             return strings.Conversation_BotInvite_ReportSpamAndBlock
         case .unarchive:
             return strings.Conversation_Unarchive
+        case .notSpam:
+            return strings.Conversation_NotSpam
         case .addMembers:
             return strings.Conversation_AddMembers
         case .restartTopic:
@@ -75,6 +79,14 @@ private func peerButtons(_ state: ChatPresentationInterfaceState) -> [ChatReport
             if !state.peerIsBlocked {
                 buttons.append(.reportBotInviteSpam)
             }
+        } else if peerStatusSettings.contains(.spam) {
+            // The server marked the chat as spam: Block User / Not Spam under the info line.
+            if peer.isDeleted {
+                buttons.append(.reportUserSpam)
+            } else if !state.peerIsBlocked {
+                buttons.append(.block)
+            }
+            buttons.append(.notSpam)
         } else if peerStatusSettings.contains(.autoArchived) {
             if peerStatusSettings.contains(.canBlock) || peerStatusSettings.contains(.canReport) {
                 if peer.isDeleted {
@@ -279,6 +291,9 @@ final class ChatReportPeerTitlePanelNode: ChatTitleAccessoryPanelNode {
     private var botInviteTextNode: ImmediateTextNode?
     private var botInviteAvatarNode: AvatarNode?
     private var botInviteSeparatorNode: ASDisplayNode?
+    /// The spam bar's info line above the buttons (`Conversation_AutoSpamInfo`).
+    private var spamInfoTextNode: ImmediateTextNode?
+    private var spamInfoSeparatorNode: ASDisplayNode?
     /// The bottom of the panel's own rows, below which taps pass through.
     private var contentHeight: CGFloat = 40.0
     
@@ -522,6 +537,43 @@ final class ChatReportPeerTitlePanelNode: ChatTitleAccessoryPanelNode {
             self.botInviteAvatarNode = nil
             self.botInviteSeparatorNode?.removeFromSupernode()
             self.botInviteSeparatorNode = nil
+        }
+        if updatedButtons.contains(.notSpam) {
+            let headerHeight: CGFloat = 40.0
+            
+            let textNode: ImmediateTextNode
+            let separatorNode: ASDisplayNode
+            if let currentTextNode = self.spamInfoTextNode, let currentSeparatorNode = self.spamInfoSeparatorNode {
+                textNode = currentTextNode
+                separatorNode = currentSeparatorNode
+            } else {
+                textNode = ImmediateTextNode()
+                textNode.maximumNumberOfLines = 1
+                textNode.truncationType = .end
+                textNode.isUserInteractionEnabled = false
+                self.addSubnode(textNode)
+                self.spamInfoTextNode = textNode
+                
+                separatorNode = ASDisplayNode()
+                separatorNode.isLayerBacked = true
+                self.addSubnode(separatorNode)
+                self.spamInfoSeparatorNode = separatorNode
+            }
+            separatorNode.backgroundColor = interfaceState.theme.rootController.navigationBar.separatorColor
+            textNode.attributedText = NSAttributedString(string: interfaceState.strings.Conversation_AutoSpamInfo, font: Font.regular(13.0), textColor: interfaceState.theme.rootController.navigationBar.secondaryTextColor)
+            
+            let sideInset: CGFloat = max(leftInset, rightInset) + 16.0
+            let textSize = textNode.updateLayout(CGSize(width: width - sideInset * 2.0, height: headerHeight))
+            textNode.frame = CGRect(origin: CGPoint(x: floorToScreenPixels((width - textSize.width) / 2.0), y: floorToScreenPixels((headerHeight - textSize.height) / 2.0)), size: textSize)
+            separatorNode.frame = CGRect(origin: CGPoint(x: leftInset + 16.0, y: headerHeight - UIScreenPixel), size: CGSize(width: width - leftInset - rightInset - 32.0, height: UIScreenPixel))
+            
+            buttonsTopOffset = headerHeight
+            panelHeight += headerHeight
+        } else if let textNode = self.spamInfoTextNode {
+            self.spamInfoTextNode = nil
+            textNode.removeFromSupernode()
+            self.spamInfoSeparatorNode?.removeFromSupernode()
+            self.spamInfoSeparatorNode = nil
         }
         let buttonRowHeight: CGFloat = 40.0
         
@@ -781,6 +833,8 @@ final class ChatReportPeerTitlePanelNode: ChatTitleAccessoryPanelNode {
                     self.interfaceInteraction?.reportPeer()
                 case .unarchive:
                     self.interfaceInteraction?.unarchivePeer()
+                case .notSpam:
+                    self.interfaceInteraction?.reportPeerNotSpam()
                 case .addMembers:
                     self.interfaceInteraction?.presentInviteMembers()
                 case .addContact:

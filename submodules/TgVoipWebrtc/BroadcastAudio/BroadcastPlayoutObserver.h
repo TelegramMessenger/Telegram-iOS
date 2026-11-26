@@ -27,7 +27,7 @@ private:
 };
 
 // `module` with the core attached to its playout.
-rtc::scoped_refptr<webrtc::AudioDeviceModule> wrapWithBroadcastAudio(rtc::scoped_refptr<webrtc::AudioDeviceModule> module, std::shared_ptr<Core> core);
+webrtc::scoped_refptr<webrtc::AudioDeviceModule> wrapWithBroadcastAudio(webrtc::scoped_refptr<webrtc::AudioDeviceModule> module, std::shared_ptr<Core> core);
 
 } // namespace broadcast_audio
 

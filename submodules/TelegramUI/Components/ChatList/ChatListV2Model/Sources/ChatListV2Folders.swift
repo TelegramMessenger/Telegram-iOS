@@ -59,8 +59,12 @@ public enum ChatListV2PagerDirections: Equatable {
     case none
     /// Both ways from the middle (`[.leftCenter, .rightCenter]`).
     case both
-    /// Only towards the next folder, the finger moving left (`[.leftCenter]`).
+    /// Only towards the next folder, the finger moving left (`[.leftCenter]`); for the tab bar's swipe, towards the
+    /// next tab.
     case towardsNext
+    /// Only with the finger moving right (`[.rightCenter]`): towards the previous folder; for the tab bar's swipe,
+    /// towards the previous tab.
+    case towardsPrevious
     /// Only rightwards from the left edge, the story camera (`[.rightEdge]`).
     case rightFromLeftEdge
 }
@@ -69,7 +73,28 @@ public enum ChatListV2PagerDirections: Equatable {
 /// available outside a call; root only; none while the list is pulled past the strip, or in edit mode; while the list
 /// moves, only towards the next folder from the first, and none with one folder; one folder swipes only from the left
 /// edge.
-public func chatListV2PagerDirections(folderCount: Int, storyPostingAvailable: Bool, hasActiveCall: Bool, isRoot: Bool, offset: ChatListV2ScrollOffset, storiesInset: CGFloat, isListMoving: Bool, firstFolderSelected: Bool, isEditing: Bool) -> ChatListV2PagerDirections {
+///
+/// Where the list is a tab and the tab bar takes swipes (`leavesOutwardSwipesToTabs`), the swipe away from the other
+/// folders at the first and the last folder (`lastFolderSelected`) is the tab bar's swipe between tabs
+/// (`chatListV2TabSwipeDirections`), and so is every swipe with one folder: the story camera's swipe gives way to it
+/// (`chatListV2PagerOpensStoryCamera` needs a rightward direction, which the first folder no longer has). On the last
+/// folder a free account may switch to, with locked ones after it, the swipe on stays the pager's: it shows the folders
+/// limit (that folder is not the order's last).
+public func chatListV2PagerDirections(folderCount: Int, storyPostingAvailable: Bool, hasActiveCall: Bool, isRoot: Bool, offset: ChatListV2ScrollOffset, storiesInset: CGFloat, isListMoving: Bool, firstFolderSelected: Bool, isEditing: Bool, lastFolderSelected: Bool = false, leavesOutwardSwipesToTabs: Bool = false) -> ChatListV2PagerDirections {
+    if leavesOutwardSwipesToTabs {
+        if isEditing || !isRoot || folderCount <= 1 {
+            return .none
+        }
+        if case let .known(value) = offset, value < -storiesInset {
+            return .none
+        }
+        if firstFolderSelected {
+            return .towardsNext
+        } else if lastFolderSelected {
+            return .towardsPrevious
+        }
+        return .both
+    }
     if isEditing || !isRoot {
         return .none
     }
@@ -87,6 +112,27 @@ public func chatListV2PagerDirections(folderCount: Int, storyPostingAvailable: B
         }
     }
     return folderCount > 1 ? .both : .rightFromLeftEdge
+}
+
+/// What the pager leaves to the tab bar's swipe between tabs (`ViewController.tabBarSwipeAllowedDirections`) where the
+/// list is a tab and the tab bar takes swipes, under the pager's own conditions (the root list, not in edit mode, not
+/// pulled past the strip) and with the pager's own drag over: both ways with one folder, to the previous tab at the
+/// first folder and to the next one at the last, nothing in between.
+public func chatListV2TabSwipeDirections(folderCount: Int, isRoot: Bool, offset: ChatListV2ScrollOffset, storiesInset: CGFloat, firstFolderSelected: Bool, lastFolderSelected: Bool, isEditing: Bool, isPagerMoving: Bool) -> ChatListV2PagerDirections {
+    if isEditing || !isRoot || isPagerMoving {
+        return .none
+    }
+    if case let .known(value) = offset, value < -storiesInset {
+        return .none
+    }
+    if folderCount <= 1 || (firstFolderSelected && lastFolderSelected) {
+        return .both
+    } else if firstFolderSelected {
+        return .towardsPrevious
+    } else if lastFolderSelected {
+        return .towardsNext
+    }
+    return .none
 }
 
 /// The drag's resistance past the first or last folder (CLCN:673-678).

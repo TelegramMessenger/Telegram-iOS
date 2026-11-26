@@ -9,6 +9,12 @@ public enum StarGiftOnchainSaleAction: Equatable {
     /// the bought gift goes to that peer's address. `hideName`, `text` and `entities` are the sender's name choice and
     /// the message on the recipient's gift card, as for a gift bought inside Telegram (`inputInvoiceStarGiftResale`).
     case buy(expectedAmount: Int64, peerId: EnginePeer.Id?, hideName: Bool = true, text: String? = nil, entities: [MessageTextEntity]? = nil)
+    /// Pays a Stars resale listing (`resell_amount` in Stars, no `onchain_sale`/`fixed_sale`) with on-chain Grams
+    /// (`stars_resale_ton_topup_enabled`). The server quotes the Grams for the Stars price at its current rate and
+    /// answers with a top-up transaction (a Telemint-shaped payload: `nftAddress` is the top-up address, not the NFT's);
+    /// once it lands the Stars are credited and spent on the listing at once. `expectedAmount` 0 asks for the quote
+    /// only; any other value is the quote the user confirmed (STARGIFT_ONCHAIN_PRICE_CHANGED when it no longer holds).
+    case buyStarsListing(expectedAmount: Int64, peerId: EnginePeer.Id?, hideName: Bool = true, text: String? = nil, entities: [MessageTextEntity]? = nil)
     case list(amount: Int64)
     case changePrice(amount: Int64)
     case cancel
@@ -74,6 +80,7 @@ public enum StarGiftOnchainSaleError: Error, Equatable, Sendable {
         case "WALLET_CREATING": self = .walletCreating
         case "TRANSACTION_CREATION_FAILED": self = .transactionCreationFailed
         case "USER_DISALLOWED_STARGIFTS": self = .disallowedStarGift
+        case "STARGIFT_NOT_FOUND", "STARGIFT_RESELL_NOT_ALLOWED": self = .notForSale
         case "ALLOW_PAYMENT_REQUIRED": self = .paidMessageRequired
         case let value where value.hasPrefix("ALLOW_PAYMENT_REQUIRED_"): self = .paidMessageRequired
         default: self = code == 406 ? .serverProvided(serverError) : .generic
@@ -86,8 +93,12 @@ func _internal_requestStarGiftOnchainSalePayload(account: Account, slug: String,
 
     let request: Signal<Api.payments.StarGiftOnchainSalePayload, MTRpcError>
     switch action {
-    case let .buy(expectedAmount, peerId, hideName, text, entities):
-        guard expectedAmount > 0 else { return .fail(.priceInvalid) }
+    case let .buy(expectedAmount, peerId, hideName, text, entities), let .buyStarsListing(expectedAmount, peerId, hideName, text, entities):
+        if case .buy = action {
+            guard expectedAmount > 0 else { return .fail(.priceInvalid) }
+        } else {
+            guard expectedAmount >= 0 else { return .fail(.priceInvalid) }
+        }
         let network = account.network
         request = account.postbox.transaction { transaction -> Api.InputPeer?? in
             guard let peerId else {
@@ -132,6 +143,12 @@ func _internal_requestStarGiftOnchainSalePayload(account: Account, slug: String,
             switch action {
             case let .buy(expectedAmount, _, _, _, _):
                 guard data.amount == expectedAmount else { return .fail(.priceChanged) }
+            case let .buyStarsListing(expectedAmount, _, _, _, _):
+                // The payload carries the payment's identifying comment: a top-up without it is never credited.
+                guard !payload.isEmpty else { return .fail(.generic) }
+                if expectedAmount != 0 {
+                    guard data.amount == expectedAmount else { return .fail(.priceChanged) }
+                }
             case .changePrice:
                 return .fail(.saleInactive)
             case .list, .cancel:
@@ -139,6 +156,10 @@ func _internal_requestStarGiftOnchainSalePayload(account: Account, slug: String,
             }
             return .single(.telemint(StarGiftOnchainSalePayload.Telemint(nftAddress: data.nftAddress, amount: data.amount, payload: payload, gaslessAvailable: (data.flags & 1) != 0)))
         case let .starGiftOnchainFixedSalePayload(data):
+            if case .buyStarsListing = action {
+                // A Stars listing is always paid with a single top-up transaction.
+                return .fail(.generic)
+            }
             // The buyer pays the base price plus the royalty, so the total is not checked against `expectedAmount`:
             // the server re-checks the base price against the chain and answers STARGIFT_ONCHAIN_PRICE_CHANGED.
             let messages = data.messages.map(StarGiftOnchainOfferTransaction.Message.init)

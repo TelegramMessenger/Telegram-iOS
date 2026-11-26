@@ -7,7 +7,7 @@
 #include "AudioStreamingPartInternal.h"
 
 #include "rtc_base/logging.h"
-#include "rtc_base/third_party/base64/base64.h"
+#include "rtc_base/base64.h"
 
 #include <string>
 #include <bitset>
@@ -122,13 +122,13 @@ public:
     }
 
 private:
-    absl::optional<int> getCurrentMappedChannelIndex(uint32_t ssrc) {
+    std::optional<int> getCurrentMappedChannelIndex(uint32_t ssrc) {
         for (const auto &it : _currentChannelMapping) {
             if (it.ssrc == ssrc) {
                 return it.channelIndex;
             }
         }
-        return absl::nullopt;
+        return std::nullopt;
     }
 
     void updateCurrentMapping(uint32_t ssrc, int channelIndex) {

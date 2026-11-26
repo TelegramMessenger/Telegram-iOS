@@ -36,19 +36,7 @@ public struct DictationTranscript: Equatable, Sendable {
         return self.finalized + self.volatile
     }
 
-    /// Each timed word (`segments`) as its text with its times: a message transcribed by SpeechAnalyzer, for the
-    /// playback highlight (`TranscriptionWordTimings`, which finds each word in the text in order).
-    public var timedWords: [TinyASRWord] {
-        let string = self.text as NSString
-        return self.segments.compactMap { segment in
-            guard segment.range.location != NSNotFound, segment.range.length > 0, NSMaxRange(segment.range) <= string.length else {
-                return nil
-            }
-            return TinyASRWord(text: string.substring(with: segment.range), start: segment.start, end: segment.end)
-        }
-    }
-
-    /// The same, with every word's times `seconds` later.
+    /// This transcript with every word's times `seconds` later.
     public func offsetting(by seconds: Double) -> DictationTranscript {
         guard seconds != 0.0 else {
             return self

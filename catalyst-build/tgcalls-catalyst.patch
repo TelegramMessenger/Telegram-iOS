@@ -1,0 +1,73 @@
+diff --git a/tgcalls/platform/darwin/TGRTCVideoDecoderH265.mm b/tgcalls/platform/darwin/TGRTCVideoDecoderH265.mm
+index 137b4f5b3aa7fb7eac6167ccfeb9a1d7c8b76923..0ee09ea516653de6558eb7a8d91bb5c0d38e91f4 100644
+--- a/tgcalls/platform/darwin/TGRTCVideoDecoderH265.mm
++++ b/tgcalls/platform/darwin/TGRTCVideoDecoderH265.mm
+@@ -277,10 +277,10 @@ - (int)resetDecompressionSession {
+   // we can pass CVPixelBuffers as native handles in decoder output.
+   static size_t const attributesSize = 3;
+   CFTypeRef keys[attributesSize] = {
+-#if defined(WEBRTC_IOS)
++#if defined(WEBRTC_IOS) && !TARGET_OS_MACCATALYST
+     kCVPixelBufferOpenGLESCompatibilityKey,
+-#elif defined(WEBRTC_MAC)
+-    kCVPixelBufferOpenGLCompatibilityKey,
++#elif defined(WEBRTC_MAC) || TARGET_OS_MACCATALYST
++    kCVPixelBufferOpenGLCompatibilityKey,   // the OpenGL ES key is API_UNAVAILABLE(macCatalyst)
+ #endif
+     kCVPixelBufferIOSurfacePropertiesKey,
+     kCVPixelBufferPixelFormatTypeKey
+diff --git a/tgcalls/platform/darwin/TGRTCVideoEncoderH264.mm b/tgcalls/platform/darwin/TGRTCVideoEncoderH264.mm
+index 1960fbb488cbcd5269c0595de8931809ab9bdef8..fced7f5876b008a64a2c58f46d84c4150768aafa 100644
+--- a/tgcalls/platform/darwin/TGRTCVideoEncoderH264.mm
++++ b/tgcalls/platform/darwin/TGRTCVideoEncoderH264.mm
+@@ -625,10 +625,10 @@ - (int)resetCompressionSessionWithPixelFormat:(OSType)framePixelFormat {
+   // buffers retrieved from the encoder's pixel buffer pool.
+   const size_t attributesSize = 3;
+   CFTypeRef keys[attributesSize] = {
+-#if defined(WEBRTC_IOS)
++#if defined(WEBRTC_IOS) && !TARGET_OS_MACCATALYST
+     kCVPixelBufferOpenGLESCompatibilityKey,
+-#elif defined(WEBRTC_MAC)
+-    kCVPixelBufferOpenGLCompatibilityKey,
++#elif defined(WEBRTC_MAC) || TARGET_OS_MACCATALYST
++    kCVPixelBufferOpenGLCompatibilityKey,   // the OpenGL ES key is API_UNAVAILABLE(macCatalyst)
+ #endif
+     kCVPixelBufferIOSurfacePropertiesKey,
+     kCVPixelBufferPixelFormatTypeKey
+diff --git a/tgcalls/platform/darwin/TGRTCVideoEncoderH265.mm b/tgcalls/platform/darwin/TGRTCVideoEncoderH265.mm
+index ede64932575fc388329b241ac8893749349a603b..a56ad63529fcd29224b031344a729a987d575b26 100644
+--- a/tgcalls/platform/darwin/TGRTCVideoEncoderH265.mm
++++ b/tgcalls/platform/darwin/TGRTCVideoEncoderH265.mm
+@@ -381,10 +381,10 @@ - (int)resetCompressionSession {
+   // buffers retrieved from the encoder's pixel buffer pool.
+   const size_t attributesSize = 3;
+   CFTypeRef keys[attributesSize] = {
+-#if defined(WEBRTC_IOS)
++#if defined(WEBRTC_IOS) && !TARGET_OS_MACCATALYST
+     kCVPixelBufferOpenGLESCompatibilityKey,
+-#elif defined(WEBRTC_MAC)
+-    kCVPixelBufferOpenGLCompatibilityKey,
++#elif defined(WEBRTC_MAC) || TARGET_OS_MACCATALYST
++    kCVPixelBufferOpenGLCompatibilityKey,   // the OpenGL ES key is API_UNAVAILABLE(macCatalyst)
+ #endif
+     kCVPixelBufferIOSurfacePropertiesKey,
+     kCVPixelBufferPixelFormatTypeKey
+diff --git a/tgcalls/platform/darwin/VideoCameraCapturer.mm b/tgcalls/platform/darwin/VideoCameraCapturer.mm
+index 8f13c6519b7d403ff5cb240fc492c75c6b95cfd7..74a403a9c19e28041d12ec22b8b23ac04490f9e2 100644
+--- a/tgcalls/platform/darwin/VideoCameraCapturer.mm
++++ b/tgcalls/platform/darwin/VideoCameraCapturer.mm
+@@ -851,11 +851,14 @@ - (BOOL)setupCaptureSession:(AVCaptureSession *)captureSession {
+     _captureSession = captureSession;
+     _captureSession.sessionPreset = AVCaptureSessionPresetInputPriority;
+     _captureSession.usesApplicationAudioSession = true;
++#if !TARGET_OS_MACCATALYST
++    // Catalyst: AVCaptureSession.isMultitaskingCameraAccessSupported/multitaskingCameraAccessEnabled are API_UNAVAILABLE(macCatalyst).
+     if (@available(iOS 16.0, *)) {
+         if (_captureSession.isMultitaskingCameraAccessSupported) {
+             _captureSession.multitaskingCameraAccessEnabled = true;
+         }
+     }
++#endif
+     [self setupVideoDataOutput];
+     // Add the output.
+     if (![_captureSession canAddOutput:_videoDataOutput]) {
