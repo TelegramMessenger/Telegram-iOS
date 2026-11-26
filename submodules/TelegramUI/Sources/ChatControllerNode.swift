@@ -5418,11 +5418,15 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                         guard let self, let controller = self.controller else {
                             return
                         }
+                        let inputState = chatTextInputState(fromComposedRichMessage: text)
                         controller.updateChatPresentationInterfaceState(animated: true, interactive: true, { state in
                             return state.updatedInterfaceState { interfaceState in
-                                return interfaceState.withUpdatedEffectiveInputState(chatTextInputState(fromComposedRichMessage: text))
+                                return interfaceState.withUpdatedEffectiveInputState(inputState)
                             }.updatedInputMode({ _ in return .text })
                         })
+                        // The text is already rewritten: with "Always use in this chat" just turned on, sending it
+                        // unchanged must not rewrite it once more.
+                        self.textInputPanelNode?.skipAlwaysAIRewrite(forText: inputState.content.plainText)
                     },
                     send: { [weak self] text in
                         guard let self, let controller = self.controller else {

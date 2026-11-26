@@ -429,6 +429,12 @@ extension ChatTextInputPanelNode {
         let _ = ApplicationSpecificNotice.setAlwaysUseAIHint(accountManager: context.sharedContext.accountManager, peerId: peerId, count: chatInputAlwaysAIHintLimit).startStandalone()
     }
 
+    /// The AI Editor has put this text into the field, rewritten as the chat's rewrite would: the next tap on send sends
+    /// it as it is, unless it is changed first.
+    public func skipAlwaysAIRewrite(forText plainText: String) {
+        self.dictation.aiSendBypassPlainText = plainText
+    }
+
     public func showAlwaysAITurnedOffNotice() {
         guard let interfaceState = self.presentationInterfaceState else {
             return
