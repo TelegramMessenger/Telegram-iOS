@@ -168,7 +168,10 @@ extension ProfilePageCore {
         self.headerView.updateStoryRing(self.isEditing ? nil : self.storyRing, colors: profileStoryRingColors(context: context, theme: theme, peer: self.peer), isLoading: self.isLoadingStories, transition: transition)
         // The rest geometry the per-scroll pass reads (`applyHeaderMotion`). The island: the screen's cutout, else a
         // status-bar pill just above the screen's top where the page reaches it (spec §4.4).
-        let island = profileIslandRect(cutout: page.deviceMetrics.cutoutFrame, statusBarHeight: page.statusBarHeight, reachesScreenTop: page.reachesScreenTop, bandMinX: bandMinX, bandWidth: bandWidth)
+        // The cutout of the phone itself (`DeviceMetrics.cutout`: under Display Zoom the profile matched by size can be
+        // another model's), with a notch's corners for the black's outline.
+        let cutout = page.deviceMetrics.cutout
+        let island = profileIslandRect(cutout: cutout?.frame, statusBarHeight: page.statusBarHeight, reachesScreenTop: page.reachesScreenTop, bandMinX: bandMinX, bandWidth: bandWidth)
         let restGeometry = ProfileCollapseInput(
             scroll: 0.0,
             rowCenterY: rowCenterY,
@@ -184,7 +187,8 @@ extension ProfilePageCore {
             titleStatusWidth: ProfileHeaderView.statusWidth(snapshot, fontSize: ProfileCollapseMetrics.titleStatusFontSize),
             titleMaxWidth: titleMaxWidth,
             titleRoomWidth: titleRoomWidth,
-            titleRoomInsets: page.titleRoomInsets
+            titleRoomInsets: page.titleRoomInsets,
+            islandCornerRadius: cutout?.bottomCornerRadius
         )
         self.headerView.restGeometry = restGeometry
         self.screenCornerRadius = page.deviceMetrics.screenCornerRadius
@@ -192,7 +196,7 @@ extension ProfilePageCore {
         self.photoView.accessibilityLabel = strings.Privacy_ProfilePhoto
         self.photoView.updateStories(self.photoStoryParams(peer: self.peer))
         let reachesScreenTop = page.reachesScreenTop
-        self.photoView.update(context: context, peer: self.peer, width: bandWidth, statusBarHeight: page.statusBarHeight, cutoutBottom: reachesScreenTop ? page.deviceMetrics.cutoutFrame?.maxY : nil, isExpanded: self.isPhotoExpanded)
+        self.photoView.update(context: context, peer: self.peer, width: bandWidth, statusBarHeight: page.statusBarHeight, cutoutBottom: reachesScreenTop ? cutout?.frame.maxY : nil, isExpanded: self.isPhotoExpanded)
         self.updateAvatarHasMenu()
         self.photoView.listContainer?.view.isUserInteractionEnabled = self.isPhotoExpanded
         let restCollapse = profileCollapse(restGeometry)

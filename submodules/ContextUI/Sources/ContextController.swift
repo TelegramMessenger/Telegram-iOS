@@ -567,6 +567,9 @@ public struct ContextControllerItems {
     public var glassBlurRadius: CGFloat?
     /// A list menu is at least 220pt wide; a menu of short items can lower that floor. It still fits its widest item.
     public var minimumListWidth: CGFloat?
+    /// Widens a list menu by this much: its floor (220pt, or `minimumListWidth`) and the 240pt its items are laid out
+    /// in, past which their titles truncate. For a menu whose titles run long in some languages.
+    public var listWidthIncrease: CGFloat = 0.0
 
     public init(
         id: AnyHashable? = nil,

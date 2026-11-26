@@ -984,6 +984,7 @@ final class ProfileHeaderView: UIView {
             let paths = profileSuctionPaths(
                 size: area.size,
                 island: localIsland,
+                islandCornerRadius: self.restGeometry?.islandCornerRadius,
                 avatarCenter: CGPoint(x: suctionCenter.x - area.minX, y: suctionCenter.y - area.minY),
                 avatarRadius: suctionRadius,
                 // A forum's rounded square darkens as a square into the island, as today's `ForumAvatarMask`.

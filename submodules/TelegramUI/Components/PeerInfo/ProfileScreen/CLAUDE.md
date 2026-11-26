@@ -300,6 +300,14 @@ a smooth minimum of the island's capsule and the avatar, the darkening over the 
   status bar's height, just above the screen's top (`profileIslandRect`): the suck-in runs as over a cutout, its neck
   reaching up to the screen's edge, and the pill itself never shows. The user's reports of 2026-11-18: drawn at the top
   of the screen it showed as a line, as if there were a notch; not drawn at all, there was no suck-in.
+- **On a notch** (the user's iPhone 16e report, 2026-11-26) the black must stay inside the notch until the neck forms.
+  - **Frame:** `DeviceMetrics.cutoutFrame` is the notch's body, measured from the simulators. The old widths were the
+    flare at the screen's edge, about 7 pt wider on each side.
+  - **Outline:** a notch's bottom corners are ~23 pt arcs, more than half its height (`DeviceMetrics.Cutout`). A capsule
+    of its height pokes out of them, so the outline is a capsule two corners tall that shares the notch's bottom
+    (`islandCornerRadius`).
+  - **Which cutout:** the page reads `DeviceMetrics.cutout`, the running model's own, never the profile matched by size.
+    A zoomed 16e (320 × 693) matches the zoomed 14 Pro, whose island the page would draw below the notch.
 - **The shapes** (`profileSuctionPaths`, ProfileModel): the island's capsule and a neck as one black path, the avatar's
   shape, and the hole it leaves (the area and the avatar's exact shape, even-odd: the black stops at the photo's
   edge, as the shader's did). Every path has the same elements at every step, circle or forum square, or its `path`

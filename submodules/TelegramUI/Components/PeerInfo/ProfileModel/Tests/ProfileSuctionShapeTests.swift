@@ -110,6 +110,67 @@ final class ProfileSuctionShapeTests: XCTestCase {
         XCTAssertTrue(met.black.contains(CGPoint(x: 201.0, y: notch.maxY + 10.0)))
     }
 
+    /// On a notch the island's black stays inside the notch until the neck forms. The iPhone 16e's notch, fitted to its
+    /// simulator's screen mask (iOS 27, 2026-11-26): a body 161.66 pt wide centred on the 390 pt screen, its bottom at
+    /// 33.67, its bottom corners 22.9 pt arcs (larger than half its height). Its cutout as `DeviceMetrics` gives it, a
+    /// capsule of the notch's height poked out of those corners.
+    func test_aNotchsIslandStaysInsideTheNotch() {
+        let size = CGSize(width: 390.0, height: 300.0)
+        let cutout = CGRect(x: 343.0 / 3.0, y: 0.0, width: 484.0 / 3.0, height: 101.0 / 3.0)
+        let bodyHalfWidth: CGFloat = 161.66 / 2.0
+        let maskRadius: CGFloat = 22.9
+        func notchHalfWidth(_ y: CGFloat) -> CGFloat {
+            let cornerTop = cutout.maxY - maskRadius
+            if y <= cornerTop {
+                return bodyHalfWidth
+            }
+            let dy = y - cornerTop
+            return bodyHalfWidth - maskRadius + (maskRadius * maskRadius - dy * dy).squareRoot()
+        }
+        func blackOutside(_ islandCornerRadius: CGFloat?, suction: CGFloat) -> Int {
+            let center = CGPoint(x: 195.0 + (cutout.midX - 195.0) * suction, y: 136.0 + (cutout.midY - 136.0) * suction)
+            let radius = self.restRadius * pow(max(0.0, 1.0 - suction), 0.85)
+            let black = profileSuctionPaths(size: size, island: cutout, islandCornerRadius: islandCornerRadius, avatarCenter: center, avatarRadius: radius, avatarCornerRadius: radius, neck: profileSuctionNeck(suction: suction), screenScale: 3.0).black
+            var outside = 0
+            // Pixel centres above the notch's bottom; off the centre line x 195, where a neck not formed yet is a
+            // zero-width outline (`test_apartTheNeckHasNoArea`).
+            for x in stride(from: 1.0 / 6.0 as CGFloat, through: size.width, by: 1.0 / 3.0) {
+                for y in stride(from: 1.0 / 6.0 as CGFloat, to: cutout.maxY, by: 1.0 / 3.0) where black.contains(CGPoint(x: x, y: y)) {
+                    // A pixel's tolerance for the fit.
+                    if abs(x - 195.0) > notchHalfWidth(y) + 1.0 / 3.0 {
+                        outside += 1
+                    }
+                }
+            }
+            return outside
+        }
+        for suction in [0.0, 0.1, 0.2, 0.29] as [CGFloat] {
+            XCTAssertEqual(blackOutside(23.0, suction: suction), 0, "black beside the notch at \(suction)")
+        }
+        XCTAssertGreaterThan(blackOutside(nil, suction: 0.0), 0, "a capsule pokes out of the notch's corners")
+
+        // The black still reaches the notch's bottom across its flat part, where the neck leaves it.
+        let black = profileSuctionPaths(size: size, island: cutout, islandCornerRadius: 23.0, avatarCenter: CGPoint(x: 195.0, y: 136.0), avatarRadius: 60.0, avatarCornerRadius: 60.0, neck: profileSuctionNeck(suction: 0.0), screenScale: 3.0).black
+        for x in [140.0, 195.0 - 20.0, 250.0] as [CGFloat] {
+            XCTAssertTrue(black.contains(CGPoint(x: x, y: cutout.maxY - 0.25)), "at x \(x)")
+        }
+    }
+
+    /// The element count is the same with a notch's outline (the bake interpolates the paths).
+    func test_aNotchsOutlineKeepsTheElementCount() {
+        let cutout = CGRect(x: 343.0 / 3.0, y: 0.0, width: 484.0 / 3.0, height: 101.0 / 3.0)
+        func black(_ suction: CGFloat) -> CGPath {
+            let center = CGPoint(x: 195.0 + (cutout.midX - 195.0) * suction, y: 136.0 + (cutout.midY - 136.0) * suction)
+            let radius = self.restRadius * pow(max(0.0, 1.0 - suction), 0.85)
+            return profileSuctionPaths(size: CGSize(width: 390.0, height: 300.0), island: cutout, islandCornerRadius: 23.0, avatarCenter: center, avatarRadius: radius, avatarCornerRadius: radius, neck: profileSuctionNeck(suction: suction), screenScale: 3.0).black
+        }
+        let first = self.elementTypes(black(0.0))
+        XCTAssertEqual(first, self.elementTypes(self.paths(0.0, cornerFraction: 1.0).black))
+        for suction in stride(from: 0.0 as CGFloat, through: 1.0, by: 0.05) {
+            XCTAssertEqual(self.elementTypes(black(suction)), first, "at \(suction)")
+        }
+    }
+
     /// Without a cutout the stand-in pill is just above the screen's top (`profileIslandRect`): nothing black shows on
     /// the screen until the neck, which then reaches up to the screen's edge (the user, 2026-11-18: the pill drawn at the
     /// top showed as a line, as if there were a notch; without the black there was no suck-in at all).

@@ -93,6 +93,9 @@ public struct ProfileCollapseInput: Equatable {
     public var nameRestCenter: CGPoint
     /// Where the avatar goes (`profileIslandRect`); nil: it rides the page.
     public var island: CGRect?
+    /// The island's bottom corners where it is a notch (larger than half its height: `DeviceMetrics.Cutout`); nil: a
+    /// capsule. Only the suck-in's black outline reads it (`profileSuctionPaths`).
+    public var islandCornerRadius: CGFloat?
     /// One-line widths: the name at 28 and 17 pt, the status at 17 and 11 pt.
     public var nameWidth: CGFloat
     public var titleNameWidth: CGFloat
@@ -106,7 +109,7 @@ public struct ProfileCollapseInput: Equatable {
     /// Where that room lies when the keys on the two sides differ; nil: centred on the band.
     public var titleRoomInsets: ProfileTitleRoomInsets?
 
-    public init(scroll: CGFloat, rowCenterY: CGFloat, header: ProfileHeaderLayout, bandMinX: CGFloat, bandWidth: CGFloat, nameLineCount: Int, nameRestCenter: CGPoint, island: CGRect?, nameWidth: CGFloat, titleNameWidth: CGFloat, statusWidth: CGFloat, titleStatusWidth: CGFloat, titleMaxWidth: CGFloat, titleRoomWidth: CGFloat, titleRoomInsets: ProfileTitleRoomInsets? = nil) {
+    public init(scroll: CGFloat, rowCenterY: CGFloat, header: ProfileHeaderLayout, bandMinX: CGFloat, bandWidth: CGFloat, nameLineCount: Int, nameRestCenter: CGPoint, island: CGRect?, nameWidth: CGFloat, titleNameWidth: CGFloat, statusWidth: CGFloat, titleStatusWidth: CGFloat, titleMaxWidth: CGFloat, titleRoomWidth: CGFloat, titleRoomInsets: ProfileTitleRoomInsets? = nil, islandCornerRadius: CGFloat? = nil) {
         self.scroll = scroll
         self.rowCenterY = rowCenterY
         self.header = header
@@ -122,6 +125,7 @@ public struct ProfileCollapseInput: Equatable {
         self.titleMaxWidth = titleMaxWidth
         self.titleRoomWidth = titleRoomWidth
         self.titleRoomInsets = titleRoomInsets
+        self.islandCornerRadius = islandCornerRadius
     }
 }
 
