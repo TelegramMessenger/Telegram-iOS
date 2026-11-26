@@ -597,6 +597,11 @@ open class TabBarControllerImpl: ViewController, TabBarController {
             self.cancelTabSwipeRecognizer()
             return
         }
+        // An expansion that began after the finger landed (the QR code opening as a card): refused as at touch-down.
+        if let navigationController = self.navigationController as? NavigationController, navigationController.isRunningExpansionTransition {
+            self.cancelTabSwipeRecognizer()
+            return
+        }
         // The tabs may have changed since the touch began.
         if originIndex == 0 {
             directions.remove(.rightCenter)
@@ -709,9 +714,12 @@ open class TabBarControllerImpl: ViewController, TabBarController {
     /// A tab of a swipe that is not the current one leaves as the tab a tap leaves does: out of the children, then out
     /// of the hierarchy, where it disappears (`viewWillDisappear`, `viewDidDisappear`). Its view is left at rest.
     private func removeTabSwipeController(_ controller: ViewController) {
-        controller.willMove(toParent: nil)
-        controller.removeFromParent()
-        controller.didMove(toParent: nil)
+        // A committed swipe's origin left the children at the commit already.
+        if controller.parent === self {
+            controller.willMove(toParent: nil)
+            controller.removeFromParent()
+            controller.didMove(toParent: nil)
+        }
         
         controller.displayNode.removeFromSupernode()
         controller.view.layer.removeAnimation(forKey: tabSwipeAnimationKey)
@@ -787,6 +795,12 @@ open class TabBarControllerImpl: ViewController, TabBarController {
         
         tabSwipe.origin.tabBarSearchStateUpdated = nil
         tabSwipe.origin.currentTabBarSearchNode = nil
+        // The tab left leaves the children now, as after a tap: what it still has under way (a QR code it prepares to
+        // push) finds no navigation controller and is dropped instead of opening over the new tab. Its view stays beside
+        // the new tab until the settle ends (`finishTabSwipe`).
+        tabSwipe.origin.willMove(toParent: nil)
+        tabSwipe.origin.removeFromParent()
+        tabSwipe.origin.didMove(toParent: nil)
         
         self.currentController = neighbour
         // As after a tap: the tab shown takes the tab bar's focus, the tab left is told nothing.
@@ -1016,8 +1030,10 @@ open class TabBarControllerImpl: ViewController, TabBarController {
     }
     
     override open func viewWillDisappear(_ animated: Bool) {
-        // A swipe between tabs does not outlast the tab bar's time on screen.
+        // A swipe between tabs does not outlast the tab bar's time on screen, nor begins once it is leaving (a finger
+        // already down when a push starts).
         self.finishTabSwipeImmediately()
+        self.cancelTabSwipeRecognizer()
         
         if let currentController = self.currentController {
             currentController.viewWillDisappear(animated)
