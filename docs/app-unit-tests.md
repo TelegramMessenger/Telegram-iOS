@@ -234,6 +234,11 @@ the button cover the toggle, while one line of text already clears the row and k
 placement of the icons before a chat header's title: a secret chat's lock next to the name, and a third-party
 verification icon to the left of the lock, never on top of it.
 
+`//submodules/TelegramUI/Components/Chat/ChatEmptyNode:ChatEmptyNodeTests` covers where the empty private chat's greeting
+sticker comes from (`chatEmptyNodeGreetingSticker`, #308): the prefetch manager's preloaded sticker, or a random
+greeting sticker when that is nil (it is until the first one is prepared, which a chat opened at launch from a t.me link
+precedes), shown as soon as the greeting stickers are stored.
+
 `//submodules/TelegramUI/Components/Chat/ChatHistoryListViewBackend:ChatHistoryListViewBackendTests` drives the real
 CoreList chat backend (`CoreListChatHistoryBackend`, through `chatHistoryTransaction`) with rows whose nodes are bare
 `ChatMessageItemView` subclasses, built synchronously as the chat's are. It pins which rows are told they arrived
