@@ -628,7 +628,10 @@ final class ChatTextInputPanelDictation {
         if let context = panel.context, !ChatInputDictationModels.speechToTextAllows(context: context) {
             return false
         }
-        guard ChatInputDictationLanguages.isOffered(appLanguage: interfaceState.strings.baseLanguageCode, keyboards: UITextInputMode.activeInputModes.compactMap { $0.primaryLanguage }, transcribedLanguages: ChatInputDictationLanguages.transcribedLanguages) else {
+        // Hidden when it can't write any of the person's languages (the user, 2026-11-26): no card, no failure; the mic
+        // records voice.
+        let speechSettings = ChatInputDictationModels.speechSettings
+        guard ChatInputDictationLanguages.isOffered(systemLanguage: Locale.preferredLanguages.first, keyboards: ChatInputDictationLanguages.dictationKeyboards(inputModes: UITextInputMode.activeInputModes.compactMap { $0.primaryLanguage }, appLanguage: interfaceState.strings.baseLanguageCode), checkedLanguages: speechSettings.autoDetect ? [] : speechSettings.enabledLanguages, transcribedLanguages: ChatInputDictationLanguages.transcribedLanguages, hasDownloadedModel: ChatInputDictationModels.hasDownloadedPack) else {
             return false
         }
         // Words are drawn into the field through the TextKit 1 text view: never the native editor's. Before the field's
@@ -744,7 +747,8 @@ final class ChatTextInputPanelDictation {
             remembered: panel.dictationLanguageUsage?.lastDictationLanguage,
             currentKeyboard: inputLanguage,
             keyboardIsUp: keyboardIsUp,
-            keyboards: UITextInputMode.activeInputModes.compactMap { $0.primaryLanguage }
+            // Telegram's own language as if it were a keyboard (the user, 2026-11-26).
+            keyboards: ChatInputDictationLanguages.dictationKeyboards(inputModes: UITextInputMode.activeInputModes.compactMap { $0.primaryLanguage }, appLanguage: interfaceState.strings.baseLanguageCode)
         )
         dictationLog("languages: last \(panel.dictationLanguageUsage?.lastDictationLanguage ?? "-"), keyboard \(inputLanguage ?? "-"), auto-detect \(ChatInputDictationModels.speechSettings.autoDetect) -> \(languages.locales.map(\.identifier)), remembered \(languages.remembered ?? "-")")
         return languages

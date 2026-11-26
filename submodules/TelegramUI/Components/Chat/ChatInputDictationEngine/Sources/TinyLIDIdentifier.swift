@@ -5,8 +5,9 @@ import Foundation
 public final class TinyLIDIdentifier: DictationLanguageIdentifying {
     private let store: DictationModelStore
     /// The languages tinylid may answer (`TinyLIDModel.restricted`, `tinylid_restrict`), for the person's own speech: with
-    /// Auto-Detect, the candidates and every language a pack writes (the guide's §7.2,
-    /// `SpeechRouting.identifiableLanguages`); with Auto-Detect off and several languages checked, those (the user,
+    /// Auto-Detect, the keyboards' languages, the system language and the languages of the models on the device (the user,
+    /// 2026-11-26; `SpeechRouting.identifiableLanguages(keyboardLanguages:systemLanguage:)`, less the close folds); with
+    /// Auto-Detect off and several languages checked, those (the user,
     /// 2026-11-24: one language per tinyasr session, so a dictation in several languages needs tinylid to choose among
     /// them). Nil: every class, as tinylid answers (other people's speech: a message).
     private let restrictedTo: [String]?

@@ -61,7 +61,7 @@ recording, drag-to-dictate off (2026-11-18); a failure reason shown in the bubbl
 |---|---|---|
 | Candidates: the server's chat languages (switched off in Android), else the keyboards only | remembered, app, keyboards, device, phone country (four at most) | Phase 3: keyboards only, the one up first. `getTranscriptionLangs` not called, as Android. The remembered language starts the next dictation through `routeFor`. |
 | Starting route: `1000 × quality + 10 × other candidates + 1 if downloaded`; no known candidate → the first downloaded model (else first listed), all its languages | first candidate's pack, downloaded first, then most candidates | Phase 3. |
-| `tinylid_restrict` in dictation: candidates + every language `routeFor` finds a model for | no restriction | Phase 3. The `other` → keyboard → system rule stays for what restriction still leaves as `other`. |
+| `tinylid_restrict` in dictation: candidates + every language `routeFor` finds a model for | no restriction | Phase 3. The `other` → keyboard → system rule stays for what restriction still leaves as `other`. **Departs since 2026-11-26** (the user): the keyboards' languages, the system language and the languages of models on the device only, less close languages folded onto a keyboard language (specs 2026-11-26-dictation-keyboard-languages-only, -close-keyboard-languages). |
 | `routeAmong`: a not-downloaded model counts only for a candidate language; plus the current route's first language | check | Phase 3. |
 | No system recognizer | "Force SpeechAnalyzer" makes Apple a route | Phase 3: remove the flag (Debug row, server key `ios_dictation_speech_analyzer`), `prefersSystem`, the message analyzer path, the unnamed-language rules, `systemFallback`. The stand-in stays. |
 

@@ -188,6 +188,26 @@ final class SpeechModelLibraryTests: XCTestCase {
         }
     }
 
+    /// Dictation is offered whatever the keyboards once a language model is on the device (the user, 2026-11-26): the
+    /// composer asks on every layout, so the answer is cached, and tinylid or the VAD alone isn't one.
+    func testHasDownloadedPackFollowsTheLanguageModels() {
+        let fetcher = FakeFetcher()
+        let library = self.library(fetcher)
+        let tinylid = self.record(1, ["tinylid"], fileName: "tinylid.bin.gz")
+        let pack = self.record(2, ["en", "ru"])
+        _ = library.catalog
+        XCTAssertFalse(library.hasDownloadedPack)
+        let first = self.ensure(library, [tinylid])
+        fetcher.finish(1, gzipped: GzipTestHelper.gzip(GzipTestHelper.noiseBytes(count: 1000)))
+        waitFor { self.currentCompletions == [true] }
+        XCTAssertFalse(library.hasDownloadedPack)
+        let second = self.ensure(library, [pack])
+        fetcher.finish(2, gzipped: GzipTestHelper.gzip(GzipTestHelper.noiseBytes(count: 1000)))
+        waitFor { self.currentCompletions == [true, true] }
+        XCTAssertTrue(library.hasDownloadedPack)
+        _ = (first, second)
+    }
+
     func testTwoRequestsShareOneDownload() {
         let fetcher = FakeFetcher()
         let library = self.library(fetcher)

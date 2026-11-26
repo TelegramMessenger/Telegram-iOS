@@ -82,8 +82,9 @@ public struct ChatInputDictationLanguages: Equatable {
     public enum Identification: Equatable {
         /// The language is known: one language checked, or picked from the card.
         case none
-        /// Auto-Detect: tinylid restricted to the candidates and every language a pack writes (the guide's §7.2,
-        /// `SpeechRouting.identifiableLanguages`).
+        /// Auto-Detect: tinylid restricted to the person's languages: the keyboards', the system's and those of the
+        /// models on the device (the user, 2026-11-26; `SpeechRouting.identifiableLanguages(keyboardLanguages:
+        /// systemLanguage:)`, less the close folds).
         case any
         /// Auto-Detect off with several languages checked: tinylid among those alone (`tinylid_restrict`).
         case among([String])
@@ -183,14 +184,36 @@ public struct ChatInputDictationLanguages: Equatable {
         return result
     }
 
-    /// Whether dictation is offered: the app's language or one of the keyboards' is transcribed (someone using the app
-    /// in Uzbek, which nothing transcribes, can still dictate in Russian).
-    public static func isOffered(appLanguage: String, keyboards: @autoclosure () -> [String], transcribedLanguages: [String]) -> Bool {
+    /// The keyboards dictation reads: the enabled input modes' languages (both of a two-language keyboard), then
+    /// Telegram's own language as if it were a keyboard (the user, 2026-11-26), unless one of them is already in it.
+    /// Everything that reads the keyboards takes it so: whether dictation is offered, the candidates, tinylid's list and
+    /// the close folds, what `other` counts for.
+    public static func dictationKeyboards(inputModes: [String], appLanguage: String?) -> [String] {
+        guard let appLanguage, !appLanguage.isEmpty else {
+            return inputModes
+        }
+        let code = ChatInputDictationLanguages.languageCode(appLanguage)
+        if inputModes.contains(where: { ChatInputDictationLanguages.languageCode($0) == code }) {
+            return inputModes
+        }
+        return inputModes + [appLanguage]
+    }
+
+    /// Whether dictation is offered (the user, 2026-11-26: "we should simply hide the dictation UI" when it can't write
+    /// any of the person's languages): the system language or one of the keyboards' is transcribed (someone with an
+    /// Uzbek phone, which nothing transcribes, can still dictate in Russian with a Russian keyboard), a language model is
+    /// on the device, or, with Auto-Detect off, a checked language is transcribed (`checkedLanguages`; empty under
+    /// Auto-Detect). Telegram's own language counts as a keyboard (`dictationKeyboards`); with none of these, tinylid's
+    /// list would be empty (`SpeechRouting.dictationLanguageList`).
+    public static func isOffered(systemLanguage: String?, keyboards: @autoclosure () -> [String], checkedLanguages: [String], transcribedLanguages: [String], hasDownloadedModel: @autoclosure () -> Bool) -> Bool {
         func isTranscribed(_ identifier: String) -> Bool {
             let language = ChatInputDictationLanguages.languageCode(identifier)
             return transcribedLanguages.contains(where: { ChatInputDictationLanguages.languageCode($0) == language })
         }
-        return isTranscribed(appLanguage) || keyboards().contains(where: isTranscribed)
+        if let systemLanguage, isTranscribed(systemLanguage) {
+            return true
+        }
+        return keyboards().contains(where: isTranscribed) || checkedLanguages.contains(where: isTranscribed) || hasDownloadedModel()
     }
 
     /// What dictation can write: Apple's locales for every language but those of the listed packs (`listedPackLanguages`,

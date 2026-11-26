@@ -152,12 +152,58 @@ final class SpeechRoutingTests: XCTestCase {
         XCTAssertEqual(downloaded.route(for: "uz", current: nil, isSure: true), .pack(uzru, languages: ["uz"]))
     }
 
-    /// The guide's §7.2: in dictation tinylid is restricted to the candidates and every language `route(for:)` finds a
-    /// model for (a sure verdict may download one: every language a pack writes, its file's name's included), so speech
-    /// in a language the person has no use for lands on its closest usable one, not on a route away or on `other`.
-    func testTinylidIsRestrictedToTheCandidatesAndEveryLanguageAPackWrites() {
-        XCTAssertEqual(self.routing(candidates: ["en", "de"]).identifiableLanguages, ["en", "de", "ru", "uk", "es", "it", "pt", "uz"])
-        XCTAssertEqual(self.routing(candidates: [], packs: []).identifiableLanguages, [])
+    /// The user, 2026-11-26 (not the guide's §7.2, which listed every language a listed model writes): tinylid hears the
+    /// keyboards' languages, the system language and the languages of the models on the device, each only when a model
+    /// writes it, once each, in that order.
+    func testTinylidHearsTheKeyboardsTheSystemAndTheDownloadedModels() {
+        let routing = self.routing(candidates: ["ru"], downloaded: [self.esitpt])
+        XCTAssertEqual(routing.identifiableLanguages(keyboardLanguages: ["ru", "be"], systemLanguage: "en"), ["ru", "en", "es", "it", "pt"])
+    }
+
+    /// No keyboard language a model writes and nothing downloaded: the system language alone, or nothing (tinylid then
+    /// answers only `other`).
+    func testNothingDownloadedAndNoKeyboardAModelWritesLeavesTheSystemLanguage() {
+        let routing = self.routing(candidates: [])
+        XCTAssertEqual(routing.identifiableLanguages(keyboardLanguages: ["be"], systemLanguage: "en"), ["en"])
+        XCTAssertEqual(routing.identifiableLanguages(keyboardLanguages: [], systemLanguage: "be"), [])
+    }
+
+    /// A downloaded model brings its other languages (en-ru-uk: English, Ukrainian), and the close fold still takes
+    /// Ukrainian off for a Russian keyboard.
+    func testADownloadedModelsCloseLanguageStillFolds() {
+        let routing = self.routing(candidates: ["ru"], downloaded: [self.enru])
+        let listed = routing.identifiableLanguages(keyboardLanguages: ["ru"], systemLanguage: nil)
+        XCTAssertEqual(listed, ["ru", "en", "uk"])
+        XCTAssertEqual(routing.closeFolds(among: listed, keyboardLanguages: ["ru"], closeLanguage: SpeechRoutingTests.close), ["uk": "ru"])
+    }
+
+    /// The review of 0e6f2ae4ad: none of the person's languages has a model and none is on the device — the dictation is
+    /// unavailable, not tinylid with an empty list (`tinylid_restrict` reads an empty list as no limit) or a start on
+    /// whichever model the server lists first.
+    func testNoneOfThePersonsLanguagesHasAModelIsUnavailable() {
+        let routing = self.routing(candidates: [])
+        XCTAssertNil(routing.dictationLanguageList(keyboardLanguages: [], systemLanguage: "be", remembered: nil, closeLanguage: nil))
+    }
+
+    /// No keyboard language a model writes, the system language one: the dictation starts in it (not on the first model
+    /// the server lists).
+    func testWithNoCandidateTheDictationStartsInTheListsFirstLanguage() {
+        let list = self.routing(candidates: []).dictationLanguageList(keyboardLanguages: [], systemLanguage: "es", remembered: nil, closeLanguage: nil)
+        XCTAssertEqual(list?.languages, ["es"])
+        XCTAssertEqual(list?.candidates, ["es"])
+    }
+
+    /// A remembered language is folded first, then kept only when it is in the list; the candidates stay the keyboards'.
+    func testTheRememberedLanguageIsFoldedThenKeptOnlyInTheList() {
+        let routing = self.routing(candidates: ["ru"], downloaded: [self.enru])
+        let folded = routing.dictationLanguageList(keyboardLanguages: ["ru"], systemLanguage: nil, remembered: "uk", closeLanguage: SpeechRoutingTests.close)
+        XCTAssertEqual(folded?.languages, ["ru", "en"])
+        XCTAssertEqual(folded?.folds, ["uk": "ru"])
+        XCTAssertEqual(folded?.remembered, "ru")
+        XCTAssertEqual(folded?.candidates, ["ru"])
+        let outside = routing.dictationLanguageList(keyboardLanguages: ["ru"], systemLanguage: nil, remembered: "es", closeLanguage: SpeechRoutingTests.close)
+        XCTAssertNil(outside?.remembered)
+        XCTAssertNotNil(outside)
     }
 
     /// tinylid's close groups, as far as these tests need them: Ukrainian and Russian.
@@ -171,28 +217,33 @@ final class SpeechRoutingTests: XCTestCase {
     /// The user, 2026-11-26: Ukrainian with a Russian keyboard and no Ukrainian one is left out of tinylid's list (it
     /// counts as Russian); Spanish, on a model with English but not close to it, stays.
     func testUkrainianFoldsOntoARussianKeyboard() {
-        let routing = self.routing(candidates: ["en", "ru"])
-        let folds = routing.closeFolds(keyboardLanguages: ["en", "ru"], closeLanguage: SpeechRoutingTests.close)
+        let routing = self.routing(candidates: ["en", "ru"], downloaded: [self.enru, self.esitpt])
+        let listed = routing.identifiableLanguages(keyboardLanguages: ["en", "ru"], systemLanguage: nil)
+        let folds = routing.closeFolds(among: listed, keyboardLanguages: ["en", "ru"], closeLanguage: SpeechRoutingTests.close)
         XCTAssertEqual(folds, ["uk": "ru"])
-        XCTAssertEqual(routing.identifiableLanguages(folding: folds), ["en", "ru", "es", "it", "pt", "uz"])
+        XCTAssertEqual(listed.filter { folds[$0] == nil }, ["en", "ru", "es", "it", "pt"])
     }
 
     /// The rule is the same both ways: with only a Ukrainian keyboard, Russian counts as Ukrainian.
     func testRussianFoldsOntoAUkrainianKeyboard() {
-        let routing = self.routing(candidates: ["uk"])
-        XCTAssertEqual(routing.closeFolds(keyboardLanguages: ["uk"], closeLanguage: SpeechRoutingTests.close), ["ru": "uk"])
+        let routing = self.routing(candidates: ["uk"], downloaded: [self.enru])
+        let listed = routing.identifiableLanguages(keyboardLanguages: ["uk"], systemLanguage: nil)
+        XCTAssertEqual(routing.closeFolds(among: listed, keyboardLanguages: ["uk"], closeLanguage: SpeechRoutingTests.close), ["ru": "uk"])
     }
 
     func testBothKeyboardsFoldNothing() {
-        let routing = self.routing(candidates: ["ru", "uk"])
-        XCTAssertEqual(routing.closeFolds(keyboardLanguages: ["ru", "uk"], closeLanguage: SpeechRoutingTests.close), [:])
+        let routing = self.routing(candidates: ["ru", "uk"], downloaded: [self.enru])
+        let listed = routing.identifiableLanguages(keyboardLanguages: ["ru", "uk"], systemLanguage: nil)
+        XCTAssertEqual(routing.closeFolds(among: listed, keyboardLanguages: ["ru", "uk"], closeLanguage: SpeechRoutingTests.close), [:])
     }
 
     /// Only a language on a model that writes a keyboard language is asked about: with an English keyboard, those of
     /// en-ru-uk and en-es-it-pt, not Uzbek (uz-v3 doesn't write English here).
     func testALanguageNotSharingAPackIsNotAskedAbout() {
         var asked: [String] = []
-        let folds = self.routing(candidates: ["en"]).closeFolds(keyboardLanguages: ["en"], closeLanguage: { language, among in
+        let routing = self.routing(candidates: ["en"], downloaded: [self.enru, self.esitpt, self.uz])
+        let listed = routing.identifiableLanguages(keyboardLanguages: ["en"], systemLanguage: nil)
+        let folds = routing.closeFolds(among: listed, keyboardLanguages: ["en"], closeLanguage: { language, among in
             asked.append(language)
             XCTAssertEqual(among, ["en"])
             return nil

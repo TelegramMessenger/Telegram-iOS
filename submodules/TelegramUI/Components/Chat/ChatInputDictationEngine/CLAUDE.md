@@ -194,11 +194,23 @@ overturned. The app side is `ChatInputDictation` (`ChatInputDictationSession`, `
 
 1. Recognition starts on the first audio, on the starting route; the whole capture is kept.
 2. With Auto-Detect (an identifier), tinylid hears all the speech so far (30 s at most) at 1, 2, 5 and 10 s of speech
-   and after each pause (1 s with no kept frame) that follows new speech. One verdict at a time. Restricted (the
-   guide's §7.2, since 2026-11-25) to the candidates and every language a pack writes
-   (`SpeechRouting.identifiableLanguages`): speech in a language no pack writes lands on its closest one that a pack
-   does (the guide's example: Ukrainian with only Russian usable counts as Russian), else on `other`, whose fallback
-   then applies. Less, since 2026-11-26 (the user; close languages only): a language with no keyboard that tinylid
+   and after each pause (1 s with no kept frame) that follows new speech. One verdict at a time. Restricted (the user,
+   2026-11-26; the guide's §7.2, our rule from 2026-11-25 until then, listed every language a listed model writes) to
+   the keyboards' languages (both of a two-language keyboard: it is two input modes, tagged `ml=1`, and
+   `activeInputModes` lists both, checked on the iOS 27.0 simulator), the system language and the languages the models
+   on the device write, each only when a pack writes it (`SpeechRouting.identifiableLanguages(keyboardLanguages:
+   systemLanguage:)`; spec `docs/superpowers/specs/2026-11-26-dictation-keyboard-languages-only-design.md`;
+   `dictationLanguageList` puts it together). A sure verdict is then always one of those, so a dictation downloads a
+   model only for the person's languages (a language picked from the card's menu, and a voice message's transcription,
+   still download theirs, and the latter's model then widens the list); a remembered language outside the list doesn't
+   start a dictation; with no candidate the dictation starts in the list's first language. When the list would be empty
+   (none of the person's languages has a model, none on the device) dictation isn't offered at all (the user,
+   2026-11-26: "simply hide the dictation UI"; `ChatInputDictationLanguages.isOffered`, Telegram's own language
+   counting as a keyboard since 2026-11-26, `dictationKeyboards`; `SpeechModelLibrary.hasDownloadedPack`, cached for the
+   composer's layouts); the session still fails
+   as unavailable then rather than run tinylid with an empty list, which `tinylid_restrict` reads as no limit. Speech in another language lands on its closest listed one (Ukrainian
+   with only Russian counts as Russian), else on `other`, whose fallback then applies. Less, since 2026-11-26 (the user;
+   close languages only): a language with no keyboard that tinylid
    counts as close to a keyboard language on a model writing both is left out (`SpeechRouting.closeFolds`,
    `TinyLIDModel.closeLanguage`: the model file's own groups), so Ukrainian speech with a Russian keyboard and no
    Ukrainian one is written in Russian, and a remembered Ukrainian starts in Russian; Spanish with an English keyboard
@@ -500,7 +512,8 @@ their expanded state each, unwatched), only made anew when next opened.
   capped arm's per-step cursor and its lock a task): no arm counts anything, and the uncapped arm is the body before
   the review less its one uncontended lock a step.
 - Debug builds: `TG_DICTATION_REPLAY_CLIP` (a 16 kHz WAV played as the microphone) and `TG_DICTATION_CANDIDATES`
-  (`de-DE,ru-RU`) through `SIMCTL_CHILD_` variables. The composer must not be the native editor (Debug Settings ▸
+  (`de-DE,ru-RU`; a candidate that isn't a keyboard language is no longer in tinylid's list, so it can start a
+  dictation but tinylid never confirms it) through `SIMCTL_CHILD_` variables. The composer must not be the native editor (Debug Settings ▸
   "Input V3" off), where dictation is off by design. `TG_DEBUG_VOICE_MESSAGES_FORBIDDEN=1` makes every user's chat one
   that doesn't accept voice messages, for the greyed mic's long press (a pinned recording whose text goes into the field;
   spec `docs/superpowers/specs/2026-11-26-dictation-in-voice-forbidden-chats-design.md`); with the replay clip it runs

@@ -156,6 +156,8 @@ public final class SpeechModelLibrary {
     /// (the composer asks on every layout). Nil until the manifest is read.
     private let catalogLock = NSLock()
     private var cachedCatalog: SpeechModelCatalog?
+    /// Under `catalogLock`: some language model (a tinyasr pack, not tinylid or the VAD) is on the device.
+    private var cachedHasPack = false
 
     public init(folder: URL, stallTimeout: Double = SpeechModelLibrary.defaultStallTimeout, callbackQueue: DispatchQueue, log: ((String) -> Void)?) {
         self.folder = folder
@@ -284,6 +286,17 @@ public final class SpeechModelLibrary {
         }
     }
 
+    /// Some language model (a tinyasr pack's file, listed or not; not tinylid or the VAD) is on the device: dictation is
+    /// offered then whatever the keyboards (the user, 2026-11-26). Any thread, cached: the composer asks on every layout.
+    /// False until the manifest is read.
+    public var hasDownloadedPack: Bool {
+        self.catalogLock.lock()
+        defer {
+            self.catalogLock.unlock()
+        }
+        return self.cachedHasPack
+    }
+
     /// Queue only: the list, with the downloaded packs it doesn't name (the guide's §3.3: usable unless superseded).
     private func currentCatalog() -> SpeechModelCatalog {
         return SpeechModelCatalog(records: self.records, unlisted: self.manifest.downloaded)
@@ -292,8 +305,10 @@ public final class SpeechModelLibrary {
     /// Queue only: after any change of `records`, the downloaded files or the refusals.
     private func refreshCatalog() {
         let catalog: SpeechModelCatalog? = self.isManifestLoaded ? self.currentCatalog() : nil
+        let hasPack = self.isManifestLoaded && self.manifest.downloaded.contains(where: { $0.pack != nil })
         self.catalogLock.lock()
         self.cachedCatalog = catalog
+        self.cachedHasPack = hasPack
         self.catalogLock.unlock()
         if let filesChanged = self.filesChangedValue {
             self.callbackQueue.async {

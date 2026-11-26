@@ -34,6 +34,18 @@ public enum SpeechRoute: Equatable {
     }
 }
 
+/// What a dictation under Auto-Detect hears and starts in (`SpeechRouting.dictationLanguageList`).
+public struct DictationLanguageList: Equatable {
+    /// tinylid's list: the person's languages less the close folds.
+    public var languages: [String]
+    /// Close languages left out, each → the keyboard language its speech counts as.
+    public var folds: [String: String]
+    /// The remembered language, folded, when it is in the list.
+    public var remembered: String?
+    /// The candidates; with none, the list's first language (so the start is one of the person's languages).
+    public var candidates: [String]
+}
+
 /// The guide's three ways to a route, over the packs the server lists (`languages` as each record lists them):
 /// the starting route from the candidates, `routeFor` a language tinylid is sure of, and `routeAmong` its probabilities
 /// when it isn't. `systemLanguages`: those a system recognizer may take (the fallback; empty when it is off, and for
@@ -125,14 +137,16 @@ public struct SpeechRouting {
         return self.packs.contains(where: { self.written(by: $0).contains(language) })
     }
 
-    /// The languages tinylid is restricted to in dictation (the guide's §7.2, `tinylid_restrict`): the candidates, then
-    /// every language a pack writes (`route(for:)` finds a model for each when tinylid is sure: the current pack, a
-    /// downloaded one, or one to download), in the packs' order. Speech in a language the person has no use for then
-    /// lands on its closest usable one instead of pulling the route away or reading as `other`. For the person's own
-    /// speech only (never a message's).
-    public var identifiableLanguages: [String] {
+    /// The languages tinylid is restricted to in dictation under Auto-Detect (`tinylid_restrict`; the user, 2026-11-26,
+    /// where the guide's §7.2 listed every language a listed model writes): the keyboards' languages, then the system
+    /// language, then the languages the models on the device write (in the packs' order), each only when a pack writes
+    /// it, once each. A sure verdict is then always one of the person's languages or one already on the device, so a
+    /// model downloads only for those. Speech in another language lands on its closest listed one, else on `other`. For
+    /// the person's own speech only (never a message's).
+    public func identifiableLanguages(keyboardLanguages: [String], systemLanguage: String?) -> [String] {
+        let downloadedLanguages = self.packs.filter { self.downloaded.contains($0) }.flatMap { self.written(by: $0) }
         var result: [String] = []
-        for language in self.candidates + self.packs.flatMap({ self.written(by: $0) }) where !result.contains(language) {
+        for language in keyboardLanguages + [systemLanguage].compactMap({ $0 }) + downloadedLanguages where !result.contains(language) && self.packWrites(language) {
             result.append(language)
         }
         return result
@@ -144,10 +158,11 @@ public struct SpeechRouting {
     /// probability to that keyboard language, so Ukrainian speech with a Russian keyboard and no Ukrainian one is written
     /// in Russian (and Russian with only a Ukrainian keyboard in Ukrainian); Spanish with an English keyboard stays
     /// Spanish, though en-es-it-pt writes English: not close. Each folded language → its keyboard language.
-    /// `keyboardLanguages`: the person's keyboards' languages a pack writes.
-    public func closeFolds(keyboardLanguages: [String], closeLanguage: (_ language: String, _ among: [String]) -> String?) -> [String: String] {
+    /// `languages`: tinylid's list (`identifiableLanguages(keyboardLanguages:systemLanguage:)`); `keyboardLanguages`: the
+    /// person's keyboards' languages a pack writes.
+    public func closeFolds(among languages: [String], keyboardLanguages: [String], closeLanguage: (_ language: String, _ among: [String]) -> String?) -> [String: String] {
         var folds: [String: String] = [:]
-        for language in self.identifiableLanguages where !keyboardLanguages.contains(language) {
+        for language in languages where !keyboardLanguages.contains(language) {
             let packs = self.packs.filter { self.written(by: $0).contains(language) }
             let sisters = keyboardLanguages.filter { keyboard in
                 packs.contains(where: { self.written(by: $0).contains(keyboard) })
@@ -160,9 +175,24 @@ public struct SpeechRouting {
         return folds
     }
 
-    /// `identifiableLanguages` without the languages `closeFolds` folds, in the same order.
-    public func identifiableLanguages(folding folds: [String: String]) -> [String] {
-        return self.identifiableLanguages.filter { folds[$0] == nil }
+    /// What a dictation under Auto-Detect hears and starts in (the user, 2026-11-26): tinylid's list
+    /// (`identifiableLanguages(keyboardLanguages:systemLanguage:)`) less the close folds (`closeFolds`; none without
+    /// `closeLanguage`, tinylid not loaded), the remembered language folded and kept only when it is in the list, and the
+    /// candidates, or with none the list's first language. Nil when the list is empty (none of the person's languages has
+    /// a model and none is on the device): the dictation is unavailable rather than tinylid with an empty list, which
+    /// `tinylid_restrict` reads as no limit, or a start on whichever model the server lists first (the review of
+    /// 0e6f2ae4ad).
+    public func dictationLanguageList(keyboardLanguages: [String], systemLanguage: String?, remembered: String?, closeLanguage: ((_ language: String, _ among: [String]) -> String?)?) -> DictationLanguageList? {
+        let listed = self.identifiableLanguages(keyboardLanguages: keyboardLanguages, systemLanguage: systemLanguage)
+        let folds = closeLanguage.map { closeLanguage in
+            self.closeFolds(among: listed, keyboardLanguages: keyboardLanguages, closeLanguage: closeLanguage)
+        } ?? [:]
+        let languages = listed.filter { folds[$0] == nil }
+        guard let first = languages.first else {
+            return nil
+        }
+        let folded = remembered.map { folds[$0] ?? $0 }
+        return DictationLanguageList(languages: languages, folds: folds, remembered: folded.flatMap { languages.contains($0) ? $0 : nil }, candidates: self.candidates.isEmpty ? [first] : self.candidates)
     }
 
     /// `pack`'s quality for `language` (the guide's §3.3, from codes): its loaded file's codes once it was loaded (§3.1),

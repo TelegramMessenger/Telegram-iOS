@@ -287,8 +287,8 @@ final class TinyLibrariesTests: XCTestCase {
     }
 
     /// A code tinylid has no class for in the list (a pack's language it doesn't identify) doesn't undo the restriction:
-    /// the dictation passes every language a pack writes (`SpeechRouting.identifiableLanguages`) without asking which
-    /// the model knows.
+    /// the dictation passes the languages packs write (`SpeechRouting.identifiableLanguages(keyboardLanguages:
+    /// systemLanguage:)`) without asking which the model knows.
     func testRestrictingIgnoresACodeTinylidDoesntKnow() throws {
         let lid = try XCTUnwrap(TinyLIDModel(data: try Data(contentsOf: TestResources.tinylidModelURL)))
         let scores = lid.predict(TestResources.clip("uk.wav"), exact: false)

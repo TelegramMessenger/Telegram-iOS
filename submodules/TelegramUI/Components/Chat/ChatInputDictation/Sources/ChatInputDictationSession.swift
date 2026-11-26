@@ -273,7 +273,7 @@ public final class ChatInputDictationSession {
         // The list once an hour at most before tinylid runs (the guide's §2.3; a picked language runs none, which costs
         // nothing here: the request is a no-op within the hour).
         ChatInputDictationModels.languageIdentifierWillRun()
-        let routing = self.routing()
+        var routing = self.routing()
         var configuration = DictationCoordinator.Configuration(candidates: self.labels, routing: routing)
         configuration.remembered = self.remembered
         // Languages Apple's stand-in can't write in this dictation (neither of its paths: found not on this phone earlier
@@ -284,8 +284,9 @@ public final class ChatInputDictationSession {
             return appleStandInsRuledOut(among: tinyASRLanguages)
         }
         let store = ChatInputDictationModels.store
-        // Auto-Detect: tinylid restricted to the candidates and every language a pack writes (the guide's §7.2:
-        // `SpeechRouting.identifiableLanguages`). Auto-Detect off with several languages checked: tinylid among those
+        // Auto-Detect: tinylid restricted to the person's languages (the user, 2026-11-26: the keyboards', the system's and
+        // those of the models on the device; `SpeechRouting.identifiableLanguages(keyboardLanguages:systemLanguage:)`, less
+        // the close folds). Auto-Detect off with several languages checked: tinylid among those
         // (one language per tinyasr session, the user, 2026-11-24). One checked, or a picked language: none.
         // With Auto-Detect off, the checked languages a pack writes (`labels`: the candidates as the settings give them);
         // an empty list counts as Auto-Detect, as `dictationCandidates` does.
@@ -297,18 +298,30 @@ public final class ChatInputDictationSession {
         case .none:
             identifier = nil
         case .any:
-            // The user, 2026-11-26 (close languages only): a language with no keyboard that tinylid counts as close to a
-            // keyboard language on a model writing both is left out, so its speech counts as that keyboard language
-            // (Ukrainian with a Russian keyboard is written in Russian; `SpeechRouting.closeFolds`); a remembered one
-            // starts in its keyboard language.
+            // The user, 2026-11-26: tinylid hears only the keyboards' languages (both of a two-language keyboard: it is two
+            // input modes), the system language and the languages of the models on the device, so a sure verdict, and a
+            // download, is only ever one of those. Then close languages: one with no keyboard that tinylid counts as close
+            // to a keyboard language on a model writing both is left out, so its speech counts as that keyboard language
+            // (Ukrainian with a Russian keyboard is written in Russian; `SpeechRouting.closeFolds`). A remembered language
+            // starts the dictation folded, and only when it is in the list.
             let keyboardLanguages = ChatInputDictationLanguages.keyboardLanguages(currentKeyboard: self.currentKeyboard, keyboards: self.keyboards, written: tinyASRLanguages)
-            let folds = tinylid.map { model in
-                routing.closeFolds(keyboardLanguages: keyboardLanguages, closeLanguage: model.closeLanguage(of:among:))
-            } ?? [:]
-            let languages = routing.identifiableLanguages(folding: folds)
-            identifier = TinyLIDIdentifier(store: store, restrictedTo: languages)
-            configuration.remembered = self.remembered.map { folds[$0] ?? $0 }
-            self.log("tinylid restricted to \(languages)\(folds.isEmpty ? "" : ", folded \(folds)")")
+            let systemLanguage = Locale.preferredLanguages.first.map { DictationLanguageLabel.label(forIdentifier: $0) }
+            guard let list = routing.dictationLanguageList(keyboardLanguages: keyboardLanguages, systemLanguage: systemLanguage, remembered: self.remembered, closeLanguage: tinylid.map { $0.closeLanguage(of:among:) }) else {
+                // None of the person's languages has a model and none is on the device (the review of 0e6f2ae4ad).
+                self.log("no language of the person's has a model (keyboards \(keyboardLanguages), system \(systemLanguage ?? "-"))")
+                self.fail(.unavailable)
+                return
+            }
+            if list.candidates != self.labels {
+                // No candidate: the dictation starts in the list's first language, not on the first model listed.
+                self.labels = list.candidates
+                routing = self.routing()
+                configuration.candidates = self.labels
+                configuration.routing = routing
+            }
+            identifier = TinyLIDIdentifier(store: store, restrictedTo: list.languages)
+            configuration.remembered = list.remembered
+            self.log("tinylid restricted to \(list.languages)\(list.folds.isEmpty ? "" : ", folded \(list.folds)") (keyboards \(keyboardLanguages), system \(systemLanguage ?? "-"))")
         case let .among(languages):
             identifier = TinyLIDIdentifier(store: store, restrictedTo: languages)
             self.log("tinylid among \(languages)")

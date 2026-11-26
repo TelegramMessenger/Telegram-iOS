@@ -144,10 +144,13 @@ final class DictationReplayTests: XCTestCase {
     /// on en-ru-uk), so it is written in Russian (the user, 2026-11-26).
     func testUkrainianWithARussianKeyboardIsWrittenInRussian() throws {
         let lid = try XCTUnwrap(TinyLIDModel(data: try Data(contentsOf: TestResources.tinylidModelURL)))
-        let routing = SpeechRouting(packs: TestResources.allPacks, downloaded: [], candidates: ["en", "ru"], systemLanguages: [], siblingRule: true)
-        let folds = routing.closeFolds(keyboardLanguages: ["en", "ru"], closeLanguage: lid.closeLanguage(of:among:))
+        // Every pack is on the device here, as the replays run them: en-ru-uk brings Ukrainian into the list.
+        let routing = SpeechRouting(packs: TestResources.allPacks, downloaded: Set(TestResources.allPacks), candidates: ["en", "ru"], systemLanguages: [], siblingRule: true)
+        let listed = routing.identifiableLanguages(keyboardLanguages: ["en", "ru"], systemLanguage: nil)
+        XCTAssertTrue(listed.contains("uk"), "\(listed)")
+        let folds = routing.closeFolds(among: listed, keyboardLanguages: ["en", "ru"], closeLanguage: lid.closeLanguage(of:among:))
         XCTAssertEqual(folds["uk"], "ru", "\(folds)")
-        let outcome = self.dictate(TestResources.clip("uk.wav"), candidates: ["en", "ru"], restrictedTo: routing.identifiableLanguages(folding: folds))
+        let outcome = self.dictate(TestResources.clip("uk.wav"), candidates: ["en", "ru"], restrictedTo: listed.filter { folds[$0] == nil })
         XCTAssertNil(outcome.failure)
         XCTAssertEqual(outcome.confirmed, ["ru"], "\(outcome.logs)")
         XCTAssertEqual(outcome.routes.last, .pack(TestResources.pack("en-ru-uk"), languages: ["ru"]), "\(outcome.routes)")

@@ -51,8 +51,8 @@ final class ChatInputDictationLanguagesTests: XCTestCase {
         let transcribed = ChatInputDictationLanguages.transcribedLanguages(catalog: SpeechModelCatalog(records: records), supportsTinyASR: true)
         XCTAssertEqual(transcribed, ["en", "ru", "uk"])
         XCTAssertEqual(ChatInputDictationLanguages.transcribedLanguages(catalog: SpeechModelCatalog(records: records), supportsTinyASR: false), [])
-        XCTAssertFalse(ChatInputDictationLanguages.isOffered(appLanguage: "de", keyboards: ["de-DE"], transcribedLanguages: transcribed))
-        XCTAssertTrue(ChatInputDictationLanguages.isOffered(appLanguage: "de", keyboards: ["de-DE", "ru-RU"], transcribedLanguages: transcribed))
+        XCTAssertFalse(ChatInputDictationLanguages.isOffered(systemLanguage: "de", keyboards: ["de-DE"], checkedLanguages: [], transcribedLanguages: transcribed, hasDownloadedModel: false))
+        XCTAssertTrue(ChatInputDictationLanguages.isOffered(systemLanguage: "de", keyboards: ["de-DE", "ru-RU"], checkedLanguages: [], transcribedLanguages: transcribed, hasDownloadedModel: false))
     }
 
     /// A menu pick is written alone and not identified; the keyboards (what `other` counts for) stay.
@@ -76,8 +76,8 @@ final class ChatInputDictationLanguagesTests: XCTestCase {
 
     func testDictationIsNotOfferedWithoutPackOrFallback() {
         let transcribed = ChatInputDictationLanguages.transcribedLanguages(system: [], packLanguages: ["en", "ru"], supportsTinyASR: true)
-        XCTAssertFalse(ChatInputDictationLanguages.isOffered(appLanguage: "de", keyboards: ["de-DE"], transcribedLanguages: transcribed))
-        XCTAssertTrue(ChatInputDictationLanguages.isOffered(appLanguage: "de", keyboards: ["de-DE", "ru-RU"], transcribedLanguages: transcribed))
+        XCTAssertFalse(ChatInputDictationLanguages.isOffered(systemLanguage: "de", keyboards: ["de-DE"], checkedLanguages: [], transcribedLanguages: transcribed, hasDownloadedModel: false))
+        XCTAssertTrue(ChatInputDictationLanguages.isOffered(systemLanguage: "de", keyboards: ["de-DE", "ru-RU"], checkedLanguages: [], transcribedLanguages: transcribed, hasDownloadedModel: false))
     }
 
     func testIdentifiedLanguageMatchesItsLocaleInAnyForm() {
@@ -99,15 +99,40 @@ final class ChatInputDictationLanguagesTests: XCTestCase {
     func testOfferedInTheLanguagesTranscribed() {
         let transcribed = ["ru-RU", "pt_BR", "en-US"]
         // English is no longer offered regardless: only when something transcribes it.
-        XCTAssertFalse(ChatInputDictationLanguages.isOffered(appLanguage: "en", keyboards: [], transcribedLanguages: []))
-        XCTAssertTrue(ChatInputDictationLanguages.isOffered(appLanguage: "ru", keyboards: [], transcribedLanguages: transcribed))
-        XCTAssertTrue(ChatInputDictationLanguages.isOffered(appLanguage: "pt-br", keyboards: [], transcribedLanguages: transcribed))
-        XCTAssertFalse(ChatInputDictationLanguages.isOffered(appLanguage: "uz", keyboards: ["uz-UZ", "emoji"], transcribedLanguages: transcribed))
+        XCTAssertFalse(ChatInputDictationLanguages.isOffered(systemLanguage: "en", keyboards: [], checkedLanguages: [], transcribedLanguages: [], hasDownloadedModel: false))
+        XCTAssertTrue(ChatInputDictationLanguages.isOffered(systemLanguage: "ru", keyboards: [], checkedLanguages: [], transcribedLanguages: transcribed, hasDownloadedModel: false))
+        XCTAssertTrue(ChatInputDictationLanguages.isOffered(systemLanguage: "pt-br", keyboards: [], checkedLanguages: [], transcribedLanguages: transcribed, hasDownloadedModel: false))
+        XCTAssertFalse(ChatInputDictationLanguages.isOffered(systemLanguage: "uz", keyboards: ["uz-UZ", "emoji"], checkedLanguages: [], transcribedLanguages: transcribed, hasDownloadedModel: false))
+    }
+
+    /// The user, 2026-11-26: "we should simply hide the dictation UI" when it can't write any of the person's languages
+    /// (tinylid's list would be empty: `SpeechRouting.dictationLanguageList`). Telegram's own language doesn't count; a
+    /// model on the device does, and with Auto-Detect off a checked language that a model writes.
+    func testDictationIsHiddenWhenNoneOfThePersonsLanguagesHasAModel() {
+        let transcribed = ["en", "ru", "uk"]
+        XCTAssertFalse(ChatInputDictationLanguages.isOffered(systemLanguage: "pl-PL", keyboards: ["pl-PL", "emoji"], checkedLanguages: [], transcribedLanguages: transcribed, hasDownloadedModel: false))
+        XCTAssertTrue(ChatInputDictationLanguages.isOffered(systemLanguage: "pl-PL", keyboards: ["pl-PL"], checkedLanguages: [], transcribedLanguages: transcribed, hasDownloadedModel: true))
+        XCTAssertTrue(ChatInputDictationLanguages.isOffered(systemLanguage: "ru-RU", keyboards: ["pl-PL"], checkedLanguages: [], transcribedLanguages: transcribed, hasDownloadedModel: false))
+        XCTAssertTrue(ChatInputDictationLanguages.isOffered(systemLanguage: "pl-PL", keyboards: ["pl-PL", "uk-UA"], checkedLanguages: [], transcribedLanguages: transcribed, hasDownloadedModel: false))
+        XCTAssertTrue(ChatInputDictationLanguages.isOffered(systemLanguage: "pl-PL", keyboards: ["pl-PL"], checkedLanguages: ["ru"], transcribedLanguages: transcribed, hasDownloadedModel: false))
+        XCTAssertFalse(ChatInputDictationLanguages.isOffered(systemLanguage: nil, keyboards: [], checkedLanguages: ["pl"], transcribedLanguages: transcribed, hasDownloadedModel: false))
+    }
+
+    /// The user, 2026-11-26: "Telegram's own app language should be considered one of the dictation languages, as if it
+    /// were a keyboard": after the keyboards, unless one of them is already in that language.
+    func testTelegramsLanguageCountsAsAKeyboard() {
+        XCTAssertEqual(ChatInputDictationLanguages.dictationKeyboards(inputModes: ["ru-RU", "en-US", "emoji"], appLanguage: "pt-br"), ["ru-RU", "en-US", "emoji", "pt-br"])
+        XCTAssertEqual(ChatInputDictationLanguages.dictationKeyboards(inputModes: ["en-US"], appLanguage: "en"), ["en-US"])
+        XCTAssertEqual(ChatInputDictationLanguages.dictationKeyboards(inputModes: [], appLanguage: "uk"), ["uk"])
+        XCTAssertEqual(ChatInputDictationLanguages.dictationKeyboards(inputModes: ["ru-RU"], appLanguage: nil), ["ru-RU"])
+        // A Polish phone, no English keyboard, Telegram in English: dictation is offered, in English.
+        let keyboards = ChatInputDictationLanguages.dictationKeyboards(inputModes: ["pl-PL"], appLanguage: "en")
+        XCTAssertTrue(ChatInputDictationLanguages.isOffered(systemLanguage: "pl-PL", keyboards: keyboards, checkedLanguages: [], transcribedLanguages: ["en", "ru"], hasDownloadedModel: false))
     }
 
     func testAnUzbekWithARussianKeyboardDictatesInRussian() {
         let transcribed = ["ru-RU", "en-US"]
-        XCTAssertTrue(ChatInputDictationLanguages.isOffered(appLanguage: "uz", keyboards: ["uz-UZ", "ru-RU"], transcribedLanguages: transcribed))
+        XCTAssertTrue(ChatInputDictationLanguages.isOffered(systemLanguage: "uz", keyboards: ["uz-UZ", "ru-RU"], checkedLanguages: [], transcribedLanguages: transcribed, hasDownloadedModel: false))
         let languages = ChatInputDictationLanguages.candidates(currentKeyboard: "uz-UZ", keyboards: ["uz-UZ", "ru-RU"], transcribedLanguages: transcribed)
         XCTAssertEqual(languages.locales.map(\.identifier), ["ru-RU"])
     }
@@ -134,14 +159,14 @@ final class ChatInputDictationLanguagesTests: XCTestCase {
     /// Nothing transcribed Uzbek before the server's packs; now an Uzbek keyboard makes it a candidate.
     func testUzbekIsACandidateWhenAPackListsIt() {
         let transcribed = ChatInputDictationLanguages.transcribedLanguages(system: ["ru-RU", "en-US"], packLanguages: ["en", "ru", "uk", "uz"], supportsTinyASR: true)
-        XCTAssertTrue(ChatInputDictationLanguages.isOffered(appLanguage: "uz", keyboards: ["uz-UZ"], transcribedLanguages: transcribed))
+        XCTAssertTrue(ChatInputDictationLanguages.isOffered(systemLanguage: "uz", keyboards: ["uz-UZ"], checkedLanguages: [], transcribedLanguages: transcribed, hasDownloadedModel: false))
         let languages = ChatInputDictationLanguages.candidates(currentKeyboard: "uz-UZ", keyboards: ["uz-UZ", "ru-RU"], transcribedLanguages: transcribed)
         XCTAssertEqual(languages.locales.map(\.identifier), ["uz-UZ", "ru-RU"])
     }
 
     func testEnglishOfferedOnlyWhenTranscribed() {
-        XCTAssertFalse(ChatInputDictationLanguages.isOffered(appLanguage: "en", keyboards: [], transcribedLanguages: ["de-DE"]))
-        XCTAssertTrue(ChatInputDictationLanguages.isOffered(appLanguage: "en", keyboards: [], transcribedLanguages: ["en"]))
+        XCTAssertFalse(ChatInputDictationLanguages.isOffered(systemLanguage: "en", keyboards: [], checkedLanguages: [], transcribedLanguages: ["de-DE"], hasDownloadedModel: false))
+        XCTAssertTrue(ChatInputDictationLanguages.isOffered(systemLanguage: "en", keyboards: [], checkedLanguages: [], transcribedLanguages: ["en"], hasDownloadedModel: false))
     }
 
     func testNoFallbackToTheCurrentLocale() {

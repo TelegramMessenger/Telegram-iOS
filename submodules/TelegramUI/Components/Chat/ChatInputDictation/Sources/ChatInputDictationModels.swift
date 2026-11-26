@@ -150,6 +150,12 @@ public enum ChatInputDictationModels {
         return ChatInputDictationModels.catalog.offersSpeech
     }
 
+    /// A language model this device runs is on it (`SpeechModelLibrary.hasDownloadedPack`): its languages are the
+    /// person's too, so dictation is offered (the user, 2026-11-26). Any queue.
+    public static var hasDownloadedPack: Bool {
+        return DictationDeviceCapability.supportsTinyASR && ChatInputDictationModels.library.hasDownloadedPack
+    }
+
     /// The `speech_to_text` app config key (the guide's §2.1): `enabled` (absent too), `premium`, `disabled`.
     public static func speechToTextAllows(context: AccountContext) -> Bool {
         return SpeechToTextGate(appConfigValue: context.getAppConfigValue(SpeechToTextGate.appConfigKey)).allows(isPremium: context.isPremium)
