@@ -164,7 +164,9 @@ public func audioSessionOutputs(route: AudioSessionRoute, hasLoudspeaker: Bool) 
         var headphonesAreActive = false
         loop: for currentOutput in route.outputs {
             switch currentOutput.portType {
-            case .headphones, .bluetoothA2DP, .bluetoothHFP, .bluetoothLE:
+            // A USB output is headphones (USB-C headphones, EarPods or a DAC): with the built-in microphone in use
+            // the route is not the receiver.
+            case .headphones, .usbAudio, .bluetoothA2DP, .bluetoothHFP, .bluetoothLE:
                 headphonesAreActive = true
                 hasHeadphones = true
                 hasBluetoothHeadphones = [.bluetoothA2DP, .bluetoothHFP, .bluetoothLE].contains(currentOutput.portType)
@@ -228,7 +230,7 @@ public func audioSessionOutputs(route: AudioSessionRoute, hasLoudspeaker: Bool) 
     return (availableOutputs, activeOutput)
 }
 
-/// The microphone of a wired headset: a headset microphone, or a USB audio input while wired
+/// The microphone of a wired headset: a headset microphone, or a USB audio input while wired or USB
 /// headphones are the output (USB-C EarPods; a separate USB microphone next to wired headphones is taken
 /// for one too). A USB input without them is a microphone of its own.
 ///
@@ -242,7 +244,7 @@ private func isWiredHeadsetInput(_ input: AudioSessionRoutePort, route: AudioSes
     case .headsetMic:
         return true
     case .usbAudio:
-        return route.outputs.contains(where: { $0.portType == .headphones })
+        return route.outputs.contains(where: { $0.portType == .headphones || $0.portType == .usbAudio })
     default:
         return false
     }
@@ -272,19 +274,20 @@ func readAudioSessionOutputs(hasLoudspeaker: Bool) -> (available: [AudioSessionO
 }
 
 /// "Headphones" includes a wired headset's microphone (see `audioSessionOutputs`), so choosing it
-/// pins that microphone, which also moves the output to the headset. Without a headset microphone
-/// the route is left as it is.
+/// clears a loudspeaker override and pins that microphone, which also moves the output to the headset.
+/// Without a headset microphone only the override is cleared, which leaves the sound in connected headphones.
 private func preferWiredHeadsetInput() {
     let session = AVAudioSession.sharedInstance()
-    guard let input = audioSessionWiredHeadsetInput(route: AudioSessionRoute(session)), let route = session.availableInputs?.first(where: { $0.uid == input.uid }) else {
-        return
-    }
-    managedAudioSessionLog("ManagedAudioSession pinning preferred input -> \(describeAudioPort(route)) for headphones")
     do {
         try session.overrideOutputAudioPort(.none)
     } catch let e {
         managedAudioSessionLog("ManagedAudioSession clearing the output override for headphones failed: \(e)")
     }
+    guard let input = audioSessionWiredHeadsetInput(route: AudioSessionRoute(session)), let route = session.availableInputs?.first(where: { $0.uid == input.uid }) else {
+        managedAudioSessionLog("ManagedAudioSession no wired headset input to pin for headphones")
+        return
+    }
+    managedAudioSessionLog("ManagedAudioSession pinning preferred input -> \(describeAudioPort(route)) for headphones")
     do {
         try session.setPreferredInput(route)
     } catch let e {

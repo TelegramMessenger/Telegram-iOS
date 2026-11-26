@@ -15,6 +15,8 @@ final class AudioSessionOutputsTests: XCTestCase {
     private let earPodsMic = AudioSessionRoutePort(portType: .headsetMic, uid: "AppleUSBAudioEngine:Apple Inc.:EarPods:1", name: "EarPods Microphone")
     /// USB-C EarPods can report their microphone as a USB audio input.
     private let earPodsUSBMic = AudioSessionRoutePort(portType: .usbAudio, uid: "AppleUSBAudioEngine:Apple Inc.:EarPods:2", name: "EarPods Microphone")
+    /// USB-C headphones, EarPods or a DAC as the output.
+    private let usbHeadphones = AudioSessionRoutePort(portType: .usbAudio, uid: "AppleUSBAudioEngine:Apple Inc.:EarPods:2", name: "EarPods")
     private let iPhoneHeadsetMic = AudioSessionRoutePort(portType: .headsetMic, uid: "Wired Microphone", name: "Headset Microphone")
     private let airPodsHFP = AudioSessionRoutePort(portType: .bluetoothHFP, uid: "AA:BB:CC:DD:EE:FF-tsco", name: "AirPods Pro")
     private let bluetoothSpeakerA2DP = AudioSessionRoutePort(portType: .bluetoothA2DP, uid: "11:22:33:44:55:66-tacl", name: "JBL Flip")
@@ -86,6 +88,22 @@ final class AudioSessionOutputsTests: XCTestCase {
         XCTAssertEqual(result.available, ["speaker", "headphones"])
         XCTAssertEqual(result.current, "headphones")
         XCTAssertEqual(self.headsetInput(outputs: [self.wiredHeadphones], available: [self.iPadMic, self.usbMic]), self.usbMic)
+    }
+
+    /// USB-C headphones or a DAC without a microphone: the sound is in them, not in the receiver, although the built-in
+    /// microphone is in use (#302: reading `.builtin` there, video forced the loudspeaker over them every second).
+    func testUSBHeadphonesWithoutMicrophoneAreCurrent() {
+        let result = self.classify(outputs: [self.usbHeadphones], inputs: [self.iPhoneMic], available: [self.iPhoneMic], hasLoudspeaker: true)
+        XCTAssertEqual(result.available, ["builtin", "headphones", "speaker"])
+        XCTAssertEqual(result.current, "headphones")
+    }
+
+    /// USB-C EarPods reported as a USB device on both sides: one Headphones route, as with a headset microphone.
+    func testUSBCEarPodsAsAUSBDeviceAreOneHeadphonesRoute() {
+        let result = self.classify(outputs: [self.usbHeadphones], inputs: [self.earPodsUSBMic], available: [self.iPhoneMic, self.earPodsUSBMic], hasLoudspeaker: true)
+        XCTAssertEqual(result.available, ["builtin", "headphones", "speaker"])
+        XCTAssertEqual(result.current, "headphones")
+        XCTAssertEqual(self.headsetInput(outputs: [self.usbHeadphones], available: [self.iPhoneMic, self.earPodsUSBMic]), self.earPodsUSBMic)
     }
 
     func testIPhoneWithEarPodsIsOneHeadphonesRoute() {
