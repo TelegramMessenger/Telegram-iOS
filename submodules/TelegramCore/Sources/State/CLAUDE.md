@@ -95,7 +95,8 @@ None of these shows up as a build error:
   page's write is shared (`writeFetchedChatListPage`), without channel states on the core path.
 - **On the core path every pull sync is the refresh machine's** (launch sync time, Parts 4a and 4b; `docs/state-sync.md`,
   "The pull syncs are the refresh machine's"): the fifty pull syncs of `AccountTaskManager`'s first-idle batch leave it
-  in the main app, held while any catch-up runs, at most four in flight, retried until a definite answer. The edit tasks
+  in the main app, held while any catch-up runs, at most four in flight within a 30 s lease of connected time (a request
+  that never ends, the network layer retrying a 500, frees its slot and runs on: Part 4e), retried until a definite answer. The edit tasks
   and the Outbox's loops start at the account's launch on the core path (`AccountStateManager.hasLaunched`, Parts 4c and
   4d; an account the app never launches, a duplicate it drops, starts none); before the main app's first launch the
   host keeps an outbox pull and a read-state validation as the hold does (`backgroundHeld`); the priority hold keeps an outbox entry only when it is a pull or of a tag

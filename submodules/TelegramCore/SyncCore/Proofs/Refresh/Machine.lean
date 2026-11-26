@@ -5,15 +5,18 @@ The refresh machine as the proofs read it (launch sync time, Part 4a, Task 3; `S
 
 - `rx_held_sends_nothing`: a step whose resulting state is held emits no `send`, whatever its input. The hold is the
   machine's own state, so this is a theorem of the step (Refs' `held_sends_subset` is weaker: its hold is the host's).
-- `rx_slots_always`: in every state the machine reaches from `initial`, at most `cap` (4) requests are in flight, their
-  tokens are distinct, at most one per entry, and the entries are `Entry.all`'s, in order (`State.slotsOk`). It follows
-  from `State.Ok`, which also keeps every token in flight or timed below `nextToken` and the timers' tokens distinct.
+- `rx_slots_always`: in every state the machine reaches from `initial`, at most `cap` (4) requests are in flight within
+  their lease (`State.active`; a request past its lease runs on and frees its slot, Part 4e), every request's token is
+  distinct, at most one request per entry, and the entries are `Entry.all`'s, in order (`State.slotsOk`). It follows
+  from `State.Ok`, which also keeps every token in flight or timed below `nextToken`, the timers' tokens distinct and
+  apart from the requests' (a lease's timer runs under its request's token, so a timer's firing is never taken for a
+  lease's), and `expired` only on a request in flight.
 - `rx_step_noGiveUp`: a failure of a running request always starts that entry's retry timer, after
   `Account.retryDelay` of its failures: no failure ends an entry's refresh.
 
 Machine lemmas the world's proofs read too: `start`'s fold (`startFold`), what it keeps (`start_held`, `start_launched`,
-`start_timers`), what it emits (sends only), and `State.Idle`: unheld and launched, no entry is due and idle while a
-slot is free (`idle_always`).
+`start_timers`), what it emits (each send followed by its lease: `start_shape`), and `State.Idle`: unheld and launched,
+no entry is due and idle while a slot is free (`idle_always`).
 -/
 
 namespace SyncCore.Refresh
@@ -67,10 +70,10 @@ theorem start_effects (Q : Effect → Prop) (hQ : ∀ e (s : State), ∀ eff ∈
 
 theorem startOne_cases (s : State) (e : Entry) :
     s.startOne e = Stepped.none s ∨
-      ∃ x ∈ s.entries, x.entry = e ∧ x.due = true ∧ x.inFlight = none ∧ s.inFlight < cap ∧
+      ∃ x ∈ s.entries, x.entry = e ∧ x.due = true ∧ x.inFlight = none ∧ s.active < cap ∧
         s.startOne e = { state := { s.update e (fun x => { x with due := false, inFlight := some ⟨s.nextToken⟩ })
                                     with nextToken := s.nextToken + 1 },
-                         effects := #[.send ⟨s.nextToken⟩ e e.rule.sendsHash] } := by
+                         effects := #[.send ⟨s.nextToken⟩ e e.rule.sendsHash, .startTimer ⟨s.nextToken⟩ leaseMillis] } := by
   unfold State.startOne
   split
   · rename_i x hx
@@ -84,15 +87,62 @@ theorem startOne_cases (s : State) (e : Entry) :
     · exact .inl rfl
   · exact .inl rfl
 
-theorem startOne_effects (s : State) (e : Entry) : ∀ eff ∈ (s.startOne e).effects.toList, eff.isSend = true := by
-  intro eff h
-  rcases startOne_cases s e with hc | ⟨_, _, _, _, _, _, hc⟩ <;> rw [hc] at h
-  · simp [Stepped.none] at h
-  · simp at h; subst h; rfl
+/-- A send and its lease: a timer of `leaseMillis` under the send's token. -/
+def leasePair (p : Token × Entry × Bool) : List Effect := [.send p.1 p.2.1 p.2.2, .startTimer p.1 leaseMillis]
 
-/-- `start` emits only sends. -/
-theorem start_sends (s : State) : ∀ eff ∈ s.start.effects.toList, eff.isSend = true :=
-  start_effects _ (fun e s => startOne_effects s e) s
+theorem mem_leasePairs {L : List (Token × Entry × Bool)} {eff : Effect} (h : eff ∈ L.flatMap leasePair) :
+    ∃ p ∈ L, eff = .send p.1 p.2.1 p.2.2 ∨ eff = .startTimer p.1 leaseMillis := by
+  obtain ⟨p, hp, hm⟩ := List.mem_flatMap.mp h
+  simp only [leasePair, List.mem_cons, List.not_mem_nil, or_false] at hm
+  exact ⟨p, hp, hm⟩
+
+/-- `startOne` emits only its entry's send and the send's lease. -/
+theorem startOne_effects (s : State) (e : Entry) : ∀ eff ∈ (s.startOne e).effects.toList,
+    eff.isSend = true ∨ ∃ t, eff = .startTimer t leaseMillis ∧ ∃ b, Effect.send t e b ∈ (s.startOne e).effects.toList := by
+  intro eff h
+  rcases startOne_cases s e with hc | ⟨_, _, _, _, _, _, hc⟩ <;> rw [hc] at h ⊢
+  · simp [Stepped.none] at h
+  · simp only [List.mem_cons, List.not_mem_nil, or_false] at h
+    rcases h with rfl | rfl
+    · exact .inl rfl
+    · exact .inr ⟨_, rfl, e.rule.sendsHash, by simp⟩
+
+/-- `startOne` emits nothing, or its entry's send and the send's lease. -/
+theorem startOne_shape (s : State) (e : Entry) :
+    (s.startOne e).effects.toList = [] ∨ ∃ t b, (s.startOne e).effects.toList = leasePair (t, e, b) := by
+  rcases startOne_cases s e with hc | ⟨_, _, _, _, _, _, hc⟩ <;> rw [hc]
+  · exact .inl rfl
+  · exact .inr ⟨_, _, rfl⟩
+
+theorem startFold_shape : ∀ (l : List Entry) (acc : Stepped) (L : List (Token × Entry × Bool)),
+    acc.effects.toList = L.flatMap leasePair →
+      ∃ L' : List (Token × Entry × Bool), (startFold l acc).effects.toList = L'.flatMap leasePair
+  | [], _, L, h => ⟨L, h⟩
+  | e :: l, acc, L, h => by
+    rw [startFold_cons]
+    have hef : (acc.andThen fun (s : State) => s.startOne e).effects.toList =
+        acc.effects.toList ++ (acc.state.startOne e).effects.toList := by
+      simp only [Stepped.andThen, Array.toList_append]
+    rcases startOne_shape acc.state e with h1 | ⟨t, b, h1⟩
+    · exact startFold_shape l _ L (by rw [hef, h1, h, List.append_nil])
+    · exact startFold_shape l _ (L ++ [(t, e, b)]) (by rw [hef, h1, h, List.flatMap_append]; simp [leasePair])
+
+/-- `start` emits each of its sends followed by its lease. -/
+theorem start_shape (s : State) : ∃ L : List (Token × Entry × Bool), s.start.effects.toList = L.flatMap leasePair := by
+  rw [start_eq]
+  split
+  · exact ⟨[], rfl⟩
+  · exact startFold_shape _ _ [] rfl
+
+/-- `start` emits only sends and their leases. -/
+theorem start_sends (s : State) : ∀ eff ∈ s.start.effects.toList,
+    eff.isSend = true ∨ ∃ t, eff = .startTimer t leaseMillis ∧ ∃ e b, Effect.send t e b ∈ s.start.effects.toList := by
+  intro eff h
+  obtain ⟨L, hL⟩ := start_shape s
+  rw [hL] at h ⊢
+  obtain ⟨p, hp, h | h⟩ := mem_leasePairs h <;> subst h
+  · exact .inl rfl
+  · exact .inr ⟨_, rfl, p.2.1, p.2.2, List.mem_flatMap.mpr ⟨p, hp, by simp [leasePair]⟩⟩
 
 theorem startOne_held (s : State) (e : Entry) : (s.startOne e).state.held = s.held := by
   rcases startOne_cases s e with hc | ⟨_, _, _, _, _, _, hc⟩ <;> rw [hc] <;> rfl
@@ -184,32 +234,40 @@ theorem rx_held_sends_nothing (s : State) (x : Input) (h : (s.step x).state.held
       intro e he; simp at he; subst he; simp [Effect.isSend]
   | timerFired t =>
     cases hr : s.timed? t with
-    | none => simp only [State.step, hr] at h ⊢; exact none_ok s
+    | none =>
+      cases hx : s.expiring? t with
+      | none => simp only [State.step, hr, hx] at h ⊢; exact none_ok s
+      | some entry =>
+        simp only [State.step, hr, hx] at h ⊢
+        exact start_ok _ h
     | some entry =>
       simp only [State.step, hr] at h ⊢
       exact start_ok _ h
 
-/-! ### At most `cap` in flight, one per entry, distinct tokens -/
+/-! ### At most `cap` in flight within their lease, one per entry, distinct tokens -/
 
 /-- The tokens of the requests in flight. -/
 def State.flying (s : State) : List Token := s.entries.filterMap (·.inFlight)
 
-/-- At most `cap` requests in flight, their tokens distinct, at most one per entry, and the entries `Entry.all`'s, in
-order. -/
+/-- At most `cap` requests in flight within their lease (past it a request runs on, outside the cap), every request's
+token distinct, at most one request per entry, and the entries `Entry.all`'s, in order. -/
 def State.slotsOk (s : State) : Prop :=
-  s.inFlight ≤ cap ∧ s.flying.Nodup ∧
+  s.active ≤ cap ∧ s.flying.Nodup ∧
     (∀ e : Entry, (s.entries.filter fun x => x.entry == e && x.inFlight.isSome).length ≤ 1) ∧
     s.entries.map (·.entry) = Entry.all
 
-/-- The machine's invariant: `slotsOk`'s parts, the timers' tokens distinct, and every token in flight or timed below
-`nextToken`. -/
+/-- The machine's invariant: `slotsOk`'s parts, the timers' tokens distinct and apart from the requests' (a lease's timer
+runs under its request's token, so no timer's firing is taken for a lease's), every token in flight or timed below
+`nextToken`, and `expired` only on a request in flight. -/
 structure State.Ok (s : State) : Prop where
   entries : s.entries.map (·.entry) = Entry.all
-  cap : s.inFlight ≤ cap
+  cap : s.active ≤ cap
   tokens : s.entries.Pairwise fun a b => ∀ t, a.inFlight = some t → b.inFlight ≠ some t
   timers : s.entries.Pairwise fun a b => ∀ t, a.timer = some t → b.timer ≠ some t
   fresh : ∀ x ∈ s.entries, ∀ t, x.inFlight = some t → t.n < s.nextToken
   timerFresh : ∀ x ∈ s.entries, ∀ t, x.timer = some t → t.n < s.nextToken
+  apart : ∀ x ∈ s.entries, ∀ y ∈ s.entries, ∀ t, x.timer = some t → y.inFlight ≠ some t
+  expired : ∀ x ∈ s.entries, x.expired = true → x.inFlight.isSome = true
 
 theorem entry_all_nodup : Entry.all.Nodup := by decide
 
@@ -217,6 +275,35 @@ theorem State.Ok.distinct {s : State} (hs : s.Ok) : s.entries.Pairwise fun a b =
   have h := entry_all_nodup
   rw [← hs.entries, List.nodup_iff_pairwise_ne, List.pairwise_map] at h
   exact h
+
+theorem find_entry_unique {l : List EntryState} (hl : l.Pairwise fun a b => a.entry ≠ b.entry) {y : EntryState}
+    (hy : y ∈ l) {e : Entry} (hye : y.entry = e) : l.find? (·.entry == e) = some y := by
+  induction l with
+  | nil => cases hy
+  | cons x l ih =>
+    rw [List.pairwise_cons] at hl
+    rcases List.mem_cons.mp hy with rfl | hy
+    · simp [hye]
+    · have hx : (x.entry == e) = false := by
+        simp only [beq_eq_false_iff_ne]; intro h; exact hl.1 y hy (h.trans hye.symm)
+      rw [List.find?_cons, hx]; exact ih hl.2 hy
+
+/-- Two entries of the same name are one. -/
+theorem State.Ok.mem_unique {s : State} (hs : s.Ok) {x y : EntryState} (hx : x ∈ s.entries) (hy : y ∈ s.entries)
+    (hxy : x.entry = y.entry) : x = y := by
+  have h1 := find_entry_unique hs.distinct hx rfl
+  have h2 := find_entry_unique hs.distinct hy hxy.symm
+  rw [h1] at h2; exact Option.some.inj h2
+
+/-- The entry `expiring?` names is in flight under the token, within its lease. -/
+theorem expiring?_some {s : State} {t : Token} {e : Entry} (h : s.expiring? t = some e) :
+    ∃ x ∈ s.entries, x.entry = e ∧ x.inFlight = some t ∧ x.expired = false := by
+  unfold State.expiring? at h
+  simp only [Option.map_eq_some_iff] at h
+  obtain ⟨x, hx, rfl⟩ := h
+  have hp := List.find?_some hx
+  simp only [Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true'] at hp
+  exact ⟨x, List.mem_of_find?_eq_some hx, rfl, hp.1, hp.2⟩
 
 theorem filter_entry_le_one {l : List EntryState} (hl : l.Pairwise fun a b => a.entry ≠ b.entry) (e : Entry) :
     (l.filter fun x => x.entry == e).length ≤ 1 := by
@@ -264,17 +351,16 @@ theorem filter_update_le (l : List EntryState) (e : Entry) (f : EntryState → E
 theorem State.Ok.map {s s' : State} (hs : s.Ok) (f : EntryState → EntryState) (he : s'.entries = s.entries.map f)
     (hn : s'.nextToken = s.nextToken) (hentry : ∀ x, (f x).entry = x.entry)
     (hfl : ∀ x, (f x).inFlight = none ∨ (f x).inFlight = x.inFlight)
-    (hti : ∀ x, (f x).timer = none ∨ (f x).timer = x.timer) : s'.Ok where
+    (hti : ∀ x, (f x).timer = none ∨ (f x).timer = x.timer)
+    (hact : ∀ x, ((f x).inFlight.isSome && !(f x).expired) = true → (x.inFlight.isSome && !x.expired) = true)
+    (hexp : ∀ x ∈ s.entries, (f x).expired = true → (f x).inFlight.isSome = true) : s'.Ok where
   entries := by
     rw [he, List.map_map, ← hs.entries]
     congr 1; funext x; exact hentry x
   cap := by
     refine Nat.le_trans ?_ hs.cap
-    simp only [State.inFlight, he]
-    refine filter_map_le _ _ _ (fun x h => ?_)
-    rcases hfl x with h' | h' <;> rw [h'] at h
-    · simp at h
-    · exact h
+    simp only [State.active, he]
+    exact filter_map_le _ _ _ hact
   tokens := by
     rw [he, List.pairwise_map]
     refine hs.tokens.imp fun {a b} hab t ha hb => ?_
@@ -303,22 +389,45 @@ theorem State.Ok.map {s s' : State} (hs : s.Ok) (f : EntryState → EntryState) 
     rcases hti y with h' | h' <;> rw [h'] at ht
     · cases ht
     · exact hs.timerFresh y hy t ht
+  apart := by
+    intro x hx y hy t hxt hyt
+    rw [he] at hx hy
+    obtain ⟨x0, hx0, rfl⟩ := List.mem_map.mp hx
+    obtain ⟨y0, hy0, rfl⟩ := List.mem_map.mp hy
+    have hx' : x0.timer = some t := by rcases hti x0 with h' | h' <;> rw [h'] at hxt <;> first | cases hxt | exact hxt
+    have hy' : y0.inFlight = some t := by rcases hfl y0 with h' | h' <;> rw [h'] at hyt <;> first | cases hyt | exact hyt
+    exact hs.apart x0 hx0 y0 hy0 t hx' hy'
+  expired := by
+    intro x hx h
+    rw [he] at hx
+    obtain ⟨y, hy, rfl⟩ := List.mem_map.mp hx
+    exact hexp y hy h
 
-/-- An update that keeps each entry's name, and clears or keeps its request and its timer. -/
+/-- An update that keeps each entry's name, clears or keeps its request and its timer, counts no request toward `cap`
+that did not, and marks `expired` only a request in flight. -/
 theorem State.Ok.update {s : State} (hs : s.Ok) (e : Entry) (f : EntryState → EntryState) (hentry : ∀ x, (f x).entry = x.entry)
     (hfl : ∀ x, (f x).inFlight = none ∨ (f x).inFlight = x.inFlight)
-    (hti : ∀ x, (f x).timer = none ∨ (f x).timer = x.timer) : (s.update e f).Ok :=
+    (hti : ∀ x, (f x).timer = none ∨ (f x).timer = x.timer)
+    (hact : ∀ x, ((f x).inFlight.isSome && !(f x).expired) = true → (x.inFlight.isSome && !x.expired) = true)
+    (hexp : ∀ x ∈ s.entries, x.entry = e → (f x).expired = true → (f x).inFlight.isSome = true) : (s.update e f).Ok :=
   hs.map _ rfl rfl (fun x => by (try dsimp only); split; exact hentry x; rfl)
     (fun x => by (try dsimp only); split; exact hfl x; exact .inr rfl)
     (fun x => by (try dsimp only); split; exact hti x; exact .inr rfl)
+    (fun x => by (try dsimp only); split; exact hact x; exact id)
+    (fun x hx => by
+      (try dsimp only)
+      split
+      · rename_i h; exact hexp x hx (by simpa using h)
+      · exact hs.expired x hx)
 
 theorem State.Ok.startTimer {s : State} (hs : s.Ok) (e : Entry) (ms : Nat) : (s.startTimer e ms).state.Ok := by
   have hd := hs.distinct
-  refine { entries := ?_, cap := ?_, tokens := ?_, timers := ?_, fresh := ?_, timerFresh := ?_ }
+  refine { entries := ?_, cap := ?_, tokens := ?_, timers := ?_, fresh := ?_, timerFresh := ?_, apart := ?_,
+           expired := ?_ }
   · simp only [State.startTimer, State.update, List.map_map, ← hs.entries]
     congr 1; funext x; simp only [Function.comp]; split <;> rfl
   · refine Nat.le_trans ?_ hs.cap
-    simp only [State.startTimer, State.update, State.inFlight]
+    simp only [State.startTimer, State.update, State.active]
     exact filter_map_le _ _ _ (fun x h => by split at h <;> exact h)
   · simp only [State.startTimer, State.update, List.pairwise_map]
     refine hs.tokens.imp fun {a b} hab t ha hb => ?_
@@ -341,18 +450,33 @@ theorem State.Ok.startTimer {s : State} (hs : s.Ok) (e : Entry) (ms : Nat) : (s.
     split at ht
     · cases ht; simp
     · have := hs.timerFresh y hy t ht; omega
+  · intro x hx y hy t hxt hyt
+    simp only [State.startTimer, State.update] at hx hy
+    obtain ⟨x0, hx0, rfl⟩ := List.mem_map.mp hx
+    obtain ⟨y0, hy0, rfl⟩ := List.mem_map.mp hy
+    have hy' : y0.inFlight = some t := by split at hyt <;> exact hyt
+    split at hxt
+    · cases hxt; have := hs.fresh y0 hy0 _ hy'; simp at this
+    · exact hs.apart x0 hx0 y0 hy0 t hxt hy'
+  · intro x hx h
+    simp only [State.startTimer, State.update] at hx
+    obtain ⟨y, hy, rfl⟩ := List.mem_map.mp hx
+    by_cases hc : (y.entry == e) = true
+    · rw [ite_eq_left hc] at h ⊢; exact hs.expired y hy h
+    · rw [ite_eq_right hc] at h ⊢; exact hs.expired y hy h
 
 theorem State.Ok.startOne {s : State} (hs : s.Ok) (e : Entry) : (s.startOne e).state.Ok := by
   rcases startOne_cases s e with hc | ⟨x0, hx0, hx0e, _, hx0f, hlt, hc⟩ <;> rw [hc]
   · exact hs
   have hd := hs.distinct
-  refine { entries := ?_, cap := ?_, tokens := ?_, timers := ?_, fresh := ?_, timerFresh := ?_ }
+  refine { entries := ?_, cap := ?_, tokens := ?_, timers := ?_, fresh := ?_, timerFresh := ?_, apart := ?_,
+           expired := ?_ }
   · simp only [State.update, List.map_map, ← hs.entries]
     congr 1; funext x; simp only [Function.comp]; split <;> rfl
   · have h1 := filter_update_le s.entries e (fun x => { x with due := false, inFlight := some ⟨s.nextToken⟩ })
-      (fun x => x.inFlight.isSome)
+      (fun x => x.inFlight.isSome && !x.expired)
     have h2 := filter_entry_le_one hd e
-    simp only [State.update, State.inFlight] at h1 hlt ⊢
+    simp only [State.update, State.active] at h1 hlt ⊢
     unfold Refresh.cap at hlt ⊢
     omega
   · simp only [State.update, List.pairwise_map]
@@ -376,31 +500,71 @@ theorem State.Ok.startOne {s : State} (hs : s.Ok) (e : Entry) : (s.startOne e).s
     simp only [State.update] at hx ⊢
     obtain ⟨y, hy, rfl⟩ := List.mem_map.mp hx
     split at ht <;> have := hs.timerFresh y hy t ht <;> omega
+  · intro x hx y hy t hxt hyt
+    simp only [State.update] at hx hy
+    obtain ⟨x1, hx1, rfl⟩ := List.mem_map.mp hx
+    obtain ⟨y1, hy1, rfl⟩ := List.mem_map.mp hy
+    have hx' : x1.timer = some t := by split at hxt <;> exact hxt
+    split at hyt
+    · cases hyt; have := hs.timerFresh x1 hx1 _ hx'; simp at this
+    · exact hs.apart x1 hx1 y1 hy1 t hx' hyt
+  · intro x hx h
+    simp only [State.update] at hx
+    obtain ⟨y, hy, rfl⟩ := List.mem_map.mp hx
+    by_cases hc : (y.entry == e) = true
+    · rw [ite_eq_left hc]; rfl
+    · rw [ite_eq_right hc] at h ⊢; exact hs.expired y hy h
 
 theorem State.Ok.start {s : State} (hs : s.Ok) : s.start.state.Ok :=
   start_state State.Ok (fun e _ h => h.startOne e) s hs
 
 theorem State.Ok.andThen_start {st : Stepped} (hs : st.state.Ok) : (st.andThen State.start).state.Ok := State.Ok.start hs
 
+/-- A due mark set, as a trigger sets it (the update `due`'s, `launched`'s and `sessionReset`'s steps make). -/
+theorem State.Ok.markDue {s : State} (hs : s.Ok) (e : Entry) :
+    (s.update e fun x => { x with due := true }).Ok :=
+  hs.update _ _ (fun _ => rfl) (fun _ => .inr rfl) (fun _ => .inr rfl) (fun _ h => h) (fun x hx _ h => hs.expired x hx h)
+
+/-- An answer or a failure ends its request: no longer in flight, its lease no longer counted. -/
+theorem State.Ok.clear {s : State} (hs : s.Ok) (e : Entry) (n : Nat) :
+    (s.update e fun x => { x with inFlight := none, failures := n, expired := false }).Ok :=
+  hs.update e _ (fun _ => rfl) (fun _ => .inl rfl) (fun _ => .inr rfl) (fun _ h => by simp at h)
+    (fun _ _ _ h => by simp at h)
+
+/-- A timer taken: it is cleared and its entry made due. -/
+theorem State.Ok.takeTimer {s : State} (hs : s.Ok) (e : Entry) :
+    (s.update e fun x => { x with timer := none, due := true }).Ok :=
+  hs.update _ _ (fun _ => rfl) (fun _ => .inr rfl) (fun _ => .inl rfl) (fun _ h => h) (fun x hx _ h => hs.expired x hx h)
+
+/-- A lease fired with its request still in flight within it: the request runs on, outside the cap. -/
+theorem State.Ok.expire {s : State} (hs : s.Ok) {t : Token} {e : Entry} (hx : s.expiring? t = some e) :
+    (s.update e fun x => { x with expired := true }).Ok := by
+  obtain ⟨y, hy, hye, hyt, _⟩ := expiring?_some hx
+  refine hs.update e _ (fun _ => rfl) (fun _ => .inr rfl) (fun _ => .inr rfl) (fun _ h => by simp at h)
+    (fun x hx' hxe _ => ?_)
+  rw [hs.mem_unique hx' hy (hxe.trans hye.symm)]
+  simp [hyt]
+
 /-- Every step keeps the machine's invariant. -/
 theorem State.Ok.step {s : State} (hs : s.Ok) (x : Input) : (s.step x).state.Ok := by
   cases x with
   | launched held =>
     exact State.Ok.start (hs.map (fun e => { e with due := true }) rfl rfl (fun _ => rfl) (fun _ => .inr rfl)
-      (fun _ => .inr rfl))
-  | due entry => exact State.Ok.start (hs.update _ _ (fun _ => rfl) (fun _ => .inr rfl) (fun _ => .inr rfl))
+      (fun _ => .inr rfl) (fun _ h => h) (fun x hx h => hs.expired x hx h))
+  | due entry => exact State.Ok.start (hs.markDue entry)
   | sessionReset =>
     refine State.Ok.start (hs.map (fun e => if e.entry.rule.pushSignalled then { e with due := true } else e) rfl rfl
       (fun x => by (try dsimp only); split <;> rfl) (fun x => by (try dsimp only); split <;> exact .inr rfl)
-      (fun x => by (try dsimp only); split <;> exact .inr rfl))
-  | held on => exact State.Ok.start (hs.map id (by simp) rfl (fun _ => rfl) (fun _ => .inr rfl) (fun _ => .inr rfl))
+      (fun x => by (try dsimp only); split <;> exact .inr rfl) (fun x => by (try dsimp only); split <;> exact id)
+      (fun x hx => by (try dsimp only); split <;> exact hs.expired x hx))
+  | held on => exact State.Ok.start (hs.map id (by simp) rfl (fun _ => rfl) (fun _ => .inr rfl) (fun _ => .inr rfl)
+      (fun _ h => h) (fun x hx h => hs.expired x hx h))
   | answered t next =>
     simp only [State.step]
     split
     · exact hs
     · rename_i entry _
-      have hu := hs.update entry (fun e => { e with inFlight := none, failures := 0 }) (fun _ => rfl) (fun _ => .inl rfl)
-        (fun _ => .inr rfl)
+      have hu := hs.clear entry 0
       split
       · exact State.Ok.andThen_start (hu.startTimer _ _)
       · exact State.Ok.andThen_start hu
@@ -409,21 +573,25 @@ theorem State.Ok.step {s : State} (hs : s.Ok) (x : Input) : (s.step x).state.Ok 
     split
     · exact hs
     · rename_i entry _
-      exact State.Ok.andThen_start ((hs.update entry (fun e => { e with inFlight := none, failures := s.failuresOf entry + 1 })
-        (fun _ => rfl) (fun _ => .inl rfl) (fun _ => .inr rfl)).startTimer _ _)
+      exact State.Ok.andThen_start ((hs.clear entry (s.failuresOf entry + 1)).startTimer _ _)
   | timerFired t =>
     simp only [State.step]
     split
-    · exact hs
-    · exact State.Ok.start (hs.update _ _ (fun _ => rfl) (fun _ => .inr rfl) (fun _ => .inl rfl))
+    · exact State.Ok.start (hs.takeTimer _)
+    · split
+      · rename_i entry hx
+        exact State.Ok.start (hs.expire hx)
+      · exact hs
 
 theorem ok_initial : Refresh.initial.Ok where
   entries := by simp [Refresh.initial, Entry.all]
-  cap := by simp [Refresh.initial, State.inFlight, Refresh.cap, Entry.all]
+  cap := by simp [Refresh.initial, State.active, Refresh.cap, Entry.all]
   tokens := by simp [Refresh.initial, Entry.all]
   timers := by simp [Refresh.initial, Entry.all]
   fresh := by simp [Refresh.initial]
   timerFresh := by simp [Refresh.initial]
+  apart := by simp [Refresh.initial]
+  expired := by simp [Refresh.initial]
 
 theorem State.Ok.slotsOk {s : State} (hs : s.Ok) : s.slotsOk := by
   have hd := hs.distinct
@@ -448,8 +616,8 @@ theorem Reaches.ok {s : State} (h : Reaches s) : s.Ok := by
   | initial => exact ok_initial
   | step x _ ih => exact ih.step x
 
-/-- At most `cap` (4) requests in flight, their tokens distinct, at most one per entry, in every state the machine
-reaches. -/
+/-- At most `cap` (4) requests in flight within their lease, every request's token distinct, at most one request per
+entry, in every state the machine reaches. -/
 theorem rx_slots_always {s : State} (h : Reaches s) : s.slotsOk := h.ok.slotsOk
 
 /-! ### No failure ends an entry's refresh -/
@@ -494,7 +662,7 @@ theorem rx_step_noGiveUp {s : State} (h : Reaches s) {t : Token} {e : Entry} (hr
     rw [start_timed?]
     simp only [State.timed?, State.startTimer, State.update]
     refine find_timer_update (s.entries.map fun x => if x.entry == e then
-        { x with inFlight := none, failures := s.failuresOf e + 1 } else x) e ⟨s.nextToken⟩ ?_ ?_
+        { x with inFlight := none, failures := s.failuresOf e + 1, expired := false } else x) e ⟨s.nextToken⟩ ?_ ?_
     · intro x hx hxt
       obtain ⟨y, hy, rfl⟩ := List.mem_map.mp hx
       have : y.timer = some ⟨s.nextToken⟩ := by split at hxt <;> exact hxt
@@ -504,23 +672,12 @@ theorem rx_step_noGiveUp {s : State} (h : Reaches s) {t : Token} {e : Entry} (hr
 
 /-! ### Idle: no due entry waits for a free slot -/
 
-/-- Unheld and launched, no entry is due without a request in flight while a slot is free. -/
+/-- Unheld and launched, no entry is due without a request in flight while a slot is free (fewer than `cap` requests
+in flight within their lease). -/
 def State.Idle (s : State) : Prop :=
-  s.held = false → s.launched = true → ∀ x ∈ s.entries, x.due = true → x.inFlight.isSome = true ∨ cap ≤ s.inFlight
+  s.held = false → s.launched = true → ∀ x ∈ s.entries, x.due = true → x.inFlight.isSome = true ∨ cap ≤ s.active
 
 theorem Entry.mem_all (e : Entry) : e ∈ Entry.all := by cases e <;> decide
-
-theorem find_entry_unique {l : List EntryState} (hl : l.Pairwise fun a b => a.entry ≠ b.entry) {y : EntryState}
-    (hy : y ∈ l) {e : Entry} (hye : y.entry = e) : l.find? (·.entry == e) = some y := by
-  induction l with
-  | nil => cases hy
-  | cons x l ih =>
-    rw [List.pairwise_cons] at hl
-    rcases List.mem_cons.mp hy with rfl | hy
-    · simp [hye]
-    · have hx : (x.entry == e) = false := by
-        simp only [beq_eq_false_iff_ne]; intro h; exact hl.1 y hy (h.trans hye.symm)
-      rw [List.find?_cons, hx]; exact ih hl.2 hy
 
 theorem filter_map_ge (l : List EntryState) (f : EntryState → EntryState) (p : EntryState → Bool)
     (hf : ∀ x, p x = true → p (f x) = true) : (l.filter p).length ≤ ((l.map f).filter p).length := by
@@ -533,10 +690,10 @@ theorem filter_map_ge (l : List EntryState) (f : EntryState → EntryState) (p :
     · simp only [h1, Bool.false_eq_true, ite_false]
       split <;> (try simp only [List.length_cons]) <;> omega
 
-theorem startOne_count_mono (s : State) (e : Entry) : s.inFlight ≤ (s.startOne e).state.inFlight := by
+theorem startOne_count_mono (s : State) (e : Entry) : s.active ≤ (s.startOne e).state.active := by
   rcases startOne_cases s e with hc | ⟨_, _, _, _, _, _, hc⟩ <;> rw [hc]
   · exact Nat.le_refl _
-  · simp only [State.inFlight, State.update]
+  · simp only [State.active, State.update]
     exact filter_map_ge _ _ _ (fun x h => by split <;> simp_all)
 
 theorem startOne_other (s : State) (e : Entry) :
@@ -552,7 +709,7 @@ theorem startOne_other (s : State) (e : Entry) :
 
 theorem startOne_idle {s : State} (hs : s.Ok) (e : Entry) :
     ∀ y ∈ (s.startOne e).state.entries, y.entry = e → y.due = true →
-      y.inFlight.isSome = true ∨ cap ≤ (s.startOne e).state.inFlight := by
+      y.inFlight.isSome = true ∨ cap ≤ (s.startOne e).state.active := by
   intro y hy hye hyd
   unfold State.startOne at hy ⊢
   cases hf : s.entries.find? (·.entry == e) with
@@ -562,7 +719,7 @@ theorem startOne_idle {s : State} (hs : s.Ok) (e : Entry) :
     rw [hf] at this; cases this
   | some x =>
     simp only [hf] at hy ⊢
-    by_cases hc : (x.due && x.inFlight.isNone && decide (s.inFlight < cap)) = true
+    by_cases hc : (x.due && x.inFlight.isNone && decide (s.active < cap)) = true
     · simp only [hc, ite_true, State.update] at hy
       obtain ⟨z, _, rfl⟩ := List.mem_map.mp hy
       split at hyd
@@ -580,9 +737,9 @@ theorem startOne_idle {s : State} (hs : s.Ok) (e : Entry) :
       · exact .inl (Option.isSome_iff_ne_none.mpr hfl)
 
 theorem startFold_idle : ∀ (l done : List Entry) (acc : Stepped), acc.state.Ok →
-    (∀ x ∈ acc.state.entries, x.entry ∈ done → x.due = true → x.inFlight.isSome = true ∨ cap ≤ acc.state.inFlight) →
+    (∀ x ∈ acc.state.entries, x.entry ∈ done → x.due = true → x.inFlight.isSome = true ∨ cap ≤ acc.state.active) →
     ∀ x ∈ (startFold l acc).state.entries, x.entry ∈ done ++ l → x.due = true →
-      x.inFlight.isSome = true ∨ cap ≤ (startFold l acc).state.inFlight
+      x.inFlight.isSome = true ∨ cap ≤ (startFold l acc).state.active
   | [], done, acc, _, h => by simpa [startFold] using h
   | e :: l, done, acc, hok, h => by
     rw [startFold_cons]
@@ -590,7 +747,7 @@ theorem startFold_idle : ∀ (l done : List Entry) (acc : Stepped), acc.state.Ok
     · intro x hx hxd hdue
       exact key x hx (by simpa using hxd) hdue
     · intro x hx hxd hdue
-      show x.inFlight.isSome = true ∨ cap ≤ (acc.state.startOne e).state.inFlight
+      show x.inFlight.isSome = true ∨ cap ≤ (acc.state.startOne e).state.active
       by_cases hxe : x.entry = e
       · exact startOne_idle hok e x hx hxe hdue
       · have hx0 := startOne_other acc.state e x hx hxe
@@ -615,20 +772,21 @@ theorem start_idle {s : State} (hs : s.Ok) : s.start.state.Idle := by
 theorem idle_step {s : State} (hs : s.Ok) (hi : s.Idle) (x : Input) : (s.step x).state.Idle := by
   cases x with
   | launched held => exact start_idle (hs.map (fun e => { e with due := true }) rfl rfl (fun _ => rfl) (fun _ => .inr rfl)
-      (fun _ => .inr rfl))
-  | due entry => exact start_idle (hs.update _ _ (fun _ => rfl) (fun _ => .inr rfl) (fun _ => .inr rfl))
+      (fun _ => .inr rfl) (fun _ h => h) (fun x hx h => hs.expired x hx h))
+  | due entry => exact start_idle (hs.markDue entry)
   | sessionReset =>
     exact start_idle (hs.map (fun e => if e.entry.rule.pushSignalled then { e with due := true } else e) rfl rfl
       (fun x => by (try dsimp only); split <;> rfl) (fun x => by (try dsimp only); split <;> exact .inr rfl)
-      (fun x => by (try dsimp only); split <;> exact .inr rfl))
-  | held on => exact start_idle (hs.map id (by simp) rfl (fun _ => rfl) (fun _ => .inr rfl) (fun _ => .inr rfl))
+      (fun x => by (try dsimp only); split <;> exact .inr rfl) (fun x => by (try dsimp only); split <;> exact id)
+      (fun x hx => by (try dsimp only); split <;> exact hs.expired x hx))
+  | held on => exact start_idle (hs.map id (by simp) rfl (fun _ => rfl) (fun _ => .inr rfl) (fun _ => .inr rfl)
+      (fun _ h => h) (fun x hx h => hs.expired x hx h))
   | answered t next =>
     simp only [State.step]
     split
     · exact hi
     · rename_i entry _
-      have hu := hs.update entry (fun e => { e with inFlight := none, failures := 0 }) (fun _ => rfl) (fun _ => .inl rfl)
-        (fun _ => .inr rfl)
+      have hu := hs.clear entry 0
       split
       · exact start_idle (hu.startTimer _ _)
       · exact start_idle hu
@@ -637,13 +795,15 @@ theorem idle_step {s : State} (hs : s.Ok) (hi : s.Idle) (x : Input) : (s.step x)
     split
     · exact hi
     · rename_i entry _
-      exact start_idle ((hs.update entry (fun e => { e with inFlight := none, failures := s.failuresOf entry + 1 })
-        (fun _ => rfl) (fun _ => .inl rfl) (fun _ => .inr rfl)).startTimer _ _)
+      exact start_idle ((hs.clear entry (s.failuresOf entry + 1)).startTimer _ _)
   | timerFired t =>
     simp only [State.step]
     split
-    · exact hi
-    · exact start_idle (hs.update _ _ (fun _ => rfl) (fun _ => .inr rfl) (fun _ => .inl rfl))
+    · exact start_idle (hs.takeTimer _)
+    · split
+      · rename_i entry hx
+        exact start_idle (hs.expire hx)
+      · exact hi
 
 /-! ### Examples, checked -/
 

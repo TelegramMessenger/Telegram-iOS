@@ -268,6 +268,7 @@ lean_proof_check(
         "Proofs/Refresh/Safety.lean",
         "Proofs/Refresh/Live.lean",
         "Proofs/Refresh/Liveness.lean",
+        "Proofs/Refresh/Stall.lean",
         "Proofs/LaunchGate/Safety.lean",
         "Proofs/Counters/Machine.lean",
         "Proofs/Counters/Index.lean",

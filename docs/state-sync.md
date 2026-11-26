@@ -336,8 +336,13 @@ old path's code is unchanged; both paths share the interpretation, the replay, t
   machine to the entries it scripts, since an unscripted request is never answered); a core without it (the
   extension's, a supplementary account's, a test's) runs none. Every entry is background: the machine keeps the hold in
   its own state, fed at every priority hold and release (`.held`), so nothing goes out while any catch-up runs; at most
-  four entries in flight, one per entry (the cap counts entries: global notification settings send five requests, the
-  archive stats one per flagged group, the emoji lists their documents' follow-up); due at the launch, on its period or
+  four entries in flight within their lease, one per entry (the cap counts entries: global notification settings send
+  five requests, the archive stats one per flagged group, the emoji lists their documents' follow-up); a request out
+  for 30 s of connected time (`leaseMillis`, Part 4e: the network layer retries a 500 or waits out a flood wait by
+  itself, so one can stay open for as long as the server misbehaves) frees its slot without being cancelled or sent
+  again, so a stuck request stalls only its own entry, as the old loops' did, and a lease that passes offline is armed
+  again, whole, at the connection (the host's `refreshTimerFired`), so a disconnect queues nothing more; due at the
+  launch, on its period or
   its executor's schedule (transcription models, the integration guide's), on a session reset (the eight whose change
   rides a pts-less push: attach-menu bots, recent reactions, recent status emoji, notification sounds, the emoji game, AI
   text styles, web browser settings, the cloud theme), on a change push (`updateAttachMenuBots`, `updateSavedRingtones`,

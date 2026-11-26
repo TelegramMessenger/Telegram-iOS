@@ -20,6 +20,13 @@ server's answer (`answer`), stored when the host takes it (`deliver`), so a trig
 a failure; a fired timer. The host performs a step's effects before it feeds the next input, so a hold finds no send
 pending (`hold` is enabled only then): while held, nothing is sent (`Proofs/Refresh/Safety.lean`).
 
+Every send starts its lease (launch sync time, Part 4e), a timer under the request's own token, which goes through the
+world as any timer. Taken while the request runs within it, it expires the request: still in flight, no longer counted
+toward the cap (`invB` reads `active`), and a lease that fires after its request's answer changes nothing. The model has
+no clock, so a lease can fire at once and more than `cap` requests can be in flight. The stall moves (`RxChoice.stalls`:
+effects performed, timers fired, the release, fired timers taken) answer no request: a run of them is what requests that
+never end leave the machine (`Proofs/Refresh/Stall.lean`).
+
 The machine runs with the app's core: launched once the store has a state (at a launch, or at the first launch's commit,
 as the other domains' machines), killed with it; a kill drops what is in flight and the pushes to the dead process (the
 launch makes every entry due). The M3 steps change this world only at a kill, a launch, a first launch's commit, a
@@ -218,6 +225,20 @@ inductive RXQuiescentRun : RXWorld → RXWorld → Prop
   | refl (w : RXWorld) : RXQuiescentRun w w
   | step : RXQuiescentStep w w₁ → RXQuiescentRun w₁ w₂ → RXQuiescentRun w w₂
 
+/-- The moves that answer no request (launch sync time, Part 4e): an effect performed, a timer fired, the release, and the
+host taking a fired timer (`deliver` of a `timerFired`). A request that never ends is one these moves leave in flight. -/
+def RxChoice.stalls (rx : RefreshWorld) : RxChoice → Bool
+  | .perform _ | .fire _ | .release => true
+  | .deliver i => match rx.inbox[i]? with
+    | some (.timerFired _) => true
+    | _ => false
+  | _ => false
+
+/-- A run of stall moves: nothing is answered or fails, nothing is triggered, nothing changes on the server, no hold. -/
+inductive RXStallRun : RXWorld → RXWorld → Prop
+  | refl (w : RXWorld) : RXStallRun w w
+  | step (c : RxChoice) : c.stalls w.rx = true → w.next (.rx c) = some w₁ → RXStallRun w₁ w₂ → RXStallRun w w₂
+
 inductive RXReachable : RXWorld → Prop
   | initial (shape : Shape) (baseDate : Nat) (limits : Limits) (policy : Account.Policy) (ptsTotalLimit : Option Nat) :
     shape.chats.Nodup → 0 < limits.differenceSlice → 0 < limits.channelTooLongMessages →
@@ -288,7 +309,7 @@ def RXWorld.invB (w : RXWorld) : Bool :=
   | none => rx.effects.isEmpty && rx.requests.isEmpty && rx.inbox.isEmpty && rx.timers.isEmpty
   | some s =>
     s.held == rx.held && s.launched &&
-    decide (s.inFlight ≤ Refresh.cap) &&
+    decide (s.active ≤ Refresh.cap) &&
     decide rx.flightTokens.Nodup &&
     -- every item in flight is its entry's request in flight, and every request in flight has one
     rx.effects.all (fun e => match e with
@@ -305,6 +326,11 @@ def RXWorld.invB (w : RXWorld) : Bool :=
       | none => true) &&
     s.entries.all (fun x => match x.timer with
       | some t => rx.timerOnWay t
+      | none => true) &&
+    -- every request in flight within its lease has its lease on its way (Part 4e: the lease's timer runs under the
+    -- request's own token)
+    s.entries.all (fun x => match x.inFlight with
+      | some t => x.expired || rx.timerOnWay t
       | none => true) &&
     Refresh.Entry.all.all w.obligedB
 

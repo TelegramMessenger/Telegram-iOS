@@ -18,7 +18,8 @@ The refresh world's safety (launch sync time, Part 4a, Task 5; never trails):
   feeds the next input, so a hold finds no send pending; the machine sends nothing while held, `rx_held_sends_nothing`),
   and no move leaves a new send pending while the world stays held (`rx_held_no_new_send`).
 - `rx_slots_reachable`: the machine's state in every reachable world is `slotsOk`: at most `cap` (4) requests in
-  flight, one per entry, their tokens distinct.
+  flight within their lease (Part 4e: past it a request runs on outside the cap), at most one request per entry, their
+  tokens distinct.
 -/
 
 namespace SyncCore.Refresh
@@ -48,8 +49,10 @@ theorem step_held (s : State) (x : Input) (hl : ∀ h, x ≠ .launched h) (hh : 
   | timerFired t =>
     simp only [State.step]
     split
-    · rfl
     · exact start_held _
+    · split
+      · exact start_held _
+      · rfl
 
 theorem step_held_on (s : State) (on : Bool) : (s.step (.held on)).state.held = on := start_held _
 
@@ -77,8 +80,10 @@ theorem step_launched (s : State) (x : Input) (hs : s.launched = true) : (s.step
   | timerFired t =>
     simp only [State.step]
     split
-    · exact hs
     · rw [start_launched]; exact hs
+    · split
+      · rw [start_launched]; exact hs
+      · exact hs
 
 end SyncCore.Refresh
 
@@ -473,8 +478,8 @@ theorem rx_held_sends_subset {w w' : RXWorld} (h : RXReachable w) (hh : w.rx.hel
   | send t entry b => simp [Effect.isSend] at hs
   | startTimer t ms => rfl
 
-/-- In every reachable world the machine's state has at most `cap` (4) requests in flight, one per entry, their tokens
-distinct. -/
+/-- In every reachable world the machine's state has at most `cap` (4) requests in flight within their lease, at most one
+request per entry, their tokens distinct. -/
 theorem rx_slots_reachable {w : RXWorld} (h : RXReachable w) : ∀ s, w.rx.core = some s → s.slotsOk :=
   fun s hs => rx_slots_always ((rxSafe_always h).core s hs).1
 

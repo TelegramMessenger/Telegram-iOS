@@ -473,6 +473,73 @@ final class LeanSyncCoreRefreshTests: StateSyncTestCase {
         XCTAssertTrue(self.server.waitForRequest(dialogs, count: before + 1), "sent at the release")
     }
 
+    // MARK: - Part 4e: the slot lease
+
+    /// Requests that never end (the network layer retries a 500 or waits out a flood wait by itself) free their slots
+    /// once in flight for the lease (30 s, scaled here): the fifth entry goes out, the four stay in flight, and none is
+    /// sent again.
+    func testRequestsThatNeverEndFreeTheirSlots() throws {
+        try XCTSkipUnless(StateSyncFixture.useLeanSyncCore, "the refresh machine runs on the core path only")
+        let savedScale = SyncCoreHost.refreshTimeScale
+        SyncCoreHost.refreshTimeScale = 0.01
+        self.addTeardownBlock {
+            SyncCoreHost.refreshTimeScale = savedScale
+        }
+        let stuck = ["help.getAppConfig", "help.getTermsOfServiceUpdate", "help.getAppUpdate", "help.getPromoData"]
+        for name in stuck {
+            self.server.on(name, .hold)
+        }
+        self.server.always("contacts.getBirthdays", { _ in .error(code: 400, text: "TEST_REFUSED") })
+        self.fixture.seedAccount(state: self.state(pts: 100))
+        self.makeStateManager()
+        self.stateManager.setRefreshEnvironment(SyncCoreRefreshEnvironment(appConfigurationConfirmed: nil, transcriptionModelsEnabled: false, entries: [.appConfiguration, .termsOfService, .appUpdate, .promoData, .contactBirthdays]))
+        self.server.on(Name.getDifference, .result(StateSyncApi.differenceEmpty(date: self.baseDate + 1, seq: 10)))
+        self.fixture.resetStateManager()
+        for name in stuck {
+            XCTAssertTrue(self.server.waitForRequest(name), name)
+        }
+
+        XCTAssertTrue(self.server.waitForRequest("contacts.getBirthdays", timeout: 3.0), "the fifth entry waits for a slot: \(self.server.requestNames)")
+        Thread.sleep(forTimeInterval: 0.5)
+        for name in stuck {
+            XCTAssertEqual(self.count(name), 1, "\(name) sent again")
+        }
+    }
+
+    /// Part 4e's review: a lease counts only connected time. Offline, the requests out cannot end and what an expiry
+    /// would send could not go either (it would only queue behind the reconnect's poll): a lease that passes offline waits
+    /// for the connection and runs its whole length from it.
+    func testALeaseCountsOnlyConnectedTime() throws {
+        try XCTSkipUnless(StateSyncFixture.useLeanSyncCore, "the refresh machine runs on the core path only")
+        let savedScale = SyncCoreHost.refreshTimeScale
+        SyncCoreHost.refreshTimeScale = 0.05
+        self.addTeardownBlock {
+            SyncCoreHost.refreshTimeScale = savedScale
+        }
+        let stuck = ["help.getAppConfig", "help.getTermsOfServiceUpdate", "help.getAppUpdate", "help.getPromoData"]
+        for name in stuck {
+            self.server.on(name, .hold)
+        }
+        self.server.always("contacts.getBirthdays", { _ in .error(code: 400, text: "TEST_REFUSED") })
+        self.fixture.seedAccount(state: self.state(pts: 100))
+        self.makeStateManager()
+        self.stateManager.setRefreshEnvironment(SyncCoreRefreshEnvironment(appConfigurationConfirmed: nil, transcriptionModelsEnabled: false, entries: [.appConfiguration, .termsOfService, .appUpdate, .promoData, .contactBirthdays]))
+        self.server.on(Name.getDifference, .result(StateSyncApi.differenceEmpty(date: self.baseDate + 1, seq: 10)))
+        self.fixture.resetStateManager()
+        for name in stuck {
+            XCTAssertTrue(self.server.waitForRequest(name), name)
+        }
+        // The leases (1.5 s here) started with the four; the connection drops well before they pass.
+        self.server.setConnected(false)
+
+        XCTAssertFalse(self.server.waitForRequest("contacts.getBirthdays", timeout: 3.0), "a lease passed offline: \(self.server.requestNames)")
+        self.server.setConnected(true)
+        XCTAssertTrue(self.server.waitForRequest("contacts.getBirthdays", timeout: 5.0), "the lease did not run again from the connection")
+        for name in stuck {
+            XCTAssertEqual(self.count(name), 1, "\(name) sent again")
+        }
+    }
+
     // MARK: - Part 4d: archive stats
 
     private func flaggedGroups() -> Set<PeerGroupAndNamespace> {
