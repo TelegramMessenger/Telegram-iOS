@@ -9,8 +9,9 @@ The refresh world's liveness (launch sync time, Part 4a, Task 5; nothing trails,
   followed by a stored answer computed after it (`RxSynced`), through lost pushes, failures and the hold. After the M3
   run: the release (the cap), every change push delivered, a drain of what is on its way (`rx_drain`: perform, answer,
   deliver, under a lexicographic measure: the fired timers in the inbox, the due marks, the items' weights), and from the
-  settled world one cycle per owed entry (`rx_cycle`: its retry timer fired and taken, its send performed, answered and
-  stored), each lowering the owed entries.
+  settled world one cycle per owed entry (`rx_cycle`: its retry timer fired and taken, its send and the send's lease
+  performed, the request answered and stored), each lowering the owed entries. The drain and the cycles fire no lease:
+  a lease left in the world's timers changes nothing here (`Proofs/Refresh/Stall.lean` fires them).
 - `rx_not_starved`: an owed version is stored on some quiescent run: the version owed only grows until an answer at
   least as new is stored (`RxCovered`, kept by every step).
 -/
@@ -241,7 +242,7 @@ theorem rx_drain_step {W : RXWorld} (h : RXReachable W) {s : State} (hc : W.rx.c
                 | send t e' b => exact absurd ⟨t, e', b, hm'⟩ hsend
                 | startTimer _ _ => rfl
               have hsum := sum_effW_of_noSend _ hns
-              have hle := (step_effects s x).2
+              have hle := (step_effects s x).2 hns
               simp only [rxW, he0, hr0, hi0, he, hr, hi, List.nil_append, hsum, List.length_nil, List.map_cons,
                 List.sum_cons]
               cases m with
@@ -331,8 +332,8 @@ theorem rx_settled_idle {W : RXWorld} (h : RXReachable W) {s : State} (hc : W.rx
     intro e; cases h' : (s.of e).inFlight with
     | none => rfl
     | some t => have := O.flying e t h'; rw [hft] at this; cases this
-  have hcount : s.inFlight = 0 := by
-    unfold State.inFlight
+  have hcount : s.active = 0 := by
+    unfold State.active
     rw [List.length_eq_zero_iff, List.filter_eq_nil_iff]
     intro x hx; rw [← hok.of_eq hx, hnf]; simp
   intro e
@@ -352,26 +353,30 @@ theorem rx_count_inFlight_le_one {s : State} (hs : s.Ok) (e : Entry) (h : ∀ e'
   · simp [hxe]
   · have := h x.entry hxe; rw [hs.of_eq hx] at this; rw [this] at hfl; cases hfl
 
+/-- What counts toward the cap is in flight. -/
+theorem active_le_inFlight (s : State) : s.active ≤ s.inFlight :=
+  filter_len_mono _ (fun x h => by simp only [Bool.and_eq_true] at h; exact h.1)
+
 theorem rx_list_single {α : Type} {l : List α} {x : α} (hx : x ∈ l) (hl : l.length ≤ 1) : l = [x] := by
   match l, hx with
   | [y], hx => simp at hx; rw [hx]
   | _ :: _ :: _, _ => simp at hl
 
-/-- Effects that are all sends of one token: at most one, as their tokens are distinct. -/
-theorem rx_sends_one {E : List Effect} {t : Token} (hall : ∀ eff ∈ E, ∃ e b, eff = .send t e b)
-    (hnd : (E.filterMap Effect.sendToken).Nodup) : E.length ≤ 1 := by
-  match E, hall, hnd with
+/-- Sends each with its lease, all under one token, the sends' tokens distinct: at most one pair. -/
+theorem rx_pairs_one {L : List (Token × Entry × Bool)} {t : Token} (hall : ∀ p ∈ L, p.1 = t)
+    (hnd : ((L.flatMap leasePair).filterMap Effect.sendToken).Nodup) : L.length ≤ 1 := by
+  match L, hall, hnd with
   | [], _, _ => simp
   | [_], _, _ => simp
   | a :: b :: rest, hall, hnd =>
-    obtain ⟨_, _, rfl⟩ := hall a (List.mem_cons_self ..)
-    obtain ⟨_, _, rfl⟩ := hall b (List.mem_cons_of_mem _ (List.mem_cons_self ..))
-    simp [Effect.sendToken] at hnd
+    have ha := hall a (List.mem_cons_self ..)
+    have hb := hall b (List.mem_cons_of_mem _ (List.mem_cons_self ..))
+    simp [List.flatMap_cons, leasePair, Effect.sendToken, ha, hb] at hnd
 
-/-- An idle, released machine takes its entry's fired timer: it sends that entry, and only it. -/
+/-- An idle, released machine takes its entry's fired timer: it sends that entry, and only it, with the send's lease. -/
 theorem rx_timer_taken {s : State} (hr : Reaches s) (hh : s.held = false) (hl : s.launched = true)
     (hidle : ∀ e, (s.of e).inFlight = none ∧ (s.of e).due = false) {e : Entry} {T : Token} (hT : (s.of e).timer = some T) :
-    ∃ t b, (s.step (.timerFired T)).effects.toList = [.send t e b] ∧
+    ∃ t b, (s.step (.timerFired T)).effects.toList = [.send t e b, .startTimer t leaseMillis] ∧
       ((s.step (.timerFired T)).state.of e).inFlight = some t ∧
       (∀ e', ((s.step (.timerFired T)).state.of e').due = false) ∧
       (∀ e', e' ≠ e → ((s.step (.timerFired T)).state.of e').inFlight = none) := by
@@ -404,7 +409,7 @@ theorem rx_timer_taken {s : State} (hr : Reaches s) (hh : s.held = false) (hl : 
   have hsent : ∃ t, ((s.step (.timerFired T)).state.of e).inFlight = some t ∧
       ∃ b, Effect.send t e b ∈ (s.step (.timerFired T)).effects.toList := by
     rcases T2.progress e (.inr ((htrg e).mpr rfl)) with hd | h
-    · have hc1 := rx_count_inFlight_le_one T2.ok e hother
+    · have hc1 := Nat.le_trans (active_le_inFlight _) (rx_count_inFlight_le_one T2.ok e hother)
       rcases hidle2 hheld2 hl2 _ (T2.ok.of_mem e) hd with hf | hf
       · obtain ⟨t, ht⟩ := Option.isSome_iff_exists.mp hf
         rcases T2.flyNew e t ht with ⟨h1, _⟩ | hb
@@ -423,19 +428,29 @@ theorem rx_timer_taken {s : State} (hr : Reaches s) (hh : s.held = false) (hl : 
       · have := (htrg e').mp h; subst this
         rw [(T2.sends t e' b hb).2.2.2] at hd; cases hd
   refine ⟨t, b, ?_, ht, hdue, hother⟩
-  refine rx_list_single hb (rx_sends_one (t := t) (fun eff heff => ?_) T2.nodup)
-  cases eff with
-  | send t' e' b' =>
-    obtain ⟨_, ht', hd', _⟩ := T2.sends t' e' b' heff
-    have he' : e' = e := by
+  -- the effects are `start`'s: sends each with its lease, every send of `e` under `t`, so one pair
+  have hstart : (s.step (.timerFired T)).effects.toList =
+      (s.update e fun x => { x with timer := none, due := true }).start.effects.toList := by
+    have htimed : s.timed? T = some e := (hok.timed?_iff T e).mpr hT
+    simp only [State.step, htimed]
+  obtain ⟨L, hL⟩ := start_shape (s.update e fun x => { x with timer := none, due := true })
+  rw [← hstart] at hL
+  have hall : ∀ p ∈ L, p.1 = t := by
+    intro p hp
+    have hm : Effect.send p.1 p.2.1 p.2.2 ∈ (s.step (.timerFired T)).effects.toList := by
+      rw [hL]; exact List.mem_flatMap.mpr ⟨p, hp, by simp [leasePair]⟩
+    obtain ⟨_, ht', hd', _⟩ := T2.sends _ _ _ hm
+    have he' : p.2.1 = e := by
       rcases hd' with hd' | hd'
-      · rw [(hidle e').2] at hd'; cases hd'
-      · exact (htrg e').mp hd'
-    subst he'
-    rw [ht] at ht'; cases ht'
-    exact ⟨e', b', rfl⟩
-  | startTimer T' ms =>
-    rcases (step_effects s (.timerFired T)).1 T' ms heff with ⟨_, _, h⟩ | ⟨_, h⟩ <;> cases h
+      · rw [(hidle _).2] at hd'; cases hd'
+      · exact (htrg _).mp hd'
+    rw [he', ht] at ht'
+    exact (Option.some.inj ht').symm
+  have hlen := rx_pairs_one hall (hL ▸ T2.nodup)
+  rw [hL] at hb ⊢
+  obtain ⟨p, hp, hbp | hbp⟩ := mem_leasePairs hb
+  · rw [rx_list_single hp hlen]; cases hbp; simp [leasePair]
+  · cases hbp
 
 /-- A machine with nothing due takes an answer: it sends nothing, and starts at most a timer. -/
 theorem rx_answer_taken {s : State} (hs : s.Ok) (hdue : ∀ e, (s.of e).due = false) (t : Token) (n : Option Nat) :
@@ -452,7 +467,7 @@ theorem rx_answer_taken {s : State} (hs : s.Ok) (hdue : ∀ e, (s.of e).due = fa
       · exact hd.elim
     | startTimer _ _ => rfl
   refine ⟨hns, ?_⟩
-  have h1 := (step_effects s (.answered t n)).2
+  have h1 := (step_effects s (.answered t n)).2 hns
   have : ((s.step (.answered t n)).effects.toList.filter fun e => !e.isSend) = (s.step (.answered t n)).effects.toList := by
     rw [List.filter_eq_self]; intro a ha; simp [hns a ha]
   rw [this] at h1; exact h1
@@ -460,8 +475,9 @@ theorem rx_answer_taken {s : State} (hs : s.Ok) (hdue : ∀ e, (s.of e).due = fa
 theorem rx_entry_of_entries {rx rx' : RefreshWorld} (h : rx'.entries = rx.entries) (e : Entry) :
     rx'.entry e = rx.entry e := by unfold RefreshWorld.entry; rw [h]
 
-/-- One cycle from a settled world: an owed entry's retry timer fired and taken, its send performed, answered and the
-answer stored; settled again, the entry no longer owed and every other's owed version as it was. -/
+/-- One cycle from a settled world: an owed entry's retry timer fired and taken, its send and the send's lease performed,
+the request answered and the answer stored; settled again, the entry no longer owed and every other's owed version as it
+was. -/
 theorem rx_cycle {W : RXWorld} (h : RXReachable W) {s : State} (hc : W.rx.core = some s) (hh : W.rx.held = false)
     (hs : RxSettled W.rx) (hp : W.rx.pushes = []) (ho : W.main.owedResets = 0) {e : Entry} {v : Nat}
     (hv : (W.rx.entry e).owed = some v) :
@@ -520,7 +536,7 @@ theorem rx_cycle {W : RXWorld} (h : RXReachable W) {s : State} (hc : W.rx.core =
     rw [hrx2, rx_feed_entry, rx_owe_entry hAE e e']
     rfl
   have h2core : rx2.core = some (s.step (.timerFired T)).state := by rw [hrx2, rx_feed_core hAowec]
-  have h2eff : rx2.effects = [.send t e b] := by
+  have h2eff : rx2.effects = [.send t e b, .startTimer t leaseMillis] := by
     rw [hrx2, rx_feed_some hAowec]; simp only; rw [hE2]
     show W.rx.effects ++ _ = _
     rw [hs.1]; rfl
@@ -530,11 +546,19 @@ theorem rx_cycle {W : RXWorld} (h : RXReachable W) {s : State} (hc : W.rx.core =
     rw [hrx2, (rx_feed_fields _ _).2.2.2.1]; show rx1.inbox.eraseIdx 0 = []; rw [h1in]; rfl
   have h2held : rx2.held = false := by rw [hrx2, (rx_feed_fields _ _).2.1]; exact hh
   have h2push : rx2.pushes = [] := by rw [hrx2, (rx_feed_fields _ _).2.2.2.2.2]; exact hp
-  -- 3: the host performs the send
-  let rx3 : RefreshWorld := { rx2 with effects := rx2.effects.eraseIdx 0 }.performEffect (.send t e b)
-  have hn3 : rx2.next (.perform 0) = some rx3 := by
+  -- 3: the host performs the send, then its lease
+  let rx3a : RefreshWorld := { rx2 with effects := rx2.effects.eraseIdx 0 }.performEffect (.send t e b)
+  have hn3a : rx2.next (.perform 0) = some rx3a := by
     have h0 : rx2.effects[0]? = some (.send t e b) := by rw [h2eff]; rfl
     simp only [RefreshWorld.next, h0, Option.map_some]; rfl
+  have h3aeff : rx3a.effects = [.startTimer t leaseMillis] := by
+    show rx2.effects.eraseIdx 0 = _; rw [h2eff]; rfl
+  let rx3 : RefreshWorld := { rx3a with effects := rx3a.effects.eraseIdx 0 }.performEffect (.startTimer t leaseMillis)
+  have hn3 : rx3a.next (.perform 0) = some rx3 := by
+    have h0 : rx3a.effects[0]? = some (.startTimer t leaseMillis) := by rw [h3aeff]; rfl
+    simp only [RefreshWorld.next, h0, Option.map_some]; rfl
+  have h3eff : rx3.effects = [] := by
+    show rx3a.effects.eraseIdx 0 = []; rw [h3aeff]; rfl
   have h3req : rx3.requests = [(t, e)] := by
     show rx2.requests ++ [(t, e)] = _; rw [h2req]; rfl
   -- 4: the server answers
@@ -568,8 +592,8 @@ theorem rx_cycle {W : RXWorld} (h : RXReachable W) {s : State} (hc : W.rx.core =
   have h5eff : rx5.effects = ((s.step (.timerFired T)).state.step (.answered t (rxExecutorNext e))).effects.toList := by
     rw [hrx5, rx_feed_some hBc]
     simp only
-    show rx2.effects.eraseIdx 0 ++ _ = _
-    rw [h2eff]; rfl
+    show rx3.effects ++ _ = _
+    rw [h3eff]; rfl
   have h5req : rx5.requests = [] := by
     rw [hrx5, (rx_feed_fields _ _).2.2.1]; show rx3.requests.eraseIdx 0 = []; rw [h3req]; rfl
   have h5in : rx5.inbox = [] := by
@@ -585,7 +609,8 @@ theorem rx_cycle {W : RXWorld} (h : RXReachable W) {s : State} (hc : W.rx.core =
   -- the run so far
   have r5 : RXQuiescentRun W { W with rx := rx5 } :=
     .step (rx_qstep (W := W) rfl hn1) <| .step (rx_qstep (W := { W with rx := rx1 }) rfl hn2) <|
-    .step (rx_qstep (W := { W with rx := rx2 }) rfl hn3) <| .step (rx_qstep (W := { W with rx := rx3 }) rfl hn4) <|
+    .step (rx_qstep (W := { W with rx := rx2 }) rfl hn3a) <| .step (rx_qstep (W := { W with rx := rx3a }) rfl hn3) <|
+    .step (rx_qstep (W := { W with rx := rx3 }) rfl hn4) <|
     .step (rx_qstep (W := { W with rx := rx4 }) rfl hn5) (.refl _)
   -- 6: the timer the answer started, if any, performed
   cases hE3 : ((s.step (.timerFired T)).state.step (.answered t (rxExecutorNext e))).effects.toList with
