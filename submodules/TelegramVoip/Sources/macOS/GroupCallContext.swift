@@ -61,7 +61,7 @@ enum BroadcastPartSubject {
 
 protocol BroadcastPartSource: AnyObject {
     func requestTime(completion: @escaping (Int64) -> Void) -> Disposable
-    func requestPart(timestampMilliseconds: Int64, durationMilliseconds: Int64, subject: BroadcastPartSubject, completion: @escaping (OngoingGroupCallBroadcastPart) -> Void, rejoinNeeded: @escaping () -> Void) -> Disposable
+    func requestPart(timestampMilliseconds: Int64, durationMilliseconds: Int64, subject: BroadcastPartSubject, completion: @escaping (GetAudioBroadcastPartResult) -> Void) -> Disposable
 }
 
 final class NetworkBroadcastPartSource: BroadcastPartSource {
@@ -72,9 +72,6 @@ final class NetworkBroadcastPartSource: BroadcastPartSource {
     private let isExternalStream: Bool
     private var dataSource: AudioBroadcastDataSource?
     
-    #if DEBUG
-    private var debugDumpDirectory: EngineTempBox.Directory?
-    #endif
     
     init(queue: Queue, engine: TelegramEngine, callId: Int64, accessHash: Int64, isExternalStream: Bool) {
         self.queue = queue
@@ -83,81 +80,55 @@ final class NetworkBroadcastPartSource: BroadcastPartSource {
         self.accessHash = accessHash
         self.isExternalStream = isExternalStream
         
-        #if DEBUG
-        //self.debugDumpDirectory = EngineTempBox.shared.tempDirectory()
-        #endif
     }
 
     func requestTime(completion: @escaping (Int64) -> Void) -> Disposable {
-        if self.isExternalStream {
-            let dataSource: Signal<AudioBroadcastDataSource?, NoError>
-            if let dataSourceValue = self.dataSource {
-                dataSource = .single(dataSourceValue)
-            } else {
-                dataSource = self.engine.calls.getAudioBroadcastDataSource(callId: self.callId, accessHash: self.accessHash)
+        if !self.isExternalStream {
+            return (self.engine.calls.serverTime() |> deliverOn(self.queue)).start(next: completion)
+        }
+
+        let engine = self.engine
+        let fallback = engine.calls.serverTime()
+        |> map { max(0, $0 - BroadcastLivePosition.partDurationMs) }
+        return (self.streamDataSource()
+        |> mapToSignal { [weak self] dataSource -> Signal<Int64, NoError> in
+            guard let self, let dataSource else {
+                return fallback
             }
-            
-            let engine = self.engine
-            let callId = self.callId
-            let accessHash = self.accessHash
-            
-            return (dataSource
-            |> deliverOn(self.queue)
-            |> mapToSignal { [weak self] dataSource -> Signal<Int64?, NoError> in
-                if let dataSource = dataSource {
-                    self?.dataSource = dataSource
-                    return engine.calls.requestStreamState(dataSource: dataSource, callId: callId, accessHash: accessHash)
-                    |> mapToSignal { value in
-                        if let value {
-                            return .single(value.channels.first?.latestTimestamp ?? 0)
-                        } else {
-                            return engine.calls.serverTime()
-                            |> map(Optional.init)
-                        }
-                    }
-                } else {
-                    return .single(nil)
+            return engine.calls.requestStreamState(dataSource: dataSource, callId: self.callId, accessHash: self.accessHash)
+            |> mapToSignal { state in
+                if let state {
+                    return .single(state.channels.first(where: { $0.id == 1 })?.latestTimestamp ?? 0)
                 }
+                return fallback
             }
-            |> deliverOn(self.queue)).start(next: { result in
-                if let result {
-                    completion(result)
-                } else {
-                    completion(0)
-                }
-            })
-        } else {
-            return (self.engine.calls.serverTime() |> deliverOn(self.queue)).start(next: { result in
-                completion(result)
-            })
+        }
+        |> deliverOn(self.queue)).start(next: completion)
+    }
+
+    private func streamDataSource() -> Signal<AudioBroadcastDataSource?, NoError> {
+        if let dataSource = self.dataSource {
+            return .single(dataSource)
+        }
+        return self.engine.calls.getAudioBroadcastDataSource(callId: self.callId, accessHash: self.accessHash)
+        |> deliverOn(self.queue)
+        |> map { [weak self] source in
+            self?.dataSource = source
+            return source
         }
     }
 
-    func requestPart(timestampMilliseconds: Int64, durationMilliseconds: Int64, subject: BroadcastPartSubject, completion: @escaping (OngoingGroupCallBroadcastPart) -> Void, rejoinNeeded: @escaping () -> Void) -> Disposable {
-        let timestampIdMilliseconds: Int64
-        if timestampMilliseconds != 0 {
-            timestampIdMilliseconds = timestampMilliseconds
-        } else {
-            timestampIdMilliseconds = (Int64((Date().timeIntervalSince1970) * 1000.0) / durationMilliseconds) * durationMilliseconds
-        }
-        
-        let dataSource: Signal<AudioBroadcastDataSource?, NoError>
-        if let dataSourceValue = self.dataSource {
-            dataSource = .single(dataSourceValue)
-        } else {
-            dataSource = self.engine.calls.getAudioBroadcastDataSource(callId: self.callId, accessHash: self.accessHash)
-        }
+    func requestPart(timestampMilliseconds: Int64, durationMilliseconds: Int64, subject: BroadcastPartSubject, completion: @escaping (GetAudioBroadcastPartResult) -> Void) -> Disposable {
+        let timestampIdMilliseconds = timestampMilliseconds
 
         let callId = self.callId
         let accessHash = self.accessHash
         let engine = self.engine
         
         let queue = self.queue
-        let signal = dataSource
-        |> deliverOn(self.queue)
-        |> mapToSignal { [weak self] dataSource -> Signal<GetAudioBroadcastPartResult?, NoError> in
+        let signal = self.streamDataSource()
+        |> mapToSignal { dataSource -> Signal<GetAudioBroadcastPartResult?, NoError> in
             if let dataSource = dataSource {
-                self?.dataSource = dataSource
                 switch subject {
                 case .audio:
                     return engine.calls.getAudioBroadcastPart(dataSource: dataSource, callId: callId, accessHash: accessHash, timestampIdMilliseconds: timestampIdMilliseconds, durationMilliseconds: durationMilliseconds)
@@ -182,49 +153,9 @@ final class NetworkBroadcastPartSource: BroadcastPartSource {
         }
         |> deliverOn(self.queue)
             
-        #if DEBUG
-        let debugDumpDirectory = self.debugDumpDirectory
-        #endif
-        
         return signal.start(next: { result in
-            guard let result = result else {
-                completion(OngoingGroupCallBroadcastPart(timestampMilliseconds: timestampIdMilliseconds, responseTimestamp: Double(timestampIdMilliseconds), status: .notReady, oggData: Data()))
-                return
-            }
-            let part: OngoingGroupCallBroadcastPart
-            switch result.status {
-            case let .data(dataValue):
-                #if DEBUG
-                if let debugDumpDirectory = debugDumpDirectory {
-                    let tempFilePath = debugDumpDirectory.path + "/\(timestampMilliseconds).mp4"
-                    let _ = try? dataValue.subdata(in: 32 ..< dataValue.count).write(to: URL(fileURLWithPath: tempFilePath))
-                    print("Dump stream part: \(tempFilePath)")
-                }
-                #endif
-                part = OngoingGroupCallBroadcastPart(timestampMilliseconds: timestampIdMilliseconds, responseTimestamp: result.responseTimestamp, status: .success, oggData: dataValue)
-            case .notReady:
-                part = OngoingGroupCallBroadcastPart(timestampMilliseconds: timestampIdMilliseconds, responseTimestamp: result.responseTimestamp, status: .notReady, oggData: Data())
-            case .resyncNeeded:
-                part = OngoingGroupCallBroadcastPart(timestampMilliseconds: timestampIdMilliseconds, responseTimestamp: result.responseTimestamp, status: .resyncNeeded, oggData: Data())
-            case .rejoinNeeded:
-                rejoinNeeded()
-                return
-            }
-            
-            completion(part)
+            completion(result ?? GetAudioBroadcastPartResult(status: .notReady, responseTimestamp: Double(timestampIdMilliseconds) / 1000))
         })
-    }
-}
-
-final class OngoingGroupCallBroadcastPartTaskImpl: NSObject, OngoingGroupCallBroadcastPartTask {
-    private let disposable: Disposable?
-    
-    init(disposable: Disposable?) {
-        self.disposable = disposable
-    }
-    
-    func cancel() {
-        self.disposable?.dispose()
     }
 }
 
@@ -586,8 +517,7 @@ public final class OngoingGroupCallContext {
         private var listenerVideo: GroupCallBroadcastVideoOutput?
         private var listenerLevels = GroupCallBroadcastLevels()
         private let listenerNetworkType = MetaDisposable()
-        private var usesLegacyUnifiedBroadcast = false
-        private var engineMode: ConnectionMode = .none
+        private var engineMode: OngoingCallConnectionMode = .none
 #endif
 
         let joinPayload = Promise<(String, UInt32)>()
@@ -600,7 +530,7 @@ public final class OngoingGroupCallContext {
 
         private var currentRequestedVideoChannels: [VideoChannel] = []
         
-        private let broadcastPartsSource = Atomic<BroadcastPartSource?>(value: nil)
+        private var broadcastFetcher: GroupCallBroadcastFetcher?
         
         private let audioSessionActiveDisposable = MetaDisposable()
         
@@ -660,8 +590,6 @@ public final class OngoingGroupCallContext {
                 _videoContentType = .none
             }
             
-            var getBroadcastPartsSource: (() -> BroadcastPartSource?)?
-#if os(iOS)
             self.context = GroupCallThreadLocalContext(
                 queue: ContextQueueImpl(queue: queue),
                 networkStateUpdated: { state in
@@ -709,168 +637,7 @@ public final class OngoingGroupCallContext {
 
                     return OngoingGroupCallMediaChannelDescriptionTaskImpl(disposable: disposable)
                 },
-                requestCurrentTime: { completion in
-                    let disposable = MetaDisposable()
-
-                    queue.async {
-                        disposable.set(getBroadcastPartsSource?()?.requestTime(completion: completion))
-                    }
-
-                    return OngoingGroupCallBroadcastPartTaskImpl(disposable: disposable)
-                },
-                requestAudioBroadcastPart: { timestampMilliseconds, durationMilliseconds, completion in
-                    let disposable = MetaDisposable()
-                    
-                    queue.async {
-                        disposable.set(getBroadcastPartsSource?()?.requestPart(timestampMilliseconds: timestampMilliseconds, durationMilliseconds: durationMilliseconds, subject: .audio, completion: completion, rejoinNeeded: {
-                            rejoinNeeded()
-                        }))
-                    }
-                    
-                    return OngoingGroupCallBroadcastPartTaskImpl(disposable: disposable)
-                },
-                requestVideoBroadcastPart: { timestampMilliseconds, durationMilliseconds, channelId, quality, completion in
-                    let disposable = MetaDisposable()
-
-                    queue.async {
-                        let mappedQuality: OngoingGroupCallContext.VideoChannel.Quality
-                        switch quality {
-                        case .thumbnail:
-                            mappedQuality = .thumbnail
-                        case .medium:
-                            mappedQuality = .medium
-                        case .full:
-                            mappedQuality = .full
-                        @unknown default:
-                            mappedQuality = .thumbnail
-                        }
-                        disposable.set(getBroadcastPartsSource?()?.requestPart(timestampMilliseconds: timestampMilliseconds, durationMilliseconds: durationMilliseconds, subject: .video(channelId: channelId, quality: mappedQuality), completion: completion, rejoinNeeded: {
-                            rejoinNeeded()
-                        }))
-                    }
-
-                    return OngoingGroupCallBroadcastPartTaskImpl(disposable: disposable)
-                },
                 outgoingAudioBitrateKbit: outgoingAudioBitrateKbit ?? 32,
-                dredFixedPacketLossPercent: 0,
-                dredReceiveEnabled: false,
-                videoContentType: _videoContentType,
-                enableNoiseSuppression: enableNoiseSuppression,
-                disableAudioInput: disableAudioInput,
-                enableSystemMute: enableSystemMute,
-                prioritizeVP8: prioritizeVP8,
-                logPath: logPath,
-                statsLogPath: tempStatsLogPath,
-                onMutedSpeechActivityDetected: { value in
-                    onMutedSpeechActivityDetected(value)
-                },
-                audioDevice: audioDevice?.impl,
-                isConference: isConference,
-                isActiveByDefault: audioIsActiveByDefault,
-                encryptDecrypt: encryptionContext.flatMap { encryptionContext in
-                    return { data, userId, isEncrypt, plaintextPrefixLength in
-                        if isEncrypt {
-                            return encryptionContext.encrypt(message: data, plaintextPrefixLength: Int(plaintextPrefixLength))
-                        } else {
-                            return encryptionContext.decrypt(message: data, userId: userId)
-                        }
-                    }
-                },
-                useReferenceImpl: useReferenceImpl
-            )
-#else
-            self.context = GroupCallThreadLocalContext(
-                queue: ContextQueueImpl(queue: queue),
-                networkStateUpdated: { state in
-                    networkStateUpdatedImpl?(state)
-                },
-                audioLevelsUpdated: { levels in
-                    audioLevelsUpdatedImpl?(levels)
-                },
-                activityUpdated: { ssrcs in
-                    activityUpdatedImpl?(ssrcs.map { $0.uint32Value })
-                },
-                inputDeviceId: inputDeviceId,
-                outputDeviceId: outputDeviceId,
-                videoCapturer: video?.impl,
-                requestMediaChannelDescriptions: { ssrcs, completion in
-                    final class OngoingGroupCallMediaChannelDescriptionTaskImpl : NSObject, OngoingGroupCallMediaChannelDescriptionTask {
-                        private let disposable: Disposable
-
-                        init(disposable: Disposable) {
-                            self.disposable = disposable
-                        }
-
-                        func cancel() {
-                            self.disposable.dispose()
-                        }
-                    }
-
-                    let disposable = requestMediaChannelDescriptions(Set(ssrcs.map { $0.uint32Value }), { channels in
-                        completion(channels.map { channel -> OngoingGroupCallMediaChannelDescription in
-                            let mappedType: OngoingGroupCallMediaChannelType
-                            switch channel.kind {
-                            case .audio:
-                                mappedType = .audio
-                            case .video:
-                                mappedType = .video
-                            }
-                            return OngoingGroupCallMediaChannelDescription(
-                                type: mappedType,
-                                peerId: channel.peerId,
-                                audioSsrc: channel.audioSsrc,
-                                videoDescription: channel.videoDescription
-                            )
-                        })
-                    })
-
-                    return OngoingGroupCallMediaChannelDescriptionTaskImpl(disposable: disposable)
-                },
-                requestCurrentTime: { completion in
-                    let disposable = MetaDisposable()
-
-                    queue.async {
-                        disposable.set(getBroadcastPartsSource?()?.requestTime(completion: completion))
-                    }
-
-                    return OngoingGroupCallBroadcastPartTaskImpl(disposable: disposable)
-                },
-                requestAudioBroadcastPart: { timestampMilliseconds, durationMilliseconds, completion in
-                    let disposable = MetaDisposable()
-                    
-                    queue.async {
-                        disposable.set(getBroadcastPartsSource?()?.requestPart(timestampMilliseconds: timestampMilliseconds, durationMilliseconds: durationMilliseconds, subject: .audio, completion: completion, rejoinNeeded: {
-                            rejoinNeeded()
-                        }))
-                    }
-                    
-                    return OngoingGroupCallBroadcastPartTaskImpl(disposable: disposable)
-                },
-                requestVideoBroadcastPart: { timestampMilliseconds, durationMilliseconds, channelId, quality, completion in
-                    let disposable = MetaDisposable()
-
-                    queue.async {
-                        let mappedQuality: OngoingGroupCallContext.VideoChannel.Quality
-                        switch quality {
-                        case .thumbnail:
-                            mappedQuality = .thumbnail
-                        case .medium:
-                            mappedQuality = .medium
-                        case .full:
-                            mappedQuality = .full
-                        @unknown default:
-                            mappedQuality = .thumbnail
-                        }
-                        disposable.set(getBroadcastPartsSource?()?.requestPart(timestampMilliseconds: timestampMilliseconds, durationMilliseconds: durationMilliseconds, subject: .video(channelId: channelId, quality: mappedQuality), completion: completion, rejoinNeeded: {
-                            rejoinNeeded()
-                        }))
-                    }
-
-                    return OngoingGroupCallBroadcastPartTaskImpl(disposable: disposable)
-                },
-                outgoingAudioBitrateKbit: outgoingAudioBitrateKbit ?? 32,
-                dredFixedPacketLossPercent: 0,
-                dredReceiveEnabled: false,
                 videoContentType: _videoContentType,
                 enableNoiseSuppression: enableNoiseSuppression,
                 disableAudioInput: disableAudioInput,
@@ -890,30 +657,20 @@ public final class OngoingGroupCallContext {
                     }
                 }
             )
-#endif
-            
+
             let queue = self.queue
-            
-            let broadcastPartsSource = self.broadcastPartsSource
-            getBroadcastPartsSource = {
-                return broadcastPartsSource.with { $0 }
-            }
-            
+
             networkStateUpdatedImpl = { [weak self] state in
-                queue.async {
-                    guard let strongSelf = self else {
-                        return
-                    }
-#if os(macOS)
-                    if let listenerSession = strongSelf.listenerSession, !strongSelf.usesLegacyUnifiedBroadcast {
-                        listenerSession.setRtcConnected(state.isConnected)
-                        return
-                    }
-#endif
-                    strongSelf.networkState.set(NetworkState(isConnected: state.isConnected, isTransitioningFromBroadcastToRtc: state.isTransitioningFromBroadcastToRtc, isBroadcast: state.isBroadcast))
+                guard let self else {
+                    return
+                }
+                if let listenerSession = self.listenerSession {
+                    listenerSession.setRtcConnected(state.isConnected)
+                } else {
+                    self.networkState.set(NetworkState(isConnected: state.isConnected, isTransitioningFromBroadcastToRtc: false, isBroadcast: false))
                 }
             }
-            
+
             let audioLevels = self.audioLevels
             audioLevelsUpdatedImpl = { [weak self] levels in
                 var mappedLevels: [(AudioLevelKey, Float, Bool)] = []
@@ -966,8 +723,8 @@ public final class OngoingGroupCallContext {
 #if os(macOS)
             if broadcastPlayer && videoContentType == .generic && !isConference {
                 let output = GroupCallBroadcastVideoOutput()
-                let platform = GroupCallBroadcastPlatform(queue: queue, audioCore: self.context.broadcastAudioCore, fetcher: {
-                    broadcastPartsSource.with { $0 }.map { GroupCallBroadcastFetcher(source: $0) }
+                let platform = GroupCallBroadcastPlatform(queue: queue, audioCore: self.context.broadcastAudioCore, fetcher: { [weak self] in
+                    self?.broadcastFetcher
                 }, videoOutput: output, rejoinNeeded: rejoinNeeded)
                 let session = BroadcastListenerSession(platform: platform)
                 let networkState = self.networkState
@@ -1011,19 +768,16 @@ public final class OngoingGroupCallContext {
         }
         
         func setAudioStreamData(audioStreamData: AudioStreamData?) {
-            if let audioStreamData = audioStreamData {
-                let broadcastPartsSource = NetworkBroadcastPartSource(queue: self.queue, engine: audioStreamData.engine, callId: audioStreamData.callId, accessHash: audioStreamData.accessHash, isExternalStream: audioStreamData.isExternalStream)
-                let _ = self.broadcastPartsSource.swap(broadcastPartsSource)
-#if os(macOS)
-                if let session = self.listenerSession {
-                    self.listenerNetworkType.set((audioStreamData.engine.account.networkType |> deliverOn(self.queue)).start(next: { [weak session] networkType in
-                        session?.setNetworkClass(broadcastNetworkClass(networkType))
-                    }))
-                }
-#endif
+            self.broadcastFetcher = audioStreamData.map { GroupCallBroadcastFetcher(queue: self.queue, audioStreamData: $0) }
+            if let audioStreamData, let session = self.listenerSession {
+                self.listenerNetworkType.set((audioStreamData.engine.account.networkType |> deliverOn(self.queue)).start(next: { [weak session] networkType in
+                    session?.setNetworkClass(broadcastNetworkClass(networkType))
+                }))
+            } else {
+                self.listenerNetworkType.set(nil)
             }
         }
-        
+
         func addSsrcs(ssrcs: [UInt32]) {
         }
         
@@ -1107,8 +861,7 @@ public final class OngoingGroupCallContext {
             self.listenerSession?.stop()
             self.listenerPlatform?.close()
 #endif
-            self.context.stop()
-            
+
             let logPath = self.logPath
             var statsLogPath = ""
             if !logPath.isEmpty {
@@ -1144,63 +897,32 @@ public final class OngoingGroupCallContext {
             })
         }
         
-        func setConnectionMode(_ connectionMode: ConnectionMode, keepBroadcastConnectedIfWasEnabled: Bool, isUnifiedBroadcast: Bool) {
-#if os(macOS)
-            if isUnifiedBroadcast {
-                self.usesLegacyUnifiedBroadcast = true
-                self.listenerSession?.setMode(.none, keepBroadcastIfWasEnabled: false)
-            } else if self.usesLegacyUnifiedBroadcast {
-                self.usesLegacyUnifiedBroadcast = false
-            }
-            if let session = self.listenerSession, !isUnifiedBroadcast {
-                let mode: BroadcastHandoffCoordinator.Mode
-                switch connectionMode {
-                case .none: mode = .none
-                case .rtc: mode = .rtc
-                case .broadcast: mode = .broadcast
-                }
-                session.setMode(mode, keepBroadcastIfWasEnabled: keepBroadcastConnectedIfWasEnabled)
-                if connectionMode == .broadcast {
-                    if self.engineMode != .none {
-                        self.context.setConnectionMode(.none, keepBroadcastConnectedIfWasEnabled: false, isUnifiedBroadcast: false)
-                        self.engineMode = .none
-                    }
-                    return
-                }
-                self.engineMode = connectionMode
-            }
-#endif
-            let mappedConnectionMode: OngoingCallConnectionMode
+        func setConnectionMode(_ connectionMode: ConnectionMode, keepBroadcastConnectedIfWasEnabled: Bool) {
+            let mode: BroadcastHandoffCoordinator.Mode
             switch connectionMode {
-            case .none:
-                mappedConnectionMode = .none
-            case .rtc:
-                mappedConnectionMode = .rtc
-            case .broadcast:
-                mappedConnectionMode = .broadcast
+            case .none: mode = .none
+            case .rtc: mode = .rtc
+            case .broadcast: mode = .broadcast
             }
-            self.context.setConnectionMode(mappedConnectionMode, keepBroadcastConnectedIfWasEnabled: keepBroadcastConnectedIfWasEnabled, isUnifiedBroadcast: isUnifiedBroadcast)
-            
-#if os(macOS)
-            let emitsJoinPayload = mappedConnectionMode == .none
-#else
-            let emitsJoinPayload = mappedConnectionMode != .rtc
-#endif
-            if emitsJoinPayload {
+
+            let engineMode: OngoingCallConnectionMode = connectionMode == .rtc ? .rtc : .none
+            if connectionMode != .broadcast || self.engineMode != .none {
+                self.engineMode = engineMode
+                self.context.setConnectionMode(engineMode)
+            }
+            self.listenerSession?.setMode(mode, keepBroadcastIfWasEnabled: keepBroadcastConnectedIfWasEnabled)
+
+            if connectionMode == .none {
                 self.joinPayload.set(.never())
-                
                 let queue = self.queue
                 self.context.emitJoinPayload({ [weak self] payload, ssrc in
                     queue.async {
-                        guard let strongSelf = self else {
-                            return
-                        }
-                        strongSelf.joinPayload.set(.single((payload, ssrc)))
+                        self?.joinPayload.set(.single((payload, ssrc)))
                     }
                 })
             }
         }
-        
+
         func setIsMuted(_ isMuted: Bool) {
             self.isMuted.set(isMuted)
             self.context.setIsMuted(isMuted)
@@ -1244,7 +966,7 @@ public final class OngoingGroupCallContext {
         }
         
         func makeIncomingVideoView(endpointId: String, requestClone: Bool, completion: @escaping (OngoingCallContextPresentationCallVideoView?, OngoingCallContextPresentationCallVideoView?) -> Void) {
-            self.context.makeIncomingVideoView(withEndpointId: endpointId, requestClone: requestClone, completion: { mainView, cloneView in
+            self.context.makeIncomingVideoView(withEndpointId: endpointId, requestClone: requestClone, completion: { [listenerVideo = self.listenerVideo] mainView, _, renderBroadcastFrame in
                 if let mainView = mainView {
                     #if os(macOS)
                     let mainVideoView = OngoingCallContextPresentationCallVideoView(
@@ -1283,6 +1005,9 @@ public final class OngoingGroupCallContext {
                             mainView?.render(to: size, animated: animated)
                         }
                     )
+                    if let listenerVideo, let renderBroadcastFrame {
+                        mainVideoView.broadcastVideoDisposable = listenerVideo.subscribeNativeFrames(endpointId: endpointId, render: renderBroadcastFrame)
+                    }
                     completion(mainVideoView, nil)
                     #endif
                 } else {
@@ -1332,6 +1057,10 @@ public final class OngoingGroupCallContext {
 
         func addExternalAudioData(data: Data) {
             self.context.addExternalAudioData(data)
+        }
+
+        func setIncomingAudioHandler(_ handler: (([OngoingCallIncomingAudio]) -> Void)?) {
+            self.context.setIncomingAudioHandler(handler)
         }
 
         func getStats(completion: @escaping (Stats) -> Void) {
@@ -1459,12 +1188,20 @@ public final class OngoingGroupCallContext {
         })
     }
     
-    public func setConnectionMode(_ connectionMode: ConnectionMode, keepBroadcastConnectedIfWasEnabled: Bool, isUnifiedBroadcast: Bool) {
+    public func setConnectionMode(_ connectionMode: ConnectionMode, keepBroadcastConnectedIfWasEnabled: Bool) {
         self.impl.with { impl in
-            impl.setConnectionMode(connectionMode, keepBroadcastConnectedIfWasEnabled: keepBroadcastConnectedIfWasEnabled, isUnifiedBroadcast: isUnifiedBroadcast)
+            impl.setConnectionMode(connectionMode, keepBroadcastConnectedIfWasEnabled: keepBroadcastConnectedIfWasEnabled)
         }
     }
     
+    #if os(macOS)
+    public func setCaptionAudioSink(_ sink: ((UInt32, Data) -> Void)?) {
+        self.impl.with { impl in
+            impl.context.setCaptionAudioSink(sink)
+        }
+    }
+    #endif
+
     public func setIsMuted(_ isMuted: Bool) {
         self.impl.with { impl in
             impl.setIsMuted(isMuted)
@@ -1570,6 +1307,12 @@ public final class OngoingGroupCallContext {
     public func addExternalAudioData(data: Data) {
         self.impl.with { impl in
             impl.addExternalAudioData(data: data)
+        }
+    }
+
+    public func setIncomingAudioHandler(_ handler: (([OngoingCallIncomingAudio]) -> Void)?) {
+        self.impl.with { impl in
+            impl.setIncomingAudioHandler(handler)
         }
     }
 
