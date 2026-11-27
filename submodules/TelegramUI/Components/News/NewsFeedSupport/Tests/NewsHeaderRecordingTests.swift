@@ -54,9 +54,8 @@ final class NewsHeaderRecordingTests: XCTestCase {
     }
 
     func test_offsetReports_areIgnoredWhileARecordingOwnsTheHeader() {
-        XCTAssertFalse(newsHeaderAppliesOffsetReport(isFlightRecorded: true, isPagerSwiping: false))
-        XCTAssertTrue(newsHeaderAppliesOffsetReport(isFlightRecorded: true, isPagerSwiping: true))
-        XCTAssertTrue(newsHeaderAppliesOffsetReport(isFlightRecorded: false, isPagerSwiping: false))
+        XCTAssertFalse(newsHeaderAppliesOffsetReport(isFlightRecorded: true))
+        XCTAssertTrue(newsHeaderAppliesOffsetReport(isFlightRecorded: false))
     }
 
     func test_refreshPose_isNotWrittenOverARecordedIdleDrop() {
@@ -104,14 +103,6 @@ final class NewsHeaderRecordingTests: XCTestCase {
         XCTAssertFalse(newsHeaderRecordsOnTick(isRecorded: false, triedWithFirstRow: false, firstRowLoaded: false))
         XCTAssertFalse(newsHeaderRecordsOnTick(isRecorded: false, triedWithFirstRow: true, firstRowLoaded: true), "a flight past the fold records nothing: tried once")
         XCTAssertFalse(newsHeaderRecordsOnTick(isRecorded: true, triedWithFirstRow: false, firstRowLoaded: true))
-    }
-
-    /// The pager swipes from its `.began`, before its fraction moves, until it rests again.
-    func test_pagerIsSwiping_fromItsBeganUntilItRests() {
-        XCTAssertTrue(newsPagerIsSwiping(isDragging: true, fraction: 0.0))
-        XCTAssertTrue(newsPagerIsSwiping(isDragging: false, fraction: 0.3))
-        XCTAssertTrue(newsPagerIsSwiping(isDragging: true, fraction: -0.3))
-        XCTAssertFalse(newsPagerIsSwiping(isDragging: false, fraction: 0.0))
     }
 
     /// A trackpad's drag begins before it catches the flight (the engine's `.began`): the catch's brake is recorded and

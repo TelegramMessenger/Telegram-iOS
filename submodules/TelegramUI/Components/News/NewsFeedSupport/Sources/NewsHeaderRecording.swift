@@ -28,10 +28,9 @@ public func newsFeedScrollsOnMainThread(current: Bool, isDragging: Bool, pullDis
     return isDragging || isMoving || !refreshIsIdle || refreshHold > 0.0
 }
 
-/// Whether an offset report applies the header: not while a recorded flight owns it, unless the pager swipes (the header
-/// then follows both feeds every frame, blended).
-public func newsHeaderAppliesOffsetReport(isFlightRecorded: Bool, isPagerSwiping: Bool) -> Bool {
-    return isPagerSwiping || !isFlightRecorded
+/// Whether an offset report applies the header: not while a recorded flight owns it.
+public func newsHeaderAppliesOffsetReport(isFlightRecorded: Bool) -> Bool {
+    return !isFlightRecorded
 }
 
 /// Whether the refresh controller's pose is written to the drop: not over a recorded flight's idle drop (a fling's
@@ -74,12 +73,6 @@ public func newsRefreshEndedPage(before: Int?, after: Int?) -> Int? {
 /// again on a re-bake, a splice or a coordinate shift, but one resting in the fold may get none after row 0 loads.
 public func newsHeaderRecordsOnTick(isRecorded: Bool, triedWithFirstRow: Bool, firstRowLoaded: Bool) -> Bool {
     return !isRecorded && !triedWithFirstRow && firstRowLoaded
-}
-
-/// Whether the pager swipes: from its `.began`, before its fraction moves, until it rests again. The header then
-/// blends both feeds every frame and records nothing.
-public func newsPagerIsSwiping(isDragging: Bool, fraction: CGFloat) -> Bool {
-    return isDragging || fraction != 0.0
 }
 
 /// Whether a drag's beginning ends the header's recording. A touch catches a flight at touch-down, before any drag;

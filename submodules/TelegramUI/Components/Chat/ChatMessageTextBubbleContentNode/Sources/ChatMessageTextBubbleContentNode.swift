@@ -688,6 +688,8 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
                     truncationType: .end,
                     constrainedSize: textConstrainedSize,
                     alignment: .natural,
+                    // The chat's own spacing but where the host sets one (the News feed's expanded post).
+                    lineSpacing: item.associatedData.textLineSpacing ?? 0.12,
                     cutout: nil,
                     insets: textInsets,
                     lineColor: messageTheme.accentControlColor,

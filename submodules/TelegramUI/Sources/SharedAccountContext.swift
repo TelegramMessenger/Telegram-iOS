@@ -3162,6 +3162,8 @@ public final class SharedAccountContextImpl: SharedAccountContext {
                 hidesBubbleBackground: feedActions != nil,
                 hidesAuthorHeader: feedActions != nil,
                 hidesShareButton: feedActions != nil,
+                // 17 pt on 22 pt lines: the line (20.29 at 17 pt) and 8.45 % of it.
+                textLineSpacing: feedActions != nil ? 0.0845 : nil,
                 hostHandlesGestures: feedActions != nil
             ),
             controllerInteraction: controllerInteraction,

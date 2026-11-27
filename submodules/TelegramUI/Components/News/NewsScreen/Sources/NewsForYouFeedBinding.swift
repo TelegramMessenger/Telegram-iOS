@@ -14,6 +14,12 @@ final class NewsForYouFeedBinding {
     private(set) var state: ForYouFeedContext.State?
     private var messages: [EngineMessage.Id: EngineMessage] = [:]
     private var interests: EngineInterestCategories?
+    /// Sponsored posts, each after its number of posts (`NewsFeedAd`); none come from the server yet.
+    var ads: [NewsFeedAd] = []
+    /// Ads reported or hidden on this screen: not shown again.
+    private var removedAdIds = Set<Data>()
+    /// The ads the last `items` showed, by row identity (`NewsAdIdentity`).
+    private(set) var shownAds: [NewsAdIdentity: NewsFeedAd] = [:]
     /// The local selection while the 1 s autosave is pending or in flight.
     private var pendingSelection: [Int32]?
     private var saveTimer: SwiftSignalKit.Timer?
@@ -130,6 +136,14 @@ final class NewsForYouFeedBinding {
 
     private var selectedInterestIds: Set<Int32> {
         return Set(self.pendingSelection ?? self.interests?.selectedIds ?? [])
+    }
+
+    /// A sponsored post reported (or hidden by the report's answer): it leaves the feed for the screen's lifetime.
+    func removeAd(opaqueId: Data) {
+        guard self.removedAdIds.insert(opaqueId).inserted else {
+            return
+        }
+        self.updated?(false)
     }
 
     func toggleInterest(_ id: Int32) {
@@ -349,12 +363,53 @@ final class NewsForYouFeedBinding {
             }
             return false
         }, revealTime: self.freshReveal?.time ?? 0.0)
+        let showsInterests = !(self.interests?.categories.isEmpty ?? true)
+        var ads = self.ads.filter { ad in
+            return ad.attribute.map { !self.removedAdIds.contains($0.opaqueId) } ?? false
+        }
+        #if DEBUG
+        if newsDebugAds, ads.isEmpty, !self.removedAdIds.contains(NewsFeedAd.debugFixtureOpaqueId) {
+            for row in rows {
+                if case let .post(entry) = row, let source = entry.messageIds.lazy.compactMap({ self.messages[$0] }).first(where: { message in message.media.contains(where: { $0 is TelegramMediaImage }) }), let ad = newsDebugAd(source: source) {
+                    ads = [ad]
+                    break
+                }
+            }
+        }
+        #endif
+        ads.sort(by: { $0.afterPosts < $1.afterPosts })
+        var shownAds: [NewsAdIdentity: NewsFeedAd] = [:]
+        defer {
+            self.shownAds = shownAds
+        }
+        var postCount = 0
+        // The ads due after the posts so far; the last one above the interests block draws its separator from the edge.
+        func appendAds(aboveInterests: Bool) {
+            while let ad = ads.first, ad.afterPosts <= postCount {
+                ads.removeFirst()
+                let isLast = !(ads.first.map { $0.afterPosts <= postCount } ?? false)
+                if let item = newsAdItem(ad: ad, environment: environment, separatorFromEdge: aboveInterests && isLast), usedIdentities.insert(item.identity).inserted {
+                    result.append(item)
+                    if let identity = item.identity.base as? NewsAdIdentity {
+                        shownAds[identity] = ad
+                    }
+                }
+            }
+        }
         for (index, row) in rows.enumerated() {
             switch row {
             case let .post(entry):
-                if let postItem = newsPostItem(entry: entry, messages: self.messages, environment: environment, fresh: segments[index]), usedIdentities.insert(postItem.identity).inserted {
+                var aboveInterests = false
+                if index + 1 < rows.count, case .interests = rows[index + 1], showsInterests {
+                    aboveInterests = true
+                }
+                // An ad due after this post stands between it and the interests block.
+                let adFollows = ads.first.map { $0.afterPosts <= postCount + 1 } ?? false
+                if let postItem = newsPostItem(entry: entry, messages: self.messages, environment: environment, fresh: segments[index], separatorFromEdge: aboveInterests && !adFollows), usedIdentities.insert(postItem.identity).inserted {
                     result.append(postItem)
                     hasPosts = true
+                    postCount += 1
+                    appendAds(aboveInterests: aboveInterests)
                 }
             case .interests:
                 guard let interests = self.interests, !interests.categories.isEmpty, usedIdentities.insert(AnyHashable("interests")).inserted else {
@@ -363,7 +418,6 @@ final class NewsForYouFeedBinding {
                 result.append(CoreListComponentItem(identity: AnyHashable("interests"), component: AnyComponent(NewsInterestsBlockComponent(
                     context: environment.context,
                     theme: theme,
-                    icon: "📰",
                     title: presentationData.strings.News_Interests_Title,
                     categories: interests.categories,
                     selectedIds: self.selectedInterestIds,

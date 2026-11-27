@@ -131,9 +131,24 @@ public final class NewsFeedPostComponent: Component {
     /// A long press on the row (its context gesture): the post's context menu, lifting the row's content
     /// (`contextContentView`). nil for rows without one.
     public let contextMenu: ((View, ContextGesture) -> Void)?
+    /// The row above a block that is not a post (the interests block): an expanded row's separator then runs from the
+    /// row's 16 pt inset, as a compact row's does, rather than under the content column (the design of 2026-11-27).
+    public let separatorFromEdge: Bool
+    /// A sponsored post's "Ad ⋮" badge tapped (the badge is its source view): the ad's menu. A sponsored post is a
+    /// message with an `AdMessageAttribute` (`isAd`).
+    public let adBadgeAction: ((UIView) -> Void)?
+    /// The post as a long press's preview shows it (the design of 2026-11-27): the expanded layout on its own card, its
+    /// own avatar drawn (no list floats one), no chevron and no separator.
+    public let isPreview: Bool
     public let action: () -> Void
 
-    public init(context: AccountContext, theme: PresentationTheme, strings: PresentationStrings, dateTimeFormat: PresentationDateTimeFormat, nameDisplayOrder: PresentationPersonNameOrder, peer: EnginePeer, messages: [EngineMessage], timestamp: Int32, loading: NewsFeedRowLoading, fresh: NewsFreshSegment? = nil, reduceMotion: Bool = false, fading: Bool = false, appearTime: Double? = nil, swipe: NewsPostSwipe? = nil, displayMode: NewsFeedDisplayMode = .compact, expanded: NewsFeedPostExpandedContent? = nil, spoilerReveals: NewsSpoilerReveals? = nil, contextMenu: ((View, ContextGesture) -> Void)? = nil, action: @escaping () -> Void) {
+    /// A sponsored post (the design of 2026-11-27): "Ad ⋮" where a post shows its badge and time, or its views, time
+    /// and chevron; its name in the text colour. It is not swiped and not counted as read (the caller leaves those out).
+    public var isAd: Bool {
+        return self.messages.first?.adAttribute != nil
+    }
+
+    public init(context: AccountContext, theme: PresentationTheme, strings: PresentationStrings, dateTimeFormat: PresentationDateTimeFormat, nameDisplayOrder: PresentationPersonNameOrder, peer: EnginePeer, messages: [EngineMessage], timestamp: Int32, loading: NewsFeedRowLoading, fresh: NewsFreshSegment? = nil, reduceMotion: Bool = false, fading: Bool = false, appearTime: Double? = nil, swipe: NewsPostSwipe? = nil, displayMode: NewsFeedDisplayMode = .compact, expanded: NewsFeedPostExpandedContent? = nil, spoilerReveals: NewsSpoilerReveals? = nil, contextMenu: ((View, ContextGesture) -> Void)? = nil, separatorFromEdge: Bool = false, adBadgeAction: ((UIView) -> Void)? = nil, isPreview: Bool = false, action: @escaping () -> Void) {
         self.context = context
         self.theme = theme
         self.strings = strings
@@ -152,6 +167,9 @@ public final class NewsFeedPostComponent: Component {
         self.expanded = expanded
         self.spoilerReveals = spoilerReveals
         self.contextMenu = contextMenu
+        self.separatorFromEdge = separatorFromEdge
+        self.adBadgeAction = adBadgeAction
+        self.isPreview = isPreview
         self.action = action
     }
 
@@ -211,6 +229,15 @@ public final class NewsFeedPostComponent: Component {
         if (lhs.contextMenu == nil) != (rhs.contextMenu == nil) {
             return false
         }
+        if lhs.separatorFromEdge != rhs.separatorFromEdge {
+            return false
+        }
+        if (lhs.adBadgeAction == nil) != (rhs.adBadgeAction == nil) {
+            return false
+        }
+        if lhs.isPreview != rhs.isPreview {
+            return false
+        }
         return true
     }
 
@@ -219,6 +246,8 @@ public final class NewsFeedPostComponent: Component {
         private let title = ComponentView<Empty>()
         private let credibilityIcon = ComponentView<Empty>()
         private let time = ComponentView<Empty>()
+        /// A sponsored post's "Ad ⋮", where a post's time is.
+        private let adBadge = NewsAdBadgeView()
         private let text = ComponentView<Empty>()
         private let thumbnailView = TransformImageView()
         /// A concealed spoiler thumbnail's blur and dust, inside the thumbnail (so it rides its frame, alpha and
@@ -481,6 +510,9 @@ public final class NewsFeedPostComponent: Component {
         /// An expanded row's content takes its own taps (links, media, Show more): the row's tap leaves them. A tap
         /// on the bubble's plain text is the row's, as one beside it.
         public func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            if self.adBadge.superview != nil, !self.adBadge.isHidden, self.adBadge.point(inside: touch.location(in: self.adBadge), with: nil) {
+                return false
+            }
             return !self.contentOwnsGesture(.tap, at: touch.location(in: self))
         }
 
@@ -500,6 +532,18 @@ public final class NewsFeedPostComponent: Component {
         /// The row's content as the context menu takes it: lifted with the list's background behind it.
         public var contextContentView: ContextExtractedContentContainingView {
             return self.extractedContainerView
+        }
+
+        /// The press's menu showed a preview of its own rather than lifting this row's content (the design of
+        /// 2026-11-27), and is gone: no put-back comes to end the press's avatar hand-off, so it ends here.
+        public func contextMenuEnded() {
+            guard self.pressActivated, !self.isExtracted, !self.extractedContainerView.isExtractedToContextPreview else {
+                return
+            }
+            self.pressActivated = false
+            if !self.isPressing {
+                self.restoreAvatar()
+            }
         }
 
         /// A pinch took the touches: the long press in progress, if any, ends without a menu.
@@ -801,7 +845,7 @@ public final class NewsFeedPostComponent: Component {
         /// What News' read metrics measure of this row (`NewsReadMetricsRow`): the post's first message, and its layout:
         /// a compact `card`, an expanded post `cut` before Show more, or the `whole` post.
         public var readMetricsSubject: (messageId: EngineMessage.Id, layout: EngineFeedRecommendationRole)? {
-            guard let component = self.component, let first = component.messages.first else {
+            guard let component = self.component, let first = component.messages.first, !component.isAd else {
                 return nil
             }
             guard component.displayMode == .expanded else {
@@ -822,7 +866,7 @@ public final class NewsFeedPostComponent: Component {
 
         // MARK: Swipe (spec §1, §5)
 
-        /// Whether the row swipes (For you's Interesting / Not Interested), for the pager's right-edge rule.
+        /// Whether the row swipes (For you's Interesting / Not Interested), for the tab bar's swipe's edge rule.
         public var hasSwipeActions: Bool {
             return self.component?.swipe != nil
         }
@@ -1000,6 +1044,33 @@ public final class NewsFeedPostComponent: Component {
         }
 
         /// The compact row (Feed2's): the channel line, up to three lines of text and a thumbnail on the right.
+        /// The "Ad ⋮" badge laid out for `component`; its size.
+        private func updateAdBadge(component: NewsFeedPostComponent) -> CGSize {
+            let action = component.adBadgeAction
+            self.adBadge.action = { [weak self] in
+                guard let self else {
+                    return
+                }
+                action?(self.adBadge)
+            }
+            return self.adBadge.update(title: component.strings.Chat_BotAd_Title, theme: component.theme)
+        }
+
+        /// The badge in the header line of a sponsored post; hidden on any other.
+        private func placeAdBadge(isAd: Bool, frame: CGRect, transition: ComponentTransition) {
+            guard isAd else {
+                self.adBadge.isHidden = true
+                return
+            }
+            if self.adBadge.superview == nil {
+                self.lensView.addSubview(self.adBadge)
+                self.adBadge.frame = frame
+            }
+            let appears = self.adBadge.isHidden
+            self.adBadge.isHidden = false
+            (appears ? ComponentTransition.immediate : transition).setFrame(view: self.adBadge, frame: frame)
+        }
+
         private func updateCompact(component: NewsFeedPostComponent, availableSize: CGSize, timeText: String, transition: ComponentTransition) -> (CGSize, CGRect, NSAttributedString) {
             let theme = component.theme
             if let expandedContentView = self.expandedContentView {
@@ -1037,15 +1108,22 @@ public final class NewsFeedPostComponent: Component {
             let thumbnail = newsPostThumbnail(component.messages)
             let textWidth = newsPostTextWidth(width: availableSize.width, hasThumbnail: thumbnail != nil)
 
-            let timeSize = self.time.update(
-                transition: .immediate,
-                component: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: timeText, font: Font.regular(13.0), textColor: theme.list.itemSecondaryTextColor)))),
-                environment: {},
-                containerSize: CGSize(width: 100.0, height: 100.0)
-            )
+            // A sponsored post's badge takes the time's place in the header line.
+            let isAd = component.isAd
+            let timeSize: CGSize
+            if isAd {
+                timeSize = self.updateAdBadge(component: component)
+            } else {
+                timeSize = self.time.update(
+                    transition: .immediate,
+                    component: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: timeText, font: Font.regular(13.0), textColor: theme.list.itemSecondaryTextColor)))),
+                    environment: {},
+                    containerSize: CGSize(width: 100.0, height: 100.0)
+                )
+            }
 
             var credibilitySize = CGSize()
-            if component.peer.isVerified {
+            if component.peer.isVerified && !isAd {
                 credibilitySize = self.credibilityIcon.update(
                     transition: .immediate,
                     component: AnyComponent(EmojiStatusComponent(
@@ -1084,7 +1162,8 @@ public final class NewsFeedPostComponent: Component {
                     placeholderColor: theme.list.mediaPlaceholderColor,
                     text: .plain(postText),
                     maximumNumberOfLines: 3,
-                    lineSpacing: 0.12,
+                    // 15 pt on 20 pt lines (17 + 3: `TextNode` floors the font's line height times this).
+                    lineSpacing: 0.18,
                     spoilerColor: theme.list.itemSecondaryTextColor,
                     // Its dust and the revealed text's node only for a text with a spoiler: a second layout otherwise.
                     handleSpoilers: postTextHasSpoiler,
@@ -1135,8 +1214,10 @@ public final class NewsFeedPostComponent: Component {
                 if timeView.superview == nil {
                     self.lensView.addSubview(timeView)
                 }
+                timeView.isHidden = isAd
                 transition.setFrame(view: timeView, frame: layout.time)
             }
+            self.placeAdBadge(isAd: isAd, frame: layout.time, transition: transition)
             if let textView = self.text.view {
                 if textView.superview == nil {
                     // A tap on its spoiler's dust is the row's (`tapped`), under the row's rules: no reveal on an open
@@ -1266,12 +1347,14 @@ public final class NewsFeedPostComponent: Component {
                 }
             }
 
+            let isAd = component.isAd
             let timeSize = self.time.update(
                 transition: .immediate,
                 component: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: timeText, font: Font.medium(11.0), textColor: theme.list.itemSecondaryTextColor)))),
                 environment: {},
                 containerSize: CGSize(width: 100.0, height: 100.0)
             )
+            let adBadgeSize = isAd ? self.updateAdBadge(component: component) : CGSize()
             // Show more's reveal crossfades the cut's last lines on the list's colour, which is what lies under the row
             // except on a fresh row's tint and under the highlight view: the swipe's surface, or a compact row's
             // highlight still fading after a switch to expanded (an expanded row is not highlighted).
@@ -1280,7 +1363,7 @@ public final class NewsFeedPostComponent: Component {
             contentFrameTransition.setFrame(view: contentView, frame: CGRect(origin: CGPoint(), size: CGSize(width: width, height: layout.height)))
 
             var credibilitySize = CGSize()
-            if component.peer.isVerified {
+            if component.peer.isVerified && !isAd {
                 credibilitySize = self.credibilityIcon.update(
                     transition: .immediate,
                     component: AnyComponent(EmojiStatusComponent(
@@ -1299,10 +1382,15 @@ public final class NewsFeedPostComponent: Component {
             if credibilitySize.width > 0.0 {
                 titleMaxWidth -= credibilitySize.width + metrics.headerSpacing
             }
+            if isAd {
+                titleMaxWidth -= adBadgeSize.width + metrics.headerSpacing
+            }
+            // A sponsored post's name is in the text colour: the sponsor has no channel colour of its own here.
+            let titleColor = isAd ? theme.list.itemPrimaryTextColor : newsChannelNameColor(peer: component.peer, context: component.context, theme: theme)
             let titleSize = self.title.update(
                 transition: .immediate,
                 component: AnyComponent(MultilineTextComponent(
-                    text: .plain(NSAttributedString(string: component.peer.compactDisplayTitle, font: Font.semibold(14.0), textColor: newsChannelNameColor(peer: component.peer, context: component.context, theme: theme))),
+                    text: .plain(NSAttributedString(string: component.peer.compactDisplayTitle, font: Font.semibold(14.0), textColor: titleColor)),
                     maximumNumberOfLines: 1
                 )),
                 environment: {},
@@ -1335,8 +1423,9 @@ public final class NewsFeedPostComponent: Component {
                     avatarView.isHidden = false
                     avatarView.frame = handOff.target ?? avatarFrame
                 } else {
-                    // Shown for the morph from compact, whose flight `morph` starts; hidden otherwise.
-                    avatarView.isHidden = !self.isMorphing
+                    // Shown for the morph from compact, whose flight `morph` starts; hidden otherwise. A preview has no
+                    // list to float one: it draws its own.
+                    avatarView.isHidden = !self.isMorphing && !component.isPreview
                     avatarView.frame = avatarFrame
                 }
             }
@@ -1362,12 +1451,16 @@ public final class NewsFeedPostComponent: Component {
                 if timeView.superview == nil {
                     self.lensView.addSubview(timeView)
                 }
+                timeView.isHidden = isAd
                 transition.setFrame(view: timeView, frame: layout.timeFrame)
             }
+            self.placeAdBadge(isAd: isAd, frame: centred(x: titleFrame.maxX + metrics.headerSpacing, size: adBadgeSize), transition: transition)
 
-            // The separator runs under the content column, from its left edge to the right inset.
+            // The separator runs under the content column, from its left edge to the right inset; above a block that is
+            // not a post, from the row's inset.
             let pixel = 1.0 / UIScreenScale
-            let separator = CGRect(x: contentX, y: layout.height - pixel, width: max(0.0, width - contentX - metrics.rightInset), height: pixel)
+            let separatorX = component.separatorFromEdge ? NewsPostRowMetrics.sideInset : contentX
+            let separator = CGRect(x: separatorX, y: layout.height - pixel, width: max(0.0, width - separatorX - metrics.rightInset), height: pixel)
             let postText = newsPostText(component: component, maxLength: Int(contentWidth * 2.0))
             return (CGSize(width: width, height: layout.height), separator, postText)
         }
@@ -1807,7 +1900,7 @@ public final class NewsFeedPostComponent: Component {
 
         /// A mode morph is landing: the row takes no tap, highlight, long press or new swipe until it has. Its content may be drawn far from its model
         /// frame meanwhile (a swipe's slide back), and a press would hand the avatar over mid-flight. The list's scroll
-        /// and the pager still begin on it (`NewsPostRevealView` refuses only its own recognizers). Whatever stops the
+        /// and the tab bar's swipe still begin on it (`NewsPostRevealView` refuses only its own recognizers). Whatever stops the
         /// animation lifts the gate, a newer morph excepted: a row taken off screen loses its animations at once and
         /// is never left untouchable.
         private func suspendInteractionWhileMorphing(transition: ComponentTransition) {
@@ -1881,8 +1974,22 @@ public final class NewsFeedPostComponent: Component {
             self.lensView.frame = self.contentView.bounds
 
             self.accessibilityLabel = component.peer.compactDisplayTitle
-            self.accessibilityValue = postText.string.isEmpty ? timeText : "\(timeText), \(postText.string)"
-            if component.swipe != nil {
+            if component.isAd {
+                // "Ad" where a post reads its time; the badge's menu as an action (the row is one element).
+                let adTitle = component.strings.Chat_BotAd_Title
+                self.accessibilityValue = postText.string.isEmpty ? adTitle : "\(adTitle), \(postText.string)"
+            } else {
+                self.accessibilityValue = postText.string.isEmpty ? timeText : "\(timeText), \(postText.string)"
+            }
+            if component.isAd, component.adBadgeAction != nil {
+                self.accessibilityCustomActions = [UIAccessibilityCustomAction(name: component.strings.Common_More, actionHandler: { [weak self] _ in
+                    guard let self else {
+                        return false
+                    }
+                    self.component?.adBadgeAction?(self.adBadge)
+                    return true
+                })]
+            } else if component.swipe != nil {
                 let actions: [NewsPostSwipeAction] = newsPostLeftSwipeActions + newsPostRightSwipeActions
                 self.accessibilityCustomActions = actions.map { action in
                     return UIAccessibilityCustomAction(name: newsPostSwipeTitle(action, strings: component.strings), actionHandler: { [weak self] _ in
@@ -1934,7 +2041,7 @@ public final class NewsFeedPostComponent: Component {
                 self.contentView.layer.mask = nil
                 self.lensRevealTime = nil
             }
-            self.separatorLayer.isHidden = component.fresh?.isLast == true
+            self.separatorLayer.isHidden = component.fresh?.isLast == true || component.isPreview
             self.updateFading(component.fading, animated: !isFirstUpdate)
             if isFirstUpdate, let appearTime = component.appearTime, NewsFeedbackTiming.playsAppear(appearTime: appearTime, now: CACurrentMediaTime()) {
                 self.playReturnAppear(appearTime: appearTime, rises: !component.reduceMotion)

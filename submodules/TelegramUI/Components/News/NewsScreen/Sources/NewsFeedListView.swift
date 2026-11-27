@@ -387,7 +387,7 @@ final class NewsFeedListView: UIView {
         }
     }
 
-    /// Whether `point` (in this view) is on a post row with swipe actions, for the pager's rule.
+    /// Whether `point` (in this view) is on a post row with swipe actions, for the tab bar's swipe's rule.
     func hasSwipeableRow(at point: CGPoint) -> Bool {
         for view in self.coreList.loadedItemViews {
             guard let row = self.postRow(view), row.hasSwipeActions else {
@@ -403,8 +403,8 @@ final class NewsFeedListView: UIView {
     /// Where the expanded rows' floating avatars stick: the header's bottom edge, which rises with the top row as the
     /// search block folds under it (`NewsHeaderView.currentBottom`), while the rows' own top inset stays the resting
     /// header's. `.followsFirstRow` (set per layout) has CoreList solve that edge itself, at rest and along a flight's
-    /// track; `.insets` with `setFloatingTopInset(_:)` each frame while the header follows something else (a pager
-    /// swipe's blend, the search).
+    /// track; `.insets` with `setFloatingTopInset(_:)` each frame while the header follows something else (the
+    /// search).
     func setFloatingDisplayTop(_ top: CoreListAttachmentDisplayTop) {
         self.coreList.updateAttachmentDisplayTop(top)
     }
@@ -417,7 +417,7 @@ final class NewsFeedListView: UIView {
     }
 
     /// Whether `point` (in this view) is on an expanded post's strip that scrolls sideways (its gallery), for the
-    /// pager's rule: the strip scrolls, the page does not swipe.
+    /// tab bar's swipe's rule: the strip scrolls, the screen does not swipe.
     func hasHorizontalScrollingRow(at point: CGPoint) -> Bool {
         for view in self.coreList.loadedItemViews {
             guard let row = self.postRow(view) else {
@@ -657,6 +657,19 @@ final class NewsFeedListView: UIView {
         return result
     }
 
+    /// The identities of the rows at least half on screen (or filling half the viewport): what counts as seen.
+    var halfVisibleItemIdentities: [AnyHashable] {
+        let viewport = self.viewport
+        var result: [AnyHashable] = []
+        for row in self.visibleRowFrames() where row.index < self.items.count {
+            let shown = row.frame.intersection(viewport)
+            if !shown.isNull, shown.height >= min(row.frame.height, viewport.height) * 0.5 {
+                result.append(self.items[row.index].identity)
+            }
+        }
+        return result
+    }
+
     /// The post rows loaded now, for the read metrics.
     private func readMetricsRows() -> [NewsReadMetricsRow] {
         guard let range = self.coreList.loadedIndexRange else {
@@ -734,7 +747,7 @@ final class NewsFeedListView: UIView {
 }
 
 /// Any touch on a list is the user's input for its reads (reads.md §4): a tap resumes a parked read. It fails at the
-/// touch's start, so it holds nothing back from the rows, the scroll or the pager.
+/// touch's start, so it holds nothing back from the rows, the scroll or the tab bar's swipe.
 private final class NewsTouchInputRecognizer: UIGestureRecognizer {
     var touched: (() -> Void)?
 

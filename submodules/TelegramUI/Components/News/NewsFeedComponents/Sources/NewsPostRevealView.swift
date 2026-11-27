@@ -121,8 +121,8 @@ final class NewsPostRevealView: ItemListRevealOptionsItemView {
         super.init()
         self.highlightView.isUserInteractionEnabled = false
         self.addSubview(self.contentView)
-        // The screen's pager waits while the row is active, as the control has it, unless the row only slides closed
-        // for a pending layout: it takes no swipe of its own then, so the pager is free over it.
+        // The tab bar's swipe between tabs waits while the row is active, as the control has it, unless the row only
+        // slides closed for a pending layout: it takes no swipe of its own then, so the tab bar's swipe is free over it.
         self.disablesInteractiveTransitionGestureRecognizerNow = { [weak self] in
             guard let self else {
                 return false
@@ -193,10 +193,11 @@ final class NewsPostRevealView: ItemListRevealOptionsItemView {
     }
 
     /// The control sets `disablesInteractiveTransitionGestureRecognizer` on every render, true with left options,
-    /// which would leave the screen's pager only the screen's edges over every row
-    /// (`InteractiveTransitionGestureRecognizer` drops the centre directions). The pager's own rule decides where a
-    /// swipe is the row's (`newsPagerDefersToRowReveal`), and `disablesInteractiveTransitionGestureRecognizerNow`
-    /// blocks it outright over an active row, so the flag stays cleared.
+    /// which would leave the tab bar's swipe between tabs only the screen's edges over every row
+    /// (`InteractiveTransitionGestureRecognizer` drops the centre directions). The screen's own rule decides where a
+    /// swipe is the row's (`NewsScreenNode.tabBarSwipeAllowedDirections`, `newsRowRevealAllowed`), and
+    /// `disablesInteractiveTransitionGestureRecognizerNow` blocks it outright over an active row, so the flag stays
+    /// cleared.
     override func revealRecognizerAvailabilityUpdated() {
         super.revealRecognizerAvailabilityUpdated()
         self.disablesInteractiveTransitionGestureRecognizer = false
@@ -268,7 +269,7 @@ final class NewsPostRevealView: ItemListRevealOptionsItemView {
 
     override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         // Only the control's own recognizers are the row's to refuse. This view is asked about the list's pan and the
-        // pager too whenever a touch lands on it rather than on the content, which takes no touches while the row is
+        // tab bar's swipe too whenever a touch lands on it rather than on the content, which takes no touches while the row is
         // open, sliding closed or landing a morph, and a scroll or a page swipe may start there.
         guard gestureRecognizer.view === self else {
             return super.gestureRecognizerShouldBegin(gestureRecognizer)
@@ -280,7 +281,7 @@ final class NewsPostRevealView: ItemListRevealOptionsItemView {
         }
         if !(gestureRecognizer is UITapGestureRecognizer), !self.isRevealOptionsActive {
             let location = gestureRecognizer.location(in: self)
-            // The chat list's rule: a swipe is the row's own from its edge zones, the pager's from the middle.
+            // The chat list's rule: a swipe is the row's own from its edge zones, the tab bar's from the middle.
             if !newsRowRevealAllowed(touchX: location.x, width: self.bounds.width) {
                 return false
             }
@@ -299,8 +300,8 @@ final class NewsPostRevealView: ItemListRevealOptionsItemView {
         }
         // CoreList scrolls with its own pan on a plain view, and the control only makes a UIScrollView's pan wait for
         // its horizontal check. Make the list's pan wait too, as the chat list's does (vertical movement fails the
-        // row's recognizer at 10 pt). Only the touch recognizer, which is neither a tap nor a pan; the pager decides
-        // before it (the control requires the pager's failure).
+        // row's recognizer at 10 pt). Only the touch recognizer, which is neither a tap nor a pan; the tab bar's swipe
+        // decides before it (the control requires its failure).
         if !(gestureRecognizer is UITapGestureRecognizer), !(gestureRecognizer is UIPanGestureRecognizer), otherGestureRecognizer is UIPanGestureRecognizer, !(otherGestureRecognizer is InteractiveTransitionGestureRecognizer), let ancestor = otherGestureRecognizer.view, ancestor !== self, self.isDescendant(of: ancestor) {
             return true
         }

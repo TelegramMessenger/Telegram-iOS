@@ -123,7 +123,8 @@ private func newsExpandedPostParts(messages: [EngineMessage]) -> (bubble: [Engin
 /// must show what the whole text shows.
 private func newsBubbleMessage(_ message: EngineMessage, cutLength: Int?) -> EngineMessage {
     var attributes = message.attributes.filter { attribute in
-        if attribute is ReactionsMessageAttribute || attribute is ReplyThreadMessageAttribute {
+        // A sponsored post's attribute too: with it the chat draws its own ad (title, button) rather than the post.
+        if attribute is ReactionsMessageAttribute || attribute is ReplyThreadMessageAttribute || attribute is AdMessageAttribute {
             return false
         }
         return true
@@ -382,6 +383,16 @@ private final class NewsHorizontalStripView: UIScrollView {
         self.contentInsetAdjustmentBehavior = .never
         self.delaysContentTouches = false
         self.canCancelContentTouches = true
+        if #available(iOS 26.0, *) {
+            // UIKit's automatic edge effects: the only scroll view in the feed's rows, the strip slides under the header's
+            // and the tab bar's glass as the list scrolls, where UIKit would draw a soft blur at its edges that rides with
+            // the row (a haze at a list position while scrolling). The feed draws its own edges, as the app's other helper
+            // scroll views do (`ScrollToTopView`, `NavigationModalContainer`, `MinimizedContainer`).
+            self.topEdgeEffect.isHidden = true
+            self.bottomEdgeEffect.isHidden = true
+            self.leftEdgeEffect.isHidden = true
+            self.rightEdgeEffect.isHidden = true
+        }
     }
 
     required init?(coder: NSCoder) {
@@ -825,12 +836,21 @@ final class NewsExpandedPostContentView: UIView {
             return CGRect(origin: CGPoint(x: maxX - size.width, y: floorToScreenPixels(headerMidY - size.height * 0.5)), size: size)
         }
         var metaMaxX = contentMaxX
+        // A sponsored post shows none of it: its badge follows the name (the row's).
+        let showsMeta = !component.isAd
+        // A preview opens nothing: no chevron.
+        let showsChevron = showsMeta && !component.isPreview
+        self.chevronView.isHidden = !showsChevron
         frameTransition.setFrame(view: self.chevronView, frame: centred(maxX: metaMaxX, size: chevronSize))
-        metaMaxX -= chevronSize.width + 6.0
+        if showsChevron {
+            metaMaxX -= chevronSize.width + 6.0
+        }
         let timeFrame = centred(maxX: metaMaxX, size: timeSize)
-        metaMaxX -= timeSize.width
+        if showsMeta {
+            metaMaxX -= timeSize.width
+        }
         var viewCount: Int?
-        for message in component.messages {
+        for message in component.messages where showsMeta {
             for attribute in message.attributes {
                 if let attribute = attribute as? ViewCountMessageAttribute {
                     viewCount = max(viewCount ?? 0, attribute.count)

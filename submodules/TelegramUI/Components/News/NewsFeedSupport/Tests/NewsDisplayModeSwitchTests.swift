@@ -51,20 +51,12 @@ final class NewsDisplayModeSwitchTests: XCTestCase {
     // MARK: - When the switch and the pinch act
 
     func test_switch_isAvailableAtRest() {
-        XCTAssertTrue(newsDisplayModeSwitchIsAvailable(isSearchActive: false, isTabSwitching: false, isPagerDragging: false, pagerFraction: 0.0, isPagerSettling: false))
+        XCTAssertTrue(newsDisplayModeSwitchIsAvailable(isSearchActive: false, isTabSwitching: false))
     }
 
-    // Swipe from For you to Added and tap the switch while the release's spring slides For you out: the pages are
-    // still moving, so the switch waits for them (For you's rows would switch at once beside Added's morph).
-    func test_switch_waitsForThePagerSettle() {
-        XCTAssertFalse(newsDisplayModeSwitchIsAvailable(isSearchActive: false, isTabSwitching: false, isPagerDragging: false, pagerFraction: 0.0, isPagerSettling: true))
-    }
-
-    func test_switch_isUnavailableWhileThePagesMove() {
-        XCTAssertFalse(newsDisplayModeSwitchIsAvailable(isSearchActive: false, isTabSwitching: false, isPagerDragging: true, pagerFraction: 0.0, isPagerSettling: false), "a swipe's .began, before its fraction moves")
-        XCTAssertFalse(newsDisplayModeSwitchIsAvailable(isSearchActive: false, isTabSwitching: false, isPagerDragging: false, pagerFraction: -0.3, isPagerSettling: false))
-        XCTAssertFalse(newsDisplayModeSwitchIsAvailable(isSearchActive: false, isTabSwitching: true, isPagerDragging: false, pagerFraction: 0.0, isPagerSettling: false), "a tab's shutter")
-        XCTAssertFalse(newsDisplayModeSwitchIsAvailable(isSearchActive: true, isTabSwitching: false, isPagerDragging: false, pagerFraction: 0.0, isPagerSettling: false))
+    func test_switch_isUnavailableWhileThePagesSwapOrSearching() {
+        XCTAssertFalse(newsDisplayModeSwitchIsAvailable(isSearchActive: false, isTabSwitching: true), "a tab's shutter")
+        XCTAssertFalse(newsDisplayModeSwitchIsAvailable(isSearchActive: true, isTabSwitching: false))
     }
 
     // MARK: - Reduce Motion and the glass hold

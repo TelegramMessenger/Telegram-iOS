@@ -55,6 +55,8 @@ struct NewsFeedItemEnvironment {
     let expandedContent: ((EngineMessage, AnyHashable) -> NewsFeedPostExpandedContent?)?
     /// The spoiler photos and videos revealed on this screen (one object for For you, Added and the search).
     let spoilerReveals: NewsSpoilerReveals
+    /// What a sponsored post's row does (For you's only).
+    let adActions: NewsFeedAdActions?
 }
 
 /// What a tab's rows read from its "Post hidden" flow (spec §3).
@@ -119,7 +121,7 @@ private func newsDebugSpoilered(_ message: EngineMessage) -> EngineMessage {
 }
 #endif
 
-func newsPostItem(entry: EngineFeedEntry, messages: [EngineMessage.Id: EngineMessage], environment: NewsFeedItemEnvironment, fresh: NewsFreshSegment? = nil) -> CoreListComponentItem? {
+func newsPostItem(entry: EngineFeedEntry, messages: [EngineMessage.Id: EngineMessage], environment: NewsFeedItemEnvironment, fresh: NewsFreshSegment? = nil, separatorFromEdge: Bool = false) -> CoreListComponentItem? {
     var resolved = entry.messageIds.compactMap { messages[$0] }
     #if DEBUG
     if newsDebugSpoilers {
@@ -197,6 +199,7 @@ func newsPostItem(entry: EngineFeedEntry, messages: [EngineMessage.Id: EngineMes
                 menu(row, gesture, peer, resolved, identity)
             }
         },
+        separatorFromEdge: separatorFromEdge,
         action: {
             if !isLeaving {
                 openPost(peer, messageId)
