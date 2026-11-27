@@ -365,7 +365,7 @@ subsystem from elsewhere.
 - **On-device speech** (dictation and voice-message transcription, aligned with the integration guide
   `docs/superpowers/specs/2026-11-17-speech-on-device-guide.md` and being aligned with its successor of 2026-11-24,
   `docs/superpowers/specs/2026-11-24-speech-guide-v2-alignment-design.md`: tinyasr for the languages the server's packs list,
-  tinylid's verdicts and routes, Settings ▸ Data and Storage ▸ Dictation; the models download from
+  tinylid's verdicts and routes, Settings ▸ Data and Storage ▸ Transcription; the models download from
   `messages.getTranscriptionModels` on use):
   `submodules/TelegramUI/Components/Chat/ChatInputDictationEngine/CLAUDE.md`, the libraries' `third-party/tinyasr/` and
   `third-party/tinylid/`.

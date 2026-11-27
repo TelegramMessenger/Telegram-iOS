@@ -4,7 +4,7 @@ import TelegramUIPreferences
 @testable import ChatTextInputPanelNode
 
 /// Voice dictation in the composer (a locked voice recording written out live, then Edit / Enhance) is Settings ▸ Data
-/// and Storage ▸ Speech to Text ▸ "Live Text While Recording" (the user, 2026-11-24; it replaced Debug Settings ▸ "Chat:
+/// and Storage ▸ Transcription ▸ "Transcribe While Recording" (the user, 2026-11-24; it replaced Debug Settings ▸ "Chat:
 /// voice dictation"), on by default.
 final class ChatInputDictationFlagTests: XCTestCase {
     func testDictationIsOnByDefault() {

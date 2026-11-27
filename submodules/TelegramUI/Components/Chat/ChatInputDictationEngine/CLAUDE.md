@@ -12,7 +12,7 @@ the code does. **The authority was the integration guide**, `docs/superpowers/sp
 numbers). `docs/superpowers/specs/2026-11-17-speech-guide-alignment-design.md` lists where this client follows it and
 the calls it makes; its "Reversed" table names every earlier decision (2026-11-10 to 2026-11-16 specs) the alignment
 overturned. The app side is `ChatInputDictation` (`ChatInputDictationSession`, `ChatInputDictationModels`), the bubbles'
-`ChatMessageLocalTranscription`, and Settings ▸ Data and Storage ▸ Dictation (`SpeechToTextSettingsScreen`, below).
+`ChatMessageLocalTranscription`, and Settings ▸ Data and Storage ▸ Transcription (`SpeechToTextSettingsScreen`, below).
 
 ## The models (from the server)
 
@@ -393,22 +393,29 @@ their expanded state each, unwatched), only made anew when next opened.
 
 ## Rules
 
-- **On by default** (the user, 2026-11-20): the composer's dictation shows unless Speech to Text ▸ "Live Text While
-  Recording" turns it off (`SpeechRecognitionSettings.liveText`, the user, 2026-11-24; it replaced Debug Settings ▸
-  "Chat: voice dictation", `ExperimentalUISettings.chatDictation`, now gone; `ChatTextInputPanelDictation.isEnabled`,
-  `ChatInputDictationFlagTests`). The killswitch still wins. Message transcription has its own switch, On-Device Voice
-  Transcription.
-- **Dictation** (Settings ▸ Data and Storage ▸ Dictation; "Speech to Text" until 2026-11-25, the user's design of
-  2026-11-24 moved from Settings ▸ Language ▸ Speech Recognition; the designer's patch of 2026-11-25 laid over it, Figma
-  "Speech to Text · iOS"; `submodules/TelegramUI/Components/Settings/SpeechToTextSettingsScreen`, a ComponentFlow form;
+- **On by default** (the user, 2026-11-20): the composer's dictation shows unless Transcription ▸ "Transcribe While
+  Recording" ("Live Text While Recording" until 2026-11-27) turns it off (`SpeechRecognitionSettings.liveText`, the
+  user, 2026-11-24; it replaced Debug Settings ▸ "Chat: voice dictation", `ExperimentalUISettings.chatDictation`, now
+  gone; `ChatTextInputPanelDictation.isEnabled`, `ChatInputDictationFlagTests`). The killswitch still wins. Message
+  transcription has its own choice, Voice Message Transcription.
+- **Transcription** (Settings ▸ Data and Storage ▸ Transcription, the design of 2026-11-27; "Dictation" from
+  2026-11-25, "Speech to Text" before; the user's design of 2026-11-24 moved from Settings ▸ Language ▸ Speech
+  Recognition; the designer's patch of 2026-11-25 laid over it, Figma "Speech to Text · iOS";
+  `submodules/TelegramUI/Components/Settings/SpeechToTextSettingsScreen`, a ComponentFlow form;
   its row carries a NEW badge and shows only where `isOfferedOnDevice`: `speech_to_text` false, 0 or "disabled" hides
   it, dictation and the device's transcription; `SpeechToTextGate`):
-  - The first block (`SpeechToTextIntroComponent`): the red microphone tile, "Dictation", what it does and Learn More,
+  - The first block (`SpeechToTextFeaturesComponent`, the design of 2026-11-27): one icon line each for Dictation,
+    Captions and 100% Private (the icons `Settings/Dictation/Feature*`, SVGs traced from the mockup), and Learn More,
     which opens `SpeechToTextInfoScreen` (the designer's sheet: speech bars run into the chat's recording blob,
     `ChatRecordingBlobView`, public for it, `VoiceBlobView` under its killswitch, break into dust round it and come out
     as text, `SpeechToTextAnimationComponent`; "Private by Design": Fully Private, Models by Telegram, Compact
-    Languages; "Understood"). Then Live Text While Recording; On-Device Voice Transcription (kept beside the
-    designer's layout, which dropped it: the user, 2026-11-25).
+    Languages; "Understood"). Then Transcribe While Recording; the languages ("Supported Languages"); Delete All
+    Languages; and **Voice Message Transcription**, On Device or Cloud-based (the server's), in place of the On-Device
+    Voice Transcription switch (`SpeechRecognitionSettings.choosingVoiceMessageTranscription`). Cloud-based needs
+    Premium: without it the row has a lock and a tap shows privacy's "Premium Required" toast, whose Add opens Premium
+    (`.voiceToText`). The rows show what transcription does (`transcribesLocally`, the gate's value), so a value stored
+    off without Premium (the old switch could) shows Cloud-based checked, unlocked, until On Device is chosen. The
+    footer under it is ours: the mockup's is hidden behind the toast.
   - **Languages, one checkmark list** (`SpeechRecognitionSettings.tappingLanguage`, `choosingAutoDetect`,
     `choosingVariant`; `SpeechRecognitionSettingsTests` in `ChatInputDictationTests`): Auto-Detect, or
     the checked languages. Under Auto-Detect a language's tap chooses it alone; further taps check or uncheck; the
@@ -429,24 +436,26 @@ their expanded state each, unwatched), only made anew when next opened.
     this menu draws `icon` at the leading edge whatever `iconPosition` says). Checking a language downloads the line's
     newest file now, on any network, over an older one (`ensure(updatingOlder:)`, `downloadsAfterSelection`). A pause
     stops the fetch unless a dictation or a message waits for it (`SpeechModelRequest.pause`; it keeps its partial
-    data). Downloads started here keep running when the screen closes (`release`). Delete All Models stops every
+    data). Downloads started here keep running when the screen closes (`release`). Delete All Languages stops every
     download, kept ones and updates included, and fails the requests waiting for them (`SpeechModelLibrary.deleteAll`).
     Updates take only each line's newest record (`downloadUpdates`; the review of 2026-11-24: Uzbek's version 2 and 3
     replaced each other, 33 MB a swap).
   - **Variants** (the guide of 2026-11-24, §3.2; the user: "Follow the guide"; `SpeechModelVariants`,
     `SpeechModelVariantsTests`): a language a pack writes in several codes (Uzbek: `uz-Latn`, `uz-Cyrl`,
     `uz-Latin-Russian`; Arabic: `ar` and eleven dialects) opens a menu on its tap: the model's default first, then the
-    codes the system names (a script, a region), then the rest; no plain entry. Names: "Mixed" for Uzbek's Latin with
+    others by their names (the design of 2026-11-27: Arabic, then Algeria, Egypt, Gulf, Iraq, Levantine, Libya…;
+    `SpeechModelVariants.menu`); no plain entry. Names: "Mixed" for Uzbek's Latin with
     Russian words (the user's), else the system's ("Uzbek (Cyrillic)", "Arabic (Egypt)"), else the subtags as written
     ("Arabic (Levantine)"). The row's name is the variant in use ("Uzbek (Latin)"). The pick is stored
     (`SpeechRecognitionSettings.variants`) and used in dictation and messages; under Auto-Detect a pick only stores it;
     with Auto-Detect off it also checks the language, and the variant in use picked again on a checked language
     unchecks it (`choosingVariant`'s `inUse`).
-  - Delete All Models, when anything is downloaded or downloading.
+  - Delete All Languages ("Delete All Models" until 2026-11-27), when anything is downloaded or downloading (the
+    mockup shows it always).
 - **Labels and a pack's codes** (tinyasr 3, 2026-11-21): routes, candidates and tinylid speak labels ("uz"); a pack
   names its own codes, and the Uzbek pack has only its scripts (`uz-Latn`, `uz-Latin-Russian`, `uz-Cyrl`).
   `TinyASRStream` / `TinyASRFile` take labels and start tinyasr in the pack's codes (`TinyASRLanguageCodes.code`):
-  where a label has several, the variant picked in Speech to Text (`SpeechRecognitionSettings.variants`, the
+  where a label has several, the variant picked in Transcription (`SpeechRecognitionSettings.variants`, the
   dictation's and `MessageTranscriber.Configuration.preferredCodes`), else the model's default (`defaultCode`: the
   language's own code, "ar"; else its likely script by CLDR, "uz" → "uz-Latn", "sr" → "sr-Cyrl"; else the first). No
   keyboard counts (until 2026-11-24: Uzbek by keyboard, else Latin). Codes read back as labels (language events,
