@@ -101,6 +101,11 @@ final class NewsFeedListView: UIView {
     /// Each sampling tick of a flight, in the engine host layer's local time (the flight's clock), in place of an
     /// offset report: what follows the offset rides the flight's recording.
     var onFlightTick: ((CFTimeInterval) -> Void)?
+    /// The layer whose local time a flight's timeline and ticks are in (the engine's host): a recording of the flight
+    /// converts its begin time from it (`MotionBake.bake(_:clock:)`).
+    var flightClock: CALayer {
+        return self.coreList.scrollGestureHostView.layer
+    }
     /// The list runs its motion on the main thread (`.stepped`, the refresh pull: `newsFeedScrollsOnMainThread`) or as
     /// render-server flights. A change waits for a running flight's end: a mode is never switched under a flight.
     var scrollsOnMainThread = false {
@@ -170,7 +175,7 @@ final class NewsFeedListView: UIView {
             if self.coreList.isScrollFlightActive {
                 // CoreList reseeds its offset to the flight's sample before this tick; the flight's own clock is the
                 // engine host layer's.
-                self.onFlightTick?(self.coreList.scrollGestureHostView.layer.convertTime(CACurrentMediaTime(), from: nil))
+                self.onFlightTick?(self.flightClock.convertTime(CACurrentMediaTime(), from: nil))
             } else {
                 self.onScrollOffsetChanged?(self.reportedOffset(), .immediate)
             }
@@ -290,6 +295,11 @@ final class NewsFeedListView: UIView {
                     continue
                 }
                 copy.delegate = nil
+                // A committed animation's begin time is the row layer's time; one not yet committed (0) resolves at
+                // the same commit on the glow's.
+                if copy.beginTime != 0.0 {
+                    copy.beginTime = glowLayer.convertTime(animation.beginTime, from: rowLayer)
+                }
                 glowLayer.add(copy, forKey: Self.freshGlowSlideKeyPrefix + key)
             }
         }
@@ -555,9 +565,10 @@ final class NewsFeedListView: UIView {
                 continue
             }
             let delay = max(0.0, start.time + NewsCascade.delay(position: max(0, index - start.firstIndex)) - now)
-            content.layer.add(NewsSpring.appear.makeAnimation(keyPath: "opacity", from: 0.0 as NSNumber, to: 1.0 as NSNumber, delay: delay), forKey: "newsCascadeAlpha")
+            // A loaded row is in the list, so its layer converts to the list's clock.
+            content.layer.add(NewsSpring.appear.makeAnimation(keyPath: "opacity", from: 0.0 as NSNumber, to: 1.0 as NSNumber, delay: delay, on: content.layer), forKey: "newsCascadeAlpha")
             if !self.reduceMotion {
-                content.layer.add(NewsSpring.appear.makeAnimation(keyPath: "transform.translation.y", from: NewsCascade.offset as NSNumber, to: 0.0 as NSNumber, delay: delay), forKey: "newsCascadeOffset")
+                content.layer.add(NewsSpring.appear.makeAnimation(keyPath: "transform.translation.y", from: NewsCascade.offset as NSNumber, to: 0.0 as NSNumber, delay: delay, on: content.layer), forKey: "newsCascadeOffset")
             }
         }
     }

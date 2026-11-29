@@ -31,6 +31,8 @@ final class ProfileHeaderBake {
     private let staging: MotionBakeStaging
     /// The motion being recorded, whole: what `rebake` and `settle` read while only its head is installed.
     private var motion: MotionTimeline?
+    /// The layer whose local time the motion is on (`bake(_:clock:)`): the page's content host.
+    private let clock: MotionClock
     /// After every install (a bake, a brake, a re-bake), in its transaction: the gifts' drops, recorded by the same pass
     /// into their own recording, install theirs with it (the gifts' baked motion, 2026-11-18).
     var onInstall: ((MotionRecording) -> Void)?
@@ -38,8 +40,13 @@ final class ProfileHeaderBake {
     /// parked where it ends. Before the pass applies.
     var onRemove: ((_ isLeftToFinish: Bool) -> Void)?
 
-    init(staging: MotionBakeStaging = MotionBakeStaging(), pass: @escaping (ProfileMotionState, ProfileMotionWriter) -> Void) {
-        self.staging = staging
+    /// `staging`: by default on the clock of the motion being recorded.
+    init(staging: MotionBakeStaging? = nil, pass: @escaping (ProfileMotionState, ProfileMotionWriter) -> Void) {
+        let clock = MotionClock()
+        self.clock = clock
+        self.staging = staging ?? MotionBakeStaging(now: {
+            return clock.now()
+        })
         self.pass = pass
     }
 
@@ -56,7 +63,15 @@ final class ProfileHeaderBake {
     /// pass does not write stop playing). A timeline of one vertex is no motion: the pass applies at that state. A launch
     /// running past `MotionBakeStaging.horizon` records its head now and the whole timeline after this turn's commit, so
     /// the turn that starts the page's flight commits in time for its first frame.
-    func bake(_ timeline: MotionTimeline) {
+    ///
+    /// `clock`: the layer whose local time `timeline` is on (the page's content host, a flight's clock); nil for media
+    /// time. Every recorded layer gets the begin time in its own time (`MotionClock`).
+    func bake(_ timeline: MotionTimeline, clock: CALayer?) {
+        self.clock.layer = clock
+        self.bakeOnCurrentClock(timeline)
+    }
+
+    private func bakeOnCurrentClock(_ timeline: MotionTimeline) {
         self.motion = timeline
         let now = self.staging.stage(timeline, tail: { [weak self] in
             self?.record(timeline)
@@ -69,19 +84,19 @@ final class ProfileHeaderBake {
             self.removeRecording(applyingAt: ProfileMotionState(channels: timeline.finalState))
             return
         }
-        let recording = MotionRecording(timeline: timeline)
+        let recording = MotionRecording(timeline: timeline, clock: self.clock.layer)
         for (index, vertex) in timeline.vertices.enumerated() {
             self.pass(ProfileMotionState(channels: vertex.channels), ProfileMotionWriter(.record(recording, vertex: index)))
         }
         self.install(recording)
     }
 
-    /// A brake: the bake cut to `braked` (its timeline truncated at the stop), recording only the vertices it does not
-    /// share with the running one.
-    func brake(to braked: MotionTimeline) {
+    /// A brake: the bake cut to `braked` (its timeline truncated at the stop, on `clock` as in `bake(_:clock:)`),
+    /// recording only the vertices it does not share with the running one.
+    func brake(to braked: MotionTimeline, clock: CALayer?) {
         self.staging.cancel()
-        guard let running = self.recording else {
-            self.bake(braked)
+        guard let running = self.recording, running.clock === clock else {
+            self.bake(braked, clock: clock)
             return
         }
         self.motion = braked
@@ -102,7 +117,7 @@ final class ProfileHeaderBake {
         guard self.isBaked, let timeline = self.motion else {
             return
         }
-        self.bake(timeline)
+        self.bakeOnCurrentClock(timeline)
     }
 
     /// The motion ended: where the bake ends too (a brake's cut, whose last frames the content still plays; a flight that

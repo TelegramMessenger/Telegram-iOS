@@ -7,7 +7,8 @@ import UIKit
 /// on the timeline's own vertices and explicit begin time (`.discrete` for `hidden`), so the render server plays them in
 /// phase with the content whatever the main thread does; every recorded key's model is parked at its final value. The
 /// recorder form of `MotionFollowerSet`, for a host whose poses come from one pass rather than one function per key
-/// (the profile page's header). Install once per timeline: a launch, a brake, a re-bake.
+/// (the profile page's header). Install once per timeline: a launch, a brake, a re-bake. The timeline's begin time is on
+/// `clock`'s time, and each recorded layer gets it in its own (`MotionClock`).
 public final class MotionRecording {
     private struct Key: Hashable {
         let layer: ObjectIdentifier
@@ -27,11 +28,14 @@ public final class MotionRecording {
     }
 
     public let timeline: MotionTimeline
+    /// The layer whose local time `timeline` is on (nil: media time), held weakly.
+    public private(set) weak var clock: CALayer?
     private var tracks: [Key: Track] = [:]
     private var order: [Key] = []
 
-    public init(timeline: MotionTimeline) {
+    public init(timeline: MotionTimeline, clock: CALayer?) {
         self.timeline = timeline
+        self.clock = clock
     }
 
     /// The layer's value for `keyPath` at vertex `index`. A key is installed only if it is recorded at every vertex.
@@ -62,6 +66,9 @@ public final class MotionRecording {
     /// were repeats, each boxed and then encoded at the commit (record only where the header changes, 2026-11-21).
     public func install() {
         let duration = timeline.duration
+        let clock = self.clock
+        // The begin time in each layer's own time, converted once per layer.
+        var beginTimes: [ObjectIdentifier: CFTimeInterval] = [:]
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         for key in order {
@@ -79,7 +86,14 @@ public final class MotionRecording {
                 animation.values = kept.map { values[$0]!.objectValue }
                 animation.keyTimes = kept.map { NSNumber(value: timeline.vertices[$0].t / duration) }
                 animation.duration = duration
-                animation.beginTime = timeline.beginTime
+                let beginTime: CFTimeInterval
+                if let converted = beginTimes[key.layer] {
+                    beginTime = converted
+                } else {
+                    beginTime = layer.convertTime(timeline.beginTime, from: clock)
+                    beginTimes[key.layer] = beginTime
+                }
+                animation.beginTime = beginTime
                 animation.preferHighRefreshRate()
                 layer.add(animation, forKey: animationKey)
             } else {
@@ -101,7 +115,7 @@ public final class MotionRecording {
     /// For a brake: a recording on `truncated` (this timeline cut by `MotionTimeline.truncated(at:)`) holding this one's
     /// values for every vertex the two share; the caller records the vertices that differ (the stop).
     public func truncated(to truncated: MotionTimeline) -> MotionRecording {
-        let cut = MotionRecording(timeline: truncated)
+        let cut = MotionRecording(timeline: truncated, clock: self.clock)
         let shared = zip(timeline.vertices, truncated.vertices).prefix { abs($0.t - $1.t) < 1e-9 && $0.channels == $1.channels }.count
         for key in order {
             guard let track = tracks[key], let layer = track.layer else { continue }

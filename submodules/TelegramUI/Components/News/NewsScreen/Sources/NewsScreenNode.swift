@@ -1359,7 +1359,7 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
             }
             for bake in [self.headerBake, self.dropBake] {
                 if let bake, bake.isBaked {
-                    bake.brake(to: timeline)
+                    bake.brake(to: timeline, clock: list.flightClock)
                 }
             }
         }
@@ -1883,7 +1883,7 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
             self.flightTriedWithFirstRow = timeline != nil
             if let timeline {
                 for bake in bakes {
-                    bake.bake(timeline)
+                    bake.bake(timeline, clock: list.flightClock)
                 }
             } else {
                 // Row 0 is not loaded: the whole flight is past the header, which holds its folded pose.

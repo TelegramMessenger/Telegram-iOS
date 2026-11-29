@@ -69,7 +69,9 @@ public final class MotionFollowerSet {
         followers.append(Follower(layer: layer, keyPath: keyPath, value: value))
     }
 
-    public func install(_ timeline: MotionTimeline) {
+    /// `clock`: the layer whose local time `timeline` is on (nil: media time); each follower's layer gets the begin
+    /// time in its own (`MotionClock`).
+    public func install(_ timeline: MotionTimeline, clock: CALayer?) {
         guard timeline.duration > 0 else {
             apply(state: timeline.finalState)
             return
@@ -83,7 +85,7 @@ public final class MotionFollowerSet {
                 animation.values = timeline.vertices.map { follower.value($0.channels).objectValue }
                 animation.keyTimes = keyTimes
                 animation.duration = timeline.duration
-                animation.beginTime = timeline.beginTime
+                animation.beginTime = layer.convertTime(timeline.beginTime, from: clock)
                 animation.preferHighRefreshRate()
                 layer.setValue(follower.value(timeline.finalState).objectValue, forKeyPath: follower.keyPath)
                 layer.add(animation, forKey: Self.key(for: follower.keyPath))

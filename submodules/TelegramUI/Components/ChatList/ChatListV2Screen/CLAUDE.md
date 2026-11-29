@@ -53,6 +53,11 @@ Code outside the screens reaches either one through `ChatListController` (Accoun
   update: their change lays every row out again (`ChatListV2RowRefresh`, the old list's `forceAllUpdated`); a new input
   of `chatListNodeItems` that the entries do not carry joins them. State the rows read from the interaction while they
   lay out (the inline forum) is laid out by the page at once instead (next rule).
+- **What a row's content takes for itself, the row does not select** (`ListViewItemCoreListSelectionRecognizer`, as
+  ListView never heard those touches): a touch on a control in the row (the unread forum topic, a `HighlightTrackingButtonNode`;
+  a web app's Open) is the control's, and a lift on the avatar waits for its single tap (the stories) and selects only
+  if it fails. Selecting at the lift regardless opened the chat under the stories and the forum under its topic
+  (2026-11-28).
 - **Rows take the left and right insets each on its own side** (`ChatListV2PageData.updateSideInsets`), as ListView
   passes them: iPhone Duo's side strip is on one side only (`docs/iphone-duo-layout.md`), and the larger inset on both
   sides narrowed the rows by the strip's width again on the other side.

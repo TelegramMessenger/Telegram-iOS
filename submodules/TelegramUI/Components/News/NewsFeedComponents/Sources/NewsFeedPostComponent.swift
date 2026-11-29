@@ -295,6 +295,8 @@ public final class NewsFeedPostComponent: Component {
         private let createdAt = CACurrentMediaTime()
         private var freshBlockView: NewsFreshBlockView?
         private var lensRevealTime: Double?
+        /// The lens and the return's appear begin at a time on the list's clock, so they wait for the row to be in it.
+        private let inWindowAnimations = NewsInWindowAnimations()
         private var highlightTimer: SwiftSignalKit.Timer?
         private var isHighlighted = false
         /// In a window and the app in the foreground: only then does the time need checking.
@@ -936,9 +938,9 @@ public final class NewsFeedPostComponent: Component {
         private func playReturnAppear(appearTime: Double, rises: Bool) {
             let delay = max(0.0, appearTime + NewsFeedbackTiming.appearDelay - CACurrentMediaTime())
             let spring = NewsSpring.appear
-            self.layer.add(spring.makeAnimation(keyPath: "opacity", from: 0.0 as NSNumber, to: 1.0 as NSNumber, delay: delay), forKey: "newsReturnAlpha")
+            self.layer.add(spring.makeAnimation(keyPath: "opacity", from: 0.0 as NSNumber, to: 1.0 as NSNumber, delay: delay, on: self.layer), forKey: "newsReturnAlpha")
             if rises {
-                let rise = spring.makeAnimation(keyPath: "position.y", from: 12.0 as NSNumber, to: 0.0 as NSNumber, delay: delay)
+                let rise = spring.makeAnimation(keyPath: "position.y", from: 12.0 as NSNumber, to: 0.0 as NSNumber, delay: delay, on: self.layer)
                 rise.isAdditive = true
                 self.layer.add(rise, forKey: "newsReturnRise")
             }
@@ -960,6 +962,11 @@ public final class NewsFeedPostComponent: Component {
             // The control owns the highlight's alpha (pressed, and the swipe surface), as in the chat list.
             let transition: ContainedViewLayoutTransition = highlighted || !animated ? .immediate : .animated(duration: 0.4, curve: .easeInOut)
             self.revealView.updateRevealOptionsHighlightedBackgroundNode(self.revealView.highlightView, isHighlighted: highlighted, transition: transition, aboveNodes: [])
+        }
+
+        override public func didMoveToWindow() {
+            super.didMoveToWindow()
+            self.inWindowAnimations.viewDidMoveToWindow(self)
         }
 
         override public func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
@@ -2032,7 +2039,13 @@ public final class NewsFeedPostComponent: Component {
                 if self.lensRevealTime != fresh.revealTime {
                     self.lensRevealTime = fresh.revealTime
                     if NewsFreshBlock.runsLens(createdAt: self.createdAt, segment: fresh) {
-                        self.playLens(segment: fresh, scales: !component.reduceMotion)
+                        let scales = !component.reduceMotion
+                        self.inWindowAnimations.run(in: self, until: fresh.revealTime + NewsFreshBlock.lensWindow) { [weak self] in
+                            guard let self, self.lensRevealTime == fresh.revealTime else {
+                                return
+                            }
+                            self.playLens(segment: fresh, scales: scales)
+                        }
                     }
                 }
             } else {
@@ -2044,7 +2057,10 @@ public final class NewsFeedPostComponent: Component {
             self.separatorLayer.isHidden = component.fresh?.isLast == true || component.isPreview
             self.updateFading(component.fading, animated: !isFirstUpdate)
             if isFirstUpdate, let appearTime = component.appearTime, NewsFeedbackTiming.playsAppear(appearTime: appearTime, now: CACurrentMediaTime()) {
-                self.playReturnAppear(appearTime: appearTime, rises: !component.reduceMotion)
+                let rises = !component.reduceMotion
+                self.inWindowAnimations.run(in: self, until: appearTime + NewsFeedbackTiming.appearWindow) { [weak self] in
+                    self?.playReturnAppear(appearTime: appearTime, rises: rises)
+                }
             }
             return rowSize
         }
@@ -2069,8 +2085,7 @@ public final class NewsFeedPostComponent: Component {
                 animation.values = values
                 animation.duration = NewsFreshBlock.lensSettle
                 animation.calculationMode = .linear
-                animation.beginTime = CACurrentMediaTime() + delay
-                animation.fillMode = .backwards
+                animation.newsBegin(after: delay, on: layer)
                 animation.isRemovedOnCompletion = true
                 return animation
             }

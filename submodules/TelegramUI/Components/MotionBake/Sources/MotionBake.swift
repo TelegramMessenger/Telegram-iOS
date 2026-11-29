@@ -5,9 +5,10 @@ import CoreList
 /// A layer subtree recorded onto a scroll motion (`ProfileHeaderBake`'s shape; it began as chat list v2's header recording,
 /// its design section 9). The host's pass runs once per vertex of a flight's timeline in `.record` mode and the subtree is
 /// captured (`MotionBakeLayerRecorder`); the poses play as keyframe animations on the flight's vertices and begin time, in
-/// phase with the content on the render server whatever the main thread does. The timeline gets a vertex where the
-/// content crosses a kink of the pose, so the linear keyframes stay on it. A flight whose whole path gives the pass one
-/// input records nothing.
+/// phase with the content on the render server whatever the main thread does. The begin time is on the content's clock
+/// (a CoreList flight's is its scroll host layer's), which each `bake` names, and every recorded layer gets it in its
+/// own time. The timeline gets a vertex where the content crosses a kink of the pose, so the linear keyframes stay on
+/// it. A flight whose whole path gives the pass one input records nothing.
 public final class MotionBake {
     public enum PassMode {
         /// Write the header at the offset (a drag, a layout, a motion's end).
@@ -51,6 +52,8 @@ public final class MotionBake {
     private let staging: MotionBakeStaging
     /// The motion being recorded, whole: what `rebake`, `tick` and `settle` read while only its head is installed.
     private var motion: MotionTimeline?
+    /// The layer whose local time the motion is on (`bake(_:clock:)`).
+    private let clock: MotionClock
 
     /// The last recording's keyframes (kinks included, a run of equal inputs by its ends), passes run, wall time and the main thread's own CPU time (the
     /// budget's measure: wall time also counts whatever else the machine runs).
@@ -59,8 +62,13 @@ public final class MotionBake {
     /// installing the animations.
     public private(set) var lastCostBreakdown: (pass: Double, capture: Double, install: Double)?
 
-    public init(roots: @escaping () -> [CALayer], captures: Captures = [], inputKey: @escaping (CGFloat) -> CGFloat, kinks: @escaping () -> [CGFloat], excludedSubtrees: @escaping () -> [CALayer] = { [] }, staging: MotionBakeStaging = MotionBakeStaging(), pass: @escaping (CGFloat, PassMode) -> Bool) {
-        self.staging = staging
+    /// `staging`: by default on the clock of the motion being recorded.
+    public init(roots: @escaping () -> [CALayer], captures: Captures = [], inputKey: @escaping (CGFloat) -> CGFloat, kinks: @escaping () -> [CGFloat], excludedSubtrees: @escaping () -> [CALayer] = { [] }, staging: MotionBakeStaging? = nil, pass: @escaping (CGFloat, PassMode) -> Bool) {
+        let clock = MotionClock()
+        self.clock = clock
+        self.staging = staging ?? MotionBakeStaging(now: {
+            return clock.now()
+        })
         self.roots = roots
         self.captures = captures
         self.inputKey = inputKey
@@ -81,7 +89,15 @@ public final class MotionBake {
     /// Records the header over `timeline` (reference offsets in channel 0) in place of any earlier recording. A launch
     /// running past `MotionBakeStaging.horizon` records its head now and the whole timeline after this turn's commit, so
     /// the turn that starts the content's flight commits in time for its first frame.
-    public func bake(_ timeline: MotionTimeline) {
+    ///
+    /// `clock`: the layer whose local time `timeline` is on, as `tick(at:)`'s times are (a CoreList flight's:
+    /// `CoreListView.scrollGestureHostView`'s layer); nil for media time, as in `CALayer.convertTime(_:from:)`.
+    public func bake(_ timeline: MotionTimeline, clock: CALayer?) {
+        self.clock.layer = clock
+        self.bakeOnCurrentClock(timeline)
+    }
+
+    private func bakeOnCurrentClock(_ timeline: MotionTimeline) {
         self.motion = timeline
         let now = self.staging.stage(timeline, tail: { [weak self] in
             self?.record(timeline)
@@ -148,9 +164,10 @@ public final class MotionBake {
         self.lastCost = (vertices.count, passes, (CACurrentMediaTime() - start) * 1000.0, cpuMilliseconds)
     }
 
-    /// A touch braked the flight: the braked timeline recorded in place of the running one.
-    public func brake(to braked: MotionTimeline) {
-        self.bake(braked)
+    /// A touch braked the flight: the braked timeline (on `clock`, as `bake(_:clock:)`) recorded in place of the running
+    /// one.
+    public func brake(to braked: MotionTimeline, clock: CALayer?) {
+        self.bake(braked, clock: clock)
     }
 
     /// The pass's functions changed (a layout, the header's content): the running timeline recorded again.
@@ -158,7 +175,7 @@ public final class MotionBake {
         guard self.isBaked, let timeline = self.motion else {
             return
         }
-        self.bake(timeline)
+        self.bakeOnCurrentClock(timeline)
     }
 
     /// A tick of the running recording: the pass's events at the timeline's state.
@@ -209,7 +226,7 @@ public final class MotionBake {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         self.recording?.remove()
-        recording.install()
+        recording.install(clock: self.clock.layer)
         CATransaction.commit()
         self.recording = recording
     }

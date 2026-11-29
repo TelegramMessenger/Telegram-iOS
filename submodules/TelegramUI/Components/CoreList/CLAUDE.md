@@ -126,14 +126,15 @@ of the engine's host layer.
   `.motion`. `HostDragMappingTests`.
 - **Timelines and followers** (`MotionTimeline`, `MotionFollowerSet`, `ScrollFlight.timeline`, `onFlightBraked`): a
   follower is a layer key path as a function of a timeline's channels; `install` bakes it into one `.linear`
-  keyframe animation on the timeline's own vertices and explicit begin time and parks the model at the final state
+  keyframe animation on the timeline's own vertices and explicit begin time (given to each layer in its own time from
+  the timeline's clock, `install(_:clock:)`: `MotionClock` below) and parks the model at the final state
   (install once per launch, brake or splice, never per tick; `apply(state:)` is the per-frame form). An interactive
   catch publishes the braked flight (`onFlightBraked`, same begin time) BEFORE `onFlightChanged(nil)`, so followers
   stop with the content; programmatic halts publish none. `MotionTimelineTests`, `MotionFollowerTests`.
   `MotionRecording` is the recorder form, for a host whose poses come from one pass rather than one function per key
   (the profile's header): the host runs its pass once per vertex, recording `(layer, keyPath, value)`; `install` puts
   one `.linear` keyframe animation per key that changes (`.discrete` for `hidden`) on the timeline's vertices and begin
-  time under the followers' keys, and parks every key's model at its final value; `truncated(to:)` keeps the shared
+  time (from the recording's `clock`, in each layer's own time) under the followers' keys, and parks every key's model at its final value; `truncated(to:)` keeps the shared
   vertices' values for a brake. `MotionRecordingTests`.
 - **One flight over two engines** (`ScrollFlightLink(leader:trailer:)`, `boundary`): a leader deceleration toward
   `boundary`, with the trailer at rest on its min edge (`.keyframe`, scrollable, finite edges), is baked once in the
@@ -421,7 +422,7 @@ For TelegramUI's `CoreListChatHistoryBackend` and the News feeds:
 - `addContentMotionMirror(_:)` (`ContentMotionMirror.swift`; `PhysicsScrollEngine` only, false otherwise): the content
   host's layer repeats on registered mirror layers every model write of its `bounds.origin.y` and every
   `bounds.origin.y` animation added or removed (a drag's writes, a flight, its brake and re-emit, a pass's viewport
-  track), without their completions, so a view outside the list rides the content's motion; it places its own content
+  track), without their completions and with an explicit begin time in each mirror's own time, so a view outside the list rides the content's motion; it places its own content
   at `contentFrame(of:)`, a row's frame in the content's coordinates. A survivor's own slide in a pass (its additive
   `position.y` track, while the offset jumps) is the row's, not the content's: a view that must follow a row copies it
   from the row's layer (the inline results panel's glass does). A follower placed from per-frame callbacks trails a render-server flight by
@@ -788,6 +789,11 @@ clock); `TestScrollEngine` has no render server.
   `convertTime(CACurrentMediaTime(), from: nil)`, never raw media time, so model and CA agree under Slow
   Animations; per-row sampling skews cross-property guarantees. Physics flights use layer-local time too
   (`localNow()`).
+- **A begin time played on another layer is converted to that layer's time** (`MotionClock`). A flight's timeline is
+  on its engine host's clock; `MotionFollowerSet.install(_:clock:)`, `MotionRecording(timeline:clock:)`, `MotionBake`,
+  `ProfileHeaderBake` and the content motion mirror give each layer they animate the begin time in its own time
+  (`target.convertTime(time, from: clock)`), which differs under any superlayer's `speed`, `timeOffset` or
+  `beginTime`. Core Animation clamps a time before a layer's own start to 0, so such tests take real times (now).
 - Layer properties hold settled endpoints during animation; analytic queries go to `ListAnimationModel`.
 - **`beginTime` stays IMPLICIT, so the commit resolves it**, on the clock of everything a host writes; one
   runloop turn shares one origin. The model's phase rides `CoreListAnimation.startTime` (an off-tree layer

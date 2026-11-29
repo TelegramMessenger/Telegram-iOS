@@ -561,6 +561,33 @@ design's ad after the second post, built from the first post with a photo, and r
   Ad (`reportAdMessage`, its options in `AdsReportScreen`): the chat's ad menu without Remove Ads. Reported, or its ads
   hidden, it leaves the feed for the screen's lifetime (`removeAd`).
 
+## An animation's begin time is its layer's (2026-11-29)
+
+A `beginTime` is in the time of the layer the animation is added to, which is media time only while no superlayer has
+a `speed`, `timeOffset` or `beginTime` of its own. A delayed animation begins at
+`layer.convertTime(CACurrentMediaTime(), from: nil) + delay` (`CAAnimation.newsBegin(after:on:)`, which
+`NewsSpring.makeAnimation(…delay:on:)` uses), as with Display's `CALayer.animate(…delay:)`.
+
+- **Absolute moments convert the moment itself.** The fresh glow's envelope, drift and breathing each use
+  `convertTime(revealTime, from: nil)` on their own layer.
+- **Copies convert from the source layer.** The glow's slide, copied from its row, uses `convertTime(_:from: rowLayer)`
+  for a begin time that is already committed.
+- **Never write raw time.** No `CACurrentMediaTime()` or stored media time goes into a `beginTime`. Without a delay,
+  leave it at 0 and the commit resolves it on the layer's clock.
+- **Convert only once the layer is in its window.** The conversion walks the superlayers, and a row's first update
+  runs before CoreList adds the row to the list (it measures it first).
+  - The lens, an Undo's return and the feedback panel's appear wait for the view's `didMoveToWindow`
+    (`NewsInWindowAnimations`, in the same pass). A view that joins later than the appear's own window (0.3 s) is
+    treated like a row made then: it stays still.
+  - The cascade (loaded rows) and the glow (in the list's mirror) are already in the window when they start.
+- **Clocks that only compare times stay on media time**: the island's springs, the refresh, the settled report, and
+  the fresh block's alpha, which begins at the commit.
+- **Delays are not scaled for Slow Animations.** `NewsSpring` runs at real speed, unlike Display's springs.
+- **The header's recordings name the flight's clock.** A flight's timeline and its ticks are in the list's scroll host
+  layer's time (`NewsFeedListView.flightClock`). `MotionBake.bake(_:clock:)` and `brake(to:clock:)` take that layer,
+  and each recorded layer gets the begin time in its own time (`convertTime(_:from: clock)`). The default staging
+  judges a launch on that clock too.
+
 ## Read metrics, recommendations and feed events
 
 TelegramCore's layer-234 telemetry (`MessageReadMetricsTracker`, `FeedEventReporter`, `TelegramEngine.Feed.reportEvent`)
