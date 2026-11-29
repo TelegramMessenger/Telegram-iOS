@@ -71,9 +71,21 @@ public final class InstantVideoRadialStatusNode: ASDisplayNode, ASGestureRecogni
 
     private var particles: [ContentParticle] = []
 
+    // The progress arc is a shape layer animated by Core Animation, so playback does not redraw the node's contents
+    // (a bitmap the size of the whole video) on every frame. The contents only carry the dimming, the play icon, the
+    // seek track, the seek handle and the sparks, which change on pause, seek and other state changes.
+    private let progressLayer: CAShapeLayer
+    private static let progressAnimationKey = "progress"
+    // While playing: the progress at `beginTime` (in CACurrentMediaTime) and how long it takes from there to reach 1.0.
+    private var progressAnimationState: (from: CGFloat, beginTime: Double, duration: Double)?
+
+    // The progress when not animating, and the start value of the running animation when animating.
     private var effectiveProgress: CGFloat = 0.0 {
         didSet {
-            self.setNeedsDisplay()
+            self.updateProgressLayerValue()
+            if self.contentsDependOnProgress {
+                self.setNeedsDisplay()
+            }
         }
     }
     
@@ -83,8 +95,14 @@ public final class InstantVideoRadialStatusNode: ASDisplayNode, ASGestureRecogni
     private var dimmed = false
     private var effectiveDimProgress: CGFloat = 0.0 {
         didSet {
+            self.updateProgressLayerGeometry()
             self.setNeedsDisplay()
         }
+    }
+
+    // The seek handle is drawn at the progress position, and only while dimmed (paused or seeking).
+    private var contentsDependOnProgress: Bool {
+        return self.hasSeek && !self.effectiveDimProgress.isZero
     }
     
     private var effectivePlayProgress: CGFloat = 0.0 {
@@ -144,6 +162,13 @@ public final class InstantVideoRadialStatusNode: ASDisplayNode, ASGestureRecogni
         self.hasSeek = hasSeek
         self.sparks = sparks
         
+        self.progressLayer = CAShapeLayer()
+        self.progressLayer.fillColor = UIColor.clear.cgColor
+        self.progressLayer.strokeColor = color.cgColor
+        self.progressLayer.lineCap = .round
+        self.progressLayer.strokeStart = 0.0
+        self.progressLayer.strokeEnd = sparks ? 1.0 : 0.0
+
         super.init()
         
         self.isOpaque = false
@@ -172,6 +197,9 @@ public final class InstantVideoRadialStatusNode: ASDisplayNode, ASGestureRecogni
     override public func didLoad() {
         super.didLoad()
         
+        self.layer.addSublayer(self.progressLayer)
+        self.updateProgressLayerGeometry()
+
         guard self.hasSeek else {
             return
         }
@@ -185,6 +213,101 @@ public final class InstantVideoRadialStatusNode: ASDisplayNode, ASGestureRecogni
         self.view.addGestureRecognizer(panGestureRecognizer)
     }
     
+    override public func layout() {
+        super.layout()
+
+        self.updateProgressLayerGeometry()
+    }
+
+    // Mirrors the arc geometry `draw` used before the arc moved to `progressLayer`.
+    private func updateProgressLayerGeometry() {
+        let bounds = self.bounds
+
+        var lineWidth: CGFloat = 4.0
+        if self.hasSeek {
+            lineWidth += 1.0 * self.effectiveDimProgress
+        }
+        var pathDiameter = bounds.size.width - lineWidth - 8.0
+        if self.hasSeek {
+            pathDiameter -= (18.0 * 2.0) * self.effectiveDimProgress
+        }
+        pathDiameter = max(0.0, pathDiameter)
+
+        // A full circle from the top, clockwise: strokeEnd (or strokeStart for sparks) is the progress.
+        let center = CGPoint(x: bounds.size.width / 2.0, y: bounds.size.height / 2.0)
+        let path = UIBezierPath(arcCenter: center, radius: pathDiameter / 2.0, startAngle: -CGFloat.pi / 2.0, endAngle: CGFloat.pi * 3.0 / 2.0, clockwise: true)
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        // `bounds` may have a non-zero origin (the owner sets it to a frame), so the layer takes `bounds` as its frame.
+        self.progressLayer.frame = bounds
+        self.progressLayer.lineWidth = lineWidth
+        self.progressLayer.path = path.cgPath
+        CATransaction.commit()
+    }
+
+    private func updateProgressLayerValue() {
+        let progress = max(0.0, min(1.0, self.effectiveProgress))
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if self.sparks {
+            // Sparks draw what is left: from the progress position on to the top.
+            self.progressLayer.strokeStart = progress
+            self.progressLayer.strokeEnd = 1.0
+        } else {
+            self.progressLayer.strokeStart = 0.0
+            self.progressLayer.strokeEnd = progress
+        }
+        CATransaction.commit()
+    }
+
+    // The progress as it is on screen now, also while the layer animates it.
+    private func currentProgress() -> CGFloat {
+        guard let state = self.progressAnimationState else {
+            return self.effectiveProgress
+        }
+        if state.duration <= 0.0 {
+            return 1.0
+        }
+        let fraction = CGFloat(max(0.0, min(1.0, (CACurrentMediaTime() - state.beginTime) / state.duration)))
+        return state.from + (1.0 - state.from) * fraction
+    }
+
+    private func setStaticProgress(_ progress: CGFloat) {
+        self.progressAnimationState = nil
+        self.progressLayer.removeAnimation(forKey: InstantVideoRadialStatusNode.progressAnimationKey)
+        self.effectiveProgress = progress
+    }
+
+    private func animateProgress(from: CGFloat, beginTime: Double, duration: Double) {
+        let from = max(0.0, min(1.0, from))
+
+        // The player reports status ~10 times a second while playing. Keep the running animation while it already
+        // shows the same clock, so that steady playback does not touch the layer at all.
+        if let current = self.progressAnimationState, self.progressLayer.animation(forKey: InstantVideoRadialStatusNode.progressAnimationKey) != nil {
+            let now = CACurrentMediaTime()
+            let currentValue = self.currentProgress()
+            let newValue: CGFloat = duration <= 0.0 ? 1.0 : from + (1.0 - from) * CGFloat(max(0.0, min(1.0, (now - beginTime) / duration)))
+            if abs((current.beginTime + current.duration) - (beginTime + duration)) < 0.05 && abs(currentValue - newValue) < 0.002 {
+                return
+            }
+        }
+
+        self.progressAnimationState = (from, beginTime, duration)
+        self.effectiveProgress = from
+
+        let animation = CABasicAnimation(keyPath: self.sparks ? "strokeStart" : "strokeEnd")
+        animation.fromValue = from as NSNumber
+        animation.toValue = 1.0 as NSNumber
+        animation.duration = max(0.001, duration)
+        animation.beginTime = self.progressLayer.convertTime(beginTime, from: nil)
+        animation.timingFunction = CAMediaTimingFunction(name: .linear)
+        animation.fillMode = .both
+        animation.isRemovedOnCompletion = false
+        self.progressLayer.add(animation, forKey: InstantVideoRadialStatusNode.progressAnimationKey)
+    }
+
     override public func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         if gestureRecognizer === self.tapGestureRecognizer || gestureRecognizer === self.panGestureRecognizer {
             let center = CGPoint(x: self.bounds.width / 2.0, y: self.bounds.height / 2.0)
@@ -208,7 +331,7 @@ public final class InstantVideoRadialStatusNode: ASDisplayNode, ASGestureRecogni
 //        let center = CGPoint(x: bounds.midX, y: bounds.midY)
 //        let radius: CGFloat = (bounds.size.width - lineWidth - 4.0 * 2.0) * 0.5
         
-        let endAngle: CGFloat = -CGFloat.pi / 2.0 + 2.0 * CGFloat.pi * self.effectiveProgress
+        let endAngle: CGFloat = -CGFloat.pi / 2.0 + 2.0 * CGFloat.pi * self.currentProgress()
         
         let v = CGPoint(x: sin(endAngle), y: -cos(endAngle))
 //        let c = CGPoint(x: -v.y * radius + center.x, y: v.x * radius + center.y)
@@ -349,7 +472,7 @@ public final class InstantVideoRadialStatusNode: ASDisplayNode, ASGestureRecogni
     }
     
     override public func drawParameters(forAsyncLayer layer: _ASDisplayLayer) -> NSObjectProtocol? {
-        return InstantVideoRadialStatusNodeParameters(color: self.color, progress: self.effectiveProgress, dimProgress: self.effectiveDimProgress, playProgress: self.effectivePlayProgress, blinkProgress: self.effectiveBlinkProgress, hasSeek: self.hasSeek, sparks: self.sparks, particles: self.particles)
+        return InstantVideoRadialStatusNodeParameters(color: self.color, progress: self.currentProgress(), dimProgress: self.effectiveDimProgress, playProgress: self.effectivePlayProgress, blinkProgress: self.effectiveBlinkProgress, hasSeek: self.hasSeek, sparks: self.sparks, particles: self.particles)
     }
     
     @objc public override class func draw(_ bounds: CGRect, withParameters parameters: Any?, isCancelled: () -> Bool, isRasterizing: Bool) {
@@ -446,11 +569,7 @@ public final class InstantVideoRadialStatusNode: ASDisplayNode, ASGestureRecogni
                 }
             }
                 
-            context.setStrokeColor(parameters.color.cgColor)
-            let path = UIBezierPath(arcCenter: CGPoint(x: bounds.size.width / 2.0, y: bounds.size.height / 2.0), radius: pathDiameter / 2.0, startAngle: startAngle, endAngle: endAngle, clockwise:true)
-            path.lineWidth = lineWidth
-            path.lineCapStyle = .round
-            path.stroke()
+            // The progress arc itself is `progressLayer`.
             
             if parameters.hasSeek {
                 let handleSide = 16.0 * min(1.0, (parameters.dimProgress * 2.0))
@@ -526,43 +645,23 @@ public final class InstantVideoRadialStatusNode: ASDisplayNode, ASGestureRecogni
         }
         
         if self.seeking, let progress = self.seekingProgress {
-            self.pop_removeAnimation(forKey: "progress")
-            self.effectiveProgress = progress
+            self.setStaticProgress(progress)
         } else if let (timestamp, duration, baseRate) = timestampAndDuration, let statusValue = self.statusValue {
             let progress = CGFloat(timestamp / duration)
             
             if progress.isNaN || !progress.isFinite {
-                self.pop_removeAnimation(forKey: "progress")
-                self.effectiveProgress = 0.0
+                self.setStaticProgress(0.0)
             } else if statusValue.status != .playing || statusValue.generationTimestamp.isZero {
-                self.pop_removeAnimation(forKey: "progress")
-                self.effectiveProgress = progress
+                self.setStaticProgress(progress)
             } else {
-                self.pop_removeAnimation(forKey: "progress")
-                
-                let animation = POPBasicAnimation()
-                animation.property = POPAnimatableProperty.property(withName: "progress", initializer: { property in
-                    property?.readBlock = { node, values in
-                        values?.pointee = (node as! InstantVideoRadialStatusNode).effectiveProgress
-                    }
-                    property?.writeBlock = { node, values in
-                        (node as! InstantVideoRadialStatusNode).effectiveProgress = values!.pointee
-                    }
-                    property?.threshold = 0.01
-                }) as? POPAnimatableProperty
-                animation.fromValue = progress as NSNumber
-                animation.toValue = 1.0 as NSNumber
-                animation.timingFunction = CAMediaTimingFunction(name: CAMediaTimingFunctionName.linear)
-                animation.duration = max(0.0, duration - timestamp) / baseRate
-                animation.beginTime = statusValue.generationTimestamp
-                self.pop_add(animation, forKey: "progress")
+                // Same clock as the POP animation this replaces: linear from `progress` at `generationTimestamp` to 1.0.
+                self.animateProgress(from: progress, beginTime: statusValue.generationTimestamp, duration: max(0.0, duration - timestamp) / baseRate)
             }
         } else {
             self.pop_removeAnimation(forKey: "dimProgress")
             self.effectiveDimProgress = 0.0
             
-            self.pop_removeAnimation(forKey: "progress")
-            self.effectiveProgress = 0.0
+            self.setStaticProgress(0.0)
         }
     }
 }
