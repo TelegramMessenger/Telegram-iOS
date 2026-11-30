@@ -28,6 +28,9 @@ protocol ProfilePageMotionSurface: AnyObject {
     var isDragging: Bool { get }
     /// The content layer's time now (`contentView.layer.convertTime(CACurrentMediaTime(), from: nil)`).
     func layerNow() -> CFTimeInterval
+    /// The layer whose local time the page's flights and `layerNow()` are in (the engine's content host); nil for media
+    /// time. The header's recording gives each layer it plays on the begin time in that layer's own time.
+    var clockLayer: CALayer? { get }
 }
 
 /// The page's motion baked into the header (plan 3, ProfileScreen/CLAUDE.md "The header baked on the page's motion"): what
@@ -172,7 +175,7 @@ final class ProfilePageMotion {
             #if DEBUG
             let bakeStart = CACurrentMediaTime()
             #endif
-            self.headerBake.bake(timeline)
+            self.headerBake.bake(timeline, clock: self.surface.clockLayer)
             #if DEBUG
             if ProfilePageMotion.debugLogsBakes {
                 NSLog("PROFILE-BAKE vertices=%ld duration=%.3f ms=%.2f drops_ms=%.2f", timeline.vertices.count, timeline.duration, (CACurrentMediaTime() - bakeStart) * 1000.0, self.debugExtraMilliseconds?() ?? 0.0)
@@ -228,7 +231,7 @@ final class ProfilePageMotion {
         self.flightWasBraked = true
         self.flight = braked
         let expandTimeline = self.bakedExpand ?? MotionTimeline.constant(self.expand.value, beginTime: braked.timeline.beginTime)
-        self.headerBake.brake(to: MotionTimeline.combine([braked.timeline, expandTimeline]))
+        self.headerBake.brake(to: MotionTimeline.combine([braked.timeline, expandTimeline]), clock: self.surface.clockLayer)
     }
 
     /// The photo's spring started, was re-aimed or was set: re-baked on it (under a finger the drag applies per frame).

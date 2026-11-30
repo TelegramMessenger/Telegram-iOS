@@ -160,6 +160,8 @@ public final class NewsPostFeedbackPanelComponent: Component {
         private let confirmationText = ComponentView<Empty>()
         private var component: NewsPostFeedbackPanelComponent?
         private var isFadedOut = false
+        /// The appear begins at a time on the list's clock, so it waits for the panel to be in it.
+        private let inWindowAnimations = NewsInWindowAnimations()
 
         override init(frame: CGRect) {
             super.init(frame: frame)
@@ -183,6 +185,11 @@ public final class NewsPostFeedbackPanelComponent: Component {
 
         required init?(coder: NSCoder) {
             preconditionFailure()
+        }
+
+        override public func didMoveToWindow() {
+            super.didMoveToWindow()
+            self.inWindowAnimations.viewDidMoveToWindow(self)
         }
 
         func update(component: NewsPostFeedbackPanelComponent, availableSize: CGSize, transition: ComponentTransition) -> CGSize {
@@ -382,7 +389,10 @@ public final class NewsPostFeedbackPanelComponent: Component {
             self.askingView.accessibilityElementsHidden = isDone
             self.doneView.accessibilityElementsHidden = !isDone
             if previous == nil, let appearTime = component.appearTime, NewsFeedbackTiming.playsAppear(appearTime: appearTime, now: CACurrentMediaTime()) {
-                self.playAppear(appearTime: appearTime, scales: !component.reduceMotion)
+                let scales = !component.reduceMotion
+                self.inWindowAnimations.run(in: self, until: appearTime + NewsFeedbackTiming.appearWindow) { [weak self] in
+                    self?.playAppear(appearTime: appearTime, scales: scales)
+                }
             }
             self.updateFading(component.fading, animated: previous != nil)
             return CGSize(width: availableSize.width, height: cardHeight + 16.0)
@@ -393,15 +403,15 @@ public final class NewsPostFeedbackPanelComponent: Component {
         private func playAppear(appearTime: Double, scales: Bool) {
             let delay = max(0.0, appearTime + NewsFeedbackTiming.appearDelay - CACurrentMediaTime())
             let lens = NewsSpring.lens
-            self.cardView.layer.add(lens.makeAnimation(keyPath: "opacity", from: 0.0 as NSNumber, to: 1.0 as NSNumber, delay: delay), forKey: "newsFeedbackAppearAlpha")
+            self.cardView.layer.add(lens.makeAnimation(keyPath: "opacity", from: 0.0 as NSNumber, to: 1.0 as NSNumber, delay: delay, on: self.cardView.layer), forKey: "newsFeedbackAppearAlpha")
             if scales {
-                self.cardView.layer.add(lens.makeAnimation(keyPath: "transform.scale", from: 0.94 as NSNumber, to: 1.0 as NSNumber, delay: delay), forKey: "newsFeedbackAppearScale")
+                self.cardView.layer.add(lens.makeAnimation(keyPath: "transform.scale", from: 0.94 as NSNumber, to: 1.0 as NSNumber, delay: delay, on: self.cardView.layer), forKey: "newsFeedbackAppearScale")
             }
             // The lens's bounce would take a blur below zero: the blur settles on the same duration without it.
             if let filter = CALayer.blur() {
                 filter.setValue(0.0 as NSNumber, forKey: "inputRadius")
                 self.askingView.layer.filters = [filter]
-                let blur = NewsSpring(duration: 0.5, bounce: 0.0).makeAnimation(keyPath: "filters.gaussianBlur.inputRadius", from: 6.0 as NSNumber, to: 0.0 as NSNumber, delay: delay)
+                let blur = NewsSpring(duration: 0.5, bounce: 0.0).makeAnimation(keyPath: "filters.gaussianBlur.inputRadius", from: 6.0 as NSNumber, to: 0.0 as NSNumber, delay: delay, on: self.askingView.layer)
                 blur.delegate = NewsFeedbackBlurCleanup(layer: self.askingView.layer)
                 self.askingView.layer.add(blur, forKey: "newsFeedbackAppearBlur")
             }

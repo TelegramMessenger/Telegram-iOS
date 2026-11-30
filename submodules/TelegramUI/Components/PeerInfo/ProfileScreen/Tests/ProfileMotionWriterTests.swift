@@ -6,7 +6,7 @@ import UIKit
 /// (a bake), or runs only the pass's events (a tick during a baked motion).
 final class ProfileMotionWriterTests: XCTestCase {
     private func recording(vertices: Int = 2) -> MotionRecording {
-        MotionRecording(timeline: MotionTimeline(beginTime: 10.0, vertices: (0 ..< vertices).map { MotionTimeline.Vertex(t: Double($0) * 0.1, channels: [CGFloat($0)]) }))
+        MotionRecording(timeline: MotionTimeline(beginTime: 10.0, vertices: (0 ..< vertices).map { MotionTimeline.Vertex(t: Double($0) * 0.1, channels: [CGFloat($0)]) }), clock: nil)
     }
 
     func testApplyWritesTheViews() {

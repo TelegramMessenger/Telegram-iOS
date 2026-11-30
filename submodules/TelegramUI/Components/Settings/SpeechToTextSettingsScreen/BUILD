@@ -38,6 +38,7 @@ swift_library(
         "//submodules/TelegramUI/Components/ChatTextInputMediaRecordingButton",
         "//submodules/TelegramUI/Components/Chat/ChatInputDictation",
         "//submodules/TelegramUI/Components/Chat/ChatInputDictationEngine",
+        "//submodules/UndoUI",
     ],
     visibility = [
         "//visibility:public",

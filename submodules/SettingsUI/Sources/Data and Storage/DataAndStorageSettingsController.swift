@@ -113,7 +113,8 @@ private enum DataAndStorageEntry: ItemListNodeEntry {
 
     case otherHeader(PresentationTheme, String)
     case shareSheet(PresentationTheme, String)
-    /// Speech to Text (the user, 2026-11-24: moved here from Language), with a NEW badge.
+    /// Transcription ("Speech to Text", then "Dictation", before 2026-11-27; the user, 2026-11-24: moved here from
+    /// Language), with a NEW badge.
     case speechToText(String, String)
     case saveEditedPhotos(PresentationTheme, String, Bool)
     case pauseMusicOnRecording(PresentationTheme, String, Bool)

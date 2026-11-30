@@ -101,6 +101,11 @@ final class NewsFeedListView: UIView {
     /// Each sampling tick of a flight, in the engine host layer's local time (the flight's clock), in place of an
     /// offset report: what follows the offset rides the flight's recording.
     var onFlightTick: ((CFTimeInterval) -> Void)?
+    /// The layer whose local time a flight's timeline and ticks are in (the engine's host): a recording of the flight
+    /// converts its begin time from it (`MotionBake.bake(_:clock:)`).
+    var flightClock: CALayer {
+        return self.coreList.scrollGestureHostView.layer
+    }
     /// The list runs its motion on the main thread (`.stepped`, the refresh pull: `newsFeedScrollsOnMainThread`) or as
     /// render-server flights. A change waits for a running flight's end: a mode is never switched under a flight.
     var scrollsOnMainThread = false {
@@ -170,7 +175,7 @@ final class NewsFeedListView: UIView {
             if self.coreList.isScrollFlightActive {
                 // CoreList reseeds its offset to the flight's sample before this tick; the flight's own clock is the
                 // engine host layer's.
-                self.onFlightTick?(self.coreList.scrollGestureHostView.layer.convertTime(CACurrentMediaTime(), from: nil))
+                self.onFlightTick?(self.flightClock.convertTime(CACurrentMediaTime(), from: nil))
             } else {
                 self.onScrollOffsetChanged?(self.reportedOffset(), .immediate)
             }
@@ -217,6 +222,10 @@ final class NewsFeedListView: UIView {
 
     required init?(coder: NSCoder) {
         preconditionFailure()
+    }
+
+    deinit {
+        self.viewportFollowLink?.invalidate()
     }
 
     func update(size: CGSize, insets: UIEdgeInsets, items: [CoreListComponentItem], scrollTo: CoreListScrollTarget?, anchorMode: CoreListAnchorMode, animatesInsertions: Bool = true, transition: CoreListTransition) {
@@ -290,6 +299,11 @@ final class NewsFeedListView: UIView {
                     continue
                 }
                 copy.delegate = nil
+                // A committed animation's begin time is the row layer's time; one not yet committed (0) resolves at
+                // the same commit on the glow's.
+                if copy.beginTime != 0.0 {
+                    copy.beginTime = glowLayer.convertTime(animation.beginTime, from: rowLayer)
+                }
                 glowLayer.add(copy, forKey: Self.freshGlowSlideKeyPrefix + key)
             }
         }
@@ -298,12 +312,43 @@ final class NewsFeedListView: UIView {
     private var settledReportGeneration = 0
     /// When the pending check of where the list rests runs (`newsSettledReportDeadline`).
     private var pendingSettledReportDeadline: CFTimeInterval?
+    /// A scroll pass's travel (to the top, to a row), followed frame by frame (`followViewportAnimation`).
+    private var viewportFollowLink: SharedDisplayLinkDriver.Link?
+    private var viewportFollowDeadline: CFTimeInterval?
 
     /// The offset an immediate report tells whoever follows the list: where it is, or where it rests while a pass's
     /// viewport animation still carries it there (`newsFeedReportsSettledOffset`): the header, animating to that on the
     /// pass's own spring, would otherwise be put back at the animation's start.
     private func reportedOffset() -> ScrollOffset {
-        return self.scrollOffset(settled: newsFeedReportsSettledOffset(viewportAnimationOffset: self.coreList.viewportAnimationOffset, isFlightActive: self.coreList.isScrollFlightActive))
+        return self.scrollOffset(settled: newsFeedReportsSettledOffset(viewportAnimationOffset: self.coreList.viewportAnimationOffset, isFlightActive: self.coreList.isScrollFlightActive, followsViewportAnimation: self.viewportFollowLink != nil))
+    }
+
+    /// Whoever follows the offset (the header's search fold, the pills, the floating avatars' stick line) follows a
+    /// scroll pass's travel frame by frame, where the rows are drawn, as ListView reported its animated scrolls: on the
+    /// pass's own spring the header ran its unfold from the first frame, while its pose changes only over the last
+    /// `blockHeight` of the travel, so the search opened over rows still on their way (a scroll to the top from a row
+    /// or more down). Until the travel is over or `duration` and a frame's grace have passed.
+    private func followViewportAnimation(duration: Double) {
+        self.viewportFollowDeadline = CACurrentMediaTime() + duration + 0.1
+        if self.viewportFollowLink == nil {
+            self.viewportFollowLink = SharedDisplayLinkDriver.shared.add(framesPerSecond: .max, { [weak self] _ in
+                self?.viewportFollowTick()
+            })
+        }
+    }
+
+    private func viewportFollowTick() {
+        let isOver = self.coreList.viewportAnimationOffset == 0.0 || CACurrentMediaTime() > (self.viewportFollowDeadline ?? 0.0)
+        if isOver {
+            self.stopFollowingViewportAnimation()
+        }
+        self.onScrollOffsetChanged?(self.reportedOffset(), .immediate)
+    }
+
+    private func stopFollowingViewportAnimation() {
+        self.viewportFollowLink?.invalidate()
+        self.viewportFollowLink = nil
+        self.viewportFollowDeadline = nil
     }
 
     /// Once a pass's animation is over, where the list really rests: a pass can land elsewhere than the settled
@@ -387,7 +432,7 @@ final class NewsFeedListView: UIView {
         }
     }
 
-    /// Whether `point` (in this view) is on a post row with swipe actions, for the pager's rule.
+    /// Whether `point` (in this view) is on a post row with swipe actions, for the tab bar's swipe's rule.
     func hasSwipeableRow(at point: CGPoint) -> Bool {
         for view in self.coreList.loadedItemViews {
             guard let row = self.postRow(view), row.hasSwipeActions else {
@@ -403,8 +448,8 @@ final class NewsFeedListView: UIView {
     /// Where the expanded rows' floating avatars stick: the header's bottom edge, which rises with the top row as the
     /// search block folds under it (`NewsHeaderView.currentBottom`), while the rows' own top inset stays the resting
     /// header's. `.followsFirstRow` (set per layout) has CoreList solve that edge itself, at rest and along a flight's
-    /// track; `.insets` with `setFloatingTopInset(_:)` each frame while the header follows something else (a pager
-    /// swipe's blend, the search).
+    /// track; `.insets` with `setFloatingTopInset(_:)` each frame while the header follows something else (the
+    /// search).
     func setFloatingDisplayTop(_ top: CoreListAttachmentDisplayTop) {
         self.coreList.updateAttachmentDisplayTop(top)
     }
@@ -417,7 +462,7 @@ final class NewsFeedListView: UIView {
     }
 
     /// Whether `point` (in this view) is on an expanded post's strip that scrolls sideways (its gallery), for the
-    /// pager's rule: the strip scrolls, the page does not swipe.
+    /// tab bar's swipe's rule: the strip scrolls, the screen does not swipe.
     func hasHorizontalScrollingRow(at point: CGPoint) -> Bool {
         for view in self.coreList.loadedItemViews {
             guard let row = self.postRow(view) else {
@@ -521,6 +566,7 @@ final class NewsFeedListView: UIView {
         self.onFlightBraked = nil
         self.onFlightTick = nil
         self.readMetrics = nil
+        self.stopFollowingViewportAnimation()
         self.isUserInteractionEnabled = false
     }
 
@@ -555,9 +601,10 @@ final class NewsFeedListView: UIView {
                 continue
             }
             let delay = max(0.0, start.time + NewsCascade.delay(position: max(0, index - start.firstIndex)) - now)
-            content.layer.add(NewsSpring.appear.makeAnimation(keyPath: "opacity", from: 0.0 as NSNumber, to: 1.0 as NSNumber, delay: delay), forKey: "newsCascadeAlpha")
+            // A loaded row is in the list, so its layer converts to the list's clock.
+            content.layer.add(NewsSpring.appear.makeAnimation(keyPath: "opacity", from: 0.0 as NSNumber, to: 1.0 as NSNumber, delay: delay, on: content.layer), forKey: "newsCascadeAlpha")
             if !self.reduceMotion {
-                content.layer.add(NewsSpring.appear.makeAnimation(keyPath: "transform.translation.y", from: NewsCascade.offset as NSNumber, to: 0.0 as NSNumber, delay: delay), forKey: "newsCascadeOffset")
+                content.layer.add(NewsSpring.appear.makeAnimation(keyPath: "transform.translation.y", from: NewsCascade.offset as NSNumber, to: 0.0 as NSNumber, delay: delay, on: content.layer), forKey: "newsCascadeOffset")
             }
         }
     }
@@ -657,6 +704,19 @@ final class NewsFeedListView: UIView {
         return result
     }
 
+    /// The identities of the rows at least half on screen (or filling half the viewport): what counts as seen.
+    var halfVisibleItemIdentities: [AnyHashable] {
+        let viewport = self.viewport
+        var result: [AnyHashable] = []
+        for row in self.visibleRowFrames() where row.index < self.items.count {
+            let shown = row.frame.intersection(viewport)
+            if !shown.isNull, shown.height >= min(row.frame.height, viewport.height) * 0.5 {
+                result.append(self.items[row.index].identity)
+            }
+        }
+        return result
+    }
+
     /// The post rows loaded now, for the read metrics.
     private func readMetricsRows() -> [NewsReadMetricsRow] {
         guard let range = self.coreList.loadedIndexRange else {
@@ -720,21 +780,27 @@ final class NewsFeedListView: UIView {
         self.withSynchronousRowLoading {
             self.coreList.applyChanges(scrollTo: CoreListScrollTarget(index: index, pointOffset: pointOffset), transition: transition)
         }
-        self.onScrollOffsetChanged?(self.scrollOffset(settled: true), transition)
+        if transition.isImmediate {
+            self.stopFollowingViewportAnimation()
+            self.onScrollOffsetChanged?(self.scrollOffset(settled: true), transition)
+        } else {
+            // From where the rows are drawn now, the travel's start, then every frame (`followViewportAnimation`).
+            self.followViewportAnimation(duration: transition.duration)
+            self.onScrollOffsetChanged?(self.reportedOffset(), .immediate)
+        }
         self.reportOffsetOnceSettled(after: transition)
         self.onProgrammaticScroll?()
         self.updateFreshGlows()
     }
 
     func scrollToTop() {
-        // The default spring: at 0.5 s CoreList and ComponentFlow emit the same system spring, so the header,
-        // which unfolds on the pass's transition, keeps pace. ComponentFlow has no UIKit smooth deceleration.
+        // The default spring; the header follows the travel frame by frame (`followViewportAnimation`).
         self.scroll(toIndex: 0, pointOffset: 0.0, transition: .spring(duration: 0.5))
     }
 }
 
 /// Any touch on a list is the user's input for its reads (reads.md §4): a tap resumes a parked read. It fails at the
-/// touch's start, so it holds nothing back from the rows, the scroll or the pager.
+/// touch's start, so it holds nothing back from the rows, the scroll or the tab bar's swipe.
 private final class NewsTouchInputRecognizer: UIGestureRecognizer {
     var touched: (() -> Void)?
 

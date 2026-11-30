@@ -1,6 +1,7 @@
 import Foundation
 import UIKit
 import UIKit.UIGestureRecognizerSubclass
+import AsyncDisplayKit
 import Display
 import CoreList
 
@@ -15,6 +16,14 @@ import CoreList
 ///
 /// Added to the list's `scrollGestureHostView`. It recognizes only at the lift and lets every recognizer recognize
 /// beside it, so it never holds the scroll pan (whose own delegate grants nothing; CoreList's guide, "the limbo gotcha").
+///
+/// What inside a row takes a touch for itself, ListView never saw select (its selection is its own `touches…`, through the
+/// responder chain), and neither does this: a control the touch lands on (a `UIControl`, or an `ASControlNode`, whose
+/// `touchesBegan` forwards nothing: a chat list row's unread forum topic, a web app's Open) takes the touch from the
+/// start (`controlOwnsTouch`); a single tap recognized inside the row (a chat list row's avatar, which opens its
+/// stories) cancelled ListView's touches as it recognized, so the lift's selection waits for it to fail
+/// (`shouldRequireFailureOf`) and runs in this recognizer's action, which UIKit does not send when the tap wins. Selecting
+/// in `touchesEnded`, as before, opened the chat under the stories and the forum under its topic.
 public final class ListViewItemCoreListSelectionRecognizer: UIGestureRecognizer, UIGestureRecognizerDelegate {
     private weak var list: CoreVirtualListView?
     private weak var touchedRow: ListViewItemCoreListView?
@@ -23,10 +32,14 @@ public final class ListViewItemCoreListSelectionRecognizer: UIGestureRecognizer,
     private weak var highlightedNode: ListViewItemNode?
     private var touchLocation: CGPoint?
     private var highlightTimer: Foundation.Timer?
+    /// The lift's row, until this recognizer is recognized (`performLift`): a tap inside the row that the lift waits for
+    /// may still win, and then nothing is selected.
+    private var pendingLift: (row: ListViewItemCoreListView, node: ListViewItemNode, taps: Bool)?
 
     public init(list: CoreVirtualListView) {
         self.list = list
         super.init(target: nil, action: nil)
+        self.addTarget(self, action: #selector(self.performLift))
         self.delegate = self
         self.cancelsTouchesInView = false
         self.delaysTouchesBegan = false
@@ -80,6 +93,11 @@ public final class ListViewItemCoreListSelectionRecognizer: UIGestureRecognizer,
             self.fail()
             return
         }
+        // A control in the row takes the touch: no highlight, no selection (ListView never heard such a touch).
+        if let hitView = touches.first?.view, ListViewItemCoreListSelectionRecognizer.controlOwnsTouch(hitView: hitView, row: row) {
+            self.fail()
+            return
+        }
         self.touchLocation = location
         self.touchedRow = row
         self.touchTaps = taps
@@ -123,11 +141,28 @@ public final class ListViewItemCoreListSelectionRecognizer: UIGestureRecognizer,
             self.highlightTouchedRow()
         }
         self.endTouch()
+        // Performed once UIKit recognizes this lift (`performLift`): a single tap inside the row the touch also reached
+        // (the avatar's stories) is waited for, and its win fails this recognizer instead.
+        self.pendingLift = (row, node, taps)
         self.state = .ended
-        if taps {
-            node.tapped()
+    }
+
+    @objc private func performLift() {
+        guard self.state == .ended else {
+            return
+        }
+        self.applyPendingLift()
+    }
+
+    private func applyPendingLift() {
+        guard let pending = self.pendingLift else {
+            return
+        }
+        self.pendingLift = nil
+        if pending.taps {
+            pending.node.tapped()
         } else {
-            self.select(row, node: node)
+            self.select(pending.row, node: pending.node)
         }
     }
 
@@ -158,6 +193,25 @@ public final class ListViewItemCoreListSelectionRecognizer: UIGestureRecognizer,
         self.highlightTouchedRow()
     }
 
+    /// A lift at `location` as `touchesEnded` leaves it, highlighted and waiting for UIKit to recognize it (tests: a
+    /// `UITouch` cannot be made); `_testPerformLift` is UIKit recognizing it, `reset()` a tap in the row winning.
+    func _testPendLift(at location: CGPoint) {
+        guard let list = self.list, let (row, taps) = self.touchTarget(at: location, in: list), let node = row.itemNode else {
+            return
+        }
+        self.touchLocation = location
+        self.touchedRow = row
+        if !taps {
+            self.highlightTouchedRow()
+        }
+        self.endTouch()
+        self.pendingLift = (row, node, taps)
+    }
+
+    func _testPerformLift() {
+        self.applyPendingLift()
+    }
+
     /// A lift's selection of `row` (tests: a `UITouch` cannot be made).
     func _testSelect(_ row: ListViewItemCoreListView) {
         if let node = row.itemNode {
@@ -174,11 +228,48 @@ public final class ListViewItemCoreListSelectionRecognizer: UIGestureRecognizer,
 
     override public func reset() {
         super.reset()
+        // A lift that was never performed: a tap inside the row won it. The highlight it set goes, as ListView's went
+        // with its cancelled touches.
+        if self.pendingLift != nil {
+            self.pendingLift = nil
+            self.clearHighlight(animated: true)
+        }
         self.endTouch()
     }
 
     public func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
         return true
+    }
+
+    public func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRequireFailureOf otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+        return self.waitsForFailure(of: otherGestureRecognizer)
+    }
+
+    /// Whether the lift waits for `other` to fail: a single tap, in a loaded row, that cancels the touches of its view as
+    /// it recognizes (as every tap recognizer does by default), which took ListView's selection with them. UIKit asks
+    /// only about the recognizers the touch reached.
+    func waitsForFailure(of other: UIGestureRecognizer) -> Bool {
+        guard other !== self, let tap = other as? UITapGestureRecognizer, tap.isEnabled, tap.numberOfTapsRequired == 1, tap.numberOfTouchesRequired == 1, tap.cancelsTouchesInView, let view = tap.view, let list = self.list else {
+            return false
+        }
+        return list.loadedItemViews.contains(where: { $0 !== view && view.isDescendant(of: $0) })
+    }
+
+    /// Whether the touch's view, or a view between it and `row`, is a control, which takes the touch from the row: a
+    /// `UIControl`, or a view of an `ASControlNode` (whose `touchesBegan` returns without forwarding, enabled or not).
+    static func controlOwnsTouch(hitView: UIView, row: UIView) -> Bool {
+        // Only the row's own views: a view laid over the row (outside it) is no part of it.
+        guard hitView !== row, hitView.isDescendant(of: row) else {
+            return false
+        }
+        var current: UIView? = hitView
+        while let view = current, view !== row {
+            if view is UIControl || view.asyncdisplaykit_node is ASControlNode {
+                return true
+            }
+            current = view.superview
+        }
+        return false
     }
 
     /// `ListViewImpl`'s threshold: a touch that moved more than 4 pt is not a tap.

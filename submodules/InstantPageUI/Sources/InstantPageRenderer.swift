@@ -2690,6 +2690,7 @@ final class InstantPageV2TableView: UIView, InstantPageItemView {
         self.scrollView.alwaysBounceHorizontal = false
         self.scrollView.alwaysBounceVertical = false
         self.scrollView.showsVerticalScrollIndicator = false
+        instantPageHideAutomaticEdgeEffects(self.scrollView)
         self.addSubview(self.scrollView)
         self.scrollView.addSubview(self.contentView)
 
@@ -3212,6 +3213,7 @@ final class InstantPageV2FormulaView: UIView, InstantPageItemView {
             scroll.alwaysBounceVertical = false
             scroll.contentInsetAdjustmentBehavior = .never
             scroll.disablesInteractiveTransitionGestureRecognizer = true
+            instantPageHideAutomaticEdgeEffects(scroll)
             self.addSubview(scroll)
 
             // Layers don't autoresize with their superview; host the image layer inside a UIView

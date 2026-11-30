@@ -10,6 +10,11 @@ import TelegramUIPreferences
 import ContextUI
 import SearchUI
 import ChatListHeaderComponent
+import UndoUI
+import Pasteboard
+import AdsInfoScreen
+import AdsReportScreen
+import NewsFeedComponents
 
 /// The News tab: For you and Added feeds under the chat list's header and search.
 public final class NewsScreen: ViewController {
@@ -36,8 +41,8 @@ public final class NewsScreen: ViewController {
         return self.displayNode as! NewsScreenNode
     }
 
-    /// The tab bar's swipe between tabs takes the horizontal swipes the pager between For you and Added leaves
-    /// (`NewsScreenNode.tabBarSwipeAllowedDirections`).
+    /// The tab bar's swipe between tabs takes the feeds' horizontal swipes, both ways, but a For you row's edge zones and
+    /// content with drags of its own (`NewsScreenNode.tabBarSwipeAllowedDirections`).
     override public func tabBarSwipeAllowedDirections(at point: CGPoint) -> InteractiveTransitionGestureRecognizerDirections {
         guard self.isNodeLoaded else {
             return []
@@ -104,8 +109,11 @@ public final class NewsScreen: ViewController {
         self.newsNode.requestDeactivateSearch = { [weak self] in
             self?.deactivateSearch(animated: true)
         }
-        self.newsNode.openPostMenu = { [weak self] contentView, gesture, menu in
-            self?.openPostMenu(contentView: contentView, gesture: gesture, menu: menu)
+        self.newsNode.openPostMenu = { [weak self] row, gesture, menu in
+            self?.openPostMenu(row: row, gesture: gesture, menu: menu)
+        }
+        self.newsNode.openAdMenu = { [weak self] source, menu in
+            self?.openAdMenu(source: source, menu: menu)
         }
         // Capped: the tab bar waits on `ready` with no limit of its own, and a cache read queued behind a long database
         // write must not hold the tap.
@@ -123,6 +131,8 @@ public final class NewsScreen: ViewController {
 
     /// In the window (between viewDidAppear and viewDidDisappear).
     private var isAppeared = false
+    /// The post's or ad's context menu while it is open: its card's selection closes it to share or translate.
+    private weak var currentPostMenu: ContextController?
     /// The node was told it appeared (`didAppear`), and is told once it disappears.
     private var nodeAppeared = false
 
@@ -195,48 +205,231 @@ public final class NewsScreen: ViewController {
         self.context.sharedContext.mainWindow?.presentInGlobalOverlay(contextController)
     }
 
-    /// A post row's context menu: For you's votes, Show in Chat and Forward.
-    private func openPostMenu(contentView: ContextExtractedContentContainingView, gesture: ContextGesture, menu: NewsPostMenu) {
+    /// A post row's context menu (the design of 2026-11-27): For you's Interesting and Not Interested side by side, then
+    /// Share; Added's, Share only. Over the post's preview: a compact row's channel chat at the post, an expanded row's
+    /// card.
+    private func openPostMenu(row: NewsFeedPostComponent.View, gesture: ContextGesture, menu: NewsPostMenu) {
         let strings = self.presentationData.strings
         var items: [ContextMenuItem] = []
         if menu.hasFeedbackActions {
-            // The two assets' names are swapped (ThumbsDown draws a thumb up, ThumbsUp a thumb down); the chat's
-            // transcription rating uses them the same way.
-            items.append(.action(ContextMenuActionItem(text: strings.News_Swipe_Interesting, icon: { theme in
-                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/ThumbsDown"), color: theme.contextMenu.primaryColor)
-            }, action: { _, f in
-                f(.default)
+            items.append(.custom(NewsVoteContextItem(interestingTitle: strings.News_Swipe_Interesting, notInterestedTitle: strings.News_Swipe_NotInterested, interesting: {
                 menu.interesting()
-            })))
-            items.append(.action(ContextMenuActionItem(text: strings.News_Swipe_NotInterested, icon: { theme in
-                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/ThumbsUp"), color: theme.contextMenu.primaryColor)
-            }, action: { _, f in
-                f(.default)
+            }, notInterested: {
                 // Feed2 Motion.afterMenu: the menu closes first.
                 Queue.mainQueue().after(0.25, {
                     menu.notInterested()
                 })
-            })))
+            }), false))
             items.append(.separator)
         }
-        items.append(.action(ContextMenuActionItem(text: strings.MediaPlayer_ContextMenu_ShowInChat, icon: { theme in
-            return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/GoToMessage"), color: theme.contextMenu.primaryColor)
-        }, action: { _, f in
-            f(.default)
-            Queue.mainQueue().after(0.25, {
-                menu.showInChat()
-            })
-        })))
-        items.append(.action(ContextMenuActionItem(text: strings.Conversation_ContextMenuForward, icon: { theme in
+        items.append(.action(ContextMenuActionItem(text: strings.Conversation_ContextMenuShare, icon: { theme in
             return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Forward"), color: theme.contextMenu.primaryColor)
         }, action: { _, f in
             f(.default)
             Queue.mainQueue().after(0.25, {
-                menu.forward()
+                menu.share()
             })
         })))
-        let contextController = makeContextController(presentationData: self.presentationData, source: .extracted(NewsPostContextExtractedContentSource(contentView: contentView)), items: .single(ContextController.Items(content: .list(items))), recognizer: nil, gesture: gesture)
+
+        let navigationController = self.navigationController as? NavigationController
+        let source: ContextContentSource
+        let previewChatController: ChatController?
+        let previewCardController: NewsPostPreviewController?
+        var dismissPreviewingImpl: ((Bool) -> (() -> Void))?
+        switch menu.preview {
+        case let .chat(peer, messageId):
+            // The chat list's preview of a search result: the chat at the message, read nothing until opened.
+            let chatController = self.context.sharedContext.makeChatController(context: self.context, chatLocation: .peer(id: peer.id), subject: .message(id: .id(messageId), highlight: nil, timecode: nil, setupReply: false), botStart: nil, mode: .standard(.previewing), params: nil)
+            chatController.customNavigationController = navigationController
+            chatController.canReadHistory.set(false)
+            chatController.dismissPreviewing = { animateIn in
+                return dismissPreviewingImpl?(animateIn) ?? {}
+            }
+            previewChatController = chatController
+            previewCardController = nil
+            source = .controller(NewsPostPreviewContentSource(controller: chatController, sourceView: row, navigationController: navigationController, passthroughTouches: true))
+        case let .card(component):
+            previewChatController = nil
+            let cardController = NewsPostPreviewController(component: component, maxHeight: self.previewCardMaxHeight(menuHeight: menu.hasFeedbackActions ? 144.0 : 50.0))
+            if let cardRead = menu.cardRead {
+                cardController.onScroll = { geometry in
+                    cardRead.update(geometry)
+                }
+                cardController.onUserActivity = {
+                    cardRead.userActivity()
+                }
+            }
+            previewCardController = cardController
+            // The card takes touches: it scrolls, and its text can be selected.
+            source = .controller(NewsPostPreviewContentSource(controller: cardController, sourceView: row, navigationController: navigationController, passthroughTouches: true))
+        }
+        let contextController = makeContextController(presentationData: self.presentationData, source: source, items: .single(ContextController.Items(content: .list(items))), recognizer: nil, gesture: gesture)
+        self.currentPostMenu = contextController
+        // The row's press handed its avatar over for the press; no lifted content comes back to end it. The card's read
+        // ends: the list reads its rows again, and the card, still animating out, reports nothing more.
+        contextController.dismissed = { [weak row, weak previewCardController] in
+            previewCardController?.onScroll = nil
+            previewCardController?.onUserActivity = nil
+            menu.cardRead?.update(nil)
+            row?.contextMenuEnded()
+        }
+        dismissPreviewingImpl = { [weak self, weak contextController] animateIn in
+            guard let self, let contextController else {
+                return {}
+            }
+            if animateIn {
+                // The preview tapped: the chat opens from it, and reads as any chat opened does.
+                menu.openedFromPreview()
+                previewChatController?.canReadHistory.set(true)
+                contextController.statusBar.statusBarStyle = .Ignore
+                contextController.animateDismissalIfNeeded()
+                self.present(contextController, in: .window(.root))
+                return {
+                    contextController.dismissNow()
+                }
+            } else {
+                contextController.dismiss()
+            }
+            return {}
+        }
         self.presentInGlobalOverlay(contextController)
+    }
+
+    /// A sponsored post's menu (the design of 2026-11-27): Sponsor Info, then Copy, About This Ad and Report Ad, the
+    /// chat's ad menu without Remove Ads. From the row, over the ad's card; from its "Ad ⋮", by the badge.
+    private func openAdMenu(source menuSource: NewsFeedAdActions.MenuSource, menu: NewsAdMenu) {
+        guard let attribute = menu.ad.attribute else {
+            return
+        }
+        let context = self.context
+        let presentationData = self.presentationData
+        let strings = presentationData.strings
+        let ad = menu.ad
+        var items: [ContextMenuItem] = []
+        if attribute.sponsorInfo != nil || attribute.additionalInfo != nil {
+            items.append(.action(ContextMenuActionItem(text: strings.Chat_ContextMenu_AdSponsorInfo, icon: { theme in
+                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Channels"), color: theme.contextMenu.primaryColor)
+            }, action: { [weak self] c, _ in
+                var subItems: [ContextMenuItem] = []
+                subItems.append(.action(ContextMenuActionItem(text: strings.Common_Back, icon: { theme in
+                    return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Back"), color: theme.contextMenu.primaryColor)
+                }, iconPosition: .left, action: { c, _ in
+                    c?.popItems()
+                })))
+                subItems.append(.separator)
+                for info in [attribute.sponsorInfo, attribute.additionalInfo].compactMap({ $0 }) {
+                    subItems.append(.action(ContextMenuActionItem(text: info, textLayout: .multiline, textFont: .custom(font: Font.regular(floor(presentationData.listsFontSize.baseDisplaySize * 0.8)), height: nil, verticalOffset: nil), icon: { _ in
+                        return nil
+                    }, action: { c, _ in
+                        c?.dismiss(completion: {
+                            UIPasteboard.general.string = info
+                            self?.presentToast(.copy(text: strings.Chat_ContextMenu_AdSponsorInfoCopied))
+                        })
+                    })))
+                }
+                c?.pushItems(items: .single(ContextController.Items(content: .list(subItems))))
+            })))
+            items.append(.separator)
+        }
+        if !ad.message.text.isEmpty {
+            items.append(.action(ContextMenuActionItem(text: strings.Conversation_ContextMenuCopy, icon: { theme in
+                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Copy"), color: theme.contextMenu.primaryColor)
+            }, action: { [weak self] _, f in
+                f(.default)
+                storeMessageTextInPasteboard(ad.message.text, entities: ad.message.textEntitiesAttribute?.entities)
+                Queue.mainQueue().after(0.2, {
+                    self?.presentToast(.copy(text: strings.Conversation_MessageCopied))
+                })
+            })))
+        }
+        items.append(.action(ContextMenuActionItem(text: strings.Chat_ContextMenu_AboutAd, icon: { theme in
+            return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Info"), color: theme.contextMenu.primaryColor)
+        }, action: { [weak self] _, f in
+            f(.dismissWithoutContent)
+            let controller = AdsInfoScreen(context: context, mode: .feed, message: ad.message)
+            controller.removeAd = { _ in
+                menu.remove()
+            }
+            (self?.navigationController as? NavigationController)?.pushViewController(controller)
+        })))
+        if attribute.canReport {
+            items.append(.action(ContextMenuActionItem(text: strings.Chat_ContextMenu_ReportAd, icon: { theme in
+                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Restrict"), color: theme.contextMenu.primaryColor)
+            }, action: { [weak self] _, f in
+                f(.default)
+                if ad.isDebugFixture {
+                    // No server knows the fixture's ad: it is taken as reported.
+                    menu.remove()
+                    self?.presentToast(.info(title: nil, text: strings.ReportAd_Reported, timeout: nil, customUndoText: nil))
+                    return
+                }
+                let _ = (context.engine.messages.reportAdMessage(opaqueId: attribute.opaqueId, option: nil)
+                |> deliverOnMainQueue).start(next: { [weak self] result in
+                    switch result {
+                    case let .options(title, options):
+                        (self?.navigationController as? NavigationController)?.pushViewController(AdsReportScreen(context: context, opaqueId: attribute.opaqueId, title: title, options: options, completed: {
+                            menu.remove()
+                        }))
+                    case .reported, .adsHidden:
+                        menu.remove()
+                    }
+                })
+            })))
+        }
+
+        let source: ContextContentSource
+        let gesture: ContextGesture?
+        let row: NewsFeedPostComponent.View?
+        switch menuSource {
+        case let .row(rowView, rowGesture):
+            row = rowView
+            gesture = rowGesture
+            source = .controller(NewsPostPreviewContentSource(controller: NewsPostPreviewController(component: menu.card, maxHeight: self.previewCardMaxHeight(menuHeight: 50.0 * CGFloat(items.count))), sourceView: rowView, navigationController: self.navigationController as? NavigationController, passthroughTouches: true))
+        case let .badge(view):
+            row = nil
+            gesture = nil
+            source = .reference(NewsAdBadgeReferenceContentSource(sourceView: view))
+        }
+        let contextController = makeContextController(presentationData: presentationData, source: source, items: .single(ContextController.Items(content: .list(items))), recognizer: nil, gesture: gesture)
+        self.currentPostMenu = contextController
+        contextController.dismissed = { [weak row] in
+            row?.contextMenuEnded()
+        }
+        self.presentInGlobalOverlay(contextController)
+    }
+
+    /// Closes the post's or ad's menu, if one is open, then runs `f`: a card's selection shares and translates over
+    /// the feed, as a chat's does over the chat.
+    func dismissPostMenu(then f: @escaping () -> Void) {
+        if let menu = self.currentPostMenu {
+            self.currentPostMenu = nil
+            menu.dismiss(completion: f)
+        } else {
+            f()
+        }
+    }
+
+    /// How tall a preview card may be above a menu about `menuHeight` tall: the context menu's room (the status bar and
+    /// 8 pt above, 7 pt to the menu, 10 pt and the home indicator below), so a long post scrolls in its card rather
+    /// than pushing its menu off the screen.
+    private func previewCardMaxHeight(menuHeight: CGFloat) -> CGFloat {
+        // The menu is laid out over the window, not this screen's layout (under the tab bar it has no top inset and the tab
+        // bar's bottom one): the card 8 pt under the window's safe area, as the design has it, 10 pt (the glass menu's
+        // spacing) to the menu, and the menu as far above the screen's foot as the context menu keeps it: 10 pt over the
+        // on-screen navigation's height (the window layout's bottom inset, 20 pt on a phone with a home indicator).
+        guard let window = self.view.window, let layout = self.currentlyAppliedLayout else {
+            return 460.0
+        }
+        let isLandscape = layout.size.width > layout.size.height
+        let top = window.safeAreaInsets.top + 8.0
+        let bottom = 10.0 + (layout.deviceMetrics.onScreenNavigationHeight(inLandscape: isLandscape, systemOnScreenNavigationHeight: nil) ?? 0.0)
+        return max(200.0, window.bounds.height - top - 10.0 - menuHeight - bottom)
+    }
+
+    private func presentToast(_ content: UndoOverlayContent) {
+        self.present(UndoOverlayController(presentationData: self.presentationData, content: content, elevatedLayout: false, action: { _ in
+            return false
+        }), in: .window(.root))
     }
 
     /// The "…" menu's items: Reload, Mark all as read, and the Compact / Expanded choice.
@@ -277,27 +470,6 @@ public final class NewsScreen: ViewController {
             })))
         }
         return items
-    }
-}
-
-/// A post row's menu lifts the row's content out of the list, over the blurred screen (as the chat list's does).
-private final class NewsPostContextExtractedContentSource: ContextExtractedContentSource {
-    let keepInPlace: Bool = false
-    let ignoreContentTouches: Bool = false
-    let blurBackground: Bool = true
-
-    private let contentView: ContextExtractedContentContainingView
-
-    init(contentView: ContextExtractedContentContainingView) {
-        self.contentView = contentView
-    }
-
-    func takeView() -> ContextControllerTakeViewInfo? {
-        return ContextControllerTakeViewInfo(containingItem: .view(self.contentView), contentAreaInScreenSpace: mainWindowScreenBounds)
-    }
-
-    func putBack() -> ContextControllerPutBackViewInfo? {
-        return ContextControllerPutBackViewInfo(contentAreaInScreenSpace: mainWindowScreenBounds)
     }
 }
 

@@ -67,6 +67,9 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
     private var linkHighlightingNode: LinkHighlightingNode?
     private var shimmeringNode: ShimmeringLinkNode?
     private var textSelectionNode: TextSelectionNode?
+    /// Where the selection's knobs are drawn: over `containerNode`, not in it. The container clips to the text, and a
+    /// knob's ball stands above the first line and below the last.
+    private var textSelectionKnobSurface: UIView?
     
     private var textHighlightingNodes: [LinkHighlightingNode] = []
     
@@ -688,6 +691,8 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
                     truncationType: .end,
                     constrainedSize: textConstrainedSize,
                     alignment: .natural,
+                    // The chat's own spacing but where the host sets one (the News feed's expanded post).
+                    lineSpacing: item.associatedData.textLineSpacing ?? 0.12,
                     cutout: nil,
                     insets: textInsets,
                     lineColor: messageTheme.accentControlColor,
@@ -911,6 +916,7 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
                                 let shouldUpdateLayout = textSelectionNode.frame.size != textFrame.size
                                 textSelectionNode.frame = textFrame
                                 textSelectionNode.highlightAreaNode.frame = textFrame
+                                strongSelf.updateTextSelectionKnobSurfaceFrame()
                                 if shouldUpdateLayout {
                                     textSelectionNode.updateLayout()
                                 }
@@ -1636,8 +1642,27 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
                     textSelectionNode?.highlightAreaNode.removeFromSupernode()
                     textSelectionNode?.removeFromSupernode()
                 })
+                self.removeTextSelectionKnobSurface()
             }
         }
+    }
+
+    /// Over the selection node, in this node's coordinates: the knobs are laid out in the selection node's.
+    private func updateTextSelectionKnobSurfaceFrame() {
+        guard let textSelectionKnobSurface = self.textSelectionKnobSurface, let textSelectionNode = self.textSelectionNode else {
+            return
+        }
+        textSelectionKnobSurface.frame = self.containerNode.view.convert(textSelectionNode.frame, to: self.view)
+    }
+
+    private func removeTextSelectionKnobSurface() {
+        guard let textSelectionKnobSurface = self.textSelectionKnobSurface else {
+            return
+        }
+        self.textSelectionKnobSurface = nil
+        textSelectionKnobSurface.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.2, removeOnCompletion: false, completion: { [weak textSelectionKnobSurface] _ in
+            textSelectionKnobSurface?.removeFromSuperview()
+        })
     }
     
     override public func resignTextSelection() {
@@ -1657,6 +1682,9 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
                     knobColor = item.presentationData.theme.theme.chat.message.outgoing.textSelectionKnobColor
                 }
                 
+                let textSelectionKnobSurface = UIView()
+                textSelectionKnobSurface.isUserInteractionEnabled = false
+                self.textSelectionKnobSurface = textSelectionKnobSurface
                 let textSelectionNode = TextSelectionNode(theme: TextSelectionTheme(selection: selectionColor, knob: knobColor, isDark: item.presentationData.theme.theme.overallDarkAppearance), strings: item.presentationData.strings, textNodeOrView: .node(self.textNode.textNode), updateIsActive: { [weak self] value in
                     self?.updateIsTextSelectionActive?(value)
                 }, present: { [weak self] c, a in
@@ -1671,7 +1699,7 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
                     }
                 }, rootView: { [weak rootNode] in
                     return rootNode?.view
-                }, performAction: { [weak self] text, action in
+                }, externalKnobSurface: textSelectionKnobSurface, performAction: { [weak self] text, action in
                     guard let strongSelf = self, let item = strongSelf.item else {
                         return
                     }
@@ -1724,6 +1752,11 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
                 if item.associatedData.translateToLanguage != nil {
                     enableQuote = false
                 }
+                if item.associatedData.hostHandlesGestures {
+                    // A feed post's card: no chat to quote into, and a part of the text can be shared.
+                    enableQuote = false
+                    textSelectionNode.enableShareForPartialSelection = true
+                }
                 
                 textSelectionNode.enableQuote = enableQuote
                 textSelectionNode.enableTranslate = enableOtherActions
@@ -1734,6 +1767,9 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
                 self.containerNode.insertSubnode(textSelectionNode.highlightAreaNode, belowSubnode: self.textNode.textNode)
                 textSelectionNode.frame = self.textNode.textNode.frame
                 textSelectionNode.highlightAreaNode.frame = self.textNode.textNode.frame
+                // Above everything in this node, the container included.
+                self.view.addSubview(textSelectionKnobSurface)
+                self.updateTextSelectionKnobSurfaceFrame()
             }
         } else {
             if let textSelectionNode = self.textSelectionNode {
@@ -1744,6 +1780,7 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
                     textSelectionNode?.highlightAreaNode.removeFromSupernode()
                     textSelectionNode?.removeFromSupernode()
                 })
+                self.removeTextSelectionKnobSurface()
             }
             
             if self.displayContentsUnderSpoilers.value {

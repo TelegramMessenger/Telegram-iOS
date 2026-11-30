@@ -43,14 +43,14 @@ final class ContentMotionMirroringLayer: CALayer {
     /// The keys of the mirrored animations this layer holds, for a removal that names none (`removeAllAnimations`).
     private var mirroredKeys = Set<String>()
 
-    /// Starts `mirror` where the content is, with the animations it has now; a flight's explicit `beginTime` keeps the
-    /// copy in phase.
+    /// Starts `mirror` where the content is, with the animations it has now; a flight's explicit `beginTime`, in the
+    /// mirror's own time, keeps the copy in phase.
     func addMirror(_ mirror: CALayer) {
         self.mirrors.add(mirror)
         Self.write(self.bounds.origin.y, to: mirror)
         for key in self.animationKeys() ?? [] {
             if let animation = self.animation(forKey: key), Self.isMirrored(animation) {
-                mirror.add(Self.mirrorCopy(of: animation), forKey: key)
+                mirror.add(self.mirrorCopy(of: animation, for: mirror), forKey: key)
             }
         }
     }
@@ -79,9 +79,8 @@ final class ContentMotionMirroringLayer: CALayer {
             return
         }
         self.mirroredKeys.insert(key)
-        let copy = Self.mirrorCopy(of: animation)
         for mirror in self.mirrors.allObjects {
-            mirror.add(copy, forKey: key)
+            mirror.add(self.mirrorCopy(of: animation, for: mirror), forKey: key)
         }
     }
 
@@ -105,13 +104,19 @@ final class ContentMotionMirroringLayer: CALayer {
         self.mirroredKeys.removeAll()
     }
 
-    /// The animation without its completion: CoreList's completions are one-shot delegates, and a copy stopping before
-    /// the host's (a mirror removed mid-flight) would spend the host's, finalizing the flight early.
-    private static func mirrorCopy(of animation: CAAnimation) -> CAAnimation {
+    /// The animation for `mirror`, without its completion: CoreList's completions are one-shot delegates, and a copy
+    /// stopping before the host's (a mirror removed mid-flight) would spend the host's, finalizing the flight early. A
+    /// begin time it has (a flight's explicit one, or one a commit resolved) is this layer's time, and the mirror gets it
+    /// in its own, which differs under any superlayer's `speed`, `timeOffset` or `beginTime` (`MotionClock`); 0 resolves
+    /// at the commit on the mirror's clock, as on this one.
+    private func mirrorCopy(of animation: CAAnimation, for mirror: CALayer) -> CAAnimation {
         guard let copy = animation.copy() as? CAAnimation else {
             return animation
         }
         copy.delegate = nil
+        if copy.beginTime != 0.0 {
+            copy.beginTime = mirror.convertTime(animation.beginTime, from: self)
+        }
         return copy
     }
 

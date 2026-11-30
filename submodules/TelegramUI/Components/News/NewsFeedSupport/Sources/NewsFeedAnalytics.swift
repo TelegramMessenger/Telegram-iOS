@@ -57,6 +57,38 @@ public func newsReadMetricsEntries(rows: [NewsReadMetricsRow], viewport: CGRect,
     return result
 }
 
+/// A post read in its long press's card: the card scrolls over the whole post.
+public struct NewsPreviewRead: Equatable {
+    public let messageId: EngineMessage.Id
+    /// The post's laid-out height in the card.
+    public let contentHeight: CGFloat
+    /// The card's height: the read's viewport.
+    public let cardHeight: CGFloat
+    public let scrollOffset: CGFloat
+
+    public init(messageId: EngineMessage.Id, contentHeight: CGFloat, cardHeight: CGFloat, scrollOffset: CGFloat) {
+        self.messageId = messageId
+        self.contentHeight = contentHeight
+        self.cardHeight = cardHeight
+        self.scrollOffset = scrollOffset
+    }
+}
+
+/// The card's read: the post, whole (the card shows all of its text), seen from the scroll offset over the card's height.
+public func newsPreviewReadMetricsEntry(_ read: NewsPreviewRead, recommendation: EngineFeedRecommendation?) -> MessageReadMetricsTracker.VisibleMessageEntry {
+    let contentHeight = max(0.0, read.contentHeight)
+    let visibleTop = min(max(read.scrollOffset, 0.0), contentHeight)
+    let visibleBottom = max(visibleTop, min(read.scrollOffset + read.cardHeight, contentHeight))
+    return MessageReadMetricsTracker.VisibleMessageEntry(
+        messageId: read.messageId,
+        visibleTopPx: visibleTop,
+        visibleBottomPx: visibleBottom,
+        postHeightPx: contentHeight,
+        viewportHeightPx: read.cardHeight,
+        attribution: EngineFeedAttribution(recommendation: recommendation ?? EngineFeedRecommendation(messageId: read.messageId, id: nil, rank: 0), role: .whole)
+    )
+}
+
 /// The `open_media` kind of the media a message shows: its photo or file, or its link preview's. nil for a sticker.
 public func newsOpenMediaKind(_ message: EngineMessage) -> EngineFeedMediaKind? {
     for media in message.media {

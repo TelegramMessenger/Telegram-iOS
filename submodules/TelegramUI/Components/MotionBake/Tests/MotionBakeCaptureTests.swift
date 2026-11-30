@@ -56,7 +56,7 @@ final class MotionBakeCaptureTests: XCTestCase {
         let bake = self.bake(roots: [root], captures: [.cornerRadii], pass: { offset in
             root.setValue(offset < 25.0 ? small : large, forKey: "cornerRadii")
         })
-        bake.bake(self.timeline([0.0, 50.0]))
+        bake.bake(self.timeline([0.0, 50.0]), clock: nil)
         guard let animation = self.animation(root, "cornerRadii") else {
             return XCTFail("no cornerRadii animation")
         }
@@ -73,7 +73,7 @@ final class MotionBakeCaptureTests: XCTestCase {
         let bake = self.bake(roots: [root], captures: [.contents], pass: { offset in
             root.contents = offset < 25.0 ? first : second
         })
-        bake.bake(self.timeline([0.0, 50.0]))
+        bake.bake(self.timeline([0.0, 50.0]), clock: nil)
         guard let animation = self.animation(root, "contents") else {
             return XCTFail("no contents animation")
         }
@@ -94,7 +94,7 @@ final class MotionBakeCaptureTests: XCTestCase {
             root.contents = offset < 25.0 ? first : second
             root.position = CGPoint(x: 0.0, y: offset)
         })
-        bake.bake(self.timeline([0.0, 50.0]))
+        bake.bake(self.timeline([0.0, 50.0]), clock: nil)
         XCTAssertNotNil(self.animation(root, "position"), "non-vacuity: the recording ran")
         XCTAssertNil(self.animation(root, "cornerRadii"))
         XCTAssertNil(self.animation(root, "contents"))
@@ -107,7 +107,7 @@ final class MotionBakeCaptureTests: XCTestCase {
             root.setValue(radii, forKey: "cornerRadii")
             root.position = CGPoint(x: 0.0, y: offset)
         })
-        bake.bake(self.timeline([0.0, 50.0]))
+        bake.bake(self.timeline([0.0, 50.0]), clock: nil)
         XCTAssertNotNil(self.animation(root, "position"), "non-vacuity: the recording ran")
         XCTAssertNil(self.animation(root, "cornerRadii"))
     }
@@ -130,9 +130,31 @@ final class MotionBakeCaptureTests: XCTestCase {
             tree.mask.position = CGPoint(x: 0.0, y: offset)
             tree.maskChild.position = CGPoint(x: 0.0, y: -offset)
         })
-        bake.bake(self.timeline([0.0, 50.0]))
+        bake.bake(self.timeline([0.0, 50.0]), clock: nil)
         XCTAssertNotNil(self.animation(tree.mask, "position"))
         XCTAssertNotNil(self.animation(tree.maskChild, "position"))
+    }
+
+    func test_masksBeginInTheirOwnTime() {
+        // The header 500 s ahead of media time and the content's clock 1000 s: a launch now there is 500 s earlier in
+        // the header, its mask and the mask's own layers included (a mask's superlayer is the layer it masks).
+        let tree = self.maskedTree()
+        let headerParent = CALayer()
+        headerParent.timeOffset = 500.0
+        headerParent.addSublayer(tree.root)
+        let contentParent = CALayer()
+        contentParent.timeOffset = 1000.0
+        let clock = CALayer()
+        contentParent.addSublayer(clock)
+        let bake = self.bake(roots: [tree.root], captures: [.masks], pass: { offset in
+            tree.mask.position = CGPoint(x: 0.0, y: offset)
+            tree.maskChild.position = CGPoint(x: 0.0, y: -offset)
+        })
+        let media = CACurrentMediaTime()
+        let launch = clock.convertTime(media, from: nil)
+        bake.bake(MotionTimeline(beginTime: launch, vertices: self.timeline([0.0, 50.0]).vertices), clock: clock)
+        XCTAssertEqual(self.animation(tree.mask, "position")?.beginTime ?? 0.0, media + 500.0, accuracy: 1e-6)
+        XCTAssertEqual(self.animation(tree.maskChild, "position")?.beginTime ?? 0.0, media + 500.0, accuracy: 1e-6)
     }
 
     func test_masksAreNotWalkedByDefault() {
@@ -142,7 +164,7 @@ final class MotionBakeCaptureTests: XCTestCase {
             tree.mask.position = CGPoint(x: 0.0, y: offset)
             tree.maskChild.position = CGPoint(x: 0.0, y: -offset)
         })
-        bake.bake(self.timeline([0.0, 50.0]))
+        bake.bake(self.timeline([0.0, 50.0]), clock: nil)
         XCTAssertNotNil(self.animation(tree.root, "position"), "non-vacuity: the recording ran")
         XCTAssertNil(self.animation(tree.mask, "position"))
         XCTAssertNil(self.animation(tree.maskChild, "position"))
@@ -155,7 +177,7 @@ final class MotionBakeCaptureTests: XCTestCase {
             header.position = CGPoint(x: 0.0, y: -offset)
             pill.position = CGPoint(x: 0.0, y: 100.0 - offset)
         })
-        bake.bake(self.timeline([0.0, 50.0]))
+        bake.bake(self.timeline([0.0, 50.0]), clock: nil)
         XCTAssertNotNil(self.animation(header, "position"))
         XCTAssertNotNil(self.animation(pill, "position"))
     }

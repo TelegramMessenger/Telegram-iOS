@@ -146,8 +146,8 @@ final class MotionBakeLayerRecorder {
 }
 
 /// A header recording ready to play: one keyframe animation per changing key, on the timeline's vertices and begin
-/// time, every key's model parked at its final value when installed (`MotionRecording`'s contract, built without its
-/// per-value bookkeeping, which cost as much as the passes it recorded).
+/// time (in each layer's own time), every key's model parked at its final value when installed (`MotionRecording`'s
+/// contract, built without its per-value bookkeeping, which cost as much as the passes it recorded).
 final class MotionBakeRecording {
     struct Entry {
         weak var layer: CALayer?
@@ -166,11 +166,15 @@ final class MotionBakeRecording {
         self.entries = entries
     }
 
-    func install() {
+    /// `clock`: the layer whose local time the timeline's `beginTime` is in (nil: media time). Every recorded layer gets
+    /// it in its own time, which differs from the clock's under any superlayer's `speed`, `timeOffset` or `beginTime`.
+    func install(clock: CALayer?) {
         let duration = self.timeline.duration
         let maxFps = Float(UIScreen.main.maximumFramesPerSecond)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+        // A layer's entries are adjacent: its begin time is converted once.
+        var converted: (layer: CALayer, beginTime: CFTimeInterval)?
         for entry in self.entries {
             guard let layer = entry.layer, let last = entry.values.last else {
                 continue
@@ -182,7 +186,13 @@ final class MotionBakeRecording {
                 animation.values = entry.values
                 animation.keyTimes = self.keyTimes
                 animation.duration = duration
-                animation.beginTime = self.timeline.beginTime
+                if let converted, converted.layer === layer {
+                    animation.beginTime = converted.beginTime
+                } else {
+                    let beginTime = layer.convertTime(self.timeline.beginTime, from: clock)
+                    converted = (layer, beginTime)
+                    animation.beginTime = beginTime
+                }
                 if maxFps > 61.0, #available(iOS 15.0, *) {
                     animation.preferredFrameRateRange = CAFrameRateRange(minimum: 30.0, maximum: maxFps, preferred: maxFps)
                 }

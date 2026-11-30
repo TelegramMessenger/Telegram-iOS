@@ -105,7 +105,7 @@ public final class NewsFreshGlowView: UIView {
         alpha.values = values
         alpha.duration = duration
         alpha.calculationMode = .linear
-        alpha.beginTime = revealTime
+        alpha.beginTime = self.layer.convertTime(revealTime, from: nil)
         alpha.fillMode = .forwards
         alpha.isRemovedOnCompletion = false
         self.layer.add(alpha, forKey: "newsFreshAlpha")
@@ -120,7 +120,7 @@ public final class NewsFreshGlowView: UIView {
         drift.autoreverses = true
         drift.repeatCount = .infinity
         drift.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-        drift.beginTime = revealTime
+        drift.beginTime = self.glowMask.convertTime(revealTime, from: nil)
         self.glowMask.add(drift, forKey: "newsGlowDrift")
         let breathe = CABasicAnimation(keyPath: "opacity")
         breathe.fromValue = 0.78 as NSNumber
@@ -129,7 +129,7 @@ public final class NewsFreshGlowView: UIView {
         breathe.autoreverses = true
         breathe.repeatCount = .infinity
         breathe.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-        breathe.beginTime = revealTime
+        breathe.beginTime = self.glowContainer.convertTime(revealTime, from: nil)
         self.glowContainer.add(breathe, forKey: "newsGlowBreathe")
     }
 }

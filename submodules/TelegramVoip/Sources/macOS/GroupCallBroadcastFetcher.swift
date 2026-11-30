@@ -7,6 +7,15 @@ import BroadcastPlayback
 
 public final class GroupCallBroadcastFetcher {
     private let source: BroadcastPartSource
+#if DEBUG
+    private static let captureDirectory: URL? = {
+        let process = ProcessInfo.processInfo
+        guard process.environment["TG_BROADCAST_PART_CAPTURE"] == "1" || process.arguments.contains("-broadcastPartCapture") else {
+            return nil
+        }
+        return FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?.appendingPathComponent("broadcast-parts", isDirectory: true)
+    }()
+#endif
 
     init(source: BroadcastPartSource) {
         self.source = source
@@ -38,20 +47,39 @@ public final class GroupCallBroadcastFetcher {
         }
         return self.source.requestPart(timestampMilliseconds: request.timestampMs, durationMilliseconds: BroadcastLivePosition.partDurationMs, subject: subject, completion: { part in
             switch part.status {
-            case .success:
-                let data = part.oggData
+            case let .data(data):
+#if DEBUG
+                Self.capture(data, for: request)
+#endif
                 completion(.data(bytes: Int64(data.count), responseTimestamp: part.responseTimestamp, info: GroupCallBroadcastFetcher.info(for: request, data: data)), data)
             case .notReady:
                 completion(.notReady, nil)
             case .resyncNeeded:
                 completion(.resyncNeeded(responseTimestamp: part.responseTimestamp), nil)
-            @unknown default:
-                completion(.notReady, nil)
+            case .rejoinNeeded:
+                completion(.rejoinNeeded, nil)
             }
-        }, rejoinNeeded: {
-            completion(.rejoinNeeded, nil)
         })
     }
+
+#if DEBUG
+    private static func capture(_ data: Data, for request: BroadcastPartRequest) {
+        guard let directory = Self.captureDirectory else { return }
+        let name: String
+        switch request.kind {
+        case .audio:
+            name = "audio-\(request.timestampMs).ogg"
+        case let .video(channelId, quality):
+            name = "video-\(channelId)-\(quality.rawValue)-\(request.timestampMs).part"
+        case let .unified(quality):
+            name = "unified-1-\(quality.rawValue)-\(request.timestampMs).part"
+        }
+        DispatchQueue.global(qos: .utility).async {
+            try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try? data.write(to: directory.appendingPathComponent(name), options: .atomic)
+        }
+    }
+#endif
 
     private static func quality(_ quality: BroadcastQuality) -> OngoingGroupCallContext.VideoChannel.Quality {
         switch quality {

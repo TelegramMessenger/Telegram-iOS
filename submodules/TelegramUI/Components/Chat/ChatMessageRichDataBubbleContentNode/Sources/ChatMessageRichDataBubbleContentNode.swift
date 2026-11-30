@@ -192,6 +192,9 @@ public class ChatMessageRichDataBubbleContentNode: ChatMessageBubbleContentNode 
     private var shimmeringNodeIsSkeleton: Bool = false
     private var textSelectionAdapter: InstantPageMultiTextAdapter?
     private var textSelectionNode: TextSelectionNode?
+    /// Where the selection's knobs are drawn: over `containerNode`, not in it. The container clips to the page, and a
+    /// knob's ball stands above the first line and below the last.
+    private var textSelectionKnobSurface: UIView?
     /// What the reply-options preview reads the current selection's quote from.
     private var textSelectionState: Promise<ChatControllerSubject.MessageOptionsInfo.SelectionState>?
     /// The page a selection can quote: the message's own page as laid out (`instantPage`, or
@@ -2488,15 +2491,21 @@ public class ChatMessageRichDataBubbleContentNode: ChatMessageBubbleContentNode 
             return
         }
         self.textSelectionNode = nil
+        let textSelectionKnobSurface = self.textSelectionKnobSurface
+        self.textSelectionKnobSurface = nil
         if animated {
             textSelectionNode.highlightAreaNode.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.2, removeOnCompletion: false)
             textSelectionNode.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.2, removeOnCompletion: false, completion: { [weak textSelectionNode] _ in
                 textSelectionNode?.highlightAreaNode.removeFromSupernode()
                 textSelectionNode?.removeFromSupernode()
             })
+            textSelectionKnobSurface?.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.2, removeOnCompletion: false, completion: { [weak textSelectionKnobSurface] _ in
+                textSelectionKnobSurface?.removeFromSuperview()
+            })
         } else {
             textSelectionNode.highlightAreaNode.removeFromSupernode()
             textSelectionNode.removeFromSupernode()
+            textSelectionKnobSurface?.removeFromSuperview()
         }
     }
 
@@ -2535,6 +2544,8 @@ public class ChatMessageRichDataBubbleContentNode: ChatMessageBubbleContentNode 
         let selectionColor = incoming ? theme.chat.message.incoming.textSelectionColor : theme.chat.message.outgoing.textSelectionColor
         let knobColor = incoming ? theme.chat.message.incoming.textSelectionKnobColor : theme.chat.message.outgoing.textSelectionKnobColor
 
+        let textSelectionKnobSurface = UIView()
+        textSelectionKnobSurface.isUserInteractionEnabled = false
         let textSelectionNode = TextSelectionNode(
             theme: TextSelectionTheme(selection: selectionColor, knob: knobColor, isDark: theme.overallDarkAppearance),
             strings: messageItem.presentationData.strings,
@@ -2553,6 +2564,7 @@ public class ChatMessageRichDataBubbleContentNode: ChatMessageBubbleContentNode 
             rootView: { [weak rootNode] in
                 return rootNode?.view
             },
+            externalKnobSurface: textSelectionKnobSurface,
             performAction: { [weak self] text, action in
                 guard let self, let item = self.item else {
                     return
@@ -2604,6 +2616,11 @@ public class ChatMessageRichDataBubbleContentNode: ChatMessageBubbleContentNode 
         if messageItem.message.id.namespace == Namespaces.Message.EphemeralLocal, ephemeralReplyBotPeerId(messageItem.message, accountPeerId: messageItem.context.account.peerId) == nil {
             enableQuote = false
         }
+        if messageItem.associatedData.hostHandlesGestures {
+            // A feed post's card: no chat to quote into, and a part of the text can be shared.
+            enableQuote = false
+            textSelectionNode.enableShareForPartialSelection = true
+        }
         self.selectionEnablesQuote = enableQuote
         textSelectionNode.enableQuote = enableQuote
         textSelectionNode.enableTranslate = enableOtherActions
@@ -2616,6 +2633,10 @@ public class ChatMessageRichDataBubbleContentNode: ChatMessageBubbleContentNode 
         self.containerNode.insertSubnode(textSelectionNode.highlightAreaNode, at: 0)
         self.containerNode.addSubnode(textSelectionNode)
         self.textSelectionNode = textSelectionNode
+        // Above everything in this node, the container included, over the selection node.
+        self.textSelectionKnobSurface = textSelectionKnobSurface
+        self.view.addSubview(textSelectionKnobSurface)
+        textSelectionKnobSurface.frame = self.containerNode.view.convert(textSelectionNode.frame, to: self.view)
     }
 
     override public func transitionNode(messageId: EngineMessage.Id, media: EngineRawMedia, adjustRect: Bool) -> (ASDisplayNode, CGRect, () -> (UIView?, UIView?))? {

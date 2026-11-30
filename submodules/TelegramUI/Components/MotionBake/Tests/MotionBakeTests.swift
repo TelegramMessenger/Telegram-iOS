@@ -61,11 +61,55 @@ final class MotionBakeTests: XCTestCase {
         return (animation?.values as? [NSValue])?.map { $0.cgPointValue.y } ?? []
     }
 
+    /// The content's clock under a superlayer with a time offset of its own: `offset` seconds from media time.
+    private func contentClock(offset: CFTimeInterval) -> (parent: CALayer, clock: CALayer) {
+        let parent = CALayer()
+        parent.timeOffset = offset
+        let clock = CALayer()
+        parent.addSublayer(clock)
+        return (parent, clock)
+    }
+
+    func test_aRecordingBeginsOnTheContentsClock_inEachLayersOwnTime() {
+        // A flight launched now on the content's clock, which runs 1000 s ahead of the header's (media time). Times are
+        // real ones: Core Animation clamps a time before a layer's own start to 0.
+        let header = FakeHeader()
+        let content = self.contentClock(offset: 1000.0)
+        let bake = self.makeBake(header)
+        let media = CACurrentMediaTime()
+        let launch = content.clock.convertTime(media, from: nil)
+        XCTAssertEqual(launch - media, 1000.0, accuracy: 1e-6, "non-vacuity: the clocks differ")
+        bake.bake(self.timeline([120, 80, 40, 0], beginTime: launch), clock: content.clock)
+        XCTAssertEqual(self.positionAnimation(header.child)?.beginTime ?? 0.0, media, accuracy: 1e-6)
+        // A re-record keeps the motion's clock.
+        bake.rebake()
+        XCTAssertEqual(self.positionAnimation(header.child)?.beginTime ?? 0.0, media, accuracy: 1e-6)
+        // A brake names its own: nil is media time.
+        bake.brake(to: self.timeline([120, 80, 40, 30], beginTime: launch), clock: nil)
+        XCTAssertEqual(self.positionAnimation(header.child)?.beginTime ?? 0.0, launch, accuracy: 1e-6)
+    }
+
+    func test_theDefaultStaging_judgesALaunchOnTheContentsClock() {
+        // The content's clock is 1000 s behind media time: a flight launched now there began "1000 s ago" in media
+        // time, which would not be a launch, so its head would not be split off.
+        let header = FakeHeader()
+        let content = self.contentClock(offset: -1000.0)
+        let bake = self.makeBake(header)
+        let now = content.clock.convertTime(CACurrentMediaTime(), from: nil)
+        let launch = MotionTimeline(beginTime: now, vertices: self.underTheFold().vertices)
+        bake.bake(launch, clock: content.clock)
+        // The head reaches 0.25 s past now, which is a moment after the launch here: 31 vertices and the next. On media
+        // time the whole flight would be recorded at once.
+        XCTAssertLessThan(header.count(.record), 120, "the launching turn records the head alone")
+        XCTAssertGreaterThanOrEqual(header.count(.record), 31)
+        bake.end(at: 0.0)
+    }
+
     func test_bake_recordsTheVerticesWhereThePoseChanges_withKinkInserted() {
         // 120 and 80 hold the fold's pose (input 54) up to the kink at 54: the run keeps only its ends.
         let header = FakeHeader()
         let bake = self.makeBake(header)
-        bake.bake(self.timeline([120, 80, 40, 0, -20, 0]))
+        bake.bake(self.timeline([120, 80, 40, 0, -20, 0]), clock: nil)
         XCTAssertTrue(bake.isBaked)
         let values = self.ys(self.positionAnimation(header.child))
         XCTAssertEqual(values, [46, 46, 60, 100, 120, 100])
@@ -78,14 +122,14 @@ final class MotionBakeTests: XCTestCase {
     func test_bake_passesOncePerRunOfEqualInputs() {
         let header = FakeHeader()
         let bake = self.makeBake(header)
-        bake.bake(self.timeline([120, 90, 60, 40]))
+        bake.bake(self.timeline([120, 90, 60, 40]), clock: nil)
         XCTAssertEqual(header.count(.record), 2)
     }
 
     func test_bake_aboveTheFoldRecordsNothing() {
         let header = FakeHeader()
         let bake = self.makeBake(header)
-        bake.bake(self.timeline([300, 200, 120]))
+        bake.bake(self.timeline([300, 200, 120]), clock: nil)
         XCTAssertFalse(bake.isBaked)
         XCTAssertNil(self.positionAnimation(header.child))
         XCTAssertEqual(header.count(.record), 0)
@@ -97,7 +141,7 @@ final class MotionBakeTests: XCTestCase {
         let header = FakeHeader()
         header.addsLateLayerBelow = 10.0
         let bake = self.makeBake(header)
-        bake.bake(self.timeline([60, 30, 5, 0]))
+        bake.bake(self.timeline([60, 30, 5, 0]), clock: nil)
         guard let late = header.late else {
             XCTFail("no late layer")
             return
@@ -110,8 +154,8 @@ final class MotionBakeTests: XCTestCase {
     func test_brake_installsTheBrakedTimeline() {
         let header = FakeHeader()
         let bake = self.makeBake(header)
-        bake.bake(self.timeline([120, 80, 40, 0, -20, 0]))
-        bake.brake(to: self.timeline([120, 80, 40, 30]))
+        bake.bake(self.timeline([120, 80, 40, 0, -20, 0]), clock: nil)
+        bake.brake(to: self.timeline([120, 80, 40, 30]), clock: nil)
         XCTAssertTrue(bake.isBaked)
         XCTAssertEqual(bake.timeline?.vertices.map { $0.channels[0] }, [120, 54, 40, 30])
         XCTAssertEqual(self.ys(self.positionAnimation(header.child)).last ?? 0.0, 70.0, accuracy: 0.001)
@@ -120,7 +164,7 @@ final class MotionBakeTests: XCTestCase {
     func test_settle_atTheFinalStateKeepsTheBake() {
         let header = FakeHeader()
         let bake = self.makeBake(header)
-        bake.bake(self.timeline([120, 80, 40, 0]))
+        bake.bake(self.timeline([120, 80, 40, 0]), clock: nil)
         bake.settle(at: 0.0)
         XCTAssertFalse(bake.isBaked)
         XCTAssertNotNil(self.positionAnimation(header.child))
@@ -131,7 +175,7 @@ final class MotionBakeTests: XCTestCase {
     func test_settle_elsewhereRemovesTheBake() {
         let header = FakeHeader()
         let bake = self.makeBake(header)
-        bake.bake(self.timeline([120, 80, 40, 0]))
+        bake.bake(self.timeline([120, 80, 40, 0]), clock: nil)
         bake.settle(at: 30.0)
         XCTAssertFalse(bake.isBaked)
         XCTAssertNil(self.positionAnimation(header.child))
@@ -141,7 +185,7 @@ final class MotionBakeTests: XCTestCase {
     func test_tick_runsEventsAtTheTimelineState() {
         let header = FakeHeader()
         let bake = self.makeBake(header)
-        bake.bake(self.timeline([60, 0], step: 1.0, beginTime: 100.0))
+        bake.bake(self.timeline([60, 0], step: 1.0, beginTime: 100.0), clock: nil)
         bake.tick(at: 100.5)
         XCTAssertTrue(header.calls.last?.1 == .events)
         XCTAssertEqual(header.calls.last?.0 ?? 0.0, 30.0, accuracy: 0.001)
@@ -150,7 +194,7 @@ final class MotionBakeTests: XCTestCase {
     func test_rebake_recordsWithTheCurrentPass() {
         let header = FakeHeader()
         let bake = self.makeBake(header)
-        bake.bake(self.timeline([120, 80, 40, 0]))
+        bake.bake(self.timeline([120, 80, 40, 0]), clock: nil)
         header.base = 200.0
         bake.rebake()
         XCTAssertEqual(self.ys(self.positionAnimation(header.child)).last ?? 0.0, 200.0, accuracy: 0.001)
@@ -160,7 +204,7 @@ final class MotionBakeTests: XCTestCase {
         let header = FakeHeader()
         header.declines = true
         let bake = self.makeBake(header)
-        bake.bake(self.timeline([120, 80, 40, 0]))
+        bake.bake(self.timeline([120, 80, 40, 0]), clock: nil)
         XCTAssertFalse(bake.isBaked)
         XCTAssertNil(self.positionAnimation(header.child))
     }
@@ -183,7 +227,7 @@ final class MotionBakeTests: XCTestCase {
                 return header.pass(offset, mode)
             }
         )
-        bake.bake(self.timeline([120, 80, 40, 0]))
+        bake.bake(self.timeline([120, 80, 40, 0]), clock: nil)
         XCTAssertNotNil(self.positionAnimation(inner))
         XCTAssertNil(self.positionAnimation(innerChild))
         XCTAssertNotNil(self.positionAnimation(header.child))
@@ -192,7 +236,7 @@ final class MotionBakeTests: XCTestCase {
     func test_lastCostIsReported() {
         let header = FakeHeader()
         let bake = self.makeBake(header)
-        bake.bake(self.timeline([120, 80, 40, 0, -20, 0]))
+        bake.bake(self.timeline([120, 80, 40, 0, -20, 0]), clock: nil)
         XCTAssertEqual(bake.lastCost?.vertices, 6, "the keyframes recorded")
         XCTAssertEqual(bake.lastCost?.passes, 5)
         XCTAssertGreaterThanOrEqual(bake.lastCost?.milliseconds ?? -1.0, 0.0)
@@ -225,7 +269,7 @@ final class MotionBakeTests: XCTestCase {
         let header = FakeHeader()
         let bake = self.makeBake(header)
         let timeline = self.timeline([200, 180, 160, 140, 120, 100, 80, 60, 40, 20], step: 0.1)
-        bake.bake(timeline)
+        bake.bake(timeline, clock: nil)
         let frames = self.keyframes(self.positionAnimation(header.child))
         XCTAssertEqual(frames.map(\.y), [46, 46, 60, 80])
         XCTAssertEqual(frames[0].t, 0.0, accuracy: 1e-9)
@@ -240,7 +284,7 @@ final class MotionBakeTests: XCTestCase {
         let header = FakeHeader()
         let bake = self.makeBake(header)
         let offsets: [CGFloat] = [200, 180, 160, 140, 120, 100, 80, 60, 40, 20]
-        bake.bake(self.timeline(offsets, step: 0.1))
+        bake.bake(self.timeline(offsets, step: 0.1), clock: nil)
         let frames = self.keyframes(self.positionAnimation(header.child))
         func played(_ t: Double) -> CGFloat {
             guard let next = frames.firstIndex(where: { $0.t >= t - 1e-12 }) else { return frames.last!.y }
@@ -298,7 +342,7 @@ final class MotionBakeTests: XCTestCase {
         let clock = Clock()
         let scheduler = Scheduler()
         let bake = self.makeStagedBake(header, clock: clock, scheduler: scheduler)
-        bake.bake(self.underTheFold())
+        bake.bake(self.underTheFold(), clock: nil)
         XCTAssertEqual(header.count(.record), 31, "the launching turn records the head alone")
         let head = self.ys(self.positionAnimation(header.child))
         XCTAssertEqual(head.count, 31)
@@ -317,7 +361,7 @@ final class MotionBakeTests: XCTestCase {
         let clock = Clock()
         let scheduler = Scheduler()
         let bake = self.makeStagedBake(header, clock: clock, scheduler: scheduler)
-        bake.bake(self.fling(from: 200.0, step: -1.5, count: 120))
+        bake.bake(self.fling(from: 200.0, step: -1.5, count: 120), clock: nil)
         XCTAssertNil(self.positionAnimation(header.child))
         XCTAssertEqual(header.count(.record), 0)
         scheduler.run()
@@ -330,7 +374,7 @@ final class MotionBakeTests: XCTestCase {
         let clock = Clock()
         let scheduler = Scheduler()
         let bake = self.makeStagedBake(header, clock: clock, scheduler: scheduler)
-        bake.bake(self.underTheFold())
+        bake.bake(self.underTheFold(), clock: nil)
         bake.end(at: 40.0)
         let records = header.count(.record)
         scheduler.run()
@@ -345,10 +389,10 @@ final class MotionBakeTests: XCTestCase {
         let scheduler = Scheduler()
         let bake = self.makeStagedBake(header, clock: clock, scheduler: scheduler)
         let whole = self.underTheFold()
-        bake.bake(whole)
+        bake.bake(whole, clock: nil)
         clock.now = 100.03
         let braked = whole.truncated(at: 100.05)
-        bake.brake(to: braked)
+        bake.brake(to: braked, clock: nil)
         let afterBrake = self.ys(self.positionAnimation(header.child))
         XCTAssertEqual(afterBrake.count, braked.vertices.count)
         scheduler.run()
@@ -362,7 +406,7 @@ final class MotionBakeTests: XCTestCase {
         let scheduler = Scheduler()
         let bake = self.makeStagedBake(header, clock: clock, scheduler: scheduler)
         let whole = self.underTheFold()
-        bake.bake(whole)
+        bake.bake(whole, clock: nil)
         let rest = whole.finalState[0]
         bake.settle(at: rest)
         XCTAssertFalse(bake.isBaked)
@@ -377,7 +421,7 @@ final class MotionBakeTests: XCTestCase {
         let clock = Clock()
         let scheduler = Scheduler()
         let bake = self.makeStagedBake(header, clock: clock, scheduler: scheduler)
-        bake.bake(self.underTheFold())
+        bake.bake(self.underTheFold(), clock: nil)
         bake.tick(at: 100.5)
         XCTAssertTrue(header.calls.last?.1 == .events)
         XCTAssertEqual(header.calls.last?.0 ?? 0.0, 50.0 - 0.2 * 60.0, accuracy: 0.001)
@@ -389,7 +433,7 @@ final class MotionBakeTests: XCTestCase {
         let clock = Clock()
         let scheduler = Scheduler()
         let bake = self.makeStagedBake(header, clock: clock, scheduler: scheduler)
-        bake.bake(self.underTheFold())
+        bake.bake(self.underTheFold(), clock: nil)
         clock.now = 100.1
         header.base = 200.0
         bake.rebake()

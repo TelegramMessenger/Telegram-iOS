@@ -16,7 +16,7 @@ final class MotionRecordingTests: XCTestCase {
     func testInstallBakesAChangingKeyOnTheTimelinesVertices() {
         let layer = CALayer()
         let t = timeline([0.0, 0.1, 0.4])
-        let recording = MotionRecording(timeline: t)
+        let recording = MotionRecording(timeline: t, clock: nil)
         for i in 0 ..< 3 {
             recording.record(layer, keyPath: "position", .point(CGPoint(x: 1, y: CGFloat(i) * 5.0)), at: i)
         }
@@ -31,9 +31,33 @@ final class MotionRecordingTests: XCTestCase {
         XCTAssertEqual(layer.position, CGPoint(x: 1, y: 10), "the model parked at the final value")
     }
 
+    /// The timeline is on its clock's time (1000 s ahead of media time here), a recorded layer under a clock of its own
+    /// (500 s ahead): it gets the begin time in its own time, once per layer for all its keys, and a brake's cut keeps the
+    /// clock. Real times: Core Animation clamps a time before a layer's own start to 0.
+    func testInstallGivesEachLayerTheBeginTimeInItsOwnTime() {
+        let clockParent = CALayer()
+        clockParent.timeOffset = 1000.0
+        let clock = CALayer()
+        clockParent.addSublayer(clock)
+        let layerParent = CALayer()
+        layerParent.timeOffset = 500.0
+        let layer = CALayer()
+        layerParent.addSublayer(layer)
+        let begin = clock.convertTime(CACurrentMediaTime(), from: nil)
+        let recording = MotionRecording(timeline: timeline([0.0, 0.1, 0.4], beginTime: begin), clock: clock)
+        for i in 0 ..< 3 {
+            recording.record(layer, keyPath: "position", .point(CGPoint(x: 1, y: CGFloat(i) * 5.0)), at: i)
+            recording.record(layer, keyPath: "opacity", .scalar(CGFloat(i) * 0.5), at: i)
+        }
+        recording.install()
+        XCTAssertEqual(installed(layer, "position")?.beginTime ?? 0.0, begin - 500.0, accuracy: 1e-6)
+        XCTAssertEqual(installed(layer, "opacity")?.beginTime ?? 0.0, begin - 500.0, accuracy: 1e-6)
+        XCTAssertTrue(recording.truncated(to: recording.timeline).clock === clock)
+    }
+
     func testAConstantKeyOnlyParksTheModel() {
         let layer = CALayer()
-        let recording = MotionRecording(timeline: timeline([0.0, 0.2]))
+        let recording = MotionRecording(timeline: timeline([0.0, 0.2]), clock: nil)
         recording.record(layer, keyPath: "opacity", .scalar(0.5), at: 0)
         recording.record(layer, keyPath: "opacity", .scalar(0.5), at: 1)
         recording.install()
@@ -43,7 +67,7 @@ final class MotionRecordingTests: XCTestCase {
 
     func testHiddenIsDiscrete() {
         let layer = CALayer()
-        let recording = MotionRecording(timeline: timeline([0.0, 0.1, 0.2]))
+        let recording = MotionRecording(timeline: timeline([0.0, 0.1, 0.2]), clock: nil)
         recording.record(layer, keyPath: "hidden", .scalar(0), at: 0)
         recording.record(layer, keyPath: "hidden", .scalar(1), at: 1)
         recording.record(layer, keyPath: "hidden", .scalar(1), at: 2)
@@ -55,7 +79,7 @@ final class MotionRecordingTests: XCTestCase {
 
     func testAKeyMissingAVertexIsSkipped() {
         let layer = CALayer()
-        let recording = MotionRecording(timeline: timeline([0.0, 0.1, 0.2]))
+        let recording = MotionRecording(timeline: timeline([0.0, 0.1, 0.2]), clock: nil)
         recording.record(layer, keyPath: "opacity", .scalar(0.2), at: 0)
         recording.record(layer, keyPath: "opacity", .scalar(0.8), at: 2)
         recording.install()
@@ -66,7 +90,7 @@ final class MotionRecordingTests: XCTestCase {
     func testTruncatedKeepsTheSharedVertices() {
         let layer = CALayer()
         let full = timeline([0.0, 0.1, 0.2, 0.3])
-        let recording = MotionRecording(timeline: full)
+        let recording = MotionRecording(timeline: full, clock: nil)
         for i in 0 ..< 4 {
             recording.record(layer, keyPath: "opacity", .scalar(CGFloat(i) * 0.25), at: i)
         }
@@ -85,7 +109,7 @@ final class MotionRecordingTests: XCTestCase {
 
     func testRemoveTakesOffItsAnimations() {
         let layer = CALayer()
-        let recording = MotionRecording(timeline: timeline([0.0, 0.2]))
+        let recording = MotionRecording(timeline: timeline([0.0, 0.2]), clock: nil)
         recording.record(layer, keyPath: "opacity", .scalar(0.0), at: 0)
         recording.record(layer, keyPath: "opacity", .scalar(1.0), at: 1)
         recording.install()
@@ -96,11 +120,11 @@ final class MotionRecordingTests: XCTestCase {
 
     func testAReinstallReplacesTheAnimation() {
         let layer = CALayer()
-        let first = MotionRecording(timeline: timeline([0.0, 0.2]))
+        let first = MotionRecording(timeline: timeline([0.0, 0.2]), clock: nil)
         first.record(layer, keyPath: "opacity", .scalar(0.0), at: 0)
         first.record(layer, keyPath: "opacity", .scalar(1.0), at: 1)
         first.install()
-        let second = MotionRecording(timeline: timeline([0.0, 0.2]))
+        let second = MotionRecording(timeline: timeline([0.0, 0.2]), clock: nil)
         second.record(layer, keyPath: "opacity", .scalar(0.0), at: 0)
         second.record(layer, keyPath: "opacity", .scalar(0.5), at: 1)
         second.install()

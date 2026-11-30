@@ -2,20 +2,30 @@ import Foundation
 import ChatInputDictationEngine
 
 /// A language a model writes in several codes (tinyasr 6: Uzbek's scripts, `uz-Latn`, `uz-Cyrl`, `uz-Latin-Russian`;
-/// Arabic and its dialects, `ar`, `ar-EG`, `ar-Levantine`, …): Speech to Text's variant menu, its order and its names,
+/// Arabic and its dialects, `ar`, `ar-EG`, `ar-Levantine`, …): Transcription's variant menu, its order and its names,
 /// and the variant in use (the guide of 2026-11-24, §3.2; the user: "Follow the guide"). Values only.
 public enum SpeechModelVariants {
-    /// The codes of `language` in `codes` (a record's or a model's) when there are several, in the menu's order: the
-    /// model's default first (`TinyASRLanguageCodes.defaultCode`), then the codes the system names (each subtag a script
-    /// or a region), then the rest, each group in the given order. None when there are fewer than two.
+    /// The codes of `language` in `codes` (a record's or a model's) when there are several: the model's default first
+    /// (`TinyASRLanguageCodes.defaultCode`), then the rest in the given order. None when there are fewer than two.
     public static func codes(of language: String, in codes: [String]) -> [String] {
         let own = codes.filter { TinyASRLanguageCodes.label(of: $0) == language }
         guard own.count > 1, let first = TinyASRLanguageCodes.defaultCode(for: language, in: own) else {
             return []
         }
-        let rest = own.filter { $0 != first }
-        let named = rest.filter { SpeechModelVariants.systemSubtagNames(of: $0, locale: SpeechModelVariants.english) != nil }
-        return [first] + named + rest.filter { !named.contains($0) }
+        return [first] + own.filter { $0 != first }
+    }
+
+    /// The variant menu (the design of 2026-11-27): the model's default first, then the others by name, "Arabic
+    /// (Algeria)", "Arabic (Egypt)", "Arabic (Gulf)", … whether the system names them or they are written out (the
+    /// guide leaves the order open). Empty when the language has no variants.
+    public static func menu(of language: String, in codes: [String], languageTitle: String, locale: Locale, mixed: (String) -> String) -> [(code: String, title: String)] {
+        let entries = SpeechModelVariants.codes(of: language, in: codes).map { code in
+            return (code: code, title: SpeechModelVariants.title(of: code, languageTitle: languageTitle, locale: locale, mixed: mixed))
+        }
+        guard let first = entries.first else {
+            return []
+        }
+        return [first] + entries.dropFirst().sorted(by: { $0.title.compare($1.title, options: [.caseInsensitive], locale: locale) == .orderedAscending })
     }
 
     /// The variant in use: the one picked (`SpeechRecognitionSettings.variants`), if the model has it (whatever its
@@ -45,8 +55,6 @@ public enum SpeechModelVariants {
         let written = subtags.map { $0.prefix(1).uppercased() + $0.dropFirst() }
         return "\(languageTitle) (\(written.joined(separator: ", ")))"
     }
-
-    private static let english = Locale(identifier: "en")
 
     private static func subtags(of code: String) -> [String] {
         return code.split(whereSeparator: { $0 == "-" || $0 == "_" }).dropFirst().map { String($0) }

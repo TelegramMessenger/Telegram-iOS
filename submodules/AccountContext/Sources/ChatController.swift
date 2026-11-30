@@ -75,6 +75,9 @@ public final class ChatMessageItemAssociatedData: Equatable {
     public let hidesAuthorHeader: Bool
     /// A feed row: no share arrow beside the bubble.
     public let hidesShareButton: Bool
+    /// The text's line spacing, a factor of the line's height, where it is not the chat's own (nil: 0.12). The News
+    /// tab's expanded post sets its text in 22 pt lines at 17 pt (the design of 2026-11-27).
+    public let textLineSpacing: CGFloat?
     /// The host takes the gestures the bubble does not act on (the News tab's post row): its context gesture is off,
     /// the host showing its own menu on a long press, and its tap recogniser fails on plain text instead of
     /// waiting for a double tap, so the host's tap fires.
@@ -126,6 +129,7 @@ public final class ChatMessageItemAssociatedData: Equatable {
         hidesBubbleBackground: Bool = false,
         hidesAuthorHeader: Bool = false,
         hidesShareButton: Bool = false,
+        textLineSpacing: CGFloat? = nil,
         hostHandlesGestures: Bool = false
     ) {
         self.automaticDownloadPeerType = automaticDownloadPeerType
@@ -169,6 +173,7 @@ public final class ChatMessageItemAssociatedData: Equatable {
         self.hidesBubbleBackground = hidesBubbleBackground
         self.hidesAuthorHeader = hidesAuthorHeader
         self.hidesShareButton = hidesShareButton
+        self.textLineSpacing = textLineSpacing
         self.hostHandlesGestures = hostHandlesGestures
         self.isParticipant = isParticipant
         self.invitedOn = invitedOn
@@ -284,6 +289,9 @@ public final class ChatMessageItemAssociatedData: Equatable {
             return false
         }
         if lhs.hidesShareButton != rhs.hidesShareButton {
+            return false
+        }
+        if lhs.textLineSpacing != rhs.textLineSpacing {
             return false
         }
         if lhs.hostHandlesGestures != rhs.hostHandlesGestures {

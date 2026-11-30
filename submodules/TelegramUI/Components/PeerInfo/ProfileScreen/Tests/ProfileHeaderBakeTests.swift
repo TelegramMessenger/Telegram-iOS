@@ -30,7 +30,7 @@ final class ProfileHeaderBakeTests: XCTestCase {
     func testBakeInstallsOnTheTimelineAndRunsNoEvent() {
         let stub = Stub()
         let bake = ProfileHeaderBake(pass: stub.pass)
-        bake.bake(self.timeline([0, 10, 20]))
+        bake.bake(self.timeline([0, 10, 20]), clock: nil)
         XCTAssertTrue(bake.isBaked)
         XCTAssertEqual(self.positions(stub.view), [0, 10, 20])
         XCTAssertEqual(stub.view.layer.position.y, 20, "parked at the end")
@@ -38,13 +38,38 @@ final class ProfileHeaderBakeTests: XCTestCase {
         XCTAssertEqual(stub.events, 0)
     }
 
+    /// The page's flight is timed on its content host, 1000 s ahead of the header's clock here: each recorded layer gets
+    /// the begin time in its own time, through a re-record and a brake's cut. Real times: Core Animation clamps a time
+    /// before a layer's own start to 0.
+    func testARecordingBeginsOnThePagesClock_inEachLayersOwnTime() {
+        let stub = Stub()
+        let contentParent = CALayer()
+        contentParent.timeOffset = 1000.0
+        let clock = CALayer()
+        contentParent.addSublayer(clock)
+        let media = CACurrentMediaTime()
+        let launch = clock.convertTime(media, from: nil)
+        let full = MotionTimeline(beginTime: launch, vertices: self.timeline([0, 10, 20, 30]).vertices)
+        let bake = ProfileHeaderBake(pass: stub.pass)
+        bake.bake(full, clock: clock)
+        func beginTime() -> CFTimeInterval {
+            return stub.view.layer.animation(forKey: MotionFollowerSet.key(for: "position"))?.beginTime ?? 0.0
+        }
+        XCTAssertEqual(beginTime(), media, accuracy: 1e-6)
+        bake.rebake()
+        XCTAssertEqual(beginTime(), media, accuracy: 1e-6)
+        bake.brake(to: full.truncated(at: launch + 0.15), clock: clock)
+        XCTAssertEqual(beginTime(), media, accuracy: 1e-6)
+        bake.end(at: ProfileMotionState(channels: [15.0, 0.5]))
+    }
+
     func testBrakeKeepsTheSharedPrefixAndRecordsOnlyTheStop() {
         let stub = Stub()
         let bake = ProfileHeaderBake(pass: stub.pass)
         let full = self.timeline([0, 10, 20, 30])
-        bake.bake(full)
+        bake.bake(full, clock: nil)
         stub.passes = 0
-        bake.brake(to: full.truncated(at: 10.15))
+        bake.brake(to: full.truncated(at: 10.15), clock: nil)
         XCTAssertEqual(stub.passes, 1, "only the stop's vertex is recorded")
         let values = self.positions(stub.view) ?? []
         XCTAssertEqual(values.count, 3)
@@ -57,7 +82,7 @@ final class ProfileHeaderBakeTests: XCTestCase {
     func testRebakeRecordsTheRunningTimelineWithTheNewPass() {
         let stub = Stub()
         let bake = ProfileHeaderBake(pass: stub.pass)
-        bake.bake(self.timeline([0, 10, 20]))
+        bake.bake(self.timeline([0, 10, 20]), clock: nil)
         stub.scale = 2.0
         bake.rebake()
         XCTAssertEqual(self.positions(stub.view), [0, 20, 40])
@@ -70,8 +95,8 @@ final class ProfileHeaderBakeTests: XCTestCase {
         let stub = Stub()
         let bake = ProfileHeaderBake(pass: stub.pass)
         let full = self.timeline([0, 10, 20, 30])
-        bake.bake(full)
-        bake.brake(to: full.truncated(at: 10.15))
+        bake.bake(full, clock: nil)
+        bake.brake(to: full.truncated(at: 10.15), clock: nil)
         bake.settle(at: ProfileMotionState(offset: 15, expand: 0.5))
         XCTAssertFalse(bake.isBaked)
         let values = self.positions(stub.view) ?? []
@@ -85,7 +110,7 @@ final class ProfileHeaderBakeTests: XCTestCase {
     func testSettlingElsewhereRemovesTheBake() {
         let stub = Stub()
         let bake = ProfileHeaderBake(pass: stub.pass)
-        bake.bake(self.timeline([0, 10, 20]))
+        bake.bake(self.timeline([0, 10, 20]), clock: nil)
         bake.settle(at: ProfileMotionState(offset: 12, expand: 0.5))
         XCTAssertFalse(bake.isBaked)
         XCTAssertNil(stub.view.layer.animation(forKey: MotionFollowerSet.key(for: "position")))
@@ -95,7 +120,7 @@ final class ProfileHeaderBakeTests: XCTestCase {
     func testEndRemovesTheBakeAndAppliesAtTheState() {
         let stub = Stub()
         let bake = ProfileHeaderBake(pass: stub.pass)
-        bake.bake(self.timeline([0, 10, 20]))
+        bake.bake(self.timeline([0, 10, 20]), clock: nil)
         bake.end(at: ProfileMotionState(offset: 12, expand: 0.25))
         XCTAssertFalse(bake.isBaked)
         XCTAssertNil(stub.view.layer.animation(forKey: MotionFollowerSet.key(for: "position")))
@@ -107,7 +132,7 @@ final class ProfileHeaderBakeTests: XCTestCase {
     func testAOneVertexTimelineAppliesAtOnce() {
         let stub = Stub()
         let bake = ProfileHeaderBake(pass: stub.pass)
-        bake.bake(self.timeline([42]))
+        bake.bake(self.timeline([42]), clock: nil)
         XCTAssertFalse(bake.isBaked)
         XCTAssertEqual(stub.view.center, CGPoint(x: 0, y: 42))
         XCTAssertNil(stub.view.layer.animation(forKey: MotionFollowerSet.key(for: "position")))
@@ -123,10 +148,10 @@ final class ProfileHeaderBakeTests: XCTestCase {
                 writer.alpha(other, state.offset / 100.0)
             }
         })
-        bake.bake(self.timeline([0, 10, 20]))
+        bake.bake(self.timeline([0, 10, 20]), clock: nil)
         XCTAssertNotNil(other.layer.animation(forKey: MotionFollowerSet.key(for: "opacity")))
         writesOther = false
-        bake.bake(self.timeline([20, 30]))
+        bake.bake(self.timeline([20, 30]), clock: nil)
         XCTAssertNil(other.layer.animation(forKey: MotionFollowerSet.key(for: "opacity")), "a key the new pass does not write is not left playing")
     }
 
@@ -139,7 +164,7 @@ final class ProfileHeaderBakeTests: XCTestCase {
         bake.onInstall = { _ in installs += 1 }
         bake.onRemove = { isLeftToFinish in removals.append(isLeftToFinish) }
         let timeline = MotionTimeline(beginTime: 0, vertices: [.init(t: 0, channels: [0, 0]), .init(t: 0.1, channels: [10, 0])])
-        bake.bake(timeline)
+        bake.bake(timeline, clock: nil)
         bake.rebake()
         XCTAssertEqual(installs, 2)
         // A halt in place removes the bake.
@@ -147,12 +172,12 @@ final class ProfileHeaderBakeTests: XCTestCase {
         XCTAssertEqual(removals, [false])
         // A motion that ends where its bake ends leaves the bake to finish: over for the host too, whose own recording
         // finishes with it (the gifts' drops, 2026-11-18).
-        bake.bake(timeline)
+        bake.bake(timeline, clock: nil)
         bake.settle(at: ProfileMotionState(offset: 10, expand: 0))
         XCTAssertEqual(installs, 3)
         XCTAssertEqual(removals, [false, true])
         // Ending elsewhere than the bake ends removes it.
-        bake.bake(timeline)
+        bake.bake(timeline, clock: nil)
         bake.settle(at: ProfileMotionState(offset: 4, expand: 0))
         XCTAssertEqual(removals, [false, true, false])
     }
@@ -193,7 +218,7 @@ final class ProfileHeaderBakeTests: XCTestCase {
         let bake = self.makeStaged(stub, clock: clock, scheduler: scheduler)
         var installs = 0
         bake.onInstall = { _ in installs += 1 }
-        bake.bake(self.fling())
+        bake.bake(self.fling(), clock: nil)
         XCTAssertEqual(stub.passes, 31, "the launching turn records the head alone")
         let head = self.positions(stub.view) ?? []
         XCTAssertEqual(head.count, 31)
@@ -213,10 +238,10 @@ final class ProfileHeaderBakeTests: XCTestCase {
         let scheduler = Scheduler()
         let bake = self.makeStaged(stub, clock: clock, scheduler: scheduler)
         let whole = self.fling()
-        bake.bake(whole)
+        bake.bake(whole, clock: nil)
         stub.passes = 0
         clock.now = 10.03
-        bake.brake(to: whole.truncated(at: 10.05))
+        bake.brake(to: whole.truncated(at: 10.05), clock: nil)
         XCTAssertEqual(stub.passes, 1, "only the stop's vertex is recorded")
         let braked = self.positions(stub.view) ?? []
         XCTAssertEqual(braked.count, 7)
@@ -230,7 +255,7 @@ final class ProfileHeaderBakeTests: XCTestCase {
         let clock = Clock()
         let scheduler = Scheduler()
         let bake = self.makeStaged(stub, clock: clock, scheduler: scheduler)
-        bake.bake(self.fling())
+        bake.bake(self.fling(), clock: nil)
         clock.now = 10.1
         stub.scale = 2.0
         bake.rebake()
@@ -249,7 +274,7 @@ final class ProfileHeaderBakeTests: XCTestCase {
         let bake = self.makeStaged(stub, clock: clock, scheduler: scheduler)
         var removals: [Bool] = []
         bake.onRemove = { removals.append($0) }
-        bake.bake(self.fling())
+        bake.bake(self.fling(), clock: nil)
         bake.settle(at: ProfileMotionState(offset: 238, expand: 0.5))
         XCTAssertFalse(bake.isBaked)
         XCTAssertNil(self.positions(stub.view))
@@ -283,7 +308,7 @@ final class ProfileHeaderBakeTests: XCTestCase {
         let bake = ProfileHeaderBake(pass: { state, writer in
             writer.center(view, CGPoint(x: 0, y: min(state.offset, 30)))
         })
-        bake.bake(self.timeline([0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100]))
+        bake.bake(self.timeline([0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100]), clock: nil)
         guard let anim = self.animation(view, "position") else { return XCTFail("installed") }
         XCTAssertEqual((anim.values as? [NSValue])?.map { $0.cgPointValue.y }, [0, 10, 20, 30, 30])
         let keyTimes = (anim.keyTimes ?? []).map(\.doubleValue)
@@ -304,7 +329,7 @@ final class ProfileHeaderBakeTests: XCTestCase {
             writer.hidden(view, state.offset >= 50)
         })
         let offsets: [CGFloat] = [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100]
-        bake.bake(self.timeline(offsets))
+        bake.bake(self.timeline(offsets), clock: nil)
         guard let position = self.animation(view, "position"), let hidden = self.animation(view, "hidden") else { return XCTFail("installed") }
         XCTAssertLessThan(position.values?.count ?? 0, offsets.count)
         XCTAssertEqual(hidden.values?.count, 4, "the start, the last false, the first true, the end")
@@ -344,7 +369,7 @@ final class ProfileHeaderBakeTests: XCTestCase {
         let stub = CarryStub()
         let bake = ProfileHeaderBake(pass: stub.pass)
         let offsets: [CGFloat] = [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100]
-        bake.bake(self.timeline(offsets))
+        bake.bake(self.timeline(offsets), clock: nil)
         guard let child = self.animation(stub.child, "position"), let parent = self.animation(stub.parent, "bounds") else {
             return XCTFail("installed")
         }
@@ -362,7 +387,7 @@ final class ProfileHeaderBakeTests: XCTestCase {
     func testAChildDockedThroughoutInstallsNoAnimation() {
         let stub = CarryStub()
         let bake = ProfileHeaderBake(pass: stub.pass)
-        bake.bake(self.timeline([200, 260, 320, 380]))
+        bake.bake(self.timeline([200, 260, 320, 380]), clock: nil)
         XCTAssertNil(self.animation(stub.child, "position"), "past the lock the child holds its screen pose")
         XCTAssertEqual(stub.child.layer.position, CGPoint(x: 5, y: 70))
         XCTAssertEqual(self.animation(stub.parent, "bounds")?.values?.count, 4)
@@ -372,8 +397,8 @@ final class ProfileHeaderBakeTests: XCTestCase {
         let stub = CarryStub()
         let bake = ProfileHeaderBake(pass: stub.pass)
         let full = self.timeline([0, 10, 20, 30, 40])
-        bake.bake(full)
-        bake.brake(to: full.truncated(at: 10.25))
+        bake.bake(full, clock: nil)
+        bake.brake(to: full.truncated(at: 10.25), clock: nil)
         guard let parent = self.animation(stub.parent, "bounds"), let child = self.animation(stub.child, "position") else {
             return XCTFail("installed")
         }

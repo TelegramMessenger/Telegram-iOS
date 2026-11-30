@@ -288,8 +288,8 @@ subsystem from elsewhere.
   `Sources/RichTextEngineEditor/` (the "Input V3" editor) and `Sources/RichTextEditorUIKit/InputBackend/`.
 - **TelegramApi** (generated from `swift_scheme.tl`): `submodules/TelegramApi/CLAUDE.md`. Only TelegramCore may
   `import TelegramApi`; elsewhere it would still compile. The news feed, agent, bot profile widget and page block group
-  APIs sit behind `#if` conditions there ("Parking an API"): at layer 236 the agent is parked (since 2026-11-27), the
-  other three are on; News, an agent bot's provider rows and model chip, and a bot's widget page follow them.
+  APIs sit behind `#if` conditions there ("Parking an API"): at layer 236 all four are on (the agent back since
+  2026-11-30); News, an agent bot's provider rows and model chip, and a bot's widget page follow them.
 - **Chat history list, send animation, a non-contact's unaccepted chat**: `submodules/TelegramUI/Sources/CLAUDE.md`;
   the CoreList backend: `submodules/TelegramUI/Components/CoreList/CLAUDE.md`,
   [`docs/chat/corelist-chat-history-backend.md`](docs/chat/corelist-chat-history-backend.md).
@@ -365,7 +365,7 @@ subsystem from elsewhere.
 - **On-device speech** (dictation and voice-message transcription, aligned with the integration guide
   `docs/superpowers/specs/2026-11-17-speech-on-device-guide.md` and being aligned with its successor of 2026-11-24,
   `docs/superpowers/specs/2026-11-24-speech-guide-v2-alignment-design.md`: tinyasr for the languages the server's packs list,
-  tinylid's verdicts and routes, Settings ▸ Data and Storage ▸ Dictation; the models download from
+  tinylid's verdicts and routes, Settings ▸ Data and Storage ▸ Transcription; the models download from
   `messages.getTranscriptionModels` on use):
   `submodules/TelegramUI/Components/Chat/ChatInputDictationEngine/CLAUDE.md`, the libraries' `third-party/tinyasr/` and
   `third-party/tinylid/`.
