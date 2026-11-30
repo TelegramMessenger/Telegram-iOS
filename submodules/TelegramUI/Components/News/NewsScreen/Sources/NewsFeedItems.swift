@@ -121,7 +121,8 @@ private func newsDebugSpoilered(_ message: EngineMessage) -> EngineMessage {
 }
 #endif
 
-func newsPostItem(entry: EngineFeedEntry, messages: [EngineMessage.Id: EngineMessage], environment: NewsFeedItemEnvironment, fresh: NewsFreshSegment? = nil, separatorFromEdge: Bool = false) -> CoreListComponentItem? {
+/// `searchQuery`: the query a search's result answers, highlighted in the row (the search list only).
+func newsPostItem(entry: EngineFeedEntry, messages: [EngineMessage.Id: EngineMessage], environment: NewsFeedItemEnvironment, fresh: NewsFreshSegment? = nil, separatorFromEdge: Bool = false, searchQuery: String? = nil) -> CoreListComponentItem? {
     var resolved = entry.messageIds.compactMap { messages[$0] }
     #if DEBUG
     if newsDebugSpoilers {
@@ -200,6 +201,7 @@ func newsPostItem(entry: EngineFeedEntry, messages: [EngineMessage.Id: EngineMes
             }
         },
         separatorFromEdge: separatorFromEdge,
+        searchQuery: searchQuery,
         action: {
             if !isLeaving {
                 openPost(peer, messageId)

@@ -929,7 +929,7 @@ final class NewsExpandedPostContentView: UIView {
             content.openMessage(id)
         }, requestUpdate: { [weak self] in
             self?.scheduleBubbleRelayout()
-        }, textSelection: content.textSelection)
+        }, textSelection: content.textSelection, searchTextHighlight: component.searchQuery)
         let bubbleWidth = contentWidth + metrics.bubbleWidthOverhead
         // Show more toggled: the rows and the gallery below ride the pass's spring, and the rest of the text is
         // revealed. The cut is drawn as the start of the whole text, so the text stays put while a clip around it grows

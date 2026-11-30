@@ -68,11 +68,38 @@ private func newsPostText(component: NewsFeedPostComponent, maxLength: Int) -> N
                 entities = chatListPreviewTextEntities(attribute.entities)
             }
         }
-        let prefix = newsPreviewTextPrefix(message.text, entities: entities, maxLength: maxLength)
+        // A search's result starts near its first match, as the chat list's do, so the match is on the row's lines.
+        var source = (text: message.text, entities: entities)
+        var startsLater = false
+        if let searchQuery = component.searchQuery, !searchQuery.isEmpty {
+            let (ranges, lowercased) = findSubstringRanges(in: message.text, query: searchQuery)
+            if let first = ranges.first {
+                let start = newsSearchSnippetStart(message.text, firstMatchOffset: NSRange(first, in: lowercased).location)
+                if start > 0 {
+                    source = newsPreviewTextSuffix(message.text, entities: entities, from: start)
+                    startsLater = true
+                }
+            }
+        }
+        let prefix = newsPreviewTextPrefix(source.text, entities: source.entities, maxLength: maxLength)
         // One character for one, so the entity ranges stay valid.
         let text = prefix.text.replacingOccurrences(of: "\n", with: " ")
         // Secondary: a compact row's text is a preview, read in full once the post is expanded.
-        return chatListPreviewAttributedString(text, entities: prefix.entities, strings: component.strings, dateTimeFormat: component.dateTimeFormat, font: font, italicFont: font, textColor: theme.list.itemSecondaryTextColor, message: message._asMessage())
+        let result = NSMutableAttributedString(attributedString: chatListPreviewAttributedString(text, entities: prefix.entities, strings: component.strings, dateTimeFormat: component.dateTimeFormat, font: font, italicFont: font, textColor: theme.list.itemSecondaryTextColor, message: message._asMessage()))
+        if startsLater {
+            result.insert(NSAttributedString(string: "\u{2026}", font: font, textColor: theme.list.itemSecondaryTextColor), at: 0)
+        }
+        if let searchQuery = component.searchQuery, !searchQuery.isEmpty {
+            // The matches in the chat list's colour (`ChatListItem`).
+            let (ranges, lowercased) = findSubstringRanges(in: result.string, query: searchQuery)
+            for range in ranges {
+                let stringRange = NSRange(range, in: lowercased)
+                if stringRange.location >= 0 && stringRange.upperBound <= result.length {
+                    result.addAttribute(.foregroundColor, value: theme.chatList.messageHighlightedTextColor, range: stringRange)
+                }
+            }
+        }
+        return result
     }
     guard let message = component.messages.first else {
         return NSAttributedString()
@@ -140,6 +167,9 @@ public final class NewsFeedPostComponent: Component {
     /// The post as a long press's preview shows it (the design of 2026-11-27): the expanded layout on its own card, its
     /// own avatar drawn (no list floats one), no chevron and no separator.
     public let isPreview: Bool
+    /// The query a search's result answers (the search list only): its matches are highlighted, as the chat list's
+    /// search results highlight theirs.
+    public let searchQuery: String?
     public let action: () -> Void
 
     /// A sponsored post (the design of 2026-11-27): "Ad ⋮" where a post shows its badge and time, or its views, time
@@ -148,7 +178,7 @@ public final class NewsFeedPostComponent: Component {
         return self.messages.first?.adAttribute != nil
     }
 
-    public init(context: AccountContext, theme: PresentationTheme, strings: PresentationStrings, dateTimeFormat: PresentationDateTimeFormat, nameDisplayOrder: PresentationPersonNameOrder, peer: EnginePeer, messages: [EngineMessage], timestamp: Int32, loading: NewsFeedRowLoading, fresh: NewsFreshSegment? = nil, reduceMotion: Bool = false, fading: Bool = false, appearTime: Double? = nil, swipe: NewsPostSwipe? = nil, displayMode: NewsFeedDisplayMode = .compact, expanded: NewsFeedPostExpandedContent? = nil, spoilerReveals: NewsSpoilerReveals? = nil, contextMenu: ((View, ContextGesture) -> Void)? = nil, separatorFromEdge: Bool = false, adBadgeAction: ((UIView) -> Void)? = nil, isPreview: Bool = false, action: @escaping () -> Void) {
+    public init(context: AccountContext, theme: PresentationTheme, strings: PresentationStrings, dateTimeFormat: PresentationDateTimeFormat, nameDisplayOrder: PresentationPersonNameOrder, peer: EnginePeer, messages: [EngineMessage], timestamp: Int32, loading: NewsFeedRowLoading, fresh: NewsFreshSegment? = nil, reduceMotion: Bool = false, fading: Bool = false, appearTime: Double? = nil, swipe: NewsPostSwipe? = nil, displayMode: NewsFeedDisplayMode = .compact, expanded: NewsFeedPostExpandedContent? = nil, spoilerReveals: NewsSpoilerReveals? = nil, contextMenu: ((View, ContextGesture) -> Void)? = nil, separatorFromEdge: Bool = false, adBadgeAction: ((UIView) -> Void)? = nil, isPreview: Bool = false, searchQuery: String? = nil, action: @escaping () -> Void) {
         self.context = context
         self.theme = theme
         self.strings = strings
@@ -170,6 +200,7 @@ public final class NewsFeedPostComponent: Component {
         self.separatorFromEdge = separatorFromEdge
         self.adBadgeAction = adBadgeAction
         self.isPreview = isPreview
+        self.searchQuery = searchQuery
         self.action = action
     }
 
@@ -236,6 +267,9 @@ public final class NewsFeedPostComponent: Component {
             return false
         }
         if lhs.isPreview != rhs.isPreview {
+            return false
+        }
+        if lhs.searchQuery != rhs.searchQuery {
             return false
         }
         return true

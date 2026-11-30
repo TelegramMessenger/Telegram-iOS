@@ -180,14 +180,15 @@ final class NewsSearchContentNode: SearchDisplayControllerContentNode {
         let strings = self.presentationData.strings
 
         var items: [CoreListComponentItem] = []
-        if !self.query.isEmpty, let (_, results) = self.results {
+        if !self.query.isEmpty, let (resultsQuery, results) = self.results {
             switch results {
             case let .posts(entries, messages):
                 if let environment = self.itemEnvironment(self.listView) {
                     // CoreList rejects a repeated identity with a precondition failure; never hand it one.
                     var usedIdentities = Set<AnyHashable>()
                     for entry in newsResolvedEntries(entries, availableMessageIds: Set(messages.keys)) {
-                        if let item = newsPostItem(entry: entry, messages: messages, environment: environment), usedIdentities.insert(item.identity).inserted {
+                        // Highlighted: the query these results answer (the field may hold a newer one, still waiting).
+                        if let item = newsPostItem(entry: entry, messages: messages, environment: environment, searchQuery: resultsQuery), usedIdentities.insert(item.identity).inserted {
                             items.append(item)
                         }
                     }

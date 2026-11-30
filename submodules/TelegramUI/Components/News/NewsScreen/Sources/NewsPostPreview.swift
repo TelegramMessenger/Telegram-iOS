@@ -81,12 +81,18 @@ final class NewsPostPreviewController: ViewController {
 /// The card's scroll view: touches reach the post's text at once (a hold selects after 0.3 s, as in chats), and a drag
 /// that starts on the text scrolls.
 private final class NewsPostPreviewScrollView: UIScrollView {
+    /// The card's corners: the context menu rounds a controller preview by 30 pt
+    /// (`ContextControllerExtractedPresentationNode.ControllerContentNode`).
+    private static let cardCornerRadius: CGFloat = 30.0
+
     override init(frame: CGRect) {
         super.init(frame: frame)
         self.contentInsetAdjustmentBehavior = .never
         self.alwaysBounceVertical = false
         self.showsHorizontalScrollIndicator = false
         self.showsVerticalScrollIndicator = true
+        // The indicator keeps to the card's straight edge: at full height its ends ran into the rounded corners.
+        self.verticalScrollIndicatorInsets = UIEdgeInsets(top: NewsPostPreviewScrollView.cardCornerRadius, left: 0.0, bottom: NewsPostPreviewScrollView.cardCornerRadius, right: 0.0)
         self.delaysContentTouches = false
         self.canCancelContentTouches = true
         self.scrollsToTop = false

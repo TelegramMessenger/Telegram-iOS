@@ -1540,8 +1540,10 @@ public final class ChatMessageFeedItemActions {
     /// Set for a bubble whose text can be selected (`ChatMessageItemView.setTextSelectionAvailable`); nil, the
     /// feed's rows, keeps the selection's hooks inert.
     public let textSelection: ChatMessageFeedTextSelection?
+    /// A search's query, highlighted in the bubble's text as a chat's in-message search highlights it.
+    public let searchTextHighlight: String?
 
-    public init(openUrl: @escaping (String) -> Void, openMessage: @escaping (EngineMessage) -> Bool, openPeer: @escaping (EnginePeer) -> Void, openInstantPage: @escaping (EngineMessage) -> Void, navigateToMessage: @escaping (EngineMessage.Id) -> Void, requestUpdate: @escaping () -> Void = {}, textSelection: ChatMessageFeedTextSelection? = nil) {
+    public init(openUrl: @escaping (String) -> Void, openMessage: @escaping (EngineMessage) -> Bool, openPeer: @escaping (EnginePeer) -> Void, openInstantPage: @escaping (EngineMessage) -> Void, navigateToMessage: @escaping (EngineMessage.Id) -> Void, requestUpdate: @escaping () -> Void = {}, textSelection: ChatMessageFeedTextSelection? = nil, searchTextHighlight: String? = nil) {
         self.openUrl = openUrl
         self.openMessage = openMessage
         self.openPeer = openPeer
@@ -1549,6 +1551,7 @@ public final class ChatMessageFeedItemActions {
         self.navigateToMessage = navigateToMessage
         self.requestUpdate = requestUpdate
         self.textSelection = textSelection
+        self.searchTextHighlight = searchTextHighlight
     }
 }
 

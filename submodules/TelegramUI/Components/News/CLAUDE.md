@@ -22,6 +22,14 @@ bar's item shows, switch every post row between **Compact** (channel line, up to
 data key `newsFeedSettings`), read by `NewsScreenNode` and applied to both feeds and search results through
 `NewsFeedItemEnvironment.displayMode`.
 
+**Search results highlight their query** (`NewsFeedPostComponent.searchQuery`, set by `NewsSearchContentNode` to the
+query the shown results answer). A compact row does what the chat list's results do (`ChatListItem`): its text starts
+just before the first match behind an "…" when the match is more than 24 characters in (`newsSearchSnippetStart`,
+`newsPreviewTextSuffix`), and every match (`findSubstringRanges`) is drawn in `chatList.messageHighlightedTextColor`. An
+expanded row's bubble gets the chat's own in-message search highlight
+(`ChatMessageFeedItemActions.searchTextHighlight` → `ChatControllerInteraction.searchTextHighightState`); a match
+below Show more is marked once the text is expanded.
+
 - **The header's switch** (`NewsDisplayModeButtonComponent`, a `.custom` button of the header's
   `ChatListHeaderComponent`) shows what a tap does, not the mode on screen: the arrows point outward (Expand) in
   Compact and inward (Collapse) in Expanded, as its VoiceOver label says. A tap switches the feed at once
@@ -212,8 +220,8 @@ data key `newsFeedSettings`), read by `NewsScreenNode` and applied to both feeds
   chevron, no separator, the whole text with no Show more), laid out at the screen's width less 16 pt a side, 6 pt
   above and 4 below it, never taller than the room above its menu (`previewCardMaxHeight`: the window's safe area, as
   this screen's layout has no top inset under the tab bar, 8 pt above the card, and the menu's measured height). **A
-  taller post scrolls in the card** (a `UIScrollView` with no bounce for a post that fits and UIKit's edge effects
-  hidden), its last lines fading into the card under a 42 pt gradient of the card's colour that goes over the last
+  taller post scrolls in the card** (a `UIScrollView` with no bounce for a post that fits, UIKit's edge effects
+  hidden, its indicator inset by the card's 30 pt corner radius at both ends), its last lines fading into the card under a 42 pt gradient of the card's colour that goes over the last
   42 pt of the scroll (the card and its corners stay opaque). **Its text can be selected** as in a chat's message
   menu (the design of 2026-11-30): the card's source passes touches (`passthroughTouches`), the content's
   `textSelection` (`ChatMessageFeedTextSelection`, through `ChatMessageFeedItemActions`) gives the selection its root

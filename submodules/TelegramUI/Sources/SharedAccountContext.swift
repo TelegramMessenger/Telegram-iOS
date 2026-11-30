@@ -3119,6 +3119,11 @@ public final class SharedAccountContextImpl: SharedAccountContext {
             stickerSettings: ChatInterfaceStickerSettings(),
             presentationContext: ChatPresentationContext(context: context, backgroundNode: backgroundNode as? WallpaperBackgroundNode)
         )
+        // A feed search's result: its query highlighted in the text, as a chat's in-message search highlights it (the
+        // bubble reads it as it lays out).
+        if let searchTextHighlight = feedActions?.searchTextHighlight, !searchTextHighlight.isEmpty {
+            controllerInteraction.searchTextHighightState = (searchTextHighlight, messages.map(\.index))
+        }
         
         var entryAttributes = ChatMessageEntryAttributes()
         entryAttributes.isCentered = isCentered
