@@ -558,6 +558,7 @@ private final class DrawingScreenComponent: CombinedComponent {
     let endEditingTextEntityView: ActionSlot<(UUID, Bool)>
     let entityViewForEntity: (DrawingEntity) -> DrawingEntityView?
     let presentGallery: (() -> Void)?
+    let captionsActions: (canAdd: () -> Bool, add: () -> Void)?
     let apply: ActionSlot<Void>
     let dismiss: ActionSlot<Void>
     let externalAction: ActionSlot<DrawingScreenExternalAction>
@@ -597,6 +598,7 @@ private final class DrawingScreenComponent: CombinedComponent {
         endEditingTextEntityView: ActionSlot<(UUID, Bool)>,
         entityViewForEntity: @escaping (DrawingEntity) -> DrawingEntityView?,
         presentGallery: (() -> Void)?,
+        captionsActions: (canAdd: () -> Bool, add: () -> Void)?,
         apply: ActionSlot<Void>,
         dismiss: ActionSlot<Void>,
         externalAction: ActionSlot<DrawingScreenExternalAction>,
@@ -634,6 +636,7 @@ private final class DrawingScreenComponent: CombinedComponent {
         self.endEditingTextEntityView = endEditingTextEntityView
         self.entityViewForEntity = entityViewForEntity
         self.presentGallery = presentGallery
+        self.captionsActions = captionsActions
         self.apply = apply
         self.dismiss = dismiss
         self.externalAction = externalAction
@@ -709,6 +712,8 @@ private final class DrawingScreenComponent: CombinedComponent {
         private let insertSticker: ActionSlot<Void>
         private let insertText: ActionSlot<Void>
         fileprivate var presentGallery: (() -> Void)?
+        /// "Captions" in the sticker picker, where the editor offers it (the chat media editor).
+        fileprivate var captionsActions: (canAdd: () -> Bool, add: () -> Void)?
         private let updateEntityView: ActionSlot<(UUID, Bool)>
         private let endEditingTextEntityView: ActionSlot<(UUID, Bool)>
         private let entityViewForEntity: (DrawingEntity) -> DrawingEntityView?
@@ -992,6 +997,8 @@ private final class DrawingScreenComponent: CombinedComponent {
             if let selectedEntity = self.selectedEntity {
                 if let textEntity = selectedEntity as? DrawingTextEntity {
                     textEntity.fontSize = size
+                } else if let captionsEntity = selectedEntity as? DrawingCaptionsEntity {
+                    captionsEntity.payload.fontSize = size
                 } else {
                     selectedEntity.lineWidth = size
                 }
@@ -1128,6 +1135,14 @@ private final class DrawingScreenComponent: CombinedComponent {
             if let presentGallery = self.presentGallery {
                 controller.presentGallery = presentGallery
             }
+            if let captionsActions = self.captionsActions {
+                controller.hasCaptions = captionsActions.canAdd()
+                controller.addCaptions = { [weak self, weak controller] in
+                    controller?.dismiss(animated: true)
+                    self?.updateEntitiesPlayback.invoke(true)
+                    captionsActions.add()
+                }
+            }
             controller.completion = { [weak self] content in
                 self?.updateEntitiesPlayback.invoke(true)
                 
@@ -1234,6 +1249,7 @@ private final class DrawingScreenComponent: CombinedComponent {
             let endEditingTextEntityView = component.endEditingTextEntityView
             
             state.presentGallery = component.presentGallery
+            state.captionsActions = component.captionsActions
             
             component.updateState.connect { [weak state] updatedState in
                 state?.updateDrawingState(updatedState)
@@ -1287,6 +1303,9 @@ private final class DrawingScreenComponent: CombinedComponent {
             if state.drawingViewState.isDrawing || component.isInteractingWithEntities {
                 controlsAreVisible = false
             }
+            // Selected captions put their own style panel on the colour row (`DrawingScreen.Node`'s
+            // `captionsSettingsContainer`): the colours and the pens give way to it.
+            let colorControlsAreVisible = controlsAreVisible && !(component.sourceHint == .chatMediaEditor && state.selectedEntity is DrawingCaptionsEntity)
                              
             var controlsBottomInset: CGFloat = 0.0
             let previewSize: CGSize
@@ -1541,7 +1560,7 @@ private final class DrawingScreenComponent: CombinedComponent {
                         completion()
                     })
                 })
-                .opacity(controlsAreVisible ? 1.0 : 0.0)
+                .opacity(colorControlsAreVisible ? 1.0 : 0.0)
             )
             offsetX += delta
         
@@ -1569,7 +1588,7 @@ private final class DrawingScreenComponent: CombinedComponent {
                         completion()
                     })
                 })
-                .opacity(controlsAreVisible ? 1.0 : 0.0)
+                .opacity(colorControlsAreVisible ? 1.0 : 0.0)
             )
             offsetX += delta
             
@@ -1597,7 +1616,7 @@ private final class DrawingScreenComponent: CombinedComponent {
                         completion()
                     })
                 })
-                .opacity(controlsAreVisible ? 1.0 : 0.0)
+                .opacity(colorControlsAreVisible ? 1.0 : 0.0)
             )
             offsetX += delta
             
@@ -1625,7 +1644,7 @@ private final class DrawingScreenComponent: CombinedComponent {
                         completion()
                     })
                 })
-                .opacity(controlsAreVisible ? 1.0 : 0.0)
+                .opacity(colorControlsAreVisible ? 1.0 : 0.0)
             )
             offsetX += delta
             
@@ -1653,7 +1672,7 @@ private final class DrawingScreenComponent: CombinedComponent {
                         completion()
                     })
                 })
-                .opacity(controlsAreVisible ? 1.0 : 0.0)
+                .opacity(colorControlsAreVisible ? 1.0 : 0.0)
             )
             offsetX += delta
             delay += 0.025
@@ -1682,7 +1701,7 @@ private final class DrawingScreenComponent: CombinedComponent {
                         completion()
                     })
                 })
-                .opacity(controlsAreVisible ? 1.0 : 0.0)
+                .opacity(colorControlsAreVisible ? 1.0 : 0.0)
             )
             offsetX += delta
             
@@ -1710,7 +1729,7 @@ private final class DrawingScreenComponent: CombinedComponent {
                         completion()
                     })
                 })
-                .opacity(controlsAreVisible ? 1.0 : 0.0)
+                .opacity(colorControlsAreVisible ? 1.0 : 0.0)
             )
             offsetX += delta
             
@@ -1738,10 +1757,10 @@ private final class DrawingScreenComponent: CombinedComponent {
                         completion()
                     })
                 })
-                .opacity(controlsAreVisible ? 1.0 : 0.0)
+                .opacity(colorControlsAreVisible ? 1.0 : 0.0)
             )
          
-            if state.selectedEntity is DrawingStickerEntity || state.selectedEntity is DrawingTextEntity {
+            if state.selectedEntity is DrawingStickerEntity || state.selectedEntity is DrawingTextEntity || state.selectedEntity is DrawingCaptionsEntity {
             } else {
                 let tools = tools.update(
                     component: ToolsComponent(
@@ -1878,6 +1897,9 @@ private final class DrawingScreenComponent: CombinedComponent {
                 sizeSliderVisible = true
                 isEditingText = entityView.isEditing
                 sizeValue = textEntity.fontSize
+            } else if let captionsEntity = state.selectedEntity as? DrawingCaptionsEntity {
+                sizeSliderVisible = true
+                sizeValue = captionsEntity.payload.fontSize
             } else {
                 if state.selectedEntity == nil || !(state.selectedEntity is DrawingStickerEntity) {
                     sizeSliderVisible = true
@@ -2159,7 +2181,7 @@ private final class DrawingScreenComponent: CombinedComponent {
                 .position(CGPoint(x: leftEdge + colorButton.size.width / 2.0 + 6.0, y: context.availableSize.height - environment.safeInsets.bottom - colorButton.size.height / 2.0 - 89.0 - additionalBottomInset))
                 .appear(.default(scale: true))
                 .disappear(.default(scale: true))
-                .opacity(controlsAreVisible ? 1.0 : 0.0)
+                .opacity(colorControlsAreVisible ? 1.0 : 0.0)
             )
       
             let modeRightInset: CGFloat = 57.0
@@ -2363,7 +2385,7 @@ public class DrawingScreen: ViewController, TGPhotoDrawingInterfaceController, U
     fileprivate final class Node: ViewControllerTracingNode {
         private weak var controller: DrawingScreen?
         private let context: AccountContext
-        private var interaction: DrawingToolsInteraction?
+        fileprivate var interaction: DrawingToolsInteraction?
         private let updateState: ActionSlot<DrawingView.NavigationState>
         private let updateColor: ActionSlot<DrawingColor>
         private let performAction: ActionSlot<DrawingView.Action>
@@ -2383,6 +2405,22 @@ public class DrawingScreen: ViewController, TGPhotoDrawingInterfaceController, U
         private let updateEntityView: ActionSlot<(UUID, Bool)>
         private let endEditingTextEntityView: ActionSlot<(UUID, Bool)>
         private var isInteractingWithEntities = false
+        
+        /// Holds the captions' style panel (laid out by the drawing tools interaction) while captions are selected,
+        /// on the colour row.
+        private let captionsSettingsContainer: UIView = {
+            // Transparent contents: a layer that renders nothing gets no real touches (root CLAUDE.md, "iOS 26/27
+            // windows and touch delivery"), so a tap between or beside the panel's glyphs would fall through to the
+            // canvas and deselect the captions.
+            let view = UIView()
+            view.layer.contents = generateImage(CGSize(width: 1.0, height: 1.0), opaque: false, rotatedContext: { size, context in
+                context.clear(CGRect(origin: .zero, size: size))
+            })?.cgImage
+            view.isUserInteractionEnabled = false
+            view.alpha = 0.0
+            return view
+        }()
+        private var isCaptionsSelected = false
         
         private let apply: ActionSlot<Void>
         private let dismiss: ActionSlot<Void>
@@ -2689,6 +2727,11 @@ public class DrawingScreen: ViewController, TGPhotoDrawingInterfaceController, U
                 updateSelectedEntity: { [weak self] entity in
                     if let self {
                         self.updateSelectedEntity.invoke(entity)
+                        let isCaptionsSelected = entity is DrawingCaptionsEntity
+                        if self.isCaptionsSelected != isCaptionsSelected {
+                            self.isCaptionsSelected = isCaptionsSelected
+                            self.requestUpdate(transition: .easeInOut(duration: 0.2))
+                        }
                     }
                 },
                 updateVideoPlayback: { [weak controller] isPlaying in
@@ -2734,6 +2777,13 @@ public class DrawingScreen: ViewController, TGPhotoDrawingInterfaceController, U
                     }
                 }
             )
+            if controller.sourceHint == .chatMediaEditor {
+                self.view.addSubview(self.captionsSettingsContainer)
+                self.interaction?.captionsSettingsContainer = self.captionsSettingsContainer
+                self.interaction?.editCaptions = { [weak controller] entity in
+                    controller?.editCaptions?(entity)
+                }
+            }
         }
         
         func externalStateUpdated(mode: DrawingMode, controlsAreVisible: Bool) {
@@ -2979,6 +3029,11 @@ public class DrawingScreen: ViewController, TGPhotoDrawingInterfaceController, U
                             }
                         },
                         presentGallery: self.controller?.presentGallery,
+                        captionsActions: controller.addCaptions.flatMap { addCaptions in
+                            return (canAdd: { [weak controller] in
+                                return controller?.canAddCaptions?() ?? false
+                            }, add: addCaptions)
+                        },
                         apply: self.apply,
                         dismiss: self.dismiss,
                         externalAction: self.externalAction,
@@ -3021,6 +3076,24 @@ public class DrawingScreen: ViewController, TGPhotoDrawingInterfaceController, U
                     self.animateIn()
                     self.updateState.invoke(self.drawingView.internalState)
                 }
+            }
+            
+            if self.captionsSettingsContainer.superview != nil {
+                // The text settings' row (see `textSettings` in the component): between the colour button's place
+                // and the add button.
+                let bottomEdgeInsets = environment.bottomEdgeSideInsets()
+                var leftEdge: CGFloat = bottomEdgeInsets.left
+                var rightEdge: CGFloat = layout.size.width - bottomEdgeInsets.right
+                if case .regular = layout.metrics.widthClass {
+                    let availableWidth: CGFloat = 430.0
+                    leftEdge = floorToScreenPixels((layout.size.width - availableWidth) / 2.0)
+                    rightEdge = leftEdge + availableWidth
+                }
+                let containerFrame = CGRect(x: leftEdge + 12.0, y: layout.size.height - environment.safeInsets.bottom - 44.0 - 89.0 - 8.0, width: max(1.0, rightEdge - 50.0 - leftEdge - 12.0), height: 44.0)
+                transition.setFrame(view: self.captionsSettingsContainer, frame: containerFrame)
+                let isVisible = self.isCaptionsSelected && !self.isInteractingWithEntities
+                self.captionsSettingsContainer.isUserInteractionEnabled = isVisible
+                transition.setAlpha(view: self.captionsSettingsContainer, alpha: isVisible ? 1.0 : 0.0)
             }
             
             self.interaction?.containerLayoutUpdated(layout: layout, transition: transition)
@@ -3102,6 +3175,21 @@ public class DrawingScreen: ViewController, TGPhotoDrawingInterfaceController, U
     public var updateVideoPlayback: (Bool) -> Void = { _ in }
     
     public var presentGallery: (() -> Void)?
+    
+    /// "Captions" in the sticker picker: offered when `addCaptions` is set and `canAddCaptions` says so. The editor
+    /// inserts the captions object itself (`insertEntity`).
+    public var canAddCaptions: (() -> Bool)?
+    public var addCaptions: (() -> Void)?
+    /// Opens the captions' phrase editor; a tap on selected captions calls it.
+    public var editCaptions: ((DrawingCaptionsEntity) -> Void)?
+    
+    public func insertEntity(_ entity: DrawingEntity, position: CGPoint?) {
+        self.node.interaction?.insertEntity(entity, scale: nil, position: position)
+    }
+    
+    public func removeEntityIfAllowed(_ entity: DrawingEntity) {
+        self.node.interaction?.removeEntityIfAllowed(entity)
+    }
     
     public init(context: AccountContext, sourceHint: SourceHint? = nil, externalControls: Bool = false, size: CGSize, originalSize: CGSize, isVideo: Bool, isAvatar: Bool, drawingView: DrawingView?, entitiesView: (UIView & TGPhotoDrawingEntitiesView)?, selectionContainerView: DrawingSelectionContainerView?, existingStickerPickerInputData: Promise<StickerPickerInput>? = nil) {
         self.context = context

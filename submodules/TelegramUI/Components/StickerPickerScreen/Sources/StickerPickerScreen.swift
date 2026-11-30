@@ -551,11 +551,13 @@ public class StickerPickerScreen: ViewController {
             self.wrappingView.addSubview(self.containerView)
             self.containerView.addSubview(self.hostView)
             
-            if controller.hasInteractiveStickers {
+            // Without the story tiles (the chat media editor's picker) the block holds the Captions tile alone.
+            if controller.hasInteractiveStickers || controller.hasCaptions {
                 self.storyStickersContentView = StoryStickersContentView(
                     context: context,
                     weather: controller.weather
                 )
+                self.storyStickersContentView?.isCaptionsOnly = !controller.hasInteractiveStickers
                 self.storyStickersContentView?.locationAction = { [weak self] in
                     self?.controller?.presentLocationPicker()
                 }
@@ -2654,6 +2656,8 @@ final class StoryStickersContentView: UIView, EmojiCustomContentView {
     var imageAction: () -> Void = {}
     var captionsAction: () -> Void = {}
     var hasCaptions = false
+    /// Only the Captions tile: the picker of an editor without the story tiles.
+    var isCaptionsOnly = false
         
     private var params: (theme: PresentationTheme, strings: PresentationStrings, useOpaqueTheme: Bool, availableSize: CGSize)?
     
@@ -2914,6 +2918,10 @@ final class StoryStickersContentView: UIView, EmojiCustomContentView {
                 )
             )
         )
+        
+        if self.isCaptionsOnly {
+            items = items.filter { $0.id == AnyHashable("captions") }
+        }
         
         let size = self.container.update(
             transition: transition,
