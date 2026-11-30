@@ -24,10 +24,10 @@ public func newsDisplayModeReverseStartFrame(reachedFrame: Int, reachedLastFrame
 }
 
 /// Whether the header's switch and the pinch may change the feed's mode now. Not with the search open (it hides the
-/// row), and not while the pages move: a tab's shutter, a swipe from its `.began` and its release's settle. A change
-/// then would morph only the page on screen and switch the one sliding beside it at once.
-public func newsDisplayModeSwitchIsAvailable(isSearchActive: Bool, isTabSwitching: Bool, isPagerDragging: Bool, pagerFraction: CGFloat, isPagerSettling: Bool) -> Bool {
-    return !isSearchActive && !isTabSwitching && !newsPagerIsSwiping(isDragging: isPagerDragging, fraction: pagerFraction) && !isPagerSettling
+/// row), and not while a tab's shutter swaps the pages: a change then would morph only the page on screen and switch
+/// the other at once.
+public func newsDisplayModeSwitchIsAvailable(isSearchActive: Bool, isTabSwitching: Bool) -> Bool {
+    return !isSearchActive && !isTabSwitching
 }
 
 /// Whether the switch's arrows play their animation for a change of mode: only a change made with News on screen

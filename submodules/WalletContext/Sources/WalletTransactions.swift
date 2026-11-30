@@ -263,7 +263,8 @@ func walletTransactions(
             },
             status: status,
             kind: transaction.keyChange ? .keyChange : .transfer,
-            onchainGiftAction: transaction.onchainGiftAction
+            onchainGiftAction: transaction.onchainGiftAction,
+            stakingAction: transaction.stakingAction
         ))
     }
     return result
@@ -350,6 +351,24 @@ func walletPendingTransferTransaction(
         status = .pending
     case .confirmed:
         status = .completed
+    }
+    if let operation = pending.stakingOperation {
+        let isDeposit = operation.action == .deposit
+        return WalletContext.Transaction(
+            id: "pending:\(pending.id)",
+            presentationId: "pending:\(pending.id)",
+            transactionHash: pending.transactionHash,
+            logicalTime: pending.transactionLt ?? "0",
+            timestamp: pending.createdAt,
+            direction: isDeposit ? .outgoing : .incoming,
+            amount: isDeposit ? -operation.amount : operation.amount,
+            fee: pending.fee ?? 0,
+            peer: .unsupported,
+            comment: nil,
+            // The message being confirmed is not the operation being done: the server's row says how it ended.
+            status: .pending,
+            stakingAction: operation.action
+        )
     }
     return WalletContext.Transaction(
         id: "pending:\(pending.id)",
@@ -478,7 +497,8 @@ func transactionWithResolvedPeer(
         collectible: transaction.collectible,
         status: transaction.status,
         kind: transaction.kind,
-        onchainGiftAction: transaction.onchainGiftAction
+        onchainGiftAction: transaction.onchainGiftAction,
+        stakingAction: transaction.stakingAction
     )
 }
 
@@ -509,7 +529,8 @@ func walletTransactionWithPresentationId(
         collectible: transaction.collectible,
         status: transaction.status,
         kind: transaction.kind,
-        onchainGiftAction: transaction.onchainGiftAction
+        onchainGiftAction: transaction.onchainGiftAction,
+        stakingAction: transaction.stakingAction
     )
 }
 
@@ -702,6 +723,12 @@ struct WalletTransactionHistory {
             let pageIdentities = WalletTransactionIdentityIndex(page.items)
             let retainedIdentities = WalletTransactionIdentityIndex(retaining)
             existing.removeAll { transaction in
+                // Another transaction of an operation the page has: one row of it stays, the page's.
+                if transaction.stakingAction != nil, transaction.status != .pending,
+                   walletFinalTransactionInHistory(transaction, messageHash: nil, history: page.items).id != transaction.id {
+                    log?("event=wallet_history_operation_replaced id=\(transaction.id)")
+                    return true
+                }
                 let keep = pageIdentities.contains(transaction)
                     || (retainedIdentities.contains(transaction)
                         && !(hasGap && walletTransactionIsNewer(oldest, transaction)))

@@ -28,10 +28,9 @@ public func newsFeedScrollsOnMainThread(current: Bool, isDragging: Bool, pullDis
     return isDragging || isMoving || !refreshIsIdle || refreshHold > 0.0
 }
 
-/// Whether an offset report applies the header: not while a recorded flight owns it, unless the pager swipes (the header
-/// then follows both feeds every frame, blended).
-public func newsHeaderAppliesOffsetReport(isFlightRecorded: Bool, isPagerSwiping: Bool) -> Bool {
-    return isPagerSwiping || !isFlightRecorded
+/// Whether an offset report applies the header: not while a recorded flight owns it.
+public func newsHeaderAppliesOffsetReport(isFlightRecorded: Bool) -> Bool {
+    return !isFlightRecorded
 }
 
 /// Whether the refresh controller's pose is written to the drop: not over a recorded flight's idle drop (a fling's
@@ -76,12 +75,6 @@ public func newsHeaderRecordsOnTick(isRecorded: Bool, triedWithFirstRow: Bool, f
     return !isRecorded && !triedWithFirstRow && firstRowLoaded
 }
 
-/// Whether the pager swipes: from its `.began`, before its fraction moves, until it rests again. The header then
-/// blends both feeds every frame and records nothing.
-public func newsPagerIsSwiping(isDragging: Bool, fraction: CGFloat) -> Bool {
-    return isDragging || fraction != 0.0
-}
-
 /// Whether a drag's beginning ends the header's recording. A touch catches a flight at touch-down, before any drag;
 /// a trackpad's drag begins before it catches the flight (the engine's `.began`), whose brake is recorded and whose end
 /// settles the recording.
@@ -96,11 +89,13 @@ public func newsHeaderRecordingTakesPillChange(isRecorded: Bool, pillIsNew: Bool
 }
 
 /// Whether a report of the list's offset tells the settled offset rather than the presented one: while a pass's viewport
-/// animation runs (a scroll to the top's travel, an inset pass's correction), the presented offset is still where it
-/// began, and the header, animating to the settled offset on the pass's own spring, would be folded back to it. A
-/// flight's motion is not in the viewport animation (its ticks drive the recording).
-public func newsFeedReportsSettledOffset(viewportAnimationOffset: CGFloat, isFlightActive: Bool) -> Bool {
-    return !isFlightActive && abs(viewportAnimationOffset) > 0.5
+/// animation runs (an inset pass's correction), the presented offset is still where it began, and the header, animating
+/// to the settled offset on the pass's own spring, would be folded back to it. A flight's motion is not in the viewport
+/// animation (its ticks drive the recording). A scroll the list follows frame by frame (`followsViewportAnimation`: to
+/// the top, to a row) reports where the rows are drawn: the header's fold covers only the last `blockHeight` of the
+/// travel, and on its own spring the search opened over rows still on their way.
+public func newsFeedReportsSettledOffset(viewportAnimationOffset: CGFloat, isFlightActive: Bool, followsViewportAnimation: Bool) -> Bool {
+    return !isFlightActive && !followsViewportAnimation && abs(viewportAnimationOffset) > 0.5
 }
 
 /// When the check of where the list rests runs (`NewsFeedListView.reportOffsetOnceSettled`): after this pass's

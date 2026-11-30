@@ -5879,7 +5879,7 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
                 }
                 contextSourceNode?.updateDistractionFreeMode?(value)
             }
-            contentNode.updateIsExtractedToContextPreview(contextSourceNode.isExtractedToContextPreview)
+            contentNode.updateIsExtractedToContextPreview(contextSourceNode.isExtractedToContextPreview || strongSelf.isTextSelectionAvailable)
         }
         let staleContainerStableIds = chatMessageBubbleStaleContentContainers(existing: strongSelf.contentContainers.map { $0.contentMessageStableId }, laidOut: laidOutContainerStableIds)
         if !staleContainerStableIds.isEmpty {
@@ -7716,6 +7716,20 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
         }
     }
     
+    /// `setTextSelectionAvailable`: the content nodes keep their selection as in a context menu's extraction. The
+    /// context source nodes are left alone (their mask modes stay the row's).
+    private var isTextSelectionAvailable: Bool = false
+
+    override public func setTextSelectionAvailable(_ value: Bool) {
+        if self.isTextSelectionAvailable == value {
+            return
+        }
+        self.isTextSelectionAvailable = value
+        for contentNode in self.contentNodes {
+            contentNode.updateIsExtractedToContextPreview(value || self.mainContextSourceNode.isExtractedToContextPreview)
+        }
+    }
+
     override public func updateSelectionState(animated: Bool) {
         guard let item = self.item else {
             return

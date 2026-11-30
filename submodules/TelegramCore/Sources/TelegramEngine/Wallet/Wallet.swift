@@ -296,6 +296,7 @@ public struct WalletTransaction: Equatable, Sendable {
     public let txHash: String?
     public let nft: WalletNftItem?
     public let onchainGiftAction: WalletOnchainGiftAction?
+    public let stakingAction: WalletStakingAction?
 
     public init(
         incoming: Bool,
@@ -312,7 +313,8 @@ public struct WalletTransaction: Equatable, Sendable {
         suspectedSpam: Bool = false,
         txHash: String?,
         nft: WalletNftItem? = nil,
-        onchainGiftAction: WalletOnchainGiftAction? = nil
+        onchainGiftAction: WalletOnchainGiftAction? = nil,
+        stakingAction: WalletStakingAction? = nil
     ) {
         self.incoming = incoming
         self.gasless = gasless
@@ -329,6 +331,7 @@ public struct WalletTransaction: Equatable, Sendable {
         self.txHash = txHash
         self.nft = nft
         self.onchainGiftAction = onchainGiftAction
+        self.stakingAction = stakingAction
     }
 }
 
@@ -526,7 +529,7 @@ private extension WalletTransactionPeer {
             } else {
                 self = .unsupported
             }
-        case .walletTransactionPeerUnsupported:
+        case .walletTransactionPeerStaking, .walletTransactionPeerUnsupported:
             self = .unsupported
         case let .walletTransactionPeerUser(apiPeer):
             let peerId = EnginePeer.Id(
@@ -623,7 +626,8 @@ extension WalletTransaction {
                 suspectedSpam: (walletTransaction.flags & (1 << 8)) != 0,
                 txHash: walletTransaction.txHash,
                 nft: walletTransaction.nft.map(WalletNftItem.init(apiItem:)),
-                onchainGiftAction: WalletOnchainGiftAction(apiPeer: walletTransaction.peer)
+                onchainGiftAction: WalletOnchainGiftAction(apiPeer: walletTransaction.peer),
+                stakingAction: WalletStakingAction(apiPeer: walletTransaction.peer)
             )
         }
     }

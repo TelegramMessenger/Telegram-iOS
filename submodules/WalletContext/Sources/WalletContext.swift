@@ -85,6 +85,8 @@ public final class WalletContext {
     let impl: WalletContextImpl
     let logger: WalletLogger
     let output: WalletContextOutput
+    let engine: TelegramEngine
+    public let staking: WalletStakingContext
     private let environmentDisposable = MetaDisposable()
     private let walletConfigurationDisposable = MetaDisposable()
     private let walletStateUpdatesDisposable = MetaDisposable()
@@ -298,6 +300,8 @@ public final class WalletContext {
             output: output,
             logger: logger
         )
+        self.engine = engine
+        self.staking = WalletStakingContext(engine: engine, logger: logger, state: output.statePromise.get())
         self.output = output
         self.logger = logger
         self.impl = impl
@@ -609,7 +613,8 @@ public struct WalletConfiguration: Equatable, Sendable {
             transferMinAmount: 100_000_000,
             transferGaslessMinAmount: 100_000_000,
             transferGaslessDailyLimit: 5,
-            cardBackgroundGiftCollections: nil
+            cardBackgroundGiftCollections: nil,
+            isStakingAvailable: false
         )
     }
 
@@ -619,6 +624,7 @@ public struct WalletConfiguration: Equatable, Sendable {
     public let transferGaslessMinAmount: Int64
     public let transferGaslessDailyLimit: Int32
     public let cardBackgroundGiftCollections: [String]?
+    public let isStakingAvailable: Bool
 
     private init(
         isAvailable: Bool,
@@ -626,7 +632,8 @@ public struct WalletConfiguration: Equatable, Sendable {
         transferMinAmount: Int64,
         transferGaslessMinAmount: Int64,
         transferGaslessDailyLimit: Int32,
-        cardBackgroundGiftCollections: [String]?
+        cardBackgroundGiftCollections: [String]?,
+        isStakingAvailable: Bool
     ) {
         self.isAvailable = isAvailable
         self.explorerUrl = explorerUrl
@@ -634,6 +641,7 @@ public struct WalletConfiguration: Equatable, Sendable {
         self.transferGaslessMinAmount = transferGaslessMinAmount
         self.transferGaslessDailyLimit = transferGaslessDailyLimit
         self.cardBackgroundGiftCollections = cardBackgroundGiftCollections
+        self.isStakingAvailable = isStakingAvailable
     }
 
     public static func giftCollection(slug: String) -> String {
@@ -680,7 +688,8 @@ public struct WalletConfiguration: Equatable, Sendable {
             transferMinAmount: transferMinAmount,
             transferGaslessMinAmount: transferGaslessMinAmount,
             transferGaslessDailyLimit: transferGaslessDailyLimit,
-            cardBackgroundGiftCollections: cardBackgroundGiftCollections
+            cardBackgroundGiftCollections: cardBackgroundGiftCollections,
+            isStakingAvailable: appConfiguration.data?["wallet_staking"] as? Bool ?? self.defaultValue.isStakingAvailable
         )
     }
 }

@@ -421,10 +421,10 @@ func walletGiftPurchaseConfirmation(_ transaction: WalletContext.Transaction, pe
 /// A sale step (re-pricing, unlisting, buying a fixed sale) or an offer sends TON to Telegram's contract, and the server
 /// reports the result as an on-chain gift operation, which names no counterparty address to compare the recipient with.
 /// So a settled transaction of that kind, found for the hash of the message a pending sent, is that pending's result.
-/// A collectible leaving the wallet is matched by its own rules instead.
+/// A collectible leaving the wallet is matched by its own rules instead. A staking operation is reported the same way.
 @available(macOS 10.15, *)
 func walletOnchainGiftOperationConfirmation(_ transaction: WalletContext.Transaction, pending: WalletContext.PendingTransfer) -> Bool {
-    guard pending.collectibleAddress == nil, transaction.onchainGiftAction != nil, !transaction.id.isEmpty else {
+    guard pending.collectibleAddress == nil, transaction.onchainGiftAction != nil || transaction.stakingAction != nil, !transaction.id.isEmpty else {
         return false
     }
     return transaction.status == .completed || transaction.status == .failed
@@ -436,6 +436,16 @@ func walletOnchainGiftOperationConfirmation(_ transaction: WalletContext.Transac
 /// So besides the same id or hash, the same action on the same gift at the same time is the same operation.
 @available(macOS 10.15, *)
 func walletOnchainGiftOperationHistoryTransaction(_ transaction: WalletContext.Transaction, history: [WalletContext.Transaction]) -> WalletContext.Transaction? {
+    if let stakingAction = transaction.stakingAction {
+        return history.first { row in
+            guard row.stakingAction == stakingAction, !row.id.isEmpty, row.status == .completed || row.status == .failed else {
+                return false
+            }
+            return row.id == transaction.id
+                || (transaction.transactionHash != nil && row.transactionHash == transaction.transactionHash)
+                || (row.timestamp == transaction.timestamp && row.amount == transaction.amount)
+        }
+    }
     guard let action = transaction.onchainGiftAction else {
         return nil
     }
@@ -455,6 +465,28 @@ func walletOnchainGiftOperationHistoryTransaction(_ transaction: WalletContext.T
         }
         return walletEngineAddressesEqual(rowGift, gift)
     }
+}
+
+/// The row the history shows for `transaction`, a final transaction that came another way (a lookup by message hash, the
+/// send's answer, an update), or `transaction` itself. The server reports a gift or staking operation under different
+/// transactions of its trace, so what came another way would be a second row of it until the next refresh (a deposit
+/// shown twice, logged 2026-11-30). `messageHash` is the hash of the message it was found for: everything found for it
+/// is one trace, so the operation's row that carries that hash is this operation's, whatever its time.
+@available(macOS 10.15, *)
+func walletFinalTransactionInHistory(_ transaction: WalletContext.Transaction, messageHash: String?, history: [WalletContext.Transaction]) -> WalletContext.Transaction {
+    guard transaction.onchainGiftAction != nil || transaction.stakingAction != nil else {
+        return transaction
+    }
+    if let row = walletOnchainGiftOperationHistoryTransaction(transaction, history: history) {
+        return row
+    }
+    if let stakingAction = transaction.stakingAction, let messageHash, let row = history.first(where: {
+        $0.stakingAction == stakingAction && !$0.id.isEmpty && ($0.status == .completed || $0.status == .failed)
+            && walletTransactionMatchesMessageHash($0, messageHash)
+    }) {
+        return row
+    }
+    return transaction
 }
 
 /// The transactions a msg-hash lookup returned that may resolve `pendings`, the transfers sent with that hash.
@@ -486,7 +518,8 @@ private func walletTransferConfirmed(_ pending: WalletContext.PendingTransfer, t
         pendingMessage: pending.pendingMessage,
         streamingData: pending.streamingData, fee: transaction.fee,
         transactionHash: transaction.transactionHash, transactionLt: transaction.logicalTime,
-        uiExpiresAt: pending.uiExpiresAt, createdAt: pending.createdAt, status: .confirmed
+        uiExpiresAt: pending.uiExpiresAt, createdAt: pending.createdAt, status: .confirmed,
+        stakingOperation: pending.stakingOperation
     )
 }
 
@@ -999,7 +1032,7 @@ extension WalletContextImpl {
             }
             for transaction in applicableTransactions {
                 self.rememberWalletFinalTransaction(transaction, msgHash: hash)
-                await self.applyWalletFinalTransaction(transaction, pending: nil, generation: generation, source: "message_lookup")
+                await self.applyWalletFinalTransaction(transaction, pending: nil, messageHash: hash, generation: generation, source: "message_lookup")
                 guard self.isCurrentWalletTransferResolution(generation) else { return }
             }
             for id in unresolvedIds {
@@ -1033,8 +1066,13 @@ extension WalletContextImpl {
         return !self.isShutdown && self.activationGeneration == generation
     }
 
-    func applyWalletFinalTransaction(_ transaction: Transaction, pending: PendingTransfer?, generation: UInt64, source: String = "transfer_resolution") async {
+    func applyWalletFinalTransaction(_ transaction: Transaction, pending: PendingTransfer?, messageHash: String? = nil, generation: UInt64, source: String = "transfer_resolution") async {
         guard !self.isShutdown, self.activationGeneration == generation, !transaction.id.isEmpty else { return }
+        let reported = transaction
+        let transaction = walletFinalTransactionInHistory(reported, messageHash: messageHash ?? pending?.sentTransfer?.msgHash, history: self.currentState.transactions.items)
+        if transaction.id != reported.id {
+            self.logger.log("event=wallet_final_transaction_in_history source=\(source) transaction_id=\(reported.id) history_id=\(transaction.id)")
+        }
         self.logger.log("event=wallet_final_transaction_applied source=\(source) transaction_id=\(transaction.id) transaction_hash=\(transaction.transactionHash ?? "") pending_id=\(pending?.id ?? "") collectible=\(transaction.collectible != nil ? 1 : 0)")
         if transaction.status == .failed, let pending,
            pending.status == .confirmed || self.transferSubmissions.entries[pending.id]?.confirmed == true {
@@ -1139,7 +1177,7 @@ extension WalletContextImpl {
                         $0.sentTransfer?.msgHash == transfer.msgHash
                             && walletTransferResolutionCandidate($0, transactions: [transaction], history: self.currentState.transactions.items) != nil
                     }
-                    await self.applyWalletFinalTransaction(transaction, pending: candidates.count == 1 ? candidates[0] : nil, generation: generation, source: "server_update")
+                    await self.applyWalletFinalTransaction(transaction, pending: candidates.count == 1 ? candidates[0] : nil, messageHash: transfer.msgHash, generation: generation, source: "server_update")
                     guard !self.isShutdown, self.activationGeneration == generation else { return }
                     self.requestSynchronization(scope: [.account], force: true)
                 } else if self.walletTransferHashStates[transfer.msgHash] == nil {

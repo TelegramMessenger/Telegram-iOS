@@ -235,7 +235,7 @@ extension ProfilePageCore {
             }
         )
         if case let .record(recording, vertex) = writer.mode {
-            orbits.recordMotion(vertex: vertex, of: recording.timeline, inputs: inputs)
+            orbits.recordMotion(vertex: vertex, of: recording.timeline, clock: recording.clock, inputs: inputs)
             return
         }
         if orbits.frontContainer.superview === self.pageScroller.contentView, self.pageScroller.contentView.subviews.last !== orbits.frontContainer {

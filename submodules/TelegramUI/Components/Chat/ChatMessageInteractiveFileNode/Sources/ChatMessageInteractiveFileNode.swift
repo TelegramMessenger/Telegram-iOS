@@ -145,6 +145,9 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
     public let textNode: TextNode
     public let textClippingNode: ASDisplayNode
     private var textSelectionNode: TextSelectionNode?
+    /// Where the selection's knobs are drawn: over `textClippingNode`, not in it. The clipping node clips to the
+    /// caption, and a knob's ball stands above its first line and below its last.
+    private var textSelectionKnobSurface: UIView?
     
     public var updateIsTextSelectionActive: ((Bool) -> Void)?
     
@@ -1394,6 +1397,7 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                                 let shouldUpdateLayout = textSelectionNode.frame.size != textFrame.size
                                 textSelectionNode.frame = CGRect(origin: CGPoint(), size: textFrame.size)
                                 textSelectionNode.highlightAreaNode.frame = CGRect(origin: CGPoint(), size: textFrame.size)
+                                strongSelf.updateTextSelectionKnobSurfaceFrame()
                                 if shouldUpdateLayout {
                                     textSelectionNode.updateLayout()
                                 }
@@ -2256,6 +2260,7 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                     textSelectionNode?.highlightAreaNode.removeFromSupernode()
                     textSelectionNode?.removeFromSupernode()
                 })
+    self.removeTextSelectionKnobSurface()
             }
         }
     }
@@ -2273,13 +2278,16 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                     knobColor = item.presentationData.theme.theme.chat.message.outgoing.textSelectionKnobColor
                 }
                 
+                let textSelectionKnobSurface = UIView()
+                textSelectionKnobSurface.isUserInteractionEnabled = false
+                self.textSelectionKnobSurface = textSelectionKnobSurface
                 let textSelectionNode = TextSelectionNode(theme: TextSelectionTheme(selection: selectionColor, knob: knobColor, isDark: item.presentationData.theme.theme.overallDarkAppearance), strings: item.presentationData.strings, textNodeOrView: .node(self.textNode), updateIsActive: { [weak self] value in
                     self?.updateIsTextSelectionActive?(value)
                 }, present: { [weak self] c, a in
                     self?.arguments?.controllerInteraction.presentGlobalOverlayController(c, a)
                 }, rootView: { [weak rootNode] in
                     return rootNode?.view
-                }, performAction: { [weak self] text, action in
+                }, externalKnobSurface: textSelectionKnobSurface, performAction: { [weak self] text, action in
                     guard let strongSelf = self, let item = strongSelf.arguments else {
                         return
                     }
@@ -2291,6 +2299,9 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                 self.textClippingNode.insertSubnode(textSelectionNode.highlightAreaNode, belowSubnode: self.textNode)
                 textSelectionNode.frame = self.textNode.frame
                 textSelectionNode.highlightAreaNode.frame = self.textNode.frame
+                // Above everything in this node, the clipping node included.
+                self.view.addSubview(textSelectionKnobSurface)
+                self.updateTextSelectionKnobSurfaceFrame()
             }
         } else {
             if let textSelectionNode = self.textSelectionNode {
@@ -2301,10 +2312,29 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                     textSelectionNode?.highlightAreaNode.removeFromSupernode()
                     textSelectionNode?.removeFromSupernode()
                 })
+    self.removeTextSelectionKnobSurface()
             }
         }
     }
     
+    /// Over the selection node, in this node's coordinates: the knobs are laid out in the selection node's.
+    private func updateTextSelectionKnobSurfaceFrame() {
+        guard let textSelectionKnobSurface = self.textSelectionKnobSurface, let textSelectionNode = self.textSelectionNode else {
+            return
+        }
+        textSelectionKnobSurface.frame = self.textClippingNode.view.convert(textSelectionNode.frame, to: self.view)
+    }
+
+    private func removeTextSelectionKnobSurface() {
+        guard let textSelectionKnobSurface = self.textSelectionKnobSurface else {
+            return
+        }
+        self.textSelectionKnobSurface = nil
+        textSelectionKnobSurface.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.2, removeOnCompletion: false, completion: { [weak textSelectionKnobSurface] _ in
+            textSelectionKnobSurface?.removeFromSuperview()
+        })
+    }
+
     public func transitionNode(media: EngineRawMedia) -> (ASDisplayNode, CGRect, () -> (UIView?, UIView?))? {
         if let iconNode = self.iconNode, let file = self.file, file.isEqual(to: media) {
             return (iconNode, iconNode.bounds, { [weak iconNode] in

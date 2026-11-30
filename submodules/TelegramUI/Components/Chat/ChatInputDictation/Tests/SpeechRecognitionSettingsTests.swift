@@ -2,7 +2,7 @@ import XCTest
 import TelegramCore
 import TelegramUIPreferences
 
-/// The speech settings (Settings ▸ Data and Storage ▸ Speech to Text; the integration guide's §8).
+/// The speech settings (Settings ▸ Data and Storage ▸ Transcription; the integration guide's §8).
 final class SpeechRecognitionSettingsTests: XCTestCase {
     private let packLanguages = ["en", "ru", "uk", "es", "it", "pt", "uz"]
 
@@ -15,14 +15,28 @@ final class SpeechRecognitionSettingsTests: XCTestCase {
     }
 
     /// The guide of 2026-11-24, §8.3: one stored value for Premium (off by default) and one without (on), so buying or
-    /// losing Premium switches to the other's. The switch sets the value of the state it is flipped in only.
-    func testTheSwitchIsKeptForPremiumAndWithoutApart() {
-        var settings = SpeechRecognitionSettings.defaultSettings.settingLocalTranscription(true, isPremium: true)
+    /// losing Premium switches to the other's. Voice Message Transcription's choice sets the value of the state it is
+    /// made in only.
+    func testTheChoiceIsKeptForPremiumAndWithoutApart() throws {
+        var settings = try XCTUnwrap(SpeechRecognitionSettings.defaultSettings.choosingVoiceMessageTranscription(onDevice: true, isPremium: true))
         XCTAssertTrue(settings.transcribesLocally(isPremium: true))
         XCTAssertTrue(settings.transcribesLocally(isPremium: false))
-        settings = settings.settingLocalTranscription(false, isPremium: false)
-        XCTAssertTrue(settings.transcribesLocally(isPremium: true))
-        XCTAssertFalse(settings.transcribesLocally(isPremium: false))
+        settings = try XCTUnwrap(settings.choosingVoiceMessageTranscription(onDevice: false, isPremium: true))
+        XCTAssertFalse(settings.transcribesLocally(isPremium: true))
+        XCTAssertTrue(settings.transcribesLocally(isPremium: false))
+    }
+
+    /// Cloud-based needs Premium (the design of 2026-11-27): without it the choice changes nothing (the screen shows
+    /// "Premium Required"). A value stored off without Premium (the switch before could) is kept until On Device is
+    /// chosen, and the screen shows it as it is: Cloud-based checked.
+    func testCloudBasedNeedsPremium() throws {
+        XCTAssertNil(SpeechRecognitionSettings.defaultSettings.choosingVoiceMessageTranscription(onDevice: false, isPremium: false))
+        let stored = SpeechRecognitionSettings(autoDetect: true, enabledLanguages: [], localTranscriptionFree: false)
+        XCTAssertFalse(stored.transcribesLocally(isPremium: false))
+        XCTAssertNil(stored.choosingVoiceMessageTranscription(onDevice: false, isPremium: false))
+        let chosen = try XCTUnwrap(stored.choosingVoiceMessageTranscription(onDevice: true, isPremium: false))
+        XCTAssertTrue(chosen.transcribesLocally(isPremium: false))
+        XCTAssertFalse(chosen.transcribesLocally(isPremium: true))
     }
 
     /// A value stored before the two (one optional "localTranscription", 2026-11-24) seeds both; the two are written,
@@ -31,7 +45,7 @@ final class SpeechRecognitionSettingsTests: XCTestCase {
         let old = try JSONDecoder().decode(SpeechRecognitionSettings.self, from: Data("{\"localTranscription\": false}".utf8))
         XCTAssertFalse(old.transcribesLocally(isPremium: true))
         XCTAssertFalse(old.transcribesLocally(isPremium: false))
-        let changed = old.settingLocalTranscription(true, isPremium: true)
+        let changed = try XCTUnwrap(old.choosingVoiceMessageTranscription(onDevice: true, isPremium: true))
         let encoded = try JSONEncoder().encode(changed)
         let decoded = try JSONDecoder().decode(SpeechRecognitionSettings.self, from: encoded)
         XCTAssertEqual(decoded, changed)
@@ -41,7 +55,7 @@ final class SpeechRecognitionSettingsTests: XCTestCase {
         XCTAssertNil(object["localTranscription"])
     }
 
-    /// Live Text While Recording (the composer's dictation) is on by default.
+    /// Transcribe While Recording (the composer's dictation; Live Text While Recording until 2026-11-27) is on by default.
     func testLiveTextIsOnByDefault() {
         XCTAssertTrue(SpeechRecognitionSettings.defaultSettings.liveText)
         XCTAssertEqual(SpeechRecognitionSettings.defaultSettings.variants, [:])

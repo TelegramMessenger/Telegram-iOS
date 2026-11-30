@@ -18,11 +18,13 @@ import ContextUI
 import AppBundle
 import ChatInputDictation
 import ChatInputDictationEngine
+import UndoUI
 
-/// Settings ▸ Data and Storage ▸ Speech to Text (the user's design of 2026-11-24, moved from Settings ▸ Language ▸ Speech
-/// Recognition): Live Text While Recording (the composer's dictation), On-Device Voice Transcription, the languages
-/// (Auto-Detect or a checked set, each language's model with its download state) and Delete All Models. Opening it asks
-/// for the model list again (the integration guide's §8).
+/// Settings ▸ Data and Storage ▸ Transcription (the design of 2026-11-27; "Dictation" and "Speech to Text" before, moved
+/// from Settings ▸ Language ▸ Speech Recognition on 2026-11-24): what on-device speech does with Learn More, Transcribe
+/// While Recording (the composer's dictation), the supported languages (Auto-Detect or a checked set, each language's
+/// model with its download state), Delete All Languages and Voice Message Transcription (On Device or Cloud-based, which
+/// needs Premium). Opening it asks for the model list again (the integration guide's §8).
 final class SpeechToTextSettingsScreenComponent: Component {
     typealias EnvironmentType = ViewControllerComponentContainer.Environment
 
@@ -65,11 +67,11 @@ final class SpeechToTextSettingsScreenComponent: Component {
         private let topOverscrollLayer = SimpleLayer()
         private let scrollView: ScrollView
 
-        private let introSection = ComponentView<Empty>()
+        private let featuresSection = ComponentView<Empty>()
         private let liveTextSection = ComponentView<Empty>()
-        private let transcriptionSection = ComponentView<Empty>()
         private let languagesSection = ComponentView<Empty>()
         private let deleteSection = ComponentView<Empty>()
+        private let voiceMessagesSection = ComponentView<Empty>()
 
         private var isUpdating: Bool = false
 
@@ -92,6 +94,7 @@ final class SpeechToTextSettingsScreenComponent: Component {
 
         private var cachedGlyphs: (download: UIImage?, pause: UIImage?, theme: PresentationTheme)?
         private var cachedVariantsChevron: (image: UIImage?, theme: PresentationTheme, fontSize: CGFloat)?
+        private var cachedPremiumGlyphs: (star: UIImage?, lock: UIImage?, theme: PresentationTheme)?
 
         override init(frame: CGRect) {
             self.scrollView = ScrollView()
@@ -251,7 +254,7 @@ final class SpeechToTextSettingsScreenComponent: Component {
             case .download:
                 self.startDownload(record, language: language)
             case .openVariants:
-                self.openVariants(language: language, record: record, codes: variants, sourceView: sourceView)
+                self.openVariants(language: language, record: record, sourceView: sourceView)
             case .toggle:
                 let packLanguages = self.packLanguages
                 self.updateSelection(language: language, record: record) { current in
@@ -260,7 +263,7 @@ final class SpeechToTextSettingsScreenComponent: Component {
             }
         }
 
-        private func openVariants(language: String, record: SpeechModelRecord, codes: [String], sourceView: UIView) {
+        private func openVariants(language: String, record: SpeechModelRecord, sourceView: UIView) {
             guard let component = self.component, let environment = self.environment, let controller = environment.controller() else {
                 return
             }
@@ -274,8 +277,8 @@ final class SpeechToTextSettingsScreenComponent: Component {
             let strings = environment.strings
 
             var items: [ContextMenuItem] = []
-            for code in codes {
-                let title = SpeechModelVariants.title(of: code, languageTitle: languageTitle, locale: locale, mixed: { strings.SpeechToText_VariantMixed($0).string })
+            // The default first, then the others by name (the design of 2026-11-27).
+            for (code, title) in SpeechModelVariants.menu(of: language, in: record.languages, languageTitle: languageTitle, locale: locale, mixed: { strings.SpeechToText_VariantMixed($0).string }) {
                 let isSelected = current.map { $0.caseInsensitiveCompare(code) == .orderedSame } ?? false
                 // The check at the trailing edge, as the design has it: this menu draws `icon` at the leading edge
                 // whatever `iconPosition` says, and `additionalLeftIcon` at the trailing one.
@@ -329,6 +332,40 @@ final class SpeechToTextSettingsScreenComponent: Component {
                 return
             }
             controller.push(SpeechToTextInfoScreen(context: component.context))
+        }
+
+        /// Voice Message Transcription's row tapped. Cloud-based without Premium: "Premium Required", whose Add opens
+        /// Premium (the design of 2026-11-27, the toast privacy's locked options show).
+        private func chooseVoiceMessageTranscription(onDevice: Bool) {
+            let isPremium = self.isPremium
+            guard self.settings.choosingVoiceMessageTranscription(onDevice: onDevice, isPremium: isPremium) != nil else {
+                self.presentPremiumRequired()
+                return
+            }
+            self.updateSettings { current in
+                return current.choosingVoiceMessageTranscription(onDevice: onDevice, isPremium: isPremium) ?? current
+            }
+        }
+
+        private func presentPremiumRequired() {
+            guard let component = self.component, let controller = self.environment?.controller() else {
+                return
+            }
+            let context = component.context
+            let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+            controller.forEachController { other in
+                if let other = other as? UndoOverlayController {
+                    other.dismiss()
+                }
+                return true
+            }
+            controller.present(UndoOverlayController(presentationData: presentationData, content: .premiumPaywall(title: presentationData.strings.Privacy_Messages_PremiumToast_Title, text: presentationData.strings.Privacy_Messages_PremiumToast_Text, customUndoText: presentationData.strings.Privacy_Messages_PremiumToast_Action, timeout: nil, linkAction: { _ in
+            }), elevatedLayout: false, action: { [weak controller] action in
+                if case .undo = action {
+                    controller?.push(context.sharedContext.makePremiumIntroController(context: context, source: .voiceToText, forceDark: false, dismissed: nil))
+                }
+                return false
+            }), in: .current)
         }
 
         // MARK: - Layout
@@ -437,7 +474,8 @@ final class SpeechToTextSettingsScreenComponent: Component {
                 contextOptions: contextOptions,
                 action: { [weak self] view in
                     self?.tapLanguage(language, target: .row, sourceView: view)
-                }
+                },
+                accessibility: ComponentAccessibility(traits: isChecked ? .selected : [])
             ))
         }
 
@@ -524,6 +562,11 @@ final class SpeechToTextSettingsScreenComponent: Component {
                 self.cachedVariantsChevron = (speechToTextTintedImage(UIImage(systemName: "chevron.up.chevron.down", withConfiguration: configuration), color: theme.list.itemSecondaryTextColor), theme, titleFont.pointSize)
             }
 
+            if self.cachedPremiumGlyphs == nil || self.cachedPremiumGlyphs?.theme !== theme {
+                // Cloud-based's Premium star in the accent colour and the list's grey lock (the design of 2026-11-27).
+                self.cachedPremiumGlyphs = (generateTintedImage(image: UIImage(bundleImageName: "Item List/PremiumIcon"), color: theme.list.itemAccentColor), PresentationResourcesItemList.disclosureSwitchLockImage(theme), theme)
+            }
+
             // iPhone Duo: one side's safe inset is the side strip; with equal insets these are the plain values.
             let sideInset: CGFloat = 16.0 + environment.safeInsets.left
             let rightSideInset: CGFloat = 16.0 + environment.safeInsets.right
@@ -587,16 +630,33 @@ final class SpeechToTextSettingsScreenComponent: Component {
                 )))
             }
 
-            // The first block: the microphone, what the screen is and Learn More (the designer's patch of 2026-11-25).
-            place(self.introSection, component: ListSectionComponent(
+            func header(_ text: String) -> AnyComponent<Empty> {
+                return AnyComponent(MultilineTextComponent(
+                    text: .plain(NSAttributedString(string: text.uppercased(), font: footerFont, textColor: theme.list.freeTextColor)),
+                    maximumNumberOfLines: 0
+                ))
+            }
+
+            func textItem(_ text: String, color: UIColor) -> AnyComponent<Empty> {
+                return AnyComponent(MultilineTextComponent(
+                    text: .plain(NSAttributedString(string: text, font: titleFont, textColor: color)),
+                    maximumNumberOfLines: 1
+                ))
+            }
+
+            // The first block: what on-device speech does and Learn More (the design of 2026-11-27).
+            place(self.featuresSection, component: ListSectionComponent(
                 theme: theme,
                 style: .glass,
                 header: nil,
                 footer: nil,
                 items: [
-                    AnyComponentWithIdentity(id: "intro", component: AnyComponent(SpeechToTextIntroComponent(
-                        title: strings.SpeechToText_Title,
-                        text: strings.SpeechToText_IntroText,
+                    AnyComponentWithIdentity(id: "features", component: AnyComponent(SpeechToTextFeaturesComponent(
+                        features: [
+                            SpeechToTextFeaturesComponent.Feature(id: "dictation", iconName: "Settings/Dictation/FeatureMicrophone", title: strings.SpeechToText_FeatureDictationTitle, text: strings.SpeechToText_FeatureDictationText),
+                            SpeechToTextFeaturesComponent.Feature(id: "captions", iconName: "Settings/Dictation/FeatureCaptions", title: strings.SpeechToText_FeatureCaptionsTitle, text: strings.SpeechToText_FeatureCaptionsText),
+                            SpeechToTextFeaturesComponent.Feature(id: "private", iconName: "Settings/Dictation/FeaturePrivate", title: strings.SpeechToText_FeaturePrivateTitle, text: strings.SpeechToText_FeaturePrivateText)
+                        ],
                         linkTitle: strings.SpeechToText_LearnMore,
                         fontSize: titleFont.pointSize,
                         titleColor: theme.list.itemPrimaryTextColor,
@@ -610,7 +670,7 @@ final class SpeechToTextSettingsScreenComponent: Component {
             ))
             contentHeight += sectionSpacing
 
-            // Live Text While Recording.
+            // Transcribe While Recording (Live Text While Recording until 2026-11-27).
             place(self.liveTextSection, component: ListSectionComponent(
                 theme: theme,
                 style: .glass,
@@ -628,45 +688,20 @@ final class SpeechToTextSettingsScreenComponent: Component {
             ))
             contentHeight += sectionSpacing
 
-            // On-Device Voice Transcription (kept beside the designer's layout: the user, 2026-11-25). Learn More is
-            // the first block's.
-            place(self.transcriptionSection, component: ListSectionComponent(
-                theme: theme,
-                style: .glass,
-                header: nil,
-                footer: footer(NSAttributedString(string: strings.SpeechToText_VoiceTranscriptionInfo, font: footerFont, textColor: theme.list.freeTextColor)),
-                items: [
-                    toggleItem(title: strings.SpeechToText_VoiceTranscription, isOn: self.settings.transcribesLocally(isPremium: self.isPremium), action: { [weak self] value in
-                        guard let self else {
-                            return
-                        }
-                        let isPremium = self.isPremium
-                        self.updateSettings { current in
-                            return current.settingLocalTranscription(value, isPremium: isPremium)
-                        }
-                    })
-                ]
-            ))
-            contentHeight += sectionSpacing
-
-            // Languages: Auto-Detect and every pack language, one checkmark list.
+            // Supported Languages: Auto-Detect and every pack language, one checkmark list.
             var languageItems: [AnyComponentWithIdentity<Empty>] = []
             let checkAccessory = self.checkAccessory(theme: theme)
             languageItems.append(AnyComponentWithIdentity(id: "auto", component: AnyComponent(ListActionItemComponent(
                 theme: theme,
                 style: .glass,
-                title: AnyComponent(VStack([
-                    AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(MultilineTextComponent(
-                        text: .plain(NSAttributedString(string: strings.SpeechToText_AutoDetect, font: titleFont, textColor: theme.list.itemPrimaryTextColor)),
-                        maximumNumberOfLines: 1
-                    )))
-                ], alignment: .left, spacing: 2.0)),
+                title: textItem(strings.SpeechToText_AutoDetect, color: theme.list.itemPrimaryTextColor),
                 accessory: self.settings.autoDetect ? checkAccessory : nil,
                 action: { [weak self] _ in
                     self?.updateSettings { current in
                         return current.choosingAutoDetect()
                     }
-                }
+                },
+                accessibility: ComponentAccessibility(traits: self.settings.autoDetect ? .selected : [])
             ))))
             for language in self.packLanguages {
                 guard let record = self.catalog.pack(for: language) else {
@@ -688,15 +723,12 @@ final class SpeechToTextSettingsScreenComponent: Component {
             place(self.languagesSection, component: ListSectionComponent(
                 theme: theme,
                 style: .glass,
-                header: AnyComponent(MultilineTextComponent(
-                    text: .plain(NSAttributedString(string: strings.SpeechToText_LanguagesHeader.uppercased(), font: footerFont, textColor: theme.list.freeTextColor)),
-                    maximumNumberOfLines: 0
-                )),
+                header: header(strings.SpeechToText_LanguagesHeader),
                 footer: nil,
                 items: languageItems
             ))
 
-            // Delete All Models, when there is something to delete.
+            // Delete All Languages, when there is something to delete (the design shows it always).
             let hasDownloads = ChatInputDictationModels.library.downloadedSize > 0 || !self.downloads.isEmpty || !self.paused.isEmpty
             if hasDownloads {
                 contentHeight += sectionSpacing
@@ -709,12 +741,7 @@ final class SpeechToTextSettingsScreenComponent: Component {
                         AnyComponentWithIdentity(id: 0, component: AnyComponent(ListActionItemComponent(
                             theme: theme,
                             style: .glass,
-                            title: AnyComponent(VStack([
-                                AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(MultilineTextComponent(
-                                    text: .plain(NSAttributedString(string: strings.SpeechToText_DeleteAllModels, font: titleFont, textColor: theme.list.itemDestructiveColor)),
-                                    maximumNumberOfLines: 1
-                                )))
-                            ], alignment: .left, spacing: 2.0)),
+                            title: textItem(strings.SpeechToText_DeleteAllModels, color: theme.list.itemDestructiveColor),
                             accessory: nil,
                             action: { [weak self] _ in
                                 self?.deleteModels()
@@ -726,6 +753,56 @@ final class SpeechToTextSettingsScreenComponent: Component {
             } else if let deleteView = self.deleteSection.view {
                 deleteView.removeFromSuperview()
             }
+            contentHeight += sectionSpacing
+
+            // Voice Message Transcription (the design of 2026-11-27, in place of the On-Device Voice Transcription
+            // switch): On Device or Cloud-based, the server's, which needs Premium. The rows show what transcription does
+            // (`transcribesLocally`, as `LocalMessageTranscriptionGate` reads it): Cloud-based checked without Premium
+            // only where a value stored before 2026-11-27 says so, and locked otherwise.
+            let onDevice = self.settings.transcribesLocally(isPremium: self.isPremium)
+            let cloudAccessory: ListActionItemComponent.Accessory?
+            if !onDevice {
+                cloudAccessory = checkAccessory
+            } else if !self.isPremium, let lock = self.cachedPremiumGlyphs?.lock {
+                cloudAccessory = .custom(ListActionItemComponent.CustomAccessory(component: AnyComponentWithIdentity(id: "lock", component: AnyComponent(Image(image: lock, size: lock.size))), insets: UIEdgeInsets(top: 0.0, left: 0.0, bottom: 0.0, right: 16.0)))
+            } else {
+                cloudAccessory = nil
+            }
+            var cloudTitle: [AnyComponentWithIdentity<Empty>] = [
+                AnyComponentWithIdentity(id: "title", component: textItem(strings.SpeechToText_VoiceMessagesCloud, color: theme.list.itemPrimaryTextColor))
+            ]
+            if let star = self.cachedPremiumGlyphs?.star {
+                cloudTitle.append(AnyComponentWithIdentity(id: "star", component: AnyComponent(Image(image: star, size: star.size))))
+            }
+            place(self.voiceMessagesSection, component: ListSectionComponent(
+                theme: theme,
+                style: .glass,
+                header: header(strings.SpeechToText_VoiceMessagesHeader),
+                footer: footer(NSAttributedString(string: strings.SpeechToText_VoiceMessagesInfo, font: footerFont, textColor: theme.list.freeTextColor)),
+                items: [
+                    AnyComponentWithIdentity(id: "onDevice", component: AnyComponent(ListActionItemComponent(
+                        theme: theme,
+                        style: .glass,
+                        title: textItem(strings.SpeechToText_VoiceMessagesOnDevice, color: theme.list.itemPrimaryTextColor),
+                        accessory: onDevice ? checkAccessory : nil,
+                        action: { [weak self] _ in
+                            self?.chooseVoiceMessageTranscription(onDevice: true)
+                        },
+                        accessibility: ComponentAccessibility(traits: onDevice ? .selected : [])
+                    ))),
+                    AnyComponentWithIdentity(id: "cloud", component: AnyComponent(ListActionItemComponent(
+                        theme: theme,
+                        style: .glass,
+                        // Fixed texts: nothing in this stack changes size in an update.
+                        title: AnyComponent(HStack(cloudTitle, spacing: 6.0)),
+                        accessory: cloudAccessory,
+                        action: { [weak self] _ in
+                            self?.chooseVoiceMessageTranscription(onDevice: false)
+                        },
+                        accessibility: ComponentAccessibility(traits: !onDevice ? .selected : [])
+                    )))
+                ]
+            ))
 
             contentHeight += 24.0
             contentHeight += environment.safeInsets.bottom

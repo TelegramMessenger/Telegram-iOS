@@ -548,6 +548,7 @@ public extension WalletContext {
         public let currency: Currency
         public let collectible: CollectibleTransfer?
         public let onchainGiftAction: WalletOnchainGiftAction?
+        public let stakingAction: WalletStakingAction?
         public let status: Status
 
         public init(
@@ -567,7 +568,8 @@ public extension WalletContext {
             collectible: CollectibleTransfer? = nil,
             status: Status = .completed,
             kind: Kind = .transfer,
-            onchainGiftAction: WalletOnchainGiftAction? = nil
+            onchainGiftAction: WalletOnchainGiftAction? = nil,
+            stakingAction: WalletStakingAction? = nil
         ) {
             self.id = id
             self.presentationId = presentationId ?? id
@@ -585,6 +587,7 @@ public extension WalletContext {
             self.currency = currency
             self.collectible = collectible
             self.onchainGiftAction = onchainGiftAction
+            self.stakingAction = stakingAction
             self.status = status
         }
 
@@ -596,7 +599,7 @@ public extension WalletContext {
         }
 
         public var isVisibleInWalletHistory: Bool {
-            if self.onchainGiftAction != nil || self.status == .failed || self.kind == .deployContract || self.kind == .keyChange {
+            if self.onchainGiftAction != nil || self.stakingAction != nil || self.status == .failed || self.kind == .deployContract || self.kind == .keyChange {
                 return true
             }
             if self.collectible != nil {
@@ -730,6 +733,18 @@ public extension WalletContext {
         let generation: UInt64
     }
 
+    /// What a pending transfer that stakes or unstakes is shown as until the server reports it: the Grams the
+    /// operation is about, not the amount its message carries.
+    struct StakingOperation: Codable, Equatable, Sendable {
+        public let action: WalletStakingAction
+        public let amount: Int64
+
+        public init(action: WalletStakingAction, amount: Int64) {
+            self.action = action
+            self.amount = amount
+        }
+    }
+
     struct PendingTransfer: Codable, Equatable, Sendable {
         public struct StreamingData: Codable, Equatable, Sendable {
             public let normalBodyHash: String?
@@ -789,6 +804,7 @@ public extension WalletContext {
         public let createdAt: Int32
         public let status: Status
         public let isPreparing: Bool
+        public let stakingOperation: StakingOperation?
 
         public init(
             id: String,
@@ -808,7 +824,8 @@ public extension WalletContext {
             uiExpiresAt: Int32? = nil,
             createdAt: Int32,
             status: Status,
-            isPreparing: Bool = false
+            isPreparing: Bool = false,
+            stakingOperation: StakingOperation? = nil
         ) {
             self.id = id
             self.recipient = recipient
@@ -828,6 +845,7 @@ public extension WalletContext {
             self.createdAt = createdAt
             self.status = status
             self.isPreparing = isPreparing
+            self.stakingOperation = stakingOperation
         }
 
         public init(from decoder: Decoder) throws {
@@ -850,7 +868,8 @@ public extension WalletContext {
                 uiExpiresAt: try container.decodeIfPresent(Int32.self, forKey: .uiExpiresAt),
                 createdAt: try container.decode(Int32.self, forKey: .createdAt),
                 status: try container.decode(Status.self, forKey: .status),
-                isPreparing: try container.decodeIfPresent(Bool.self, forKey: .isPreparing) ?? false
+                isPreparing: try container.decodeIfPresent(Bool.self, forKey: .isPreparing) ?? false,
+                stakingOperation: try container.decodeIfPresent(StakingOperation.self, forKey: .stakingOperation)
             )
         }
     }

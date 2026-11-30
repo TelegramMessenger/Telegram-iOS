@@ -295,6 +295,98 @@ final class ListViewItemCoreListHostTests: XCTestCase {
         XCTAssertFalse(node.highlighted, "the row stayed highlighted after the selection was failed from outside")
     }
 
+    /// A chat list row's avatar opens its stories with a single tap, which cancelled ListView's touches as it
+    /// recognized: the row's selection waits for such a tap inside a row to fail. Not a double tap, not one that leaves
+    /// the touches alone, not one outside the rows.
+    func testTheLiftWaitsForASingleTapInsideARow() throws {
+        let list = CoreVirtualListView(forEmbedding: CGRect(x: 0.0, y: 0.0, width: 300.0, height: 400.0))
+        let items: [CoreListItem] = (0 ..< 2).map { index in
+            ListViewItemCoreListItem(identity: AnyHashable("row-\(index)"), content: AnyEquatable(index), listItem: RecordingItem(height: 75.0), neighbors: .none, leftInset: 0.0, rightInset: 0.0)
+        }
+        list.applyChanges(items: items, newSize: CGSize(width: 300.0, height: 400.0), newInsets: .zero, transition: .immediate)
+        let recognizer = ListViewItemCoreListSelectionRecognizer(list: list)
+        let node = try self.node(try XCTUnwrap(list.loadedItemView(at: 1)))
+        let avatar = UIView(frame: CGRect(x: 10.0, y: 10.0, width: 60.0, height: 60.0))
+        node.view.addSubview(avatar)
+        let tap = UITapGestureRecognizer()
+        avatar.addGestureRecognizer(tap)
+        XCTAssertTrue(recognizer.waitsForFailure(of: tap))
+
+        let doubleTap = UITapGestureRecognizer()
+        doubleTap.numberOfTapsRequired = 2
+        avatar.addGestureRecognizer(doubleTap)
+        XCTAssertFalse(recognizer.waitsForFailure(of: doubleTap), "a double tap's first lift did not cancel ListView's touches")
+
+        let passingTap = UITapGestureRecognizer()
+        passingTap.cancelsTouchesInView = false
+        avatar.addGestureRecognizer(passingTap)
+        XCTAssertFalse(recognizer.waitsForFailure(of: passingTap), "a tap that leaves the touches alone let ListView select too")
+
+        let outsideTap = UITapGestureRecognizer()
+        list.addGestureRecognizer(outsideTap)
+        XCTAssertFalse(recognizer.waitsForFailure(of: outsideTap), "only a row's own taps are waited for")
+        XCTAssertFalse(recognizer.waitsForFailure(of: recognizer))
+    }
+
+    /// A chat list row's unread forum topic is a button (`ASControlNode`): a touch on a control in the row is the
+    /// control's, as ListView never heard it; a touch on the row's plain content is the row's.
+    func testAControlInARowOwnsTheTouch() throws {
+        let list = CoreVirtualListView(forEmbedding: CGRect(x: 0.0, y: 0.0, width: 300.0, height: 400.0))
+        let items: [CoreListItem] = (0 ..< 2).map { index in
+            ListViewItemCoreListItem(identity: AnyHashable("row-\(index)"), content: AnyEquatable(index), listItem: RecordingItem(height: 75.0), neighbors: .none, leftInset: 0.0, rightInset: 0.0)
+        }
+        list.applyChanges(items: items, newSize: CGSize(width: 300.0, height: 400.0), newInsets: .zero, transition: .immediate)
+        let row = try XCTUnwrap(list.loadedItemView(at: 1) as? ListViewItemCoreListView)
+        let node = try self.node(row)
+
+        let topicButton = HighlightTrackingButtonNode()
+        node.addSubnode(topicButton)
+        let label = UIView()
+        topicButton.view.addSubview(label)
+        XCTAssertTrue(ListViewItemCoreListSelectionRecognizer.controlOwnsTouch(hitView: topicButton.view, row: row))
+        XCTAssertTrue(ListViewItemCoreListSelectionRecognizer.controlOwnsTouch(hitView: label, row: row), "a view inside the button is the button's")
+
+        let control = UIButton()
+        node.view.addSubview(control)
+        XCTAssertTrue(ListViewItemCoreListSelectionRecognizer.controlOwnsTouch(hitView: control, row: row))
+
+        let text = UIView()
+        node.view.addSubview(text)
+        XCTAssertFalse(ListViewItemCoreListSelectionRecognizer.controlOwnsTouch(hitView: text, row: row))
+        XCTAssertFalse(ListViewItemCoreListSelectionRecognizer.controlOwnsTouch(hitView: node.view, row: row))
+        XCTAssertFalse(ListViewItemCoreListSelectionRecognizer.controlOwnsTouch(hitView: UIButton(), row: row), "a view outside the row is no part of it")
+    }
+
+    /// A lift that a tap in the row won (UIKit fails the selection and resets it without its action) selects nothing,
+    /// and its highlight goes; recognized, the same lift selects.
+    func testALiftLostToATapInTheRow_selectsNothing() throws {
+        let list = CoreVirtualListView(forEmbedding: CGRect(x: 0.0, y: 0.0, width: 300.0, height: 400.0))
+        let items: [CoreListItem] = (0 ..< 2).map { index in
+            ListViewItemCoreListItem(identity: AnyHashable("row-\(index)"), content: AnyEquatable(index), listItem: RecordingItem(height: 75.0), neighbors: .none, leftInset: 0.0, rightInset: 0.0)
+        }
+        list.applyChanges(items: items, newSize: CGSize(width: 300.0, height: 400.0), newInsets: .zero, transition: .immediate)
+        let recognizer = ListViewItemCoreListSelectionRecognizer(list: list)
+        var selected: [AnyHashable] = []
+        recognizer.onSelected = { identity in
+            selected.append(identity)
+        }
+        let node = try self.node(try XCTUnwrap(list.loadedItemView(at: 1)))
+
+        recognizer._testPendLift(at: CGPoint(x: 150.0, y: 110.0))
+        XCTAssertTrue(node.highlighted, "precondition: the lift highlighted the row")
+        XCTAssertEqual(node.selectCount, 0, "the lift selects only once it is recognized")
+        recognizer.reset()
+        XCTAssertEqual(node.selectCount, 0)
+        XCTAssertEqual(selected, [])
+        XCTAssertFalse(node.highlighted, "the lost lift's highlight stayed on the row")
+
+        recognizer._testPendLift(at: CGPoint(x: 150.0, y: 110.0))
+        recognizer._testPerformLift()
+        XCTAssertEqual(node.selectCount, 1)
+        XCTAssertEqual(selected, [AnyHashable("row-1")])
+        XCTAssertTrue(node.highlighted, "a selecting lift keeps its highlight")
+    }
+
     /// A selecting lift keeps the highlight, as ListView does: the screen clears it as the chat opens.
     func testASelectingLift_keepsTheHighlight() throws {
         let list = CoreVirtualListView(forEmbedding: CGRect(x: 0.0, y: 0.0, width: 300.0, height: 400.0))

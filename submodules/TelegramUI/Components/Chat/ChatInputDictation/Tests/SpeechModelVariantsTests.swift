@@ -1,7 +1,7 @@
 import XCTest
 import ChatInputDictation
 
-/// A language a model writes in several codes (tinyasr 6: Uzbek's scripts, Arabic's dialects): Speech to Text's variant
+/// A language a model writes in several codes (tinyasr 6: Uzbek's scripts, Arabic's dialects): Transcription's variant
 /// menu, its order and its names (the guide of 2026-11-24, §3.2; the user: "Follow the guide").
 final class SpeechModelVariantsTests: XCTestCase {
     private let english = Locale(identifier: "en")
@@ -12,15 +12,26 @@ final class SpeechModelVariantsTests: XCTestCase {
     private let uzbekAsListed = ["uz-cyrl", "uz-latin-russian", "uz-latn"]
     private let arabic = ["ar", "ar-EG", "ar-Levantine", "ar-Gulf", "ar-IQ"]
 
-    /// The default first (the language's own code, or its likely script by CLDR), then the codes the system names (each
-    /// subtag a script or a region: Cyrillic, Egypt), then the rest, each group in the record's order. One code, or
-    /// none: no menu.
-    func testTheMenusOrder() {
-        XCTAssertEqual(SpeechModelVariants.codes(of: "uz", in: self.uzbek), ["uz-Latn", "uz-Cyrl", "uz-Latin-Russian"])
+    /// The default first (the language's own code, or its likely script by CLDR), then the rest in the record's order.
+    /// One code, or none: no variants.
+    func testTheCodes() {
+        XCTAssertEqual(SpeechModelVariants.codes(of: "uz", in: self.uzbek), ["uz-Latn", "uz-Latin-Russian", "uz-Cyrl"])
         XCTAssertEqual(SpeechModelVariants.codes(of: "uz", in: self.uzbekAsListed), ["uz-latn", "uz-cyrl", "uz-latin-russian"])
-        XCTAssertEqual(SpeechModelVariants.codes(of: "ar", in: self.arabic), ["ar", "ar-EG", "ar-IQ", "ar-Levantine", "ar-Gulf"])
+        XCTAssertEqual(SpeechModelVariants.codes(of: "ar", in: self.arabic), ["ar", "ar-EG", "ar-Levantine", "ar-Gulf", "ar-IQ"])
         XCTAssertEqual(SpeechModelVariants.codes(of: "en", in: self.uzbek), [])
         XCTAssertEqual(SpeechModelVariants.codes(of: "ru", in: ["en", "ru", "uk"]), [])
+    }
+
+    /// The menu (the design of 2026-11-27): the default first, then the others by name, the system's names and the
+    /// written-out ones together ("Arabic (Algeria)", "Arabic (Egypt)", "Arabic (Gulf)", "Arabic (Iraq)", …).
+    func testTheMenusOrder() {
+        func menu(_ language: String, _ codes: [String], _ title: String) -> [String] {
+            return SpeechModelVariants.menu(of: language, in: codes, languageTitle: title, locale: self.english, mixed: self.mixed).map(\.title)
+        }
+        XCTAssertEqual(menu("ar", ["ar-Levantine", "ar-LY", "ar", "ar-IQ", "ar-Gulf", "ar-EG", "ar-DZ"], "Arabic"), ["Arabic", "Arabic (Algeria)", "Arabic (Egypt)", "Arabic (Gulf)", "Arabic (Iraq)", "Arabic (Levantine)", "Arabic (Libya)"])
+        XCTAssertEqual(menu("uz", self.uzbek, "Uzbek"), ["Uzbek (Latin)", "Uzbek (Cyrillic)", "Uzbek (Mixed)"])
+        XCTAssertEqual(SpeechModelVariants.menu(of: "uz", in: self.uzbekAsListed, languageTitle: "Uzbek", locale: self.english, mixed: self.mixed).map(\.code), ["uz-latn", "uz-cyrl", "uz-latin-russian"])
+        XCTAssertEqual(menu("ru", ["en", "ru", "uk"], "Russian"), [])
     }
 
     /// The guide's names: our own string for a known subtag combination (Uzbek's Latin with Russian words: the user's

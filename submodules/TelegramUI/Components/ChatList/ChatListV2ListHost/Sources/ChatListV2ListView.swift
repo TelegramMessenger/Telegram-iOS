@@ -30,6 +30,11 @@ public final class ChatListV2ListView: UIView {
     public var onFlightBraked: ((ScrollFlight) -> Void)?
     /// Each sampling tick of a flight, with its time.
     public var onFlightTick: ((CFTimeInterval) -> Void)?
+    /// The layer whose local time a flight's timeline and ticks are in (the engine's host): a recording of the flight
+    /// converts its begin time from it (`MotionBake.bake(_:clock:)`).
+    public var flightClock: CALayer {
+        return self.coreList.scrollGestureHostView.layer
+    }
     /// The loaded rows changed; on the next turn.
     public var onLoadedRangeChanged: ((ClosedRange<Int>) -> Void)?
     /// Asked once per release, with the offset and the release velocity in points per millisecond: true stops it.
@@ -479,7 +484,7 @@ public final class ChatListV2ListView: UIView {
             }
         }
         // Flight times are layer-local seconds of the engine's host layer.
-        self.onFlightTick?(self.coreList.scrollGestureHostView.layer.convertTime(CACurrentMediaTime(), from: nil))
+        self.onFlightTick?(self.flightClock.convertTime(CACurrentMediaTime(), from: nil))
     }
 }
 

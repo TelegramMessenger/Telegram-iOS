@@ -1,6 +1,6 @@
 #if os(macOS)
 import Foundation
-import QuartzCore
+import Darwin
 import SwiftSignalKit
 import TgVoipWebrtc
 import BroadcastPlayback
@@ -10,14 +10,15 @@ public final class GroupCallBroadcastVideoOutput {
         let id: String
         let queue: DispatchQueue
         let decoder: BroadcastVideoDecoderRef
-        let frames: ValuePipe<OngoingGroupCallContext.VideoFrameData>
+        let frames: ValuePipe<BroadcastVideoFrame>
         var parts: [Int64: BroadcastVideoPartRef] = [:]
+        var replacements: [Int64: BroadcastVideoPartRef] = [:]
         var playhead: BroadcastPlayhead
         var shown: (timestampMs: Int64, index: Int32)?
         var timer: DispatchSourceTimer?
         var lastDeliveredMs: Int64 = Int64.min
 
-        init(id: String, playhead: BroadcastPlayhead, frames: ValuePipe<OngoingGroupCallContext.VideoFrameData>) {
+        init(id: String, playhead: BroadcastPlayhead, frames: ValuePipe<BroadcastVideoFrame>) {
             self.id = id
             self.playhead = playhead
             self.frames = frames
@@ -28,9 +29,13 @@ public final class GroupCallBroadcastVideoOutput {
 
     private var endpoints: [String: Endpoint] = [:]
     private var playhead = BroadcastPlayhead()
-    private let pipes = Atomic<[String: ValuePipe<OngoingGroupCallContext.VideoFrameData>]>(value: [:])
+    private let pipes = Atomic<[String: ValuePipe<BroadcastVideoFrame>]>(value: [:])
 
     public init() {
+    }
+
+    private static var now: Double {
+        Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1000) / 1_000_000
     }
 
     var endpointIds: [String] {
@@ -39,6 +44,14 @@ public final class GroupCallBroadcastVideoOutput {
 
     public func video(endpointId: String) -> Signal<OngoingGroupCallContext.VideoFrameData, NoError> {
         return self.pipe(endpointId).signal()
+        |> mapToSignal { frame in
+            guard let data = Self.frameData(frame) else { return .complete() }
+            return .single(data)
+        }
+    }
+
+    func subscribeNativeFrames(endpointId: String, render: @escaping (BroadcastVideoFrame) -> Void) -> Disposable {
+        return self.pipe(endpointId).signal().start(next: render)
     }
 
     public func deliver(_ segment: BroadcastSegment, data: [BroadcastPartRequest: Data]) {
@@ -56,10 +69,14 @@ public final class GroupCallBroadcastVideoOutput {
                     }
                     return BroadcastVideoPartOpen(endpoint.decoder, base, raw.count)
                 }
-                if let previous = endpoint.parts[timestampMs] {
+                guard let part else {
+                    return
+                }
+                if endpoint.parts[timestampMs] == nil {
+                    endpoint.parts[timestampMs] = part
+                } else if let previous = endpoint.replacements.updateValue(part, forKey: timestampMs) {
                     BroadcastVideoPartRelease(previous)
                 }
-                endpoint.parts[timestampMs] = part
             }
         }
     }
@@ -67,7 +84,7 @@ public final class GroupCallBroadcastVideoOutput {
     public func play(segmentTimestampMs: Int64, hostTime: Double, offsetMs: Int) {
         let play = BroadcastPlayhead.Play(timestampMs: segmentTimestampMs, hostTime: hostTime, offsetMs: offsetMs)
         self.playhead.add(play)
-        let playing = self.playhead.active(at: CACurrentMediaTime())
+        let playing = self.playhead.active(at: Self.now)
         for endpoint in self.endpoints.values {
             if let playing, endpoint.lastDeliveredMs < playing.timestampMs {
                 self.retire(endpoint)
@@ -84,10 +101,7 @@ public final class GroupCallBroadcastVideoOutput {
         endpoint.queue.async {
             endpoint.timer?.cancel()
             endpoint.timer = nil
-            for part in endpoint.parts.values {
-                BroadcastVideoPartRelease(part)
-            }
-            endpoint.parts.removeAll()
+            Self.releaseParts(endpoint)
             BroadcastVideoDecoderRelease(endpoint.decoder)
         }
     }
@@ -97,10 +111,7 @@ public final class GroupCallBroadcastVideoOutput {
             endpoint.queue.sync {
                 endpoint.timer?.cancel()
                 endpoint.timer = nil
-                for part in endpoint.parts.values {
-                    BroadcastVideoPartRelease(part)
-                }
-                endpoint.parts.removeAll()
+                Self.releaseParts(endpoint)
                 endpoint.playhead = BroadcastPlayhead()
             }
             BroadcastVideoDecoderRelease(endpoint.decoder)
@@ -109,7 +120,7 @@ public final class GroupCallBroadcastVideoOutput {
         self.playhead = BroadcastPlayhead()
     }
 
-    private func pipe(_ endpointId: String) -> ValuePipe<OngoingGroupCallContext.VideoFrameData> {
+    private func pipe(_ endpointId: String) -> ValuePipe<BroadcastVideoFrame> {
         return self.pipes.modify { pipes in
             var pipes = pipes
             if pipes[endpointId] == nil {
@@ -138,8 +149,15 @@ public final class GroupCallBroadcastVideoOutput {
         return endpoint
     }
 
+    private static func releaseParts(_ endpoint: Endpoint) {
+        endpoint.parts.values.forEach(BroadcastVideoPartRelease)
+        endpoint.replacements.values.forEach(BroadcastVideoPartRelease)
+        endpoint.parts.removeAll()
+        endpoint.replacements.removeAll()
+    }
+
     private static func show(_ endpoint: Endpoint) {
-        let now = CACurrentMediaTime()
+        let now = Self.now
         guard let playing = endpoint.playhead.active(at: now) else {
             return
         }
@@ -147,20 +165,35 @@ public final class GroupCallBroadcastVideoOutput {
             BroadcastVideoPartRelease(part)
             endpoint.parts.removeValue(forKey: timestampMs)
         }
-        guard let part = endpoint.parts[playing.timestampMs] else {
-            return
+        for (timestampMs, part) in endpoint.replacements where timestampMs < playing.timestampMs {
+            BroadcastVideoPartRelease(part)
+            endpoint.replacements.removeValue(forKey: timestampMs)
         }
+        let position = playing.secondsIntoSegment(at: now)
         var frame = BroadcastVideoFrame()
-        guard BroadcastVideoPartFrameAt(part, playing.secondsIntoSegment(at: now), &frame) else {
+        if let replacement = endpoint.replacements.removeValue(forKey: playing.timestampMs) {
+            if BroadcastVideoPartFrameAt(replacement, position, &frame) {
+                if let previous = endpoint.parts.updateValue(replacement, forKey: playing.timestampMs) {
+                    BroadcastVideoPartRelease(previous)
+                }
+                endpoint.shown = nil
+                Self.emit(frame, timestampMs: playing.timestampMs, endpoint: endpoint)
+                return
+            }
+            BroadcastVideoPartRelease(replacement)
+        }
+        guard let part = endpoint.parts[playing.timestampMs], BroadcastVideoPartFrameAt(part, position, &frame) else {
             return
         }
-        if let shown = endpoint.shown, shown.timestampMs == playing.timestampMs, shown.index == frame.index {
+        Self.emit(frame, timestampMs: playing.timestampMs, endpoint: endpoint)
+    }
+
+    private static func emit(_ frame: BroadcastVideoFrame, timestampMs: Int64, endpoint: Endpoint) {
+        if let shown = endpoint.shown, shown.timestampMs == timestampMs, shown.index == frame.index {
             return
         }
-        endpoint.shown = (playing.timestampMs, frame.index)
-        if let frameData = GroupCallBroadcastVideoOutput.frameData(frame) {
-            endpoint.frames.putNext(frameData)
-        }
+        endpoint.shown = (timestampMs, frame.index)
+        endpoint.frames.putNext(frame)
     }
 
     private static func frameData(_ frame: BroadcastVideoFrame) -> OngoingGroupCallContext.VideoFrameData? {

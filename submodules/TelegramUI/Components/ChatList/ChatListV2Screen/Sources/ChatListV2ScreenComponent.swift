@@ -1312,7 +1312,7 @@ final class ChatListV2ScreenComponent: Component {
                 }
                 if let flight {
                     if let timeline = listView.referenceTimeline(flight.timeline) {
-                        bake.bake(timeline)
+                        bake.bake(timeline, clock: listView.flightClock)
                         self.logBake(bake)
                     } else {
                         // The first row is not loaded: the whole flight is past the header, which stays folded.
@@ -1327,7 +1327,7 @@ final class ChatListV2ScreenComponent: Component {
                     return
                 }
                 if let timeline = listView.referenceTimeline(braked.timeline) {
-                    bake.brake(to: timeline)
+                    bake.brake(to: timeline, clock: listView.flightClock)
                     self.logBake(bake)
                 }
             }
@@ -1656,7 +1656,7 @@ final class ChatListV2ScreenComponent: Component {
                 let fraction = 1.0 - pow(1.0 - Double(index) / Double(count), 3.0)
                 return MotionTimeline.Vertex(t: t, channels: [CGFloat(-150.0 + 150.0 * fraction)])
             }
-            bake.bake(MotionTimeline(beginTime: CACurrentMediaTime(), vertices: vertices))
+            bake.bake(MotionTimeline(beginTime: listView.flightClock.convertTime(CACurrentMediaTime(), from: nil), vertices: vertices), clock: listView.flightClock)
             self.logBake(bake)
             headerHost.allowsAvatarsExpansion = wasAllowing
             bake.end(at: chatListV2HeaderInput(listView.offset))

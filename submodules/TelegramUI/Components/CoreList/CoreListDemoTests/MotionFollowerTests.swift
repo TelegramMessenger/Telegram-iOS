@@ -30,12 +30,31 @@ final class MotionFollowerTests: XCTestCase {
         return values[values.count - 1]
     }
 
+    /// The timeline is on its clock's time (1000 s ahead of media time here), the follower's layer under a clock of its
+    /// own (500 s ahead): it gets the begin time in its own time. Real times: Core Animation clamps a time before a
+    /// layer's own start to 0.
+    func testInstallGivesEachFollowerTheBeginTimeInItsOwnTime() {
+        let clockParent = CALayer()
+        clockParent.timeOffset = 1000.0
+        let clock = CALayer()
+        clockParent.addSublayer(clock)
+        let layerParent = CALayer()
+        layerParent.timeOffset = 500.0
+        let layer = CALayer()
+        layerParent.addSublayer(layer)
+        let begin = clock.convertTime(CACurrentMediaTime(), from: nil)
+        let followers = MotionFollowerSet()
+        followers.follow(layer, keyPath: "position") { .point(CGPoint(x: 0, y: $0[0])) }
+        followers.install(timeline(beginTime: begin), clock: clock)
+        XCTAssertEqual(installed(layer, "position")?.beginTime ?? 0.0, begin - 500.0, accuracy: 1e-6)
+    }
+
     func testAFollowerBakesTheFunctionAtEveryVertex() {
         let layer = CALayer()
         let followers = MotionFollowerSet()
         followers.follow(layer, keyPath: "position") { .point(CGPoint(x: 0, y: $0[0] * 0.5)) }
         let t = timeline()
-        followers.install(t)
+        followers.install(t, clock: nil)
         guard let anim = installed(layer, "position") else { return XCTFail("installed") }
         let values = (anim.values as? [NSValue] ?? []).map(\.cgPointValue)
         XCTAssertEqual(values.count, t.vertices.count)
@@ -56,7 +75,7 @@ final class MotionFollowerTests: XCTestCase {
         let followers = MotionFollowerSet()
         followers.follow(layer, keyPath: "position") { .point(CGPoint(x: 0, y: $0[0] * 0.5)) }
         let t = timeline()
-        followers.install(t)
+        followers.install(t, clock: nil)
         XCTAssertEqual(layer.position, CGPoint(x: 0, y: t.finalState[0] * 0.5))
     }
 
@@ -64,8 +83,8 @@ final class MotionFollowerTests: XCTestCase {
         let layer = CALayer()
         let followers = MotionFollowerSet()
         followers.follow(layer, keyPath: "opacity") { .scalar(1.0 - $0[0] / 2000.0) }
-        followers.install(timeline())
-        followers.install(timeline(beginTime: 11.0))
+        followers.install(timeline(), clock: nil)
+        followers.install(timeline(beginTime: 11.0), clock: nil)
         XCTAssertEqual(layer.animationKeys()?.filter { $0 == MotionFollowerSet.key(for: "opacity") }.count, 1)
         XCTAssertEqual(installed(layer, "opacity")?.beginTime, 11.0)
     }
@@ -77,8 +96,8 @@ final class MotionFollowerTests: XCTestCase {
         let fa = MotionFollowerSet(), fb = MotionFollowerSet()
         fa.follow(a, keyPath: "opacity") { .scalar($0[0]) }
         fb.follow(b, keyPath: "opacity") { .scalar($0[0]) }
-        fa.install(full)
-        fb.install(braked)
+        fa.install(full, clock: nil)
+        fb.install(braked, clock: nil)
         guard let animA = installed(a, "opacity"), let animB = installed(b, "opacity") else { return XCTFail("installed") }
         for step in 0..<12 {
             let t = full.beginTime + Double(step) * 0.008
@@ -91,7 +110,7 @@ final class MotionFollowerTests: XCTestCase {
         let layer = CALayer()
         let followers = MotionFollowerSet()
         followers.follow(layer, keyPath: "position") { .point(CGPoint(x: 1, y: $0[0])) }
-        followers.install(timeline())
+        followers.install(timeline(), clock: nil)
         followers.apply(state: [123])
         XCTAssertNil(installed(layer, "position"))
         XCTAssertEqual(layer.position, CGPoint(x: 1, y: 123))
@@ -105,7 +124,7 @@ final class MotionFollowerTests: XCTestCase {
         followers.follow(gradient, keyPath: "colors") {
             .colors([UIColor(white: Swift.min(1, $0[0] / 2000), alpha: 1).cgColor, UIColor.black.cgColor])
         }
-        followers.install(timeline())
+        followers.install(timeline(), clock: nil)
         XCTAssertTrue(installed(shape, "path")?.values?.first.map { CFGetTypeID($0 as CFTypeRef) == CGPath.typeID } ?? false)
         XCTAssertEqual((installed(gradient, "colors")?.values?.first as? [CGColor])?.count, 2)
         XCTAssertNotNil(shape.path)

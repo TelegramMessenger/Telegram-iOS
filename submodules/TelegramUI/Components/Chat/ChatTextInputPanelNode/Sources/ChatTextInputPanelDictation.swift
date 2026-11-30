@@ -40,7 +40,7 @@ import TelegramUIPreferences
 /// (`ChatTextInputPanelDictationLive.swift`): its Edit and Enhance take the text into the field as a finished dictation.
 ///
 /// Dictation (the live card, the dictation and Enhance after it) is on by default (the user, 2026-11-20; off by default
-/// from 2026-11-18); Speech to Text ▸ "Live Text While Recording" turns it off (`isEnabled`), and so does the server's
+/// from 2026-11-18); Transcription ▸ "Transcribe While Recording" turns it off (`isEnabled`), and so does the server's
 /// `ios_killswitch_disable_dictation`. The send-time rewrite is the AI Editor's and is not behind either.
 final class ChatTextInputPanelDictation {
     /// Whether a voice recording can turn into dictation at all: Settings ▸ Data and Storage ▸ Speech to Text ▸ "Live
@@ -615,7 +615,7 @@ final class ChatTextInputPanelDictation {
         guard let panel = self.panel, panel.context != nil else {
             return false
         }
-        // Off when Live Text While Recording is: no target, and the language model is not got ready either.
+        // Off when Transcribe While Recording is: no target, and the language model is not got ready either.
         guard ChatTextInputPanelDictation.isEnabled(speechSettings: ChatInputDictationModels.speechSettings) else {
             return false
         }

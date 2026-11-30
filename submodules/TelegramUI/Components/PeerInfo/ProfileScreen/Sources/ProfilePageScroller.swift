@@ -469,4 +469,8 @@ extension ProfilePageScroller: ProfilePageMotionSurface {
     func layerNow() -> CFTimeInterval {
         return self.contentView.layer.convertTime(CACurrentMediaTime(), from: nil)
     }
+
+    var clockLayer: CALayer? {
+        return self.contentView.layer
+    }
 }

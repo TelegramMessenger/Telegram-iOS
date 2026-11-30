@@ -81,6 +81,33 @@ final class ContentMotionMirrorTests: XCTestCase {
         XCTAssertEqual(mirror.bounds.origin.y, engine.contentHost.bounds.origin.y)
     }
 
+    /// A flight's begin time is the content host's time: a mirror under a superlayer with a clock of its own (1000 s
+    /// ahead) gets it in its own time, whether it was there at the launch or joins the flight.
+    func testAMirrorOnAnotherClockGetsTheFlightInItsOwnTime() {
+        let (engine, layer) = self.engine()
+        let parent = CALayer()
+        parent.timeOffset = 1000.0
+        let early = self.mirror()
+        parent.addSublayer(early.layer)
+        layer.addMirror(early.layer)
+        self.flick(engine)
+        let late = self.mirror()
+        parent.addSublayer(late.layer)
+        layer.addMirror(late.layer)
+        let keys = engine.contentHost.layer.animationKeys() ?? []
+        XCTAssertFalse(keys.isEmpty, "non-vacuity: a flight was launched")
+        for key in keys {
+            guard let flight = engine.contentHost.layer.animation(forKey: key) else {
+                continue
+            }
+            XCTAssertNotEqual(flight.beginTime, 0.0, "non-vacuity: a flight's begin time is explicit")
+            for mirror in [early, late] {
+                XCTAssertEqual(mirror.layer.animation(forKey: key)?.beginTime ?? 0.0, flight.beginTime + 1000.0, accuracy: 1e-6)
+            }
+        }
+        engine.tearDown()
+    }
+
     func testAMirrorAddedDuringAFlightJoinsIt() {
         let (engine, layer) = self.engine()
         self.flick(engine)

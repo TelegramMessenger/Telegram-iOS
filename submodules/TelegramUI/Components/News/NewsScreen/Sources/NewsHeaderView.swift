@@ -44,8 +44,6 @@ final class NewsHeaderView: UIView, NavigationBarComponentTransitionSource {
         let layout: ContainerViewLayout
         let isSearchActive: Bool
         let selectedSegment: Int
-        let tabSwitchFraction: CGFloat
-        let isSwitchingByDragging: Bool
         /// iPhone Duo: where the Compact / Expanded switch goes in the side strip (`sideColumnRegion`, above the
         /// vertical tab bar), as Chats' buttons do; nil lays it out in the top row.
         let sideColumn: SideColumnRegion?
@@ -237,7 +235,7 @@ final class NewsHeaderView: UIView, NavigationBarComponentTransitionSource {
         let searchRightInset = layout.safeInsets.right + (params.isSearchActive ? layout.navigationBarTrailingButtonsInset : 0.0)
         self.searchLayout = (CGSize(width: width, height: navigationBarSearchContentHeight), layout.safeInsets.left, searchRightInset)
         let _ = searchContentNode.updateLayout(size: CGSize(width: width, height: navigationBarSearchContentHeight), leftInset: layout.safeInsets.left, rightInset: searchRightInset, transition: transition.containedViewLayoutTransition)
-        // A layout pass may come with the search folded (a tab switch or a pager swipe away from a scrolled list, a
+        // A layout pass may come with the search folded (a tab switch away from a scrolled list, a
         // theme change, any container layout): the field's place is taken only from a whole field, as when the node
         // is made (expansion 1).
         let measuredSearchField = searchContentNode.placeholderNode.frame
@@ -303,7 +301,7 @@ final class NewsHeaderView: UIView, NavigationBarComponentTransitionSource {
 
         let islandFrame = geometry.island.offsetBy(dx: 0.0, dy: rowY - geometry.topRow.minY)
         transition.setFrame(view: self.segmentNode.view, frame: islandFrame)
-        self.segmentNode.update(context: params.context, size: islandFrame.size, theme: theme, strings: params.strings, selectedIndex: params.selectedSegment, tabSwitchFraction: params.tabSwitchFraction, isSwitchingByDragging: params.isSwitchingByDragging, liftWhileSwitching: layout.deviceMetrics.type != .tablet, action: { [weak self] index in
+        self.segmentNode.update(context: params.context, size: islandFrame.size, theme: theme, strings: params.strings, selectedIndex: params.selectedSegment, liftWhileSwitching: layout.deviceMetrics.type != .tablet, action: { [weak self] index in
             self?.selectSegment?(index)
         }, transition: transition)
 

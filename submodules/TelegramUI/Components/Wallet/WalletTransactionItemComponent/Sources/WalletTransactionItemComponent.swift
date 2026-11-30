@@ -259,12 +259,34 @@ private final class WalletTransactionServiceIconComponent: Component {
     }
 }
 
+/// A small blue clock over the corner of a waiting withdrawal's avatar.
+private func generateStakingClockBadge(side: CGFloat, borderColor: UIColor) -> UIImage? {
+    return generateImage(CGSize(width: side, height: side), rotatedContext: { size, context in
+        let bounds = CGRect(origin: .zero, size: size)
+        context.clear(bounds)
+        context.setFillColor(borderColor.cgColor)
+        context.fillEllipse(in: bounds)
+        context.setFillColor(UIColor(rgb: 0x2a9ef1).cgColor)
+        let face = bounds.insetBy(dx: 2.0, dy: 2.0)
+        context.fillEllipse(in: face)
+        context.setStrokeColor(UIColor.white.cgColor)
+        context.setLineWidth(1.33)
+        context.setLineCap(.round)
+        context.setLineJoin(.round)
+        context.move(to: CGPoint(x: face.midX, y: face.midY - face.height * 0.26))
+        context.addLine(to: CGPoint(x: face.midX, y: face.midY))
+        context.addLine(to: CGPoint(x: face.midX + face.width * 0.17, y: face.midY + face.height * 0.17))
+        context.strokePath()
+    })
+}
+
 /// Whether two transactions lay out as different kinds of row: another counterparty, a collectible card that appears,
 /// leaves or changes, another on-chain gift operation. A pending transfer settling as itself is the same kind.
 private func walletTransactionRowKindDiffers(_ lhs: WalletContext.Transaction, _ rhs: WalletContext.Transaction) -> Bool {
     return lhs.peer != rhs.peer
         || lhs.collectible?.address != rhs.collectible?.address
         || lhs.onchainGiftAction != rhs.onchainGiftAction
+        || (lhs.stakingAction == nil) != (rhs.stakingAction == nil)
         || lhs.kind != rhs.kind
 }
 
@@ -313,6 +335,10 @@ public final class WalletTransactionItemComponent: Component {
     public let walletAddress: String?
     public let content: Content?
     public let animatesPendingTransfer: Bool
+    /// A staking withdrawal that waits for the round to end.
+    public let pendingStakingWithdrawal: WalletContext.PendingStakingWithdrawal?
+    /// The time left until it is paid, as text: the list refreshes it every second.
+    public let countdownText: String?
 
     public init(
         context: AccountContext,
@@ -321,7 +347,9 @@ public final class WalletTransactionItemComponent: Component {
         dateTimeFormat: PresentationDateTimeFormat,
         transaction: WalletContext.Transaction,
         walletAddress: String? = nil,
-        animatesPendingTransfer: Bool = false
+        animatesPendingTransfer: Bool = false,
+        pendingStakingWithdrawal: WalletContext.PendingStakingWithdrawal? = nil,
+        countdownText: String? = nil
     ) {
         self.context = context
         self.theme = theme
@@ -331,6 +359,8 @@ public final class WalletTransactionItemComponent: Component {
         self.walletAddress = walletAddress
         self.content = nil
         self.animatesPendingTransfer = animatesPendingTransfer
+        self.pendingStakingWithdrawal = pendingStakingWithdrawal
+        self.countdownText = countdownText
     }
 
     public init(
@@ -348,6 +378,8 @@ public final class WalletTransactionItemComponent: Component {
         self.walletAddress = nil
         self.content = content
         self.animatesPendingTransfer = false
+        self.pendingStakingWithdrawal = nil
+        self.countdownText = nil
     }
 
     public static func ==(lhs: WalletTransactionItemComponent, rhs: WalletTransactionItemComponent) -> Bool {
@@ -369,6 +401,12 @@ public final class WalletTransactionItemComponent: Component {
         if lhs.walletAddress != rhs.walletAddress {
             return false
         }
+        if lhs.pendingStakingWithdrawal != rhs.pendingStakingWithdrawal {
+            return false
+        }
+        if lhs.countdownText != rhs.countdownText {
+            return false
+        }
         if lhs.animatesPendingTransfer != rhs.animatesPendingTransfer {
             return false
         }
@@ -385,6 +423,8 @@ public final class WalletTransactionItemComponent: Component {
         private let avatar = ComponentView<Empty>()
         private let serviceIcon = ComponentView<Empty>()
         private var activityIndicatorBackground: UIView?
+        private var stakingBadgeView: UIImageView?
+        private var stakingBadgeTheme: PresentationTheme?
         private var activityIndicator: ActivityIndicator?
         private let title = ComponentView<Empty>()
         private let addressTitle = ComponentView<Empty>()
@@ -510,6 +550,9 @@ public final class WalletTransactionItemComponent: Component {
             self.avatarContainer.isHidden = hidden
             self.serviceIcon.view?.isHidden = hidden
             self.activityIndicatorBackground?.isHidden = hidden
+            if hidden {
+                self.stakingBadgeView?.isHidden = true
+            }
             self.activityIndicator?.view.isHidden = hidden
             self.title.view?.isHidden = hidden
             self.addressTitle.view?.isHidden = hidden
@@ -939,6 +982,21 @@ public final class WalletTransactionItemComponent: Component {
             if transaction.collectible == nil, let collectibleActionText {
                 subtitleText = collectibleActionText
             }
+            if let stakingAction = transaction.stakingAction {
+                switch stakingAction {
+                case .deposit:
+                    subtitleText = component.strings.Wallet_Staking_Deposit
+                    amountValue = -abs(transaction.amount)
+                    amountColor = component.theme.list.itemPrimaryTextColor
+                    avatarPeer = .transaction(.outgoing)
+                case .withdraw, .withdrawPending:
+                    subtitleText = component.strings.Wallet_Staking_Withdrawal
+                    amountValue = component.pendingStakingWithdrawal?.amount ?? abs(transaction.amount)
+                    amountColor = component.theme.list.itemDisclosureActions.constructive.fillColor
+                    avatarPeer = .transaction(.incoming)
+                }
+                amountIconColor = nil
+            }
             
             if amountValue > 0 {
                 amountPrefix = "+"
@@ -1148,6 +1206,27 @@ public final class WalletTransactionItemComponent: Component {
                 }
             }
 
+            if component.pendingStakingWithdrawal != nil && !isPending {
+                let badgeSide: CGFloat = 16.0
+                let badgeView: UIImageView
+                if let current = self.stakingBadgeView {
+                    badgeView = current
+                } else {
+                    badgeView = UIImageView()
+                    badgeView.isUserInteractionEnabled = false
+                    self.stakingBadgeView = badgeView
+                    self.addSubview(badgeView)
+                }
+                if self.stakingBadgeTheme !== component.theme {
+                    self.stakingBadgeTheme = component.theme
+                    badgeView.image = generateStakingClockBadge(side: badgeSide, borderColor: component.theme.list.itemBlocksBackgroundColor)
+                }
+                badgeView.isHidden = false
+                badgeView.frame = CGRect(x: avatarFrame.maxX - badgeSide + 1.0, y: avatarFrame.maxY - badgeSide + 1.0, width: badgeSide, height: badgeSide)
+            } else {
+                self.stakingBadgeView?.isHidden = true
+            }
+
             let textOriginX: CGFloat = 46.0
             let textAvailableWidth = max(0.0, availableSize.width - textOriginX)
 
@@ -1223,7 +1302,8 @@ public final class WalletTransactionItemComponent: Component {
             if case .changePrice(oldPrice: .some(_), newPrice: _) = onchainGiftAction {
                 displaysAmount = false
             } else {
-                displaysAmount = !isDeployContract
+                // A withdrawal that waits has no amount of its own.
+                displaysAmount = !isDeployContract && !(transaction.stakingAction != nil && amountValue == 0)
             }
 
             // A purchase moves both the gift and the Grams: the price goes on a second line under "+1 item".
@@ -1343,7 +1423,14 @@ public final class WalletTransactionItemComponent: Component {
                     peerTitle = component.strings.Wallet_Transaction_CryptoTopUp
                 }
             case .unsupported:
-                if onchainGiftAction != nil {
+                if transaction.stakingAction != nil, let walletAddress = component.walletAddress {
+                    // The pool is not named: the row shows the wallet the Grams left and come back to.
+                    let address = WalletContext.transferAddress(from: walletAddress, preserveBounce: true) ?? walletAddress
+                    peerTitle = walletTransactionCounterparty(address, strings: component.strings)
+                    if address.count > 12 {
+                        titleAddress = address
+                    }
+                } else if onchainGiftAction != nil {
                     // An on-chain gift operation names no counterparty: it runs on Telegram's marketplace contracts.
                     peerTitle = component.strings.Wallet_Transaction_Telegram
                 } else {
@@ -1418,7 +1505,12 @@ public final class WalletTransactionItemComponent: Component {
                 minutes: dateComponents.minutes,
                 dateTimeFormat: component.dateTimeFormat
             )
-            let dateText = component.strings.Time_MediumDate(compactDate, compactTime).string
+            let dateText: String
+            if component.pendingStakingWithdrawal != nil, let countdownText = component.countdownText {
+                dateText = component.strings.Wallet_Staking_ReturningIn(countdownText).string
+            } else {
+                dateText = component.strings.Time_MediumDate(compactDate, compactTime).string
+            }
             let dateSize = self.date.update(
                 transition: transition,
                 component: AnyComponent(MultilineTextComponent(

@@ -3402,7 +3402,7 @@ private final class WalletTransactionContentComponent: Component {
                 canSendToPeer = false
             }
             let displaysSendButton: Bool
-            if !self.isPreview, transaction.kind != .keyChange, transaction.onchainGiftAction == nil, component.walletContext != nil, canSendToPeer {
+            if !self.isPreview, transaction.kind != .keyChange, transaction.onchainGiftAction == nil, transaction.stakingAction == nil, component.walletContext != nil, canSendToPeer {
                 switch displayedDirection {
                 case .incoming, .outgoing:
                     displaysSendButton = true
@@ -3505,6 +3505,22 @@ private final class WalletTransactionContentComponent: Component {
             default:
                 break
             }
+            if let stakingAction = transaction.stakingAction {
+                // A staking operation has no other side: the row says what it was.
+                displaysCounterparty = false
+                tableItems.append(TableComponent.Item(
+                    id: "stakingReason",
+                    title: environment.strings.Wallet_Staking_Reason,
+                    component: AnyComponent(MultilineTextComponent(
+                        text: .plain(NSAttributedString(
+                            string: stakingAction == .deposit ? environment.strings.Wallet_Staking_DepositReason : environment.strings.Wallet_Staking_WithdrawalReason,
+                            font: valueFont,
+                            textColor: valueColor
+                        )),
+                        maximumNumberOfLines: 0
+                    ))
+                ))
+            }
             if displaysCounterparty {
                 tableItems.append(TableComponent.Item(
                     id: displaysSendButton ? CounterpartyRowId.withSendButton : .content(counterpartyContentId),
@@ -3528,7 +3544,7 @@ private final class WalletTransactionContentComponent: Component {
                     component: addressComponent
                 ))
             }
-            if transaction.onchainGiftAction != nil {
+            if transaction.onchainGiftAction != nil || transaction.stakingAction != nil {
                 if transaction.fee > 0, let feeComponent {
                     tableItems.append(TableComponent.Item(
                         id: "fee",

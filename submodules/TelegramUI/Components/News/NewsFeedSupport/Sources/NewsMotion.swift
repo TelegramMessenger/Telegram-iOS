@@ -28,8 +28,8 @@ public struct NewsSpring: Equatable {
         return self.makeAnimation(keyPath: "opacity").settlingDuration
     }
 
-    /// An animation of `keyPath` on this spring, starting `delay` seconds from now and holding `from` until then.
-    public func makeAnimation(keyPath: String, from: Any? = nil, to: Any? = nil, delay: Double = 0.0) -> CASpringAnimation {
+    /// An animation of `keyPath` on this spring, beginning at the commit.
+    public func makeAnimation(keyPath: String, from: Any? = nil, to: Any? = nil) -> CASpringAnimation {
         let animation = CASpringAnimation(keyPath: keyPath)
         animation.mass = self.mass
         animation.stiffness = self.stiffness
@@ -39,11 +39,32 @@ public struct NewsSpring: Equatable {
         animation.toValue = to
         animation.timingFunction = CAMediaTimingFunction(name: .linear)
         animation.duration = animation.settlingDuration
-        if delay > 0.0 {
-            animation.beginTime = CACurrentMediaTime() + delay
-            animation.fillMode = .backwards
-        }
         return animation
+    }
+
+    /// An animation of `keyPath` on this spring for `layer`, beginning `delay` seconds from now on the layer's clock
+    /// and holding `from` until then (`CAAnimation.newsBegin(after:on:)`).
+    public func makeAnimation(keyPath: String, from: Any? = nil, to: Any? = nil, delay: Double, on layer: CALayer) -> CASpringAnimation {
+        let animation = self.makeAnimation(keyPath: keyPath, from: from, to: to)
+        animation.newsBegin(after: delay, on: layer)
+        return animation
+    }
+}
+
+public extension CAAnimation {
+    /// Begins the animation `delay` seconds from now, holding its first value until then. A `beginTime` is in the
+    /// time of the layer the animation is added to, which is media time only while no superlayer has a `speed`,
+    /// `timeOffset` or `beginTime` of its own, so it is the layer's now (`convertTime(CACurrentMediaTime(), from: nil)`,
+    /// as Display's `CALayer.animate(…delay:)`) plus the delay. The conversion walks the layer's superlayers: on a layer
+    /// not yet in its window (a row's first update, which CoreList runs before it adds the row) it is media time,
+    /// whatever the clock of the list it is about to join. With no delay the animation keeps a `beginTime` of 0, which
+    /// the commit resolves on the layer's clock.
+    func newsBegin(after delay: Double, on layer: CALayer) {
+        guard delay > 0.0 else {
+            return
+        }
+        self.beginTime = layer.convertTime(CACurrentMediaTime(), from: nil) + delay
+        self.fillMode = .backwards
     }
 }
 

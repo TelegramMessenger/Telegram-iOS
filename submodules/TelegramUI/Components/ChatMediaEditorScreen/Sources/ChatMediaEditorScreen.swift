@@ -208,6 +208,9 @@ public final class ChatMediaEditorScreen: ViewController, ChatMediaGalleryContro
             }
         }
         var drawingScreen: DrawingScreen?
+        var subtitlesCoordinator: MediaEditorCaptionsCoordinator?
+        /// The captions' phrase editor is up: the paint tool's controls and the bottom bar hide under it.
+        var isEditingSubtitles = false
         var toolsScreen: MediaToolsScreen?
         var toolsSection: ChatMediaEditorToolsTab = .adjustments
         var paintMode: ChatMediaEditorPaintTab = .draw
@@ -668,7 +671,7 @@ public final class ChatMediaEditorScreen: ViewController, ChatMediaGalleryContro
             } else {
                 mode = .gallery(activeTab: self.activeToolbarTab)
             }
-            let buttonsHidden = chatMediaEditorBottomControlsAreHidden(mode: mode, keyboardHeight: keyboardHeight, paintControlsVisible: self.paintControlsVisible)
+            let buttonsHidden = chatMediaEditorBottomControlsAreHidden(mode: mode, keyboardHeight: keyboardHeight, paintControlsVisible: self.paintControlsVisible && !self.isEditingSubtitles)
             let isToolToolbar: Bool
             if case .gallery = mode {
                 isToolToolbar = false

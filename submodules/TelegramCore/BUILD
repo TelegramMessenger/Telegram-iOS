@@ -15,7 +15,6 @@ swift_library(
         "-warnings-as-errors",
         "-DTELEGRAM_NEWS_FEED_API",
         "-DTELEGRAM_BOT_PROFILE_WIDGET_API",
-        "-DTELEGRAM_PAGE_BLOCK_GROUP_API",
     ],
     deps = [
         "//submodules/TelegramCore/SyncCore:LeanSyncCoreC",
@@ -52,7 +51,6 @@ swift_library(
     copts = [
         "-DTELEGRAM_NEWS_FEED_API",
         "-DTELEGRAM_BOT_PROFILE_WIDGET_API",
-        "-DTELEGRAM_PAGE_BLOCK_GROUP_API",
     ],
     deps = [
         ":TelegramCore",

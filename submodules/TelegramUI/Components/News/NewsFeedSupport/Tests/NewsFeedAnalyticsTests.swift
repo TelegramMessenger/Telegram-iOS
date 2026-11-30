@@ -78,4 +78,39 @@ final class NewsFeedAnalyticsTests: XCTestCase {
         XCTAssertEqual(resolved.first?.messageIds, [ids[1]])
         XCTAssertEqual(resolved.first?.recommendations, recommendations)
     }
+    // The post card (a long press's preview): the whole post, read as `whole`, the card its viewport.
+    func testACardReadIsWhole() {
+        let entry = newsPreviewReadMetricsEntry(NewsPreviewRead(messageId: self.messageId(1), contentHeight: 900.0, cardHeight: 400.0, scrollOffset: 0.0), recommendation: nil)
+        XCTAssertEqual(entry.messageId, self.messageId(1))
+        XCTAssertEqual(entry.attribution?.role, .whole)
+        XCTAssertEqual(entry.postHeightPx, 900.0)
+        XCTAssertEqual(entry.viewportHeightPx, 400.0)
+        XCTAssertEqual(entry.visibleTopPx, 0.0)
+        XCTAssertEqual(entry.visibleBottomPx, 400.0)
+    }
+
+    func testTheVisibleRangeFollowsTheScroll() {
+        func range(_ offset: CGFloat) -> (CGFloat, CGFloat) {
+            let entry = newsPreviewReadMetricsEntry(NewsPreviewRead(messageId: self.messageId(1), contentHeight: 900.0, cardHeight: 400.0, scrollOffset: offset), recommendation: nil)
+            return (entry.visibleTopPx, entry.visibleBottomPx)
+        }
+        XCTAssertTrue(range(300.0) == (300.0, 700.0))
+        XCTAssertTrue(range(600.0) == (600.0, 900.0))
+        // A bounce past the top shows less of the post.
+        XCTAssertTrue(range(-20.0) == (0.0, 380.0))
+    }
+
+    func testAShortPostIsWhollyVisible() {
+        let entry = newsPreviewReadMetricsEntry(NewsPreviewRead(messageId: self.messageId(1), contentHeight: 250.0, cardHeight: 250.0, scrollOffset: 0.0), recommendation: nil)
+        XCTAssertEqual(entry.visibleTopPx, 0.0)
+        XCTAssertEqual(entry.visibleBottomPx, 250.0)
+        XCTAssertEqual(entry.postHeightPx, 250.0)
+    }
+
+    func testTheRecommendationIsCarried() {
+        let recommendation = EngineFeedRecommendation(messageId: self.messageId(1), id: 7, rank: 3)
+        let read = NewsPreviewRead(messageId: self.messageId(1), contentHeight: 900.0, cardHeight: 400.0, scrollOffset: 0.0)
+        XCTAssertEqual(newsPreviewReadMetricsEntry(read, recommendation: recommendation).attribution, EngineFeedAttribution(recommendation: recommendation, role: .whole))
+        XCTAssertEqual(newsPreviewReadMetricsEntry(read, recommendation: nil).attribution, EngineFeedAttribution(recommendation: EngineFeedRecommendation(messageId: self.messageId(1), id: nil, rank: 0), role: .whole))
+    }
 }

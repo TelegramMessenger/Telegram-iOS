@@ -29,6 +29,7 @@ import MultilineTextComponent
 import HorizontalTabsComponent
 import GlassBackgroundComponent
 import WalletSendScreen
+import WalletStakingScreen
 import WalletPeerSelectionScreen
 import SettingsUI
 import UndoUI
@@ -38,6 +39,7 @@ import Markdown
 
 private let walletSectionOverscan: CGFloat = 100.0
 private let walletTransactionItemHeight: CGFloat = 79.0
+private let stakingLayoutAnimationDuration: Double = 0.4
 private let walletCollectibleTransactionItemHeight: CGFloat = walletTransactionItemHeight + WalletTransactionItemComponent.collectibleRowExtraHeight
 
 private struct WalletItemsLayout {
@@ -782,6 +784,18 @@ private final class WalletScreenComponent: Component {
         private var gramTooltipTimer: Foundation.Timer?
         private let addFundsButton = ComponentView<Empty>()
         private let sendButton = ComponentView<Empty>()
+        private let stakingSection = ComponentView<Empty>()
+        private let stakingIcon = generateWalletStakingIcon(.earnings, size: CGSize(width: 40.0, height: 40.0))
+        private var stakingInfo: WalletStakingInfo?
+        private var stakingRequests: [WalletStakingWithdrawalRequest] = []
+        private var isStakingAvailable = false
+        private var stakingSectionText = ""
+        private var stakingLayoutAnimationEnd: Double = 0.0
+        private let stakingInfoDisposable = MetaDisposable()
+        private let stakingUpdatesDisposable = MetaDisposable()
+        private let stakingConfigurationDisposable = MetaDisposable()
+        private var isUpdatingStaking = false
+        private var stakingCountdownTimer: SwiftSignalKit.Timer?
         private let accountProtectionSection = ComponentView<Empty>()
         private let transactionTabsBackgroundView = GlassBackgroundView()
         private let transactionTabs = ComponentView<Empty>()
@@ -1000,6 +1014,10 @@ private final class WalletScreenComponent: Component {
         }
 
         deinit {
+            self.stakingInfoDisposable.dispose()
+            self.stakingUpdatesDisposable.dispose()
+            self.stakingConfigurationDisposable.dispose()
+            self.stakingCountdownTimer?.invalidate()
             self.transferDisplayLink?.invalidate()
             self.transferForegroundDisposable.dispose()
             if let observer = self.transferMotionObserver { NotificationCenter.default.removeObserver(observer) }
@@ -1045,6 +1063,13 @@ private final class WalletScreenComponent: Component {
                 }
             }
             component.context.twoStepAuthData.set(updatedData)
+        }
+
+        private var stakingTransition: ComponentTransition {
+            if self.environment?.isVisible == true && self.window != nil {
+                return .spring(duration: stakingLayoutAnimationDuration)
+            }
+            return .immediate
         }
 
         private var additionalBalancesTransition: ComponentTransition {
@@ -1320,6 +1345,32 @@ private final class WalletScreenComponent: Component {
 
             let font = Font.medium(15.0)
             let textColor = environment.theme.list.itemPrimaryTextColor
+            if let pending = self.pendingStakingPayout {
+                let countdown = walletStakingCountdownText(until: pending.closesAt, now: walletStakingCurrentTimestamp())
+                let titleFont = Font.with(size: 15.0, weight: .medium, traits: .monospacedNumbers)
+                let title: NSAttributedString
+                if let pendingAmount = pending.amount {
+                    let amount = formatTonAmountText(pendingAmount, dateTimeFormat: environment.dateTimeFormat, maxDecimalPositions: 2)
+                    let unlocksTitle = environment.strings.Wallet_Staking_UnlocksInBanner("💎\(amount)", countdown)
+                    let amountTitle = NSMutableAttributedString(string: unlocksTitle.string, font: titleFont, textColor: textColor)
+                    let amountText = NSMutableAttributedString(string: "💎\(amount)", font: font, textColor: environment.theme.list.itemAccentColor)
+                    if let earningsIcon = self.earningsIcon {
+                        let range = (amountText.string as NSString).range(of: "💎")
+                        amountText.addAttribute(.attachment, value: earningsIcon, range: range)
+                        amountText.addAttribute(.baselineOffset, value: 1.5, range: range)
+                        amountText.addAttribute(.kern, value: 0.0, range: range)
+                    }
+                    for range in unlocksTitle.ranges.reversed() where range.index == 0 {
+                        amountTitle.replaceCharacters(in: range.range, with: amountText)
+                    }
+                    title = amountTitle
+                } else {
+                    title = NSAttributedString(string: environment.strings.Wallet_Staking_WithdrawalUnlocksIn(countdown).string, font: titleFont, textColor: textColor)
+                }
+                appendItem(id: "staking", title: title, action: { [weak self] in
+                    self?.openStakingWithdrawal(amount: pending.amount, closesAt: pending.closesAt)
+                })
+            }
             if self.existingWaltBalance?.hasBalance == true {
                 items.append(AnyComponentWithIdentity(id: "walt", component: AnyComponent(ListActionItemComponent(
                     theme: environment.theme,
@@ -1435,6 +1486,293 @@ private final class WalletScreenComponent: Component {
                 }
             }
             return sectionSize.height + 10.0
+        }
+
+        /// What the pool pays at the end of the round, while it has not.
+        private var pendingStakingPayout: WalletContext.PendingStakingWithdrawal? {
+            guard self.isStakingAvailable else {
+                return nil
+            }
+            return WalletContext.pendingStakingPayout(
+                transactions: self.walletState?.transactions.items ?? [],
+                info: self.stakingInfo,
+                requests: self.stakingRequests,
+                now: walletStakingCurrentTimestamp()
+            )
+        }
+
+        /// Follows `wallet_staking`: the position is asked for only while the server offers staking.
+        private func subscribeToStaking(component: WalletScreenComponent) {
+            self.stakingInfo = component.walletContext.staking.infoValue
+            self.stakingRequests = component.walletContext.staking.requestsValue
+            self.isStakingAvailable = WalletConfiguration.with(appConfiguration: component.context.currentAppConfiguration.with { $0 }).isStakingAvailable
+            let walletContext = component.walletContext
+            self.stakingInfoDisposable.set((combineLatest(walletContext.staking.info, walletContext.staking.requests)
+            |> deliverOnMainQueue).start(next: { [weak self] info, requests in
+                guard let self, self.walletContext === walletContext, self.stakingInfo != info || self.stakingRequests != requests else {
+                    return
+                }
+                self.stakingInfo = info
+                self.stakingRequests = requests
+                if !self.isUpdating {
+                    self.componentState?.updated(transition: self.stakingTransition)
+                }
+            }))
+            self.stakingConfigurationDisposable.set((component.context.engine.data.subscribe(
+                TelegramEngine.EngineData.Item.Configuration.App()
+            )
+            |> map { WalletConfiguration.with(appConfiguration: $0).isStakingAvailable }
+            |> distinctUntilChanged
+            |> deliverOnMainQueue).start(next: { [weak self] isAvailable in
+                guard let self, self.walletContext === walletContext else {
+                    return
+                }
+                let changed = self.isStakingAvailable != isAvailable
+                self.isStakingAvailable = isAvailable
+                self.updateStakingDemand()
+                if changed, !self.isUpdating {
+                    self.componentState?.updated(transition: self.stakingTransition)
+                }
+            }))
+        }
+
+        private func updateStakingDemand() {
+            let needsUpdates = self.isStakingAvailable && self.transferScreenVisible && self.walletContext != nil
+            if self.isUpdatingStaking != needsUpdates {
+                self.isUpdatingStaking = needsUpdates
+                self.stakingUpdatesDisposable.set(needsUpdates ? self.walletContext?.staking.beginUpdates() : nil)
+            }
+            self.updateStakingCountdown()
+        }
+
+        /// The banner and the waiting rows count down by the second.
+        private func updateStakingCountdown() {
+            let needsTimer = self.isUpdatingStaking && self.pendingStakingPayout != nil
+            if needsTimer, self.stakingCountdownTimer == nil {
+                let timer = SwiftSignalKit.Timer(timeout: 1.0, repeat: true, completion: { [weak self] in
+                    guard let self else {
+                        return
+                    }
+                    if self.pendingStakingPayout == nil {
+                        self.updateStakingCountdown()
+                        self.walletContext?.staking.refresh()
+                    }
+                    if !self.isUpdating {
+                        self.componentState?.updated(transition: .immediate)
+                    }
+                }, queue: Queue.mainQueue())
+                self.stakingCountdownTimer = timer
+                timer.start()
+            } else if !needsTimer, let timer = self.stakingCountdownTimer {
+                self.stakingCountdownTimer = nil
+                timer.invalidate()
+            }
+        }
+
+        private func openStaking() {
+            guard let component = self.component, let controller = self.environment?.controller(), let info = self.stakingInfo else {
+                return
+            }
+            controller.push(WalletStakingScreen(
+                context: component.context,
+                updatedPresentationData: self.currentPresentationData(for: component),
+                walletContext: component.walletContext,
+                mode: info.staked > 0 ? .position : .intro,
+                stake: { [weak self] in
+                    self?.openStakingAmount(mode: .stake)
+                },
+                unstake: { [weak self] in
+                    self?.openStakingAmount(mode: .unstake)
+                }
+            ))
+        }
+
+        private func openStakingAmount(mode: WalletStakingAmountMode) {
+            guard let component = self.component, let controller = self.environment?.controller() else {
+                return
+            }
+            controller.push(WalletStakingAmountScreen(
+                context: component.context,
+                updatedPresentationData: self.currentPresentationData(for: component),
+                walletContext: component.walletContext,
+                mode: mode,
+                transferAnimation: { [weak self] id, source in
+                    return self?.receiveTransferAnimation(id: id, source: source) ?? false
+                },
+                completed: { [weak self] in
+                    self?.revealNewTransfer()
+                }
+            ))
+        }
+
+        private func openStakingWithdrawal(amount: Int64?, closesAt: Int32?) {
+            guard let component = self.component, let controller = self.environment?.controller() else {
+                return
+            }
+            controller.push(WalletStakingScreen(
+                context: component.context,
+                updatedPresentationData: self.currentPresentationData(for: component),
+                walletContext: component.walletContext,
+                mode: .withdrawal(amount: amount, closesAt: closesAt)
+            ))
+        }
+
+        /// The "Earn" row under the buttons, or the position with an offer to stake the rest. Returns its height.
+        private func updateStakingSection(
+            environment: EnvironmentType,
+            state: EmptyComponentState,
+            origin: CGPoint,
+            width: CGFloat,
+            transition: ComponentTransition
+        ) -> CGFloat {
+            guard self.isStakingAvailable, self.walletAddress != nil, let info = self.stakingInfo, info.staked > 0 || info.canStake else {
+                if let sectionView = self.stakingSection.view, sectionView.superview != nil {
+                    // The row keeps its place while it fades and what is under it closes over it.
+                    if !transition.animation.isImmediate, let snapshotView = sectionView.snapshotView(afterScreenUpdates: false) {
+                        snapshotView.frame = sectionView.frame
+                        snapshotView.isUserInteractionEnabled = false
+                        self.scrollView.insertSubview(snapshotView, at: 0)
+                        transition.setAlpha(view: snapshotView, alpha: 0.0, completion: { [weak snapshotView] _ in
+                            snapshotView?.removeFromSuperview()
+                        })
+                        self.beginStakingLayoutAnimation()
+                    }
+                    sectionView.removeFromSuperview()
+                }
+                return 0.0
+            }
+            let theme = environment.theme
+            let strings = environment.strings
+            let dateTimeFormat = environment.dateTimeFormat
+            let percent = walletStakingPercentText(apr: info.apr, dateTimeFormat: dateTimeFormat)
+            func grams(_ amount: Int64) -> String {
+                return walletStakingGramsText(amount, strings: strings, dateTimeFormat: dateTimeFormat)
+            }
+
+            let title: String
+            let subtitle: String
+            let subtitleColor: UIColor
+            var footer: AnyComponent<Empty>?
+            if info.staked > 0 {
+                title = strings.Wallet_Staking_StakedAmount(grams(info.staked)).string
+                subtitle = strings.Wallet_Staking_StakedReward(percent, grams(WalletContext.stakingYearlyReward(amount: info.staked, apr: info.apr))).string
+                subtitleColor = theme.list.itemDisclosureActions.constructive.fillColor
+
+                // The whole position's yield once the rest of the balance is in it.
+                let remaining = max(0, (self.displayBalance ?? 0) - WalletContext.stakingDepositReserve)
+                let remainingReward = WalletContext.stakingYearlyReward(amount: info.staked + remaining, apr: info.apr)
+                if info.canStake, remaining >= 1_000_000_000, remainingReward > 0 {
+                    let textColor = theme.list.freeTextColor
+                    footer = AnyComponent(MultilineTextComponent(
+                        text: .markdown(text: strings.Wallet_Staking_StakeRemaining(grams(remainingReward)).string, attributes: MarkdownAttributes(
+                            body: MarkdownAttributeSet(font: Font.regular(13.0), textColor: textColor),
+                            bold: MarkdownAttributeSet(font: Font.semibold(13.0), textColor: textColor),
+                            link: MarkdownAttributeSet(font: Font.regular(13.0), textColor: theme.list.itemAccentColor),
+                            linkAttribute: { contents in
+                                return (TelegramTextAttributes.URL, contents)
+                            }
+                        )),
+                        maximumNumberOfLines: 0,
+                        lineSpacing: 0.15,
+                        highlightColor: theme.list.itemAccentColor.withAlphaComponent(0.2),
+                        highlightAction: { attributes in
+                            if attributes[NSAttributedString.Key(rawValue: TelegramTextAttributes.URL)] != nil {
+                                return NSAttributedString.Key(rawValue: TelegramTextAttributes.URL)
+                            } else {
+                                return nil
+                            }
+                        },
+                        tapAction: { [weak self] attributes, _ in
+                            if attributes[NSAttributedString.Key(rawValue: TelegramTextAttributes.URL)] != nil {
+                                self?.openStakingAmount(mode: .stake)
+                            }
+                        }
+                    ))
+                }
+            } else {
+                title = strings.Wallet_Staking_EarnPerYear(percent).string
+                subtitle = strings.Wallet_Staking_WithdrawAnyTime
+                subtitleColor = theme.list.itemSecondaryTextColor
+            }
+
+            let titleText = NSMutableAttributedString(string: title + "\n", font: Font.semibold(17.0), textColor: theme.list.itemPrimaryTextColor)
+            titleText.append(NSAttributedString(string: subtitle, font: Font.regular(15.0), textColor: subtitleColor))
+
+            let wasVisible = self.stakingSection.view?.superview != nil
+            // A text never animates its size: changed content crossfades, only the position moves.
+            let contentChanged = self.stakingSectionText != titleText.string + (footer == nil ? "" : "+")
+            self.stakingSectionText = titleText.string + (footer == nil ? "" : "+")
+            var crossfadeSnapshotView: UIView?
+            if wasVisible, contentChanged, !transition.animation.isImmediate, let sectionView = self.stakingSection.view {
+                crossfadeSnapshotView = sectionView.snapshotView(afterScreenUpdates: false)
+                crossfadeSnapshotView?.frame = sectionView.frame
+            }
+            self.stakingSection.parentState = state
+            let sectionSize = self.stakingSection.update(
+                transition: .immediate,
+                component: AnyComponent(ListSectionComponent(
+                    theme: theme,
+                    style: .glass,
+                    header: nil,
+                    footer: footer,
+                    items: [
+                        AnyComponentWithIdentity(id: "staking", component: AnyComponent(ListActionItemComponent(
+                            theme: theme,
+                            style: .glass,
+                            title: AnyComponent(MultilineTextComponent(
+                                text: .plain(titleText),
+                                maximumNumberOfLines: 3,
+                                lineSpacing: 0.12
+                            )),
+                            verticalAlignment: .middle,
+                            contentInsets: UIEdgeInsets(top: 14.0, left: 0.0, bottom: 14.0, right: 0.0),
+                            leftIcon: .custom(AnyComponentWithIdentity(
+                                id: "icon",
+                                component: AnyComponent(Image(
+                                    image: self.stakingIcon,
+                                    size: CGSize(width: 40.0, height: 40.0)
+                                ))
+                            ), false),
+                            accessory: .arrow,
+                            action: { [weak self] _ in
+                                self?.openStaking()
+                            }
+                        )))
+                    ]
+                )),
+                environment: {},
+                containerSize: CGSize(width: width, height: 10000.0)
+            )
+            if let sectionView = self.stakingSection.view {
+                if sectionView.superview == nil {
+                    // Under the tabs and the rows, which slide off it as it appears.
+                    self.scrollView.insertSubview(sectionView, at: 0)
+                }
+                let positionTransition: ComponentTransition = wasVisible ? transition : .immediate
+                sectionView.layer.anchorPoint = .zero
+                sectionView.bounds = CGRect(origin: .zero, size: sectionSize)
+                positionTransition.setPosition(view: sectionView, position: origin)
+                if let crossfadeSnapshotView {
+                    self.scrollView.insertSubview(crossfadeSnapshotView, aboveSubview: sectionView)
+                    crossfadeSnapshotView.isUserInteractionEnabled = false
+                    transition.setFrame(view: crossfadeSnapshotView, frame: CGRect(origin: origin, size: crossfadeSnapshotView.bounds.size))
+                    transition.setAlpha(view: crossfadeSnapshotView, alpha: 0.0, completion: { [weak crossfadeSnapshotView] _ in
+                        crossfadeSnapshotView?.removeFromSuperview()
+                    })
+                    transition.animateAlpha(view: sectionView, from: 0.0, to: 1.0)
+                    self.beginStakingLayoutAnimation()
+                } else if !wasVisible && !transition.animation.isImmediate {
+                    transition.animateAlpha(view: sectionView, from: 0.0, to: 1.0)
+                    self.beginStakingLayoutAnimation()
+                }
+            }
+            return sectionSize.height
+        }
+
+        /// What is under the row moves as it appears, changes or leaves; an unrelated update laid out without animation
+        /// meanwhile (a rate, a name) would cut that short.
+        private func beginStakingLayoutAnimation() {
+            self.stakingLayoutAnimationEnd = CACurrentMediaTime() + stakingLayoutAnimationDuration
         }
 
         private func presentPasswordSetToast() {
@@ -1993,6 +2331,7 @@ private final class WalletScreenComponent: Component {
         func setTransferAnimationsVisible(_ visible: Bool) {
             if !visible { self.giftStickers.cancel() }
             self.transferScreenVisible = visible
+            self.updateStakingDemand()
             if visible { self.isReturningForTransfer = false }
             self.updatePendingTransferAnimations()
         }
@@ -2815,6 +3154,16 @@ private final class WalletScreenComponent: Component {
                 return
             }
             self.newTransferPresentationIds.removeAll()
+            if transaction.stakingAction == .withdrawPending {
+                let pending = WalletContext.pendingStakingWithdrawals(
+                    transactions: self.walletState?.transactions.items ?? [],
+                    info: self.isStakingAvailable ? self.stakingInfo : nil,
+                    requests: self.stakingRequests,
+                    now: walletStakingCurrentTimestamp()
+                )[transaction.presentationId]
+                self.openStakingWithdrawal(amount: pending?.amount, closesAt: pending?.closesAt)
+                return
+            }
             controller.push(WalletTransactionScreen(
                 context: component.context,
                 updatedPresentationData: self.currentPresentationData(for: component),
@@ -3388,6 +3737,10 @@ private final class WalletScreenComponent: Component {
                     self?.transferApplicationInForeground = foreground
                     self?.updatePendingTransferAnimations()
                 }))
+                // Another wallet context's position is not this one's.
+                self.isUpdatingStaking = false
+                self.stakingUpdatesDisposable.set(nil)
+                self.subscribeToStaking(component: component)
                 self.walletStateDisposable = (subscribedContext.state
                 |> deliverOnMainQueue).start(next: { [weak self] walletState in
                     guard let self, self.walletContext === subscribedContext else {
@@ -3575,7 +3928,11 @@ private final class WalletScreenComponent: Component {
             )
             let additionalBalancesHeightChanged = previousCardTransitionStart != self.cardTransitionStart
             let compensateAdditionalBalancesOffset = additionalBalancesHeightChanged && previousContentOffset.y > 0.0
-            let contentLayoutTransition = compensateAdditionalBalancesOffset ? transition.withAnimation(.none) : transition
+            var contentLayoutTransition = compensateAdditionalBalancesOffset ? transition.withAnimation(.none) : transition
+            let stakingLayoutAnimationLeft = self.stakingLayoutAnimationEnd - CACurrentMediaTime()
+            if transition.animation.isImmediate, stakingLayoutAnimationLeft > 0.05, !compensateAdditionalBalancesOffset {
+                contentLayoutTransition = .easeInOut(duration: stakingLayoutAnimationLeft)
+            }
             let cardOriginY = additionalBalancesOriginY + self.cardTransitionStart
             let walletAddress = self.walletAddress
             let fiatCurrency = self.walletState?.fiat.selectedCurrency ?? .usd
@@ -3744,6 +4101,17 @@ private final class WalletScreenComponent: Component {
                 )
             )
 
+            let stakingSectionHeight = self.updateStakingSection(
+                environment: environment,
+                state: state,
+                origin: CGPoint(x: environment.safeInsets.left + sideInset, y: contentHeight + 16.0),
+                width: cardWidth,
+                transition: contentLayoutTransition
+            )
+            if stakingSectionHeight > 0.0 {
+                contentHeight += 16.0 + stakingSectionHeight
+            }
+
             if self.hasTwoStepAuth == false && !transactions.isEmpty {
                 var transition = contentLayoutTransition
                 if self.accountProtectionSection.view?.superview == nil {
@@ -3842,7 +4210,10 @@ private final class WalletScreenComponent: Component {
                 let itemTheme = environment.theme
                 let itemStrings = environment.strings
                 let itemDateTimeFormat = environment.dateTimeFormat
+                let now = walletStakingCurrentTimestamp()
+                let pendingWithdrawals = WalletContext.pendingStakingWithdrawals(transactions: transactions, info: self.isStakingAvailable ? self.stakingInfo : nil, requests: self.stakingRequests, now: now)
                 let items: [LazySectionView.Item] = transactions.map { transaction in
+                    let pendingWithdrawal = pendingWithdrawals[transaction.presentationId]
                     return LazySectionView.Item(
                         id: AnyHashable(transaction.presentationId),
                         height: transaction.collectible == nil ? walletTransactionItemHeight : walletCollectibleTransactionItemHeight,
@@ -3857,7 +4228,9 @@ private final class WalletScreenComponent: Component {
                                     dateTimeFormat: itemDateTimeFormat,
                                     transaction: transaction,
                                     walletAddress: walletAddress,
-                                    animatesPendingTransfer: self?.pendingTransferAnimations[transaction.presentationId] != nil
+                                    animatesPendingTransfer: self?.pendingTransferAnimations[transaction.presentationId] != nil,
+                                    pendingStakingWithdrawal: pendingWithdrawal,
+                                    countdownText: pendingWithdrawal.map { walletStakingCountdownText(until: $0.closesAt, now: now) }
                                 )),
                                 contentInsets: UIEdgeInsets(top: 9.0, left: 0.0, bottom: 8.0, right: 0.0),
                                 separatorInset: 62.0,
@@ -4236,6 +4609,7 @@ private final class WalletScreenComponent: Component {
                     }
                 }
             }
+            self.updateStakingCountdown()
             self.giftStickers.update(context: component.context, wallet: component.walletContext,
                 state: self.walletState, card: self.card.view as? WalletCardComponent.View, visible: environment.isVisible)
             return availableSize

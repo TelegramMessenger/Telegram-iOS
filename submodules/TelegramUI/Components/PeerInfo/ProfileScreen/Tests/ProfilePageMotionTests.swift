@@ -13,6 +13,10 @@ final class ProfilePageMotionTests: XCTestCase {
         func layerNow() -> CFTimeInterval {
             return self.now
         }
+
+        var clockLayer: CALayer? {
+            return nil
+        }
     }
 
     private final class Expand: ProfilePageExpandChannel {

@@ -87,6 +87,7 @@ public final class InstantPageScrollableNode: ASScrollNode, InstantPageNode, UIS
         if #available(iOSApplicationExtension 11.0, iOS 11.0, *) {
             self.view.contentInsetAdjustmentBehavior = .never
         }
+        instantPageHideAutomaticEdgeEffects(self.view)
         self.addSubnode(self.contentNode)
         self.view.delegate = self
         

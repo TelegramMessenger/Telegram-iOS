@@ -42,6 +42,39 @@ public extension TelegramEngine {
             return _internal_getExistingWaltBalance(account: self.account)
         }
 
+        public func getStakingInfo() -> Signal<WalletStakingInfo, WalletStakingError> {
+            return _internal_getWalletStakingInfo(account: self.account)
+        }
+
+        /// The last position stored for the wallet with `address`.
+        public func getCachedStakingInfo(address: String) -> Signal<WalletStakingInfo?, NoError> {
+            return _internal_getCachedWalletStakingInfo(account: self.account, address: address)
+        }
+
+        public func setCachedStakingInfo(address: String, info: WalletStakingInfo?) -> Signal<Void, NoError> {
+            return _internal_setCachedWalletStakingInfo(account: self.account, address: address, info: info)
+        }
+
+        /// The withdrawals this device sent from the wallet with `address`, newest last.
+        public func getStakingRequests(address: String) -> Signal<[WalletStakingWithdrawalRequest], NoError> {
+            return _internal_getWalletStakingRequests(account: self.account, address: address)
+        }
+
+        public func setStakingRequests(address: String, requests: [WalletStakingWithdrawalRequest]) -> Signal<Void, NoError> {
+            return _internal_setWalletStakingRequests(account: self.account, address: address, requests: requests)
+        }
+
+        /// The message that stakes: `amount` is everything it carries, the pool's returned reserve included. With
+        /// `stakeAll` the server picks the amount.
+        public func prepareStake(amount: Int64, stakeAll: Bool) -> Signal<WalletStakingPrepared, WalletStakingError> {
+            return _internal_prepareWalletStake(account: self.account, amount: amount, stakeAll: stakeAll)
+        }
+
+        /// The message that takes `amount` out of the pool (everything with `withdrawAll`). Its value is a fee reserve, not `amount`.
+        public func prepareUnstake(amount: Int64, withdrawAll: Bool) -> Signal<WalletStakingPrepared, WalletStakingError> {
+            return _internal_prepareWalletUnstake(account: self.account, amount: amount, withdrawAll: withdrawAll)
+        }
+
         public func getGaslessInfo() -> Signal<WalletGaslessInfo, WalletGetGaslessInfoError> {
             return _internal_getWalletGaslessInfo(account: self.account)
         }

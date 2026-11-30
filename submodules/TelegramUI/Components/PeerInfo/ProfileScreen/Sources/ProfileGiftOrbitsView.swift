@@ -485,7 +485,8 @@ final class ProfileGiftOrbitsView {
     /// time, else from the live orbit. A later vertex first (a brake: the vertices the cut shares are kept) truncates the
     /// running bake there. Nothing is recorded while the drops are not live or not shown, and nothing for a motion that
     /// began before the live orbit's state (a grab ended the drops' bake mid-flight: they stay live until it ends).
-    func recordMotion(vertex index: Int, of timeline: MotionTimeline, inputs: Inputs) {
+    /// `clock`: the layer whose local time `timeline` is on (the page's content host; nil: media time).
+    func recordMotion(vertex index: Int, of timeline: MotionTimeline, clock: CALayer?, inputs: Inputs) {
         #if DEBUG
         let debugStart = CACurrentMediaTime()
         defer {
@@ -507,7 +508,8 @@ final class ProfileGiftOrbitsView {
                 return
             }
             let now = CACurrentMediaTime()
-            let begin = self.frontContainer.layer.convertTime(timeline.beginTime, to: nil)
+            // The drops' bakes are on media time (`DropBake.begin`), the page's motion on its content host's.
+            let begin = clock?.convertTime(timeline.beginTime, to: nil) ?? timeline.beginTime
             let start: DropBake.Start
             // The gifts' changes the running bake applied go on in the new one (the gifts' review I1: a re-record lost
             // them, and the live orbit restored from it kept the old set).
@@ -675,8 +677,9 @@ final class ProfileGiftOrbitsView {
                 }
             }
         }
-        let timeline = MotionTimeline(beginTime: self.frontContainer.layer.convertTime(dropBake.begin, from: nil), vertices: keyframes.map { MotionTimeline.Vertex(t: bake.vertices[$0].t, channels: []) })
-        let recording = MotionRecording(timeline: timeline)
+        // On media time, as `DropBake.begin`: each drop's layer gets it in its own time.
+        let timeline = MotionTimeline(beginTime: dropBake.begin, vertices: keyframes.map { MotionTimeline.Vertex(t: bake.vertices[$0].t, channels: []) })
+        let recording = MotionRecording(timeline: timeline, clock: nil)
         var last: [String: (position: CGPoint, scale: CGFloat, alpha: CGFloat)] = [:]
         for id in ids {
             if let drop = first[id], let view = self.drops[id] {
