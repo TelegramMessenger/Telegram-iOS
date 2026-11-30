@@ -158,7 +158,8 @@ func acceptedWalletTransferSubmission(
         transactionLt: pending.transactionLt,
         uiExpiresAt: walletPendingTransferUIExpirationTimestamp(from: acceptedAt),
         createdAt: pending.createdAt,
-        status: pending.status == .confirmed ? .confirmed : status
+        status: pending.status == .confirmed ? .confirmed : status,
+        stakingOperation: pending.stakingOperation
     )
 }
 
@@ -2018,7 +2019,8 @@ extension WalletContextImpl {
         allowsGasless: Bool,
         walletAddress: String?,
         operationId: UUID,
-        gaslessMessages: [SendMessage]? = nil
+        gaslessMessages: [SendMessage]? = nil,
+        stakingOperation: WalletContext.StakingOperation? = nil
     ) async throws -> PreparedTransfer {
         guard let message = messages.first else {
             throw WalletError.invalidAmount
@@ -2108,7 +2110,8 @@ extension WalletContextImpl {
                 transfer: transfer,
                 request: .send(intent),
                 allowsGasless: allowsGasless,
-                gaslessMessages: gaslessMessages
+                gaslessMessages: gaslessMessages,
+                stakingOperation: stakingOperation
             )
             self.removeExpiredPreparedTransfers()
             return transfer
@@ -2267,7 +2270,8 @@ extension WalletContextImpl {
                 fee: prepared.fee,
                 uiExpiresAt: registration == nil ? nil : walletPendingTransferUIExpirationTimestamp(from: currentWalletTimestamp()),
                 createdAt: createdAt,
-                status: .broadcasting
+                status: .broadcasting,
+                stakingOperation: record.stakingOperation
             )
             if let collectible = prepared.collectible {
                 self.pendingTransferCollectibles[pending.id] = collectible

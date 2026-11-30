@@ -104,7 +104,7 @@ Compiler-invisible rules:
 ## Parking an API: the news feed, the agent, the bot profile widget, page block groups
 
 Four APIs each sit behind a condition so that it can be parked when a server layer drops it. **The agent is parked,
-the other three are on** (layer 235, the server's schema of 2026-11-27): TelegramCore wraps only the lines that name one
+the other three are on** (layer 236; its schema has the agent again, which stays parked): TelegramCore wraps only the lines that name one
 of their Api symbols, and its `BUILD` and `Package.swift` define the three conditions for TelegramCore and its tests.
 
 - **The news feed**, `TELEGRAM_NEWS_FEED_API`: `feed.*`, `feedPosition`, `updateReadFeed`, `channels.editChannelNews`,

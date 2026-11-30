@@ -1070,7 +1070,8 @@ struct WalletStreamingPresentationOverlay {
                 collectible: transaction.collectible,
                 status: transaction.status,
                 kind: transaction.kind,
-                onchainGiftAction: transaction.onchainGiftAction
+                onchainGiftAction: transaction.onchainGiftAction,
+                stakingAction: transaction.stakingAction
             )
         }
         return result
@@ -1083,6 +1084,7 @@ struct WalletStreamingPresentationOverlay {
         presentationIdByTransactionHash: [String: String],
         collectibleByPendingId: [String: WalletContext.Collectible] = [:],
         giftDepositPendingIds: Set<String> = [],
+        stakingTraceIds: Set<String> = [],
         log: ((String) -> Void)? = nil
     ) -> WalletContext.State {
         let balance: WalletContext.Resource<Int64>
@@ -1103,12 +1105,20 @@ struct WalletStreamingPresentationOverlay {
             )
         }
         let localTransactions = state.pendingTransfers.compactMap { pending -> WalletContext.Transaction? in
-            if let traceId = pending.streamingTraceId, self.traces[traceId] != nil {
+            if pending.stakingOperation == nil, let traceId = pending.streamingTraceId, self.traces[traceId] != nil {
                 return nil
             }
             return walletPendingTransferTransaction(pending, collectible: collectibleByPendingId[pending.id], isGiftDeposit: giftDepositPendingIds.contains(pending.id))
         }
-        let streamingTransactions = self.traces.sorted(by: { $0.key < $1.key }).flatMap { traceId, trace in
+        let stakingRows = state.transactions.items.filter { $0.stakingAction != nil }
+        let streamingTransactions = self.traces.sorted(by: { $0.key < $1.key }).flatMap { traceId, trace -> [WalletContext.Transaction] in
+            if stakingTraceIds.contains(traceId) {
+                return []
+            }
+            if !stakingRows.isEmpty, presentationIdByTraceId[traceId] == nil,
+               trace.transactions.allSatisfy({ walletStreamingTransactionIsPartOfStakingRow($0, rows: stakingRows) }) {
+                return []
+            }
             let transactions = self.transactionsWithPendingDetails(
                 trace.transactions,
                 traceId: traceId,
@@ -1580,7 +1590,8 @@ func walletPendingTransferMatchingBody(
         pendingMessage: transfer.pendingMessage,
         streamingData: streamingData, fee: transfer.fee,
         transactionHash: match.transaction.transactionHash, transactionLt: match.transaction.logicalTime,
-        uiExpiresAt: transfer.uiExpiresAt, createdAt: transfer.createdAt, status: .confirmed
+        uiExpiresAt: transfer.uiExpiresAt, createdAt: transfer.createdAt, status: .confirmed,
+        stakingOperation: transfer.stakingOperation
     )
 }
 
@@ -1600,7 +1611,7 @@ func walletPendingTransfersReconciledWithHistory(
     }
     // An on-chain gift operation comes with the hash of the message that started it, not with the hash of the
     // wallet's own transaction a pending knows (see `walletOnchainGiftOperationHistoryTransaction`).
-    let onchainGiftOperationHashes = Set(transactions.lazy.filter { $0.onchainGiftAction != nil }.compactMap(\.transactionHash))
+    let onchainGiftOperationHashes = Set(transactions.lazy.filter { $0.onchainGiftAction != nil || $0.stakingAction != nil }.compactMap(\.transactionHash))
     var remaining: [WalletContext.PendingTransfer] = []
     remaining.reserveCapacity(pendingTransfers.count)
     var resolvedStreamingTraceIds = Set<String>()
@@ -1614,6 +1625,12 @@ func walletPendingTransfersReconciledWithHistory(
         }
         if pending.collectibleAddress == nil, let msgHash = pending.sentTransfer?.msgHash,
            onchainGiftOperationHashes.contains(msgHash) {
+            if let traceId = pending.streamingTraceId {
+                resolvedStreamingTraceIds.insert(traceId)
+            }
+            continue
+        }
+        if transactions.contains(where: { walletStakingRowResolvesPending($0, pending: pending) }) {
             if let traceId = pending.streamingTraceId {
                 resolvedStreamingTraceIds.insert(traceId)
             }
