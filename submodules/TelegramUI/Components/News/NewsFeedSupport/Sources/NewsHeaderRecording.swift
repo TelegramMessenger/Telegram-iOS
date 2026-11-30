@@ -89,11 +89,13 @@ public func newsHeaderRecordingTakesPillChange(isRecorded: Bool, pillIsNew: Bool
 }
 
 /// Whether a report of the list's offset tells the settled offset rather than the presented one: while a pass's viewport
-/// animation runs (a scroll to the top's travel, an inset pass's correction), the presented offset is still where it
-/// began, and the header, animating to the settled offset on the pass's own spring, would be folded back to it. A
-/// flight's motion is not in the viewport animation (its ticks drive the recording).
-public func newsFeedReportsSettledOffset(viewportAnimationOffset: CGFloat, isFlightActive: Bool) -> Bool {
-    return !isFlightActive && abs(viewportAnimationOffset) > 0.5
+/// animation runs (an inset pass's correction), the presented offset is still where it began, and the header, animating
+/// to the settled offset on the pass's own spring, would be folded back to it. A flight's motion is not in the viewport
+/// animation (its ticks drive the recording). A scroll the list follows frame by frame (`followsViewportAnimation`: to
+/// the top, to a row) reports where the rows are drawn: the header's fold covers only the last `blockHeight` of the
+/// travel, and on its own spring the search opened over rows still on their way.
+public func newsFeedReportsSettledOffset(viewportAnimationOffset: CGFloat, isFlightActive: Bool, followsViewportAnimation: Bool) -> Bool {
+    return !isFlightActive && !followsViewportAnimation && abs(viewportAnimationOffset) > 0.5
 }
 
 /// When the check of where the list rests runs (`NewsFeedListView.reportOffsetOnceSettled`): after this pass's

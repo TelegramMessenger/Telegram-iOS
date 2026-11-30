@@ -13,6 +13,7 @@ import TelegramAudio
 import TelegramUIPreferences
 import TelegramStringFormatting
 import AccountContext
+import TextSelectionNode
 import DeviceLocationManager
 import ItemListUI
 import LegacyUI
@@ -2914,9 +2915,11 @@ public final class SharedAccountContextImpl: SharedAccountContext {
                 return nil
             },
             chatControllerNode: {
-                return nil
+                return feedActions?.textSelection?.rootNode()
             },
-            presentGlobalOverlayController: { _, _ in },
+            presentGlobalOverlayController: { controller, arguments in
+                feedActions?.textSelection?.presentInGlobalOverlay(controller, arguments)
+            },
             callPeer: { _, _ in },
             openConferenceCall: { _ in                
             },
@@ -2964,7 +2967,25 @@ public final class SharedAccountContextImpl: SharedAccountContext {
             },
             editScheduledMessagesTime: { _ in
             },
-            performTextSelectionAction: { _, _, _, _, _ in
+            performTextSelectionAction: { _, canCopy, text, entities, action in
+                guard let textSelection = feedActions?.textSelection else {
+                    return
+                }
+                switch action {
+                case .copy:
+                    textSelection.perform(.copy(text))
+                case .share:
+                    textSelection.perform(.share(text.string))
+                case .lookup:
+                    textSelection.perform(.lookUp(text.string))
+                case .speak:
+                    textSelection.perform(.speak(text.string))
+                case .translate:
+                    textSelection.perform(.translate(text.string, entities ?? [], canCopy: canCopy))
+                case .quote:
+                    // A feed bubble's selection offers no Quote: it replies in a chat.
+                    break
+                }
             },
             displayImportedMessageTooltip: { _ in
             },

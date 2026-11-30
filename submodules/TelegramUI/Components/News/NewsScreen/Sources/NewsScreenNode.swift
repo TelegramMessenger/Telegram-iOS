@@ -22,6 +22,9 @@ import SideColumnLayout
 import NewsFeedSupport
 import NewsFeedComponents
 import UndoUI
+import Pasteboard
+import TranslateUI
+import Speak
 
 /// What a post row's context menu offers (the design of 2026-11-27): For you's votes and Share, over a preview of
 /// the post.
@@ -40,6 +43,15 @@ struct NewsPostMenu {
     let share: () -> Void
     /// The chat preview tapped through: the post was opened (`open_post`).
     let openedFromPreview: () -> Void
+    /// The card's read (`.card` only): reading in the card counts toward the post's read.
+    let cardRead: NewsPostCardRead?
+}
+
+/// A post's card read by its row's list (`NewsReadMetrics.setPreview`): the card's geometry while the menu is open
+/// (nil when it closes), and the card's touches and scrolling as the read's input.
+struct NewsPostCardRead {
+    let update: (NewsPreviewGeometry?) -> Void
+    let userActivity: () -> Void
 }
 
 /// A sponsored post's menu: Sponsor Info, Copy, About This Ad, Report Ad, over the ad's card.
@@ -62,6 +74,8 @@ private final class NewsPageOverlayView: UIView {
 final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
     private let context: AccountContext
     private weak var controller: NewsScreen?
+    /// What the card's selection is reading aloud (Speak), kept until it ends.
+    private var currentSpeechHolder: SpeechSynthesizerHolder?
     private var presentationData: PresentationData
 
     let headerView = NewsHeaderView()
@@ -1159,13 +1173,22 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
         }
         // A long press: For you's votes (the swipe's actions) and Share, over the post's preview: its chat at the post
         // for a compact row, the post on a card for an expanded one.
-        let postContextMenu: (NewsFeedPostComponent.View, ContextGesture, EnginePeer, [EngineMessage], AnyHashable) -> Void = { [weak self, weak feedbackController] row, gesture, peer, messages, post in
+        let postContextMenu: (NewsFeedPostComponent.View, ContextGesture, EnginePeer, [EngineMessage], AnyHashable) -> Void = { [weak self, weak feedbackController, weak list] row, gesture, peer, messages, post in
             guard let self, let first = messages.first else {
                 return
             }
             let preview: NewsPostMenu.Preview
+            var cardRead: NewsPostCardRead?
             if self.displayMode == .expanded, let card = self.previewCard(peer: peer, messages: messages) {
                 preview = .card(card)
+                // The card is the post's read while the menu is open, in the list the row is in.
+                cardRead = NewsPostCardRead(update: { [weak list] geometry in
+                    list?.readMetrics?.setPreview(geometry.map { geometry in
+                        NewsPreviewRead(messageId: first.id, contentHeight: geometry.contentHeight, cardHeight: geometry.cardHeight, scrollOffset: geometry.scrollOffset)
+                    })
+                }, userActivity: { [weak list] in
+                    list?.readMetrics?.reportUserActivity()
+                })
             } else {
                 preview = .chat(peer: peer, messageId: first.id)
             }
@@ -1188,11 +1211,11 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
                     return
                 }
                 self.feedEvents.report(self.feedAction(.openPost, messageId: first.id, analytics: analytics))
-            }))
+            }, cardRead: cardRead))
         }
-        // For you's sponsored posts: a tap opens the ad's link, a long press or its badge its menu.
+        // The feeds' sponsored posts: a tap opens the ad's link, a long press or its badge its menu.
         var adActions: NewsFeedAdActions?
-        if segment == 0 {
+        if segment == 0 || segment == 1 {
             adActions = NewsFeedAdActions(open: { [weak self] ad in
                 self?.openAd(ad)
             }, menu: { [weak self] source, ad in
@@ -1200,7 +1223,14 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
                     return
                 }
                 self.openAdMenu?(source, NewsAdMenu(ad: ad, card: card, remove: { [weak self] in
-                    self?.forYou.removeAd(opaqueId: opaqueId)
+                    guard let self else {
+                        return
+                    }
+                    if segment == 0 {
+                        self.forYou.removeAd(opaqueId: opaqueId)
+                    } else {
+                        self.added.removeAd(opaqueId: opaqueId)
+                    }
                 }))
             })
         }
@@ -1212,7 +1242,7 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
     }
 
     /// A post as a long press's card shows it (`NewsPostPreviewController`): the expanded layout, whole, drawn at once.
-    /// Its content takes no touches, so its actions are empty.
+    /// Nothing in it acts but its text's selection (`NewsPostPreviewNode`), so its other actions are empty.
     private func previewCard(peer: EnginePeer, messages: [EngineMessage]) -> NewsFeedPostComponent? {
         guard let first = messages.first else {
             return nil
@@ -1231,7 +1261,14 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
         }, openPeer: { _ in
         }, openInstantPage: { _ in
         }, openMessage: { _ in
-        })
+        }, textSelection: ChatMessageFeedTextSelection(rootNode: { [weak self] in
+            // The selection's menu keeps to its root's bounds in the window: the screen's, as a chat's to the chat's.
+            return self
+        }, presentInGlobalOverlay: { [weak self] controller, arguments in
+            self?.controller?.presentInGlobalOverlay(controller, with: arguments)
+        }, perform: { [weak self] action in
+            self?.performPreviewTextAction(action)
+        }))
         return NewsFeedPostComponent(
             context: self.context,
             theme: presentationData.theme,
@@ -1252,6 +1289,85 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
         )
     }
 
+    /// The card's text selection's menu, as a chat's message menu performs it (`ChatControllerImpl`'s
+    /// `performTextSelectionAction`): Share and Translate close the post's menu first.
+    private func performPreviewTextAction(_ action: ChatMessageFeedTextSelectionAction) {
+        switch action {
+        case let .copy(text):
+            storeAttributedTextInPasteboard(text)
+        case let .share(text):
+            self.controller?.dismissPostMenu(then: { [weak self] in
+                guard let self, let controller = self.controller else {
+                    return
+                }
+                let shareScreen = self.context.sharedContext.makeShareScreen(context: self.context, params: ShareControllerParams(subject: .text(text), externalShare: true))
+                // A sheet covers News (reads.md §3), as the post's own Share does.
+                shareScreen.acceptsFocusWhenInOverlay = true
+                controller.present(shareScreen, in: .window(.root))
+            })
+        case let .lookUp(text):
+            let referenceController = UIReferenceLibraryViewController(term: text)
+            if let window = self.view.window {
+                referenceController.popoverPresentationController?.sourceView = window
+                referenceController.popoverPresentationController?.sourceRect = CGRect(origin: CGPoint(x: window.bounds.width / 2.0, y: window.bounds.size.height - 1.0), size: CGSize(width: 1.0, height: 1.0))
+                window.rootViewController?.present(referenceController, animated: true)
+            }
+        case let .speak(text):
+            if let speechHolder = speakText(text: text) {
+                speechHolder.completion = { [weak self, weak speechHolder] in
+                    if let self, self.currentSpeechHolder === speechHolder {
+                        self.currentSpeechHolder = nil
+                    }
+                }
+                self.currentSpeechHolder = speechHolder
+            }
+        case let .translate(text, entities, canCopy):
+            self.controller?.dismissPostMenu(then: { [weak self] in
+                self?.openTranslation(text: text, entities: entities, canCopy: canCopy)
+            })
+        }
+    }
+
+    /// The translation sheet for a piece of a post, as a chat opens it for a message's: the system's where the server
+    /// asks for it, the app's otherwise.
+    private func openTranslation(text: String, entities: [MessageTextEntity], canCopy: Bool) {
+        let context = self.context
+        let _ = (context.sharedContext.accountManager.sharedData(keys: [ApplicationSpecificSharedDataKeys.translationSettings])
+        |> take(1)
+        |> deliverOnMainQueue).start(next: { [weak self] sharedData in
+            guard let self else {
+                return
+            }
+            let translationSettings = sharedData.entries[ApplicationSpecificSharedDataKeys.translationSettings]?.get(TranslationSettings.self) ?? TranslationSettings.defaultSettings
+            let (_, language) = canTranslateText(context: context, text: text, showTranslate: translationSettings.showTranslate, showTranslateIfTopical: false, ignoredLanguages: translationSettings.ignoredLanguages)
+            var useSystemTranslation = false
+            if case .system = TranslationConfiguration.with(appConfiguration: context.currentAppConfiguration.with { $0 }).manual, #available(iOS 18.0, *) {
+                useSystemTranslation = true
+            }
+            if useSystemTranslation {
+                presentTranslateScreen(context: context, text: text, entities: entities, canCopy: canCopy, fromLanguage: language, ignoredLanguages: translationSettings.ignoredLanguages, display: { [weak self] controller in
+                    self?.controller?.push(controller)
+                })
+                return
+            }
+            let presentationData = self.presentationData
+            Task { @MainActor [weak self] in
+                let screen = await context.sharedContext.makeTextProcessingScreen(context: context, theme: nil, mode: .translate(fromLanguage: language, applyResult: nil), inputText: .plain(text: text, entities: entities), copyResult: canCopy ? { [weak self] result in
+                    guard case let .plain(text, entities) = result else {
+                        return
+                    }
+                    storeMessageTextInPasteboard(text, entities: entities)
+                    self?.controller?.present(UndoOverlayController(presentationData: presentationData, content: .copy(text: presentationData.strings.Conversation_TextCopied), elevatedLayout: true, animateInAsReplacement: false, action: { _ in
+                        return false
+                    }), in: .window(.root))
+                } : nil, translateChat: nil)
+                // A sheet covers News (reads.md §3), as Share does: taking the focus, it ends News' reads until it closes.
+                screen.acceptsFocusWhenInOverlay = true
+                self?.controller?.present(screen, in: .window(.root))
+            }
+        })
+    }
+
     /// A sponsored post tapped: its link, and the click reported (not the debug fixture's).
     private func openAd(_ ad: NewsFeedAd) {
         guard let attribute = ad.attribute else {
@@ -1268,17 +1384,34 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
         self.openUrl(attribute.url)
     }
 
-    /// A sponsored post half on screen while For you is shown and read: seen, reported once per screen (not the debug
-    /// fixture's).
+    /// A sponsored post half on screen while its feed is shown and read: seen, reported once per screen (not the debug
+    /// fixture's), and from then on it keeps its post (`markAdShown`).
     private func reportAdViews() {
-        guard self.isScreenVisible, self.isInForeground, !self.isCovered, !self.isSearchActive, self.selectedSegment == 0 else {
+        guard self.isScreenVisible, self.isInForeground, !self.isCovered, !self.isSearchActive else {
             return
         }
-        for identity in self.forYouList.halfVisibleItemIdentities {
-            guard let adIdentity = identity.base as? NewsAdIdentity, self.reportedAdViews.insert(adIdentity.opaqueId).inserted else {
+        let list: NewsFeedListView
+        let shownAds: [NewsAdIdentity: NewsFeedAd]
+        switch self.selectedSegment {
+        case 0:
+            list = self.forYouList
+            shownAds = self.forYou.shownAds
+        case 1:
+            list = self.addedList
+            shownAds = self.added.shownAds
+        default:
+            return
+        }
+        for identity in list.halfVisibleItemIdentities {
+            guard let adIdentity = identity.base as? NewsAdIdentity, let ad = shownAds[adIdentity] else {
                 continue
             }
-            if let ad = self.forYou.shownAds[adIdentity], !ad.isDebugFixture {
+            if self.selectedSegment == 0 {
+                self.forYou.markAdShown(opaqueId: adIdentity.opaqueId)
+            } else {
+                self.added.markAdShown(opaqueId: adIdentity.opaqueId)
+            }
+            if self.reportedAdViews.insert(adIdentity.opaqueId).inserted, !ad.isDebugFixture {
                 self.context.engine.messages.markAdAsSeen(opaqueId: adIdentity.opaqueId)
             }
         }
@@ -1427,6 +1560,7 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
             }
             self.trackAddedReading()
             self.updatePill(transition: .immediate)
+            self.reportAdViews()
         }
         list.onProgrammaticScroll = { [weak self] in
             guard let self else {
@@ -1472,6 +1606,9 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
         self.recheckForYouEdgeIfGrown(count: forYouRows.items.count)
         self.trackForYouNewPosts()
         self.updateForYouPill(transition: .immediate)
+        // A pass that places an ad on screen fires no scroll callback: the ad is seen (and keeps its post) now, before
+        // a batch landing above could move it off the screen.
+        self.reportAdViews()
         self.updateReady()
     }
 
@@ -1546,6 +1683,8 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
         self.recheckAddedEdgesIfGrown(count: self.addedRows.items.count)
         self.updatePill(transition: .immediate)
         self.trackAddedReading()
+        // As For you's: an ad a pass places on screen is seen now, before a live post could move it.
+        self.reportAdViews()
         self.updateReady()
     }
 

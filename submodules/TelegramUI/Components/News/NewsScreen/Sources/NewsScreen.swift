@@ -131,6 +131,8 @@ public final class NewsScreen: ViewController {
 
     /// In the window (between viewDidAppear and viewDidDisappear).
     private var isAppeared = false
+    /// The post's or ad's context menu while it is open: its card's selection closes it to share or translate.
+    private weak var currentPostMenu: ContextController?
     /// The node was told it appeared (`didAppear`), and is told once it disappears.
     private var nodeAppeared = false
 
@@ -232,6 +234,7 @@ public final class NewsScreen: ViewController {
         let navigationController = self.navigationController as? NavigationController
         let source: ContextContentSource
         let previewChatController: ChatController?
+        let previewCardController: NewsPostPreviewController?
         var dismissPreviewingImpl: ((Bool) -> (() -> Void))?
         switch menu.preview {
         case let .chat(peer, messageId):
@@ -243,14 +246,31 @@ public final class NewsScreen: ViewController {
                 return dismissPreviewingImpl?(animateIn) ?? {}
             }
             previewChatController = chatController
+            previewCardController = nil
             source = .controller(NewsPostPreviewContentSource(controller: chatController, sourceView: row, navigationController: navigationController, passthroughTouches: true))
         case let .card(component):
             previewChatController = nil
-            source = .controller(NewsPostPreviewContentSource(controller: NewsPostPreviewController(component: component, maxHeight: self.previewCardMaxHeight(menuHeight: menu.hasFeedbackActions ? 144.0 : 50.0)), sourceView: row, navigationController: navigationController, passthroughTouches: false))
+            let cardController = NewsPostPreviewController(component: component, maxHeight: self.previewCardMaxHeight(menuHeight: menu.hasFeedbackActions ? 144.0 : 50.0))
+            if let cardRead = menu.cardRead {
+                cardController.onScroll = { geometry in
+                    cardRead.update(geometry)
+                }
+                cardController.onUserActivity = {
+                    cardRead.userActivity()
+                }
+            }
+            previewCardController = cardController
+            // The card takes touches: it scrolls, and its text can be selected.
+            source = .controller(NewsPostPreviewContentSource(controller: cardController, sourceView: row, navigationController: navigationController, passthroughTouches: true))
         }
         let contextController = makeContextController(presentationData: self.presentationData, source: source, items: .single(ContextController.Items(content: .list(items))), recognizer: nil, gesture: gesture)
-        // The row's press handed its avatar over for the press; no lifted content comes back to end it.
-        contextController.dismissed = { [weak row] in
+        self.currentPostMenu = contextController
+        // The row's press handed its avatar over for the press; no lifted content comes back to end it. The card's read
+        // ends: the list reads its rows again, and the card, still animating out, reports nothing more.
+        contextController.dismissed = { [weak row, weak previewCardController] in
+            previewCardController?.onScroll = nil
+            previewCardController?.onUserActivity = nil
+            menu.cardRead?.update(nil)
             row?.contextMenuEnded()
         }
         dismissPreviewingImpl = { [weak self, weak contextController] animateIn in
@@ -326,7 +346,7 @@ public final class NewsScreen: ViewController {
             return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Info"), color: theme.contextMenu.primaryColor)
         }, action: { [weak self] _, f in
             f(.dismissWithoutContent)
-            let controller = AdsInfoScreen(context: context, mode: .channel, message: ad.message)
+            let controller = AdsInfoScreen(context: context, mode: .feed, message: ad.message)
             controller.removeAd = { _ in
                 menu.remove()
             }
@@ -364,22 +384,34 @@ public final class NewsScreen: ViewController {
         case let .row(rowView, rowGesture):
             row = rowView
             gesture = rowGesture
-            source = .controller(NewsPostPreviewContentSource(controller: NewsPostPreviewController(component: menu.card, maxHeight: self.previewCardMaxHeight(menuHeight: 50.0 * CGFloat(items.count))), sourceView: rowView, navigationController: self.navigationController as? NavigationController, passthroughTouches: false))
+            source = .controller(NewsPostPreviewContentSource(controller: NewsPostPreviewController(component: menu.card, maxHeight: self.previewCardMaxHeight(menuHeight: 50.0 * CGFloat(items.count))), sourceView: rowView, navigationController: self.navigationController as? NavigationController, passthroughTouches: true))
         case let .badge(view):
             row = nil
             gesture = nil
             source = .reference(NewsAdBadgeReferenceContentSource(sourceView: view))
         }
         let contextController = makeContextController(presentationData: presentationData, source: source, items: .single(ContextController.Items(content: .list(items))), recognizer: nil, gesture: gesture)
+        self.currentPostMenu = contextController
         contextController.dismissed = { [weak row] in
             row?.contextMenuEnded()
         }
         self.presentInGlobalOverlay(contextController)
     }
 
+    /// Closes the post's or ad's menu, if one is open, then runs `f`: a card's selection shares and translates over
+    /// the feed, as a chat's does over the chat.
+    func dismissPostMenu(then f: @escaping () -> Void) {
+        if let menu = self.currentPostMenu {
+            self.currentPostMenu = nil
+            menu.dismiss(completion: f)
+        } else {
+            f()
+        }
+    }
+
     /// How tall a preview card may be above a menu about `menuHeight` tall: the context menu's room (the status bar and
-    /// 8 pt above, 7 pt to the menu, 10 pt and the home indicator below), so a long post is cut and faded rather than
-    /// pushing its menu off the screen.
+    /// 8 pt above, 7 pt to the menu, 10 pt and the home indicator below), so a long post scrolls in its card rather
+    /// than pushing its menu off the screen.
     private func previewCardMaxHeight(menuHeight: CGFloat) -> CGFloat {
         // The menu is laid out over the window, not this screen's layout (under the tab bar it has no top inset and the tab
         // bar's bottom one): the card 8 pt under the window's safe area, as the design has it, 10 pt (the glass menu's

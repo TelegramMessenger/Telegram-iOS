@@ -104,6 +104,12 @@ public extension TelegramEngine {
             return ForYouFeedContext(account: self.account, requestsHeld: requestsHeld)
         }
 
+        /// A feed's sponsored posts. `requestsHeld`: nothing is published or requested until the context's
+        /// `releaseRequests()` (News loaded before it is shown).
+        public func sponsoredMessagesContext(feed: EngineFeedSponsoredMessagesFeed, requestsHeld: Bool) -> FeedSponsoredMessagesContext {
+            return FeedSponsoredMessagesContext(account: self.account, feed: feed, requestsHeld: requestsHeld)
+        }
+
         /// The stored interests and their changes; `refreshInterestCategories()` fetches them from the server.
         public func interestCategories() -> Signal<EngineInterestCategories?, NoError> {
             return _internal_feedInterestCategories(account: self.account)

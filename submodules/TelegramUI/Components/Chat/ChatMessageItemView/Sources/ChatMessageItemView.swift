@@ -839,6 +839,12 @@ open class ChatMessageItemView: ListViewItemNode, ChatMessageItemNodeProtocol {
     open func updateHiddenMedia() {
     }
     
+    /// Makes the message's text selectable outside a context menu's extraction, as it is inside one: a host that shows
+    /// the bubble on its own preview (a feed post's card) turns it on. Its interaction must provide the selection's
+    /// hooks (`chatControllerNode`, `presentGlobalOverlayController`, `performTextSelectionAction`).
+    open func setTextSelectionAvailable(_ value: Bool) {
+    }
+    
     open func updateSelectionState(animated: Bool) {
     }
     

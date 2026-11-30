@@ -224,6 +224,10 @@ final class NewsFeedListView: UIView {
         preconditionFailure()
     }
 
+    deinit {
+        self.viewportFollowLink?.invalidate()
+    }
+
     func update(size: CGSize, insets: UIEdgeInsets, items: [CoreListComponentItem], scrollTo: CoreListScrollTarget?, anchorMode: CoreListAnchorMode, animatesInsertions: Bool = true, transition: CoreListTransition) {
         self.coreList.frame = CGRect(origin: CGPoint(), size: size)
         // The mirror's `bounds.origin` is the content's; its frame only sizes it.
@@ -308,12 +312,43 @@ final class NewsFeedListView: UIView {
     private var settledReportGeneration = 0
     /// When the pending check of where the list rests runs (`newsSettledReportDeadline`).
     private var pendingSettledReportDeadline: CFTimeInterval?
+    /// A scroll pass's travel (to the top, to a row), followed frame by frame (`followViewportAnimation`).
+    private var viewportFollowLink: SharedDisplayLinkDriver.Link?
+    private var viewportFollowDeadline: CFTimeInterval?
 
     /// The offset an immediate report tells whoever follows the list: where it is, or where it rests while a pass's
     /// viewport animation still carries it there (`newsFeedReportsSettledOffset`): the header, animating to that on the
     /// pass's own spring, would otherwise be put back at the animation's start.
     private func reportedOffset() -> ScrollOffset {
-        return self.scrollOffset(settled: newsFeedReportsSettledOffset(viewportAnimationOffset: self.coreList.viewportAnimationOffset, isFlightActive: self.coreList.isScrollFlightActive))
+        return self.scrollOffset(settled: newsFeedReportsSettledOffset(viewportAnimationOffset: self.coreList.viewportAnimationOffset, isFlightActive: self.coreList.isScrollFlightActive, followsViewportAnimation: self.viewportFollowLink != nil))
+    }
+
+    /// Whoever follows the offset (the header's search fold, the pills, the floating avatars' stick line) follows a
+    /// scroll pass's travel frame by frame, where the rows are drawn, as ListView reported its animated scrolls: on the
+    /// pass's own spring the header ran its unfold from the first frame, while its pose changes only over the last
+    /// `blockHeight` of the travel, so the search opened over rows still on their way (a scroll to the top from a row
+    /// or more down). Until the travel is over or `duration` and a frame's grace have passed.
+    private func followViewportAnimation(duration: Double) {
+        self.viewportFollowDeadline = CACurrentMediaTime() + duration + 0.1
+        if self.viewportFollowLink == nil {
+            self.viewportFollowLink = SharedDisplayLinkDriver.shared.add(framesPerSecond: .max, { [weak self] _ in
+                self?.viewportFollowTick()
+            })
+        }
+    }
+
+    private func viewportFollowTick() {
+        let isOver = self.coreList.viewportAnimationOffset == 0.0 || CACurrentMediaTime() > (self.viewportFollowDeadline ?? 0.0)
+        if isOver {
+            self.stopFollowingViewportAnimation()
+        }
+        self.onScrollOffsetChanged?(self.reportedOffset(), .immediate)
+    }
+
+    private func stopFollowingViewportAnimation() {
+        self.viewportFollowLink?.invalidate()
+        self.viewportFollowLink = nil
+        self.viewportFollowDeadline = nil
     }
 
     /// Once a pass's animation is over, where the list really rests: a pass can land elsewhere than the settled
@@ -531,6 +566,7 @@ final class NewsFeedListView: UIView {
         self.onFlightBraked = nil
         self.onFlightTick = nil
         self.readMetrics = nil
+        self.stopFollowingViewportAnimation()
         self.isUserInteractionEnabled = false
     }
 
@@ -744,15 +780,21 @@ final class NewsFeedListView: UIView {
         self.withSynchronousRowLoading {
             self.coreList.applyChanges(scrollTo: CoreListScrollTarget(index: index, pointOffset: pointOffset), transition: transition)
         }
-        self.onScrollOffsetChanged?(self.scrollOffset(settled: true), transition)
+        if transition.isImmediate {
+            self.stopFollowingViewportAnimation()
+            self.onScrollOffsetChanged?(self.scrollOffset(settled: true), transition)
+        } else {
+            // From where the rows are drawn now, the travel's start, then every frame (`followViewportAnimation`).
+            self.followViewportAnimation(duration: transition.duration)
+            self.onScrollOffsetChanged?(self.reportedOffset(), .immediate)
+        }
         self.reportOffsetOnceSettled(after: transition)
         self.onProgrammaticScroll?()
         self.updateFreshGlows()
     }
 
     func scrollToTop() {
-        // The default spring: at 0.5 s CoreList and ComponentFlow emit the same system spring, so the header,
-        // which unfolds on the pass's transition, keeps pace. ComponentFlow has no UIKit smooth deceleration.
+        // The default spring; the header follows the travel frame by frame (`followViewportAnimation`).
         self.scroll(toIndex: 0, pointOffset: 0.0, transition: .spring(duration: 0.5))
     }
 }

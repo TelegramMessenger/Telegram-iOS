@@ -210,9 +210,24 @@ data key `newsFeedSettings`), read by `NewsScreenNode` and applied to both feeds
   which counts as `open_post` but starts no recommendation visit); an expanded row's, and every sponsored post's, is
   the post on a card (`NewsPostPreviewController`): the row's component with `isPreview` (its own avatar drawn, no
   chevron, no separator, the whole text with no Show more), laid out at the screen's width less 16 pt a side, 6 pt
-  above and 4 below it, a post taller than the room above its menu cut, its last lines fading into the card under a 42 pt
-  gradient of the card's colour (the card and its corners stay opaque; `previewCardMaxHeight`: the window's safe area, as
-  this screen's layout has no top inset under the tab bar, 8 pt above the card, and the menu's measured height). The card takes no touches.
+  above and 4 below it, never taller than the room above its menu (`previewCardMaxHeight`: the window's safe area, as
+  this screen's layout has no top inset under the tab bar, 8 pt above the card, and the menu's measured height). **A
+  taller post scrolls in the card** (a `UIScrollView` with no bounce for a post that fits and UIKit's edge effects
+  hidden), its last lines fading into the card under a 42 pt gradient of the card's colour that goes over the last
+  42 pt of the scroll (the card and its corners stay opaque). **Its text can be selected** as in a chat's message
+  menu (the design of 2026-11-30): the card's source passes touches (`passthroughTouches`), the content's
+  `textSelection` (`ChatMessageFeedTextSelection`, through `ChatMessageFeedItemActions`) gives the selection its root
+  (the screen's node: the selection's menu keeps to its root's bounds in the window), its menu in the global overlay
+  and its actions, and the slots turn it on with `ChatMessageItemView.setTextSelectionAvailable` (the bubble keeps it
+  over relayouts; its context source nodes are untouched). A feed bubble's selection offers no Quote and shares a
+  part of the text (`hostHandlesGestures`); Copy and Share follow copy protection as in chats. The screen performs
+  Copy, Look Up and Speak, and closes the menu before Share (the share screen with the text) and Translate (the
+  system sheet where the server asks for it, `TextProcessingScreen` otherwise), as the chat does
+  (`NewsScreen.dismissPostMenu`). **Nothing else in the card acts**: its hit test answers only the selection's view
+  (the text and its knobs) and the scroll view, and every recogniser in the post but the selection's is turned off
+  (the row's tap, the bubble's, a gallery's scrolling), so links, media, Show more and spoilers' taps do nothing; the
+  card's content closures are empty besides. A hold of 0.3 s on text selects a word; a drag scrolls (the scroll's pan
+  fails the selection's hold), and a knob dragged past the card's edge scrolls it.
   **The avatar is handed over on the press's first frame** (`applyPressScale`, the source view's
   `customActivationProgress`, which re-does its default scale about the content's centre): the row's own avatar takes
   the floating one's place (`handedOffAvatarFrame`, in `lensView`) and the floating one hides, so the press scales it
@@ -269,7 +284,10 @@ instead (design: `docs/superpowers/specs/2026-11-20-news-keyframe-scrolling-desi
   list's rest and at the refresh's end, `NewsRefreshController.onRefreshEnded`); the refresh model is stepped every
   frame. A fling's bounce at the top stays a flight and records its drop.
 - **The snap** of a half-folded search plays as the engine's animated scroll (`animateScroll`), recorded as a fling.
-  Scroll to top stays an animated pass with the header on its transition.
+  Scroll to top (the tab's re-tap, either pill) stays an animated pass, and **the header follows its travel frame by
+  frame**, where the rows are drawn (`NewsFeedListView.followViewportAnimation`, `newsFeedReportsSettledOffset`): on the
+  pass's own spring it ran its unfold from the first frame, while its pose changes only over the last `blockHeight` of
+  the travel, so the search opened over rows still on their way (2026-11-30).
 - The feeds preload 600 pt (chat list v2's root list), so a fling toward the top is recorded again before the fold.
 - Not yet checked on screen (News was parked when this landed): the design's criteria (the field, the pill and the
   stuck avatars within 1 pt of the content in every frame of ten flings to the top, with a stall proof; the snaps;
@@ -536,14 +554,34 @@ both ways, the title 10 pt from the top, the chips 11 pt under its line and 12 p
 above it ends with a separator from the row's 16 pt inset, as a compact row's (`separatorFromEdge`), not under the
 content column: that is the design's line between a post and a block that is not one.
 
-## Sponsored posts (2026-11-27)
+## Sponsored posts (2026-11-27; the server's since layer 236, 2026-11-30)
 
-For you shows sponsored posts as post rows (`NewsFeedAd`, `newsAdItem`): a message with an `AdMessageAttribute`
-whose author is the sponsor, after `afterPosts` posts (`NewsForYouFeedBinding.ads`). **Layer 235 has no feed ads**
-(`FeedItem` is a message, a group or the interests block; `messages.getSponsoredMessages` takes a chat), so nothing
-fills `ads` yet: `TG_NEWS_DEBUG_ADS=1` (debug builds; `SIMCTL_CHILD_TG_NEWS_DEBUG_ADS=1` for `simctl launch`) shows the
-design's ad after the second post, built from the first post with a photo, and reports nothing about it.
+For you and Added show sponsored posts as post rows (`NewsFeedAd`, `newsAdItem`): a message with an `AdMessageAttribute`
+whose author is the sponsor. Each feed asks `feed.getSponsoredMessages` (For you with `for_you`, Added without) through
+its `FeedSponsoredMessagesContext` (TelegramCore, `TelegramEngine/Feed/`), and its binding places the answer's ads through
+a `NewsFeedAdsModel` (design: `docs/superpowers/specs/2026-11-30-news-feed-ads-layer-236-design.md`).
 
+- **The context** is held with the feeds: nothing is published or asked for until News is first shown, so News built
+  beside the selected tab sends nothing and places no stale ads. The release publishes the feed's last answer if it is
+  under 5 minutes old (the item cache, `FeedCacheKind.sponsoredMessages`), then asks the server; one request at a time
+  (a refresh while one is in flight does nothing); a failed request publishes no ads. The answer is parsed by the channel
+  ads' parser (`sponsoredMessageEntries`), and each ad becomes a post of its sponsor (`toFeedMessage(index:)`: the ad's
+  `photo` as the sponsor's picture, its `media` as the post's, one id per ad of an answer).
+- **When a feed asks**: For you at its open refresh, a pull and Reload Feed; Added at a pull, Reload Feed and a jump to
+  the newest. Live posts and revalidation do not.
+- **Placement** (`newsAdPlacements`, NewsFeedSupport, tested): the first ad after `first_after_posts` posts (0 is read as
+  1; missing, `posts_between`), then one every `posts_between` posts (missing: one ad only), counted from the list's
+  first post row, in the answer's order; a slot past the last post is not filled. **An ad keeps its post once it has
+  been seen** (half on screen while its feed is shown and read, the rule that reports it seen: `markAdShown`), through
+  posts arriving above and newer answers, and moves to the post above if its own leaves; ads not yet seen follow the
+  slots and a newer answer replaces them; a new ad keeps `posts_between` posts from a seen one. Reload Feed and Added's
+  jump forget which ads were seen. Ads are in no post count: read positions, the first unread row and the New posts
+  pills are counted over posts only.
+- **An ad arriving in a slot on screen** goes in without moving the rows above it (For you's `insertsAbove` pass, Added's
+  live-post pass).
+- **The debug fixture** (`TG_NEWS_DEBUG_ADS=1`, debug builds; `SIMCTL_CHILD_TG_NEWS_DEBUG_ADS=1` for `simctl launch`)
+  stands in only for a feed the server gives no ads: the design's ad after the second post, built from the first post with
+  a photo, reporting nothing.
 - **The row** is `NewsFeedPostComponent` (`isAd`), so it morphs between the modes as a post does: "Ad ⋮"
   (`NewsAdBadgeView`, 32 × 14 pt, "Ad" in 11 pt and three dots in the accent colour on its tint, 4 pt after the name)
   where a post shows its badge and time (Compact) or its views, time and chevron (Expanded); the name in the text
@@ -552,14 +590,16 @@ design's ad after the second post, built from the first post with a photo, and r
   Its floating avatar is keyed by the ad, so it never joins a channel's run. Its identity is `NewsAdIdentity` (the
   opaque id), never a post's, so New posts, the read mark and the feedback flow do not see it.
 - **A tap** opens the ad's link and reports the click (`markAdAction`), and so does a tap on its expanded picture (a
-  media click, as the chat's; not the media viewer); a link inside its text opens as a link, with no click reported; **seen** is reported once per screen when the
-  row is half on screen while For you is shown and read (`reportAdViews`, `markAdAsSeen`). Nothing about an ad goes
-  out as a feed event: its expanded bubble's Show more, links, media and Instant View report none (`reportsEvents` in
-  `expandedContent`), as its message id is no post's.
+  media click, as the chat's; not the media viewer); a link inside its text opens as a link, with no click reported;
+  **seen** is reported once per screen when the row is half on screen while its feed is shown and read
+  (`reportAdViews`, `markAdAsSeen`). Nothing about an ad goes out as a feed event: its expanded bubble's Show more,
+  links, media and Instant View report none (`reportsEvents` in `expandedContent`), as its message id is no post's.
 - **Its menu** (a long press, over the ad's card in either mode; or a tap on "Ad ⋮", by the badge): Sponsor Info (its
-  sponsor and additional info, a tap copies one), then Copy, About This Ad (`AdsInfoScreen`, `.channel`) and Report
+  sponsor and additional info, a tap copies one), then Copy, About This Ad (`AdsInfoScreen`, `.feed`: the design of 2026-11-30, "Telegram Ads" with Private, Powerful and Easy to
+  Launch and a Launch Your Ad button; its positions are the mockup's divided by the sheet's 390/402 card scale, and the
+  rocket is a `paperplane` until the designer's icon comes) and Report
   Ad (`reportAdMessage`, its options in `AdsReportScreen`): the chat's ad menu without Remove Ads. Reported, or its ads
-  hidden, it leaves the feed for the screen's lifetime (`removeAd`).
+  hidden, it leaves the feed for the screen's lifetime and the feed's cache (`removeAd`, the context's `remove`).
 
 ## An animation's begin time is its layer's (2026-11-29)
 
@@ -618,7 +658,11 @@ is what News drives; its names (`EngineFeedSurface`, `EngineFeedAction`) are the
   more) or `whole` (`NewsFeedPostComponent.View.readMetricsSubject`); height and seen are the shown part's, the row's
   frame (`newsReadMetricsEntries`). A layout change (Show more, a display-mode switch) ends the read and starts
   the next, since a phase is keyed by its attribution (`MessageReadMetricsTracker`). The server must take the three
-  roles before this ships.
+  roles before this ships. **A post's card is its read while the menu is open** (the user's call, 2026-11-30): the
+  row's list reads the card instead of its rows (`NewsReadMetrics.setPreview`, `newsPreviewReadMetricsEntry`), as
+  `whole`, the card's scroll offset and height its visible range and viewport, and the card's touches and scrolling
+  its input (`NewsPostCardRead`); the row's `card` or `cut` read ends as the card's begins. The menu's `dismissed`
+  hands the list back its rows. A sponsored post's card reads nothing, as its row.
 - **Recommendations.** A `feed.getForYou` answer's `recommendation_id` and each message's rank come from TelegramCore
   (`EngineFeedEntry.recommendations`, cached with the feed). Reads carry the recommendation with the layout as role;
   Added's posts, which came with none, read with no slate and rank 0. Actions carry role `preview`

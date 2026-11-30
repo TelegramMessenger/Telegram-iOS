@@ -137,15 +137,23 @@ final class NewsHeaderRecordingTests: XCTestCase {
         }
     }
 
-    /// While a pass's viewport animation runs (a scroll to the top's travel), the list's presented offset is still
-    /// its start, and the header, animating to the settled offset on the same spring, must be told that one.
+    /// While a pass's viewport animation runs (an inset pass's correction), the list's presented offset is still its
+    /// start, and the header, animating to the settled offset on the same spring, must be told that one.
     func test_aRunningViewportAnimation_reportsTheSettledOffset() {
-        XCTAssertTrue(newsFeedReportsSettledOffset(viewportAnimationOffset: 143.0, isFlightActive: false))
-        XCTAssertTrue(newsFeedReportsSettledOffset(viewportAnimationOffset: -20.0, isFlightActive: false))
-        XCTAssertFalse(newsFeedReportsSettledOffset(viewportAnimationOffset: 0.2, isFlightActive: false))
-        XCTAssertFalse(newsFeedReportsSettledOffset(viewportAnimationOffset: 0.0, isFlightActive: false))
+        XCTAssertTrue(newsFeedReportsSettledOffset(viewportAnimationOffset: 143.0, isFlightActive: false, followsViewportAnimation: false))
+        XCTAssertTrue(newsFeedReportsSettledOffset(viewportAnimationOffset: -20.0, isFlightActive: false, followsViewportAnimation: false))
+        XCTAssertFalse(newsFeedReportsSettledOffset(viewportAnimationOffset: 0.2, isFlightActive: false, followsViewportAnimation: false))
+        XCTAssertFalse(newsFeedReportsSettledOffset(viewportAnimationOffset: 0.0, isFlightActive: false, followsViewportAnimation: false))
         // A flight's motion is not in the viewport animation; its ticks are the recording's.
-        XCTAssertFalse(newsFeedReportsSettledOffset(viewportAnimationOffset: 143.0, isFlightActive: true))
+        XCTAssertFalse(newsFeedReportsSettledOffset(viewportAnimationOffset: 143.0, isFlightActive: true, followsViewportAnimation: false))
+    }
+
+    /// A scroll to the top (or to a row) is followed frame by frame: the header's search fold covers only the last
+    /// `blockHeight` of the travel, and on the pass's own spring it opened over rows still on their way. Every report
+    /// during it is where the rows are drawn, or the settled one would open the search for a frame.
+    func test_aFollowedViewportAnimation_reportsThePresentedOffset() {
+        XCTAssertFalse(newsFeedReportsSettledOffset(viewportAnimationOffset: 143.0, isFlightActive: false, followsViewportAnimation: true))
+        XCTAssertFalse(newsFeedReportsSettledOffset(viewportAnimationOffset: -20.0, isFlightActive: false, followsViewportAnimation: true))
     }
 
     /// The check of where the list rests runs once the longest pending animation is over: an immediate pass (Added's

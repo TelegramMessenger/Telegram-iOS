@@ -11929,6 +11929,15 @@ Sorry for the inconvenience.";
 
 "AdsInfo.Understood" = "Understood";
 
+"AdsInfo.Feed.Title" = "Telegram Ads";
+"AdsInfo.Feed.Private.Title" = "Private";
+"AdsInfo.Feed.Private.Text" = "Your messages and contact lists are never used for ads. More in our [Privacy Policy]().";
+"AdsInfo.Feed.Powerful.Title" = "Powerful";
+"AdsInfo.Feed.Powerful.Text" = "Reach relevant audiences based on channel topics and public search terms.";
+"AdsInfo.Feed.Launch.Title" = "Easy to Launch";
+"AdsInfo.Feed.Launch.Text" = "Anyone can launch ads — even with minimal budgets.";
+"AdsInfo.Feed.LaunchButton" = "Launch Your Ad";
+
 "Chat.ContextMenu.AboutAd" = "About This Ad";
 "Chat.ContextMenu.ReportAd" = "Report Ad";
 "Chat.ContextMenu.RemoveAd" = "Remove Ad";

@@ -1499,6 +1499,32 @@ public enum WalletWordsScreenMode: Equatable {
     case backupDisable(updateSecretPhrase: Bool)
 }
 
+/// What a feed bubble's text selection asks its host to do (the selection's menu: Copy, Share, Look Up, Speak,
+/// Translate; a feed bubble offers no Quote).
+public enum ChatMessageFeedTextSelectionAction {
+    case copy(NSAttributedString)
+    case share(String)
+    case lookUp(String)
+    case speak(String)
+    case translate(String, [MessageTextEntity], canCopy: Bool)
+}
+
+/// A feed bubble whose text can be selected (a post on its long press's card): where the selection's menu goes and
+/// who performs its actions.
+public final class ChatMessageFeedTextSelection {
+    /// The node the selection's menu converts its rects into.
+    public let rootNode: () -> ASDisplayNode?
+    /// Presents the selection's menu above the context menu the bubble is in.
+    public let presentInGlobalOverlay: (ViewController, Any?) -> Void
+    public let perform: (ChatMessageFeedTextSelectionAction) -> Void
+
+    public init(rootNode: @escaping () -> ASDisplayNode?, presentInGlobalOverlay: @escaping (ViewController, Any?) -> Void, perform: @escaping (ChatMessageFeedTextSelectionAction) -> Void) {
+        self.rootNode = rootNode
+        self.presentInGlobalOverlay = presentInGlobalOverlay
+        self.perform = perform
+    }
+}
+
 /// What a feed row's message bubble does on a tap in its content.
 public final class ChatMessageFeedItemActions {
     public let openUrl: (String) -> Void
@@ -1511,14 +1537,18 @@ public final class ChatMessageFeedItemActions {
     /// The bubble asks to be laid out again (`ChatControllerInteraction.requestMessageUpdate`: a spoiler revealed, a
     /// quote toggled, a widget resized). The host decides what it applies.
     public let requestUpdate: () -> Void
+    /// Set for a bubble whose text can be selected (`ChatMessageItemView.setTextSelectionAvailable`); nil, the
+    /// feed's rows, keeps the selection's hooks inert.
+    public let textSelection: ChatMessageFeedTextSelection?
 
-    public init(openUrl: @escaping (String) -> Void, openMessage: @escaping (EngineMessage) -> Bool, openPeer: @escaping (EnginePeer) -> Void, openInstantPage: @escaping (EngineMessage) -> Void, navigateToMessage: @escaping (EngineMessage.Id) -> Void, requestUpdate: @escaping () -> Void = {}) {
+    public init(openUrl: @escaping (String) -> Void, openMessage: @escaping (EngineMessage) -> Bool, openPeer: @escaping (EnginePeer) -> Void, openInstantPage: @escaping (EngineMessage) -> Void, navigateToMessage: @escaping (EngineMessage.Id) -> Void, requestUpdate: @escaping () -> Void = {}, textSelection: ChatMessageFeedTextSelection? = nil) {
         self.openUrl = openUrl
         self.openMessage = openMessage
         self.openPeer = openPeer
         self.openInstantPage = openInstantPage
         self.navigateToMessage = navigateToMessage
         self.requestUpdate = requestUpdate
+        self.textSelection = textSelection
     }
 }
 

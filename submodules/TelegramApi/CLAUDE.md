@@ -103,14 +103,15 @@ Compiler-invisible rules:
 
 ## Parking an API: the news feed, the agent, the bot profile widget, page block groups
 
-Four APIs each sit behind a condition so that it can be parked when a server layer drops it. **The agent is parked,
-the other three are on** (layer 235, the server's schema of 2026-11-27): TelegramCore wraps only the lines that name one
-of their Api symbols, and its `BUILD` and `Package.swift` define the three conditions for TelegramCore and its tests.
+Four APIs each sit behind a condition so that it can be parked when a server layer drops it. **All four are on**
+(layer 236, the server's schema of 2026-11-30): TelegramCore wraps only the lines that name one of their Api symbols,
+and its `BUILD` and `Package.swift` define the four conditions for TelegramCore and its tests.
 
-- **The news feed**, `TELEGRAM_NEWS_FEED_API`: `feed.*`, `feedPosition`, `updateReadFeed`, `channels.editChannelNews`,
-  `channels.joinChannel`'s `for_news`, `inputFeedEvent`, `messages.reportFeedEvents`, and `inputMessageReadMetric`'s
-  recommendation, surface and event-time fields (a read metric is sent without them while parked).
-- **The agent**, `TELEGRAM_AGENT_API`: `agent.*`, `updateAgentSettings`. Parked since 2026-11-27.
+- **The news feed**, `TELEGRAM_NEWS_FEED_API`: `feed.*` (its ads, `feed.getSponsoredMessages`, included),
+  `feedPosition`, `updateReadFeed`, `channels.editChannelNews`, `channels.joinChannel`'s `for_news`, `inputFeedEvent`,
+  `messages.reportFeedEvents`, and `inputMessageReadMetric`'s recommendation, surface and event-time fields (a read
+  metric is sent without them while parked).
+- **The agent**, `TELEGRAM_AGENT_API`: `agent.*`, `updateAgentSettings`. Parked 2026-11-27, back 2026-11-30.
 - **The bot profile widget**, `TELEGRAM_BOT_PROFILE_WIDGET_API`: `userFull`'s `bot_profile_widget`,
   `botProfileWidget`, `updateBotProfileWidget`, `updateBotProfileWidgetData`, `updateBotProfileWidgetQuery` and the
   `bots.*ProfileWidget*` calls (`TelegramEngine/Peers/BotProfileWidget.swift`).

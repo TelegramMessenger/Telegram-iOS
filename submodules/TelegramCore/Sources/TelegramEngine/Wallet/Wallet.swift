@@ -528,6 +528,9 @@ private extension WalletTransactionPeer {
             }
         case .walletTransactionPeerUnsupported:
             self = .unsupported
+        case .walletTransactionPeerStaking:
+            // Staking (layer 236) has no feature yet: shown as a transaction the wallet does not know.
+            self = .unsupported
         case let .walletTransactionPeerUser(apiPeer):
             let peerId = EnginePeer.Id(
                 namespace: Namespaces.Peer.CloudUser,

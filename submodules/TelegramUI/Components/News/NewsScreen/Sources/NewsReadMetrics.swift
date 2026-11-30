@@ -24,6 +24,8 @@ final class NewsReadMetrics {
     private var isActive = false
     /// The list is the one News shows: its posts leave the viewport otherwise.
     private var isShown = false
+    /// A row's post on its long press's card while the menu is open: the card is read instead of the rows.
+    private var preview: NewsPreviewRead?
 
     /// `recommendation` gives a shown post's recommendation (nil for Added's).
     init(engine: TelegramEngine, surface: EngineFeedSurface, recommendation: @escaping (EngineMessage.Id) -> EngineFeedRecommendation?) {
@@ -68,10 +70,23 @@ final class NewsReadMetrics {
             return
         }
         var entries: [MessageReadMetricsTracker.VisibleMessageEntry] = []
-        if self.isShown, let current = self.rows?() {
+        if self.isShown, let preview = self.preview {
+            // The card shows the whole post: read as `whole`, its phase taking over from the row's (`card`, `cut`).
+            entries = [newsPreviewReadMetricsEntry(preview, recommendation: self.recommendation(preview.messageId))]
+        } else if self.isShown, let current = self.rows?() {
             entries = newsReadMetricsEntries(rows: current.rows, viewport: current.viewport, recommendation: self.recommendation)
         }
         self.tracker.updateVisibleMessages(entries)
+    }
+
+    /// The card a row's long press opened, as it is laid out and scrolled; nil once its menu has closed, and the rows are
+    /// read again.
+    func setPreview(_ read: NewsPreviewRead?) {
+        if self.preview == read {
+            return
+        }
+        self.preview = read
+        self.update()
     }
 
     /// The user touched or scrolled the list: reads count as active for 15 s.

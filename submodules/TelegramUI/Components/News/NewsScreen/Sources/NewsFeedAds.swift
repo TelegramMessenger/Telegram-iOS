@@ -9,13 +9,11 @@ import CoreListComponentHost
 import NewsFeedSupport
 import NewsFeedComponents
 
-/// A sponsored post in For you (the design of 2026-11-27): a message carrying an `AdMessageAttribute`, whose author is
-/// the sponsor (its title and photo), shown after `afterPosts` posts. Layer 235 has no feed ads (`FeedItem` is a
-/// message, a group or the interests block, and `messages.getSponsoredMessages` takes a chat), so nothing fills
-/// `NewsForYouFeedBinding.ads` but the debug fixture (`TG_NEWS_DEBUG_ADS=1`) until the server has a source.
+/// A sponsored post in For you or Added (the design of 2026-11-27, layer 236's `feed.getSponsoredMessages`): a message
+/// carrying an `AdMessageAttribute`, whose author is the sponsor (its title and photo). Each feed's ads come from its
+/// `FeedSponsoredMessagesContext` and are placed by `NewsFeedAdsModel`.
 struct NewsFeedAd {
     let message: EngineMessage
-    let afterPosts: Int
     /// The debug fixture's: its opaque id is no server's, so nothing about it is reported.
     let isDebugFixture: Bool
 
@@ -90,10 +88,14 @@ func newsAdItem(ad: NewsFeedAd, environment: NewsFeedItemEnvironment, separatorF
 }
 
 #if DEBUG
-/// `TG_NEWS_DEBUG_ADS=1` (a launch variable, debug builds; `SIMCTL_CHILD_TG_NEWS_DEBUG_ADS=1` for `simctl launch`): For
-/// you shows the design's sponsored post after its second post, built from the first post with a photo (its photo, its
-/// channel's picture as the sponsor's), on screen only. Nothing about it is sent.
+/// `TG_NEWS_DEBUG_ADS=1` (a launch variable, debug builds; `SIMCTL_CHILD_TG_NEWS_DEBUG_ADS=1` for `simctl launch`): a
+/// feed the server gives no ads shows the design's sponsored post after its second post (`newsDebugAdSlots`), built
+/// from the first post with a photo (its photo, its channel's picture as the sponsor's), on screen only. Nothing about
+/// it is sent.
 let newsDebugAds = ProcessInfo.processInfo.environment["TG_NEWS_DEBUG_ADS"] == "1"
+
+/// The debug fixture's place: after the second post.
+let newsDebugAdSlots = NewsAdSlots(firstAfterPosts: 2, postsBetween: nil)
 
 func newsDebugAd(source: EngineMessage) -> NewsFeedAd? {
     guard let image = source.media.first(where: { $0 is TelegramMediaImage }) else {
@@ -151,6 +153,6 @@ func newsDebugAd(source: EngineMessage) -> NewsFeedAd? {
         .withUpdatedMedia([image])
         .withUpdatedForwardInfo(nil)
         .withUpdatedAuthor(sponsor)
-    return NewsFeedAd(message: EngineMessage(message), afterPosts: 2, isDebugFixture: true)
+    return NewsFeedAd(message: EngineMessage(message), isDebugFixture: true)
 }
 #endif
