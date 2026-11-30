@@ -103,20 +103,23 @@ Compiler-invisible rules:
 
 ## Parking an API: the news feed, the agent, the bot profile widget, page block groups
 
-Four APIs each sit behind a condition so that it can be parked when a server layer drops it. **All four are on**
-(layer 236, the server's schema of 2026-11-30): TelegramCore wraps only the lines that name one of their Api symbols,
-and its `BUILD` and `Package.swift` define the four conditions for TelegramCore and its tests.
+Four APIs each sit behind a condition so that it can be parked when a server layer drops it. **The news feed and the
+bot profile widget are on; the agent and page block groups are parked** (layer 236, the server's later schema of
+2026-11-30, which also dropped the unused SIM-binding API): TelegramCore wraps only the lines that name one of their Api
+symbols, and its `BUILD` and `Package.swift` define the conditions that are on for TelegramCore and its tests.
 
 - **The news feed**, `TELEGRAM_NEWS_FEED_API`: `feed.*` (its ads, `feed.getSponsoredMessages`, included),
   `feedPosition`, `updateReadFeed`, `channels.editChannelNews`, `channels.joinChannel`'s `for_news`, `inputFeedEvent`,
   `messages.reportFeedEvents`, and `inputMessageReadMetric`'s recommendation, surface and event-time fields (a read
   metric is sent without them while parked).
-- **The agent**, `TELEGRAM_AGENT_API`: `agent.*`, `updateAgentSettings`. Parked 2026-11-27, back 2026-11-30.
+- **The agent**, `TELEGRAM_AGENT_API`: `agent.*`, `updateAgentSettings`. Parked 2026-11-27, back 2026-11-30, parked
+  again 2026-11-30 (the server's next layer).
 - **The bot profile widget**, `TELEGRAM_BOT_PROFILE_WIDGET_API`: `userFull`'s `bot_profile_widget`,
   `botProfileWidget`, `updateBotProfileWidget`, `updateBotProfileWidgetData`, `updateBotProfileWidgetQuery` and the
   `bots.*ProfileWidget*` calls (`TelegramEngine/Peers/BotProfileWidget.swift`).
 - **Page block groups**, `TELEGRAM_PAGE_BLOCK_GROUP_API`: `pageBlockGroup` (`ApiUtils/InstantPage.swift`, and the
-  streaming draft's groups in `SyncCore_RichTextMessageAttribute.swift`). Parse-only: nothing sends one.
+  streaming draft's groups in `SyncCore_RichTextMessageAttribute.swift`). Parse-only: nothing sends one. Parked
+  2026-11-30.
 
 None of this shows up as a build error:
 
