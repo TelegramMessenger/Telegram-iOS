@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The iOS icon's square is white. -->
+    <color name="ic_launcher_background">#FFFFFFFF</color>
+    <!-- `PresentationTheme.chatList.background` before Compose draws the first frame. -->
+    <color name="launch_background">#FFFFFFFF</color>
+</resources>

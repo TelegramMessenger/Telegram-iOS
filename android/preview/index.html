@@ -1,0 +1,847 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TGIOS → Android · design check</title>
+<style>
+  :root { color-scheme: light dark; }
+  * { box-sizing: border-box; }
+  body { margin:0; padding:28px;
+         font:14px/1.45 -apple-system, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
+         background:#101114; color:#e8e8ea; }
+  header { max-width:1180px; margin:0 auto 22px; }
+  h1 { font-size:20px; font-weight:600; margin:0 0 6px; }
+  p.sub { margin:0; color:#9a9aa2; max-width:70ch; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(310px,1fr));
+          gap:26px; max-width:1180px; margin:0 auto; }
+  .card { margin:0; }
+  .phone { width:310px; height:660px; border-radius:34px; overflow:hidden;
+           background:#000; box-shadow:0 18px 44px rgba(0,0,0,.55);
+           display:flex; flex-direction:column; margin:0 auto; }
+  figcaption { text-align:center; margin-top:10px; color:#9a9aa2; font-size:12.5px; letter-spacing:.02em; }
+  .screen { flex:1; min-height:0; display:flex; flex-direction:column; position:relative;
+            font-size:17px; }
+  .navbar { height:44px; flex:none; display:flex; align-items:center; justify-content:space-between;
+            padding:0 16px; font-size:17px; }
+  .navbar.plain { justify-content:center; }
+  .navbar.chatnav { justify-content:flex-start; gap:2px; padding:0 8px; }
+  .navtitle { font-weight:600; font-size:17px; }
+  .navsub { font-size:13px; }
+  .navbtn { font-size:17px; }
+  .searchwrap { flex:none; padding:0 12px 8px; }
+  .searchfield { height:36px; border-radius:10.5px; display:flex; align-items:center;
+                 justify-content:center; gap:5px; }
+  .placeholder { font-size:17px; }
+  .scroll { flex:1; overflow:hidden; }
+  .row { display:flex; align-items:center; }
+  .chat-row { height:76px; position:relative; }
+  .hrow { display:flex; align-items:center; }
+  .col { display:flex; flex-direction:column; justify-content:center; }
+  .center { align-items:center; }
+  .grow { flex:1; }
+  .pad16 { width:16px; flex:none; }
+  .pad24 { width:24px; flex:none; }
+  .title { font-size:16px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:150px; }
+  .date { font-size:14px; flex:none; }
+  .preview { font-size:15px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .badge { min-width:18px; height:18px; border-radius:9px; font-size:12px; font-weight:600;
+           display:inline-flex; align-items:center; justify-content:center; padding:0 5px; flex:none; }
+  .avatar { border-radius:50%; color:#fff; font-weight:600; display:flex; align-items:center;
+            justify-content:center; flex:none; position:relative; }
+  .avatar .dot { position:absolute; right:0; bottom:0; border-radius:50%; }
+  .separator { position:absolute; bottom:0; height:.5px; }
+  .tabbar-outer { flex:none; display:flex; justify-content:center; padding:0 21px 21px; position:relative; }
+  .tabbar { height:62px; border-radius:31px; position:relative; }
+  .tabbar .pill { position:absolute; top:4px; height:54px; border-radius:27px; }
+  .tabitem { position:absolute; top:4px; height:54px; display:flex; flex-direction:column;
+             align-items:center; font-size:10px; z-index:1; }
+  .tabitem .ic { margin-top:5px; }
+  .tabitem span:last-child { position:absolute; bottom:7px; }
+  .ic { display:block; flex:none; }
+  /* chat */
+  .chat-scroll { display:flex; flex-direction:column; gap:2px; padding:8px 3px; }
+  .service { display:flex; justify-content:center; }
+  .service span { font-size:13px; border-radius:10px; padding:3px 8px; color:#fff; }
+  .msground { display:flex; }
+  .msground.in { justify-content:flex-start; }
+  .msground.out { justify-content:flex-end; }
+  .bubble { max-width:300px; padding:6px 11px; font-size:17px; }
+  .bubble .author { font-size:15px; font-weight:600; }
+  .btext { white-space:pre-wrap; }
+  .btime { font-size:11px; margin-left:6px; align-self:flex-end; }
+  .inputbar { flex:none; display:flex; align-items:center; gap:8px; padding:6px 8px 6px; }
+  .inputfield { flex:1; height:36px; border-radius:18px; display:flex; align-items:center;
+                padding:0 10px; font-size:17px; }
+  /* lists */
+  .block { border-radius:10px; margin:0 16px; overflow:hidden; }
+  .list-row { height:44px; padding:0 16px; position:relative; gap:12px; }
+  .tile { width:30px; height:30px; border-radius:8px; display:flex; align-items:center;
+          justify-content:center; flex:none; }
+  .listtitle { font-size:17px; }
+  .detail { font-size:15px; }
+  .section { font-size:13px; padding:16px 16px 6px; }
+  .account { padding:16px; gap:16px; }
+  .account .name { font-size:20px; font-weight:600; }
+  .account .phone { font-size:14px; }
+  .call-row { height:60px; padding:0 16px; gap:12px; }
+  .call-row .detail { font-size:15px; }
+  .contact-row { height:64px; padding:0 16px; gap:12px; }
+</style></head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs><linearGradient id="outgoingGradient" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e1ffc7"/><stop offset="1" stop-color="#e1ffc7"/></linearGradient><linearGradient id="outgoingGradientDark" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#61bcf9"/><stop offset="1" stop-color="#0088ff"/></linearGradient></defs></svg>
+<header>
+  <h1>TGIOS → Android · design check</h1>
+  <p class="sub">Rendered from the Kotlin port itself: colours read out of
+  <code>TelegramColors.kt</code>/<code>TelegramTheme.kt</code>, icon geometry from
+  <code>TelegramIcons.kt</code> (extracted from the iOS PDF assets), rows from <code>DemoData.kt</code>.
+  Same insets as the iOS sources: 76pt chat rows, 60pt avatars, 16pt bubble radius, 62pt tab bar.</p>
+</header>
+<div class="grid"><figure class="card"><div class="phone">
+  <div class="screen" style="background:#ffffff">
+    <div class="navbar" style="background:rgba(242,242,242,0.902)">
+      <span class="navbtn" style="color:#0088ff">Edit</span>
+      <span class="navtitle" style="color:#000000">Chats</span>
+      <svg class="ic" width="24" height="24" viewBox="0 0 30.0 30.0" style="color:#0088ff;"><path d="M18.500,6.335 C18.867,6.335 19.165,6.633 19.165,7.000 C19.165,7.367 18.867,7.665 18.500,7.665 L9.000,7.665 C8.263,7.665 7.665,8.263 7.665,9.000 L7.665,21.000 C7.665,21.737 8.263,22.335 9.000,22.335 L21.000,22.335 C21.737,22.335 22.335,21.737 22.335,21.000 L22.335,11.500 C22.335,11.133 22.633,10.835 23.000,10.835 C23.367,10.835 23.665,11.133 23.665,11.500 L23.665,21.000 C23.665,22.472 22.472,23.665 21.000,23.665 L9.000,23.665 C7.528,23.665 6.335,22.472 6.335,21.000 L6.335,9.000 C6.335,7.528 7.528,6.335 9.000,6.335 L18.500,6.335 Z M23.559,5.574 L23.611,5.611 L24.389,6.389 C24.451,6.451 24.464,6.545 24.426,6.620 L24.389,6.672 L14.530,16.530 C14.361,16.700 13.821,16.973 12.910,17.351 C12.861,17.371 12.806,17.371 12.757,17.351 C12.672,17.316 12.624,17.229 12.635,17.142 L12.649,17.090 C12.998,16.249 13.257,15.724 13.429,15.515 L13.470,15.470 L23.328,5.611 C23.391,5.549 23.484,5.536 23.559,5.574 L23.559,5.574 Z M25.530,4.470 C25.797,4.736 25.821,5.153 25.603,5.446 L25.530,5.530 L25.142,5.919 C25.080,5.981 24.986,5.994 24.911,5.956 L24.859,5.919 L24.080,5.143 C24.017,5.080 24.005,4.986 24.042,4.911 L24.080,4.860 L24.470,4.470 C24.763,4.177 25.237,4.177 25.530,4.470 Z" fill="currentColor"/></svg>
+    </div>
+    <div class="searchwrap" style="background:rgba(242,242,242,0.902)">
+      <div class="searchfield" style="background:rgba(0,0,0,0.059)">
+        <svg class="ic" width="15" height="15" viewBox="0 0 30.0 30.0" style="color:#8e8e93;"><path d="M13.500,5.335 C18.009,5.335 21.665,8.991 21.665,13.500 C21.665,15.456 20.977,17.251 19.830,18.657 L25.087,23.913 C25.411,24.237 25.411,24.763 25.087,25.087 C24.763,25.411 24.237,25.411 23.913,25.087 L18.657,19.830 C17.251,20.977 15.456,21.665 13.500,21.665 C8.991,21.665 5.335,18.009 5.335,13.500 C5.335,8.991 8.991,5.335 13.500,5.335 Z M13.500,6.665 C9.725,6.665 6.665,9.725 6.665,13.500 C6.665,17.275 9.725,20.335 13.500,20.335 C17.275,20.335 20.335,17.275 20.335,13.500 C20.335,9.725 17.275,6.665 13.500,6.665 Z" fill="currentColor"/></svg><span class="placeholder" style="color:#8e8e93">Search</span>
+      </div>
+    </div>
+    <div class="scroll">
+    <div class="row chat-row" style="background:#ffffff">
+      <div class="pad16"></div>
+      <div class="avatar" style="width:60px;height:60px;background:linear-gradient(135deg,#ff516a,#ff885e);font-size:25.2px">S</div>
+      <div class="pad24"></div>
+      <div class="grow col">
+        <div class="hrow title-line">
+          <span class="title" style="color:#000000">Saved Messages</span>
+          <span class="grow"></span>
+          <span class="date" style="color:#8e8e93">10:42</span>
+        </div>
+        <div class="hrow">
+          <span class="preview" style="color:#8e8e93">Note to self: port the design 1:1</span>
+          <span class="grow"></span>
+        </div>
+      </div>
+      <div class="pad16"></div>
+      <div class="separator" style="left:100px;right:16px;background:#c8c7cc"></div>
+    </div>
+    <div class="row chat-row" style="background:#ffffff">
+      <div class="pad16"></div>
+      <div class="avatar" style="width:60px;height:60px;background:linear-gradient(135deg,#ffa85c,#ffcd6a);font-size:25.2px">T</div>
+      <div class="pad24"></div>
+      <div class="grow col">
+        <div class="hrow title-line">
+          <span class="title" style="color:#000000">Telegram</span><svg class="ic" width="14" height="14" viewBox="0 0 16.0 16.0" style="color:#0088ff;margin-left:3px"><path d="M0.566,8.348 C0.649,8.604 0.872,8.827 1.318,9.273 L2.375,10.330 L2.375,11.825 C2.375,12.455 2.375,12.770 2.498,13.011 C2.605,13.222 2.778,13.394 2.989,13.502 C3.230,13.625 3.545,13.625 4.175,13.625 L5.670,13.625 L6.727,14.682 C7.172,15.128 7.395,15.350 7.652,15.434 C7.878,15.507 8.121,15.507 8.347,15.434 C8.604,15.350 8.827,15.128 9.272,14.682 L10.330,13.625 L11.825,13.625 C12.455,13.625 12.770,13.625 13.011,13.502 C13.222,13.394 13.394,13.222 13.502,13.011 C13.625,12.770 13.625,12.455 13.625,11.825 L13.625,10.330 L14.682,9.273 C15.127,8.827 15.350,8.604 15.434,8.348 C15.507,8.122 15.507,7.878 15.434,7.652 C15.350,7.395 15.127,7.173 14.682,6.727 L13.625,5.670 L13.625,4.175 C13.625,3.545 13.625,3.230 13.502,2.989 C13.394,2.778 13.222,2.605 13.011,2.498 C12.770,2.375 12.455,2.375 11.825,2.375 L10.330,2.375 L9.272,1.318 C8.827,0.872 8.604,0.650 8.347,0.566 C8.121,0.493 7.878,0.493 7.652,0.566 C7.395,0.650 7.172,0.872 6.727,1.318 L5.670,2.375 L4.175,2.375 C3.545,2.375 3.230,2.375 2.989,2.498 C2.778,2.605 2.605,2.778 2.498,2.989 C2.375,3.230 2.375,3.545 2.375,4.175 L2.375,5.670 L1.318,6.727 C0.872,7.173 0.649,7.395 0.566,7.652 C0.492,7.878 0.492,8.122 0.566,8.348 Z" fill="currentColor"/></svg>
+          <span class="grow"></span>
+          <span class="date" style="color:#8e8e93">10:31</span>
+        </div>
+        <div class="hrow">
+          <span class="preview" style="color:#8e8e93">New update available</span>
+          <span class="grow"></span><span class="badge" style="background:#0088ff;color:#ffffff">2</span>
+        </div>
+      </div>
+      <div class="pad16"></div>
+      <div class="separator" style="left:100px;right:16px;background:#c8c7cc"></div>
+    </div>
+    <div class="row chat-row" style="background:#f7f7f7">
+      <div class="pad16"></div>
+      <div class="avatar" style="width:60px;height:60px;background:linear-gradient(135deg,#665fff,#82b1ff);font-size:25.2px">A<span class="dot" style="background:#4cc91f;box-shadow:0 0 0 2px #ffffff;width:9px;height:9px"></span></div>
+      <div class="pad24"></div>
+      <div class="grow col">
+        <div class="hrow title-line">
+          <span class="title" style="color:#000000">Anna Petrova</span>
+          <span class="grow"></span>
+          <span class="date" style="color:#8e8e93">09:58</span>
+        </div>
+        <div class="hrow">
+          <span class="preview" style="color:#0088ff">typing…</span>
+          <span class="grow"></span><span class="badge" style="background:#0088ff;color:#ffffff">5</span>
+        </div>
+      </div>
+      <div class="pad16"></div>
+      <div class="separator" style="left:100px;right:16px;background:#c8c7cc"></div>
+    </div>
+    <div class="row chat-row" style="background:#ffffff">
+      <div class="pad16"></div>
+      <div class="avatar" style="width:60px;height:60px;background:linear-gradient(135deg,#54cb68,#a0de7e);font-size:25.2px">I</div>
+      <div class="pad24"></div>
+      <div class="grow col">
+        <div class="hrow title-line">
+          <span class="title" style="color:#000000">iOS Devs</span><svg class="ic" width="14" height="14" viewBox="0 0 24.0 24.0" style="color:#a7a7ad;margin-left:3px"><path d="M7.646,7.146 C7.842,6.951 8.158,6.951 8.354,7.146 L18.354,17.146 C18.549,17.342 18.549,17.658 18.354,17.854 C18.158,18.049 17.842,18.049 17.646,17.854 L7.646,7.854 C7.451,7.658 7.451,7.342 7.646,7.146 Z M8.428,9.695 L15.333,16.601 L15.333,17.021 C15.333,17.165 15.291,17.306 15.214,17.427 L15.149,17.513 C14.902,17.797 14.488,17.850 14.180,17.653 L14.091,17.587 L11.016,14.912 C10.864,14.780 10.677,14.698 10.479,14.674 L10.359,14.667 L8.667,14.667 C8.154,14.667 7.731,14.281 7.673,13.783 L7.667,13.667 L7.667,10.667 C7.667,10.197 7.991,9.802 8.428,9.695 Z M14.476,6.570 L14.583,6.563 C14.963,6.563 15.277,6.845 15.326,7.211 L15.333,7.313 L15.333,13.065 L11.376,9.108 L14.091,6.747 C14.200,6.652 14.334,6.591 14.476,6.570 L14.583,6.563 L14.476,6.570 Z M2.500,1.563 L23.500,1.563 L23.500,23.000 L2.500,23.000 Z" fill="currentColor"/></svg>
+          <span class="grow"></span>
+          <span class="date" style="color:#8e8e93">09:12</span>
+        </div>
+        <div class="hrow">
+          <span class="preview" style="color:#8e8e93">Mike: The bubble corners are 16pt</span>
+          <span class="grow"></span><span class="badge" style="background:#b6b6bb;color:#ffffff">99+</span>
+        </div>
+      </div>
+      <div class="pad16"></div>
+      <div class="separator" style="left:100px;right:16px;background:#c8c7cc"></div>
+    </div>
+    <div class="row chat-row" style="background:#ffffff">
+      <div class="pad16"></div>
+      <div class="avatar" style="width:60px;height:60px;background:linear-gradient(135deg,#4acccd,#00fcfd);font-size:25.2px">D</div>
+      <div class="pad24"></div>
+      <div class="grow col">
+        <div class="hrow title-line">
+          <span class="title" style="color:#000000">Draft chat</span>
+          <span class="grow"></span>
+          <span class="date" style="color:#8e8e93">Yesterday</span>
+        </div>
+        <div class="hrow">
+          <span class="preview" style="color:#dd4b39">Draft: I will send the mockups</span>
+          <span class="grow"></span>
+        </div>
+      </div>
+      <div class="pad16"></div>
+      <div class="separator" style="left:100px;right:16px;background:#c8c7cc"></div>
+    </div>
+    <div class="row chat-row" style="background:#ffffff">
+      <div class="pad16"></div>
+      <div class="avatar" style="width:60px;height:60px;background:linear-gradient(135deg,#2a9ef1,#72d5fd);font-size:25.2px">S</div>
+      <div class="pad24"></div>
+      <div class="grow col">
+        <div class="hrow title-line">
+          <span class="title" style="color:#00b12c">Secret chat</span>
+          <span class="grow"></span>
+          <span class="date" style="color:#8e8e93">Yesterday</span>
+        </div>
+        <div class="hrow">
+          <span class="preview" style="color:#8e8e93">Photo</span>
+          <span class="grow"></span>
+        </div>
+      </div>
+      <div class="pad16"></div>
+      <div class="separator" style="left:100px;right:16px;background:#c8c7cc"></div>
+    </div>
+    <div class="row chat-row" style="background:#ffffff">
+      <div class="pad16"></div>
+      <div class="avatar" style="width:60px;height:60px;background:linear-gradient(135deg,#d669ed,#e0a2f3);font-size:25.2px">D</div>
+      <div class="pad24"></div>
+      <div class="grow col">
+        <div class="hrow title-line">
+          <span class="title" style="color:#000000">Design Team</span>
+          <span class="grow"></span>
+          <span class="date" style="color:#8e8e93">Mon</span>
+        </div>
+        <div class="hrow">
+          <span class="preview" style="color:#8e8e93">You: shipped the theme</span>
+          <span class="grow"></span>
+        </div>
+      </div>
+      <div class="pad16"></div>
+      <div class="separator" style="left:100px;right:16px;background:#c8c7cc"></div>
+    </div>
+    <div class="row chat-row" style="background:#ffffff">
+      <div class="pad16"></div>
+      <div class="avatar" style="width:60px;height:60px;background:linear-gradient(135deg,#ff516a,#ff885e);font-size:25.2px">P</div>
+      <div class="pad24"></div>
+      <div class="grow col">
+        <div class="hrow title-line">
+          <span class="title" style="color:#000000">Pavel</span>
+          <span class="grow"></span>
+          <span class="date" style="color:#8e8e93">Mon</span>
+        </div>
+        <div class="hrow">
+          <span class="preview" style="color:#8e8e93">See you tomorrow</span>
+          <span class="grow"></span>
+        </div>
+      </div>
+      <div class="pad16"></div>
+      <div class="separator" style="left:100px;right:16px;background:#c8c7cc"></div>
+    </div>
+    <div class="row chat-row" style="background:#ffffff">
+      <div class="pad16"></div>
+      <div class="avatar" style="width:60px;height:60px;background:linear-gradient(135deg,#ffa85c,#ffcd6a);font-size:25.2px">T</div>
+      <div class="pad24"></div>
+      <div class="grow col">
+        <div class="hrow title-line">
+          <span class="title" style="color:#000000">Telegram Tips</span><svg class="ic" width="14" height="14" viewBox="0 0 16.0 16.0" style="color:#0088ff;margin-left:3px"><path d="M0.566,8.348 C0.649,8.604 0.872,8.827 1.318,9.273 L2.375,10.330 L2.375,11.825 C2.375,12.455 2.375,12.770 2.498,13.011 C2.605,13.222 2.778,13.394 2.989,13.502 C3.230,13.625 3.545,13.625 4.175,13.625 L5.670,13.625 L6.727,14.682 C7.172,15.128 7.395,15.350 7.652,15.434 C7.878,15.507 8.121,15.507 8.347,15.434 C8.604,15.350 8.827,15.128 9.272,14.682 L10.330,13.625 L11.825,13.625 C12.455,13.625 12.770,13.625 13.011,13.502 C13.222,13.394 13.394,13.222 13.502,13.011 C13.625,12.770 13.625,12.455 13.625,11.825 L13.625,10.330 L14.682,9.273 C15.127,8.827 15.350,8.604 15.434,8.348 C15.507,8.122 15.507,7.878 15.434,7.652 C15.350,7.395 15.127,7.173 14.682,6.727 L13.625,5.670 L13.625,4.175 C13.625,3.545 13.625,3.230 13.502,2.989 C13.394,2.778 13.222,2.605 13.011,2.498 C12.770,2.375 12.455,2.375 11.825,2.375 L10.330,2.375 L9.272,1.318 C8.827,0.872 8.604,0.650 8.347,0.566 C8.121,0.493 7.878,0.493 7.652,0.566 C7.395,0.650 7.172,0.872 6.727,1.318 L5.670,2.375 L4.175,2.375 C3.545,2.375 3.230,2.375 2.989,2.498 C2.778,2.605 2.605,2.778 2.498,2.989 C2.375,3.230 2.375,3.545 2.375,4.175 L2.375,5.670 L1.318,6.727 C0.872,7.173 0.649,7.395 0.566,7.652 C0.492,7.878 0.492,8.122 0.566,8.348 Z" fill="currentColor"/></svg>
+          <span class="grow"></span>
+          <span class="date" style="color:#8e8e93">Sun</span>
+        </div>
+        <div class="hrow">
+          <span class="preview" style="color:#8e8e93">You can pin up to 5 chats</span>
+          <span class="grow"></span>
+        </div>
+      </div>
+      <div class="pad16"></div>
+      <div class="separator" style="left:100px;right:16px;background:#c8c7cc"></div>
+    </div>
+    <div class="row chat-row" style="background:#ffffff">
+      <div class="pad16"></div>
+      <div class="avatar" style="width:60px;height:60px;background:linear-gradient(135deg,#665fff,#82b1ff);font-size:25.2px">N</div>
+      <div class="pad24"></div>
+      <div class="grow col">
+        <div class="hrow title-line">
+          <span class="title" style="color:#000000">News</span>
+          <span class="grow"></span>
+          <span class="date" style="color:#8e8e93">Sun</span>
+        </div>
+        <div class="hrow">
+          <span class="preview" style="color:#8e8e93">3 new articles</span>
+          <span class="grow"></span><span class="badge" style="background:#0088ff;color:#ffffff">3</span>
+        </div>
+      </div>
+      <div class="pad16"></div>
+      <div class="separator" style="left:100px;right:16px;background:#c8c7cc"></div>
+    </div></div>
+  </div>
+    <div class="tabbar-outer"><div class="tabbar" style="width:268.00px;background:rgba(255,255,255,0.698);border:0.5px solid rgba(255,255,255,0.600)"><span class="pill" style="left:88.00px;width:92.00px;background:rgba(0,0,0,0.075)"></span>
+        <div class="tabitem" style="left:4.00px;width:92.00px">
+          <svg class="ic" width="30" height="30" viewBox="0 0 30.0 30.0" style="color:#000000;"><path d="M9.674,20.300 C6.132,16.758 3.390,12.391 3.390,8.760 C3.390,7.148 3.923,5.688 5.142,4.507 C5.878,3.784 6.742,3.390 7.541,3.390 C8.227,3.390 8.849,3.669 9.293,4.291 L11.448,7.773 C12.100,8.827 12.037,10.174 11.289,11.162 L9.766,13.175 C9.626,13.315 9.576,13.467 9.576,13.632 C9.576,13.785 9.639,13.950 9.703,14.089 C10.071,14.864 11.175,16.209 12.470,17.504 C13.752,18.799 15.123,19.878 15.872,20.272 C16.012,20.335 16.177,20.399 16.355,20.399 C16.533,20.399 16.698,20.348 16.837,20.208 L18.807,18.695 C19.797,17.935 21.155,17.867 22.216,18.525 L25.772,20.732 C26.394,21.163 26.622,21.747 26.622,22.357 C26.622,23.207 26.140,24.096 25.493,24.782 C24.325,26.038 22.903,26.610 21.240,26.610 C17.609,26.610 13.203,23.829 9.674,20.300 Z" fill="currentColor"/></svg>
+          <span style="color:rgba(0,0,0,0.800);font-weight:500">Calls</span>
+        </div>
+        <div class="tabitem" style="left:88.00px;width:92.00px">
+          <svg class="ic" width="30" height="30" viewBox="0 0 30.0 30.0" style="color:#0088ff;"><path d="M22.035,6.528 C26.376,7.866 29.500,11.601 29.500,16.000 C29.500,19.150 28.029,21.732 25.525,23.565 C25.205,23.799 24.910,25.102 25.624,26.196 C26.337,27.290 27.227,27.790 26.781,27.977 C26.506,28.092 24.880,28.149 23.707,27.491 C22.029,26.550 21.561,25.614 21.200,25.697 C20.336,25.895 19.431,26.000 18.500,26.000 C16.442,26.000 14.516,25.486 12.869,24.592 C19.191,23.965 24.160,19.046 24.160,13.000 C24.160,10.599 23.376,8.375 22.035,6.528 Z M11.500,3.000 C17.575,3.000 22.500,7.477 22.500,13.000 C22.500,18.523 17.575,23.000 11.500,23.000 C10.569,23.000 9.664,22.895 8.800,22.697 C8.440,22.614 7.971,23.550 6.293,24.491 C5.120,25.149 3.494,25.092 3.219,24.977 C2.773,24.790 3.663,24.290 4.376,23.196 C5.090,22.102 4.795,20.799 4.475,20.565 C1.971,18.732 0.500,16.150 0.500,13.000 C0.500,7.477 5.425,3.000 11.500,3.000 Z" fill="currentColor"/></svg>
+          <span style="color:#0088ff;font-weight:600">Chats</span>
+        </div>
+        <div class="tabitem" style="left:172.00px;width:92.00px">
+          <svg class="ic" width="30" height="30" viewBox="0 0 30.0 30.0" style="color:#000000;"><path d="M15.000,1.333 C15.552,1.333 16.000,1.781 16.000,2.333 L16.000,3.108 C16.000,3.540 16.280,3.922 16.692,4.052 L17.275,4.236 C17.664,4.317 18.045,4.420 18.417,4.541 L19.009,4.673 C19.431,4.766 19.864,4.575 20.080,4.201 L20.467,3.530 C20.743,3.052 21.355,2.888 21.833,3.164 C22.312,3.440 22.476,4.052 22.199,4.530 L21.812,5.201 C21.596,5.575 21.648,6.046 21.939,6.365 L22.369,6.833 C22.648,7.085 22.914,7.351 23.166,7.630 L23.635,8.061 C23.954,8.352 24.425,8.404 24.799,8.188 L25.470,7.801 C25.948,7.524 26.560,7.688 26.836,8.167 C27.112,8.645 26.948,9.257 26.470,9.533 L25.799,9.920 C25.425,10.136 25.234,10.569 25.327,10.991 L25.461,11.591 C25.583,11.963 25.685,12.344 25.766,12.732 L25.948,13.308 C26.078,13.720 26.460,14.000 26.892,14.000 L27.667,14.000 C28.219,14.000 28.667,14.448 28.667,15.000 C28.667,15.552 28.219,16.000 27.667,16.000 L26.892,16.000 C26.460,16.000 26.078,16.280 25.948,16.692 L25.765,17.270 C25.684,17.657 25.583,18.037 25.462,18.408 L25.327,19.009 C25.234,19.431 25.425,19.864 25.799,20.080 L26.470,20.467 C26.948,20.743 27.112,21.355 26.836,21.833 C26.560,22.312 25.948,22.476 25.470,22.199 L24.799,21.812 C24.425,21.596 23.954,21.648 23.635,21.939 L23.167,22.369 C22.915,22.648 22.649,22.914 22.370,23.166 L21.939,23.635 C21.648,23.954 21.596,24.425 21.812,24.799 L22.199,25.470 C22.476,25.948 22.312,26.560 21.833,26.836 C21.355,27.112 20.743,26.948 20.467,26.470 L20.080,25.799 C19.864,25.425 19.431,25.234 19.009,25.327 L18.408,25.462 C18.037,25.583 17.657,25.684 17.270,25.765 L16.692,25.948 C16.317,26.066 16.052,26.393 16.007,26.776 L16.000,26.892 L16.000,27.667 C16.000,28.219 15.552,28.667 15.000,28.667 C14.487,28.667 14.064,28.281 14.007,27.783 L14.000,27.667 L14.000,26.892 C14.000,26.500 13.769,26.148 13.417,25.990 L13.308,25.948 L12.733,25.766 C12.344,25.685 11.962,25.583 11.590,25.461 L10.991,25.327 C10.569,25.234 10.136,25.425 9.920,25.799 L9.533,26.470 C9.257,26.948 8.645,27.112 8.167,26.836 C7.688,26.560 7.524,25.948 7.801,25.470 L8.188,24.799 C8.404,24.425 8.352,23.954 8.061,23.635 L7.630,23.166 C7.351,22.914 7.085,22.648 6.833,22.369 L6.365,21.939 C6.046,21.648 5.575,21.596 5.201,21.812 L4.530,22.199 C4.052,22.476 3.440,22.312 3.164,21.833 C2.888,21.355 3.052,20.743 3.530,20.467 L4.201,20.080 C4.575,19.864 4.766,19.431 4.673,19.009 L4.541,18.417 C4.420,18.045 4.317,17.664 4.236,17.275 L4.052,16.692 C3.922,16.280 3.540,16.000 3.108,16.000 L2.333,16.000 C1.781,16.000 1.333,15.552 1.333,15.000 C1.333,14.448 1.781,14.000 2.333,14.000 L3.108,14.000 C3.540,14.000 3.922,13.720 4.052,13.308 L4.235,12.726 C4.317,12.337 4.420,11.955 4.541,11.582 L4.673,10.991 C4.766,10.569 4.575,10.136 4.201,9.920 L3.530,9.533 C3.052,9.257 2.888,8.645 3.164,8.167 C3.440,7.688 4.052,7.524 4.530,7.801 L5.201,8.188 C5.575,8.404 6.046,8.352 6.365,8.061 L6.834,7.630 C7.086,7.351 7.351,7.086 7.630,6.834 L8.061,6.365 C8.352,6.046 8.404,5.575 8.188,5.201 L7.801,4.530 C7.524,4.052 7.688,3.440 8.167,3.164 C8.645,2.888 9.257,3.052 9.533,3.530 L9.920,4.201 C10.136,4.575 10.569,4.766 10.991,4.673 L11.582,4.541 C11.955,4.420 12.337,4.317 12.726,4.235 L13.308,4.052 C13.720,3.922 14.000,3.540 14.000,3.108 L14.000,2.333 C14.000,1.781 14.448,1.333 15.000,1.333 Z M15.000,6.000 C10.029,6.000 6.000,10.029 6.000,15.000 C6.000,19.971 10.029,24.000 15.000,24.000 C19.971,24.000 24.000,19.971 24.000,15.000 C24.000,10.029 19.971,6.000 15.000,6.000 Z M21.072,15.830 C21.625,15.830 22.072,16.278 22.072,16.830 C22.072,16.926 22.058,17.022 22.031,17.114 C22.029,17.122 22.026,17.130 22.024,17.138 C21.109,20.149 18.310,22.340 15.000,22.340 C14.477,22.340 13.966,22.285 13.474,22.181 L13.108,22.094 C12.613,21.962 12.319,21.454 12.450,20.959 C12.478,20.856 12.523,20.758 12.584,20.670 L15.635,16.261 C15.822,15.991 16.129,15.830 16.458,15.830 L21.072,15.830 Z M10.989,9.987 C11.044,10.037 11.094,10.094 11.136,10.155 L14.096,14.431 C14.333,14.773 14.333,15.227 14.096,15.569 L11.114,19.876 C10.811,20.315 10.208,20.425 9.769,20.121 L9.686,20.056 L9.610,19.982 C8.400,18.674 7.660,16.923 7.660,15.000 C7.660,13.199 8.309,11.549 9.386,10.272 L9.580,10.050 C9.952,9.644 10.582,9.615 10.989,9.987 Z M15.000,7.660 C18.243,7.660 20.995,9.763 21.966,12.680 L22.043,12.925 C22.194,13.439 21.900,13.978 21.386,14.130 C21.297,14.156 21.204,14.169 21.112,14.169 L16.459,14.169 C16.130,14.169 15.823,14.008 15.636,13.739 L12.521,9.237 C12.254,8.852 12.351,8.324 12.735,8.058 C12.786,8.023 12.841,7.993 12.898,7.970 L12.986,7.940 C13.626,7.758 14.301,7.660 15.000,7.660 Z" fill="currentColor"/></svg>
+          <span style="color:rgba(0,0,0,0.800);font-weight:500">Settings</span>
+        </div></div></div></div><figcaption>Chats · light</figcaption></figure><figure class="card"><div class="phone">
+  <div class="screen" style="background:#000000">
+    <div class="navbar" style="background:rgba(29,29,29,0.902)">
+      <span class="navbtn" style="color:#ffffff">Edit</span>
+      <span class="navtitle" style="color:#ffffff">Chats</span>
+      <svg class="ic" width="24" height="24" viewBox="0 0 30.0 30.0" style="color:#ffffff;"><path d="M18.500,6.335 C18.867,6.335 19.165,6.633 19.165,7.000 C19.165,7.367 18.867,7.665 18.500,7.665 L9.000,7.665 C8.263,7.665 7.665,8.263 7.665,9.000 L7.665,21.000 C7.665,21.737 8.263,22.335 9.000,22.335 L21.000,22.335 C21.737,22.335 22.335,21.737 22.335,21.000 L22.335,11.500 C22.335,11.133 22.633,10.835 23.000,10.835 C23.367,10.835 23.665,11.133 23.665,11.500 L23.665,21.000 C23.665,22.472 22.472,23.665 21.000,23.665 L9.000,23.665 C7.528,23.665 6.335,22.472 6.335,21.000 L6.335,9.000 C6.335,7.528 7.528,6.335 9.000,6.335 L18.500,6.335 Z M23.559,5.574 L23.611,5.611 L24.389,6.389 C24.451,6.451 24.464,6.545 24.426,6.620 L24.389,6.672 L14.530,16.530 C14.361,16.700 13.821,16.973 12.910,17.351 C12.861,17.371 12.806,17.371 12.757,17.351 C12.672,17.316 12.624,17.229 12.635,17.142 L12.649,17.090 C12.998,16.249 13.257,15.724 13.429,15.515 L13.470,15.470 L23.328,5.611 C23.391,5.549 23.484,5.536 23.559,5.574 L23.559,5.574 Z M25.530,4.470 C25.797,4.736 25.821,5.153 25.603,5.446 L25.530,5.530 L25.142,5.919 C25.080,5.981 24.986,5.994 24.911,5.956 L24.859,5.919 L24.080,5.143 C24.017,5.080 24.005,4.986 24.042,4.911 L24.080,4.860 L24.470,4.470 C24.763,4.177 25.237,4.177 25.530,4.470 Z" fill="currentColor"/></svg>
+    </div>
+    <div class="searchwrap" style="background:rgba(29,29,29,0.902)">
+      <div class="searchfield" style="background:rgba(255,255,255,0.102)">
+        <svg class="ic" width="15" height="15" viewBox="0 0 30.0 30.0" style="color:#8f8f8f;"><path d="M13.500,5.335 C18.009,5.335 21.665,8.991 21.665,13.500 C21.665,15.456 20.977,17.251 19.830,18.657 L25.087,23.913 C25.411,24.237 25.411,24.763 25.087,25.087 C24.763,25.411 24.237,25.411 23.913,25.087 L18.657,19.830 C17.251,20.977 15.456,21.665 13.500,21.665 C8.991,21.665 5.335,18.009 5.335,13.500 C5.335,8.991 8.991,5.335 13.500,5.335 Z M13.500,6.665 C9.725,6.665 6.665,9.725 6.665,13.500 C6.665,17.275 9.725,20.335 13.500,20.335 C17.275,20.335 20.335,17.275 20.335,13.500 C20.335,9.725 17.275,6.665 13.500,6.665 Z" fill="currentColor"/></svg><span class="placeholder" style="color:#8f8f8f">Search</span>
+      </div>
+    </div>
+    <div class="scroll">
+    <div class="row chat-row" style="background:#000000">
+      <div class="pad16"></div>
+      <div class="avatar" style="width:60px;height:60px;background:linear-gradient(135deg,#ff516a,#ff885e);font-size:25.2px">S</div>
+      <div class="pad24"></div>
+      <div class="grow col">
+        <div class="hrow title-line">
+          <span class="title" style="color:#ffffff">Saved Messages</span>
+          <span class="grow"></span>
+          <span class="date" style="color:#8d8e93">10:42</span>
+        </div>
+        <div class="hrow">
+          <span class="preview" style="color:#8d8e93">Note to self: port the design 1:1</span>
+          <span class="grow"></span>
+        </div>
+      </div>
+      <div class="pad16"></div>
+      <div class="separator" style="left:100px;right:16px;background:rgba(84,84,88,0.549)"></div>
+    </div>
+    <div class="row chat-row" style="background:#000000">
+      <div class="pad16"></div>
+      <div class="avatar" style="width:60px;height:60px;background:linear-gradient(135deg,#ffa85c,#ffcd6a);font-size:25.2px">T</div>
+      <div class="pad24"></div>
+      <div class="grow col">
+        <div class="hrow title-line">
+          <span class="title" style="color:#ffffff">Telegram</span><svg class="ic" width="14" height="14" viewBox="0 0 16.0 16.0" style="color:#ffffff;margin-left:3px"><path d="M0.566,8.348 C0.649,8.604 0.872,8.827 1.318,9.273 L2.375,10.330 L2.375,11.825 C2.375,12.455 2.375,12.770 2.498,13.011 C2.605,13.222 2.778,13.394 2.989,13.502 C3.230,13.625 3.545,13.625 4.175,13.625 L5.670,13.625 L6.727,14.682 C7.172,15.128 7.395,15.350 7.652,15.434 C7.878,15.507 8.121,15.507 8.347,15.434 C8.604,15.350 8.827,15.128 9.272,14.682 L10.330,13.625 L11.825,13.625 C12.455,13.625 12.770,13.625 13.011,13.502 C13.222,13.394 13.394,13.222 13.502,13.011 C13.625,12.770 13.625,12.455 13.625,11.825 L13.625,10.330 L14.682,9.273 C15.127,8.827 15.350,8.604 15.434,8.348 C15.507,8.122 15.507,7.878 15.434,7.652 C15.350,7.395 15.127,7.173 14.682,6.727 L13.625,5.670 L13.625,4.175 C13.625,3.545 13.625,3.230 13.502,2.989 C13.394,2.778 13.222,2.605 13.011,2.498 C12.770,2.375 12.455,2.375 11.825,2.375 L10.330,2.375 L9.272,1.318 C8.827,0.872 8.604,0.650 8.347,0.566 C8.121,0.493 7.878,0.493 7.652,0.566 C7.395,0.650 7.172,0.872 6.727,1.318 L5.670,2.375 L4.175,2.375 C3.545,2.375 3.230,2.375 2.989,2.498 C2.778,2.605 2.605,2.778 2.498,2.989 C2.375,3.230 2.375,3.545 2.375,4.175 L2.375,5.670 L1.318,6.727 C0.872,7.173 0.649,7.395 0.566,7.652 C0.492,7.878 0.492,8.122 0.566,8.348 Z" fill="currentColor"/></svg>
+          <span class="grow"></span>
+          <span class="date" style="color:#8d8e93">10:31</span>
+        </div>
+        <div class="hrow">
+          <span class="preview" style="color:#8d8e93">New update available</span>
+          <span class="grow"></span><span class="badge" style="background:#ffffff;color:#000000">2</span>
+        </div>
+      </div>
+      <div class="pad16"></div>
+      <div class="separator" style="left:100px;right:16px;background:rgba(84,84,88,0.549)"></div>
+    </div>
+    <div class="row chat-row" style="background:#1c1c1d">
+      <div class="pad16"></div>
+      <div class="avatar" style="width:60px;height:60px;background:linear-gradient(135deg,#665fff,#82b1ff);font-size:25.2px">A<span class="dot" style="background:#4cc91f;box-shadow:0 0 0 2px #000000;width:9px;height:9px"></span></div>
+      <div class="pad24"></div>
+      <div class="grow col">
+        <div class="hrow title-line">
+          <span class="title" style="color:#ffffff">Anna Petrova</span>
+          <span class="grow"></span>
+          <span class="date" style="color:#8d8e93">09:58</span>
+        </div>
+        <div class="hrow">
+          <span class="preview" style="color:#ffffff">typing…</span>
+          <span class="grow"></span><span class="badge" style="background:#ffffff;color:#000000">5</span>
+        </div>
+      </div>
+      <div class="pad16"></div>
+      <div class="separator" style="left:100px;right:16px;background:rgba(84,84,88,0.549)"></div>
+    </div>
+    <div class="row chat-row" style="background:#000000">
+      <div class="pad16"></div>
+      <div class="avatar" style="width:60px;height:60px;background:linear-gradient(135deg,#54cb68,#a0de7e);font-size:25.2px">I</div>
+      <div class="pad24"></div>
+      <div class="grow col">
+        <div class="hrow title-line">
+          <span class="title" style="color:#ffffff">iOS Devs</span><svg class="ic" width="14" height="14" viewBox="0 0 24.0 24.0" style="color:#8d8e93;margin-left:3px"><path d="M7.646,7.146 C7.842,6.951 8.158,6.951 8.354,7.146 L18.354,17.146 C18.549,17.342 18.549,17.658 18.354,17.854 C18.158,18.049 17.842,18.049 17.646,17.854 L7.646,7.854 C7.451,7.658 7.451,7.342 7.646,7.146 Z M8.428,9.695 L15.333,16.601 L15.333,17.021 C15.333,17.165 15.291,17.306 15.214,17.427 L15.149,17.513 C14.902,17.797 14.488,17.850 14.180,17.653 L14.091,17.587 L11.016,14.912 C10.864,14.780 10.677,14.698 10.479,14.674 L10.359,14.667 L8.667,14.667 C8.154,14.667 7.731,14.281 7.673,13.783 L7.667,13.667 L7.667,10.667 C7.667,10.197 7.991,9.802 8.428,9.695 Z M14.476,6.570 L14.583,6.563 C14.963,6.563 15.277,6.845 15.326,7.211 L15.333,7.313 L15.333,13.065 L11.376,9.108 L14.091,6.747 C14.200,6.652 14.334,6.591 14.476,6.570 L14.583,6.563 L14.476,6.570 Z M2.500,1.563 L23.500,1.563 L23.500,23.000 L2.500,23.000 Z" fill="currentColor"/></svg>
+          <span class="grow"></span>
+          <span class="date" style="color:#8d8e93">09:12</span>
+        </div>
+        <div class="hrow">
+          <span class="preview" style="color:#8d8e93">Mike: The bubble corners are 16pt</span>
+          <span class="grow"></span><span class="badge" style="background:#666666;color:#000000">99+</span>
+        </div>
+      </div>
+      <div class="pad16"></div>
+      <div class="separator" style="left:100px;right:16px;background:rgba(84,84,88,0.549)"></div>
+    </div>
+    <div class="row chat-row" style="background:#000000">
+      <div class="pad16"></div>
+      <div class="avatar" style="width:60px;height:60px;background:linear-gradient(135deg,#4acccd,#00fcfd);font-size:25.2px">D</div>
+      <div class="pad24"></div>
+      <div class="grow col">
+        <div class="hrow title-line">
+          <span class="title" style="color:#ffffff">Draft chat</span>
+          <span class="grow"></span>
+          <span class="date" style="color:#8d8e93">Yesterday</span>
+        </div>
+        <div class="hrow">
+          <span class="preview" style="color:#dd4b39">Draft: I will send the mockups</span>
+          <span class="grow"></span>
+        </div>
+      </div>
+      <div class="pad16"></div>
+      <div class="separator" style="left:100px;right:16px;background:rgba(84,84,88,0.549)"></div>
+    </div>
+    <div class="row chat-row" style="background:#000000">
+      <div class="pad16"></div>
+      <div class="avatar" style="width:60px;height:60px;background:linear-gradient(135deg,#2a9ef1,#72d5fd);font-size:25.2px">S</div>
+      <div class="pad24"></div>
+      <div class="grow col">
+        <div class="hrow title-line">
+          <span class="title" style="color:#00b12c">Secret chat</span>
+          <span class="grow"></span>
+          <span class="date" style="color:#8d8e93">Yesterday</span>
+        </div>
+        <div class="hrow">
+          <span class="preview" style="color:#8d8e93">Photo</span>
+          <span class="grow"></span>
+        </div>
+      </div>
+      <div class="pad16"></div>
+      <div class="separator" style="left:100px;right:16px;background:rgba(84,84,88,0.549)"></div>
+    </div>
+    <div class="row chat-row" style="background:#000000">
+      <div class="pad16"></div>
+      <div class="avatar" style="width:60px;height:60px;background:linear-gradient(135deg,#d669ed,#e0a2f3);font-size:25.2px">D</div>
+      <div class="pad24"></div>
+      <div class="grow col">
+        <div class="hrow title-line">
+          <span class="title" style="color:#ffffff">Design Team</span>
+          <span class="grow"></span>
+          <span class="date" style="color:#8d8e93">Mon</span>
+        </div>
+        <div class="hrow">
+          <span class="preview" style="color:#8d8e93">You: shipped the theme</span>
+          <span class="grow"></span>
+        </div>
+      </div>
+      <div class="pad16"></div>
+      <div class="separator" style="left:100px;right:16px;background:rgba(84,84,88,0.549)"></div>
+    </div>
+    <div class="row chat-row" style="background:#000000">
+      <div class="pad16"></div>
+      <div class="avatar" style="width:60px;height:60px;background:linear-gradient(135deg,#ff516a,#ff885e);font-size:25.2px">P</div>
+      <div class="pad24"></div>
+      <div class="grow col">
+        <div class="hrow title-line">
+          <span class="title" style="color:#ffffff">Pavel</span>
+          <span class="grow"></span>
+          <span class="date" style="color:#8d8e93">Mon</span>
+        </div>
+        <div class="hrow">
+          <span class="preview" style="color:#8d8e93">See you tomorrow</span>
+          <span class="grow"></span>
+        </div>
+      </div>
+      <div class="pad16"></div>
+      <div class="separator" style="left:100px;right:16px;background:rgba(84,84,88,0.549)"></div>
+    </div>
+    <div class="row chat-row" style="background:#000000">
+      <div class="pad16"></div>
+      <div class="avatar" style="width:60px;height:60px;background:linear-gradient(135deg,#ffa85c,#ffcd6a);font-size:25.2px">T</div>
+      <div class="pad24"></div>
+      <div class="grow col">
+        <div class="hrow title-line">
+          <span class="title" style="color:#ffffff">Telegram Tips</span><svg class="ic" width="14" height="14" viewBox="0 0 16.0 16.0" style="color:#ffffff;margin-left:3px"><path d="M0.566,8.348 C0.649,8.604 0.872,8.827 1.318,9.273 L2.375,10.330 L2.375,11.825 C2.375,12.455 2.375,12.770 2.498,13.011 C2.605,13.222 2.778,13.394 2.989,13.502 C3.230,13.625 3.545,13.625 4.175,13.625 L5.670,13.625 L6.727,14.682 C7.172,15.128 7.395,15.350 7.652,15.434 C7.878,15.507 8.121,15.507 8.347,15.434 C8.604,15.350 8.827,15.128 9.272,14.682 L10.330,13.625 L11.825,13.625 C12.455,13.625 12.770,13.625 13.011,13.502 C13.222,13.394 13.394,13.222 13.502,13.011 C13.625,12.770 13.625,12.455 13.625,11.825 L13.625,10.330 L14.682,9.273 C15.127,8.827 15.350,8.604 15.434,8.348 C15.507,8.122 15.507,7.878 15.434,7.652 C15.350,7.395 15.127,7.173 14.682,6.727 L13.625,5.670 L13.625,4.175 C13.625,3.545 13.625,3.230 13.502,2.989 C13.394,2.778 13.222,2.605 13.011,2.498 C12.770,2.375 12.455,2.375 11.825,2.375 L10.330,2.375 L9.272,1.318 C8.827,0.872 8.604,0.650 8.347,0.566 C8.121,0.493 7.878,0.493 7.652,0.566 C7.395,0.650 7.172,0.872 6.727,1.318 L5.670,2.375 L4.175,2.375 C3.545,2.375 3.230,2.375 2.989,2.498 C2.778,2.605 2.605,2.778 2.498,2.989 C2.375,3.230 2.375,3.545 2.375,4.175 L2.375,5.670 L1.318,6.727 C0.872,7.173 0.649,7.395 0.566,7.652 C0.492,7.878 0.492,8.122 0.566,8.348 Z" fill="currentColor"/></svg>
+          <span class="grow"></span>
+          <span class="date" style="color:#8d8e93">Sun</span>
+        </div>
+        <div class="hrow">
+          <span class="preview" style="color:#8d8e93">You can pin up to 5 chats</span>
+          <span class="grow"></span>
+        </div>
+      </div>
+      <div class="pad16"></div>
+      <div class="separator" style="left:100px;right:16px;background:rgba(84,84,88,0.549)"></div>
+    </div>
+    <div class="row chat-row" style="background:#000000">
+      <div class="pad16"></div>
+      <div class="avatar" style="width:60px;height:60px;background:linear-gradient(135deg,#665fff,#82b1ff);font-size:25.2px">N</div>
+      <div class="pad24"></div>
+      <div class="grow col">
+        <div class="hrow title-line">
+          <span class="title" style="color:#ffffff">News</span>
+          <span class="grow"></span>
+          <span class="date" style="color:#8d8e93">Sun</span>
+        </div>
+        <div class="hrow">
+          <span class="preview" style="color:#8d8e93">3 new articles</span>
+          <span class="grow"></span><span class="badge" style="background:#ffffff;color:#000000">3</span>
+        </div>
+      </div>
+      <div class="pad16"></div>
+      <div class="separator" style="left:100px;right:16px;background:rgba(84,84,88,0.549)"></div>
+    </div></div>
+  </div>
+    <div class="tabbar-outer"><div class="tabbar" style="width:268.00px;background:rgba(227,227,227,0.851);border:0.5px solid rgba(255,255,255,0.298)"><span class="pill" style="left:88.00px;width:92.00px;background:rgba(255,255,255,0.102)"></span>
+        <div class="tabitem" style="left:4.00px;width:92.00px">
+          <svg class="ic" width="30" height="30" viewBox="0 0 30.0 30.0" style="color:#ffffff;"><path d="M9.674,20.300 C6.132,16.758 3.390,12.391 3.390,8.760 C3.390,7.148 3.923,5.688 5.142,4.507 C5.878,3.784 6.742,3.390 7.541,3.390 C8.227,3.390 8.849,3.669 9.293,4.291 L11.448,7.773 C12.100,8.827 12.037,10.174 11.289,11.162 L9.766,13.175 C9.626,13.315 9.576,13.467 9.576,13.632 C9.576,13.785 9.639,13.950 9.703,14.089 C10.071,14.864 11.175,16.209 12.470,17.504 C13.752,18.799 15.123,19.878 15.872,20.272 C16.012,20.335 16.177,20.399 16.355,20.399 C16.533,20.399 16.698,20.348 16.837,20.208 L18.807,18.695 C19.797,17.935 21.155,17.867 22.216,18.525 L25.772,20.732 C26.394,21.163 26.622,21.747 26.622,22.357 C26.622,23.207 26.140,24.096 25.493,24.782 C24.325,26.038 22.903,26.610 21.240,26.610 C17.609,26.610 13.203,23.829 9.674,20.300 Z" fill="currentColor"/></svg>
+          <span style="color:#ffffff;font-weight:500">Calls</span>
+        </div>
+        <div class="tabitem" style="left:88.00px;width:92.00px">
+          <svg class="ic" width="30" height="30" viewBox="0 0 30.0 30.0" style="color:#ffffff;"><path d="M22.035,6.528 C26.376,7.866 29.500,11.601 29.500,16.000 C29.500,19.150 28.029,21.732 25.525,23.565 C25.205,23.799 24.910,25.102 25.624,26.196 C26.337,27.290 27.227,27.790 26.781,27.977 C26.506,28.092 24.880,28.149 23.707,27.491 C22.029,26.550 21.561,25.614 21.200,25.697 C20.336,25.895 19.431,26.000 18.500,26.000 C16.442,26.000 14.516,25.486 12.869,24.592 C19.191,23.965 24.160,19.046 24.160,13.000 C24.160,10.599 23.376,8.375 22.035,6.528 Z M11.500,3.000 C17.575,3.000 22.500,7.477 22.500,13.000 C22.500,18.523 17.575,23.000 11.500,23.000 C10.569,23.000 9.664,22.895 8.800,22.697 C8.440,22.614 7.971,23.550 6.293,24.491 C5.120,25.149 3.494,25.092 3.219,24.977 C2.773,24.790 3.663,24.290 4.376,23.196 C5.090,22.102 4.795,20.799 4.475,20.565 C1.971,18.732 0.500,16.150 0.500,13.000 C0.500,7.477 5.425,3.000 11.500,3.000 Z" fill="currentColor"/></svg>
+          <span style="color:#ffffff;font-weight:600">Chats</span>
+        </div>
+        <div class="tabitem" style="left:172.00px;width:92.00px">
+          <svg class="ic" width="30" height="30" viewBox="0 0 30.0 30.0" style="color:#ffffff;"><path d="M15.000,1.333 C15.552,1.333 16.000,1.781 16.000,2.333 L16.000,3.108 C16.000,3.540 16.280,3.922 16.692,4.052 L17.275,4.236 C17.664,4.317 18.045,4.420 18.417,4.541 L19.009,4.673 C19.431,4.766 19.864,4.575 20.080,4.201 L20.467,3.530 C20.743,3.052 21.355,2.888 21.833,3.164 C22.312,3.440 22.476,4.052 22.199,4.530 L21.812,5.201 C21.596,5.575 21.648,6.046 21.939,6.365 L22.369,6.833 C22.648,7.085 22.914,7.351 23.166,7.630 L23.635,8.061 C23.954,8.352 24.425,8.404 24.799,8.188 L25.470,7.801 C25.948,7.524 26.560,7.688 26.836,8.167 C27.112,8.645 26.948,9.257 26.470,9.533 L25.799,9.920 C25.425,10.136 25.234,10.569 25.327,10.991 L25.461,11.591 C25.583,11.963 25.685,12.344 25.766,12.732 L25.948,13.308 C26.078,13.720 26.460,14.000 26.892,14.000 L27.667,14.000 C28.219,14.000 28.667,14.448 28.667,15.000 C28.667,15.552 28.219,16.000 27.667,16.000 L26.892,16.000 C26.460,16.000 26.078,16.280 25.948,16.692 L25.765,17.270 C25.684,17.657 25.583,18.037 25.462,18.408 L25.327,19.009 C25.234,19.431 25.425,19.864 25.799,20.080 L26.470,20.467 C26.948,20.743 27.112,21.355 26.836,21.833 C26.560,22.312 25.948,22.476 25.470,22.199 L24.799,21.812 C24.425,21.596 23.954,21.648 23.635,21.939 L23.167,22.369 C22.915,22.648 22.649,22.914 22.370,23.166 L21.939,23.635 C21.648,23.954 21.596,24.425 21.812,24.799 L22.199,25.470 C22.476,25.948 22.312,26.560 21.833,26.836 C21.355,27.112 20.743,26.948 20.467,26.470 L20.080,25.799 C19.864,25.425 19.431,25.234 19.009,25.327 L18.408,25.462 C18.037,25.583 17.657,25.684 17.270,25.765 L16.692,25.948 C16.317,26.066 16.052,26.393 16.007,26.776 L16.000,26.892 L16.000,27.667 C16.000,28.219 15.552,28.667 15.000,28.667 C14.487,28.667 14.064,28.281 14.007,27.783 L14.000,27.667 L14.000,26.892 C14.000,26.500 13.769,26.148 13.417,25.990 L13.308,25.948 L12.733,25.766 C12.344,25.685 11.962,25.583 11.590,25.461 L10.991,25.327 C10.569,25.234 10.136,25.425 9.920,25.799 L9.533,26.470 C9.257,26.948 8.645,27.112 8.167,26.836 C7.688,26.560 7.524,25.948 7.801,25.470 L8.188,24.799 C8.404,24.425 8.352,23.954 8.061,23.635 L7.630,23.166 C7.351,22.914 7.085,22.648 6.833,22.369 L6.365,21.939 C6.046,21.648 5.575,21.596 5.201,21.812 L4.530,22.199 C4.052,22.476 3.440,22.312 3.164,21.833 C2.888,21.355 3.052,20.743 3.530,20.467 L4.201,20.080 C4.575,19.864 4.766,19.431 4.673,19.009 L4.541,18.417 C4.420,18.045 4.317,17.664 4.236,17.275 L4.052,16.692 C3.922,16.280 3.540,16.000 3.108,16.000 L2.333,16.000 C1.781,16.000 1.333,15.552 1.333,15.000 C1.333,14.448 1.781,14.000 2.333,14.000 L3.108,14.000 C3.540,14.000 3.922,13.720 4.052,13.308 L4.235,12.726 C4.317,12.337 4.420,11.955 4.541,11.582 L4.673,10.991 C4.766,10.569 4.575,10.136 4.201,9.920 L3.530,9.533 C3.052,9.257 2.888,8.645 3.164,8.167 C3.440,7.688 4.052,7.524 4.530,7.801 L5.201,8.188 C5.575,8.404 6.046,8.352 6.365,8.061 L6.834,7.630 C7.086,7.351 7.351,7.086 7.630,6.834 L8.061,6.365 C8.352,6.046 8.404,5.575 8.188,5.201 L7.801,4.530 C7.524,4.052 7.688,3.440 8.167,3.164 C8.645,2.888 9.257,3.052 9.533,3.530 L9.920,4.201 C10.136,4.575 10.569,4.766 10.991,4.673 L11.582,4.541 C11.955,4.420 12.337,4.317 12.726,4.235 L13.308,4.052 C13.720,3.922 14.000,3.540 14.000,3.108 L14.000,2.333 C14.000,1.781 14.448,1.333 15.000,1.333 Z M15.000,6.000 C10.029,6.000 6.000,10.029 6.000,15.000 C6.000,19.971 10.029,24.000 15.000,24.000 C19.971,24.000 24.000,19.971 24.000,15.000 C24.000,10.029 19.971,6.000 15.000,6.000 Z M21.072,15.830 C21.625,15.830 22.072,16.278 22.072,16.830 C22.072,16.926 22.058,17.022 22.031,17.114 C22.029,17.122 22.026,17.130 22.024,17.138 C21.109,20.149 18.310,22.340 15.000,22.340 C14.477,22.340 13.966,22.285 13.474,22.181 L13.108,22.094 C12.613,21.962 12.319,21.454 12.450,20.959 C12.478,20.856 12.523,20.758 12.584,20.670 L15.635,16.261 C15.822,15.991 16.129,15.830 16.458,15.830 L21.072,15.830 Z M10.989,9.987 C11.044,10.037 11.094,10.094 11.136,10.155 L14.096,14.431 C14.333,14.773 14.333,15.227 14.096,15.569 L11.114,19.876 C10.811,20.315 10.208,20.425 9.769,20.121 L9.686,20.056 L9.610,19.982 C8.400,18.674 7.660,16.923 7.660,15.000 C7.660,13.199 8.309,11.549 9.386,10.272 L9.580,10.050 C9.952,9.644 10.582,9.615 10.989,9.987 Z M15.000,7.660 C18.243,7.660 20.995,9.763 21.966,12.680 L22.043,12.925 C22.194,13.439 21.900,13.978 21.386,14.130 C21.297,14.156 21.204,14.169 21.112,14.169 L16.459,14.169 C16.130,14.169 15.823,14.008 15.636,13.739 L12.521,9.237 C12.254,8.852 12.351,8.324 12.735,8.058 C12.786,8.023 12.841,7.993 12.898,7.970 L12.986,7.940 C13.626,7.758 14.301,7.660 15.000,7.660 Z" fill="currentColor"/></svg>
+          <span style="color:#ffffff;font-weight:500">Settings</span>
+        </div></div></div></div><figcaption>Chats · dark</figcaption></figure><figure class="card"><div class="phone">
+  <div class="screen" style="background:linear-gradient(135deg,#dbddbb,#6ba587,#d5d88d,#88b884),<radial-gradient(circle at 80.0% 10.0%, #dbddbbcc 0%, transparent 55%)<radial-gradient(circle at 60.0% 20.0%, #6ba587cc 0%, transparent 55%)<radial-gradient(circle at 35.0% 25.0%, #d5d88dcc 0%, transparent 55%)<radial-gradient(circle at 25.0% 60.0%, #88b884cc 0%, transparent 55%)">
+    <div class="navbar chatnav" style="background:rgba(242,242,242,0.902)">
+      <svg class="ic" width="22" height="22" viewBox="0 0 30.0 30.0" style="color:#0088ff;"><path d="M6.957,21.000 Z M8.293,15.007 C8.293,14.841 8.321,14.691 8.376,14.559 C8.437,14.426 8.531,14.299 8.658,14.177 L17.067,6.050 C17.272,5.846 17.523,5.743 17.822,5.743 C18.021,5.743 18.201,5.793 18.362,5.893 C18.528,5.987 18.658,6.114 18.752,6.274 C18.852,6.435 18.901,6.615 18.901,6.814 C18.901,7.107 18.793,7.365 18.578,7.586 L10.875,15.007 L18.578,22.419 C18.793,22.641 18.901,22.898 18.901,23.191 C18.901,23.396 18.852,23.579 18.752,23.739 C18.658,23.905 18.528,24.035 18.362,24.129 C18.201,24.223 18.021,24.271 17.822,24.271 C17.523,24.271 17.272,24.168 17.067,23.963 L8.658,15.837 C8.531,15.715 8.437,15.588 8.376,15.455 C8.321,15.317 8.293,15.167 8.293,15.007 Z" fill="currentColor"/></svg><span class="navbtn" style="color:#0088ff">Chats</span>
+      <span class="grow"></span>
+      <div class="col center">
+        <span class="navtitle" style="color:#000000">Anna Petrova</span>
+        <span class="navsub" style="color:#0088ff">online</span>
+      </div>
+      <span class="grow"></span>
+      <svg class="ic" width="22" height="22" viewBox="0 0 40.0 40.0" style="color:#0088ff;"><path d="M15.410,24.565 C12.361,21.514 10.000,17.753 10.000,14.625 C10.000,13.237 10.459,11.979 11.508,10.962 C12.142,10.339 12.885,10.000 13.574,10.000 C14.164,10.000 14.699,10.241 15.082,10.776 L16.938,13.777 C17.499,14.684 17.445,15.842 16.801,16.693 L15.489,18.428 C15.369,18.549 15.325,18.680 15.325,18.822 C15.325,18.953 15.380,19.095 15.434,19.216 C15.751,19.883 16.702,21.042 17.817,22.157 C18.921,23.272 20.101,24.202 20.746,24.541 C20.866,24.596 21.008,24.650 21.161,24.650 C21.314,24.650 21.456,24.607 21.576,24.486 L23.271,23.183 C24.124,22.528 25.294,22.470 26.207,23.037 L29.268,24.937 C29.803,25.309 30.000,25.812 30.000,26.337 C30.000,27.069 29.585,27.835 29.027,28.425 C28.022,29.508 26.798,30.000 25.366,30.000 C22.240,30.000 18.448,27.605 15.410,24.565 Z M5.000,5.000 L35.000,5.000 L35.000,35.000 L5.000,35.000 Z" fill="currentColor"/></svg>
+    </div>
+    <div class="scroll chat-scroll">
+      <div class="service"><span style="background:rgba(0,0,0,0.200);color:#ffffff">Today</span></div>
+      
+      <div class="msground out">
+        <svg class="bubble" width="236" height="34" viewBox="0 0 236 34" style="color:#000000">
+          <path d="M16.00,0.00 L214.00,0.00 A16.00,16.00 0 0 1 230.00,16.00 L230.00,26.00 A8.00,8.00 0 0 1 222.00,34.00 L16.00,34.00 A16.00,16.00 0 0 1 0.00,18.00 L0.00,16.00 A16.00,16.00 0 0 1 16.00,0.00 Z" fill="#e1ffc7"/><path d="M222.00,34.00 L236.00,34.00 Q232.40,29.20 230.00,26.00 Z" fill="#e1ffc7"/>
+          <foreignObject x="0" y="0" width="236" height="34">
+            <div xmlns="http://www.w3.org/1999/xhtml" class="bubble-inner" style="padding:6px 17px 6px 11px">
+              
+              <div class="hrow">
+                <span class="btext">Note to self: port the design 1:1</span>
+                <span class="btime" style="color:rgba(0,140,9,0.800)">10:42</span><svg class="ic" width="11" height="11" viewBox="0 0 30.0 30.0" style="color:#3fc33b;margin-left:3px"><path d="M2.980,21.000 Z M12.701,24.403 C12.258,24.403 11.882,24.210 11.572,23.822 L6.052,16.999 C5.930,16.855 5.841,16.714 5.786,16.576 C5.736,16.437 5.711,16.299 5.711,16.161 C5.711,15.840 5.817,15.577 6.027,15.372 C6.237,15.162 6.506,15.057 6.832,15.057 C7.214,15.057 7.535,15.228 7.795,15.571 L12.659,21.697 L22.197,6.631 C22.335,6.416 22.479,6.263 22.628,6.175 C22.778,6.086 22.963,6.042 23.185,6.042 C23.517,6.042 23.782,6.142 23.981,6.341 C24.186,6.540 24.289,6.803 24.289,7.129 C24.289,7.251 24.266,7.378 24.222,7.511 C24.183,7.644 24.114,7.785 24.015,7.935 L13.813,23.814 C13.686,24.008 13.528,24.154 13.340,24.254 C13.152,24.354 12.939,24.403 12.701,24.403 Z" fill="currentColor"/></svg>
+              </div>
+            </div>
+          </foreignObject>
+        </svg>
+      </div>
+      <div class="msground out">
+        <svg class="bubble" width="236" height="34" viewBox="0 0 236 34" style="color:#000000">
+          <path d="M16.00,0.00 L222.00,0.00 A8.00,8.00 0 0 1 230.00,8.00 L230.00,18.00 A16.00,16.00 0 0 1 214.00,34.00 L16.00,34.00 A16.00,16.00 0 0 1 0.00,18.00 L0.00,16.00 A16.00,16.00 0 0 1 16.00,0.00 Z" fill="#e1ffc7"/><path d="M214.00,34.00 L236.00,34.00 Q232.40,24.40 230.00,18.00 Z" fill="#e1ffc7"/>
+          <foreignObject x="0" y="0" width="236" height="34">
+            <div xmlns="http://www.w3.org/1999/xhtml" class="bubble-inner" style="padding:6px 17px 6px 11px">
+              
+              <div class="hrow">
+                <span class="btext">Corners, colours and insets come from PresentationTheme</span>
+                <span class="btime" style="color:rgba(0,140,9,0.800)">10:43</span><svg class="ic" width="11" height="11" viewBox="0 0 30.0 30.0" style="color:#3fc33b;margin-left:3px"><path d="M2.980,21.000 Z M12.701,24.403 C12.258,24.403 11.882,24.210 11.572,23.822 L6.052,16.999 C5.930,16.855 5.841,16.714 5.786,16.576 C5.736,16.437 5.711,16.299 5.711,16.161 C5.711,15.840 5.817,15.577 6.027,15.372 C6.237,15.162 6.506,15.057 6.832,15.057 C7.214,15.057 7.535,15.228 7.795,15.571 L12.659,21.697 L22.197,6.631 C22.335,6.416 22.479,6.263 22.628,6.175 C22.778,6.086 22.963,6.042 23.185,6.042 C23.517,6.042 23.782,6.142 23.981,6.341 C24.186,6.540 24.289,6.803 24.289,7.129 C24.289,7.251 24.266,7.378 24.222,7.511 C24.183,7.644 24.114,7.785 24.015,7.935 L13.813,23.814 C13.686,24.008 13.528,24.154 13.340,24.254 C13.152,24.354 12.939,24.403 12.701,24.403 Z" fill="currentColor"/></svg>
+              </div>
+            </div>
+          </foreignObject>
+        </svg>
+      </div>
+      <div class="msground in">
+        <svg class="bubble" width="250" height="52" viewBox="0 0 250 52" style="color:#000000">
+          <path d="M22.00,0.00 L234.00,0.00 A16.00,16.00 0 0 1 250.00,16.00 L250.00,36.00 A16.00,16.00 0 0 1 234.00,52.00 L14.00,52.00 A8.00,8.00 0 0 1 6.00,44.00 L6.00,16.00 A16.00,16.00 0 0 1 22.00,0.00 Z" fill="#ffffff"/><path d="M14.00,52.00 L0.00,52.00 Q3.60,47.20 6.00,44.00 Z" fill="#ffffff"/>
+          <foreignObject x="0" y="0" width="250" height="52">
+            <div xmlns="http://www.w3.org/1999/xhtml" class="bubble-inner" style="padding:6px 11px 6px 17px">
+              <div class="author" style="color:#ffa85c">Anna Petrova</div>
+              <div class="hrow">
+                <span class="btext">Привет! Ты уже посмотрел новый дизайн?</span>
+                <span class="btime" style="color:#77828c">09:51</span>
+              </div>
+            </div>
+          </foreignObject>
+        </svg>
+      </div>
+      <div class="msground in">
+        <svg class="bubble" width="236" height="34" viewBox="0 0 236 34" style="color:#000000">
+          <path d="M14.00,0.00 L220.00,0.00 A16.00,16.00 0 0 1 236.00,16.00 L236.00,18.00 A16.00,16.00 0 0 1 220.00,34.00 L22.00,34.00 A16.00,16.00 0 0 1 6.00,18.00 L6.00,8.00 A8.00,8.00 0 0 1 14.00,0.00 Z" fill="#ffffff"/><path d="M22.00,34.00 L0.00,34.00 Q3.60,24.40 6.00,18.00 Z" fill="#ffffff"/>
+          <foreignObject x="0" y="0" width="236" height="34">
+            <div xmlns="http://www.w3.org/1999/xhtml" class="bubble-inner" style="padding:6px 11px 6px 17px">
+              
+              <div class="hrow">
+                <span class="btext">Да, выглядит точно как на iOS</span>
+                <span class="btime" style="color:#77828c">09:57</span>
+              </div>
+            </div>
+          </foreignObject>
+        </svg>
+      </div>
+    </div>
+    <div class="inputbar" style="background:rgba(242,242,242,0.902);border-top:0.5px solid #bec2c6">
+      <svg class="ic" width="26" height="26" viewBox="0 0 30.0 30.0" style="color:rgba(0,0,0,0.502);"><path d="M15.000,3.000 C21.627,3.000 27.000,8.373 27.000,15.000 C27.000,21.627 21.627,27.000 15.000,27.000 C8.373,27.000 3.000,21.627 3.000,15.000 C3.000,8.373 8.373,3.000 15.000,3.000 Z M10.238,17.731 C9.934,17.401 9.422,17.349 9.055,17.624 C8.663,17.918 8.584,18.474 8.878,18.865 L8.879,18.866 L8.880,18.868 C8.881,18.869 8.882,18.870 8.883,18.871 C8.885,18.874 8.888,18.878 8.891,18.882 C8.897,18.890 8.905,18.900 8.915,18.913 C8.935,18.939 8.964,18.974 9.000,19.018 C9.072,19.104 9.177,19.223 9.312,19.363 C9.580,19.643 9.974,20.014 10.482,20.384 C10.887,20.678 11.370,20.975 11.926,21.228 C11.969,21.257 12.016,21.283 12.065,21.305 C12.526,21.506 13.013,21.652 13.526,21.748 C13.963,21.836 14.429,21.887 14.920,21.887 C14.948,21.887 14.975,21.885 15.003,21.885 C15.031,21.885 15.059,21.887 15.087,21.887 C15.577,21.887 16.040,21.835 16.476,21.748 C16.990,21.652 17.480,21.506 17.941,21.305 C17.992,21.283 18.038,21.255 18.082,21.226 C18.637,20.973 19.121,20.677 19.524,20.384 C20.033,20.014 20.427,19.643 20.695,19.363 C20.830,19.223 20.934,19.104 21.007,19.018 C21.043,18.975 21.071,18.939 21.092,18.913 C21.102,18.901 21.110,18.890 21.116,18.882 C21.119,18.878 21.122,18.874 21.124,18.871 C21.125,18.870 21.126,18.869 21.127,18.868 L21.128,18.866 L21.129,18.865 C21.422,18.474 21.344,17.918 20.952,17.624 C20.585,17.349 20.073,17.401 19.769,17.731 L19.713,17.799 L19.712,17.799 L19.711,17.801 L19.701,17.812 C19.691,17.826 19.673,17.848 19.648,17.878 C19.599,17.937 19.520,18.026 19.415,18.136 C19.204,18.356 18.889,18.653 18.481,18.949 C17.876,19.389 17.088,19.814 16.144,20.006 C15.791,20.071 15.411,20.107 15.003,20.111 C14.595,20.107 14.215,20.071 13.862,20.006 C12.918,19.814 12.130,19.389 11.525,18.949 C11.118,18.653 10.803,18.356 10.592,18.136 C10.487,18.026 10.408,17.937 10.358,17.878 C10.334,17.848 10.316,17.826 10.306,17.812 L10.296,17.801 L10.294,17.799 L10.238,17.731 Z M11.327,10.000 C10.407,10.000 9.660,10.933 9.660,12.083 C9.660,13.234 10.407,14.167 11.327,14.167 C12.247,14.167 12.993,13.233 12.993,12.083 C12.993,10.933 12.247,10.000 11.327,10.000 Z M18.660,10.000 C17.740,10.000 16.993,10.933 16.993,12.083 C16.993,13.234 17.740,14.167 18.660,14.167 C19.581,14.167 20.327,13.234 20.327,12.083 C20.327,10.933 19.580,10.000 18.660,10.000 Z" fill="currentColor"/></svg>
+      <div class="inputfield" style="background:rgba(255,255,255,0.800);color:rgba(0,0,0,0.400)">Message</div>
+      <svg class="ic" width="26" height="26" viewBox="0 0 20.0 20.0" style="color:rgba(0,0,0,0.502);"><path d="M15.000,8.835 C15.367,8.835 15.665,9.133 15.665,9.500 C15.665,12.404 13.480,14.795 10.665,15.124 L10.665,17.500 C10.665,17.867 10.367,18.165 10.000,18.165 C9.633,18.165 9.335,17.867 9.335,17.500 L9.335,15.124 C6.520,14.795 4.335,12.404 4.335,9.500 C4.335,9.133 4.633,8.835 5.000,8.835 C5.367,8.835 5.665,9.133 5.665,9.500 C5.665,11.894 7.606,13.835 10.000,13.835 C12.394,13.835 14.335,11.894 14.335,9.500 C14.335,9.133 14.633,8.835 15.000,8.835 Z M10.000,2.000 C11.657,2.000 13.000,3.343 13.000,5.000 L13.000,9.500 C13.000,11.157 11.657,12.500 10.000,12.500 C8.343,12.500 7.000,11.157 7.000,9.500 L7.000,5.000 C7.000,3.343 8.343,2.000 10.000,2.000 Z" fill="currentColor"/></svg>
+    </div>
+  </div></div><figcaption>Chat · light</figcaption></figure><figure class="card"><div class="phone">
+  <div class="screen" style="background:linear-gradient(135deg,#598bf6,#7a5eef,#d67cff,#f38b58),<radial-gradient(circle at 80.0% 10.0%, #598bf6cc 0%, transparent 55%)<radial-gradient(circle at 60.0% 20.0%, #7a5eefcc 0%, transparent 55%)<radial-gradient(circle at 35.0% 25.0%, #d67cffcc 0%, transparent 55%)<radial-gradient(circle at 25.0% 60.0%, #f38b58cc 0%, transparent 55%)">
+    <div class="navbar chatnav" style="background:rgba(29,29,29,0.902)">
+      <svg class="ic" width="22" height="22" viewBox="0 0 30.0 30.0" style="color:#ffffff;"><path d="M6.957,21.000 Z M8.293,15.007 C8.293,14.841 8.321,14.691 8.376,14.559 C8.437,14.426 8.531,14.299 8.658,14.177 L17.067,6.050 C17.272,5.846 17.523,5.743 17.822,5.743 C18.021,5.743 18.201,5.793 18.362,5.893 C18.528,5.987 18.658,6.114 18.752,6.274 C18.852,6.435 18.901,6.615 18.901,6.814 C18.901,7.107 18.793,7.365 18.578,7.586 L10.875,15.007 L18.578,22.419 C18.793,22.641 18.901,22.898 18.901,23.191 C18.901,23.396 18.852,23.579 18.752,23.739 C18.658,23.905 18.528,24.035 18.362,24.129 C18.201,24.223 18.021,24.271 17.822,24.271 C17.523,24.271 17.272,24.168 17.067,23.963 L8.658,15.837 C8.531,15.715 8.437,15.588 8.376,15.455 C8.321,15.317 8.293,15.167 8.293,15.007 Z" fill="currentColor"/></svg><span class="navbtn" style="color:#ffffff">Chats</span>
+      <span class="grow"></span>
+      <div class="col center">
+        <span class="navtitle" style="color:#ffffff">Anna Petrova</span>
+        <span class="navsub" style="color:#ffffff">online</span>
+      </div>
+      <span class="grow"></span>
+      <svg class="ic" width="22" height="22" viewBox="0 0 40.0 40.0" style="color:#ffffff;"><path d="M15.410,24.565 C12.361,21.514 10.000,17.753 10.000,14.625 C10.000,13.237 10.459,11.979 11.508,10.962 C12.142,10.339 12.885,10.000 13.574,10.000 C14.164,10.000 14.699,10.241 15.082,10.776 L16.938,13.777 C17.499,14.684 17.445,15.842 16.801,16.693 L15.489,18.428 C15.369,18.549 15.325,18.680 15.325,18.822 C15.325,18.953 15.380,19.095 15.434,19.216 C15.751,19.883 16.702,21.042 17.817,22.157 C18.921,23.272 20.101,24.202 20.746,24.541 C20.866,24.596 21.008,24.650 21.161,24.650 C21.314,24.650 21.456,24.607 21.576,24.486 L23.271,23.183 C24.124,22.528 25.294,22.470 26.207,23.037 L29.268,24.937 C29.803,25.309 30.000,25.812 30.000,26.337 C30.000,27.069 29.585,27.835 29.027,28.425 C28.022,29.508 26.798,30.000 25.366,30.000 C22.240,30.000 18.448,27.605 15.410,24.565 Z M5.000,5.000 L35.000,5.000 L35.000,35.000 L5.000,35.000 Z" fill="currentColor"/></svg>
+    </div>
+    <div class="scroll chat-scroll">
+      <div class="service"><span style="background:rgba(0,0,0,0.200);color:#ffffff">Today</span></div>
+      
+      <div class="msground out">
+        <svg class="bubble" width="236" height="34" viewBox="0 0 236 34" style="color:#ffffff">
+          <path d="M16.00,0.00 L214.00,0.00 A16.00,16.00 0 0 1 230.00,16.00 L230.00,26.00 A8.00,8.00 0 0 1 222.00,34.00 L16.00,34.00 A16.00,16.00 0 0 1 0.00,18.00 L0.00,16.00 A16.00,16.00 0 0 1 16.00,0.00 Z" fill="url(#outgoingGradientDark)"/><path d="M222.00,34.00 L236.00,34.00 Q232.40,29.20 230.00,26.00 Z" fill="url(#outgoingGradientDark)"/>
+          <foreignObject x="0" y="0" width="236" height="34">
+            <div xmlns="http://www.w3.org/1999/xhtml" class="bubble-inner" style="padding:6px 17px 6px 11px">
+              
+              <div class="hrow">
+                <span class="btext">Note to self: port the design 1:1</span>
+                <span class="btime" style="color:rgba(255,255,255,0.502)">10:42</span><svg class="ic" width="11" height="11" viewBox="0 0 30.0 30.0" style="color:#ffffff;margin-left:3px"><path d="M2.980,21.000 Z M12.701,24.403 C12.258,24.403 11.882,24.210 11.572,23.822 L6.052,16.999 C5.930,16.855 5.841,16.714 5.786,16.576 C5.736,16.437 5.711,16.299 5.711,16.161 C5.711,15.840 5.817,15.577 6.027,15.372 C6.237,15.162 6.506,15.057 6.832,15.057 C7.214,15.057 7.535,15.228 7.795,15.571 L12.659,21.697 L22.197,6.631 C22.335,6.416 22.479,6.263 22.628,6.175 C22.778,6.086 22.963,6.042 23.185,6.042 C23.517,6.042 23.782,6.142 23.981,6.341 C24.186,6.540 24.289,6.803 24.289,7.129 C24.289,7.251 24.266,7.378 24.222,7.511 C24.183,7.644 24.114,7.785 24.015,7.935 L13.813,23.814 C13.686,24.008 13.528,24.154 13.340,24.254 C13.152,24.354 12.939,24.403 12.701,24.403 Z" fill="currentColor"/></svg>
+              </div>
+            </div>
+          </foreignObject>
+        </svg>
+      </div>
+      <div class="msground out">
+        <svg class="bubble" width="236" height="34" viewBox="0 0 236 34" style="color:#ffffff">
+          <path d="M16.00,0.00 L222.00,0.00 A8.00,8.00 0 0 1 230.00,8.00 L230.00,18.00 A16.00,16.00 0 0 1 214.00,34.00 L16.00,34.00 A16.00,16.00 0 0 1 0.00,18.00 L0.00,16.00 A16.00,16.00 0 0 1 16.00,0.00 Z" fill="url(#outgoingGradientDark)"/><path d="M214.00,34.00 L236.00,34.00 Q232.40,24.40 230.00,18.00 Z" fill="url(#outgoingGradientDark)"/>
+          <foreignObject x="0" y="0" width="236" height="34">
+            <div xmlns="http://www.w3.org/1999/xhtml" class="bubble-inner" style="padding:6px 17px 6px 11px">
+              
+              <div class="hrow">
+                <span class="btext">Corners, colours and insets come from PresentationTheme</span>
+                <span class="btime" style="color:rgba(255,255,255,0.502)">10:43</span><svg class="ic" width="11" height="11" viewBox="0 0 30.0 30.0" style="color:#ffffff;margin-left:3px"><path d="M2.980,21.000 Z M12.701,24.403 C12.258,24.403 11.882,24.210 11.572,23.822 L6.052,16.999 C5.930,16.855 5.841,16.714 5.786,16.576 C5.736,16.437 5.711,16.299 5.711,16.161 C5.711,15.840 5.817,15.577 6.027,15.372 C6.237,15.162 6.506,15.057 6.832,15.057 C7.214,15.057 7.535,15.228 7.795,15.571 L12.659,21.697 L22.197,6.631 C22.335,6.416 22.479,6.263 22.628,6.175 C22.778,6.086 22.963,6.042 23.185,6.042 C23.517,6.042 23.782,6.142 23.981,6.341 C24.186,6.540 24.289,6.803 24.289,7.129 C24.289,7.251 24.266,7.378 24.222,7.511 C24.183,7.644 24.114,7.785 24.015,7.935 L13.813,23.814 C13.686,24.008 13.528,24.154 13.340,24.254 C13.152,24.354 12.939,24.403 12.701,24.403 Z" fill="currentColor"/></svg>
+              </div>
+            </div>
+          </foreignObject>
+        </svg>
+      </div>
+      <div class="msground in">
+        <svg class="bubble" width="250" height="52" viewBox="0 0 250 52" style="color:#ffffff">
+          <path d="M22.00,0.00 L234.00,0.00 A16.00,16.00 0 0 1 250.00,16.00 L250.00,36.00 A16.00,16.00 0 0 1 234.00,52.00 L14.00,52.00 A8.00,8.00 0 0 1 6.00,44.00 L6.00,16.00 A16.00,16.00 0 0 1 22.00,0.00 Z" fill="rgba(29,29,29,0.902)"/><path d="M14.00,52.00 L0.00,52.00 Q3.60,47.20 6.00,44.00 Z" fill="rgba(29,29,29,0.902)"/>
+          <foreignObject x="0" y="0" width="250" height="52">
+            <div xmlns="http://www.w3.org/1999/xhtml" class="bubble-inner" style="padding:6px 11px 6px 17px">
+              <div class="author" style="color:#ffa85c">Anna Petrova</div>
+              <div class="hrow">
+                <span class="btext">Привет! Ты уже посмотрел новый дизайн?</span>
+                <span class="btime" style="color:rgba(255,255,255,0.502)">09:51</span>
+              </div>
+            </div>
+          </foreignObject>
+        </svg>
+      </div>
+      <div class="msground in">
+        <svg class="bubble" width="236" height="34" viewBox="0 0 236 34" style="color:#ffffff">
+          <path d="M14.00,0.00 L220.00,0.00 A16.00,16.00 0 0 1 236.00,16.00 L236.00,18.00 A16.00,16.00 0 0 1 220.00,34.00 L22.00,34.00 A16.00,16.00 0 0 1 6.00,18.00 L6.00,8.00 A8.00,8.00 0 0 1 14.00,0.00 Z" fill="rgba(29,29,29,0.902)"/><path d="M22.00,34.00 L0.00,34.00 Q3.60,24.40 6.00,18.00 Z" fill="rgba(29,29,29,0.902)"/>
+          <foreignObject x="0" y="0" width="236" height="34">
+            <div xmlns="http://www.w3.org/1999/xhtml" class="bubble-inner" style="padding:6px 11px 6px 17px">
+              
+              <div class="hrow">
+                <span class="btext">Да, выглядит точно как на iOS</span>
+                <span class="btime" style="color:rgba(255,255,255,0.502)">09:57</span>
+              </div>
+            </div>
+          </foreignObject>
+        </svg>
+      </div>
+    </div>
+    <div class="inputbar" style="background:rgba(29,29,29,0.902);border-top:0.5px solid rgba(84,84,88,0.549)">
+      <svg class="ic" width="26" height="26" viewBox="0 0 30.0 30.0" style="color:rgba(255,255,255,0.502);"><path d="M15.000,3.000 C21.627,3.000 27.000,8.373 27.000,15.000 C27.000,21.627 21.627,27.000 15.000,27.000 C8.373,27.000 3.000,21.627 3.000,15.000 C3.000,8.373 8.373,3.000 15.000,3.000 Z M10.238,17.731 C9.934,17.401 9.422,17.349 9.055,17.624 C8.663,17.918 8.584,18.474 8.878,18.865 L8.879,18.866 L8.880,18.868 C8.881,18.869 8.882,18.870 8.883,18.871 C8.885,18.874 8.888,18.878 8.891,18.882 C8.897,18.890 8.905,18.900 8.915,18.913 C8.935,18.939 8.964,18.974 9.000,19.018 C9.072,19.104 9.177,19.223 9.312,19.363 C9.580,19.643 9.974,20.014 10.482,20.384 C10.887,20.678 11.370,20.975 11.926,21.228 C11.969,21.257 12.016,21.283 12.065,21.305 C12.526,21.506 13.013,21.652 13.526,21.748 C13.963,21.836 14.429,21.887 14.920,21.887 C14.948,21.887 14.975,21.885 15.003,21.885 C15.031,21.885 15.059,21.887 15.087,21.887 C15.577,21.887 16.040,21.835 16.476,21.748 C16.990,21.652 17.480,21.506 17.941,21.305 C17.992,21.283 18.038,21.255 18.082,21.226 C18.637,20.973 19.121,20.677 19.524,20.384 C20.033,20.014 20.427,19.643 20.695,19.363 C20.830,19.223 20.934,19.104 21.007,19.018 C21.043,18.975 21.071,18.939 21.092,18.913 C21.102,18.901 21.110,18.890 21.116,18.882 C21.119,18.878 21.122,18.874 21.124,18.871 C21.125,18.870 21.126,18.869 21.127,18.868 L21.128,18.866 L21.129,18.865 C21.422,18.474 21.344,17.918 20.952,17.624 C20.585,17.349 20.073,17.401 19.769,17.731 L19.713,17.799 L19.712,17.799 L19.711,17.801 L19.701,17.812 C19.691,17.826 19.673,17.848 19.648,17.878 C19.599,17.937 19.520,18.026 19.415,18.136 C19.204,18.356 18.889,18.653 18.481,18.949 C17.876,19.389 17.088,19.814 16.144,20.006 C15.791,20.071 15.411,20.107 15.003,20.111 C14.595,20.107 14.215,20.071 13.862,20.006 C12.918,19.814 12.130,19.389 11.525,18.949 C11.118,18.653 10.803,18.356 10.592,18.136 C10.487,18.026 10.408,17.937 10.358,17.878 C10.334,17.848 10.316,17.826 10.306,17.812 L10.296,17.801 L10.294,17.799 L10.238,17.731 Z M11.327,10.000 C10.407,10.000 9.660,10.933 9.660,12.083 C9.660,13.234 10.407,14.167 11.327,14.167 C12.247,14.167 12.993,13.233 12.993,12.083 C12.993,10.933 12.247,10.000 11.327,10.000 Z M18.660,10.000 C17.740,10.000 16.993,10.933 16.993,12.083 C16.993,13.234 17.740,14.167 18.660,14.167 C19.581,14.167 20.327,13.234 20.327,12.083 C20.327,10.933 19.580,10.000 18.660,10.000 Z" fill="currentColor"/></svg>
+      <div class="inputfield" style="background:#1c1c1d;color:rgba(255,255,255,0.478)">Message</div>
+      <svg class="ic" width="26" height="26" viewBox="0 0 20.0 20.0" style="color:rgba(255,255,255,0.502);"><path d="M15.000,8.835 C15.367,8.835 15.665,9.133 15.665,9.500 C15.665,12.404 13.480,14.795 10.665,15.124 L10.665,17.500 C10.665,17.867 10.367,18.165 10.000,18.165 C9.633,18.165 9.335,17.867 9.335,17.500 L9.335,15.124 C6.520,14.795 4.335,12.404 4.335,9.500 C4.335,9.133 4.633,8.835 5.000,8.835 C5.367,8.835 5.665,9.133 5.665,9.500 C5.665,11.894 7.606,13.835 10.000,13.835 C12.394,13.835 14.335,11.894 14.335,9.500 C14.335,9.133 14.633,8.835 15.000,8.835 Z M10.000,2.000 C11.657,2.000 13.000,3.343 13.000,5.000 L13.000,9.500 C13.000,11.157 11.657,12.500 10.000,12.500 C8.343,12.500 7.000,11.157 7.000,9.500 L7.000,5.000 C7.000,3.343 8.343,2.000 10.000,2.000 Z" fill="currentColor"/></svg>
+    </div>
+  </div></div><figcaption>Chat · dark</figcaption></figure><figure class="card"><div class="phone">
+  <div class="screen" style="background:rgba(242,242,242,0.902)">
+    <div class="navbar plain" style="background:rgba(242,242,242,0.902)">
+      <span class="grow"></span><span class="navtitle" style="color:#000000">Settings</span><span class="grow"></span>
+    </div>
+    <div class="scroll" style="background:#efeff4">
+      <div class="row account" style="background:#ffffff">
+        <div class="avatar" style="width:66px;height:66px;background:linear-gradient(135deg,#2a9ef1,#72d5fd);font-size:27.7px">Y</div>
+        <div class="col">
+          <span class="name" style="color:#000000">You</span>
+          <span class="phone" style="color:#8e8e93">+1 555 0100</span>
+        </div>
+        <span class="grow"></span>
+        <svg class="ic" width="12" height="12" viewBox="0 0 24.0 24.0" style="color:#bab9be;"><path d="M13.586,12.000 L9.293,16.293 C8.902,16.683 8.902,17.317 9.293,17.707 C9.683,18.098 10.317,18.098 10.707,17.707 L15.707,12.707 C16.098,12.317 16.098,11.683 15.707,11.293 L10.707,6.293 C10.317,5.902 9.683,5.902 9.293,6.293 C8.902,6.683 8.902,7.317 9.293,7.707 L13.586,12.000 Z M4.000,1.000 L21.000,1.000 L21.000,23.000 L4.000,23.000 Z" fill="currentColor"/></svg>
+      </div>
+      <div style="height:32px"></div>
+      <div class="block" style="background:#ffffff">
+      <div class="row list-row">
+        <div class="tile" style="background:#0a84ff"><svg class="ic" width="18" height="18" viewBox="0 0 30.0 30.0" style="color:#ffffff;"><path d="M7.000,12.400 C7.000,10.160 7.000,9.040 7.436,8.184 C7.819,7.431 8.431,6.819 9.184,6.436 C10.040,6.000 11.160,6.000 13.400,6.000 L16.600,6.000 C18.840,6.000 19.960,6.000 20.816,6.436 C21.569,6.819 22.181,7.431 22.564,8.184 C23.000,9.040 23.000,10.160 23.000,12.400 L23.000,19.711 C23.000,21.391 23.000,22.231 22.660,22.646 C22.364,23.006 21.918,23.208 21.452,23.194 C20.916,23.176 20.284,22.623 19.020,21.517 L16.580,19.383 C16.020,18.893 15.740,18.648 15.425,18.555 C15.148,18.473 14.852,18.473 14.575,18.555 C14.260,18.648 13.980,18.893 13.420,19.383 L10.980,21.517 C9.716,22.623 9.084,23.176 8.548,23.194 C8.082,23.208 7.636,23.006 7.340,22.646 C7.000,22.231 7.000,21.391 7.000,19.711 L7.000,12.400 Z" fill="currentColor"/></svg></div>
+        <span class="listtitle" style="color:#000000">Saved Messages</span>
+        <span class="grow"></span><svg class="ic" width="12" height="12" viewBox="0 0 24.0 24.0" style="color:#bab9be;"><path d="M13.586,12.000 L9.293,16.293 C8.902,16.683 8.902,17.317 9.293,17.707 C9.683,18.098 10.317,18.098 10.707,17.707 L15.707,12.707 C16.098,12.317 16.098,11.683 15.707,11.293 L10.707,6.293 C10.317,5.902 9.683,5.902 9.293,6.293 C8.902,6.683 8.902,7.317 9.293,7.707 L13.586,12.000 Z M4.000,1.000 L21.000,1.000 L21.000,23.000 L4.000,23.000 Z" fill="currentColor"/></svg>
+        <div class="separator" style="left:58px;right:0;background:#c8c7cc"></div>
+      </div>
+      <div class="row list-row">
+        <div class="tile" style="background:#34c759"><svg class="ic" width="18" height="18" viewBox="0 0 30.0 30.0" style="color:#ffffff;"><path d="M10.869,19.109 C8.125,16.363 6.000,12.978 6.000,10.163 C6.000,8.913 6.413,7.781 7.357,6.866 C7.928,6.305 8.597,6.000 9.216,6.000 C9.748,6.000 10.230,6.217 10.574,6.699 L12.244,9.399 C12.749,10.215 12.700,11.258 12.121,12.024 L10.940,13.585 C10.832,13.694 10.792,13.812 10.792,13.940 C10.792,14.058 10.842,14.186 10.891,14.294 C11.176,14.894 12.032,15.938 13.035,16.941 C14.028,17.945 15.091,18.782 15.671,19.087 C15.779,19.136 15.907,19.185 16.045,19.185 C16.183,19.185 16.310,19.146 16.419,19.038 L17.944,17.865 C18.712,17.275 19.764,17.223 20.587,17.733 L23.341,19.443 C23.823,19.778 24.000,20.231 24.000,20.703 C24.000,21.362 23.626,22.051 23.125,22.583 C22.220,23.557 21.118,24.000 19.830,24.000 C17.016,24.000 13.603,21.845 10.869,19.109 Z" fill="currentColor"/></svg></div>
+        <span class="listtitle" style="color:#000000">Recent Calls</span>
+        <span class="grow"></span><svg class="ic" width="12" height="12" viewBox="0 0 24.0 24.0" style="color:#bab9be;"><path d="M13.586,12.000 L9.293,16.293 C8.902,16.683 8.902,17.317 9.293,17.707 C9.683,18.098 10.317,18.098 10.707,17.707 L15.707,12.707 C16.098,12.317 16.098,11.683 15.707,11.293 L10.707,6.293 C10.317,5.902 9.683,5.902 9.293,6.293 C8.902,6.683 8.902,7.317 9.293,7.707 L13.586,12.000 Z M4.000,1.000 L21.000,1.000 L21.000,23.000 L4.000,23.000 Z" fill="currentColor"/></svg>
+        <div class="separator" style="left:58px;right:0;background:#c8c7cc"></div>
+      </div>
+      <div class="row list-row">
+        <div class="tile" style="background:#5e5ce6"><svg class="ic" width="18" height="18" viewBox="0 0 30.0 30.0" style="color:#ffffff;"><path d="M12.248,15.000 C14.302,15.000 15.860,15.468 17.042,16.177 C17.057,16.186 17.072,16.195 17.087,16.204 C17.160,16.249 17.233,16.295 17.303,16.342 C17.321,16.354 17.339,16.366 17.356,16.378 C17.429,16.427 17.500,16.476 17.569,16.526 C17.581,16.535 17.593,16.545 17.605,16.554 C17.756,16.666 17.900,16.782 18.037,16.901 C18.051,16.914 18.065,16.925 18.079,16.938 C18.148,16.999 18.216,17.061 18.282,17.124 C18.297,17.138 18.311,17.153 18.326,17.167 C18.380,17.220 18.433,17.274 18.485,17.328 C18.501,17.345 18.516,17.361 18.532,17.378 C18.571,17.420 18.610,17.462 18.648,17.505 C18.679,17.540 18.710,17.574 18.740,17.609 C18.755,17.626 18.769,17.643 18.783,17.660 C18.823,17.708 18.863,17.755 18.901,17.803 C18.937,17.847 18.971,17.892 19.005,17.937 C19.110,18.074 19.209,18.214 19.302,18.354 C19.313,18.372 19.325,18.390 19.337,18.407 C19.497,18.654 19.639,18.905 19.765,19.154 C19.803,19.228 19.835,19.303 19.865,19.377 C19.873,19.396 19.879,19.415 19.887,19.435 C19.906,19.487 19.924,19.540 19.940,19.593 C19.947,19.617 19.954,19.640 19.961,19.664 C20.000,19.807 20.025,19.948 20.037,20.087 C20.039,20.109 20.039,20.131 20.040,20.153 C20.043,20.206 20.044,20.258 20.044,20.311 C20.043,20.327 20.043,20.344 20.043,20.360 C19.988,21.827 18.496,23.000 16.748,23.000 L7.748,23.000 C5.539,23.000 3.735,21.127 4.730,19.154 C5.765,17.104 7.889,15.000 12.248,15.000 Z M20.249,14.883 C23.620,14.883 25.242,16.528 26.023,18.112 C26.756,19.598 25.405,21.000 23.749,21.000 L21.301,21.000 C21.461,20.231 21.373,19.389 20.953,18.556 C20.353,17.367 19.419,16.129 17.977,15.193 C17.973,15.191 17.969,15.188 17.965,15.186 C18.619,14.994 19.375,14.883 20.249,14.883 Z M12.248,5.500 C14.181,5.500 15.748,7.067 15.748,9.000 C15.748,10.933 14.181,12.500 12.248,12.500 C10.315,12.500 8.748,10.933 8.748,9.000 C8.748,7.067 10.315,5.500 12.248,5.500 Z M20.250,6.500 C21.907,6.500 23.250,7.843 23.250,9.500 C23.250,11.157 21.907,12.500 20.250,12.500 C18.593,12.500 17.250,11.157 17.250,9.500 C17.250,7.843 18.593,6.500 20.250,6.500 Z" fill="currentColor"/></svg></div>
+        <span class="listtitle" style="color:#000000">Contacts</span>
+        <span class="grow"></span><svg class="ic" width="12" height="12" viewBox="0 0 24.0 24.0" style="color:#bab9be;"><path d="M13.586,12.000 L9.293,16.293 C8.902,16.683 8.902,17.317 9.293,17.707 C9.683,18.098 10.317,18.098 10.707,17.707 L15.707,12.707 C16.098,12.317 16.098,11.683 15.707,11.293 L10.707,6.293 C10.317,5.902 9.683,5.902 9.293,6.293 C8.902,6.683 8.902,7.317 9.293,7.707 L13.586,12.000 Z M4.000,1.000 L21.000,1.000 L21.000,23.000 L4.000,23.000 Z" fill="currentColor"/></svg>
+        <div class="separator" style="left:58px;right:0;background:#c8c7cc"></div>
+      </div>
+      <div class="row list-row">
+        <div class="tile" style="background:#ff9f0a"><svg class="ic" width="18" height="18" viewBox="0 0 30.0 30.0" style="color:#ffffff;"><path d="M21.300,7.000 C22.420,7.000 22.980,7.000 23.408,7.218 C23.784,7.410 24.090,7.716 24.282,8.092 C24.500,8.520 24.500,9.080 24.500,10.200 L24.500,19.800 C24.500,20.920 24.500,21.480 24.282,21.908 C24.090,22.284 23.784,22.590 23.408,22.782 C22.980,23.000 22.420,23.000 21.300,23.000 L18.700,23.000 C17.580,23.000 17.020,23.000 16.592,22.782 C16.216,22.590 15.910,22.284 15.718,21.908 C15.500,21.480 15.500,20.920 15.500,19.800 L15.500,10.200 C15.500,9.080 15.500,8.520 15.718,8.092 C15.910,7.716 16.216,7.410 16.592,7.218 C17.020,7.000 17.580,7.000 18.700,7.000 L21.300,7.000 Z M18.500,20.750 C18.224,20.750 18.000,20.974 18.000,21.250 C18.000,21.526 18.224,21.750 18.500,21.750 L21.500,21.750 C21.776,21.750 22.000,21.526 22.000,21.250 C22.000,20.974 21.776,20.750 21.500,20.750 L18.500,20.750 Z M11.125,20.000 C11.306,20.000 11.457,20.129 11.492,20.300 L11.508,20.450 C11.543,20.621 11.694,20.750 11.875,20.750 L14.179,20.750 C14.183,20.917 14.190,21.075 14.202,21.222 C14.210,21.313 14.221,21.406 14.233,21.500 L5.625,21.500 C5.004,21.500 4.500,20.996 4.500,20.375 C4.500,20.168 4.668,20.000 4.875,20.000 L11.125,20.000 Z M14.188,9.007 C14.171,9.358 14.170,9.761 14.170,10.200 L14.170,18.660 L6.300,18.660 C6.020,18.660 5.880,18.660 5.773,18.605 C5.679,18.558 5.603,18.481 5.555,18.387 C5.500,18.280 5.500,18.140 5.500,17.860 L5.500,12.200 C5.500,11.080 5.500,10.520 5.718,10.092 C5.910,9.716 6.216,9.410 6.592,9.218 C7.020,9.000 7.580,9.000 8.700,9.000 L13.300,9.000 C13.645,9.000 13.937,9.000 14.188,9.007 Z M19.250,8.335 C18.883,8.335 18.585,8.633 18.585,9.000 C18.585,9.367 18.883,9.665 19.250,9.665 L20.750,9.665 C21.117,9.665 21.415,9.367 21.415,9.000 C21.415,8.633 21.117,8.335 20.750,8.335 L19.250,8.335 Z" fill="currentColor"/></svg></div>
+        <span class="listtitle" style="color:#000000">Devices</span>
+        <span class="grow"></span><svg class="ic" width="12" height="12" viewBox="0 0 24.0 24.0" style="color:#bab9be;"><path d="M13.586,12.000 L9.293,16.293 C8.902,16.683 8.902,17.317 9.293,17.707 C9.683,18.098 10.317,18.098 10.707,17.707 L15.707,12.707 C16.098,12.317 16.098,11.683 15.707,11.293 L10.707,6.293 C10.317,5.902 9.683,5.902 9.293,6.293 C8.902,6.683 8.902,7.317 9.293,7.707 L13.586,12.000 Z M4.000,1.000 L21.000,1.000 L21.000,23.000 L4.000,23.000 Z" fill="currentColor"/></svg>
+        <div class="separator" style="left:58px;right:0;background:#c8c7cc"></div>
+      </div>
+      <div class="row list-row">
+        <div class="tile" style="background:#32ade6"><svg class="ic" width="18" height="18" viewBox="0 0 30.0 30.0" style="color:#ffffff;"><path d="M21.600,14.000 C22.439,14.000 22.860,14.000 23.181,14.163 C23.463,14.307 23.693,14.537 23.837,14.819 C24.000,15.140 24.000,15.561 24.000,16.400 L24.000,16.600 C24.000,18.840 24.000,19.961 23.564,20.816 C23.181,21.569 22.569,22.181 21.816,22.564 C20.961,23.000 19.840,23.000 17.600,23.000 L12.400,23.000 C10.160,23.000 9.039,23.000 8.184,22.564 C7.431,22.181 6.819,21.569 6.436,20.816 C6.000,19.961 6.000,18.840 6.000,16.600 L6.000,16.400 C6.000,15.561 6.000,15.140 6.163,14.819 C6.307,14.537 6.537,14.307 6.819,14.163 C7.140,14.000 7.561,14.000 8.400,14.000 L21.600,14.000 Z M11.920,7.005 C12.602,7.042 13.252,7.310 13.761,7.767 L14.239,8.233 C14.748,8.690 15.398,8.958 16.080,8.995 C16.161,9.000 16.246,9.000 16.414,9.000 L21.064,9.000 C21.936,9.000 22.372,9.000 22.719,9.134 C23.246,9.337 23.663,9.754 23.866,10.281 C24.000,10.628 24.000,11.064 24.000,11.936 C24.000,12.153 24.000,12.263 23.967,12.350 C23.916,12.482 23.812,12.586 23.680,12.637 C23.593,12.670 23.484,12.670 23.266,12.670 L6.800,12.670 C6.520,12.670 6.380,12.670 6.273,12.615 C6.180,12.567 6.103,12.491 6.055,12.397 C6.000,12.291 6.000,12.150 6.000,11.870 L6.000,11.800 C6.000,10.120 6.000,9.279 6.327,8.638 C6.615,8.073 7.073,7.615 7.638,7.327 C8.279,7.000 9.120,7.000 10.800,7.000 L11.586,7.000 C11.754,7.000 11.839,7.000 11.920,7.005 Z" fill="currentColor"/></svg></div>
+        <span class="listtitle" style="color:#000000">Chat Folders</span>
+        <span class="grow"></span><svg class="ic" width="12" height="12" viewBox="0 0 24.0 24.0" style="color:#bab9be;"><path d="M13.586,12.000 L9.293,16.293 C8.902,16.683 8.902,17.317 9.293,17.707 C9.683,18.098 10.317,18.098 10.707,17.707 L15.707,12.707 C16.098,12.317 16.098,11.683 15.707,11.293 L10.707,6.293 C10.317,5.902 9.683,5.902 9.293,6.293 C8.902,6.683 8.902,7.317 9.293,7.707 L13.586,12.000 Z M4.000,1.000 L21.000,1.000 L21.000,23.000 L4.000,23.000 Z" fill="currentColor"/></svg>
+        
+      </div></div>
+      <div style="height:32px"></div>
+      <div class="block" style="background:#ffffff">
+      <div class="row list-row">
+        <div class="tile" style="background:#ff453a"><svg class="ic" width="18" height="18" viewBox="0 0 30.0 30.0" style="color:#ffffff;"><path d="M17.500,22.000 C17.500,23.381 16.381,24.500 15.000,24.500 C13.619,24.500 12.500,23.381 12.500,22.000 L17.500,22.000 Z M15.000,5.000 C15.834,5.000 16.602,5.429 17.045,6.123 C16.193,6.994 15.668,8.186 15.668,9.500 C15.668,12.168 17.830,14.330 20.498,14.330 C20.883,14.330 21.258,14.283 21.617,14.197 L21.820,16.224 C21.935,17.372 22.444,18.446 23.260,19.262 L23.291,19.293 C23.921,19.923 23.474,21.000 22.584,21.000 L7.412,21.000 C6.521,21.000 6.075,19.923 6.705,19.293 L6.736,19.262 C7.552,18.446 8.061,17.372 8.176,16.224 L8.727,10.702 C8.891,9.071 10.033,7.704 11.609,7.254 L12.088,7.118 C12.350,7.043 12.570,6.861 12.692,6.616 L12.829,6.342 C13.240,5.520 14.081,5.000 15.000,5.000 Z M20.498,6.000 C22.431,6.000 23.998,7.567 23.998,9.500 C23.998,11.339 22.579,12.845 20.777,12.987 C20.762,12.989 20.746,12.989 20.730,12.990 C20.653,12.995 20.576,13.000 20.498,13.000 C19.531,13.000 18.657,12.608 18.023,11.975 C17.944,11.895 17.868,11.813 17.797,11.727 C17.761,11.683 17.727,11.639 17.693,11.594 C17.626,11.504 17.563,11.411 17.505,11.314 C17.212,10.833 17.033,10.276 17.003,9.680 L16.998,9.500 C16.998,9.385 17.004,9.272 17.014,9.160 C17.019,9.111 17.025,9.062 17.032,9.013 C17.034,9.002 17.034,8.991 17.036,8.980 C17.040,8.952 17.046,8.924 17.051,8.896 C17.056,8.868 17.060,8.840 17.065,8.812 C17.070,8.788 17.076,8.765 17.081,8.741 C17.088,8.709 17.094,8.677 17.102,8.646 C17.110,8.615 17.118,8.586 17.127,8.556 C17.133,8.534 17.139,8.512 17.145,8.490 C17.153,8.465 17.161,8.439 17.170,8.414 C17.181,8.379 17.193,8.344 17.206,8.310 C17.213,8.290 17.220,8.271 17.227,8.252 C17.236,8.228 17.246,8.204 17.256,8.181 C17.291,8.094 17.330,8.008 17.372,7.925 C17.379,7.911 17.386,7.896 17.393,7.882 C17.433,7.805 17.476,7.730 17.521,7.657 C17.534,7.637 17.547,7.618 17.559,7.599 C17.608,7.524 17.658,7.452 17.712,7.382 C17.720,7.371 17.729,7.360 17.737,7.349 C18.378,6.528 19.376,6.000 20.498,6.000 Z" fill="currentColor"/></svg></div>
+        <span class="listtitle" style="color:#000000">Notifications and Sounds</span>
+        <span class="grow"></span><svg class="ic" width="12" height="12" viewBox="0 0 24.0 24.0" style="color:#bab9be;"><path d="M13.586,12.000 L9.293,16.293 C8.902,16.683 8.902,17.317 9.293,17.707 C9.683,18.098 10.317,18.098 10.707,17.707 L15.707,12.707 C16.098,12.317 16.098,11.683 15.707,11.293 L10.707,6.293 C10.317,5.902 9.683,5.902 9.293,6.293 C8.902,6.683 8.902,7.317 9.293,7.707 L13.586,12.000 Z M4.000,1.000 L21.000,1.000 L21.000,23.000 L4.000,23.000 Z" fill="currentColor"/></svg>
+        <div class="separator" style="left:58px;right:0;background:#c8c7cc"></div>
+      </div>
+      <div class="row list-row">
+        <div class="tile" style="background:#8e8e93"><svg class="ic" width="18" height="18" viewBox="0 0 30.0 30.0" style="color:#ffffff;"><path d="M15.000,4.170 C18.220,4.170 20.830,6.780 20.830,10.000 L20.830,13.443 C21.669,13.875 22.332,14.591 22.695,15.469 C23.000,16.204 23.000,17.136 23.000,19.000 C23.000,20.864 23.000,21.795 22.695,22.530 C22.289,23.510 21.510,24.289 20.530,24.695 C19.795,25.000 18.863,25.000 17.000,25.000 L13.000,25.000 C11.137,25.000 10.205,25.000 9.470,24.695 C8.490,24.289 7.711,23.510 7.305,22.530 C7.000,21.795 7.000,20.864 7.000,19.000 C7.000,17.136 7.000,16.204 7.305,15.469 C7.668,14.591 8.331,13.875 9.170,13.443 L9.170,10.000 C9.170,6.780 11.780,4.170 15.000,4.170 Z M15.000,5.830 C12.697,5.830 10.830,7.697 10.830,10.000 L10.830,13.037 C11.385,13.000 12.078,13.000 13.000,13.000 L17.000,13.000 C17.922,13.000 18.615,13.000 19.170,13.037 L19.170,10.000 C19.170,7.697 17.303,5.830 15.000,5.830 Z" fill="currentColor"/></svg></div>
+        <span class="listtitle" style="color:#000000">Privacy and Security</span>
+        <span class="grow"></span><svg class="ic" width="12" height="12" viewBox="0 0 24.0 24.0" style="color:#bab9be;"><path d="M13.586,12.000 L9.293,16.293 C8.902,16.683 8.902,17.317 9.293,17.707 C9.683,18.098 10.317,18.098 10.707,17.707 L15.707,12.707 C16.098,12.317 16.098,11.683 15.707,11.293 L10.707,6.293 C10.317,5.902 9.683,5.902 9.293,6.293 C8.902,6.683 8.902,7.317 9.293,7.707 L13.586,12.000 Z M4.000,1.000 L21.000,1.000 L21.000,23.000 L4.000,23.000 Z" fill="currentColor"/></svg>
+        <div class="separator" style="left:58px;right:0;background:#c8c7cc"></div>
+      </div>
+      <div class="row list-row">
+        <div class="tile" style="background:#34c759"><svg class="ic" width="18" height="18" viewBox="0 0 30.0 30.0" style="color:#ffffff;"><path d="M21.785,12.383 C19.987,12.982 17.588,13.330 15.000,13.330 C12.412,13.330 10.013,12.982 8.215,12.383 C7.730,12.221 7.267,12.034 6.845,11.818 C6.479,11.631 6.000,11.882 6.000,12.292 L6.000,15.000 C6.000,16.657 10.029,18.000 15.000,18.000 C19.971,18.000 24.000,16.657 24.000,15.000 L24.000,12.292 C24.000,11.882 23.521,11.631 23.155,11.818 C22.733,12.034 22.270,12.221 21.785,12.383 Z M24.000,18.292 C24.000,17.882 23.521,17.631 23.155,17.818 C22.733,18.034 22.270,18.221 21.785,18.383 C19.987,18.982 17.588,19.330 15.000,19.330 C12.412,19.330 10.013,18.982 8.215,18.383 C7.730,18.221 7.267,18.034 6.845,17.818 C6.479,17.631 6.000,17.882 6.000,18.292 L6.000,21.000 C6.000,22.657 10.029,24.000 15.000,24.000 C19.971,24.000 24.000,22.657 24.000,21.000 L24.000,18.292 Z M15.000,12.000 C19.971,12.000 24.000,10.657 24.000,9.000 C24.000,7.343 19.971,6.000 15.000,6.000 C10.029,6.000 6.000,7.343 6.000,9.000 C6.000,10.657 10.029,12.000 15.000,12.000 Z" fill="currentColor"/></svg></div>
+        <span class="listtitle" style="color:#000000">Data and Storage</span>
+        <span class="grow"></span><svg class="ic" width="12" height="12" viewBox="0 0 24.0 24.0" style="color:#bab9be;"><path d="M13.586,12.000 L9.293,16.293 C8.902,16.683 8.902,17.317 9.293,17.707 C9.683,18.098 10.317,18.098 10.707,17.707 L15.707,12.707 C16.098,12.317 16.098,11.683 15.707,11.293 L10.707,6.293 C10.317,5.902 9.683,5.902 9.293,6.293 C8.902,6.683 8.902,7.317 9.293,7.707 L13.586,12.000 Z M4.000,1.000 L21.000,1.000 L21.000,23.000 L4.000,23.000 Z" fill="currentColor"/></svg>
+        <div class="separator" style="left:58px;right:0;background:#c8c7cc"></div>
+      </div>
+      <div class="row list-row">
+        <div class="tile" style="background:#32ade6"><svg class="ic" width="18" height="18" viewBox="0 0 30.0 30.0" style="color:#ffffff;"><path d="M15.000,5.000 C20.523,5.000 25.000,9.477 25.000,15.000 C25.000,20.523 20.523,25.000 15.000,25.000 C9.477,25.000 5.000,20.523 5.000,15.000 C5.000,9.477 9.477,5.000 15.000,5.000 Z M15.000,23.340 C19.606,23.340 23.340,19.606 23.340,15.000 C23.340,10.394 19.606,6.660 15.000,6.660 L15.000,23.340 Z" fill="currentColor"/></svg></div>
+        <span class="listtitle" style="color:#000000">Appearance</span>
+        <span class="grow"></span><svg class="ic" width="12" height="12" viewBox="0 0 24.0 24.0" style="color:#bab9be;"><path d="M13.586,12.000 L9.293,16.293 C8.902,16.683 8.902,17.317 9.293,17.707 C9.683,18.098 10.317,18.098 10.707,17.707 L15.707,12.707 C16.098,12.317 16.098,11.683 15.707,11.293 L10.707,6.293 C10.317,5.902 9.683,5.902 9.293,6.293 C8.902,6.683 8.902,7.317 9.293,7.707 L13.586,12.000 Z M4.000,1.000 L21.000,1.000 L21.000,23.000 L4.000,23.000 Z" fill="currentColor"/></svg>
+        <div class="separator" style="left:58px;right:0;background:#c8c7cc"></div>
+      </div>
+      <div class="row list-row">
+        <div class="tile" style="background:#ff9f0a"><svg class="ic" width="18" height="18" viewBox="0 0 30.0 30.0" style="color:#ffffff;"><path d="M18.200,9.170 C19.027,9.170 19.697,9.170 20.238,9.214 C20.790,9.259 21.282,9.355 21.739,9.588 C22.460,9.955 23.045,10.541 23.412,11.261 C23.645,11.718 23.741,12.210 23.786,12.762 C23.830,13.304 23.830,13.974 23.830,14.800 L23.830,15.200 C23.830,16.027 23.830,16.697 23.786,17.238 C23.741,17.790 23.645,18.282 23.412,18.739 C23.045,19.460 22.460,20.045 21.739,20.412 C21.282,20.645 20.790,20.741 20.238,20.786 C19.697,20.830 19.027,20.830 18.200,20.830 L9.800,20.830 C8.974,20.830 8.304,20.830 7.762,20.786 C7.210,20.741 6.718,20.645 6.261,20.412 C5.541,20.045 4.955,19.460 4.588,18.739 C4.355,18.282 4.259,17.790 4.214,17.238 C4.170,16.697 4.170,16.027 4.170,15.200 L4.170,14.800 C4.170,13.974 4.170,13.304 4.214,12.762 C4.259,12.210 4.355,11.718 4.588,11.261 C4.955,10.541 5.541,9.955 6.261,9.588 C6.718,9.355 7.210,9.259 7.762,9.214 C8.304,9.170 8.974,9.170 9.800,9.170 L18.200,9.170 Z M9.800,10.830 C8.946,10.830 8.356,10.831 7.898,10.868 C7.449,10.905 7.199,10.973 7.015,11.066 C6.607,11.275 6.275,11.606 6.066,12.015 C5.973,12.199 5.905,12.449 5.868,12.898 C5.831,13.356 5.830,13.946 5.830,14.800 L5.830,15.200 C5.830,16.054 5.831,16.644 5.868,17.103 C5.905,17.551 5.973,17.801 6.066,17.985 C6.275,18.394 6.607,18.726 7.015,18.934 C7.199,19.028 7.449,19.095 7.898,19.132 C8.356,19.169 8.946,19.170 9.800,19.170 L18.200,19.170 C19.054,19.170 19.644,19.169 20.103,19.132 C20.552,19.095 20.801,19.028 20.985,18.934 C21.394,18.726 21.726,18.394 21.934,17.985 C22.028,17.801 22.095,17.551 22.132,17.103 C22.169,16.644 22.170,16.054 22.170,15.200 L22.170,14.800 C22.170,13.946 22.169,13.356 22.132,12.898 C22.095,12.449 22.028,12.199 21.934,12.015 C21.726,11.607 21.394,11.275 20.985,11.066 C20.801,10.973 20.552,10.905 20.103,10.868 C19.644,10.831 19.054,10.830 18.200,10.830 L9.800,10.830 Z M9.400,12.000 C9.960,12.000 10.240,12.000 10.454,12.109 C10.642,12.205 10.795,12.358 10.891,12.546 C11.000,12.760 11.000,13.040 11.000,13.600 L11.000,16.400 C11.000,16.960 11.000,17.240 10.891,17.454 C10.795,17.642 10.642,17.795 10.454,17.891 C10.240,18.000 9.960,18.000 9.400,18.000 L8.600,18.000 C8.040,18.000 7.760,18.000 7.546,17.891 C7.358,17.795 7.205,17.642 7.109,17.454 C7.001,17.240 7.000,16.960 7.000,16.400 L7.000,13.600 C7.000,13.040 7.000,12.760 7.109,12.546 C7.205,12.358 7.358,12.205 7.546,12.109 C7.760,12.000 8.040,12.000 8.600,12.000 L9.400,12.000 Z M24.500,12.500 C25.506,12.924 26.160,13.909 26.160,15.000 C26.160,16.091 25.506,17.077 24.500,17.500 L24.500,12.500 Z" fill="currentColor"/></svg></div>
+        <span class="listtitle" style="color:#000000">Power Saving</span>
+        <span class="grow"></span><span class="detail" style="color:#8e8e93">Off</span><svg class="ic" width="12" height="12" viewBox="0 0 24.0 24.0" style="color:#bab9be;"><path d="M13.586,12.000 L9.293,16.293 C8.902,16.683 8.902,17.317 9.293,17.707 C9.683,18.098 10.317,18.098 10.707,17.707 L15.707,12.707 C16.098,12.317 16.098,11.683 15.707,11.293 L10.707,6.293 C10.317,5.902 9.683,5.902 9.293,6.293 C8.902,6.683 8.902,7.317 9.293,7.707 L13.586,12.000 Z M4.000,1.000 L21.000,1.000 L21.000,23.000 L4.000,23.000 Z" fill="currentColor"/></svg>
+        <div class="separator" style="left:58px;right:0;background:#c8c7cc"></div>
+      </div>
+      <div class="row list-row">
+        <div class="tile" style="background:#af52de"><svg class="ic" width="18" height="18" viewBox="0 0 30.0 30.0" style="color:#ffffff;"><path d="M17.595,19.165 C17.903,19.165 18.138,19.441 18.081,19.743 C17.489,22.873 16.332,25.000 15.000,25.000 C13.668,25.000 12.511,22.873 11.919,19.743 C11.862,19.441 12.097,19.165 12.405,19.165 L17.595,19.165 Z M10.042,19.165 C10.289,19.165 10.498,19.346 10.540,19.590 C10.723,20.665 10.969,21.651 11.270,22.511 C11.381,22.829 11.503,23.138 11.636,23.432 C11.827,23.857 11.435,24.354 11.008,24.168 C8.993,23.290 7.325,21.767 6.262,19.860 C6.084,19.542 6.324,19.165 6.689,19.165 L10.042,19.165 Z M23.311,19.165 C23.676,19.165 23.916,19.542 23.738,19.860 C22.675,21.768 21.006,23.290 18.991,24.168 C18.564,24.354 18.172,23.857 18.364,23.433 C18.497,23.138 18.619,22.829 18.730,22.511 C19.031,21.651 19.277,20.665 19.460,19.590 C19.502,19.346 19.711,19.165 19.958,19.165 L23.311,19.165 Z M9.756,12.165 C10.052,12.165 10.282,12.420 10.259,12.714 C10.201,13.454 10.170,14.219 10.170,15.000 C10.170,15.781 10.201,16.546 10.259,17.286 C10.282,17.580 10.052,17.835 9.756,17.835 L5.784,17.835 C5.562,17.835 5.366,17.689 5.311,17.475 C5.109,16.683 5.000,15.854 5.000,15.000 C5.000,14.146 5.109,13.317 5.311,12.525 C5.366,12.311 5.562,12.165 5.784,12.165 L9.756,12.165 Z M17.905,12.165 C18.162,12.165 18.377,12.359 18.399,12.614 C18.465,13.379 18.500,14.178 18.500,15.000 C18.500,15.822 18.465,16.621 18.399,17.386 C18.377,17.641 18.162,17.835 17.905,17.835 L12.095,17.835 C11.838,17.835 11.623,17.641 11.601,17.386 C11.535,16.621 11.500,15.822 11.500,15.000 C11.500,14.178 11.535,13.379 11.601,12.614 C11.623,12.359 11.838,12.165 12.095,12.165 L17.905,12.165 Z M24.216,12.165 C24.438,12.165 24.634,12.311 24.689,12.525 C24.891,13.317 25.000,14.146 25.000,15.000 C25.000,15.854 24.891,16.683 24.689,17.475 C24.634,17.689 24.438,17.835 24.216,17.835 L20.244,17.835 C19.948,17.835 19.718,17.580 19.741,17.286 C19.799,16.546 19.830,15.781 19.830,15.000 C19.830,14.219 19.799,13.454 19.741,12.714 C19.718,12.420 19.948,12.165 20.244,12.165 L24.216,12.165 Z M11.008,5.831 C11.434,5.645 11.827,6.142 11.636,6.567 C11.503,6.862 11.381,7.171 11.270,7.489 C10.969,8.349 10.723,9.335 10.540,10.410 C10.498,10.654 10.289,10.835 10.042,10.835 L6.689,10.835 C6.324,10.835 6.084,10.458 6.262,10.140 C7.325,8.233 8.993,6.710 11.008,5.831 Z M15.000,5.000 C16.332,5.000 17.489,7.127 18.081,10.257 C18.138,10.559 17.903,10.835 17.595,10.835 L12.405,10.835 C12.097,10.835 11.862,10.559 11.919,10.257 C12.511,7.127 13.668,5.000 15.000,5.000 Z M18.364,6.567 C18.172,6.142 18.565,5.645 18.991,5.831 C21.006,6.709 22.675,8.232 23.738,10.140 C23.916,10.458 23.676,10.835 23.311,10.835 L19.958,10.835 C19.711,10.835 19.502,10.654 19.460,10.410 C19.277,9.335 19.031,8.349 18.730,7.489 C18.619,7.170 18.497,6.862 18.364,6.567 Z" fill="currentColor"/></svg></div>
+        <span class="listtitle" style="color:#000000">Language</span>
+        <span class="grow"></span><span class="detail" style="color:#8e8e93">English</span><svg class="ic" width="12" height="12" viewBox="0 0 24.0 24.0" style="color:#bab9be;"><path d="M13.586,12.000 L9.293,16.293 C8.902,16.683 8.902,17.317 9.293,17.707 C9.683,18.098 10.317,18.098 10.707,17.707 L15.707,12.707 C16.098,12.317 16.098,11.683 15.707,11.293 L10.707,6.293 C10.317,5.902 9.683,5.902 9.293,6.293 C8.902,6.683 8.902,7.317 9.293,7.707 L13.586,12.000 Z M4.000,1.000 L21.000,1.000 L21.000,23.000 L4.000,23.000 Z" fill="currentColor"/></svg>
+        
+      </div></div>
+      <div style="height:32px"></div>
+    </div>
+  </div>
+    <div class="tabbar-outer"><div class="tabbar" style="width:268.00px;background:rgba(255,255,255,0.698);border:0.5px solid rgba(255,255,255,0.600)"><span class="pill" style="left:172.00px;width:92.00px;background:rgba(0,0,0,0.075)"></span>
+        <div class="tabitem" style="left:4.00px;width:92.00px">
+          <svg class="ic" width="30" height="30" viewBox="0 0 30.0 30.0" style="color:#000000;"><path d="M9.674,20.300 C6.132,16.758 3.390,12.391 3.390,8.760 C3.390,7.148 3.923,5.688 5.142,4.507 C5.878,3.784 6.742,3.390 7.541,3.390 C8.227,3.390 8.849,3.669 9.293,4.291 L11.448,7.773 C12.100,8.827 12.037,10.174 11.289,11.162 L9.766,13.175 C9.626,13.315 9.576,13.467 9.576,13.632 C9.576,13.785 9.639,13.950 9.703,14.089 C10.071,14.864 11.175,16.209 12.470,17.504 C13.752,18.799 15.123,19.878 15.872,20.272 C16.012,20.335 16.177,20.399 16.355,20.399 C16.533,20.399 16.698,20.348 16.837,20.208 L18.807,18.695 C19.797,17.935 21.155,17.867 22.216,18.525 L25.772,20.732 C26.394,21.163 26.622,21.747 26.622,22.357 C26.622,23.207 26.140,24.096 25.493,24.782 C24.325,26.038 22.903,26.610 21.240,26.610 C17.609,26.610 13.203,23.829 9.674,20.300 Z" fill="currentColor"/></svg>
+          <span style="color:rgba(0,0,0,0.800);font-weight:500">Calls</span>
+        </div>
+        <div class="tabitem" style="left:88.00px;width:92.00px">
+          <svg class="ic" width="30" height="30" viewBox="0 0 30.0 30.0" style="color:#000000;"><path d="M22.035,6.528 C26.376,7.866 29.500,11.601 29.500,16.000 C29.500,19.150 28.029,21.732 25.525,23.565 C25.205,23.799 24.910,25.102 25.624,26.196 C26.337,27.290 27.227,27.790 26.781,27.977 C26.506,28.092 24.880,28.149 23.707,27.491 C22.029,26.550 21.561,25.614 21.200,25.697 C20.336,25.895 19.431,26.000 18.500,26.000 C16.442,26.000 14.516,25.486 12.869,24.592 C19.191,23.965 24.160,19.046 24.160,13.000 C24.160,10.599 23.376,8.375 22.035,6.528 Z M11.500,3.000 C17.575,3.000 22.500,7.477 22.500,13.000 C22.500,18.523 17.575,23.000 11.500,23.000 C10.569,23.000 9.664,22.895 8.800,22.697 C8.440,22.614 7.971,23.550 6.293,24.491 C5.120,25.149 3.494,25.092 3.219,24.977 C2.773,24.790 3.663,24.290 4.376,23.196 C5.090,22.102 4.795,20.799 4.475,20.565 C1.971,18.732 0.500,16.150 0.500,13.000 C0.500,7.477 5.425,3.000 11.500,3.000 Z" fill="currentColor"/></svg>
+          <span style="color:rgba(0,0,0,0.800);font-weight:500">Chats</span>
+        </div>
+        <div class="tabitem" style="left:172.00px;width:92.00px">
+          <svg class="ic" width="30" height="30" viewBox="0 0 30.0 30.0" style="color:#0088ff;"><path d="M15.000,1.333 C15.552,1.333 16.000,1.781 16.000,2.333 L16.000,3.108 C16.000,3.540 16.280,3.922 16.692,4.052 L17.275,4.236 C17.664,4.317 18.045,4.420 18.417,4.541 L19.009,4.673 C19.431,4.766 19.864,4.575 20.080,4.201 L20.467,3.530 C20.743,3.052 21.355,2.888 21.833,3.164 C22.312,3.440 22.476,4.052 22.199,4.530 L21.812,5.201 C21.596,5.575 21.648,6.046 21.939,6.365 L22.369,6.833 C22.648,7.085 22.914,7.351 23.166,7.630 L23.635,8.061 C23.954,8.352 24.425,8.404 24.799,8.188 L25.470,7.801 C25.948,7.524 26.560,7.688 26.836,8.167 C27.112,8.645 26.948,9.257 26.470,9.533 L25.799,9.920 C25.425,10.136 25.234,10.569 25.327,10.991 L25.461,11.591 C25.583,11.963 25.685,12.344 25.766,12.732 L25.948,13.308 C26.078,13.720 26.460,14.000 26.892,14.000 L27.667,14.000 C28.219,14.000 28.667,14.448 28.667,15.000 C28.667,15.552 28.219,16.000 27.667,16.000 L26.892,16.000 C26.460,16.000 26.078,16.280 25.948,16.692 L25.765,17.270 C25.684,17.657 25.583,18.037 25.462,18.408 L25.327,19.009 C25.234,19.431 25.425,19.864 25.799,20.080 L26.470,20.467 C26.948,20.743 27.112,21.355 26.836,21.833 C26.560,22.312 25.948,22.476 25.470,22.199 L24.799,21.812 C24.425,21.596 23.954,21.648 23.635,21.939 L23.167,22.369 C22.915,22.648 22.649,22.914 22.370,23.166 L21.939,23.635 C21.648,23.954 21.596,24.425 21.812,24.799 L22.199,25.470 C22.476,25.948 22.312,26.560 21.833,26.836 C21.355,27.112 20.743,26.948 20.467,26.470 L20.080,25.799 C19.864,25.425 19.431,25.234 19.009,25.327 L18.408,25.462 C18.037,25.583 17.657,25.684 17.270,25.765 L16.692,25.948 C16.317,26.066 16.052,26.393 16.007,26.776 L16.000,26.892 L16.000,27.667 C16.000,28.219 15.552,28.667 15.000,28.667 C14.487,28.667 14.064,28.281 14.007,27.783 L14.000,27.667 L14.000,26.892 C14.000,26.500 13.769,26.148 13.417,25.990 L13.308,25.948 L12.733,25.766 C12.344,25.685 11.962,25.583 11.590,25.461 L10.991,25.327 C10.569,25.234 10.136,25.425 9.920,25.799 L9.533,26.470 C9.257,26.948 8.645,27.112 8.167,26.836 C7.688,26.560 7.524,25.948 7.801,25.470 L8.188,24.799 C8.404,24.425 8.352,23.954 8.061,23.635 L7.630,23.166 C7.351,22.914 7.085,22.648 6.833,22.369 L6.365,21.939 C6.046,21.648 5.575,21.596 5.201,21.812 L4.530,22.199 C4.052,22.476 3.440,22.312 3.164,21.833 C2.888,21.355 3.052,20.743 3.530,20.467 L4.201,20.080 C4.575,19.864 4.766,19.431 4.673,19.009 L4.541,18.417 C4.420,18.045 4.317,17.664 4.236,17.275 L4.052,16.692 C3.922,16.280 3.540,16.000 3.108,16.000 L2.333,16.000 C1.781,16.000 1.333,15.552 1.333,15.000 C1.333,14.448 1.781,14.000 2.333,14.000 L3.108,14.000 C3.540,14.000 3.922,13.720 4.052,13.308 L4.235,12.726 C4.317,12.337 4.420,11.955 4.541,11.582 L4.673,10.991 C4.766,10.569 4.575,10.136 4.201,9.920 L3.530,9.533 C3.052,9.257 2.888,8.645 3.164,8.167 C3.440,7.688 4.052,7.524 4.530,7.801 L5.201,8.188 C5.575,8.404 6.046,8.352 6.365,8.061 L6.834,7.630 C7.086,7.351 7.351,7.086 7.630,6.834 L8.061,6.365 C8.352,6.046 8.404,5.575 8.188,5.201 L7.801,4.530 C7.524,4.052 7.688,3.440 8.167,3.164 C8.645,2.888 9.257,3.052 9.533,3.530 L9.920,4.201 C10.136,4.575 10.569,4.766 10.991,4.673 L11.582,4.541 C11.955,4.420 12.337,4.317 12.726,4.235 L13.308,4.052 C13.720,3.922 14.000,3.540 14.000,3.108 L14.000,2.333 C14.000,1.781 14.448,1.333 15.000,1.333 Z M15.000,6.000 C10.029,6.000 6.000,10.029 6.000,15.000 C6.000,19.971 10.029,24.000 15.000,24.000 C19.971,24.000 24.000,19.971 24.000,15.000 C24.000,10.029 19.971,6.000 15.000,6.000 Z M21.072,15.830 C21.625,15.830 22.072,16.278 22.072,16.830 C22.072,16.926 22.058,17.022 22.031,17.114 C22.029,17.122 22.026,17.130 22.024,17.138 C21.109,20.149 18.310,22.340 15.000,22.340 C14.477,22.340 13.966,22.285 13.474,22.181 L13.108,22.094 C12.613,21.962 12.319,21.454 12.450,20.959 C12.478,20.856 12.523,20.758 12.584,20.670 L15.635,16.261 C15.822,15.991 16.129,15.830 16.458,15.830 L21.072,15.830 Z M10.989,9.987 C11.044,10.037 11.094,10.094 11.136,10.155 L14.096,14.431 C14.333,14.773 14.333,15.227 14.096,15.569 L11.114,19.876 C10.811,20.315 10.208,20.425 9.769,20.121 L9.686,20.056 L9.610,19.982 C8.400,18.674 7.660,16.923 7.660,15.000 C7.660,13.199 8.309,11.549 9.386,10.272 L9.580,10.050 C9.952,9.644 10.582,9.615 10.989,9.987 Z M15.000,7.660 C18.243,7.660 20.995,9.763 21.966,12.680 L22.043,12.925 C22.194,13.439 21.900,13.978 21.386,14.130 C21.297,14.156 21.204,14.169 21.112,14.169 L16.459,14.169 C16.130,14.169 15.823,14.008 15.636,13.739 L12.521,9.237 C12.254,8.852 12.351,8.324 12.735,8.058 C12.786,8.023 12.841,7.993 12.898,7.970 L12.986,7.940 C13.626,7.758 14.301,7.660 15.000,7.660 Z" fill="currentColor"/></svg>
+          <span style="color:#0088ff;font-weight:600">Settings</span>
+        </div></div></div></div><figcaption>Settings · light</figcaption></figure><figure class="card"><div class="phone">
+  <div class="screen" style="background:#efeff4">
+    <div class="navbar" style="background:rgba(242,242,242,0.902)">
+      <span class="grow"></span><span class="navtitle" style="color:#000000">Calls</span><span class="grow"></span>
+      <span class="navbtn" style="color:#0088ff">New Call</span>
+    </div>
+    <div class="scroll">
+      <div class="section" style="color:#6d6d72">RECENT CALLS</div>
+      
+      <div class="row call-row">
+        <div class="avatar" style="width:40px;height:40px;background:linear-gradient(135deg,#ff516a,#ff885e);font-size:16.8px">A</div>
+        <div class="col">
+          <span class="listtitle" style="color:#000000">Anna Petrova</span>
+          <span class="detail" style="color:#8e8e93">Outgoing · 10:12</span>
+        </div>
+        <span class="grow"></span><svg class="ic" width="20" height="20" viewBox="0 0 40.0 40.0" style="color:#0088ff;"><path d="M15.410,24.565 C12.361,21.514 10.000,17.753 10.000,14.625 C10.000,13.237 10.459,11.979 11.508,10.962 C12.142,10.339 12.885,10.000 13.574,10.000 C14.164,10.000 14.699,10.241 15.082,10.776 L16.938,13.777 C17.499,14.684 17.445,15.842 16.801,16.693 L15.489,18.428 C15.369,18.549 15.325,18.680 15.325,18.822 C15.325,18.953 15.380,19.095 15.434,19.216 C15.751,19.883 16.702,21.042 17.817,22.157 C18.921,23.272 20.101,24.202 20.746,24.541 C20.866,24.596 21.008,24.650 21.161,24.650 C21.314,24.650 21.456,24.607 21.576,24.486 L23.271,23.183 C24.124,22.528 25.294,22.470 26.207,23.037 L29.268,24.937 C29.803,25.309 30.000,25.812 30.000,26.337 C30.000,27.069 29.585,27.835 29.027,28.425 C28.022,29.508 26.798,30.000 25.366,30.000 C22.240,30.000 18.448,27.605 15.410,24.565 Z M5.000,5.000 L35.000,5.000 L35.000,35.000 L5.000,35.000 Z" fill="currentColor"/></svg>
+      </div>
+      <div class="row call-row">
+        <div class="avatar" style="width:40px;height:40px;background:linear-gradient(135deg,#ffa85c,#ffcd6a);font-size:16.8px">I</div>
+        <div class="col">
+          <span class="listtitle" style="color:#ff3b30">iOS Devs</span>
+          <span class="detail" style="color:#8e8e93">Incoming · 09:40</span>
+        </div>
+        <span class="grow"></span><svg class="ic" width="20" height="20" viewBox="0 0 30.0 30.0" style="color:#ff3b30;"><path d="M9.674,20.300 C6.132,16.758 3.390,12.391 3.390,8.760 C3.390,7.148 3.923,5.688 5.142,4.507 C5.878,3.784 6.742,3.390 7.541,3.390 C8.227,3.390 8.849,3.669 9.293,4.291 L11.448,7.773 C12.100,8.827 12.037,10.174 11.289,11.162 L9.766,13.175 C9.626,13.315 9.576,13.467 9.576,13.632 C9.576,13.785 9.639,13.950 9.703,14.089 C10.071,14.864 11.175,16.209 12.470,17.504 C13.752,18.799 15.123,19.878 15.872,20.272 C16.012,20.335 16.177,20.399 16.355,20.399 C16.533,20.399 16.698,20.348 16.837,20.208 L18.807,18.695 C19.797,17.935 21.155,17.867 22.216,18.525 L25.772,20.732 C26.394,21.163 26.622,21.747 26.622,22.357 C26.622,23.207 26.140,24.096 25.493,24.782 C24.325,26.038 22.903,26.610 21.240,26.610 C17.609,26.610 13.203,23.829 9.674,20.300 Z" fill="currentColor"/></svg>
+      </div>
+      <div class="row call-row">
+        <div class="avatar" style="width:40px;height:40px;background:linear-gradient(135deg,#665fff,#82b1ff);font-size:16.8px">P</div>
+        <div class="col">
+          <span class="listtitle" style="color:#000000">Pavel</span>
+          <span class="detail" style="color:#8e8e93">Incoming · Yesterday</span>
+        </div>
+        <span class="grow"></span><svg class="ic" width="20" height="20" viewBox="0 0 40.0 40.0" style="color:#0088ff;"><path d="M15.410,24.565 C12.361,21.514 10.000,17.753 10.000,14.625 C10.000,13.237 10.459,11.979 11.508,10.962 C12.142,10.339 12.885,10.000 13.574,10.000 C14.164,10.000 14.699,10.241 15.082,10.776 L16.938,13.777 C17.499,14.684 17.445,15.842 16.801,16.693 L15.489,18.428 C15.369,18.549 15.325,18.680 15.325,18.822 C15.325,18.953 15.380,19.095 15.434,19.216 C15.751,19.883 16.702,21.042 17.817,22.157 C18.921,23.272 20.101,24.202 20.746,24.541 C20.866,24.596 21.008,24.650 21.161,24.650 C21.314,24.650 21.456,24.607 21.576,24.486 L23.271,23.183 C24.124,22.528 25.294,22.470 26.207,23.037 L29.268,24.937 C29.803,25.309 30.000,25.812 30.000,26.337 C30.000,27.069 29.585,27.835 29.027,28.425 C28.022,29.508 26.798,30.000 25.366,30.000 C22.240,30.000 18.448,27.605 15.410,24.565 Z M5.000,5.000 L35.000,5.000 L35.000,35.000 L5.000,35.000 Z" fill="currentColor"/></svg>
+      </div>
+      <div class="row call-row">
+        <div class="avatar" style="width:40px;height:40px;background:linear-gradient(135deg,#54cb68,#a0de7e);font-size:16.8px">D</div>
+        <div class="col">
+          <span class="listtitle" style="color:#ff3b30">Design Team</span>
+          <span class="detail" style="color:#8e8e93">Outgoing · Yesterday</span>
+        </div>
+        <span class="grow"></span><svg class="ic" width="20" height="20" viewBox="0 0 40.0 40.0" style="color:#ff3b30;"><path d="M15.410,24.565 C12.361,21.514 10.000,17.753 10.000,14.625 C10.000,13.237 10.459,11.979 11.508,10.962 C12.142,10.339 12.885,10.000 13.574,10.000 C14.164,10.000 14.699,10.241 15.082,10.776 L16.938,13.777 C17.499,14.684 17.445,15.842 16.801,16.693 L15.489,18.428 C15.369,18.549 15.325,18.680 15.325,18.822 C15.325,18.953 15.380,19.095 15.434,19.216 C15.751,19.883 16.702,21.042 17.817,22.157 C18.921,23.272 20.101,24.202 20.746,24.541 C20.866,24.596 21.008,24.650 21.161,24.650 C21.314,24.650 21.456,24.607 21.576,24.486 L23.271,23.183 C24.124,22.528 25.294,22.470 26.207,23.037 L29.268,24.937 C29.803,25.309 30.000,25.812 30.000,26.337 C30.000,27.069 29.585,27.835 29.027,28.425 C28.022,29.508 26.798,30.000 25.366,30.000 C22.240,30.000 18.448,27.605 15.410,24.565 Z M5.000,5.000 L35.000,5.000 L35.000,35.000 L5.000,35.000 Z" fill="currentColor"/></svg>
+      </div>
+      <div class="row call-row">
+        <div class="avatar" style="width:40px;height:40px;background:linear-gradient(135deg,#4acccd,#00fcfd);font-size:16.8px">M</div>
+        <div class="col">
+          <span class="listtitle" style="color:#000000">Mike</span>
+          <span class="detail" style="color:#8e8e93">Outgoing · Mon</span>
+        </div>
+        <span class="grow"></span><svg class="ic" width="20" height="20" viewBox="0 0 30.0 30.0" style="color:#0088ff;"><path d="M9.674,20.300 C6.132,16.758 3.390,12.391 3.390,8.760 C3.390,7.148 3.923,5.688 5.142,4.507 C5.878,3.784 6.742,3.390 7.541,3.390 C8.227,3.390 8.849,3.669 9.293,4.291 L11.448,7.773 C12.100,8.827 12.037,10.174 11.289,11.162 L9.766,13.175 C9.626,13.315 9.576,13.467 9.576,13.632 C9.576,13.785 9.639,13.950 9.703,14.089 C10.071,14.864 11.175,16.209 12.470,17.504 C13.752,18.799 15.123,19.878 15.872,20.272 C16.012,20.335 16.177,20.399 16.355,20.399 C16.533,20.399 16.698,20.348 16.837,20.208 L18.807,18.695 C19.797,17.935 21.155,17.867 22.216,18.525 L25.772,20.732 C26.394,21.163 26.622,21.747 26.622,22.357 C26.622,23.207 26.140,24.096 25.493,24.782 C24.325,26.038 22.903,26.610 21.240,26.610 C17.609,26.610 13.203,23.829 9.674,20.300 Z" fill="currentColor"/></svg>
+      </div>
+    </div>
+  </div>
+    <div class="tabbar-outer"><div class="tabbar" style="width:268.00px;background:rgba(255,255,255,0.698);border:0.5px solid rgba(255,255,255,0.600)"><span class="pill" style="left:4.00px;width:92.00px;background:rgba(0,0,0,0.075)"></span>
+        <div class="tabitem" style="left:4.00px;width:92.00px">
+          <svg class="ic" width="30" height="30" viewBox="0 0 30.0 30.0" style="color:#0088ff;"><path d="M9.674,20.300 C6.132,16.758 3.390,12.391 3.390,8.760 C3.390,7.148 3.923,5.688 5.142,4.507 C5.878,3.784 6.742,3.390 7.541,3.390 C8.227,3.390 8.849,3.669 9.293,4.291 L11.448,7.773 C12.100,8.827 12.037,10.174 11.289,11.162 L9.766,13.175 C9.626,13.315 9.576,13.467 9.576,13.632 C9.576,13.785 9.639,13.950 9.703,14.089 C10.071,14.864 11.175,16.209 12.470,17.504 C13.752,18.799 15.123,19.878 15.872,20.272 C16.012,20.335 16.177,20.399 16.355,20.399 C16.533,20.399 16.698,20.348 16.837,20.208 L18.807,18.695 C19.797,17.935 21.155,17.867 22.216,18.525 L25.772,20.732 C26.394,21.163 26.622,21.747 26.622,22.357 C26.622,23.207 26.140,24.096 25.493,24.782 C24.325,26.038 22.903,26.610 21.240,26.610 C17.609,26.610 13.203,23.829 9.674,20.300 Z" fill="currentColor"/></svg>
+          <span style="color:#0088ff;font-weight:600">Calls</span>
+        </div>
+        <div class="tabitem" style="left:88.00px;width:92.00px">
+          <svg class="ic" width="30" height="30" viewBox="0 0 30.0 30.0" style="color:#000000;"><path d="M22.035,6.528 C26.376,7.866 29.500,11.601 29.500,16.000 C29.500,19.150 28.029,21.732 25.525,23.565 C25.205,23.799 24.910,25.102 25.624,26.196 C26.337,27.290 27.227,27.790 26.781,27.977 C26.506,28.092 24.880,28.149 23.707,27.491 C22.029,26.550 21.561,25.614 21.200,25.697 C20.336,25.895 19.431,26.000 18.500,26.000 C16.442,26.000 14.516,25.486 12.869,24.592 C19.191,23.965 24.160,19.046 24.160,13.000 C24.160,10.599 23.376,8.375 22.035,6.528 Z M11.500,3.000 C17.575,3.000 22.500,7.477 22.500,13.000 C22.500,18.523 17.575,23.000 11.500,23.000 C10.569,23.000 9.664,22.895 8.800,22.697 C8.440,22.614 7.971,23.550 6.293,24.491 C5.120,25.149 3.494,25.092 3.219,24.977 C2.773,24.790 3.663,24.290 4.376,23.196 C5.090,22.102 4.795,20.799 4.475,20.565 C1.971,18.732 0.500,16.150 0.500,13.000 C0.500,7.477 5.425,3.000 11.500,3.000 Z" fill="currentColor"/></svg>
+          <span style="color:rgba(0,0,0,0.800);font-weight:500">Chats</span>
+        </div>
+        <div class="tabitem" style="left:172.00px;width:92.00px">
+          <svg class="ic" width="30" height="30" viewBox="0 0 30.0 30.0" style="color:#000000;"><path d="M15.000,1.333 C15.552,1.333 16.000,1.781 16.000,2.333 L16.000,3.108 C16.000,3.540 16.280,3.922 16.692,4.052 L17.275,4.236 C17.664,4.317 18.045,4.420 18.417,4.541 L19.009,4.673 C19.431,4.766 19.864,4.575 20.080,4.201 L20.467,3.530 C20.743,3.052 21.355,2.888 21.833,3.164 C22.312,3.440 22.476,4.052 22.199,4.530 L21.812,5.201 C21.596,5.575 21.648,6.046 21.939,6.365 L22.369,6.833 C22.648,7.085 22.914,7.351 23.166,7.630 L23.635,8.061 C23.954,8.352 24.425,8.404 24.799,8.188 L25.470,7.801 C25.948,7.524 26.560,7.688 26.836,8.167 C27.112,8.645 26.948,9.257 26.470,9.533 L25.799,9.920 C25.425,10.136 25.234,10.569 25.327,10.991 L25.461,11.591 C25.583,11.963 25.685,12.344 25.766,12.732 L25.948,13.308 C26.078,13.720 26.460,14.000 26.892,14.000 L27.667,14.000 C28.219,14.000 28.667,14.448 28.667,15.000 C28.667,15.552 28.219,16.000 27.667,16.000 L26.892,16.000 C26.460,16.000 26.078,16.280 25.948,16.692 L25.765,17.270 C25.684,17.657 25.583,18.037 25.462,18.408 L25.327,19.009 C25.234,19.431 25.425,19.864 25.799,20.080 L26.470,20.467 C26.948,20.743 27.112,21.355 26.836,21.833 C26.560,22.312 25.948,22.476 25.470,22.199 L24.799,21.812 C24.425,21.596 23.954,21.648 23.635,21.939 L23.167,22.369 C22.915,22.648 22.649,22.914 22.370,23.166 L21.939,23.635 C21.648,23.954 21.596,24.425 21.812,24.799 L22.199,25.470 C22.476,25.948 22.312,26.560 21.833,26.836 C21.355,27.112 20.743,26.948 20.467,26.470 L20.080,25.799 C19.864,25.425 19.431,25.234 19.009,25.327 L18.408,25.462 C18.037,25.583 17.657,25.684 17.270,25.765 L16.692,25.948 C16.317,26.066 16.052,26.393 16.007,26.776 L16.000,26.892 L16.000,27.667 C16.000,28.219 15.552,28.667 15.000,28.667 C14.487,28.667 14.064,28.281 14.007,27.783 L14.000,27.667 L14.000,26.892 C14.000,26.500 13.769,26.148 13.417,25.990 L13.308,25.948 L12.733,25.766 C12.344,25.685 11.962,25.583 11.590,25.461 L10.991,25.327 C10.569,25.234 10.136,25.425 9.920,25.799 L9.533,26.470 C9.257,26.948 8.645,27.112 8.167,26.836 C7.688,26.560 7.524,25.948 7.801,25.470 L8.188,24.799 C8.404,24.425 8.352,23.954 8.061,23.635 L7.630,23.166 C7.351,22.914 7.085,22.648 6.833,22.369 L6.365,21.939 C6.046,21.648 5.575,21.596 5.201,21.812 L4.530,22.199 C4.052,22.476 3.440,22.312 3.164,21.833 C2.888,21.355 3.052,20.743 3.530,20.467 L4.201,20.080 C4.575,19.864 4.766,19.431 4.673,19.009 L4.541,18.417 C4.420,18.045 4.317,17.664 4.236,17.275 L4.052,16.692 C3.922,16.280 3.540,16.000 3.108,16.000 L2.333,16.000 C1.781,16.000 1.333,15.552 1.333,15.000 C1.333,14.448 1.781,14.000 2.333,14.000 L3.108,14.000 C3.540,14.000 3.922,13.720 4.052,13.308 L4.235,12.726 C4.317,12.337 4.420,11.955 4.541,11.582 L4.673,10.991 C4.766,10.569 4.575,10.136 4.201,9.920 L3.530,9.533 C3.052,9.257 2.888,8.645 3.164,8.167 C3.440,7.688 4.052,7.524 4.530,7.801 L5.201,8.188 C5.575,8.404 6.046,8.352 6.365,8.061 L6.834,7.630 C7.086,7.351 7.351,7.086 7.630,6.834 L8.061,6.365 C8.352,6.046 8.404,5.575 8.188,5.201 L7.801,4.530 C7.524,4.052 7.688,3.440 8.167,3.164 C8.645,2.888 9.257,3.052 9.533,3.530 L9.920,4.201 C10.136,4.575 10.569,4.766 10.991,4.673 L11.582,4.541 C11.955,4.420 12.337,4.317 12.726,4.235 L13.308,4.052 C13.720,3.922 14.000,3.540 14.000,3.108 L14.000,2.333 C14.000,1.781 14.448,1.333 15.000,1.333 Z M15.000,6.000 C10.029,6.000 6.000,10.029 6.000,15.000 C6.000,19.971 10.029,24.000 15.000,24.000 C19.971,24.000 24.000,19.971 24.000,15.000 C24.000,10.029 19.971,6.000 15.000,6.000 Z M21.072,15.830 C21.625,15.830 22.072,16.278 22.072,16.830 C22.072,16.926 22.058,17.022 22.031,17.114 C22.029,17.122 22.026,17.130 22.024,17.138 C21.109,20.149 18.310,22.340 15.000,22.340 C14.477,22.340 13.966,22.285 13.474,22.181 L13.108,22.094 C12.613,21.962 12.319,21.454 12.450,20.959 C12.478,20.856 12.523,20.758 12.584,20.670 L15.635,16.261 C15.822,15.991 16.129,15.830 16.458,15.830 L21.072,15.830 Z M10.989,9.987 C11.044,10.037 11.094,10.094 11.136,10.155 L14.096,14.431 C14.333,14.773 14.333,15.227 14.096,15.569 L11.114,19.876 C10.811,20.315 10.208,20.425 9.769,20.121 L9.686,20.056 L9.610,19.982 C8.400,18.674 7.660,16.923 7.660,15.000 C7.660,13.199 8.309,11.549 9.386,10.272 L9.580,10.050 C9.952,9.644 10.582,9.615 10.989,9.987 Z M15.000,7.660 C18.243,7.660 20.995,9.763 21.966,12.680 L22.043,12.925 C22.194,13.439 21.900,13.978 21.386,14.130 C21.297,14.156 21.204,14.169 21.112,14.169 L16.459,14.169 C16.130,14.169 15.823,14.008 15.636,13.739 L12.521,9.237 C12.254,8.852 12.351,8.324 12.735,8.058 C12.786,8.023 12.841,7.993 12.898,7.970 L12.986,7.940 C13.626,7.758 14.301,7.660 15.000,7.660 Z" fill="currentColor"/></svg>
+          <span style="color:rgba(0,0,0,0.800);font-weight:500">Settings</span>
+        </div></div></div></div><figcaption>Calls · light</figcaption></figure><figure class="card"><div class="phone">
+  <div class="screen" style="background:#ffffff">
+    <div class="navbar chatnav" style="background:rgba(242,242,242,0.902)">
+      <svg class="ic" width="22" height="22" viewBox="0 0 30.0 30.0" style="color:#0088ff;"><path d="M6.957,21.000 Z M8.293,15.007 C8.293,14.841 8.321,14.691 8.376,14.559 C8.437,14.426 8.531,14.299 8.658,14.177 L17.067,6.050 C17.272,5.846 17.523,5.743 17.822,5.743 C18.021,5.743 18.201,5.793 18.362,5.893 C18.528,5.987 18.658,6.114 18.752,6.274 C18.852,6.435 18.901,6.615 18.901,6.814 C18.901,7.107 18.793,7.365 18.578,7.586 L10.875,15.007 L18.578,22.419 C18.793,22.641 18.901,22.898 18.901,23.191 C18.901,23.396 18.852,23.579 18.752,23.739 C18.658,23.905 18.528,24.035 18.362,24.129 C18.201,24.223 18.021,24.271 17.822,24.271 C17.523,24.271 17.272,24.168 17.067,23.963 L8.658,15.837 C8.531,15.715 8.437,15.588 8.376,15.455 C8.321,15.317 8.293,15.167 8.293,15.007 Z" fill="currentColor"/></svg><span class="navbtn" style="color:#0088ff">Settings</span>
+      <span class="grow"></span><span class="navtitle" style="color:#000000">Contacts</span>
+      <span class="grow"></span><span style="width:76px"></span>
+    </div>
+    <div class="scroll">
+      <div class="section" style="color:#6d6d72">A</div>
+      
+      <div class="row contact-row"><div class="avatar" style="width:40px;height:40px;background:linear-gradient(135deg,#ff516a,#ff885e);font-size:16.8px">A</div><span class="listtitle" style="color:#000000">Alice Smith</span></div>
+      <div class="row contact-row"><div class="avatar" style="width:40px;height:40px;background:linear-gradient(135deg,#ffa85c,#ffcd6a);font-size:16.8px">A</div><span class="listtitle" style="color:#000000">Anna Petrova</span></div>
+      <div class="row contact-row"><div class="avatar" style="width:40px;height:40px;background:linear-gradient(135deg,#665fff,#82b1ff);font-size:16.8px">B</div><span class="listtitle" style="color:#000000">Ben Carter</span></div>
+      <div class="row contact-row"><div class="avatar" style="width:40px;height:40px;background:linear-gradient(135deg,#54cb68,#a0de7e);font-size:16.8px">C</div><span class="listtitle" style="color:#000000">Chris Doyle</span></div>
+      <div class="row contact-row"><div class="avatar" style="width:40px;height:40px;background:linear-gradient(135deg,#4acccd,#00fcfd);font-size:16.8px">D</div><span class="listtitle" style="color:#000000">Daria Ivanova</span></div>
+      <div class="row contact-row"><div class="avatar" style="width:40px;height:40px;background:linear-gradient(135deg,#2a9ef1,#72d5fd);font-size:16.8px">E</div><span class="listtitle" style="color:#000000">Elena Sokolova</span></div>
+      <div class="row contact-row"><div class="avatar" style="width:40px;height:40px;background:linear-gradient(135deg,#d669ed,#e0a2f3);font-size:16.8px">I</div><span class="listtitle" style="color:#000000">Ivan Petrov</span></div>
+      <div class="row contact-row"><div class="avatar" style="width:40px;height:40px;background:linear-gradient(135deg,#ff516a,#ff885e);font-size:16.8px">K</div><span class="listtitle" style="color:#000000">Kate Miller</span></div>
+    </div>
+  </div></div><figcaption>Contacts · light</figcaption></figure></div>
+</body></html>
