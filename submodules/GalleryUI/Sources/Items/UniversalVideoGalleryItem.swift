@@ -1454,7 +1454,8 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
                     disablePlayerControls = true
                     isAnimated = false
                 }
-            } else if let _ = item.content as? SystemVideoContent {
+            } else if let content = item.content as? SystemVideoContent {
+                isAnimated = content.isAnimated
                 self._title.set(.single(item.presentationData.strings.Message_Video))
             } else if let content = item.content as? WebEmbedVideoContent {
                 let type = webEmbedType(content: content.webpageContent)
@@ -1567,6 +1568,11 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
                                 }
                             } else if let content = item.content as? HLSVideoContent {
                                 isAnimated = content.fileReference.media.isAnimated
+                                if let time = item.timecode {
+                                    seek = .timecode(time)
+                                }
+                            } else if let content = item.content as? SystemVideoContent {
+                                isAnimated = content.isAnimated
                                 if let time = item.timecode {
                                     seek = .timecode(time)
                                 }
@@ -1765,7 +1771,7 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
                             case let .buffering(_, whilePlaying, _, display):
                                 displayProgress = display
                                 initialBuffering = !whilePlaying
-                                if item.content is HLSVideoContent && display {
+                                if (item.content is HLSVideoContent || item.content is SystemVideoContent) && display {
                                     initialBuffering = true
                                 }
                                 isPaused = !whilePlaying
@@ -2054,6 +2060,8 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
             self.playbackRate = item.playbackRate()
         } else if let _ = item.content as? WebEmbedVideoContent {
             self.playbackRate = item.playbackRate()
+        } else if let content = item.content as? SystemVideoContent, !content.isAnimated {
+            self.playbackRate = item.playbackRate()
         }
 
         self.playbackRatePromise.set(self.playbackRate ?? 1.0)
@@ -2176,6 +2184,8 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
             return true
         } else if let item = self.item, let _ = item.content as? PlatformVideoContent {
             return true
+        } else if let item = self.item, let _ = item.content as? SystemVideoContent {
+            return true
         }
         return false
     }
@@ -2255,6 +2265,8 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
                         isAnimated = content.fileReference.media.isAnimated
                     } else if let item = self.item, let content = item.content as? HLSVideoContent {
                         isAnimated = content.fileReference.media.isAnimated
+                    } else if let item = self.item, let content = item.content as? SystemVideoContent {
+                        isAnimated = content.isAnimated
                     }
                     
                     self.hideStatusNodeUntilCentrality = false
@@ -2382,6 +2394,11 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
                     if let time = item.timecode {
                         seek = .timecode(time)
                     }
+                } else if let content = item.content as? SystemVideoContent {
+                    isAnimated = content.isAnimated
+                    if let time = item.timecode {
+                        seek = .timecode(time)
+                    }
                 } else if let _ = item.content as? WebEmbedVideoContent {
                     if let time = item.timecode {
                         seek = .timecode(time)
@@ -2444,6 +2461,9 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
                 return .loop
             }
             if !item.isSecret, let content = item.content as? HLSVideoContent, content.duration <= 30 {
+                return .loop
+            }
+            if !item.isSecret, let content = item.content as? SystemVideoContent, content.loopVideo {
                 return .loop
             }
         }

@@ -23,6 +23,7 @@ swift_library(
         "//submodules/PeerAvatarGalleryUI:PeerAvatarGalleryUI",
         "//submodules/MediaResources:MediaResources",
         "//submodules/WebsiteType:WebsiteType",
+        "//submodules/XPostPreview:XPostPreview",
         "//submodules/TelegramUI/Components/Stories/StoryContainerScreen",
     ],
     visibility = [

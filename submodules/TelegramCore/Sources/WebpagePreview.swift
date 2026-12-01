@@ -51,8 +51,12 @@ public func webpagePreviewWithProgress(account: Account, urls: [String], webpage
             if #available(iOS 13.0, macOS 10.15, *) {
                 if let forPeerId, forPeerId.namespace == Namespaces.Peer.SecretChat, let sourceUrl = urls.first, let url = URL(string: sourceUrl) {
                     let localHosts: [String] = [
+                        "x.com",
+                        "www.x.com",
+                        "mobile.x.com",
                         "twitter.com",
                         "www.twitter.com",
+                        "mobile.twitter.com",
                         "instagram.com",
                         "www.instagram.com",
                         "tiktok.com",

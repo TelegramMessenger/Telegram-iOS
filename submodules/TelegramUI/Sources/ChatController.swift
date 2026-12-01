@@ -53,6 +53,7 @@ import LocalizedPeerData
 import PhoneNumberFormat
 import SettingsUI
 import UrlWhitelist
+import XPostPreview
 import TelegramIntents
 import TooltipUI
 import StatisticsUI
@@ -292,6 +293,9 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
     let navigationActionDisposable = MetaDisposable()
     var isRefreshingWalletAvailability = false
     let messageIndexDisposable = MetaDisposable()
+    let xPostResolveDisposable = MetaDisposable()
+    private var skipXVideoOnceMessageId: MessageId?
+    private var xResolvedMessageOverride: Message?
     var networkStateDisposable: Disposable?
 
     let wallpaperReady = Promise<Bool>()
@@ -958,9 +962,12 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
         }
         
         let controllerInteraction = ChatControllerInteraction(openMessage: { [weak self] message, params in
-            guard let self, self.isNodeLoaded, let message = self.chatDisplayNode.historyNode.messageInCurrentHistoryView(message.id)?._asMessage() else {
+            guard let self, self.isNodeLoaded, let historyMessage = self.chatDisplayNode.historyNode.messageInCurrentHistoryView(message.id)?._asMessage() else {
                 return false
             }
+            let resolvedOverride = self.xResolvedMessageOverride
+            self.xResolvedMessageOverride = nil
+            let message = resolvedOverride?.id == historyMessage.id ? resolvedOverride! : historyMessage
             if let request = walletTonConnectRequestRoute(message: EngineMessage(message), accountPeerId: self.context.account.peerId) {
                 guard WalletConfiguration.with(appConfiguration: self.context.currentAppConfiguration.with { $0 }).isAvailable else {
                     self.refreshWalletAvailability(available: { [weak self] in
@@ -1636,6 +1643,44 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                 }
             }
             
+            if self.skipXVideoOnceMessageId == message.id {
+                self.skipXVideoOnceMessageId = nil
+            } else if !self.isFromSuspiciousIncomingPeer(message),
+               let webpage = message.media.first(where: { $0 is TelegramMediaWebpage }) as? TelegramMediaWebpage,
+               case let .Loaded(content) = webpage.content,
+               (content.instantPage == nil || instantPageType(of: content) == .album),
+               (content.embedUrl?.isEmpty ?? true),
+               content.story == nil,
+               content.file?.isVideo != true,
+               let xRef = XPostUrlParser.parse(content.url) {
+                if !displayVoiceMessageDiscardAlert() {
+                    params.progress?.set(.single(false))
+                    return true
+                }
+                let fallbackIsConcealed = !message.text.contains(content.url) && !(message.webpagePreviewAttribute?.isSafe ?? false)
+                self.openXPostVideoOrFallback(message: message, webpage: webpage, content: content, ref: xRef, originalUrl: content.url, mode: mode, progress: params.progress, fallback: { [weak self] in
+                    guard let self, self.isNodeLoaded else { return }
+                    let tryGalleryFirst = (content.instantPage != nil && instantPageType(of: content) == .album) || (content.title == nil && content.text == nil)
+                    if tryGalleryFirst {
+                        self.skipXVideoOnceMessageId = message.id
+                        let opened = self.controllerInteraction?.openMessage(message, params) == true
+                        self.skipXVideoOnceMessageId = nil
+                        if opened { return }
+                    }
+                    self.openUrl(content.url, concealed: fallbackIsConcealed, message: message, allowInlineWebpageResolution: false, progress: nil, skipXVideoResolution: true)
+                })
+                return true
+            }
+
+            let isResolvedXVideo = message.media.contains { m in
+                guard let wp = m as? TelegramMediaWebpage, case let .Loaded(c) = wp.content,
+                      let embedUrl = c.embedUrl, XPostUrlParser.parse(c.url) != nil else { return false }
+                return XPostUrlParser.classifyVideoUrl(embedUrl).isDirectStream
+            }
+            if isResolvedXVideo {
+                standalone = true
+            }
+
             // Reported where the media opens, past the voice-recording prompt and an ad's action: a cancel sends nothing,
             // and the confirm's second call sends the one event. One open per media per viewing: an inline video turned
             // to the landscape viewer is the same viewing. Begun before the open, so the viewer's cover is its own.
@@ -1925,6 +1970,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                         let _ = self?.controllerInteraction?.sendSticker(file, false, false, nil, false, nil, nil, nil, [])
                     } : nil
                 ),
+                gallerySource: isResolvedXVideo ? .standaloneMessage(message, nil) : nil,
                 navigateToMessageContext: { [weak self] message in
                     Task {
                         guard let self else {
@@ -6979,6 +7025,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
 
         self.historyStateDisposable?.dispose()
         self.messageIndexDisposable.dispose()
+        self.xPostResolveDisposable.dispose()
         self.navigationActionDisposable.dispose()
         self.galleryHiddenMesageAndMediaDisposable.dispose()
         self.temporaryHiddenGalleryMediaDisposable.dispose()
@@ -10131,6 +10178,90 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
         }, contentContext: nil, progress: progress, completion: nil)
     }
     
+    private func isFromSuspiciousIncomingPeer(_ message: Message) -> Bool {
+        return ((self.contentData?.state.peerView?.cachedData as? CachedUserData)?.isSuspiciousPeer ?? false)
+            && message.effectivelyIncoming(self.context.account.peerId)
+    }
+
+    private func makeResolvedXVideoMessage(baseMessage: Message, existingWebpage: TelegramMediaWebpage?, existingContent: TelegramMediaWebpageLoadedContent?, post: XPost, selectedVideo: XSelectedVideo, originalUrl: String) -> Message {
+        let embedSize = (selectedVideo.width > 0 && selectedVideo.height > 0)
+            ? PixelDimensions(width: Int32(clamping: selectedVideo.width), height: Int32(clamping: selectedVideo.height))
+            : existingContent?.embedSize
+        let duration: Int? = selectedVideo.durationMillis > 0
+            ? Int((Double(selectedVideo.durationMillis) / 1000.0).rounded())
+            : (selectedVideo.isGif ? 0 : existingContent?.duration)
+        let resolvedContent = TelegramMediaWebpageLoadedContent(
+            url: existingContent?.url ?? originalUrl,
+            displayUrl: existingContent?.displayUrl ?? post.canonicalUrl,
+            hash: existingContent?.hash ?? 0,
+            type: selectedVideo.isGif ? "gif" : "video",
+            websiteName: existingContent?.websiteName ?? "X",
+            title: existingContent?.title ?? (post.authorName.isEmpty ? nil : post.authorName),
+            text: existingContent?.text ?? (post.plainText.isEmpty ? nil : post.plainText),
+            embedUrl: selectedVideo.url,
+            embedType: selectedVideo.isGif ? "gif" : "video",
+            embedSize: embedSize,
+            duration: duration,
+            author: existingContent?.author ?? (post.authorScreenName.isEmpty ? nil : post.authorScreenName),
+            isMediaLargeByDefault: existingContent?.isMediaLargeByDefault ?? true,
+            imageIsVideoCover: existingContent?.image != nil ? true : (existingContent?.imageIsVideoCover ?? false),
+            image: existingContent?.image,
+            file: nil, story: nil,
+            attributes: existingContent?.attributes ?? [],
+            instantPage: nil
+        )
+        let webpageId = existingWebpage?.webpageId ?? MediaId(namespace: Namespaces.Media.LocalWebpage, id: Int64.random(in: Int64.min ... Int64.max))
+        return baseMessage.withUpdatedMedia([TelegramMediaWebpage(webpageId: webpageId, content: .Loaded(resolvedContent))])
+    }
+
+    private func openXPostVideoOrFallback(message: Message, webpage: TelegramMediaWebpage?, content: TelegramMediaWebpageLoadedContent?, ref: XPostReference, originalUrl: String, mode: ChatControllerInteractionOpenMessageMode, progress: Promise<Bool>?, fallback: @escaping @MainActor () -> Void) {
+        let presentVideo: (XPost, XSelectedVideo) -> Void = { [weak self] post, selected in
+            guard let self else { return }
+            let resolvedMessage = self.makeResolvedXVideoMessage(baseMessage: message, existingWebpage: webpage, existingContent: content, post: post, selectedVideo: selected, originalUrl: originalUrl)
+            self.xResolvedMessageOverride = resolvedMessage
+            let _ = self.controllerInteraction?.openMessage(resolvedMessage, OpenMessageParams(mode: mode))
+            self.xResolvedMessageOverride = nil
+        }
+        if let cached = XPostSyndicationClient.shared.cachedPost(for: ref.tweetId) {
+            self.xPostResolveDisposable.set(nil)
+            progress?.set(.single(false))
+            if let sel = XVideoVariantSelector.selectPrimaryVideo(from: cached, mediaIndex: ref.mediaIndex, includeQuoted: true) {
+                presentVideo(cached, sel)
+            } else {
+                fallback()
+            }
+            return
+        }
+        self.xPostResolveDisposable.set(nil)
+        var visibleProgress: Promise<Bool>?
+        if progress == nil {
+            self.chatDisplayNode.historyNode.forEachVisibleMessageItemNode { itemView in
+                if itemView.item?.message.id == message.id { visibleProgress = itemView.makeProgress() }
+            }
+        }
+        let effProgress = progress ?? visibleProgress
+        effProgress?.set(.single(true))
+        let cancelled = Atomic<Bool>(value: false)
+        let lang = self.presentationData.strings.baseLanguageCode
+        let task = Task { @MainActor [weak self] in
+            let post = try? await XPostSyndicationClient.shared.fetch(tweetId: ref.tweetId, lang: lang)
+            guard !cancelled.with({ $0 }), !Task.isCancelled else { return }
+            effProgress?.set(.single(false))
+            guard let self, self.isNodeLoaded else { return }
+            if let post, let sel = XVideoVariantSelector.selectPrimaryVideo(from: post, mediaIndex: ref.mediaIndex, includeQuoted: true) {
+                self.controllerInteraction?.requestMessageUpdate(message.id, false, nil)
+                presentVideo(post, sel)
+            } else {
+                fallback()
+            }
+        }
+        self.xPostResolveDisposable.set(ActionDisposable {
+            let _ = cancelled.swap(true)
+            task.cancel()
+            Queue.mainQueue().async { effProgress?.set(.single(false)) }
+        })
+    }
+
     func openUrl(
         _ url: String,
         concealed: Bool,
@@ -10145,6 +10276,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
         fullUrl: Bool = false,
         alertDisplayUpdated: ((ViewController?) -> Void)? = nil,
         confirmed: (() -> Void)? = nil,
+        skipXVideoResolution: Bool = false,
         commit: @escaping () -> Void = {}
     ) {
         self.commitPurposefulAction()
@@ -10176,6 +10308,22 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
             }
         }
         
+        if !skipXVideoResolution, !forceExternal, !forceConcealed, (allowInlineWebpageResolution || !concealed || skipConcealedAlert),
+           let message, !self.isFromSuspiciousIncomingPeer(message), let xRef = XPostUrlParser.parse(url) {
+            let matchedWebpage = message.media.first(where: { $0 is TelegramMediaWebpage }) as? TelegramMediaWebpage
+            var matchedContent: TelegramMediaWebpageLoadedContent?
+            if case let .Loaded(c) = matchedWebpage?.content, c.url == url { matchedContent = c }
+            let hasNativeMedia = (matchedContent?.embedUrl.map { !$0.isEmpty } ?? false) || (matchedContent?.file?.isVideo == true) || (matchedContent?.story != nil)
+            if !hasNativeMedia {
+                let _ = self.presentVoiceMessageDiscardAlert(action: { [weak self] in
+                    self?.openXPostVideoOrFallback(message: message, webpage: matchedContent != nil ? matchedWebpage : nil, content: matchedContent, ref: xRef, originalUrl: url, mode: .default, progress: progress, fallback: { [weak self] in
+                        self?.openUrl(url, concealed: concealed, forceConcealed: forceConcealed, forceExternal: forceExternal, forceUpdate: forceUpdate, skipUrlAuth: skipUrlAuth, skipConcealedAlert: skipConcealedAlert, message: message, allowInlineWebpageResolution: false, progress: progress, fullUrl: fullUrl, alertDisplayUpdated: alertDisplayUpdated, confirmed: confirmed, skipXVideoResolution: true, commit: commit)
+                    })
+                }, performAction: true)
+                return
+            }
+        }
+
         let _ = self.presentVoiceMessageDiscardAlert(action: { [weak self] in
             guard let self else {
                 return

@@ -36,6 +36,21 @@ import MediaResources
 import UIKitRuntimeUtils
 import ShimmerEffect
 import GlassBackgroundComponent
+import XPostPreview
+
+private func hasXVideoPlayAffordance(_ content: TelegramMediaWebpageLoadedContent) -> Bool {
+    guard let ref = XPostUrlParser.parse(content.url) else {
+        return false
+    }
+    if ref.mediaTypeHint == .video {
+        return true
+    }
+    if let cachedPost = XPostSyndicationClient.shared.cachedPost(for: ref.tweetId),
+       XVideoVariantSelector.selectPrimaryVideo(from: cachedPost, mediaIndex: ref.mediaIndex, includeQuoted: true) != nil {
+        return true
+    }
+    return false
+}
 
 private let statusGlassTintColor = GlassBackgroundView.TintColor(kind: .custom(style: .default, color: UIColor(white: 0.0, alpha: 0.3)))
 
@@ -2728,7 +2743,7 @@ public final class ChatMessageInteractiveMediaNode: ASDisplayNode, GalleryItemTr
                     } else if isSecretMedia {
                         progressRequired = true
                     } else if let webpage = webpage, case let .Loaded(content) = webpage.content {
-                        if content.embedUrl != nil {
+                        if content.embedUrl != nil || hasXVideoPlayAffordance(content) {
                             progressRequired = true
                         } else if let file = content.file, file.isVideo, !file.isAnimated && !file.isVideoSticker {
                             progressRequired = true
@@ -2740,7 +2755,7 @@ public final class ChatMessageInteractiveMediaNode: ASDisplayNode, GalleryItemTr
                     if let webpage = webpage, let automaticDownload = self.automaticDownload, case .full = automaticDownload, case let .Loaded(content) = webpage.content {
                         if content.type == "telegram_background" {
                             progressRequired = true
-                        } else if content.embedUrl != nil {
+                        } else if content.embedUrl != nil || hasXVideoPlayAffordance(content) {
                             progressRequired = true
                         } else if let file = content.file, file.isVideo, !file.isAnimated {
                             progressRequired = true
@@ -3014,7 +3029,7 @@ public final class ChatMessageInteractiveMediaNode: ASDisplayNode, GalleryItemTr
                             state = .none
                         }
                     } else if let webpage = webpage, case let .Loaded(content) = webpage.content {
-                        if content.embedUrl != nil {
+                        if content.embedUrl != nil || hasXVideoPlayAffordance(content) {
                             state = .play(messageTheme.mediaOverlayControlColors.foregroundColor)
                         } else if let file = content.file, file.isVideo, !file.isAnimated {
                             state = .play(messageTheme.mediaOverlayControlColors.foregroundColor)
