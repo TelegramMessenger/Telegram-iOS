@@ -24,6 +24,7 @@ import GalleryUI
 import TextFormat
 import UrlWhitelist
 import TextSelectionNode
+import XPostPreview
 
 final class BrowserInstantPageContent: UIView, BrowserContent, UIScrollViewDelegate {
     private let context: AccountContext
@@ -194,9 +195,17 @@ final class BrowserInstantPageContent: UIView, BrowserContent, UIScrollViewDeleg
         }
         self.scrollNode.view.addGestureRecognizer(recognizer)
         
-        if case let .Loaded(content) = webPage.content, let scheme = URL(string: content.url)?.scheme?.lowercased(), scheme == "http" || scheme == "https" {
+        var isLocalSyntheticWebpage = false
+        if webPage.webpageId.namespace == 0 && webPage.webpageId.id == 0, case let .Loaded(content) = webPage.content {
+            isLocalSyntheticWebpage = XPostUrlParser.isXStatusUrl(content.url)
+        }
+        if !isLocalSyntheticWebpage, case let .Loaded(content) = webPage.content, let scheme = URL(string: content.url)?.scheme?.lowercased(), scheme == "http" || scheme == "https" {
             self.webpageDisposable = (actualizedWebpage(account: context.account, webpage: webPage) |> deliverOnMainQueue).start(next: { [weak self] result in
                 guard let self else {
+                    return
+                }
+                if case let .Loaded(updatedContent) = result.content, updatedContent.instantPage == nil,
+                   let current = self.webPage, current.instantPage != nil {
                     return
                 }
                 self.updateWebPage(result, anchor: self.initialAnchor)
@@ -1465,6 +1474,34 @@ final class BrowserInstantPageContent: UIView, BrowserContent, UIScrollViewDeleg
         self.loadProgress.set(0.02)
     
         self.loadWebpageDisposable.set(nil)
+        if let xRef = XPostUrlParser.parse(baseUrl) {
+            if let cachedPost = XPostSyndicationClient.shared.cachedPost(for: xRef.tweetId) {
+                self.loadProgress.set(1.0)
+                let builtWebPage = XInstantPageBuilder.build(post: cachedPost, originalUrl: baseUrl)
+                self.pushContent(.instantPage(webPage: builtWebPage, anchor: anchor, sourceLocation: self.sourceLocation, preloadedResources: nil), nil)
+                return
+            }
+            let targetUrl = baseUrl
+            let targetAnchor = anchor
+            let lang = self.presentationData.strings.baseLanguageCode
+            let task = Task { @MainActor [weak self] in
+                let post = try? await XPostSyndicationClient.shared.fetch(tweetId: xRef.tweetId, lang: lang)
+                guard !Task.isCancelled, let self else {
+                    return
+                }
+                self.loadProgress.set(1.0)
+                if let post {
+                    let builtWebPage = XInstantPageBuilder.build(post: post, originalUrl: targetUrl)
+                    self.pushContent(.instantPage(webPage: builtWebPage, anchor: targetAnchor, sourceLocation: self.sourceLocation, preloadedResources: nil), nil)
+                } else {
+                    self.pushContent(.webPage(url: targetUrl), nil)
+                }
+            }
+            self.resolveUrlDisposable.set(ActionDisposable {
+                task.cancel()
+            })
+            return
+        }
         self.resolveUrlDisposable.set((self.context.sharedContext.resolveUrl(context: self.context, peerId: nil, url: baseUrl, skipUrlAuth: true)
         |> deliverOnMainQueue).start(next: { [weak self] result in
             if let strongSelf = self {

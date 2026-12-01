@@ -13,6 +13,7 @@ import TelegramUniversalVideoContent
 import OpenInExternalAppUI
 import UrlWhitelist
 import ContextUI
+import XPostPreview
 
 public struct InstantPageGalleryEntryLocation: Equatable {
     public let position: Int32
@@ -127,8 +128,79 @@ public struct InstantPageGalleryEntry: Equatable {
                 return InstantImageGalleryItem(context: context, presentationData: presentationData, itemId: self.index, userLocation: userLocation, imageReference: .webPage(webPage: WebpageReference(webPage), media: image), caption: caption, credit: credit, location: self.location, openUrl: openUrl, openUrlOptions: openUrlOptions, getPreloadedResource: getPreloadedResource, captureProtected: captureProtected)
             }
         } else if case let .webpage(embedWebpage) = self.media.media, case let .Loaded(webpageContent) = embedWebpage.content {
-            if webpageContent.url.hasSuffix(".m3u8") {
-                let content = PlatformVideoContent(id: .instantPage(embedWebpage.webpageId, embedWebpage.webpageId), userLocation: userLocation, content: .url(webpageContent.url), streamVideo: true, loopVideo: false)
+            let directVideoUrl: String?
+            if let embedUrl = webpageContent.embedUrl, XPostUrlParser.classifyVideoUrl(embedUrl).isDirectStream {
+                directVideoUrl = embedUrl
+            } else if XPostUrlParser.classifyVideoUrl(webpageContent.url).isDirectStream {
+                directVideoUrl = webpageContent.url
+            } else {
+                directVideoUrl = nil
+            }
+
+            let cachedVideo: XSelectedVideo?
+            if let xRef = XPostUrlParser.parse(webpageContent.url) ?? webpageContent.embedUrl.flatMap(XPostUrlParser.parse),
+               let cachedPost = XPostSyndicationClient.shared.cachedPost(for: xRef.tweetId) {
+                cachedVideo = XVideoVariantSelector.selectPrimaryVideo(from: cachedPost, mediaIndex: xRef.mediaIndex, includeQuoted: true)
+            } else {
+                cachedVideo = nil
+            }
+
+            if let streamUrl = directVideoUrl ?? cachedVideo?.url {
+                var imageReference: ImageMediaReference?
+                var externalCoverUrl: String?
+                if let image = webpageContent.image {
+                    if let largest = largestImageRepresentation(image.representations), let externalResource = largest.resource as? InstantPageExternalMediaResource {
+                        externalCoverUrl = externalResource.url
+                    } else {
+                        imageReference = .webPage(webPage: WebpageReference(embedWebpage), media: image)
+                    }
+                }
+                if externalCoverUrl == nil && imageReference == nil {
+                    externalCoverUrl = cachedVideo?.posterUrl
+                }
+
+                let isGif = webpageContent.type == "gif"
+                    || webpageContent.embedType == "gif"
+                    || (cachedVideo?.isLooping ?? false)
+                    || streamUrl.lowercased().contains("/tweet_video/")
+                let isMuted = isGif || (cachedVideo?.isMuted ?? false)
+
+                let fallbackUrl: String?
+                if let hlsUrl = cachedVideo?.fallbackHlsUrl, hlsUrl != streamUrl {
+                    fallbackUrl = hlsUrl
+                } else {
+                    fallbackUrl = nil
+                }
+
+                let dimensions: CGSize
+                if let selected = cachedVideo, selected.width > 0, selected.height > 0 {
+                    dimensions = CGSize(width: CGFloat(selected.width), height: CGFloat(selected.height))
+                } else if let embedSize = webpageContent.embedSize, embedSize.width > 0, embedSize.height > 0 {
+                    dimensions = embedSize.cgSize
+                } else {
+                    dimensions = CGSize(width: 640.0, height: 640.0)
+                }
+
+                let duration: Double
+                if let rawDuration = webpageContent.duration, rawDuration > 0 {
+                    duration = Double(rawDuration)
+                } else if let selected = cachedVideo, selected.durationMillis > 0 {
+                    duration = Double(selected.durationMillis) / 1000.0
+                } else {
+                    duration = 0.0
+                }
+
+                let content = SystemVideoContent(
+                    userLocation: userLocation,
+                    url: streamUrl,
+                    imageReference: imageReference,
+                    externalCoverUrl: externalCoverUrl,
+                    fallbackUrl: fallbackUrl,
+                    dimensions: dimensions,
+                    duration: duration,
+                    loopVideo: isGif,
+                    initiallyMuted: isMuted
+                )
                 return UniversalVideoGalleryItem(context: context, presentationData: presentationData, content: content, originData: nil, indexData: nil, contentInfo: .webPage(webPage, embedWebpage, { makeArguments, navigationController, present in
                     let gallery = InstantPageGalleryController(context: context, userLocation: userLocation, webPage: webPage, entries: [self], centralIndex: 0, captureProtected: captureProtected, replaceRootController: { [weak navigationController] controller, ready in
                         if let navigationController = navigationController {
@@ -138,7 +210,7 @@ public struct InstantPageGalleryEntry: Equatable {
                     present(gallery, InstantPageGalleryControllerPresentationArguments(transitionArguments: { entry -> GalleryTransitionArguments? in
                         return makeArguments()
                     }))
-                }), caption: NSAttributedString(string: ""), fromPlayingVideo: fromPlayingVideo, landscape: landscape, playbackRate: { nil }, performAction: { _ in }, openActionOptions: { _, _ in }, storeMediaPlaybackState: { _, _, _ in }, present: { _, _ in })
+                }), caption: caption, credit: credit, fromPlayingVideo: fromPlayingVideo, landscape: landscape, playbackRate: { nil }, performAction: { _ in }, openActionOptions: { _, _ in }, storeMediaPlaybackState: { _, _, _ in }, present: { _, _ in })
             } else {
                 if let content = WebEmbedVideoContent(userLocation: userLocation, webPage: embedWebpage, webpageContent: webpageContent, openUrl: { url in
                     

@@ -19,6 +19,7 @@ import TranslateUI
 import UrlWhitelist
 import ContextUI
 import AppBundle
+import XPostPreview
 
 private func tagsForMessage(_ message: Message) -> MessageTags? {
     //TODO:rewrite to take all media (effectiveMedia returns all rich-text media; we stop at the first)
@@ -113,6 +114,10 @@ func mediaForMessage(message: Message, mediaSubject: GalleryMediaSubject? = nil)
             switch webpage.content {
                 case let .Loaded(content):
                     if let embedUrl = content.embedUrl, !embedUrl.isEmpty {
+                        return [(webpage, nil)]
+                    } else if let xRef = XPostUrlParser.parse(content.url),
+                              let cachedPost = XPostSyndicationClient.shared.cachedPost(for: xRef.tweetId),
+                              XVideoVariantSelector.selectPrimaryVideo(from: cachedPost, mediaIndex: xRef.mediaIndex, includeQuoted: true) != nil {
                         return [(webpage, nil)]
                     } else if var file = content.file {
                         if content.imageIsVideoCover, let image = content.image {
@@ -505,12 +510,86 @@ public func galleryItemForEntry(
         case .instagram where webpageContent.file != nil && webpageContent.image != nil && webpageContent.file!.isVideo:
             content = NativeVideoContent(id: .message(message.stableId, webpageContent.file?.id ?? webpage.webpageId), userLocation: .peer(message.id.peerId), fileReference: .message(message: MessageReference(message), media: webpageContent.file!), imageReference: webpageContent.image.flatMap({ ImageMediaReference.message(message: MessageReference(message), media: $0) }), streamVideo: .conservative, enableSound: true, captureProtected: message.isCopyProtected() || message.containsSecretMedia || peerIsCopyProtected, storeAfterDownload: nil)
         default:
-            if let embedUrl = webpageContent.embedUrl, let image = webpageContent.image {
-                if let file = webpageContent.file, file.isVideo {
-                    content = NativeVideoContent(id: .message(message.stableId, file.fileId), userLocation: .peer(message.id.peerId), fileReference: .message(message: MessageReference(message), media: file), imageReference: mediaImage.flatMap({ ImageMediaReference.message(message: MessageReference(message), media: $0) }), streamVideo: .conservative, loopVideo: loopVideos, tempFilePath: tempFilePath, captureProtected: message.isCopyProtected() || message.containsSecretMedia || peerIsCopyProtected, storeAfterDownload: generateStoreAfterDownload?(message, file))
-                } else if URL(string: embedUrl)?.pathExtension == "mp4" {
-                    content = SystemVideoContent(userLocation: .peer(message.id.peerId), url: embedUrl, imageReference: .webPage(webPage: WebpageReference(webpage), media: image), dimensions: webpageContent.embedSize?.cgSize ?? CGSize(width: 640.0, height: 640.0), duration: webpageContent.duration.flatMap(Double.init) ?? 0.0)
+            let imageReference: ImageMediaReference? = webpageContent.image.map {
+                .webPage(webPage: WebpageReference(webpage), media: $0)
+            }
+            let cachedVideo: XSelectedVideo?
+            if let xRef = XPostUrlParser.parse(webpageContent.url),
+               let cachedPost = XPostSyndicationClient.shared.cachedPost(for: xRef.tweetId) {
+                cachedVideo = XVideoVariantSelector.selectPrimaryVideo(from: cachedPost, mediaIndex: xRef.mediaIndex, includeQuoted: true)
+            } else {
+                cachedVideo = nil
+            }
+            if let _ = webpageContent.embedUrl, let _ = webpageContent.image, let file = webpageContent.file, file.isVideo {
+                content = NativeVideoContent(id: .message(message.stableId, file.fileId), userLocation: .peer(message.id.peerId), fileReference: .message(message: MessageReference(message), media: file), imageReference: mediaImage.flatMap({ ImageMediaReference.message(message: MessageReference(message), media: $0) }), streamVideo: .conservative, loopVideo: loopVideos, tempFilePath: tempFilePath, captureProtected: message.isCopyProtected() || message.containsSecretMedia || peerIsCopyProtected, storeAfterDownload: generateStoreAfterDownload?(message, file))
+            } else if let embedUrl = webpageContent.embedUrl, XPostUrlParser.classifyVideoUrl(embedUrl).isDirectStream {
+                let isGif = webpageContent.type == "gif"
+                    || webpageContent.embedType == "gif"
+                    || (cachedVideo?.isLooping ?? false)
+                    || embedUrl.lowercased().contains("/tweet_video/")
+                let isMuted = isGif || (cachedVideo?.isMuted ?? false)
+                let fallbackUrl: String?
+                if let hlsUrl = cachedVideo?.fallbackHlsUrl, hlsUrl != embedUrl {
+                    fallbackUrl = hlsUrl
+                } else {
+                    fallbackUrl = nil
                 }
+                let externalCoverUrl: String? = (imageReference == nil) ? cachedVideo?.posterUrl : nil
+                let dimensions: CGSize
+                if let embedSize = webpageContent.embedSize, embedSize.width > 0, embedSize.height > 0 {
+                    dimensions = embedSize.cgSize
+                } else if let selected = cachedVideo, selected.width > 0, selected.height > 0 {
+                    dimensions = CGSize(width: CGFloat(selected.width), height: CGFloat(selected.height))
+                } else {
+                    dimensions = CGSize(width: 640.0, height: 640.0)
+                }
+                let duration: Double
+                if let rawDuration = webpageContent.duration, rawDuration > 0 {
+                    duration = Double(rawDuration)
+                } else if let selected = cachedVideo, selected.durationMillis > 0 {
+                    duration = Double(selected.durationMillis) / 1000.0
+                } else {
+                    duration = 0.0
+                }
+                content = SystemVideoContent(
+                    userLocation: .peer(message.id.peerId),
+                    url: embedUrl,
+                    imageReference: imageReference,
+                    externalCoverUrl: externalCoverUrl,
+                    fallbackUrl: fallbackUrl,
+                    dimensions: dimensions,
+                    duration: duration,
+                    loopVideo: isGif,
+                    initiallyMuted: isMuted
+                )
+            } else if let selectedVideo = cachedVideo {
+                let fallbackUrl: String?
+                if let hlsUrl = selectedVideo.fallbackHlsUrl, hlsUrl != selectedVideo.url {
+                    fallbackUrl = hlsUrl
+                } else {
+                    fallbackUrl = nil
+                }
+                let externalCoverUrl: String? = (imageReference == nil) ? selectedVideo.posterUrl : nil
+                let dimensions: CGSize
+                if selectedVideo.width > 0 && selectedVideo.height > 0 {
+                    dimensions = CGSize(width: CGFloat(selectedVideo.width), height: CGFloat(selectedVideo.height))
+                } else if let embedSize = webpageContent.embedSize, embedSize.width > 0, embedSize.height > 0 {
+                    dimensions = embedSize.cgSize
+                } else {
+                    dimensions = CGSize(width: 640.0, height: 640.0)
+                }
+                let duration: Double = selectedVideo.durationMillis > 0 ? Double(selectedVideo.durationMillis) / 1000.0 : 0.0
+                content = SystemVideoContent(
+                    userLocation: .peer(message.id.peerId),
+                    url: selectedVideo.url,
+                    imageReference: imageReference,
+                    externalCoverUrl: externalCoverUrl,
+                    fallbackUrl: fallbackUrl,
+                    dimensions: dimensions,
+                    duration: duration,
+                    loopVideo: selectedVideo.isLooping,
+                    initiallyMuted: selectedVideo.isMuted
+                )
             }
             if content == nil, let webEmbedContent = WebEmbedVideoContent(userLocation: .peer(message.id.peerId), webPage: webpage, webpageContent: webpageContent, forcedTimestamp: timecode.flatMap(Int.init), openUrl: { url in
                 performAction(.url(url: url.absoluteString, concealed: false, forceExternal: false, dismiss: true))
