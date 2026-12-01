@@ -63,6 +63,7 @@ swift_library(
         "//submodules/UIKitRuntimeUtils",
         "//submodules/TelegramUI/Components/AuthConfirmationScreen",
         "//submodules/WalletContext",
+        "//submodules/XPostPreview:XPostPreview",
     ],
     visibility = [
         "//visibility:public",

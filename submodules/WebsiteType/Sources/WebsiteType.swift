@@ -29,7 +29,7 @@ public func instantPageType(of webpage: TelegramMediaWebpageLoadedContent) -> In
     }
     
     switch websiteType(of: webpage.websiteName) {
-        case .instagram, .twitter:
+        case .instagram:
             return .album
         default:
             return .generic
