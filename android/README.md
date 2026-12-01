@@ -1,7 +1,7 @@
 # TGIOS → Android
 
 A **Kotlin + Jetpack Compose** port of the Telegram iOS app in this repository: chats, calls,
-chat, contacts and settings. The design is not re-invented — every colour, radius, font size
+chat, contacts and settings. The design is not re-invented - every colour, radius, font size
 and inset is read out of the Swift sources, and the icons are the iOS vector assets themselves.
 
 ```
@@ -41,7 +41,7 @@ android/
 
 Tab bar, navigation and list glyphs are vector PDFs in the iOS asset catalogue. `tools/extract_icons.py`
 parses each PDF's content stream, keeps the filled paths (dropping the clip rectangles) and writes
-`TelegramIcons.kt`, 37 icons whose viewport is the PDF's own `MediaBox` — so drawing them at
+`TelegramIcons.kt`, 37 icons whose viewport is the PDF's own `MediaBox` - so drawing them at
 `spec.size` reproduces the artwork exactly. Re-run it if the assets change. `Chat List/PeerPinnedIcon`
 ships only as a raster, so its outline is traced in the generator.
 
@@ -61,7 +61,7 @@ Needs JDK 17 and Android SDK Platform 34. In Android Studio, just open the `andr
 
 ### Windows
 
-Run the setup script once — it finds the SDK, checks that platform 34 and the build tools are
+Run the setup script once - it finds the SDK, checks that platform 34 and the build tools are
 installed, and writes `local.properties` in the encoding Gradle expects:
 
 ```powershell
@@ -70,16 +70,31 @@ cd C:\TGIOS\android
 .\gradlew.bat :app:assembleDebug
 ```
 
-In PowerShell you must prefix the wrapper with `.\` (the shell does not run commands from the
-current directory otherwise), and never create `local.properties` with `echo ... > file`:
-PowerShell 5.1 writes UTF-16, which Gradle cannot read. If the SDK lives somewhere unusual,
-pass it: `-SdkPath "D:\android-sdk"`.
+Two PowerShell traps this avoids:
+
+* `gradlew.bat` needs the `.\` prefix: PowerShell does not run commands from the current
+  directory otherwise.
+* Never create `local.properties` with `echo ... > file`. PowerShell 5.1 writes UTF-16 and
+  Gradle cannot read it. Java also reads `.properties` files as ISO-8859-1, so a non-ASCII
+  user name in the SDK path has to be written as `\uXXXX` escapes - which is what the script
+  does, leaving the file pure ASCII.
+
+If the SDK lives somewhere unusual, pass it: `-SdkPath "D:\android-sdk"`.
+
+To see what Gradle is reading:
+
+```powershell
+Get-Content -Encoding Byte C:\TGIOS\android\local.properties | Select-Object -First 8
+```
+
+A file that starts with `255 254` is UTF-16 and must be rewritten; `115 100 107` (`sdk`) is
+correct.
 
 ## Design check
 
 `preview/index.html` is generated **from the Kotlin sources**: `tools/generate_preview.py` parses
 the palettes in `TelegramTheme.kt`, the path data in `TelegramIcons.kt` and the rows in
-`DemoData.kt`, and draws seven screens — chats (day/night), chat (day/night), settings, calls and
+`DemoData.kt`, and draws seven screens - chats (day/night), chat (day/night), settings, calls and
 contacts. The tab bar in it uses the same layout function as the app. Regenerate after a change:
 
 ```bash
@@ -90,7 +105,7 @@ python3 tools/generate_preview.py && open preview/index.html
 
 - every Kotlin and Gradle file parses (tree-sitter) with no syntax errors;
 - every `palette.*` field read exists in both palettes, and every `TelegramIcons.*` name exists;
-- `TabBarLayout` reproduces UIKit's recorded frames (`TabBarItemsLayoutTests.swift`) exactly —
+- `TabBarLayout` reproduces UIKit's recorded frames (`TabBarItemsLayoutTests.swift`) exactly -
   the same seven cases run as JUnit tests in `app/src/test`.
 
 **Not yet verified:** no Android build has been run (no JDK/SDK in the authoring environment),

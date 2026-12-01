@@ -10,4 +10,4 @@ captures
 .cxx
 
 # Generated / large, not source: the release archive of the whole tree (~162 MB).
-android/preview/*.zip
+preview/*.zip
