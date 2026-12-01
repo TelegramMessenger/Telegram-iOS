@@ -77,7 +77,7 @@ class MessageBubbleShape(
             val tail = Path().apply {
                 moveTo(arcStartX, h)
                 lineTo(tipX, h)
-                quadraticBezierTo(
+                quadraticTo(
                     outer + direction * tailColumn * 0.4f,
                     h - radius * 0.6f,
                     outer,

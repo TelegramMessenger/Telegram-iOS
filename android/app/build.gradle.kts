@@ -26,6 +26,15 @@ android {
         }
     }
 
+    // A readable APK name instead of `app-debug.apk`; the file lands in
+    // app/build/outputs/apk/<buildType>/ either way.
+    applicationVariants.all {
+        outputs.all {
+            val output = this as com.android.build.gradle.internal.api.BaseVariantOutputImpl
+            output.outputFileName = "TGIOS-$name.apk"
+        }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
