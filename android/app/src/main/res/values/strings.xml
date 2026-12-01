@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Only what the platform needs (the launcher label and the like). All UI copy lives in
+  `strings/Strings.kt`, taken verbatim from Telegram/Telegram-iOS/en.lproj/Localizable.strings,
+  because the screens are drawn from the iOS strings rather than from resources.
+-->
+<resources>
+    <string name="app_name">Telegram</string>
+</resources>

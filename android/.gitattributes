@@ -1,0 +1,5 @@
+# Batch files must keep CRLF endings on Windows.
+*.bat text eol=crlf
+*.cmd text eol=crlf
+gradlew text eol=lf
+*.ps1 text eol=crlf
