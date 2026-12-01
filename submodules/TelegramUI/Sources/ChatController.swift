@@ -3821,6 +3821,43 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                     strongSelf.chatDisplayNode.dismissInput()
                     if let controller = strongSelf.context.sharedContext.makeInstantPageController(context: strongSelf.context, message: message, sourcePeerType: associatedData?.automaticDownloadPeerType) {
                         navigationController.pushViewController(controller)
+                    } else if let webpage = message.media.first(where: { $0 is TelegramMediaWebpage }) as? TelegramMediaWebpage,
+                              case let .Loaded(content) = webpage.content,
+                              let xRef = XPostUrlParser.parse(content.url) {
+                        let sourceLocation = InstantPageSourceLocation(userLocation: .peer(message.id.peerId), peerType: associatedData?.automaticDownloadPeerType ?? .channel)
+                        let originalUrl = content.url
+                        let fallbackToBrowser: @MainActor () -> Void = { [weak strongSelf] in
+                            guard let strongSelf else { return }
+                            strongSelf.openUrl(originalUrl, concealed: false, forceExternal: false, forceUpdate: false, allowInlineWebpageResolution: false)
+                        }
+                        if let cachedPost = XPostSyndicationClient.shared.cachedPost(for: xRef.tweetId) {
+                            strongSelf.xPostResolveDisposable.set(nil)
+                            let builtWebPage = XInstantPageBuilder.build(post: cachedPost, originalUrl: originalUrl)
+                            let controller = strongSelf.context.sharedContext.makeInstantPageController(context: strongSelf.context, webPage: builtWebPage, anchor: nil, sourceLocation: sourceLocation)
+                            navigationController.pushViewController(controller)
+                        } else {
+                            strongSelf.xPostResolveDisposable.set(nil)
+                            let cancelled = Atomic<Bool>(value: false)
+                            let lang = strongSelf.presentationData.strings.baseLanguageCode
+                            let task = Task { @MainActor [weak strongSelf, weak navigationController] in
+                                let post = try? await XPostSyndicationClient.shared.fetch(tweetId: xRef.tweetId, lang: lang)
+                                if cancelled.with({ $0 }) || Task.isCancelled {
+                                    return
+                                }
+                                guard let strongSelf else { return }
+                                if let post, let navigationController {
+                                    let builtWebPage = XInstantPageBuilder.build(post: post, originalUrl: originalUrl)
+                                    let controller = strongSelf.context.sharedContext.makeInstantPageController(context: strongSelf.context, webPage: builtWebPage, anchor: nil, sourceLocation: sourceLocation)
+                                    navigationController.pushViewController(controller)
+                                } else {
+                                    fallbackToBrowser()
+                                }
+                            }
+                            strongSelf.xPostResolveDisposable.set(ActionDisposable {
+                                let _ = cancelled.swap(true)
+                                task.cancel()
+                            })
+                        }
                     }
                     if case .overlay = strongSelf.presentationInterfaceState.mode {
                         strongSelf.chatDisplayNode.dismissAsOverlay()

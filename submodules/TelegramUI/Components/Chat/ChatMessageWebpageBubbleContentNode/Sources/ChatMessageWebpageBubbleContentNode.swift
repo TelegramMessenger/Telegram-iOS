@@ -458,6 +458,9 @@ public final class ChatMessageWebpageBubbleContentNode: ChatMessageBubbleContent
                         default:
                             break
                     }
+                } else if XPostUrlParser.isXStatusUrl(webpage.url) {
+                    actionIcon = .instant
+                    actionTitle = item.presentationData.strings.Conversation_InstantPagePreview
                 } else if let type = webpage.type {
                     switch type {
                         case "photo":
@@ -778,11 +781,13 @@ public final class ChatMessageWebpageBubbleContentNode: ChatMessageBubbleContent
             if let webPage = self.webPage, case let .Loaded(content) = webPage.content {
                 if content.instantPage != nil {
                     switch websiteType(of: content.websiteName) {
-                        case .instagram, .twitter:
+                        case .instagram:
                             return ChatMessageBubbleContentTapAction(content: .none)
                         default:
                             return ChatMessageBubbleContentTapAction(content: .instantPage)
                     }
+                } else if XPostUrlParser.isXStatusUrl(content.url) {
+                    return ChatMessageBubbleContentTapAction(content: .instantPage)
                 } else if content.type == "telegram_background" {
                     return ChatMessageBubbleContentTapAction(content: .wallpaper)
                 } else if content.type == "telegram_theme" {
