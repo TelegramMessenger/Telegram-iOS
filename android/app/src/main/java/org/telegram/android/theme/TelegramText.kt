@@ -14,12 +14,12 @@ import androidx.compose.ui.unit.sp
  */
 object TelegramText {
     val navTitle = TextStyle(fontSize = 17.sp, fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Default)
-    val navButton = TextStyle(fontSize = 17.sp, fontWeight = FontWeight.Regular, fontFamily = FontFamily.Default)
+    val navButton = TextStyle(fontSize = 17.sp, fontWeight = FontWeight.Normal, fontFamily = FontFamily.Default)
     val navButtonBold = TextStyle(fontSize = 17.sp, fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Default)
 
     val chatTitle = TextStyle(fontSize = 16.sp, fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Default)
-    val chatMessage = TextStyle(fontSize = 15.sp, fontWeight = FontWeight.Regular, fontFamily = FontFamily.Default)
-    val chatDate = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.Regular, fontFamily = FontFamily.Default)
+    val chatMessage = TextStyle(fontSize = 15.sp, fontWeight = FontWeight.Normal, fontFamily = FontFamily.Default)
+    val chatDate = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.Normal, fontFamily = FontFamily.Default)
     val badge = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Default)
     val tabTitle = TextStyle(fontSize = 10.sp, fontWeight = FontWeight.Medium, fontFamily = FontFamily.Default)
     /**
@@ -28,14 +28,14 @@ object TelegramText {
      */
     val tabBadge = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.Medium, fontFamily = FontFamily.Default)
 
-    val listTitle = TextStyle(fontSize = 17.sp, fontWeight = FontWeight.Regular, fontFamily = FontFamily.Default)
-    val listDetail = TextStyle(fontSize = 15.sp, fontWeight = FontWeight.Regular, fontFamily = FontFamily.Default)
-    val listSectionHeader = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.Regular, fontFamily = FontFamily.Default)
+    val listTitle = TextStyle(fontSize = 17.sp, fontWeight = FontWeight.Normal, fontFamily = FontFamily.Default)
+    val listDetail = TextStyle(fontSize = 15.sp, fontWeight = FontWeight.Normal, fontFamily = FontFamily.Default)
+    val listSectionHeader = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.Normal, fontFamily = FontFamily.Default)
 
-    val bubbleText = TextStyle(fontSize = 17.sp, fontWeight = FontWeight.Regular, fontFamily = FontFamily.Default)
-    val bubbleDate = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.Regular, fontFamily = FontFamily.Default)
+    val bubbleText = TextStyle(fontSize = 17.sp, fontWeight = FontWeight.Normal, fontFamily = FontFamily.Default)
+    val bubbleDate = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.Normal, fontFamily = FontFamily.Default)
     val bubbleAuthor = TextStyle(fontSize = 15.sp, fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Default)
-    val serviceText = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.Regular, fontFamily = FontFamily.Default)
-    val inputText = TextStyle(fontSize = 17.sp, fontWeight = FontWeight.Regular, fontFamily = FontFamily.Default)
-    val subtitle = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.Regular, fontFamily = FontFamily.Default)
+    val serviceText = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.Normal, fontFamily = FontFamily.Default)
+    val inputText = TextStyle(fontSize = 17.sp, fontWeight = FontWeight.Normal, fontFamily = FontFamily.Default)
+    val subtitle = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.Normal, fontFamily = FontFamily.Default)
 }

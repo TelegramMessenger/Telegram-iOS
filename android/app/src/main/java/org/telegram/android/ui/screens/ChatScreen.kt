@@ -37,6 +37,7 @@ import org.telegram.android.data.ChatItem
 import org.telegram.android.data.ChatKind
 import org.telegram.android.data.Message
 import org.telegram.android.strings.Strings
+import org.telegram.android.ui.components.MessageBubbleShape
 import org.telegram.android.theme.TelegramText
 import org.telegram.android.theme.TelegramTheme
 import org.telegram.android.theme.avatarGradientColors
