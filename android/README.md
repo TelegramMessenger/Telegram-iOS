@@ -1,4 +1,4 @@
-# TGIOS → Android
+# TGIOS -> Android
 
 A **Kotlin + Jetpack Compose** port of the Telegram iOS app in this repository: chats, calls,
 chat, contacts and settings. The design is not re-invented - every colour, radius, font size
@@ -6,19 +6,19 @@ and inset is read out of the Swift sources, and the icons are the iOS vector ass
 
 ```
 android/
-├── app/src/main/java/org/telegram/android/
-│   ├── MainActivity.kt              edge-to-edge activity, system bar styles per theme
-│   ├── theme/                       TelegramColors (day + dark), TelegramTheme, TelegramText
-│   ├── ui/icons/                    TelegramIcon (ImageVector from PDF paths) + TelegramIcons
-│   ├── ui/navigation/               TabBar + TabBarLayout (iOS 27 floating capsule)
-│   ├── ui/components/               Avatar, badges, grouped sections, MessageBubbleShape
-│   ├── ui/screens/                  ChatList, Chat, CallList, Contacts, Settings
-│   └── data/DemoData.kt             sample content so each screen can be inspected
-├── app/src/test/                    TabBarLayoutTest, mirroring the iOS layout tests
-├── tools/extract_icons.py           iOS PDF assets → TelegramIcons.kt
-├── tools/make_launcher_icon.py      iOS app icon → mipmap PNGs
-├── tools/generate_preview.py        renders preview/index.html straight from the Kotlin
-└── preview/index.html               the design check (open it in a browser)
+|-- app/src/main/java/org/telegram/android/
+|   |-- MainActivity.kt              edge-to-edge activity, system bar styles per theme
+|   |-- theme/                       TelegramColors (day + dark), TelegramTheme, TelegramText
+|   |-- ui/icons/                    TelegramIcon (ImageVector from PDF paths) + TelegramIcons
+|   |-- ui/navigation/               TabBar + TabBarLayout (iOS 27 floating capsule)
+|   |-- ui/components/               Avatar, badges, grouped sections, MessageBubbleShape
+|   |-- ui/screens/                  ChatList, Chat, CallList, Contacts, Settings
+|   \-- data/DemoData.kt             sample content so each screen can be inspected
+|-- app/src/test/                    TabBarLayoutTest, mirroring the iOS layout tests
+|-- tools/extract_icons.py           iOS PDF assets -> TelegramIcons.kt
+|-- tools/make_launcher_icon.py      iOS app icon -> mipmap PNGs
+|-- tools/generate_preview.py        renders preview/index.html straight from the Kotlin
+\-- preview/index.html               the design check (open it in a browser)
 ```
 
 ## Where the design comes from
@@ -26,14 +26,14 @@ android/
 | iOS source | What the port takes from it |
 | --- | --- |
 | `submodules/TelegramPresentationData/Sources/DefaultDayPresentationTheme.swift` | the whole day palette |
-| `submodules/TelegramPresentationData/Sources/DefaultDarkPresentationTheme.swift` | the whole dark palette, including the outgoing bubble gradient `0x61BCF9 → 0x0088FF` |
+| `submodules/TelegramPresentationData/Sources/DefaultDarkPresentationTheme.swift` | the whole dark palette, including the outgoing bubble gradient `0x61BCF9 -> 0x0088FF` |
 | `.../Resources/PresentationResourcesSettings.swift` | the 30 pt gradient tiles in Settings |
 | `submodules/TelegramUI/Components/TabBarLayout/Sources/TabBarItemsLayout.swift` | the iOS 27 tab bar's item frames |
 | `submodules/TelegramUI/Components/TabBarComponent/Sources/TabBarComponent.swift` | 62 pt capsule, icon 20 pt below its top, 10 pt title 7 pt above its bottom, badge 5 pt into the icon |
 | `submodules/TelegramUI/Components/GlassBackgroundComponent/Sources/GlassBackgroundComponent.swift` | the capsule's fill and hairline |
 | `submodules/LiquidLens/Sources/LiquidLensView.swift` | the selection pill (black 7.5% on day, white 10% at night) |
 | `submodules/ChatListUI/Sources/Node/ChatListItem.swift` | 76 pt rows, 60 pt avatar at a 16 pt edge, 16/15/14 pt text, separator at 100 pt |
-| `submodules/TelegramPresentationData/Sources/ChatMessageBubbleImages.swift` | the bubble outline: 16 pt main radius, 8 pt merged radius, the 6×8.5 pt tail |
+| `submodules/TelegramPresentationData/Sources/ChatMessageBubbleImages.swift` | the bubble outline: 16 pt main radius, 8 pt merged radius, the 6x8.5 pt tail |
 | `submodules/TelegramUI/Components/Chat/ChatMessageItemCommon/Sources/ChatMessageItemCommon.swift` | bubble insets 6/11, 3 pt edge inset, 2 pt spacing |
 | `submodules/TelegramUI/Images.xcassets/**/*.pdf` | the icon geometry |
 
