@@ -29,6 +29,7 @@ swift_library(
         "//submodules/TelegramUI/Components/Chat/ChatMessageAttachedContentNode",
         "//submodules/TelegramUI/Components/Chat/ChatHistoryEntry",
         "//submodules/TelegramUI/Components/ChatControllerInteraction",
+        "//submodules/XPostPreview:XPostPreview",
     ],
     visibility = [
         "//visibility:public",

@@ -18,6 +18,21 @@ import WallpaperPreviewMedia
 import ChatMessageInteractiveMediaNode
 import ChatMessageAttachedContentNode
 import ChatControllerInteraction
+import XPostPreview
+
+private func hasXVideoPlayAffordance(_ content: TelegramMediaWebpageLoadedContent) -> Bool {
+    guard let ref = XPostUrlParser.parse(content.url) else {
+        return false
+    }
+    if ref.mediaTypeHint == .video {
+        return true
+    }
+    if let cachedPost = XPostSyndicationClient.shared.cachedPost(for: ref.tweetId),
+       XVideoVariantSelector.selectPrimaryVideo(from: cachedPost, mediaIndex: ref.mediaIndex, includeQuoted: true) != nil {
+        return true
+    }
+    return false
+}
 
 private let titleFont: UIFont = Font.semibold(15.0)
 
@@ -40,11 +55,19 @@ public final class ChatMessageWebpageBubbleContentNode: ChatMessageBubbleContent
         self.addSubnode(self.contentNode)
         self.contentNode.openMedia = { [weak self] mode in
             if let strongSelf = self, let item = strongSelf.item {
+                var isXStatusVideoCandidate = false
                 if let webPage = strongSelf.webPage, case let .Loaded(content) = webPage.content {
+                    if strongSelf.isFromSuspiciousSender(item) && XPostUrlParser.isXStatusUrl(content.url) {
+                        return
+                    }
+                    let hasNativeVideo = (content.embedUrl.map { !$0.isEmpty } ?? false) || (content.file?.isVideo == true)
+                    let canResolveXVideo = !hasNativeVideo && content.story == nil && !strongSelf.isFromSuspiciousSender(item) && XPostUrlParser.isXStatusUrl(content.url)
                     if let _ = content.instantPage {
                         if instantPageType(of: content) != .album {
                             item.controllerInteraction.openInstantPage(item.message, item.associatedData)
                             return
+                        } else if canResolveXVideo {
+                            isXStatusVideoCandidate = true
                         }
                     } else if content.type == "telegram_background" {
                         item.controllerInteraction.openWallpaper(item.message)
@@ -52,6 +75,8 @@ public final class ChatMessageWebpageBubbleContentNode: ChatMessageBubbleContent
                     } else if content.type == "telegram_theme" {
                         item.controllerInteraction.openTheme(item.message)
                         return
+                    } else if canResolveXVideo {
+                        isXStatusVideoCandidate = true
                     } else {
                         if content.embedUrl == nil && (content.title != nil || content.text != nil) && content.story == nil {
                             var shouldOpenUrl = true
@@ -93,7 +118,9 @@ public final class ChatMessageWebpageBubbleContentNode: ChatMessageBubbleContent
                 if let adAttribute = item.message.adAttribute, adAttribute.hasContentMedia {
                     openChatMessageMode = .automaticPlayback
                 }
-                if !item.controllerInteraction.openMessage(item.message, OpenMessageParams(mode: openChatMessageMode)) {
+                let xProgress = isXStatusVideoCandidate ? strongSelf.contentNode.makeProgress() : nil
+                if !item.controllerInteraction.openMessage(item.message, OpenMessageParams(mode: openChatMessageMode, progress: xProgress)) {
+                    xProgress?.set(.single(false))
                     if !strongSelf.isFromSuspiciousSender(item), let webPage = strongSelf.webPage, case let .Loaded(content) = webPage.content {
                         var isConcealed = true
                         if item.message.text.contains(content.url) {
@@ -560,7 +587,8 @@ public final class ChatMessageWebpageBubbleContentNode: ChatMessageBubbleContent
                     }
                 }
                 
-                if defaultWebpageImageSizeIsSmall(webpage: webpage) {
+                let isSuspiciousIncoming = item.associatedData.isSuspiciousPeer && item.message.effectivelyIncoming(item.context.account.peerId)
+                if defaultWebpageImageSizeIsSmall(webpage: webpage) && (isSuspiciousIncoming || !hasXVideoPlayAffordance(webpage)) {
                     mediaAndFlags?.1.insert(.preferMediaInline)
                 }
                 

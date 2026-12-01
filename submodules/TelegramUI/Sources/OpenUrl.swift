@@ -17,6 +17,7 @@ import UrlWhitelist
 import OpenUserGeneratedUrl
 import DebugSettingsUI
 import MessageWidget
+import XPostPreview
 
 public struct ParsedSecureIdUrl {
     public let peerId: EnginePeer.Id
@@ -410,7 +411,7 @@ private func openCheckedExternalUrl(context: AccountContext, urlContext: OpenURL
                 return
             }
         }
-        if host == "twitter.com" || host == "mobile.twitter.com" {
+        if (host == "twitter.com" || host == "mobile.twitter.com") && !XPostUrlParser.isXStatusUrl(parsedUrl.absoluteString) {
             if context.sharedContext.applicationBindings.canOpenUrl("twitter://status") {
                 context.sharedContext.applicationBindings.openUrl(url)
                 return
@@ -1084,7 +1085,7 @@ private func openCheckedExternalUrl(context: AccountContext, urlContext: OpenURL
                     navigationController: navigationController,
                     handleInternalUrl: handleInternalUrl
                 )
-            } else if isTelegraPhLink(parsedUrl.absoluteString) {
+            } else if isTelegraPhLink(parsedUrl.absoluteString) || XPostUrlParser.isXStatusUrl(parsedUrl.absoluteString) {
                 continueHandling()
             } else {
                 context.sharedContext.applicationBindings.openUniversalUrl(url, TelegramApplicationOpenUrlCompletion(completion: { success in
