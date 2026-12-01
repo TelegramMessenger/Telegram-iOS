@@ -57,8 +57,23 @@ cd android
 ./gradlew :app:installDebug       # install on a device
 ```
 
-Needs JDK 17 and Android SDK 34 (`ANDROID_HOME` or `local.properties`). In Android Studio,
-just open the `android` folder.
+Needs JDK 17 and Android SDK Platform 34. In Android Studio, just open the `android` folder.
+
+### Windows
+
+Run the setup script once — it finds the SDK, checks that platform 34 and the build tools are
+installed, and writes `local.properties` in the encoding Gradle expects:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File C:\TGIOS\android\setup-sdk.ps1
+cd C:\TGIOS\android
+.\gradlew.bat :app:assembleDebug
+```
+
+In PowerShell you must prefix the wrapper with `.\` (the shell does not run commands from the
+current directory otherwise), and never create `local.properties` with `echo ... > file`:
+PowerShell 5.1 writes UTF-16, which Gradle cannot read. If the SDK lives somewhere unusual,
+pass it: `-SdkPath "D:\android-sdk"`.
 
 ## Design check
 
