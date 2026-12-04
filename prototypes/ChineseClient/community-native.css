@@ -1,0 +1,69 @@
+.nc-page { display: grid; align-content: start; gap: 13px; }
+.nc-page .panel { margin: 0; }
+.nc-page .section-title { margin: 2px 0 7px; }
+.nc-page .actions { margin: 0; }
+.nc-page .field { margin: 0; }
+.nc-page .list-row { min-height: 52px; }
+.nc-page .field textarea {
+  width: 100%;
+  min-height: 88px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--ink);
+  resize: vertical;
+}
+.nc-chips { white-space: nowrap; }
+.nc-folder-tool { border: 1px dashed var(--line); color: var(--blue); }
+.nc-footer { padding-top: 5px; }
+.nc-footer .primary { width: 100%; }
+.nc-check,
+.nc-static-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 44px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line);
+}
+.nc-check { cursor: pointer; }
+.nc-check:last-child,
+.nc-static-row:last-child { border-bottom: 0; }
+.nc-check > span { min-width: 0; }
+.nc-check strong,
+.nc-static-row span { font-size: 14px; font-weight: 650; overflow-wrap: anywhere; }
+.nc-check small,
+.nc-static-row small { display: block; margin-top: 3px; color: var(--muted); font-size: 11px; }
+.nc-check input { width: 18px; height: 18px; accent-color: var(--blue); }
+.nc-note,
+.nc-success {
+  margin: 0;
+  padding: 10px 1px;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.nc-success { color: var(--blue); font-weight: 700; }
+.nc-invite { margin: 0; padding-bottom: 8px; }
+.nc-invite-card {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  text-align: center;
+  padding: 22px 12px;
+  border-radius: 15px;
+  background: var(--soft);
+}
+.nc-invite-card .row-icon { width: 48px; height: 48px; }
+.nc-invite-card h2 { font-size: 19px; margin: 0; }
+.nc-invite-card p { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; margin: 0; }
+.nc-request { padding: 12px 0; border-bottom: 1px solid var(--line); }
+.nc-request:last-child { border-bottom: 0; }
+.nc-request strong { font-size: 14px; }
+.nc-request p { color: var(--muted); font-size: 12px; margin: 4px 0 9px; overflow-wrap: anywhere; }
+.nc-post-view { padding: 15px; border-radius: 15px; background: var(--soft); }
+.nc-post-view strong { font-size: 13px; color: var(--blue); }
+.nc-post-view p { font-size: 15px; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.55; margin: 7px 0 0; }

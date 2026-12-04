@@ -1,0 +1,3 @@
+.pe-header .pe-identity{flex:1;min-width:0}.pe-header h2,.pe-header p{overflow-wrap:anywhere}.pe-header .pe-profile-bio{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.pe-panel h2{font-size:14px}.pe-avatar-card{display:grid;justify-items:center;padding:13px 13px 9px}.pe-avatar-card .actions{margin:9px 0 0}.pe-file-label{cursor:pointer;white-space:nowrap}.pe-file-label:focus-visible{outline:2px solid var(--blue);outline-offset:3px}
+.pe-birthday{display:grid;grid-template-columns:1fr 1fr 1.25fr;gap:8px}.pe-birthday .field{min-width:0}.pe-card-bio{white-space:pre-wrap;overflow-wrap:anywhere}.pe-phone-links{margin-top:12px!important}.pe-page .actions{margin-bottom:8px}
