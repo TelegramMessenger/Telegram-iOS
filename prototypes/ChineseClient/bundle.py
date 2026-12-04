@@ -4,6 +4,7 @@ import base64
 import mimetypes
 from pathlib import Path
 import re
+from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 
 ROOT = Path(__file__).resolve().parent
@@ -36,7 +37,12 @@ def main():
     document = re.sub(script_tag + r"\n?", "", document)
     credits = (ROOT / "assets/SOURCES.md").read_text(encoding="utf-8").replace("--", "—")
     document = document.replace("</body>", f"<!-- Media credits\n{credits}\n-->\n" + "\n".join(scripts) + "\n</body>")
-    (ROOT / "Telegram-UI-Review.html").write_text(document, encoding="utf-8")
+    html = ROOT / "Telegram-UI-Review.html"
+    html.write_text(document, encoding="utf-8")
+    # Keep ZIP metadata stable across builds with identical source.
+    member = ZipInfo(html.name, date_time=(1980, 1, 1, 0, 0, 0))
+    with ZipFile(ROOT / "Telegram-UI-Review.zip", mode="w") as archive:
+        archive.writestr(member, html.read_bytes(), compress_type=ZIP_DEFLATED, compresslevel=9)
 
 
 if __name__ == "__main__":

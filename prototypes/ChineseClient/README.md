@@ -4,9 +4,13 @@ DAPPWEB LIMITED 拟运营的第三方 iOS 客户端。以当前 Telegram iOS 代
 
 ## 打开原型
 
-下载 [Telegram-UI-Review.html](Telegram-UI-Review.html) 后用浏览器离线打开。桌面端通过右侧「交互路径」进入各场景。手机端从消息页右上角的四格按钮进入。原型使用本地示例数据，刷新后保留浏览器内的演示状态。
+1. [下载离线原型 ZIP](https://raw.githubusercontent.com/dappweb/Telegram-iOS/design/zh-cn-telegram-prototype/prototypes/ChineseClient/Telegram-UI-Review.zip)。
+2. 解压后，用 Chrome、Edge 或 Safari 打开其中的 `Telegram-UI-Review.html`。
+3. 桌面端通过右侧「交互路径」进入各场景。手机端从消息页右上角的四格按钮进入。
 
-开发预览可从本目录执行 `python3 -m http.server 4173 --bind 127.0.0.1` 后打开本地端口。修改 HTML、CSS、JavaScript 或示例素材后，运行 `python3 bundle.py` 重新生成单文件。
+GitHub 的文件页用于查看和下载源码。直接点开 HTML 或 Raw 可能只显示源码。若浏览器或工作区限制打开本地文件，在本目录启动下方的 HTTP 预览，访问 `/Telegram-UI-Review.html`。原型使用本地示例数据，刷新后保留浏览器内的演示状态。
+
+开发预览可从本目录执行 `python3 -m http.server 4173 --bind 127.0.0.1` 后打开本地端口。修改 HTML、CSS、JavaScript 或示例素材后，运行 `python3 bundle.py` 重新生成单文件和 ZIP。
 
 ## 设计与实现分工
 
