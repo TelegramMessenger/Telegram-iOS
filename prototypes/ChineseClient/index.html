@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#f0f4fb">
+<title>Telegram · 中文交互原型</title>
+<link rel="stylesheet" href="prototype.css">
+<link rel="stylesheet" href="wallet-mini.css">
+<link rel="stylesheet" href="discover.css">
+<script defer src="discover.js"></script>
+<script defer src="wallet-mini.js"></script>
+<link rel="stylesheet" href="extras.css">
+<script defer src="extras.js"></script>
+<link rel="stylesheet" href="assistant.css">
+<script defer src="assistant.js"></script>
+<script defer src="delegation.js"></script>
+<link rel="stylesheet" href="business.css">
+<script defer src="business.js"></script>
+<link rel="stylesheet" href="profile.css">
+<script defer src="vendor/qrcode.js"></script>
+<script defer src="profile.js"></script>
+<link rel="stylesheet" href="account-native.css">
+<script defer src="account-native.js"></script>
+<link rel="stylesheet" href="community-native.css">
+<script defer src="community-native.js"></script>
+<link rel="stylesheet" href="messages-native.css">
+<script defer src="messages-native.js"></script>
+<link rel="stylesheet" href="calls-native.css">
+<script defer src="calls-native.js"></script>
+<link rel="stylesheet" href="bot-native.css">
+<script defer src="bot-native.js"></script>
+<script defer src="prototype.js"></script>
+</head>
+<body>
+<div class="workbench">
+  <aside id="sidebar" class="sidebar" aria-label="原型导航"></aside>
+  <main class="stage" aria-label="可交互手机原型">
+    <div class="device">
+      <div class="statusbar" aria-hidden="true"><span>9:41</span><span class="island"></span><span id="status-icons"></span></div>
+      <div class="viewport"><div id="content" class="content"></div><nav id="tabs" class="tabs" aria-label="主导航"></nav></div>
+      <div id="overlay"></div>
+      <div id="notice" role="status" class="toast"></div>
+    </div>
+  </main>
+  <aside id="review" class="review" aria-label="评审流程"></aside>
+</div>
+<div class="sr-only" id="announcer" aria-live="polite"></div>
+</body>
+</html>
