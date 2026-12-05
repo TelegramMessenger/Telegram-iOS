@@ -6,7 +6,15 @@ import CoreVideo
 import DeviceModel
 import Camera
 
-let roundVideoCaptureFrameRate: Double = 30.0
+let roundVideoCaptureFrameRate: Double = 60.0
+let fallbackRoundVideoCaptureFrameRate: Double = 30.0
+
+func roundVideoCaptureFrameRate(for format: AVCaptureDevice.Format) -> Double {
+    if format.videoSupportedFrameRateRanges.contains(where: { $0.minFrameRate <= roundVideoCaptureFrameRate && $0.maxFrameRate >= roundVideoCaptureFrameRate }) {
+        return roundVideoCaptureFrameRate
+    }
+    return fallbackRoundVideoCaptureFrameRate
+}
 
 enum RoundVideoCaptureProfile: Int, CaseIterable {
     // Budget tiers: rear uses 16:9, front uses 4:3 to retain its field of view.
@@ -44,13 +52,20 @@ private func selectRoundVideoCaptureFormat(
         guard let profile = candidate.profile, profile.rawValue >= maximumProfile.rawValue else {
             return false
         }
+        let supportsPreferredFrameRate = candidate.frameRateRanges.contains(where: { $0.contains(roundVideoCaptureFrameRate) })
+        let supportsFallbackFrameRate = candidate.frameRateRanges.contains(where: { $0.contains(fallbackRoundVideoCaptureFrameRate) })
         return candidate.isNV12
             && (!requiresMultiCam || candidate.supportsMultiCam)
-            && candidate.frameRateRanges.contains(where: { $0.contains(roundVideoCaptureFrameRate) })
+            && (supportsPreferredFrameRate || supportsFallbackFrameRate)
     }
     return eligible.min { lhsIndex, rhsIndex in
         let lhs = candidates[lhsIndex]
         let rhs = candidates[rhsIndex]
+        let lhsSupportsPreferredFrameRate = lhs.frameRateRanges.contains(where: { $0.contains(roundVideoCaptureFrameRate) })
+        let rhsSupportsPreferredFrameRate = rhs.frameRateRanges.contains(where: { $0.contains(roundVideoCaptureFrameRate) })
+        if lhsSupportsPreferredFrameRate != rhsSupportsPreferredFrameRate {
+            return lhsSupportsPreferredFrameRate
+        }
         if preferStabilization, lhs.supportsStandardStabilization != rhs.supportsStandardStabilization {
             return lhs.supportsStandardStabilization
         }
