@@ -9,7 +9,7 @@ import Camera
 let roundVideoCaptureFrameRate: Double = 60.0
 let fallbackRoundVideoCaptureFrameRate: Double = 30.0
 
-func roundVideoCaptureFrameRate(for format: AVCaptureDevice.Format) -> Double {
+func selectedRoundVideoCaptureFrameRate(for format: AVCaptureDevice.Format) -> Double {
     if format.videoSupportedFrameRateRanges.contains(where: { $0.minFrameRate <= roundVideoCaptureFrameRate && $0.maxFrameRate >= roundVideoCaptureFrameRate }) {
         return roundVideoCaptureFrameRate
     }
