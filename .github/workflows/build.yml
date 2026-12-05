@@ -2,13 +2,13 @@ name: CI
 
 on:
   push:
-    branches: [ master ]
+    branches: [ master, sentinelgram/bootstrap ]
 
   workflow_dispatch:
 
 jobs:
   build:
-    runs-on: macos-13
+    runs-on: xcode-27
 
     steps:
       - uses: actions/checkout@v2
