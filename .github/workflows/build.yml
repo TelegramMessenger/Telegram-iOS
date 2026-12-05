@@ -74,6 +74,7 @@ jobs:
           zip -r "./$OUTPUT_PATH/Telegram.DSYMs.zip" build/DSYMs 1>/dev/null
 
       - name: Create Release
+        if: github.ref == 'refs/heads/master'
         id: create_release
         uses: actions/create-release@v1
         env:
@@ -87,6 +88,7 @@ jobs:
           prerelease: false
 
       - name: Upload Release IPA
+        if: github.ref == 'refs/heads/master'
         id: upload-release-ipa 
         uses: actions/upload-release-asset@v1
         env:
@@ -98,6 +100,7 @@ jobs:
           asset_content_type: application/zip
 
       - name: Upload Release DSYM
+        if: github.ref == 'refs/heads/master'
         id: upload-release-dsym 
         uses: actions/upload-release-asset@v1
         env:
