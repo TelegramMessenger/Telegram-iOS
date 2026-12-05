@@ -1,5 +1,5 @@
 name: SentinelGram Cloud Build
-# Use the repository's fake signing assets and bundled provisioning profiles for CI.
+# Unsigned device build; extensions are omitted because Apple rules require profiles for them.
 
 on:
   push:
@@ -52,7 +52,8 @@ jobs:
             --codesigningInformationPath=build-system/fake-codesigning \
             --configuration=release_arm64 \
             --buildNumber="$BUILD_NUMBER" \
-            --disableProvisioningProfiles
+            --disableProvisioningProfiles \
+            --disableExtensions
 
           OUTPUT_PATH="build/artifacts"
           rm -rf "$OUTPUT_PATH"
