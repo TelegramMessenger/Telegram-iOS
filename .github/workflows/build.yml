@@ -73,6 +73,14 @@ jobs:
           done
           zip -r "./$OUTPUT_PATH/Telegram.DSYMs.zip" build/DSYMs 1>/dev/null
 
+      - name: Upload unsigned build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: Telegram-iOS-unsigned-${{ github.sha }}
+          path: /Users/Shared/telegram-ios/build/artifacts/*
+          if-no-files-found: error
+          retention-days: 7
+
       - name: Create Release
         if: github.ref == 'refs/heads/master'
         id: create_release
