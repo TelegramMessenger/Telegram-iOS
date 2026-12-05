@@ -1,0 +1,86 @@
+# =============================================================================
+# SentinelGram — auto-apply (для тех, кто применяет изменения с телефона)
+# -----------------------------------------------------------------------------
+# Использование (всё с телефона):
+#   1. GitHub → твой репозиторий → Code → Add file → Upload files →
+#      загрузи sentinelgram-delivery.zip В КОРЕНЬ репозитория (на ветку,
+#      с которой собираешь, например sentinelgram/bootstrap).
+#   2. Actions → "SentinelGram auto-apply" → Run workflow → укажи ветку.
+#   3. Через ~20-40 мин появится новая ветка sentinelgram/applied со всем
+#      наложенным (5 патчей, вкл. фикс .gitmodules/tgcalls + 2 новых файла
+#      + build-ipa.yml в .github/workflows).
+#   4. Compare & pull request: sentinelgram/bootstrap → sentinelgram/applied
+#      — увидишь весь дифф, можно мерджнуть.
+#   5. sentinelgram-delivery.zip можно удалить из репозитория после успеха.
+#
+# ВАЖНО: если у тебя в репозитории уже есть sentinelgram-delivery.zip или
+# ветка sentinelgram/applied — job упадёт на этапе push (force запрещён,
+# zip перекроется). Удали старое/пересоздай ветку и запусти заново.
+# Если патчи не ложатся чисто на твою ветку — job упадёт с логом, и тогда
+# проще передать репозиторий по токену (см. INSTALL.md) и я перенесу руками.
+# =============================================================================
+name: SentinelGram auto-apply
+
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: "Ветка, к которой применять изменения"
+        required: true
+        default: "sentinelgram/bootstrap"
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  apply:
+    runs-on: macos-14
+    timeout-minutes: 90
+    steps:
+      - name: Checkout target branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.branch }}
+          fetch-depth: 1
+          submodules: false    # patching top-level files doesn't need submodule contents
+
+      - name: Verify repo layout
+        run: |
+          test -f build-system/Make/Make.py || {
+            echo "ERROR: build-system/Make/Make.py not found — this is not a Telegram-iOS checkout."
+            exit 1
+          }
+          test -f sentinelgram-delivery.zip || {
+            echo "ERROR: sentinelgram-delivery.zip is not at the repo root. Upload it first."
+            exit 1
+          }
+          test ! -f sentinelgram-delivery/apply.sh || {
+            echo "ERROR: sentinelgram-delivery/ already exists in the tree — remove the old upload first."
+            exit 1
+          }
+
+      - name: Apply patches
+        run: |
+          set -euo pipefail
+          unzip -o sentinelgram-delivery.zip
+          bash sentinelgram-delivery/apply.sh
+          # install the ipa build workflow into the tree
+          mkdir -p .github/workflows
+          cp sentinelgram-delivery/.github/workflows/build-ipa.yml .github/workflows/build-ipa.yml
+          # drop the zip itself from the resulting commit
+          git rm -q sentinelgram-delivery.zip
+
+      - name: Show what changed
+        run: git --no-pager diff --stat HEAD
+
+      - name: Commit and push result branch
+        run: |
+          set -euo pipefail
+          git config user.name "SentinelGram CI"
+          git config user.email "sentinelgram-ci@users.noreply.github.com"
+          git add -A
+          git commit -m "SentinelGram: ghost mode, deleted/edited message archive, 60 fps rounds, ipa CI"
+          # never force: if the branch exists, fail loudly
+          git push --no-force origin "HEAD:refs/heads/sentinelgram/applied"
+          echo "Pushed: sentinelgram/applied"
