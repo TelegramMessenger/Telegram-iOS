@@ -53,8 +53,6 @@ jobs:
             --configuration=release_arm64 \
             --buildNumber="$BUILD_NUMBER" \
             --disableProvisioningProfiles \
-            --disableExtensions
-
           OUTPUT_PATH="build/artifacts"
           rm -rf "$OUTPUT_PATH"
           mkdir -p "$OUTPUT_PATH"
