@@ -127,8 +127,8 @@ final class VideoRecordingStatistics {
         fields["lanczosFrames"] = self.lanczosFrames
         fields["decoratedFrames"] = self.decoratedFrames
         fields["firstFrameMs"] = self.firstFrameMs.map { $0 as Any } ?? NSNull()
-        // Gaps are inferred from written timestamps at 30 FPS, not another drop counter.
-        fields["timelineMissingFramesAt30Fps"] = self.timelineMissingFrames
+        // Gaps are measured against the preferred 60 FPS timeline; devices without 60 FPS capture fall back to 30 FPS.
+        fields["timelineMissingFramesAtPreferredFps"] = self.timelineMissingFrames
         fields["maxWrittenFrameGapMs"] = self.maximumFrameGap * 1000.0
         // CPU-side wall time for preparing/encoding the Metal command buffer,
         // not process CPU utilization or H.264 encoder time.

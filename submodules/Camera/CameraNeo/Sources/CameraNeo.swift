@@ -669,7 +669,7 @@ final class CameraNeo: NSObject, CameraProtocol {
             return false
         }
         self.session.addInput(videoInput)
-        self.configureFrameRate(roundVideoCaptureFrameRate, device: device, input: videoInput)
+        self.configureFrameRate(selectedRoundVideoCaptureFrameRate(for: device.activeFormat), device: device, input: videoInput)
 
         if addOutput {
             guard let output = self.makeVideoOutput(), self.session.canAddOutput(output) else {
@@ -713,8 +713,8 @@ final class CameraNeo: NSObject, CameraProtocol {
 
         multiCamSession.addInputWithNoConnections(backInput)
         multiCamSession.addInputWithNoConnections(frontInput)
-        self.configureFrameRate(roundVideoCaptureFrameRate, device: backDevice, input: backInput)
-        self.configureFrameRate(roundVideoCaptureFrameRate, device: frontDevice, input: frontInput)
+        self.configureFrameRate(selectedRoundVideoCaptureFrameRate(for: backDevice.activeFormat), device: backDevice, input: backInput)
+        self.configureFrameRate(selectedRoundVideoCaptureFrameRate(for: frontDevice.activeFormat), device: frontDevice, input: frontInput)
         multiCamSession.addOutputWithNoConnections(backOutput)
         multiCamSession.addOutputWithNoConnections(frontOutput)
 
@@ -901,8 +901,8 @@ final class CameraNeo: NSObject, CameraProtocol {
                 session.beginConfiguration()
                 let backConfigured = self.applyCaptureFormat(backFormat, device: backDevice)
                 let frontConfigured = self.applyCaptureFormat(frontFormat, device: frontDevice)
-                self.configureFrameRate(roundVideoCaptureFrameRate, device: backDevice, input: backInput)
-                self.configureFrameRate(roundVideoCaptureFrameRate, device: frontDevice, input: frontInput)
+                self.configureFrameRate(selectedRoundVideoCaptureFrameRate(for: backDevice.activeFormat), device: backDevice, input: backInput)
+                self.configureFrameRate(selectedRoundVideoCaptureFrameRate(for: frontDevice.activeFormat), device: frontDevice, input: frontInput)
                 session.commitConfiguration()
                 guard backConfigured && frontConfigured else {
                     return false
