@@ -1,4 +1,5 @@
 name: SentinelGram Cloud Build
+# CI uses an unsigned device build because bundled demo profiles have expired.
 
 on:
   push:
