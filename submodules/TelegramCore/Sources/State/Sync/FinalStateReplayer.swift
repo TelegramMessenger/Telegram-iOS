@@ -29,12 +29,12 @@ struct FinalStateReplayer {
     /// them there. Every replay of a final state goes through here; whatever else a caller does in the same
     /// transaction (the channel reset clears its invalidated-channel records first, a discarded batch replays
     /// nothing) stays with the caller. nil: the replay was refused (`ReplayPolicy.verifiesTransaction`).
-    func applyReplay(_ finalState: AccountFinalState, policy: ReplayPolicy, removePossiblyDeliveredMessagesUniqueIds: [Int64: PeerId], transaction: Transaction) -> AccountReplayedFinalState? {
+    func applyReplay(_ finalState: AccountFinalState, policy: ReplayPolicy, removePossiblyDeliveredMessagesUniqueIds: [Int64: PeerId], transaction: Transaction, preservingReactionMessageIds: Set<MessageId> = []) -> AccountReplayedFinalState? {
         #if DEBUG
         FinalStateReplayer.replayPolicyObserverForTesting?(policy)
         #endif
         let startTime = CFAbsoluteTimeGetCurrent()
-        let result = replayFinalState(accountManager: self.accountManager, postbox: self.postbox, accountPeerId: self.accountPeerId, mediaBox: self.postbox.mediaBox, encryptionProvider: self.encryptionProvider, transaction: transaction, auxiliaryMethods: self.auxiliaryMethods, finalState: finalState, removePossiblyDeliveredMessagesUniqueIds: removePossiblyDeliveredMessagesUniqueIds, policy: policy, storyReactionContext: self.storyReactionContext, storyRefreshContext: self.storyRefreshContext, storyViewRefreshContext: self.storyViewRefreshContext)
+        let result = replayFinalState(accountManager: self.accountManager, postbox: self.postbox, accountPeerId: self.accountPeerId, mediaBox: self.postbox.mediaBox, encryptionProvider: self.encryptionProvider, transaction: transaction, auxiliaryMethods: self.auxiliaryMethods, finalState: finalState, removePossiblyDeliveredMessagesUniqueIds: removePossiblyDeliveredMessagesUniqueIds, policy: policy, storyReactionContext: self.storyReactionContext, storyRefreshContext: self.storyRefreshContext, storyViewRefreshContext: self.storyViewRefreshContext, preservingReactionMessageIds: preservingReactionMessageIds)
         let deltaTime = CFAbsoluteTimeGetCurrent() - startTime
         if deltaTime > 1.0 {
             Logger.shared.log("State", "replayFinalState took \(deltaTime)s")

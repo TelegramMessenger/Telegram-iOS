@@ -50,6 +50,18 @@ final class RecentlyEditedMessagesTests: XCTestCase {
         XCTAssertNil(record.edit(of: self.id(5, peer: 901), since: 0.0), "an edit is per chat")
     }
 
+    func testStorageStateBelongsToTheLatestUnexpiredEdit() {
+        let clock = TestClock()
+        let record = self.makeRecord(clock)
+        record.add(self.edit(5, "applied"), appliedToStoredMessage: true)
+        XCTAssertEqual(record.editWithStorageState(of: self.id(5), since: 0)?.appliedToStoredMessage, true)
+        clock.time += 1
+        record.add(self.edit(5, "not applied"))
+        XCTAssertEqual(record.editWithStorageState(of: self.id(5), since: 0)?.appliedToStoredMessage, false)
+        clock.time += 300
+        XCTAssertNil(record.editWithStorageState(of: self.id(5), since: 0))
+    }
+
     /// An edit recorded before the fetch went out is in the fetch's answer: it is returned only for a fetch that
     /// went out at or before it was recorded.
     func testAnEditIsReturnedOnlyForAFetchThatWentOutBeforeIt() {
