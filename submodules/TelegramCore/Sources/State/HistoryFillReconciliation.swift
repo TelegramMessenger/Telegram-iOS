@@ -243,9 +243,14 @@ private struct QueuedCloudDeletions {
 func fetchedMessagesWithRecentEdits(transaction: Transaction, messages: [StoreMessage], since: Double, logTag: String, logPrefix: String) -> [StoreMessage] {
     var replaced: [MessageId] = []
     let result = messages.map { message -> StoreMessage in
-        if case let .Id(id) = message.id, let edit = transaction.recentMessageEdit(id, since: since) {
+        if case let .Id(id) = message.id, let recorded = transaction.recentMessageEditWithStorageState(id, since: since) {
             replaced.append(id)
-            return edit
+            if recorded.appliedToStoredMessage, let current = transaction.getMessage(id) {
+                var attributes = recorded.message.attributes.filter { !($0 is ReactionsMessageAttribute) && !($0 is PendingReactionsMessageAttribute) }
+                attributes.append(contentsOf: current.attributes.filter { $0 is ReactionsMessageAttribute || $0 is PendingReactionsMessageAttribute })
+                return recorded.message.withUpdatedAttributes(attributes)
+            }
+            return recorded.message
         }
         return message
     }
