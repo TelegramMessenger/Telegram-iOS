@@ -362,23 +362,31 @@ extension ReplayContext {
     
     func applyEditMessage(_ id: MessageId, _ message: StoreMessage) {
         var generatedEvent: (reactionAuthor: Peer, reaction: MessageReaction.Reaction, message: Message, timestamp: Int32)?
+        var recordedMessage = message
+        var appliedToStoredMessage = false
         transaction.updateMessage(id, update: { previousMessage in
+            appliedToStoredMessage = true
             let peers: [PeerId:Peer] = previousMessage.peers.reduce([:], { current, value in
                 var current = current
                 current[value.0] = value.1
                 return current
             })
 
-            if let message = locallyRenderedMessage(message: message, peers: peers) {
+            let preserveReactions = preservingReactionMessageIds.contains(id)
+            let mergedMessage = mergedServerMessageUpdate(previous: previousMessage, updated: message, preserveReactions: preserveReactions)
+            if preserveReactions {
+                recordedMessage = mergedMessage
+            }
+            if let message = locallyRenderedMessage(message: preserveReactions ? mergedMessage : message, peers: peers) {
                 generatedEvent = reactionGeneratedEvent(previousMessage.reactionsAttribute, message.reactionsAttribute, message: message, transaction: transaction)
             }
 
-            return .update(mergedServerMessageUpdate(previous: previousMessage, updated: message))
+            return .update(mergedMessage)
         })
         // A fetch in flight may be bringing the message with its old content, over the edited one or, with none stored
         // here, instead of it; it stores this edit in its place (Postbox's record of recent edits,
         // `fetchedMessagesWithRecentEdits`; owner decision 2026-10-25).
-        transaction.recordMessageEdit(message)
+        transaction.recordMessageEdit(recordedMessage, appliedToStoredMessage: appliedToStoredMessage)
         if let generatedEvent = generatedEvent {
             addedReactionEvents.append(generatedEvent)
         }

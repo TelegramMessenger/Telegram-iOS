@@ -46,6 +46,27 @@ private func syncCoreChannelPeerId(_ channelId: Int64) -> PeerId {
     return PeerId(namespace: Namespaces.Peer.CloudChannel, id: PeerId.Id._internalFromInt64Value(channelId))
 }
 
+func syncCoreReactionMessageIds(sources: [SyncCoreGroupsBox], peerId: PeerId) -> Set<MessageId> {
+    var result = Set<MessageId>()
+    for source in sources {
+        let updates = source.groups.flatMap(\.updates)
+        var reactions = Set<MessageId>()
+        for case let .updateMessageReactions(data) in updates where data.peer.peerId == peerId {
+            reactions.insert(MessageId(peerId: peerId, namespace: Namespaces.Message.Cloud, id: data.msgId))
+        }
+        for case let .updateEditChannelMessage(data) in updates {
+            if let id = data.message.id(), id.peerId == peerId {
+                if reactions.contains(id) {
+                    result.insert(id)
+                } else {
+                    result.remove(id)
+                }
+            }
+        }
+    }
+    return result
+}
+
 private func syncCoreStoredChannelState(_ transaction: Transaction, _ peerId: PeerId) -> SyncCoreChannelState? {
     return (transaction.getPeerChatState(peerId) as? ChannelState).map(SyncCoreChannelState.init)
 }
@@ -340,6 +361,12 @@ extension AccountStateManager.Impl {
         let guardState = plan.`guard`
         let plannedState = plan.state
         let origin = plan.origin
+        let reactionMessageIds: Set<MessageId>
+        if case .push = origin {
+            reactionMessageIds = syncCoreReactionMessageIds(sources: plan.sources.compactMap { $0 as? SyncCoreGroupsBox }, peerId: peerId)
+        } else {
+            reactionMessageIds = []
+        }
         let polls = Atomic<Set<PeerId>>(value: Set())
         let historyGapEpochs = self.historyGapEpochs
         // The app stores first and registers what the messages reference (M7b); the extension resolves inline, the
@@ -434,7 +461,7 @@ extension AccountStateManager.Impl {
                 guard let finalState, !finalState.discard else {
                     return (.rejected(found: stored), nil)
                 }
-                guard let replayedState = replayer.applyReplay(finalState, policy: .verified, removePossiblyDeliveredMessagesUniqueIds: removePossiblyDeliveredMessagesUniqueIds, transaction: transaction) else {
+                guard let replayedState = replayer.applyReplay(finalState, policy: .verified, removePossiblyDeliveredMessagesUniqueIds: removePossiblyDeliveredMessagesUniqueIds, transaction: transaction, preservingReactionMessageIds: reactionMessageIds) else {
                     return (.rejected(found: syncCoreStoredChannelState(transaction, peerId)), nil)
                 }
                 // What the stored messages reference and the store lacks becomes a persisted follow-up (A4, A6).
