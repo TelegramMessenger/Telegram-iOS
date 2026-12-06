@@ -60,7 +60,9 @@ final class ChannelReactionRaceTests: StateSyncTestCase {
         let reactionUpdate: Api.Update = .updateMessageReactions(.init(flags: 0, peer: StateSyncApi.peerChannel(313), msgId: 10, topMsgId: nil, savedPeerId: nil, reactions: reactions))
         let paired = SyncCoreGroupsBox(groups: [.withDate(updates: [edit, reactionUpdate], date: self.baseDate, users: [], chats: [])])
         let standalone = SyncCoreGroupsBox(groups: [.withDate(updates: [edit], date: self.baseDate + 1, users: [], chats: [])])
+        let reversed = SyncCoreGroupsBox(groups: [.withDate(updates: [reactionUpdate, edit], date: self.baseDate, users: [], chats: [])])
         XCTAssertEqual(syncCoreReactionMessageIds(sources: [paired], peerId: channel), [id])
+        XCTAssertEqual(syncCoreReactionMessageIds(sources: [reversed], peerId: channel), [id])
         XCTAssertEqual(syncCoreReactionMessageIds(sources: [paired, standalone], peerId: channel), [])
         XCTAssertEqual(syncCoreReactionMessageIds(sources: [standalone, paired], peerId: channel), [id])
     }

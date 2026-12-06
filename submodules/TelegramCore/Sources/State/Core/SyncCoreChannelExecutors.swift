@@ -49,20 +49,22 @@ private func syncCoreChannelPeerId(_ channelId: Int64) -> PeerId {
 func syncCoreReactionMessageIds(sources: [SyncCoreGroupsBox], peerId: PeerId) -> Set<MessageId> {
     var result = Set<MessageId>()
     for source in sources {
-        let updates = source.groups.flatMap(\.updates)
         var reactions = Set<MessageId>()
-        for case let .updateMessageReactions(data) in updates where data.peer.peerId == peerId {
-            reactions.insert(MessageId(peerId: peerId, namespace: Namespaces.Message.Cloud, id: data.msgId))
-        }
-        for case let .updateEditChannelMessage(data) in updates {
-            if let id = data.message.id(), id.peerId == peerId {
-                if reactions.contains(id) {
-                    result.insert(id)
-                } else {
-                    result.remove(id)
+        var edits = Set<MessageId>()
+        for update in source.groups.lazy.flatMap(\.updates) {
+            switch update {
+            case let .updateMessageReactions(data) where data.peer.peerId == peerId:
+                reactions.insert(MessageId(peerId: peerId, namespace: Namespaces.Message.Cloud, id: data.msgId))
+            case let .updateEditChannelMessage(data):
+                if let id = data.message.id(), id.peerId == peerId {
+                    edits.insert(id)
                 }
+            default:
+                break
             }
         }
+        result.subtract(edits)
+        result.formUnion(edits.intersection(reactions))
     }
     return result
 }
