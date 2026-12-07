@@ -6557,7 +6557,16 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
               let textRange = textView.textRange(from: start, to: end) else {
             return false
         }
+        // replace(_:withText:) is handled as typing, so Smart Punctuation would rewrite pasted quotes and dashes
+        let smartQuotesType = textView.smartQuotesType
+        let smartDashesType = textView.smartDashesType
+        textView.smartQuotesType = .no
+        textView.smartDashesType = .no
+        textView.reloadInputViews()
         textView.replace(textRange, withText: pastedString)
+        textView.smartQuotesType = smartQuotesType
+        textView.smartDashesType = smartDashesType
+        textView.reloadInputViews()
         guard textView.text == updated.inputText.string else {
             // The characters landed differently; the view's own edit stands and the state follows
             // it through the usual text-change path.
