@@ -1,4 +1,4 @@
-"""Generate the ignored build configuration from a GitHub Actions secret."""
+"""Generate the ignored build configuration from a CI environment secret."""
 import json
 import os
 from pathlib import Path
@@ -6,7 +6,7 @@ import re
 
 api_hash = os.environ.get("TELEGRAM_API_HASH", "")
 if not re.fullmatch(r"[0-9a-fA-F]{32}", api_hash):
-    raise SystemExit("Set the repository Actions secret TELEGRAM_API_HASH to your Telegram API hash (32 hex characters).")
+    raise SystemExit("Set the CI secret TELEGRAM_API_HASH to your Telegram API hash (32 hex characters).")
 config = json.loads(Path("build-system/ayugram-configuration.template.json").read_text())
 config["api_hash"] = api_hash
 config["team_id"] = ""
