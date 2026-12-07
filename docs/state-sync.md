@@ -2864,3 +2864,10 @@ The layer 234 integration keeps `updateChannelTooLong`'s last-message raise (Rec
 snapshots' refresh and deletions ("Forum topics an answer carries"); topic edits are `EditForumTopic`. News and agent
 updates use their enabled Core API conditions on this branch. Generic request wrappers forward their inner response
 parser without changing sync ordering.
+
+
+## AyuGram opt-in behavior
+
+`AyuGramFeatures` is off by default. `ayuGramPrivacyGated` pauses queued peer/thread/content reads and story-view reports while the respective privacy mode is enabled; it cancels the local subscription and resumes the cold source when disabled, forwarding its real terminal events. It does not acknowledge/drop paused work. Read-state validation remains enabled. Interactive producers avoid queuing new reads during Anti-Read.
+
+Replay's received global/peer deletions and text edits snapshot already-stored text through `ayuGramArchiveMessages` before applying the original operation. In-order additions with changed stored text do too. The archive is a bounded Postbox preference per account, separate from live messages/counters, and does not replace deletion or edit handling. Secret/expiring content is excluded. These are not exhaustive history/reset capture hooks. Regressions: `AyuGramPrivacyGateTests`, `AyuGramArchiveIntegrationTests`; run the sync suite on both paths.

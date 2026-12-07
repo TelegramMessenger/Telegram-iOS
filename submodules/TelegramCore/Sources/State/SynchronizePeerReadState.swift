@@ -399,6 +399,10 @@ func pushedReadStateCoversLocalMark(local: PeerReadState, pushed: PeerReadState)
 }
 
 private func pushPeerReadState(network: Network, postbox: Postbox, stateManager: AccountStateManager, peerId: PeerId, willValidate: Bool) -> Signal<Never, PeerReadStateValidationError> {
+    return ayuGramPrivacyGated(pushPeerReadStateAyuGramSource(network: network, postbox: postbox, stateManager: stateManager, peerId: peerId, willValidate: willValidate), feature: .antiRead)
+}
+
+private func pushPeerReadStateAyuGramSource(network: Network, postbox: Postbox, stateManager: AccountStateManager, peerId: PeerId, willValidate: Bool) -> Signal<Never, PeerReadStateValidationError> {
     let currentReadState = postbox.transaction { transaction -> (MessageId.Namespace, PeerReadState)? in
         if let readStates = transaction.getPeerReadStates(peerId) {
             for (namespace, readState) in readStates {

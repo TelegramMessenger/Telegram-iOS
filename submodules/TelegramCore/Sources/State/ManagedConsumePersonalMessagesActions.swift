@@ -223,6 +223,10 @@ func managedReadReactionOrPollVoteActions(postbox: Postbox, network: Network, st
 }
 
 private func synchronizeConsumeMessageContents(transaction: Transaction, postbox: Postbox, network: Network, stateManager: AccountStateManager, id: MessageId) -> Signal<Void, NoError> {
+    return ayuGramPrivacyGated(synchronizeConsumeMessageContentsAyuGramSource(transaction: transaction, postbox: postbox, network: network, stateManager: stateManager, id: id), feature: .antiRead)
+}
+
+private func synchronizeConsumeMessageContentsAyuGramSource(transaction: Transaction, postbox: Postbox, network: Network, stateManager: AccountStateManager, id: MessageId) -> Signal<Void, NoError> {
     if id.peerId.namespace == Namespaces.Peer.CloudUser || id.peerId.namespace == Namespaces.Peer.CloudGroup {
         return requestRetryingTransientErrors(network.request(Api.functions.messages.readMessageContents(id: [id.id])), logTag: "ConsumePersonalMessagesActions", describe: { "messages.readMessageContents" })
             |> map(Optional.init)
@@ -292,6 +296,10 @@ private func synchronizeConsumeMessageContents(transaction: Transaction, postbox
 }
 
 private func synchronizeReadMessageReactionsOrPollVotes(transaction: Transaction, postbox: Postbox, network: Network, stateManager: AccountStateManager, id: MessageId) -> Signal<Void, NoError> {
+    return ayuGramPrivacyGated(synchronizeReadMessageReactionsOrPollVotesAyuGramSource(transaction: transaction, postbox: postbox, network: network, stateManager: stateManager, id: id), feature: .antiRead)
+}
+
+private func synchronizeReadMessageReactionsOrPollVotesAyuGramSource(transaction: Transaction, postbox: Postbox, network: Network, stateManager: AccountStateManager, id: MessageId) -> Signal<Void, NoError> {
     if id.peerId.namespace == Namespaces.Peer.CloudUser || id.peerId.namespace == Namespaces.Peer.CloudGroup {
         return requestRetryingTransientErrors(network.request(Api.functions.messages.readMessageContents(id: [id.id])), logTag: "ConsumePersonalMessagesActions", describe: { "messages.readMessageContents" })
         |> map(Optional.init)

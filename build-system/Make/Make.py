@@ -20,6 +20,7 @@ import ICUImportCheck
 import JSCImportCheck
 import PostboxImportCheck
 import QuickJSImportCheck
+import AyuGramUnsigned
 
 
 class ResolvedCodesigningData:
@@ -421,6 +422,11 @@ def clean(bazel, arguments):
 
 
 def resolve_codesigning(arguments, base_path, build_configuration, provisioning_profiles_path, additional_codesigning_output_path) -> ResolvedCodesigningData:
+    if getattr(arguments, 'unsigned', False):
+        if additional_codesigning_output_path is not None:
+            raise ValueError('--unsigned is supported for local builds and tests only')
+        AyuGramUnsigned.prepare_rules(base_path)
+        return ResolvedCodesigningData(aps_environment='', use_xcode_managed_codesigning=False)
     profile_source = None
     if arguments.gitCodesigningRepository is not None:
         password = os.getenv('TELEGRAM_CODESIGNING_GIT_PASSWORD')
@@ -503,6 +509,11 @@ def resolve_configuration(base_path, bazel_command_line: BazelCommandLine, argum
         sys.exit(1)
 
     if bazel_command_line is not None:
+        if getattr(arguments, 'unsigned', False):
+            bazel_command_line.common_build_args += [
+                '--//Telegram:disableProvisioningProfiles',
+                '--features=ayugram.unsigned',
+            ]
         build_configuration.write_to_variables_file(bazel_path=bazel_command_line.bazel, use_xcode_managed_codesigning=codesigning_data.use_xcode_managed_codesigning, aps_environment=codesigning_data.aps_environment, path=configuration_repository_path + '/variables.bzl', has_widget_runtime_profile=os.path.exists(provisioning_path + '/WidgetRuntime.mobileprovision'))
 
     provisioning_profile_files = []
@@ -876,6 +887,10 @@ def add_codesigning_common_arguments(current_parser: argparse.ArgumentParser):
     )
 
     codesigning_group = current_parser.add_mutually_exclusive_group(required=True)
+    codesigning_group.add_argument(
+        '--unsigned', action='store_true',
+        help='Build an ad-hoc AyuGram IPA for re-signing, without Apple Team ID, certificates or profiles.',
+    )
     codesigning_group.add_argument(
         '--gitCodesigningRepository',
         help='''

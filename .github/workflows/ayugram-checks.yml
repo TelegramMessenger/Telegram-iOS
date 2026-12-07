@@ -1,0 +1,32 @@
+name: AyuGram checks
+
+on:
+  push:
+    branches: [ayugram-dev]
+  pull_request:
+    branches: [ayugram-dev]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  privacy-and-archive:
+    runs-on: xcode-27
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile and run privacy and archive checks
+        run: |
+          swiftc -warnings-as-errors \
+            submodules/TelegramCore/Sources/TelegramEngine/Messages/AyuGramFeatures.swift \
+            submodules/TelegramCore/Sources/TelegramEngine/Messages/AyuGramArchiveRecord.swift \
+            Tests/AyuGram/main.swift -o "$RUNNER_TEMP/ayugram-checks"
+          "$RUNNER_TEMP/ayugram-checks"
+      - name: Parse all AyuGram Swift changes
+        run: |
+          python3 build-system/check-ayugram-swift.py
+      - name: Check architecture boundaries
+        run: |
+          python3 build-system/Make/PostboxImportCheck.py
+          python3 build-system/Make/QuickJSImportCheck.py

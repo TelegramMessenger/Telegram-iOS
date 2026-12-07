@@ -1,0 +1,62 @@
+import Foundation
+import XCTest
+import SwiftSignalKit
+@testable import TelegramCore
+
+final class AyuGramPrivacyGateTests: XCTestCase {
+    private var previous: [AyuGramFeature: Bool] = [:]
+
+    override func setUp() {
+        super.setUp()
+        for feature in AyuGramFeature.allCases {
+            previous[feature] = AyuGramFeatures.isEnabled(feature)
+            AyuGramFeatures.setEnabled(false, for: feature)
+        }
+    }
+
+    override func tearDown() {
+        for (feature, value) in previous { AyuGramFeatures.setEnabled(value, for: feature) }
+        super.tearDown()
+    }
+
+    func testBlockedRequestIsNotStartedAndResumesAfterDisabling() {
+        AyuGramFeatures.setEnabled(true, for: .antiRead)
+        var starts = 0
+        var values: [Int] = []
+        var finished = false
+        let source = Signal<Int, NoError> { subscriber in
+            starts += 1
+            subscriber.putNext(42)
+            subscriber.putCompletion()
+            return EmptyDisposable
+        }
+        let disposable = ayuGramPrivacyGated(source, feature: .antiRead).start(next: { values.append($0) }, completed: { finished = true })
+        XCTAssertEqual(starts, 0)
+        XCTAssertFalse(finished)
+        AyuGramFeatures.setEnabled(false, for: .antiRead)
+        XCTAssertEqual(starts, 1)
+        XCTAssertEqual(values, [42])
+        XCTAssertTrue(finished, "finite sync work must still settle")
+        disposable.dispose()
+    }
+
+    func testEnablingGhostDisposesAnActiveRequestAndUnrelatedTogglesDoNotRestartIt() {
+        var starts = 0
+        var cancellations = 0
+        let source = Signal<Int, NoError> { _ in
+            starts += 1
+            return ActionDisposable { cancellations += 1 }
+        }
+        let disposable = ayuGramPrivacyGated(source, feature: .antiRead).start()
+        XCTAssertEqual(starts, 1)
+        AyuGramFeatures.setEnabled(true, for: .antiEdit)
+        XCTAssertEqual(starts, 1)
+        XCTAssertEqual(cancellations, 0)
+        AyuGramFeatures.setEnabled(true, for: .ghostMode)
+        XCTAssertEqual(cancellations, 1)
+        AyuGramFeatures.setEnabled(false, for: .ghostMode)
+        XCTAssertEqual(starts, 2)
+        disposable.dispose()
+        XCTAssertEqual(cancellations, 2)
+    }
+}

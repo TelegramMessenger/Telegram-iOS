@@ -2,7 +2,7 @@
   "bundle_id": "app.ayugram.ios",
   "api_id": "32065396",
   "api_hash": "YOUR_TELEGRAM_API_HASH",
-  "team_id": "YOUR_APPLE_TEAM_ID",
+  "team_id": "",
   "is_internal_build": "true",
   "is_appstore_build": "false",
   "appstore_id": "0",

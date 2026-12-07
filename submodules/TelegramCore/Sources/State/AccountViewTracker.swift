@@ -1007,6 +1007,7 @@ public final class AccountViewTracker {
     
     public func updateSeenLiveLocationForMessageIds(messageIds: Set<MessageId>) {
         self.queue.async { [self] in
+            guard !AyuGramFeatures.isEffective(.antiRead) else { return }
             var addedMessageIds: [MessageId] = []
             let timestamp = Int32(CFAbsoluteTimeGetCurrent())
             for messageId in messageIds {
@@ -1037,7 +1038,7 @@ public final class AccountViewTracker {
                                     return .complete()
                                 }
                                 
-                                return request
+                                return ayuGramPrivacyGated(request, feature: .antiRead)
                                 |> `catch` { _ -> Signal<Bool, NoError> in
                                     return .single(false)
                                 }
@@ -1695,6 +1696,7 @@ public final class AccountViewTracker {
 
     public func updateMarkAllMentionsSeen(peerId: PeerId, threadId: Int64?) {
         self.queue.async {
+            guard !AyuGramFeatures.isEffective(.antiRead) else { return }
             guard let account = self.account else {
                 return
             }
@@ -1707,6 +1709,7 @@ public final class AccountViewTracker {
     
     public func updateMarkMentionsSeenForMessageIds(messageIds: Set<MessageId>) {
         self.queue.async {
+            guard !AyuGramFeatures.isEffective(.antiRead) else { return }
             var addedMessageIds: [MessageId] = []
             for messageId in messageIds {
                 if !self.updatedSeenPersonalMessageIds.contains(messageId) {
@@ -1726,6 +1729,7 @@ public final class AccountViewTracker {
     
     public func updateMarkAllReactionsAndPollVotesSeen(peerId: PeerId, threadId: Int64?) {
         self.queue.async {
+            guard !AyuGramFeatures.isEffective(.antiRead) else { return }
             guard let account = self.account else {
                 return
             }
@@ -1738,6 +1742,7 @@ public final class AccountViewTracker {
     
     public func updateMarkReactionsAndVotesSeenForMessageIds(messageIds: Set<MessageId>) {
         self.queue.async {
+            guard !AyuGramFeatures.isEffective(.antiRead) else { return }
             let addedMessageIds: [MessageId] = Array(messageIds)
             if !addedMessageIds.isEmpty {
                 if let account = self.account {
