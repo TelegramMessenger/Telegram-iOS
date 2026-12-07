@@ -59,4 +59,18 @@ final class AyuGramPrivacyGateTests: XCTestCase {
         disposable.dispose()
         XCTAssertEqual(cancellations, 2)
     }
+
+    func testEnablingPrivacyInsideSynchronousNextStillCancelsTheRequest() {
+        var cancellations = 0
+        let source = Signal<Int, NoError> { subscriber in
+            subscriber.putNext(1)
+            return ActionDisposable { cancellations += 1 }
+        }
+        let disposable = ayuGramPrivacyGated(source, feature: .antiRead).start(next: { _ in
+            AyuGramFeatures.setEnabled(true, for: .ghostMode)
+        })
+        XCTAssertEqual(cancellations, 1)
+        disposable.dispose()
+        XCTAssertEqual(cancellations, 1)
+    }
 }

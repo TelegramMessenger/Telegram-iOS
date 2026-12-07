@@ -33,12 +33,12 @@ func ayuGramArchiveMessages(transaction: Transaction, ids: [MessageId], kind: Ay
 }
 
 func _internal_ayuGramArchive(postbox: Postbox) -> Signal<[AyuGramArchiveRecord], NoError> {
-        return postbox.preferencesView(keys: [ayuGramArchiveKey])
-        |> map { view in
-            let state = view.values[ayuGramArchiveKey]?.get(AyuGramArchiveState.self) ?? AyuGramArchiveState()
-            return Array(state.records.reversed())
-        }
-        |> distinctUntilChanged
+    return postbox.preferencesView(keys: [ayuGramArchiveKey])
+    |> map { view in
+        let state = view.values[ayuGramArchiveKey]?.get(AyuGramArchiveState.self) ?? AyuGramArchiveState()
+        return Array(state.records.reversed())
+    }
+    |> distinctUntilChanged
 }
 
 extension TelegramEngine.Messages {

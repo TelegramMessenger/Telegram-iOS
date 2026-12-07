@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   privacy-and-archive:
-    runs-on: xcode-27
+    runs-on: macos-15
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -26,6 +26,8 @@ jobs:
       - name: Parse all AyuGram Swift changes
         run: |
           python3 build-system/check-ayugram-swift.py
+      - name: Run privacy gates against the actual SwiftSignalKit
+        run: python3 build-system/check-ayugram-gates.py
       - name: Check architecture boundaries
         run: |
           python3 build-system/Make/PostboxImportCheck.py
