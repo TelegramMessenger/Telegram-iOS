@@ -179,8 +179,15 @@ public func inviteRequestsController(context: AccountContext, updatedPresentatio
     actionsDisposable.add(updateDisposable)
         
     let importersContext = existingContext ?? context.engine.peers.peerInvitationImporters(peerId: peerId, subject: .requests(query: nil))
-    
+
+    final class PendingRequestActions {
+        var peerIds: Set<EnginePeer.Id> = []
+    }
+    let pendingActions = PendingRequestActions()
+
     let approveRequestImpl: (EnginePeer) -> Void = { peer in
+        guard !pendingActions.peerIds.contains(peer.id) else { return }
+        pendingActions.peerIds.insert(peer.id)
         importersContext.update(peer.id, action: .approve)
                 
         let _ = (context.engine.data.get(
@@ -202,6 +209,8 @@ public func inviteRequestsController(context: AccountContext, updatedPresentatio
     }
     
     let denyRequestImpl: (EnginePeer) -> Void = { peer in
+        guard !pendingActions.peerIds.contains(peer.id) else { return }
+        pendingActions.peerIds.insert(peer.id)
         importersContext.update(peer.id, action: .deny)
     }
     
