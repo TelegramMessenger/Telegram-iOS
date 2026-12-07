@@ -10,6 +10,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ayugram-checks-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   privacy-and-archive:
     runs-on: macos-15
