@@ -8,7 +8,7 @@ AYUGRAM_OUTPUT="$AYUGRAM_ROOT/build/codemagic-artifacts"
 AYUGRAM_CACHE="${AYUGRAM_CACHE_DIR:-$HOME/.cache/ayugram-bazel}"
 AYUGRAM_TASK="${1:-checks}"
 
-case "$AYUGRAM_TASK" in checks|ipa) ;; *) echo 'Usage: bash build-system/codemagic-build.sh checks|ipa' >&2; exit 2 ;; esac
+case "$AYUGRAM_TASK" in checks|sync|ipa) ;; *) echo 'Usage: bash build-system/codemagic-build.sh checks|sync|ipa' >&2; exit 2 ;; esac
 mkdir -p "$AYUGRAM_OUTPUT"
 
 cleanup() {
@@ -49,9 +49,7 @@ checks() {
     python3 -m unittest discover -s build-system/Make/tests
 }
 
-build_ipa() {
-    rm -f "$AYUGRAM_OUTPUT/AyuGram.ipa" "$AYUGRAM_OUTPUT/AyuGram.ipa.sha256" "$AYUGRAM_OUTPUT/build-info.json"
-    # Validate the secret before cloning large dependencies. Never enable set -x.
+check_sync() {
     python3 build-system/prepare-ayugram-config.py
     git submodule sync --recursive
     git submodule update --init --recursive --jobs 4
@@ -60,6 +58,16 @@ build_ipa() {
     python3 build-system/Make/Make.py --cacheDir="$AYUGRAM_CACHE" \
         test --configurationPath=build-input/ayugram-configuration.json \
         --unsigned --suite=sync
+}
+
+build_ipa() {
+    rm -f "$AYUGRAM_OUTPUT/AyuGram.ipa" "$AYUGRAM_OUTPUT/AyuGram.ipa.sha256" "$AYUGRAM_OUTPUT/build-info.json"
+    # Validate the secret before cloning large dependencies. Never enable set -x.
+    python3 build-system/prepare-ayugram-config.py
+    git submodule sync --recursive
+    git submodule update --init --recursive --jobs 4
+    checks
+    mkdir -p "$AYUGRAM_CACHE"
     python3 build-system/Make/Make.py --cacheDir="$AYUGRAM_CACHE" \
         build --configurationPath=build-input/ayugram-configuration.json \
         --unsigned --configuration=release_arm64 --buildNumber="${BUILD_NUMBER:-1}" \
@@ -76,6 +84,9 @@ preflight
 if [[ "$AYUGRAM_TASK" == ipa ]]; then
     trap cleanup EXIT
     build_ipa 2>&1 | tee "$AYUGRAM_OUTPUT/build.log"
+elif [[ "$AYUGRAM_TASK" == sync ]]; then
+    trap cleanup EXIT
+    check_sync 2>&1 | tee "$AYUGRAM_OUTPUT/sync.log"
 else
     checks 2>&1 | tee "$AYUGRAM_OUTPUT/checks.log"
 fi

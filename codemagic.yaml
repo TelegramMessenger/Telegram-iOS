@@ -27,10 +27,29 @@ workflows:
       cache_paths:
         - $HOME/.cache/ayugram-bazel
     scripts:
-      - name: Test and build a device IPA
+      - name: Check AyuGram and build a device IPA
         script: bash build-system/codemagic-build.sh ipa
     artifacts:
       - build/codemagic-artifacts/AyuGram.ipa
       - build/codemagic-artifacts/AyuGram.ipa.sha256
       - build/codemagic-artifacts/build-info.json
+      - build/codemagic-artifacts/*.log
+
+  ayugram-sync:
+    name: AyuGram - full sync tests
+    instance_type: mac_mini_m2
+    max_build_duration: 120
+    environment:
+      xcode: "27.1"
+      groups:
+        - ayugram_credentials
+      vars:
+        CM_RECURSIVE_SUBMODULE_INIT: "false"
+    cache:
+      cache_paths:
+        - $HOME/.cache/ayugram-bazel
+    scripts:
+      - name: Run complete state sync regression suite
+        script: bash build-system/codemagic-build.sh sync
+    artifacts:
       - build/codemagic-artifacts/*.log
