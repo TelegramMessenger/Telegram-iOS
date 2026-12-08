@@ -27,6 +27,8 @@ jobs:
             submodules/TelegramCore/Sources/TelegramEngine/Messages/AyuGramArchiveRecord.swift \
             Tests/AyuGram/main.swift -o "$RUNNER_TEMP/ayugram-checks"
           "$RUNNER_TEMP/ayugram-checks"
+      - name: Compile and test App Group selection
+        run: bash build-system/check-ayugram-app-groups.sh
       - name: Parse all AyuGram Swift changes
         run: |
           python3 build-system/check-ayugram-swift.py

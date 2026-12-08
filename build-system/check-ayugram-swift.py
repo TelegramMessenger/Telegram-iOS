@@ -3,6 +3,15 @@ from pathlib import Path
 import subprocess
 
 files = [
+    "submodules/TelegramUI/Sources/AppDelegate.swift",
+    "submodules/PasscodeCore/Sources/Passcode.swift",
+    "submodules/WidgetItems/Sources/WidgetItems.swift",
+    "Telegram/Share/ShareRootController.swift",
+    "Telegram/NotificationContent/NotificationViewController.swift",
+    "Telegram/NotificationService/Sources/NotificationService.swift",
+    "Telegram/SiriIntents/IntentHandler.swift",
+    "Telegram/BroadcastUpload/BroadcastUploadExtension.swift",
+    "Telegram/WidgetKitWidget/TodayViewController.swift",
     "submodules/SettingsUI/Sources/AyuGramSettingsController.swift",
     "submodules/SettingsUI/Sources/Privacy and Security/PrivacyAndSecurityController.swift",
 ]

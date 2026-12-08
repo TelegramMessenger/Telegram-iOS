@@ -53,6 +53,7 @@ checks() {
     "$check_dir/ayugram-checks"
     rm -f "$check_dir/ayugram-checks"
     rmdir "$check_dir"
+    bash build-system/check-ayugram-app-groups.sh
     python3 build-system/check-ayugram-swift.py
     python3 build-system/check-ayugram-gates.py
     python3 build-system/Make/PostboxImportCheck.py

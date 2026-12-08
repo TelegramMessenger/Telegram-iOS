@@ -322,8 +322,7 @@ private final class EmbeddedBroadcastUploadImpl: BroadcastUploadImpl {
 
         let baseAppBundleId = String(appBundleIdentifier[..<lastDotRange.lowerBound])
 
-        let appGroupName = "group.\(baseAppBundleId)"
-        let maybeAppGroupUrl = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupName)
+        let maybeAppGroupUrl = AyuGramAppGroup.containerURL(baseAppBundleId: baseAppBundleId)
 
         guard let appGroupUrl = maybeAppGroupUrl else {
             self.finishWithError()

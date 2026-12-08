@@ -134,6 +134,9 @@ final class PasscodeKeychain: PasscodeStorage {
         #if os(macOS)
         return PasscodeKeychainScope.service(service, environment: self.environment)
         #else
+        if let scope = self.environment.keychainScope {
+            return "org.telegram.scoped." + scope + "/" + service
+        }
         return service
         #endif
     }

@@ -1,4 +1,5 @@
 import Foundation
+import BuildConfig
 
 public enum WidgetCodingError: Error {
     case generic
@@ -362,8 +363,7 @@ public struct WidgetPresentationData: Codable, Equatable {
         }
         let baseAppBundleId = String(appBundleIdentifier[..<lastDotRange.lowerBound])
         
-        let appGroupName = "group.\(baseAppBundleId)"
-        let maybeAppGroupUrl = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupName)
+        let maybeAppGroupUrl = AyuGramAppGroup.containerURL(baseAppBundleId: baseAppBundleId)
         
         guard let appGroupUrl = maybeAppGroupUrl else {
             return WidgetPresentationData.default
