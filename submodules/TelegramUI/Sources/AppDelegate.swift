@@ -561,8 +561,8 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
         
         let baseAppBundleId = Bundle.main.bundleIdentifier!
         let appGroupName = AyuGramAppGroup.identifier(baseAppBundleId: baseAppBundleId)
-        try! PasscodeEnvironment.shared.configure(PasscodeConfiguration(appGroupIdentifier: appGroupName, processRole: .mainApp, biometricKeychainService: walletBiometricKeychainService, keychainScope: AyuGramAppGroup.keychainScope(baseAppBundleId: baseAppBundleId)), privateAccessGroup: {
-            BuildConfig.keychainAccessGroup(baseAppBundleId: AyuGramAppGroup.privateKeychainBundleId(baseAppBundleId: baseAppBundleId))
+        try! PasscodeEnvironment.shared.configure(PasscodeConfiguration(appGroupIdentifier: appGroupName, processRole: .mainApp, biometricKeychainService: walletBiometricKeychainService, keychainScope: AyuGramAppGroup.keychainScope(baseAppBundleId: baseAppBundleId), privateAppBundleId: baseAppBundleId), privateAccessGroup: {
+            BuildConfig.keychainAccessGroup(baseAppBundleId: baseAppBundleId)
         })
         let maybeAppGroupUrl = AyuGramAppGroup.containerURL(baseAppBundleId: baseAppBundleId)
         

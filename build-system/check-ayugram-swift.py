@@ -5,6 +5,7 @@ import subprocess
 files = [
     "submodules/TelegramUI/Sources/AppDelegate.swift",
     "submodules/PasscodeCore/Sources/Passcode.swift",
+    "submodules/PasscodeCore/Sources/PasscodeScope.swift",
     "submodules/WidgetItems/Sources/WidgetItems.swift",
     "Telegram/Share/ShareRootController.swift",
     "Telegram/NotificationContent/NotificationViewController.swift",

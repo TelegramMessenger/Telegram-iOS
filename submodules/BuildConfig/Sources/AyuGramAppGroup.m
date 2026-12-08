@@ -56,7 +56,7 @@
     if ([groups containsObject:original] || groups.count == 0) {
         return original;
     }
-    return [[groups sortedArrayUsingSelector:@selector(compare:)] firstObject];
+    return [[groups sortedArrayUsingSelector:@selector(compare:)] firstObject] ?: original;
 }
 
 + (NSBundle *)hostBundle {
@@ -95,12 +95,6 @@
 
 + (NSString *)keychainScopeForBaseAppBundleId:(NSString *)baseAppBundleId {
     return [[self identifierForBaseAppBundleId:baseAppBundleId] isEqualToString:[@"group." stringByAppendingString:baseAppBundleId]] ? nil : baseAppBundleId;
-}
-
-+ (NSString *)privateKeychainBundleIdForBaseAppBundleId:(NSString *)baseAppBundleId {
-    // PasscodeCore requires the private group to match the selected shared
-    // group's suffix. Actual keychain access remains enforced by iOS.
-    return [[self identifierForBaseAppBundleId:baseAppBundleId] substringFromIndex:6];
 }
 
 @end
