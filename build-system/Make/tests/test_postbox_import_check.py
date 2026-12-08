@@ -277,14 +277,18 @@ class AccessDetectionTests(unittest.TestCase):
 
     def test_stripping_is_fast_on_large_sources(self):
         # The check runs before every Make.py build over ~230 files; a per-character Python loop
-        # made it cost ~6 s (17 MB at ~4 MB/s). Strip ~10 MB of typical Swift in under a second.
+        # made it cost ~6 s (17 MB at ~4 MB/s). Measure CPU rather than wall time:
+        # a shared CI worker can be descheduled for more than the old 1 s budget.
+        # Keep a generous CPU bound for the ~10 MB input so a substantial slowdown
+        # still fails without rejecting a correct build for brief host contention.
         line = 'let value = context.account.postbox.mediaBox.resourceData(file.resource) // note "x"\n'
         source = ('/* header */\n' + line + 'let s = "text \\(a.b) more"\n') * 80000
-        start = time.perf_counter()
+        start = time.process_time()
         stripped = PostboxImportCheck.strip_comments_and_strings(source)
-        elapsed = time.perf_counter() - start
+        elapsed = time.process_time() - start
         self.assertEqual(len(stripped), len(source))
-        self.assertLess(elapsed, 1.0)
+        self.assertEqual(stripped.count('\n'), source.count('\n'))
+        self.assertLess(elapsed, 2.0)
 
 
 class AccessScopeTests(TreeTestCase):
