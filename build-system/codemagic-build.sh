@@ -32,6 +32,17 @@ print(f'Using Xcode {actual}')
 PY
 }
 
+prepare_metal() {
+    # Xcode's metal launcher can exist even when its optional compiler is absent.
+    # Execute it instead of relying on xcrun --find.
+    if xcrun --sdk iphoneos metal -v; then
+        return 0
+    fi
+    echo 'Installing the Metal Toolchain required by the device build...'
+    xcodebuild -downloadComponent metalToolchain
+    xcrun --sdk iphoneos metal -v
+}
+
 checks() {
     local check_dir
     check_dir="$(mktemp -d)"
@@ -64,6 +75,7 @@ build_ipa() {
     rm -f "$AYUGRAM_OUTPUT/AyuGram.ipa" "$AYUGRAM_OUTPUT/AyuGram.ipa.sha256" "$AYUGRAM_OUTPUT/build-info.json"
     # Validate the secret before cloning large dependencies. Never enable set -x.
     python3 build-system/prepare-ayugram-config.py
+    prepare_metal
     git submodule sync --recursive
     git submodule update --init --recursive --jobs 4
     checks
