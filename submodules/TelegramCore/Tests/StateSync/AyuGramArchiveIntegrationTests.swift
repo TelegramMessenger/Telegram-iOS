@@ -25,6 +25,24 @@ final class AyuGramArchiveIntegrationTests: StateSyncTestCase {
         return fixture.wait(_internal_ayuGramArchive(postbox: fixture.postbox) |> take(1)) ?? []
     }
 
+    func testArchivePreferencesRoundTripPreservesBothKindsAndRecordIdentity() throws {
+        var state = AyuGramArchiveState()
+        for kind in [AyuGramArchiveRecord.Kind.deleted, .edited] {
+            state.append(AyuGramArchiveRecord(
+                peerId: Int64.max, messageId: Int32.max, timestamp: baseDate,
+                capturedAt: baseDate + 1, chatTitle: "Чат 🪽", author: "Автор",
+                text: "before \(kind.rawValue)", kind: kind
+            ))
+        }
+        let entry = try XCTUnwrap(PreferencesEntry(state))
+        let restored = try XCTUnwrap(PreferencesEntry(data: entry.data).get(AyuGramArchiveState.self))
+        XCTAssertEqual(restored, state)
+        XCTAssertEqual(restored.records.map { $0.kind }, [.deleted, .edited])
+        XCTAssertEqual(restored.records.map { $0.id }, state.records.map { $0.id })
+        let empty = try XCTUnwrap(PreferencesEntry(AyuGramArchiveState()))
+        XCTAssertEqual(empty.get(AyuGramArchiveState.self), AyuGramArchiveState())
+    }
+
     func testReceivedDeleteArchivesTextAndStillAdvancesSync() {
         let peer = seedUserChat(500)
         fixture.storeMessage(peerId: peer, id: 12, timestamp: baseDate, authorId: peer, text: "before deletion")
