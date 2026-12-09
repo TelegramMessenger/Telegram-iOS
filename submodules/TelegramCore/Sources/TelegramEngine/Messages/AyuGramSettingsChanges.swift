@@ -17,16 +17,16 @@ public func ayuGramSettingsChanges() -> Signal<Void, NoError> {
 /// Pauses a cold request without acknowledging or deleting its queued operation.
 /// Unlike mapToSignal over an infinite settings stream, this forwards the source's
 /// completion so finite sync operations can settle normally.
-func ayuGramPrivacyGated<T, E>(_ source: Signal<T, E>, feature: AyuGramFeature) -> Signal<T, E> {
+func ayuGramPrivacyGated<T, E>(_ source: Signal<T, E>, feature: AyuGramFeature, allowWhileEnabled: @escaping () -> Bool = { false }) -> Signal<T, E> {
     return Signal { subscriber in
         let active = MetaDisposable()
         let lock = NSRecursiveLock()
         let settings = (ayuGramSettingsChanges()
-        |> map { AyuGramFeatures.isEffective(feature) }
+        |> map { (AyuGramFeatures.isEffective(feature) && !allowWhileEnabled()) }
         |> distinctUntilChanged).start(next: { _ in
             lock.lock()
             defer { lock.unlock() }
-            if AyuGramFeatures.isEffective(feature) {
+            if (AyuGramFeatures.isEffective(feature) && !allowWhileEnabled()) {
                 active.set(nil)
             } else {
                 // Install a disposable slot before starting: a synchronous next

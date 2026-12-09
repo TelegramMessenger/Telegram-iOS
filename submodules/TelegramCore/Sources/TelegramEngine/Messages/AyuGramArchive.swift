@@ -5,18 +5,22 @@ import SwiftSignalKit
 // Separate from upstream and TelegramUIPreferences' small numeric key ranges.
 private let ayuGramArchiveKey = applicationSpecificPreferencesKey(0x415955)
 
-func ayuGramArchiveMessages(transaction: Transaction, ids: [MessageId], kind: AyuGramArchiveRecord.Kind) {
+func ayuGramArchiveMessages(transaction: Transaction, ids: [MessageId], kind: AyuGramArchiveRecord.Kind, mediaBox: MediaBox? = nil) {
+    // Attachment retention is an independent opt-in, even with text archiving off.
+    if let mediaBox, AyuGramFeatures.isEnabled(.saveAttachments) {
+        for id in ids {
+            if let message = transaction.getMessage(id) { ayuGramSaveCachedAttachments(message: message, mediaBox: mediaBox) }
+        }
+    }
     let feature: AyuGramFeature = kind == .deleted ? .antiDelete : .antiEdit
     guard AyuGramFeatures.isEffective(feature) else { return }
     var state = transaction.getPreferencesEntry(key: ayuGramArchiveKey)?.get(AyuGramArchiveState.self) ?? AyuGramArchiveState()
     let previous = state
     for id in ids {
         // Secret chats and ephemeral media keep their original lifetime semantics.
-        guard id.namespace == Namespaces.Message.Cloud,
-              id.peerId.namespace != Namespaces.Peer.SecretChat,
-              let message = transaction.getMessage(id), !message.text.isEmpty,
-              !message.containsSecretMedia,
-              !message.attributes.contains(where: { $0 is AutoremoveTimeoutMessageAttribute || $0 is AutoclearTimeoutMessageAttribute }) else {
+        guard AyuGramFeatures.savesChat(id.peerId.toInt64()),
+              let message = transaction.getMessage(id), ayuGramCanArchive(message),
+              !message.text.isEmpty || !message.media.isEmpty else {
             continue
         }
         state.append(AyuGramArchiveRecord(

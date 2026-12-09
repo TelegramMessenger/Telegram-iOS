@@ -2871,3 +2871,39 @@ parser without changing sync ordering.
 `AyuGramFeatures` is off by default. `ayuGramPrivacyGated` pauses queued peer/thread/content reads and story-view reports while the respective privacy mode is enabled; it cancels the local subscription and resumes the cold source when disabled, forwarding its real terminal events. It does not acknowledge/drop paused work. Read-state validation remains enabled. Interactive producers avoid queuing new reads during Anti-Read.
 
 Replay's received global/peer deletions and text edits snapshot already-stored text through `ayuGramArchiveMessages` before applying the original operation. In-order additions with changed stored text do too. The archive is a bounded Postbox preference per account, separate from live messages/counters, and does not replace deletion or edit handling. Secret/expiring content is excluded. These are not exhaustive history/reset capture hooks. Regressions: `AyuGramPrivacyGateTests`, `AyuGramArchiveIntegrationTests`; run the sync suite on both paths.
+
+
+### AyuGram screenshot feature set (2026-12-09)
+
+The five Ghost options are message reads, story views, explicit online, typing/recording/uploads and periodic offline.
+An option can be frozen independently of the master. Periodic offline runs every five seconds only while the client
+requests foreground presence; it does not claim to override another device or prevent server-inferred activity.
+
+Read-on-action deliberately marks only the latest stored cloud message in the destination chat when enqueuing a send
+or adding a reaction. It does not toggle global Anti-Read. An in-memory permission names the MediaBox/account scope,
+peer and maximum message id; the old and core push paths gate the captured read state against that maximum. The outer
+gate delays capturing the read state until an action grants permission, so a paused zero mark cannot trap a later
+explicit read. Thread pushes use the same maximum. Setting changes revoke permissions. Restarting loses permissions,
+leaving any queued push paused until a new action or Anti-Read is disabled. Secret chats never receive an action bypass.
+
+Replay observes received outgoing read checkpoints and disclosed presence updates into a separate per-account
+preference (at most 2000 records; one latest online observation per peer). Missing read timestamps are explicitly
+approximate local observation times. Hidden/recently statuses disclose no new exact online time and are not inferred.
+
+Attachment retention observes at most 256 unfinished resources across accounts; an open history re-registers resources
+that were dropped from that bounded watch set. It never starts downloads itself. Received message additions register
+watches, and deletion/edit hooks open cached readers before original deletion can unlink them. The reader owns the
+file descriptor and decrypts MediaBox storage. Copies run on a separate serial queue into the account's
+`ayugram-attachments/Saved Attachments`, outside cache cleanup. Completed copies plus metadata count toward the
+selected quota; reaching it stops new copies and never evicts an old one. A failed/short/cancelled copy publishes no
+partial destination. Secret/expiring content and configured peer exceptions are excluded. A disabled feature stops
+copies and drops outstanding watches. Existing files remain when the archive or observations are cleared.
+
+Native settings expose the two sections, locks by long press, exceptions, silent defaults and scheduled sending
+(12 seconds text, 30 seconds media; explicit schedules preserved; excludes secret chats, bots and Saved Messages).
+JSON export contains only these AyuGram snapshots/observations and the attachment index. Media copies export separately
+through Files. The export does not include the Telegram database, authorization keys or signing material.
+
+Verification: Foundation policy/filesystem checks and privacy-gate XCTest run in the macOS host workflow. Changes to
+replay/read synchronization additionally require the full `Make.py test --suite=sync` on both paths, available as the
+Codemagic `ayugram-sync` workflow. A passing host workflow is not a full iOS build, sync run or simulator UI evaluation.

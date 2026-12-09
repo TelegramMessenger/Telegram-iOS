@@ -45,8 +45,8 @@ func _internal_applyMaxReadMessageIdInteractively(postbox: Postbox, stateManager
     }
 }
 
-func _internal_applyMaxReadIndexInteractively(transaction: Transaction, stateManager: AccountStateManager, index: MessageIndex) {
-    guard !AyuGramFeatures.isEffective(.antiRead) else { return }
+func _internal_applyMaxReadIndexInteractively(transaction: Transaction, stateManager: AccountStateManager, index: MessageIndex, ayuGramAction: Bool = false) {
+    guard ayuGramAction || !AyuGramFeatures.isEffective(.antiRead) else { return }
     // A channel the account is not a member of has no read state on the server
     // (NonMemberChannelReadState.swift): nothing moves locally and no push is queued.
     guard peerKeepsReadState(transaction.getPeer(index.id.peerId)) else {

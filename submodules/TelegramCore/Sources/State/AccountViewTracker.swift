@@ -1990,6 +1990,11 @@ public final class AccountViewTracker {
         }, next: { [weak self] next, viewId in
             if let strongSelf = self {
                 strongSelf.queue.async {
+                    if AyuGramFeatures.isEnabled(.saveAttachments), let mediaBox = strongSelf.account?.postbox.mediaBox {
+                        for entry in next.0.entries {
+                            ayuGramWatchAttachments(message: entry.message, mediaBox: mediaBox)
+                        }
+                    }
                     let (messageIds, localWebpages) = pendingWebpages(entries: next.0.entries)
                     strongSelf.updatePendingWebpages(viewId: viewId, threadId: chatLocation.threadId, messageIds: messageIds, localWebpages: localWebpages)
                     let (pollMessageIds, pollMessageDict) = pollMessages(entries: next.0.entries)

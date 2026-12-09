@@ -14,6 +14,9 @@ extension ReplayContext {
     
     func applyReadOutbox(_ messageId: MessageId, _ timestamp: Int32?) {
         transaction.applyOutgoingReadMaxId(messageId)
+        if messageId.peerId != accountPeerId, messageId.namespace == Namespaces.Message.Cloud {
+            ayuGramRecordObservation(transaction: transaction, peerId: messageId.peerId, kind: "read", messageId: messageId.id, timestamp: timestamp, approximate: timestamp == nil)
+        }
         if messageId.peerId != accountPeerId, messageId.peerId.namespace == Namespaces.Peer.CloudUser, let timestamp = timestamp {
             recordPeerActivityTimestamp(peerId: messageId.peerId, timestamp: timestamp, into: &peerActivityTimestamps)
         }

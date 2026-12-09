@@ -1,6 +1,6 @@
 import Foundation
 
-/// Text snapshots, stored per account in Postbox. Media files are not archived.
+/// Message snapshots, stored per account in Postbox. Saved media lives in a separate folder.
 public struct AyuGramArchiveRecord: Codable, Equatable {
     public enum Kind: String, Codable {
         case deleted

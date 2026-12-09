@@ -39,9 +39,10 @@ public class ItemListSwitchItem: ListViewItem, ItemListItem {
     let updated: (Bool) -> Void
     let activatedWhileDisabled: () -> Void
     let action: (() -> Void)?
+    let longPressed: (() -> Void)?
     public let tag: ItemListItemTag?
     
-    public init(presentationData: ItemListPresentationData, systemStyle: ItemListSystemStyle = .legacy, icon: UIImage? = nil, title: String, text: String? = nil, textColor: TextColor = .primary, titleBadgeComponent: AnyComponent<Empty>? = nil, value: Bool, type: ItemListSwitchItemNodeType = .regular, enableInteractiveChanges: Bool = true, enabled: Bool = true, displayLocked: Bool = false, disableLeadingInset: Bool = false, maximumNumberOfLines: Int = 1, noCorners: Bool = false, sectionId: ItemListSectionId, style: ItemListStyle, updated: @escaping (Bool) -> Void, activatedWhileDisabled: @escaping () -> Void = {}, action: (() -> Void)? = nil, tag: ItemListItemTag? = nil) {
+    public init(presentationData: ItemListPresentationData, systemStyle: ItemListSystemStyle = .legacy, icon: UIImage? = nil, title: String, text: String? = nil, textColor: TextColor = .primary, titleBadgeComponent: AnyComponent<Empty>? = nil, value: Bool, type: ItemListSwitchItemNodeType = .regular, enableInteractiveChanges: Bool = true, enabled: Bool = true, displayLocked: Bool = false, disableLeadingInset: Bool = false, maximumNumberOfLines: Int = 1, noCorners: Bool = false, sectionId: ItemListSectionId, style: ItemListStyle, updated: @escaping (Bool) -> Void, activatedWhileDisabled: @escaping () -> Void = {}, action: (() -> Void)? = nil, longPressed: (() -> Void)? = nil, tag: ItemListItemTag? = nil) {
         self.presentationData = presentationData
         self.systemStyle = systemStyle
         self.icon = icon
@@ -62,6 +63,7 @@ public class ItemListSwitchItem: ListViewItem, ItemListItem {
         self.updated = updated
         self.activatedWhileDisabled = activatedWhileDisabled
         self.action = action
+        self.longPressed = longPressed
         self.tag = tag
     }
     
@@ -167,6 +169,7 @@ public class ItemListSwitchItemNode: ListViewItemNode, ItemListItemNode {
     private let activateArea: AccessibilityAreaNode
     
     private var item: ItemListSwitchItem?
+    private var longPressGesture: UILongPressGestureRecognizer?
     
     public var tag: ItemListItemTag? {
         return self.item?.tag
@@ -247,7 +250,13 @@ public class ItemListSwitchItemNode: ListViewItemNode, ItemListItemNode {
         // The row's element (`activateArea`) carries the title, the on/off value and the toggle; the switch itself
         // would be a second, unlabelled element.
         self.switchNode.view.accessibilityElementsHidden = true
-        self.switchGestureNode.view.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(self.tapGesture(_:))))
+        let longPress = UILongPressGestureRecognizer(target: self, action: #selector(self.longPressGestureRecognized(_:)))
+        longPress.isEnabled = self.item?.longPressed != nil
+        self.longPressGesture = longPress
+        self.view.addGestureRecognizer(longPress)
+        let tap = UITapGestureRecognizer(target: self, action: #selector(self.tapGesture(_:)))
+        tap.require(toFail: longPress)
+        self.switchGestureNode.view.addGestureRecognizer(tap)
     }
     
     public func displayHighlight() {
@@ -388,6 +397,7 @@ public class ItemListSwitchItemNode: ListViewItemNode, ItemListItemNode {
                     }
                     
                     strongSelf.item = item
+                    strongSelf.longPressGesture?.isEnabled = item.longPressed != nil
                     
                     strongSelf.activateArea.frame = CGRect(origin: CGPoint(x: params.leftInset, y: 0.0), size: CGSize(width: params.width - params.leftInset - params.rightInset, height: layout.contentSize.height))
                     
@@ -724,6 +734,10 @@ public class ItemListSwitchItemNode: ListViewItemNode, ItemListItemNode {
         }
     }
     
+    @objc private func longPressGestureRecognized(_ recognizer: UILongPressGestureRecognizer) {
+        if recognizer.state == .began { self.item?.longPressed?() }
+    }
+
     @objc private func tapGesture(_ recognizer: UITapGestureRecognizer) {
         if let item = self.item, let switchView = self.switchNode.view as? UISwitch, case .ended = recognizer.state {
             if item.enabled && !item.displayLocked {

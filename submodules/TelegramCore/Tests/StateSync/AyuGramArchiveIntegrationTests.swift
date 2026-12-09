@@ -98,4 +98,27 @@ final class AyuGramArchiveIntegrationTests: StateSyncTestCase {
         let state = fixture.transaction { $0.getPeerReadStates(peer)?.first(where: { $0.0 == Namespaces.Message.Cloud })?.1 }
         XCTAssertEqual(state ?? nil, .idBased(maxIncomingReadId: 11, maxOutgoingReadId: 0, maxKnownId: 12, count: 1, markedUnread: false))
     }
+
+    func testObservationPreferencesRoundTripAndDistinctReadCheckpoints() throws {
+        var state = AyuGramObservationState()
+        state.append(AyuGramObservationRecord(peerId: Int64.max, title: "Чат 🪽", kind: "read", messageId: 12, timestamp: baseDate, observedAt: baseDate + 1, approximate: true))
+        state.append(AyuGramObservationRecord(peerId: 500, title: "Онлайн", kind: "online", timestamp: baseDate, observedAt: baseDate + 1, approximate: true))
+        let entry = try XCTUnwrap(PreferencesEntry(state))
+        XCTAssertEqual(PreferencesEntry(data: entry.data).get(AyuGramObservationState.self), state)
+    }
+
+    func testExcludedChatDoesNotEnterArchive() {
+        let peer = seedUserChat(500)
+        fixture.storeMessage(peerId: peer, id: 12, timestamp: baseDate, authorId: peer, text: "excluded")
+        let wasExcluded = !AyuGramFeatures.savesChat(peer.toInt64())
+        let previousTitle = AyuGramFeatures.excludedChats()[String(peer.toInt64())] ?? ""
+        AyuGramFeatures.setExcludedChat(peer.toInt64(), title: "excluded", excluded: true)
+        defer { AyuGramFeatures.setExcludedChat(peer.toInt64(), title: previousTitle, excluded: wasExcluded) }
+        AyuGramFeatures.setEnabled(true, for: .antiDelete)
+        fixture.transaction { transaction -> Void in
+            ayuGramArchiveMessages(transaction: transaction, ids: [self.messageId(peer, 12)], kind: .deleted)
+        }
+        XCTAssertTrue(archive().isEmpty)
+    }
+
 }

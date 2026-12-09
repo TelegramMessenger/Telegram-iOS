@@ -27,6 +27,10 @@ public func updateMessageReactionsInteractively(account: Account, messageIds: [M
             return
         }
         
+        if !reactions.isEmpty {
+            ayuGramReadOnAction(transaction: transaction, account: account, peerId: chatPeerId)
+        }
+
         var messagesWithoutGroups: [Message] = []
         var messagesByGroupId: [Int64: [Message]] = [:]
         

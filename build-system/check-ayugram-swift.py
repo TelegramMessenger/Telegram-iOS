@@ -3,6 +3,7 @@ from pathlib import Path
 import subprocess
 
 files = [
+    "submodules/ItemListUI/Sources/Items/ItemListSwitchItem.swift",
     "submodules/TelegramUI/Sources/AppDelegate.swift",
     "submodules/PasscodeCore/Sources/Passcode.swift",
     "submodules/PasscodeCore/Sources/PasscodeScope.swift",
@@ -20,7 +21,8 @@ core = Path("submodules/TelegramCore")
 files += [str(path) for path in core.rglob("AyuGram*.swift")]
 files += [str(core / "Sources" / path) for path in [
     "State/AccountViewTracker.swift", "State/ManagedAccountPresence.swift",
-    "State/ManagedLocalInputActivities.swift", "State/Sync/StateReplay+Messages.swift",
+    "State/ManagedLocalInputActivities.swift", "State/Sync/StateReplay+Peers.swift", "State/Sync/StateReplay+ReadStates.swift",
+    "State/MessageReactions.swift", "PendingMessages/EnqueueMessage.swift", "State/Sync/StateReplay+Messages.swift",
     "State/SynchronizePeerReadState.swift", "State/PendingThreadReads.swift",
     "State/Core/SyncCoreReadStateExecutors.swift", "State/ManagedConsumePersonalMessagesActions.swift",
     "State/ManagedSynchronizeConsumeMessageContentsOperations.swift", "State/ManagedSynchronizeViewStoriesOperations.swift",

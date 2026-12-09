@@ -1,12 +1,16 @@
 import Foundation
 
 // Runs with swiftc against the actual Foundation-only production sources.
-func check(_ value: @autoclosure () -> Bool, _ message: String) {
-    if !value() { fatalError(message) }
+func check(_ value: @autoclosure () throws -> Bool, _ message: String) rethrows {
+    if try !value() { fatalError(message) }
 }
 
-let previous = Dictionary(uniqueKeysWithValues: AyuGramFeature.allCases.map { ($0, AyuGramFeatures.isEnabled($0)) })
-defer { for (feature, value) in previous { AyuGramFeatures.setEnabled(value, for: feature) } }
+let testDefaults = UserDefaults.standard.dictionaryRepresentation().filter { $0.key.hasPrefix("ayugram.feature.") }
+for key in testDefaults.keys { UserDefaults.standard.removeObject(forKey: key) }
+defer {
+    for key in UserDefaults.standard.dictionaryRepresentation().keys where key.hasPrefix("ayugram.feature.") { UserDefaults.standard.removeObject(forKey: key) }
+    for (key, value) in testDefaults { UserDefaults.standard.set(value, forKey: key) }
+}
 for feature in AyuGramFeature.allCases { AyuGramFeatures.setEnabled(false, for: feature) }
 for feature in AyuGramFeature.allCases { check(!AyuGramFeatures.isEffective(feature), "privacy must be opt-in") }
 
@@ -55,3 +59,81 @@ check(!passcodePrivateAccessGroupMatches("TEAM.app.two", appGroupIdentifier: "gr
 check(!passcodePrivateAccessGroupMatches("group.app.one", appGroupIdentifier: "group.app.one", privateAppBundleId: nil), "shared group is not a private group")
 check(!passcodePrivateAccessGroupMatches("TEAM.signer.shared", appGroupIdentifier: "group.signer.shared", privateAppBundleId: "app.one"), "shared group suffix cannot replace the private Bundle ID")
 print("PASS: AyuGram passcode scope and private keychain boundary")
+
+
+for feature in AyuGramFeature.allCases { AyuGramFeatures.setEnabled(false, for: feature) }
+AyuGramFeatures.setEnabled(true, for: .ghostMode)
+AyuGramFeatures.setGhostOption(.antiRead, enabled: false)
+check(!AyuGramFeatures.isEffective(.antiRead), "master must respect an unselected sub-option")
+check(AyuGramFeatures.isEffective(.hideOnline), "hide-online is one of the five ghost options")
+AyuGramFeatures.setLocked(.hideOnline, locked: true)
+AyuGramFeatures.setEnabled(false, for: .ghostMode)
+check(AyuGramFeatures.isEffective(.hideOnline), "a locked true option survives disabling master")
+AyuGramFeatures.setGhostOption(.antiTyping, enabled: false)
+AyuGramFeatures.setLocked(.antiTyping, locked: true)
+AyuGramFeatures.setEnabled(true, for: .ghostMode)
+check(!AyuGramFeatures.isEffective(.antiTyping) && !AyuGramFeatures.isEffective(.antiRecording), "locked false typing must keep recording off too")
+AyuGramFeatures.setGhostOption(.antiTyping, enabled: true)
+AyuGramFeatures.setEnabled(false, for: .ghostMode)
+check(AyuGramFeatures.isEffective(.antiRecording), "locked typing includes recording when master is off")
+AyuGramFeatures.silentPosting = 2
+check(!AyuGramFeatures.shouldSendSilently, "ghost-only silent mode follows master")
+AyuGramFeatures.setEnabled(true, for: .ghostMode)
+check(AyuGramFeatures.shouldSendSilently, "ghost-only silent mode when enabled")
+AyuGramFeatures.setExcludedChat(10, title: "chat", excluded: true)
+check(!AyuGramFeatures.savesChat(10) && AyuGramFeatures.savesChat(11), "archive exceptions must be peer-specific")
+AyuGramFeatures.setExcludedChat(10, title: "", excluded: false)
+check(AyuGramFeatures.savesChat(10), "removing exception resumes future saves")
+AyuGramFeatures.attachmentLimit = 0
+AyuGramFeatures.attachmentLimit = -1
+check(AyuGramFeatures.attachmentLimit == 0, "invalid quota must not replace the selected limit")
+AyuGramFeatures.setEnabled(true, for: .readOnAction)
+AyuGramReadActionPermissions.authorize(scope: "account A", peerId: 10, maxId: 12)
+check(AyuGramReadActionPermissions.allows(scope: "account A", peerId: 10, maxId: 12), "explicit read maximum is permitted")
+check(!AyuGramReadActionPermissions.allows(scope: "account A", peerId: 10, maxId: 13), "action cannot read future messages")
+check(!AyuGramReadActionPermissions.allows(scope: "account B", peerId: 10, maxId: 12), "action permission must not cross accounts")
+check(!AyuGramReadActionPermissions.allows(scope: "account A", peerId: 11, maxId: 12), "action permission must not cross chats")
+AyuGramFeatures.setEnabled(false, for: .readOnAction)
+AyuGramFeatures.setEnabled(true, for: .readOnAction)
+check(!AyuGramReadActionPermissions.allows(scope: "account A", peerId: 10, maxId: 12), "reenabling a setting must not resurrect old permission")
+print("PASS: Ghost sub-options and locks, silent modes, exceptions, quota and bounded action permissions")
+
+var observations = AyuGramObservationState()
+observations.append(AyuGramObservationRecord(peerId: 1, title: "chat", kind: "read", messageId: 12, timestamp: 10, observedAt: 20, approximate: true))
+observations.append(AyuGramObservationRecord(peerId: 1, title: "chat", kind: "read", messageId: 11, timestamp: 11, observedAt: 21, approximate: true))
+check(observations.records.count == 1, "duplicate or regressive read updates are not new observations")
+observations.append(AyuGramObservationRecord(peerId: 1, title: "chat", kind: "online", timestamp: 30, observedAt: 30, approximate: true))
+observations.append(AyuGramObservationRecord(peerId: 1, title: "chat", kind: "online", timestamp: 29, observedAt: 31, approximate: true))
+observations.append(AyuGramObservationRecord(peerId: 1, title: "chat", kind: "online", timestamp: 31, observedAt: 31, approximate: true))
+check(observations.records.count == 2 && observations.records.last?.timestamp == 31, "last seen retains latest disclosed value per peer")
+let observedData = try JSONEncoder().encode(observations)
+try check(try JSONDecoder().decode(AyuGramObservationState.self, from: observedData) == observations, "observation persistence")
+print("PASS: Read checkpoint deduplication, last-online monotonicity and observation persistence")
+
+let attachmentFolder = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("ayugram-file-test-" + UUID().uuidString)
+defer { try? FileManager.default.removeItem(at: attachmentFolder) }
+let payload = Data(repeating: 42, count: 4096)
+let attachment = AyuGramSavedAttachment(fileName: "one.bin", peerId: 1, messageId: 12, timestamp: 20, bytes: Int64(payload.count))
+func copyAttachment(_ item: AyuGramSavedAttachment, limit: Int64, allowed: Bool = true, corrupt: Bool = false) throws -> Bool {
+    return try AyuGramAttachmentStore.save(folder: attachmentFolder, item: item, limit: limit, isAllowed: { allowed }, read: { offset, count in
+        return corrupt ? Data() : payload.subdata(in: Int(offset) ..< Int(offset) + count)
+    })
+}
+try check(try !copyAttachment(attachment, limit: 100), "full quota refuses a copy without evicting anything")
+try check(try copyAttachment(attachment, limit: 0), "unlimited quota saves a complete attachment")
+try check(try Data(contentsOf: attachmentFolder.appendingPathComponent("one.bin")) == payload, "saved attachment must contain actual source bytes")
+check(AyuGramAttachmentStore.files(folder: attachmentFolder) == [attachment], "saved attachment manifest")
+let second = AyuGramSavedAttachment(fileName: "two.bin", peerId: 1, messageId: 13, timestamp: 21, bytes: Int64(payload.count))
+try check(try !copyAttachment(second, limit: AyuGramAttachmentStore.usedBytes(folder: attachmentFolder)), "quota must include existing files")
+try check(try !copyAttachment(second, limit: 0, corrupt: true), "short source read must not publish a corrupt file")
+check(!FileManager.default.fileExists(atPath: attachmentFolder.appendingPathComponent("two.bin").path), "failed copy leaves no published file")
+try check(try !copyAttachment(second, limit: 0, allowed: false), "disabled retention must stop new copies")
+try check(try copyAttachment(attachment, limit: 0, corrupt: true), "duplicate delivery leaves the good copy intact")
+try check(try Data(contentsOf: attachmentFolder.appendingPathComponent("one.bin")) == payload, "quota and failures must never delete old attachments")
+let unsafe = AyuGramSavedAttachment(fileName: "../escape", peerId: 1, messageId: 13, timestamp: 21, bytes: 0)
+try check(try !copyAttachment(unsafe, limit: 0), "attachment paths must stay inside the selected folder")
+let safeName = AyuGramAttachmentStore.name(resourceId: "id", peerId: 1, messageId: 12, original: "../../photo.jpg")
+check(!safeName.contains("/") && safeName.hasSuffix("photo.jpg"), "untrusted original filename is reduced to a basename")
+let leftovers = try FileManager.default.contentsOfDirectory(at: attachmentFolder, includingPropertiesForKeys: nil)
+check(!leftovers.contains { $0.pathExtension == "partial" }, "partial copies must always be cleaned up")
+print("PASS: Attachment bytes, quota, no eviction, duplicate downloads, short reads, opt-out and safe filenames")

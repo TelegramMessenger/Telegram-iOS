@@ -42,6 +42,8 @@ checks() {
     swiftc -warnings-as-errors \
         submodules/TelegramCore/Sources/TelegramEngine/Messages/AyuGramFeatures.swift \
         submodules/TelegramCore/Sources/TelegramEngine/Messages/AyuGramArchiveRecord.swift \
+        submodules/TelegramCore/Sources/TelegramEngine/Messages/AyuGramObservationRecord.swift \
+        submodules/TelegramCore/Sources/TelegramEngine/Messages/AyuGramAttachmentStore.swift \
         submodules/PasscodeCore/Sources/PasscodeScope.swift \
         Tests/AyuGram/main.swift -o "$check_dir/ayugram-checks"
     "$check_dir/ayugram-checks"

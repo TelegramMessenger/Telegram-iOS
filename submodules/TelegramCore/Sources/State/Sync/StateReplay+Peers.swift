@@ -62,6 +62,14 @@ extension ReplayContext {
                 }
             } else {
                 presences[peerId] = status
+                switch status.status {
+                case .userStatusOnline:
+                    ayuGramRecordObservation(transaction: transaction, peerId: peerId, kind: "online", timestamp: nil, approximate: true)
+                case let .userStatusOffline(data):
+                    ayuGramRecordObservation(transaction: transaction, peerId: peerId, kind: "online", timestamp: data.wasOnline, approximate: true)
+                default:
+                    break
+                }
             }
         }
         updatePeerPresencesClean(transaction: transaction, accountPeerId: accountPeerId, peerPresences: presences)

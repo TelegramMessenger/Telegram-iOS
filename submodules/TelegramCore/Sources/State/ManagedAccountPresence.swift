@@ -15,23 +15,37 @@ private final class AccountPresenceManagerImpl {
     private var shouldKeepOnlinePresenceDisposable: Disposable?
     private let currentRequestDisposable = MetaDisposable()
     private var onlineTimer: SignalKitTimer?
+    private var automaticOfflineTimer: SignalKitTimer?
+    private let automaticOfflineRequest = MetaDisposable()
     
-    private var wasOnline: Bool = false
+    private var wasOnline: Bool?
     
     init(queue: Queue, shouldKeepOnlinePresence: Signal<Bool, NoError>, network: Network) {
         self.queue = queue
         self.network = network
         
         self.shouldKeepOnlinePresenceDisposable = (combineLatest(shouldKeepOnlinePresence, ayuGramSettingsChanges())
-        |> map { online, _ in online && !AyuGramFeatures.isEffective(.ghostMode) }
-        |> distinctUntilChanged
-        |> deliverOn(self.queue)).start(next: { [weak self] value in
+        |> deliverOn(self.queue)).start(next: { [weak self] requestedOnline, _ in
             guard let `self` = self else {
                 return
             }
+            let value = requestedOnline && !AyuGramFeatures.isEffective(.hideOnline)
             if self.wasOnline != value {
                 self.wasOnline = value
                 self.updatePresence(value)
+            }
+            let forceOffline = requestedOnline && AyuGramFeatures.isEffective(.autoOffline)
+            if forceOffline && self.automaticOfflineTimer == nil {
+                let timer = SignalKitTimer(timeout: 5.0, repeat: true, completion: { [weak self] in
+                    self?.forceOffline()
+                }, queue: self.queue)
+                self.automaticOfflineTimer = timer
+                timer.start()
+                self.forceOffline()
+            } else if !forceOffline {
+                self.automaticOfflineTimer?.invalidate()
+                self.automaticOfflineTimer = nil
+                self.automaticOfflineRequest.set(nil)
             }
         })
     }
@@ -41,10 +55,18 @@ private final class AccountPresenceManagerImpl {
         self.shouldKeepOnlinePresenceDisposable?.dispose()
         self.currentRequestDisposable.dispose()
         self.onlineTimer?.invalidate()
+        self.automaticOfflineTimer?.invalidate()
+        self.automaticOfflineRequest.dispose()
+    }
+
+    private func forceOffline() {
+        guard AyuGramFeatures.isEffective(.autoOffline) else { return }
+        self.automaticOfflineRequest.set((self.network.request(Api.functions.account.updateStatus(offline: .boolTrue))
+        |> `catch` { _ -> Signal<Api.Bool, NoError> in .single(.boolFalse) }).start())
     }
     
     private func updatePresence(_ isOnline: Bool) {
-        let isOnline = isOnline && !AyuGramFeatures.isEffective(.ghostMode)
+        let isOnline = isOnline && !AyuGramFeatures.isEffective(.hideOnline)
         let request: Signal<Api.Bool, MTRpcError>
         if isOnline {
             let timer = SignalKitTimer(timeout: 30.0, repeat: false, completion: { [weak self] in

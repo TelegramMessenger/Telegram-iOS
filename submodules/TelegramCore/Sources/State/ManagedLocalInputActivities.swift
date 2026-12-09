@@ -113,7 +113,7 @@ func managedLocalTypingActivities(activities: Signal<[PeerActivitySpace: [(PeerI
 
 private func ayuGramSuppressesActivity(_ activity: PeerInputActivity?) -> Bool {
     switch activity {
-    case .typingText?, .choosingSticker?:
+    case .typingText?, .choosingSticker?, .uploadingFile?, .uploadingPhoto?, .uploadingVideo?, .uploadingInstantVideo?:
         return AyuGramFeatures.isEffective(.antiTyping)
     case .recordingVoice?, .recordingInstantVideo?:
         return AyuGramFeatures.isEffective(.antiRecording)

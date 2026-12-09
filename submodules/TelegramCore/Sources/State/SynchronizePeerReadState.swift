@@ -399,7 +399,7 @@ func pushedReadStateCoversLocalMark(local: PeerReadState, pushed: PeerReadState)
 }
 
 private func pushPeerReadState(network: Network, postbox: Postbox, stateManager: AccountStateManager, peerId: PeerId, willValidate: Bool) -> Signal<Never, PeerReadStateValidationError> {
-    return ayuGramPrivacyGated(pushPeerReadStateAyuGramSource(network: network, postbox: postbox, stateManager: stateManager, peerId: peerId, willValidate: willValidate), feature: .antiRead)
+    return ayuGramReadStateGated(pushPeerReadStateAyuGramSource(network: network, postbox: postbox, stateManager: stateManager, peerId: peerId, willValidate: willValidate), postbox: postbox, peerId: peerId, maxId: 1)
 }
 
 private func pushPeerReadStateAyuGramSource(network: Network, postbox: Postbox, stateManager: AccountStateManager, peerId: PeerId, willValidate: Bool) -> Signal<Never, PeerReadStateValidationError> {
@@ -417,7 +417,7 @@ private func pushPeerReadStateAyuGramSource(network: Network, postbox: Postbox, 
     let pushedState = currentReadState
     |> mapToSignalPromotingError { namespaceAndReadState -> Signal<(MessageId.Namespace, PeerReadState), PeerReadStateValidationError> in
         if let (namespace, readState) = namespaceAndReadState {
-            return pushPeerReadState(network: network, postbox: postbox, stateManager: stateManager, peerId: peerId, readState: readState)
+            return ayuGramReadStateGated(pushPeerReadState(network: network, postbox: postbox, stateManager: stateManager, peerId: peerId, readState: readState), postbox: postbox, peerId: peerId, readState: readState)
             |> map { updatedReadState -> (MessageId.Namespace, PeerReadState) in
                 return (namespace, updatedReadState)
             }
