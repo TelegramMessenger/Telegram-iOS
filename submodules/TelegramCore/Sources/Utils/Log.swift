@@ -82,6 +82,11 @@ public final class Logger {
     private let basePath: String
     private var file: (ManagedFile, Int)?
     private var shortFile: (ManagedFile, Int)?
+    // Lines formatted by `log()` but not yet written to `file` — flushed in one batch
+    // instead of one `write()` call per line, so a burst of calls on `self.queue` costs
+    // one file write instead of many. Guarded by `self.queue`, same as `file`.
+    private var pendingLogLines: [String] = []
+    private var logFlushScheduled: Bool = false
     
     public var logToFile: Bool = true {
         didSet {
@@ -305,92 +310,132 @@ public final class Logger {
         }
         
         if self.logToFile {
+            let content: String
+            if let consoleContent = consoleContent {
+                content = consoleContent
+            } else {
+                content = String(format: "[%@] %d-%d-%d %02d:%02d:%02d.%03d %@", arguments: [tag, Int(timeinfo.tm_year) + 1900, Int(timeinfo.tm_mon + 1), Int(timeinfo.tm_mday), Int(timeinfo.tm_hour), Int(timeinfo.tm_min), Int(timeinfo.tm_sec), Int(milliseconds), string])
+            }
+
             self.queue.async {
-                let content: String
-                if let consoleContent = consoleContent {
-                    content = consoleContent
-                } else {
-                    content = String(format: "[%@] %d-%d-%d %02d:%02d:%02d.%03d %@", arguments: [tag, Int(timeinfo.tm_year) + 1900, Int(timeinfo.tm_mon + 1), Int(timeinfo.tm_mday), Int(timeinfo.tm_hour), Int(timeinfo.tm_min), Int(timeinfo.tm_sec), Int(milliseconds), string])
-                }
-                
-                var currentFile: ManagedFile?
-                var openNew = false
-                if let (file, length) = self.file {
-                    if length >= self.maxLength {
-                        self.file = nil
-                        openNew = true
-                    } else {
-                        currentFile = file
-                    }
-                } else {
-                    openNew = true
-                }
-                if openNew {
-                    let _ = try? FileManager.default.createDirectory(atPath: self.basePath, withIntermediateDirectories: true, attributes: nil)
-                    
-                    var createNew = false
-                    if let files = try? FileManager.default.contentsOfDirectory(at: URL(fileURLWithPath: self.basePath), includingPropertiesForKeys: [URLResourceKey.creationDateKey], options: []) {
-                        var minCreationDate: (Date, URL)?
-                        var maxCreationDate: (Date, URL)?
-                        var count = 0
-                        for url in files {
-                            if url.lastPathComponent.hasPrefix("log-") {
-                                if let values = try? url.resourceValues(forKeys: Set([URLResourceKey.creationDateKey])), let creationDate = values.creationDate {
-                                    count += 1
-                                    if minCreationDate == nil || minCreationDate!.0 > creationDate {
-                                        minCreationDate = (creationDate, url)
-                                    }
-                                    if maxCreationDate == nil || maxCreationDate!.0 < creationDate {
-                                        maxCreationDate = (creationDate, url)
-                                    }
-                                }
+                self.pendingLogLines.append(content)
+                self.scheduleLogFlush()
+            }
+        }
+    }
+
+    /// Enqueues one drain of `pendingLogLines`, unless one is already waiting its turn on
+    /// `self.queue` — so several `log()` calls that land before that drain runs end up
+    /// written together. Must only be called from `self.queue`.
+    private func scheduleLogFlush() {
+        if self.logFlushScheduled {
+            return
+        }
+        self.logFlushScheduled = true
+        self.queue.async {
+            self.flushPendingLogLines()
+        }
+    }
+
+    /// Writes every line buffered since the last drain in one `write()` call, instead of
+    /// one call per line. Must only be called from `self.queue`.
+    private func flushPendingLogLines() {
+        self.logFlushScheduled = false
+
+        if self.pendingLogLines.isEmpty {
+            return
+        }
+        let lines = self.pendingLogLines
+        self.pendingLogLines = []
+
+        var batchContent = ""
+        for line in lines {
+            batchContent += line
+            batchContent += "\n"
+        }
+
+        var rawTime = time_t()
+        time(&rawTime)
+        var timeinfo = tm()
+        localtime_r(&rawTime, &timeinfo)
+        var curTime = timeval()
+        gettimeofday(&curTime, nil)
+        let milliseconds = curTime.tv_usec / 1000
+
+        var currentFile: ManagedFile?
+        var openNew = false
+        if let (file, length) = self.file {
+            if length >= self.maxLength {
+                self.file = nil
+                openNew = true
+            } else {
+                currentFile = file
+            }
+        } else {
+            openNew = true
+        }
+        if openNew {
+            let _ = try? FileManager.default.createDirectory(atPath: self.basePath, withIntermediateDirectories: true, attributes: nil)
+
+            var createNew = false
+            if let files = try? FileManager.default.contentsOfDirectory(at: URL(fileURLWithPath: self.basePath), includingPropertiesForKeys: [URLResourceKey.creationDateKey], options: []) {
+                var minCreationDate: (Date, URL)?
+                var maxCreationDate: (Date, URL)?
+                var count = 0
+                for url in files {
+                    if url.lastPathComponent.hasPrefix("log-") {
+                        if let values = try? url.resourceValues(forKeys: Set([URLResourceKey.creationDateKey])), let creationDate = values.creationDate {
+                            count += 1
+                            if minCreationDate == nil || minCreationDate!.0 > creationDate {
+                                minCreationDate = (creationDate, url)
+                            }
+                            if maxCreationDate == nil || maxCreationDate!.0 < creationDate {
+                                maxCreationDate = (creationDate, url)
                             }
                         }
-                        if let (_, url) = minCreationDate, count >= self.maxFiles {
-                            let _ = try? FileManager.default.removeItem(at: url)
-                        }
-                        if let (_, url) = maxCreationDate {
-                            var value = stat()
-                            if stat(url.path, &value) == 0 && Int(value.st_size) < self.maxLength {
-                                if let file = ManagedFile(queue: self.queue, path: url.path, mode: .append) {
-                                    self.file = (file, Int(value.st_size))
-                                    currentFile = file
-                                }
-                            } else {
-                                createNew = true
-                            }
-                        } else {
-                            createNew = true
-                        }
                     }
-                    
-                    if createNew {
-                        let fileName = String(format: "log-%d-%d-%d_%02d-%02d-%02d.%03d.txt", arguments: [Int(timeinfo.tm_year) + 1900, Int(timeinfo.tm_mon + 1), Int(timeinfo.tm_mday), Int(timeinfo.tm_hour), Int(timeinfo.tm_min), Int(timeinfo.tm_sec), Int(milliseconds)])
-                        
-                        let path = self.basePath + "/" + fileName
-                        
-                        if let file = ManagedFile(queue: self.queue, path: path, mode: .append) {
-                            self.file = (file, 0)
+                }
+                if let (_, url) = minCreationDate, count >= self.maxFiles {
+                    let _ = try? FileManager.default.removeItem(at: url)
+                }
+                if let (_, url) = maxCreationDate {
+                    var value = stat()
+                    if stat(url.path, &value) == 0 && Int(value.st_size) < self.maxLength {
+                        if let file = ManagedFile(queue: self.queue, path: url.path, mode: .append) {
+                            self.file = (file, Int(value.st_size))
                             currentFile = file
                         }
+                    } else {
+                        createNew = true
                     }
+                } else {
+                    createNew = true
                 }
-                
-                if let currentFile = currentFile {
-                    if let data = content.data(using: .utf8) {
-                        data.withUnsafeBytes { rawBytes -> Void in
-                            let bytes = rawBytes.baseAddress!.assumingMemoryBound(to: UInt8.self)
+            }
 
-                            let _ = currentFile.write(bytes, count: data.count)
-                        }
-                        var newline: UInt8 = 0x0a
-                        let _ = currentFile.write(&newline, count: 1)
-                        if let file = self.file {
-                            self.file = (file.0, file.1 + data.count + 1)
-                        } else {
-                            assertionFailure()
-                        }
-                    }
+            if createNew {
+                let fileName = String(format: "log-%d-%d-%d_%02d-%02d-%02d.%03d.txt", arguments: [Int(timeinfo.tm_year) + 1900, Int(timeinfo.tm_mon + 1), Int(timeinfo.tm_mday), Int(timeinfo.tm_hour), Int(timeinfo.tm_min), Int(timeinfo.tm_sec), Int(milliseconds)])
+
+                let path = self.basePath + "/" + fileName
+
+                if let file = ManagedFile(queue: self.queue, path: path, mode: .append) {
+                    self.file = (file, 0)
+                    currentFile = file
+                }
+            }
+        }
+
+        if let currentFile = currentFile {
+            if let data = batchContent.data(using: .utf8) {
+                data.withUnsafeBytes { rawBytes -> Void in
+                    let bytes = rawBytes.baseAddress!.assumingMemoryBound(to: UInt8.self)
+
+                    let _ = currentFile.write(bytes, count: data.count)
+                }
+                if let file = self.file {
+                    self.file = (file.0, file.1 + data.count)
+                } else {
+                    assertionFailure()
                 }
             }
         }
