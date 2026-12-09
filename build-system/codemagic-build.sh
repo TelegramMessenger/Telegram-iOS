@@ -33,14 +33,7 @@ PY
 }
 
 prepare_metal() {
-    # Xcode's metal launcher can exist even when its optional compiler is absent.
-    # Execute it instead of relying on xcrun --find.
-    if xcrun --sdk iphoneos metal -v; then
-        return 0
-    fi
-    echo 'Installing the Metal Toolchain required by the device build...'
-    xcodebuild -downloadComponent metalToolchain
-    xcrun --sdk iphoneos metal -v
+    bash build-system/prepare-ayugram-metal.sh
 }
 
 checks() {
