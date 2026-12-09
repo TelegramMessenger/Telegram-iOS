@@ -28,6 +28,12 @@ private func ayuGramAttachmentResources(_ message: Message) -> [(MediaResource, 
     }
 }
 
+func ayuGramAttachmentFileNames(message: Message) -> [String] {
+    return ayuGramAttachmentResources(message).map { resource, original in
+        return AyuGramAttachmentStore.name(resourceId: resource.id.stringRepresentation, peerId: message.id.peerId.toInt64(), messageId: message.id.id, original: original)
+    }
+}
+
 /// Open before deletion unlinks the cache; the retained reader owns the descriptor
 /// and decrypts the bytes, rather than copying MediaBox's encrypted storage file.
 func ayuGramSaveCachedAttachments(message: Message, mediaBox: MediaBox) {

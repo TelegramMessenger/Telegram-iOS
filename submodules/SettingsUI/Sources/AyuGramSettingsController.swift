@@ -259,9 +259,9 @@ private func ayuGramArchiveRecordController(context: AccountContext, record: Ayu
         var entries: [AyuGramEntry] = [
             .header(0, record.kind == .deleted ? "DEL" : "EDIT"),
             .text(1, "\(record.chatTitle)\n\(record.author)\n\(ayuGramDate(record.timestamp))\nID: \(record.messageId)"),
-            .text(2, record.text), .text(3, ayuGramText(data, "Сохранено: \(ayuGramDate(record.capturedAt))", "Saved: \(ayuGramDate(record.capturedAt))"))
+            .text(2, record.text.isEmpty ? ayuGramText(data, "Сообщение содержало вложение.", "The message contained an attachment.") : record.text), .text(3, ayuGramText(data, "Сохранено: \(ayuGramDate(record.capturedAt))", "Saved: \(ayuGramDate(record.capturedAt))"))
         ]
-        savedFiles = attachments.0.filter { $0.peerId == record.peerId && $0.messageId == record.messageId }
+        savedFiles = attachments.0.filter { $0.peerId == record.peerId && $0.messageId == record.messageId && record.savedAttachmentNames.contains($0.fileName) }
         for (index, file) in savedFiles.enumerated() { entries.append(.action(1000 + Int32(index), file.fileName, ayuGramBytes(file.bytes))) }
         return (ItemListControllerState(presentationData: ItemListPresentationData(data), title: .text("AyuGram"), leftNavigationButton: nil, rightNavigationButton: nil, backNavigationButton: ItemListBackButton(title: data.strings.Common_Back)), (ItemListNodeState(presentationData: ItemListPresentationData(data), entries: entries, style: .blocks, animateChanges: false), arguments))
     }

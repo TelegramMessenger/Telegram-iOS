@@ -31,7 +31,7 @@ final class AyuGramArchiveIntegrationTests: StateSyncTestCase {
             state.append(AyuGramArchiveRecord(
                 peerId: Int64.max, messageId: Int32.max, timestamp: baseDate,
                 capturedAt: baseDate + 1, chatTitle: "Чат 🪽", author: "Автор",
-                text: "before \(kind.rawValue)", kind: kind
+                text: "before \(kind.rawValue)", kind: kind, savedAttachmentNames: ["photo.jpg", "file.bin"]
             ))
         }
         let entry = try XCTUnwrap(PreferencesEntry(state))

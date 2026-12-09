@@ -44,6 +44,9 @@ checks() {
         submodules/TelegramCore/Sources/TelegramEngine/Messages/AyuGramArchiveRecord.swift \
         submodules/TelegramCore/Sources/TelegramEngine/Messages/AyuGramObservationRecord.swift \
         submodules/TelegramCore/Sources/TelegramEngine/Messages/AyuGramAttachmentStore.swift \
+        submodules/Postbox/Sources/MediaBoxFileCipher.swift \
+        submodules/Postbox/Sources/FileSize.swift \
+        submodules/Postbox/Sources/PostboxLogging.swift \
         submodules/PasscodeCore/Sources/PasscodeScope.swift \
         Tests/AyuGram/main.swift -o "$check_dir/ayugram-checks"
     "$check_dir/ayugram-checks"

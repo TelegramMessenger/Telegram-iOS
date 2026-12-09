@@ -18,7 +18,8 @@ private final class AccountPresenceManagerImpl {
     private var automaticOfflineTimer: SignalKitTimer?
     private let automaticOfflineRequest = MetaDisposable()
     
-    private var wasOnline: Bool?
+    private var wasOnline = false
+    private var initializedPresence = false
     
     init(queue: Queue, shouldKeepOnlinePresence: Signal<Bool, NoError>, network: Network) {
         self.queue = queue
@@ -29,11 +30,13 @@ private final class AccountPresenceManagerImpl {
             guard let `self` = self else {
                 return
             }
-            let value = requestedOnline && !AyuGramFeatures.isEffective(.hideOnline)
-            if self.wasOnline != value {
+            let hidden = AyuGramFeatures.isEffective(.hideOnline) || AyuGramFeatures.isEffective(.autoOffline)
+            let value = requestedOnline && !hidden
+            if self.wasOnline != value || (!self.initializedPresence && hidden) {
                 self.wasOnline = value
                 self.updatePresence(value)
             }
+            self.initializedPresence = true
             let forceOffline = requestedOnline && AyuGramFeatures.isEffective(.autoOffline)
             if forceOffline && self.automaticOfflineTimer == nil {
                 let timer = SignalKitTimer(timeout: 5.0, repeat: true, completion: { [weak self] in
@@ -66,7 +69,7 @@ private final class AccountPresenceManagerImpl {
     }
     
     private func updatePresence(_ isOnline: Bool) {
-        let isOnline = isOnline && !AyuGramFeatures.isEffective(.hideOnline)
+        let isOnline = isOnline && !AyuGramFeatures.isEffective(.hideOnline) && !AyuGramFeatures.isEffective(.autoOffline)
         let request: Signal<Api.Bool, MTRpcError>
         if isOnline {
             let timer = SignalKitTimer(timeout: 30.0, repeat: false, completion: { [weak self] in

@@ -137,3 +137,45 @@ check(!safeName.contains("/") && safeName.hasSuffix("photo.jpg"), "untrusted ori
 let leftovers = try FileManager.default.contentsOfDirectory(at: attachmentFolder, includingPropertiesForKeys: nil)
 check(!leftovers.contains { $0.pathExtension == "partial" }, "partial copies must always be cleaned up")
 print("PASS: Attachment bytes, quota, no eviction, duplicate downloads, short reads, opt-out and safe filenames")
+
+let emojiFileName = AyuGramAttachmentStore.name(resourceId: "id", peerId: Int64.min, messageId: Int32.max, original: String(repeating: "🪽", count: 200) + ".jpg")
+check(emojiFileName.utf8.count + 5 <= 255, "UTF-8 filenames and their sidecars must fit the filesystem component limit")
+let mediaEdit = AyuGramArchiveRecord(peerId: 1, messageId: 5, timestamp: 10, capturedAt: 20, chatTitle: "chat", author: "author", text: "same caption", kind: .edited, savedAttachmentNames: ["first.jpg"])
+let nextMediaEdit = AyuGramArchiveRecord(peerId: 1, messageId: 5, timestamp: 10, capturedAt: 20, chatTitle: "chat", author: "author", text: "same caption", kind: .edited, savedAttachmentNames: ["second.jpg"])
+var mediaArchive = AyuGramArchiveState()
+mediaArchive.append(mediaEdit)
+mediaArchive.append(nextMediaEdit)
+check(mediaArchive.records.count == 2, "media-only edits with the same caption are distinct versions")
+let legacyRecordData = try JSONEncoder().encode(record())
+var legacyRecord = try JSONSerialization.jsonObject(with: legacyRecordData) as! [String: Any]
+legacyRecord.removeValue(forKey: "savedAttachmentNames")
+let legacySnapshot = try JSONSerialization.data(withJSONObject: legacyRecord)
+let migrated = try JSONDecoder().decode(AyuGramArchiveRecord.self, from: legacySnapshot)
+check(migrated.savedAttachmentNames.isEmpty, "old archive records must decode after adding attachment references")
+print("PASS: Unicode filenames, media-only edit versions and backwards-compatible archive decoding")
+
+
+let encryptedSource = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("ayugram-encrypted-source-" + UUID().uuidString)
+defer { try? FileManager.default.removeItem(at: encryptedSource) }
+let encryption = MediaBoxEncryption()
+let cacheKey = MediaBoxEncryptionKey(id: 1, key: Data(repeating: 17, count: 32))!
+encryption.keyProvider = { cacheKey }
+let cipher = encryption.cipher()!
+check(encryption.writeEncrypted(data: payload, to: encryptedSource.path, cipher: cipher, atomic: true), "encrypted fixture must be written by the real MediaBox cipher")
+let encryptedData = try Data(contentsOf: encryptedSource)
+check(encryptedData != payload, "the encrypted cache is not the exported plaintext")
+let noKey = MediaBoxEncryption()
+if case .reader = noKey.openReader(path: encryptedSource.path) { fatalError("must not export encrypted bytes without the cache key") }
+guard case let .reader(retainedReader) = encryption.openReader(path: encryptedSource.path) else { fatalError("encrypted resource must open with the configured key") }
+try FileManager.default.removeItem(at: encryptedSource)
+let encryptedAttachment = AyuGramSavedAttachment(fileName: "decrypted.bin", peerId: 1, messageId: 20, timestamp: 25, bytes: retainedReader.contentSize)
+let decryptedSaved = try AyuGramAttachmentStore.save(folder: attachmentFolder, item: encryptedAttachment, limit: 0, isAllowed: { true }, read: { offset, count in
+    var data = Data(count: count)
+    let actual = data.withUnsafeMutableBytes { buffer -> Int in
+        return retainedReader.read(buffer.baseAddress!, count: count, at: offset)
+    }
+    return actual == count ? data : nil
+})
+check(decryptedSaved, "a retained reader must survive cache unlink")
+try check(try Data(contentsOf: attachmentFolder.appendingPathComponent("decrypted.bin")) == payload, "retention exports decrypted bytes after the original cached file was deleted")
+print("PASS: Real MediaBox encryption reader, missing-key refusal and retained copy after cache unlink")

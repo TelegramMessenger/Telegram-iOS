@@ -24,7 +24,11 @@ enum AyuGramAttachmentStore {
         var hash: UInt64 = 14695981039346656037
         for byte in resourceId.utf8 { hash = (hash ^ UInt64(byte)) &* 1099511628211 }
         let basename = URL(fileURLWithPath: original).lastPathComponent
-        let safe = String(String.UnicodeScalarView(basename.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) && $0 != ":" && $0 != "/" }.prefix(100)))
+        var safe = ""
+        for scalar in basename.unicodeScalars where !CharacterSet.controlCharacters.contains(scalar) && scalar != ":" && scalar != "/" {
+            guard safe.utf8.count + String(scalar).utf8.count <= 140 else { break }
+            safe.unicodeScalars.append(scalar)
+        }
         return "\(peerId)_\(messageId)_\(String(hash, radix: 16))_\(safe.isEmpty ? "file" : safe)"
     }
 

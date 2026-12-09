@@ -16,9 +16,10 @@ public struct AyuGramArchiveRecord: Codable, Equatable {
     public let author: String
     public let text: String
     public let kind: Kind
+    public let savedAttachmentNames: [String]
 
     private enum CodingKeys: String, CodingKey {
-        case id, peerId, messageId, timestamp, capturedAt, chatTitle, author, text, kind
+        case id, peerId, messageId, timestamp, capturedAt, chatTitle, author, text, kind, savedAttachmentNames
     }
 
     public init(from decoder: Decoder) throws {
@@ -36,6 +37,7 @@ public struct AyuGramArchiveRecord: Codable, Equatable {
             throw DecodingError.dataCorruptedError(forKey: .kind, in: container, debugDescription: "Unknown AyuGram archive kind")
         }
         self.kind = kind
+        self.savedAttachmentNames = try container.decodeIfPresent([String].self, forKey: .savedAttachmentNames) ?? []
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -51,9 +53,10 @@ public struct AyuGramArchiveRecord: Codable, Equatable {
         // Postbox does not support the single-value container used by a raw-value
         // enum's synthesized Codable. Store its string through the keyed overload.
         try container.encode(self.kind.rawValue, forKey: .kind)
+        try container.encode(self.savedAttachmentNames, forKey: .savedAttachmentNames)
     }
 
-    public init(peerId: Int64, messageId: Int32, timestamp: Int32, capturedAt: Int32, chatTitle: String, author: String, text: String, kind: Kind) {
+    public init(peerId: Int64, messageId: Int32, timestamp: Int32, capturedAt: Int32, chatTitle: String, author: String, text: String, kind: Kind, savedAttachmentNames: [String] = []) {
         self.id = UUID().uuidString
         self.peerId = peerId
         self.messageId = messageId
@@ -63,6 +66,7 @@ public struct AyuGramArchiveRecord: Codable, Equatable {
         self.author = String(author.prefix(256))
         self.text = String(text.prefix(16384))
         self.kind = kind
+        self.savedAttachmentNames = savedAttachmentNames
     }
 }
 
@@ -74,7 +78,7 @@ struct AyuGramArchiveState: Codable, Equatable {
         // Duplicate deliveries do not consume the archive's capacity. A later
         // edit back to an older text is still a distinct version.
         if let last = records.last(where: { $0.peerId == record.peerId && $0.messageId == record.messageId }),
-           last.kind == record.kind && last.text == record.text {
+           last.kind == record.kind && last.text == record.text && last.savedAttachmentNames == record.savedAttachmentNames {
             return
         }
         records.append(record)

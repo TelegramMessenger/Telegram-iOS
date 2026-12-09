@@ -28,7 +28,7 @@ func ayuGramArchiveMessages(transaction: Transaction, ids: [MessageId], kind: Ay
             capturedAt: Int32(clamping: Int64(Date().timeIntervalSince1970)),
             chatTitle: transaction.getPeer(id.peerId)?.debugDisplayTitle ?? "\(id.peerId.toInt64())",
             author: message.author?.debugDisplayTitle ?? "",
-            text: message.text, kind: kind
+            text: message.text, kind: kind, savedAttachmentNames: ayuGramAttachmentFileNames(message: message)
         ))
     }
     if state != previous {
