@@ -305,7 +305,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
         }
         
         let baseAppBundleId = Bundle.main.bundleIdentifier!
-        let appGroupName = "group.\(baseAppBundleId)"
+        let appGroupName = AyuGramAppGroup.identifier(baseAppBundleId: baseAppBundleId)
 
         let configuration = URLSessionConfiguration.background(withIdentifier: identifier)
         configuration.sharedContainerIdentifier = appGroupName
@@ -560,11 +560,11 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
         let appVersion = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "unknown"
         
         let baseAppBundleId = Bundle.main.bundleIdentifier!
-        let appGroupName = "group.\(baseAppBundleId)"
-        try! PasscodeEnvironment.shared.configure(PasscodeConfiguration(appGroupIdentifier: appGroupName, processRole: .mainApp, biometricKeychainService: walletBiometricKeychainService), privateAccessGroup: {
+        let appGroupName = AyuGramAppGroup.identifier(baseAppBundleId: baseAppBundleId)
+        try! PasscodeEnvironment.shared.configure(PasscodeConfiguration(appGroupIdentifier: appGroupName, processRole: .mainApp, biometricKeychainService: walletBiometricKeychainService, keychainScope: AyuGramAppGroup.keychainScope(baseAppBundleId: baseAppBundleId), privateAppBundleId: baseAppBundleId), privateAccessGroup: {
             BuildConfig.keychainAccessGroup(baseAppBundleId: baseAppBundleId)
         })
-        let maybeAppGroupUrl = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupName)
+        let maybeAppGroupUrl = AyuGramAppGroup.containerURL(baseAppBundleId: baseAppBundleId)
         
         let buildConfig = BuildConfig(baseAppBundleId: baseAppBundleId)
         self.buildConfig = buildConfig
@@ -688,7 +688,18 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
         )
         
         guard let appGroupUrl = maybeAppGroupUrl else {
-            self.mainWindow?.presentNative(UIAlertController(title: nil, message: "Error 2", preferredStyle: .alert))
+            let controller = UIViewController()
+            controller.view.backgroundColor = .systemBackground
+            let label = UILabel()
+            label.text = "AyuGram could not access its App Group storage.\n\nRequested: \(appGroupName)\n\nKeep embedded.mobileprovision when signing. The app and extensions must have access to the same App Group."
+            label.numberOfLines = 0
+            label.textAlignment = .center
+            label.textColor = .label
+            label.frame = controller.view.bounds.insetBy(dx: 24.0, dy: 48.0)
+            label.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            controller.view.addSubview(label)
+            self.window?.rootViewController = controller
+            self.window?.makeKeyAndVisible()
             return true
         }
         

@@ -14,12 +14,14 @@ public struct PasscodeConfiguration: Equatable, Sendable {
     public let processRole: ProcessRole
     public let biometricKeychainService: String?
     public let keychainScope: String?
+    public let privateAppBundleId: String?
 
-    public init(appGroupIdentifier: String, processRole: ProcessRole, biometricKeychainService: String? = nil, keychainScope: String? = nil) {
+    public init(appGroupIdentifier: String, processRole: ProcessRole, biometricKeychainService: String? = nil, keychainScope: String? = nil, privateAppBundleId: String? = nil) {
         self.appGroupIdentifier = appGroupIdentifier
         self.processRole = processRole
         self.biometricKeychainService = biometricKeychainService
         self.keychainScope = keychainScope
+        self.privateAppBundleId = privateAppBundleId
     }
 }
 
@@ -95,8 +97,7 @@ public final class PasscodeEnvironment: @unchecked Sendable {
             throw PasscodeError.unavailable
         }
         #if !os(macOS)
-        guard !group.hasPrefix("group."),
-              group.hasSuffix("." + configuration.appGroupIdentifier.dropFirst("group.".count)) else {
+        guard passcodePrivateAccessGroupMatches(group, appGroupIdentifier: configuration.appGroupIdentifier, privateAppBundleId: configuration.privateAppBundleId) else {
             throw PasscodeError.unavailable
         }
         #endif
@@ -134,7 +135,7 @@ final class PasscodeKeychain: PasscodeStorage {
         #if os(macOS)
         return PasscodeKeychainScope.service(service, environment: self.environment)
         #else
-        return service
+        return passcodeScopedService(service, scope: self.environment.keychainScope)
         #endif
     }
 

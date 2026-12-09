@@ -101,6 +101,7 @@ func requestPeerReadMetrics(
     metrics: [TelegramMessageReadMetric],
     request: (NewsRPC<Api.Bool>) -> Signal<Api.Bool, MTRpcError>
 ) -> Signal<Never, NoError> {
+    guard !AyuGramFeatures.isEffective(.antiRead) else { return .complete() }
     return request(Api.functions.messages.reportReadMetrics(
         peer: peer,
         metrics: metrics.map { metric in

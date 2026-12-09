@@ -133,6 +133,10 @@ func managedSynchronizeViewStoriesOperations(postbox: Postbox, network: Network,
 }
 
 private func pushStoriesAreSeen(postbox: Postbox, network: Network, stateManager: AccountStateManager, peer: Peer, operation: SynchronizeViewStoriesOperation, once: SyncCoreOutboxAttempt? = nil) -> Signal<Void, NoError> {
+    return ayuGramPrivacyGated(pushStoriesAreSeenAyuGramSource(postbox: postbox, network: network, stateManager: stateManager, peer: peer, operation: operation, once: once), feature: .stealthStories)
+}
+
+private func pushStoriesAreSeenAyuGramSource(postbox: Postbox, network: Network, stateManager: AccountStateManager, peer: Peer, operation: SynchronizeViewStoriesOperation, once: SyncCoreOutboxAttempt? = nil) -> Signal<Void, NoError> {
     guard let inputPeer = apiInputPeer(peer) else {
         return .complete()
     }

@@ -1,4 +1,5 @@
 #import <Foundation/Foundation.h>
+#import <BuildConfig/AyuGramAppGroup.h>
 
 @interface DeviceSpecificEncryptionParameters : NSObject
 

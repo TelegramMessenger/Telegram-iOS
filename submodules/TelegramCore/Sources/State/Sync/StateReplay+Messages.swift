@@ -63,6 +63,11 @@ extension ReplayContext {
         // stores it in its older answer's place (`recordMessageEdit`, as `applyEditMessage`). Only in-order delivery: a
         // dialog's top (`.UpperHistoryBlock`) or a `.Random` copy may be older than an edit recorded meanwhile.
         if location == .InOrder {
+            for message in messages {
+                if case let .Id(id) = message.id, let previous = transaction.getMessage(id), previous.text != message.text {
+                    ayuGramArchiveMessages(transaction: transaction, ids: [id], kind: .edited, mediaBox: mediaBox)
+                }
+            }
             for message in messages where message.attributes.contains(where: { $0 is EditedMessageAttribute }) {
                 transaction.recordMessageEdit(message)
             }
@@ -129,6 +134,13 @@ extension ReplayContext {
         }
 
         let _ = transaction.addMessages(messages, location: location)
+        if AyuGramFeatures.isEnabled(.saveAttachments) {
+            for stored in messages {
+                if case let .Id(id) = stored.id, let message = transaction.getMessage(id) {
+                    ayuGramWatchAttachments(message: message, mediaBox: mediaBox)
+                }
+            }
+        }
         if atTheTop {
             for message in messages {
                 let chatPeerId = message.id.peerId
@@ -325,6 +337,7 @@ extension ReplayContext {
     }
     
     func applyDeleteMessagesWithGlobalIds(_ ids: [Int32]) {
+        ayuGramArchiveMessages(transaction: transaction, ids: transaction.messageIdsForGlobalIds(ids), kind: .deleted, mediaBox: mediaBox)
         // An id that names no stored message names no chat: the counters that could count it are forgotten.
         let attributed = transaction.messageIdsForGlobalIds(ids).count
         var resourceIds: [MediaResourceId] = []
@@ -341,6 +354,7 @@ extension ReplayContext {
     }
     
     func applyDeleteMessages(_ ids: [MessageId]) {
+        ayuGramArchiveMessages(transaction: transaction, ids: ids, kind: .deleted, mediaBox: mediaBox)
         _internal_deleteMessages(transaction: transaction, mediaBox: mediaBox, ids: ids, manualAddMessageThreadStatsDifference: { id, add, remove in
             self.addMessageThreadStatsDifference(threadKey: id, remove: remove, addedMessagePeer: nil, addedMessageId: nil, isOutgoing: false)
         })
@@ -361,6 +375,9 @@ extension ReplayContext {
     }
     
     func applyEditMessage(_ id: MessageId, _ message: StoreMessage) {
+        if let previous = transaction.getMessage(id), previous.text != message.text {
+            ayuGramArchiveMessages(transaction: transaction, ids: [id], kind: .edited, mediaBox: mediaBox)
+        }
         var generatedEvent: (reactionAuthor: Peer, reaction: MessageReaction.Reaction, message: Message, timestamp: Int32)?
         transaction.updateMessage(id, update: { previousMessage in
             let peers: [PeerId:Peer] = previousMessage.peers.reduce([:], { current, value in

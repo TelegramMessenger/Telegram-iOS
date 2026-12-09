@@ -70,8 +70,7 @@ private let extensionEnvironment: ExtensionEnvironment? = {
     
     let baseAppBundleId = String(appBundleIdentifier[..<lastDotRange.lowerBound])
     
-    let appGroupName = "group.\(baseAppBundleId)"
-    guard let appGroupUrl = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupName) else {
+    guard let appGroupUrl = AyuGramAppGroup.containerURL(baseAppBundleId: baseAppBundleId) else {
         return nil
     }
     
@@ -184,8 +183,8 @@ class DefaultIntentHandler: INExtension, INSendMessageIntentHandling, INSearchFo
         let apiHash: String = buildConfig.apiHash
         let languagesCategory = "ios"
         
-        let appGroupName = "group.\(baseAppBundleId)"
-        try! PasscodeEnvironment.shared.configure(PasscodeConfiguration(appGroupIdentifier: appGroupName, processRole: .appExtension))
+        let appGroupName = AyuGramAppGroup.identifier(baseAppBundleId: baseAppBundleId)
+        try! PasscodeEnvironment.shared.configure(PasscodeConfiguration(appGroupIdentifier: appGroupName, processRole: .appExtension, keychainScope: AyuGramAppGroup.keychainScope(baseAppBundleId: baseAppBundleId)))
         
         guard let environment = extensionEnvironment else {
             return

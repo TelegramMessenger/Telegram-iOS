@@ -1,0 +1,76 @@
+name: AyuGram IPA
+
+on:
+  push:
+    branches: [ayugram-dev]
+  workflow_dispatch:
+    inputs:
+      sync_tests:
+        description: Run the complete state sync regression suite before building
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ayugram-ipa-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    if: ${{ github.event_name != 'push' || !contains(github.event.head_commit.message, '[skip ipa]') }}
+    runs-on: xcode-27
+    timeout-minutes: 180
+    env:
+      TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Select the pinned Xcode
+        run: |
+          XCODE_VERSION=$(python3 -c 'import json; print(json.load(open("versions.json"))["xcode"])')
+          sudo xcode-select -s "/Applications/Xcode_${XCODE_VERSION}.app/Contents/Developer"
+          xcodebuild -version
+      - name: Prepare private API configuration
+        run: python3 build-system/prepare-ayugram-config.py
+      - name: Privacy and archive model checks
+        run: |
+          swiftc -warnings-as-errors \
+            submodules/TelegramCore/Sources/TelegramEngine/Messages/AyuGramFeatures.swift \
+            submodules/TelegramCore/Sources/TelegramEngine/Messages/AyuGramArchiveRecord.swift \
+            submodules/TelegramCore/Sources/TelegramEngine/Messages/AyuGramObservationRecord.swift \
+            submodules/TelegramCore/Sources/TelegramEngine/Messages/AyuGramAttachmentStore.swift \
+            submodules/Postbox/Sources/MediaBoxFileCipher.swift \
+            submodules/Postbox/Sources/FileSize.swift \
+            submodules/Postbox/Sources/PostboxLogging.swift \
+            submodules/PasscodeCore/Sources/PasscodeScope.swift \
+            Tests/AyuGram/main.swift -o "$RUNNER_TEMP/ayugram-checks"
+          "$RUNNER_TEMP/ayugram-checks"
+          python3 build-system/check-ayugram-swift.py
+      - name: State sync regression suite
+        if: github.event_name == 'push' || inputs.sync_tests
+        run: |
+          python3 build-system/Make/Make.py --cacheDir="$RUNNER_TEMP/ayugram-cache" \
+            test --configurationPath=build-input/ayugram-configuration.json \
+            --unsigned --suite=sync
+      - name: Build IPA for ESign re-signing
+        run: |
+          python3 build-system/Make/Make.py --cacheDir="$RUNNER_TEMP/ayugram-cache" \
+            build --configurationPath=build-input/ayugram-configuration.json \
+            --unsigned --configuration=release_arm64 --buildNumber="${GITHUB_RUN_NUMBER}" \
+            --outputBuildArtifactsPath="$RUNNER_TEMP/ayugram-artifacts"
+          test -s "$RUNNER_TEMP/ayugram-artifacts/Telegram.ipa"
+          mv "$RUNNER_TEMP/ayugram-artifacts/Telegram.ipa" "$RUNNER_TEMP/ayugram-artifacts/AyuGram.ipa"
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: AyuGram-IPA
+          path: ${{ runner.temp }}/ayugram-artifacts/AyuGram.ipa
+          if-no-files-found: error
+      - name: Remove API configuration
+        if: always()
+        run: |
+          rm -f build-input/ayugram-configuration.json
+          rm -f build-input/configuration-repository/variables.bzl

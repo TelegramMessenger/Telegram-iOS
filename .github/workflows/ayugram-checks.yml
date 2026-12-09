@@ -1,0 +1,46 @@
+name: AyuGram checks
+
+on:
+  push:
+    branches: [ayugram-dev]
+  pull_request:
+    branches: [ayugram-dev]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ayugram-checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  privacy-and-archive:
+    runs-on: macos-15-intel
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile and run privacy and archive checks
+        run: |
+          swiftc -warnings-as-errors \
+            submodules/TelegramCore/Sources/TelegramEngine/Messages/AyuGramFeatures.swift \
+            submodules/TelegramCore/Sources/TelegramEngine/Messages/AyuGramArchiveRecord.swift \
+            submodules/TelegramCore/Sources/TelegramEngine/Messages/AyuGramObservationRecord.swift \
+            submodules/TelegramCore/Sources/TelegramEngine/Messages/AyuGramAttachmentStore.swift \
+            submodules/Postbox/Sources/MediaBoxFileCipher.swift \
+            submodules/Postbox/Sources/FileSize.swift \
+            submodules/Postbox/Sources/PostboxLogging.swift \
+            submodules/PasscodeCore/Sources/PasscodeScope.swift \
+            Tests/AyuGram/main.swift -o "$RUNNER_TEMP/ayugram-checks"
+          "$RUNNER_TEMP/ayugram-checks"
+      - name: Compile and test App Group selection
+        run: bash build-system/check-ayugram-app-groups.sh
+      - name: Parse all AyuGram Swift changes
+        run: |
+          python3 build-system/check-ayugram-swift.py
+      - name: Run privacy gates against the actual SwiftSignalKit
+        run: python3 build-system/check-ayugram-gates.py
+      - name: Check architecture boundaries
+        run: |
+          python3 build-system/Make/PostboxImportCheck.py
+          python3 build-system/Make/QuickJSImportCheck.py

@@ -23,6 +23,7 @@ import PasskeysScreen
 import ContextUI
 
 private final class PrivacyAndSecurityControllerArguments {
+    var openAyuGram: (() -> Void)?
     let account: Account
     let openBlockedUsers: () -> Void
     let openLastSeenPrivacy: () -> Void
@@ -102,6 +103,7 @@ public enum PrivacyAndSecurityEntryTag: ItemListItemTag {
 }
 
 private enum PrivacyAndSecurityEntry: ItemListNodeEntry {
+    case ayuGram
     case privacyHeader(PresentationTheme, String)
     case blockedPeers(PresentationTheme, String, String)
     case phoneNumberPrivacy(PresentationTheme, String, String)
@@ -138,7 +140,7 @@ private enum PrivacyAndSecurityEntry: ItemListNodeEntry {
     
     var section: ItemListSectionId {
         switch self {
-        case .blockedPeers, .activeSessions, .passcode, .twoStepVerification, .passkeys, .messageAutoremoveTimeout, .messageAutoremoveInfo:
+        case .ayuGram, .blockedPeers, .activeSessions, .passcode, .twoStepVerification, .passkeys, .messageAutoremoveTimeout, .messageAutoremoveInfo:
             return PrivacyAndSecuritySection.general.rawValue
         case .loginEmail, .loginEmailInfo:
             return PrivacyAndSecuritySection.loginEmail.rawValue
@@ -157,6 +159,7 @@ private enum PrivacyAndSecurityEntry: ItemListNodeEntry {
     
     var stableId: Int32 {
         switch self {
+            case .ayuGram: return 0
             case .blockedPeers:
                 return 1
             case .activeSessions:
@@ -228,6 +231,9 @@ private enum PrivacyAndSecurityEntry: ItemListNodeEntry {
     
     static func ==(lhs: PrivacyAndSecurityEntry, rhs: PrivacyAndSecurityEntry) -> Bool {
         switch lhs {
+            case .ayuGram:
+                if case .ayuGram = rhs { return true }
+                return false
             case let .privacyHeader(lhsTheme, lhsText):
                 if case let .privacyHeader(rhsTheme, rhsText) = rhs, lhsTheme === rhsTheme, lhsText == rhsText {
                     return true
@@ -436,6 +442,8 @@ private enum PrivacyAndSecurityEntry: ItemListNodeEntry {
     func item(presentationData: ItemListPresentationData, arguments: Any) -> ListViewItem {
         let arguments = arguments as! PrivacyAndSecurityControllerArguments
         switch self {
+            case .ayuGram:
+                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: "AyuGram", label: "", sectionId: self.section, style: .blocks, action: { arguments.openAyuGram?() })
             case let .privacyHeader(_, text):
                 return ItemListSectionHeaderItem(presentationData: presentationData, text: text, sectionId: self.section)
             case let .blockedPeers(_, text, value):
@@ -662,7 +670,7 @@ private func privacyAndSecurityControllerEntries(
     defaultWebBrowser: String,
     appConfiguration: AppConfiguration
 ) -> [PrivacyAndSecurityEntry] {
-    var entries: [PrivacyAndSecurityEntry] = []
+    var entries: [PrivacyAndSecurityEntry] = [.ayuGram]
     
     entries.append(.blockedPeers(presentationData.theme, presentationData.strings.Settings_BlockedUsers, blockedPeerCount == nil ? "" : (blockedPeerCount == 0 ? presentationData.strings.PrivacySettings_BlockedPeersEmpty : "\(blockedPeerCount!)")))
     if activeWebsitesCount != 0 {
@@ -1585,6 +1593,10 @@ public func privacyAndSecurityController(
         context.engine.data.subscribe(TelegramEngine.EngineData.Item.Configuration.ApplicationSpecificPreference(key: PreferencesKeys.webBrowserSettings))
     )
     
+    arguments.openAyuGram = {
+        pushControllerImpl?(ayuGramSettingsController(context: context), true)
+    }
+
     let signal = combineLatest(
         queue: .mainQueue(),
         context.sharedContext.presentationData,

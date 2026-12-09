@@ -128,6 +128,10 @@ private let syncCoreReadStatePeerNotStored = SyncCoreRequestError.definite(code:
 
 /// A chat's push: its local read state, read now, sent once.
 private func syncCorePeerReadPush(postbox: Postbox, network: Network, peerId: PeerId, addUpdateGroups: @escaping ([UpdateGroup]) -> Void) -> Signal<SyncCoreReadStateAnswer, NoError> {
+    return ayuGramReadStateGated(syncCorePeerReadPushAyuGramSource(postbox: postbox, network: network, peerId: peerId, addUpdateGroups: addUpdateGroups), postbox: postbox, peerId: peerId, maxId: 1)
+}
+
+private func syncCorePeerReadPushAyuGramSource(postbox: Postbox, network: Network, peerId: PeerId, addUpdateGroups: @escaping ([UpdateGroup]) -> Void) -> Signal<SyncCoreReadStateAnswer, NoError> {
     return postbox.transaction { transaction -> (Peer?, (MessageId.Namespace, PeerReadState)?) in
         return (transaction.getPeer(peerId), syncCoreLocalReadState(transaction: transaction, peerId: peerId))
     }
@@ -189,10 +193,10 @@ private func syncCorePeerReadPush(postbox: Postbox, network: Network, peerId: Pe
                 sent = read
             }
         }
-        return syncCoreReadStateAnswer(sent
+        return ayuGramReadStateGated(syncCoreReadStateAnswer(sent
         |> map { _ -> SyncCoreReadStateAnswer in
             return .pushed(content: pushed)
-        })
+        }), postbox: postbox, peerId: peerId, readState: readState)
     }
 }
 
@@ -279,6 +283,10 @@ private enum SyncCoreThreadReadRequest {
 /// `messages.readDiscussion` otherwise (`PendingThreadReads.swift`). A chat or sub-peer that is not stored or cannot be
 /// named is a definite answer (the old path drops it, logged).
 private func syncCoreThreadReadPush(postbox: Postbox, network: Network, peerId: PeerId, threadId: Int64, maxId: Int32) -> Signal<SyncCoreReadStateAnswer, NoError> {
+    return ayuGramReadStateGated(syncCoreThreadReadPushAyuGramSource(postbox: postbox, network: network, peerId: peerId, threadId: threadId, maxId: maxId), postbox: postbox, peerId: peerId, maxId: maxId)
+}
+
+private func syncCoreThreadReadPushAyuGramSource(postbox: Postbox, network: Network, peerId: PeerId, threadId: Int64, maxId: Int32) -> Signal<SyncCoreReadStateAnswer, NoError> {
     return postbox.transaction { transaction -> SyncCoreThreadReadRequest? in
         guard let peer = transaction.getPeer(peerId), let inputPeer = apiInputPeer(peer) else {
             return nil

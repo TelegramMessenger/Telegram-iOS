@@ -915,6 +915,31 @@ public func resendMessages(account: Account, messageIds: [MessageId]) -> Signal<
 }
 
 func enqueueMessages(transaction: Transaction, account: Account, peerId: PeerId, messages: [(Bool, EnqueueMessage)], disableAutoremove: Bool = false, transformGroupingKeysWithPeerId: Bool = false) -> [MessageId?] {
+    if !messages.isEmpty { ayuGramReadOnAction(transaction: transaction, account: account, peerId: peerId) }
+    let messages = messages.map { transformed, message -> (Bool, EnqueueMessage) in
+        let message = message.withUpdatedAttributes { attributes in
+            var attributes = attributes
+            if AyuGramFeatures.shouldSendSilently, !attributes.contains(where: { $0 is NotificationInfoMessageAttribute }) {
+                attributes.append(NotificationInfoMessageAttribute(flags: [.muted]))
+            }
+            if AyuGramFeatures.isEnabled(.scheduledSending), peerId != account.peerId,
+               peerId.namespace != Namespaces.Peer.SecretChat,
+               !attributes.contains(where: { $0 is OutgoingScheduleInfoMessageAttribute }),
+               !((transaction.getPeer(peerId) as? TelegramUser)?.botInfo != nil) {
+                let delay: Int64
+                if case let .message(_, _, _, media, _, _, _, _, _, _) = message {
+                    delay = media == nil ? 12 : 30
+                } else {
+                    delay = 30
+                }
+                let time = Int32(clamping: Int64(Date().timeIntervalSince1970) + delay)
+                attributes.append(OutgoingScheduleInfoMessageAttribute(scheduleTime: time, repeatPeriod: nil))
+            }
+            return attributes
+        }
+        return (transformed, message)
+    }
+
     /**
      * If it is a support account, mark messages as read here as they are
      * not marked as read when chat is opened.
