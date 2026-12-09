@@ -24,7 +24,7 @@ if len(packages) != 1:
 print(packages[0])
 PY
 )"
-xcodebuild -importComponent metalToolchain "$AYUGRAM_METAL_COMPONENT"
+xcodebuild -importComponent metalToolchain -importPath "$AYUGRAM_METAL_COMPONENT"
 xcrun --kill-cache || true
 
 # Component registration can finish shortly after xcodebuild returns. Do not

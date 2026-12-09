@@ -32,9 +32,15 @@ elif name == 'xcodebuild':
             sys.exit(9)
         export = Path(args[args.index('-exportPath') + 1])
         if scenario != 'no-package':
-            (export / 'Metal Toolchain.dmg').write_bytes(b'test component')
+            if scenario == 'exported-bundle':
+                (export / 'MetalToolchain-test.exportedBundle').mkdir()
+            else:
+                (export / 'Metal Toolchain.dmg').write_bytes(b'test component')
     elif '-importComponent' in args:
-        assert Path(args[-1]).is_file()
+        if '-importPath' not in args:
+            sys.exit(64)
+        package = Path(args[args.index('-importPath') + 1])
+        assert package.exists()
         if scenario == 'import-fails':
             sys.exit(7)
         (root / 'imported').touch()
@@ -73,8 +79,16 @@ class AyuGramMetalTests(unittest.TestCase):
         commands = [' '.join([name] + args) for name, args in calls]
         self.assertIn('-downloadComponent', commands[1])
         self.assertIn('-importComponent', commands[2])
+        self.assertIn('-importPath', commands[2])
         self.assertIn('--kill-cache', commands[3])
         self.assertIn('--no-cache', commands[4])
+
+    def test_exported_bundle_is_imported_with_explicit_path(self):
+        result, calls = self.run_setup('exported-bundle')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        args = next(args for name, args in calls if name == 'xcodebuild' and '-importComponent' in args)
+        self.assertIn('-importPath', args)
+        self.assertTrue(args[args.index('-importPath') + 1].endswith('.exportedBundle'))
 
     def test_delayed_activation_retries_without_redownloading(self):
         result, calls = self.run_setup('delayed')
