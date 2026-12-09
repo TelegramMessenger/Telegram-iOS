@@ -8657,7 +8657,12 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
         guard case let .peer(peerId) = self.chatLocation else {
             return
         }
-        self.updateChatPresentationInterfaceState(animated: true, interactive: true, { $0.updatedInterfaceState { $0.withoutSelectionState() } })
+        self.updateChatPresentationInterfaceState(animated: true, interactive: true, { state in
+            var state = state
+            state = state.updatedInterfaceState { $0.withoutSelectionState() }
+            state = state.updatedPendingUnpinnedAllMessages(true)
+            return state
+        })
         self.chatDisplayNode.historyNode.historyAppearsCleared = true
         
         let statusText: String
@@ -8678,12 +8683,18 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                 return false
             }
             if value == .commit {
-                let _ = strongSelf.context.engine.messages.clearHistoryInteractively(peerId: peerId, threadId: nil, type: type).startStandalone(completed: {
-                    self?.chatDisplayNode.historyNode.historyAppearsCleared = false
+                let _ = (strongSelf.context.engine.messages.clearHistoryInteractively(peerId: peerId, threadId: nil, type: type)
+                |> deliverOnMainQueue).startStandalone(completed: {
+                    guard let strongSelf = self else {
+                        return
+                    }
+                    strongSelf.chatDisplayNode.historyNode.historyAppearsCleared = false
+                    strongSelf.updateChatPresentationInterfaceState(animated: true, interactive: true, { $0.updatedPendingUnpinnedAllMessages(false) })
                 })
                 return true
             } else if value == .undo {
                 strongSelf.chatDisplayNode.historyNode.historyAppearsCleared = false
+                strongSelf.updateChatPresentationInterfaceState(animated: true, interactive: true, { $0.updatedPendingUnpinnedAllMessages(false) })
                 return true
             }
             return false
