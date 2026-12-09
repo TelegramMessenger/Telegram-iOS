@@ -165,6 +165,7 @@ check(encryption.writeEncrypted(data: payload, to: encryptedSource.path, cipher:
 let encryptedData = try Data(contentsOf: encryptedSource)
 check(encryptedData != payload, "the encrypted cache is not the exported plaintext")
 let noKey = MediaBoxEncryption()
+noKey.keyProvider = { nil } // Configured encrypted storage whose key is temporarily unavailable.
 if case .reader = noKey.openReader(path: encryptedSource.path) { fatalError("must not export encrypted bytes without the cache key") }
 guard case let .reader(retainedReader) = encryption.openReader(path: encryptedSource.path) else { fatalError("encrypted resource must open with the configured key") }
 try FileManager.default.removeItem(at: encryptedSource)
