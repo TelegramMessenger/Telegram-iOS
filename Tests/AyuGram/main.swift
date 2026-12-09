@@ -180,3 +180,9 @@ let decryptedSaved = try AyuGramAttachmentStore.save(folder: attachmentFolder, i
 check(decryptedSaved, "a retained reader must survive cache unlink")
 try check(try Data(contentsOf: attachmentFolder.appendingPathComponent("decrypted.bin")) == payload, "retention exports decrypted bytes after the original cached file was deleted")
 print("PASS: Real MediaBox encryption reader, missing-key refusal and retained copy after cache unlink")
+
+let beforePartialNamedFile = AyuGramAttachmentStore.usedBytes(folder: attachmentFolder)
+let partialNamedFile = AyuGramSavedAttachment(fileName: "document.partial", peerId: 1, messageId: 30, timestamp: 26, bytes: Int64(payload.count))
+try check(try copyAttachment(partialNamedFile, limit: 0), "a legitimate file may have a partial extension")
+check(AyuGramAttachmentStore.usedBytes(folder: attachmentFolder) - beforePartialNamedFile >= Int64(payload.count), "quota excludes only our temporary files, not arbitrary attachment extensions")
+print("PASS: Quota counts legitimate attachments regardless of their extension")

@@ -49,7 +49,7 @@ enum AyuGramAttachmentStore {
         guard let enumerator = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: [.fileSizeKey, .isRegularFileKey]) else { return 0 }
         var total: Int64 = 0
         for case let url as URL in enumerator {
-            guard url.pathExtension != "partial", let values = try? url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey]), values.isRegularFile == true else { continue }
+            guard !url.lastPathComponent.hasPrefix(".ayugram-copy-"), let values = try? url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey]), values.isRegularFile == true else { continue }
             total += Int64(values.fileSize ?? 0)
         }
         return total
@@ -77,7 +77,7 @@ enum AyuGramAttachmentStore {
         let used = usedBytes(folder: folder)
         guard limit == 0 || (needed <= limit && used <= limit - needed) else { return false }
         try FileManager.default.createDirectory(at: index, withIntermediateDirectories: true)
-        let partial = folder.appendingPathComponent(UUID().uuidString + ".partial")
+        let partial = folder.appendingPathComponent(".ayugram-copy-" + UUID().uuidString + ".partial")
         defer { try? FileManager.default.removeItem(at: partial) }
         guard FileManager.default.createFile(atPath: partial.path, contents: nil) else { return false }
         let output = try FileHandle(forWritingTo: partial)
