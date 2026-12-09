@@ -41,11 +41,12 @@ func ayuGramSaveCachedAttachments(message: Message, mediaBox: MediaBox) {
     for (resource, original) in ayuGramAttachmentResources(message) {
         guard let path = mediaBox.completedResourceStoragePath(resource),
               case let .reader(reader) = mediaBox.contentReader(path: path) else { continue }
-        let folder = AyuGramAttachmentStore.folder(basePath: mediaBox.basePath)
+        let basePath = mediaBox.basePath
+        let folder = AyuGramAttachmentStore.folder(basePath: basePath)
         let item = AyuGramSavedAttachment(fileName: AyuGramAttachmentStore.name(resourceId: resource.id.stringRepresentation, peerId: message.id.peerId.toInt64(), messageId: message.id.id, original: original), peerId: message.id.peerId.toInt64(), messageId: message.id.id, timestamp: message.timestamp, bytes: reader.contentSize)
         AyuGramAttachmentStore.queue.async {
             do {
-                let saved = try AyuGramAttachmentStore.save(folder: folder, item: item, limit: AyuGramFeatures.attachmentLimit, isAllowed: { ayuGramCanSaveAttachments(peerId: message.id.peerId) }, read: { offset, count in
+                let saved = try AyuGramAttachmentStore.save(folder: folder, item: item, limit: AyuGramFeatures.attachmentLimit, isAllowed: { FileManager.default.fileExists(atPath: basePath) && ayuGramCanSaveAttachments(peerId: message.id.peerId) }, read: { offset, count in
                     var data = Data(count: count)
                     let actual = data.withUnsafeMutableBytes { buffer -> Int in
                         guard let address = buffer.baseAddress else { return 0 }

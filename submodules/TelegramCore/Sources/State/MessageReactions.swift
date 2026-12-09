@@ -27,14 +27,19 @@ public func updateMessageReactionsInteractively(account: Account, messageIds: [M
             return
         }
         
-        if !reactions.isEmpty {
-            ayuGramReadOnAction(transaction: transaction, account: account, peerId: chatPeerId)
-        }
-
         var messagesWithoutGroups: [Message] = []
         var messagesByGroupId: [Int64: [Message]] = [:]
         
         let messages = messageIds.compactMap { transaction.getMessage($0) }
+        if AyuGramFeatures.isEnabled(.readOnAction), messages.contains(where: { message in
+            guard message.id.peerId == chatPeerId else { return false }
+            let selected = message.effectiveReactions(isTags: message.areReactionsTags(accountPeerId: account.peerId)) ?? []
+            return reactions.contains(where: { updated in
+                !selected.contains(where: { $0.isSelected && $0.value == updated.reaction })
+            })
+        }) {
+            ayuGramReadOnAction(transaction: transaction, account: account, peerId: chatPeerId)
+        }
         for message in messages {
             if let groupingKey = message.groupingKey {
                 if messagesByGroupId[groupingKey] == nil {
