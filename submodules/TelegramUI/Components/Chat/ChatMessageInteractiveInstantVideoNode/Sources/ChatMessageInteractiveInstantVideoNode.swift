@@ -1964,11 +1964,13 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
             }
         }
         
+        var didStartTranscription = false
         if shouldBeginTranscription {
             if self.transcribeDisposable == nil {
+                didStartTranscription = true
                 self.audioTranscriptionState = .inProgress
                 self.requestUpdateLayout(true)
-                
+
                 if LocalMessageTranscription.isEnabled(context: item.context, peerId: item.message.id.peerId) {
                     // On the device with tinyasr, never the server (the user, 2026-11-24; a secret chat always): a message the device doesn't
                     // write keeps why, which the bubble says. The job outlives this node (the bubble's file node asking
@@ -2008,7 +2010,7 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
             }
         }
         
-        if shouldExpandNow {
+        if shouldExpandNow && !didStartTranscription {
             switch self.audioTranscriptionState {
             case .expanded:
                 self.audioTranscriptionState = .collapsed

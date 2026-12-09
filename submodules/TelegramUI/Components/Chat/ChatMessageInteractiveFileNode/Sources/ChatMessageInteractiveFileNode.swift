@@ -495,8 +495,10 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
             }
         }
         
+        var didStartTranscription = false
         if shouldBeginTranscription {
             if self.transcribeDisposable == nil {
+                didStartTranscription = true
                 self.audioTranscriptionState = .inProgress
                 self.requestUpdateLayout(true)
                 
@@ -592,7 +594,7 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
             }
         }
         
-        if shouldExpandNow {
+        if shouldExpandNow && !didStartTranscription {
             switch self.audioTranscriptionState {
             case .expanded:
                 self.audioTranscriptionState = .collapsed
@@ -916,7 +918,7 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                 }
                 
                 let effectiveAudioTranscriptionState = updatedAudioTranscriptionState ?? audioTranscriptionState
-                
+
                 var displayTrailingAnimatedDots = false
                 
                 var isTranslating = false
