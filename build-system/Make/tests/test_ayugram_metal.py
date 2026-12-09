@@ -17,10 +17,13 @@ with (root / 'calls').open('a') as f:
     f.write(json.dumps([name, args]) + '\\n')
 if name == 'xcrun':
     if '--kill-cache' in args:
+        (root / 'cache-cleared').touch()
         sys.exit(0)
     if scenario == 'installed':
         sys.exit(0)
-    if not (root / 'imported').exists() or scenario == 'stuck':
+    if scenario == 'cached' and (root / 'cache-cleared').exists():
+        sys.exit(0)
+    if not (root / 'imported').exists() or scenario in ['stuck', 'already-installed-unavailable']:
         sys.exit(1)
     count_path = root / 'probes'
     count = int(count_path.read_text()) + 1 if count_path.exists() else 1
@@ -44,6 +47,9 @@ elif name == 'xcodebuild':
         if scenario == 'import-fails':
             sys.exit(7)
         (root / 'imported').touch()
+        if scenario.startswith('already-installed'):
+            print('xcodebuild: error: Asset is already installed for Metal Toolchain test', file=sys.stderr)
+            sys.exit(70)
 '''
 
 
@@ -77,11 +83,24 @@ class AyuGramMetalTests(unittest.TestCase):
         result, calls = self.run_setup('missing')
         self.assertEqual(result.returncode, 0, result.stderr)
         commands = [' '.join([name] + args) for name, args in calls]
-        self.assertIn('-downloadComponent', commands[1])
-        self.assertIn('-importComponent', commands[2])
-        self.assertIn('-importPath', commands[2])
-        self.assertIn('--kill-cache', commands[3])
-        self.assertIn('--no-cache', commands[4])
+        download = next(i for i, cmd in enumerate(commands) if '-downloadComponent' in cmd)
+        imported = next(i for i, cmd in enumerate(commands) if '-importComponent' in cmd)
+        self.assertLess(download, imported)
+        self.assertIn('-importPath', commands[imported])
+        self.assertIn('--kill-cache', commands[imported + 1])
+        self.assertIn('--no-cache', commands[imported + 2])
+
+    def test_cached_failure_does_not_redownload_component(self):
+        result, calls = self.run_setup('cached')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(any('-downloadComponent' in args for _, args in calls))
+
+    def test_already_installed_error_requires_working_compiler(self):
+        for scenario, expected in [('already-installed', 0), ('already-installed-unavailable', 1)]:
+            with self.subTest(scenario=scenario):
+                result, calls = self.run_setup(scenario)
+                self.assertEqual(result.returncode, expected, result.stderr)
+                self.assertTrue(any('-importComponent' in args for _, args in calls))
 
     def test_exported_bundle_is_imported_with_explicit_path(self):
         result, calls = self.run_setup('exported-bundle')
@@ -100,7 +119,7 @@ class AyuGramMetalTests(unittest.TestCase):
         result, calls = self.run_setup('stuck')
         self.assertEqual(result.returncode, 1)
         self.assertIn('still unavailable', result.stderr)
-        self.assertEqual(sum(name == 'xcrun' and 'metal' in args for name, args in calls), 13)
+        self.assertEqual(sum(name == 'xcrun' and 'metal' in args for name, args in calls), 14)
 
     def test_installation_errors_are_not_ignored(self):
         for scenario, expected in [('download-fails', 9), ('import-fails', 7), ('no-package', 1)]:

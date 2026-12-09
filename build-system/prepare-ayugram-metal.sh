@@ -9,6 +9,10 @@ metal_ready() {
 if metal_ready; then
     exit 0
 fi
+xcrun --kill-cache || true
+if metal_ready; then
+    exit 0
+fi
 
 AYUGRAM_METAL_EXPORT="$(mktemp -d)"
 trap 'rm -rf "$AYUGRAM_METAL_EXPORT"' EXIT
@@ -24,7 +28,18 @@ if len(packages) != 1:
 print(packages[0])
 PY
 )"
-xcodebuild -importComponent metalToolchain -importPath "$AYUGRAM_METAL_COMPONENT"
+if xcodebuild -importComponent metalToolchain -importPath "$AYUGRAM_METAL_COMPONENT" > "$AYUGRAM_METAL_EXPORT/import.log" 2>&1; then
+    cat "$AYUGRAM_METAL_EXPORT/import.log"
+else
+    AYUGRAM_METAL_IMPORT_STATUS=$?
+    cat "$AYUGRAM_METAL_EXPORT/import.log" >&2
+    # downloadComponent may also install the asset. An existing asset is not an
+    # import failure; every other error still stops here, and readiness below is
+    # mandatory even for this exact idempotent case.
+    if ! grep -Fq 'Asset is already installed for Metal Toolchain' "$AYUGRAM_METAL_EXPORT/import.log"; then
+        exit "$AYUGRAM_METAL_IMPORT_STATUS"
+    fi
+fi
 xcrun --kill-cache || true
 
 # Component registration can finish shortly after xcodebuild returns. Do not
