@@ -70,7 +70,7 @@ private enum AyuGramScreen: Equatable {
     case root, ghost, spy, archive, observations, attachments
     case exceptions(Bool)
 }
-private typealias AyuGramControllerState = (ItemListControllerState, (ItemListNodeState, Any))
+private typealias AyuGramControllerState = (ItemListControllerState, (ItemListNodeState, AyuGramArguments))
 
 public func ayuGramSettingsController(context: AccountContext) -> ViewController {
     return ayuGramController(context: context, screen: .root)
@@ -93,7 +93,7 @@ private func ayuGramController(context: AccountContext, screen: AyuGramScreen) -
     }, action: { id in
         let data = context.sharedContext.currentPresentationData.with { $0 }
         func exportFiles(_ urls: [URL]) { native?(UIDocumentPickerViewController(forExporting: urls, asCopy: true)) }
-        func error() {
+        func presentExportError() {
             present?(textAlertController(context: context, title: ayuGramText(data, "Ошибка", "Error"), text: ayuGramText(data, "Не удалось подготовить файл для экспорта.", "The export file could not be prepared."), actions: [TextAlertAction(type: .genericAction, title: data.strings.Common_OK, action: {})]))
         }
         switch screen {
@@ -127,7 +127,7 @@ private func ayuGramController(context: AccountContext, screen: AyuGramScreen) -
             case 400: push?(ayuGramController(context: context, screen: .observations))
             case 500:
                 let _ = (context.engine.messages.exportAyuGramData() |> deliverOnMainQueue).start(next: { url in
-                    if let url { exportFiles([url]) } else { error() }
+                    if let url { exportFiles([url]) } else { presentExportError() }
                 })
             default: break
             }
@@ -157,7 +157,7 @@ private func ayuGramController(context: AccountContext, screen: AyuGramScreen) -
                 do {
                     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
                     exportFiles([folder])
-                } catch { error() }
+                } catch { presentExportError() }
             } else if id >= 1000, Int(id - 1000) < savedFiles.count, let url = context.engine.messages.ayuGramAttachmentURL(fileName: savedFiles[Int(id - 1000)].fileName) {
                 exportFiles([url])
             }
@@ -169,7 +169,7 @@ private func ayuGramController(context: AccountContext, screen: AyuGramScreen) -
     let archive: Signal<[AyuGramArchiveRecord], NoError> = screen == .archive ? context.engine.messages.ayuGramArchive() : .single([])
     let observations: Signal<[AyuGramObservationRecord], NoError> = screen == .observations ? context.engine.messages.ayuGramObservations() : .single([])
     let files: Signal<([AyuGramSavedAttachment], Int64), NoError> = screen == .spy || screen == .attachments ? context.engine.messages.ayuGramSavedAttachments() : .single(([], 0))
-    let signal = combineLatest(queue: .mainQueue(), context.sharedContext.presentationData, ayuGramSettingsChanges(), archive, observations, files)
+    let signal: Signal<AyuGramControllerState, NoError> = combineLatest(queue: .mainQueue(), context.sharedContext.presentationData, ayuGramSettingsChanges(), archive, observations, files)
     |> map { data, _, records, observed, attachmentData -> AyuGramControllerState in
         let text: (String, String) -> String = { ayuGramText(data, $0, $1) }
         var entries: [AyuGramEntry] = []
@@ -254,7 +254,7 @@ private func ayuGramArchiveRecordController(context: AccountContext, record: Ayu
         guard index >= 0, index < savedFiles.count, let url = context.engine.messages.ayuGramAttachmentURL(fileName: savedFiles[index].fileName) else { return }
         native?(UIDocumentPickerViewController(forExporting: [url], asCopy: true))
     })
-    let signal = combineLatest(queue: .mainQueue(), context.sharedContext.presentationData, context.engine.messages.ayuGramSavedAttachments())
+    let signal: Signal<AyuGramControllerState, NoError> = combineLatest(queue: .mainQueue(), context.sharedContext.presentationData, context.engine.messages.ayuGramSavedAttachments())
     |> map { data, attachments -> AyuGramControllerState in
         var entries: [AyuGramEntry] = [
             .header(0, record.kind == .deleted ? "DEL" : "EDIT"),
