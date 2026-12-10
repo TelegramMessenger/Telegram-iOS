@@ -280,8 +280,9 @@ final class MessageHistoryReadStateTable: Table {
                     if let topMessageId = topMessageId {
                         readsEverything = messageId.id == topMessageId.0 || topMessageId.1 || (interactive && messageId.id > topMessageId.0 && messageId.id >= maxKnownId && messageId.id >= maxIncomingReadId)
                     }
-                    if maxIncomingReadId < messageId.id || (readsEverything && state.count != 0) || markedUnread {
-                        var (deltaCount, holes) = incomingStatsInRange(messageId.namespace, maxIncomingReadId + 1, messageId.id)
+                    let readsPastMark = maxIncomingReadId < messageId.id
+                    if readsPastMark || (readsEverything && state.count != 0) || markedUnread {
+                        var (deltaCount, holes) = readsPastMark ? incomingStatsInRange(messageId.namespace, maxIncomingReadId + 1, messageId.id) : (0, false)
                         
                         if traceReadStates {
                             print("[ReadStateTable] applyMaxReadId after deltaCount: \(deltaCount), holes: \(holes)")

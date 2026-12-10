@@ -187,4 +187,21 @@ final class MessageHistoryReadStateTableTests: XCTestCase {
         XCTAssertEqual(maxIncomingReadId, 25, "an older incoming read lowered the local mark")
         XCTAssertEqual(count, 0)
     }
+
+    /// A read mark of Int32.max, which an interactive read at `MessageIndex.upperBound` stored, has no id above it: an
+    /// interactive read at the top message of a chat with something unread, or of a chat marked unread, clears it
+    /// instead of overflowing.
+    func testAReadOverAMaximalMarkClearsTheChatWithoutOverflowing() {
+        self.fixture.transaction { _, _ in
+            let _ = self.fixture.readStateTable.resetStates(self.peer, namespaces: [self.namespace: .idBased(maxIncomingReadId: Int32.max, maxOutgoingReadId: 0, maxKnownId: 30, count: 2, markedUnread: true)])
+        }
+
+        let (state, holes) = self.fixture.transaction { _, _ in
+            self.fixture.readStateTable.applyIncomingMaxReadId(MessageId(peerId: self.peer, namespace: self.namespace, id: 30), incomingStatsInRange: { _, _, _ in (0, false) }, topMessageId: (30, false), interactive: true)
+        }
+
+        XCTAssertEqual(state?.states.first?.1, .idBased(maxIncomingReadId: Int32.max, maxOutgoingReadId: 0, maxKnownId: 30, count: 0, markedUnread: false))
+        XCTAssertTrue(holes)
+        XCTAssertEqual(self.storedUnreadCount(), 0)
+    }
 }
