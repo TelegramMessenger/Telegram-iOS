@@ -1918,6 +1918,14 @@ open class InteractiveTextNode: ASDisplayNode, TextNodeProtocol, UIGestureRecogn
             }
         }
         
+        size.width = ceil(size.width)
+        let segmentContentWidth: CGFloat
+        if let minWidth {
+            segmentContentWidth = max(size.width, max(0.0, minWidth - insets.left - insets.right))
+        } else {
+            segmentContentWidth = size.width
+        }
+        
         var segments: [InteractiveTextNodeSegment] = []
         
         var firstLineOffset: CGFloat?
@@ -2117,11 +2125,10 @@ open class InteractiveTextNode: ASDisplayNode, TextNodeProtocol, UIGestureRecogn
                 blockQuote: segmentBlockQuote,
                 attributedString: attributedString,
                 resolvedAlignment: alignment,
-                layoutSize: size
+                layoutSize: CGSize(width: segmentContentWidth, height: size.height)
             ))
         }
         
-        size.width = ceil(size.width)
         size.height = ceil(size.height)
         
         let rawTextSize = size
@@ -2177,6 +2184,7 @@ open class InteractiveTextNode: ASDisplayNode, TextNodeProtocol, UIGestureRecogn
         self.isDisplayingContentsUnderSpoilers = cachedLayout.displayContentsUnderSpoilers
         
         let topLeftOffset = CGPoint(x: cachedLayout.insets.left, y: cachedLayout.insets.top)
+        let contentWidth = max(0.0, cachedLayout.size.width - cachedLayout.insets.left - cachedLayout.insets.right)
         
         var validIds: [Int] = []
         var nextItemId = 0
@@ -2187,12 +2195,14 @@ open class InteractiveTextNode: ASDisplayNode, TextNodeProtocol, UIGestureRecogn
             var segmentRect = CGRect()
             for line in segment.lines {
                 var lineRect = line.frame
-                lineRect.origin.y = topLeftOffset.y + line.frame.minY
-                lineRect.origin.x = topLeftOffset.x + line.frame.minX
-                
                 if let additionalTrailingLine = line.additionalTrailingLine {
                     lineRect.size.width += CTLineGetTypographicBounds(additionalTrailingLine.0, nil, nil, nil)
                 }
+                if line.isRTL {
+                    lineRect = displayLineFrame(frame: lineRect, isRTL: true, boundingRect: CGRect(origin: CGPoint(), size: CGSize(width: contentWidth, height: cachedLayout.size.height)), cutout: nil)
+                }
+                lineRect.origin.y = topLeftOffset.y + line.frame.minY
+                lineRect.origin.x += topLeftOffset.x
                 
                 if segmentRect.isEmpty {
                     segmentRect = lineRect
