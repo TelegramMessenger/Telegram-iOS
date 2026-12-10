@@ -344,7 +344,7 @@ public final class InteractiveTextNodeWithEntities {
                             self.inlineStickerItemLayers[id] = itemLayerData
                             segmentLayer.renderNode.layer.addSublayer(itemLayerData.itemLayer)
                             
-                            itemLayerData.itemLayer.isVisibleForAnimations = self.enableLooping && self.isItemVisible(itemRect: itemFrame.offsetBy(dx: -segmentParams.item.contentOffset.x, dy: -segmentParams.item.contentOffset.x))
+                            itemLayerData.itemLayer.isVisibleForAnimations = self.enableLooping && self.isItemVisible(itemRect: itemFrame.offsetBy(dx: -segmentParams.item.contentOffset.x, dy: -segmentParams.item.contentOffset.y))
                         }
                         
                         itemLayerTransition.updateAlpha(layer: itemLayerData.itemLayer, alpha: item.isHiddenBySpoiler ? 0.0 : 1.0)
