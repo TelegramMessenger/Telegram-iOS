@@ -103,6 +103,7 @@ public final class ChatMessageAccessibilityData {
     /// The text's links (URLs and text links) when there are several: one VoiceOver custom action each, named by the
     /// link's text. A single link is `singleUrl`, opened by activating the message.
     public let links: [ChatMessageAccessibilityLink]
+    public let respondsToUserInteraction: Bool
     
     public init(item: ChatMessageItem, isSelected: Bool?) {
         var hint: String?
@@ -675,6 +676,7 @@ public final class ChatMessageAccessibilityData {
         self.singleUrl = singleUrl
         self.singleUrlConcealed = singleUrlConcealed
         self.links = links
+        self.respondsToUserInteraction = singleUrl != nil || !item.message.media.isEmpty
     }
     
     @objc private func noop() {
@@ -786,6 +788,7 @@ open class ChatMessageItemView: ListViewItemNode, ChatMessageItemNodeProtocol {
         accessibilityNode.accessibilityValue = accessibilityData.value
         accessibilityNode.accessibilityHint = accessibilityData.hint
         accessibilityNode.accessibilityTraits = accessibilityData.traits
+        accessibilityNode.view.accessibilityRespondsToUserInteraction = accessibilityData.respondsToUserInteraction
         if let customActions = accessibilityData.customActions {
             accessibilityNode.accessibilityCustomActions = customActions.map { action in
                 return ChatMessageAccessibilityCustomAction(name: action.name, target: customActionTarget, selector: customActionSelector, action: action.action)
