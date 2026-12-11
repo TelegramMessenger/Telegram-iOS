@@ -189,14 +189,6 @@ class ChatHistoryNavigationButtonNode: ContextControllerSourceNode {
         }
     }
 
-    override func accessibilityActivate() -> Bool {
-        guard self.isEnabled, let tapped = self.tapped else {
-            return false
-        }
-        tapped()
-        return true
-    }
-    
     private var currentValue: Int = 0
     private func layoutBadge() {
         if !self.badge.isEmpty {

@@ -95,6 +95,10 @@ class MessageRendererContractTests(unittest.TestCase):
 
 
 class ChatNavigationContractTests(unittest.TestCase):
+    def test_chat_history_navigation_button_has_one_accessibility_activation_override(self) -> None:
+        button = source("submodules/TelegramUI/Sources/ChatHistoryNavigationButtonNode.swift")
+        self.assertEqual(button.count("override func accessibilityActivate() -> Bool"), 1)
+
     def test_voiceover_escape_returns_through_navigation_and_inline_topics(self) -> None:
         base_controller = source(
             "submodules/TelegramBaseController/Sources/TelegramBaseController.swift"
