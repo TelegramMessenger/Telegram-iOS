@@ -32,11 +32,11 @@ private struct RecommendedPeersListTransaction {
     let entries: [RecommendedPeersListEntry]
 }
 
-private func accessibilityElementIsFocused(in view: UIView) -> Bool {
+private func recommendedPeersAccessibilityElementIsFocused(in view: UIView) -> Bool {
     if view.isAccessibilityElement && view.accessibilityElementIsFocused() {
         return true
     }
-    return view.subviews.contains(where: { accessibilityElementIsFocused(in: $0) })
+    return view.subviews.contains(where: { recommendedPeersAccessibilityElementIsFocused(in: $0) })
 }
 
 private enum RecommendedPeersListEntryStableId: Hashable {
@@ -518,13 +518,13 @@ public final class PeerInfoRecommendedPeersPaneNode: ASDisplayNode, PeerInfoPane
 
         var focusedEntryId: RecommendedPeersListEntryStableId?
         if UIAccessibility.isVoiceOverRunning {
-            for itemNode in self.listNode.visibleItemNodes() {
+            self.listNode.forEachVisibleItemNode { node in
+                guard let itemNode = node as? ListViewItemNode else { return }
                 guard let index = itemNode.index, self.displayedEntries.indices.contains(index) else {
-                    continue
+                    return
                 }
-                if accessibilityElementIsFocused(in: itemNode.view) {
+                if recommendedPeersAccessibilityElementIsFocused(in: itemNode.view) {
                     focusedEntryId = self.displayedEntries[index].stableId
-                    break
                 }
             }
         }
@@ -535,10 +535,10 @@ public final class PeerInfoRecommendedPeersPaneNode: ASDisplayNode, PeerInfoPane
             }
             strongSelf.displayedEntries = transaction.entries
             if let focusedEntryId, let index = transaction.entries.firstIndex(where: { $0.stableId == focusedEntryId }) {
-                for itemNode in strongSelf.listNode.visibleItemNodes() {
-                    if itemNode.index == index, !accessibilityElementIsFocused(in: itemNode.view) {
+                strongSelf.listNode.forEachVisibleItemNode { node in
+                    guard let itemNode = node as? ListViewItemNode, itemNode.index == index else { return }
+                    if !recommendedPeersAccessibilityElementIsFocused(in: itemNode.view) {
                         UIAccessibility.post(notification: .layoutChanged, argument: firstAccessibilityElement(in: itemNode.view) ?? itemNode.view)
-                        break
                     }
                 }
             }
