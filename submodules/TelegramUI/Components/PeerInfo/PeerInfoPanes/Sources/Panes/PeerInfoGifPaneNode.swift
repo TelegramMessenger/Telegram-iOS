@@ -453,18 +453,6 @@ private final class VisualMediaItemNode: ASDisplayNode {
         self.updateAccessibility()
     }
 
-    override func accessibilityActivate() -> Bool {
-        guard let item = self.item?.0 else {
-            return false
-        }
-        if let selectedMessageIds = self.interaction.selectedMessageIds {
-            self.interaction.toggleSelection(item.message.id, !selectedMessageIds.contains(item.message.id))
-            return true
-        } else {
-            return self.activateMedia()
-        }
-    }
-
     private func updateAccessibilityActions(strings: PresentationStrings) {
         if self.interaction.selectedMessageIds == nil {
             self.accessibilityCustomActions = [

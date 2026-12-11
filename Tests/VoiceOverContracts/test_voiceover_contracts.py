@@ -247,6 +247,14 @@ class FocusPersistenceContractTests(unittest.TestCase):
         self.assertIn('accessibilityIdentifier = "sticker.', sticker_item)
         self.assertIn("override func accessibilityActivate() -> Bool", sticker_item)
 
+    def test_peer_info_gif_pane_has_one_accessibility_activation_override(self) -> None:
+        pane = source(
+            "submodules/TelegramUI/Components/PeerInfo/PeerInfoPanes/Sources/Panes/PeerInfoGifPaneNode.swift"
+        )
+        self.assertEqual(pane.count("override func accessibilityActivate() -> Bool"), 1)
+        self.assertIn("self.interaction.toggleSelection(item.message.id", pane)
+        self.assertIn("return self.activateMedia()", pane)
+
 
 class ModalContractTests(unittest.TestCase):
     def test_shared_modal_controllers_enforce_complete_contract(self) -> None:
