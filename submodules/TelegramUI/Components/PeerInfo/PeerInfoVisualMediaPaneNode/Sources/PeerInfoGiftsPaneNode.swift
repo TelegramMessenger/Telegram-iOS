@@ -494,6 +494,8 @@ public final class PeerInfoGiftsPaneNode: ASDisplayNode, PeerInfoPaneNode, PeerI
         }
         self.giftsListView.parentController = self.parentController
         self.giftsListView.frame = previousGiftsListView.frame
+        previousGiftsListView.accessibilityElementsHidden = true
+        self.giftsListView.accessibilityElementsHidden = false
                                         
         self.scrollNode.view.insertSubview(self.giftsListView, aboveSubview: previousGiftsListView)
         
@@ -736,6 +738,7 @@ public final class PeerInfoGiftsPaneNode: ASDisplayNode, PeerInfoPaneNode, PeerI
                 if let tabSelectorView = self.tabSelector.view {
                     if tabSelectorView.superview == nil {
                         tabSelectorView.alpha = 1.0
+                        tabSelectorView.accessibilityElementsHidden = false
                         self.scrollNode.view.insertSubview(tabSelectorView, at: 0)
                         
                         if !transition.animation.isImmediate {
@@ -747,6 +750,7 @@ public final class PeerInfoGiftsPaneNode: ASDisplayNode, PeerInfoPaneNode, PeerI
                     topInset += tabSelectorSize.height + 15.0
                 }
             } else if let tabSelectorView = self.tabSelector.view {
+                tabSelectorView.accessibilityElementsHidden = true
                 tabSelectorView.alpha = 0.0
                 tabSelectorView.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.25, completion: { _ in
                     tabSelectorView.removeFromSuperview()
@@ -862,6 +866,12 @@ public final class PeerInfoGiftsPaneNode: ASDisplayNode, PeerInfoPaneNode, PeerI
                     panelContentContainer.addSubview(panelButtonView)
                 }
                 panelButtonView.frame = CGRect(origin: CGPoint(x: buttonInsets.left, y: 8.0), size: panelButtonSize)
+                panelButtonView.isAccessibilityElement = true
+                panelButtonView.accessibilityLabel = buttonTitle
+                panelButtonView.accessibilityTraits = [.button]
+                for subview in panelButtonView.subviews {
+                    subview.accessibilityElementsHidden = true
+                }
             }
             
             panelTransition.setFrame(view: panelContentContainer, frame: CGRect(origin: CGPoint(x: 0.0, y: size.height - bottomPanelHeight), size: CGSize(width: size.width, height: bottomPanelHeight)))
@@ -932,6 +942,15 @@ public final class PeerInfoGiftsPaneNode: ASDisplayNode, PeerInfoPaneNode, PeerI
                         panelContentContainer.addSubview(panelCheckView)
                     }
                     panelCheckView.frame = CGRect(origin: CGPoint(x: floor((size.width - panelCheckSize.width) / 2.0), y: 16.0 + 16.0), size: panelCheckSize)
+                    panelCheckView.isAccessibilityElement = true
+                    panelCheckView.accessibilityLabel = presentationData.strings.PeerInfo_Gifts_ChannelNotify
+                    panelCheckView.accessibilityTraits = [.button]
+                    if self.profileGifts.currentState?.notificationsEnabled == true {
+                        panelCheckView.accessibilityTraits.insert(.selected)
+                    }
+                    for subview in panelCheckView.subviews {
+                        subview.accessibilityElementsHidden = true
+                    }
                 }
                 if let panelButtonView = panelButton.view {
                     panelButtonView.isHidden = true
@@ -946,6 +965,7 @@ public final class PeerInfoGiftsPaneNode: ASDisplayNode, PeerInfoPaneNode, PeerI
             panelEdgeEffectView.update(content: edgeContent, blur: false, rect: edgeEffectFrame, edge: .bottom, edgeSize: 40.0, transition: panelTransition)
             
             ComponentTransition.spring(duration: 0.4).setSublayerTransform(view: panelContentContainer, transform: CATransform3DMakeTranslation(0.0, bottomPanelHeight * (1.0 - panelVisibility), 0.0))
+            panelContentContainer.accessibilityElementsHidden = panelVisibility == 0.0
             
             contentHeight += bottomPanelHeight
             bottomScrollInset = bottomPanelHeight - 40.0
