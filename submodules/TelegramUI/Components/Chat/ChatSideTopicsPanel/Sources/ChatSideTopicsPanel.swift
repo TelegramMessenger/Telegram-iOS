@@ -51,6 +51,44 @@ public final class ChatSideTopicsPanel: Component {
         case monoforum
         case botForum(forumManagedByUser: Bool)
     }
+
+    private class AccessibilityTabView: UIView {
+        private var activation: (() -> Void)?
+
+        func updateAccessibility(label: String, value: String? = nil, identifier: String, isSelected: Bool, activation: (() -> Void)?) {
+            self.isAccessibilityElement = true
+            self.accessibilityLabel = label
+            self.accessibilityValue = value
+            self.accessibilityIdentifier = identifier
+            self.activation = activation
+
+            var traits: UIAccessibilityTraits = .button
+            if isSelected {
+                traits.insert(.selected)
+            }
+            if activation == nil {
+                traits.insert(.notEnabled)
+            }
+            self.accessibilityTraits = super.accessibilityTraits.union(traits)
+        }
+
+        override func accessibilityActivate() -> Bool {
+            guard let activation = self.activation else {
+                return false
+            }
+            activation()
+            return true
+        }
+    }
+
+    private static func accessibilityIdentifier(for id: EngineChatList.Item.Id) -> String {
+        switch id {
+        case let .chatList(peerId):
+            return "forum.topic.\(peerId.toInt64())"
+        case let .forum(threadId):
+            return "forum.topic.\(threadId)"
+        }
+    }
     
     let context: AccountContext
     let theme: PresentationTheme
@@ -149,6 +187,7 @@ public final class ChatSideTopicsPanel: Component {
         let isSelected: Bool
         let isReordering: Bool
         let theme: PresentationTheme
+        let strings: PresentationStrings
         let action: (() -> Void)?
         let contextGesture: ((ContextGesture, ContextExtractedContentContainingNode) -> Void)?
         
@@ -158,6 +197,7 @@ public final class ChatSideTopicsPanel: Component {
             self.isSelected = isSelected
             self.isReordering = isReordering
             self.theme = theme
+            self.strings = strings
             self.action = action
             self.contextGesture = contextGesture
         }
@@ -181,6 +221,9 @@ public final class ChatSideTopicsPanel: Component {
             if lhs.theme !== rhs.theme {
                 return false
             }
+            if lhs.strings !== rhs.strings {
+                return false
+            }
             if (lhs.action == nil) != (rhs.action == nil) {
                 return false
             }
@@ -190,7 +233,7 @@ public final class ChatSideTopicsPanel: Component {
             return true
         }
         
-        final class View: UIView, AsyncListComponent.ItemView {
+        final class View: AccessibilityTabView, AsyncListComponent.ItemView {
             private let extractedContainerNode: ContextExtractedContentContainingNode
             private let containerNode: ContextControllerSourceNode
             
@@ -443,6 +486,16 @@ public final class ChatSideTopicsPanel: Component {
                 } else {
                     titleText = component.item.item.renderedPeer.chatMainPeer?.compactDisplayTitle ?? " "
                 }
+
+                self.updateAccessibility(
+                    label: titleText,
+                    value: component.item.item.readCounters.flatMap { counters in
+                        counters.count > 0 ? component.strings.VoiceOver_Chat_UnreadMessages(Int32(clamping: counters.count)) : nil
+                    },
+                    identifier: ChatSideTopicsPanel.accessibilityIdentifier(for: component.item.item.id),
+                    isSelected: component.isSelected,
+                    activation: component.action
+                )
                 
                 if let avatarIconContent, let icon = self.icon {
                     let avatarIconComponent = EmojiStatusComponent(
@@ -577,6 +630,7 @@ public final class ChatSideTopicsPanel: Component {
                 
                 return size
             }
+
         }
         
         func makeView() -> View {
@@ -594,6 +648,7 @@ public final class ChatSideTopicsPanel: Component {
         let isSelected: Bool
         let isReordering: Bool
         let theme: PresentationTheme
+        let strings: PresentationStrings
         let action: (() -> Void)?
         let contextGesture: ((ContextGesture, ContextExtractedContentContainingNode) -> Void)?
         
@@ -603,6 +658,7 @@ public final class ChatSideTopicsPanel: Component {
             self.isSelected = isSelected
             self.isReordering = isReordering
             self.theme = theme
+            self.strings = strings
             self.action = action
             self.contextGesture = contextGesture
         }
@@ -626,6 +682,9 @@ public final class ChatSideTopicsPanel: Component {
             if lhs.theme !== rhs.theme {
                 return false
             }
+            if lhs.strings !== rhs.strings {
+                return false
+            }
             if (lhs.action == nil) != (rhs.action == nil) {
                 return false
             }
@@ -635,7 +694,7 @@ public final class ChatSideTopicsPanel: Component {
             return true
         }
         
-        final class View: UIView, AsyncListComponent.ItemView {
+        final class View: AccessibilityTabView, AsyncListComponent.ItemView {
             private let extractedContainerNode: ContextExtractedContentContainingNode
             private let containerNode: ContextControllerSourceNode
             
@@ -876,6 +935,16 @@ public final class ChatSideTopicsPanel: Component {
                 } else {
                     titleText = component.item.item.renderedPeer.chatMainPeer?.compactDisplayTitle ?? " "
                 }
+
+                self.updateAccessibility(
+                    label: titleText,
+                    value: component.item.item.readCounters.flatMap { counters in
+                        counters.count > 0 ? component.strings.VoiceOver_Chat_UnreadMessages(Int32(clamping: counters.count)) : nil
+                    },
+                    identifier: ChatSideTopicsPanel.accessibilityIdentifier(for: component.item.item.id),
+                    isSelected: component.isSelected,
+                    activation: component.action
+                )
                 
                 if let avatarIconContent, let icon = self.icon {
                     let avatarIconComponent = EmojiStatusComponent(
@@ -1007,6 +1076,7 @@ public final class ChatSideTopicsPanel: Component {
                 
                 return size
             }
+
         }
         
         func makeView() -> View {
@@ -1018,7 +1088,7 @@ public final class ChatSideTopicsPanel: Component {
         }
     }
     
-    private final class TabItemView: UIView {
+    private final class TabItemView: AccessibilityTabView {
         private let context: AccountContext
         private let action: () -> Void
         
@@ -1089,7 +1159,13 @@ public final class ChatSideTopicsPanel: Component {
             return super.hitTest(point, with: event)
         }
         
-        func update(context: AccountContext, theme: PresentationTheme, width: CGFloat, location: Location, isReordering: Bool, transition: ComponentTransition) -> CGSize {
+        func update(context: AccountContext, theme: PresentationTheme, strings: PresentationStrings, width: CGFloat, location: Location, isReordering: Bool, transition: ComponentTransition) -> CGSize {
+            self.updateAccessibility(
+                label: strings.Chat_ContextViewAsTopics,
+                identifier: "forum.topics.toggle",
+                isSelected: false,
+                activation: self.action
+            )
             let alphaTransition: ComponentTransition = transition.animation.isImmediate ? .immediate : .easeInOut(duration: 0.2)
             
             var animateIconIn = false
@@ -1197,7 +1273,7 @@ public final class ChatSideTopicsPanel: Component {
             return true
         }
         
-        final class View: UIView {
+        final class View: AccessibilityTabView {
             private let containerButton: UIView
             
             private let icon = ComponentView<Empty>()
@@ -1267,6 +1343,12 @@ public final class ChatSideTopicsPanel: Component {
                 } else {
                     titleText = component.strings.Chat_InlineTopicMenu_AllTab
                 }
+                self.updateAccessibility(
+                    label: titleText,
+                    identifier: "forum.allTopics",
+                    isSelected: component.isSelected,
+                    activation: component.action
+                )
                 let titleSize = self.title.update(
                     transition: .immediate,
                     component: AnyComponent(MultilineTextComponent(
@@ -1351,7 +1433,7 @@ public final class ChatSideTopicsPanel: Component {
             return true
         }
         
-        final class View: UIView {
+        final class View: AccessibilityTabView {
             private let containerButton: UIView
             
             private let title = ComponentView<Empty>()
@@ -1408,6 +1490,12 @@ public final class ChatSideTopicsPanel: Component {
                 } else {
                     titleText = component.strings.Chat_InlineTopicMenu_AllTab
                 }
+                self.updateAccessibility(
+                    label: titleText,
+                    identifier: "forum.allTopics",
+                    isSelected: component.isSelected,
+                    activation: component.action
+                )
                 let titleSize = self.title.update(
                     transition: .immediate,
                     component: AnyComponent(MultilineTextComponent(
@@ -1890,7 +1978,7 @@ public final class ChatSideTopicsPanel: Component {
                     self.addSubview(itemView)
                 }
                 
-                let itemSize = itemView.update(context: component.context, theme: component.theme, width: 72.0, location: component.location, isReordering: self.isReordering, transition: itemTransition)
+                let itemSize = itemView.update(context: component.context, theme: component.theme, strings: component.strings, width: 72.0, location: component.location, isReordering: self.isReordering, transition: itemTransition)
                 let itemFrame: CGRect
                 switch component.location {
                 case .side:

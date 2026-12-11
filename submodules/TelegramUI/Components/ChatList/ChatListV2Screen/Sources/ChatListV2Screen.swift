@@ -733,6 +733,20 @@ public final class ChatListV2Screen: ViewControllerComponentContainer, ChatListC
         return self.inlineData?.interactionHost.location
     }
 
+    override public func accessibilityPerformEscape() -> Bool {
+        if self.inlineChatListLocation != nil {
+            self.setInlineChatList(location: nil)
+            return true
+        }
+        if let navigationController = self.navigationController as? NavigationController,
+           navigationController.topViewController === self,
+           navigationController.viewControllers.count > 1 {
+            let _ = navigationController.popViewController(animated: true)
+            return true
+        }
+        return super.accessibilityPerformEscape()
+    }
+
     public var lockViewFrame: CGRect? {
         if let headerView = self.componentView?.headerHost?.headerView, let componentView = headerView.headerContent.view as? ChatListHeaderComponent.View, let storyPeerListView = componentView.storyPeerListView(), let lockViewFrame = storyPeerListView.lockViewFrame() {
             return storyPeerListView.convert(lockViewFrame, to: self.view)

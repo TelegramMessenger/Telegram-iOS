@@ -95,6 +95,48 @@ class MessageRendererContractTests(unittest.TestCase):
 
 
 class ChatNavigationContractTests(unittest.TestCase):
+    def test_voiceover_escape_returns_through_navigation_and_inline_topics(self) -> None:
+        base_controller = source(
+            "submodules/TelegramBaseController/Sources/TelegramBaseController.swift"
+        )
+        self.assertIn("override open func accessibilityPerformEscape() -> Bool", base_controller)
+        self.assertIn("navigationController.topViewController === self", base_controller)
+        self.assertIn("navigationController.popViewController(animated: true)", base_controller)
+
+        chat_list = source(
+            "submodules/TelegramUI/Components/ChatList/ChatListV2Screen/Sources/ChatListV2Screen.swift"
+        )
+        escape = chat_list[chat_list.index("override public func accessibilityPerformEscape() -> Bool"):]
+        self.assertIn("if self.inlineChatListLocation != nil", escape)
+        self.assertIn("self.setInlineChatList(location: nil)", escape)
+        self.assertIn("navigationController.popViewController(animated: true)", escape)
+
+    def test_forum_tabs_are_exposed_as_localized_accessible_controls(self) -> None:
+        panel = source(
+            "submodules/TelegramUI/Components/Chat/ChatSideTopicsPanel/Sources/ChatSideTopicsPanel.swift"
+        )
+        for contract in (
+            "private class AccessibilityTabView: UIView",
+            "override func accessibilityActivate() -> Bool",
+            "self.accessibilityLabel = label",
+            "self.accessibilityValue = value",
+            "traits.insert(.selected)",
+            "forum.topic.\\(peerId.toInt64())",
+            "forum.allTopics",
+            "VoiceOver_Chat_UnreadMessages",
+            "strings.Chat_ContextViewAsTopics",
+        ):
+            with self.subTest(contract=contract):
+                self.assertIn(contract, panel)
+
+        navigation = source("submodules/TelegramUI/Sources/NavigateToChatController.swift")
+        self.assertIn("viewForumAsMessages = .single(true)", navigation)
+
+        row_actions = source(
+            "submodules/TelegramUI/Components/ChatList/ChatListV2Screen/Sources/ChatListV2ScreenRowActions.swift"
+        )
+        self.assertIn("channel.flags.contains(.displayForumAsTabs)", row_actions)
+
     def test_history_supports_voiceover_scroll_and_stable_message_focus(self) -> None:
         list_view = source("submodules/Display/Source/ListView.swift")
         self.assertIn(
