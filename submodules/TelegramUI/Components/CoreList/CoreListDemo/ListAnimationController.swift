@@ -1019,9 +1019,8 @@ final class ListAnimationController {
         // The model deadline must never be LATER than the CA end. It is not: `startTime` stays at the
         // pass clock while the commit that starts the animation is at or after it (and a `.explicit`
         // rebind origin is a resolved commit time, so likewise at or after it), so a CA-driven
-        // completion always lands past `isComplete(at:)` and `finalize`'s early branch — which
-        // re-inserts the pending and never re-arms — stays unreachable. Re-stamping `startTime`
-        // forward would invert this and strand every equal-endpoint exit-overlay tenant.
+        // completion always lands past `isComplete(at:)`, unless the animation is interrupted:
+        // `finalize` then re-arms it for the deadline.
         if track.deliversNoCoreAnimationCompletion {
             scheduleAnalyticCompletion(serial: serial,
                                        deadline: track.startTime + track.duration)
@@ -1070,9 +1069,11 @@ final class ListAnimationController {
                              property: pending.property,
                              generation: pending.generation,
                              at: time) else {
-            if model.track(for: pending.owner, property: pending.property)?.generation
-                == pending.generation {
+            if let track = model.track(for: pending.owner, property: pending.property),
+               track.generation == pending.generation {
                 pendingCompletions[serial] = pending
+                scheduleAnalyticCompletion(serial: serial,
+                                           deadline: track.startTime + track.duration)
             }
             return
         }
