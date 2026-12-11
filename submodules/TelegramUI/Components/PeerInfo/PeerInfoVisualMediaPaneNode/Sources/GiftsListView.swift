@@ -1263,7 +1263,6 @@ final class GiftsListView: UIView {
             }
         }
         
-<<<<<<< HEAD
         fadeTransition.setAlpha(view: self.emptyResultsClippingView, alpha: emptyResultsAreVisible ? 1.0 : 0.0)
         self.emptyResultsClippingView.accessibilityElementsHidden = !emptyResultsAreVisible || self.emptyResultsClippingView.isHidden
         
