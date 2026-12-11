@@ -6530,8 +6530,8 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         }
     }
 
-    /// A formatted paste as the text view's own REPLACE plus an attribute-only restyle: the
-    /// characters go in through `replace(_:withText:)`, which the input controller records as one
+    /// A formatted paste uses the text view's own insertion followed by an attribute-only restyle:
+    /// `insertText(_:)` replaces the current selection, which the input controller records as one
     /// undo step and which leaves the steps before it alone, and the pasted formatting follows as
     /// the state push, whose echo keeps the characters and is therefore written in place
     /// (`ChatInputTextView.attributedText`). Undo removes the pasted text, formatting and all.
@@ -6551,13 +6551,12 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
               textView.text == state.inputText.string,
               textView.selectedRange == range,
               !pastedString.contains("\u{202d}"), !pastedString.contains("\u{202c}"),
-              self.allowConsecutiveNewlines || !updated.inputText.string.contains("\n\n"),
-              let start = textView.position(from: textView.beginningOfDocument, offset: range.location),
-              let end = textView.position(from: start, offset: range.length),
-              let textRange = textView.textRange(from: start, to: end) else {
+              self.allowConsecutiveNewlines || !updated.inputText.string.contains("\n\n") else {
             return false
         }
-        textView.replace(textRange, withText: pastedString)
+        // replace(_:withText:) can apply smart punctuation, making the equality check below fail
+        // before the pasted attributes can be applied.
+        textView.insertText(pastedString)
         guard textView.text == updated.inputText.string else {
             // The characters landed differently; the view's own edit stands and the state follows
             // it through the usual text-change path.
