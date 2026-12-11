@@ -1274,7 +1274,7 @@ public final class PeerInfoVisualMediaPaneNode: ASDisplayNode, PeerInfoPaneNode,
     private let contextGestureContainerNode: ContextControllerSourceNode
     private let itemGrid: SparseItemGrid
     private let itemGridBinding: SparseItemGridBindingImpl
-    private var gridAccessibilityElements: [MessageId: VisualMediaGridAccessibilityElement] = [:]
+    private var gridAccessibilityElements: [EngineMessage.Id: VisualMediaGridAccessibilityElement] = [:]
     private let listBackgroundView: UIImageView
     /// v2's coloured profile: the island showing the profile's card colours (a portal), over `listBackgroundView`.
     private let islandView = PeerInfoIslandView(cornerRadius: 26.0)
@@ -2105,7 +2105,7 @@ public final class PeerInfoVisualMediaPaneNode: ASDisplayNode, PeerInfoPaneNode,
         }
 
         var accessibilityElements: [UIAccessibilityElement] = []
-        var validMessageIds: Set<MessageId> = []
+        var validMessageIds: Set<EngineMessage.Id> = []
         self.itemGrid.forEachVisibleItem { [weak self] displayItem in
             guard let self, let itemLayer = displayItem.layer as? GenericItemLayer, let item = itemLayer.item, !itemLayer.isHidden else {
                 return
