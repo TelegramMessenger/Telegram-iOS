@@ -1884,38 +1884,6 @@ final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBacken
         )
     }
 
-    // VoiceOver's three-finger swipe: a page, as ListViewImpl.accessibilityScroll; focus moves to the row now where the
-    // focused one was.
-    override func accessibilityScroll(_ direction: UIAccessibilityScrollDirection) -> Bool {
-        let distance = floor(self.currentSize.height - self.currentInsets.top - self.currentInsets.bottom)
-        let scrollDirection: ListViewScrollDirection
-        switch direction {
-        case .down:
-            scrollDirection = self.rotated ? .up : .down
-        default:
-            scrollDirection = self.rotated ? .down : .up
-        }
-        let focusedFrame = self.lastAccessibilityFocusedNode.flatMap { self.loadedFrame(of: $0) }
-        guard self.scrollWithDirection(scrollDirection, distance: distance) else {
-            return false
-        }
-        var target: ListViewItemNode?
-        if let focusedFrame {
-            for hostView in self.itemNodeHostViews {
-                if let itemNode = hostView.itemNode, self.listFrame(of: hostView).intersects(focusedFrame) {
-                    target = itemNode
-                    break
-                }
-            }
-        }
-        if let target {
-            UIAccessibility.post(notification: .layoutChanged, argument: target.view)
-        } else {
-            UIAccessibility.post(notification: .pageScrolled, argument: nil)
-        }
-        return true
-    }
-
     // Parity with ListViewImpl.updateVisibleItemRange (ListView.swift:4673): recompute, and fire
     // displayedItemRangeChanged only when the range actually changed (or when forced). This is the one
     // place displayedItemRange is written. The mirror is committed before the callback fires, so a

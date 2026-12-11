@@ -158,6 +158,10 @@ class ChatNavigationContractTests(unittest.TestCase):
         backend = source(
             "submodules/TelegramUI/Components/Chat/ChatHistoryListViewBackend/Sources/CoreListChatHistoryBackend.swift"
         )
+        self.assertEqual(
+            backend.count("override func accessibilityScroll(_ direction: UIAccessibilityScrollDirection) -> Bool"),
+            1,
+        )
         for contract in (
             "override func accessibilityScroll(_ direction: UIAccessibilityScrollDirection) -> Bool",
             "self.scrollWithDirection(scrollDirection, distance: distance, limitToPreloadMargin: false)",
