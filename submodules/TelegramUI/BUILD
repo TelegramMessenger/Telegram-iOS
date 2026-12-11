@@ -251,6 +251,7 @@ swift_library(
         "//submodules/AppLock:AppLock",
         "//submodules/NotificationsPresentationData:NotificationsPresentationData",
         "//submodules/UrlWhitelist:UrlWhitelist",
+        "//submodules/XPostPreview:XPostPreview",
         "//submodules/TelegramIntents:TelegramIntents",
         "//submodules/LocationResources:LocationResources",
         "//submodules/ItemListVenueItem:ItemListVenueItem",
