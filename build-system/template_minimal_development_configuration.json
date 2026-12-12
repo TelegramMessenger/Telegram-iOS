@@ -1,12 +1,12 @@
 {
-	"bundle_id": "org.{! a random string !}.Telegram",
+	"bundle_id": "org.{! a random string !}.Rettogram",
 	"api_id": "{! get one at https://my.telegram.org/apps !}",
 	"api_hash": "{! get one at https://my.telegram.org/apps !}",
 	"team_id": "{! check README.md !}",
 	"is_internal_build": "true",
 	"is_appstore_build": "false",
 	"appstore_id": "0",
-	"app_specific_url_scheme": "tg",
+	"app_specific_url_scheme": "rettogram",
 	"premium_iap_product_id": "",
 	"enable_siri": false,
 	"enable_icloud": false
