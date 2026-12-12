@@ -5938,7 +5938,11 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
             timer.start()
         }, translateRichMessage: { [weak self] messageId, instantPage, canCopy in
             self?.openTranslateScreen(inputText: .rich(instantPage: instantPage), canCopy: canCopy, richMessageId: messageId)
-        }, openStarsPurchase: { [weak self] amount in
+        }, accessibilityForwardMessage: { [weak self] message in
+            self?.interfaceInteraction?.forwardMessages([message])
+        }, accessibilityDeleteMessage: { [weak self] message in
+            self?.interfaceInteraction?.deleteMessages([message], nil, { _ in })
+        }, canPerformAccessibilityMessageActions: true, openStarsPurchase: { [weak self] amount in
             self?.interfaceInteraction?.openStarsPurchase(amount)
         }, openRankInfo: { [weak self] peer, role, rank in
             guard let self, let chatPeer = self.presentationInterfaceState.renderedPeer?.peer else {

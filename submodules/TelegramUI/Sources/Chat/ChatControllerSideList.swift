@@ -568,7 +568,18 @@ extension ChatControllerImpl {
 
     /// Over the strip the list leaves, the header's side list button moves into view (`headerButtonShift`).
     private func updateSideListHeaderButtonShift(layout: ContainerViewLayout, transition: ContainedViewLayoutTransition) {
-        guard let item = self.rightNavigationButton?.buttonItem, let capsule = (self.navigationBar as? NavigationBarNode)?.rightButtonCapsule(for: item) else {
+        guard let item = self.rightNavigationButton?.buttonItem else {
+            return
+        }
+        if self.rightNavigationButton?.action == .toggleSideList {
+            let accessibilityLabel = self.sideListOpenFraction > 0.0
+                ? self.presentationData.strings.Chat_SideList_Close
+                : self.presentationData.strings.Chat_SideList_Open
+            if item.accessibilityLabel != accessibilityLabel {
+                item.accessibilityLabel = accessibilityLabel
+            }
+        }
+        guard let capsule = (self.navigationBar as? NavigationBarNode)?.rightButtonCapsule(for: item) else {
             return
         }
         var shift: CGFloat = 0.0

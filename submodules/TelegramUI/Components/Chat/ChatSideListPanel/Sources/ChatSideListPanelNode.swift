@@ -7,6 +7,14 @@ import TelegramPresentationData
 import AccountContext
 import SolidRoundedButtonNode
 
+final class ChatSideListCloseAccessibilityNode: ASDisplayNode {
+    var activate: (() -> Bool)?
+
+    override func accessibilityActivate() -> Bool {
+        return self.activate?() ?? false
+    }
+}
+
 /// The chat side list: the parent chat list over the right of the chat, with the chat's right edge left visible as a
 /// strip. The owner moves the chat itself by `openFraction * (width - stripWidth)`; this node covers the whole chat and
 /// lays the list out from its right edge, so both move together.
@@ -52,7 +60,7 @@ public final class ChatSideListPanelNode: ASDisplayNode, ASGestureRecognizerDele
     /// The list's background, for the owner to put below the chat: the chat's rounded corners show it.
     public let backgroundNode: ASDisplayNode
     private let listContainer: ASDisplayNode
-    private let stripNode: ASDisplayNode
+    private let stripNode: ChatSideListCloseAccessibilityNode
     private var newTopicButton: SolidRoundedButtonNode?
 
     public private(set) var openFraction: CGFloat = 0.0
@@ -126,7 +134,7 @@ public final class ChatSideListPanelNode: ASDisplayNode, ASGestureRecognizerDele
         self.listContainer = ASDisplayNode()
         self.listContainer.clipsToBounds = true
 
-        self.stripNode = ASDisplayNode()
+        self.stripNode = ChatSideListCloseAccessibilityNode()
 
         super.init()
 
@@ -204,9 +212,16 @@ public final class ChatSideListPanelNode: ASDisplayNode, ASGestureRecognizerDele
         self.stripNode.view.layer.contents = generateImage(CGSize(width: 1.0, height: 1.0), opaque: false, rotatedContext: { size, context in
             context.clear(CGRect(origin: CGPoint(), size: size))
         })?.cgImage
-        self.stripNode.view.isAccessibilityElement = true
+        self.stripNode.view.isAccessibilityElement = false
         self.stripNode.view.accessibilityTraits = .button
         self.stripNode.view.accessibilityLabel = self.closeAccessibilityLabel
+        self.stripNode.activate = { [weak self] in
+            guard let self, self.isOpen, let requestClose = self.requestClose else {
+                return false
+            }
+            requestClose()
+            return true
+        }
         self.stripNode.view.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(self.stripTapGesture(_:))))
 
         let panRecognizer = UIPanGestureRecognizer(target: self, action: #selector(self.panGesture(_:)))
@@ -341,6 +356,7 @@ public final class ChatSideListPanelNode: ASDisplayNode, ASGestureRecognizerDele
         // Beside the chat there is nothing of it to tap; over it, a tap on what shows closes the column.
         let hasStrip = !self.isDocked || self.coversChat
         self.stripNode.isHidden = !hasStrip
+        self.stripNode.view.isAccessibilityElement = hasStrip && openFraction > 0.0
         transition.updateFrame(node: self.stripNode, frame: CGRect(origin: CGPoint(), size: CGSize(width: hasStrip ? max(0.0, listFrame.minX) : 0.0, height: layout.size.height)))
 
         if self.validListLayout != listLayout {

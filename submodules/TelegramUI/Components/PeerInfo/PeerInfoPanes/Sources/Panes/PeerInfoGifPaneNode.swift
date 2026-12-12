@@ -80,6 +80,9 @@ private final class VisualMediaItemNode: ASDisplayNode {
         self.mediaBadgeNode.frame = CGRect(origin: CGPoint(x: 6.0, y: 6.0), size: CGSize(width: 50.0, height: 50.0))
         
         super.init()
+
+        self.isAccessibilityElement = true
+        self.accessibilityTraits = [.button, .image]
         
         self.addSubnode(self.containerNode)
         self.containerNode.addSubnode(self.imageNode)
@@ -119,37 +122,37 @@ private final class VisualMediaItemNode: ASDisplayNode {
         if case .ended = recognizer.state {
             if let (gesture, _) = recognizer.lastRecognizedGestureAndLocation {
                 if case .tap = gesture {
-                    self.performTap()
+                    let _ = self.activateMedia()
                 }
             }
         }
     }
-    
-    private func performTap() {
-        if let (item, _, _, _) = self.item {
-            var media: EngineRawMedia?
-            for value in item.message.effectiveMedia {
-                if let image = value as? TelegramMediaImage {
-                    media = image
-                    break
-                } else if let file = value as? TelegramMediaFile {
-                    media = file
-                    break
-                }
-            }
-            
-            if let media = media {
-                if let file = media as? TelegramMediaFile {
-                    if isMediaStreamable(message: EngineMessage(item.message), media: file) {
-                        self.interaction.openMessage(item.message)
-                    } else {
-                        self.progressPressed()
-                    }
-                } else {
-                    self.interaction.openMessage(item.message)
-                }
+
+    private func activateMedia() -> Bool {
+        guard let item = self.item?.0 else {
+            return false
+        }
+
+        var media: EngineRawMedia?
+        for value in item.message.effectiveMedia {
+            if let image = value as? TelegramMediaImage {
+                media = image
+                break
+            } else if let file = value as? TelegramMediaFile {
+                media = file
+                break
             }
         }
+
+        guard let media else {
+            return false
+        }
+        if let file = media as? TelegramMediaFile, !isMediaStreamable(message: EngineMessage(item.message), media: file) {
+            self.progressPressed()
+        } else {
+            self.interaction.openMessage(item.message)
+        }
+        return true
     }
     
     /// VoiceOver: activating does what a tap does; in selection mode it toggles the item, as the check does.
@@ -159,10 +162,10 @@ private final class VisualMediaItemNode: ASDisplayNode {
         }
         if let selectedMessageIds = self.interaction.selectedMessageIds {
             self.interaction.toggleSelection(item.message.id, !selectedMessageIds.contains(item.message.id))
+            return true
         } else {
-            self.performTap()
+            return self.activateMedia()
         }
-        return true
     }
     
     private func updateAccessibility() {
@@ -350,6 +353,15 @@ private final class VisualMediaItemNode: ASDisplayNode {
                 self.mediaBadgeNode.isHidden = true
             }
             self.item = (item, media, size, mediaDimensions)
+
+            let presentationData = self.context.sharedContext.currentPresentationData.with { $0 }
+            if media is TelegramMediaImage {
+                self.accessibilityLabel = presentationData.strings.VoiceOver_Chat_Photo
+            } else {
+                self.accessibilityLabel = presentationData.strings.VoiceOver_Chat_Video
+            }
+            self.accessibilityValue = item.message.text.isEmpty ? nil : item.message.text
+            self.updateAccessibilityActions(strings: presentationData.strings)
             
             self.updateHiddenMedia()
         }
@@ -391,9 +403,16 @@ private final class VisualMediaItemNode: ASDisplayNode {
     func updateSelectionState(animated: Bool) {
         if let (item, _, _, _) = self.item, let theme = self.theme {
             self.containerNode.isGestureEnabled = self.interaction.selectedMessageIds == nil
+            let presentationData = self.context.sharedContext.currentPresentationData.with { $0 }
+            self.updateAccessibilityActions(strings: presentationData.strings)
             
             if let selectedIds = self.interaction.selectedMessageIds {
                 let selected = selectedIds.contains(item.message.id)
+                if selected {
+                    self.accessibilityTraits.insert(.selected)
+                } else {
+                    self.accessibilityTraits.remove(.selected)
+                }
                 
                 if let selectionNode = self.selectionNode {
                     selectionNode.updateSelected(selected, animated: animated)
@@ -418,6 +437,7 @@ private final class VisualMediaItemNode: ASDisplayNode {
                     }
                 }
             } else {
+                self.accessibilityTraits.remove(.selected)
                 if let selectionNode = self.selectionNode {
                     self.selectionNode = nil
                     if animated {
@@ -431,6 +451,24 @@ private final class VisualMediaItemNode: ASDisplayNode {
             }
         }
         self.updateAccessibility()
+    }
+
+    private func updateAccessibilityActions(strings: PresentationStrings) {
+        if self.interaction.selectedMessageIds == nil {
+            self.accessibilityCustomActions = [
+                UIAccessibilityCustomAction(name: strings.VoiceOver_MessageContextOpenMessageMenu, target: self, selector: #selector(self.accessibilityOpenContextMenu(_:)))
+            ]
+        } else {
+            self.accessibilityCustomActions = nil
+        }
+    }
+
+    @objc private func accessibilityOpenContextMenu(_ action: UIAccessibilityCustomAction) -> Bool {
+        guard self.interaction.selectedMessageIds == nil, let item = self.item?.0 else {
+            return false
+        }
+        self.interaction.openMessageContextActions(item.message, self.containerNode, self.containerNode.bounds, nil)
+        return true
     }
     
     func transitionNode() -> (ASDisplayNode, CGRect, () -> (UIView?, UIView?))? {

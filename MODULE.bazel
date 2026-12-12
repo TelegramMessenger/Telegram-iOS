@@ -244,6 +244,7 @@ single_version_override(
     patches = [
         "//build-system/bazel-patches:xctestrunner-collect-test-diagnostics.patch",
         "//build-system/bazel-patches:xctestrunner-expected-failures.patch",
+        "//build-system/bazel-patches:xctestrunner-empty-attachments.patch",
     ],
 )
 

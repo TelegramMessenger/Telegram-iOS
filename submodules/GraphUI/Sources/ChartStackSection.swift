@@ -193,8 +193,12 @@ class ChartStackSection: UIView, ChartThemeContainer {
         }
         
         self.chartView.renderers = controller.mainChartRenderers
+        self.chartView.configureAccessibility(label: controller.actualChartsCollection.chartValues.map(\.name).joined(separator: ", "))
         self.chartView.userDidSelectCoordinateClosure = { [unowned self] point in
             self.controller?.chartInteractionDidBegin(point: point)
+        }
+        self.chartView.accessibilityDidSelectCoordinateClosure = { [unowned self] point in
+            self.controller?.chartInteractionDidBegin(point: point, manual: false)
         }
         self.chartView.userDidDeselectCoordinateClosure = { [unowned self] in
             self.controller?.chartInteractionDidEnd()
@@ -207,6 +211,9 @@ class ChartStackSection: UIView, ChartThemeContainer {
         }
         controller.setDetailsViewModel = { [unowned self] viewModel, animated, feedback in
             self.chartView.setDetailsViewModel(viewModel: viewModel, animated: animated)
+            let values = viewModel.values.filter(\.visible).map { "\($0.title): \($0.value)" }
+            let total = viewModel.totalValue.flatMap { $0.visible ? "\($0.title): \($0.value)" : nil }
+            self.chartView.updateAccessibilityValue(([viewModel.title] + values + (total.map { [$0] } ?? [])).filter { !$0.isEmpty }.joined(separator: ", "))
             if feedback {
                 self.hapticFeedback.tap()
             }

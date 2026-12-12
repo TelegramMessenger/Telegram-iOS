@@ -66,6 +66,18 @@ open class TelegramBaseController: ViewController, KeyShortcutResponder {
     override open var additionalNavigationBarHeight: CGFloat {
         return 0.0
     }
+
+    /// VoiceOver's two-finger scrub is delivered to the focused view or its containing controller. Handle it here so
+    /// screens built from custom accessibility elements can still follow the navigation stack's back behavior.
+    override open func accessibilityPerformEscape() -> Bool {
+        guard let navigationController = self.navigationController as? NavigationController,
+              navigationController.topViewController === self,
+              navigationController.viewControllers.count > 1 else {
+            return super.accessibilityPerformEscape()
+        }
+        let _ = navigationController.popViewController(animated: true)
+        return true
+    }
     
     public init(context: AccountContext, navigationBarPresentationData: NavigationBarPresentationData?) {
         self.context = context

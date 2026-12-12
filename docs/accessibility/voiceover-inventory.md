@@ -45,14 +45,14 @@ Scope: `docs/superpowers/specs/2026-10-27-voiceover-design.md`. Capture with `to
 ## Open gaps (summary)
 
 Named in the rows below. In short:
-- **Charts**: StatsGraphItem charts (channel statistics, Stars stats, revenue) are not readable.
+- **Charts**: StatsGraphItem now exposes series names and VoiceOver-adjustable point values in code; simulator verification is pending.
 - **Chat-owned surfaces**: the sticker/emoji category strip (EntityKeyboardTopPanelComponent) is shared with the chat, and the Saved-pane message rows are chat bubbles. They are left to the chat's own pass, as is removing `ChatControllerNode`'s opt-out.
 - **Drawn content**: entities and media areas on stories and on the story editor canvas are not elements; Instant View headings and inline links.
 - **Gesture-only**: drag-to-reorder handles (chat list, folders); holding a collectible to put it on the QR card.
 - **Small**:
   - the passcode lock's entered-digit count;
   - the wallet More menu's Currency value;
-  - the Affiliate Programs title and its rows' long-press menu;
+  - the Affiliate Programs title and connected-program long-press menu are fixed in code; simulator verification is pending. The verified badge is still not read;
   - the News loading skeleton;
   - the camera's scaled-out glass buttons;
   - the selected-users list header order;
@@ -154,9 +154,9 @@ Named in the rows below. In short:
 | profile-color | Settings ▸ Profile Color (`tg://settings/profile-color`), Profile and Name tabs | clean: swatches "Color 1" … (Task 12), gift tabs as buttons (TabSelectorComponent), collectible tiles "<collectible name> #<number>" `.selected` when chosen (were unlabelled), Apply Style (was unlabelled). The preview card is not read (as the appearance preview). Nothing applied | Settings/PeerNameColorScreen/GiftListItemComponent.swift; ButtonComponent (stacked titles) |
 | stars | Settings ▸ Telegram Stars (`tg://settings/stars`) | clean: "Telegram Stars" heading, read top to bottom (header, balance, Top Up, Stats, Gift Stars to Friends, Earn Stars, subscriptions with their status as value "canceled", tabs, transactions with their amount as value "-72"); was: transactions read before the balance, buttons unlabelled, Earn Stars twice. Only the shown transactions page is read (Incoming/Outgoing pages were in the tree) | Stars/StarsTransactionsScreen (StarsTransactionsScreen, PanelContainer, ListPanel, StarsBalanceComponent); ListActionItemComponent; ListItemComponentAdaptor; Button |
 | stars-history | (planned id) | covered by `stars`: the history is the transactions part of the Stars screen | — |
-| stars-stats | Stars ▸ Stats | partly: "Stars Balance" heading, sections read top to bottom (was: the transactions first), overview items one element each, available balance, Withdraw (not activated), transactions. Open gap: the revenue chart (StatsGraphItem, shared with channel statistics) is not readable — only its range slider image and a legend toggle read twice ("✓ Revenue") | Stars/StarsStatisticsScreen.swift |
+| stars-stats | Stars ▸ Stats | partly: "Stars Balance" heading, sections read top to bottom (was: the transactions first), overview items one element each, available balance, Withdraw (not activated), transactions. The revenue chart (StatsGraphItem, shared with channel statistics) now exposes its series names and VoiceOver-adjustable point values in code; simulator verification is pending | Stars/StarsStatisticsScreen.swift |
 | stars-subscription | Stars ▸ a subscription row | clean: Close, title, "100 / month", table rows (Bot as a button, Subscription, Expired), terms link, status, Renew Subscription (not activated) | as stars-transaction |
-| stars-earn | Stars ▸ Earn Stars (Affiliate Programs) | partly: paragraphs (glyphs hidden), MY PROGRAMS rows one button each "<program name>" = "<duration>, <share>" with the swipe action "Leave" as a custom action (PeerListItemComponent rows were unlabelled buttons plus an avatar button that does nothing), PROGRAMS empty state. Open gaps: the "Affiliate Programs" title (drawn in the navigation bar's container) is not in the tree; the rows' long-press menu has no custom action (its handler needs a gesture); the verified badge is not read | PeerInfo/AffiliateProgramSetupScreen; Stories/PeerListItemComponent |
+| stars-earn | Stars ▸ Earn Stars (Affiliate Programs) | partly: paragraphs (glyphs hidden), MY PROGRAMS rows one button each "<program name>" = "<duration>, <share>, Verified" with "Leave" and localized "More" (opens the existing long-press menu) as custom actions. The Affiliate Programs title is a heading. These accessibility changes are in code; simulator verification is pending | PeerInfo/AffiliateProgramSetupScreen; Stories/PeerListItemComponent |
 | stars-topup | Stars ▸ Top Up (`tg://settings/stars/top-up`) | clean: options "500 Stars" = "$9.99" (were unlabelled), Show More Options, terms as a link. No option activated | Stars/StarsPurchaseScreen; BalancedTextComponent |
 | stars-transaction | Stars ▸ a transaction | clean: Close, title, amount, table rows, the transaction ID as a button reading the ID (copy), terms link, OK; decorative picture and table backgrounds hidden | Stars/StarsTransactionScreen; Gifts/TableComponent; Button |
 | stars-monetization-rows | Channel / bot stats ▸ Monetization (StarsTransactionItem, MonetizationBalanceItem) | fixed in code, not reached (no channel or bot with revenue on the account): the transaction row is one button (no empty area beside it), the balance reads the amount with its dollar estimate as value | StatisticsUI/StarsTransactionItem.swift, MonetizationBalanceItem.swift |
