@@ -11,6 +11,8 @@ Rettogram is an unofficial Telegram for iOS fork. It is built on the official Te
 - **Local message archive:** optional on-device preservation of messages already delivered to this device. It cannot retrieve messages that were never received or recover data from another person's device.
 - **Media and quality-of-life:** improved music player, sticker/emoji tools and channel-reading conveniences.
 
+See the [Rettogram feature roadmap](docs/rettogram-feature-roadmap.md) for the full feature catalogue, platform limitations, implementation phases and acceptance criteria.
+
 Features will be implemented incrementally in the native Telegram codebase. Items in this list are goals, not claims that they are already implemented.
 
 ## Building
@@ -121,28 +123,22 @@ python3 build-system/Make/Make.py \
 # FAQ
 
 ## Xcode is stuck at "build-request.json not updated yet"
-
 Occasionally, you might observe the following message in your build log:
 ```
 "/Users/xxx/Library/Developer/Xcode/DerivedData/Telegram-xxx/Build/Intermediates.noindex/XCBuildData/xxx.xcbuilddata/build-request.json" not updated yet, waiting...
 ```
-
 Should this occur, simply cancel the ongoing build and initiate a new one.
 
-## Telegram_xcodeproj: no such package 
-
+## Telegram_xcodeproj: no such package
 Following a system restart, the auto-generated Xcode project might encounter a build failure accompanied by this error:
 ```
 ERROR: Skipping '@rules_xcodeproj_generated//generator/Telegram/Telegram_xcodeproj:Telegram_xcodeproj': no such package '@rules_xcodeproj_generated//generator/Telegram/Telegram_xcodeproj': BUILD file not found in directory 'generator/Telegram/Telegram_xcodeproj' of external repository @rules_xcodeproj_generated. Add a BUILD file to a directory to mark it as a package.
 ```
-
-If you encounter this issue, re-run the project generation steps in the README.
-
+If this issue occurs, re-run the project generation steps in the README.
 
 # Tips
 
 ## Codesigning is not required for simulator-only builds
-
 Add `--disableProvisioningProfiles`:
 ```
 python3 build-system/Make/Make.py \
@@ -151,12 +147,4 @@ python3 build-system/Make/Make.py \
     --configurationPath=path-to-configuration.json \
     --codesigningInformationPath=path-to-provisioning-data \
     --disableProvisioningProfiles
-```
-
-## Versions
-
-Each release is built using a specific Xcode version (see `versions.json`). The helper script checks the versions of the installed software and reports an error if they don't match the ones specified in `versions.json`. It is possible to bypass these checks:
-
-```
-python3 build-system/Make/Make.py --overrideXcodeVersion build ... # Don't check the version of Xcode
 ```
