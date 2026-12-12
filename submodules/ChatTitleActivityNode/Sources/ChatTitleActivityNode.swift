@@ -50,10 +50,12 @@ public enum ChatTitleActivityNodeState: Equatable {
     }
     
     public var string: String? {
-        if case let .info(text, _) = self {
-            return text.string
+        switch self {
+        case .none:
+            return nil
+        case let .info(text, _), let .typingText(text, _), let .uploading(text, _), let .recordingVoice(text, _), let .recordingVideo(text, _), let .playingGame(text, _), let .choosingSticker(text, _), let .interactingWithEmoji(text, _):
+            return text.string.isEmpty ? nil : text.string
         }
-        return nil
     }
 }
 

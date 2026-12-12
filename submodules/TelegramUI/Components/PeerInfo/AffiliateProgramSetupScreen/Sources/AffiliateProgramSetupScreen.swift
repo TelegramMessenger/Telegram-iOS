@@ -702,6 +702,9 @@ final class AffiliateProgramSetupScreenComponent: Component {
             let titleNeutralScale: CGFloat = min(1.0, (availableSize.width - sideInset - rightSideInset) / titleSize.width)
             self.titleNeutralScale = titleNeutralScale
             if let titleView = self.title.view {
+                titleView.isAccessibilityElement = true
+                titleView.accessibilityLabel = titleValue
+                titleView.accessibilityTraits = .header
                 if self.titleTransformContainer.superview == nil {
                     if let controller = environment.controller(), let navigationBar = controller.navigationBar {
                         navigationBar.view.superview?.insertSubview(self.titleTransformContainer, aboveSubview: navigationBar.view)
@@ -1401,6 +1404,9 @@ final class AffiliateProgramSetupScreenComponent: Component {
                                 ]),
                                 contextAction: { peer, sourceView, gesture in
                                     itemContextAction(peer, sourceView, gesture)
+                                },
+                                accessibilityContextAction: { peer, sourceView in
+                                    itemContextAction(peer, sourceView, nil)
                                 }
                             ))))
                         }

@@ -258,6 +258,7 @@ public final class PeerListItemComponent: Component {
     let action: ((EnginePeer, EngineMessage.Id?, PeerListItemComponent.View) -> Void)?
     let inlineActions: InlineActionsState?
     let contextAction: ((EnginePeer, ContextExtractedContentContainingView, ContextGesture) -> Void)?
+    let accessibilityContextAction: ((EnginePeer, ContextExtractedContentContainingView) -> Void)?
     let openStories: ((EnginePeer, AvatarNode) -> Void)?
     
     public init(
@@ -293,6 +294,7 @@ public final class PeerListItemComponent: Component {
         action: ((EnginePeer, EngineMessage.Id?, PeerListItemComponent.View) -> Void)?,
         inlineActions: InlineActionsState? = nil,
         contextAction: ((EnginePeer, ContextExtractedContentContainingView, ContextGesture) -> Void)? = nil,
+        accessibilityContextAction: ((EnginePeer, ContextExtractedContentContainingView) -> Void)? = nil,
         openStories: ((EnginePeer, AvatarNode) -> Void)? = nil
     ) {
         self.context = context
@@ -327,6 +329,7 @@ public final class PeerListItemComponent: Component {
         self.action = action
         self.inlineActions = inlineActions
         self.contextAction = contextAction
+        self.accessibilityContextAction = accessibilityContextAction
         self.openStories = openStories
     }
     
@@ -423,6 +426,9 @@ public final class PeerListItemComponent: Component {
         if (lhs.contextAction == nil) != (rhs.contextAction == nil) {
             return false
         }
+        if (lhs.accessibilityContextAction == nil) != (rhs.accessibilityContextAction == nil) {
+            return false
+        }
         return true
     }
     
@@ -517,6 +523,9 @@ public final class PeerListItemComponent: Component {
                     texts.append(contentsOf: view.accessibilityDisplayedContent().texts)
                 }
             }
+            if let component = self.component, let peer = component.peer, peer.isVerified && !peer.isScam && !peer.isFake {
+                texts.append(component.strings.VoiceOver_Common_Verified)
+            }
             return texts.isEmpty ? nil : texts.joined(separator: ", ")
         }
         
@@ -535,16 +544,29 @@ public final class PeerListItemComponent: Component {
         }
         
         fileprivate var rowAccessibilityCustomActions: [UIAccessibilityCustomAction]? {
-            guard let component = self.component, let inlineActions = component.inlineActions, !inlineActions.actions.isEmpty else {
+            guard let component = self.component else {
                 return nil
             }
             // The swipe options, as the row's actions.
-            return inlineActions.actions.map { inlineAction in
+            var actions = (component.inlineActions?.actions ?? []).map { inlineAction in
                 return UIAccessibilityCustomAction(name: inlineAction.title, actionHandler: { _ in
                     inlineAction.action()
                     return true
                 })
             }
+            if component.peer != nil, component.accessibilityContextAction != nil {
+                actions.append(UIAccessibilityCustomAction(name: component.strings.Common_More, actionHandler: { [weak self] _ in
+                    guard let self else {
+                        return false
+                    }
+                    guard let currentComponent = self.component, let currentPeer = currentComponent.peer else {
+                        return false
+                    }
+                    currentComponent.accessibilityContextAction?(currentPeer, self.extractedContainerView)
+                    return true
+                }))
+            }
+            return actions.isEmpty ? nil : actions
         }
         
         private let swipeOptionContainer: ListItemSwipeOptionContainer

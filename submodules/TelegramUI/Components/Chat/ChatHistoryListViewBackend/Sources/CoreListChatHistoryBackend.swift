@@ -2097,6 +2097,7 @@ final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBacken
         }
 
         var didRestoreFocus = false
+        var didPostPageScrolled = false
         if let focusedFrame {
             self.forEachVisibleItemNode { node in
                 guard !didRestoreFocus,
@@ -2111,8 +2112,23 @@ final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBacken
                 if let index = self.loadedIndex(of: itemNode) {
                     let scrollStatus = self.accessibilityPageScrolledString?("\(index + 1)", "\(self.entries.count)") ?? "Row \(index + 1) of \(self.entries.count)"
                     UIAccessibility.post(notification: .pageScrolled, argument: scrollStatus)
+                    didPostPageScrolled = true
                 }
             }
+        }
+        if !didPostPageScrolled {
+            var firstVisibleIndex: Int?
+            self.forEachVisibleItemNode { node in
+                guard firstVisibleIndex == nil,
+                      let itemNode = node as? ListViewItemNode else {
+                    return
+                }
+                firstVisibleIndex = self.loadedIndex(of: itemNode)
+            }
+            let scrollStatus = firstVisibleIndex.map { index in
+                self.accessibilityPageScrolledString?("\(index + 1)", "\(self.entries.count)") ?? "Row \(index + 1) of \(self.entries.count)"
+            }
+            UIAccessibility.post(notification: .pageScrolled, argument: scrollStatus)
         }
         return true
     }

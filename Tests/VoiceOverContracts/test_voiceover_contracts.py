@@ -9,6 +9,94 @@ def source(path: str) -> str:
     return (ROOT / path).read_text(encoding="utf-8")
 
 
+class ProfileAccessibilityContractTests(unittest.TestCase):
+    def test_premium_status_is_preserved_in_chat_list_and_profile_names(self) -> None:
+        chat_list = source("submodules/ChatListUI/Sources/Node/ChatListItem.swift")
+        self.assertIn("case .premium:", chat_list)
+        self.assertIn("accessibilityCredibilityText = item.presentationData.strings.Premium_Premium", chat_list)
+        self.assertIn("result += \", \\(accessibilityCredibilityText)\"", chat_list)
+
+        profile_header = source(
+            "submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoHeaderNode.swift"
+        )
+        self.assertIn("case .premium:", profile_header)
+        self.assertIn("titleAccessibilityText += \", \\(presentationData.strings.Premium_Premium)\"", profile_header)
+        self.assertIn("self.titleNode.accessibilityLabel = titleAccessibilityText", profile_header)
+
+        profile_component = source(
+            "submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/ProfileHeaderView.swift"
+        )
+        self.assertIn("nameAccessibilityLabel += \", \\(strings.Premium_Premium)\"", profile_component)
+
+    def test_affiliate_setup_title_is_exposed_as_a_heading(self) -> None:
+        contents = source(
+            "submodules/TelegramUI/Components/PeerInfo/AffiliateProgramSetupScreen/Sources/AffiliateProgramSetupScreen.swift"
+        )
+        self.assertIn("titleView.isAccessibilityElement = true", contents)
+        self.assertIn("titleView.accessibilityLabel = titleValue", contents)
+        self.assertIn("titleView.accessibilityTraits = .header", contents)
+
+    def test_affiliate_program_row_exposes_its_context_menu(self) -> None:
+        rows = source(
+            "submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/ProfileBotRows.swift"
+        )
+        self.assertIn("hasMenu: !interaction.menu.isEmpty", rows)
+        self.assertIn("accessibilityMoreLabel: strings.Common_More", rows)
+        self.assertIn("hasMenu: hasMenu", rows)
+        self.assertIn("accessibilityMoreLabel: accessibilityMoreLabel", rows)
+
+    def test_connected_affiliate_programs_expose_their_long_press_menu(self) -> None:
+        list_component = source(
+            "submodules/TelegramUI/Components/Stories/PeerListItemComponent/Sources/PeerListItemComponent.swift"
+        )
+        self.assertIn("accessibilityContextAction", list_component)
+        self.assertIn("component.strings.Common_More", list_component)
+        self.assertIn("currentComponent.accessibilityContextAction?(currentPeer, self.extractedContainerView)", list_component)
+
+        affiliate_screen = source(
+            "submodules/TelegramUI/Components/PeerInfo/AffiliateProgramSetupScreen/Sources/AffiliateProgramSetupScreen.swift"
+        )
+        self.assertIn("accessibilityContextAction: { peer, sourceView in", affiliate_screen)
+        self.assertIn("itemContextAction(peer, sourceView, nil)", affiliate_screen)
+
+    def test_verified_peer_badge_is_announced_in_the_row_value(self) -> None:
+        list_component = source(
+            "submodules/TelegramUI/Components/Stories/PeerListItemComponent/Sources/PeerListItemComponent.swift"
+        )
+        self.assertIn("peer.isVerified && !peer.isScam && !peer.isFake", list_component)
+        self.assertIn("texts.append(component.strings.VoiceOver_Common_Verified)", list_component)
+
+
+class StatisticsChartAccessibilityContractTests(unittest.TestCase):
+    def test_chart_supports_voiceover_point_selection_and_announces_values(self) -> None:
+        chart_view = source("submodules/GraphUI/Sources/ChartView.swift")
+        for contract in (
+            "self.accessibilityTraits = .adjustable",
+            "override func accessibilityIncrement()",
+            "override func accessibilityDecrement()",
+            "accessibilityDidSelectCoordinateClosure?(CGPoint(x: self.accessibilityPointFraction, y: 0.5))",
+        ):
+            with self.subTest(contract=contract):
+                self.assertIn(contract, chart_view)
+
+        chart_stack = source("submodules/GraphUI/Sources/ChartStackSection.swift")
+        self.assertIn("controller.actualChartsCollection.chartValues.map(\\.name)", chart_stack)
+        self.assertIn("manual: false", chart_stack)
+        self.assertIn("viewModel.values.filter(\\.visible)", chart_stack)
+        self.assertIn("updateAccessibilityValue", chart_stack)
+
+
+class RootNavigationAccessibilityContractTests(unittest.TestCase):
+    def test_tab_bar_follows_active_screen_in_voiceover_order(self) -> None:
+        controller = source("submodules/TabBarUI/Sources/TabBarContollerNode.swift")
+        self.assertIn("override var accessibilityElements: [Any]?", controller)
+        self.assertIn("accessibilityElementsProvider", controller)
+        self.assertLess(
+            controller.index("elements.append(contentView)"),
+            controller.index("elements.append(tabBarView)"),
+        )
+
+
 class MessageRendererContractTests(unittest.TestCase):
     def test_all_top_level_renderers_use_shared_accessibility_data(self) -> None:
         renderers = (
@@ -174,6 +262,8 @@ class ChatNavigationContractTests(unittest.TestCase):
             "firstAccessibilityElement(in: itemNode.view)",
             "UIAccessibility.post(notification: .layoutChanged, argument: element)",
             "UIAccessibility.post(notification: .pageScrolled, argument: scrollStatus)",
+            "if !didPostPageScrolled",
+            "let scrollStatus = firstVisibleIndex.map",
             "self.accessibilityPageScrolledString?",
             "self.loadedIndex(of: itemNode)",
         ):
@@ -182,18 +272,54 @@ class ChatNavigationContractTests(unittest.TestCase):
 
     def test_chat_title_exposes_peer_presence_and_profile_activation(self) -> None:
         title = source("submodules/TelegramUI/Components/ChatTitleView/Sources/ChatTitleComponent.swift")
+        activity_state = source("submodules/ChatTitleActivityNode/Sources/ChatTitleActivityNode.swift")
+        for state in (
+            ".info(text, _)",
+            ".typingText(text, _)",
+            ".uploading(text, _)",
+            ".recordingVoice(text, _)",
+            ".recordingVideo(text, _)",
+            ".playingGame(text, _)",
+            ".choosingSticker(text, _)",
+            ".interactingWithEmoji(text, _)",
+        ):
+            self.assertIn(state, activity_state)
         self.assertIn("self.accessibilityLabel = accessibilityText", title)
         self.assertIn("self.accessibilityValue = state.string", title)
+        self.assertIn("if onlineCount > 0", title)
+        self.assertIn("onlineMemberCount > 0", title)
         self.assertIn("titleView.isAccessibilityElement = true", title)
         self.assertIn("titleView.accessibilityTraits = .button", title)
         self.assertIn("public override func accessibilityActivate() -> Bool", title)
         self.assertIn("component.tapped()", title)
+
+        legacy_title = source("submodules/TelegramUI/Components/ChatTitleView/Sources/ChatTitleView.swift")
+        self.assertIn("self.accessibilityValue = state.string", legacy_title)
+        self.assertIn("if onlineCount > 0", legacy_title)
+        self.assertIn("onlineMemberCount > 0", legacy_title)
 
         profile_header = source(
             "submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoHeaderNode.swift"
         )
         self.assertIn("self.subtitleNode.accessibilityLabel = subtitleStringText", profile_header)
         self.assertIn("self.subtitleNode.isAccessibilityElement = !subtitleIsButton", profile_header)
+
+    def test_chat_side_list_close_control_is_actionable_and_hidden_when_closed(self) -> None:
+        panel = source(
+            "submodules/TelegramUI/Components/Chat/ChatSideListPanel/Sources/ChatSideListPanelNode.swift"
+        )
+        for contract in (
+            "final class ChatSideListCloseAccessibilityNode: ASDisplayNode",
+            "override func accessibilityActivate() -> Bool",
+            "requestClose()",
+            "self.stripNode.view.isAccessibilityElement = hasStrip && openFraction > 0.0",
+        ):
+            self.assertIn(contract, panel)
+
+        controller = source("submodules/TelegramUI/Sources/Chat/ChatControllerSideList.swift")
+        self.assertIn("self.sideListOpenFraction > 0.0", controller)
+        self.assertIn("self.presentationData.strings.Chat_SideList_Close", controller)
+        self.assertIn("self.presentationData.strings.Chat_SideList_Open", controller)
 
     def test_input_exposes_stable_hit_target_and_screen_frame(self) -> None:
         contents = source(

@@ -45,6 +45,15 @@ final class TabBarControllerNode: ASDisplayNode {
     
     private final class View: UIView {
         var onLayout: (() -> Void)?
+        var accessibilityElementsProvider: (() -> [Any])?
+
+        override var accessibilityElements: [Any]? {
+            get {
+                return self.accessibilityElementsProvider?() ?? []
+            }
+            set {
+            }
+        }
         
         override func layoutSubviews() {
             super.layoutSubviews()
@@ -163,6 +172,22 @@ final class TabBarControllerNode: ASDisplayNode {
                     let _ = self.updateImpl(params: layoutResult.params, transition: .immediate)
                 }
             }
+        }
+        (self.view as? View)?.accessibilityElementsProvider = { [weak self] in
+            guard let self else {
+                return []
+            }
+            var elements: [Any] = []
+            if let contentView = self.currentController?.displayNode.view, !contentView.isHidden, !contentView.accessibilityElementsHidden {
+                elements.append(contentView)
+            }
+            if let tabBarView = self.tabBarView.view, !tabBarView.isHidden, tabBarView.alpha > 0.01, !tabBarView.accessibilityElementsHidden {
+                elements.append(tabBarView)
+            }
+            if let toolbarView = self.toolbar?.view, !toolbarView.isHidden, toolbarView.alpha > 0.01, !toolbarView.accessibilityElementsHidden {
+                elements.append(toolbarView)
+            }
+            return elements
         }
         
         self.backgroundColor = theme.list.plainBackgroundColor

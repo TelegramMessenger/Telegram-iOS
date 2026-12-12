@@ -10,6 +10,8 @@ import UIKit
 import GraphCore
 
 class ChartView: UIControl {
+    private var accessibilityPointFraction: CGFloat = 0.5
+
     override init(frame: CGRect) {
         super.init(frame: frame)
         
@@ -58,6 +60,32 @@ class ChartView: UIControl {
     
     var userDidSelectCoordinateClosure: ((CGPoint) -> Void)?
     var userDidDeselectCoordinateClosure: (() -> Void)?
+    var accessibilityDidSelectCoordinateClosure: ((CGPoint) -> Void)?
+
+    func configureAccessibility(label: String) {
+        self.accessibilityPointFraction = 0.5
+        self.isAccessibilityElement = true
+        self.accessibilityLabel = label
+        self.accessibilityValue = nil
+        self.accessibilityTraits = .adjustable
+    }
+
+    func updateAccessibilityValue(_ value: String) {
+        self.accessibilityValue = value
+    }
+
+    override func accessibilityIncrement() {
+        self.adjustAccessibilityPoint(by: 0.02)
+    }
+
+    override func accessibilityDecrement() {
+        self.adjustAccessibilityPoint(by: -0.02)
+    }
+
+    private func adjustAccessibilityPoint(by delta: CGFloat) {
+        self.accessibilityPointFraction = max(0.0, min(1.0, self.accessibilityPointFraction + delta))
+        self.accessibilityDidSelectCoordinateClosure?(CGPoint(x: self.accessibilityPointFraction, y: 0.5))
+    }
     
     private var _isTracking: Bool = false
     private var touchInitialLocation: CGPoint?

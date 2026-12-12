@@ -1490,13 +1490,7 @@ final class PeerInfoHeaderNode: ASDisplayNode {
             TitleNodeStateRegular: MultiScaleTextState(attributes: titleAttributes, constrainedSize: titleConstrainedSize),
             TitleNodeStateExpanded: MultiScaleTextState(attributes: smallTitleAttributes, constrainedSize: titleConstrainedSize)
         ], mainState: TitleNodeStateRegular)
-        if let peer, peer.isScam {
-            self.titleNode.accessibilityLabel = "\(titleStringText), \(presentationData.strings.Message_ScamAccount)"
-        } else if let peer, peer.isFake {
-            self.titleNode.accessibilityLabel = "\(titleStringText), \(presentationData.strings.Message_FakeAccount)"
-        } else {
-            self.titleNode.accessibilityLabel = titleStringText
-        }
+        self.titleNode.accessibilityLabel = titleAccessibilityText
         
         var subtitleRatingSize: CGSize?
 

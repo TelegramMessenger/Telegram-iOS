@@ -1141,7 +1141,7 @@ public final class ChatTitleComponent: Component {
                                         }
                                     }
                                 }
-                                if onlineCount > 1 {
+                                if onlineCount > 0 {
                                     let string = NSMutableAttributedString()
                                     
                                     string.append(NSAttributedString(string: "\(component.strings.Conversation_StatusMembers(Int32(group.participantCount))), ", font: subtitleFont, textColor: component.theme.chat.inputPanel.inputControlColor))
@@ -1165,7 +1165,7 @@ public final class ChatTitleComponent: Component {
                                         }
                                         state = .info(string, .generic)
                                     } else {
-                                        if case .group = channel.info, let onlineMemberCount = onlineMemberCount.recent, onlineMemberCount > 1 {
+                                        if case .group = channel.info, let onlineMemberCount = onlineMemberCount.recent, onlineMemberCount > 0 {
                                             let string = NSMutableAttributedString()
                                             
                                             string.append(NSAttributedString(string: "\(component.strings.Conversation_StatusMembers(Int32(memberCount))), ", font: subtitleFont, textColor: component.theme.chat.inputPanel.inputControlColor))

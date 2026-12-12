@@ -115,7 +115,7 @@ extension ProfileScreenComponent {
             return (ProfileInfoCardView.Row(id: id, label: "", value: NSAttributedString(), hasTap: false, hasMenu: false, accessibilityLabel: title, custom: content), interaction)
         case let .affiliate(permille):
             let title = strings.PeerInfo_ItemAffiliateProgram_Title
-            return (ProfileScreenComponent.disclosureRow(id: "affiliate", icon: PresentationResourcesSettings.affiliateProgram, title: title, value: .badge("\(formatPermille(permille))%"), rowsContext: c, contents: &contents), interaction)
+            return (ProfileScreenComponent.disclosureRow(id: "affiliate", icon: PresentationResourcesSettings.affiliateProgram, title: title, value: .badge("\(formatPermille(permille))%"), hasMenu: !interaction.menu.isEmpty, accessibilityMoreLabel: strings.Common_More, rowsContext: c, contents: &contents), interaction)
         case .peerBalance:
             // Today's group or channel Balance (`PeerInfoProfileItems.swift:816-853`).
             let title = strings.PeerInfo_Bot_Balance
@@ -187,8 +187,8 @@ extension ProfileScreenComponent {
         return result.length > 0 ? result : nil
     }
 
-    /// A disclosure row (`ProfileDisclosureRowContent`) keyed by `id` in `contents`: tappable, no menu.
-    static func disclosureRow(id: String, icon: UIImage?, title: String, value: ProfileDisclosureRowContent.Value, titleIcon: UIImage? = nil, titleBadge: ProfileDisclosureRowContent.TitleBadge? = nil, valueAccessibilityText: String? = nil, hasArrow: Bool = true, rowsContext c: ProfileBotRowsContext, contents: inout [String: ProfileInfoRowCustomContent]) -> ProfileInfoCardView.Row {
+    /// A disclosure row (`ProfileDisclosureRowContent`) keyed by `id` in `contents`: tappable, with an optional context menu.
+    static func disclosureRow(id: String, icon: UIImage?, title: String, value: ProfileDisclosureRowContent.Value, titleIcon: UIImage? = nil, titleBadge: ProfileDisclosureRowContent.TitleBadge? = nil, valueAccessibilityText: String? = nil, hasArrow: Bool = true, hasMenu: Bool = false, accessibilityMoreLabel: String = "", rowsContext c: ProfileBotRowsContext, contents: inout [String: ProfileInfoRowCustomContent]) -> ProfileInfoCardView.Row {
         let content = (contents[id] as? ProfileDisclosureRowContent) ?? ProfileDisclosureRowContent()
         contents[id] = content
         content.context = c.context
@@ -207,7 +207,7 @@ extension ProfileScreenComponent {
             titleBadge: titleBadge,
             valueAccessibilityText: valueAccessibilityText
         )
-        return ProfileInfoCardView.Row(id: id, label: "", value: NSAttributedString(), hasTap: true, hasMenu: false, accessibilityLabel: title, custom: content)
+        return ProfileInfoCardView.Row(id: id, label: "", value: NSAttributedString(), hasTap: true, hasMenu: hasMenu, accessibilityLabel: title, accessibilityMoreLabel: accessibilityMoreLabel, custom: content)
     }
 
     /// Today's balance values (`PeerInfoProfileItems.swift:509-535`): the current TON balance after a TON mark, the
