@@ -1,3 +1,51 @@
+# Rettogram for iOS
+
+Rettogram is an unofficial Telegram for iOS fork. It is built on the official Telegram-iOS source tree and keeps Telegram's network protocol and account infrastructure.
+
+## Project direction
+
+- **Visual identity:** dark interface with red accents; the original Telegram blue identity will be replaced gradually and consistently.
+- **Rettogram settings:** a dedicated settings section for appearance and client-side features.
+- **Customization:** themes, accent colours, fonts and animation preferences.
+- **Privacy controls:** clear, honest controls for local visibility and notification behaviour. No claim of invisibility to Telegram servers or other participants.
+- **Local message archive:** optional on-device preservation of messages already delivered to this device. It cannot retrieve messages that were never received or recover data from another person's device.
+- **Media and quality-of-life:** improved music player, sticker/emoji tools and channel-reading conveniences.
+
+See the [Rettogram feature roadmap](docs/rettogram-feature-roadmap.md) for the full feature catalogue, platform limitations, implementation phases and acceptance criteria.
+
+Features will be implemented incrementally in the native Telegram codebase. Items in this list are goals, not claims that they are already implemented.
+
+## Building
+
+Use the upstream Telegram-iOS build system. A Mac with a compatible Xcode installation is required.
+
+1. Obtain a separate Telegram API ID and hash for Rettogram: https://my.telegram.org/apps
+2. Create your own bundle identifier and Apple signing configuration.
+3. Edit `build-system/template_minimal_development_configuration.json` with your API credentials and Team ID.
+4. Initialize all submodules when cloning:
+
+```sh
+git clone --recursive -j8 https://github.com/rett1sm/rettogram.git
+```
+
+5. Generate the Xcode project:
+
+```sh
+python3 build-system/Make/Make.py \
+    --cacheDir="$HOME/rettogram-bazel-cache" \
+    generateProject \
+    --configurationPath=build-system/template_minimal_development_configuration.json \
+    --xcodeManagedCodesigning
+```
+
+For advanced build options and troubleshooting, see the upstream compilation guide below and the official source repository: https://github.com/TelegramMessenger/Telegram-iOS.
+
+## Upstream requirements
+
+Rettogram is unofficial and is not affiliated with Telegram. Do not use Telegram's name or standard logo in a way that suggests this is the official app. Use your own API credentials, take care of users' data, and publish the corresponding source code and notices required by the applicable licenses.
+
+---
+
 # Telegram iOS Source Code Compilation Guide
 
 We welcome all developers to use our API and source code to create applications on our platform.
@@ -16,7 +64,7 @@ There are several things we require from **all developers** for the moment.
 ## Get the Code
 
 ```
-git clone --recursive -j8 https://github.com/TelegramMessenger/Telegram-iOS.git
+git clone --recursive -j8 https://github.com/rett1sm/rettogram.git
 ```
 
 ## Setup Xcode
@@ -75,28 +123,22 @@ python3 build-system/Make/Make.py \
 # FAQ
 
 ## Xcode is stuck at "build-request.json not updated yet"
-
 Occasionally, you might observe the following message in your build log:
 ```
 "/Users/xxx/Library/Developer/Xcode/DerivedData/Telegram-xxx/Build/Intermediates.noindex/XCBuildData/xxx.xcbuilddata/build-request.json" not updated yet, waiting...
 ```
-
 Should this occur, simply cancel the ongoing build and initiate a new one.
 
-## Telegram_xcodeproj: no such package 
-
+## Telegram_xcodeproj: no such package
 Following a system restart, the auto-generated Xcode project might encounter a build failure accompanied by this error:
 ```
 ERROR: Skipping '@rules_xcodeproj_generated//generator/Telegram/Telegram_xcodeproj:Telegram_xcodeproj': no such package '@rules_xcodeproj_generated//generator/Telegram/Telegram_xcodeproj': BUILD file not found in directory 'generator/Telegram/Telegram_xcodeproj' of external repository @rules_xcodeproj_generated. Add a BUILD file to a directory to mark it as a package.
 ```
-
-If you encounter this issue, re-run the project generation steps in the README.
-
+If this issue occurs, re-run the project generation steps in the README.
 
 # Tips
 
 ## Codesigning is not required for simulator-only builds
-
 Add `--disableProvisioningProfiles`:
 ```
 python3 build-system/Make/Make.py \
@@ -109,8 +151,8 @@ python3 build-system/Make/Make.py \
 
 ## Versions
 
-Each release is built using a specific Xcode version (see `versions.json`). The helper script checks the versions of the installed software and reports an error if they don't match the ones specified in `versions.json`. It is possible to bypass these checks:
+Each release is built using a specific Xcode version (see `versions.json`). The helper script checks the versions of the installed software and reports an error if they do not match the pinned versions. It is possible to bypass these checks:
 
-```
-python3 build-system/Make/Make.py --overrideXcodeVersion build ... # Don't check the version of Xcode
+```sh
+python3 build-system/Make/Make.py --overrideXcodeVersion build ... # Don't check the Xcode version
 ```
