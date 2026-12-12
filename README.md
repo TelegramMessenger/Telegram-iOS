@@ -148,3 +148,11 @@ python3 build-system/Make/Make.py \
     --codesigningInformationPath=path-to-provisioning-data \
     --disableProvisioningProfiles
 ```
+
+## Versions
+
+Each release is built using a specific Xcode version (see `versions.json`). The helper script checks the versions of the installed software and reports an error if they do not match the pinned versions. It is possible to bypass these checks:
+
+```sh
+python3 build-system/Make/Make.py --overrideXcodeVersion build ... # Don't check the Xcode version
+```
