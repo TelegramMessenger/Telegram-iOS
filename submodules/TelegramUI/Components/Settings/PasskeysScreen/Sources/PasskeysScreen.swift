@@ -88,7 +88,7 @@ final class PasskeysScreenComponent: Component {
                 }
                 
                 if #available(iOS 17.0, *) {
-                    if let credential = authorization.credential as? ASAuthorizationPlatformPublicKeyCredentialRegistration {
+                    if let credential = authorization.credential as? ASAuthorizationPublicKeyCredentialRegistration {
                         if let clientData = String(data: credential.rawClientDataJSON, encoding: .utf8), let attestationObject = credential.rawAttestationObject {
                             let passkey = await component.context.engine.auth.requestCreatePasskey(id: encodeBase64URL(credential.credentialID), clientData: clientData, attestationObject: attestationObject).get()
                             if let passkey {
@@ -168,7 +168,25 @@ final class PasskeysScreenComponent: Component {
                     
                     let platformProvider = ASAuthorizationPlatformPublicKeyCredentialProvider(relyingPartyIdentifier: relyingPartyIdentifier)
                     let platformKeyRequest = platformProvider.createCredentialRegistrationRequest(challenge: challengeData, name: userName, userID: userId)
-                    let authController = ASAuthorizationController(authorizationRequests: [platformKeyRequest])
+                    let securityKeyProvider = ASAuthorizationSecurityKeyPublicKeyCredentialProvider(relyingPartyIdentifier: relyingPartyIdentifier)
+                    let securityKeyRequest = securityKeyProvider.createCredentialRegistrationRequest(
+                        challenge: challengeData,
+                        displayName: user["displayName"] as? String ?? userName,
+                        name: userName,
+                        userID: userId
+                    )
+                    let parameters = pkDict["pubKeyCredParams"] as? [[String: Any]] ?? []
+                    let credentialParameters: [ASAuthorizationPublicKeyCredentialParameters] = parameters.compactMap { parameter in
+                        guard parameter["type"] as? String == "public-key", let algorithm = parameter["alg"] as? Int else {
+                            return nil
+                        }
+                        return ASAuthorizationPublicKeyCredentialParameters(algorithm: ASCOSEAlgorithmIdentifier(rawValue: algorithm))
+                    }
+                    securityKeyRequest.credentialParameters = credentialParameters.isEmpty ? [ASAuthorizationPublicKeyCredentialParameters(algorithm: .ES256)] : credentialParameters
+                    // Login starts without a phone number or a list of credential IDs.
+                    securityKeyRequest.residentKeyPreference = .required
+                    securityKeyRequest.userVerificationPreference = .required
+                    let authController = ASAuthorizationController(authorizationRequests: [platformKeyRequest, securityKeyRequest])
                     authController.delegate = self
                     authController.presentationContextProvider = self
                     authController.performRequests()
