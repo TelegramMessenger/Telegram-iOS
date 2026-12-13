@@ -242,7 +242,14 @@ public final class AuthorizationSequencePhoneEntryController: ViewController, MF
                 
                 let platformProvider = ASAuthorizationPlatformPublicKeyCredentialProvider(relyingPartyIdentifier: relyingPartyIdentifier)
                 let platformKeyRequest = platformProvider.createCredentialAssertionRequest(challenge: challengeData)
-                let authController = ASAuthorizationController(authorizationRequests: [platformKeyRequest])
+                var requests: [ASAuthorizationRequest] = [platformKeyRequest]
+                if force {
+                    let securityKeyProvider = ASAuthorizationSecurityKeyPublicKeyCredentialProvider(relyingPartyIdentifier: relyingPartyIdentifier)
+                    let securityKeyRequest = securityKeyProvider.createCredentialAssertionRequest(challenge: challengeData)
+                    securityKeyRequest.userVerificationPreference = .required
+                    requests.append(securityKeyRequest)
+                }
+                let authController = ASAuthorizationController(authorizationRequests: requests)
                 authController.delegate = self
                 authController.presentationContextProvider = self
                 if force {
@@ -270,7 +277,7 @@ public final class AuthorizationSequencePhoneEntryController: ViewController, MF
             }
             
             if #available(iOS 17.0, *) {
-                if let credential = authorization.credential as? ASAuthorizationPlatformPublicKeyCredentialAssertion {
+                if let credential = authorization.credential as? ASAuthorizationPublicKeyCredentialAssertion {
                     guard let clientData = String(data: credential.rawClientDataJSON, encoding: .utf8) else {
                         return
                     }
