@@ -1,6 +1,6 @@
     name: Build Telegram iOS                                                                                                                                                                                     
                                                                                                                                                                                                                  
-    on:
+    on:                                                                                                                                                                                                          
       workflow_dispatch:
   
     jobs:
@@ -16,8 +16,11 @@
   
           - name: Checkout Telegram-iOS
             uses: actions/checkout@v4
-            with:
-              submodules: recursive
+  
+          - name: Init submodules
+            run: |
+              git config --global url."https://github.com/TelegramMessenger/".insteadOf "https://github.com/${{ github.repository_owner }}/"
+              git submodule update --init --recursive
   
           - name: Select Xcode
             run: sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
