@@ -17,11 +17,10 @@ struct ScanFilesResult {
 
 public func printOpenFiles() {
     var flags: Int32 = 0
-    var fd: Int32 = 0
     var buf = Data(count: Int(MAXPATHLEN) + 1)
     let maxFd = min(1024, FD_SETSIZE)
     
-    while fd < maxFd {
+    for fd in 0 ..< maxFd {
         errno = 0;
         flags = fcntl(fd, F_GETFD, 0);
         if flags == -1 && errno != 0 {
@@ -37,8 +36,6 @@ public func printOpenFiles() {
             let string = String(cString: buffer.baseAddress!.assumingMemoryBound(to: CChar.self))
             postboxLog("f: \(string)")
         }
-        
-        fd += 1
     }
 }
 
