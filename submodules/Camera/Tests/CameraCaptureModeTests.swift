@@ -164,6 +164,12 @@ final class CameraCaptureModeTests: XCTestCase {
         XCTAssertEqual(cameraRecordedDimensions(captureMode: nil, videoSettings: wide, isLandscape: true), CGSize(width: 1920, height: 1080))
     }
 
+    func testStabilizationByCaptureMode() {
+        XCTAssertFalse(cameraStabilizesVideo(captureMode: .photo))
+        XCTAssertTrue(cameraStabilizesVideo(captureMode: .video))
+        XCTAssertTrue(cameraStabilizesVideo(captureMode: nil))
+    }
+
     func testPhotoPaddingRows() {
         // 17 Pro Max, zoomed photo mode capture: two green rows above the 4:3 image.
         XCTAssertEqual(cameraPhotoPaddingRows(width: 3664, height: 2750), 2)

@@ -85,6 +85,18 @@ public func cameraAttachesAudio(captureMode: CameraCaptureMode?, configuredAudio
     }
 }
 
+// Stabilizing any output of a session can make its high resolution photos smaller by 10 percent or more
+// (see AVCapturePhotoSettings.isHighResolutionPhotoEnabled). On iPhone Duo's front camera the missing part comes out green
+// (#2541). A recording started in photo mode switches to video mode first, so photo mode does not need stabilization.
+public func cameraStabilizesVideo(captureMode: CameraCaptureMode?) -> Bool {
+    switch captureMode {
+    case .none, .video:
+        return true
+    case .photo:
+        return false
+    }
+}
+
 public func cameraPreferredFormat(formats: [CameraFormatDescriptor], rule: CameraFormatRule, maxFramerate: Double = 30.0) -> CameraFormatDescriptor? {
     switch rule {
     case let .legacy(maxDimensions):

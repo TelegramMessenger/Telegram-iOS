@@ -233,7 +233,7 @@ final class CameraOutput: NSObject {
     func configureVideoStabilization() {
         if let videoDataOutputConnection = self.videoOutput.connection(with: .video) {
             if videoDataOutputConnection.isVideoStabilizationSupported {
-                videoDataOutputConnection.preferredVideoStabilizationMode = .standard
+                videoDataOutputConnection.preferredVideoStabilizationMode = cameraStabilizesVideo(captureMode: self.captureMode) ? .standard : .off
             }
         }
     }
