@@ -46,6 +46,29 @@ private func syncCoreChannelPeerId(_ channelId: Int64) -> PeerId {
     return PeerId(namespace: Namespaces.Peer.CloudChannel, id: PeerId.Id._internalFromInt64Value(channelId))
 }
 
+func syncCoreReactionMessageIds(sources: [SyncCoreGroupsBox], peerId: PeerId) -> Set<MessageId> {
+    var result = Set<MessageId>()
+    for source in sources {
+        var reactions = Set<MessageId>()
+        var edits = Set<MessageId>()
+        for update in source.groups.lazy.flatMap(\.updates) {
+            switch update {
+            case let .updateMessageReactions(data) where data.peer.peerId == peerId:
+                reactions.insert(MessageId(peerId: peerId, namespace: Namespaces.Message.Cloud, id: data.msgId))
+            case let .updateEditChannelMessage(data):
+                if let id = data.message.id(), id.peerId == peerId {
+                    edits.insert(id)
+                }
+            default:
+                break
+            }
+        }
+        result.subtract(edits)
+        result.formUnion(edits.intersection(reactions))
+    }
+    return result
+}
+
 private func syncCoreStoredChannelState(_ transaction: Transaction, _ peerId: PeerId) -> SyncCoreChannelState? {
     return (transaction.getPeerChatState(peerId) as? ChannelState).map(SyncCoreChannelState.init)
 }
@@ -340,6 +363,12 @@ extension AccountStateManager.Impl {
         let guardState = plan.`guard`
         let plannedState = plan.state
         let origin = plan.origin
+        let reactionMessageIds: Set<MessageId>
+        if case .push = origin {
+            reactionMessageIds = syncCoreReactionMessageIds(sources: plan.sources.compactMap { $0 as? SyncCoreGroupsBox }, peerId: peerId)
+        } else {
+            reactionMessageIds = []
+        }
         let polls = Atomic<Set<PeerId>>(value: Set())
         let historyGapEpochs = self.historyGapEpochs
         // The app stores first and registers what the messages reference (M7b); the extension resolves inline, the
@@ -434,7 +463,7 @@ extension AccountStateManager.Impl {
                 guard let finalState, !finalState.discard else {
                     return (.rejected(found: stored), nil)
                 }
-                guard let replayedState = replayer.applyReplay(finalState, policy: .verified, removePossiblyDeliveredMessagesUniqueIds: removePossiblyDeliveredMessagesUniqueIds, transaction: transaction) else {
+                guard let replayedState = replayer.applyReplay(finalState, policy: .verified, removePossiblyDeliveredMessagesUniqueIds: removePossiblyDeliveredMessagesUniqueIds, transaction: transaction, preservingReactionMessageIds: reactionMessageIds) else {
                     return (.rejected(found: syncCoreStoredChannelState(transaction, peerId)), nil)
                 }
                 // What the stored messages reference and the store lacks becomes a persisted follow-up (A4, A6).

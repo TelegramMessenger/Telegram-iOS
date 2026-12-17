@@ -21,6 +21,7 @@ final class RecentlyEditedMessages {
         let message: StoreMessage
         let time: Double
         let sequence: Int
+        let appliedToStoredMessage: Bool
     }
 
     let lifetime: Double
@@ -44,7 +45,7 @@ final class RecentlyEditedMessages {
 
     /// Records `message`, an edited message as its edit carried it, replacing an earlier edit of it. A message without
     /// an id (`.Partial`) is not recorded.
-    func add(_ message: StoreMessage) {
+    func add(_ message: StoreMessage, appliedToStoredMessage: Bool = false) {
         guard case let .Id(id) = message.id else {
             return
         }
@@ -52,7 +53,7 @@ final class RecentlyEditedMessages {
         self.prune(at: time)
         let sequence = self.nextSequence
         self.nextSequence += 1
-        self.entries[id] = Entry(message: message, time: time, sequence: sequence)
+        self.entries[id] = Entry(message: message, time: time, sequence: sequence, appliedToStoredMessage: appliedToStoredMessage)
         self.order.append((id: id, time: time, sequence: sequence))
         while self.order.count - self.orderStart > self.capacity {
             self.dropOldest()
@@ -63,13 +64,17 @@ final class RecentlyEditedMessages {
     /// The latest edit of `id`, when it was recorded at or after `since` (on this record's clock) and less than
     /// `lifetime` seconds ago. An edit recorded before a fetch went out is in the fetch's answer.
     func edit(of id: MessageId, since: Double) -> StoreMessage? {
+        return self.editWithStorageState(of: id, since: since)?.message
+    }
+
+    func editWithStorageState(of id: MessageId, since: Double) -> (message: StoreMessage, appliedToStoredMessage: Bool)? {
         guard let entry = self.entries[id] else {
             return nil
         }
         if self.now() - entry.time >= self.lifetime || entry.time < since {
             return nil
         }
-        return entry.message
+        return (entry.message, entry.appliedToStoredMessage)
     }
 
     private func prune(at time: Double) {

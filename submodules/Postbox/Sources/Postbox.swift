@@ -358,11 +358,11 @@ public final class Transaction {
     /// process; RecentlyEditedMessages.swift). `message` is the edited message as the edit carried it. A fetch whose
     /// request went out before it may be bringing the message with its old content, and stores this edit in its place
     /// (`recentMessageEdit`).
-    public func recordMessageEdit(_ message: StoreMessage) {
+    public func recordMessageEdit(_ message: StoreMessage, appliedToStoredMessage: Bool = false) {
         // The record takes no lock: only the Postbox queue reads or writes it.
         assert(self.queue.isCurrent())
         assert(!self.disposed)
-        self.postbox?.recentlyEditedMessages.add(message)
+        self.postbox?.recentlyEditedMessages.add(message, appliedToStoredMessage: appliedToStoredMessage)
     }
 
     /// The latest edit of `id` recorded by `recordMessageEdit` in the last few minutes, when it was recorded at or
@@ -373,6 +373,12 @@ public final class Transaction {
         assert(self.queue.isCurrent())
         assert(!self.disposed)
         return self.postbox?.recentlyEditedMessages.edit(of: id, since: since)
+    }
+
+    public func recentMessageEditWithStorageState(_ id: MessageId, since: Double) -> (message: StoreMessage, appliedToStoredMessage: Bool)? {
+        assert(self.queue.isCurrent())
+        assert(!self.disposed)
+        return self.postbox?.recentlyEditedMessages.editWithStorageState(of: id, since: since)
     }
 
     /// How long `wasMessageDeletedRecently` remembers a deletion, in seconds (5 minutes, on the system uptime
