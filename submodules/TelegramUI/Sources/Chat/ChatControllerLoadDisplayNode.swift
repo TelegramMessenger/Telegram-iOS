@@ -5104,6 +5104,7 @@ extension ChatControllerImpl {
                                 strongSelf.chatDisplayNode.navigateButtons.pollVotesCount = 0
                             } else {
                                 strongSelf.chatDisplayNode.navigateButtons.mentionCount = mentionCount
+                                strongSelf.chatDisplayNode.historyNode.updateUnreadReactionCount(reactionCount, threadId: nil)
                                 strongSelf.chatDisplayNode.navigateButtons.reactionsCount = reactionCount
                                 strongSelf.chatDisplayNode.navigateButtons.pollVotesCount = pollVoteCount
                             }
@@ -5112,7 +5113,7 @@ extension ChatControllerImpl {
                 } else if let peerId = self.chatLocation.peerId, let threadId = self.chatLocation.threadId {
                     // A forum topic's keys; an ordinary reply thread has none (its counts are 0, no buttons).
                     if case let .replyThread(replyThreadMessage) = self.chatLocation, replyThreadMessage.isForumPost {
-                        self.context.account.viewTracker.updateVisibleMessageCounters(context: self.messageCounterContext, threads: [(peerId, threadId)])
+                        self.context.account.viewTracker.updateVisibleMessageCounters(context: self.messageCounterContext, threads: [(peerId, nil), (peerId, threadId)])
                     } else {
                         self.context.account.viewTracker.updateVisibleMessageCounters(context: self.messageCounterContext, threads: [])
                     }
@@ -5125,6 +5126,7 @@ extension ChatControllerImpl {
                                 strongSelf.chatDisplayNode.navigateButtons.pollVotesCount = 0
                             } else {
                                 strongSelf.chatDisplayNode.navigateButtons.mentionCount = mentionCount
+                                strongSelf.chatDisplayNode.historyNode.updateUnreadReactionCount(reactionCount, threadId: threadId)
                                 strongSelf.chatDisplayNode.navigateButtons.reactionsCount = reactionCount
                                 strongSelf.chatDisplayNode.navigateButtons.pollVotesCount = pollVoteCount
                             }
