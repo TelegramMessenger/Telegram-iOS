@@ -106,9 +106,8 @@ func _internal_installInteractiveReadMessagesAction(postbox: Postbox, stateManag
                     if index.id.id >= data.maxIncomingReadId {
                         if let count = transaction.getThreadMessageCount(peerId: peerId, threadId: threadId, namespace: Namespaces.Message.Cloud, fromIdExclusive: data.maxIncomingReadId, toIndex: index) {
                             data.incomingUnreadCount = max(0, data.incomingUnreadCount - Int32(count))
-                            data.maxIncomingReadId = index.id.id
-                            newCountIsZero = data.incomingUnreadCount == 0
                         }
+                        data.maxIncomingReadId = index.id.id
                         
                         if let topMessageIndex = transaction.getMessageHistoryThreadTopMessage(peerId: peerId, threadId: threadId, namespaces: Set([Namespaces.Message.Cloud])) {
                             if index.id.id >= topMessageIndex.id.id {
@@ -119,6 +118,7 @@ func _internal_installInteractiveReadMessagesAction(postbox: Postbox, stateManag
                                 }
                             }
                         }
+                        newCountIsZero = data.incomingUnreadCount == 0
                         
                         data.maxKnownMessageId = max(data.maxKnownMessageId, index.id.id)
                         
@@ -130,8 +130,8 @@ func _internal_installInteractiveReadMessagesAction(postbox: Postbox, stateManag
                 
                 if newCountIsZero, let peer = transaction.getPeer(peerId), peer.isForumOrMonoForum {
                     var allTopicsAreRead = true
-                    for item in transaction.getMessageHistoryThreadIndex(peerId: peer.id, limit: 100) {
-                        guard let data = transaction.getMessageHistoryThreadInfo(peerId: index.id.peerId, threadId: item.threadId)?.data.get(MessageHistoryThreadData.self) else {
+                    for storedThreadId in transaction.setMessageHistoryThreads(peerId: peer.id) {
+                        guard let data = transaction.getMessageHistoryThreadInfo(peerId: index.id.peerId, threadId: storedThreadId)?.data.get(MessageHistoryThreadData.self) else {
                             continue
                         }
                         if data.incomingUnreadCount != 0 {
