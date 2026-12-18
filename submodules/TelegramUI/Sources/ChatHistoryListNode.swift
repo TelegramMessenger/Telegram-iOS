@@ -761,6 +761,7 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
         didSet {
             if self.isCoveredByAnotherScreen != oldValue {
                 self.updateMessageReadTracker()
+                self.refreshVisibleUnreadReactions()
             }
         }
     }
@@ -2979,7 +2980,50 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
         }
     }
     
+    private var unreadReactionCount: Int32 = 0
+    private var unreadReactionThreadId: Int64?
+    private var pendingReactionRefresh = false
+
+    func updateUnreadReactionCount(_ count: Int32, threadId: Int64?) {
+        guard self.chatLocation.threadId == threadId else { return }
+        if threadId != self.unreadReactionThreadId || count == 0 || count > self.unreadReactionCount {
+            self.pendingReactionRefresh = count > 0
+        }
+        self.unreadReactionCount = count
+        self.unreadReactionThreadId = threadId
+        self.refreshVisibleUnreadReactions()
+    }
+
+    private func refreshVisibleUnreadReactions() {
+        guard self.pendingReactionRefresh, self.unreadReactionThreadId == self.chatLocation.threadId,
+              self.canReadHistoryValue, !self.suspendReadingReactions, !self.isCoveredByAnotherScreen,
+              !self.context.sharedContext.immediateExperimentalUISettings.skipReadHistory else {
+            return
+        }
+        var candidates = Set<MessageId>()
+        var unseen = Set<MessageId>()
+        self.forEachVisibleMessageItemNode { node in
+            guard let item = node.item, let frame = self.listView.itemNodeFrame(node),
+                  frame.maxY > self.insets.top, frame.minY < self.listView.visibleSize.height - self.insets.bottom else { return }
+            for (message, _) in item.content where message.id.namespace == Namespaces.Message.Cloud {
+                if message.reactionsAttribute?.hasUnseen == true {
+                    unseen.insert(message.id)
+                } else if !message.flags.contains(.Incoming) {
+                    candidates.insert(message.id)
+                }
+            }
+        }
+        if !unseen.isEmpty {
+            self.pendingReactionRefresh = false
+            self.unseenReactionsProcessingManager.add(unseen.map { MessageAndThreadId(messageId: $0, threadId: nil) })
+        } else if !candidates.isEmpty {
+            self.pendingReactionRefresh = false
+            self.context.account.viewTracker.updateReactionsForMessageIds(messageIds: candidates, force: true)
+        }
+    }
+
     private func attemptReadingReactions() {
+        self.refreshVisibleUnreadReactions()
         if self.canReadHistoryValue && !self.suspendReadingReactions && !self.context.sharedContext.immediateExperimentalUISettings.skipReadHistory && !self.messageIdsWithReactionsScheduledForMarkAsSeen.isEmpty {
             let messageIds = self.messageIdsWithReactionsScheduledForMarkAsSeen
             
@@ -3822,6 +3866,7 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
                     let _ = self.displayUnseenReactionAnimations(messageIds: messageIdsWithUnseenReactions)
                 }
             }
+            self.refreshVisibleUnreadReactions()
             if !messageIdsWithPossibleReactions.isEmpty {
                 self.messageWithReactionsProcessingManager.add(messageIdsWithPossibleReactions.map { MessageAndThreadId(messageId: $0, threadId: nil) })
             }
