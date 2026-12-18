@@ -209,8 +209,8 @@ private class ReplyThreadHistoryContextImpl {
                 if messageIndex.id.id >= data.maxIncomingReadId {
                     if let count = transaction.getThreadMessageCount(peerId: peerId, threadId: threadId, namespace: Namespaces.Message.Cloud, fromIdExclusive: data.maxIncomingReadId, toIndex: messageIndex) {
                         data.incomingUnreadCount = max(0, data.incomingUnreadCount - Int32(count))
-                        data.maxIncomingReadId = messageIndex.id.id
                     }
+                    data.maxIncomingReadId = messageIndex.id.id
                     
                     var newCountIsZero = false
                     if let topMessageIndex = transaction.getMessageHistoryThreadTopMessage(peerId: peerId, threadId: threadId, namespaces: Set([Namespaces.Message.Cloud])) {
@@ -226,8 +226,8 @@ private class ReplyThreadHistoryContextImpl {
                     
                     if newCountIsZero, let peer = transaction.getPeer(peerId), peer.isForumOrMonoForum {
                         var allTopicsAreRead = true
-                        for item in transaction.getMessageHistoryThreadIndex(peerId: peer.id, limit: 100) {
-                            guard let data = transaction.getMessageHistoryThreadInfo(peerId: messageIndex.id.peerId, threadId: item.threadId)?.data.get(MessageHistoryThreadData.self) else {
+                        for storedThreadId in transaction.setMessageHistoryThreads(peerId: peer.id) {
+                            guard let data = transaction.getMessageHistoryThreadInfo(peerId: messageIndex.id.peerId, threadId: storedThreadId)?.data.get(MessageHistoryThreadData.self) else {
                                 continue
                             }
                             if data.incomingUnreadCount != 0 {

@@ -18,7 +18,14 @@ extension ReplayContext {
             } else {
                 updatedIncomingThreadReadStates[peerAndThreadId] = readMaxId
             }
-            if let channel = transaction.getPeer(peerAndThreadId.peerId) as? TelegramChannel, case .group = channel.info, (channel.flags.contains(.isForum) || channel.flags.contains(.isMonoforum)) {
+            let peer = transaction.getPeer(peerAndThreadId.peerId)
+            var storesThreadData = false
+            if let channel = peer as? TelegramChannel, case .group = channel.info, (channel.flags.contains(.isForum) || channel.flags.contains(.isMonoforum)) {
+                storesThreadData = true
+            } else if let user = peer as? TelegramUser, let botInfo = user.botInfo, botInfo.flags.contains(.hasForum) {
+                storesThreadData = true
+            }
+            if storesThreadData {
                 let threadId = peerAndThreadId.threadId
                 if var data = transaction.getMessageHistoryThreadInfo(peerId: peerAndThreadId.peerId, threadId: threadId)?.data.get(MessageHistoryThreadData.self) {
                     if readMaxId > data.maxIncomingReadId {
@@ -46,6 +53,9 @@ extension ReplayContext {
                         }
                     }
                 }
+            }
+            if let peer {
+                synchronizeChatReadStateAfterRemoteTopicRead(peer: peer)
             }
             if let mainChannelMessage = mainChannelMessage {
                 transaction.updateMessage(mainChannelMessage, update: { currentMessage in
@@ -91,6 +101,34 @@ extension ReplayContext {
                     }
                 }
             }
+        }
+    }
+    
+    /// A topic read on another device does not move the chat's own read state. Where the chat list counts the chat by
+    /// that read state rather than by its topics (a forum shown as tabs or viewed as messages, a monoforum the account
+    /// does not manage), the state is asked from the server again unless an operation is already queued for it (a push
+    /// for a local read is never replaced or repeated): nothing is pushed for this read, and the chat's read mark is not
+    /// moved to this topic's, since other topics may still have older unread messages.
+    private func synchronizeChatReadStateAfterRemoteTopicRead(peer: Peer) {
+        guard let channel = peer as? TelegramChannel else {
+            return
+        }
+        var countedByReadState = false
+        if channel.flags.contains(.isForum) {
+            if channel.flags.contains(.displayForumAsTabs) {
+                countedByReadState = true
+            } else if let cachedData = transaction.getPeerCachedData(peerId: channel.id) as? CachedChannelData, case .known(true) = cachedData.viewForumAsMessages {
+                countedByReadState = true
+            }
+        } else if channel.flags.contains(.isMonoforum) {
+            if let associatedPeerId = channel.associatedPeerId, let mainChannel = transaction.getPeer(associatedPeerId) as? TelegramChannel, mainChannel.hasPermission(.manageDirect) {
+                countedByReadState = false
+            } else {
+                countedByReadState = true
+            }
+        }
+        if countedByReadState, transaction.getIncomingReadStateSynchronizationOperation(channel.id) == nil {
+            transaction.setNeedsIncomingReadStateSynchronization(channel.id)
         }
     }
     
