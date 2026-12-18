@@ -470,7 +470,8 @@ extension ChatControllerImpl {
                     return
                 }
                 
-                let inputText = strongSelf.presentationInterfaceState.interfaceState.effectiveInputState.inputText
+                let inputState = strongSelf.presentationInterfaceState.interfaceState.effectiveInputState
+                let inputText = inputState.inputText
                 
                 let currentMediaController = Atomic<MediaPickerScreenImpl?>(value: nil)
                 let currentFilesController = Atomic<AttachmentFileControllerImpl?>(value: nil)
@@ -488,9 +489,30 @@ extension ChatControllerImpl {
                     }
                     return false
                 }
-                attachmentController.didDismiss = { [weak self] in
-                    self?.attachmentController = nil
-                    self?.canReadHistory.set(true)
+                let gallerySelectionDisposable = MetaDisposable()
+                var isGalleryActive = false
+                var didSendGalleryMedia = false
+                var captionToRestore: NSAttributedString?
+                attachmentController.didDismiss = { [weak self, weak attachmentController] in
+                    gallerySelectionDisposable.dispose()
+                    guard let self, let attachmentController, self.attachmentController === attachmentController else {
+                        return
+                    }
+                    self.attachmentController = nil
+                    self.canReadHistory.set(true)
+
+                    let state = self.presentationInterfaceState.interfaceState
+                    guard let captionToRestore, isGalleryActive, !didSendGalleryMedia, state.editMessage == nil, state.composeInputState == inputState else {
+                        return
+                    }
+                    // Only replace drafts whose block structure survives conversion to a caption.
+                    guard inputState.isEmpty || ChatTextInputState(inputText: inputText).content == inputState.content else {
+                        return
+                    }
+                    let updatedState = ChatTextInputState(inputText: captionToRestore)
+                    if updatedState.content != inputState.content {
+                        self.updateTextInputState(updatedState)
+                    }
                 }
                 attachmentController.getSourceRect = { [weak self] in
                     if let strongSelf = self {
@@ -503,6 +525,7 @@ extension ChatControllerImpl {
                     guard let strongSelf = self else {
                         return true
                     }
+                    isGalleryActive = type == .gallery
                     switch type {
                     case .gallery:
                         strongSelf.controllerNavigationDisposable.set(nil)
@@ -528,6 +551,27 @@ extension ChatControllerImpl {
                         }
                         strongSelf.presentMediaPicker(saveEditedPhotos: dataSettings.storeEditedPhotos, bannedSendPhotos: bannedSendPhotos, bannedSendVideos: bannedSendVideos, enableMultiselection: enableMultiselection, isEditingMessage: isEditingMessage, mainButton: editCurrentMediaButton, present: { controller, mediaPickerContext in
                             let _ = currentMediaController.swap(controller)
+                            if !isEditingMessage, let mediaPickerContext {
+                                var hadSelection = false
+                                var clearedSelection = false
+                                gallerySelectionDisposable.set((mediaPickerContext.selectionCount
+                                |> deliverOnMainQueue).startStandalone(next: { count in
+                                    if count > 0 {
+                                        hadSelection = true
+                                        captionToRestore = nil
+                                    }
+                                    clearedSelection = hadSelection && count == 0
+                                }))
+                                attachmentController?.willDismiss = {
+                                    guard isGalleryActive, clearedSelection, !didSendGalleryMedia else {
+                                        return
+                                    }
+                                    // The caption panel is hidden after deselection, but the picker still holds its edits.
+                                    let _ = (mediaPickerContext.caption |> take(1)).startStandalone(next: { caption in
+                                        captionToRestore = caption
+                                    })
+                                }
+                            }
                             if !inputText.string.isEmpty {
                                 mediaPickerContext?.setCaption(inputText)
                             }
@@ -538,6 +582,7 @@ extension ChatControllerImpl {
                         }, updateMediaPickerContext: { [weak attachmentController] mediaPickerContext in
                             attachmentController?.mediaPickerContext = mediaPickerContext
                         }, completion: { [weak self] fromGallery, signals, silentPosting, scheduleTime, parameters, getAnimatedTransitionSource, completion in
+                            didSendGalleryMedia = true
                             if !inputText.string.isEmpty {
                                 self?.clearInputText()
                             }
@@ -551,6 +596,7 @@ extension ChatControllerImpl {
                                 self?.enqueueMediaMessages(fromGallery: fromGallery, signals: signals, silentPosting: silentPosting, scheduleTime: scheduleTime, parameters: parameters, getAnimatedTransitionSource: getAnimatedTransitionSource, completion: completion)
                             }
                         }, preparedCompletion: { [weak self] fromGallery, messages, count, silentPosting, scheduleTime, parameters, getAnimatedTransitionSource, completion in
+                            didSendGalleryMedia = true
                             if let self {
                                 self.sendAttachmentPreparedMediaMessages(messages, count: count, silentPosting: silentPosting, scheduleTime: scheduleTime, parameters: parameters, fromGallery: fromGallery, getAnimatedTransitionSource: getAnimatedTransitionSource, inputText: inputText, isEditingMessage: isEditingMessage, completion: completion)
                             } else if isEditingMessage {
