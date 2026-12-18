@@ -135,9 +135,7 @@ private func descriptionWithUrl(_ url: URL) -> ICloudFileDescription? {
             return nil
         }
         
-        guard let fileName = (url.lastPathComponent as NSString).removingPercentEncoding else {
-            return nil
-        }
+        let fileName = url.lastPathComponent
         
         var audioMetadata: ICloudFileDescription.AudioMetadata?
         let fileExtension = url.pathExtension.lowercased()
