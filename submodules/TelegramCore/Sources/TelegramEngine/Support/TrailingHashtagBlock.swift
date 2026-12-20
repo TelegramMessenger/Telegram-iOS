@@ -1,5 +1,4 @@
 import Foundation
-import TelegramCore
 
 public struct TrailingHashtagFooter: Equatable {
     public let textEnd: Int

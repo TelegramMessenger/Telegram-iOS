@@ -1,6 +1,5 @@
 import XCTest
-import TelegramCore
-@testable import TextFormat
+@testable import TelegramCore
 
 final class TrailingHashtagBlockTests: XCTestCase {
     private func hashtags(in text: String) -> [MessageTextEntity] {
