@@ -4,7 +4,7 @@ import Display
 import SwiftSignalKit
 import TelegramCore
 import TelegramPresentationData
-import MtProtoKit
+import NetworkPrimitives
 import ItemListUI
 import PresentationDataUtils
 import AccountContext

@@ -725,8 +725,6 @@ private enum SharedDataKeyValues: Int32 {
     case wallapersState = 8
     case chatThemes = 10
     case deviceContacts = 11
-    case networkEngineSettings = 12
-    case networkEngineState = 13
     case leanSyncCoreSettings = 14
     case leanSyncCoreServerKeys = 15
     case provedHistoryIndexSettings = 16
@@ -796,18 +794,6 @@ public struct SharedDataKeys {
         return key
     }()
     
-    public static let networkEngineSettings: ValueBoxKey = {
-        let key = ValueBoxKey(length: 4)
-        key.setInt32(0, value: SharedDataKeyValues.networkEngineSettings.rawValue)
-        return key
-    }()
-    
-    public static let networkEngineState: ValueBoxKey = {
-        let key = ValueBoxKey(length: 4)
-        key.setInt32(0, value: SharedDataKeyValues.networkEngineState.rawValue)
-        return key
-    }()
-
     /// `LeanSyncCoreSettings`: Debug Settings' Lean sync core override, the app's.
     public static let leanSyncCoreSettings: ValueBoxKey = {
         let key = ValueBoxKey(length: 4)

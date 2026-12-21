@@ -696,9 +696,6 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
             deviceModelName: nil,
             useBetaFeatures: !buildConfig.isAppStoreBuild,
             isICloudEnabled: buildConfig.isICloudEnabled,
-            // Only the main app passes a factory: extensions stay on MtProtoKit. Whether the Rust
-            // engine runs is decided per account by resolveNetworkEngine (Debug Settings switch,
-            // mtproto_engine_rust_disabled, the factory's own declines).
             networkEngineFactory: RustNetworkEngineFactory()
         )
         
@@ -2844,12 +2841,6 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
     }
 
     #if DEBUG
-    /// `-leanSyncCore on|off|key` sets Debug Settings' Lean sync core override (true, false, or nil: the server key), the
-    /// app's, which every account opens on from the next launch; `-ptsTotalLimit <n>|none` sets this account's pts total
-    /// limit override (a small one makes a short offline gap answer differenceTooLong, a real reset); `-networkEngine
-    /// mtProtoKit|rust` sets Debug Settings' network engine, from the next launch too (M8b: the first launch's batch on
-    /// each engine). Either way the settings and this launch's path are logged ("StateSyncDebug"). For checks on a
-    /// simulator that nothing taps (M5's simulator check).
     private func runStateSyncLaunchArguments(context: AccountContext) {
         let arguments = ProcessInfo.processInfo.arguments
         func value(after flag: String) -> String? {
@@ -2860,14 +2851,6 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
         }
         let leanSyncCore = value(after: "-leanSyncCore")
         let ptsTotalLimit = value(after: "-ptsTotalLimit")
-        if let engine = value(after: "-networkEngine").flatMap(NetworkEngineKind.init(rawValue:)) {
-            let _ = (updateNetworkEngineSettings(accountManager: context.sharedContext.accountManager, { settings in
-                var settings = settings
-                settings.engine = engine
-                Logger.shared.log("StateSyncDebug", "network engine from the next launch: \(engine.rawValue)")
-                return settings
-            })).start()
-        }
         let syncPath = context.account.stateManager.syncCoreVariant.pathName
         let _ = (updateLeanSyncCoreSettings(accountManager: context.sharedContext.accountManager, { settings in
             var settings = settings

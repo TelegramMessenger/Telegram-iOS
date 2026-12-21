@@ -54,7 +54,7 @@ public struct RustEngineSalt: Equatable {
     }
 }
 
-/// MtProtoKit keeps salt windows as message ids (`seconds * 2^32`).
+/// legacy transport keeps salt windows as message ids (`seconds * 2^32`).
 public let rustEngineMessageIdsPerSecond: Double = 4294967296.0
 
 public func rustEngineSalt(salt: Int64, firstValidMessageId: Int64, lastValidMessageId: Int64) -> RustEngineSalt {
@@ -108,7 +108,7 @@ public func rustEngineRequestFlags(wantsQuickAck: Bool, wantsProgress: Bool, nee
     return flags
 }
 
-/// The no-op `help.test` sent after an API environment change. MtProtoKit gives it no error gate, so
+/// The no-op `help.test` sent after an API environment change. legacy transport gives it no error gate, so
 /// server errors complete it and flood waits are waited out.
 public func rustEngineNoopFlags(withoutUpdates: Bool) -> UInt32 {
     var flags = RustEngineRequestFlags.automaticFloodWait
@@ -193,7 +193,7 @@ public struct RustEngineErrorState: Equatable {
 
 /// With PFS in the engine, a call the server may already have fails as `500 TEMP_KEY_ROTATED` when its
 /// temporary key had to go (an address class change, or no quiet moment before the key's end): the
-/// engine never re-sends it under the new session by itself. MtProtoKit re-sends such calls after a key
+/// engine never re-sends it under the new session by itself. legacy transport re-sends such calls after a key
 /// change, so the bridge does too, under the request's own server-error policy
 /// (`shouldContinueAfterError`), as for any other 500.
 public func rustEngineResubmitsAfterKeyRotation(code: Int32, text: String) -> Bool {
@@ -203,12 +203,12 @@ public func rustEngineResubmitsAfterKeyRotation(code: Int32, text: String) -> Bo
 /// `500 PROTOCOL_ERROR_ANSWER_LOST`: the server ran the call and announced its answer, then said it no
 /// longer has it. The caller is never told: a failure would mark a message that went out as failed (and
 /// a resend would post it twice), and the many callers that retry on any error would run the call
-/// again. The call stays waiting, as with MtProtoKit and tdlib, until its caller gives it up.
+/// again. The call stays waiting, as with legacy transport and tdlib, until its caller gives it up.
 public func rustEngineKeepsWaitingAfterLostAnswer(code: Int32, text: String) -> Bool {
     return code == 500 && text == "PROTOCOL_ERROR_ANSWER_LOST"
 }
 
-/// An unparsable `rpc_result` is a `500 TL_PARSING_ERROR`. MtProtoKit retries it every 2 seconds
+/// An unparsable `rpc_result` is a `500 TL_PARSING_ERROR`. legacy transport retries it every 2 seconds
 /// for as long as the error gate allows; the Rust adapter caps it at three attempts in total.
 public enum RustEngineParseFailurePolicy {
     public static let errorCode: Int32 = 500
@@ -242,7 +242,7 @@ public func rustEngineMissingKeyAction(isCdn: Bool, requiresForeignAuthToken: Bo
 }
 
 /// What a main-session `401` (other than `SESSION_PASSWORD_NEEDED` / `AUTH_KEY_PERM_EMPTY`) does.
-/// It logs the account out, exactly as `MtProtoKitEngine` does, because that is how a session
+/// It logs the account out, exactly as `legacy engine` does, because that is how a session
 /// terminated from another device drops the account and its local data.
 ///
 /// Do not route it through `MTContext.checkIfLoggedOut` (integration.md R1's suggestion). The `401`
@@ -367,7 +367,7 @@ public enum RustEngineVerificationKind: Int32, Equatable {
 }
 
 /// Whether a delegated retry decision may retry at all, before the request's own
-/// `shouldContinueAfterError` is asked. MtProtoKit retries `500`/`-500` and every `FLOOD_WAIT_X` /
+/// `shouldContinueAfterError` is asked. legacy transport retries `500`/`-500` and every `FLOOD_WAIT_X` /
 /// `FLOOD_PREMIUM_WAIT_X`, `X = 0` included (`MTRequestMessageService`). The engine marks a flood wait
 /// by sending its text (`MTEvent.text2`) with the decision, so this decides on that text and never on
 /// the wait length: `FLOOD_WAIT_0` arrives with 0 seconds. It looks only at the current event, not at
@@ -383,7 +383,7 @@ public func rustEngineOptionalText(_ text: String) -> String? {
 
 /// Whether a session runs PFS in the engine: it makes and binds its temporary keys itself, over
 /// whichever transport works, instead of taking them from `MTContext`. CDN sessions talk under their
-/// permanent key, as with MtProtoKit.
+/// permanent key, as with legacy transport.
 public func rustEngineRunsPfs(isCdn: Bool, useTempAuthKeys: Bool, publicKeyCount: Int) -> Bool {
     return !isCdn && useTempAuthKeys && publicKeyCount > 0
 }
@@ -399,7 +399,7 @@ public func rustEngineLocalValidUntil(serverExpiry: Int64, timeDifference: Doubl
 }
 
 /// A temporary key as `MTContext` keeps it: `boundTo` is the permanent key it was bound to when the
-/// Rust engine stored it, nil for a key MtProtoKit made.
+/// Rust engine stored it, nil for a key legacy transport made.
 public struct RustEngineTemporaryKeyInfo: Equatable {
     public var keyId: Int64
     public var validUntil: Int32
@@ -522,23 +522,6 @@ public func rustEngineNetworkFingerprint(interfaces: [RustEngineNetworkInterface
     return Array(Set(parts)).sorted().joined(separator: "\n")
 }
 
-/// The engine's own threads are `mtproto-main`, `mtproto-worker-N` and `mtproto-resolver`. The engine
-/// aborts on a panic (`panic = "abort"`) on the panicking thread. The app counts a crash on an engine
-/// thread or queue (`rustEngineOwnsQueue(label:)`), including the bridge callbacks that run there, as an
-/// engine crash and reports it with `recordRustEngineCrash` to fall back to MtProtoKit after repeated
-/// crashes.
-public func rustEngineOwnsThread(named name: String) -> Bool {
-    return name.hasPrefix("mtproto-")
-}
-
-/// The bridge's own dispatch queues: `org.telegram.MTProtoRust.streams` (`RustStreamHost`),
-/// `.carrier` (`RustCarrierStreams`), `.session` (each `RustNetworkSession`) and `.network`
-/// (`RustEngineRuntime`'s network watcher). A crash while one of them is the current queue is an engine
-/// crash, as for `rustEngineOwnsThread(named:)`.
-public func rustEngineOwnsQueue(label: String) -> Bool {
-    return label.hasPrefix("org.telegram.MTProtoRust.")
-}
-
 /// Bits of `MTEvent.flags` for `MTEventKindAuthKeyCreated` (ABI 4): exactly one is set.
 public enum RustEngineAuthKeyCreatedFlags {
     public static let temporary: UInt32 = 1 << 0
@@ -587,7 +570,7 @@ public func rustEngineKeyProbeOutcome(code: Int32, text: String) -> RustEngineKe
 }
 
 /// Transient bind failures a key probe waits through before it gives up without a verdict, as
-/// MtProtoKit's probe binds one key three times.
+/// legacy transport's probe binds one key three times.
 public let rustEngineKeyProbeTransientFailures = 3
 
 /// The evidence that the home datacenter's permanent key is unknown to the server. With it, the bridge asks
@@ -699,7 +682,7 @@ public func rustEngineImportFailureAction(code: Int32, text: String, exportsSoFa
 }
 
 /// Whether a transfer request is retried after an error the engine delegates: flood waits are always waited
-/// out (as MtProtoKit's transfer does); a server error is retried for the export, which carries nothing
+/// out (as legacy transport's transfer does); a server error is retried for the export, which carries nothing
 /// single-use, and never for the import, whose bytes are not sent again after a server error.
 public func rustEngineTransferRetries(isImport: Bool, floodWaitErrorText: String?) -> Bool {
     if floodWaitErrorText != nil {
@@ -796,43 +779,18 @@ public func rustEngineUpdatesResetPendingIds(flags: UInt32, payload: Data?) -> [
     return ids
 }
 
-/// The session has a connection the server answered on (connected and past the connection's context
-/// update, or only waiting for its temporary key's bind): what the local health check calls connected.
-public func rustEngineHasAnsweredConnection(_ flags: RustEngineConnectionFlags) -> Bool {
-    return flags.isConnected && (!flags.isUpdatingConnectionContext || flags.isAwaitingKeyBinding)
-}
-
-/// Whether the local health check's silence starts again at this connection state: the server answered
-/// on the connection just now, or the session just lost a connection the server had answered on (an idle
-/// session pings rarely, so its last packet can be long ago while it worked until this moment).
-public func rustEngineConnectionStateRestartsSilence(previous: RustEngineConnectionFlags?, current: RustEngineConnectionFlags) -> Bool {
-    if current.isConnected && !current.isUpdatingConnectionContext {
-        return true
-    }
-    return previous.map(rustEngineHasAnsweredConnection) == true && !rustEngineHasAnsweredConnection(current)
-}
-
-/// The context's temporary key is one the engine made and bound (`rustEngineBoundToAttribute`), not one
-/// MtProtoKit made.
 public func rustEngineMadeTemporaryKey(attributes: [AnyHashable: Any]?) -> Bool {
     return attributes?[rustEngineBoundToAttribute] != nil
 }
 
 /// What a session does with the engine's `PermanentKeyInvalid`.
 public enum RustEnginePermanentKeyReportAction: Equatable {
-    /// The session drains into another (a live switch): the logout check is the replacement's to start,
-    /// with whatever engine then runs the context (B2 review L7: after a switch to MtProtoKit, MtProtoKit's
-    /// probe would judge the old session's report on a single refusal).
-    case leaveToReplacement
     /// The key replaced another less than the immunity ago: the report is about the old one.
     case keepYoungKey
     case handle
 }
 
-public func rustEnginePermanentKeyReportAction(draining: Bool, keyAge: Double, immunity: Double) -> RustEnginePermanentKeyReportAction {
-    if draining {
-        return .leaveToReplacement
-    }
+public func rustEnginePermanentKeyReportAction(keyAge: Double, immunity: Double) -> RustEnginePermanentKeyReportAction {
     if keyAge < immunity {
         return .keepYoungKey
     }

@@ -1,7 +1,6 @@
 # WEB proxy carrier (`tg://webproxy`)
 
-A third proxy kind beside SOCKS5 and MTProxy. MtProtoKit's obfuscated2 transform runs unchanged; only where the
-transformed TCP stream goes changes. Each MTProto connection becomes a logical stream multiplexed over a hidden
+The Rust engine carries each obfuscated MTProto connection as a logical stream multiplexed over a hidden
 `WKWebView` that speaks HTTPS/WSS to a `tproxy-server` relay, which turns each stream back into one TCP connection to a
 stock MTProxy, so the relay cannot pick a destination or decrypt anything. The wire contract is upstream and
 client-neutral ([`PROTOCOL.md`](https://github.com/telegramdesktop/tproxy-server/blob/master/PROTOCOL.md), with
@@ -10,10 +9,7 @@ client-neutral ([`PROTOCOL.md`](https://github.com/telegramdesktop/tproxy-server
 
 The non-obvious parts:
 
-- **The loopback address never leaves MtProtoKit.** `MTSocksProxySettings.webProxy` is the whole hook:
-  `MTTcpConnection` substitutes `127.0.0.1:443` at dial time while `ip` keeps the **public** hostname, so proxy
-  identity, sponsored-channel attribution and `ProxyServerPreviewScreen`'s "wait until the account reports online
-  through this address" check keep working, and the loopback endpoint is never displayed or shared.
+- Keep the public proxy hostname in the proxy settings. The Rust stream host sends bytes through the carrier.
 - **One process-wide carrier**, `WebProxyTransport.shared`, runs exactly while a configuration is present *and* someone
   holds demand (`setCarrierDemand(_:wanted:)`, idempotent per token). Demand rides `shouldKeepConnection` (the app's
   foreground/background/service-task machinery), which meets IOS.md's foreground-only lifecycle without a background

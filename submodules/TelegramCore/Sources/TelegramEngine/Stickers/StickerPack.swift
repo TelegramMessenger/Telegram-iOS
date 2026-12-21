@@ -2,7 +2,7 @@ import Foundation
 import Postbox
 internal import TelegramApi
 import SwiftSignalKit
-import MtProtoKit
+import NetworkPrimitives
 
 func telegramStickerPackThumbnailRepresentationFromApiSizes(datacenterId: Int32, thumbVersion: Int32?, sizes: [Api.PhotoSize]) -> (immediateThumbnail: Data?, representations: [TelegramMediaImageRepresentation]) {
     func stickerTypeHint(for type: String) -> TelegramMediaImageRepresentation.TypeHint {

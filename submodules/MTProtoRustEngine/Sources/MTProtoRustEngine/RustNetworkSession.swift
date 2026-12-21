@@ -1,21 +1,16 @@
 import Foundation
 import SwiftSignalKit
-import MtProtoKit
+import NetworkPrimitives
 import TelegramCore
 import MTProtoEngineFFI
 import MTProtoRustEngineMapping
-
-struct RustRequestControl {
-    var isCancelled = false
-    var moved: Disposable?
-}
 
 final class RustPendingRequest {
     let request: NetworkEngineRequest
     let localId: UInt64
     let flags: UInt32
     let expectedResponseSize: UInt32
-    let control = Atomic<RustRequestControl>(value: RustRequestControl())
+    let control = Atomic<Bool>(value: false)
     var engineId: UInt64 = 0
     var isInEngine = false
     var isFinished = false
@@ -24,7 +19,7 @@ final class RustPendingRequest {
     /// unparsable answer, a key rotation): added to its answer's `transmissions`.
     var earlierTransmissions = 0
     var resubmitTimer: SwiftSignalKit.Timer?
-    var verificationDisposable: MTDisposable?
+    var verificationDisposable: Disposable?
     var verificationTimer: SwiftSignalKit.Timer?
 
     init(request: NetworkEngineRequest, localId: UInt64, flags: UInt32, expectedResponseSize: UInt32) {
@@ -35,7 +30,7 @@ final class RustPendingRequest {
     }
 
     var isCancelled: Bool {
-        return self.control.with { $0.isCancelled }
+        return self.control.with { $0 }
     }
 
     func releaseResources() {
@@ -101,20 +96,12 @@ final class RustNetworkSession: NetworkEngineSession, RustEngineEventHandler {
     private var holdForReplacementKey = false
     private var holdForUnsupportedProxy = false
 
-    /// Set by `movePendingRequests`: the session is leaving, and its requests go there.
-    private var drainTarget: NetworkEngineRequestService?
-    private var drainCompletions: [() -> Void] = []
-    private var drainBackstop: SwiftSignalKit.Timer?
 
     private let registry: RustContextRegistry
     private let importsAuthorization: Bool
     private let exportable = Atomic<Bool>(value: false)
     private var lastCompletedKeyId: Int64?
     private var lastCompletedAt: Double = 0.0
-    /// When the server last sent anything but a completion (`rustEngineMonotonicNow`), and since when
-    /// requests have waited without a break: the local health check's view (`serverActivity`).
-    private var lastHeardAt: Double = -Double.infinity
-    private var busySince: Double?
 
     private var installedKeyId: Int64?
     private var installedKeyAt: Double = -Double.infinity
@@ -335,9 +322,6 @@ final class RustNetworkSession: NetworkEngineSession, RustEngineEventHandler {
         }
         self.connectionWatchdog?.invalidate()
         self.connectionWatchdog = nil
-        self.drainBackstop?.invalidate()
-        self.drainBackstop = nil
-        self.drainTarget = nil
     }
 
     func setPaused(_ paused: Bool) {
@@ -350,7 +334,7 @@ final class RustNetworkSession: NetworkEngineSession, RustEngineEventHandler {
             }
             self.externallyPaused = paused
             if self.isMain {
-                let _ = self.exportable.swap(!paused && !self.isDraining)
+                let _ = self.exportable.swap(!paused)
             }
             rustEngineImportantLog("\(self.logPrefix) \(paused ? "pause" : "resume")")
             if !paused {
@@ -358,7 +342,7 @@ final class RustNetworkSession: NetworkEngineSession, RustEngineEventHandler {
                 self.resetConnectionWatchdogBackoff()
             }
             self.applyPaused()
-            if !paused && !self.isDraining {
+            if !paused {
                 if self.awaitingKey {
                     self.requestAwaitedKey()
                 }
@@ -410,20 +394,6 @@ final class RustNetworkSession: NetworkEngineSession, RustEngineEventHandler {
         }
     }
 
-    func serverActivity(_ reply: @escaping (NetworkEngineServerActivity?) -> Void) {
-        self.queue.async { [weak self] in
-            guard let self = self, !self.isStopped.with({ $0 }), !self.isDraining else {
-                reply(nil)
-                return
-            }
-            let now = rustEngineMonotonicNow()
-            let heard = max(self.lastHeardAt, self.lastCompletedAt > 0.0 ? self.lastCompletedAt : -Double.infinity)
-            let flags = self.lastConnectionFlags
-            let connected = flags.map(rustEngineHasAnsweredConnection) ?? false
-            reply(NetworkEngineServerActivity(silentFor: heard.isFinite ? max(0.0, now - heard) : nil, waitingFor: self.busySince.map { max(0.0, now - $0) }, connected: connected))
-        }
-    }
-
     func add(_ request: NetworkEngineRequest) -> Disposable {
         let flags = rustEngineRequestFlags(wantsQuickAck: request.acknowledged != nil, wantsProgress: request.progress != nil, needsTimeoutTimer: request.options.needsTimeoutTimer, withoutUpdates: self.withoutUpdates, isLaunchLead: request.options.isLaunchLead)
         let localId = self.runtime.nextRequestId()
@@ -434,162 +404,8 @@ final class RustNetworkSession: NetworkEngineSession, RustEngineEventHandler {
         let control = pending.control
         let queue = self.queue
         return ActionDisposable { [weak self] in
-            var moved: Disposable?
-            let _ = control.modify { current in
-                var updated = current
-                updated.isCancelled = true
-                moved = current.moved
-                return updated
-            }
-            if let moved = moved {
-                moved.dispose()
-            } else {
-                queue.async {
-                    self?.cancel(localId: localId)
-                }
-            }
-        }
-    }
-
-    /// The engine drains the session (`mt_session_drain`): a request that never reached the server comes
-    /// back at once and moves to `service`; one the server may have stays until its answer, which completes
-    /// it here, or until the deadline, after which it moves only if its policy allows a server error
-    /// (`networkEngineReleaseDecision`), as after a key rotation. `completion` runs when the engine closes
-    /// the session, with nothing left.
-    func movePendingRequests(to service: NetworkEngineRequestService, deadline: Double, completion: @escaping () -> Void) {
-        let _ = self.exportable.swap(false)
-        self.queue.async { [weak self] in
-            guard let self = self, !self.isStopped.with({ $0 }) else {
-                completion()
-                return
-            }
-            let _ = self.exportable.swap(false)
-            self.drainCompletions.append(completion)
-            if self.drainTarget != nil {
-                return
-            }
-            self.drainTarget = service
-            self.connectionWatchdog?.invalidate()
-            self.connectionWatchdog = nil
-            rustEngineImportantLog("\(self.logPrefix) draining into another session: \(self.activeRequests.count) requests, deadline \(deadline) s")
-            for pending in self.activeRequests where !pending.isInEngine && !pending.isFinished && !pending.isCancelled {
-                self.moveToDrainTarget(pending, after: 0.0, mayHaveRun: false)
-            }
-            guard let engine = self.engine, self.handle != 0 else {
-                self.finishDrain()
-                return
-            }
-            mt_session_drain(engine, self.handle, deadline)
-            let backstop = SwiftSignalKit.Timer(timeout: RustNetworkSession.drainLongest + RustNetworkSession.drainBackstopMargin, repeat: false, completion: { [weak self] in
-                guard let self = self else {
-                    return
-                }
-                rustEngineImportantLog("\(self.logPrefix) the engine did not finish draining; the requests left move now")
-                self.finishDrain()
-            }, queue: self.queue)
-            self.drainBackstop = backstop
-            backstop.start()
-        }
-    }
-
-    /// The engine's longest drain (`DRAIN_MAX`): it extends the deadline while answers keep coming.
-    private static let drainLongest: Double = 30.0
-    private static let drainBackstopMargin: Double = 15.0
-
-    /// The session hands its requests over (`movePendingRequests`): it no longer speaks for the context.
-    private var isDraining: Bool {
-        return self.drainTarget != nil
-    }
-
-    /// `mayHaveRun`: it may have reached the server in this session, so its answer elsewhere counts one more
-    /// transmission.
-    private func moveToDrainTarget(_ pending: RustPendingRequest, after delay: Double, mayHaveRun: Bool) {
-        guard let target = self.drainTarget else {
-            return
-        }
-        let engineId = pending.engineId
-        self.finish(pending)
-        let disposable = networkEngineMove(pending.request, to: target, after: delay, transmissions: pending.earlierTransmissions + (mayHaveRun ? 1 : 0))
-        var isCancelled = false
-        let _ = pending.control.modify { current in
-            var updated = current
-            updated.moved = disposable
-            isCancelled = current.isCancelled
-            return updated
-        }
-        if isCancelled {
-            disposable.dispose()
-        }
-        rustEngineLog("\(self.logPrefix) moved #\(engineId) \(pending.request.metadata.description)\(delay > 0.0 ? " after \(delay) s" : "")")
-    }
-
-    private func handleReleased(_ event: RustEngineEvent) {
-        guard let pending = self.pendingById[event.requestId] else {
-            return
-        }
-        self.pendingById.removeValue(forKey: event.requestId)
-        pending.isInEngine = false
-        if pending.isCancelled || pending.isFinished {
-            self.finish(pending)
-            return
-        }
-        if self.drainTarget == nil {
-            rustEngineImportantLog("\(self.logPrefix) #\(event.requestId) released without a drain; it cannot move")
-            self.finish(pending)
-            pending.request.completed(.failure(NetworkEngineRequestFailure(error: networkEngineSwitchedError, info: NetworkEngineResponseInfo(timestamp: 0.0, networkType: self.lastNetworkIsCellular ? 1 : 0, duration: 0.0))))
-            return
-        }
-        let mayHaveRun = rustEngineReleasedMayHaveRun(flags: event.flags)
-        let decision = networkEngineReleaseDecision(mayHaveRun: mayHaveRun, retryAfter: event.value1, allowsServerError: {
-            let errorContext = pending.errorState.applyServerError()
-            return pending.request.shouldContinueAfterError(NetworkEngineErrorContext(floodWaitSeconds: errorContext.floodWaitSeconds, floodWaitErrorText: errorContext.floodWaitErrorText, internalServerErrorCount: errorContext.internalServerErrorCount))
-        })
-        if pending.isCancelled || pending.isFinished {
-            self.finish(pending)
-            return
-        }
-        switch decision {
-        case let .move(delay):
-            self.moveToDrainTarget(pending, after: delay, mayHaveRun: mayHaveRun)
-        case .fail:
-            let reason = networkEngineSwitchedError.errorDescription ?? ""
-            rustEngineImportantLog("\(self.logPrefix) #\(event.requestId) \(pending.request.metadata.description) may have run here and may not run again: \(reason)", short: "\(self.logPrefix) #\(event.requestId) \(pending.request.shortMetadata.description) may have run here and may not run again: \(reason)")
-            self.finish(pending)
-            pending.request.completed(.failure(NetworkEngineRequestFailure(error: networkEngineSwitchedError, info: NetworkEngineResponseInfo(timestamp: 0.0, networkType: self.lastNetworkIsCellular ? 1 : 0, duration: 0.0))))
-        }
-    }
-
-    /// The engine closed the drained session (or never would): whatever is left follows the same rule,
-    /// as possibly run if the engine had it, and the switch completes.
-    private func finishDrain() {
-        if self.drainCompletions.isEmpty {
-            return
-        }
-        self.drainBackstop?.invalidate()
-        self.drainBackstop = nil
-        let left = self.activeRequests.filter { !$0.isFinished && !$0.isCancelled }
-        for pending in left {
-            if pending.isInEngine, pending.engineId != 0 {
-                if let engine = self.engine, self.handle != 0 {
-                    mt_session_cancel(engine, self.handle, pending.engineId)
-                }
-                var event = MTEvent()
-                event.kind = MTEventKindReleased
-                event.request_id = pending.engineId
-                event.flags = rustEngineReleasedMayHaveRunFlag
-                self.handleReleased(withUnsafePointer(to: &event) { RustEngineEvent($0) })
-            } else {
-                self.moveToDrainTarget(pending, after: 0.0, mayHaveRun: false)
-            }
-        }
-        if !left.isEmpty {
-            rustEngineImportantLog("\(self.logPrefix) \(left.count) requests were left when the drain ended")
-        }
-        let completions = self.drainCompletions
-        self.drainCompletions.removeAll()
-        rustEngineImportantLog("\(self.logPrefix) drained")
-        for completion in completions {
-            completion()
+            let _ = control.swap(true)
+            queue.async { self?.cancel(localId: localId) }
         }
     }
 
@@ -604,24 +420,13 @@ final class RustNetworkSession: NetworkEngineSession, RustEngineEventHandler {
         if pending.isCancelled || self.isStopped.with({ $0 }) {
             return
         }
-        if self.activeRequests.isEmpty {
-            self.busySince = rustEngineMonotonicNow()
-        }
         self.activeRequests.append(pending)
         self.activeByLocalId[pending.localId] = pending
-        if self.isDraining {
-            self.moveToDrainTarget(pending, after: 0.0, mayHaveRun: false)
-            return
-        }
         self.sendToEngine(pending)
         self.updateConnectionWatchdog()
     }
 
     private func sendToEngine(_ pending: RustPendingRequest) {
-        if self.isDraining {
-            self.moveToDrainTarget(pending, after: 0.0, mayHaveRun: false)
-            return
-        }
         guard let engine = self.engine, self.handle != 0 else {
             return
         }
@@ -691,9 +496,6 @@ final class RustNetworkSession: NetworkEngineSession, RustEngineEventHandler {
         if let index = self.heldRequests.firstIndex(where: { $0 === pending }) {
             self.heldRequests.remove(at: index)
         }
-        if self.activeRequests.isEmpty {
-            self.busySince = nil
-        }
         self.updateConnectionWatchdog()
     }
 
@@ -718,10 +520,6 @@ final class RustNetworkSession: NetworkEngineSession, RustEngineEventHandler {
         }
         let previousKind = self.lastEventKind
         self.lastEventKind = kind
-        if kind.isServerActivity {
-            self.lastHeardAt = rustEngineMonotonicNow()
-        }
-
         switch kind {
         case .completed:
             self.handleCompleted(event)
@@ -817,9 +615,6 @@ final class RustNetworkSession: NetworkEngineSession, RustEngineEventHandler {
             break
         case .connectionState:
             let flags = RustEngineConnectionFlags(rawValue: event.flags)
-            if rustEngineConnectionStateRestartsSilence(previous: self.lastConnectionFlags, current: flags) {
-                self.lastHeardAt = rustEngineMonotonicNow()
-            }
             self.lastConnectionFlags = flags
             self.lastEngineProxyAddress = event.text.isEmpty ? nil : event.text
             self.updateConnectionWatchdog()
@@ -827,7 +622,7 @@ final class RustNetworkSession: NetworkEngineSession, RustEngineEventHandler {
         case .networkUsage:
             self.lastNetworkIsCellular = (event.flags & UInt32(MTNetworkUsageCellular)) != 0
             if let usageManager = self.usageManager {
-                let interface = self.lastNetworkIsCellular ? MTNetworkUsageManagerInterfaceWWAN : MTNetworkUsageManagerInterfaceOther
+                let interface: UsageInterface = self.lastNetworkIsCellular ? .cellular : .wifi
                 if event.integer1 > 0 {
                     usageManager.addIncomingBytes(UInt(clamping: event.integer1), interface: interface)
                 }
@@ -880,12 +675,8 @@ final class RustNetworkSession: NetworkEngineSession, RustEngineEventHandler {
             for observer in self.dropObservers {
                 observer(drop)
             }
-        case .closed:
-            if self.isDraining {
-                self.finishDrain()
-            }
-        case .released:
-            self.handleReleased(event)
+        case .closed, .released:
+            break
         }
     }
 
@@ -1026,14 +817,14 @@ final class RustNetworkSession: NetworkEngineSession, RustEngineEventHandler {
         pending.releaseResources()
         self.verifyingRequests[requestId] = pending
 
-        let signal: MTSignal?
+        let signal: Signal<String?, NoError>?
         switch kind {
         case .apns:
             rustEngineImportantLog("\(self.logPrefix) #\(requestId) requires APNS verification")
-            signal = self.context.performExternalRequestVerification(withNonce: event.text)
+            signal = self.context.verify?(event.text)
         case .recaptcha:
             rustEngineImportantLog("\(self.logPrefix) #\(requestId) requires reCAPTCHA verification")
-            signal = self.context.performExternalRecaptchaRequestVerification(withMethod: event.text, siteKey: event.text2)
+            signal = self.context.recaptcha?(event.text, event.text2)
         }
         let nonce = event.text
         let queue = self.queue
@@ -1090,9 +881,7 @@ final class RustNetworkSession: NetworkEngineSession, RustEngineEventHandler {
 
         if let signal = signal {
             pending.verificationDisposable = signal.start(next: { value in
-                resolve(value as? String)
-            }, error: { _ in
-                fail()
+                resolve(value)
             }, completed: {
                 fail()
             })
@@ -1190,31 +979,11 @@ final class RustNetworkSession: NetworkEngineSession, RustEngineEventHandler {
         }
     }
 
-    /// The engine's binds say the server no longer knows the permanent key (a session terminated from
-    /// another device, a key the server dropped). On another datacenter the key and its authorization
-    /// token are made anew. On the home datacenter, refused binds alone are no verdict: a server can refuse
-    /// fresh temporary keys for a while and still know the permanent one, and a logout wipes the account's
-    /// local data. The report starts MTContext's `checkIfLoggedOut` only while the engine's actions run
-    /// the context's key actions (`rustEngineStartLogoutCheck`, decided on MTContext's queue in the block
-    /// where the check reads the factory). Its probe is then `RustDatacenterAuthAction`'s, and the probe's
-    /// refusal counts only with the context registry's evidence (`rustEnginePermanentKeyUnknownDenial`):
-    /// this report, the probe's own `ENCRYPTED_MESSAGE_INVALID`, and no answer, update or accepted bind
-    /// under the key within the last day. Even then, the account is logged out only if a call under the
-    /// permanent key itself gets `AuthKeyInvalid`. While MtProtoKit runs them (a session still draining
-    /// after a switch to MtProtoKit), the report starts nothing: its probe would decide on a refused bind
-    /// alone. Until then the session waits, reported as updating, and keeps binding. A key installed into
-    /// the session less than a minute ago, since the session last had none (any key but the one it was
-    /// created with, until `AuthKeyRequired` or the context dropping the key clears it), is left alone:
-    /// the engine reports a key it just got only after it kept failing past that, so the report is about
-    /// the key it replaced.
     private func handlePermanentKeyInvalid() {
         guard self.runsPfs, let keyId = self.installedKeyId else {
             return
         }
-        switch rustEnginePermanentKeyReportAction(draining: self.isDraining, keyAge: rustEngineMonotonicNow() - self.installedKeyAt, immunity: RustNetworkSession.permanentKeyImmunity) {
-        case .leaveToReplacement:
-            rustEngineImportantLog("\(self.logPrefix) draining: the report is left to the session that replaced this one")
-            return
+        switch rustEnginePermanentKeyReportAction(keyAge: rustEngineMonotonicNow() - self.installedKeyAt, immunity: RustNetworkSession.permanentKeyImmunity) {
         case .keepYoungKey:
             rustEngineLog("\(self.logPrefix) permanent key reported unknown right after it was installed; keeping it")
             return
@@ -1329,7 +1098,7 @@ final class RustNetworkSession: NetworkEngineSession, RustEngineEventHandler {
         let adopted = (event.flags & 1) != 0
         self.temporaryKeyId = keyId
         rustEngineLog("\(self.logPrefix) talking under temporary key \(keyId)\(adopted ? " from the context" : "")")
-        guard !adopted, !self.isDraining else {
+        guard !adopted else {
             return
         }
         guard let made = self.madeTemporaryKey, made.keyId == keyId else {
@@ -1361,9 +1130,9 @@ final class RustNetworkSession: NetworkEngineSession, RustEngineEventHandler {
         }
     }
 
-    /// A key from the context (MtProtoKit's, its binding unknown) that the engine bound to the installed
+    /// A key from the context (legacy transport's, its binding unknown) that the engine bound to the installed
     /// permanent key: the context's copy says so from now on, so that later sessions take it without
-    /// binding it again and MtProtoKit's refresher leaves it to the engine.
+    /// binding it again and legacy transport's refresher leaves it to the engine.
     private func markContextKeyBound(keyId: Int64, permanentKeyId: Int64, datacenterOfKey: Int32) {
         guard permanentKeyId != 0, permanentKeyId == self.installedKeyId, datacenterOfKey == Int32(self.obfuscationDatacenterId) else {
             return
@@ -1600,7 +1369,7 @@ final class RustNetworkSession: NetworkEngineSession, RustEngineEventHandler {
         if schemes.isEmpty {
             if !self.requestedSchemes {
                 self.requestedSchemes = true
-                self.context.transportSchemeForDatacenter(withIdRequired: self.datacenterId, media: self.isMedia)
+                self.context.beginExplicitBackupAddressDiscovery()
             }
         } else {
             self.requestedSchemes = false
@@ -1740,7 +1509,7 @@ final class RustNetworkSession: NetworkEngineSession, RustEngineEventHandler {
         let isHealthy = self.lastConnectionFlags.map { $0.isConnected && (!$0.isUpdatingConnectionContext || $0.isAwaitingKeyBinding) } ?? false
         if isHealthy {
             if self.connectionProblemsReported, let scheme = self.schemes.first {
-                self.context.revalidateTransportScheme(forDatacenterId: self.datacenterId, transportScheme: scheme, media: self.isMedia)
+                self.context.reportTransportSchemeSuccess(forDatacenterId: self.datacenterId, transportScheme: scheme)
             }
             self.connectionProblemsReported = false
             self.resetConnectionWatchdogBackoff()
@@ -1748,7 +1517,7 @@ final class RustNetworkSession: NetworkEngineSession, RustEngineEventHandler {
             self.connectionWatchdog = nil
             return
         }
-        let wantsConnection = !self.isDraining && !self.appliedPaused && self.installedKeyId != nil && !self.schemes.isEmpty && (self.isMain || !self.activeRequests.isEmpty) && self.runtime.isNetworkAvailable
+        let wantsConnection = !self.appliedPaused && self.installedKeyId != nil && !self.schemes.isEmpty && (self.isMain || !self.activeRequests.isEmpty) && self.runtime.isNetworkAvailable
         if !wantsConnection {
             self.connectionWatchdog?.invalidate()
             self.connectionWatchdog = nil
@@ -1773,7 +1542,7 @@ final class RustNetworkSession: NetworkEngineSession, RustEngineEventHandler {
             }
             rustEngineImportantLog("\(self.logPrefix) no response for \(Int(delay)) s, invalidating the transport scheme")
             self.context.reportTransportSchemeFailure(forDatacenterId: self.datacenterId, transportScheme: scheme)
-            self.context.invalidateTransportScheme(forDatacenterId: self.datacenterId, transportScheme: scheme, isProbablyHttp: false, media: self.isMedia)
+            self.context.beginExplicitBackupAddressDiscovery()
             self.updateConnectionWatchdog()
         }, queue: self.queue)
         self.connectionWatchdog = timer

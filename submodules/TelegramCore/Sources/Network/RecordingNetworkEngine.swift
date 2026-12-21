@@ -1,6 +1,6 @@
 import Foundation
 import SwiftSignalKit
-import MtProtoKit
+import NetworkPrimitives
 
 /// Wraps any `NetworkEngine` so that `NetworkTelemetry` sees every request, connection status and
 /// session reset of every session it creates. Measures both engines with the same code, which is
@@ -16,10 +16,6 @@ final class RecordingNetworkEngine: NetworkEngine {
 
     var kind: NetworkEngineKind {
         return self.inner.kind
-    }
-
-    func networkIdentity() -> String? {
-        return self.inner.networkIdentity()
     }
 
     func makeSession(datacenterId: Int, role: NetworkEngineSessionRole, usageCalculationInfo: MTNetworkUsageCalculationInfo?, delegate: NetworkEngineSessionDelegate?) -> NetworkEngineSession {
@@ -127,17 +123,10 @@ private final class RecordingNetworkEngineSession: NetworkEngineSession {
         self.session.stop()
     }
 
-    func movePendingRequests(to service: NetworkEngineRequestService, deadline: Double, completion: @escaping () -> Void) {
-        self.session.movePendingRequests(to: service, deadline: deadline, completion: completion)
-    }
-
     func observeConnectionDrops(_ observer: @escaping (NetworkEngineConnectionDrop) -> Void) {
         self.session.observeConnectionDrops(observer)
     }
 
-    func serverActivity(_ reply: @escaping (NetworkEngineServerActivity?) -> Void) {
-        self.session.serverActivity(reply)
-    }
 }
 
 /// Keeps the inner service and never the session or the engine, so, as `NetworkEngineRequestService`
@@ -145,8 +134,6 @@ private final class RecordingNetworkEngineSession: NetworkEngineSession {
 private final class RecordingRequestService: NetworkEngineRequestService {
     private let service: NetworkEngineRequestService
     private let fixedKind: NetworkEngineKind
-    /// Set when the engine can switch, so that a request is attributed to the engine it starts on.
-    private weak var switchingEngine: SwitchingNetworkEngine?
     private let role: NetworkTelemetryRole
     private let datacenterId: Int
     private let telemetry: NetworkTelemetry
@@ -154,7 +141,6 @@ private final class RecordingRequestService: NetworkEngineRequestService {
     init(service: NetworkEngineRequestService, engine: NetworkEngine, role: NetworkTelemetryRole, datacenterId: Int, telemetry: NetworkTelemetry) {
         self.service = service
         self.fixedKind = engine.kind
-        self.switchingEngine = engine as? SwitchingNetworkEngine
         self.role = role
         self.datacenterId = datacenterId
         self.telemetry = telemetry
@@ -164,7 +150,7 @@ private final class RecordingRequestService: NetworkEngineRequestService {
         if request.telemetry != nil {
             return self.service.add(request)
         }
-        self.telemetry.begin(request: request, engine: self.switchingEngine?.kind ?? self.fixedKind, role: self.role, datacenterId: self.datacenterId)
+        self.telemetry.begin(request: request, engine: self.fixedKind, role: self.role, datacenterId: self.datacenterId)
         let disposable = self.service.add(request)
         if (disposable as AnyObject) === (EmptyDisposable as AnyObject), let info = request.telemetryInfo {
             self.telemetry.dropped(request: request, info: info)

@@ -2,7 +2,7 @@ import Foundation
 import Postbox
 import SwiftSignalKit
 internal import TelegramApi
-import MtProtoKit
+import NetworkPrimitives
 
 // The reference follow-ups on the core path (M7b, the plan's "M7b addendum", approved 2026-11-03). A commit (a pushed
 // batch, a difference slice, a channel commit, a chat-list page, the account reset, a history fill) stores its messages

@@ -2,7 +2,7 @@ import Foundation
 import Postbox
 internal import TelegramApi
 import SwiftSignalKit
-import MtProtoKit
+import NetworkPrimitives
 
 /// The hash of an ordered list's item ids, as the server computes a list's hash (`combineInt64Hash`).
 func hashForIds(_ ids: [Int64]) -> Int64 {

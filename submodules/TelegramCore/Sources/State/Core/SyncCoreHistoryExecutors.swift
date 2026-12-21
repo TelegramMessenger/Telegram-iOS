@@ -2,7 +2,7 @@ import Foundation
 import Postbox
 import SwiftSignalKit
 internal import TelegramApi
-import MtProtoKit
+import NetworkPrimitives
 
 // The history machine's executors on the core path (M5 Task 6, `docs/state-sync.md`, "The core path"): a hole's request
 // built from the machine's bounds (`historyFillRequest`: `getHistory`'s rule for every kind, H-e) and sent once (the

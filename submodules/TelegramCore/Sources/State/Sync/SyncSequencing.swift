@@ -2,7 +2,7 @@ import Foundation
 import Postbox
 import SwiftSignalKit
 internal import TelegramApi
-import MtProtoKit
+import NetworkPrimitives
 import EncryptionProvider
 
 /// A pts, qts or seq range as the server numbers it: applying it moves the local value from `end - count` to

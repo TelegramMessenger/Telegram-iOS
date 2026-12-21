@@ -1,6 +1,6 @@
 import Foundation
 import Postbox
-import MtProtoKit
+import NetworkPrimitives
 import SwiftSignalKit
 
 public struct UploadedSecureIdFile: Equatable {

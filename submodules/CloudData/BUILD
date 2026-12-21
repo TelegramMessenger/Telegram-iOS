@@ -11,7 +11,7 @@ swift_library(
     ],
     deps = [
         "//submodules/SSignalKit/SwiftSignalKit:SwiftSignalKit",
-        "//submodules/MtProtoKit:MtProtoKit",
+        "//submodules/MTProtoRustEngine/Primitives:NetworkPrimitives",
         "//submodules/EncryptionProvider:EncryptionProvider",
     ],
     visibility = [

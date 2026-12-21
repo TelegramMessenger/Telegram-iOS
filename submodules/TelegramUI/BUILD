@@ -91,7 +91,7 @@ swift_library(
         "//submodules/Postbox:Postbox",
         "//submodules/TelegramCore:TelegramCore",
         "//submodules/WebProxyTransport:WebProxyTransport",
-        "//submodules/MtProtoKit:MtProtoKit",
+        "//submodules/MTProtoRustEngine/Primitives:NetworkPrimitives",
         "//submodules/TelegramPresentationData:TelegramPresentationData",
         "//submodules/AccountContext:AccountContext",
         "//submodules/LegacyComponents:LegacyComponents",

@@ -1,3 +1,4 @@
+import MTProtoRustEngine
 import Foundation
 import SwiftSignalKit
 import Postbox
@@ -162,7 +163,8 @@ private let harnessNetworkArguments = NetworkInitializationArguments(
     encryptionProvider: OpenSSLEncryptionProvider(),
     deviceModelName: nil,
     useBetaFeatures: false,
-    isICloudEnabled: false
+    isICloudEnabled: false,
+    networkEngineFactory: RustNetworkEngineFactory()
 )
 
 /// The same shape SiriIntents uses for a non-fetching account.

@@ -70,10 +70,7 @@ inside `NetworkInitializationArguments.externalRecaptchaRequestVerification`:
    - never reached, because no client is produced. (If a client were created
    anyway, `execute` reports the same stub error with a `nil` token.)
 
-Net effect, read from `submodules/MtProtoKit/Sources/MTRequestMessageService.m`
-(the 400 `RECAPTCHA_CHECK_*` branch around line 1034 and the send loop around
-line 596) and `submodules/MTProtoRustEngine/.../RustNetworkSession.swift`
-(~line 999): the verification signal never emits, so the request that the server
+In `submodules/MTProtoRustEngine/Sources/MTProtoRustEngine/RustNetworkSession.swift` the verification signal never emits, so the request that the server
 gated on reCAPTCHA stays in "pending verification" and is not re-sent. The
 login/signup request simply does not complete; nothing crashes, and every other
 network request is unaffected. This is identical to what the real SDK does when

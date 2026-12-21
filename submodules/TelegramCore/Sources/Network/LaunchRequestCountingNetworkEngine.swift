@@ -1,6 +1,6 @@
 import Foundation
 import SwiftSignalKit
-import MtProtoKit
+import NetworkPrimitives
 
 /// Wraps an account network's engine so that its launch timeline counts every request by method until the chat list's
 /// title first clears (`LaunchSyncTimeline.noteRequest`). Installed only when the environment has
@@ -25,10 +25,6 @@ final class LaunchRequestCountingNetworkEngine: NetworkEngine {
 
     func deactivate() {
         self.inner.deactivate()
-    }
-
-    func networkIdentity() -> String? {
-        return self.inner.networkIdentity()
     }
 
     func makeSession(datacenterId: Int, role: NetworkEngineSessionRole, usageCalculationInfo: MTNetworkUsageCalculationInfo?, delegate: NetworkEngineSessionDelegate?) -> NetworkEngineSession {
@@ -74,17 +70,10 @@ private final class LaunchRequestCountingSession: NetworkEngineSession {
         self.session.stop()
     }
 
-    func movePendingRequests(to service: NetworkEngineRequestService, deadline: Double, completion: @escaping () -> Void) {
-        self.session.movePendingRequests(to: service, deadline: deadline, completion: completion)
-    }
-
     func observeConnectionDrops(_ observer: @escaping (NetworkEngineConnectionDrop) -> Void) {
         self.session.observeConnectionDrops(observer)
     }
 
-    func serverActivity(_ reply: @escaping (NetworkEngineServerActivity?) -> Void) {
-        self.session.serverActivity(reply)
-    }
 }
 
 /// Keeps the inner service and never the session or the engine (as `NetworkEngineRequestService` requires).

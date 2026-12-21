@@ -2,7 +2,7 @@ import Foundation
 import Postbox
 internal import TelegramApi
 import SwiftSignalKit
-import MtProtoKit
+import NetworkPrimitives
 
 public enum RecentPeers {
     case peers([Peer])

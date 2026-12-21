@@ -334,7 +334,7 @@ old path's code is unchanged; both paths share the interpretation, the replay, t
   `WrappedRequestMetadata`, unique in the process), and every session change an engine reads (the server's
   `new_session_created`, a new client session) carries the ids of the requests still pending in it
   (`NetworkSessionResetValidRequests`): sent or not, no answer received, each answered from the new session (accepted
-  by it, sent again, or not out yet). MtProtoKit lists `MTRequestMessageService.pendingRequestMetadata`, the Rust engine
+  by it, sent again, or not out yet). The Rust engine
   its `UpdatesReset`'s `pending`; an answer the engine received before the notice is not pending, so its request is
   never listed, whatever order the manager reads the two in. `updatesTooLong` and the Rust engine's lost updates list
   none. The host keeps the main app's running getDifference's id (`runningPoll`, given by `requestDifference(started:)`
@@ -2707,7 +2707,7 @@ Left for the optimization task; each checked in the current code except where ma
 - **G3** nothing handles `updatePtsChanged` (`grep -rn updatePtsChanged Sources` is empty), so it falls into `default`;
   **G5** a peer requiring chat state without a peer or input dialog peer discards the batch
   (`resolveMissingPeerChatInfos`); **G6** the earliest date group's date filters the whole batch's typing; **G7** where
-  interpretation runs (inside `network.currentGlobalTime`; MtProtoKit not checked here); **G8**
+  interpretation runs (inside `network.currentGlobalTime`); **G8**
   `activeChannelsFromDifference`; **G9** the force unwrap in `initialStateWithPeerIds`.
 - **#217** a chat whose stored peer cannot be named retries its read-state operation every 5 s for as long as the
   process runs (three Postbox read transactions a round on the old path, one on the core path; a timer per such chat;

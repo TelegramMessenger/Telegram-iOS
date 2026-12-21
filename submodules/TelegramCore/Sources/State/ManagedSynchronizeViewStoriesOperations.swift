@@ -2,7 +2,7 @@ import Foundation
 import Postbox
 import SwiftSignalKit
 internal import TelegramApi
-import MtProtoKit
+import NetworkPrimitives
 
 private final class ManagedSynchronizeViewStoriesOperationsHelper {
     /// The running entry of each peer, by its merged index, and its run.

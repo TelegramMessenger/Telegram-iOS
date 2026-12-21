@@ -1,6 +1,6 @@
 import Foundation
 import SwiftSignalKit
-import MtProtoKit
+import NetworkPrimitives
 
 /// The wait before a read-state request that failed is asked again, after its `failures`-th failure in a row: 200 ms per
 /// failure, at most 5 s (the account machine's `retryDelay`, as `forumTopicListRetryDelay`).

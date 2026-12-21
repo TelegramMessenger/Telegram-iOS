@@ -2,7 +2,7 @@ import Foundation
 import XCTest
 import SwiftSignalKit
 import Postbox
-import MtProtoKit
+import NetworkPrimitives
 import TelegramApi
 @testable import TelegramCore
 

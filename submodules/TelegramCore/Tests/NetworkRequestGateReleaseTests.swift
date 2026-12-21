@@ -1,12 +1,12 @@
 import Foundation
 import XCTest
 import SwiftSignalKit
-import MtProtoKit
+import NetworkPrimitives
 import Postbox
 @testable import TelegramCore
 
 /// An answered request lets go of its bytes (#296). The engine's disposable for a request holds the request until it is
-/// disposed (MtProtoKit's holds its `MtProtoKitPendingRequest`, the scripted server's the request itself), and the
+/// disposed (legacy transport's holds its `pending request`, the scripted server's the request itself), and the
 /// request the gate hands the engine completes into the gate's entry. When the entry kept that disposable after the
 /// answer, the two held each other for good: every answered request stayed in memory with its payload, an upload's
 /// 512 KB parts too, and a file over 1 GB sent from Paperclip > File had the app killed for memory around its 1 GB mark.
@@ -52,7 +52,7 @@ final class NetworkRequestGateReleaseTests: XCTestCase {
     }
 
     /// Answers every request with `true`, on its own queue or (`answersAtOnce`) before `add` returns, and returns a
-    /// disposable that holds the request until it is disposed, as MtProtoKit's does.
+    /// disposable that holds the request until it is disposed, as legacy transport's does.
     private final class AnsweringService: NetworkEngineRequestService {
         private let queue = Queue(name: "NetworkRequestGateReleaseTests")
         private let answersAtOnce: Bool

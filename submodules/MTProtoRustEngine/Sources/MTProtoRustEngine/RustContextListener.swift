@@ -1,6 +1,7 @@
+import TelegramCore
 import Foundation
 import SwiftSignalKit
-import MtProtoKit
+import NetworkPrimitives
 
 class RustContextAuthInfoListener: NSObject {
     let queue: Queue

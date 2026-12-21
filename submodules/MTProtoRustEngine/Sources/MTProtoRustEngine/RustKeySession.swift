@@ -1,6 +1,7 @@
+import TelegramCore
 import Foundation
 import SwiftSignalKit
-import MtProtoKit
+import NetworkPrimitives
 import MTProtoEngineFFI
 import MTProtoRustEngineMapping
 
@@ -151,7 +152,7 @@ final class RustKeySession: RustEngineEventHandler {
         }
         if schemes.isEmpty {
             self.requestedSchemes = true
-            context.transportSchemeForDatacenter(withIdRequired: datacenterId, media: false)
+            context.beginExplicitBackupAddressDiscovery()
         }
     }
 
@@ -209,7 +210,7 @@ final class RustKeySession: RustEngineEventHandler {
         if schemes.isEmpty {
             if !self.requestedSchemes {
                 self.requestedSchemes = true
-                context.transportSchemeForDatacenter(withIdRequired: self.datacenterId, media: false)
+                context.beginExplicitBackupAddressDiscovery()
             }
             return
         }

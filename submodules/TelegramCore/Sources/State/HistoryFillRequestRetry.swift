@@ -1,6 +1,6 @@
 import Foundation
 import SwiftSignalKit
-import MtProtoKit
+import NetworkPrimitives
 
 /// A history fill re-sends its request after a transient error 0.2 s later than the time before, at most
 /// 5 s apart: the values of `retryRequest` and of the fill's own confirmation (`confirmStoredMessages`).

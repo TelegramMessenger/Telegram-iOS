@@ -2,7 +2,7 @@ import Foundation
 import Postbox
 import SwiftSignalKit
 internal import TelegramApi
-import MtProtoKit
+import NetworkPrimitives
 
 public final class TelegramBirthday: Codable, Equatable {
     private enum CodingKeys: String, CodingKey {

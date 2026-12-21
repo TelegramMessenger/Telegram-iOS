@@ -4,7 +4,4 @@
 build-system/bazel-rules
 # Not built (MozjpegBinding's dependency on it is commented out); its BUILD no longer loads under Bazel 9.
 third-party/libjxl
-# The mtproto-engine benchmarks' SwiftPM clients reach MtProtoKit and OpenSSLEncryptionProvider through symlinks into
-# submodules/: `//...` would load and test those packages a second time under these paths.
-third-party/mtproto-engine/bench/mtprotokit-client/Vendor
-third-party/mtproto-engine/bench/telegramcore-client/Vendor
+third-party/mtproto-engine/bench

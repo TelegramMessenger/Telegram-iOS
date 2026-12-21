@@ -2,7 +2,7 @@ import Foundation
 internal import TelegramApi
 import Postbox
 import SwiftSignalKit
-import MtProtoKit
+import NetworkPrimitives
 
 enum MultiplexedRequestTarget: Equatable, Hashable, CustomStringConvertible {
     case main(Int)

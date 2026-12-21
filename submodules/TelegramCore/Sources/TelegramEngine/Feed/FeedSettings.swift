@@ -1,7 +1,7 @@
 import Foundation
 import Postbox
 import SwiftSignalKit
-import MtProtoKit
+import NetworkPrimitives
 internal import TelegramApi
 
 /// News's saved settings (`FeedSettings`, layer 237): every answer that carries them is complete, so the cache always

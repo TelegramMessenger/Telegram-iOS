@@ -2,7 +2,7 @@ import Foundation
 import Postbox
 import SwiftSignalKit
 internal import TelegramApi
-import MtProtoKit
+import NetworkPrimitives
 
 extension AccountStateManager.Impl {
     /// Replays a final state built off the queue (`addReplayAsynchronouslyBuiltFinalState`). On the queue, the

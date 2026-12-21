@@ -3,7 +3,7 @@ import WebProxyTransport
 import Postbox
 internal import TelegramApi
 import SwiftSignalKit
-import MtProtoKit
+import NetworkPrimitives
 import NetworkLogging
 
 #if os(iOS)
@@ -234,25 +234,21 @@ public struct ResetNetworkUsageStats: OptionSet {
     public static let cellular = ResetNetworkUsageStats(rawValue: 1 << 1)
 }
 
-private func interfaceForConnection(_ connection: UsageCalculationConnection) -> MTNetworkUsageManagerInterface {
-    return MTNetworkUsageManagerInterface(rawValue: UInt32(connection.rawValue))
-}
-
 func updateNetworkUsageStats(basePath: String, category: MediaResourceStatsCategory, delta: NetworkUsageStatsConnectionsEntry) {
     let info = usageCalculationInfo(basePath: basePath, category: category)
-    let manager = MTNetworkUsageManager(info: info)!
+    let manager = MTNetworkUsageManager(info: info)
     
-    manager.addIncomingBytes(UInt(clamping: delta.wifi.incoming), interface: interfaceForConnection(.wifi))
-    manager.addOutgoingBytes(UInt(clamping: delta.wifi.outgoing), interface: interfaceForConnection(.wifi))
+    manager.addIncomingBytes(UInt(clamping: delta.wifi.incoming), interface: .wifi)
+    manager.addOutgoingBytes(UInt(clamping: delta.wifi.outgoing), interface: .wifi)
     
-    manager.addIncomingBytes(UInt(clamping: delta.cellular.incoming), interface: interfaceForConnection(.cellular))
-    manager.addOutgoingBytes(UInt(clamping: delta.cellular.outgoing), interface: interfaceForConnection(.cellular))
+    manager.addIncomingBytes(UInt(clamping: delta.cellular.incoming), interface: .cellular)
+    manager.addOutgoingBytes(UInt(clamping: delta.cellular.outgoing), interface: .cellular)
 }
 
 func networkUsageStats(basePath: String, reset: ResetNetworkUsageStats) -> Signal<NetworkUsageStats, NoError> {
     return ((Signal<NetworkUsageStats, NoError> { subscriber in
         let info = usageCalculationInfo(basePath: basePath, category: nil)
-        let manager = MTNetworkUsageManager(info: info)!
+        let manager = MTNetworkUsageManager(info: info)
         
         let rawKeys: [UsageCalculationTag] = [
             UsageCalculationTag(connection: .cellular, direction: .incoming, category: .generic),
@@ -309,20 +305,10 @@ func networkUsageStats(basePath: String, reset: ResetNetworkUsageStats) -> Signa
             resetKeys += rawKeys.filter({ $0.connection == .cellular }).map({ $0.key as NSNumber })
             resetAddKeys[UsageCalculationResetKey.cellular.rawValue as NSNumber] = Int64(timestamp) as NSNumber
         }
-        if !resetKeys.isEmpty {
-            manager.resetKeys(resetKeys, setKeys: resetAddKeys, completion: {})
-        }
         keys.append(UsageCalculationResetKey.cellular.rawValue as NSNumber)
         keys.append(UsageCalculationResetKey.wifi.rawValue as NSNumber)
         
-        let disposable = manager.currentStats(forKeys: keys).start(next: { next in
-            var dict: [Int32: Int64] = [:]
-            for key in keys {
-                dict[key.int32Value] = 0
-            }
-            (next as! NSDictionary).enumerateKeysAndObjects({ key, value, _ in
-                dict[(key as! NSNumber).int32Value] = (value as! NSNumber).int64Value
-            })
+        let disposable = manager.currentStats(forKeys: keys, reset: resetKeys, set: resetAddKeys).start(next: { dict in
             subscriber.putNext(NetworkUsageStats(
                 generic: NetworkUsageStatsConnectionsEntry(
                     cellular: NetworkUsageStatsDirectionsEntry(
@@ -383,7 +369,7 @@ func networkUsageStats(basePath: String, reset: ResetNetworkUsageStats) -> Signa
                 resetWifiTimestamp: Int32(exactly: dict[UsageCalculationResetKey.wifi.rawValue]!) ?? 0,
                 resetCellularTimestamp: Int32(exactly: dict[UsageCalculationResetKey.cellular.rawValue]!) ?? 0
             ))
-        })!
+        })
         return ActionDisposable {
             disposable.dispose()
         }
@@ -405,9 +391,9 @@ public struct NetworkInitializationArguments {
     public let deviceModelName: String?
     public let useBetaFeatures: Bool
     public let isICloudEnabled: Bool
-    public let networkEngineFactory: NetworkEngineFactory?
+    public let networkEngineFactory: NetworkEngineFactory
     
-    public init(apiId: Int32, apiHash: String, languagesCategory: String, appVersion: String, voipMaxLayer: Int32, voipVersions: [CallSessionManagerImplementationVersion], appData: Signal<Data?, NoError>, externalRequestVerificationStream: Signal<[String: String], NoError>, externalRecaptchaRequestVerification: @escaping (String, String) -> Signal<String?, NoError>, autolockDeadine: Signal<Int32?, NoError>, encryptionProvider: EncryptionProvider, deviceModelName: String?, useBetaFeatures: Bool, isICloudEnabled: Bool, networkEngineFactory: NetworkEngineFactory? = nil) {
+    public init(apiId: Int32, apiHash: String, languagesCategory: String, appVersion: String, voipMaxLayer: Int32, voipVersions: [CallSessionManagerImplementationVersion], appData: Signal<Data?, NoError>, externalRequestVerificationStream: Signal<[String: String], NoError>, externalRecaptchaRequestVerification: @escaping (String, String) -> Signal<String?, NoError>, autolockDeadine: Signal<Int32?, NoError>, encryptionProvider: EncryptionProvider, deviceModelName: String?, useBetaFeatures: Bool, isICloudEnabled: Bool, networkEngineFactory: NetworkEngineFactory) {
         self.apiId = apiId
         self.apiHash = apiHash
         self.languagesCategory = languagesCategory
@@ -425,85 +411,10 @@ public struct NetworkInitializationArguments {
         self.networkEngineFactory = networkEngineFactory
     }
 }
-#if os(iOS)
-private let cloudDataContext = Atomic<CloudDataContext?>(value: nil)
-#endif
-
-func networkEngineRustDisabled(appConfiguration: AppConfiguration) -> Bool {
-    guard let data = appConfiguration.data, let value = data["mtproto_engine_rust_disabled"] else {
-        return false
-    }
-    switch value {
-    case let value as Bool:
-        return value
-    case let value as Double:
-        return value != 0.0
-    case let value as String:
-        return !["", "0", "false", "no"].contains(value.lowercased())
-    case is NSNull:
-        return false
-    default:
-        return true
-    }
-}
-
-/// What an account's app configuration says about the Rust engine; nil while it was never fetched.
-func networkEngineServerFlag(appConfiguration: AppConfiguration) -> Bool? {
-    if appConfiguration.data == nil {
-        return nil
-    }
-    return networkEngineRustDisabled(appConfiguration: appConfiguration)
-}
-
-/// Why the Rust engine may not run for this network, nil when it may: the account's own app
-/// configuration, or while it has none (a login, a fresh account) what other accounts got from the
-/// server; and the local crash-loop fallback.
-func networkEngineRustDisabledReason(appConfiguration: AppConfiguration, engineState: NetworkEngineState?, appVersion: String, timestamp: Int32) -> String? {
-    let build = networkEngineStateBuild(appVersion: appVersion)
-    if let rustDisabled = networkEngineServerFlag(appConfiguration: appConfiguration) {
-        if rustDisabled {
-            return "mtproto_engine_rust_disabled"
-        }
-    } else if let engineState = engineState, engineState.serverDisabledRust(build: build) {
-        return "mtproto_engine_rust_disabled for another account"
-    }
-    if let engineState = engineState, engineState.locallyDisabledRust(build: build, timestamp: timestamp) {
-        return "engine crash loop"
-    }
-    return nil
-}
-
-private func resolveNetworkEngine(accountId: AccountRecordId, context: MTContext, factory: NetworkEngineFactory?, settings: NetworkEngineSettings?, rustDisabledReason: String?, isAppExtension: Bool) -> NetworkEngine {
-    let preferredEngine = settings?.engine ?? NetworkEngineSettings.defaultSettings.engine
-    guard let factory = factory else {
-        Logger.shared.log("Network", "Account \(accountId.int64): engine mtProtoKit (no factory, preferred \(preferredEngine.rawValue))")
-        return MtProtoKitEngine(context: context)
-    }
-    if let rustDisabledReason = rustDisabledReason {
-        Logger.shared.log("Network", "Account \(accountId.int64): engine mtProtoKit (\(rustDisabledReason), preferred \(preferredEngine.rawValue))")
-        return MtProtoKitEngine(context: context)
-    }
-    switch preferredEngine {
-    case .mtProtoKit:
-        Logger.shared.log("Network", "Account \(accountId.int64): engine mtProtoKit")
-        return MtProtoKitEngine(context: context)
-    case .rust:
-        if let engine = factory.makeEngine(context: context, isAppExtension: isAppExtension) {
-            Logger.shared.log("Network", "Account \(accountId.int64): engine \(engine.kind.rawValue)")
-            return engine
-        } else {
-            Logger.shared.log("Network", "Account \(accountId.int64): engine mtProtoKit (factory declined rust)")
-            return MtProtoKitEngine(context: context)
-        }
-    }
-}
 
 private final class NetworkMainSessionDelegate: NetworkEngineSessionDelegate {
     private weak var connectionStatus: Promise<ConnectionStatus>?
     weak var network: Network?
-    private let livenessLock = NSLock()
-    private var lastState: NetworkEngineConnectionState?
-    private weak var livenessMonitor: NetworkLivenessMonitor?
     /// The account's launch timeline (main app only): the main session's first connection.
     private let launchTimeline: LaunchSyncTimeline?
 
@@ -512,23 +423,7 @@ private final class NetworkMainSessionDelegate: NetworkEngineSessionDelegate {
         self.launchTimeline = launchTimeline
     }
     
-    /// The monitor hears every state from now on, starting with the latest one.
-    func attach(_ monitor: NetworkLivenessMonitor) {
-        self.livenessLock.lock()
-        self.livenessMonitor = monitor
-        let state = self.lastState
-        self.livenessLock.unlock()
-        if let state = state {
-            monitor.connectionStateChanged(state)
-        }
-    }
-    
     func networkSessionConnectionStateChanged(_ state: NetworkEngineConnectionState) {
-        self.livenessLock.lock()
-        self.lastState = state
-        let monitor = self.livenessMonitor
-        self.livenessLock.unlock()
-        monitor?.connectionStateChanged(state)
         let connectionStatus = self.connectionStatus
         if state.isConnected {
             self.launchTimeline?.mark(.connected)
@@ -561,7 +456,7 @@ private final class NetworkMainSessionDelegate: NetworkEngineSessionDelegate {
 
 /// `awaitsLaunchLead`: an authorized main-app account's network, whose main session sends the account's first sync request
 /// of the process alone (launch sync time, Part 3); never in an extension.
-func initializedNetwork(accountId: AccountRecordId, arguments: NetworkInitializationArguments, supplementary: Bool, datacenterId: Int, keychain: Keychain, basePath: String, testingEnvironment: Bool, languageCode: String?, proxySettings: ProxySettings?, networkSettings: NetworkSettings?, networkEngine: NetworkEngineInputs, phoneNumber: String?, useRequestTimeoutTimers: Bool, appConfiguration: AppConfiguration, awaitsLaunchLead: Bool) -> Signal<Network, NoError> {
+func initializedNetwork(accountId: AccountRecordId, arguments: NetworkInitializationArguments, supplementary: Bool, datacenterId: Int, keychain: Keychain, basePath: String, testingEnvironment: Bool, languageCode: String?, proxySettings: ProxySettings?, networkSettings: NetworkSettings?, phoneNumber: String?, useRequestTimeoutTimers: Bool, appConfiguration: AppConfiguration, awaitsLaunchLead: Bool) -> Signal<Network, NoError> {
     // TelegramApi's field accessors are inlined into this module; trap if it was built against a
     // different TelegramApi layout (stale objects from an incremental non-Bazel build).
     tlVerifyClientLayout()
@@ -607,37 +502,10 @@ func initializedNetwork(accountId: AccountRecordId, arguments: NetworkInitializa
             let useTempAuthKeys: Bool = true
             
             let context = MTContext(serialization: serialization, encryptionProvider: arguments.encryptionProvider, apiEnvironment: apiEnvironment, isTestingEnvironment: testingEnvironment, useTempAuthKeys: useTempAuthKeys)
-            context.refreshesTemporaryKeys = !supplementary
-            
-            if let networkSettings = networkSettings {
-                let useNetworkFramework: Bool
-                if let customValue = networkSettings.useNetworkFramework {
-                    useNetworkFramework = customValue
-                } else if arguments.useBetaFeatures {
-                    useNetworkFramework = true
-                } else {
-                    useNetworkFramework = false
-                }
-                
-                if useNetworkFramework {
-                    if #available(iOS 12.0, macOS 14.0, *) {
-                        context.makeTcpConnectionInterface = { delegate, delegateQueue in
-                            return NetworkFrameworkTcpConnectionInterface(delegate: delegate, delegateQueue: delegateQueue)
-                        }
-                    }
-                }
-            }
-
-            let baseTcpConnectionInterfaceFactory = context.makeTcpConnectionInterface
             let isAppExtension = Bundle.main.bundlePath.hasSuffix(".appex")
             let initialActiveServer = proxySettings?.effectiveActiveServer
             let initialWebProxyConfiguration = initialActiveServer?.webProxyConfiguration
             WebProxyTransport.shared.apply(configuration: isAppExtension ? nil : initialWebProxyConfiguration)
-            if initialActiveServer?.isWebProxy == true {
-                context.makeTcpConnectionInterface = { delegate, delegateQueue in
-                    return WebProxyTransport.shared.makeConnectionInterface(delegate: delegate, delegateQueue: delegateQueue)
-                }
-            }
             
             let seedAddressList: [Int: [String]]
             
@@ -662,98 +530,23 @@ func initializedNetwork(accountId: AccountRecordId, arguments: NetworkInitializa
             }
             
             context.keychain = keychain
-            var wrappedAdditionalSource: MTSignal?
-            #if os(iOS)
-            if #available(iOS 10.0, *), !supplementary, arguments.isICloudEnabled {
-                var cloudDataContextValue: CloudDataContext?
-                if let value = cloudDataContext.with({ $0 }) {
-                    cloudDataContextValue = value
-                } else {
-                    cloudDataContextValue = makeCloudDataContext(encryptionProvider: arguments.encryptionProvider)
-                    let _ = cloudDataContext.swap(cloudDataContextValue)
-                }
-                
-                if let cloudDataContext = cloudDataContextValue {
-                    wrappedAdditionalSource = MTSignal(generator: { subscriber in
-                        let disposable = cloudDataContext.get(phoneNumber: .single(phoneNumber)).start(next: { value in
-                            subscriber?.putNext(value)
-                        }, completed: {
-                            subscriber?.putCompletion()
-                        })
-                        return MTBlockDisposable(block: {
-                            disposable.dispose()
-                        })
-                    })
-                }
-            }
-            #endif
-            
             if !supplementary {
-                context.setDiscoverBackupAddressListSignal(MTBackupAddressSignals.fetchBackupIps(testingEnvironment, currentContext: context, additionalSource: wrappedAdditionalSource, phoneNumber: phoneNumber, mainDatacenterId: datacenterId))
-                let externalRequestVerificationStream = arguments.externalRequestVerificationStream
-                context.setExternalRequestVerification({ nonce in
-                    return MTSignal(generator: { subscriber in
-                        let disposable = (externalRequestVerificationStream
-                        |> map { dict -> String? in
-                            return dict[nonce]
-                        }
-                        |> filter { $0 != nil }
-                        |> take(1)
-                        |> timeout(15.0, queue: .mainQueue(), alternate: .single("APNS_PUSH_TIMEOUT"))).start(next: { secret in
-                            subscriber?.putNext(secret)
-                            subscriber?.putCompletion()
-                        })
-                        
-                        return MTBlockDisposable(block: {
-                            disposable.dispose()
-                        })
-                    })
-                })
-                let externalRecaptchaRequestVerification = arguments.externalRecaptchaRequestVerification
-                context.setExternalRecaptchaRequestVerification({ method, siteKey in
-                    return MTSignal(generator: { subscriber in
-                        let disposable = (externalRecaptchaRequestVerification(method, siteKey)
-                        |> filter { $0 != nil }
-                        |> take(1)
-                        |> timeout(15.0, queue: .mainQueue(), alternate: .single("RECAPTCHA_TIMEOUT"))).start(next: { token in
-                            subscriber?.putNext(token)
-                            subscriber?.putCompletion()
-                        })
-                        
-                        return MTBlockDisposable(block: {
-                            disposable.dispose()
-                        })
-                    })
-                })
+                context.verify = { nonce in
+                    arguments.externalRequestVerificationStream
+                    |> map { $0[nonce] }
+                    |> filter { $0 != nil }
+                    |> take(1)
+                    |> timeout(15, queue: .mainQueue(), alternate: .single("APNS_PUSH_TIMEOUT"))
+                }
+                context.recaptcha = { method, siteKey in
+                    arguments.externalRecaptchaRequestVerification(method, siteKey)
+                    |> filter { $0 != nil }
+                    |> take(1)
+                    |> timeout(15, queue: .mainQueue(), alternate: .single("RECAPTCHA_TIMEOUT"))
+                }
             }
-            
-            /*#if DEBUG
-            context.beginExplicitBackupAddressDiscovery()
-            #endif*/
-            
-            var rustDisabledReason = networkEngineRustDisabledReason(appConfiguration: appConfiguration, engineState: networkEngine.state, appVersion: arguments.appVersion, timestamp: Int32(Date().timeIntervalSince1970))
-            #if os(macOS)
-            if rustDisabledReason == nil {
-                rustDisabledReason = networkLivenessDisabledReason()
-            }
-            #endif
-            let resolvedEngine = resolveNetworkEngine(accountId: accountId, context: context, factory: arguments.networkEngineFactory, settings: networkEngine.settings, rustDisabledReason: rustDisabledReason, isAppExtension: isAppExtension)
+            let resolvedEngine = arguments.networkEngineFactory.makeEngine(context: context)
             resolvedEngine.activate()
-            let rustEngineDisabled = rustDisabledReason != nil
-            // Live engine switching (the server kill switch, a WEB proxy turned on and off) is macOS only.
-            // On iOS the engine changes only through the Debug Settings switch, at the next launch: no
-            // wrapper is created, so switchEngine/disableRustEngine have nothing to act on and the
-            // network runs the resolved engine directly, exactly as without a factory.
-            #if os(macOS)
-            let prefersRustEngine = (networkEngine.settings?.engine ?? NetworkEngineSettings.defaultSettings.engine) == .rust
-            let rustEngineWaitsForWebProxy = arguments.networkEngineFactory != nil && !rustEngineDisabled && resolvedEngine.kind == .mtProtoKit && prefersRustEngine && initialActiveServer?.isWebProxy == true && arguments.networkEngineFactory?.supportsWebProxy != true
-            // Live switching only ever moves a network off Rust, or back to Rust after a WEB proxy, so it
-            // is needed only while Rust is in play; otherwise MtProtoKit runs directly.
-            let switchingEngine = arguments.networkEngineFactory != nil && (resolvedEngine.kind == .rust || rustEngineWaitsForWebProxy) ? SwitchingNetworkEngine(engine: resolvedEngine) : nil
-            #else
-            let rustEngineWaitsForWebProxy = false
-            let switchingEngine: SwitchingNetworkEngine? = nil
-            #endif
             let telemetryDirectory = basePath + "/network-telemetry"
             let telemetryConfiguration = NetworkTelemetryConfiguration.with(appConfiguration: appConfiguration)
             let telemetry: NetworkTelemetry?
@@ -767,7 +560,7 @@ func initializedNetwork(accountId: AccountRecordId, arguments: NetworkInitializa
                     }
                 }
             }
-            let recordedEngine: NetworkEngine = telemetry.flatMap { RecordingNetworkEngine(engine: switchingEngine ?? resolvedEngine, telemetry: $0) } ?? switchingEngine ?? resolvedEngine
+            let recordedEngine: NetworkEngine = telemetry.flatMap { RecordingNetworkEngine(engine: resolvedEngine, telemetry: $0) } ?? resolvedEngine
             // The main app's account networks keep a launch timeline; a measurement launch (`TG_LAUNCH_SYNC_REQUESTS=1`)
             // also counts the requests sent before the title clears, through a wrapper no other launch has.
             let launchTimeline: LaunchSyncTimeline? = !supplementary && !isAppExtension ? LaunchSyncTimeline.forAccount(id: accountId.int64) : nil
@@ -793,7 +586,10 @@ func initializedNetwork(accountId: AccountRecordId, arguments: NetworkInitializa
                 useExperimentalFeatures = false
             }
             
-            let network = Network(queue: queue, datacenterId: datacenterId, context: context, engine: engine, switchingEngine: switchingEngine, engineFactory: arguments.networkEngineFactory, rustEngineDisabled: rustEngineDisabled, rustEngineWaitsForWebProxy: rustEngineWaitsForWebProxy, mainSession: mainSession, mainSessionDelegate: mainSessionDelegate, telemetry: telemetry, _connectionStatus: connectionStatus, basePath: basePath, appDataDisposable: appDataDisposable, encryptionProvider: arguments.encryptionProvider, useRequestTimeoutTimers: useRequestTimeoutTimers, useBetaFeatures: arguments.useBetaFeatures, useExperimentalFeatures: useExperimentalFeatures, baseTcpConnectionInterfaceFactory: baseTcpConnectionInterfaceFactory, isAppExtension: isAppExtension, initialWebProxyActive: initialActiveServer?.isWebProxy == true, launchTimeline: launchTimeline, awaitsLaunchLead: mainSessionAwaitsLaunchLead)
+            let network = Network(queue: queue, datacenterId: datacenterId, context: context, engine: engine, mainSession: mainSession, mainSessionDelegate: mainSessionDelegate, telemetry: telemetry, _connectionStatus: connectionStatus, basePath: basePath, appDataDisposable: appDataDisposable, encryptionProvider: arguments.encryptionProvider, useRequestTimeoutTimers: useRequestTimeoutTimers, useBetaFeatures: arguments.useBetaFeatures, useExperimentalFeatures: useExperimentalFeatures, isAppExtension: isAppExtension, initialWebProxyActive: initialActiveServer?.isWebProxy == true, launchTimeline: launchTimeline, awaitsLaunchLead: mainSessionAwaitsLaunchLead)
+            if !supplementary {
+                network.enableBackupDiscovery(arguments: arguments, phone: phoneNumber)
+            }
             launchTimeline?.mark(.networkCreated)
 
             if let data = appConfiguration.data, let notifyInterval = data["upload_premium_speedup_notify_period"] as? Double {
@@ -838,47 +634,14 @@ func initializedNetwork(accountId: AccountRecordId, arguments: NetworkInitializa
 }
 
 private final class NetworkHelper: NSObject, MTContextChangeListener {
-    private let requestPublicKeys: (Int) -> Signal<NSArray, NoError>
-    private let isContextNetworkAccessAllowedImpl: () -> Signal<Bool, NoError>
     private let contextProxyIdUpdated: (NetworkContextProxyId?) -> Void
     private let contextLoggedOutUpdated: () -> Void
     private let contextPermanentKeyUnknown: (Int, Int64) -> Void
     
-    init(requestPublicKeys: @escaping (Int) -> Signal<NSArray, NoError>, isContextNetworkAccessAllowed: @escaping () -> Signal<Bool, NoError>, contextProxyIdUpdated: @escaping (NetworkContextProxyId?) -> Void, contextLoggedOutUpdated: @escaping () -> Void, contextPermanentKeyUnknown: @escaping (Int, Int64) -> Void) {
-        self.requestPublicKeys = requestPublicKeys
-        self.isContextNetworkAccessAllowedImpl = isContextNetworkAccessAllowed
+    init(contextProxyIdUpdated: @escaping (NetworkContextProxyId?) -> Void, contextLoggedOutUpdated: @escaping () -> Void, contextPermanentKeyUnknown: @escaping (Int, Int64) -> Void) {
         self.contextProxyIdUpdated = contextProxyIdUpdated
         self.contextLoggedOutUpdated = contextLoggedOutUpdated
         self.contextPermanentKeyUnknown = contextPermanentKeyUnknown
-    }
-    
-    deinit {
-    }
-    
-    func fetchContextDatacenterPublicKeys(_ context: MTContext, datacenterId: Int) -> MTSignal {
-        return MTSignal { subscriber in
-            let disposable = self.requestPublicKeys(datacenterId).start(next: { next in
-                subscriber?.putNext(next)
-                subscriber?.putCompletion()
-            })
-            
-            return MTBlockDisposable(block: {
-                disposable.dispose()
-            })
-        }
-    }
-    
-    func isContextNetworkAccessAllowed(_ context: MTContext) -> MTSignal {
-        return MTSignal { subscriber in
-            let disposable = self.isContextNetworkAccessAllowedImpl().start(next: { next in
-                subscriber?.putNext(next as NSNumber)
-                subscriber?.putCompletion()
-            })
-            
-            return MTBlockDisposable(block: {
-                disposable.dispose()
-            })
-        }
     }
     
     func contextApiEnvironmentUpdated(_ context: MTContext, apiEnvironment: MTApiEnvironment) {
@@ -981,10 +744,6 @@ public final class Network: NSObject {
     public let context: MTContext
     private var networkHelper: NetworkHelper?
     private let engine: NetworkEngine
-    private let switchingEngine: SwitchingNetworkEngine?
-    private let engineFactory: NetworkEngineFactory?
-    private let rustEngineDisabled: Atomic<Bool>
-    private let rustEngineWaitsForWebProxy: Atomic<Bool>
     let mainSession: NetworkEngineSession
     let requestService: NetworkEngineRequestService
     /// Every request this network sends passes through it; closed once the account is gone (`closeForRemovedAccount`).
@@ -994,7 +753,6 @@ public final class Network: NSObject {
     private let mainSessionDelegate: NetworkMainSessionDelegate
     public let telemetry: NetworkTelemetry?
     private let useRequestTimeoutTimers: Bool
-    private let baseTcpConnectionInterfaceFactory: ((MTTcpConnectionInterfaceDelegate, DispatchQueue) -> MTTcpConnectionInterface)?
     private let isAppExtension: Bool
     /// The account's launch timeline (`LaunchSyncTimeline`): the main app's account networks only.
     let launchTimeline: LaunchSyncTimeline?
@@ -1006,8 +764,6 @@ public final class Network: NSObject {
     private let webProxyLeaseToken = UUID()
     private let webProxyActive: ValuePromise<Bool>
     private let webProxyCarrierDemandDisposable = MetaDisposable()
-    /// macOS, Rust with live switching: the local health check (`NetworkLivenessMonitor`).
-    private var livenessMonitor: NetworkLivenessMonitor?
     public let useBetaFeatures: Bool
     public let useExperimentalFeatures: Bool
     
@@ -1072,11 +828,7 @@ public final class Network: NSObject {
         return "Network context: \(self.context)"
     }
     
-    public var engineKind: NetworkEngineKind {
-        return self.engine.kind
-    }
-    
-    fileprivate init(queue: Queue, datacenterId: Int, context: MTContext, engine: NetworkEngine, switchingEngine: SwitchingNetworkEngine?, engineFactory: NetworkEngineFactory?, rustEngineDisabled: Bool, rustEngineWaitsForWebProxy: Bool, mainSession: NetworkEngineSession, mainSessionDelegate: NetworkMainSessionDelegate, telemetry: NetworkTelemetry?, _connectionStatus: Promise<ConnectionStatus>, basePath: String, appDataDisposable: Disposable, encryptionProvider: EncryptionProvider, useRequestTimeoutTimers: Bool, useBetaFeatures: Bool, useExperimentalFeatures: Bool, baseTcpConnectionInterfaceFactory: ((MTTcpConnectionInterfaceDelegate, DispatchQueue) -> MTTcpConnectionInterface)?, isAppExtension: Bool, initialWebProxyActive: Bool, launchTimeline: LaunchSyncTimeline? = nil, awaitsLaunchLead: Bool = false) {
+    fileprivate init(queue: Queue, datacenterId: Int, context: MTContext, engine: NetworkEngine, mainSession: NetworkEngineSession, mainSessionDelegate: NetworkMainSessionDelegate, telemetry: NetworkTelemetry?, _connectionStatus: Promise<ConnectionStatus>, basePath: String, appDataDisposable: Disposable, encryptionProvider: EncryptionProvider, useRequestTimeoutTimers: Bool, useBetaFeatures: Bool, useExperimentalFeatures: Bool, isAppExtension: Bool, initialWebProxyActive: Bool, launchTimeline: LaunchSyncTimeline? = nil, awaitsLaunchLead: Bool = false) {
         self.encryptionProvider = encryptionProvider
         self.launchLeadAvailable = Atomic(value: awaitsLaunchLead)
         
@@ -1085,10 +837,6 @@ public final class Network: NSObject {
         self.context = context
         self._contextProxyId = ValuePromise((context.apiEnvironment.socksProxySettings as MTSocksProxySettings?).flatMap(NetworkContextProxyId.init(settings:)), ignoreRepeated: true)
         self.engine = engine
-        self.switchingEngine = switchingEngine
-        self.engineFactory = engineFactory
-        self.rustEngineDisabled = Atomic(value: rustEngineDisabled)
-        self.rustEngineWaitsForWebProxy = Atomic(value: rustEngineWaitsForWebProxy)
         self.mainSession = mainSession
         self.requestService = mainSession.requestService
         self.mainSessionDelegate = mainSessionDelegate
@@ -1097,7 +845,6 @@ public final class Network: NSObject {
         self.appDataDisposable = appDataDisposable
         self.basePath = basePath
         self.useRequestTimeoutTimers = useRequestTimeoutTimers
-        self.baseTcpConnectionInterfaceFactory = baseTcpConnectionInterfaceFactory
         self.isAppExtension = isAppExtension
         self.launchTimeline = launchTimeline
         self.webProxyActive = ValuePromise<Bool>(initialWebProxyActive, ignoreRepeated: true)
@@ -1109,7 +856,7 @@ public final class Network: NSObject {
         mainSessionDelegate.network = self
         
         let _contextProxyId = self._contextProxyId
-        let networkHelper = NetworkHelper(requestPublicKeys: { [weak self] id in
+        context.requestPublicKeys = { [weak self] id in
             if let strongSelf = self {
                 return strongSelf.request(Api.functions.help.getCdnConfig())
                 |> map(Optional.init)
@@ -1141,13 +888,8 @@ public final class Network: NSObject {
             } else {
                 return .never()
             }
-        }, isContextNetworkAccessAllowed: { [weak self] in
-            if let strongSelf = self {
-                return strongSelf.shouldKeepConnection.get() |> distinctUntilChanged
-            } else {
-                return .single(false)
-            }
-        }, contextProxyIdUpdated: { value in
+        }
+        let networkHelper = NetworkHelper(contextProxyIdUpdated: { value in
             _contextProxyId.set(value)
         }, contextLoggedOutUpdated: { [weak self] in
             Logger.shared.log("Network", "contextLoggedOut")
@@ -1158,8 +900,7 @@ public final class Network: NSObject {
         self.networkHelper = networkHelper
         context.add(networkHelper)
         
-        let fastDownloads = engine.kind == .rust
-        self._multiplexedRequestManager = MultiplexedRequestManager(cdnMaxRequestsPerWorker: fastDownloads ? 4 : 3, cdnMaxWorkersPerTarget: fastDownloads ? 8 : 4, takeWorker: { [weak self] target, tag, continueInBackground in
+        self._multiplexedRequestManager = MultiplexedRequestManager(cdnMaxRequestsPerWorker: 4, cdnMaxWorkersPerTarget: 8, takeWorker: { [weak self] target, tag, continueInBackground in
             if let strongSelf = self {
                 let datacenterId: Int
                 let isCdn: Bool
@@ -1181,54 +922,11 @@ public final class Network: NSObject {
             return nil
         })
         
-        #if os(macOS)
-        if let switchingEngine = switchingEngine, !isAppExtension {
-            let monitor = NetworkLivenessMonitor(queue: queue, datacenterId: datacenterId, dependencies: NetworkLivenessMonitor.Dependencies(
-                clock: networkLivenessUptime,
-                activity: { [weak mainSession] reply in
-                    guard let mainSession = mainSession else {
-                        reply(nil)
-                        return
-                    }
-                    mainSession.serverActivity(reply)
-                },
-                engineKind: { [weak switchingEngine] in
-                    return switchingEngine?.kind ?? .mtProtoKit
-                },
-                networkIdentity: { [weak switchingEngine] in
-                    return switchingEngine?.networkIdentity()
-                },
-                probeUnavailable: { [weak context] in
-                    return context?.apiEnvironment.socksProxySettings?.webProxy == true ? "a WEB proxy, which MtProtoKit's probe cannot use" : nil
-                },
-                probe: { [weak context] timeout in
-                    guard let context = context else {
-                        return .single(false)
-                    }
-                    return networkLivenessMtProtoKitProbe(context: context, datacenterId: datacenterId, timeout: timeout)
-                },
-                report: { [weak telemetry] report in
-                    telemetry?.engineFallback(report, engine: .rust)
-                },
-                switchToMtProtoKit: { [weak self] reason in
-                    self?.disableRustEngine(reason: reason)
-                },
-                limiter: NetworkLivenessProbeLimiter.shared
-            ))
-            self.livenessMonitor = monitor
-            mainSession.observeConnectionDrops { [weak monitor] drop in
-                monitor?.connectionDropped(drop)
-            }
-            mainSessionDelegate.attach(monitor)
-            monitor.start()
-        }
-        #endif
 
         let shouldKeepConnectionSignal = self.shouldKeepConnection.get()
         |> distinctUntilChanged |> deliverOn(queue)
         self.shouldKeepConnectionDisposable.set(shouldKeepConnectionSignal.start(next: { [weak self] value in
             if let strongSelf = self {
-                strongSelf.livenessMonitor?.setResumed(value)
                 if value {
                     Logger.shared.log("Network", "Resume network connection")
                     strongSelf.launchTimeline?.mark(.connectionResumed)
@@ -1265,13 +963,6 @@ public final class Network: NSObject {
         let webConfiguration = activeServer?.webProxyConfiguration
         WebProxyTransport.shared.apply(configuration: self.isAppExtension ? nil : webConfiguration)
         self.webProxyActive.set(activeServer?.isWebProxy == true)
-        if activeServer?.isWebProxy == true {
-            self.context.makeTcpConnectionInterface = { delegate, delegateQueue in
-                return WebProxyTransport.shared.makeConnectionInterface(delegate: delegate, delegateQueue: delegateQueue)
-            }
-        } else {
-            self.context.makeTcpConnectionInterface = self.baseTcpConnectionInterfaceFactory
-        }
 
         let updated = activeServer?.mtProxySettings
         self.context.updateApiEnvironment { environment in
@@ -1289,17 +980,9 @@ public final class Network: NSObject {
                 return nil
             }
         }
-        if activeServer?.isWebProxy == true {
-            if self.engineKind == .rust && self.engineFactory?.supportsWebProxy != true && self.switchEngine(to: .mtProtoKit, reason: "WEB proxy") {
-                let _ = self.rustEngineWaitsForWebProxy.swap(true)
-            }
-        } else if self.rustEngineWaitsForWebProxy.swap(false) {
-            self.switchEngine(to: .rust, reason: "WEB proxy turned off")
-        }
     }
     
     deinit {
-        self.livenessMonitor?.stop()
         self.accountRecordRemovalDisposable.dispose()
         self.shouldKeepConnectionDisposable.dispose()
         self.isUserOnlineDisposable.dispose()
@@ -1326,45 +1009,6 @@ public final class Network: NSObject {
         }
     }
     
-    public var isRustEngineDisabled: Bool {
-        return self.rustEngineDisabled.with { $0 }
-    }
-
-    public func disableRustEngine(reason: String) {
-        let _ = self.rustEngineDisabled.swap(true)
-        let _ = self.rustEngineWaitsForWebProxy.swap(false)
-        self.switchEngine(to: .mtProtoKit, reason: reason)
-    }
-
-    @discardableResult
-    public func switchEngine(to kind: NetworkEngineKind, reason: String) -> Bool {
-        guard let switchingEngine = self.switchingEngine else {
-            return kind == self.engine.kind
-        }
-        if kind == .rust && self.rustEngineDisabled.with({ $0 }) {
-            Logger.shared.log("Network", "Engine switch to rust refused, the server disabled it: \(reason)")
-            return false
-        }
-        let context = self.context
-        let engineFactory = self.engineFactory
-        let isAppExtension = self.isAppExtension
-        return switchingEngine.switchEngine(to: kind, drainTimeout: 5.0, makeEngine: {
-            let replacement: NetworkEngine?
-            switch kind {
-            case .mtProtoKit:
-                replacement = MtProtoKitEngine(context: context)
-            case .rust:
-                replacement = engineFactory?.makeEngine(context: context, isAppExtension: isAppExtension)
-            }
-            if replacement == nil {
-                Logger.shared.log("Network", "Engine switch to \(kind.rawValue) declined: \(reason)")
-            } else {
-                Logger.shared.log("Network", "Switching the engine to \(kind.rawValue): \(reason)")
-            }
-            return replacement
-        })
-    }
-
     fileprivate func mainSessionAuthorizationRequired() {
         Logger.shared.log("Network", "requestMessageServiceAuthorizationRequired")
         self.loggedOut?()
@@ -1447,26 +1091,6 @@ public final class Network: NSObject {
         self.context.performBatchUpdates {
             let address = MTDatacenterAddress(ip: host, port: UInt16(port), preferForMedia: false, restrictToTcp: false, cdn: false, preferForProxy: false, secret: secret)
             self.context.addAddressForDatacenter(withId: Int(datacenterId), address: address)
-            
-            /*let currentScheme = self.context.transportSchemeForDatacenter(withId: Int(datacenterId), media: false, isProxy: false)
-             if let currentScheme = currentScheme, currentScheme.address.isEqual(to: address) {
-             } else {
-             let scheme = MTTransportScheme(transport: MTTcpTransport.self, address: address, media: false)
-             self.context.updateTransportSchemeForDatacenter(withId: Int(datacenterId), transportScheme: scheme, media: false, isProxy: false)
-             }*/
-            
-            let currentSchemes = self.context.transportSchemesForDatacenter(withId: Int(datacenterId), media: false, enforceMedia: false, isProxy: false)
-            var found = false
-            for scheme in currentSchemes {
-                if scheme.address.isEqual(to: address) {
-                    found = true
-                    break
-                }
-            }
-            if !found {
-                let scheme = MTTransportScheme(transport: MTTcpTransport.self, address: address, media: false)
-                self.context.updateTransportSchemeForDatacenter(withId: Int(datacenterId), transportScheme: scheme, media: false, isProxy: false)
-            }
         }
     }
     
@@ -1891,7 +1515,7 @@ class Keychain: NSObject, MTKeychain {
         guard let object = object else {
             return
         }
-        MTContext.perform(objCTry: {
+        MTDeprecated.perform(objCTry: {
             if let data = try? NSKeyedArchiver.archivedData(withRootObject: object, requiringSecureCoding: false) {
                 self.set(group + ":" + aKey, data)
             }
@@ -1967,10 +1591,6 @@ extension Network {
             datacenterId: datacenterId,
             context: context,
             engine: engine,
-            switchingEngine: nil,
-            engineFactory: nil,
-            rustEngineDisabled: false,
-            rustEngineWaitsForWebProxy: false,
             mainSession: mainSession,
             mainSessionDelegate: mainSessionDelegate,
             telemetry: nil,
@@ -1981,7 +1601,6 @@ extension Network {
             useRequestTimeoutTimers: false,
             useBetaFeatures: false,
             useExperimentalFeatures: false,
-            baseTcpConnectionInterfaceFactory: nil,
             isAppExtension: false,
             initialWebProxyActive: false,
             launchTimeline: launchTimeline,

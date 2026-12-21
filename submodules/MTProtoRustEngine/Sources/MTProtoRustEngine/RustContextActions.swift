@@ -1,6 +1,6 @@
 import Foundation
 import SwiftSignalKit
-import MtProtoKit
+import NetworkPrimitives
 import TelegramCore
 import MTProtoEngineFFI
 import MTProtoRustEngineMapping
@@ -20,13 +20,6 @@ private final class RustWeakAction {
     }
 }
 
-/// MTContext's key and transfer actions while the Rust engine carries the context's network: permanent
-/// keys are made, the logout check binds its key, and authorizations are transferred over the engine,
-/// so over whatever route reaches Telegram (TCP, HTTP, HTTPS or WSS). MTContext stays the only coordinator
-/// (one action per datacenter and selector, its backoff) and the only writer of keys and tokens. Installed
-/// by `RustNetworkEngine.activate()` and removed by `deactivate()`, which also ends every action still
-/// running on the engine, so that a switch to MtProtoKit (the kill switch) takes their datacenters over at
-/// once; app extensions never get it.
 final class RustEngineActions {
     let runtime: RustEngineRuntime
     let serverPublicKeys: [String]
@@ -92,7 +85,6 @@ final class RustEngineActions {
         let running = self.running.compactMap(\.value)
         self.running.removeAll()
         self.lock.unlock()
-        rustEngineImportantLog("[MTProtoRust] keys and authorization transfers of the context go back to MtProtoKit (\(running.count) running on the engine end)")
         for action in running {
             action.abandon()
         }
@@ -113,7 +105,7 @@ final class RustEngineActions {
 
 /// `MTDatacenterAuthAction` over the Rust engine. Two of its uses run on the engine:
 /// - a permanent key (the persistent selector, not a CDN): a key-only engine session makes it, and the
-///   base class stores it as MtProtoKit stores its own, keeping a key that appeared meanwhile. An attempt
+///   base class stores it as legacy transport stores its own, keeping a key that appeared meanwhile. An attempt
 ///   that makes no key within `permanentKeyTimeout` fails, and MTContext asks again with its backoff;
 /// - the logout check (`probedPermanentKey`): an engine session binds one fresh temporary key to the
 ///   probed key and reports the bind, never storing anything. A refusal counts as "the server does not
@@ -123,7 +115,6 @@ final class RustEngineActions {
 ///   `AuthKeyInvalid` (-404 twice, the second on a fresh connection), and the evidence still holds after
 ///   it. Refused binds alone, whether the server's for a while or the engine's own bind code's, never log
 ///   anyone out.
-/// Everything else (temporary keys MtProtoKit itself asks for, CDN keys) is MtProtoKit's base action.
 final class RustDatacenterAuthAction: MTDatacenterAuthAction, RustEngineAbandonableAction {
     static var permanentKeyTimeout: Double = 300.0
     /// A time difference measured by the key's handshake replaces the context's only when they disagree by
@@ -148,11 +139,7 @@ final class RustDatacenterAuthAction: MTDatacenterAuthAction, RustEngineAbandona
         self.actions = actions
         self.selector = selector
         self.isCdn = isCdn
-        super.init(authKeyInfoSelector: selector, isCdn: isCdn, skipBind: skipBind, completion: { action, success in
-            if let action = action {
-                completion(action, success)
-            }
-        })
+        super.init(completion: completion)
     }
 
     override func execute(_ context: MTContext!, datacenterId: Int) {
@@ -171,7 +158,7 @@ final class RustDatacenterAuthAction: MTDatacenterAuthAction, RustEngineAbandona
             }
             return
         }
-        if self.selector == .persistent && !self.isCdn {
+        if self.selector == .persistent {
             self.datacenterId = datacenterId
             self.attach(to: context, datacenterId: datacenterId)
             if context.authInfoForDatacenter(withId: datacenterId, selector: .persistent) != nil && !self.replacesExistingKey {
@@ -238,7 +225,7 @@ final class RustDatacenterAuthAction: MTDatacenterAuthAction, RustEngineAbandona
         if self.session != nil || self.finished.with({ $0 }) {
             return
         }
-        self.session = RustKeySession(runtime: self.actions.runtime, context: context, datacenterId: self.datacenterId, purpose: .makePermanentKey, serverPublicKeys: self.actions.serverPublicKeys, httpPort: self.actions.httpPort, queue: self.queue, onEvent: { [weak self, weak context] event in
+        self.session = RustKeySession(runtime: self.actions.runtime, context: context, datacenterId: self.datacenterId, purpose: .makePermanentKey, serverPublicKeys: self.isCdn ? context.cdnKeys(self.datacenterId) : self.actions.serverPublicKeys, httpPort: self.actions.httpPort, queue: self.queue, onEvent: { [weak self, weak context] event in
             guard let self = self, let context = context else {
                 return
             }
@@ -274,7 +261,7 @@ final class RustDatacenterAuthAction: MTDatacenterAuthAction, RustEngineAbandona
             }
             self.stopSessions()
             let current = context.globalTimeDifference()
-            if event.value1.isFinite && abs(event.value1 - current) > RustDatacenterAuthAction.timeDifferenceTolerance {
+            if !self.isCdn && event.value1.isFinite && abs(event.value1 - current) > RustDatacenterAuthAction.timeDifferenceTolerance {
                 context.setGlobalTimeDifference(event.value1)
             }
             let serverTime = Date().timeIntervalSince1970 + (event.value1.isFinite ? event.value1 : current)

@@ -3,7 +3,7 @@ import UIKit
 import Display
 import SwiftSignalKit
 import TelegramCore
-import MtProtoKit
+import NetworkPrimitives
 import TelegramPresentationData
 import ItemListUI
 import PresentationDataUtils

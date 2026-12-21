@@ -6,7 +6,6 @@ import Display
 import SwiftSignalKit
 import TelegramCore
 import MessageWidget
-import MtProtoKit
 import MessageUI
 import TelegramPresentationData
 import TelegramUIPreferences
@@ -822,10 +821,7 @@ private enum DebugControllerEntry: Comparable {
     case speechGPUEncoder(Bool)
     case speechRetranscribe(Bool)
     case disableVideoAspectScaling(Bool)
-    case enableNetworkFramework(Bool)
     case enableNetworkExperiments(Bool)
-    case rustMTProtoEngine(Bool)
-    case networkEngineInfo(String)
     case ptsTotalLimitOverride(Int32?)
     case useLeanSyncCore(LeanSyncCoreVariant?)
     case provedHistoryIndexSwiftRules(Bool)
@@ -866,7 +862,7 @@ private enum DebugControllerEntry: Comparable {
             return DebugControllerSection.experiments.rawValue
         case .logTranslationRecognition, .resetTranslationStates:
             return DebugControllerSection.translation.rawValue
-        case .disableVideoAspectScaling, .enableNetworkFramework, .enableNetworkExperiments, .rustMTProtoEngine, .networkEngineInfo, .ptsTotalLimitOverride, .useLeanSyncCore, .exportSyncRecording, .provedHistoryIndexSwiftRules, .provedHistoryWritesSwift:
+        case .disableVideoAspectScaling, .enableNetworkExperiments, .ptsTotalLimitOverride, .useLeanSyncCore, .exportSyncRecording, .provedHistoryIndexSwiftRules, .provedHistoryWritesSwift:
             return DebugControllerSection.videoExperiments2.rawValue
         case .versionInfo:
             return DebugControllerSection.appInfo.rawValue
@@ -1129,17 +1125,9 @@ private enum DebugControllerEntry: Comparable {
             return 102
         case .disableVideoAspectScaling:
             return 104
-        case .enableNetworkFramework:
-            return 105
         case .enableNetworkExperiments:
             return 106
-        case .rustMTProtoEngine:
-            return 107
-        case .networkEngineInfo:
-            return 108
         case .ptsTotalLimitOverride:
-            // Appended right after `networkEngineInfo`, in the same section: the id must sort after 108 there
-            // (see `inputDecTextBackend`). 109 is `hostInfo`, 111 and 112 are taken.
             return 110
         case .useLeanSyncCore:
             // Appended right after `ptsTotalLimitOverride`, in the same section: after 110 there; 111-115 are taken
@@ -2651,16 +2639,6 @@ private enum DebugControllerEntry: Comparable {
                     })
                 }).start()
             }))))
-        case let .enableNetworkFramework(value):
-            return .row(FormRow(id: AnyHashable(self.stableId), tag: nil, kind: .toggle(FormToggle(title: "Network X [Restart App]", isOn: value, isEnabled: true, updated: { value in
-                if let context = arguments.context {
-                    let _ = updateNetworkSettingsInteractively(postbox: context.account.postbox, network: context.account.network, { settings in
-                        var settings = settings
-                        settings.useNetworkFramework = value
-                        return settings
-                    }).start()
-                }
-            }))))
         case let .enableNetworkExperiments(value):
             return .row(FormRow(id: AnyHashable(self.stableId), tag: nil, kind: .toggle(FormToggle(title: "Download X [Restart App]", isOn: value, isEnabled: true, updated: { value in
                 if let context = arguments.context {
@@ -2671,16 +2649,6 @@ private enum DebugControllerEntry: Comparable {
                     }).start()
                 }
             }))))
-        case let .rustMTProtoEngine(value):
-            return .row(FormRow(id: AnyHashable(self.stableId), tag: nil, kind: .toggle(FormToggle(title: "Rust MTProto [Restart App]", isOn: value, isEnabled: true, updated: { value in
-                let _ = updateNetworkEngineSettings(accountManager: arguments.sharedContext.accountManager, { settings in
-                    var settings = settings
-                    settings.engine = value ? .rust : .mtProtoKit
-                    return settings
-                }).start()
-            }))))
-        case let .networkEngineInfo(text):
-            return .footer(.plain(text))
         case let .ptsTotalLimitOverride(value):
             let label: String
             if let value {
@@ -2959,7 +2927,7 @@ private struct SimBindingDebugValues: Equatable {
     var diagnosticsQueue: Int
 }
 
-private func debugControllerEntries(context: AccountContext?, sharedContext: SharedAccountContext, presentationData: PresentationData, loggingSettings: LoggingSettings, mediaInputSettings: MediaInputSettings, experimentalSettings: ExperimentalUISettings, networkSettings: NetworkSettings?, networkEngineSettings: NetworkEngineSettings, hasLegacyAppData: Bool, useBetaFeatures: Bool, stateSyncDebugSettings: StateSyncDebugSettings, leanSyncCoreSettings: LeanSyncCoreSettings, provedHistoryIndexSettings: ProvedHistoryIndexSettings, provedHistoryWritesSettings: ProvedHistoryWritesSettings, dictationAudio: ChatInputDictationAudioArchive.State, simulatesSimFreeze: Bool, simulatedSimRole: String, simBindingDebug: SimBindingDebugValues, simulatesSpeedLimit: Bool) -> [DebugControllerEntry] {
+private func debugControllerEntries(context: AccountContext?, sharedContext: SharedAccountContext, presentationData: PresentationData, loggingSettings: LoggingSettings, mediaInputSettings: MediaInputSettings, experimentalSettings: ExperimentalUISettings, networkSettings: NetworkSettings?, hasLegacyAppData: Bool, stateSyncDebugSettings: StateSyncDebugSettings, leanSyncCoreSettings: LeanSyncCoreSettings, provedHistoryIndexSettings: ProvedHistoryIndexSettings, provedHistoryWritesSettings: ProvedHistoryWritesSettings, dictationAudio: ChatInputDictationAudioArchive.State, simulatesSimFreeze: Bool, simulatedSimRole: String, simBindingDebug: SimBindingDebugValues, simulatesSpeedLimit: Bool) -> [DebugControllerEntry] {
     var entries: [DebugControllerEntry] = [.versionInfo(presentationData.theme)]
 
     let isMainApp = sharedContext.applicationBindings.isMainApp
@@ -3172,14 +3140,8 @@ private func debugControllerEntries(context: AccountContext?, sharedContext: Sha
 
     if isMainApp {
         entries.append(.disableVideoAspectScaling(experimentalSettings.disableVideoAspectScaling))
-        entries.append(.enableNetworkFramework(networkSettings?.useNetworkFramework ?? useBetaFeatures))
         entries.append(.enableNetworkExperiments(networkSettings?.useExperimentalDownload ?? true))
-        entries.append(.rustMTProtoEngine(networkEngineSettings.engine == .rust))
         if let context {
-            // The engine this account actually runs. The switch alone does not say: the factory
-            // still declines (WEB proxy, DC address overrides) and mtproto_engine_rust_disabled
-            // forces MtProtoKit.
-            entries.append(.networkEngineInfo("Engine: \(context.account.network.engineKind.rawValue)"))
             // The account's `pts_total_limit` override (`currentPtsTotalLimit`), in every build.
             entries.append(.ptsTotalLimitOverride(stateSyncDebugSettings.ptsTotalLimitOverride))
             // Overrides `ios_lean_sync_core` for every account when it is opened (`storedLeanSyncCoreVariant`), in every
@@ -3335,7 +3297,7 @@ public func debugController(sharedContext: SharedAccountContext, context: Accoun
     simBindingDebugSignal = .single(SimBindingDebugValues(ui: "Server", check: "Real", prompt: "Server", limited: false, smsCapability: false, diagnostics: "Server", diagnosticsQueue: 0))
     #endif
 
-    let signal = combineLatest(sharedContext.presentationData, sharedContext.accountManager.sharedData(keys: Set([SharedDataKeys.loggingSettings, ApplicationSpecificSharedDataKeys.mediaInputSettings, ApplicationSpecificSharedDataKeys.experimentalUISettings, SharedDataKeys.networkEngineSettings, SharedDataKeys.leanSyncCoreSettings, SharedDataKeys.provedHistoryIndexSettings, SharedDataKeys.provedHistoryWritesSettings])), preferencesSignal, ChatInputDictationAudioArchive.shared.state, simulatesSimFreezeSignal, simulatesSpeedLimitSignal, simulatedSimRoleSignal, simBindingDebugSignal)
+    let signal = combineLatest(sharedContext.presentationData, sharedContext.accountManager.sharedData(keys: Set([SharedDataKeys.loggingSettings, ApplicationSpecificSharedDataKeys.mediaInputSettings, ApplicationSpecificSharedDataKeys.experimentalUISettings, SharedDataKeys.leanSyncCoreSettings, SharedDataKeys.provedHistoryIndexSettings, SharedDataKeys.provedHistoryWritesSettings])), preferencesSignal, ChatInputDictationAudioArchive.shared.state, simulatesSimFreezeSignal, simulatesSpeedLimitSignal, simulatedSimRoleSignal, simBindingDebugSignal)
     |> map { presentationData, sharedData, preferences, dictationAudio, simulatesSimFreeze, simulatesSpeedLimit, simulatedSimRole, simBindingDebug -> FormScreenContent in
         let loggingSettings: LoggingSettings
         if let value = sharedData.entries[SharedDataKeys.loggingSettings]?.get(LoggingSettings.self) {
@@ -3355,7 +3317,6 @@ public func debugController(sharedContext: SharedAccountContext, context: Accoun
         
         let networkSettings: NetworkSettings? = preferences.0?.get(NetworkSettings.self)
         let stateSyncDebugSettings: StateSyncDebugSettings = preferences.1?.get(StateSyncDebugSettings.self) ?? StateSyncDebugSettings.defaultSettings
-        let networkEngineSettings: NetworkEngineSettings = sharedData.entries[SharedDataKeys.networkEngineSettings]?.get(NetworkEngineSettings.self) ?? NetworkEngineSettings.defaultSettings
         let leanSyncCoreSettings: LeanSyncCoreSettings = sharedData.entries[SharedDataKeys.leanSyncCoreSettings]?.get(LeanSyncCoreSettings.self) ?? LeanSyncCoreSettings.defaultSettings
         let provedHistoryIndexSettings: ProvedHistoryIndexSettings = sharedData.entries[SharedDataKeys.provedHistoryIndexSettings]?.get(ProvedHistoryIndexSettings.self) ?? ProvedHistoryIndexSettings.defaultSettings
         let provedHistoryWritesSettings: ProvedHistoryWritesSettings = sharedData.entries[SharedDataKeys.provedHistoryWritesSettings]?.get(ProvedHistoryWritesSettings.self) ?? ProvedHistoryWritesSettings.defaultSettings
@@ -3367,12 +3328,7 @@ public func debugController(sharedContext: SharedAccountContext, context: Accoun
             })
         }
         
-        var useBetaFeatures: Bool = false
-        if let context {
-            useBetaFeatures = context.account.network.useBetaFeatures
-        }
-        
-        let entries = debugControllerEntries(context: context, sharedContext: sharedContext, presentationData: presentationData, loggingSettings: loggingSettings, mediaInputSettings: mediaInputSettings, experimentalSettings: experimentalSettings, networkSettings: networkSettings, networkEngineSettings: networkEngineSettings, hasLegacyAppData: hasLegacyAppData, useBetaFeatures: useBetaFeatures, stateSyncDebugSettings: stateSyncDebugSettings, leanSyncCoreSettings: leanSyncCoreSettings, provedHistoryIndexSettings: provedHistoryIndexSettings, provedHistoryWritesSettings: provedHistoryWritesSettings, dictationAudio: dictationAudio, simulatesSimFreeze: simulatesSimFreeze, simulatedSimRole: simulatedSimRole, simBindingDebug: simBindingDebug, simulatesSpeedLimit: simulatesSpeedLimit)
+        let entries = debugControllerEntries(context: context, sharedContext: sharedContext, presentationData: presentationData, loggingSettings: loggingSettings, mediaInputSettings: mediaInputSettings, experimentalSettings: experimentalSettings, networkSettings: networkSettings, hasLegacyAppData: hasLegacyAppData, stateSyncDebugSettings: stateSyncDebugSettings, leanSyncCoreSettings: leanSyncCoreSettings, provedHistoryIndexSettings: provedHistoryIndexSettings, provedHistoryWritesSettings: provedHistoryWritesSettings, dictationAudio: dictationAudio, simulatesSimFreeze: simulatesSimFreeze, simulatedSimRole: simulatedSimRole, simBindingDebug: simBindingDebug, simulatesSpeedLimit: simulatesSpeedLimit)
 
         return FormScreenContent(
             presentationData: presentationData,

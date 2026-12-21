@@ -1,7 +1,7 @@
 import Foundation
 import Postbox
 import SwiftSignalKit
-import MtProtoKit
+import NetworkPrimitives
 internal import TelegramApi
 
 /// The feed whose ads `feed.getSponsoredMessages` gives: For you's with `for_you`, Added's without (layer 236).

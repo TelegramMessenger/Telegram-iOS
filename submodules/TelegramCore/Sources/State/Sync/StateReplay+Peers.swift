@@ -2,7 +2,7 @@ import Foundation
 import Postbox
 import SwiftSignalKit
 internal import TelegramApi
-import MtProtoKit
+import NetworkPrimitives
 import EncryptionProvider
 
 /// Peers and their cached data: merged chats and users, peer updates, presences, auto-delete timers and wallpapers.

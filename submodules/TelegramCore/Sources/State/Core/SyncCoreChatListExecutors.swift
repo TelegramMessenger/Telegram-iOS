@@ -2,7 +2,7 @@ import Foundation
 import Postbox
 import SwiftSignalKit
 internal import TelegramApi
-import MtProtoKit
+import NetworkPrimitives
 
 // The chat-list machine's executors on the core path (M4 Task 6, `docs/state-sync.md`, "The core path"): a hole's page
 // (`fetchChatListAttempt`, each request once: the machine retries), and its commit, guarded by its hole in the write's

@@ -2,7 +2,7 @@ import Foundation
 import Postbox
 import SwiftSignalKit
 internal import TelegramApi
-import MtProtoKit
+import NetworkPrimitives
 
 extension AccountStateManager.Impl {
     /// Runs a batch of pushed update groups: builds its final state against the stored state and replays it unless the

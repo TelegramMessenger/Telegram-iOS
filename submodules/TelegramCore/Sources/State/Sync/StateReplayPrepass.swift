@@ -2,7 +2,7 @@ import Foundation
 import Postbox
 import SwiftSignalKit
 internal import TelegramApi
-import MtProtoKit
+import NetworkPrimitives
 import EncryptionProvider
 
 /// What `replayFinalState` reads, and writes, before it applies any operation of a final state (`prepare`), in this

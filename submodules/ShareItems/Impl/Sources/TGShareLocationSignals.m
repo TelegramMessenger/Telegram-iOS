@@ -1,6 +1,6 @@
 #import <ShareItemsImpl/TGShareLocationSignals.h>
 
-#import <MtProtoKit/MtProtoKit.h>
+#import <SSignalKit/SSignalKit.h>
 
 NSString *const TGShareAppleMapsHost = @"maps.apple.com";
 NSString *const TGShareAppleMapsPath = @"/maps";
@@ -29,6 +29,21 @@ NSString *const TGShareGoogleMapsHost = @"google.com";
 NSString *const TGShareGoogleMapsSearchPath = @"maps/search";
 NSString *const TGShareGoogleMapsPlacePath = @"maps/place";
 NSString *const TGShareGoogleProvider = @"google";
+
+static SSignal *locationData(NSURL *url) {
+    return [[SSignal alloc] initWithGenerator:^id<SDisposable>(SSubscriber *subscriber) {
+        NSURLSessionDataTask *task = [NSURLSession.sharedSession dataTaskWithURL:url completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
+            if (error || !data) {
+                [subscriber putError:error];
+            } else {
+                [subscriber putNext:data];
+                [subscriber putCompletion];
+            }
+        }];
+        [task resume];
+        return [[SBlockDisposable alloc] initWithBlock:^{ [task cancel]; }];
+    }];
+}
 
 @implementation TGShareLocationResult
 
@@ -147,17 +162,17 @@ NSArray * TGQueryStringComponentsFromKeyAndArrayValue(NSString *key, NSArray *va
 
 @implementation TGShareLocationSignals
 
-+ (MTSignal *)locationMessageContentForURL:(NSURL *)url
++ (SSignal *)locationMessageContentForURL:(NSURL *)url
 {
     if ([self isAppleMapsURL:url])
         return [self _appleMapsLocationContentForURL:url];
     else if ([self isFoursquareURL:url])
         return [self _foursquareLocationForURL:url];
 
-    return [MTSignal single:nil];
+    return [SSignal single:nil];
 }
 
-+ (MTSignal *)_appleMapsLocationContentForURL:(NSURL *)url
++ (SSignal *)_appleMapsLocationContentForURL:(NSURL *)url
 {
     NSURLComponents *urlComponents = [NSURLComponents componentsWithURL:url resolvingAgainstBaseURL:false];
     NSArray *queryItems = urlComponents.queryItems;
@@ -188,19 +203,19 @@ NSArray * TGQueryStringComponentsFromKeyAndArrayValue(NSString *key, NSArray *va
     }
     
     if (latLon == nil)
-        return [MTSignal fail:nil];
+        return [SSignal fail:nil];
     
     NSArray *coordComponents = [latLon componentsSeparatedByString:@","];
     if (coordComponents.count != 2)
-        return [MTSignal fail:nil];
+        return [SSignal fail:nil];
     
     double latitude = [coordComponents.firstObject floatValue];
     double longitude = [coordComponents.lastObject floatValue];
     
-    return [MTSignal single:[[TGShareLocationResult alloc] initWithLatitude:latitude longitude:longitude title:name address:address provider:TGShareAppleMapsProvider venueId:venueId venueType:@""]];
+    return [SSignal single:[[TGShareLocationResult alloc] initWithLatitude:latitude longitude:longitude title:name address:address provider:TGShareAppleMapsProvider venueId:venueId venueType:@""]];
 }
 
-+ (MTSignal *)_foursquareLocationForURL:(NSURL *)url
++ (SSignal *)_foursquareLocationForURL:(NSURL *)url
 {
     NSArray *pathComponents = url.pathComponents;
     NSString *venueId = nil;
@@ -214,13 +229,12 @@ NSArray * TGQueryStringComponentsFromKeyAndArrayValue(NSString *key, NSArray *va
     }
     
     if (venueId == nil)
-        return [MTSignal fail:nil];
+        return [SSignal fail:nil];
     
     NSString *urlString = [NSString stringWithFormat:@"%@?%@", [TGShareFoursquareVenueEndpointUrl stringByAppendingPathComponent:venueId], TGQueryStringFromParametersWithEncoding([self _defaultParametersForFoursquare], NSUTF8StringEncoding)];
     
-    return [[MTHttpRequestOperation dataForHttpUrl:[NSURL URLWithString:urlString]] mapToSignal:^id(MTHttpResponse *response)
+    return [locationData([NSURL URLWithString:urlString]) mapToSignal:^id(NSData *data)
     {
-        NSData *data = response.data;
         
         id json = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
         
@@ -249,32 +263,31 @@ NSArray * TGQueryStringComponentsFromKeyAndArrayValue(NSString *key, NSArray *va
         double longitude = [location[@"lng"] doubleValue];
         
         if (name.length == 0)
-            return [MTSignal fail:nil];
+            return [SSignal fail:nil];
         
-        return [MTSignal single:[[TGShareLocationResult alloc] initWithLatitude:latitude longitude:longitude title:name address:address provider:TGShareFoursquareProvider venueId:venueId venueType:@""]];
+        return [SSignal single:[[TGShareLocationResult alloc] initWithLatitude:latitude longitude:longitude title:name address:address provider:TGShareFoursquareProvider venueId:venueId venueType:@""]];
     }];
 }
 
-+ (MTSignal *)_googleMapsLocationForURL:(NSURL *)url
++ (SSignal *)_googleMapsLocationForURL:(NSURL *)url
 {
     NSString *shortenerUrl = [NSString stringWithFormat:@"%@?fields=longUrl,status&shortUrl=%@&key=%@", TGShareGoogleShortenerEndpointUrl, TGURLEncodedStringFromStringWithEncoding(url.absoluteString, NSUTF8StringEncoding), TGShareGoogleAPIKey];
     
-    MTSignal *shortenerSignal = [[MTHttpRequestOperation dataForHttpUrl:[NSURL URLWithString:shortenerUrl]] mapToSignal:^MTSignal *(MTHttpResponse *response)
+    SSignal *shortenerSignal = [locationData([NSURL URLWithString:shortenerUrl]) mapToSignal:^SSignal *(NSData *data)
         {
-        NSData *data = response.data;
         
         id json = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
         if (![json respondsToSelector:@selector(objectForKey:)])
-            return [MTSignal fail:nil];
+            return [SSignal fail:nil];
         
         NSString *status = json[@"status"];
         if (![status isEqualToString:@"OK"])
-            return [MTSignal fail:nil];
+            return [SSignal fail:nil];
         
-        return [MTSignal single:[NSURL URLWithString:json[@"longUrl"]]];
+        return [SSignal single:[NSURL URLWithString:json[@"longUrl"]]];
     }];
     
-    MTSignal *(^processLongUrl)(NSURL *) = ^MTSignal *(NSURL *longUrl)
+    SSignal *(^processLongUrl)(NSURL *) = ^SSignal *(NSURL *longUrl)
     {
         NSArray *pathComponents = longUrl.pathComponents;
         
@@ -290,7 +303,7 @@ NSArray * TGQueryStringComponentsFromKeyAndArrayValue(NSString *key, NSArray *va
             }
             else if ([component isEqualToString:@"place"])
             {
-                return [MTSignal fail:nil];
+                return [SSignal fail:nil];
             }
             else if (isSearch && [component containsString:@","])
             {
@@ -305,15 +318,15 @@ NSArray * TGQueryStringComponentsFromKeyAndArrayValue(NSString *key, NSArray *va
         }
         
         if (fabs(latitude) < DBL_EPSILON && fabs(longitude) < DBL_EPSILON)
-            return [MTSignal fail:nil];
+            return [SSignal fail:nil];
         
-        return [MTSignal single:[[TGShareLocationResult alloc] initWithLatitude:latitude longitude:longitude title:nil address:nil provider:nil venueId:nil venueType:nil]];
+        return [SSignal single:[[TGShareLocationResult alloc] initWithLatitude:latitude longitude:longitude title:nil address:nil provider:nil venueId:nil venueType:nil]];
     };
     
-    MTSignal *signal = nil;
+    SSignal *signal = nil;
     if ([self _isShortGoogleMapsURL:url])
     {
-        signal = [shortenerSignal mapToSignal:^MTSignal *(NSURL *longUrl)
+        signal = [shortenerSignal mapToSignal:^SSignal *(NSURL *longUrl)
         {
             return processLongUrl(longUrl);
         }];
@@ -323,9 +336,9 @@ NSArray * TGQueryStringComponentsFromKeyAndArrayValue(NSString *key, NSArray *va
         signal = processLongUrl(url);
     }
     
-    return [signal catch:^MTSignal *(id error)
+    return [signal catch:^SSignal *(id error)
     {
-        return [MTSignal single:url.absoluteString];
+        return [SSignal single:url.absoluteString];
     }];
 }
 

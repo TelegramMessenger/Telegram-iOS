@@ -113,7 +113,7 @@ final class RustEngineMappingTests: XCTestCase {
         XCTAssertEqual(RustEngineParseFailurePolicy.retryDelay, 2.0)
     }
 
-    func testMissingKeyActionMatchesMtProtoKit() {
+    func testMissingKeyActionUsesStoredKeyPolicy() {
         XCTAssertEqual(rustEngineMissingKeyAction(isCdn: true, requiresForeignAuthToken: false, selectorIsEphemeral: false), .dropAndRequire(isCdn: true))
         XCTAssertEqual(rustEngineMissingKeyAction(isCdn: false, requiresForeignAuthToken: true, selectorIsEphemeral: true), .removeTokenDropAndRequire)
         XCTAssertEqual(rustEngineMissingKeyAction(isCdn: false, requiresForeignAuthToken: true, selectorIsEphemeral: false), .removeTokenDropAndRequire)
@@ -205,7 +205,7 @@ final class RustEngineMappingTests: XCTestCase {
     }
 
     func testZeroSecondFloodWaitIsRetryable() {
-        // MtProtoKit retries every FLOOD_WAIT_X / FLOOD_PREMIUM_WAIT_X the request's gate accepts,
+        // legacy transport retries every FLOOD_WAIT_X / FLOOD_PREMIUM_WAIT_X the request's gate accepts,
         // X = 0 included. The engine delegates FLOOD_WAIT_0 with 0 seconds and the flood text.
         XCTAssertTrue(rustEngineRetryDecisionIsRetryable(code: 420, floodWaitText: rustEngineOptionalText("FLOOD_WAIT_0")))
         XCTAssertTrue(rustEngineRetryDecisionIsRetryable(code: 420, floodWaitText: rustEngineOptionalText("FLOOD_PREMIUM_WAIT_0")))
@@ -221,7 +221,7 @@ final class RustEngineMappingTests: XCTestCase {
     }
 
     func testMainSessionAuthorizationRequiredLogsOut() {
-        // A main-session 401 must reach Network.loggedOut, as with MtProtoKit: a session terminated
+        // A main-session 401 must reach Network.loggedOut, as with legacy transport: a session terminated
         // from another device has to drop the account. Routing it through MTContext.checkIfLoggedOut
         // instead never logged out, because that probe completes on the session's own stored
         // temporary key without contacting the server.
@@ -269,7 +269,7 @@ final class RustEngineMappingTests: XCTestCase {
         XCTAssertFalse(rustEngineOffersTemporaryKey(stored: kept, permanentKeyId: nil, now: 9_000, minimumLifetime: 300))
         XCTAssertFalse(rustEngineOffersTemporaryKey(stored: kept, permanentKeyId: 7, now: 9_800, minimumLifetime: 300))
         let legacy = RustEngineTemporaryKeyInfo(keyId: 1, validUntil: 10_000, boundTo: nil)
-        XCTAssertTrue(rustEngineOffersTemporaryKey(stored: legacy, permanentKeyId: 7, now: 9_000, minimumLifetime: 300), "MtProtoKit's keys carry no binding")
+        XCTAssertTrue(rustEngineOffersTemporaryKey(stored: legacy, permanentKeyId: 7, now: 9_000, minimumLifetime: 300), "legacy transport's keys carry no binding")
         let permanent = RustEngineTemporaryKeyInfo(keyId: 1, validUntil: Int32.max, boundTo: nil)
         XCTAssertFalse(rustEngineOffersTemporaryKey(stored: permanent, permanentKeyId: 7, now: 9_000, minimumLifetime: 300))
     }
@@ -325,68 +325,6 @@ final class RustEngineMappingTests: XCTestCase {
         XCTAssertFalse(rustEngineNetworkRouterCounts(RustEngineNetworkRouter(interface: "ppp0", address: "10.0.0.1")))
         XCTAssertFalse(rustEngineNetworkRouterCounts(RustEngineNetworkRouter(interface: "pdp_ip0", address: "10.64.0.1")))
         XCTAssertFalse(rustEngineNetworkRouterCounts(RustEngineNetworkRouter(interface: "en0", address: "")))
-    }
-
-    func testEngineThreadsAreToldApartByName() {
-        XCTAssertTrue(rustEngineOwnsThread(named: "mtproto-main"))
-        XCTAssertTrue(rustEngineOwnsThread(named: "mtproto-worker-3"))
-        XCTAssertTrue(rustEngineOwnsThread(named: "mtproto-resolver"))
-        XCTAssertFalse(rustEngineOwnsThread(named: ""))
-        XCTAssertFalse(rustEngineOwnsThread(named: "main"))
-        XCTAssertFalse(rustEngineOwnsThread(named: "com.apple.NSURLSession-work"))
-        XCTAssertFalse(rustEngineOwnsThread(named: "MTProto"))
-    }
-
-    private static let bridgeQueueLabels: Set<String> = [
-        "org.telegram.MTProtoRust.streams",
-        "org.telegram.MTProtoRust.carrier",
-        "org.telegram.MTProtoRust.session",
-        "org.telegram.MTProtoRust.network",
-    ]
-
-    func testBridgeQueuesAreToldApartByLabel() {
-        for label in RustEngineMappingTests.bridgeQueueLabels {
-            XCTAssertTrue(rustEngineOwnsQueue(label: label), label)
-        }
-        XCTAssertFalse(rustEngineOwnsQueue(label: ""))
-        XCTAssertFalse(rustEngineOwnsQueue(label: "com.apple.main-thread"))
-        XCTAssertFalse(rustEngineOwnsQueue(label: "com.apple.root.default-qos"))
-        XCTAssertFalse(rustEngineOwnsQueue(label: "org.telegram.Telegram.trace"))
-        XCTAssertFalse(rustEngineOwnsQueue(label: "org.telegram.MTProtoRust"))
-        XCTAssertFalse(rustEngineOwnsQueue(label: "org.telegram.MTProtoRustX.session"))
-        XCTAssertFalse(rustEngineOwnsQueue(label: "mtproto-main"))
-    }
-
-    /// Pins the labels the bridge really creates its queues with: every queue made anywhere under
-    /// `Sources/MTProtoRustEngine` has a literal label, the labels are these four, and each is recognized.
-    func testEveryBridgeQueueIsRecognized() throws {
-        let sources = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .appendingPathComponent("Sources/MTProtoRustEngine")
-        let enumerator = try XCTUnwrap(FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil))
-        let files = enumerator.compactMap { $0 as? URL }.filter { $0.pathExtension == "swift" }
-        XCTAssertGreaterThan(files.count, 5)
-        let creation = try NSRegularExpression(pattern: #"\b(?:DispatchQueue|Queue)\(|dispatch_queue_create\("#)
-        let labelled = try NSRegularExpression(pattern: #"\b(?:DispatchQueue\(label|Queue\(name): "([^"\\]*)"[,)]"#)
-        var creations: [String] = []
-        var labels: [String] = []
-        for file in files {
-            let text = try String(contentsOf: file, encoding: .utf8)
-            let range = NSRange(text.startIndex..., in: text)
-            for match in creation.matches(in: text, range: range) {
-                creations.append("\(file.lastPathComponent) at \(match.range.location)")
-            }
-            for match in labelled.matches(in: text, range: range) {
-                labels.append(String(text[Range(match.range(at: 1), in: text)!]))
-            }
-        }
-        XCTAssertEqual(labels.count, creations.count, "every bridge queue needs a literal label: \(creations)")
-        XCTAssertEqual(Set(labels), RustEngineMappingTests.bridgeQueueLabels)
-        for label in labels {
-            XCTAssertTrue(rustEngineOwnsQueue(label: label), label)
-        }
     }
 
     func testCreatedKeysAreToldApartByTheirFlags() {

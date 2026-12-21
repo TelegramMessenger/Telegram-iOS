@@ -1,7 +1,7 @@
 import Foundation
 import SwiftSignalKit
 internal import TelegramApi
-import MtProtoKit
+import NetworkPrimitives
 
 /// A server error about a new bot's username, from `bots.checkUsername` or `bots.createBot`.
 ///

@@ -1,7 +1,7 @@
 import Foundation
 import Postbox
 import SwiftSignalKit
-import MtProtoKit
+import NetworkPrimitives
 
 public struct ActiveSessionsContextState: Equatable {
     public var isLoadingMore: Bool

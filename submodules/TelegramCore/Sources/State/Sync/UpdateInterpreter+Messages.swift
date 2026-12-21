@@ -2,7 +2,7 @@ import Foundation
 import Postbox
 import SwiftSignalKit
 internal import TelegramApi
-import MtProtoKit
+import NetworkPrimitives
 import EncryptionProvider
 
 /// Messages outside the channel pts sequence (common-box, ephemeral, secret, scheduled and quick-reply

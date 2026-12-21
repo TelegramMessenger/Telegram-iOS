@@ -2,7 +2,7 @@ import Foundation
 import Postbox
 import SwiftSignalKit
 internal import TelegramApi
-import MtProtoKit
+import NetworkPrimitives
 
 /// Which poller a getDifference attempt serves (state-sync spec 3.3). `AccountStateManager.Impl`'s
 /// `fetchAndApplyDifference(policy:)` runs one attempt for either and comes to one `DifferenceOutcome`; what follows

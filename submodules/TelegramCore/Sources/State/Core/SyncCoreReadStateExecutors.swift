@@ -2,7 +2,7 @@ import Foundation
 import Postbox
 import SwiftSignalKit
 internal import TelegramApi
-import MtProtoKit
+import NetworkPrimitives
 
 // The read state's machine's executors on the core path (M6a, `docs/state-sync.md`, "The core path"). A slot is a chat
 // (Postbox's synchronize-read-state table: a push of the local read state, or a validation) or a thread of one (a forum

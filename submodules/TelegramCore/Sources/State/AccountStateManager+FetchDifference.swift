@@ -2,7 +2,7 @@ import Foundation
 import Postbox
 import SwiftSignalKit
 internal import TelegramApi
-import MtProtoKit
+import NetworkPrimitives
 
 extension AccountStateManager.Impl {
     /// Runs the poll at the head of the queue: one getDifference attempt of the running poll cycle, carrying the events

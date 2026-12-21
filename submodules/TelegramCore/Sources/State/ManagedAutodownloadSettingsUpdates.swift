@@ -2,7 +2,7 @@ import Foundation
 import Postbox
 import SwiftSignalKit
 internal import TelegramApi
-import MtProtoKit
+import NetworkPrimitives
 
 
 /// One refresh of the auto-download presets (launch sync time, Part 4b): `account.getAutoDownloadSettings`, stored in the

@@ -1,19 +1,10 @@
 # Rust MTProto engine on iOS
 
-The Rust MTProto engine (`third-party/mtproto-engine`, Swift wrapper `submodules/MTProtoRustEngine`) is linked into
-every iOS build and selected at runtime; it is the default since 2026-11-24 (`NetworkEngineSettings.defaultSettings`, as
-on macOS), so an install without a stored choice runs it. Debug Settings ▸ `Rust MTProto [Restart App]`
-writes `networkEngineSettings` (applies at the next launch; off stores MtProtoKit); the `Engine:` row under it shows what the account actually
-runs, because the factory still declines (extensions, DC address overrides) and the `mtproto_engine_rust_disabled` app
-config forces MtProtoKit.
-
-A network without a fetched app config of its own (a login, `UnauthorizedAccount`; a fresh account) follows the
-accountManager shared entry `NetworkEngineState` instead: after every successful `help.getAppConfig` each production
-account records its own value there (`true` and `false`, per account, OR-ed). A removed or logged-out account's value
-stops counting once a live account has a value for the build; until then it stays, so a login after the last logout
-still honours a `true`. Networks get it only through `networkEngineInputs(transaction:)`, so none can start without it.
-The entry also holds a local crash-loop fallback (two engine crashes within 24 h turn Rust off for 24 h), fed only by
-the app through `recordRustEngineCrash` before accounts start. Each part counts only for the build that wrote it.
+The only transport is `third-party/mtproto-engine`. Applications and extensions supply
+`RustNetworkEngineFactory` when creating a network. TelegramCore's Swift `MTContext` owns the datacenter
+address book, clock offset, keys, salts and authorization tokens. `Primitives` preserves the Objective-C archive
+classes, proxy model and portable crypto. Keep the keyed archive class names and selector layout stable.
+Run `NetworkPersistenceTests` after changing the storage layer.
 Wrapper internals and open items: `third-party/mtproto-engine/docs/swift-integration.md`.
 
 Load-bearing, and none of it shows up as a build error:
@@ -32,25 +23,19 @@ Load-bearing, and none of it shows up as a build error:
   `CARGO_BAZEL_REPIN=1` also re-resolves the wallet's loosely pinned crates.
 - `third-party/mtproto-engine/.gitignore` ignores `/build/`, not `/build`: on a case-insensitive file system the bare
   pattern also ignores the Bazel `BUILD` file, which then exists only locally.
-- A main-session `401` on the Rust engine logs out, exactly as MtProtoKit does
+- A main-session `401` logs out
   (`rustEngineAuthorizationRequiredAction`), except `SIM_BIND_REQUIRED`, a frozen session (SIM binding), which is an
-  ordinary error in both engines (`submodules/TelegramCore/Sources/Network/CLAUDE.md`, "A frozen session"). **Never gate it on `MTContext.checkIfLoggedOut`**: the `401` is already
+  ordinary error (`submodules/TelegramCore/Sources/Network/CLAUDE.md`, "A frozen session"). **Never gate it on `MTContext.checkIfLoggedOut`**: the `401` is already
   the server's verdict, while the probe is a key exchange and bind that can only say less. The probe must contact the
   server: its auth action carries `replacesExistingKey` and `probedPermanentKey`, so it always makes a fresh temporary
   key, binds it to the probed permanent key, never stores it and gives up without a verdict after 120 s. Without them
   it completes on the stored `EphemeralMain` key (the main session's own, or a stale copy of an expired engine key) and
-  never logs anyone out. MtProtoKit's own action logs out on the bind's `ENCRYPTED_MESSAGE_INVALID`: it is
-  MtProtoKit's answer to a `-404` on a session under the permanent key.
+  never logs anyone out.
 - **Refused binds alone never log out.** A server refuses fresh temporary keys for a while for other reasons too, and a
   logout wipes local data. The engine's `PermanentKeyInvalid` on the home datacenter (`handlePermanentKeyInvalid`) is
   made of refused binds only:
-  - While MtProtoKit runs the context's key actions (no `RustEngineActions` installed, for example a session still
-    draining after a switch to MtProtoKit), it starts nothing and the session keeps binding, because MtProtoKit's probe
-    would decide on one refused bind.
-  - While the engine's actions run them, it starts `checkIfLoggedOut` on the engine's action. The gate and the check's
-    factory read happen in one block on MTContext's queue (`rustEngineStartLogoutCheck`), which needs MTContext to have
-    the active engine's own factories, and `activate`/`deactivate` write the factories only on that queue, so a check
-    it starts never gets MtProtoKit's action, nor a replaced engine's.
+  - The registry starts a check only with the active context's Rust factories. Factory installation,
+    removal and the decision to start a probe are serialized on the context queue.
     The engine's check logs out only when all of these hold (`rustEnginePermanentKeyUnknownDenial`):
     - the context registry has the engine's report and a session's refused bind, watched for 10 s;
     - the server has shown no sign of knowing the key in this context within the last day (an answer, an update or an
@@ -61,24 +46,10 @@ Load-bearing, and none of it shows up as a build error:
     Any answer to that call, an error included, keeps the account, and no answer gives no verdict.
 
   A false logout is the worst outcome there is: never loosen any of these.
-- **While Rust carries a network, `MTContext`'s permanent keys, its logout check and its authorization transfers run on
-  the engine** (`RustEngineActions`, through MtProtoKit's public `MTExternalActions.h` factories), so over HTTP or
-  Telegram Web where TCP is blocked. Installed by `NetworkEngine.activate()` (once in `initializedNetwork`, and by
-  `SwitchingNetworkEngine` on every live switch, which deactivates the old engine first), never in extensions.
-  `MTContext` stays the one coordinator and the only writer: a permanent key is stored through
-  `-[MTDatacenterAuthAction completeWithAuthKey:…]`, whose compare-and-set keeps a key that appeared meanwhile; a
-  transfer never resends exported bytes after a failure (one fresh export instead) and writes the token only if the
-  destination's permanent key is still the one the import ran under. `deactivate()` (a switch to MtProtoKit) ends the
-  actions still running on the engine, so MtProtoKit takes their datacenters over after MTContext's backoff (1 s after
-  a first failure, at most 60 s). `UnauthorizedAccount` prefetches permanent keys only on Rust, and before login a
-  confirmed unknown home key is replaced (`Network.permanentKeyUnknown`) instead of logging out. Details:
-  `docs/swift-integration.md` §9b in the engine.
-- **On iOS the engine changes only through the Debug switch.** Live switching (`SwitchingNetworkEngine`: the live
-  `mtproto_engine_rust_disabled` kill switch and the live WEB-proxy moves) is macOS only (`#if os(macOS)` in
-  `initializedNetwork` and `Account`), for Telegram-Mac. On iOS no wrapper exists,
-  `Network.switchEngine`/`disableRustEngine` have nothing to act on, and the network runs the engine resolved at
-  launch directly, so with the switch off it is exactly a build without the factory. Even on macOS the wrapper exists
-  only while Rust is in play.
+- `RustEngineActions` makes permanent keys and transfers authorization over the same engine as normal requests.
+  The context keeps a permanent key that appeared while the action ran. A failed transfer exports fresh bytes
+  on retry and checks that the destination key still matches before writing the token. Before login a confirmed
+  unknown home key is replaced through `Network.permanentKeyUnknown`.
 - **`MTEventKindUpdatesReset` names the requests a session change leaves pending** (`MTUpdatesResetPending`, the
   engine ids as little-endian `u64`s in the payload; `RpcEvent::UpdatesReset { pending }`): for `ServerSessionReset`
   and `LocalSessionReset`, every request the RPC client still holds, binds excluded (they are not in its table); none

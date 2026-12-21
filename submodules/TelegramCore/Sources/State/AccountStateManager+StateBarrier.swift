@@ -2,7 +2,7 @@ import Foundation
 import Postbox
 import SwiftSignalKit
 internal import TelegramApi
-import MtProtoKit
+import NetworkPrimitives
 
 extension AccountStateManager.Impl {
     /// Runs a `pollStateUpdateCompletion` barrier. While other operations are queued, it moves itself to the end of the

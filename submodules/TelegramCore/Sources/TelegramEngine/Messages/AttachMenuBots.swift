@@ -2,7 +2,7 @@ import Foundation
 internal import TelegramApi
 import Postbox
 import SwiftSignalKit
-import MtProtoKit
+import NetworkPrimitives
 
 public final class AttachMenuBots: Equatable, Codable {
     public final class Bot: Equatable, Codable {

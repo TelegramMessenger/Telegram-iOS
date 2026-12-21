@@ -1,7 +1,7 @@
 import Foundation
 import XCTest
 import SwiftSignalKit
-import MtProtoKit
+import NetworkPrimitives
 import TelegramApi
 @testable import TelegramCore
 
@@ -84,7 +84,7 @@ final class FirstLaunchBatchTests: StateSyncTestCase {
         XCTAssertNotNil(folders)
     }
 
-    /// Simulator A with MtProtoKit: a transport restart sent all three again under new message ids, each page chained to the
+    /// Simulator A with legacy transport: a transport restart sent all three again under new message ids, each page chained to the
     /// state's new send. The server ran each page after the state that answered.
     func testABatchSentAgainWholeIsUsed() {
         self.scriptBatch()

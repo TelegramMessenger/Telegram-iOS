@@ -1,7 +1,7 @@
 import Foundation
 import Postbox
 import SwiftSignalKit
-import MtProtoKit
+import NetworkPrimitives
 internal import TelegramApi
 
 /// Fills a hole of the key (`fillMessageCounterHole(postbox:network:accountPeerId:key:limit:)`), for the UI's jump to

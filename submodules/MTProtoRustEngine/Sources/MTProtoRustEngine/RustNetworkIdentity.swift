@@ -1,5 +1,5 @@
 import Foundation
-import MtProtoKit
+import NetworkPrimitives
 import MTProtoRustEngineMapping
 #if os(macOS)
 import SystemConfiguration

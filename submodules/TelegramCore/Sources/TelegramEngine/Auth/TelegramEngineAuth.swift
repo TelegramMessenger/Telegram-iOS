@@ -1,7 +1,7 @@
 import SwiftSignalKit
 import Postbox
 internal import TelegramApi
-import MtProtoKit
+import NetworkPrimitives
 
 public enum TelegramEngineAuthorizationState {
     case unauthorized(UnauthorizedAccountState)

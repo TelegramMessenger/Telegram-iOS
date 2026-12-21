@@ -105,9 +105,6 @@ func leanSyncCoreSettings(transaction: AccountManagerModifier<TelegramAccountMan
     return transaction.getSharedData(SharedDataKeys.leanSyncCoreSettings)?.get(LeanSyncCoreSettings.self)
 }
 
-/// `ios_lean_sync_core`: true, a non-zero number, "1", "true" and "yes" are on; anything else (absent, false, 0, null,
-/// another string, an array or object) is off. It turns a path on, so it fails closed, unlike a kill switch such as
-/// `mtproto_engine_rust_disabled`, whose unknown values disable.
 func leanSyncCoreKeyEnabled(appConfiguration: AppConfiguration) -> Bool {
     guard let data = appConfiguration.data, let value = data["ios_lean_sync_core"] else {
         return false

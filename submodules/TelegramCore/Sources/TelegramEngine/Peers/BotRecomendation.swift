@@ -2,7 +2,7 @@ import Foundation
 import Postbox
 import SwiftSignalKit
 internal import TelegramApi
-import MtProtoKit
+import NetworkPrimitives
 
 final class CachedRecommendedBots: Codable {
     public let peerIds: [EnginePeer.Id]

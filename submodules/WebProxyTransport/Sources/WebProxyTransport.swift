@@ -1,5 +1,4 @@
 import Foundation
-import MtProtoKit
 import SwiftSignalKit
 
 public enum WebProxyCarrierStatus: Equatable {
@@ -12,7 +11,6 @@ public enum WebProxyCarrierStatus: Equatable {
 public protocol WebProxyCarrier: AnyObject {
     func apply(configuration: WebProxyConfiguration?)
     func setViewHost(_ host: WebProxyCarrierViewHost?)
-    func makeConnectionInterface(delegate: MTTcpConnectionInterfaceDelegate, delegateQueue: DispatchQueue) -> MTTcpConnectionInterface
     var statusSignal: Signal<WebProxyCarrierStatus, NoError> { get }
 }
 
@@ -136,10 +134,6 @@ public final class WebProxyTransport: WebProxyCarrier {
         }
     }
 
-    public func makeConnectionInterface(delegate: MTTcpConnectionInterfaceDelegate, delegateQueue: DispatchQueue) -> MTTcpConnectionInterface {
-        return WebProxyConnectionInterface(transport: self, delegate: delegate, delegateQueue: delegateQueue)
-    }
-
     /// A stream for a host that frames and paces the bytes itself (the Rust MTProto engine): it gets
     /// them as they arrive, on `queue`, and gives receive credit back with `WebProxyRawStream.consumed`
     /// once it took them; `sent` reports bytes handed to the carrier. It opens with the carrier, or
@@ -212,23 +206,6 @@ public final class WebProxyTransport: WebProxyCarrier {
         }
     }
 
-    fileprivate func read(_ connection: WebProxyConnectionInterface, length: Int, timeout: TimeInterval, tag: Int) {
-        self.queue.async {
-            guard let streamId = connection.streamId,
-                  let stream = self.streams[streamId],
-                  stream.connection === connection else { return }
-            let consumed = connection.enqueueRead(length: length, tag: tag)
-            self.incomingBytes = max(0, self.incomingBytes - consumed)
-            self.grantWindow(streamId: streamId, consumed: consumed)
-            if timeout >= 0.0, connection.hasPendingRead(tag: tag) {
-                self.queue.asyncAfter(deadline: .now() + timeout) {
-                    guard connection.hasPendingRead(tag: tag),
-                          connection.streamId == streamId else { return }
-                    self.closeStream(streamId, sendClose: true, error: WebProxyTransportError.timeout)
-                }
-            }
-        }
-    }
 
     fileprivate func close(_ connection: WebProxyStreamEndpoint) {
         self.queue.async {
@@ -548,7 +525,7 @@ public final class WebProxyTransport: WebProxyCarrier {
     }
 }
 
-/// One end of a carrier stream: the MtProtoKit connection interface, or a raw stream.
+/// One end of a carrier stream: the legacy transport connection interface, or a raw stream.
 fileprivate protocol WebProxyStreamEndpoint: AnyObject {
     var streamId: UInt32? { get }
     var bufferedIncomingBytes: Int { get }
@@ -649,120 +626,4 @@ public enum WebProxyTransportError: Error {
     case queueLimitExceeded
     case flowControlViolation
     case timeout
-}
-
-public final class WebProxyConnectionInterface: NSObject, MTTcpConnectionInterface, WebProxyStreamEndpoint {
-    private struct ReadRequest {
-        let length: Int
-        let tag: Int
-    }
-
-    private weak var delegate: MTTcpConnectionInterfaceDelegate?
-    private let delegateQueue: DispatchQueue
-    private unowned let transport: WebProxyTransport
-    fileprivate var streamId: UInt32?
-    fileprivate var bufferedIncomingBytes: Int { self.incoming.count }
-    fileprivate var paced: Bool { false }
-    private var incoming = Data()
-    private var reads: [ReadRequest] = []
-    private var closed = false
-
-    fileprivate init(transport: WebProxyTransport, delegate: MTTcpConnectionInterfaceDelegate, delegateQueue: DispatchQueue) {
-        self.transport = transport
-        self.delegate = delegate
-        self.delegateQueue = delegateQueue
-    }
-
-    /// Marks this as the WEB carrier so `MTTcpConnection` can pair it with
-    /// `MTSocksProxySettings.webProxy`. `connect(toHost:onPort:...)` below ignores both,
-    /// which is exactly why a connection with a real address to reach must not get one.
-    @objc public func isWebProxyCarrier() -> Bool {
-        return true
-    }
-
-    public func setGetLogPrefix(_ getLogPrefix: (() -> String)?) {
-    }
-
-    public func setUsageCalculationInfo(_ usageCalculationInfo: MTNetworkUsageCalculationInfo?) {
-    }
-
-    public func connect(toHost inHost: String, onPort port: UInt16, viaInterface inInterface: String?, withTimeout timeout: TimeInterval, error errPtr: NSErrorPointer) -> Bool {
-        self.transport.open(self, timeout: timeout)
-        return true
-    }
-
-    public func write(_ data: Data) {
-        self.transport.write(self, data: data)
-    }
-
-    public func readData(toLength length: UInt, withTimeout timeout: TimeInterval, tag: Int) {
-        guard length <= UInt(Int.max) else { return }
-        self.transport.read(self, length: Int(length), timeout: timeout, tag: tag)
-    }
-
-    public func disconnect() {
-        self.transport.close(self)
-    }
-
-    public func resetDelegate() {
-        self.delegate = nil
-    }
-
-    fileprivate func assign(streamId: UInt32) {
-        self.streamId = streamId
-    }
-
-    fileprivate func transportDidSend(_ count: Int) {
-    }
-
-    fileprivate func transportDidOpen() {
-        guard !self.closed else { return }
-        let delegate = self.delegate
-        self.delegateQueue.async { [weak delegate] in
-            delegate?.connectionInterfaceDidConnect()
-        }
-    }
-
-    fileprivate func enqueueIncoming(_ data: Data) -> Int {
-        guard !self.closed else { return 0 }
-        self.incoming.append(data)
-        return self.drainReads()
-    }
-
-    fileprivate func enqueueRead(length: Int, tag: Int) -> Int {
-        guard !self.closed, length > 0 else { return 0 }
-        self.reads.append(ReadRequest(length: length, tag: tag))
-        return self.drainReads()
-    }
-
-    fileprivate func hasPendingRead(tag: Int) -> Bool {
-        return self.reads.contains(where: { $0.tag == tag })
-    }
-
-    private func drainReads() -> Int {
-        var consumed = 0
-        while let request = self.reads.first, self.incoming.count >= request.length {
-            self.reads.removeFirst()
-            let data = self.incoming.prefix(request.length)
-            self.incoming.removeFirst(request.length)
-            consumed += request.length
-            let delegate = self.delegate
-            self.delegateQueue.async { [weak delegate] in
-                delegate?.connectionInterfaceDidReadPartialData(ofLength: UInt(request.length), tag: request.tag)
-                delegate?.connectionInterfaceDidRead(Data(data), withTag: request.tag, networkType: 0)
-            }
-        }
-        return consumed
-    }
-
-    fileprivate func transportDidClose(error: Error?) {
-        guard !self.closed else { return }
-        self.closed = true
-        self.incoming.removeAll()
-        self.reads.removeAll()
-        let delegate = self.delegate
-        self.delegateQueue.async { [weak delegate] in
-            delegate?.connectionInterfaceDidDisconnectWithError(error)
-        }
-    }
 }

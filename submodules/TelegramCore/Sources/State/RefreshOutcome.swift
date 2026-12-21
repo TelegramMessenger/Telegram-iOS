@@ -1,5 +1,5 @@
 import Foundation
-import MtProtoKit
+import NetworkPrimitives
 import SwiftSignalKit
 
 /// One refresh of a pull sync (launch sync time, Part 4): `answered` (stored; `nextMillis` is the wait until the next

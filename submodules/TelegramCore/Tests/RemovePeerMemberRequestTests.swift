@@ -1,7 +1,7 @@
 import XCTest
 import Postbox
 import SwiftSignalKit
-import MtProtoKit
+import NetworkPrimitives
 import TelegramApi
 @testable import TelegramCore
 

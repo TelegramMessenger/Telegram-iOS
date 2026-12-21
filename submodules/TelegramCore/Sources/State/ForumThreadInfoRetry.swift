@@ -2,7 +2,7 @@ import Foundation
 import Postbox
 import SwiftSignalKit
 internal import TelegramApi
-import MtProtoKit
+import NetworkPrimitives
 
 // Forum topics and monoforum dialogs stored without their info because the request for it (`getForumTopicsByID`,
 // `getSavedDialogsByID`) failed, in a push, a history fill or a chat-list page (`resolveForumThreads`). Postbox lists a

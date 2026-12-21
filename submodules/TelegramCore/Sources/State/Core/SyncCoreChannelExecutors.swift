@@ -2,7 +2,7 @@ import Foundation
 import Postbox
 import SwiftSignalKit
 internal import TelegramApi
-import MtProtoKit
+import NetworkPrimitives
 
 // The channel machine's executors on the core path (M3 Task 6, `docs/state-sync.md`, "The core path"): each performs
 // one effect of the channel machine (`SyncCore/Channels/`) and feeds its answer back to the host, on the queue. A

@@ -1,5 +1,5 @@
 import Foundation
-import MtProtoKit
+import NetworkPrimitives
 internal import TelegramApi
 
 private let apiPrefix: String = {

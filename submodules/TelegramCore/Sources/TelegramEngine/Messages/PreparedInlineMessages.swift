@@ -2,7 +2,7 @@ import Foundation
 import Postbox
 import SwiftSignalKit
 internal import TelegramApi
-import MtProtoKit
+import NetworkPrimitives
 
 public struct PreparedInlineMessage: Equatable {
     public let botId: EnginePeer.Id

@@ -1,7 +1,7 @@
 import Foundation
 import Postbox
 import SwiftSignalKit
-import MtProtoKit
+import NetworkPrimitives
 internal import TelegramApi
 
 /// The unread counters' executors, shared by both sync paths (unread counters plan 3, Task 8): a confirmation of chat

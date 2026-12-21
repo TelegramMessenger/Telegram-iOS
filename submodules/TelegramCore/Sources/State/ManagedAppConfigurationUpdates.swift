@@ -2,7 +2,7 @@ import Foundation
 import Postbox
 import SwiftSignalKit
 internal import TelegramApi
-import MtProtoKit
+import NetworkPrimitives
 
 /// `confirmed` gets the stored configuration once the server confirmed it is current (a new one was
 /// stored, or the stored one is not modified).

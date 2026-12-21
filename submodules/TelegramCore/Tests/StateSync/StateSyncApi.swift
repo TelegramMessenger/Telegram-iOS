@@ -1,5 +1,5 @@
 import Foundation
-import MtProtoKit
+import NetworkPrimitives
 import TelegramApi
 @testable import TelegramCore
 

@@ -4,7 +4,6 @@ import AsyncDisplayKit
 import Display
 import TelegramCore
 import SwiftSignalKit
-import MtProtoKit
 import MessageUI
 import CoreTelephony
 import TelegramPresentationData

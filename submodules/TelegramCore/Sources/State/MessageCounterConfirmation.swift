@@ -1,7 +1,7 @@
 import Foundation
 import Postbox
 import SwiftSignalKit
-import MtProtoKit
+import NetworkPrimitives
 internal import TelegramApi
 
 /// Confirms the counter keys on screen (the spec's "Confirmation of what is on screen"). A key that comes on screen, in

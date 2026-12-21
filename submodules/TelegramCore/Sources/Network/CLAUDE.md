@@ -1,6 +1,6 @@
 # TelegramCore/Sources/Network — agent notes
 
-The Rust MTProto engine (engine selection, `RustEngineActions`, and the gates a logout must pass) is
+The Rust MTProto engine (`RustEngineActions`, and the gates a logout must pass) is
 `submodules/MTProtoRustEngine/CLAUDE.md`: read it before touching the engine, permanent-key or logout paths here.
 
 ## A removed account's network (`NetworkRequestGate`)
@@ -18,7 +18,7 @@ The Rust MTProto engine (engine selection, `RustEngineActions`, and the gates a 
 - **New request paths go through the gate too** (`requestGate.add(request, to: service)`), never straight to a
   `NetworkEngineRequestService`.
 - **Nothing above an engine keeps its disposable once the request is answered.** An engine's disposable may hold the
-  request (MtProtoKit's does, through its pending request), and the request's completion holds whoever waits for it:
+  request, and the request's completion holds whoever waits for it:
   kept after the answer, the two hold each other for good. The gate's entry did until #296, and every answered request
   stayed in memory with its payload, so an upload over 1 GB had the app killed for memory. The entry hands the
   disposable over when it is claimed (`Entry.claim`). Tests: `NetworkRequestGateReleaseTests`.
@@ -27,8 +27,7 @@ The Rust MTProto engine (engine selection, `RustEngineActions`, and the gates a 
 
 India's SIM binding (design: `docs/superpowers/specs/2026-12-07-sim-binding-design.md`) lets the server freeze a
 session until the account's SIM binding is renewed: it then answers every call but twenty-one with
-`401 SIM_BIND_REQUIRED`. **That 401 is not a lost authorization**: both engines deliver it as an ordinary error (MtProtoKit's
-`MTRequestMessageService`, the Rust engine's `rpc::is_sim_bind_required` and `rustEngineAuthorizationRequiredAction`),
+`401 SIM_BIND_REQUIRED`. The engine delivers this as an ordinary error through `rpc::is_sim_bind_required` and `rustEngineAuthorizationRequiredAction`,
 never a logout, a token transfer or a temporary key reset. Keep it so whenever a 401 path changes.
 
 - **The gate holds** (`NetworkRequestGate`, in every process). A request answered `SIM_BIND_REQUIRED` is not
@@ -64,7 +63,7 @@ never a logout, a token transfer or a temporary key reset. Keep it so whenever a
   releases or starts a hold: only a fresh one releases.
 - **The server revised layer 239 in place on 2026-12-19** (`account.simBindState#61636c5`: `limited`, `prompt`,
   `next_check`, `last_seq`; `account.confirmSimBind#5a552844`). A build on the earlier definition cannot parse a state:
-  the answer becomes a `TL_PARSING_ERROR` that MtProtoKit sends again for good, and a pushed state is dropped, so a
+  the answer becomes a `TL_PARSING_ERROR`, and a pushed state is dropped, so a
   frozen session is never released. A change to these constructors must be in the schema before the server sends it.
   The new fields are read and saved (`SimBindState`, `SavedSimBindState`, whose fields of the revision are optional so
   that a state saved before it still reads).
@@ -204,7 +203,7 @@ never a logout, a token transfer or a temporary key reset. Keep it so whenever a
 ## Network telemetry (`NetworkTelemetry`)
 
 TelegramCore records every request of an account's network above the engine (`RecordingNetworkEngine.swift`), so
-MtProtoKit and the Rust engine are measured by the same code: per-method counts, retries, failures and latency buckets
+the same telemetry covers per-method counts, retries, failures and latency buckets
 for a server-driven A/B, and a `NetworkFailureRecord` for every failed, abandoned, dropped, slow or stalled request with
 the context to reproduce it (connection timeline, latency p50/p90, estimated requests in flight, retries). Records
 persist in `<account>/network-telemetry/` and are reported through `help.saveAppLog` (`network_telemetry_summary` /
@@ -244,13 +243,12 @@ None of this shows up as a build error:
   every engine.
 - **A session reset says which requests stay valid** (`NetworkEngineUpdateSink.networkSessionDidReset(valid:)`,
   `NetworkSessionResetValidRequests`, then `UpdateGroup.reset(valid)`). A reset is reported for every server
-  `new_session_created`, every client-side session change (MtProtoKit `mtProtoDidChangeSession`, Rust
+  `new_session_created`, every client-side session change (Rust
   `LocalSessionReset`), `updatesTooLong` and Rust's lost updates; only the first two list ids. An id is listed only for
   a request still pending in the engine when it reads the change (no answer received; sent or not): the new session
   answers it, since it accepted it, the engine sends it again, or it has not gone out yet. A request whose answer the
   engine received is never listed; one the caller made but the engine does not hold yet is not either (one extra poll,
-  never a missed one). MtProtoKit reads `MTRequestMessageService.pendingRequestMetadata` from its update sink service,
-  which `MTProto` calls before the request service; the Rust engine names its pending requests in `UpdatesReset`'s
+  never a missed one). The engine names its pending requests in `UpdatesReset`'s
   payload (`submodules/MTProtoRustEngine/CLAUDE.md`). The state manager's use (a reset its running getDifference will
   answer starts no second poll): `docs/state-sync.md`, "The core path". The ids cost ~4 ns per request at `-O`.
 
@@ -262,11 +260,8 @@ None of this shows up as a build error:
   once: the request that swaps it at its start (`request(…, asLaunchLead: true)`; `requestDifference` on both paths, the old
   path's fresh-login `getState`, a first launch's batch for all four of its requests) carries
   `NetworkEngineRequestOptions.isLaunchLead`. The Rust engine holds everything else on that connection until the
-  lead's first answer (its gate and proof: `submodules/MTProtoRustEngine/CLAUDE.md`); MtProtoKit ignores both.
+  lead's first answer (its gate and proof: `submodules/MTProtoRustEngine/CLAUDE.md`).
 - **Every `NetworkEngineSession` implements `awaitLaunchLead`** (a requirement with no default): wrappers forward it.
-  The switching wrapper (macOS) also calls it on a replacement session while a lead it carried is outstanding (added,
-  neither completed nor cancelled: `NetworkEngineRequest.launchLeadEnded`), so a switch mid-launch keeps the lead
-  first, and one after its answer holds nothing back (`NetworkEngineDrainTests`).
 
 ## The launch request counter
 
@@ -295,7 +290,7 @@ the flag nothing of it is on the request path, so it needs none of the three-way
 ## Premium speed limit toasts (`NetworkSpeedLimitedEventState`)
 
 - **The server throttles a media part of an account without Premium with `420 FLOOD_PREMIUM_WAIT_<seconds>`**, which
-  both engines read into the error context; the request's error policy reports it to its `onFloodWaitError` whatever the
+  the engine reads into the error context; the request's error policy reports it to its `onFloodWaitError` whatever the
   seconds, `_0` too (`networkRequestErrorPolicy`). Uploads (`MultipartUpload`) and downloads of a message's media
   (`FetchV2`, `MultipartFetch`) turn it into `networkSpeedLimitedEvents`.
 - **One period per direction**, an hour unless the app config's `upload_premium_speedup_notify_period` says otherwise,

@@ -1,51 +1,11 @@
 import XCTest
 import SwiftSignalKit
-import MtProtoKit
+import NetworkPrimitives
 import EncryptionProvider
 import MTProtoEngineFFI
 @testable import TelegramCore
 @testable import MTProtoRustEngine
 import MTProtoRustEngineMapping
-
-/// Counts the TCP connections MtProtoKit opens for a context: every `MTTcpConnection` asks the context's
-/// factory first. The counter says it is a WEB proxy carrier, so for an ordinary address MtProtoKit then
-/// opens its own socket as usual.
-final class MtProtoKitTcpCounter: NSObject, MTTcpConnectionInterface {
-    static func install(on context: MTContext) -> Atomic<Int> {
-        let count = Atomic<Int>(value: 0)
-        context.makeTcpConnectionInterface = { _, _ in
-            let _ = count.modify { $0 + 1 }
-            return MtProtoKitTcpCounter()
-        }
-        return count
-    }
-
-    func setGetLogPrefix(_ getLogPrefix: (() -> String)?) {
-    }
-
-    func setUsageCalculationInfo(_ usageCalculationInfo: MTNetworkUsageCalculationInfo?) {
-    }
-
-    func connect(toHost inHost: String, onPort port: UInt16, viaInterface inInterface: String?, withTimeout timeout: TimeInterval, error errPtr: NSErrorPointer) -> Bool {
-        return false
-    }
-
-    func write(_ data: Data) {
-    }
-
-    func readData(toLength length: UInt, withTimeout timeout: TimeInterval, tag: Int) {
-    }
-
-    func disconnect() {
-    }
-
-    func resetDelegate() {
-    }
-
-    func isWebProxyCarrier() -> Bool {
-        return true
-    }
-}
 
 /// D1, D3 and D8 of the B2 batch: with the Rust engine active, MTContext's permanent keys, its logout check
 /// and its authorization transfers go over the engine, so over HTTP or Telegram Web when TCP is blocked.
@@ -115,13 +75,12 @@ extension RustEngineEndToEndTests {
     // MARK: D1 — permanent keys over the engine
 
     /// R3-A: a fresh login on a network where TCP to Telegram gets no answer and plain HTTP works. The
-    /// engine makes the permanent key over HTTP, MtProtoKit opens no connection, and the first call is done
+    /// engine makes the permanent key over HTTP, legacy transport opens no connection, and the first call is done
     /// within seconds.
     func testR3A_AFreshLoginCompletesOverHttpWhenTcpIsBlocked() {
         let datacenterId = RustEngineEndToEndTests.datacenterId
         self.server.setTcpBlackhole(true)
         let context = self.pfsContext(permanentKey: false)
-        let tcp = MtProtoKitTcpCounter.install(on: context)
         let engine = self.pfsEngine(context)
         engine.activate()
         defer { engine.deactivate() }
@@ -137,7 +96,6 @@ extension RustEngineEndToEndTests {
         let stats = self.server.stats()
         XCTAssertEqual(self.permanentHandshakes(stats), [datacenterId], "one permanent key, made by the engine")
         XCTAssertGreaterThan(self.server.httpRequests(), 0)
-        XCTAssertEqual(tcp.with { $0 }, 0, "MtProtoKit opened no TCP connection")
     }
 
     /// The same with TCP and plain HTTP dead: the key is made over Telegram Web's WebSocket.
@@ -154,7 +112,6 @@ extension RustEngineEndToEndTests {
         let address = MTDatacenterAddress(ip: blackhole.host, port: blackhole.port, preferForMedia: false, restrictToTcp: false, cdn: false, preferForProxy: false, secret: nil)
         context.updateAddressSetForDatacenter(withId: datacenterId, addressSet: MTDatacenterAddressSet(addressList: [address]), forceUpdateSchemes: true)
         MTContext.contextQueue().dispatch(onQueue: {}, synchronous: true)
-        let tcp = MtProtoKitTcpCounter.install(on: context)
         let engine = self.pfsEngine(context)
         engine.activate()
         defer { engine.deactivate() }
@@ -167,10 +124,9 @@ extension RustEngineEndToEndTests {
         XCTAssertNotNil(context.authInfoForDatacenter(withId: datacenterId, selector: .persistent))
         XCTAssertEqual(self.permanentHandshakes(self.server.stats()), [datacenterId])
         XCTAssertGreaterThan((self.server.webFrontStats()["websockets"] as? NSNumber)?.intValue ?? 0, 0)
-        XCTAssertEqual(tcp.with { $0 }, 0)
     }
 
-    /// A test-environment key carries the +10000 offset in its handshake, as MtProtoKit's.
+    /// A test-environment key carries the +10000 offset in its handshake, as legacy transport's.
     func testAKeyForTheTestEnvironmentCarriesTheTestOffset() {
         let datacenterId = RustEngineEndToEndTests.datacenterId
         let context = self.makeContext(useTempAuthKeys: true, isTestingEnvironment: true)
@@ -200,25 +156,25 @@ extension RustEngineEndToEndTests {
         XCTAssertEqual(context.authInfoForDatacenter(withId: datacenterId, selector: .persistent)?.authKeyId, existing.authKeyId)
     }
 
-    /// MtProtoKit's own action finishing first or last for the same datacenter: whichever key reached the
+    /// legacy transport's own action finishing first or last for the same datacenter: whichever key reached the
     /// context first stays.
     func testOfTwoMakersTheFirstKeyStaysInEitherOrder() {
         let datacenterId = RustEngineEndToEndTests.datacenterId
-        for mtProtoKitFirst in [true, false] {
+        for competingFirst in [true, false] {
             let context = self.pfsContext(permanentKey: false)
             let actions = RustEngineActions(runtime: RustEngineRuntime.shared!, context: context, serverPublicKeys: [self.server.publicKeyPem], httpPort: 0)
             actions.install()
-            let mtProtoKitKey = RustEngineEndToEndTests.randomKey()
-            let mtProtoKitKeyId = self.authInfo(key: mtProtoKitKey).authKeyId
-            let finishMtProtoKit = {
-                let action = MTDatacenterAuthAction(authKeyInfoSelector: .persistent, isCdn: false, skipBind: false, completion: { _, _ in })!
+            let competingKey = RustEngineEndToEndTests.randomKey()
+            let competingKeyId = self.authInfo(key: competingKey).authKeyId
+            let finishCompeting = {
+                let action = MTDatacenterAuthAction(completion: { _, _ in })
                 action.attach(to: context, datacenterId: datacenterId)
                 let now = Int64(Date().timeIntervalSince1970)
-                action.complete(with: MTDatacenterAuthKey(authKey: mtProtoKitKey, authKeyId: mtProtoKitKeyId, validUntilTimestamp: Int32.max, notBound: false), timestamp: now << 32, serverSalt: 1)
+                action.complete(with: MTDatacenterAuthKey(authKey: competingKey, authKeyId: competingKeyId, validUntilTimestamp: Int32.max, notBound: false), timestamp: now << 32, serverSalt: 1)
                 MTContext.contextQueue().dispatch(onQueue: {}, synchronous: true)
             }
-            if mtProtoKitFirst {
-                finishMtProtoKit()
+            if competingFirst {
+                finishCompeting()
             }
             let handshakes = self.permanentHandshakes(self.server.stats()).count
             let action = RustDatacenterAuthAction(actions: actions, selector: .persistent, isCdn: false, skipBind: false, completion: { _, _ in })
@@ -228,59 +184,16 @@ extension RustEngineEndToEndTests {
             Thread.sleep(forTimeInterval: 0.3)
             MTContext.contextQueue().dispatch(onQueue: {}, synchronous: true)
             let rustKeyId = context.authInfoForDatacenter(withId: datacenterId, selector: .persistent)?.authKeyId
-            if !mtProtoKitFirst {
+            if !competingFirst {
                 XCTAssertNotNil(rustKeyId)
-                XCTAssertNotEqual(rustKeyId, mtProtoKitKeyId)
-                finishMtProtoKit()
-                XCTAssertEqual(context.authInfoForDatacenter(withId: datacenterId, selector: .persistent)?.authKeyId, rustKeyId, "MtProtoKit's later key is dropped")
+                XCTAssertNotEqual(rustKeyId, competingKeyId)
+                finishCompeting()
+                XCTAssertEqual(context.authInfoForDatacenter(withId: datacenterId, selector: .persistent)?.authKeyId, rustKeyId, "legacy transport's later key is dropped")
             } else {
-                XCTAssertEqual(rustKeyId, mtProtoKitKeyId, "the engine's later key is dropped")
+                XCTAssertEqual(rustKeyId, competingKeyId, "the engine's later key is dropped")
             }
             actions.uninstall()
         }
-    }
-
-    /// The kill switch moves an account whose permanent key the engine made to MtProtoKit: MtProtoKit
-    /// makes its own temporary key, binds it to that key and the calls go on.
-    func testMtProtoKitTakesOverAKeyTheEngineMade() throws {
-        guard let encryptionProvider = LibCryptoEncryptionProvider() else {
-            throw XCTSkip("MtProtoKit's key exchange needs libcrypto: install OpenSSL 3 or set MTPROTO_TEST_LIBCRYPTO")
-        }
-        let datacenterId = RustEngineEndToEndTests.datacenterId
-        let context = self.makeContext(useTempAuthKeys: true, encryptionProvider: encryptionProvider)
-        self.setAddress(of: context, preferForMedia: false)
-        context.updatePublicKeysForDatacenter(withId: datacenterId, publicKeys: [["key": self.server.publicKeyPem]])
-        let rust = self.pfsEngine(context)
-        rust.activate()
-        let switching = SwitchingNetworkEngine(engine: rust)
-        let session = switching.makeSession(datacenterId: datacenterId, role: .main, usageCalculationInfo: nil, delegate: nil)
-        session.setPaused(false)
-        defer { session.stop() }
-        guard self.completes(tag: 82, on: session), let engineKey = context.authInfoForDatacenter(withId: datacenterId, selector: .persistent) else {
-            XCTFail("the engine made no key")
-            return
-        }
-        XCTAssertTrue(switching.switchEngine(to: .mtProtoKit, drainTimeout: 0.0, makeEngine: { MtProtoKitEngine(context: context) }))
-        MTContext.contextQueue().dispatch(onQueue: {}, synchronous: true)
-        XCTAssertNil(context.value(forKey: "authActionFactory"), "MtProtoKit makes keys again")
-        let factory: @convention(block) (MTDatacenterAuthInfoSelector, Bool, Bool, @escaping (MTDatacenterAuthAction?, Bool) -> Void) -> MTDatacenterAuthAction = { selector, _, skipBind, completion in
-            return MTDatacenterAuthAction(authKeyInfoSelector: selector, isCdn: true, skipBind: skipBind, completion: { action, success in
-                completion(action, success)
-            })
-        }
-        context.setValue(factory, forKey: "authActionFactory")
-        XCTAssertTrue(self.completes(tag: 83, on: session), "MtProtoKit goes on under the temporary key the engine bound")
-        let binds = self.server.binds()
-        context.updateAuthInfoForDatacenter(withId: datacenterId, authInfo: nil, selector: .ephemeralMain)
-        MTContext.contextQueue().dispatch(onQueue: {}, synchronous: true)
-        let relaunched = MtProtoKitEngine(context: context).makeSession(datacenterId: datacenterId, role: .main, usageCalculationInfo: nil, delegate: nil)
-        relaunched.setPaused(false)
-        defer { relaunched.stop() }
-        XCTAssertTrue(self.completes(tag: 84, on: relaunched), "after a relaunch on MtProtoKit, without the engine's temporary key")
-        XCTAssertEqual(context.authInfoForDatacenter(withId: datacenterId, selector: .persistent)?.authKeyId, engineKey.authKeyId, "the engine's permanent key stays")
-        XCTAssertGreaterThan(self.server.binds(), binds, "MtProtoKit bound a temporary key of its own to it")
-        XCTAssertNotNil(context.authInfoForDatacenter(withId: datacenterId, selector: .ephemeralMain))
-        XCTAssertTrue(self.server.bindFailures().isEmpty, "\(self.server.bindFailures())")
     }
 
     // MARK: D8 — the logout check over the engine
@@ -322,7 +235,6 @@ extension RustEngineEndToEndTests {
             context.remove(listener)
             engine.deactivate()
         }
-        let tcp = MtProtoKitTcpCounter.install(on: context)
         let staleCopy = self.temporaryKeyCopy(boundTo: forgotten, validUntil: Int32(Date().timeIntervalSince1970) - 3600)
         context.updateAuthInfoForDatacenter(withId: datacenterId, authInfo: staleCopy, selector: .ephemeralMain)
         let session = engine.makeSession(datacenterId: datacenterId, role: .main, usageCalculationInfo: nil, delegate: nil)
@@ -338,7 +250,6 @@ extension RustEngineEndToEndTests {
         XCTAssertGreaterThanOrEqual(self.server.bindFailures().filter { $0 == "ENCRYPTED_MESSAGE_INVALID" }.count, 3, "two of the engine's binds and the check's")
         XCTAssertEqual(context.authInfoForDatacenter(withId: datacenterId, selector: .ephemeralMain)?.authKeyId, staleCopy.authKeyId, "the check stores nothing")
         XCTAssertNil(outcome.with { $0 })
-        XCTAssertEqual(tcp.with { $0 }, 0, "the check went over the engine")
     }
 
     /// The check's bind succeeds (the engine's report was wrong): nobody is logged out, nothing is stored.
@@ -639,32 +550,6 @@ extension RustEngineEndToEndTests {
         XCTAssertGreaterThan((self.server.webFrontStats()["websockets"] as? NSNumber)?.intValue ?? 0, 0)
     }
 
-    /// A switch to MtProtoKit (the kill switch) ends a key maker the engine cannot finish, so MtProtoKit
-    /// can make that key at once instead of waiting behind it until a restart.
-    func testSwitchingToMtProtoKitEndsAKeyMakerTheEngineCannotFinish() {
-        let datacenterId = RustEngineEndToEndTests.datacenterId
-        let context = self.pfsContext(permanentKey: false)
-        let engine = RustNetworkEngine(runtime: RustEngineRuntime.shared!, context: context, serverPublicKeys: MTDatacenterAuthDefaultPublicKeys(true), httpPort: 0)
-        engine.activate()
-        context.authInfoForDatacenter(withIdRequired: datacenterId, isCdn: false, selector: .persistent, allowUnboundEphemeralKeys: false)
-        Thread.sleep(forTimeInterval: 1.0)
-        XCTAssertTrue(self.server.handshakes().isEmpty, "the server's key is not one the engine was given")
-        engine.deactivate()
-        MTContext.contextQueue().dispatch(onQueue: {}, synchronous: true)
-        let created = Atomic<Int>(value: 0)
-        let factory: @convention(block) (MTDatacenterAuthInfoSelector, Bool, Bool, @escaping (MTDatacenterAuthAction?, Bool) -> Void) -> MTDatacenterAuthAction = { selector, isCdn, skipBind, completion in
-            let _ = created.modify { $0 + 1 }
-            return InertAuthAction(authKeyInfoSelector: selector, isCdn: isCdn, skipBind: skipBind, completion: { action, success in
-                completion(action, success)
-            })
-        }
-        context.setValue(factory, forKey: "authActionFactory")
-        XCTAssertTrue(self.wait(seconds: 10.0, until: {
-            context.authInfoForDatacenter(withIdRequired: datacenterId, isCdn: false, selector: .persistent, allowUnboundEphemeralKeys: false)
-            return created.with { $0 } > 0
-        }), "MtProtoKit's action takes the key over")
-    }
-
     /// A key maker that makes no key in time gives up; MTContext asks again with its backoff and makes a new
     /// one, instead of keeping one stuck action for ever.
     func testAKeyMakerThatMakesNoKeyGivesUpAndIsAskedAgain() {
@@ -739,7 +624,7 @@ extension RustEngineEndToEndTests {
 
     /// R3-B with TCP blocked, and first contact with the datacenter: the engine makes datacenter 4's
     /// permanent key, exports the authorization on datacenter 2 and imports it on 4, all over HTTP, and the
-    /// waiting worker's call goes out. MtProtoKit opens no connection.
+    /// waiting worker's call goes out. legacy transport opens no connection.
     func testR3B_AForeignWorkerGetsItsAuthorizationOverHttpWhenTcpIsBlocked() throws {
         try self.restartServer(["--api"])
         let master = RustEngineEndToEndTests.datacenterId
@@ -747,7 +632,6 @@ extension RustEngineEndToEndTests {
         self.server.setTcpBlackhole(true)
         let context = self.pfsContext(permanentKey: true)
         self.setForeignAddress(of: context, datacenterId: foreign)
-        let tcp = MtProtoKitTcpCounter.install(on: context)
         let engine = self.pfsEngine(context)
         engine.activate()
         defer { engine.deactivate() }
@@ -763,7 +647,6 @@ extension RustEngineEndToEndTests {
         XCTAssertEqual((api["imports"] as? NSNumber)?.intValue, 1)
         XCTAssertEqual(self.permanentHandshakes(self.server.foreignStats()), [foreign], "the engine made datacenter 4's key")
         XCTAssertNotNil(context.authInfoForDatacenter(withId: foreign, selector: .persistent))
-        XCTAssertEqual(tcp.with { $0 }, 0, "MtProtoKit opened no TCP connection")
     }
 
     /// The export goes through the account's running main session.
@@ -847,12 +730,6 @@ extension RustEngineEndToEndTests {
         let attempts = (api["refused_exports"] as? NSNumber)?.intValue ?? 0
         XCTAssertTrue((1 ... 5).contains(attempts), "\(attempts) export attempts in 10 s")
         XCTAssertNil(context.authTokenForDatacenter(withId: destination))
-    }
-}
-
-/// A key action that does nothing: it stands for MtProtoKit's own in tests that only count actions.
-final class InertAuthAction: MTDatacenterAuthAction {
-    override func execute(_ context: MTContext!, datacenterId: Int) {
     }
 }
 

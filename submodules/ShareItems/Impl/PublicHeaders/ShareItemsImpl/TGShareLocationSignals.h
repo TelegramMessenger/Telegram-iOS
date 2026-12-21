@@ -1,6 +1,6 @@
 #import <Foundation/Foundation.h>
 
-@class MTSignal;
+@class SSignal;
 
 @interface TGShareLocationResult : NSObject
 
@@ -18,7 +18,7 @@
 
 @interface TGShareLocationSignals : NSObject
 
-+ (MTSignal *)locationMessageContentForURL:(NSURL *)url;
++ (SSignal *)locationMessageContentForURL:(NSURL *)url;
 + (bool)isLocationURL:(NSURL *)url;
 
 @end

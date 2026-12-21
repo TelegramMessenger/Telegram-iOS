@@ -2,7 +2,7 @@ import Foundation
 import SwiftSignalKit
 import Postbox
 internal import TelegramApi
-import MtProtoKit
+import NetworkPrimitives
 
 public struct NotificationSoundSettings: Equatable {
     public private(set) var maxDuration: Int = 5

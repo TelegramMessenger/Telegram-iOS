@@ -1,7 +1,7 @@
 import Foundation
 import Postbox
 internal import TelegramApi
-import MtProtoKit
+import NetworkPrimitives
 import SwiftSignalKit
 
 func _internal_getBankCardInfo(account: Account, cardNumber: String) -> Signal<BankCardInfo?, NoError> {

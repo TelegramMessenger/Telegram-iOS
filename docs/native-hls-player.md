@@ -85,8 +85,7 @@ bytes still missing.
   level with a playlist.
 - A load is never issued again for receiving nothing, a segment's or an init's: it waits for the server. Only a
   failure (then a retry) or the abandon rule ends one early. MediaBox reports progress only as whole parts land
-  (FetchV2 on MtProtoKit: 128 KB parts, at most 6 in flight per file, 12 requests per datacenter shared by every
-  download), so a live load on a slow link can be silent for a long time.
+  through FetchV2, so a live load on a slow link can be silent for a long time.
 - The start waits for every level's playlist, or for word that it is not on disk.
   - The preload level's own playlist is waited for 5 s of connected time once another level's has arrived; then the
     start takes the nearest level with a playlist.

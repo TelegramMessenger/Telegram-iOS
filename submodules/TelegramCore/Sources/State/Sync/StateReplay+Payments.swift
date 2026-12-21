@@ -2,7 +2,7 @@ import Foundation
 import Postbox
 import SwiftSignalKit
 internal import TelegramApi
-import MtProtoKit
+import NetworkPrimitives
 import EncryptionProvider
 
 /// Stars and TON balances, the wallet, stars revenue, the paid-reaction default privacy, gift auctions and the emoji

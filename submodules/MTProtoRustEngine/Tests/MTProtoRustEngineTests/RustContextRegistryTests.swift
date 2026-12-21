@@ -1,6 +1,6 @@
 import XCTest
 import SwiftSignalKit
-import MtProtoKit
+import NetworkPrimitives
 @testable import TelegramCore
 @testable import MTProtoRustEngine
 import MTProtoRustEngineMapping
@@ -165,7 +165,7 @@ final class RustContextRegistryTests: XCTestCase {
     }
 
     /// The gate is decided on MTContext's queue, not when the report comes: a deactivation between the two
-    /// leaves no check, rather than one that would get MtProtoKit's action.
+    /// leaves no check, rather than one that would get legacy transport's action.
     func testAReportJustBeforeDeactivationStartsNoCheck() {
         let context = self.makeContext()
         let actions = self.installed(on: context)
@@ -179,7 +179,7 @@ final class RustContextRegistryTests: XCTestCase {
     }
 
     /// Between `install` naming the actions and their factory being set on MTContext's queue, the gate
-    /// starts no check: MTContext would make MtProtoKit's action for it.
+    /// starts no check: MTContext would make legacy transport's action for it.
     func testAReportBeforeTheFactoryIsSetStartsNoCheck() {
         let context = self.makeContext()
         let release = self.blockContextQueue()

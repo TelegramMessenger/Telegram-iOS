@@ -2,7 +2,7 @@ import Foundation
 import Postbox
 import SwiftSignalKit
 internal import TelegramApi
-import MtProtoKit
+import NetworkPrimitives
 
 /// The timing of polling shared message widgets' states (widget-sandbox v0.2; design §4 calls 3–4, upstream
 /// integration.md "Polling a shared widget's shared state"), pure: times are seconds of the caller's clock.

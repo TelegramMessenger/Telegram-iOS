@@ -2,7 +2,7 @@ import Foundation
 import Postbox
 internal import TelegramApi
 import SwiftSignalKit
-import MtProtoKit
+import NetworkPrimitives
 
 enum InternalStoryUpdate {
     case deleted(peerId: PeerId, id: Int32)

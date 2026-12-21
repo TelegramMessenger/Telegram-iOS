@@ -1,6 +1,5 @@
 import XCTest
 import WebKit
-import MtProtoKit
 @testable import WebProxyTransport
 
 final class WebProxyCarrierDelegateTests: XCTestCase {
@@ -47,23 +46,6 @@ final class WebProxyCarrierDelegateTests: XCTestCase {
         }
     }
 
-    /// `MTTcpConnection` finds the carrier through `respondsToSelector:`, so this binding
-    /// fails the same silent way as the delegates above: rename it in Swift and the ObjC
-    /// side simply stops recognising the carrier. It pairs the interface with
-    /// `MTSocksProxySettings.webProxy` - the carrier ignores the address it is handed, so a
-    /// connection with a real address to reach must never be given one, and a WEB proxy
-    /// connection must never fall back to a socket.
-    func testTheConnectionInterfaceIdentifiesItselfAsTheCarrier() {
-        XCTAssertTrue(WebProxyConnectionInterface.instancesRespond(to: Selector("isWebProxyCarrier")))
-        // Optional on the protocol, so the ObjC side reaches it through respondsToSelector:
-        // and a nil here is exactly the silent miss this guards against.
-        let interface = WebProxyTransport.shared.makeConnectionInterface(
-            delegate: NoopConnectionDelegate(),
-            delegateQueue: DispatchQueue(label: "test")
-        )
-        XCTAssertEqual(interface.isWebProxyCarrier?(), true)
-    }
-
     /// Normal system TLS validation, and nothing else answered. Driving the delegate
     /// directly needs a real carrier; the WebKit value types the other delegates take
     /// (`WKFrameInfo`, `WKNavigationAction`) trap when constructed outside WebKit, which is
@@ -100,13 +82,6 @@ final class WebProxyCarrierDelegateTests: XCTestCase {
             self.wait(for: [answered], timeout: 1.0)
         }
     }
-}
-
-private final class NoopConnectionDelegate: NSObject, MTTcpConnectionInterfaceDelegate {
-    func connectionInterfaceDidReadPartialData(ofLength partialLength: UInt, tag: Int) {}
-    func connectionInterfaceDidRead(_ rawData: Data, withTag tag: Int, networkType: Int32) {}
-    func connectionInterfaceDidConnect() {}
-    func connectionInterfaceDidDisconnectWithError(_ error: Error?) {}
 }
 
 private final class NoopChallengeSender: NSObject, URLAuthenticationChallengeSender {

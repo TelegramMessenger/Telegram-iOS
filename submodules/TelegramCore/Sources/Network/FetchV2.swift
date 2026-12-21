@@ -1,7 +1,7 @@
 import Foundation
 import Postbox
 import SwiftSignalKit
-import MtProtoKit
+import NetworkPrimitives
 import RangeSet
 internal import TelegramApi
 
@@ -353,21 +353,6 @@ private final class FetchImpl {
         }
     }
     
-    private final class ReuploadingToCdnState {
-        let cdnData: CdnData
-        let refreshToken: Data
-        var disposable: Disposable?
-        
-        init(cdnData: CdnData, refreshToken: Data) {
-            self.cdnData = cdnData
-            self.refreshToken = refreshToken
-        }
-        
-        deinit {
-            self.disposable?.dispose()
-        }
-    }
-    
     private final class RefreshingFileReferenceState {
         let fetchLocation: FetchLocation
         var disposable: Disposable?
@@ -385,7 +370,6 @@ private final class FetchImpl {
     
     private enum State {
         case fetching(FetchingState)
-        case reuploadingToCdn(ReuploadingToCdnState)
         case refreshingFileReference(RefreshingFileReferenceState)
         case failed
     }
@@ -432,7 +416,6 @@ private final class FetchImpl {
         
         private let defaultPartSize: Int64
         private let cdnPartSize: Int64
-        private let fastDownloads: Bool
         private let masterPendingParts: Int
         private let cdnPendingParts: Int
         private var cdnDisabled: Bool = false
@@ -502,15 +485,14 @@ private final class FetchImpl {
                 }
             }
             
-            self.fastDownloads = network.engineKind == .rust
             if isStory {
                 self.defaultPartSize = 512 * 1024
             } else {
                 self.defaultPartSize = 128 * 1024
             }
             self.cdnPartSize = 128 * 1024
-            self.masterPendingParts = self.fastDownloads ? fastDownloadMasterPendingParts : 6
-            self.cdnPendingParts = self.fastDownloads ? fastDownloadCdnPendingParts : 6
+            self.masterPendingParts = fastDownloadMasterPendingParts
+            self.cdnPendingParts = fastDownloadCdnPendingParts
             
             // The resource id tells concurrent downloads apart; an Api value prints only its constructor name.
             self.loggingIdentifier = resource.id.stringRepresentation
@@ -632,9 +614,7 @@ private final class FetchImpl {
                                     self.commitPendingReadyPart(state: state, partRange: pendingReadyPart.partRange, fetchRange: pendingReadyPart.fetchRange, data: pendingReadyPart.cleanData)
                                 } else {
                                     Logger.shared.log("FetchV2", "\(self.loggingIdentifier): unable to find \(pendingReadyPart.fetchRange) hash check failed")
-                                    if self.fastDownloads {
-                                        self.cdnVerificationFailures += 1
-                                    }
+                                    self.cdnVerificationFailures += 1
                                 }
                             }
                         }
@@ -644,7 +624,7 @@ private final class FetchImpl {
                     }
                 }
                 
-                if self.fastDownloads, self.cdnVerificationFailures >= maxCdnFailuresBeforeFallback, case let .cdn(cdnData) = state.fetchLocation {
+                if self.cdnVerificationFailures >= maxCdnFailuresBeforeFallback, case let .cdn(cdnData) = state.fetchLocation {
                     self.fallBackToMaster(sourceDatacenterId: cdnData.sourceDatacenterId, reason: "\(self.cdnVerificationFailures) parts failed hash verification")
                     self.update()
                     return
@@ -689,10 +669,7 @@ private final class FetchImpl {
                     excluded: excludedRanges
                 )
                 
-                var maxPendingParts = state.maxPendingParts
-                if self.fastDownloads {
-                    maxPendingParts = min(maxPendingParts, state.window)
-                }
+                var maxPendingParts = min(state.maxPendingParts, state.window)
                 if self.knownSize == nil && state.completedRanges.isEmpty {
                     maxPendingParts = 1
                 }
@@ -757,49 +734,6 @@ private final class FetchImpl {
                     if pendingHashRange.disposable == nil {
                         self.fetchHashRange(state: state, hashRange: pendingHashRange)
                     }
-                }
-            case let .reuploadingToCdn(state):
-                if state.disposable == nil {
-                    Logger.shared.log("FetchV2", "\(self.loggingIdentifier): refreshing CDN")
-                    
-                    let reuploadSignal = self.network.multiplexedRequestManager.request(
-                        to: .main(state.cdnData.sourceDatacenterId),
-                        consumerId: self.consumerId,
-                        resourceId: self.resource.id.stringRepresentation,
-                        data: Api.functions.upload.reuploadCdnFile(
-                            fileToken: Buffer(data: state.cdnData.fileToken),
-                            requestToken: Buffer(data: state.refreshToken)
-                        ),
-                        tag: nil,
-                        continueInBackground: self.continueInBackground,
-                        expectedResponseSize: nil
-                    )
-                    
-                    let cdnData = state.cdnData
-                    
-                    state.disposable = (reuploadSignal
-                    |> deliverOn(self.queue)).startStrict(next: { [weak self] result in
-                        guard let `self` = self else {
-                            return
-                        }
-                        self.state = .fetching(FetchImpl.FetchingState(
-                            fetchLocation: .cdn(cdnData),
-                            partSize: self.cdnPartSize,
-                            minPartSize: self.cdnPartSize,
-                            maxPartSize: self.cdnPartSize * 2,
-                            partAlignment: self.cdnPartSize,
-                            partDivision: 1 * 1024 * 1024,
-                            maxPendingParts: self.cdnPendingParts,
-                            decryptionState: nil
-                        ))
-                        self.update()
-                    }, error: { [weak self] error in
-                        guard let `self` = self else {
-                            return
-                        }
-                        self.state = .failed
-                        self.update()
-                    })
                 }
             case let .refreshingFileReference(state):
                 if state.disposable == nil {
@@ -949,11 +883,8 @@ private final class FetchImpl {
                         return .cdnRefresh(cdnData: cdnData, refreshToken: requestToken.makeData())
                     }
                 }
-                |> `catch` { [fastDownloads = self.fastDownloads] error -> Signal<FilePartResult, NoError> in
-                    if fastDownloads {
-                        return .single(.cdnFailure(sourceDatacenterId: cdnData.sourceDatacenterId, error: error.errorDescription ?? ""))
-                    }
-                    return .single(.failure)
+                |> `catch` { error -> Signal<FilePartResult, NoError> in
+                    return .single(.cdnFailure(sourceDatacenterId: cdnData.sourceDatacenterId, error: error.errorDescription ?? ""))
                 }
             case let .datacenter(sourceDatacenterId):
                 if let cloudResource = self.resource as? TelegramCloudMediaResource {
@@ -971,7 +902,7 @@ private final class FetchImpl {
                             consumerId: self.consumerId,
                             resourceId: self.resource.id.stringRepresentation,
                             data: Api.functions.upload.getFile(
-                                flags: self.fastDownloads && !self.cdnDisabled ? (1 << 1) : 0,
+                                flags: !self.cdnDisabled ? (1 << 1) : 0,
                                 location: inputLocation,
                                 offset: part.fetchRange.lowerBound,
                                 limit: Int32(requestedLength)),
@@ -1042,9 +973,7 @@ private final class FetchImpl {
                             self.fallBackToMaster(sourceDatacenterId: cdnData.sourceDatacenterId, reason: "\(data.count) of \(requestedLength) bytes at \(fetchRange.lowerBound), known size \(String(describing: self.knownSize))")
                             break
                         }
-                        if self.fastDownloads {
-                            self.adaptWindow(state: state, latency: CFAbsoluteTimeGetCurrent() - requestStarted, bytes: Int64(data.count))
-                        }
+                        self.adaptWindow(state: state, latency: CFAbsoluteTimeGetCurrent() - requestStarted, bytes: Int64(data.count))
                         if let verifyPartHashData {
                             Logger.shared.log("FetchV2", "\(self.loggingIdentifier): stashing data part \(partRange) (aligned as \(fetchRange)) for hash verification")
                             
@@ -1084,20 +1013,11 @@ private final class FetchImpl {
                             maxPendingParts: self.cdnPendingParts,
                             decryptionState: nil
                         )
-                        if self.fastDownloads {
-                            cdnState.completedRanges = state.completedRanges
-                        }
+                        cdnState.completedRanges = state.completedRanges
                         self.state = .fetching(cdnState)
                     case let .cdnRefresh(cdnData, refreshToken):
-                        if self.fastDownloads {
-                            if (self.cdnReuploadGenerations[cdnBlock] ?? 0) <= cdnReuploadGeneration {
-                                self.reuploadCdnPart(state: state, cdnData: cdnData, refreshToken: refreshToken, partRange: partRange)
-                            }
-                        } else {
-                            self.state = .reuploadingToCdn(ReuploadingToCdnState(
-                                cdnData: cdnData,
-                                refreshToken: refreshToken
-                            ))
+                        if (self.cdnReuploadGenerations[cdnBlock] ?? 0) <= cdnReuploadGeneration {
+                            self.reuploadCdnPart(state: state, cdnData: cdnData, refreshToken: refreshToken, partRange: partRange)
                         }
                     case let .cdnFailure(sourceDatacenterId, error):
                         if error == "CDN_REDIRECT_KEY_INVALID" && self.cdnDisabled {
@@ -1155,7 +1075,7 @@ private final class FetchImpl {
                         return
                     }
                     
-                    if self.fastDownloads, case let .cdn(cdnData) = state.fetchLocation {
+                    if case let .cdn(cdnData) = state.fetchLocation {
                         let filledRange = result.map { self.storeHashes($0, into: state) } ?? RangeSet<Int64>()
                         if let hashRange, let index = state.pendingHashRanges.firstIndex(where: { $0 === hashRange }) {
                             if filledRange.contains(hashRange.range.lowerBound) {

@@ -2,7 +2,6 @@ import Foundation
 import SwiftSignalKit
 import Postbox
 import TelegramCore
-import MtProtoKit
 import Display
 import AccountContext
 import Pdf
@@ -374,7 +373,7 @@ private func preparedShareItem(postbox: Postbox, network: Network, to peerId: Pe
     }
 }
 
-public func preparedShareItems(postbox: Postbox, network: Network, to peerId: PeerId, dataItems: [MTSignal]) -> Signal<PreparedShareItems, PreparedShareItemError> {
+public func preparedShareItems(postbox: Postbox, network: Network, to peerId: PeerId, dataItems: [SSignal]) -> Signal<PreparedShareItems, PreparedShareItemError> {
     var dataSignals: Signal<[String: Any], PreparedShareItemError> = .complete()
     for dataItem in dataItems {
         let wrappedSignal: Signal<[String: Any], NoError> = Signal { subscriber in

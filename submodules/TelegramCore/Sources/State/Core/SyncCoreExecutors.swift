@@ -2,7 +2,7 @@ import Foundation
 import Postbox
 import SwiftSignalKit
 internal import TelegramApi
-import MtProtoKit
+import NetworkPrimitives
 
 // The core path's executors (the M2a plan's decisions 4–8, `docs/state-sync.md`, "The core path"): each performs one
 // effect of the account machine with today's code and feeds its answer back to the host that asked, on the queue: the

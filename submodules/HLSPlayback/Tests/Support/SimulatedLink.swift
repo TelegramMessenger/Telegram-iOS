@@ -1,7 +1,7 @@
 import Foundation
 @testable import HLSPlayback
 
-// One network link for the playback lab, shaped like the app's download path (FetchV2 over MtProtoKit): a load's bytes
+// One network link for the playback lab, shaped like the app's download path (FetchV2 over legacy transport): a load's bytes
 // go out as parts of `partSize`, at most `partsInFlightPerLevel` per quality file and `partsInFlightTotal` in all (the
 // datacenter's request queue), issued first in, first out. A part issued at `s` lands at
 // `max(s + roundTrip, linkFreeAt) + 8 · bytes / bandwidth`: one round trip after it was sent, or once the link is done

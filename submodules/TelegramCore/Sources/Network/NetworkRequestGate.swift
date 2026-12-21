@@ -1,6 +1,6 @@
 import Foundation
 import SwiftSignalKit
-import MtProtoKit
+import NetworkPrimitives
 
 /// Every request a `Network` sends, its main session's and its workers' (`Download`), passes through its gate on the way to
 /// the engine. The gate closes once the account is gone (`Network.closeForRemovedAccount`): each request still pending is
@@ -185,7 +185,7 @@ final class NetworkRequestGate {
 
         /// `claimed` is true for the first of the engine's completion, the caller's cancellation and the gate's close,
         /// which also takes the engine's disposable: the entry lets go of it. That disposable holds the request the
-        /// engine was handed (MtProtoKit's through its pending request), whose completion holds this entry, so kept
+        /// engine was handed (legacy transport's through its pending request), whose completion holds this entry, so kept
         /// after the answer the two held each other for good, and the request's payload with them: every part of an
         /// upload, until a file over 1 GB had the app killed for memory (#296).
         func claim() -> (claimed: Bool, cancel: Disposable?) {

@@ -2,7 +2,7 @@ import Foundation
 import Postbox
 import SwiftSignalKit
 internal import TelegramApi
-import MtProtoKit
+import NetworkPrimitives
 
 private final class UnauthorizedUpdateMessageService: NSObject, NetworkEngineUpdateSink {
     let pipe: ValuePipe<[Api.Update]> = ValuePipe()

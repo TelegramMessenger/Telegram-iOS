@@ -1,7 +1,8 @@
+import TelegramCore
 import Foundation
 import ObjectiveC
 import SwiftSignalKit
-import MtProtoKit
+import NetworkPrimitives
 import MTProtoRustEngineMapping
 
 /// Seconds on a clock that never steps (`CLOCK_MONOTONIC_RAW`, ≈ 7 ns to read, as `CLOCK_UPTIME_RAW`):
@@ -16,7 +17,7 @@ func rustEngineMonotonicNow() -> Double {
 /// MTContext's queue: only while an engine's actions run the context's key actions (the registry names
 /// them and the factories set on that queue are theirs) is the report noted and `start` (MTContext's
 /// `checkIfLoggedOut`) called, in the same block, so the check reads that engine's factory, never
-/// MtProtoKit's, whose probe would decide on one refused bind, nor one deactivated before the gate
+/// legacy transport's, whose probe would decide on one refused bind, nor one deactivated before the gate
 /// decided (an engine deactivated on another thread while the block runs makes an action that ends at
 /// once, without a verdict). Otherwise refused binds are no verdict and nothing starts.
 func rustEngineStartLogoutCheck(context: MTContext, registry: RustContextRegistry, datacenterId: Int, keyId: Int64, reportedAt: Double, logPrefix: String, start: @escaping (MTContext, Int) -> Void = { context, datacenterId in
@@ -172,7 +173,7 @@ final class RustContextRegistry {
         return self.activeEngine === actions
     }
 
-    /// The engine whose key and transfer actions the context runs; nil while none is (MtProtoKit's own).
+    /// The engine whose key and transfer actions the context runs; nil while none is (legacy transport's own).
     func setActiveActions(_ actions: RustEngineActions?, replacing previous: RustEngineActions?) -> Bool {
         self.lock.lock()
         defer {

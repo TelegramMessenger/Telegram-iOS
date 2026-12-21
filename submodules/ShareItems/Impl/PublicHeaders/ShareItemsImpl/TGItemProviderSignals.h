@@ -1,10 +1,10 @@
 #import <Foundation/Foundation.h>
 
-@class MTSignal;
+@class SSignal;
 
 @interface TGItemProviderSignals : NSObject
 
-+ (NSArray<MTSignal *> *)itemSignalsForInputItems:(NSArray *)inputItems;
++ (NSArray<SSignal *> *)itemSignalsForInputItems:(NSArray *)inputItems;
 + (NSData *)audioWaveform:(NSURL *)url;
 
 @end

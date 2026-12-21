@@ -48,6 +48,7 @@ swift_library(
         "//submodules/SSignalKit/SwiftSignalKit",
         "//submodules/Postbox",
         "//submodules/TelegramCore",
+        "//submodules/MTProtoRustEngine:MTProtoRustEngine",
         # setupAccountManager lives here, not in TelegramCore.
         "//submodules/PasscodeCore",
         "//submodules/OpenSSLEncryptionProvider",

@@ -2,7 +2,7 @@ import Foundation
 import Postbox
 import SwiftSignalKit
 internal import TelegramApi
-import MtProtoKit
+import NetworkPrimitives
 
 private enum EphemeralDeleteMessageRequest {
     case message(peer: Api.InputPeer, receiverId: Api.InputUser, id: Int32)

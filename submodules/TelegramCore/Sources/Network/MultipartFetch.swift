@@ -2,7 +2,7 @@ import Foundation
 import Postbox
 import SwiftSignalKit
 internal import TelegramApi
-import MtProtoKit
+import NetworkPrimitives
 import RangeSet
 
 private typealias SignalKitTimer = SwiftSignalKit.Timer

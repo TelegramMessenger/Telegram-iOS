@@ -1,3 +1,4 @@
+import MTProtoRustEngine
 import UIKit
 import AsyncDisplayKit
 import Display
@@ -400,7 +401,8 @@ public class ShareRootControllerImpl {
                 encryptionProvider: OpenSSLEncryptionProvider(),
                 deviceModelName: nil,
                 useBetaFeatures: initializationData.useBetaFeatures,
-                isICloudEnabled: false
+                isICloudEnabled: false,
+                networkEngineFactory: RustNetworkEngineFactory()
             )
             
             let accountData: Signal<(ShareControllerEnvironment, ShareControllerAccountContext, [ShareControllerSwitchableAccount]), NoError> = initializationData.makeTempContext(

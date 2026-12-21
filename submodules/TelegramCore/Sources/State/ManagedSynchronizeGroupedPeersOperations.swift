@@ -2,7 +2,7 @@ import Foundation
 import Postbox
 import SwiftSignalKit
 internal import TelegramApi
-import MtProtoKit
+import NetworkPrimitives
 
 
 /// The old path's batches run one at a time, in log order: a batch starts only when no earlier one is running (its

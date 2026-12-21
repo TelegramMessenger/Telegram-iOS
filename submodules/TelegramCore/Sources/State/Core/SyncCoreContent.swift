@@ -2,7 +2,7 @@ import Foundation
 import Postbox
 import SwiftSignalKit
 internal import TelegramApi
-import MtProtoKit
+import NetworkPrimitives
 
 // What crosses to the Lean core as content (`SyncCore.Handle`): the Swift objects behind its handles, and the
 // classification that turns today's update groups and answers into the core's inputs (the M2a plan's decision 7: the

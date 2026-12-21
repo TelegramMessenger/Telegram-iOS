@@ -1,7 +1,7 @@
 import SwiftSignalKit
 import Postbox
 internal import TelegramApi
-import MtProtoKit
+import NetworkPrimitives
 import Foundation
 
 public struct EngineCallStreamState {

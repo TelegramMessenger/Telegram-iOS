@@ -2,7 +2,7 @@ import Foundation
 import Postbox
 import SwiftSignalKit
 internal import TelegramApi
-import MtProtoKit
+import NetworkPrimitives
 import EncryptionProvider
 
 /// A channel poll's snapshot (`pollChannelOnce`, `standalonePollChannelOnce`, the core path's channel commits): the

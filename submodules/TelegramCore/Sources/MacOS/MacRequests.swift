@@ -1,7 +1,7 @@
 import Foundation
 import SwiftSignalKit
 internal import TelegramApi
-import MtProtoKit
+import NetworkPrimitives
 
 public enum AppConfigurationRequestResult {
     case notModified

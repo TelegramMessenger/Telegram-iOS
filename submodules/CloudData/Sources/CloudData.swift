@@ -1,6 +1,6 @@
 import Foundation
 import CloudKit
-import MtProtoKit
+import NetworkPrimitives
 import SwiftSignalKit
 import EncryptionProvider
 

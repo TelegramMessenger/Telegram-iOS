@@ -2,7 +2,7 @@ import Foundation
 import Postbox
 import SwiftSignalKit
 internal import TelegramApi
-import MtProtoKit
+import NetworkPrimitives
 
 extension AccountStateManager.Impl {
     /// Delivers one batch of account events to their pipes and subscribers, in three steps, the last two on the queue:

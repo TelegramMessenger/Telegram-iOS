@@ -3,7 +3,7 @@ import XCTest
 import SwiftSignalKit
 import Postbox
 import TelegramApi
-import MtProtoKit
+import NetworkPrimitives
 @testable import TelegramCore
 
 private let saveGif = "messages.saveGif"

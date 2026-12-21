@@ -1,6 +1,6 @@
 import Postbox
 internal import TelegramApi
-import MtProtoKit
+import NetworkPrimitives
 import Foundation
 
 public func smallestVideoRepresentation(_ representations: [TelegramMediaImage.VideoRepresentation]) -> TelegramMediaImage.VideoRepresentation? {

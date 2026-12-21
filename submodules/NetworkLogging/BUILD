@@ -15,7 +15,7 @@ objc_library(
         "PublicHeaders",
     ],
     deps = [
-        "//submodules/MtProtoKit:MtProtoKit",
+        "//submodules/MTProtoRustEngine/Primitives:NetworkPrimitives",
     ],
     sdk_frameworks = [
       "Foundation",

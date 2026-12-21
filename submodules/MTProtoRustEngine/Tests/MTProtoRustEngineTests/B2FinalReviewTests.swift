@@ -1,6 +1,6 @@
 import XCTest
 import SwiftSignalKit
-import MtProtoKit
+import NetworkPrimitives
 import EncryptionProvider
 import MTProtoEngineFFI
 @testable import TelegramCore

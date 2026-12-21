@@ -1,6 +1,6 @@
 import Foundation
 import SwiftSignalKit
-import MtProtoKit
+import NetworkPrimitives
 
 
 public enum ProxyServerStatus: Equatable {
@@ -9,30 +9,20 @@ public enum ProxyServerStatus: Equatable {
     case available(Double)
 }
 
+public extension Network {
+    func proxyStatus(_ server: ProxyServerSettings) -> Signal<ProxyServerStatus, NoError> {
+        context.probeProxy?(datacenterId, server.mtProxySettings) ?? .single(.notAvailable)
+    }
+}
+
 private final class ProxyServerItemContext {
     private var disposable: Disposable?
     var value: ProxyServerStatus = .checking
     
-    init(queue: Queue, context: MTContext, datacenterId: Int, server: ProxyServerSettings, updated: @escaping (ProxyServerStatus) -> Void) {
-        self.disposable = (Signal<ProxyServerStatus, NoError> { subscriber in
-            let disposable = MTProxyConnectivity.pingProxy(with: context, datacenterId: datacenterId, settings: server.mtProxySettings).start(next: { next in
-                if let next = next as? MTProxyConnectivityStatus {
-                    if !next.reachable {
-                        subscriber.putNext(.notAvailable)
-                    } else {
-                        subscriber.putNext(.available(next.roundTripTime))
-                    }
-                }
-            })
-            
-            return ActionDisposable {
-                disposable?.dispose()
-            }
-        } |> runOn(queue)).start(next: { status in
-            updated(status)
-        })
+    init(queue: Queue, network: Network, server: ProxyServerSettings, updated: @escaping (ProxyServerStatus) -> Void) {
+        self.disposable = (network.proxyStatus(server) |> runOn(queue)).start(next: updated)
     }
-    
+
     deinit {
         self.disposable?.dispose()
     }
@@ -65,7 +55,7 @@ final class ProxyServersStatusesImpl {
                     })
                     for key in validKeys {
                         if strongSelf.contexts[key] == nil {
-                            let context = ProxyServerItemContext(queue: strongSelf.queue, context: network.context, datacenterId: network.datacenterId, server: key, updated: { value in
+                            let context = ProxyServerItemContext(queue: strongSelf.queue, network: network, server: key, updated: { value in
                                 queue.async {
                                     if let strongSelf = self {
                                         strongSelf.contexts[key]?.value = value

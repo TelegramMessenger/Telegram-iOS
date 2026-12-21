@@ -3,7 +3,7 @@ import Foundation
 import AppKit
 #endif
 import SwiftSignalKit
-import MtProtoKit
+import NetworkPrimitives
 import TelegramCore
 import MTProtoEngineFFI
 import MTProtoRustEngineMapping
@@ -16,7 +16,7 @@ func rustEngineLog(_ text: @autoclosure () -> String) {
     }
 }
 
-/// `short`, when given, replaces `text` in the short log: as MtProtoKit's, it names a request without its arguments
+/// `short`, when given, replaces `text` in the short log: as legacy transport's, it names a request without its arguments
 /// (`shortMetadata`), while the full log has them (`metadata`).
 func rustEngineImportantLog(_ text: String, short: String? = nil) {
     Logger.shared.log(rustEngineLogTag, text)

@@ -2,7 +2,7 @@ import Foundation
 import Postbox
 import SwiftSignalKit
 internal import TelegramApi
-import MtProtoKit
+import NetworkPrimitives
 
 func _internal_updateChannelMemberBannedRights(account: Account, peerId: PeerId, memberId: PeerId, rights: TelegramChatBannedRights?) -> Signal<(ChannelParticipant?, RenderedChannelParticipant?, Bool), NoError> {
     return updateChannelMemberBannedRights(postbox: account.postbox, accountPeerId: account.peerId, peerId: peerId, memberId: memberId, rights: rights, currentParticipant: _internal_fetchChannelParticipant(account: account, peerId: peerId, participantId: memberId), inputPeer: apiInputPeer, missingPeer: { .complete() }, send: { inputChannel, inputPeer, apiRights in

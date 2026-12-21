@@ -22,7 +22,7 @@ engine answers every request still pending in it from the new session, so that p
 lost. The ghosts `dropToken` (the app's core's next token at the latest drop) and `dropMark` (the server's account pts
 then) say which requests came after it and which entries it can have lost. A poll whose answer was computed before the
 drop and is still on its way is not admitted: the engines never let an answer to a message the notice invalidated
-cover a reset (MtProtoKit drops it and sends the request again; the Rust engine, taking one in the notice's own packet,
+cover a reset (legacy transport drops it and sends the request again; the Rust engine, taking one in the notice's own packet,
 takes the request off that reset's list).
 
 Channels (M3): the app runs the channel machine beside the account's, launched and killed with it. A channel's log

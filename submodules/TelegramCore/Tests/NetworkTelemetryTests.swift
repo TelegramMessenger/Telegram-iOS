@@ -1,6 +1,6 @@
 import XCTest
 import SwiftSignalKit
-import MtProtoKit
+import NetworkPrimitives
 @testable import TelegramApi
 @testable import TelegramCore
 
@@ -139,18 +139,6 @@ private final class FakeSession: NetworkEngineSession {
 
     func stop() {
         self.stopped = true
-    }
-
-    /// As a draining engine does with requests the server may have: kept until their answers, or moved
-    /// at once with no time to wait (`deadline` 0).
-    func movePendingRequests(to service: NetworkEngineRequestService, deadline: Double, completion: @escaping () -> Void) {
-        if deadline > 0.0 {
-            return
-        }
-        for request in self.service.removeAll() {
-            let _ = service.add(request)
-        }
-        completion()
     }
 
     func report(_ state: NetworkTelemetryConnectionState) {
@@ -778,8 +766,8 @@ final class NetworkTelemetryTests: XCTestCase {
 
     // MARK: - Aggregates
 
-    func testSummarySeparatesEnginesAndRoles() {
-        let h = Harness(kind: .mtProtoKit)
+    func testSummarySeparatesRoles() {
+        let h = Harness(kind: .rust)
         h.succeed(method: "help.getConfig", after: 0.03)
         let media = h.worker(datacenterId: 4, isMedia: true, isCdn: false)
         let cdn = h.worker(datacenterId: 203, isMedia: true, isCdn: true)
@@ -793,35 +781,13 @@ final class NetworkTelemetryTests: XCTestCase {
 
         let report = h.telemetry.makeReport(maxFailures: 0)
         XCTAssertEqual(report.current.requests, 4)
-        XCTAssertEqual(summary(report, engine: "mtProtoKit", role: .main, method: "help.getConfig")?.count, 1)
-        XCTAssertEqual(summary(report, engine: "mtProtoKit", role: .media, method: "upload.getFile")?.count, 1)
-        XCTAssertEqual(summary(report, engine: "mtProtoKit", role: .cdn, method: "upload.getFile")?.count, 1)
-        XCTAssertEqual(summary(report, engine: "mtProtoKit", role: .worker, method: "upload.getFile")?.count, 1)
-        XCTAssertEqual(summary(report, engine: "mtProtoKit", role: .media, method: "upload.getFile")?.latency[4], 1)
+        XCTAssertEqual(summary(report, engine: "rust", role: .main, method: "help.getConfig")?.count, 1)
+        XCTAssertEqual(summary(report, engine: "rust", role: .media, method: "upload.getFile")?.count, 1)
+        XCTAssertEqual(summary(report, engine: "rust", role: .cdn, method: "upload.getFile")?.count, 1)
+        XCTAssertEqual(summary(report, engine: "rust", role: .worker, method: "upload.getFile")?.count, 1)
+        XCTAssertEqual(summary(report, engine: "rust", role: .media, method: "upload.getFile")?.latency[4], 1)
         XCTAssertEqual(report.current.variant, "b")
         XCTAssertEqual(report.current.layer, 214)
-    }
-
-    func testRequestsCountUnderTheEngineTheyStartOn() {
-        let clock = TestClock()
-        let telemetry = NetworkTelemetry(directory: nil, layer: 214, app: "a", system: "s", variant: nil, watchEvery: 1, clock: { clock.now }, wallClock: { clock.wallNow })
-        let mtProtoKit = FakeEngine(kind: .mtProtoKit)
-        let rust = FakeEngine(kind: .rust)
-        let switching = SwitchingNetworkEngine(engine: mtProtoKit)
-        let engine = RecordingNetworkEngine(engine: switching, telemetry: telemetry)
-        let session = engine.makeSession(datacenterId: 2, role: .main, usageCalculationInfo: nil, delegate: nil)
-        let first = getConfigRequest()
-        let _ = session.requestService.add(first)
-        XCTAssertTrue(switching.switchEngine(to: .rust, drainTimeout: 3600.0, makeEngine: { rust }))
-        let second = getConfigRequest()
-        let _ = session.requestService.add(second)
-        XCTAssertTrue(rust.sessions.first?.service.pending.first === second)
-        mtProtoKit.sessions[0].service.succeed(first)
-        rust.sessions[0].service.succeed(second)
-
-        let report = telemetry.makeReport(maxFailures: 0)
-        XCTAssertEqual(summary(report, engine: "mtProtoKit", role: .main, method: "help.getConfig")?.count, 1)
-        XCTAssertEqual(summary(report, engine: "rust", role: .main, method: "help.getConfig")?.count, 1)
     }
 
     func testConnectionSummary() {
@@ -854,62 +820,6 @@ final class NetworkTelemetryTests: XCTestCase {
         XCTAssertEqual(connection.sessionResets, 1)
         XCTAssertEqual(sink.resets, 1)
     }
-
-    func testIdenticalTrafficGivesIdenticalDataOnBothEngines() {
-        func run(_ kind: NetworkEngineKind) -> NetworkTelemetryReport {
-            let h = Harness(kind: kind)
-            h.connection(.connecting)
-            h.clock.advance(0.7)
-            h.connection(.online)
-            for index in 0 ..< 20 {
-                h.succeed(method: "messages.getHistory", after: 0.02 * Double(index % 7 + 1))
-            }
-            let media = h.worker(datacenterId: 4, isMedia: true, isCdn: false)
-            for index in 0 ..< 6 {
-                let request = getFileRequest()
-                h.send(request, on: media.session)
-                h.clock.advance(0.15)
-                if index == 3 {
-                    media.fake.service.fail(request, code: 400, text: "FILE_REFERENCE_EXPIRED")
-                } else {
-                    media.fake.service.succeed(request, networkType: 1)
-                }
-            }
-            h.fail(method: "messages.sendMessage", code: 420, text: "FLOOD_WAIT_12")
-            h.fail(method: "account.updateStatus", code: 500, text: "TL_PARSING_ERROR")
-            let disposable = h.send(getConfigRequest())
-            h.clock.advance(31.0)
-            disposable.dispose()
-            return h.telemetry.makeReport(maxFailures: 100)
-        }
-        let mtProtoKit = run(.mtProtoKit)
-        let rust = run(.rust)
-
-        func normalized(_ report: NetworkTelemetryReport) -> NetworkTelemetryReport {
-            let summaries = report.summaries.map { summary -> NetworkTelemetrySummary in
-                var summary = summary
-                summary.methods = summary.methods.map { method in
-                    var method = method
-                    method.engine = "engine"
-                    return method
-                }
-                return summary
-            }
-            let failures = report.failures.map { record -> NetworkFailureRecord in
-                var record = record
-                record.engine = "engine"
-                return record
-            }
-            return NetworkTelemetryReport(summaries: summaries, failures: failures)
-        }
-        XCTAssertEqual(normalized(mtProtoKit), normalized(rust))
-        XCTAssertEqual(Set(mtProtoKit.failures.map(\.engine)), ["mtProtoKit"])
-        XCTAssertEqual(Set(rust.failures.map(\.engine)), ["rust"])
-        XCTAssertEqual(rust.failures.map(\.failure), [.client, .flood, .parse, .abandoned])
-        XCTAssertEqual(rust.current.requests, 28)
-    }
-
-    // MARK: - Bounds
 
     func testFailureBufferIsBounded() {
         let h = Harness()
@@ -1700,20 +1610,6 @@ final class NetworkTelemetryTests: XCTestCase {
         h.send(cancelled).dispose()
         XCTAssertEqual(h.fakeMain.service.cancelledCount, 1)
         XCTAssertTrue(h.fakeMain.service.pending.isEmpty)
-    }
-
-    func testMovedRequestIsCountedOnce() {
-        let h = Harness()
-        let target = h.worker(datacenterId: 2, isMedia: false, isCdn: false)
-        let request = getConfigRequest()
-        h.send(request)
-        h.mainSession.movePendingRequests(to: target.session.requestService, deadline: 0.0, completion: {})
-        XCTAssertTrue(h.fakeMain.service.pending.isEmpty)
-        XCTAssertTrue(target.fake.service.pending.first === request)
-        target.fake.service.succeed(request)
-        let report = h.telemetry.makeReport(maxFailures: 0)
-        XCTAssertEqual(report.current.requests, 1)
-        XCTAssertEqual(summary(report, engine: "rust", role: .main, method: "help.getConfig")?.count, 1)
     }
 
     func testConcurrentRequestsAreCountedExactly() {

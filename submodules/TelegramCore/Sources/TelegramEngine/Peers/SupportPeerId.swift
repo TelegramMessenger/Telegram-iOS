@@ -1,7 +1,7 @@
 import Postbox
 import SwiftSignalKit
 internal import TelegramApi
-import MtProtoKit
+import NetworkPrimitives
 
 
 func _internal_supportPeerId(account: Account) -> Signal<PeerId?, NoError> {

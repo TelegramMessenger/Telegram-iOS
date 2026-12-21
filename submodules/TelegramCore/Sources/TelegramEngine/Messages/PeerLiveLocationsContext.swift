@@ -2,7 +2,7 @@ import Foundation
 import Postbox
 import SwiftSignalKit
 internal import TelegramApi
-import MtProtoKit
+import NetworkPrimitives
 
 /// The chat's active live locations (the banner's and the map's). Each subscription is an observer of
 /// `viewTracker.liveLocationRevalidations`: other people's that it shows stale (`liveLocationMessageIdsToRevalidate`)

@@ -1,7 +1,7 @@
 import Foundation
 import Postbox
 import SwiftSignalKit
-import MtProtoKit
+import NetworkPrimitives
 
 // The outbox machine's executors on the core path (M6b, `docs/state-sync.md`, "The operation logs are the outbox
 // machine's"). The operation logs' adders are unchanged (shared with the old path and the extensions: their in-log

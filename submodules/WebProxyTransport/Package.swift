@@ -9,14 +9,12 @@ let package = Package(
         .library(name: "WebProxyTransport", targets: ["WebProxyTransport"])
     ],
     dependencies: [
-        .package(name: "MtProtoKit", path: "../MtProtoKit"),
         .package(name: "SSignalKit", path: "../SSignalKit")
     ],
     targets: [
         .target(
             name: "WebProxyTransport",
             dependencies: [
-                .product(name: "MtProtoKit", package: "MtProtoKit"),
                 .product(name: "SwiftSignalKit", package: "SSignalKit")
             ],
             path: "Sources"

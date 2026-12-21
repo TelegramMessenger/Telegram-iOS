@@ -1,7 +1,7 @@
 import Postbox
 import SwiftSignalKit
 internal import TelegramApi
-import MtProtoKit
+import NetworkPrimitives
 
 
 public typealias AdminLogEventId = Int64

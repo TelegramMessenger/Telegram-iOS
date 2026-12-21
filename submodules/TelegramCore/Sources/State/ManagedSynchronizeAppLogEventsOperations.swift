@@ -2,7 +2,7 @@ import Foundation
 import Postbox
 import SwiftSignalKit
 internal import TelegramApi
-import MtProtoKit
+import NetworkPrimitives
 
 private let appLogEventsBatchLimit = 50
 private let appLogEventsBatchDelay: Double = 30.0

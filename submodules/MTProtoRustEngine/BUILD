@@ -21,7 +21,7 @@ swift_library(
     ],
     deps = [
         ":MTProtoRustEngineMapping",
-        "//submodules/MtProtoKit:MtProtoKit",
+        "//submodules/MTProtoRustEngine/Primitives:NetworkPrimitives",
         "//submodules/SSignalKit/SwiftSignalKit:SwiftSignalKit",
         "//submodules/TelegramCore:TelegramCore",
         "//submodules/WebProxyTransport:WebProxyTransport",
@@ -38,7 +38,5 @@ swift_test(
     copts = [
         "-warnings-as-errors",
     ],
-    # testEveryBridgeQueueIsRecognized reads the bridge's sources (`#filePath` resolves in the runfiles).
-    data = glob(["Sources/MTProtoRustEngine/**/*.swift"]),
     deps = [":MTProtoRustEngineMapping"],
 )

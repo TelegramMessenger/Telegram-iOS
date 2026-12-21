@@ -1,6 +1,6 @@
 import Foundation
 import Postbox
-import MtProtoKit
+import NetworkPrimitives
 import SwiftSignalKit
 internal import TelegramApi
 

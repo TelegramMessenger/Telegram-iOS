@@ -739,7 +739,7 @@ final class LeanSyncCoreHostTests: StateSyncTestCase {
         XCTAssertEqual(self.fixture.accountState()?.state?.pts, 310)
     }
 
-    /// A transport restart sent the whole batch again, each page chained to the state's new send (Simulator A with MtProtoKit):
+    /// A transport restart sent the whole batch again, each page chained to the state's new send (Simulator A with legacy transport):
     /// the batch is written, without a second one.
     func testABatchSentAgainWholeIsWritten() {
         self.fixture.seedAccount(state: nil)

@@ -1,7 +1,7 @@
 import Foundation
 import Postbox
 import SwiftSignalKit
-import MtProtoKit
+import NetworkPrimitives
 import DarwinDirStat
 
 public enum PeerCacheUsageCategory: Int32 {

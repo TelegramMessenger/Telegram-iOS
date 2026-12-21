@@ -2,7 +2,7 @@ import Foundation
 internal import TelegramApi
 import Postbox
 import SwiftSignalKit
-import MtProtoKit
+import NetworkPrimitives
 
 func pollCloudMediaToInputMedia(_ media: Media) -> Api.InputMedia? {
     if let image = media as? TelegramMediaImage,

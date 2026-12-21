@@ -1,7 +1,7 @@
 import Foundation
 import Postbox
 import SwiftSignalKit
-import MtProtoKit
+import NetworkPrimitives
 internal import TelegramApi
 
 // The core path's unread counters (unread counters plan 3): the counters machine (`SyncCore/Counters/`) decides what is

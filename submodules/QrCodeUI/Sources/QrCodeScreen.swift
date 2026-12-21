@@ -18,7 +18,7 @@ import Markdown
 import TextFormat
 import QrCode
 import LottieComponent
-import MtProtoKit
+import NetworkPrimitives
 import SegmentControlComponent
 import UrlEscaping
 

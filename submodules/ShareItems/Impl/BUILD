@@ -16,7 +16,7 @@ objc_library(
         "PublicHeaders",
     ],
     deps = [
-        "//submodules/MtProtoKit:MtProtoKit",
+        "//submodules/SSignalKit/SSignalKit",
         "//submodules/PhoneNumberFormat:PhoneNumberFormat",
         "//submodules/MimeTypes:MimeTypes",
     ],

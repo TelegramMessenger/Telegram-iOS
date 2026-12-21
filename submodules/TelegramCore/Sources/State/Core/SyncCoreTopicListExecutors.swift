@@ -2,7 +2,7 @@ import Foundation
 import Postbox
 import SwiftSignalKit
 internal import TelegramApi
-import MtProtoKit
+import NetworkPrimitives
 
 // The topic lists' machine's executors on the core path (M5c, `docs/state-sync.md`, "The core path"): a hole's page
 // (`_internal_requestMessageHistoryThreads`, each request once: the machine retries) with the stored topics inside its

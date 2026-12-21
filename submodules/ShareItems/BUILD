@@ -16,7 +16,6 @@ swift_library(
         "//submodules/SSignalKit/SwiftSignalKit:SwiftSignalKit",
         "//submodules/Postbox:Postbox",
         "//submodules/TelegramCore:TelegramCore",
-        "//submodules/MtProtoKit:MtProtoKit",
         "//submodules/Display:Display",
         "//submodules/LegacyComponents:LegacyComponents",
         "//submodules/LocalMediaResources:LocalMediaResources",

@@ -1,6 +1,6 @@
 import XCTest
 import Postbox
-import MtProtoKit
+import NetworkPrimitives
 import TelegramApi
 @testable import TelegramCore
 

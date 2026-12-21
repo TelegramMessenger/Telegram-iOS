@@ -597,8 +597,8 @@ extensions force-unwrap at launch. The bubble-free theme is built and recoloured
 It also covers `dataSizeString`'s `compact` format ("48 МБ", "131 МБ", "27,2 ГБ", "1 ГБ" for 1000 MB), with a
 `DataSizeStringFormatting` built from plain `FormattedString`s instead of the app's strings.
 
-The RichTextEditor SwiftPM package keeps its own suite (`swift test` / `Scripts/iostest.sh`). MtProtoKit's suite
-(`//submodules/MtProtoKit:MtProtoKitTests`) also runs on macOS: `swift test` in `submodules/MtProtoKit` (the package's
-test target puts the module's private headers on its search path).
+The RichTextEditor SwiftPM package keeps its own suite (`swift test` / `Scripts/iostest.sh`).
+Run the AES suite with `swift test` in `submodules/MTProtoRustEngine/Primitives` or use
+`//submodules/MTProtoRustEngine/Primitives:NetworkPrimitivesTests`.
 
 Most modules still have no tests.

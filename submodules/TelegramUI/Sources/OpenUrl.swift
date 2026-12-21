@@ -2,7 +2,7 @@ import Foundation
 import Display
 import TelegramCore
 import SwiftSignalKit
-import MtProtoKit
+import NetworkPrimitives
 import TelegramPresentationData
 import TelegramUIPreferences
 import AccountContext

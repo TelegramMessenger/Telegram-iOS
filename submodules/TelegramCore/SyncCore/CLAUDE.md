@@ -272,8 +272,7 @@ sent after the drop (`Choice.deliverCoveredReset`, `World.coveredResetReady`; la
 answer is computed after the drop, so it covers what the drop lost (`linv_step`'s arm through the ghost fields
 `dropToken`/`dropMark` and `LInv.dropCovers`; `covered_reset_no_poll`, `sequence_coveredReset`). The model's boundary: a
 poll whose answer was computed before the drop and is still on its way is not admitted, though the host covers any
-poll still pending in the engine; in reality the engines never let such an answer cover a reset. MtProtoKit drops it
-(an answer matches only a request's current message id, which a resend below `first_msg_id` replaces); the Rust
+poll still pending in the engine. The Rust
 session drops it from the next packet on (the resend removes the old msg_id from `by_msg_id`) and, when it arrives in
 the notice's own packet, takes it (S16) but flags it, and the reset that packet emitted no longer lists the request
 (`SessionEvent::Result.invalidated`), so that reset polls. The refresh world (`Model/RefreshWorld.lean`, launch sync time Part 4a) composes with

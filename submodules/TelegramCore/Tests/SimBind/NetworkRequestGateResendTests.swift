@@ -1,7 +1,7 @@
 import Foundation
 import XCTest
 import SwiftSignalKit
-import MtProtoKit
+import NetworkPrimitives
 @testable import TelegramCore
 
 /// SIM binding (India): a request the gate sends again after a release. Unlike its first send, a resend's caller already

@@ -12,7 +12,6 @@ swift_library(
         "-warnings-as-errors",
     ],
     deps = [
-        "//submodules/MtProtoKit:MtProtoKit",
         "//submodules/SSignalKit/SwiftSignalKit:SwiftSignalKit",
     ],
     visibility = [

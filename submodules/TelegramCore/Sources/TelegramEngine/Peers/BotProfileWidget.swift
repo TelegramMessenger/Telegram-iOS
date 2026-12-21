@@ -2,7 +2,7 @@ import Foundation
 import Postbox
 import SwiftSignalKit
 internal import TelegramApi
-import MtProtoKit
+import NetworkPrimitives
 
 /// Whether TelegramCore talks the bot profile widget API (`userFull`'s `bot_profile_widget`, `botProfileWidget`, the
 /// `updateBotProfileWidget*` updates and the `bots.*ProfileWidget*` calls), which is parked while the server's layer

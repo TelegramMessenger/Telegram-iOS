@@ -1,7 +1,7 @@
 import Foundation
 import Postbox
 import SwiftSignalKit
-import MtProtoKit
+import NetworkPrimitives
 internal import TelegramApi
 import CryptoUtils
 import EncryptionProvider
@@ -75,7 +75,6 @@ public class UnauthorizedAccount {
     public let network: Network
     let stateManager: UnauthorizedAccountStateManager
     private let proxySettingsDisposable = MetaDisposable()
-    private let networkEngineStateDisposable = MetaDisposable()
     private let leanSyncCoreKeyDisposable = MetaDisposable()
     
     private let updateLoginTokenPipe = ValuePipe<Void>()
@@ -198,10 +197,7 @@ public class UnauthorizedAccount {
             }
         })
         
-        // The Rust engine makes and binds its own temporary keys, so only the permanent keys are made
-        // ahead (by the engine, over whatever route works); MtProtoKit's temporary keys would only add
-        // TCP connections on a network that blocks it.
-        let prefetchedSelector: MTDatacenterAuthInfoSelector = network.engineKind == .rust ? .persistent : .ephemeralMain
+        let prefetchedSelector: MTDatacenterAuthInfoSelector = .persistent
         network.context.performBatchUpdates({
             var datacenterIds: [Int] = [1, 2]
             if testingEnvironment {
@@ -217,11 +213,8 @@ public class UnauthorizedAccount {
             network.context.beginExplicitBackupAddressDiscovery()
         })
         
-        // Nothing is authorized yet, so a permanent key the server no longer knows is replaced rather than
-        // logging anything out. Only with the Rust engine, whose logout check reaches the server over any
-        // route; MtProtoKit keeps its behaviour.
         network.permanentKeyUnknown = { [weak network] datacenterId, authKeyId in
-            guard let network = network, network.engineKind == .rust, datacenterId == network.datacenterId else {
+            guard let network = network, datacenterId == network.datacenterId else {
                 return
             }
             let context = network.context
@@ -249,23 +242,10 @@ public class UnauthorizedAccount {
             network?.updateProxySettings(activeServer)
         }))
         
-        #if os(macOS)
-        // A login has no app configuration of its own: the server's kill switch reaches it through the
-        // state authorized accounts share. Live switching is macOS only, as for authorized accounts.
-        self.networkEngineStateDisposable.set((networkEngineStateView(accountManager: accountManager)
-        |> map { engineState -> String? in
-            return networkEngineRustDisabledReason(appConfiguration: .defaultValue, engineState: engineState, appVersion: networkArguments.appVersion, timestamp: Int32(Date().timeIntervalSince1970))
-        }
-        |> filter { $0 != nil }
-        |> take(1)).start(next: { [weak network] reason in
-            network?.disableRustEngine(reason: reason ?? "")
-        }))
-        #endif
     }
 
     deinit {
         self.proxySettingsDisposable.dispose()
-        self.networkEngineStateDisposable.dispose()
         self.leanSyncCoreKeyDisposable.dispose()
     }
     
@@ -275,16 +255,16 @@ public class UnauthorizedAccount {
         } else {
             let keychain = makeExclusiveKeychain(id: self.id, postbox: self.postbox)
             
-            return accountManager.transaction { transaction -> (LocalizationSettings?, ProxySettings?, NetworkEngineInputs) in
-                return (transaction.getSharedData(SharedDataKeys.localizationSettings)?.get(LocalizationSettings.self), transaction.getSharedData(SharedDataKeys.proxySettings)?.get(ProxySettings.self), networkEngineInputs(transaction: transaction))
+            return accountManager.transaction { transaction -> (LocalizationSettings?, ProxySettings?) in
+                return (transaction.getSharedData(SharedDataKeys.localizationSettings)?.get(LocalizationSettings.self), transaction.getSharedData(SharedDataKeys.proxySettings)?.get(ProxySettings.self))
             }
-            |> mapToSignal { localizationSettings, proxySettings, networkEngine -> Signal<(LocalizationSettings?, ProxySettings?, NetworkSettings?, AppConfiguration, NetworkEngineInputs), NoError> in
-                return self.postbox.transaction { transaction -> (LocalizationSettings?, ProxySettings?, NetworkSettings?, AppConfiguration, NetworkEngineInputs) in
-                    return (localizationSettings, proxySettings, transaction.getPreferencesEntry(key: PreferencesKeys.networkSettings)?.get(NetworkSettings.self), transaction.getPreferencesEntry(key: PreferencesKeys.appConfiguration)?.get(AppConfiguration.self) ?? .defaultValue, networkEngine)
+            |> mapToSignal { localizationSettings, proxySettings -> Signal<(LocalizationSettings?, ProxySettings?, NetworkSettings?, AppConfiguration), NoError> in
+                return self.postbox.transaction { transaction -> (LocalizationSettings?, ProxySettings?, NetworkSettings?, AppConfiguration) in
+                    return (localizationSettings, proxySettings, transaction.getPreferencesEntry(key: PreferencesKeys.networkSettings)?.get(NetworkSettings.self), transaction.getPreferencesEntry(key: PreferencesKeys.appConfiguration)?.get(AppConfiguration.self) ?? .defaultValue)
                 }
             }
-            |> mapToSignal { localizationSettings, proxySettings, networkSettings, appConfiguration, networkEngine -> Signal<UnauthorizedAccount, NoError> in
-                return initializedNetwork(accountId: self.id, arguments: self.networkArguments, supplementary: false, datacenterId: Int(masterDatacenterId), keychain: keychain, basePath: self.basePath, testingEnvironment: self.testingEnvironment, languageCode: localizationSettings?.primaryComponent.languageCode, proxySettings: proxySettings, networkSettings: networkSettings, networkEngine: networkEngine, phoneNumber: nil, useRequestTimeoutTimers: false, appConfiguration: appConfiguration, awaitsLaunchLead: false)
+            |> mapToSignal { localizationSettings, proxySettings, networkSettings, appConfiguration -> Signal<UnauthorizedAccount, NoError> in
+                return initializedNetwork(accountId: self.id, arguments: self.networkArguments, supplementary: false, datacenterId: Int(masterDatacenterId), keychain: keychain, basePath: self.basePath, testingEnvironment: self.testingEnvironment, languageCode: localizationSettings?.primaryComponent.languageCode, proxySettings: proxySettings, networkSettings: networkSettings, phoneNumber: nil, useRequestTimeoutTimers: false, appConfiguration: appConfiguration, awaitsLaunchLead: false)
                 |> map { network in
                     let updated = UnauthorizedAccount(accountManager: accountManager, networkArguments: self.networkArguments, id: self.id, rootPath: self.rootPath, basePath: self.basePath, testingEnvironment: self.testingEnvironment, postbox: self.postbox, network: network)
                     updated.shouldBeServiceTaskMaster.set(self.shouldBeServiceTaskMaster.get())
@@ -313,7 +293,6 @@ public enum AccountResult {
 struct AccountPostboxOpenInputs {
     let localizationSettings: LocalizationSettings?
     let proxySettings: ProxySettings?
-    let networkEngine: NetworkEngineInputs
     let leanSyncCore: LeanSyncCoreSwitchInputs
     let indexRules: PostboxIndexRules
     /// The history writes the switch read (`storedProvedHistoryWrites`), adopted by the process's first open.
@@ -336,7 +315,6 @@ func accountPostboxOpening(accountManager: AccountManager<TelegramAccountManager
         return AccountPostboxOpenInputs(
             localizationSettings: localizationSettings,
             proxySettings: transaction.getSharedData(SharedDataKeys.proxySettings)?.get(ProxySettings.self),
-            networkEngine: networkEngineInputs(transaction: transaction),
             leanSyncCore: leanSyncCoreSwitchInputs(transaction: transaction),
             indexRules: storedProvedHistoryIndexRules(transaction: transaction, defaultRules: defaultIndexRules),
             writes: storedProvedHistoryWrites(transaction: transaction)
@@ -378,7 +356,7 @@ public func accountWithId(accountManager: AccountManager<TelegramAccountManagerT
     // Postbox's first write (`accountPostboxOpening`).
     return accountPostboxOpening(accountManager: accountManager, path: path, encryptionParameters: accountPostboxEncryptionParameters(encryptionParameters, encryptsDatabase: encryptsDatabase, supplementary: supplementary), supplementary: supplementary)
     |> mapToSignal { inputs, postbox -> Signal<AccountResult, NoError> in
-        let (localizationSettings, proxySettings, networkEngine, leanSyncCoreInputs) = (inputs.localizationSettings, inputs.proxySettings, inputs.networkEngine, inputs.leanSyncCore)
+        let (localizationSettings, proxySettings, leanSyncCoreInputs) = (inputs.localizationSettings, inputs.proxySettings, inputs.leanSyncCore)
         Logger.shared.log("Account", "account \(id.int64): Postbox opens with the \(inputs.indexRules) history index rules, \(ProvedHistoryWrites.current) history writes")
 
         return postbox
@@ -435,7 +413,7 @@ public func accountWithId(accountManager: AccountManager<TelegramAccountManagerT
                         if let accountState = accountState {
                             switch accountState {
                                 case let unauthorizedState as UnauthorizedAccountState:
-                                    return initializedNetwork(accountId: id, arguments: networkArguments, supplementary: supplementary, datacenterId: Int(unauthorizedState.masterDatacenterId), keychain: keychain, basePath: path, testingEnvironment: unauthorizedState.isTestingEnvironment, languageCode: localizationSettings?.primaryComponent.languageCode, proxySettings: proxySettings, networkSettings: networkSettings, networkEngine: networkEngine, phoneNumber: nil, useRequestTimeoutTimers: useRequestTimeoutTimers, appConfiguration: appConfig, awaitsLaunchLead: false)
+                                    return initializedNetwork(accountId: id, arguments: networkArguments, supplementary: supplementary, datacenterId: Int(unauthorizedState.masterDatacenterId), keychain: keychain, basePath: path, testingEnvironment: unauthorizedState.isTestingEnvironment, languageCode: localizationSettings?.primaryComponent.languageCode, proxySettings: proxySettings, networkSettings: networkSettings, phoneNumber: nil, useRequestTimeoutTimers: useRequestTimeoutTimers, appConfiguration: appConfig, awaitsLaunchLead: false)
                                         |> map { network -> AccountResult in
                                             return .unauthorized(UnauthorizedAccount(accountManager: accountManager, networkArguments: networkArguments, id: id, rootPath: rootPath, basePath: path, testingEnvironment: unauthorizedState.isTestingEnvironment, postbox: postbox, network: network, shouldKeepAutoConnection: shouldKeepAutoConnection))
                                         }
@@ -444,7 +422,7 @@ public func accountWithId(accountManager: AccountManager<TelegramAccountManagerT
                                         return (transaction.getPeer(authorizedState.peerId) as? TelegramUser)?.phone
                                     }
                                     |> mapToSignal { phoneNumber in
-                                        return initializedNetwork(accountId: id, arguments: networkArguments, supplementary: supplementary, datacenterId: Int(authorizedState.masterDatacenterId), keychain: keychain, basePath: path, testingEnvironment: authorizedState.isTestingEnvironment, languageCode: localizationSettings?.primaryComponent.languageCode, proxySettings: proxySettings, networkSettings: networkSettings, networkEngine: networkEngine, phoneNumber: phoneNumber, useRequestTimeoutTimers: useRequestTimeoutTimers, appConfiguration: appConfig, awaitsLaunchLead: !supplementary)
+                                        return initializedNetwork(accountId: id, arguments: networkArguments, supplementary: supplementary, datacenterId: Int(authorizedState.masterDatacenterId), keychain: keychain, basePath: path, testingEnvironment: authorizedState.isTestingEnvironment, languageCode: localizationSettings?.primaryComponent.languageCode, proxySettings: proxySettings, networkSettings: networkSettings, phoneNumber: phoneNumber, useRequestTimeoutTimers: useRequestTimeoutTimers, appConfiguration: appConfig, awaitsLaunchLead: !supplementary)
                                         |> map { network -> AccountResult in
                                             return .authorized(Account(accountManager: accountManager, id: id, basePath: path, testingEnvironment: authorizedState.isTestingEnvironment, postbox: postbox, network: network, networkArguments: networkArguments, peerId: authorizedState.peerId, auxiliaryMethods: auxiliaryMethods, supplementary: supplementary, isSupportUser: isSupportUser, syncCoreVariant: syncCoreVariant))
                                         }
@@ -460,7 +438,7 @@ public func accountWithId(accountManager: AccountManager<TelegramAccountManagerT
                         let initialDatacenterId: Int = 2
                         #endif
                         
-                        return initializedNetwork(accountId: id, arguments: networkArguments, supplementary: supplementary, datacenterId: initialDatacenterId, keychain: keychain, basePath: path, testingEnvironment: beginWithTestingEnvironment, languageCode: localizationSettings?.primaryComponent.languageCode, proxySettings: proxySettings, networkSettings: networkSettings, networkEngine: networkEngine, phoneNumber: nil, useRequestTimeoutTimers: useRequestTimeoutTimers, appConfiguration: appConfig, awaitsLaunchLead: false)
+                        return initializedNetwork(accountId: id, arguments: networkArguments, supplementary: supplementary, datacenterId: initialDatacenterId, keychain: keychain, basePath: path, testingEnvironment: beginWithTestingEnvironment, languageCode: localizationSettings?.primaryComponent.languageCode, proxySettings: proxySettings, networkSettings: networkSettings, phoneNumber: nil, useRequestTimeoutTimers: useRequestTimeoutTimers, appConfiguration: appConfig, awaitsLaunchLead: false)
                         |> map { network -> AccountResult in
                             return .unauthorized(UnauthorizedAccount(accountManager: accountManager, networkArguments: networkArguments, id: id, rootPath: rootPath, basePath: path, testingEnvironment: beginWithTestingEnvironment, postbox: postbox, network: network, shouldKeepAutoConnection: shouldKeepAutoConnection))
                         }
@@ -1718,23 +1696,6 @@ public class Account {
         |> distinctUntilChanged).start(next: { activeServer in
             network.updateProxySettings(activeServer)
         }))
-        #if os(macOS)
-        // The live kill switch is macOS only. On iOS the engine changes only through the Debug Settings
-        // switch; mtproto_engine_rust_disabled is honoured when the network starts (resolveNetworkEngine).
-        // Once the account has a configuration of its own, other accounts' values no longer count.
-        let appConfigurationView = postbox.preferencesView(keys: [PreferencesKeys.appConfiguration])
-        |> map { view -> AppConfiguration in
-            return view.values[PreferencesKeys.appConfiguration]?.get(AppConfiguration.self) ?? .defaultValue
-        }
-        self.managedOperationsDisposable.add((combineLatest(appConfigurationView, networkEngineStateView(accountManager: accountManager))
-        |> map { appConfiguration, engineState -> String? in
-            return networkEngineRustDisabledReason(appConfiguration: appConfiguration, engineState: engineState, appVersion: networkArguments.appVersion, timestamp: Int32(Date().timeIntervalSince1970))
-        }
-        |> filter { $0 != nil }
-        |> take(1)).start(next: { reason in
-            network.disableRustEngine(reason: reason ?? "")
-        }))
-        #endif
         if !supplementary {
             self.managedOperationsDisposable.add(managedNetworkTelemetryReports(postbox: postbox, network: network).start())
         }
@@ -1951,7 +1912,7 @@ public func standaloneStateManager(
     // supplementary (not the main process, no caches, no localization, never removes the database).
     return accountPostboxOpening(accountManager: accountManager, path: path, encryptionParameters: encryptionParameters, supplementary: true)
     |> mapToSignal { inputs, postbox -> Signal<AccountStateManager?, NoError> in
-        let (localizationSettings, proxySettings, networkEngine, leanSyncCoreInputs) = (inputs.localizationSettings, inputs.proxySettings, inputs.networkEngine, inputs.leanSyncCore)
+        let (localizationSettings, proxySettings, leanSyncCoreInputs) = (inputs.localizationSettings, inputs.proxySettings, inputs.leanSyncCore)
         Logger.shared.log("StandaloneStateManager", "Received settings; Postbox opens with the \(inputs.indexRules) history index rules, \(ProvedHistoryWrites.current) history writes")
 
         Logger.shared.log("StandaloneStateManager", "Prepare request postbox")
@@ -2012,7 +1973,6 @@ public func standaloneStateManager(
                                     languageCode: localizationSettings?.primaryComponent.languageCode,
                                     proxySettings: proxySettings,
                                     networkSettings: networkSettings,
-                                    networkEngine: networkEngine,
                                     phoneNumber: phoneNumber,
                                     useRequestTimeoutTimers: false,
                                     appConfiguration: .defaultValue,
@@ -2076,4 +2036,21 @@ public func standaloneStateManager(
             }
         }
     }
+}
+
+func networkEngineLiveAccountIds(records: [AccountRecord<TelegramAccountManagerTypes.Attribute>]) -> Set<Int64> {
+    var accountIds = Set<Int64>()
+    for record in records {
+        let loggedOut = record.attributes.contains(where: { attribute in
+            if case .loggedOut = attribute {
+                return true
+            } else {
+                return false
+            }
+        })
+        if !loggedOut {
+            accountIds.insert(record.id.int64)
+        }
+    }
+    return accountIds
 }

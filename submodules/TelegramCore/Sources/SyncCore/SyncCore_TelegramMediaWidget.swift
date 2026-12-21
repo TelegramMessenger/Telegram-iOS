@@ -1,6 +1,6 @@
 import Foundation
 import Postbox
-import MtProtoKit
+import NetworkPrimitives
 import zlib
 
 /// A widget message's media (`messageMediaWidget flags:# is_copy:flags.0?true can_query:flags.1?true

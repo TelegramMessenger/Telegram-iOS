@@ -1,7 +1,7 @@
 import Foundation
 import Postbox
 import SwiftSignalKit
-import MtProtoKit
+import NetworkPrimitives
 
 func appLogEventSize(_ operation: SynchronizeAppLogEventsOperation) -> Int? {
     return (try? JSONEncoder().encode(operation))?.count
