@@ -293,7 +293,7 @@ final class EngineNestedQuoteGeometryTests: XCTestCase {
         XCTAssertEqual(outer.frame.minX - outerBlock.minX, indent, accuracy: 0.5, "the top-level author line keeps today's one indent")
     }
 
-    // MARK: a quote's band is its COLUMN, not the union of what it holds (device, K3 pass 2)
+    // MARK: a quote's band is its COLUMN, not the union of what it holds (device, Simulator C pass 2)
 
     func tbl(_ id: String, _ cols: Int = 2) -> Block {
         .table(TableBlock(id: BlockID(id), columns: (0..<cols).map { _ in ColumnSpec(width: 100) },

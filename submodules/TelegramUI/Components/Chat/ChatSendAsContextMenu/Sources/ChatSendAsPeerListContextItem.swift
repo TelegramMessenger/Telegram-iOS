@@ -19,15 +19,19 @@ public final class ChatSendAsPeerListContextItem: ContextMenuCustomItem {
     let peers: [SendAsPeer]
     let selectedPeerId: EnginePeer.Id?
     let isPremium: Bool
+    let maxHeight: CGFloat?
     let action: (EnginePeer) -> Void
     let presentToast: (EnginePeer) -> Void
     
-    public init(context: AccountContext, chatPeerId: EnginePeer.Id, peers: [SendAsPeer], selectedPeerId: EnginePeer.Id?, isPremium: Bool, action: @escaping (EnginePeer) -> Void, presentToast: @escaping (EnginePeer) -> Void) {
+    /// `maxHeight`: the most the list may take, where the caller knows the menu's room better than the menu does (one
+    /// that opens above its button with the keyboard up), as of when the menu opens; never less than one row.
+    public init(context: AccountContext, chatPeerId: EnginePeer.Id, peers: [SendAsPeer], selectedPeerId: EnginePeer.Id?, isPremium: Bool, maxHeight: CGFloat? = nil, action: @escaping (EnginePeer) -> Void, presentToast: @escaping (EnginePeer) -> Void) {
         self.context = context
         self.chatPeerId = chatPeerId
         self.peers = peers
         self.selectedPeerId = selectedPeerId
         self.isPremium = isPremium
+        self.maxHeight = maxHeight
         self.action = action
         self.presentToast = presentToast
     }
@@ -37,17 +41,25 @@ public final class ChatSendAsPeerListContextItem: ContextMenuCustomItem {
     }
 }
 
-private final class ChatSendAsPeerListContextItemNode: ASDisplayNode, ContextMenuCustomNode, ContextActionNodeProtocol, ASScrollViewDelegate {
+// The peers as the glass menu's own rows (ContextControllerActionsListActionItemNode): no separators between them, the
+// menu's pill highlight, in a list that scrolls inside the menu's glass with soft edges, as the gift store's attribute
+// list does. A long press on the send-as button that slides to a peer and lifts selects it, as in the legacy menu.
+private final class ChatSendAsPeerListContextItemNode: ASDisplayNode, ContextMenuCustomNodeWithRows, ASScrollViewDelegate {
     private let item: ChatSendAsPeerListContextItem
-    private let presentationData: PresentationData
+    private var presentationData: PresentationData
     private let getController: () -> ContextControllerProtocol?
     private let actionSelected: (ContextMenuActionResult) -> Void
     
     private let scrollNode: ASScrollNode
-    private let actionNodes: [ContextActionNode]
-    private let separatorNodes: [ASDisplayNode]
+    private let scrollMaskView: UIImageView
+    private let highlightBackgroundView: UIView
+    private let actionNodes: [ContextControllerActionsListActionItemNode]
     private let selectedItemIndex: Int
+    private var highlightedItemIndex: Int?
     private var initialized = false
+    
+    // The menu's 10pt below the list, its last item.
+    let needsPadding: Bool = true
     
     init(presentationData: PresentationData, item: ChatSendAsPeerListContextItem, getController: @escaping () -> ContextControllerProtocol?, actionSelected: @escaping (ContextMenuActionResult) -> Void) {
         self.item = item
@@ -56,11 +68,32 @@ private final class ChatSendAsPeerListContextItemNode: ASDisplayNode, ContextMen
         self.actionSelected = actionSelected
         
         self.scrollNode = ASScrollNode()
-                
+        
+        self.scrollMaskView = UIImageView()
+        let gradientHeight: CGFloat = 12.0
+        let maskHeight = gradientHeight * 2.0 + 1.0
+        self.scrollMaskView.image = generateGradientImage(
+            size: CGSize(width: 1.0, height: maskHeight),
+            colors: [
+                UIColor(white: 1.0, alpha: 0.0),
+                UIColor(white: 1.0, alpha: 1.0),
+                UIColor(white: 1.0, alpha: 1.0),
+                UIColor(white: 1.0, alpha: 0.0)
+            ],
+            locations: [0.0, gradientHeight / maskHeight, (gradientHeight + 1.0) / maskHeight, 1.0]
+        )?.resizableImage(withCapInsets: UIEdgeInsets(top: gradientHeight, left: 0.0, bottom: gradientHeight, right: 0.0), resizingMode: .stretch)
+        
+        self.highlightBackgroundView = UIView()
+        self.highlightBackgroundView.isUserInteractionEnabled = false
+        self.highlightBackgroundView.isAccessibilityElement = false
+        self.highlightBackgroundView.alpha = 0.0
+        
         let avatarSize = CGSize(width: 30.0, height: 30.0)
         
-        var actionNodes: [ContextActionNode] = []
-        var separatorNodes: [ASDisplayNode] = []
+        var actionNodes: [ContextControllerActionsListActionItemNode] = []
+        
+        // Tinted once: the menu lays its rows out many times.
+        let lockIcon = generateTintedImage(image: UIImage(bundleImageName: "Chat/Input/Accessory Panels/TextLockIcon"), color: presentationData.theme.contextMenu.badgeInactiveFillColor)
         
         var selectedItemIndex = 0
         var i = 0
@@ -130,7 +163,11 @@ private final class ChatSendAsPeerListContextItemNode: ASDisplayNode, ContextMen
             }
             
             let action = ContextMenuActionItem(text: peer.peer.displayTitle(strings: presentationData.strings, displayOrder: presentationData.nameDisplayOrder), textLayout: subtitle.flatMap { .secondLineWithValue($0) } ?? .singleLine, icon: { _ in nil }, iconSource: ContextMenuActionItemIconSource(size: isSelected ? extendedAvatarSize : avatarSize, signal: avatarSignal), textIcon: { theme in
-                return !item.isPremium && peer.isPremiumRequired ? generateTintedImage(image: UIImage(bundleImageName: "Chat/Input/Accessory Panels/TextLockIcon"), color: theme.contextMenu.badgeInactiveFillColor) : nil
+                if !item.isPremium && peer.isPremiumRequired {
+                    return theme === presentationData.theme ? lockIcon : generateTintedImage(image: UIImage(bundleImageName: "Chat/Input/Accessory Panels/TextLockIcon"), color: theme.contextMenu.badgeInactiveFillColor)
+                } else {
+                    return nil
+                }
             }, action: { _, f in
                 f(.default)
 
@@ -142,35 +179,40 @@ private final class ChatSendAsPeerListContextItemNode: ASDisplayNode, ContextMen
                 if peer.peer.id != item.selectedPeerId {
                     item.action(peer.peer)
                 }
-            })
-            let actionNode = ContextActionNode(presentationData: presentationData, action: action, getController: getController, actionSelected: actionSelected, requestLayout: {}, requestUpdateAction: { _, _ in
-            })
+            }, accessibilityIsSelected: isSelected)
+            let actionNode = ContextControllerActionsListActionItemNode(context: item.context, getController: getController, requestDismiss: actionSelected, requestUpdateAction: { _, _ in }, item: action)
             actionNodes.append(actionNode)
-            if actionNodes.count != item.peers.count {
-                let separatorNode = ASDisplayNode()
-                separatorNode.backgroundColor = presentationData.theme.contextMenu.itemSeparatorColor
-                separatorNodes.append(separatorNode)
-            }
             i += 1
         }
         self.actionNodes = actionNodes
-        self.separatorNodes = separatorNodes
         self.selectedItemIndex = selectedItemIndex
         
         super.init()
         
         self.addSubnode(self.scrollNode)
-        for separatorNode in self.separatorNodes {
-            self.scrollNode.addSubnode(separatorNode)
-        }
-        for actionNode in self.actionNodes {
+        self.scrollNode.view.addSubview(self.highlightBackgroundView)
+        for i in 0 ..< self.actionNodes.count {
+            let actionNode = self.actionNodes[i]
             self.scrollNode.addSubnode(actionNode)
+            
+            let previous = actionNode.highligthedChanged
+            actionNode.highligthedChanged = { [weak self] highlighted in
+                previous(highlighted)
+                guard let self else {
+                    return
+                }
+                if highlighted {
+                    self.updateHighlight(index: i)
+                } else if self.highlightedItemIndex == i {
+                    self.updateHighlight(index: nil)
+                }
+            }
         }
     }
     
     override func didLoad() {
         super.didLoad()
-        
+
         self.scrollNode.view.delegate = self.wrappedScrollViewDelegate
         self.scrollNode.view.alwaysBounceVertical = false
         self.scrollNode.view.showsHorizontalScrollIndicator = false
@@ -184,22 +226,9 @@ private final class ChatSendAsPeerListContextItemNode: ASDisplayNode, ContextMen
         let constrainedWidth = min(constrainedWidth, maxActionsWidth)
         var maxWidth: CGFloat = 0.0
         var contentHeight: CGFloat = 0.0
-        var heightsAndCompletions: [(CGFloat, (CGSize, ContainedViewLayoutTransition) -> Void)?] = []
-        for i in 0 ..< self.actionNodes.count {
-            let itemNode = self.actionNodes[i]
-            let previous: ContextActionSibling
-            let next: ContextActionSibling
-            if i == 0 {
-                previous = .none
-            } else {
-                previous = .item
-            }
-            if i == self.actionNodes.count - 1 {
-                next = .none
-            } else {
-                next = .item
-            }
-            let (minSize, complete) = itemNode.updateLayout(constrainedWidth: constrainedWidth, previous: previous, next: next)
+        var heightsAndCompletions: [(CGFloat, (CGSize, ContainedViewLayoutTransition) -> Void)] = []
+        for actionNode in self.actionNodes {
+            let (minSize, complete) = actionNode.update(presentationData: self.presentationData, constrainedSize: CGSize(width: constrainedWidth, height: constrainedHeight))
             maxWidth = max(maxWidth, minSize.width)
             heightsAndCompletions.append((minSize.height, complete))
             contentHeight += minSize.height
@@ -207,28 +236,32 @@ private final class ChatSendAsPeerListContextItemNode: ASDisplayNode, ContextMen
         
         maxWidth = max(maxWidth, minActionsWidth)
         
-        let maxHeight: CGFloat = min(380.0, constrainedHeight - 108.0)
+        var maxHeight: CGFloat = max(0.0, min(380.0, constrainedHeight - 108.0))
+        if let itemMaxHeight = self.item.maxHeight {
+            maxHeight = min(maxHeight, max(itemMaxHeight, heightsAndCompletions.first?.0 ?? 0.0))
+        }
         
         return (CGSize(width: maxWidth, height: min(maxHeight, contentHeight)), { size, transition in
             var verticalOffset: CGFloat = 0.0
             for i in 0 ..< heightsAndCompletions.count {
                 let itemNode = self.actionNodes[i]
-                if let (itemHeight, itemCompletion) = heightsAndCompletions[i] {
-                    let itemSize = CGSize(width: maxWidth, height: itemHeight)
-                    transition.updateFrame(node: itemNode, frame: CGRect(origin: CGPoint(x: 0.0, y: verticalOffset), size: itemSize))
-                    itemCompletion(itemSize, transition)
-                    verticalOffset += itemHeight
-                }
-                
-                if i < self.actionNodes.count - 1 {
-                    let separatorNode = self.separatorNodes[i]
-                    separatorNode.frame = CGRect(x: 0, y: verticalOffset, width: size.width, height: UIScreenPixel)
-                }
+                let (itemHeight, itemCompletion) = heightsAndCompletions[i]
+                let itemSize = CGSize(width: size.width, height: itemHeight)
+                transition.updateFrame(node: itemNode, frame: CGRect(origin: CGPoint(x: 0.0, y: verticalOffset), size: itemSize))
+                itemCompletion(itemSize, transition)
+                verticalOffset += itemHeight
             }
             transition.updateFrame(node: self.scrollNode, frame: CGRect(origin: CGPoint(), size: size))
+            transition.updateFrame(view: self.scrollMaskView, frame: CGRect(origin: CGPoint(), size: size))
+            // The soft edges only where the list scrolls; a list that fits keeps its first and last rows whole.
+            self.view.mask = contentHeight > size.height ? self.scrollMaskView : nil
             self.scrollNode.view.contentSize = CGSize(width: size.width, height: contentHeight)
             
-            if !self.initialized {
+            if let highlightedItemIndex = self.highlightedItemIndex {
+                self.highlightBackgroundView.frame = self.highlightFrame(itemFrame: self.actionNodes[highlightedItemIndex].frame)
+            }
+            
+            if !self.initialized, !self.actionNodes.isEmpty {
                 self.initialized = true
                 
                 let rect = self.actionNodes[self.selectedItemIndex].frame.insetBy(dx: 0.0, dy: -20.0)
@@ -237,43 +270,68 @@ private final class ChatSendAsPeerListContextItemNode: ASDisplayNode, ContextMen
         })
     }
     
-    func updateTheme(presentationData: PresentationData) {
-        for actionNode in self.actionNodes {
-            actionNode.updateTheme(presentationData: presentationData)
+    // The standard menu's row highlight: a pill inset 10 from the menu's sides.
+    private func highlightFrame(itemFrame: CGRect) -> CGRect {
+        let sideInset: CGFloat = 10.0
+        return CGRect(x: sideInset, y: itemFrame.minY, width: max(0.0, itemFrame.width - sideInset * 2.0), height: itemFrame.height)
+    }
+    
+    private func updateHighlight(index: Int?) {
+        self.highlightedItemIndex = index
+        if let index {
+            let color: UIColor = self.presentationData.theme.overallDarkAppearance ? .white : .black
+            self.highlightBackgroundView.backgroundColor = color
+            self.highlightBackgroundView.setMonochromaticEffect(tintColor: color)
+            let highlightFrame = self.highlightFrame(itemFrame: self.actionNodes[index].frame)
+            // From row to row (a press that slides) the pill moves, as the menu's own does.
+            let frameTransition: ContainedViewLayoutTransition = self.highlightBackgroundView.alpha != 0.0 ? .animated(duration: 0.16, curve: .easeInOut) : .immediate
+            frameTransition.updateFrame(view: self.highlightBackgroundView, frame: highlightFrame)
+            self.highlightBackgroundView.layer.cornerRadius = min(20.0, highlightFrame.height * 0.5)
+            self.highlightBackgroundView.layer.removeAnimation(forKey: "opacity")
+            self.highlightBackgroundView.alpha = 0.1
+        } else if self.highlightBackgroundView.alpha != 0.0 {
+            let currentAlpha = self.highlightBackgroundView.alpha
+            self.highlightBackgroundView.alpha = 0.0
+            self.highlightBackgroundView.layer.animateAlpha(from: currentAlpha, to: 0.0, duration: 0.3)
         }
     }
     
-    var isActionEnabled: Bool {
-        return true
+    func updateTheme(presentationData: PresentationData) {
+        self.presentationData = presentationData
+    }
+    
+    func canBeHighlighted() -> Bool {
+        return false
+    }
+    
+    func updateIsHighlighted(isHighlighted: Bool) {
     }
     
     func performAction() {
     }
     
-    func setIsHighlighted(_ value: Bool) {
-    }
-    
-    func canBeHighlighted() -> Bool {
-        return self.isActionEnabled
-    }
-    
-    func updateIsHighlighted(isHighlighted: Bool) {
-        self.setIsHighlighted(isHighlighted)
-    }
-    
-    func actionNode(at point: CGPoint) -> ContextActionNodeProtocol {
-        for actionNode in self.actionNodes {
-            let frame = actionNode.convert(actionNode.bounds, to: self)
-            if frame.contains(point) {
-                return actionNode
-            }
+    func updateRowHighlight(at location: CGPoint?) -> Bool {
+        var index: Int?
+        if let location, self.bounds.contains(location) {
+            let contentLocation = self.view.convert(location, to: self.scrollNode.view)
+            index = self.actionNodes.firstIndex(where: { $0.frame.contains(contentLocation) })
         }
-        return self
+        if index == self.highlightedItemIndex {
+            return false
+        }
+        self.updateHighlight(index: index)
+        return true
+    }
+    
+    func finishRowHighlight(performAction: Bool) {
+        let index = self.highlightedItemIndex
+        self.updateHighlight(index: nil)
+        if performAction, let index {
+            self.actionNodes[index].performAction()
+        }
     }
     
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
-        for actionNode in self.actionNodes {
-            actionNode.setIsHighlighted(false)
-        }
+        self.updateHighlight(index: nil)
     }
 }

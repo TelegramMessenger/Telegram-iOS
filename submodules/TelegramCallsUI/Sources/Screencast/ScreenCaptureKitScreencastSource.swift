@@ -177,7 +177,16 @@ final class ScreenCaptureKitScreencastSource: NSObject, SCContentSharingPickerOb
     private struct Frame {
         let pixelBuffer: CVPixelBuffer
         let rotation: CGImagePropertyOrientation
+        /// When the window server displayed it (`SCStreamFrameInfo.displayTime`), in seconds on the clock
+        /// of `CACurrentMediaTime`; nil when the sample carries none.
+        let displayTime: Double?
     }
+
+    private static let machTimebase: mach_timebase_info_data_t = {
+        var timebase = mach_timebase_info_data_t()
+        mach_timebase_info(&timebase)
+        return timebase
+    }()
 
     private static let repeatTimerInterval: Double = 0.1
     private static let statsInterval: Double = 5.0
@@ -214,6 +223,7 @@ final class ScreenCaptureKitScreencastSource: NSObject, SCContentSharingPickerOb
     private var statsWindowStart: Double = 0.0
     private var statsDeliveredFrames = 0
     private var statsRepeatedFrames = 0
+    private var timingStats = ScreencastFrameTimingStats()
     // The GPU scaler bringing frames down to ScreencastCaptureSize, and its output pool.
     private var pixelTransferSession: VTPixelTransferSession?
     private var scaledBufferPool: CVPixelBufferPool?
@@ -472,16 +482,24 @@ final class ScreenCaptureKitScreencastSource: NSObject, SCContentSharingPickerOb
         if let value = (info?[.videoOrientation] as? NSNumber)?.uint32Value, let orientation = CGImagePropertyOrientation(rawValue: value) {
             rotation = orientation
         }
+        let timebase = ScreenCaptureKitScreencastSource.machTimebase
+        let displayTime = ((info?[.displayTime] as? NSNumber)?.uint64Value).map {
+            ScreencastFrameTimingStats.seconds(machAbsoluteTime: $0, numer: timebase.numer, denom: timebase.denom)
+        }
+        let now = CACurrentMediaTime()
 
         if !self.didLogFrameFormat {
             self.didLogFrameFormat = true
-            screencastCaptureKitLog("first frame: pixel format \(fourCharacterCode(CVPixelBufferGetPixelFormatType(pixelBuffer))), \(CVPixelBufferGetWidth(pixelBuffer))x\(CVPixelBufferGetHeight(pixelBuffer)), orientation \(rotation.rawValue)")
+            let displayTimeText = displayTime.map { String(format: "%.4f", $0) } ?? "none"
+            let presentationTime = CMSampleBufferGetPresentationTimeStamp(sampleBuffer).seconds
+            screencastCaptureKitLog("first frame: pixel format \(fourCharacterCode(CVPixelBufferGetPixelFormatType(pixelBuffer))), \(CVPixelBufferGetWidth(pixelBuffer))x\(CVPixelBufferGetHeight(pixelBuffer)), orientation \(rotation.rawValue); display time \(displayTimeText), presentation time \(String(format: "%.4f", presentationTime)), now \(String(format: "%.4f", now))")
         }
 
-        let frame = Frame(pixelBuffer: pixelBuffer, rotation: rotation)
+        let frame = Frame(pixelBuffer: pixelBuffer, rotation: rotation, displayTime: displayTime)
         self.latestFrame = frame
-        let now = CACurrentMediaTime()
-        if self.scheduler.frameArrived(at: now, isPreviousFrameInFlight: self.frameInFlight.isInFlight(at: now)) {
+        let decision = self.scheduler.frameArrived(at: now, isPreviousFrameInFlight: self.frameInFlight.isInFlight(at: now))
+        self.timingStats.imageArrived(displayTime: displayTime, at: now, decision: decision)
+        if decision == .send {
             self.statsDeliveredFrames += 1
             self.deliver(frame, now: now)
         }
@@ -500,6 +518,7 @@ final class ScreenCaptureKitScreencastSource: NSObject, SCContentSharingPickerOb
                 break
             case .sendLatest:
                 self.statsDeliveredFrames += 1
+                self.timingStats.heldBackFrameSent(displayTime: frame.displayTime, at: now)
                 self.deliver(frame, now: now)
             case .repeatLatest:
                 self.statsRepeatedFrames += 1
@@ -511,6 +530,7 @@ final class ScreenCaptureKitScreencastSource: NSObject, SCContentSharingPickerOb
         if elapsed >= ScreenCaptureKitScreencastSource.statsInterval {
             let framesPerSecond = Double(self.statsDeliveredFrames) / elapsed
             screencastCaptureKitLog("delivered \(self.statsDeliveredFrames) frames (\(String(format: "%.1f", framesPerSecond)) fps) and \(self.statsRepeatedFrames) idle repeats in \(String(format: "%.1f", elapsed)) s")
+            screencastCaptureKitLog(self.timingStats.takeSummary())
             self.statsWindowStart = now
             self.statsDeliveredFrames = 0
             self.statsRepeatedFrames = 0
@@ -579,8 +599,12 @@ final class ScreenCaptureKitScreencastSource: NSObject, SCContentSharingPickerOb
             // On the media thread, once the capturer has converted the frame. A frame held back
             // meanwhile is not sent from here: the next one arrives on time, and the tick sends it if
             // the stream has gone quiet.
+            let completedAt = CACurrentMediaTime()
             self.videoQueue.async {
                 self.frameInFlight.completed(generation: generation)
+                if self.isVideoRunning {
+                    self.timingStats.conversionCompleted(duration: completedAt - now)
+                }
             }
         })
     }
@@ -595,6 +619,7 @@ final class ScreenCaptureKitScreencastSource: NSObject, SCContentSharingPickerOb
         self.statsWindowStart = CACurrentMediaTime()
         self.statsDeliveredFrames = 0
         self.statsRepeatedFrames = 0
+        self.timingStats = ScreencastFrameTimingStats()
 
         if self.repeatTimer == nil {
             let timer = DispatchSource.makeTimerSource(queue: self.videoQueue)

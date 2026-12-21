@@ -38,7 +38,7 @@ import RichTextEditorUIKit
 /// First, a quoted table reserved a `gripGutter` (15) on each side so its grips had room: at the
 /// top level the text inset is the gutter the row grips live in and the document's own rhythm is the
 /// band the column grip hangs in, and a container's interior has neither, so a quoted table had its
-/// grips clipped away and its column grip drawn over the quote's author line (K3). That read as a
+/// grips clipped away and its column grip drawn over the quote's author line (Simulator C). That read as a
 /// table pushed in from everything around it (user report, same day) and was reverted: the room was
 /// already there — the grips hang into the quote's OWN indent, and what opens is the chrome's
 /// window (`tableClipX`), which no golden here records. Only the last row's extra `gripHeight` (17)

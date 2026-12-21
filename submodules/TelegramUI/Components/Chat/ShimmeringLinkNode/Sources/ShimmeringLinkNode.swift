@@ -5,6 +5,13 @@ import Display
 import ShimmerEffect
 
 public final class ShimmeringLinkNode: ASDisplayNode {
+    /// A grey shimmer, for text whose translation is on its way where the chat's tint does not belong (the News tab's
+    /// posts). Dark: white at 0.1, as a chat's dark shimmer. Light: black at 0.06, as light as the chat's 0.1 of the
+    /// accent (0x007aff) over white, measured in luminance, both for the shimmer's ground and its shine.
+    public static func grayscaleColor(isDark: Bool) -> UIColor {
+        return isDark ? UIColor(white: 1.0, alpha: 0.1) : UIColor(white: 0.0, alpha: 0.06)
+    }
+
     private let shimmerEffectNode: ShimmerEffectForegroundNode
     private let borderShimmerEffectNode: ShimmerEffectForegroundNode
     
@@ -12,9 +19,12 @@ public final class ShimmeringLinkNode: ASDisplayNode {
     private let borderMaskNode: ASImageNode
     
     private(set) var rects: [CGRect] = []
+    /// A new colour (the theme changed while it shows) recolours the ground under the rects here, the shine in
+    /// `updateLayout` and a skeleton's rects in `updateMasks`; the node itself has no background (it covers the whole
+    /// text, not only its lines).
     public var color: UIColor {
         didSet {
-            self.backgroundColor = color
+            self.shimmerEffectNode.backgroundColor = self.color.withAlphaComponent(self.color.alpha * 0.6)
         }
     }
     private let isSkeleton: Bool

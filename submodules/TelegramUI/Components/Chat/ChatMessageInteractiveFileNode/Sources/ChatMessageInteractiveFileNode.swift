@@ -45,6 +45,39 @@ private struct FetchControls {
     let cancel: () -> Void
 }
 
+/// The widest the size line may be while it shows a download's or upload's progress ("5,2 MB / 5,8 MB"; #381), given
+/// where the date was laid out (`ChatMessageDateAndStatusNode.dateFrame`, in the file node's coordinates): up to
+/// `spacing` before the date where the date trails the content (`dateTrailsContent`) and stands on the size line's rows
+/// to its right, else nil. That happens to a file with a preview whose name takes two lines, or at a large text size:
+/// the date trails the preview at the bubble's right, as low as the size line, and the progress text, wider than the size
+/// it replaces, ran under it. A date on a line of its own is below the size line even where its frame's padding overlaps
+/// the line's (the largest text sizes). Past the width the compact form ("5,2 MB") shows, as where the progress is wider
+/// than the name (`chatMessageFileProgressTextWidths`). The layout is not changed for it.
+func chatMessageFileProgressTextMaxWidth(descriptionFrame: CGRect, dateFrame: CGRect?, dateTrailsContent: Bool, spacing: CGFloat = 2.0) -> CGFloat? {
+    guard let dateFrame, !dateFrame.isEmpty, dateTrailsContent else {
+        return nil
+    }
+    if dateFrame.minY >= descriptionFrame.maxY || dateFrame.maxY <= descriptionFrame.minY {
+        return nil
+    }
+    if dateFrame.minX <= descriptionFrame.minX {
+        return nil
+    }
+    return max(0.0, dateFrame.minX - spacing - descriptionFrame.minX)
+}
+
+/// The widths the size line's texts are laid out within: the full progress text within `statusWidth` (the name's) and
+/// the date's limit, so that past it the compact form shows; the compact form ("5,2 MB", a voice message's duration)
+/// and the countdown within `statusWidth` alone, as before #381. Cut by the date's limit they would read "5,2…", worse
+/// than running under the date as they did.
+func chatMessageFileProgressTextWidths(statusWidth: CGFloat, dateLimit: CGFloat?) -> (full: CGFloat, compact: CGFloat) {
+    if let dateLimit {
+        return (min(statusWidth, dateLimit), statusWidth)
+    } else {
+        return (statusWidth, statusWidth)
+    }
+}
+
 public final class ChatMessageInteractiveFileNode: ASDisplayNode {
     public final class Arguments {
         public let context: AccountContext
@@ -144,6 +177,9 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
     private var transcriptionDownloadDisposable: Disposable?
     public let textNode: TextNode
     public let textClippingNode: ASDisplayNode
+    /// The transcription text and what is drawn with it (highlights, the spoken word's tint, the selection), in
+    /// `textClippingNode`, whose height animates; the preview's fade masks this node.
+    private let textContentNode: ASDisplayNode
     private var textSelectionNode: TextSelectionNode?
     /// Where the selection's knobs are drawn: over `textClippingNode`, not in it. The clipping node clips to the
     /// caption, and a knob's ball stands above its first line and below its last.
@@ -182,16 +218,39 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
         }
     }
 
-    /// An on-device transcription's words, highlighted while the message plays: the text as last laid out, with what
+    /// When each word of a transcription is said and where it is in the text. Worked out as the message first plays, not
+    /// in every layout: a long server transcription takes milliseconds.
+    private final class TimedWords {
+        private let message: EngineRawMessage
+        private let string: String
+        private(set) lazy var value: (timings: TranscriptionWordTimings, ranges: [NSRange])? = {
+            guard let timings = LocalMessageTranscription.wordTimings(EngineMessage(self.message)), let ranges = timings.ranges(in: self.string) else {
+                return nil
+            }
+            return (timings, ranges)
+        }()
+
+        init(message: EngineRawMessage, string: String) {
+            self.message = message
+            self.string = string
+        }
+    }
+
+    /// A transcription's words, highlighted while the message plays: the text as last laid out, with what
     /// recoloring it needs (same font and width, so the size never changes).
     private struct WordHighlight {
-        let timings: TranscriptionWordTimings
-        let ranges: [NSRange]
+        let words: TimedWords
         let string: String
         let font: UIFont
         let color: UIColor
+        /// What is still to be said.
+        let dimmedColor: UIColor
         let accentColor: UIColor
+        /// Behind the word being said; nil: none.
+        let tintColor: UIColor?
         let width: CGFloat
+        /// As laid out (`transcriptionTextLayoutArguments`): playing a preview keeps it one.
+        let isPreview: Bool
     }
     private var wordHighlight: WordHighlight?
     /// What the text node shows now; nil: the plain text.
@@ -215,6 +274,9 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
     private var resourceStatus: FileMediaResourceStatus?
     private var actualFetchStatus: EngineMediaResourceStatus?
     private let fetchDisposable = MetaDisposable()
+    // The width the date leaves the size line's progress text (`chatMessageFileProgressTextMaxWidth`), nil without a
+    // limit.
+    private var fetchingTextMaxWidth: CGFloat?
     
     public var toggleSelection: (Bool) -> Void = { _ in }
     public var activateLocalContent: () -> Void = { }
@@ -237,7 +299,51 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
     private var viewOnceIconImage: UIImage?
     
     public var audioTranscriptionState: AudioTranscriptionButtonComponent.TranscriptionState = .collapsed
+    /// A transcription shown at once (`TranscriptionAtOnce`) is its preview until this is set: by a tap on the preview, or
+    /// by a Transcribe tap (the text was asked for). The bubble's own, like `audioTranscriptionState`: a rebuilt bubble
+    /// shows the preview again (the user, 2026-12-14).
+    private var showsWholeTranscription = false
+    /// The chevron folded the transcription away: it doesn't show at once until →A opens it. The bubble's own too.
+    private var isTranscriptionFolded = false
+    /// As last laid out: the button folds the text a step at a time (`TranscriptionAtOnce.Decision`), and the text is
+    /// longer than its preview.
+    private var foldsTranscriptionInSteps = false
+    private var transcriptionHasPreview = false
+    /// The preview shown, and where it is in this node (a tap there opens the whole text); nil when the text is whole.
+    private var transcriptionPreview: (preview: TranscriptionPreview, frame: CGRect)?
+    /// "Show transcript" over the preview.
+    private var transcriptionPreviewPill: TranscriptionPreviewPill?
+    /// The preview's fade, on `textContentNode`; nil once the whole text is open.
+    private var transcriptionPreviewMask: TranscriptionPreviewMaskView?
+    /// The width the bubble gave the last layout: a text that comes or goes with the bubble's width keeps inside it.
+    private var appliedBoundingWidth: CGFloat?
+    /// The whole text's lines below the preview, fading out as it folds.
+    private var transcriptionFoldingSnapshot: UIView?
+    /// While the text fades out as it closes; a text opened meanwhile stops it (`cancelHidingTranscription`).
+    private var isHidingTranscription = false
+    /// The text as it was, fading out while it closes: the text node is laid out empty by then.
+    private weak var transcriptionClosingSnapshot: UIView?
+    /// The soft bottom edge of `textClippingNode` while its height animates (`animateTextClippingMask`).
+    private var textClippingMaskView: UIImageView?
+    private var textClippingMaskAnimation = 0
+    /// The tint behind the word being said.
+    private var wordTintView: TranscriptionWordTintView?
+    /// The text shown is a transcription (or its translation), which an in-chat search reads: not an error or the download
+    /// line.
+    private var showsSearchableTranscription = false
+    /// When the search opens the text (once a query; not again after it was folded during it).
+    private var searchOpening = TranscriptionSearchOpening()
+    /// The in-chat search's query, while there is one.
+    private var currentSearchQuery: String?
+    private var searchHighlightNodes: [LinkHighlightingNode] = []
     public var forcedAudioTranscriptionText: TranscribedText?
+    /// The transcription stored before a remake Debug Settings ▸ "Speech: Re-transcribe Every Time" asked for: not shown,
+    /// so the remake's own text is what appears, when it comes (`LocalTranscriptionWay.shownText`). Let go once the
+    /// remake's text is laid out or the remake ends.
+    private var hiddenTranscription: TranscribedText?
+    /// LATENCY PROBE (temporary): when the device's transcription was tapped, for the log's "laid out" times.
+    private var transcriptionTapTime: CFAbsoluteTime?
+    private var loggedFirstLayout = false
     private var transcribeDisposable: Disposable?
     /// The size the preview was drawn for without bubbles (a 44pt row icon), so that it is drawn as master draws it again
     /// once bubbles come back.
@@ -253,7 +359,20 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
         }
     }
     private var isWaitingForCollapse: Bool = false
-    
+
+    /// The edge of the bubble that keeps its place on screen when an update of the chat's history brings `message` (this
+    /// one, changed): its top while the transcription is open and its text changes, as for the tap that opened it
+    /// (`TranscriptionResize`); nil otherwise. The text shown is the round video's while it hands one over (its bubble
+    /// asks for that relayout itself).
+    public func transcriptionResizeAnchor(updatingTo message: EngineRawMessage) -> ListViewItemResizeAnchor? {
+        guard let current = self.message, current.id == message.id else {
+            return nil
+        }
+        let shown = self.forcedAudioTranscriptionText ?? transcribedText(message: EngineMessage(current))
+        let next = self.forcedAudioTranscriptionText ?? transcribedText(message: EngineMessage(message))
+        return TranscriptionResize.keepsTop(state: self.audioTranscriptionState.tapExpansionState, shown: shown, next: next) ? .top : nil
+    }
+
     private var hapticFeedback: HapticFeedback?
     
     override public init() {
@@ -297,7 +416,9 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
         
         self.textClippingNode = ASDisplayNode()
         self.textClippingNode.clipsToBounds = true
-        self.textClippingNode.addSubnode(self.textNode)
+        self.textContentNode = ASDisplayNode()
+        self.textClippingNode.addSubnode(self.textContentNode)
+        self.textContentNode.addSubnode(self.textNode)
         
         self.dateAndStatusNode = ChatMessageDateAndStatusNode()
         
@@ -401,7 +522,12 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
     
     @objc private func fileTap(_ recognizer: UITapGestureRecognizer) {
         if case .ended = recognizer.state {
-            if let streamingCacheStatusFrame = self.streamingCacheStatusFrame, streamingCacheStatusFrame.contains(recognizer.location(in: self.view)) {
+            if let transcriptionPreview = self.transcriptionPreview, transcriptionPreview.frame.contains(recognizer.location(in: self.view)) {
+                // The preview, its pill included: the whole text, the bubble growing down from its top (the file bubble's
+                // relayout keeps it). Not a play.
+                self.showsWholeTranscription = true
+                self.requestUpdateLayout(true)
+            } else if let streamingCacheStatusFrame = self.streamingCacheStatusFrame, streamingCacheStatusFrame.contains(recognizer.location(in: self.view)) {
                 self.cacheProgressPressed()
             } else {
                 self.progressPressed()
@@ -409,6 +535,239 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
         }
     }
     
+    /// The transcription button: opens a transcription, and folds a finished one a step at a time
+    /// (`TranscriptionAtOnce.fold`): the whole text to its preview, the preview away.
+    private func transcriptionButtonPressed() {
+        if self.foldsTranscriptionInSteps, case .expanded = self.audioTranscriptionState {
+            self.searchOpening.folded(during: self.currentSearchQuery)
+            // By what is on the screen: an opening asked for and not laid out yet leaves the preview there.
+            if case .preview = TranscriptionAtOnce.fold(isPreview: self.transcriptionPreview != nil, hasPreview: self.transcriptionHasPreview) {
+                self.showsWholeTranscription = false
+                self.requestUpdateLayout(true)
+                return
+            }
+        }
+        self.transcribe()
+    }
+
+    /// An in-chat search's query in the shown transcription, highlighted as text bubbles highlight it, while this message
+    /// is one of the results; a match the preview hides, or one in a transcription folded away, opens the text once a query,
+    /// in the result being looked at (`isCurrentResult`).
+    public func updateSearchTextHighlightState(text: String?, isResult: Bool, isCurrentResult: Bool) {
+        if let text, !text.isEmpty {
+            self.currentSearchQuery = text
+        } else {
+            self.currentSearchQuery = nil
+            self.searchOpening.reset()
+        }
+        var rectsSet: [[CGRect]] = []
+        if let text, !text.isEmpty, isResult {
+            var matchHidden = false
+            var isWhole = false
+            if self.isTranscriptionFolded {
+                if self.foldsTranscriptionInSteps, let message = self.message, case let .success(transcription, _)? = transcribedText(message: EngineMessage(message)) {
+                    matchHidden = transcriptionMatches(text: transcription, query: text)
+                }
+            } else if self.showsSearchableTranscription, let layout = self.textNode.cachedLayout, self.textClippingNode.supernode != nil {
+                let matches = transcriptionSearchMatches(layout: layout, preview: self.transcriptionPreview?.preview, query: text)
+                matchHidden = matches.hidden
+                isWhole = self.transcriptionPreview == nil
+                rectsSet = matches.rects
+            }
+            if self.searchOpening.opens(query: text, isCurrentResult: isCurrentResult, matchHidden: matchHidden, isWhole: isWhole) {
+                self.showsWholeTranscription = true
+                self.isTranscriptionFolded = false
+                // The relayout's apply highlights the opened text: these rects are the preview's, and applied after a
+                // relayout that ran at once they would replace its highlights. On the next turn: in a bubble made as the
+                // search jumps to it this runs in its first apply, before the list has the bubble, and drops its request.
+                Queue.mainQueue().justDispatch { [weak self] in
+                    self?.requestUpdateLayout(true)
+                }
+                return
+            }
+        }
+        for i in 0 ..< rectsSet.count {
+            var rects = rectsSet[i]
+            if rects.count > 1 {
+                for j in 0 ..< rects.count - 1 {
+                    let deltaY = rects[j + 1].minY - rects[j].maxY
+                    if deltaY > 0.0 && deltaY <= 2.0 {
+                        rects[j].size.height += deltaY * 0.5
+                        rects[j + 1].size.height += deltaY * 0.5
+                        rects[j + 1].origin.y -= deltaY * 0.5
+                    }
+                }
+            }
+            let highlightNode: LinkHighlightingNode
+            if i < self.searchHighlightNodes.count {
+                highlightNode = self.searchHighlightNodes[i]
+            } else {
+                let color: UIColor
+                if let arguments = self.arguments {
+                    color = arguments.incoming ? arguments.presentationData.theme.theme.chat.message.incoming.textHighlightColor : arguments.presentationData.theme.theme.chat.message.outgoing.textHighlightColor
+                } else {
+                    color = UIColor(white: 0.5, alpha: 0.3)
+                }
+                highlightNode = LinkHighlightingNode(color: color)
+                self.searchHighlightNodes.append(highlightNode)
+                self.textContentNode.insertSubnode(highlightNode, belowSubnode: self.textNode)
+            }
+            highlightNode.frame = self.textNode.frame
+            highlightNode.updateRects(rects)
+        }
+        for i in (rectsSet.count ..< self.searchHighlightNodes.count).reversed() {
+            let highlightNode = self.searchHighlightNodes[i]
+            self.searchHighlightNodes.remove(at: i)
+            highlightNode.removeFromSupernode()
+        }
+    }
+
+    /// "Show transcript" over the preview; `frame` in this node. nil: the text is whole or not shown.
+    private func updateTranscriptionPreviewPill(_ pill: (title: NSAttributedString, frame: CGRect, backgroundColor: UIColor, foregroundColor: UIColor)?, animated: Bool) {
+        if let pill {
+            let pillView: TranscriptionPreviewPill
+            if let current = self.transcriptionPreviewPill {
+                pillView = current
+            } else {
+                pillView = TranscriptionPreviewPill()
+                self.transcriptionPreviewPill = pillView
+                if animated {
+                    pillView.layer.animateAlpha(from: 0.0, to: 1.0, duration: transcriptionPreviewAnimationDuration)
+                }
+            }
+            self.view.insertSubview(pillView, aboveSubview: self.textClippingNode.view)
+            pillView.frame = pill.frame
+            pillView.update(title: pill.title, size: pill.frame.size, backgroundColor: pill.backgroundColor, foregroundColor: pill.foregroundColor)
+        } else if let pillView = self.transcriptionPreviewPill {
+            self.transcriptionPreviewPill = nil
+            if animated {
+                pillView.layer.animateAlpha(from: CGFloat((pillView.layer.presentation() ?? pillView.layer).opacity), to: 0.0, duration: transcriptionPreviewAnimationDuration, removeOnCompletion: false, completion: { [weak pillView] _ in
+                    pillView?.removeFromSuperview()
+                })
+            } else {
+                pillView.removeFromSuperview()
+            }
+        }
+    }
+
+    /// The preview's fade on the text just laid out; nil for a whole text. The preview's three lines are drawn the same in
+    /// both, so opening and folding only bring in and take away what the fade hides. `isNewText`: nothing of it was shown
+    /// before. `previousText`: the whole text as it was drawn, when it has just become its preview: its lines below the
+    /// preview go as the bubble shrinks over them.
+    private func updateTranscriptionPreviewMask(preview: TranscriptionPreview?, pillFrame: CGRect, inset: CGFloat, isNewText: Bool, previousText: UIView?, animated: Bool) {
+        let duration: Double? = animated && !isNewText ? transcriptionPreviewAnimationDuration : nil
+        let size = CGSize(width: self.textContentNode.bounds.width + inset * 2.0, height: self.textContentNode.bounds.height)
+
+        guard let preview else {
+            guard let mask = self.transcriptionPreviewMask else {
+                return
+            }
+            if isNewText {
+                self.removeTranscriptionPreviewMask()
+                return
+            }
+            mask.frame = CGRect(origin: CGPoint(x: -inset, y: 0.0), size: size)
+            mask.updateWhole(size: size)
+            if !mask.showsWhole {
+                mask.setShowsWhole(true, duration: duration, completion: { [weak self, weak mask] in
+                    guard let self, let mask, self.transcriptionPreviewMask === mask, mask.showsWhole else {
+                        return
+                    }
+                    self.removeTranscriptionPreviewMask()
+                })
+            }
+            return
+        }
+
+        let previousAlpha = self.transcriptionPreviewMask?.presentedWholeAlpha ?? 1.0
+        let mask: TranscriptionPreviewMaskView
+        if let current = self.transcriptionPreviewMask {
+            mask = current
+        } else {
+            mask = TranscriptionPreviewMaskView()
+            self.transcriptionPreviewMask = mask
+            self.textContentNode.view.mask = mask
+            if previousText != nil {
+                mask.setShowsWhole(true, duration: nil)
+            }
+        }
+        mask.frame = CGRect(origin: CGPoint(x: -inset, y: 0.0), size: size)
+        mask.update(preview: preview, width: size.width, inset: inset, pillFrame: pillFrame)
+        mask.updateWhole(size: size)
+        if mask.showsWhole {
+            mask.setShowsWhole(false, duration: duration)
+        }
+
+        if let previousText, let duration {
+            let container = UIView(frame: CGRect(origin: CGPoint(x: 0.0, y: preview.textHeight), size: CGSize(width: max(self.textClippingNode.bounds.width, previousText.bounds.width + inset * 2.0), height: max(0.0, previousText.bounds.height - preview.textHeight))))
+            container.clipsToBounds = true
+            container.isUserInteractionEnabled = false
+            previousText.frame = CGRect(origin: CGPoint(x: inset, y: -preview.textHeight), size: previousText.bounds.size)
+            container.addSubview(previousText)
+            self.textClippingNode.view.insertSubview(container, belowSubview: self.textContentNode.view)
+            self.transcriptionFoldingSnapshot?.removeFromSuperview()
+            self.transcriptionFoldingSnapshot = container
+            container.layer.allowsGroupOpacity = true
+            container.layer.animateAlpha(from: previousAlpha, to: 0.0, duration: duration, removeOnCompletion: false, completion: { [weak container] _ in
+                container?.removeFromSuperview()
+            })
+        }
+    }
+
+    private func removeTranscriptionPreviewMask() {
+        self.transcriptionPreviewMask = nil
+        self.textContentNode.view.mask = nil
+    }
+
+    /// The text that was closing is shown again, or the node shows another message: its fade-out ends here, and its
+    /// completion, which takes the text out of the bubble, doesn't run.
+    private func cancelHidingTranscription() {
+        guard self.isHidingTranscription else {
+            return
+        }
+        self.isHidingTranscription = false
+        self.transcriptionClosingSnapshot?.removeFromSuperview()
+        self.transcriptionClosingSnapshot = nil
+        self.textNode.layer.removeAnimation(forKey: "opacity")
+    }
+
+    /// The text's soft bottom edge while it comes, goes or changes its height: a mask as big as `textClippingNode`,
+    /// animated with it and gone after. An interrupted one goes on from what is on screen, as the node's own (additive)
+    /// animations do, and only the last one's end takes it away.
+    private func animateTextClippingMask(from fromSize: CGSize, to toSize: CGSize, animator: ControlledTransitionAnimator) {
+        let maskView: UIImageView
+        if let current = self.textClippingMaskView {
+            maskView = current
+        } else {
+            guard let maskImage = generateGradientImage(size: CGSize(width: 8.0, height: 10.0), colors: [UIColor.black, UIColor.black, UIColor.clear], locations: [0.0, 0.1, 1.0], direction: .vertical) else {
+                return
+            }
+            maskView = UIImageView(image: maskImage.stretchableImage(withLeftCapWidth: 0, topCapHeight: 1))
+            maskView.frame = CGRect(origin: CGPoint(), size: CGSize(width: fromSize.width, height: max(maskImage.size.height, fromSize.height)))
+            self.textClippingMaskView = maskView
+            self.textClippingNode.view.mask = maskView
+        }
+        self.textClippingMaskAnimation += 1
+        let index = self.textClippingMaskAnimation
+        animator.updateFrame(layer: maskView.layer, frame: CGRect(origin: CGPoint(), size: CGSize(width: toSize.width, height: max(10.0, toSize.height))), completion: { [weak self] _ in
+            guard let self, self.textClippingMaskAnimation == index else {
+                return
+            }
+            self.removeTextClippingMask()
+        })
+    }
+
+    /// Takes the soft edge away, at its animation's end, or when a layout without animation changes the text's height
+    /// meanwhile: a mask still going to the old height would cut the new text.
+    private func removeTextClippingMask() {
+        guard self.textClippingMaskView != nil else {
+            return
+        }
+        self.textClippingMaskAnimation += 1
+        self.textClippingMaskView = nil
+        self.textClippingNode.view.mask = nil
+    }
+
     /// Whether the server's transcription may be used now: Premium and group boosts always; without them the free
     /// trial, else nothing. When it may not, this shows why (the cooldown note, or the Premium offer) and answers false.
     private func serverTranscriptionAllowed() -> Bool {
@@ -486,8 +845,9 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                     shouldBeginTranscription = true
                 }
                 // Made the other way than the switch says now: made anew the new way (the guide of 2026-11-24, §8.3). Asked
-                // only when nothing starts anyway (the server's question shows Premium's tooltip).
-                if !shouldBeginTranscription, LocalMessageTranscription.makesAnew(EngineMessage(message), context: context, serverAllowed: self.serverTranscriptionAllowed()) {
+                // only when nothing starts anyway (the server's question shows Premium's tooltip). Not a text the chevron
+                // folded away in this bubble: it comes back as it was.
+                if !shouldBeginTranscription, !(self.isTranscriptionFolded && self.foldsTranscriptionInSteps), LocalMessageTranscription.makesAnew(EngineMessage(message), context: context, serverAllowed: self.serverTranscriptionAllowed()) {
                     shouldBeginTranscription = true
                 }
             } else {
@@ -495,11 +855,19 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
             }
         }
         
+        let stateAtTap = self.audioTranscriptionState
         if shouldBeginTranscription {
             if self.transcribeDisposable == nil {
+                if LocalMessageTranscription.isEnabled(context: context, peerId: message.id.peerId) && ChatInputDictationModels.retranscribesEveryTime {
+                    self.hiddenTranscription = transcribedText(message: EngineMessage(message))
+                    self.transcriptionTapTime = CFAbsoluteTimeGetCurrent()
+                    self.loggedFirstLayout = false
+                }
                 self.audioTranscriptionState = .inProgress
+                self.showsWholeTranscription = true
+                self.isTranscriptionFolded = false
                 self.requestUpdateLayout(true)
-                
+
                 if LocalMessageTranscription.isEnabled(context: context, peerId: message.id.peerId) {
                     // On the device with tinyasr, never the server (the user, 2026-11-24; a secret chat always): a message the device doesn't
                     // write keeps why, which the bubble says. The job outlives this node.
@@ -510,9 +878,13 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                         }
                         strongSelf.transcribeDisposable?.dispose()
                         strongSelf.transcribeDisposable = nil
+                        let hadHiddenTranscription = strongSelf.hiddenTranscription != nil
+                        strongSelf.hiddenTranscription = nil
                         switch outcome {
                         case .local, .failed:
-                            break
+                            if hadHiddenTranscription {
+                                strongSelf.requestUpdateLayout(true)
+                            }
                         case .cancelled:
                             strongSelf.audioTranscriptionState = .collapsed
                             strongSelf.requestUpdateLayout(true)
@@ -593,16 +965,20 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
         }
         
         if shouldExpandNow {
-            switch self.audioTranscriptionState {
-            case .expanded:
+            // By the state at the tap: a transcription started above may have opened the bubble on its stored text already.
+            switch TranscriptionTapExpansion.step(atTap: stateAtTap.tapExpansionState, now: self.audioTranscriptionState.tapExpansionState) {
+            case .collapse:
                 self.audioTranscriptionState = .collapsed
+                self.isTranscriptionFolded = true
                 self.isWaitingForCollapse = true
                 self.requestUpdateLayout(true)
                 self.updateTranscriptionExpanded?(self.audioTranscriptionState)
-            case .collapsed:
+            case .open:
                 self.audioTranscriptionState = .inProgress
+                self.showsWholeTranscription = true
+                self.isTranscriptionFolded = false
                 self.requestUpdateLayout(true)
-            default:
+            case .none:
                 break
             }
         }
@@ -672,8 +1048,11 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
         let currentMessage = self.message
         let audioTranscriptionState = self.audioTranscriptionState
         let forcedAudioTranscriptionText = self.forcedAudioTranscriptionText
+        let hiddenTranscription = self.hiddenTranscription
         let transcriptionDownloadProgress = self.transcriptionDownloadProgress
-        
+        let currentShowsWholeTranscription = self.showsWholeTranscription
+        let currentIsTranscriptionFolded = self.isTranscriptionFolded
+
         return { [weak self] arguments in
             return (CGFloat.greatestFiniteMagnitude, { [weak self] constrainedSize in
                 let titleFont = Font.regular(floor(arguments.presentationData.fontSize.baseDisplaySize * 16.0 / 17.0))
@@ -766,7 +1145,7 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                 let messageTheme = arguments.incoming ? arguments.presentationData.theme.theme.chat.message.incoming : arguments.presentationData.theme.theme.chat.message.outgoing
                 let isInstantVideo = arguments.file.isInstantVideo
                 for attribute in arguments.file.attributes {
-                    if case let .Video(videoDuration, _, flags, _, _, _) = attribute, flags.contains(.instantRoundVideo) {
+                    if case let .Video(videoDuration, _, flags, _, _, _, _) = attribute, flags.contains(.instantRoundVideo) {
                         isAudio = true
                         isVoice = true
                         
@@ -899,7 +1278,9 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                     }
                 }
                 
-                let transcribedText = forcedAudioTranscriptionText ?? transcribedText(message: EngineMessage(arguments.message))
+                let transcribedText = LocalTranscriptionWay.shownText(stored: forcedAudioTranscriptionText ?? transcribedText(message: EngineMessage(arguments.message)), hidden: hiddenTranscription)
+                // The timed remake's own text is here: the old one is let go (a final text equal to it must show).
+                let revealsRemake = hiddenTranscription != nil && transcribedText != nil
                 
                 switch audioTranscriptionState {
                 case .inProgress:
@@ -914,9 +1295,34 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                 if LocalMessageTranscription.isLockedByTrialCooldown(context: arguments.context, message: EngineMessage(arguments.message), hasText: transcribedText != nil, cooldownUntil: arguments.associatedData.audioTranscriptionTrial.cooldownUntilTime, now: currentTime) {
                     updatedAudioTranscriptionState = .locked
                 }
-                
-                let effectiveAudioTranscriptionState = updatedAudioTranscriptionState ?? audioTranscriptionState
-                
+
+                // A finished stored transcription shows at once, as its preview (specs
+                // 2026-12-14-voice-transcription-shown-at-once, 2026-12-15-voice-transcript-preview-and-word-tint). The
+                // flags are this message's only.
+                let showsWholeTranscription = currentShowsWholeTranscription && currentMessage?.id == arguments.message.id
+                let isTranscriptionFolded = currentIsTranscriptionFolded && currentMessage?.id == arguments.message.id
+                let storedTranscription: TranscriptionAtOnce.Stored
+                switch transcribedText {
+                case .none:
+                    storedTranscription = .none
+                case let .success(_, isPending):
+                    storedTranscription = isPending ? .pending : .finished
+                case .error:
+                    storedTranscription = .error
+                }
+                let transcriptionAtOnce = TranscriptionAtOnce.decide(
+                    stored: storedTranscription,
+                    state: audioTranscriptionState.tapExpansionState,
+                    offersTranscribe: displayTranscribe,
+                    isRoundVideo: arguments.file.isInstantVideo,
+                    retranscribesEveryTime: LocalMessageTranscription.isEnabled(context: arguments.context, peerId: arguments.message.id.peerId) && ChatInputDictationModels.retranscribesEveryTime,
+                    showsWholeText: showsWholeTranscription,
+                    isFolded: isTranscriptionFolded
+                )
+
+                // Shown at once: `.expanded` without a tap, so none of a tap's relayout (`setInvertOffsetDirection`).
+                let effectiveAudioTranscriptionState = updatedAudioTranscriptionState ?? (transcriptionAtOnce.showsTextAtOnce ? .expanded : audioTranscriptionState)
+
                 var displayTrailingAnimatedDots = false
                 
                 var isTranslating = false
@@ -981,14 +1387,22 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                 
                 let horizontalInset: CGFloat = (arguments.layoutConstants.bubble.edgeInset + arguments.layoutConstants.bubble.borderInset) * 2.0
                 let inlineTextConstrainedSize = CGSize(width: constrainedSize.width, height: constrainedSize.height)
-                let (textLayout, textApply) = textAsyncLayout(TextNodeLayoutArguments(attributedString: textString, backgroundColor: nil, maximumNumberOfLines: 0, truncationType: .end, constrainedSize: CGSize(width: inlineTextConstrainedSize.width - horizontalInset, height: .greatestFiniteMagnitude), alignment: .natural, cutout: nil, insets: UIEdgeInsets()))
+                let textWidth = inlineTextConstrainedSize.width - horizontalInset
+                let (textLayout, textApply) = textAsyncLayout(transcriptionTextLayoutArguments(string: textString, width: textWidth, isPreview: transcriptionAtOnce.isPreview))
+                // A finished transcription longer than three lines: shown as its preview until it is opened.
+                let transcriptionLongerThanPreview = transcriptionAtOnce.foldsInSteps && textString != nil ? TranscriptionPreview(layout: textLayout) : nil
+                let transcriptionPreview = transcriptionAtOnce.isPreview ? transcriptionLongerThanPreview : nil
+                let textHeight = transcriptionPreview?.height ?? textLayout.size.height
+                // One longer than its preview takes the whole width in both, as the widest line of one isn't the other's:
+                // opening and folding move no line and leave the bubble's width.
+                let textAreaWidth = transcriptionLongerThanPreview != nil ? textWidth : textLayout.size.width
+                let textOffset = transcriptionLongerThanPreview != nil ? transcriptionTextOffset(layout: textLayout, width: textWidth) : 0.0
 
-                // Only a final on-device transcription has word times, and only when the text shown is it (not a
-                // translation).
-                var wordHighlight: WordHighlight?
-                if let transcribedText, case .expanded = effectiveAudioTranscriptionState, case let .success(text, isPending) = transcribedText, !isPending, let shownString = textString?.string, shownString == text, let timings = LocalMessageTranscription.wordTimings(EngineMessage(arguments.message)), let ranges = timings.ranges(in: shownString) {
-                    wordHighlight = WordHighlight(timings: timings, ranges: ranges, string: shownString, font: textFont, color: messageTheme.primaryTextColor, accentColor: messageTheme.mediaActiveControlColor, width: inlineTextConstrainedSize.width - horizontalInset)
-                }
+                let isDark = arguments.presentationData.theme.theme.overallDarkAppearance
+                let transcriptionForeground = arguments.customTintColor ?? transcriptionForegroundColor(theme: messageTheme, incoming: arguments.incoming, isDark: isDark)
+                let transcriptionBackground = arguments.customTintColor?.withMultipliedAlpha(0.1) ?? messageTheme.bubble.withWallpaper.reactionInactiveBackground
+                let pillTitle = TranscriptionPreviewPill.title(arguments.presentationData.strings.Message_AudioTranscription_ShowTranscript, baseFontSize: arguments.presentationData.fontSize.baseDisplaySize, color: transcriptionForeground)
+                let pillWidth = transcriptionPreview != nil ? min(textWidth, TranscriptionPreviewPill.width(title: pillTitle)) : 0.0
                 
                 let minVoiceWidth: CGFloat = 120.0
                 let maxVoiceWidth = constrainedSize.width - 36.0
@@ -1083,7 +1497,10 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                     }
                     
                     let statusLayoutInput: ChatMessageDateAndStatusNode.LayoutInput
-                    if let _ = textString {
+                    if transcriptionPreview != nil {
+                        // Beside the pill, where both fit the text's width; else on a line of its own below it.
+                        statusLayoutInput = .trailingContent(contentWidth: pillWidth + TranscriptionPreview.dateSpacing + max(0.0, constrainedSize.width - textWidth), reactionSettings: reactionSettings)
+                    } else if textString != nil {
                         statusLayoutInput = .trailingContent(contentWidth: textLayout.hasRTL ? 1000.0 : textLayout.trailingLineWidth, reactionSettings: reactionSettings)
                     } else {
                         statusLayoutInput = .trailingContent(contentWidth: iconFrame == nil ? 1000.0 : controlAreaWidth, reactionSettings: reactionSettings)
@@ -1115,7 +1532,22 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                         animationRenderer: arguments.controllerInteraction.presentationContext.animationRenderer
                     ))
                 }
-                
+
+                // Only a final transcription has word times, on-device or the server's, and only when the text shown is it
+                // (not a translation).
+                var wordHighlight: WordHighlight?
+                if let transcribedText, case .expanded = effectiveAudioTranscriptionState, case let .success(text, isPending) = transcribedText, !isPending, let shownString = textString?.string, shownString == text {
+                    let words = TimedWords(message: arguments.message, string: shownString)
+                    if arguments.file.isInstantVideo {
+                        // A round video's is as it was: the word in colour, with no tint.
+                        wordHighlight = WordHighlight(words: words, string: shownString, font: textFont, color: messageTheme.primaryTextColor, dimmedColor: messageTheme.primaryTextColor.withMultipliedAlpha(0.5), accentColor: messageTheme.mediaActiveControlColor, tintColor: nil, width: textWidth, isPreview: false)
+                    } else {
+                        let dimmedAlpha: CGFloat = isDark ? (arguments.incoming ? 0.45 : 0.5) : 0.4
+                        let tintAlpha: CGFloat = isDark ? (arguments.incoming ? 0.2 : 0.25) : (arguments.incoming ? 0.15 : 0.22)
+                        wordHighlight = WordHighlight(words: words, string: shownString, font: textFont, color: messageTheme.primaryTextColor, dimmedColor: messageTheme.primaryTextColor.withMultipliedAlpha(dimmedAlpha), accentColor: transcriptionForeground, tintColor: (arguments.customTintColor ?? messageTheme.mediaActiveControlColor).withMultipliedAlpha(tintAlpha), width: textWidth, isPreview: transcriptionAtOnce.isPreview)
+                    }
+                }
+
                 var minLayoutWidth: CGFloat
                 if hasThumbnail {
                     minLayoutWidth = max(titleLayout.size.width, descriptionMaxWidth) + (isCompactThumbnail ? chatMessageBubblelessFileThumbnailSize + 8.0 : 86.0)
@@ -1140,7 +1572,7 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                     minLayoutWidth = max(minLayoutWidth, statusSuggestedWidthAndContinue.0)
                 }
                 
-                minLayoutWidth = max(minLayoutWidth, textLayout.size.width + horizontalInset)
+                minLayoutWidth = max(minLayoutWidth, max(textAreaWidth, pillWidth) + horizontalInset)
                                 
                 let fileIconImage: UIImage?
                 var viewOnceIconImage: UIImage?
@@ -1188,8 +1620,8 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                     }
                     
                     if textString != nil {
-                        fittedLayoutSize.width = max(fittedLayoutSize.width + horizontalInset, textLayout.size.width)
-                        fittedLayoutSize.height += textLayout.size.height + 5.0
+                        fittedLayoutSize.width = max(fittedLayoutSize.width + horizontalInset, textAreaWidth)
+                        fittedLayoutSize.height += textHeight + 5.0
                     }
                     
                     var statusSizeAndApply: (CGSize, (ListViewItemUpdateAnimation) -> Void)?
@@ -1220,6 +1652,15 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                         if let strongSelf = self {
                             strongSelf.context = arguments.context
                             strongSelf.presentationData = arguments.presentationData
+                            let isSameMessage = strongSelf.message?.id == arguments.message.id
+                            if !isSameMessage {
+                                strongSelf.showsWholeTranscription = false
+                                strongSelf.isTranscriptionFolded = false
+                                strongSelf.searchOpening.reset()
+                                strongSelf.transcriptionFoldingSnapshot?.removeFromSuperview()
+                                strongSelf.transcriptionFoldingSnapshot = nil
+                                strongSelf.wordTintView?.update(rects: [], color: .clear, animated: false)
+                            }
                             strongSelf.message = arguments.message
                             strongSelf.arguments = arguments
                             strongSelf.observeTranscriptionDownload(messageId: arguments.message.id)
@@ -1235,6 +1676,22 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                                     
                             if let updatedAudioTranscriptionState = updatedAudioTranscriptionState {
                                 strongSelf.audioTranscriptionState = updatedAudioTranscriptionState
+                            } else if transcriptionAtOnce.showsTextAtOnce {
+                                strongSelf.audioTranscriptionState = .expanded
+                            }
+                            if revealsRemake {
+                                strongSelf.hiddenTranscription = nil
+                            }
+                            if let tapTime = strongSelf.transcriptionTapTime, textString != nil, case let .success(_, isPending)? = transcribedText, case .expanded = effectiveAudioTranscriptionState {
+                                let milliseconds = Int(((CFAbsoluteTimeGetCurrent() - tapTime) * 1000.0).rounded())
+                                if !strongSelf.loggedFirstLayout {
+                                    strongSelf.loggedFirstLayout = true
+                                    LocalMessageTranscription.log("\(arguments.message.id.id): first words laid out \(milliseconds) ms after the tap")
+                                }
+                                if !isPending && hiddenTranscription == nil {
+                                    strongSelf.transcriptionTapTime = nil
+                                    LocalMessageTranscription.log("\(arguments.message.id.id): whole text laid out \(milliseconds) ms after the tap")
+                                }
                             }
                                 
                             switch updatedAudioTranscriptionState {
@@ -1266,103 +1723,111 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                                 statusReferenceFrame = progressFrame.offsetBy(dx: 0.0, dy: 8.0)
                             }
                             
-                            if textString == nil, strongSelf.textNode.supernode != nil, animation.isAnimated {
+                            // A closing text fades from what is on screen: it may still be fading in.
+                            let closingTextOpacity = CGFloat((strongSelf.textNode.layer.presentation() ?? strongSelf.textNode.layer).opacity)
+                            if textString == nil, strongSelf.textNode.supernode != nil, animation.isAnimated, !strongSelf.isHidingTranscription {
                                 if let snapshotView = strongSelf.textNode.view.snapshotContentTree() {
                                     snapshotView.frame = strongSelf.textNode.frame
-                                    strongSelf.textClippingNode.view.insertSubview(snapshotView, aboveSubview: strongSelf.textNode.view)
+                                    strongSelf.textContentNode.view.insertSubview(snapshotView, aboveSubview: strongSelf.textNode.view)
+                                    strongSelf.transcriptionClosingSnapshot = snapshotView
                                     
-                                    snapshotView.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.2, removeOnCompletion: false, completion: { [weak snapshotView] _ in
+                                    snapshotView.layer.animateAlpha(from: closingTextOpacity, to: 0.0, duration: 0.2, removeOnCompletion: false, completion: { [weak snapshotView] _ in
                                         snapshotView?.removeFromSuperview()
                                     })
                                 }
                             }
                             
+                            let isNewText = !isSameMessage || strongSelf.textClippingNode.supernode == nil || strongSelf.isHidingTranscription
+                            // A text opened again while it was fading out comes back from what is on screen.
+                            let isReopening = isSameMessage && textString != nil && strongSelf.textClippingNode.supernode != nil && strongSelf.isHidingTranscription
+                            if textString != nil || !isSameMessage {
+                                let presentedOpacity = isReopening ? strongSelf.textNode.layer.presentation()?.opacity : nil
+                                strongSelf.cancelHidingTranscription()
+                                if animation.isAnimated, let presentedOpacity {
+                                    strongSelf.textNode.layer.animateAlpha(from: CGFloat(presentedOpacity), to: 1.0, duration: 0.2)
+                                }
+                            }
+                            // The whole text folding to its preview, as it is drawn now.
+                            var previousText: UIView?
+                            if animation.isAnimated, !isNewText, transcriptionPreview != nil, strongSelf.transcriptionPreview == nil, let snapshot = strongSelf.textContentNode.view.snapshotContentTree() {
+                                snapshot.layer.mask = nil
+                                previousText = snapshot
+                            }
+
                             let _ = textApply()
-                            let textFrame = CGRect(origin: CGPoint(x: arguments.layoutConstants.text.bubbleInsets.left - arguments.layoutConstants.file.bubbleInsets.left, y: statusReferenceFrame.maxY + 1.0), size: textLayout.size)
-                            let textClippingFrame = CGRect(origin: textFrame.origin, size: CGSize(width: textFrame.width, height: textFrame.height + 8.0))
+                            let textFrame = CGRect(origin: CGPoint(x: arguments.layoutConstants.text.bubbleInsets.left - arguments.layoutConstants.file.bubbleInsets.left, y: statusReferenceFrame.maxY + 1.0), size: CGSize(width: textAreaWidth, height: textHeight))
+                            // Room for the spoken word's tint beside the text.
+                            let textClippingInset: CGFloat = 4.0
+                            let textClippingFrame = CGRect(origin: CGPoint(x: textFrame.minX - textClippingInset, y: textFrame.minY), size: CGSize(width: textFrame.width + textClippingInset * 2.0, height: textFrame.height + 8.0))
+                            // How much of the text's area a bubble of this width shows.
+                            let textClippingWidth: (CGFloat, CGFloat) -> CGFloat = { width, boundingWidth in
+                                return min(width, max(0.0, boundingWidth + 3.0 - textClippingFrame.minX))
+                            }
+                            let textNodeFrame = CGRect(origin: CGPoint(x: textOffset, y: 0.0), size: CGSize(width: textLayout.size.width, height: transcriptionPreview?.textHeight ?? textLayout.size.height))
+                            strongSelf.foldsTranscriptionInSteps = transcriptionAtOnce.foldsInSteps
+                            strongSelf.transcriptionHasPreview = transcriptionLongerThanPreview != nil
+                            strongSelf.transcriptionPreview = transcriptionPreview.map { ($0, textClippingFrame) }
+                            if case .success? = transcribedText, case .expanded = effectiveAudioTranscriptionState {
+                                strongSelf.showsSearchableTranscription = true
+                            } else {
+                                strongSelf.showsSearchableTranscription = false
+                            }
+                            if textString != nil {
+                                strongSelf.textContentNode.frame = CGRect(origin: CGPoint(x: textClippingInset, y: 0.0), size: CGSize(width: textFrame.width, height: textClippingFrame.height))
+                                strongSelf.textNode.frame = textNodeFrame
+                            }
                             if textString != nil {
                                 if strongSelf.textClippingNode.supernode == nil {
                                     strongSelf.textClippingNode.frame = textClippingFrame
-                                    strongSelf.textNode.frame = CGRect(origin: CGPoint(), size: textFrame.size)
                                     
                                     strongSelf.addSubnode(strongSelf.textClippingNode)
                                     if animation.isAnimated {
                                         strongSelf.textNode.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.2)
                                         
-                                        strongSelf.textClippingNode.frame = CGRect(origin: textClippingFrame.origin, size: CGSize(width: textClippingFrame.width, height: 0.0))
+                                        strongSelf.textClippingNode.frame = CGRect(origin: textClippingFrame.origin, size: CGSize(width: textClippingWidth(textClippingFrame.width, strongSelf.appliedBoundingWidth ?? boundingWidth), height: 0.0))
                                         animation.animator.updateFrame(layer: strongSelf.textClippingNode.layer, frame: textClippingFrame, completion: nil)
                                         
-                                        if let maskImage = generateGradientImage(size: CGSize(width: 8.0, height: 10.0), colors: [UIColor.black, UIColor.black, UIColor.clear], locations: [0.0, 0.1, 1.0], direction: .vertical) {
-                                            let maskView = UIImageView(image: maskImage.stretchableImage(withLeftCapWidth: 0, topCapHeight: 1))
-                                            strongSelf.textClippingNode.view.mask = maskView
-                                            
-                                            maskView.frame = CGRect(origin: CGPoint(), size: CGSize(width: textClippingFrame.width, height: maskImage.size.height))
-                                            animation.animator.updateFrame(layer: maskView.layer, frame: CGRect(origin: CGPoint(), size: textClippingFrame.size), completion: { [weak maskView] _ in
-                                                maskView?.removeFromSuperview()
-                                                guard let strongSelf = self else {
-                                                    return
-                                                }
-                                                strongSelf.textClippingNode.view.mask = nil
-                                            })
-                                        }
+                                        strongSelf.animateTextClippingMask(from: CGSize(width: textClippingFrame.width, height: 0.0), to: textClippingFrame.size, animator: animation.animator)
+                                    } else {
+                                        strongSelf.removeTextClippingMask()
                                     }
                                 } else if animation.isAnimated && strongSelf.textClippingNode.bounds.size.height != textClippingFrame.size.height {
-                                    if let maskImage = generateGradientImage(size: CGSize(width: 8.0, height: 10.0), colors: [UIColor.black, UIColor.black, UIColor.clear], locations: [0.0, 0.1, 1.0], direction: .vertical) {
-                                        let maskView = UIImageView(image: maskImage.stretchableImage(withLeftCapWidth: 0, topCapHeight: 1))
-                                        strongSelf.textClippingNode.view.mask = maskView
-                                        
-                                        maskView.frame = CGRect(origin: CGPoint(), size: CGSize(width: strongSelf.textClippingNode.bounds.width, height: strongSelf.textClippingNode.bounds.height))
-                                        animation.animator.updateFrame(layer: maskView.layer, frame: CGRect(origin: CGPoint(), size: textClippingFrame.size), completion: { [weak maskView] _ in
-                                            maskView?.removeFromSuperview()
-                                            guard let strongSelf = self else {
-                                                return
-                                            }
-                                            strongSelf.textClippingNode.view.mask = nil
-                                        })
-                                        
-                                        animation.animator.updateFrame(layer: strongSelf.textClippingNode.layer, frame: textClippingFrame, completion: nil)
-                                        strongSelf.textNode.frame = CGRect(origin: CGPoint(), size: textFrame.size)
-                                    } else {
-                                        strongSelf.textClippingNode.frame = textClippingFrame
-                                        strongSelf.textNode.frame = CGRect(origin: CGPoint(), size: textFrame.size)
-                                    }
+                                    strongSelf.animateTextClippingMask(from: strongSelf.textClippingNode.bounds.size, to: textClippingFrame.size, animator: animation.animator)
+                                    animation.animator.updateFrame(layer: strongSelf.textClippingNode.layer, frame: textClippingFrame, completion: nil)
                                 } else {
+                                    if strongSelf.textClippingNode.bounds.size.height != textClippingFrame.size.height {
+                                        strongSelf.removeTextClippingMask()
+                                    }
                                     strongSelf.textClippingNode.frame = textClippingFrame
-                                    strongSelf.textNode.frame = CGRect(origin: CGPoint(), size: textFrame.size)
                                 }
                             } else {
                                 if strongSelf.textClippingNode.supernode != nil {
-                                    if animation.isAnimated {
-                                        if let maskImage = generateGradientImage(size: CGSize(width: 8.0, height: 10.0), colors: [UIColor.black, UIColor.black, UIColor.clear], locations: [0.0, 0.1, 1.0], direction: .vertical) {
-                                            let maskView = UIImageView(image: maskImage.stretchableImage(withLeftCapWidth: 0, topCapHeight: 1))
-                                            maskView.frame = CGRect(origin: CGPoint(), size: strongSelf.textClippingNode.bounds.size)
-                                            
-                                            strongSelf.textClippingNode.view.mask = maskView
-                                            
-                                            animation.animator.updateFrame(layer: maskView.layer, frame: CGRect(origin: CGPoint(), size: CGSize(width: strongSelf.textClippingNode.bounds.width, height: maskImage.size.height)), completion: { [weak maskView] _ in
-                                                maskView?.removeFromSuperview()
-                                                guard let strongSelf = self else {
-                                                    return
-                                                }
-                                                strongSelf.textClippingNode.view.mask = nil
-                                            })
-                                        }
+                                    if animation.isAnimated, strongSelf.isHidingTranscription {
+                                        // Another layout while the text closes: it goes on closing.
+                                    } else if animation.isAnimated {
+                                        strongSelf.animateTextClippingMask(from: strongSelf.textClippingNode.bounds.size, to: CGSize(width: strongSelf.textClippingNode.bounds.width, height: 0.0), animator: animation.animator)
                                         
-                                        animation.animator.updateFrame(layer: strongSelf.textClippingNode.layer, frame: CGRect(origin: strongSelf.textClippingNode.frame.origin, size: CGSize(width: strongSelf.textClippingNode.bounds.width, height: 0.0)), completion: nil)
+                                        animation.animator.updateFrame(layer: strongSelf.textClippingNode.layer, frame: CGRect(origin: strongSelf.textClippingNode.frame.origin, size: CGSize(width: textClippingWidth(strongSelf.textClippingNode.bounds.width, boundingWidth), height: 0.0)), completion: nil)
                                         
-                                        strongSelf.textNode.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.2, removeOnCompletion: false, completion: { completed in
-                                            guard let strongSelf = self, completed else {
+                                        strongSelf.isHidingTranscription = true
+                                        strongSelf.textNode.layer.animateAlpha(from: closingTextOpacity, to: 0.0, duration: 0.2, removeOnCompletion: false, completion: { completed in
+                                            // Not once a tap has opened the text again (`cancelHidingTranscription`).
+                                            guard let strongSelf = self, completed, strongSelf.isHidingTranscription else {
                                                 return
                                             }
                                             
+                                            strongSelf.isHidingTranscription = false
                                             strongSelf.textClippingNode.removeFromSupernode()
                                             strongSelf.textNode.layer.removeAllAnimations()
                                         })
                                     } else {
+                                        strongSelf.cancelHidingTranscription()
+                                        strongSelf.removeTextClippingMask()
                                         strongSelf.textClippingNode.removeFromSupernode()
                                     }
                                 }
                             }
+                            strongSelf.appliedBoundingWidth = boundingWidth
                             
                             if displayTrailingAnimatedDots {
                                 let transcriptionPendingIndicator: ComponentHostView<Empty>
@@ -1371,7 +1836,7 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                                 } else {
                                     transcriptionPendingIndicator = ComponentHostView<Empty>()
                                     strongSelf.transcriptionPendingIndicator = transcriptionPendingIndicator
-                                    strongSelf.textClippingNode.view.addSubview(transcriptionPendingIndicator)
+                                    strongSelf.textContentNode.view.addSubview(transcriptionPendingIndicator)
                                 }
                                 
                                 let indicatorComponent: AnyComponent<Empty>
@@ -1394,9 +1859,9 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                             }
                             
                             if let textSelectionNode = strongSelf.textSelectionNode {
-                                let shouldUpdateLayout = textSelectionNode.frame.size != textFrame.size
-                                textSelectionNode.frame = CGRect(origin: CGPoint(), size: textFrame.size)
-                                textSelectionNode.highlightAreaNode.frame = CGRect(origin: CGPoint(), size: textFrame.size)
+                                let shouldUpdateLayout = textSelectionNode.frame.size != textNodeFrame.size
+                                textSelectionNode.frame = textNodeFrame
+                                textSelectionNode.highlightAreaNode.frame = textNodeFrame
                                 strongSelf.updateTextSelectionKnobSurfaceFrame()
                                 if shouldUpdateLayout {
                                     textSelectionNode.updateLayout()
@@ -1417,10 +1882,31 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                                     animation.animator.updateFrame(layer: strongSelf.dateAndStatusNode.layer, frame: statusFrame, completion: nil)
                                 }
                                 statusSizeAndApply.1(animation)
-                            } else if strongSelf.dateAndStatusNode.supernode != nil {
-                                strongSelf.dateAndStatusNode.removeFromSupernode()
+                                strongSelf.fetchingTextMaxWidth = chatMessageFileProgressTextMaxWidth(descriptionFrame: descriptionFrame, dateFrame: strongSelf.dateAndStatusNode.dateFrame?.offsetBy(dx: statusFrame.minX, dy: statusFrame.minY), dateTrailsContent: strongSelf.dateAndStatusNode.dateTrailsContent)
+                            } else {
+                                strongSelf.fetchingTextMaxWidth = nil
+                                if strongSelf.dateAndStatusNode.supernode != nil {
+                                    strongSelf.dateAndStatusNode.removeFromSupernode()
+                                }
                             }
                             
+                            // The pill keeps clear of the date as it is laid out now; the fade keeps clear of the pill.
+                            if let transcriptionPreview {
+                                var dateFrame: CGRect?
+                                if statusSizeAndApply != nil, let frame = strongSelf.dateAndStatusNode.dateFrame {
+                                    dateFrame = frame.offsetBy(dx: strongSelf.dateAndStatusNode.frame.minX - textFrame.minX, dy: strongSelf.dateAndStatusNode.frame.minY - textFrame.minY)
+                                }
+                                let pillFrame = transcriptionPreview.pillFrame(width: pillWidth, centerX: boundingWidth / 2.0 - textFrame.minX, minX: 0.0, dateFrame: dateFrame)
+                                strongSelf.updateTranscriptionPreviewPill((pillTitle, pillFrame.offsetBy(dx: textFrame.minX, dy: textFrame.minY), transcriptionBackground, transcriptionForeground), animated: animation.isAnimated)
+                                strongSelf.updateTranscriptionPreviewMask(preview: transcriptionPreview, pillFrame: pillFrame, inset: textClippingInset, isNewText: isNewText, previousText: previousText, animated: animation.isAnimated)
+                            } else {
+                                strongSelf.updateTranscriptionPreviewPill(nil, animated: animation.isAnimated)
+                                // A text that is closing keeps its fade until it is gone.
+                                if textString != nil {
+                                    strongSelf.updateTranscriptionPreviewMask(preview: nil, pillFrame: CGRect(), inset: textClippingInset, isNewText: isNewText && !isReopening, previousText: nil, animated: animation.isAnimated)
+                                }
+                            }
+
                             if isVoice {
                                 var scrubbingFrame = CGRect(origin: CGPoint(x: 57.0, y: 1.0), size: CGSize(width: boundingWidth - 60.0, height: 18.0))
                                 if displayTranscribe {
@@ -1499,6 +1985,8 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                                     let buttonTheme: AudioTranscriptionButtonComponent.Theme
                                     if let customTintColor = arguments.customTintColor {
                                         buttonTheme = .custom(customTintColor.withMultipliedAlpha(0.1), customTintColor)
+                                    } else if !arguments.file.isInstantVideo {
+                                        buttonTheme = .custom(transcriptionBackground, transcriptionForeground)
                                     } else {
                                         buttonTheme = .bubble(arguments.incoming ? arguments.presentationData.theme.theme.chat.message.incoming : arguments.presentationData.theme.theme.chat.message.outgoing)
                                     }
@@ -1511,7 +1999,7 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                                                 guard let strongSelf = self else {
                                                     return
                                                 }
-                                                strongSelf.transcribe()
+                                                strongSelf.transcriptionButtonPressed()
                                             }
                                         )),
                                         environment: {},
@@ -1528,7 +2016,14 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                                 } else {
                                     if let audioTranscriptionButton = strongSelf.audioTranscriptionButton {
                                         strongSelf.audioTranscriptionButton = nil
-                                        audioTranscriptionButton.removeFromSuperview()
+                                        if animation.isAnimated {
+                                            audioTranscriptionButton.isUserInteractionEnabled = false
+                                            audioTranscriptionButton.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.2, removeOnCompletion: false, completion: { [weak audioTranscriptionButton] _ in
+                                                audioTranscriptionButton?.removeFromSuperview()
+                                            })
+                                        } else {
+                                            audioTranscriptionButton.removeFromSuperview()
+                                        }
                                     }
                                 }
                             } else {
@@ -1739,7 +2234,7 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
             return
         }
         var rects: [[CGRect]] = []
-        let titleRects = (self.textNode.rangeRects(in: NSRange(location: 0, length: self.textNode.cachedLayout?.attributedString?.length ?? 0))?.rects ?? []).map { self.textNode.view.convert($0, to: self.textClippingNode.view) }
+        let titleRects = (self.textNode.rangeRects(in: NSRange(location: 0, length: self.textNode.cachedLayout?.attributedString?.length ?? 0))?.rects ?? []).map { self.textNode.view.convert($0, to: self.textContentNode.view) }
         rects.append(titleRects)
         
         if isTranslating, !rects.isEmpty {
@@ -1758,7 +2253,7 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                     shimmeringNode.updateLayout(self.bounds.size)
                     shimmeringNode.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.2)
                     self.shimmeringNodes.append(shimmeringNode)
-                    self.textClippingNode.insertSubnode(shimmeringNode, belowSubnode: self.textNode)
+                    self.textContentNode.insertSubnode(shimmeringNode, belowSubnode: self.textNode)
                 }
             }
         } else if !self.shimmeringNodes.isEmpty {
@@ -1809,7 +2304,7 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
         var isVoice = false
         var audioDuration: Int32?
         for attribute in file.attributes {
-            if case let .Video(duration, _, flags, _, _, _) = attribute, flags.contains(.instantRoundVideo) {
+            if case let .Video(duration, _, flags, _, _, _, _) = attribute, flags.contains(.instantRoundVideo) {
                 isAudio = true
                 isVoice = true
                 audioDuration = Int32(duration)
@@ -2184,10 +2679,11 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
             self.fetchingCompactTextNode.attributedText = nil
         }
         
-        let maxFetchingStatusWidth = max(self.titleNode.frame.width, self.descriptionMeasuringNode.frame.width) + 2.0
-        let fetchingInfo = self.fetchingTextNode.updateLayoutInfo(CGSize(width: maxFetchingStatusWidth, height: CGFloat.greatestFiniteMagnitude))
-        let fetchingCompactSize = self.fetchingCompactTextNode.updateLayout(CGSize(width: maxFetchingStatusWidth, height: CGFloat.greatestFiniteMagnitude))
-        let countSize = self.countNode.updateLayout(size: CGSize(width: maxFetchingStatusWidth, height: CGFloat.greatestFiniteMagnitude), animated: true)
+        // Past the date's limit the full text would run under the date: the compact form ("5,2 MB") shows instead.
+        let maxFetchingStatusWidths = chatMessageFileProgressTextWidths(statusWidth: max(self.titleNode.frame.width, self.descriptionMeasuringNode.frame.width) + 2.0, dateLimit: self.fetchingTextMaxWidth)
+        let fetchingInfo = self.fetchingTextNode.updateLayoutInfo(CGSize(width: maxFetchingStatusWidths.full, height: CGFloat.greatestFiniteMagnitude))
+        let fetchingCompactSize = self.fetchingCompactTextNode.updateLayout(CGSize(width: maxFetchingStatusWidths.compact, height: CGFloat.greatestFiniteMagnitude))
+        let countSize = self.countNode.updateLayout(size: CGSize(width: maxFetchingStatusWidths.compact, height: CGFloat.greatestFiniteMagnitude), animated: true)
         
         if displayingCountdown {
             self.fetchingTextNode.isHidden = true
@@ -2267,7 +2763,8 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
     
     public func updateIsExtractedToContextPreview(_ value: Bool) {
         if value {
-            if self.textSelectionNode == nil, self.textClippingNode.supernode != nil, let item = self.arguments, !item.associatedData.isCopyProtectionEnabled && !item.message.isCopyProtected(), let rootNode = item.controllerInteraction.chatControllerNode() {
+            // Not on a preview: its last line is faded, and past it there is text no one sees. The message's Copy has it all.
+            if self.textSelectionNode == nil, self.transcriptionPreview == nil, self.textClippingNode.supernode != nil, let item = self.arguments, !item.associatedData.isCopyProtectionEnabled && !item.message.isCopyProtected(), let rootNode = item.controllerInteraction.chatControllerNode() {
                 let selectionColor: UIColor
                 let knobColor: UIColor
                 if item.message.effectivelyIncoming(item.context.account.peerId) {
@@ -2295,8 +2792,8 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                 })
                 textSelectionNode.enableQuote = false
                 self.textSelectionNode = textSelectionNode
-                self.textClippingNode.addSubnode(textSelectionNode)
-                self.textClippingNode.insertSubnode(textSelectionNode.highlightAreaNode, belowSubnode: self.textNode)
+                self.textContentNode.addSubnode(textSelectionNode)
+                self.textContentNode.insertSubnode(textSelectionNode.highlightAreaNode, belowSubnode: self.textNode)
                 textSelectionNode.frame = self.textNode.frame
                 textSelectionNode.highlightAreaNode.frame = self.textNode.frame
                 // Above everything in this node, the clipping node included.
@@ -2322,7 +2819,7 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
         guard let textSelectionKnobSurface = self.textSelectionKnobSurface, let textSelectionNode = self.textSelectionNode else {
             return
         }
-        textSelectionKnobSurface.frame = self.textClippingNode.view.convert(textSelectionNode.frame, to: self.view)
+        textSelectionKnobSurface.frame = self.textContentNode.view.convert(textSelectionNode.frame, to: self.view)
     }
 
     private func removeTextSelectionKnobSurface() {
@@ -2374,17 +2871,18 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
         self.playerUpdateTimer = nil
     }
 
-    /// While the message plays with its on-device transcription expanded: the word being said in the accent color,
-    /// earlier words as usual, later ones dimmed. Otherwise the plain text. Recolors only the text node, and only when
-    /// the word changes.
+    /// While the message plays with its transcription shown: the word being said in the accent color with a tint behind
+    /// it, earlier words as usual, later ones dimmed. Otherwise the plain text. Recolors only the text node, and only
+    /// when the word changes.
     private func updateWordHighlight() {
-        guard let highlight = self.wordHighlight, case .expanded = self.audioTranscriptionState, let status = self.playerStatus, case .playing = status.status else {
+        guard let highlight = self.wordHighlight, case .expanded = self.audioTranscriptionState, let status = self.playerStatus, case .playing = status.status, let words = highlight.words.value else {
             self.wordHighlightTimer?.invalidate()
             self.wordHighlightTimer = nil
+            self.wordTintView?.update(rects: [], color: .clear, animated: true)
             if self.wordHighlightPosition != nil {
                 self.wordHighlightPosition = nil
                 if let highlight = self.wordHighlight {
-                    self.applyWordHighlight(highlight, position: nil)
+                    self.applyWordHighlight(highlight, ranges: [], position: nil)
                 }
             }
             return
@@ -2397,30 +2895,45 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
             timer.start()
         }
         let time = status.timestamp + (CACurrentMediaTime() - status.generationTimestamp) * status.baseRate
-        let position = highlight.timings.position(at: time)
+        let position = words.timings.position(at: time)
         if let current = self.wordHighlightPosition, current == position {
             return
         }
         self.wordHighlightPosition = position
-        self.applyWordHighlight(highlight, position: position)
+        self.applyWordHighlight(highlight, ranges: words.ranges, position: position)
     }
 
-    private func applyWordHighlight(_ highlight: WordHighlight, position: (current: Int?, spoken: Int)?) {
+    private func applyWordHighlight(_ highlight: WordHighlight, ranges: [NSRange], position: (current: Int?, spoken: Int)?) {
         let string = NSMutableAttributedString(string: highlight.string, font: highlight.font, textColor: highlight.color)
         if let position {
             let length = (highlight.string as NSString).length
             // Everything after the last word said is still to come.
             let reached = position.current.map { $0 + 1 } ?? position.spoken
-            let dimFrom = reached > 0 && reached <= highlight.ranges.count ? highlight.ranges[reached - 1].upperBound : (reached == 0 ? 0 : length)
+            let dimFrom = reached > 0 && reached <= ranges.count ? ranges[reached - 1].upperBound : (reached == 0 ? 0 : length)
             if dimFrom < length {
-                string.addAttribute(.foregroundColor, value: highlight.color.withMultipliedAlpha(0.5), range: NSRange(location: dimFrom, length: length - dimFrom))
+                string.addAttribute(.foregroundColor, value: highlight.dimmedColor, range: NSRange(location: dimFrom, length: length - dimFrom))
             }
-            if let current = position.current, current < highlight.ranges.count {
-                string.addAttribute(.foregroundColor, value: highlight.accentColor, range: highlight.ranges[current])
+            if let current = position.current, current < ranges.count {
+                string.addAttribute(.foregroundColor, value: highlight.accentColor, range: ranges[current])
             }
         }
-        let (_, apply) = TextNode.asyncLayout(self.textNode)(TextNodeLayoutArguments(attributedString: string, backgroundColor: nil, maximumNumberOfLines: 0, truncationType: .end, constrainedSize: CGSize(width: highlight.width, height: .greatestFiniteMagnitude), alignment: .natural, cutout: nil, insets: UIEdgeInsets()))
+        let (layout, apply) = TextNode.asyncLayout(self.textNode)(transcriptionTextLayoutArguments(string: string, width: highlight.width, isPreview: highlight.isPreview))
         let _ = apply()
+
+        if let tintColor = highlight.tintColor, let current = position?.current, current < ranges.count {
+            let wordTintView: TranscriptionWordTintView
+            if let current = self.wordTintView {
+                wordTintView = current
+            } else {
+                wordTintView = TranscriptionWordTintView()
+                self.wordTintView = wordTintView
+                self.textContentNode.view.insertSubview(wordTintView, at: 0)
+            }
+            wordTintView.frame = self.textNode.frame
+            wordTintView.update(rects: transcriptionWordTintRects(layout: layout, range: ranges[current]), color: tintColor, animated: true)
+        } else {
+            self.wordTintView?.update(rects: [], color: .clear, animated: true)
+        }
     }
     
     override public func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
@@ -2528,5 +3041,20 @@ public final class FileMessageSelectionNode: ASDisplayNode {
                 checkOrigin = CGPoint(x: 29.0, y: 23.0)
         }
         self.checkNode.frame = CGRect(origin: checkOrigin, size: checkSize)
+    }
+}
+
+private extension AudioTranscriptionButtonComponent.TranscriptionState {
+    var tapExpansionState: TranscriptionTapExpansion.State {
+        switch self {
+        case .collapsed:
+            return .collapsed
+        case .inProgress:
+            return .inProgress
+        case .expanded:
+            return .expanded
+        case .locked:
+            return .locked
+        }
     }
 }

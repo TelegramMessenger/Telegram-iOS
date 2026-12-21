@@ -7,10 +7,10 @@ import NewsFeedSupport
 import NewsFeedComponents
 
 /// One tab's "Post hidden" flow (spec §2): in memory, nothing stored. Not Interested dislikes the post on the server
-/// and its Undo likes it; the panel's choices only hide locally. It runs the mockup's steps on main-queue timers;
+/// and its Undo likes it; "Don't show posts from ‹channel›" also hides the channel from For you on the server
+/// (`channelHidden`), the other choices only hide locally. It runs the mockup's steps on main-queue timers;
 /// each step re-checks the state, so a step that no longer applies does nothing.
 final class NewsPostFeedbackController {
-    let tab: NewsPostFeedbackPanelComponent.Tab
     private(set) var state = NewsPostFeedbackState()
     /// When Undo brought each post back, and when each panel went in: rows created right after play their appear.
     private(set) var postAppearTimes: [AnyHashable: Double] = [:]
@@ -23,14 +23,13 @@ final class NewsPostFeedbackController {
     var visiblePosts: (() -> Set<AnyHashable>)?
     /// Sends a like or dislike of a post's message.
     var vote: ((NewsPostVote, EngineMessage.Id) -> Void)?
-    /// "Don't show posts from ‹channel›" was chosen on the panel of the post with this message (`hide_channel`).
-    var channelHidden: ((EngineMessage.Id) -> Void)?
+    /// "Don't show posts from ‹channel›" was chosen for this channel (`feed.setChannelHidden`).
+    var channelHidden: ((EnginePeer.Id) -> Void)?
     /// The message each panel's post was disliked by, for its Undo's like.
     private var dislikedMessageIds: [AnyHashable: EngineMessage.Id] = [:]
     private let haptic = HapticFeedback()
 
-    init(tab: NewsPostFeedbackPanelComponent.Tab) {
-        self.tab = tab
+    init() {
     }
 
     /// The post is disliked and fades, then the panel takes its place.
@@ -82,8 +81,9 @@ final class NewsPostFeedbackController {
             return
         }
         // The dislike stands: the panel can no longer be undone.
-        if let messageId = self.dislikedMessageIds.removeValue(forKey: post), choice == .hideChannel {
-            self.channelHidden?(messageId)
+        self.dislikedMessageIds.removeValue(forKey: post)
+        if choice == .hideChannel {
+            self.channelHidden?(channel)
         }
         self.haptic.success()
         self.updated?(false)

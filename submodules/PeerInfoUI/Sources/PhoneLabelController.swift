@@ -4,10 +4,10 @@ import Display
 import SwiftSignalKit
 import TelegramCore
 import TelegramPresentationData
-import ItemListUI
 import PresentationDataUtils
 import AccountContext
 import TelegramStringFormatting
+import FormScreen
 
 private struct PhoneLabelArguments {
     let selectLabel: (String) -> Void
@@ -27,10 +27,10 @@ private enum PhoneLabelEntryId: Hashable {
     case label(String)
 }
 
-private enum PhoneLabelEntry: ItemListNodeEntry {
+private enum PhoneLabelEntry: Comparable {
     case label(Int, PresentationTheme, String, String, Bool)
     
-    var section: ItemListSectionId {
+    var section: Int32 {
         switch self {
         case .label:
             return PhoneLabelSection.labels.rawValue
@@ -55,13 +55,12 @@ private enum PhoneLabelEntry: ItemListNodeEntry {
         return lhs.index < rhs.index
     }
     
-    func item(presentationData: ItemListPresentationData, arguments: Any) -> ListViewItem {
-        let arguments = arguments as! PhoneLabelArguments
+    func formElement(arguments: PhoneLabelArguments) -> FormElement {
         switch self {
         case let .label(_, _, value, text, selected):
-            return ItemListCheckboxItem(presentationData: presentationData, systemStyle: .glass, title: text, style: .left, checked: selected, zeroSeparatorInsets: false, sectionId: self.section, action: {
+            return .row(FormRow(id: AnyHashable(self.stableId), tag: nil, kind: .checkbox(FormCheckbox(title: text, isChecked: selected, action: {
                 arguments.selectLabel(value)
-            })
+            }))))
         }
     }
 }
@@ -108,27 +107,29 @@ public func phoneLabelController(context: AccountContext, currentLabel: String, 
     })
     
     let signal = combineLatest(context.sharedContext.presentationData, statePromise.get())
-        |> map { presentationData, state -> (ItemListControllerState, (ItemListNodeState, Any)) in
-            
-            let leftNavigationButton = ItemListNavigationButton(content: .icon(.close), style: .regular, enabled: true, action: {
+        |> map { presentationData, state -> FormScreenContent in
+            let leftNavigationButton = FormBarButton(content: .close, style: .regular, action: {
                 arguments.cancel()
             })
             
-            let rightNavigationButton = ItemListNavigationButton(content: .icon(.done), style: .bold, enabled: true, action: {
+            let rightNavigationButton = FormBarButton(content: .done, style: .bold, action: {
                 arguments.complete()
             })
             
-            let controllerState = ItemListControllerState(presentationData: ItemListPresentationData(presentationData), title: .text(presentationData.strings.PhoneLabel_Title), leftNavigationButton: leftNavigationButton, rightNavigationButton: rightNavigationButton, backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back))
-            let listState = ItemListNodeState(presentationData: ItemListPresentationData(presentationData), entries: phoneLabelEntries(presentationData: presentationData, state: state), style: .blocks)
-            
-            return (controllerState, (listState, arguments))
+            let entries = phoneLabelEntries(presentationData: presentationData, state: state)
+            return FormScreenContent(
+                presentationData: presentationData,
+                title: presentationData.strings.PhoneLabel_Title,
+                backTitle: presentationData.strings.Common_Back,
+                leftButton: leftNavigationButton,
+                rightButton: rightNavigationButton,
+                animateChanges: true,
+                sections: formSections(entries, section: { AnyHashable($0.section) }, element: { $0.formElement(arguments: arguments) })
+            )
     }
     
-    let controller = ItemListController(context: context, state: signal
-    |> afterDisposed {
-    })
+    let controller = FormScreen(context: context, content: signal)
     controller.navigationPresentation = .modal
-    controller.enableInteractiveDismiss = true
     
     completeImpl = { [weak controller] in
         let currentLabel = stateValue.with({ $0 }).currentLabel

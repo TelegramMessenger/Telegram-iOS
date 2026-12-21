@@ -355,7 +355,7 @@ private func syncCoreRefsMessages(_ result: Api.messages.Messages) -> ([Api.Mess
 extension AccountStateManager.Impl {
     /// `send`: the key's request for every item registered up to the want's generation, sent once (the machine
     /// retries).
-    func syncCoreRefsSend(_ host: SyncCoreHost, token: SyncCoreToken, slot: SyncCoreRefsSlot, items: [SyncCoreRefsWork]) {
+    func syncCoreRefsSend(_ host: any SyncCoreHosting, token: SyncCoreToken, slot: SyncCoreRefsSlot, items: [SyncCoreRefsWork]) {
         let queue = self.queue
         let postbox = self.postbox
         let network = self.network
@@ -467,7 +467,7 @@ extension AccountStateManager.Impl {
     /// (`tooOld`); otherwise each found target is written where the store holds none and the app did not delete it
     /// lately, the settled items leave their persisted entry, their skeletons are released and their sources redrawn. A
     /// definite answer settles the items with nothing written (definitely missing), logged.
-    func syncCoreRefsCommit(_ host: SyncCoreHost, token: SyncCoreToken, plan: SyncCoreRefsPlan, settled: [SyncCoreRefsWork]) {
+    func syncCoreRefsCommit(_ host: any SyncCoreHosting, token: SyncCoreToken, plan: SyncCoreRefsPlan, settled: [SyncCoreRefsWork]) {
         let queue = self.queue
         let accountPeerId = self.accountPeerId
         let skeletons = host.refsSkeletons
@@ -666,7 +666,7 @@ func syncCoreRefsWork(references: PendingSyncReferences?, topics: PendingForumTh
 extension AccountStateManager.Impl {
     /// The app's core watches the persisted follow-ups from its first launch: what a commit wrote, what an earlier launch
     /// or the extension left (A4, A6), and the pending topics (A8: on the core path the machine fetches them).
-    func syncCoreWatchRefs(_ host: SyncCoreHost, disposable: MetaDisposable) {
+    func syncCoreWatchRefs(_ host: any SyncCoreHosting, disposable: MetaDisposable) {
         let queue = self.queue
         disposable.set((self.postbox.preferencesView(keys: [PreferencesKeys.pendingSyncReferences, PreferencesKeys.pendingForumThreadInfos])
         |> map { view -> [SyncCoreRefsWork] in
@@ -681,7 +681,7 @@ extension AccountStateManager.Impl {
 
 extension AccountStateManager.Impl {
     /// The persisted follow-ups read again (the foreground: the extension's leftovers, A6). Sends no request.
-    func syncCoreRereadRefs(_ host: SyncCoreHost) {
+    func syncCoreRereadRefs(_ host: any SyncCoreHosting) {
         let queue = self.queue
         let _ = (self.postbox.transaction { transaction -> [SyncCoreRefsWork] in
             return syncCoreRefsWork(references: transaction.getPreferencesEntry(key: PreferencesKeys.pendingSyncReferences)?.get(PendingSyncReferences.self), topics: transaction.getPreferencesEntry(key: PreferencesKeys.pendingForumThreadInfos)?.get(PendingForumThreadInfos.self))

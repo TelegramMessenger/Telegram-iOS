@@ -1,7 +1,10 @@
 import Foundation
 import UIKit
 import XCTest
+import TelegramCore
 @testable import TelegramCallsUI
+
+private let captionTestPeer = EnginePeer.Id(namespace: Namespaces.Peer.CloudUser, id: EnginePeer.Id.Id._internalFromInt64Value(1))
 
 final class VideoChatCaptionsComponentTests: XCTestCase {
     private func alpha(_ text: NSAttributedString, at index: Int) -> CGFloat? {
@@ -14,10 +17,10 @@ final class VideoChatCaptionsComponentTests: XCTestCase {
     }
 
     func testParagraphsAreLinesWithTheVolatileTailDimmed() {
-        let text = VideoChatCaptionsComponent.attributedText(.text([
-            CaptionParagraph(settled: "Hello there.", volatile: ""),
-            CaptionParagraph(settled: "", volatile: ""),
-            CaptionParagraph(settled: "How are", volatile: "you doing")
+        let text = VideoChatCaptionsComponent.attributedText(.bubbles([
+            CaptionBubble(id: 0, peerId: captionTestPeer, settled: "Hello there.", volatile: "", isFinished: false),
+            CaptionBubble(id: 0, peerId: captionTestPeer, settled: "", volatile: "", isFinished: false),
+            CaptionBubble(id: 0, peerId: captionTestPeer, settled: "How are", volatile: "you doing", isFinished: false)
         ]))
         XCTAssertEqual(text.string, "Hello there.\nHow are you doing")
         XCTAssertEqual(self.alpha(text, at: 0), VideoChatCaptionsComponent.settledAlpha)
@@ -26,14 +29,14 @@ final class VideoChatCaptionsComponentTests: XCTestCase {
     }
 
     func testAVolatileOnlyParagraphHasNoLeadingSpace() {
-        let text = VideoChatCaptionsComponent.attributedText(.text([CaptionParagraph(settled: "", volatile: "Typing")]))
+        let text = VideoChatCaptionsComponent.attributedText(.bubbles([CaptionBubble(id: 0, peerId: captionTestPeer, settled: "", volatile: "Typing", isFinished: false)]))
         XCTAssertEqual(text.string, "Typing")
         XCTAssertEqual(self.alpha(text, at: 0), VideoChatCaptionsComponent.volatileAlpha)
     }
 
     func testAStatusIsOneDimmedLine() {
-        let text = VideoChatCaptionsComponent.attributedText(.status(.downloading(language: "Russian", percent: 40)))
-        XCTAssertEqual(text.string, "Downloading Russian… 40%")
+        let text = VideoChatCaptionsComponent.attributedText(.status(.downloading(percent: 40)))
+        XCTAssertEqual(text.string, "Downloading speech model… 40%")
         XCTAssertEqual(self.alpha(text, at: 0), VideoChatCaptionsComponent.statusAlpha)
     }
 

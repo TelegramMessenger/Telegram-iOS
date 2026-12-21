@@ -99,16 +99,21 @@ public final class ListItemSliderSelectorComponent: Component {
     /// VoiceOver: the slider's name (usually its section's title). With it the slider is one adjustable element whose
     /// value is the title it shows (or the selected stop), and the texts around it are not read separately.
     public let accessibilityLabel: String?
+    /// Whether the slider takes touches and VoiceOver's adjustments (`SliderComponent.isEnabled`); a disabled one is drawn
+    /// dimmed. The texts around it are not dimmed.
+    public let isEnabled: Bool
     
     public init(
         theme: PresentationTheme,
         content: Content,
         preferNative: Bool = false,
+        isEnabled: Bool = true,
         accessibilityLabel: String? = nil
     ) {
         self.theme = theme
         self.content = content
         self.preferNative = preferNative
+        self.isEnabled = isEnabled
         self.accessibilityLabel = accessibilityLabel
     }
     
@@ -123,6 +128,9 @@ public final class ListItemSliderSelectorComponent: Component {
             return false
         }
         if lhs.accessibilityLabel != rhs.accessibilityLabel {
+            return false
+        }
+        if lhs.isEnabled != rhs.isEnabled {
             return false
         }
         return true
@@ -161,6 +169,8 @@ public final class ListItemSliderSelectorComponent: Component {
             
             var validIds: [Int] = []
             var mainTitleValue: String?
+            // The widest label at the track's ends: the title is centred between them and never runs into them.
+            var endLabelsWidth: CGFloat = 0.0
             var secondaryTitleValue: String?
             
             switch component.content {
@@ -194,6 +204,9 @@ public final class ListItemSliderSelectorComponent: Component {
                         environment: {},
                         containerSize: CGSize(width: 100.0, height: 100.0)
                     )
+                    if i == 0 || i == discrete.values.count - 1 {
+                        endLabelsWidth = max(endLabelsWidth, titleSize.width)
+                    }
                     var titleFrame = CGRect(origin: CGPoint(x: titleSideInset - floor(titleSize.width * 0.5), y: 14.0), size: titleSize)
                     if discrete.values.count > 1 {
                         titleFrame.origin.x += floor(CGFloat(i) / CGFloat(discrete.values.count - 1) * titleAreaWidth)
@@ -235,6 +248,7 @@ public final class ListItemSliderSelectorComponent: Component {
                         environment: {},
                         containerSize: CGSize(width: 100.0, height: 100.0)
                     )
+                    endLabelsWidth = max(endLabelsWidth, titleSize.width)
                     var titleFrame = CGRect(origin: CGPoint(x: titleSideInset, y: 14.0), size: titleSize)
                     if i == 1 {
                         titleFrame.origin.x = availableSize.width - titleClippingSideInset - titleSize.width
@@ -275,7 +289,9 @@ public final class ListItemSliderSelectorComponent: Component {
                         text: .plain(NSAttributedString(string: title, font: Font.regular(16.0), textColor: component.theme.list.itemPrimaryTextColor))
                     )),
                     environment: {},
-                    containerSize: CGSize(width: 100.0, height: 100.0)
+                    // One line between the end labels, 8 pt clear of each (the left one starts at `titleSideInset`, the
+                    // right one ends closer to the edge), truncated beyond it. "When Below 15%" alone is 125 pt.
+                    containerSize: CGSize(width: max(1.0, availableSize.width - 2.0 * (titleSideInset + endLabelsWidth + 8.0)), height: 100.0)
                 )
                 
                 var secondaryTitleView: ComponentView<Empty>?
@@ -381,6 +397,7 @@ public final class ListItemSliderSelectorComponent: Component {
                         trackBackgroundColor: component.theme.list.controlSecondaryColor,
                         trackForegroundColor: component.theme.list.itemAccentColor,
                         minTrackForegroundColor: component.theme.list.itemAccentColor.mixedWith(component.theme.list.itemBlocksBackgroundColor, alpha: 0.6),
+                        isEnabled: component.isEnabled,
                         accessibilityLabel: component.accessibilityLabel,
                         accessibilityValue: component.accessibilityLabel != nil ? accessibilityValueText : nil
                     )),
@@ -405,6 +422,7 @@ public final class ListItemSliderSelectorComponent: Component {
                         trackBackgroundColor: component.theme.list.controlSecondaryColor,
                         trackForegroundColor: component.theme.list.itemAccentColor,
                         minTrackForegroundColor: component.theme.list.itemAccentColor.mixedWith(component.theme.list.itemBlocksBackgroundColor, alpha: 0.6),
+                        isEnabled: component.isEnabled,
                         accessibilityLabel: component.accessibilityLabel,
                         accessibilityValue: component.accessibilityLabel != nil ? accessibilityValueText : nil
                     )),

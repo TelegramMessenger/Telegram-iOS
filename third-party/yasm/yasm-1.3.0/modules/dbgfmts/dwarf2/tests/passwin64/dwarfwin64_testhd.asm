@@ -1083,7 +1083,7 @@ main:
 .LASF17:
 	.string	"_IO_write_end"
 .LASF53:
-	.string	"/home/pete/yasm"
+	.string	"/home/user/yasm"
 .LASF37:
 	.string	"_IO_lock_t"
 .LASF38:

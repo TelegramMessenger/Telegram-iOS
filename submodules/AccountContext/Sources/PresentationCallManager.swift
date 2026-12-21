@@ -381,6 +381,8 @@ public struct PresentationGroupCallRequestedVideo: Equatable {
     public var ssrcGroups: [SsrcGroup]
     public var minQuality: Quality
     public var maxQuality: Quality
+    /// A screen share's channel (`requestedPresentationVideoChannel`), not a camera's.
+    public var isPresentation: Bool = false
 }
 
 public extension GroupCallParticipantsContext.Participant {
@@ -421,7 +423,7 @@ public extension GroupCallParticipantsContext.Participant {
         }
         return PresentationGroupCallRequestedVideo(audioSsrc: audioSsrc, peerId: peer.id.id._internalGetInt64Value(), endpointId: presentationDescription.endpointId, ssrcGroups: presentationDescription.ssrcGroups.map { group in
             PresentationGroupCallRequestedVideo.SsrcGroup(semantics: group.semantics, ssrcs: group.ssrcs)
-        }, minQuality: minQuality, maxQuality: maxQuality)
+        }, minQuality: minQuality, maxQuality: maxQuality, isPresentation: true)
     }
 }
 
@@ -516,6 +518,8 @@ public protocol PresentationGroupCall: AnyObject {
     func setVolume(peerId: EnginePeer.Id, volume: Int32, sync: Bool)
     func setRequestedVideoList(items: [PresentationGroupCallRequestedVideo])
     func setSuspendVideoChannelRequests(_ value: Bool)
+    /// The Picture in Picture window's subject: requested beside the screen's list, also while it is suspended; nil drops it.
+    func setPictureInPictureVideoRequest(_ item: PresentationGroupCallRequestedVideo?)
     func setCurrentAudioOutput(_ output: AudioSessionOutput)
 
     func playTone(_ tone: PresentationGroupCallTone)

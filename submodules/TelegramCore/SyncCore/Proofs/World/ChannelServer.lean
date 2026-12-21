@@ -56,25 +56,30 @@ theorem storePos_initial (shape : Shape) (d : Nat) (limits : Limits) (policy : A
 
 /-- A channel's state after the reset's write: as before, or a dialog's pts (from any state, none included). -/
 theorem resetChannel_state_any {cs : ChannelStore} {ch pts : Nat} {top : Option Nat} {msg : Option StoredMessage}
-    {c : Nat} {st' : Channels.ChannelState} (h : (cs.resetChannel ch pts top msg).state c = some st') :
+    {touched : Nat → Nat → Nat → Bool}
+    {c : Nat} {st' : Channels.ChannelState} (h : (cs.resetChannel ch pts top msg touched).state c = some st') :
     cs.state c = some st' ∨ (ch = c ∧ st'.pts = pts) := by
   cases hcur : cs.state ch with
   | none =>
-    rw [(resetChannel_none cs ch pts top msg hcur).1 c] at h
+    rw [(resetChannel_none cs ch pts top msg touched hcur).1 c] at h
     by_cases hc : c = ch
     · rw [ite_true_of hc] at h; cases h; exact .inr ⟨hc.symm, rfl⟩
     · rw [ite_false_of hc] at h; exact .inl h
   | some current =>
-    by_cases hne : current.pts = pts
-    · have : cs.resetChannel ch pts top msg = cs := by unfold ChannelStore.resetChannel; rw [hcur]; simp [hne]
-      rw [this] at h; exact .inl h
-    · rw [(resetChannel_hole cs ch pts top msg hcur hne).1 c] at h
-      by_cases hc : c = ch
-      · rw [ite_true_of hc] at h; cases h; exact .inr ⟨hc.symm, rfl⟩
-      · rw [ite_false_of hc] at h; exact .inl h
+    by_cases hpast : pts < current.pts
+    · rw [(resetChannel_past hcur hpast).1 c] at h; exact .inl h
+    · by_cases hne : current.pts = pts
+      · rw [(resetChannel_at cs ch pts top msg touched hcur hne).1 c] at h
+        by_cases hc : c = ch
+        · rw [ite_true_of hc] at h; cases h; exact .inr ⟨hc.symm, rfl⟩
+        · rw [ite_false_of hc] at h; exact .inl h
+      · rw [(resetChannel_hole cs ch pts top msg touched hcur (by omega)).1 c] at h
+        by_cases hc : c = ch
+        · rw [ite_true_of hc] at h; cases h; exact .inr ⟨hc.symm, rfl⟩
+        · rw [ite_false_of hc] at h; exact .inl h
 
-theorem resetDialogs_state_any (ds : List (Nat × Nat × ResetTop)) {c : Nat} :
-    ∀ (cs : ChannelStore) (st' : Channels.ChannelState), (cs.resetDialogs ds).state c = some st' →
+theorem resetDialogs_state_any (s : Server) (ds : List (Nat × Nat × ResetTop)) {c : Nat} :
+    ∀ (cs : ChannelStore) (st' : Channels.ChannelState), (cs.resetDialogs s ds).state c = some st' →
       cs.state c = some st' ∨ ∃ d ∈ ds, d.1 = c ∧ st'.pts = d.2.1 := by
   unfold ChannelStore.resetDialogs
   induction ds with
@@ -83,7 +88,7 @@ theorem resetDialogs_state_any (ds : List (Nat × Nat × ResetTop)) {c : Nat} :
     intro cs st' h
     simp only [List.foldl_cons] at h
     rcases ih _ st' h with h1 | ⟨d', hd', h3, h4⟩
-    · have key : ∀ st1, (if d.2.2.listed = true then cs.resetChannel d.1 d.2.1 d.2.2.top d.2.2.message
+    · have key : ∀ st1, (if d.2.2.listed = true then cs.resetChannel d.1 d.2.1 d.2.2.top d.2.2.message (s.touchedBetween d.1)
           else cs.resetUnlisted d.1 d.2.2.top).state c = some st1 →
           cs.state c = some st1 ∨ (d.1 = c ∧ st1.pts = d.2.1) := by
         intro st1 hs1
@@ -129,7 +134,7 @@ theorem storePos_step {w w' : World} (h : Reachable w) (P : StorePos w) (s : Ste
         · omega
         · rw [hf.1]; exact pts_pos_of_good he.1
     · rw [hcs] at hst'
-      rcases resetDialogs_state_any x.2 _ st' hst' with h1 | ⟨d, hd, h3, h4⟩
+      rcases resetDialogs_state_any w.server x.2 _ st' hst' with h1 | ⟨d, hd, h3, h4⟩
       · rw [hnone] at h1; cases h1
       · obtain ⟨c₀, he, hp, -⟩ := cinv.dialogs x hx d hd c hc h3.symm
         rw [h4, hp]; exact pts_pos_of_good he.1
@@ -145,7 +150,7 @@ theorem storePos_step {w w' : World} (h : Reachable w) (P : StorePos w) (s : Ste
       · rw [hn] at hh; cases hh
       · rw [hn] at hh; cases hh
       · rw [heq, hf.1]; exact pts_pos_of_good he.1
-  · obtain ⟨st'', h1, hor⟩ := resetDialogs_state x.2 _ st hst
+  · obtain ⟨st'', h1, hor⟩ := resetDialogs_state w.server x.2 _ st hst
     rw [hcs, h1] at hst'; cases hst'
     rcases hor with rfl | ⟨d, hd, h3, h4⟩
     · exact hpos

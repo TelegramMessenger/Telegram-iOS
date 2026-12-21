@@ -11,11 +11,11 @@ fi
 
 udid="$1"
 output="$2"
-readonly pinned_udid="FA6F7462-AA97-42FE-9E57-8DA0593CE756"
+readonly pinned_udid="00000000-0000-4000-8000-000000000011"
 readonly contract="UITests/Fixtures/ime-keyboard-modes-ios26.5-v1.json"
 
 if [[ "$udid" != "$pinned_udid" ]]; then
-  echo "Refusing non-K3 simulator: $udid"
+  echo "Refusing unconfigured simulator: $udid"
   exit 64
 fi
 

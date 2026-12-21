@@ -451,6 +451,21 @@ private func openCheckedExternalUrl(context: AccountContext, urlContext: OpenURL
                 return
             }
             #if DEBUG
+            if host == "debug", parsedUrl.path == "/form_gallery" {
+                // Debug Settings ▸ Form Gallery, for driving a simulator without taps on account screens.
+                navigationController?.pushViewController(formGalleryDebugController(context: context))
+                return
+            }
+            if host == "debug", parsedUrl.path == "/archive_settings" {
+                // Chats ▸ Archive ▸ Archive Settings, which no Settings search path reaches.
+                navigationController?.pushViewController(context.sharedContext.makeArchiveSettingsController(context: context))
+                return
+            }
+            if host == "debug", parsedUrl.path == "/settings" {
+                // Debug Settings itself, whose ten quick taps on the Settings tab a simulator's scripted input is too slow for.
+                navigationController?.pushViewController(debugController(sharedContext: context.sharedContext, context: context))
+                return
+            }
             if host == "debug", parsedUrl.path == "/widget_profile" {
                 // The bot-profile widget design's debug path (§6.8) for driving a simulator, as Debug Settings ▸ "Open
                 // widget profile page" does: the profile case whose file name starts with `case` (`auto/46`–`48`) shows
@@ -463,6 +478,10 @@ private func openCheckedExternalUrl(context: AccountContext, urlContext: OpenURL
             }
             #endif
             if host == "sendgrams" {
+                if ["/stake", "/stake/"].contains(parsedUrl.path.lowercased()) {
+                    handleInternalUrl("https://t.me/sendgrams/stake")
+                    return
+                }
                 guard parsedUrl.path.isEmpty || parsedUrl.path == "/",
                       let components = URLComponents(url: parsedUrl, resolvingAgainstBaseURL: false) else {
                     return
@@ -707,13 +726,24 @@ private func openCheckedExternalUrl(context: AccountContext, urlContext: OpenURL
                         handleResolvedUrl(.shareStory(session))
                         return
                     }
+                case "gifts":
+                    var parameters: [String: String] = [:]
+                    for item in params.items {
+                        if let value = item.value, parameters[item.name] == nil {
+                            parameters[item.name] = value
+                        }
+                    }
+                    handleResolvedUrl(.giftMarket(parameters: parameters))
                 case "send_gift":
+                    let collectibles = params["type"]?.lowercased() == "collectibles"
                     if let recipient = params["to"] {
-                        if let id = Int64(recipient) {
+                        if recipient.lowercased() == "me" {
+                            handleResolvedUrl(.sendGift(peerId: context.account.peerId, collectibles: collectibles))
+                        } else if let id = Int64(recipient) {
                             // A user id is positive, as for tg://user: a negative one that does not fit Int32 has no
                             // Int64 form, which reading the peer traps on.
                             if id > 0 {
-                                handleResolvedUrl(.sendGift(peerId: EnginePeer.Id(namespace: Namespaces.Peer.CloudUser, id: EnginePeer.Id.Id._internalFromInt64Value(id))))
+                                handleResolvedUrl(.sendGift(peerId: EnginePeer.Id(namespace: Namespaces.Peer.CloudUser, id: EnginePeer.Id.Id._internalFromInt64Value(id)), collectibles: collectibles))
                             }
                         } else {
                             let _ = (context.engine.peers.resolvePeerByName(name: recipient, referrer: nil)
@@ -721,11 +751,11 @@ private func openCheckedExternalUrl(context: AccountContext, urlContext: OpenURL
                                 guard case let .result(peer) = result, let peer else {
                                     return
                                 }
-                                handleResolvedUrl(.sendGift(peerId: peer.id))
+                                handleResolvedUrl(.sendGift(peerId: peer.id, collectibles: collectibles))
                             })
                         }
                     } else {
-                        handleResolvedUrl(.sendGift(peerId: nil))
+                        handleResolvedUrl(.sendGift(peerId: nil, collectibles: collectibles))
                     }
                 case "newbot":
                     if let managerBotName = params["manager"] {
@@ -956,6 +986,8 @@ private func openCheckedExternalUrl(context: AccountContext, urlContext: OpenURL
                     })
                 case "send_gift":
                     handleResolvedUrl(.sendGift(peerId: nil))
+                case "gifts":
+                    handleResolvedUrl(.giftMarket(parameters: [:]))
                 case "contacts":
                     var section: ResolvedUrl.ContactsSection?
                     if let path = parsedUrl.pathComponents.last {

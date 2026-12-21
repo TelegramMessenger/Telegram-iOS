@@ -37,6 +37,15 @@ public struct TelegramShareThemeBackdrop: Codable, Equatable {
     }
 }
 
+extension TelegramShareThemeBackdrop {
+    init(apiOption: Api.ShareThemeBackdropOption) {
+        switch apiOption {
+        case let .shareThemeBackdropOption(option):
+            self.init(id: option.backdropId, name: option.name, centerColor: option.centerColor, edgeColor: option.edgeColor, patternColor: option.patternColor, textColor: option.textColor)
+        }
+    }
+}
+
 private struct CachedShareThemeBackdrops: Codable {
     let hash: Int32
     let backdrops: [TelegramShareThemeBackdrop]

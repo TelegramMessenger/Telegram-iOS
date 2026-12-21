@@ -28,12 +28,16 @@ public struct WalletCard: Codable, Equatable, Sendable {
     public let balance: Int64
     public let stickers: [Sticker]
     public let backgroundNft: WalletNftItem?
+    public let stakedBalance: Int64?
+    public let monthlyProfit: Int64?
 
-    public init(address: String, balance: Int64, stickers: [Sticker], backgroundNft: WalletNftItem? = nil) {
+    public init(address: String, balance: Int64, stickers: [Sticker], backgroundNft: WalletNftItem? = nil, stakedBalance: Int64? = nil, monthlyProfit: Int64? = nil) {
         self.address = address
         self.balance = balance
         self.stickers = stickers
         self.backgroundNft = backgroundNft
+        self.stakedBalance = stakedBalance
+        self.monthlyProfit = monthlyProfit
     }
 
     init(apiCard: Api.wallet.Card) {
@@ -48,7 +52,7 @@ public struct WalletCard: Codable, Equatable, Sendable {
                             rotation: c.rotation, cornerRadius: c.radius), nft: WalletNftItem(apiItem: data.nft))
                     }
                 }
-            }, backgroundNft: data.bgNftItem.map { WalletNftItem(apiItem: $0) })
+            }, backgroundNft: data.bgNftItem.map { WalletNftItem(apiItem: $0) }, stakedBalance: data.stakedBalance, monthlyProfit: data.monthlyProfit)
         }
     }
 }

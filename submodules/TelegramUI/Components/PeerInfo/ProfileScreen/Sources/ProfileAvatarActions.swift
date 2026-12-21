@@ -9,6 +9,58 @@ import PeerAvatarGalleryUI
 import GalleryUI
 import PeerInfoAvatarListNode
 
+/// Where the gallery's copy of the expanded photo's page flies, opening and closing: in the photo list, over its pages and
+/// under its blur and shadow, where the page itself lies, so the copy shows under the titles' blur and inside the photo's
+/// mask as the page does at rest. While a copy flies over the page the gallery hides, the page's picture goes and its
+/// reflection stays, so the tail is there when the copy lands (the closing photo had a hard bottom edge and no tail
+/// until the gallery was gone). Between the flights the hidden page leaves a hole without a tail, as today's: the tail
+/// goes with a page the gallery hides.
+private final class ProfileGalleryFlightSurface: UIView {
+    private weak var list: PeerInfoAvatarListContainerNode?
+    /// The entry the gallery hides (its shown page), nil when none.
+    var hiddenEntry: AvatarGalleryEntry? {
+        didSet {
+            self.updateList(isFlying: !self.subviews.isEmpty)
+        }
+    }
+
+    /// The list's surface, made on first use.
+    static func surface(in list: PeerInfoAvatarListContainerNode) -> ProfileGalleryFlightSurface {
+        if let surface = list.view.subviews.first(where: { $0 is ProfileGalleryFlightSurface }) as? ProfileGalleryFlightSurface {
+            return surface
+        }
+        let surface = ProfileGalleryFlightSurface(frame: list.view.bounds)
+        surface.list = list
+        surface.isUserInteractionEnabled = false
+        surface.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        list.view.insertSubview(surface, aboveSubview: list.contentNode.view)
+        return surface
+    }
+
+    override func didAddSubview(_ subview: UIView) {
+        super.didAddSubview(subview)
+        self.updateList(isFlying: true)
+    }
+
+    override func willRemoveSubview(_ subview: UIView) {
+        super.willRemoveSubview(subview)
+        self.updateList(isFlying: self.subviews.count > 1)
+    }
+
+    private func updateList(isFlying: Bool) {
+        guard let list = self.list else {
+            return
+        }
+        // By id, as the transition below matches the gallery's entries: the gallery's own carry its index data and peer,
+        // so `==` against the list's is not to be relied on.
+        var isHidden = false
+        if let hiddenEntry = self.hiddenEntry, let currentEntry = list.currentEntry {
+            isHidden = currentEntry.id == hiddenEntry.id
+        }
+        list.updateCurrentItemIsHidden(isHidden, keepsReflection: isFlying)
+    }
+}
+
 /// What the round avatar and the expanded photo present (slice 2c): the peer's stories, from the avatar or the photo's
 /// story-set indicator, and the full-screen gallery. The screen view owns one and hands it the views each needs.
 final class ProfileAvatarActions {
@@ -62,22 +114,23 @@ final class ProfileAvatarActions {
                 }
             }
         }
+        let flightSurface = ProfileGalleryFlightSurface.surface(in: list)
         if fromExpandedPhoto {
             // The page the gallery shows is hidden under it, as today's.
             self.galleryHiddenDisposable.set((gallery.hiddenMedia
-            |> deliverOnMainQueue).startStrict(next: { [weak list] entry in
-                list?.updateEntryIsHidden(entry: entry)
+            |> deliverOnMainQueue).startStrict(next: { [weak flightSurface] entry in
+                flightSurface?.hiddenEntry = entry
             }))
         }
-        let arguments = AvatarGalleryControllerPresentationArguments(transitionArguments: { [weak list] entry in
+        let arguments = AvatarGalleryControllerPresentationArguments(transitionArguments: { [weak list, weak flightSurface] entry in
             // By id: the gallery's own entries carry its index data and peer, so they are never `==` the list's.
             guard fromExpandedPhoto, isPhotoExpanded(), let list, list.currentEntry?.id == entry.id, let imageNode = list.currentItemNode?.imageNode else {
                 return nil
             }
             return GalleryTransitionArguments(transitionNode: (imageNode, imageNode.bounds, { [weak imageNode] in
                 return (imageNode?.view.snapshotContentTree(unhide: true), nil)
-            }), addToTransitionSurface: { [weak list] view in
-                list?.view.addSubview(view)
+            }), addToTransitionSurface: { [weak flightSurface] view in
+                flightSurface?.addSubview(view)
             })
         })
         controller.view.endEditing(true)

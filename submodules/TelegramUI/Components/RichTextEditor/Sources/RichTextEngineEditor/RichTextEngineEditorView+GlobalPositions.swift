@@ -8,7 +8,7 @@ import RichTextEditorUIKit
 /// `selectedGlobalRange()` / `replaceRange(from:to:with:)` used to trap here at rung `R7-paste`, on
 /// the stated premise that they speak "offsets into legacy's global position model, which the engine
 /// does not have". Both halves of that were wrong, and the crash it produced was real: tapping the
-/// AI button in the article editor killed the app (`EXC_BREAKPOINT`, K3 2026-09-17), because
+/// AI button in the article editor killed the app (`EXC_BREAKPOINT`, Simulator C 2026-09-17), because
 /// `RichTextAttachmentScreen` opens that flow with `if let sel = self.editor.selectedGlobalRange()`
 /// and so trapped on the CALL — whether anything was selected never got a chance to matter.
 ///

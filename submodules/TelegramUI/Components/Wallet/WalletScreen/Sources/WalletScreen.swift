@@ -36,6 +36,8 @@ import UndoUI
 import WalletAuthorizationUI
 import PasscodeCore
 import Markdown
+import WalletUsernameCollectibleComponent
+import WalletUsernameAddressScreen
 
 private let walletSectionOverscan: CGFloat = 100.0
 private let walletTransactionItemHeight: CGFloat = 79.0
@@ -695,18 +697,18 @@ private final class WalletScreenComponent: Component {
     let context: AccountContext
     let updatedPresentationData: (initial: PresentationData, signal: Signal<PresentationData, NoError>)
     let walletContext: WalletContext
-    let opensCollectibles: Bool
+    let subject: WalletScreenSubject
 
     init(
         context: AccountContext,
         updatedPresentationData: (initial: PresentationData, signal: Signal<PresentationData, NoError>),
         walletContext: WalletContext,
-        opensCollectibles: Bool
+        subject: WalletScreenSubject
     ) {
         self.context = context
         self.updatedPresentationData = updatedPresentationData
         self.walletContext = walletContext
-        self.opensCollectibles = opensCollectibles
+        self.subject = subject
     }
 
     static func ==(lhs: WalletScreenComponent, rhs: WalletScreenComponent) -> Bool {
@@ -714,7 +716,7 @@ private final class WalletScreenComponent: Component {
             && lhs.updatedPresentationData.initial === rhs.updatedPresentationData.initial
             && lhs.updatedPresentationData.signal === rhs.updatedPresentationData.signal
             && lhs.walletContext === rhs.walletContext
-            && lhs.opensCollectibles == rhs.opensCollectibles
+            && lhs.subject == rhs.subject
     }
 
     private final class ScrollView: UIScrollView {
@@ -889,6 +891,8 @@ private final class WalletScreenComponent: Component {
         private var isResolvingSigningAccess = false
         private var selectedSection: SelectedSection = .transactions
         private var pendingCollectiblesSection = false
+        /// Opened by `tg://sendgrams/stake`: the staking sheet goes up once the screen is on screen and the position is known.
+        private var pendingStakingScreen = false
         private var cardExpandedFrame: CGRect?
         private var cardTransitionStart: CGFloat = 0.0
 
@@ -1585,6 +1589,24 @@ private final class WalletScreenComponent: Component {
                     self?.openStakingAmount(mode: .unstake)
                 }
             ))
+        }
+
+        private func openPendingStakingScreenIfReady(environment: EnvironmentType) {
+            guard self.pendingStakingScreen, environment.isVisible else {
+                return
+            }
+            guard self.isStakingAvailable else {
+                self.pendingStakingScreen = false
+                return
+            }
+            guard self.walletAddress != nil, self.stakingInfo != nil else {
+                return
+            }
+            self.pendingStakingScreen = false
+            // Not from inside the layout pass that found it ready.
+            DispatchQueue.main.async { [weak self] in
+                self?.openStaking()
+            }
         }
 
         private func openStakingAmount(mode: WalletStakingAmountMode) {
@@ -3197,7 +3219,57 @@ private final class WalletScreenComponent: Component {
             return price
         }
 
-        private func openCollectible(_ collectible: WalletContext.Collectible) {
+        /// A collectible username's menu, on a long press of its tile.
+        private func openCollectibleMenu(_ collectible: WalletContext.Collectible, sourceView: UIView) {
+            guard let component = self.component, let environment = self.environment, let controller = environment.controller(), collectible.kind == .username else {
+                return
+            }
+            let context = component.context
+            let strings = environment.strings
+            let username = walletCollectibleUsername(name: collectible.name)
+            let link = "https://t.me/\(username)"
+            var items: [ContextMenuItem] = []
+            items.append(.action(ContextMenuActionItem(text: strings.Wallet_Username_UseAsAddress, icon: { theme in
+                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Mention"), color: theme.contextMenu.primaryColor)
+            }, action: { [weak controller] _, dismiss in
+                dismiss(.default)
+                guard let controller else {
+                    return
+                }
+                openWalletUsernameAddressScreen(context: context, username: username, from: controller)
+            })))
+            items.append(.action(ContextMenuActionItem(text: strings.Gift_View_Context_CopyLink, icon: { theme in
+                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Link"), color: theme.contextMenu.primaryColor)
+            }, action: { [weak controller] _, dismiss in
+                dismiss(.default)
+                UIPasteboard.general.string = link
+                let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+                controller?.present(UndoOverlayController(presentationData: presentationData, content: .linkCopied(title: nil, text: presentationData.strings.Conversation_LinkCopied), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .current)
+            })))
+            items.append(.action(ContextMenuActionItem(text: strings.Gift_View_Context_Share, icon: { theme in
+                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Forward"), color: theme.contextMenu.primaryColor)
+            }, action: { [weak controller] _, dismiss in
+                dismiss(.default)
+                let shareController = context.sharedContext.makeShareScreen(context: context, params: ShareControllerParams(subject: .url(link), externalShare: false))
+                controller?.present(shareController, in: .window(.root))
+            })))
+            items.append(.action(ContextMenuActionItem(text: strings.Gift_View_Context_Transfer, icon: { theme in
+                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Replace"), color: theme.contextMenu.primaryColor)
+            }, action: { [weak self] _, dismiss in
+                dismiss(.default)
+                self?.openCollectible(collectible, openTransfer: true)
+            })))
+            let presentationData = context.sharedContext.currentPresentationData.with { $0 }.withUpdated(theme: environment.theme)
+            let contextController = makeContextController(
+                presentationData: presentationData,
+                source: .reference(WalletContextReferenceContentSource(sourceView: sourceView)),
+                items: .single(ContextController.Items(content: .list(items))),
+                gesture: nil
+            )
+            controller.presentInGlobalOverlay(contextController)
+        }
+
+        private func openCollectible(_ collectible: WalletContext.Collectible, openTransfer: Bool = false) {
             guard let component = self.component, let controller = self.environment?.controller() else {
                 return
             }
@@ -3216,7 +3288,8 @@ private final class WalletScreenComponent: Component {
                 },
                 giftUpdated: { [weak self] gift in
                     self?.giftSaleUpdated(gift)
-                }
+                },
+                openTransfer: openTransfer
             ))
         }
 
@@ -3702,12 +3775,24 @@ private final class WalletScreenComponent: Component {
             } else if !environment.isVisible {
                 self.dismissGramTooltip(animated: false)
             }
-            if self.component == nil && component.opensCollectibles {
-                self.pendingCollectiblesSection = true
+            if self.component == nil {
+                switch component.subject {
+                case .main:
+                    break
+                case .collectibles:
+                    self.pendingCollectiblesSection = true
+                case .staking:
+                    self.pendingStakingScreen = true
+                }
             }
             self.component = component
             self.environment = environment
             self.componentState = state
+            // The usernames' cached colours are read as soon as the wallet knows them, before the Collectibles tab
+            // draws their plates.
+            WalletUsernameBackdrops.shared.preload(context: component.context, usernames: component.walletContext.stateValue.collectibles.items.compactMap { collectible in
+                return collectible.kind == .username ? walletCollectibleUsername(name: collectible.name) : nil
+            })
             let previousContentOffset = self.scrollView.contentOffset
             let clippingFrame = CGRect(origin: .zero, size: availableSize)
             ComponentTransition.immediate.setFrame(view: self.cardBalanceClippingView, frame: clippingFrame)
@@ -4111,6 +4196,7 @@ private final class WalletScreenComponent: Component {
             if stakingSectionHeight > 0.0 {
                 contentHeight += 16.0 + stakingSectionHeight
             }
+            self.openPendingStakingScreenIfReady(environment: environment)
 
             if self.hasTwoStepAuth == false && !transactions.isEmpty {
                 var transition = contentLayoutTransition
@@ -4297,6 +4383,14 @@ private final class WalletScreenComponent: Component {
                 )
                 let wasVisible = self.collectiblesSection.superview != nil
                 let gridTransition: ComponentTransition = wasVisible ? contentLayoutTransition : .immediate
+                WalletUsernameBackdrops.shared.load(context: component.context, usernames: collectibles.compactMap { collectible in
+                    return collectible.kind == .username ? walletCollectibleUsername(name: collectible.name) : nil
+                })
+                if self.collectiblesSection.openCollectibleMenu == nil {
+                    self.collectiblesSection.openCollectibleMenu = { [weak self] collectible, sourceView in
+                        self?.openCollectibleMenu(collectible, sourceView: sourceView)
+                    }
+                }
                 let collectiblesSectionSize = self.collectiblesSection.update(
                     context: component.context,
                     theme: environment.theme,
@@ -4658,7 +4752,7 @@ public final class WalletScreen: ViewControllerComponentContainer {
     public init(
         context: AccountContext,
         walletContext: WalletContext,
-        opensCollectibles: Bool = false
+        subject: WalletScreenSubject = .main
     ) {
         self.walletContext = walletContext
         let updatedPresentationData = presentationDataWithDefaultAccent((
@@ -4671,7 +4765,7 @@ public final class WalletScreen: ViewControllerComponentContainer {
                 context: context,
                 updatedPresentationData: updatedPresentationData,
                 walletContext: walletContext,
-                opensCollectibles: opensCollectibles
+                subject: subject
             ),
             navigationBarAppearance: .transparent,
             statusBarStyle: .default,

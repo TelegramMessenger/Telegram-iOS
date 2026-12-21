@@ -339,6 +339,7 @@ final class ProfilePhotoView: UIView {
             view.removeFromSuperview()
             self.photoContentView.addSubview(view)
         }
+        // Shown over every photo, as the page's own (`applyHeaderMotion`; a light one's too, the user, 2026-12-08).
         let dimming = ProfileTopDimmingView(frame: CGRect(x: 0.0, y: 0.0, width: width, height: ProfileTopDimmingView.height))
         dimming.isUserInteractionEnabled = false
         self.photoContentView.addSubview(dimming)

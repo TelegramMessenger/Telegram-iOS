@@ -225,6 +225,19 @@ public func newsForYouFreshPostKeys(knownKeys: Set<AnyHashable>, items: [EngineF
     return result
 }
 
+/// The messages of For you's posts among the rows `shown` (their post identities: a post's own row, or the post a
+/// feedback panel stands in for): a pull's replacement drops only posts after the last of them
+/// (`ForYouFeedContext.replaceWithLastRefresh(shownMessageIds:)`).
+public func newsForYouShownMessageIds(shown: Set<AnyHashable>, items: [EngineForYouItem]) -> Set<EngineMessage.Id> {
+    var result = Set<EngineMessage.Id>()
+    for item in items {
+        if case let .post(entry) = item, shown.contains(newsPostIdentity(entry)) {
+            result.formUnion(entry.messageIds)
+        }
+    }
+    return result
+}
+
 /// For you's items while a pull is held back: the feed as it was when the pull began, so nothing the refresh changes
 /// (its posts, or the interests marker its batch carries, which the merge moves to the top) shows before the drop
 /// lands. Posts a load-more appended meanwhile (after the snapshot's last post) still show.

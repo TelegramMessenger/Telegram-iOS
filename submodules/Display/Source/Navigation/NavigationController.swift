@@ -154,6 +154,10 @@ public protocol NavigationDetailsPlaceholderNode: ASDisplayNode {
 open class NavigationController: UINavigationController, ContainableController, UIGestureRecognizerDelegate {
     public var isOpaqueWhenInOverlay: Bool = true
     public var blocksBackgroundWhenInOverlay: Bool = true
+    /// Presented in the window's top layer, above everything but the passcode lock (`Window1.present(_:on:)`), as a
+    /// `ViewController` with `presentedOverCoveringView` is: the SIM-binding block. Its controllers' own presentations at
+    /// levels up to 3 stay inside it (`windowPresentationRoute`).
+    public var presentedOverCoveringView: Bool = false
     public var updateTransitionWhenPresentedAsModal: ((CGFloat, ContainedViewLayoutTransition) -> Void)?
     
     private let _ready = Promise<Bool>(true)
@@ -812,8 +816,10 @@ open class NavigationController: UINavigationController, ContainableController, 
             overlayContainer.update(layout: overlayContainerLayout, transition: containerTransition)
             
             modalStyleOverlayTransitionFactor = max(modalStyleOverlayTransitionFactor, overlayContainer.controller.modalStyleOverlayTransitionFactor)
-            
-            if overlayContainer.supernode == nil && overlayContainer.isReady {
+
+            // (Not one its controller dismissed during the update just above: it has left `overlayContainers`, and
+            // put back it would stay, invisible and taking every touch.)
+            if overlayContainer.supernode == nil && overlayContainer.isReady && !overlayContainer.isRemoved {
                 if let previousOverlayContainer = previousOverlayContainer {
                     self.displayNode.insertSubnode(overlayContainer, belowSubnode: previousOverlayContainer)
                 } else if let globalScrollToTopNode = self.globalScrollToTopNode {

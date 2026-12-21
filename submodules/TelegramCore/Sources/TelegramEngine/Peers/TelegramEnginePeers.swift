@@ -43,9 +43,27 @@ public final class TelegramCollectibleItemInfo: Equatable {
     public let cryptoCurrency: String
     public let cryptoCurrencyAmount: Int64
     public let url: String
+    /// Whether the username may be assigned to the user's own bots (`bot_allowed`).
+    public let isBotAllowed: Bool
+    /// The colours of the username's card, compatible with gift backdrops.
+    public let backdrop: TelegramShareThemeBackdrop?
+    /// The peer the username is active on (`assigned_to`): only while it is publicly active there. An inactive
+    /// binding, and a username assigned to the wallet, have none.
+    public let assignedToPeerId: EnginePeer.Id?
+    /// The NFT's current owner, for display only (`owner_address`): an address, or a domain of the owner's (`.ton`, or
+    /// another `.t.me` than this one). Never compare it with a wallet address.
+    public let ownerAddress: String?
+    /// The NFT is on the user's wallet and the username is bound to it through TON DNS (`is_assigned_to_my_wallet`);
+    /// absent until a binding transaction is confirmed and indexed.
+    public let isAssignedToMyWallet: Bool
     
-    public init(subject: Subject, purchaseDate: Int32, currency: String, currencyAmount: Int64, cryptoCurrency: String, cryptoCurrencyAmount: Int64, url: String) {
+    public init(subject: Subject, purchaseDate: Int32, currency: String, currencyAmount: Int64, cryptoCurrency: String, cryptoCurrencyAmount: Int64, url: String, isBotAllowed: Bool, backdrop: TelegramShareThemeBackdrop?, assignedToPeerId: EnginePeer.Id?, ownerAddress: String?, isAssignedToMyWallet: Bool) {
         self.subject = subject
+        self.isBotAllowed = isBotAllowed
+        self.isAssignedToMyWallet = isAssignedToMyWallet
+        self.backdrop = backdrop
+        self.assignedToPeerId = assignedToPeerId
+        self.ownerAddress = ownerAddress
         self.purchaseDate = purchaseDate
         self.currency = currency
         self.currencyAmount = currencyAmount
@@ -79,7 +97,57 @@ public final class TelegramCollectibleItemInfo: Equatable {
         if lhs.url != rhs.url {
             return false
         }
+        if lhs.isBotAllowed != rhs.isBotAllowed {
+            return false
+        }
+        if lhs.backdrop != rhs.backdrop {
+            return false
+        }
+        if lhs.assignedToPeerId != rhs.assignedToPeerId {
+            return false
+        }
+        if lhs.ownerAddress != rhs.ownerAddress {
+            return false
+        }
+        if lhs.isAssignedToMyWallet != rhs.isAssignedToMyWallet {
+            return false
+        }
         return true
+    }
+}
+
+/// `fragment.getCollectibleInfo`; the peer the item is assigned to is stored from the result's chats and users.
+private func _internal_getCollectibleInfo(account: Account, collectible: Api.InputCollectible, subject: TelegramCollectibleItemInfo.Subject) -> Signal<TelegramCollectibleItemInfo?, NoError> {
+    let accountPeerId = account.peerId
+    return account.network.request(Api.functions.fragment.getCollectibleInfo(collectible: collectible))
+    |> map(Optional.init)
+    |> `catch` { _ -> Signal<Api.fragment.CollectibleInfo?, NoError> in
+        return .single(nil)
+    }
+    |> mapToSignal { result -> Signal<TelegramCollectibleItemInfo?, NoError> in
+        guard let result else {
+            return .single(nil)
+        }
+        switch result {
+        case let .collectibleInfo(data):
+            return account.postbox.transaction { transaction -> TelegramCollectibleItemInfo? in
+                updatePeers(transaction: transaction, accountPeerId: accountPeerId, peers: AccumulatedPeers(transaction: transaction, chats: data.chats, users: data.users))
+                return TelegramCollectibleItemInfo(
+                    subject: subject,
+                    purchaseDate: data.purchaseDate,
+                    currency: data.currency,
+                    currencyAmount: data.amount,
+                    cryptoCurrency: data.cryptoCurrency,
+                    cryptoCurrencyAmount: data.cryptoAmount,
+                    url: data.url,
+                    isBotAllowed: (data.flags & (1 << 0)) != 0,
+                    backdrop: data.backdrop.flatMap(TelegramShareThemeBackdrop.init(apiOption:)),
+                    assignedToPeerId: data.assignedTo?.peerId,
+                    ownerAddress: data.ownerAddress,
+                    isAssignedToMyWallet: (data.flags & (1 << 4)) != 0
+                )
+            }
+        }
     }
 }
 
@@ -1430,7 +1498,7 @@ public extension TelegramEngine {
                 
                 transaction.setMessageHistoryThreadInfo(peerId: id, threadId: threadId, info: nil)
                 
-                _internal_clearHistory(transaction: transaction, mediaBox: self.account.postbox.mediaBox, peerId: id, threadId: threadId, namespaces: .not(Namespaces.Message.allNonRegular))
+                _internal_clearHistory(transaction: transaction, mediaBox: self.account.postbox.mediaBox, peerId: id, threadId: threadId, namespaces: .not(Namespaces.Message.allNonRegular), claim: .none)
             }
             |> ignoreValues
         }
@@ -1442,7 +1510,7 @@ public extension TelegramEngine {
                     
                     transaction.setMessageHistoryThreadInfo(peerId: id, threadId: threadId, info: nil)
                     
-                    _internal_clearHistory(transaction: transaction, mediaBox: self.account.postbox.mediaBox, peerId: id, threadId: threadId, namespaces: .not(Namespaces.Message.allNonRegular))
+                    _internal_clearHistory(transaction: transaction, mediaBox: self.account.postbox.mediaBox, peerId: id, threadId: threadId, namespaces: .not(Namespaces.Message.allNonRegular), claim: .none)
                 }
             }
             |> ignoreValues
@@ -1819,55 +1887,20 @@ public extension TelegramEngine {
         }
         
         public func getCollectibleUsernameInfo(username: String) -> Signal<TelegramCollectibleItemInfo?, NoError> {
-            return self.account.network.request(Api.functions.fragment.getCollectibleInfo(collectible: .inputCollectibleUsername(.init(username: username))))
-            |> map(Optional.init)
-            |> `catch` { _ -> Signal<Api.fragment.CollectibleInfo?, NoError> in
-                return .single(nil)
-            }
-            |> map { result -> TelegramCollectibleItemInfo? in
-                guard let result else {
-                    return nil
-                }
-                switch result {
-                case let .collectibleInfo(collectibleInfoData):
-                    let (purchaseDate, currency, amount, cryptoCurrency, cryptoAmount, url) = (collectibleInfoData.purchaseDate, collectibleInfoData.currency, collectibleInfoData.amount, collectibleInfoData.cryptoCurrency, collectibleInfoData.cryptoAmount, collectibleInfoData.url)
-                    return TelegramCollectibleItemInfo(
-                        subject: .username(username),
-                        purchaseDate: purchaseDate,
-                        currency: currency,
-                        currencyAmount: amount,
-                        cryptoCurrency: cryptoCurrency,
-                        cryptoCurrencyAmount: cryptoAmount,
-                        url: url
-                    )
-                }
-            }
+            return _internal_getCollectibleInfo(account: self.account, collectible: .inputCollectibleUsername(.init(username: username)), subject: .username(username))
+        }
+        
+        /// Assigns a collectible username in the user's wallet to `peerId` (the account, a public channel or group it
+        /// administers, or one of its bots), where the server makes it active at once. For a bot, a username without
+        /// `bot_allowed` returns the permission's payment instead (`.wallet`), to send once and then assign again. `nil` asks for the transaction that binds the username's TON DNS domain to the user's wallet (`.wallet`): it
+        /// changes nothing by itself, the wallet sends it. `previousPeerId`, where it was assigned before, is reloaded so
+        /// that it drops the name.
+        public func assignCollectibleUsername(username: String, to peerId: EnginePeer.Id?, previousPeerId: EnginePeer.Id?) -> Signal<AssignCollectibleUsernameResult, AssignCollectibleUsernameError> {
+            return _internal_assignCollectibleUsername(account: self.account, username: username, peerId: peerId, previousPeerId: previousPeerId)
         }
         
         public func getCollectiblePhoneNumberInfo(phoneNumber: String) -> Signal<TelegramCollectibleItemInfo?, NoError> {
-            return self.account.network.request(Api.functions.fragment.getCollectibleInfo(collectible: .inputCollectiblePhone(.init(phone: phoneNumber))))
-            |> map(Optional.init)
-            |> `catch` { _ -> Signal<Api.fragment.CollectibleInfo?, NoError> in
-                return .single(nil)
-            }
-            |> map { result -> TelegramCollectibleItemInfo? in
-                guard let result else {
-                    return nil
-                }
-                switch result {
-                case let .collectibleInfo(collectibleInfoData):
-                    let (purchaseDate, currency, amount, cryptoCurrency, cryptoAmount, url) = (collectibleInfoData.purchaseDate, collectibleInfoData.currency, collectibleInfoData.amount, collectibleInfoData.cryptoCurrency, collectibleInfoData.cryptoAmount, collectibleInfoData.url)
-                    return TelegramCollectibleItemInfo(
-                        subject: .phoneNumber(phoneNumber),
-                        purchaseDate: purchaseDate,
-                        currency: currency,
-                        currencyAmount: amount,
-                        cryptoCurrency: cryptoCurrency,
-                        cryptoCurrencyAmount: cryptoAmount,
-                        url: url
-                    )
-                }
-            }
+            return _internal_getCollectibleInfo(account: self.account, collectible: .inputCollectiblePhone(.init(phone: phoneNumber)), subject: .phoneNumber(phoneNumber))
         }
         
         public func updateBotBiometricsState(peerId: EnginePeer.Id, update: @escaping (TelegramBotBiometricsState?) -> TelegramBotBiometricsState) {

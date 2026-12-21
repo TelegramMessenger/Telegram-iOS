@@ -46,6 +46,7 @@ public enum PremiumIntroSource {
     case copyProtection
     case aiTools
     case richText
+    case videoMessages
     case auth(String, Int32)
     case premiumGift(TelegramMediaFile)
 }
@@ -60,6 +61,8 @@ public enum PremiumGiftSource: Equatable {
     case starGiftDeposit([EnginePeer.Id: TelegramBirthday]?, StarGift.UniqueGift)
     case channelBoost
     case deeplink(String?)
+    /// `tg://send_gift?type=collectibles`: the chosen recipient's gifts open on the Collectibles alone.
+    case collectibles
 }
 
 public enum PremiumDemoSubject {

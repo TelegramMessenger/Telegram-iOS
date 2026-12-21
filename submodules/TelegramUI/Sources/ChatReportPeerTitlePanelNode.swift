@@ -783,7 +783,11 @@ final class ChatReportPeerTitlePanelNode: ChatTitleAccessoryPanelNode {
         
         var panelInset: CGFloat = 0.0
         if let _ = interfaceState.translationState {
-            panelInset += 40.0
+            // A preview has the state but no translation bar (ChatControllerNode's `hasTranslationPanel`).
+            if case .standard(.previewing) = interfaceState.mode {
+            } else {
+                panelInset += 40.0
+            }
         }
         
         var chatPeer: EnginePeer?

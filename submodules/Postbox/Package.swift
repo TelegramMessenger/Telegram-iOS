@@ -23,7 +23,10 @@ let package = Package(
         .package(name: "RangeSet", path: "../Utils/RangeSet"),
         .package(name: "DarwinDirStat", path: "../Utils/DarwinDirStat"),
         .package(name: "SSignalKit", path: "../SSignalKit"),
-        .package(name: "CryptoUtils", path: "../CryptoUtils")
+        .package(name: "CryptoUtils", path: "../CryptoUtils"),
+        // The Lean index's decisions (beside the sync core): run TelegramCore/SyncCore/generate-swiftpm.sh first (its
+        // sources are generated).
+        .package(name: "LeanSyncCore", path: "../TelegramCore/SyncCore")
     ],
     targets: [
         // Targets are the basic building blocks of a package. A target can define a module or a test suite.
@@ -38,7 +41,8 @@ let package = Package(
                            .product(name: "StringTransliteration", package: "StringTransliteration", condition: nil),
                            .product(name: "DarwinDirStat", package: "DarwinDirStat", condition: nil),
                            .product(name: "CryptoUtils", package: "CryptoUtils", condition: nil),
-                           .product(name: "Crc32", package: "Crc32", condition: nil)],
+                           .product(name: "Crc32", package: "Crc32", condition: nil),
+                           .product(name: "LeanSyncCoreC", package: "LeanSyncCore", condition: nil)],
             path: "Sources"),
     ]
 )

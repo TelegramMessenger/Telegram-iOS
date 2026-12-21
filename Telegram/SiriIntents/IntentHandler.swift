@@ -5,6 +5,7 @@ import TelegramCore
 import Postbox
 import SwiftSignalKit
 import BuildConfig
+import DatabaseKey
 import Contacts
 import OpenSSLEncryptionProvider
 import AppLockState
@@ -55,6 +56,8 @@ private struct ExtensionEnvironment {
     let rootPath: String
     let baseAppBundleId: String
     let encryptionParameters: ValueBoxEncryptionParameters
+    let loginKeyCipher: LoginKeyCipher
+    let sealsLoginKeys: Bool
 }
 
 /// The process-wide setup, run once. Intents asks for handlers on concurrent queues (the two
@@ -62,8 +65,8 @@ private struct ExtensionEnvironment {
 /// itself: two of them wrote `TempBox`'s shared instance and the shared logger at the same
 /// time, which crashed in the release of a torn reference. A global's initializer runs under
 /// `swift_once`, so every other handler waits for the first one and reads its result. Nothing
-/// in it may read `extensionEnvironment` (a once that re-enters itself deadlocks).
-private let extensionEnvironment: ExtensionEnvironment? = {
+/// in it may read `extensionSetup` (a once that re-enters itself deadlocks).
+private let extensionSetup: (appGroupUrl: URL, rootPath: String, baseAppBundleId: String)? = {
     guard let appBundleIdentifier = Bundle.main.bundleIdentifier, let lastDotRange = appBundleIdentifier.range(of: ".", options: [.backwards]) else {
         return nil
     }
@@ -87,11 +90,46 @@ private let extensionEnvironment: ExtensionEnvironment? = {
     
     initializeAccountManagement()
     
-    let deviceSpecificEncryptionParameters = BuildConfig.deviceSpecificEncryptionParameters(rootPath, baseAppBundleId: baseAppBundleId)
-    let encryptionParameters = ValueBoxEncryptionParameters(forceEncryptionIfNoSet: false, key: ValueBoxEncryptionParameters.Key(data: deviceSpecificEncryptionParameters.key)!, salt: ValueBoxEncryptionParameters.Salt(data: deviceSpecificEncryptionParameters.salt)!)
-    
-    return ExtensionEnvironment(appGroupUrl: appGroupUrl, rootPath: rootPath, baseAppBundleId: baseAppBundleId, encryptionParameters: encryptionParameters)
+    return (appGroupUrl, rootPath, baseAppBundleId)
 }()
+
+private let extensionEnvironmentLock = NSLock()
+/// Set once the database key resolves, under `extensionEnvironmentLock`.
+private var resolvedExtensionEnvironment: ExtensionEnvironment?
+
+/// What every handler works from, or nil while there is no database key. A failed resolution
+/// is not kept: before the first unlock the keychain answers no key, and this process outlives
+/// that request, so a later handler resolves again.
+private func extensionEnvironment() -> ExtensionEnvironment? {
+    extensionEnvironmentLock.lock()
+    defer {
+        extensionEnvironmentLock.unlock()
+    }
+    if let environment = resolvedExtensionEnvironment {
+        return environment
+    }
+    guard let setup = extensionSetup else {
+        return nil
+    }
+    
+    let databaseKey: ResolvedDatabaseKey
+    switch resolveDatabaseKey(rootPath: setup.rootPath, baseAppBundleId: setup.baseAppBundleId, isMainApp: false, log: { line in
+        Logger.shared.log("DatabaseKey", line)
+    }) {
+    case let .key(resolvedKey):
+        databaseKey = resolvedKey
+    case let .unavailable(reason):
+        Logger.shared.log("DatabaseKey", "unavailable: \(reason)")
+        return nil
+    }
+    let encryptionParameters = ValueBoxEncryptionParameters(forceEncryptionIfNoSet: false, key: ValueBoxEncryptionParameters.Key(data: databaseKey.key)!, salt: ValueBoxEncryptionParameters.Salt(data: databaseKey.salt)!)
+    let loginKeySealer = LoginKeySealer(key: databaseKey.key, salt: databaseKey.salt)
+    let loginKeyCipher = LoginKeyCipher(seal: { loginKeySealer.seal($0) }, open: { loginKeySealer.open($0) })
+    
+    let environment = ExtensionEnvironment(appGroupUrl: setup.appGroupUrl, rootPath: setup.rootPath, baseAppBundleId: setup.baseAppBundleId, encryptionParameters: encryptionParameters, loginKeyCipher: loginKeyCipher, sealsLoginKeys: databaseKey.source == .keychain || databaseKey.source == .created)
+    resolvedExtensionEnvironment = environment
+    return environment
+}
 
 private let accountAuxiliaryMethods = AccountAuxiliaryMethods(fetchResource: { account, resource, ranges, _ in
     return nil
@@ -187,7 +225,7 @@ class DefaultIntentHandler: INExtension, INSendMessageIntentHandling, INSearchFo
         let appGroupName = "group.\(baseAppBundleId)"
         try! PasscodeEnvironment.shared.configure(PasscodeConfiguration(appGroupIdentifier: appGroupName, processRole: .appExtension))
         
-        guard let environment = extensionEnvironment else {
+        guard let environment = extensionEnvironment() else {
             return
         }
         
@@ -198,7 +236,7 @@ class DefaultIntentHandler: INExtension, INSendMessageIntentHandling, INSearchFo
         
         let appVersion = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "unknown"
         
-        let accountManager: AccountManager<TelegramAccountManagerTypes> = setupAccountManager(basePath: rootPath + "/accounts-metadata", isTemporary: true, isReadOnly: false, useCaches: false, removeDatabaseOnError: false)
+        let accountManager: AccountManager<TelegramAccountManagerTypes> = setupAccountManager(basePath: rootPath + "/accounts-metadata", isTemporary: true, isReadOnly: false, useCaches: false, removeDatabaseOnError: false, loginKeyCipher: environment.loginKeyCipher, sealsLoginKeys: environment.sealsLoginKeys)
         self.accountManager = accountManager
         
         let encryptionParameters = environment.encryptionParameters
@@ -223,13 +261,14 @@ class DefaultIntentHandler: INExtension, INSendMessageIntentHandling, INSearchFo
                 if isLoggedOut {
                     continue
                 }
-                var backupData: AccountBackupData?
+                // The identity: readable without the database key, whatever the copy's form.
+                var backupData: AccountBackupData.Identity?
                 var sortIndex: Int32 = 0
                 for attribute in record.attributes {
                     if case let .sortOrder(sortOrder) = attribute {
                         sortIndex = sortOrder.order
                     } else if case let .backupData(backupDataValue) = attribute {
-                        backupData = backupDataValue.data
+                        backupData = backupDataValue.identity
                     }
                 }
                 if let backupData = backupData {
@@ -501,6 +540,7 @@ class DefaultIntentHandler: INExtension, INSendMessageIntentHandling, INSearchFo
     
     @available(iOSApplicationExtension 11.0, iOS 11.0, *)
     public func resolveRecipients(for intent: INSendMessageIntent, with completion: @escaping ([INSendMessageRecipientResolutionResult]) -> Void) {
+        Logger.shared.log("SiriIntents", "INSendMessageIntent resolveRecipients conversationIdentifier: \(intent.conversationIdentifier != nil), recipients: \(intent.recipients?.count ?? 0)")
         if let appGroupUrl = self.appGroupUrl {
             let rootPath = rootPathForBasePath(appGroupUrl.path)
             if let data = try? Data(contentsOf: URL(fileURLWithPath: appLockStatePath(rootPath: rootPath))), let state = try? JSONDecoder().decode(LockState.self, from: data), isAppLocked(state: state) {
@@ -545,6 +585,11 @@ class DefaultIntentHandler: INExtension, INSendMessageIntentHandling, INSearchFo
                 completion([INSendMessageRecipientResolutionResult.unsupported(forReason: .noAccount)])
             }))
         } else {
+            if (intent.recipients ?? []).isEmpty {
+                // No recipient yet (the CarPlay list's New Message row, whose conversation names no chat): Siri asks who it is for.
+                completion([INSendMessageRecipientResolutionResult.needsValue()])
+                return
+            }
             guard CNContactStore.authorizationStatus(for: .contacts) == .authorized else {
                 completion([INSendMessageRecipientResolutionResult.notRequired()])
                 return
@@ -709,6 +754,8 @@ class DefaultIntentHandler: INExtension, INSendMessageIntentHandling, INSearchFo
                     }
                 case let .messages(ids):
                     messages = getMessages(account: account, ids: ids)
+                case let .conversations(peerIds):
+                    messages = conversationMessages(account: account, peerIds: peerIds)
                 case let .unread(excludingNotifications):
                     if excludingNotifications.isEmpty {
                         messages = unreadMessages(account: account)
@@ -1016,7 +1063,7 @@ private final class WidgetIntentHandler {
     private var appGroupUrl: URL?
     
     init() {
-        guard let environment = extensionEnvironment else {
+        guard let environment = extensionEnvironment() else {
             return
         }
         
@@ -1048,13 +1095,14 @@ private final class WidgetIntentHandler {
             if isLoggedOut {
                 continue
             }
-            var backupData: AccountBackupData?
+            // The identity: the static read has no cipher, and a sealed copy keeps it readable.
+            var backupData: AccountBackupData.Identity?
             var sortIndex: Int32 = 0
             for attribute in record.attributes {
                 if case let .sortOrder(sortOrder) = attribute {
                     sortIndex = sortOrder.order
                 } else if case let .backupData(backupDataValue) = attribute {
-                    backupData = backupDataValue.data
+                    backupData = backupDataValue.identity
                 }
             }
             if let backupData = backupData {

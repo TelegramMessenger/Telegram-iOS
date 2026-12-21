@@ -298,6 +298,37 @@ old path's code is unchanged; both paths share the interpretation, the replay, t
   `addCustomOperation` → `customAdded`, `pollStateUpdateCompletion` → `barrierAdded`/`barrierRemoved`,
   `addReplayAsynchronouslyBuiltFinalState` → `prebuiltAdded`. The channel machine runs on the same inbox
   (`feedChannel`), with its own tables of what runs, as its tokens are its own (below).
+- **The one machine's host** (`SyncCoreHost2`, when `ios_lean_sync_core` is `2`; the one machine's phase B,
+  [design](superpowers/specs/2026-11-27-two-way-sync-machine-design.md),
+  [plan](superpowers/plans/2026-11-27-one-machine-phase-b-one-step.md)). The same eleven machines run behind one Lean
+  step (`SyncCore/One/`): the host posts every input with a tag of its own (`.post x tag`), gives its own inputs
+  (`.host`: the launch, the store's reads for the start and the first page, the resets named, a page's commit with its
+  channel positions, the refresh machine's environment, the foreground, the network's connection, the outbox's flush,
+  its one timer's wake) and runs the inbox (`.run`) until a step returns no `more`, reading the head (`Head`) for what
+  it posted; every step takes the clocks (wall, uptime, connected time). What `SyncCoreHost` decides in Swift is Lean
+  state and rules there: the inbox and its drain; the start's gate and the inputs kept for it; a chain's pre-scan; the
+  first page, ranked with the channels a chain named and judged by the priority machine as it is when its input runs;
+  a chain's end and the channel resets it asks; a page's channel positions, observed before its commit; the hold's
+  buffers and the release; every machine's timer (the cap and the refresh leases on connected time; one `wake` effect
+  tells the host the earliest deadline); the extension's differences (`Config.kind`). What stays Swift:
+  `syncCoreRequestChannelPolls`, refs' wants from commits, `readHistory`'s pts as an `updatePts` group, the running
+  poll and the covered reset (each needs a machine's boundary to change: phases D, E, G); the history unwant grace,
+  the counters' topic confirmations and fill races ("policy", phase D); observation and effect
+  bookkeeping; the recorder (the account machine's inputs). Its theorems are `Proofs/One/` (`SyncCore/CLAUDE.md`):
+  `one_status_sound` (`chatListCurrent` only when the page is current by the real channels, the page leaving out a
+  named channel whose top its commit stored), `one_hold_released` (a
+  hold ends within its cap of connected time), and the first world's over the M3 world, which since phase C3 is the
+  one world: the queue domains' worlds are its projections, and a finer store (`RStore`, the host's history per chat)
+  holds M3's state, channel states and messages at every write but the posts the host keeps (`sw_refines_always`), and
+  every message it dates in its chat's history, or in the ids a fill's confirmation found gone before M3 heard
+  (`sw_stored_always`, phase C4b.3a; `gone` since C4b.3b-2). G of that history against the one world's server (rule 31,
+  `RStore.agreesB`) holds in every reachable one world whose server's message ids lie within the holes' range
+  (`sw_history_agrees_always`, phase C4b.3b), for the main history, the M3 moves' writes and, since C4b.3b-2, the
+  history machine's fills, links and revalidations (`sw_oneInv_always`); since C4k, with threads and tags (a ghost
+  map of each message's spaces, a retag moving a stored message into more), in every space of every account chat and
+  channel (`sw_history_agrees_in_always`), and quiescent moves reach a world where every validated view of a live chat
+  stores exactly its server's ids of its space (`sw_exact_in_reachable_left`). Differential test 2 compares the reset's history with Postbox's hole index and anchor. Its tests are
+  `:TelegramCoreTestsOneMachine`.
 - **A session reset the running poll answers starts no second poll** (launch sync time, Part 2; the owner, 2026-11-24:
   "We need to be 100% sure we're not missing a getDifference"). Every request has an id (`NetworkRequestId`, on its
   `WrappedRequestMetadata`, unique in the process), and every session change an engine reads (the server's
@@ -360,7 +391,9 @@ old path's code is unchanged; both paths share the interpretation, the replay, t
   nothing (promo data and suggested folders no longer clear on one, and a group's stats flag stays for the retry).
   Timers keep a wall-clock deadline: one that passed while the app was away fires at the foreground, where the refresh
   machine is held (`resumeHold`) until the priority machine's next release (the resume's catch-up) or the cap passes
-  without one, then paced by the cap of four (`LeanSyncCoreRefreshTests`, `RefreshExecutorTests`).
+  without one, then paced by the cap of four (`LeanSyncCoreRefreshTests`, `RefreshExecutorTests`). One with time left
+  runs on to the earlier of its wall-clock and its uptime deadline, so a wall clock set forward when it started and back
+  since parks nothing (the owner, 2026-12-01; `testAWallClockSetBackParksNoPeriod`, both hosts).
 - **The machine is the whole queue** (decision 3): polls, batches, gap waits, event deliveries (placed by
   `insertEvents`, moved by `replace`, so Q4's order holds), custom operations, the barrier (it probes only when alone,
   Q7) and prebuilt replays, with `StateOperationQueue`'s placement. `isUpdating` follows the machine's `status` effect;
@@ -380,7 +413,12 @@ old path's code is unchanged; both paths share the interpretation, the replay, t
     `updateChannelTooLong` as its own group. `stored` and `reachable` (an access hash in the store or the push's chats)
     come from a store read after the push (`syncCoreClassifyChannelPush`); a snapshot a commit overtook is caught by the
     guard (rejected, then a poll). The account's groups leave these updates out (`syncCoreIsChannelUpdate`), and its
-    batch commit no longer applies `updateChannelPts`. Every other channel update stays the account's content.
+    batch commit no longer applies `updateChannelPts`. Every other channel update stays the account's content. A push's
+    `updateMessageReactions` for a message whose newest applied edit came in the same push is replayed by the channel's
+    commit as well, after the edit (`syncCoreReactionsOfEditedMessages`; the commit then forgets the message's counter
+    keys, `batchOrder`): the edit's reactions are every member's copy (no chosen order, counts that may not have the
+    account's new reaction yet, as in the answer to `messages.sendReaction`), and the account's commit of the reactions
+    update may land before it; the old path's single batch applied the edit first (`OwnReactionAnswerTests`).
   - *The batch's polls.* The channels a pushed batch's interpretation would poll inside the batch (its explicit polls,
     `updatePinnedForumTopics` without an order) are handed out (`finalStateWithUpdates(…, channelPolls:)`) and reach
     the channel machine, once the batch is applied, as too-long pushes without a pts; one the push's channel part
@@ -441,7 +479,14 @@ old path's code is unchanged; both paths share the interpretation, the replay, t
   still has it) and by its age (an answer too old to store writes nothing and the hole is wanted again), then
   `writeFetchedChatListPage`,
   `fetchChatListHole`'s write, without channel states: each channel the page lists goes to the channel machine as a
-  too-long push carrying its dialog pts (a poll unless it is past it; never a lowered pts, C7 and D-a gone).
+  too-long push carrying its dialog pts (a poll unless it is past it; never a lowered pts, C7 and D-a gone). The
+  pinned chats' sync and a folder's dialogs (its missing chats' `messages.getPeerDialogs`) do the same since phase C4h:
+  on the core path they write no channel's state (`setNewChannelStateFromDialogTop` is the old path's), and a channel
+  they list without one goes to the channel machine after their write, as a too-long push at its dialog pts
+  (`AccountStateManager.channelsListedWithoutState`, `FolderChannelStates`; `HiddenGapTests`'
+  `testAPinnedChatsSyncCreatingAnAnchorHolesBelowItsTop`, `testAFoldersMissingChatGetsItsTopAsItsAnchor`). They were
+  the last writers of a channel's state outside the channel machine on the core path, so the one world needs no dialogs
+  answer that gives a channel its state (O6).
   `dialogsNotModified` crosses as a page without chats and closes the hole under the same guards. The old path keeps `fetchChatListHole` (its fetch is `fetchChatList`, the same
   attempt with retries).
 - **Topic lists are the topic lists' machine's** (M5c; `SyncCoreTopicListExecutors.swift`, `SyncCore/TopicList/`,
@@ -453,7 +498,7 @@ old path's code is unchanged; both paths share the interpretation, the replay, t
   the stored topics inside its span it leaves out (`syncCoreTopicListLeftOut`); those are confirmed by id
   (`getForumTopicsByID`: `forumTopicDeleted`; `getSavedDialogsByID`: a dialog the answer does not hold), sent once, and
   only the ones found deleted are removed (L-6: their records, and a saved dialog's cloud messages, which keep it
-  listed, deleted by id: `clearHistory(threadId:)` also removes every hole of the whole chat); a failure, a stale answer or a failed confirmation backs off with the account's curve and frees the slot; a hole no view shows
+  listed, deleted by id); a failure, a stale answer or a failed confirmation backs off with the account's curve and frees the slot; a hole no view shows
   keeps a backoff it is waiting out, so a view that wants it again waits it out, as the chat list's (the owner,
   2026-11-03: "Topic lists too (Recommended)"; the old path still asks at once). The
   commit is one transaction guarded by the account resets since the page was sent (`chatListResetEpoch`), by the peer's
@@ -525,9 +570,8 @@ old path's code is unchanged; both paths share the interpretation, the replay, t
   the simulator sent a thread's `getReplies` four times). Each view entry
   becomes the machine's entry: the peer, the thread, the space with its namespace (interned per session), the direction
   by ids, the count, and its shape (`aroundHoleFillRange` for a direct no-thread everywhere Cloud fill, the sparse around
-  rule for a thread, a sub-peer or a custom tag, live locations close everything, and `historyFillReconciles`, for which
-  a user's forum flag is read first, and read again by every fill's request: a flag that changed re-wants the user's
-  holes with the new shape, so the host's guard and the machine's plan agree again after at most one guarded commit).
+  rule for a thread, a sub-peer or a custom tag, live locations close everything, and `historyFillReconciles`, read off
+  the hole alone).
   The machine runs one fill per (peer, thread, space), pauses an ended entry 20 s, and backs a transient failure off
   with the account's curve. A want stops a lower-ranked source's fill on its key unless it is committing (`preempt`:
   a view's before a thread context's before the preloader's), so a preload or thread fill never holds a view's; the
@@ -655,8 +699,34 @@ old path's code is unchanged; both paths share the interpretation, the replay, t
   named channels placed by those tops (a stored one by the later of its index and its top, so a pinned chat keeps its
   place; `syncCoreRankedFirstPage`). A named channel on that page has its reset not held and `chatListCurrent` waits for
   it; one below it is background, as an owed reset. One whose update carries no top (an older server) counts as on the
-  page, as M7a's stopgap had every named channel (the owner, 2026-11-02: "For now we should play it safe"). Only resets
-  owed from earlier launches (or another process) and named channels off the page stay background. A request
+  page, as M7a's stopgap had every named channel (the owner, 2026-11-02: "For now we should play it safe"). Since layer
+  238 the update can carry the message itself (`last_message`, flags.2; the owner, 2026-12-08: "defer
+  getChannelDifference for these updates until after "Updating" status passes"): the main app's difference commit
+  stores it as the dialog's top (`ChannelTooLongTopPolicy.storeCarriedMessage` in `finalStateWithChannelRecovery`:
+  `.UpperHistoryBlock`, so Postbox holes the history below it, through the records of recent deletions and of edits
+  since the difference's request went out, again in the commit's transaction (`finalStateRecheckingCarriedTops`: a
+  channel commit may delete or edit it while the resolve stages wait; none from an answer too old to store,
+  `FetchedAnswerAge`, whose channels then wait as ones whose updates carry none), with no pts, anchor or hole from the previous state, and the channel's
+  `invalidatedChannels` record written as before), its peers loaded with the difference's but not required (a post
+  naming a peer neither stored nor in the difference is not stored, `applyChannelTooLong`, and its channel waits as
+  one whose update carries none: a required one would have the replay refused, `ReplayRejection.verify`, and polled
+  again at once to the same refusal), and the top the host is handed says so (`AccountFinalState.storedChannelTops`,
+  `SyncCoreChannelTop.stored`, the one machine's `ChannelTop.stored`): the channel ranks, pushing the others down, but
+  is none of the page's channels, so `chatListCurrent` (the title) does not wait for its reset, which waits for the
+  release like an off-page one's. Until the reset the dialog's unread count is the store's (the stored post counted
+  in it) and its counters stay unconfirmed, as after any `updateChannelTooLong`. No read state comes with the post, so
+  the difference's events leave it out (`ReplayPrepass`): the channel's next applied difference, too-long or reset
+  commit notifies it when it stores it again at the top or in order (`.UpperHistoryBlock`, `.InOrder`, the stores a
+  prepass notifies), against the read state that commit brings, and otherwise drops it when it stores a newer message
+  of the channel so (notified as the commit's own, as before layer 238) or is the reset; an excluded channel drops it
+  too (`AccountStateManager.Impl.deferredCarriedTopNotifications`, `syncCoreTakeDeferredCarriedTopNotification`; in
+  memory, so a kill before that commit loses the notification). A carried post deleted before the deferred reset
+  stays above the reset's top until the channel is opened and its validation removes it, as after a too-long answer. The flag lives with the chain's named
+  channels: a chain that starts before the reset ran clears it, and its page waits for that reset. The old path keeps
+  layer 234's raise and the extension's core stores nothing (`.raiseChatListMinTimestamp`, `.none`); a pushed update is
+  the channel machine's, which polls at once and stores no carried message. Only resets
+  owed from earlier launches (or another process) and named channels off the page or with their top stored stay
+  background. A request
   already running runs on; a background want a machine had taken before the hold began starts when a slot frees (only
   new wants are held). The channel machine's context waits for every reset, so `idle` (and `isUpdating`,
   `AccountTaskManager`, `significantStateUpdateCompleted`) comes after all of them, as before; held resets count as
@@ -792,7 +862,7 @@ old path's code is unchanged; both paths share the interpretation, the replay, t
   sync stores an answer into a store that never synced them (`storeFirstLaunchFolders`; a store with folders of its own
   or synced ones is left to that sync), so the folder tabs show with the page; the folders' sync still runs later and
   resolves the peers they name (`testAFirstLaunchStoresTheBatchsFolders`). The page shows at its write: the server
-  answers fewer than 50 (46 on K1), so the hole below the page lies inside the chat list screen's 50-entry window, and
+  answers fewer than 50 (46 on Simulator A), so the hole below the page lies inside the chat list screen's 50-entry window, and
   a window at the top of the list shows its chats above its highest hole (`EngineChatList`,
   `ChatListShortFirstPageTests`; before, such a window showed only the archive row until the next page filled that
   hole, a second round trip). The batch is used only when each page's answer came from a send whose `invokeAfterMsg`
@@ -844,8 +914,13 @@ old path's code is unchanged; both paths share the interpretation, the replay, t
   next slice, as on the old path. At a chain's end the machine emits `endChain`; the host answers `chainEnded taken`,
   taken while the channel machine's context still waits for a reset the chain's slices started
   (`syncCoreChannelContextPending`). A taken chain stays `catchingUp` until the channel machine settles the context
-  (`resetsSettled` → `channelResetsEnded`), which can come before the answer: the chain's events are then queued
-  before anything behind the poll starts, as `finishPollCycle` does. A context that settles before the chain ends
+  (`resetsSettled` → `channelResetsEnded`), but its events go out at its end, before anything behind the poll starts:
+  the channel machine's context carries none of them (each reset delivers its own events as it commits), so a taken
+  end that left them to it lost them, and a catch-up that named a channel too long notified none of its new messages
+  (fixed 2026-12-08 with layer 238, whose deferred reset made it the rule: `EventDeliveryOrderTests`
+  `testADifferenceThatNamesAChannelTooLongNotifiesItsMessages`). The old path still delivers them with the
+  coordinator's context, at the cycle's end. The context can settle before the answer: the chain's events are then
+  queued with it, as `finishPollCycle` does. A context that settles before the chain ends
   (every reset committed, or every named channel excluded) is ignored by the account, and the chain ends on its own;
   so `catchingUp` still ends only once every reset the chain started has committed. A later chain that names no
   channel ends its cycle on its own, whatever an earlier context still waits for.
@@ -855,7 +930,9 @@ old path's code is unchanged; both paths share the interpretation, the replay, t
   writer (the extension) moved past the reply's while it ran (`keepsHigherStoredPts`, D-e; the old path writes the
   reply's), nor a channel's pts above its dialog's (the channel machine committed past it), and each channel whose pts
   its page moved is fed to the channel machine as `storeChanged` after the
-  commit (`wroteChannels`, as the model's world does), which polls it from there. The reset's page stays inside its one
+  commit (`wroteChannels`, as the model's world does), which polls it from there. The Lean model's reset write follows
+  this path's (`Store.accountResetWrite`, `ChannelStore.resetDialogs`; differential test 2's over-store case, phase
+  C2); the old path's differs (the reply's pts installed, the ghost tail dropped). The reset's page stays inside its one
   transaction (the chat-list machine plans no page for it): it rebuilds the holes, which the machine sees through the
   views' wants, and a page in flight from before it writes nothing (the reset epoch above).
 - **Event deliveries, the barrier, prebuilt replays**: `dispatch` is `runDispatchEvents`' body, with the delivered
@@ -933,11 +1010,12 @@ date; for a difference its `other_updates` order) and hands `updatedState` and `
 handed: on the push path the snapshot with the sequencing's chats, users and state advances applied, on the difference
 path with the difference's state, chats, users and messages added. Its channel states are still the snapshot's, which is
 all `updateChannelTooLong` reads from it. `UpdateInterpreter.init` requests a hint-less poll for every
-`channelsToPollExplicitely`. `apply(_:)` has 117 case labels (one covers two
-constructors; `updateAgentSettings` and `updateReadFeed` sit behind the agent and feed API conditions, `updateBotProfileWidget` and
+`channelsToPollExplicitely`. `apply(_:)` has 120 case labels (one covers two
+constructors; `updateAgentSettings`, and `updateReadFeed` and `updateForYouSettings` (News's settings, stored whole by
+`.UpdateFeedSettings`), sit behind the agent and feed API conditions, `updateBotProfileWidget` and
 `updateBotProfileWidgetData` behind the bot profile widget's, `submodules/TelegramApi/CLAUDE.md`, "Parking an API") and `default: break`; each
 calls one method in a family: Bots 5, Calls 7, Channels 8, ChatList 9, Messages 23, Payments 12, Peers 18, ReadStates
-13, Settings 14, Stories 4, Typing 4 (`grep -c 'mutating func apply' Sources/State/Sync/UpdateInterpreter+*`). Typing is kept only when `updatesDate != nil` and
+14, Settings 14, Stories 4, Typing 4 (`grep -c 'mutating func apply' Sources/State/Sync/UpdateInterpreter+*`). Typing is kept only when `updatesDate != nil` and
 `updatesDate + 60 > serverTime`; a difference passes nil. `updateEditForumTopic` (no pts) edits a stored topic's info
 through `.EditForumTopic`, which the replay applies as it applies a `messageActionTopicEdit` service message
 (`applyEditForumTopic`, `EditForumTopicTests`); a topic with no stored info keeps none.
@@ -1021,6 +1099,10 @@ the latter. `replayFinalState` runs, in order:
    `.UpdateAttachMenuBots` and `.UpdateWalletTonConnectEvent` do nothing; the four state labels are unreachable;
    `.RefreshStoredForumTopics` calls `refreshStoredForumTopics`; the other 85 call one family method: Messages 19,
    Settings 11, Payments 9, ReadStates 8, ChatList 8, Calls 7, Peers 7, Threads 6, Stories 4, SecretChats 3, Typing 3.
+   `applyAddPeerInputActivity` drops typing in a stored broadcast channel, all but speaking in its live stream, as TDLib
+   does (`BroadcastChannelTypingTests`): its header showed the channel's own typing while someone wrote as the channel in
+   its discussion group (#385), which only an update addressed to the broadcast itself can do (inferred from the code,
+   no server log seen).
 6. `applyStateAdvance`, after all content: the account state (`applyUpdateState` force-casts the stored state and keeps
    the stored date and seq under `keepsStoredDate`), then every channel pts, every `invalidatedPts`, every
    `synchronizedUntilMessageId`. Channel writes create a missing `ChannelState` (pts 0 for the last two) and overwrite
@@ -1456,7 +1538,11 @@ pending join the context and replay it once (`testPollsQueuedWhileAChannelResetI
 - `invalidatedPts` is raised by `pollChannel`'s too-long arm, `resetChannels`, `fetchChatListHole` and the reset, and
   never lowered: replaying an `UpdateChannelInvalidationPts` older than the stored value keeps the stored one (M5b's
   decision 0, V-2, both paths; `HistorySafetyFixesTests`). It is read lazily by `HistoryViewStateValidation`: a visible Cloud message of a channel view whose
-  `ChannelMessageStateVersionAttribute.pts` is below it (or absent) is revalidated in runs of at most 64
+  `ChannelMessageStateVersionAttribute.pts` is below it (or absent) is revalidated in runs of at most 64, in a view of
+  the main history, a thread or any single tag with a search filter (`historyViewRevalidates`: every shared-media tab;
+  before phase C4j only the music and pinned tags; not live locations, which have no filter and are refetched while
+  shown, a union of tags or a custom tag). The cost: a chat's first open after a gap asks one search per tab the profile
+  warmup opens (seven) whose top posts hold one to validate, and later opens nothing (`TagTabRevalidationCostTests`)
   (`messages.getHistory(hash:)`, a tag request, or `getReplies`/`search` for a thread), missing ids checked with
   `channels.getMessages`. Only ids that check confirms gone are deleted: a failed check, or a channel it cannot ask,
   deletes nothing, and the posts stay below `invalidatedPts` for the next view (H-v, 2026-10-30, both paths; before,
@@ -1546,9 +1632,12 @@ threads.
 
 A fill confirms the stored messages its answer leaves out of the range it closes (`HistoryFillReconciliation.swift`)
 only where `historyFillReconciles` holds: a private chat or basic group (Saved Messages included), the Cloud namespace,
-no thread, neither forum nor monoforum, `.everywhere` or a tag other than `.liveLocation` (never a custom tag). In the
+its own history or a thread of it (a Saved Messages sublist, a bot forum's topic, and a bot forum's whole chat: since
+2026-12-14, C4b.1's P4c; before, such a fill left a message deleted in an account reset's gap shown, which the history
+model's G forbids), `.everywhere` or a tag other than `.liveLocation` (never a custom tag). In the
 transaction that parses the answer, `historyFillReconciliation` reads the stored ids of `filledRange` nearest the edge
-the fill started from (by id, or from the tag's date-ordered index in a tag fill), and each one the answer lacks is a
+the fill started from (by id, or from the tag's date-ordered index in a tag fill; a thread's fill from the thread's
+date-ordered index, or the thread's for the tag, `messageIndicesInThread`), and each one the answer lacks is a
 candidate. `historyFillConfirmationPlan` takes at most `historyFillConfirmationLimit` (200) of them, nearest the edge
 first; with more, the fill closes only `closedRange`, cut just before the nearest left-over on each side (it always
 holds the edge), and makes the rest of `filledRange` a hole for the next fill, also where it was none: an earlier
@@ -1730,7 +1819,13 @@ TelegramCore's, the same on both paths:
     an update the server sent before it had the read may land after it. Every chat's keys.
   - `batchOrder`: one batch giving a message's counter state both with a pts and without
     (`messageCounterStateBothWays`, `UpdateInterpreter.swift`) forgets that message's chat and thread keys
-    (`.ForgetMessageCounters`): the replay applies pts updates before date groups, so their order is lost.
+    (`.ForgetMessageCounters`): the replay applies pts updates before date groups, so their order is lost. A
+    `differenceSlice` forgets the keys of every message its updates without a pts give counter state
+    (`messageCounterStateWithoutPts`), with a pts in the slice or not: they carry the server's state when it answered,
+    newer than the chain's later pts updates, which the client applies after them (truth seed 26 of the large world with
+    `TRUTH_DORMANT` and `TRUTH_FOLDERS`: a reaction the first slice carried, taken out by the next slice's older read of
+    contents; `testASliceGivingAMessageCounterStateWithoutAPtsForgetsItsKeys`). Forgotten in the slice's own write, so a
+    kill before the next slice loses nothing.
   - `answerBehindTheStore`: the `differenceTooLong` reset's answer older than what is stored (a chat keeping messages
     above its top, every listed private chat and basic group with the account past the reset's pts, every listed channel
     past its answer's pts: the reset's `recheckedChats`) forgets every key of that chat, its threads' too, after the
@@ -2053,8 +2148,8 @@ M6's decision 0 fixed on both paths:
   moved the channel's pts over it (truth small 141; `DeletedMessageReturnTests`). Both paths.
 
 - **A local clear records the whole cleared range as recently deleted** (P2, owner: "Fix all three").
-  `_internal_clearHistoryInteractively` of a whole cloud chat records 1...its top (`deleteMessagesInRange` over the
-  emptied range, as `removeMessagesInRange` records a range), not only the messages it removed. Before, a fill in flight
+  `_internal_clearHistoryInteractively` of a whole cloud chat records 1...its top (Postbox's `clearHistoryToTop`, as
+  `removeMessagesInRange` records a range), not only the messages it removed. Before, a fill in flight
   brought older messages never stored here and wrote them under the cleared top (truth small 181). Both paths.
 
 - **No fetch stores a message whose deletion is queued** (P3, owner: "Fills skip queued deletes").
@@ -2171,10 +2266,21 @@ Each: the rule; why; where enforced; what pins it.
     `testAnEditFoldedIntoTheDifferencesNewMessageKeepsTheEdit`, the old path's `testDraftSessionsSmoke` flake), by
     `applyUpdateMessageWidgetData` for a stored widget whose state it
     changed, and by the shared-widget poller (`WidgetPublicDataPolling`) for a stored widget whose state a poll
-    changed, and returned only to a fetch whose request went out before it was
+    changed; beside the edits, the parts an update changed alone (`Transaction.recordMessagePart`), for a message
+    stored or not, merged into an answer's copy as the replay merges them, the rest as the answer brought it: a
+    reaction update's reactions by `applyUpdateMessageReactions` (`recordRecentReactions`), a poll update's results by
+    `applyUpdateMessagePoll` when it names its message (`recordRecentPollResults`), an edit superseding the parts
+    recorded before it (truth seeds 340 and 849 of 251-1000, `testAFillAnsweredBeforeAReactionOrVoteKeepsThem`), and
+    returned only to a fetch whose request went out before it was
     recorded, `since`: the fill's answered attempt, the follow-up's start, the reset's and the chat-list fill's first
-    request).
-    Pinned: `testResetDeletesAStoredMessageAboveTheTopWithoutAsking`,
+    request). Both records are in memory, the process's own, so what the notification extension deleted or edited is in
+    neither: a history fill or a revalidation whose answer was on its way while another process committed and the chat's
+    feed moved (a channel's pts, the account's for a private chat or basic group) stores nothing and asks again
+    (`ForeignFeedMark`, over Postbox's `externalCommitSequence`): on the core path as `raced`, on the old path after
+    0.2 s, then 0.2 s more each time, at most 5 s. Before (2026-12-16), a message deleted on the server after its page was
+    answered came back when the extension applied the deletion, under a closed hole, and nothing removed it. The other
+    writers of fetched messages still rely on the records alone (Open issues).
+    Pinned: `AnotherProcessDeletionTests`, `testResetDeletesAStoredMessageAboveTheTopWithoutAsking`,
     `testResetDeletesAMessageNewerThanTheAnswerAndTheFollowUpDifferenceBringsItBack`,
     `testChatListFillLeavesStoredMessagesAboveTheTopAlone`,
     `testChatListFillLeavesMessagesAboveATopUnderAHoleTheNextHistoryFillConfirms`,
@@ -2286,12 +2392,22 @@ Each: the rule; why; where enforced; what pins it.
       the pinned-chats sync and the chat filters' peers; a private chat or basic group that keeps stored messages
       above its top takes none, since in-order delivery over it would clear the hole they wait under for their next
       fill: an account reset's chat beyond the first page keeps there the ones the server deleted during the gap,
-      `testMessagesDeletedDuringAResetStayUnderAHoleAfterAPagesFirstAnchorAndAnInOrderMessage`), a pts jump (R4) and
-      a cleared history (raised to the cleared
-      top, `_internal_clearHistoryInteractively`). Postbox raises it before every store too, so a message that took its
-      id in place (the account's own send, `updateMessage`, which moves none) is not holed below the next store above
-      it. A chat without one pays one fill of its whole history: a view opened on it shows no cached message until its
-      first page comes back. A channel thread's fill mark is R1 for that thread alone: the newest id a fill of the
+      `testMessagesDeletedDuringAResetStayUnderAHoleAfterAPagesFirstAnchorAndAnInOrderMessage`; a channel without a
+      state keeps an anchor above the top, which a fill to the top raised meanwhile, since in-order delivery from the
+      state the same write gives it would clear the account reset's hole over the posts above the top, which the server
+      may have deleted (phase C2's H3, 2026-12-02, `testAStatelessChannelsDialogTopKeepsTheHoleOverWhatItStoresAbove`;
+      one at or below the top is raised to it over `(anchor, top − 1]` holed in every space, from 1 without one, as a
+      pts jump does: what the anchor proved is stored or holed already, owner 2026-12-13,
+      `testAStatelessChannelsDialogTopRaisesALowerAnchorOverItsHole`; `setNewChannelStateFromDialogTop` reads the anchor
+      before it writes the state, whose mirror Postbox reads the anchor through and raises: read after it, it was the top
+      raised over the posts stored above it and nothing below the top was holed, test 6's seed 200,
+      `testAStatelessChannelsDialogTopReadsTheAnchorBeforeTheStatesMirror`), a pts jump (R4) and
+      the interactive clear (raised to the cleared top: Postbox's `clearHistoryToTop`, under the `deleteHistory` law;
+      every other clear claims nothing, it holes what it deletes). Postbox raises it before every store too, so a
+      message that took its id in place (the account's own send, `updateMessage`, which moves none; the send sites then
+      call `storeSentMessageInPlace`, which raises it at once) is not holed below the next store above it. A chat
+      without one pays one fill of its whole history: a view opened on it shows no cached message until its first page
+      comes back. A channel thread's fill mark is R1 for that thread alone: the newest id a fill of the
       thread's own space saw with nothing unproven below its page (`raiseHistoryThreadFillMark`, guarded in Postbox's
       `raiseMessageHistoryThreadFillMark`), above which every hole into every space starts in that thread
       (`addHoleInEverySpace`), so a stateless discussion group's first too-long answer does not make an open comments
@@ -2310,7 +2426,8 @@ Each: the rule; why; where enforced; what pins it.
       `testAFillWhosePageLiesBelowItsRangeHolesItsOwnSpaceBelowThePage`); a fill over its hole adds nothing. A main fill holes the other spaces below its range, a thread's, tag's or pinned list's
       fill holes the main history and the message's other spaces below each message. A comment thread fetched by its
       post closes no hole and stores `.Random`. A fill whose space proves a newer id since it went out (its newest
-      stored message, or the chat's anchor or, in a thread's own space, the thread's fill mark when higher: raises that
+      stored message by id, which imported history's old dates set apart from the space's newest by date: Postbox's
+      `getMessageHistorySpaceNewestId`; or the chat's anchor or, in a thread's own space, the thread's fill mark when higher: raises that
       outlive their pages; `historyFillSpaceProvenTop`, read before the request as `newestAtSend` and again at the
       commit) keeps, of its closed range, what lay under a hole of the space between its answer's newest message and
       that newer id (`historyFillHolesKeptBelowNewerStore`; the close skips it): its answer says nothing of what came
@@ -2381,7 +2498,12 @@ Each: the rule; why; where enforced; what pins it.
     difference and a push of several messages each stored as one batch), `ResetGhostTailTests` (the reset's tops),
     `ReplyThreadHoleTrackerTests` (comment threads), `ChannelTooLongAnchorTests`, `ChannelTooLongOpenChatTests`,
     `ChatListHoleFillTests`, `ResetCharacterizationTests`,
-    `ReplayPrepassTests.testPrepareStartsEachPreviousStateHoleAboveTheAnchorOrAtOne`; the truth server judges G after
+    `ReplayPrepassTests.testPrepareStartsEachPreviousStateHoleAboveTheAnchorOrAtOne`; differential test 5
+    (`HistoryIndexDifferentialTests`) runs these rules on Postbox and on the Lean model's history store one operation at
+    a time and compares the holes, the anchor and the fill marks after each (`SyncCore/CLAUDE.md`);
+    `HistoryAnchorLagTests` (an anchor write takes its derived value at once, Postbox's `setMessageHistoryAnchor`: a
+    chat-list page's pts jump below a channel's stored top no longer lets in-order delivery strip a hole; the replay
+    raises a channel's synchronized-until anchor after its previous-state holes); the truth server judges G after
     every step (`judgeHiddenGaps`, `TRUTH_HIDDEN_GAP=0` turns it off): every chat's main history, the threads and pinned
     lists the session opened, and what every open view shows (`TruthOpenView`, made anew around what it showed on a
     hole's update; `TruthThreadView`, a megagroup's comment thread over `ReplyThreadHoleTracker`). The Lean model proves
@@ -2395,15 +2517,22 @@ Each: the rule; why; where enforced; what pins it.
     it was in flight, a thread's fill mark, the fill to the top, links, a dialog's top with the first anchor it gives,
     and the account reset's write of a private chat, a basic group and a channel (`channelReset`, each way the reset
     meets one); both liveness theorems hold per viewed space
-    (`history_synced_reachable`, `history_revalidated_reachable`). Outside the model: a range delete, the anchors of
-    stores from before this rule (repairs are forward only), the account's own sent message (the model sends none),
-    custom tags, imported history, `HistoryViewStateValidation`, the revalidation of thread and tag views (the model's
-    is a main-history batch), `.threadFromChannel` (its `.Random` store is, to the model, a store out of order), R4's
+    (`history_synced_reachable`, `history_revalidated_reachable`). Outside the model: the anchors of
+    stores from before this rule (repairs are forward only), the account's own sent message taking its id in place in
+    a channel that owes its difference or was never anchored (the model's sends go to a chat it holds complete), a
+    retag of a message the store does not hold (a pin of an unheld message writes nothing, so a fill of the pinned list
+    sent before the pin may close over it) and a re-store that rewrites a held message's tags in place (`addMessages`
+    over a held id; since 2026-12-11 it holes the spaces it joins as a retag does, `retagHeldMessages`, but the model's
+    store and server share one map of a message's spaces, so it never draws one), two reads by date over imported history
+    (`messageIndicesWithTag(range:)`, a confirming chat's tag fill's candidates, misses an imported message inside its
+    range, which then stays stored outside a hole; `MessageHistoryThreadHolesView.newestId` drops a comment view's
+    holes above the newest by date), `.threadFromChannel` (its `.Random` store is, to the model, a store out of order), R4's
     pts jump as a move of its own (the model's is the too-long answer's write), a view's clip by a hole it was made with
     (the host shows at most what the model shows, less a lowest segment), a view opened around a message (a link, a
-    post: the model's open at the bottom), a forum topic's own tag spaces (its media tab: R0 has no such space), a
-    private chat's or basic group's fill that does not reconcile (a Saved Messages sublist's, a bot forum's, a
-    live-location tag's: the model's chats confirm all their fills or none), the account reset of a private chat or
+    post: the model's open at the bottom), a private chat's or basic group's fill that does not reconcile (a
+    live-location tag's or a custom tag's, spaces the model does not have: the model's chats confirm all their fills or
+    none), the
+    account reset of a private chat or
     basic group with an anchor that its pages do not list (the model's reset stores every confirming chat's top), a
     forum's topics a channel's account reset holes from 1 (the model's reset holes a thread from above its fill mark:
     the host holds more), a dialog's top the server deleted after the answer was built, its deletion not heard here yet
@@ -2413,6 +2542,57 @@ Each: the rule; why; where enforced; what pins it.
     is the core path's machine (one fill per key; a page sent before a gap or a too-long answer writes nothing), while
     the old path's preloader and view fill one key at once and write such a page,
     which I-2, its host tests and the truth server cover.
+    Since phase C4a the model's tags are Postbox's thirteen and a forum topic's tag spaces (its media tab, its pinned
+    bar) are spaces of the model too, holed in Postbox and seeded lazily (`submodules/Postbox/CLAUDE.md`, "A topic's
+    tag spaces"); since C4a.2 so are Saved Messages' custom-tag spaces, and the model has every other write Postbox
+    makes to the index: a deletion by ids or by a range, a retag (which holes below the message in each space it
+    joins), the account's own sent message taking its Cloud id in place, the interactive clear and the clears that
+    claim nothing, and a history's start. Imported history's dates no longer reach a fill's floor or I-2: there every
+    space's newest stored id is read by id (two reads by date remain, above). Each claim is a named move whose callers a build check lists (`Sources/State/CLAUDE.md`,
+    "The census"). Five rest on server laws the client cannot check, assumed here and asked of the server as P24's
+    items 17–21 (`docs/superpowers/specs/2026-11-27-sync-server-api-proposals.md`): a forum topic's history starts at
+    its creation message; a chat's at its creation or migration message; a topic is empty but for its creation message
+    when `channels.createForumTopic` is answered; once `deleteHistory` with `max_id` is answered, the account's history
+    up to it is empty; `updateChannelTooLong`'s `last_message` is the channel's newest message at the update's pts
+    (layer 238's carried top, trusted by the owner 2026-12-13). Every rule of Postbox's index is a Lean decision proved to write what the model's store writes
+    (`SyncCore/CLAUDE.md`, `Proofs/Index/`: the four stores, the anchor's raise and write, the fill mark, a hole in one
+    space and in every space, a range closed, a history's start, a retag, the sent message in place, the clears), but
+    two writes Postbox keeps in Swift: an anchor written as none (a reset's) and a whole chat's clear by dates. Postbox
+    runs them under `PostboxIndexRules.lean`, the app's default since C4a landed (`provedHistoryIndexDefaultRules`), and
+    checks its Swift against them under `.checked`; the server's killswitch and Debug Settings take the Swift rules back
+    (`Sources/State/CLAUDE.md`, "The proved history index's switch"), which test 5 keeps equal to the model
+    (`TelegramCoreTests` runs the old path on `.lean`, `TelegramCoreTestsSwiftIndex` on `.swift`,
+    `TelegramCoreTestsLeanSyncCore` and `TelegramCoreTestsOneMachine` on `.checked`, differential test 5 all three).
+    **The Swift rules go one release after the first release with the proved index as the default**, the killswitch not
+    needed by then: `.swift` and `.checked` with what only they use (Postbox's Swift bodies of the rules `.lean` decides,
+    `ProvedIndexCheck.swift`, `IndexSideBySideTests`, the Swift side of `ProvedIndexRulesTests` and of test 5, and test
+    5's alternation), the switch (`ProvedHistoryIndexSwitch.swift`: the killswitch, its latch, the Debug Settings row)
+    and `TelegramCoreTestsSwiftIndex`; the two Lean targets then run `.lean`. What the index decides nothing for stays
+    Swift: an unanchored chat's stores, an anchor written as none, a whole chat's clear by dates. Since phase C4b.1 two
+    composite writes are linked Lean, proved against the model's (`SyncCore/Writes/`, `Proofs/Writes/`): a dialog's top
+    with its first anchor (`writeDialogTop` writes `HStore.dialogTopAll`) and a fill's commit with its guard (`writeFill`:
+    the guard is `closeOk`/`staleCloseOk` on the world's records; its steps, the close and the fill to the top's raise
+    expanded over what the host reads where they apply, write the model's commit up to `HStore.Same`,
+    `writeFill_runs_same`). Since phase C4b.2a two more: the account reset's write of one chat (`writeResetChat`, by the
+    reset's passes, writes `HStore.resetChat`, `writeResetChat_refines`) and a channel's previous-state write after a
+    too-long answer or a dialogs reset (`writePreviousState`, after the batch's stores, writes `tooLongStoreAll`,
+    `writePreviousState_refines`; a forum topic's reset, `topicReset_step`). TelegramCore runs them behind
+    `ProvedHistoryWrites` (`Sources/State/CLAUDE.md`, "The proved history writes' switch"): the core path's fill commit,
+    every dialogs answer's tops (the chat-list page, pinned chats, chat folders), the account reset and the replay's
+    finalize under `.lean`; since phase C4b.2b also the old path's fill (`appliedSteps` with no guard: its range is the
+    old path's own plan, trusted until phase H) and the reply-thread opener's close (`writeThreadClose`, proved a fill's
+    close, `writeThreadClose_same`). The value is fixed at launch by its switch (`ProvedHistoryWritesSwitch.swift`: the
+    killswitch `ios_killswitch_disable_proved_history_writes`, its latch, the Debug Settings row); its default is
+    `.lean` since C4b.2b's gate (the owner, 2026-12-15), so the app runs the proved writes and every
+    `closeHistoryRange` it makes for a fill, the account reset or the reply-thread opener is a proved write's (the old
+    path's fill range aside, above). **The Swift writers go one release after the first release with the proved writes as
+    the default**: `.swift` and `.checked` with what only they use, the switch (`ProvedHistoryWritesSwitch.swift`) and the
+    Swift side of test 6; until then the killswitch brings them back, and test 6 keeps them equal to the model and to the
+    proved writes (`SyncCore/CLAUDE.md`). The revalidation of thread and tag views is the model's since C4b.2c
+    (`history_revalidated_reachable` over every view the app revalidates; test 6 draws the core path's write,
+    `syncCoreHistoryValidationWrite`). Pinned: `IndexMovesTests`, `IndexSideBySideTests`,
+    `ProvedIndexRulesTests`, `ProvedIndexTrustedRowsTests` (PostboxTests); `HistoryClearTests`,
+    `ProvedHistoryIndexSwitchTests`, differential test 5.
 
 ## Cost model
 
@@ -2551,6 +2731,11 @@ Left for the optimization task; each checked in the current code except where ma
   (`clearHistory`, with or without a time range, or a `removeAllMessagesWith…`) records every id it removes and
   `RecentlyDeletedMessages` keeps at most 10 000 ids and global ids, oldest dropped first, so a large clear pushes other
   chats' recent deletions out of the record for the rest of their 5 minutes.
+- Another process's deletions and edits (2026-12-16, read in the code, not reproduced): the writers of fetched messages
+  other than the history fills and revalidations (`ForeignFeedMark`, rule 14) go by the records of recent deletions and
+  edits, which are this process's alone: the chat-list page's and pinned chats' tops, a topic list's and a channel
+  reset's, the follow-ups' reply targets, the sparse list's calendar, the counters' fills. A message one of them fetched,
+  deleted on the server after the answer and here by the notification extension before the store, comes back.
 - A definite answer to a history fill's confirmation (decided 2026-10-24, owner: "Keep the hole"): its
   `messages.getMessages` (`retryRequest` in `confirmStoredMessages`) retries every error without limit, a definite one
   included (a `TL_` parse failure, FROZEN_METHOD_INVALID, MSG_ID_INVALID), although the fill's own request stops on such
@@ -2638,7 +2823,9 @@ Left for the optimization task; each checked in the current code except where ma
   - The client's own drops of a channel's update without a pts (a gap wait, a replaced or discarded batch) forget
     nothing yet.
   - On the core path a channel's pts updates go to the channel machine's commit, so one batch giving a channel
-    message's counter state both ways is not seen there (`batchOrder` sees the account's and the old path's).
+    message's counter state both ways is not seen there (`batchOrder` sees the account's and the old path's), except
+    for an edited message's `updateMessageReactions` that the channel's commit replays after the edit
+    (`syncCoreReactionsOfEditedMessages`): that commit forgets the message's keys, as the old path's batch did.
   - The truth server still excuses a reorder across pushes (`reorderedCounterChats`, its swap fault): updates without a
     pts arrive in order within a session (the owner, 2026-11-14), so the fault models what the server does not do;
     turning it into a session reset is left.
@@ -2651,14 +2838,21 @@ Left for the optimization task; each checked in the current code except where ma
   the window, as it is on screen), a chat's its viewDidAppear and viewDidDisappear. On the simulator a launch asks the
   list's keys, a pushed chat hides them after 1 s and the pop asks them again, and a background of more than 1 s hides
   every context and the foreground asks again; not on a device, and not in split view.
-- **The old path's chat list in the truth server:** since its steps run on the old path's target too, seeds 160
+- **The old path's chat list in the truth server:** since its steps run on the old path's targets too
+  (`TelegramCoreTests`, on the proved index since C4a, and `TelegramCoreTestsSwiftIndex`, on the Swift rules), seeds 160
   (`wrongFolder` chat801: the app keeps it in the root list after an archive made elsewhere, among differenceTooLong
   resets and kills) and 231 (`wrongPinned`, as on the core path) fail there, the same on the code from before rule 31's
   writers; not investigated yet. Two more fail now and then, their origin not shown: seed 115 ends `counterDrifted` in
   two of four runs of 1–250 (user202's unseen reactions count 24, deleted locally a step before a differenceTooLong
-  reset), seed 5 `wrongFolder` user202 in one; seed 5 never failed in a run of its own, 115 in one of six (the same
+  reset), seed 5 `wrongFolder` user202 in one. Seed 5 fails alone too, under either index rule set and more often under
+  load (2026-12-12, 15 runs each at a load of about 20: Swift rules 2, Lean 0; at 100–240 on the Lean rules 4 of 14 and
+  6 of 16). Seed 115 failed alone in one of six runs (the same
   `counterDrifted` user202 reactions, the core path passing) and not in a run of 100–115. On the
   core path seed 114 once ended `counterUnconfirmed` (forum 305's mentions) and not in two runs of its own.
+  With the extension polling between steps (`TRUTH_EXTENSION=1`, a Postbox of its own since 2026-12-16, as the other
+  process it is) seeds 1–250 pass on the old path, the core path and the one machine: its sessions are others than the
+  ones above, so this says nothing about 54, 160 and 231. Its first run found the list of tables another process changes
+  (`submodules/Postbox/CLAUDE.md`, "Another process's commit").
 - Fixed: Q1, Q2, Q3, Q4, Q11, Q12, Q13, Q14, Q15, G1, G2, G4, G10, R1, R2, R6, C2, C3, C11.
 
 ## Changing state sync safely
@@ -2669,7 +2863,8 @@ bash docs/superpowers/plans/2026-10-14-state-sync-foundation/run-make.sh test   
 bash docs/superpowers/plans/2026-10-14-state-sync-foundation/run-loop.sh 1 20 <outdir>  # 20 runs in a row
 ```
 
-`--suite sync` (CLAUDE.md, "Running tests") runs both TelegramCore targets (old path and core path), the Lean core's
+`--suite sync` (CLAUDE.md, "Running tests") runs the four TelegramCore targets (old path, core path, one machine, and
+the old path on Postbox's Swift index rules, the killswitch's), the Lean core's
 proofs (which every app build checks too, CI's included) and `#guard`s and the Lean runtime's tests; CI runs none of
 the tests. `run-make.sh test` is `Make.py test --target //submodules/TelegramCore:TelegramCoreTests`, the old path alone.
 

@@ -13,12 +13,12 @@ import ChatInputTextNode
 /// instead of at the centred glyphs, so the highlight spills outside the pull-quote box. A plain
 /// paragraph is fine: the same word gives one line-high rect.
 ///
-/// **How it was seen.** K1, engine, 2026-09-22. `one-paragraph` → Select All → Format ▸ Quote, then
+/// **How it was seen.** Simulator A, engine, 2026-09-22. `one-paragraph` → Select All → Format ▸ Quote, then
 /// `selectionRectsForRange:` on the first responder for 4..<9 ("quick", line 1) and 36..<40 ("lazy",
 /// line 2) both returned `{{46, 4}, {…, 47}}` — the same y and a two-line height. Code block
 /// (`two-paragraphs` → Select All → Format ▸ Code): 6..<15 → `{{53, 35}, {81, 52}}`. Pull quote:
 /// 6..<15 → `{{113, 4}, {71, 47}}`. Plain paragraph control: 6..<15 → `{{37, 3}, {79, 23}}`, with a
-/// caret 22.7 pt tall. Screenshots on K1 show the highlight exactly as those rects say.
+/// caret 22.7 pt tall. Screenshots on Simulator A show the highlight exactly as those rects say.
 ///
 /// **Suspected cause.** The rects come from the upstream engine
 /// (`IDBlockTextView+TextInput.m` → `id_behaviorInput selectionRectsForRange:`); for a block whose

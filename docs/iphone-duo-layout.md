@@ -34,9 +34,18 @@ block's edge gets the system's side inset and block, the other pane neither. Spl
 simulator; a temporary override of the window's layout size to a 669pt-tall pane on the cover screen checks it.
 
 - FP has a **side** inset in **portrait**: code that assumes "portrait has no side insets" is the main hazard.
-- `UIScreen.main` is the cover screen even while unfolded; use `mainWindowScreenBounds` / `mainWindowScreen`
-  (`Display/Source/MainWindowScreen.swift`) for the screen the app is on. Legacy code reads `TGScreenSize()`,
-  which follows the app window on the Duo.
+- `UIScreen.main` is the cover screen even while unfolded on the simulator (measured there). On a device launched
+  unfolded it is inferred, from c/68104's photos, to be the inner screen; nobody has logged it on a device. Either way
+  use `mainWindowScreenBounds` / `mainWindowScreen` (`Display/Source/MainWindowScreen.swift`) for the screen the app is
+  on. Legacy code reads `TGScreenSize()`, which follows the app window on the Duo.
+- `layout.deviceMetrics` is `.iPhoneDuo` on both screens: the window's profile is matched by the model
+  (`DeviceMetrics(windowScreenSize:…)`), which holds whichever display `UIScreen.main` is. Matched by screen size it
+  would depend on that display: an inner screen's 669x951 matches no profile and gives a generic phone's, so no
+  `case .iPhoneDuo = layout.deviceMetrics` rule applies. That is what c/68104's photos of a device launched unfolded
+  show (no flip or flash button for a round video beside the chat list), and what the simulator, whose `UIScreen.main`
+  stays the cover screen, never showed; that the device's `UIScreen.main` was the inner screen is inferred from them,
+  not measured (log `UIScreen.main.bounds` and `layout.deviceMetrics` at launch, unfolded). A
+  `DeviceMetrics(screenSize:…)` built from another size (an input panel's) is still matched by size.
 - The cover screen's corners differ: 8pt on the hinge side, 59pt outside (`layout.screenCornerRadii`); the inner
   screen is a uniform 55pt.
 - The fold cannot be driven from the command line (`simctl` has no posture command); unfolded checks need the
@@ -172,6 +181,13 @@ These are the user's decisions; a screen that follows them is correct, one that 
    island's width (134), the title stays centred. Editors, camera, stories and full-screen live stream keep their top
    row on the island's clock line (centre ≈ 47) and mirror it at the bottom; pop-up cards stay below the island;
    sheets that rise with scrolling slide their top-right control clear by the row's current position.
+   The window is wider (669pt) than a phone's portrait, but a screen that switches to a wide layout by width keeps
+   its portrait one here: of the windows wider than its single column, the video chat drops its side-by-side layout
+   in unfolded portrait only, keyed on the inner screen (`VideoChatScreenComponent.isWideLayout`,
+   `isIPhoneDuoInnerScreen`; its participants column was left ~207pt there, #321), so an iPad mini, whose profile is
+   typed as a phone, keeps it. The video chat's
+   expanded video starts below the top row there (and a conference's key) instead of covering it as on other phones,
+   so its pin control stays clear of the island (`participantsExpandedInsets`).
 5. **Full-screen viewers** (browser documents, full-screen mini apps) fill the screen beside the island.
 6. **Per-corner radii** follow the screen: sheets' bottom corners, inner clips inside them, and in-progress
    navigation transitions (and the story camera sliding the chat list aside, and the video chat screen while it
@@ -265,8 +281,10 @@ other device stays byte-identical; the band helpers above are built that way.
   compact landscape only),
   `//submodules/TelegramUI/Components/VideoMessageCameraScreen:VideoMessageCameraScreenTests` (the round video
   message preview kept above the input panel, on the Duo even when its layout reports no corner blocks, its trailing
-  buttons clear of the status corner, the flip and flash buttons in the chat's pane beside the chat list (unfolded
-  landscape only; an iPad keeps them at the window's edge), touches reaching the panel above a bot keyboard),
+  buttons clear of the status corner, on a regular-width layout (unfolded landscape, an iPad) the circle centred on the
+  chat's pane beside the chat list and above the keyboard's panel (#379), the flip and flash buttons in that pane and the
+  band (unfolded landscape only; an iPad keeps them at the window's edge), at the window's edge in unfolded portrait,
+  the flash button on every Duo screen, touches reaching the panel above a bot keyboard),
   `//submodules/TelegramUI/Components/EntityKeyboard:EntityKeyboardTests`
   (the emoji / stickers / GIFs keyboard's grid, headers and switcher on the band),
   `//submodules/TelegramUI/Components/Stories/StoryContainerScreen:StoryContainerScreenTests` (the story viewer takes
@@ -276,6 +294,9 @@ other device stays byte-identical; the band helpers above are built that way.
   viewfinder fits),
   `//submodules/Display:DisplayTests` (`CenteredAlertSideInsetsTests`:
   a centred alert's band per posture; `DuoHiddenStatusBarTests`: the status corner kept while the status bar is hidden;
-  `DuoSystemReservedAreaTests`: the system's block per posture and a Split View pane's, #245),
+  `DuoSystemReservedAreaTests`: the system's block per posture and a Split View pane's, #245; `DeviceMetricsDuoTests`:
+  the window's Duo profile on either screen),
   `//submodules/TelegramCallsUI:TelegramCallsUITests` (`VideoChatParticipantsSideInsetsTests`: a group call's
-  portrait participants column, video grid and rows, keeps each side's own inset beside folded portrait's strip, #140).
+  portrait participants column, video grid and rows, keeps each side's own inset beside folded portrait's strip, #140;
+  `VideoChatWideLayoutTests`, `VideoChatParticipantsExpandedInsetsTests`: unfolded portrait's layout and expanded
+  video, #321).

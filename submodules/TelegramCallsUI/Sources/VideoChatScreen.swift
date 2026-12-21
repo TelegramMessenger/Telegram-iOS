@@ -38,6 +38,10 @@ import GlassBackgroundComponent
 import PremiumUI
 import VideoChatMicButtonComponent
 import AlertComponent
+import ChatInputDictation
+import ChatInputDictationEngine
+import TelegramUIPreferences
+import CallVideoFilter
 
 extension VideoChatCall {
     var myAudioLevelAndSpeaking: Signal<(Float, Bool), NoError> {
@@ -89,6 +93,15 @@ extension VideoChatCall {
         switch self {
         case let .group(group):
             group.setRequestedVideoList(items: items)
+        case .conferenceSource:
+            break
+        }
+    }
+    
+    func setPictureInPictureVideoRequest(_ item: PresentationGroupCallRequestedVideo?) {
+        switch self {
+        case let .group(group):
+            group.setPictureInPictureVideoRequest(item)
         case .conferenceSource:
             break
         }
@@ -216,11 +229,53 @@ final class VideoChatScreenComponent: Component {
         self.initialCall = initialCall
     }
 
+    static let maxSingleColumnWidth: CGFloat = 620.0
+
+    /// Whether the screen takes its wide layout (video and participants side by side, or a fixed-width participants
+    /// column; on a phone the call controls in a column on the right) instead of the portrait one (video on top,
+    /// participants below, controls at the bottom): wider than the single column's maximum, except in portrait on
+    /// iPhone Duo's unfolded screen. That window (669x951) is wider than the maximum, and its participants column
+    /// beside the video and the controls was left about 207pt wide, clipping names and the invite rows (#321). The
+    /// exception is keyed on the Duo's inner screen rather than on the device type, which is a phone's for an iPad
+    /// mini's profile (`DeviceMetrics.type`): every other device keeps the width rule.
+    static func isWideLayout(availableSize: CGSize, deviceMetrics: DeviceMetrics) -> Bool {
+        if availableSize.width <= VideoChatScreenComponent.maxSingleColumnWidth {
+            return false
+        }
+        if deviceMetrics.isIPhoneDuoInnerScreen(size: availableSize) && availableSize.width <= availableSize.height {
+            return false
+        }
+        return true
+    }
+
+    /// The insets of the expanded (tapped) video. Its pin control sits at its top right: where the video spans the width
+    /// (one column, or two with the sidebar hidden) beside iPhone Duo's unfolded-portrait status island, the video starts
+    /// below the island and the screen's top row (with a conference's encryption key under it) rather than at the
+    /// compact status bar height of a top bar beside the island, which put the control under the island and cut through
+    /// the key (#321). Everywhere else the safe top inset stands: the full and the compact status bar heights are equal.
+    static func participantsExpandedInsets(isTwoColumnLayout: Bool, isTwoColumnSidebarHidden: Bool, navigationHeight: CGFloat, fullStatusBarHeight: CGFloat, safeInsets: UIEdgeInsets, singleColumnBottomInset: CGFloat) -> UIEdgeInsets {
+        if isTwoColumnLayout {
+            return UIEdgeInsets(
+                top: isTwoColumnSidebarHidden ? max(navigationHeight, fullStatusBarHeight) : navigationHeight,
+                left: max(14.0, safeInsets.left),
+                bottom: safeInsets.bottom,
+                right: max(14.0, safeInsets.right)
+            )
+        } else {
+            return UIEdgeInsets(
+                top: fullStatusBarHeight > safeInsets.top ? max(navigationHeight, fullStatusBarHeight) : safeInsets.top,
+                left: safeInsets.left,
+                bottom: singleColumnBottomInset,
+                right: safeInsets.right
+            )
+        }
+    }
+    
     /// The single participants column's width and side insets: a fixed-width column on a wide screen, else the full
     /// width with each side's own inset. Beside iPhone Duo's side strip (folded portrait) the larger inset on both sides
     /// took the strip's width off the other edge too, squeezing the participants into the middle (#140).
-    static func singleColumnLayout(availableWidth: CGFloat, maxSingleColumnWidth: CGFloat, leftInset: CGFloat, rightInset: CGFloat) -> (width: CGFloat, sideInsets: (left: CGFloat, right: CGFloat)) {
-        if availableWidth > maxSingleColumnWidth {
+    static func singleColumnLayout(availableWidth: CGFloat, isWideLayout: Bool, leftInset: CGFloat, rightInset: CGFloat) -> (width: CGFloat, sideInsets: (left: CGFloat, right: CGFloat)) {
+        if isWideLayout {
             return (420.0, (0.0, 0.0))
         } else {
             return (availableWidth, (leftInset, rightInset))
@@ -339,8 +394,13 @@ final class VideoChatScreenComponent: Component {
         var captionsCallId: ObjectIdentifier?
         var isApplicationActive: Bool = true
         let captionsView = ComponentView<Empty>()
+        /// Live captions' bubbles; `captionsView` shows the status line.
+        let captionBubblesView = ComponentView<Empty>()
 
-        var enableVideoSharpening: Bool = false
+        var videoFilter: CallVideoFilterSettings = .off
+        var videoFilterDisposable: Disposable?
+        // Debug Settings ▸ "Call video debug controls".
+        var upscalerDebugControl: CallVideoUpscalerDebugControl?
         
         var reconnectedAsEventsDisposable: Disposable?
         var memberEventsDisposable: Disposable?
@@ -382,7 +442,11 @@ final class VideoChatScreenComponent: Component {
         let isPresentedValue = ValuePromise<Bool>(false, ignoreRepeated: true)
         var applicationStateDisposable: Disposable?
         
-        var expandedParticipantsVideoState: VideoChatParticipantsComponent.ExpandedVideoState?
+        var expandedParticipantsVideoState: VideoChatParticipantsComponent.ExpandedVideoState? {
+            didSet {
+                self.reportPictureInPicturePin()
+            }
+        }
         var focusedSpeakerAutoSwitchDeadline: Double = 0.0
         var isTwoColumnSidebarHidden: Bool = false
         
@@ -432,6 +496,7 @@ final class VideoChatScreenComponent: Component {
             self.reconnectedAsEventsDisposable?.dispose()
             self.memberEventsDisposable?.dispose()
             self.displayAsPeersDisposable?.dispose()
+            self.videoFilterDisposable?.dispose()
             self.audioOutputStateDisposable?.dispose()
             self.inviteLinksDisposable?.dispose()
             self.updateAvatarDisposable.dispose()
@@ -717,6 +782,7 @@ final class VideoChatScreenComponent: Component {
                         self.notifyDismissedInteractivelyOnPanGestureApply = true
                         if let controller = self.environment?.controller() as? VideoChatScreenV2Impl {
                             controller.notifyDismissed()
+                            controller.pictureInPictureCoordinator?.screenWillClose()
                         }
                     }
                     
@@ -1109,6 +1175,18 @@ final class VideoChatScreenComponent: Component {
             }
         }
         
+        /// The video pinned on this screen, the Picture in Picture window's first choice.
+        func reportPictureInPicturePin() {
+            guard let controller = self.environment?.controller() as? VideoChatScreenV2Impl, let pictureInPictureCoordinator = controller.pictureInPictureCoordinator else {
+                return
+            }
+            var subject: CallPictureInPictureSubject?
+            if let expandedParticipantsVideoState = self.expandedParticipantsVideoState, expandedParticipantsVideoState.isMainParticipantPinned {
+                subject = CallPictureInPictureSubject(id: expandedParticipantsVideoState.mainParticipant.id, isScreenShare: expandedParticipantsVideoState.mainParticipant.isPresentation)
+            }
+            pictureInPictureCoordinator.setPinnedSubject(subject)
+        }
+        
         private func onLeavePressed() {
             guard let environment = self.environment, let currentCall = self.currentCall else {
                 return
@@ -1372,6 +1450,9 @@ final class VideoChatScreenComponent: Component {
                     areCustomEmojiEnabled: true,
                     hasSearch: true,
                     hideBackground: true,
+                    // The pack icon row is laid out inside the keyboard: the content scrolled up behind it is masked at
+                    // its bottom, as in the chat input.
+                    maskEdge: .clip,
                     sendGif: nil
                 ) |> map { inputData -> ChatEntityKeyboardInputNode.InputData in
                     return ChatEntityKeyboardInputNode.InputData(
@@ -1451,14 +1532,20 @@ final class VideoChatScreenComponent: Component {
         }
         
         /// One captions controller per group call object: rebuilt when the call changes (a 1:1 call escalating to a
-        /// conference), dropped when the screen shows no group call. Debug builds launched with
-        /// `TG_GROUP_CALL_CAPTIONS_SCRIPTED=1` only: the one driver so far is scripted text
-        /// (`GroupCallCaptionsController.scripted`).
+        /// conference), dropped when the screen shows no group call, and none where Live Captions is not offered
+        /// (`ChatInputDictationCallCaptions.isOffered`). The session runs on the call's audio; a debug build launched with
+        /// `TG_GROUP_CALL_CAPTIONS_SCRIPTED=1` types scripted sentences as the call's first participants instead.
         private func updateCaptionsController(call: VideoChatCall) {
-            #if DEBUG
             var groupCall: PresentationGroupCallImpl?
-            if GroupCallCaptionsController.isScriptedRequestedAtLaunch, case let .group(value) = call, let value = value as? PresentationGroupCallImpl {
-                groupCall = value
+            if case let .group(value) = call, let value = value as? PresentationGroupCallImpl {
+                if ChatInputDictationCallCaptions.isOffered(context: value.accountContext, isBroadcastMode: value.isCaptionsBroadcastMode, isStream: value.isStream) {
+                    groupCall = value
+                }
+                #if DEBUG
+                if GroupCallCaptionsController.isScriptedRequestedAtLaunch {
+                    groupCall = value
+                }
+                #endif
             }
             let callId = groupCall.flatMap { ObjectIdentifier($0) }
             if self.captionsCallId == callId {
@@ -1466,19 +1553,55 @@ final class VideoChatScreenComponent: Component {
             }
             self.captionsCallId = callId
             self.captionsController = nil
-            if let groupCall {
-                self.captionsController = GroupCallCaptionsController.scripted(sharedContext: groupCall.accountContext.sharedContext, stateUpdated: { [weak self] in
-                    guard let self, !self.isUpdating else {
-                        return
-                    }
-                    self.state?.updated(transition: .spring(duration: 0.4))
+            guard let groupCall else {
+                return
+            }
+            let context = groupCall.accountContext
+            var start: (_ update: @escaping ([CallCaption]) -> Void, _ status: @escaping (CallCaptionsEngine.Status) -> Void) -> GroupCallCaptionsSessionHandle? = { [weak groupCall] update, status in
+                guard let groupCall else {
+                    return nil
+                }
+                return GroupCallCaptionsEngineSession(context: context, call: groupCall, update: update, status: status)
+            }
+            var speaker: (UInt32) -> EnginePeer.Id? = { [weak groupCall] key in
+                return groupCall?.captionSpeaker(ssrc: key)
+            }
+            #if DEBUG
+            if GroupCallCaptionsController.isScriptedRequestedAtLaunch {
+                start = GroupCallCaptionsController.scriptedStart(now: {
+                    return CFAbsoluteTimeGetCurrent()
                 })
-                self.captionsController?.setIsAppActive(self.isApplicationActive)
-                if let environment = self.environment {
-                    self.captionsController?.setIsScreenVisible(environment.isVisible)
+                speaker = { [weak self] key in
+                    guard let participants = self?.members?.participants, key >= 1, Int(key) <= participants.count else {
+                        return nil
+                    }
+                    return participants[Int(key) - 1].peer?.id
                 }
             }
             #endif
+            let environment = GroupCallCaptionsController.Environment(start: start, speaker: speaker, now: {
+                return CFAbsoluteTimeGetCurrent()
+            }, after: { delay, f in
+                Queue.mainQueue().after(delay, f)
+            }, persist: { enabled in
+                let _ = updateExperimentalUISettingsInteractively(accountManager: context.sharedContext.accountManager, { settings in
+                    var settings = settings
+                    settings.groupCallCaptionsEnabled = enabled
+                    return settings
+                }).startStandalone()
+            }, log: { text in
+                Logger.shared.log("GroupCallCaptions", text)
+            })
+            self.captionsController = GroupCallCaptionsController(environment: environment, isEnabled: context.sharedContext.immediateExperimentalUISettings.groupCallCaptionsEnabled, stateUpdated: { [weak self] in
+                guard let self, !self.isUpdating else {
+                    return
+                }
+                self.state?.updated(transition: .spring(duration: 0.4))
+            })
+            self.captionsController?.setIsAppActive(self.isApplicationActive)
+            if let environment = self.environment {
+                self.captionsController?.setIsScreenVisible(environment.isVisible)
+            }
         }
 
         private func sendInput(randomId: Int64? = nil) {
@@ -1566,10 +1689,22 @@ final class VideoChatScreenComponent: Component {
                 }
                 self.callState = component.initialData.callState
 
-                self.enableVideoSharpening = false
-                if let data = component.initialCall.accountContext.currentAppConfiguration.with({ $0 }).data, let value = data["ios_call_video_sharpening"] as? Double {
-                    self.enableVideoSharpening = value != 0.0
-                }
+                installCallVideoFilterLog()
+                let sharedContext = component.initialCall.accountContext.sharedContext
+                let appConfigurationData = component.initialCall.accountContext.currentAppConfiguration.with({ $0 }).data
+                let isEnergySaving = !sharedContext.energyUsageSettings.fullTranslucency
+                self.videoFilter = callVideoFilterSettings(appConfigurationData: appConfigurationData, experimental: sharedContext.immediateExperimentalUISettings, isEnergySaving: isEnergySaving)
+                // Debug Settings can change the filter during the call.
+                self.videoFilterDisposable = (callVideoFilterSettingsSignal(sharedContext: sharedContext, appConfigurationData: appConfigurationData, isEnergySaving: isEnergySaving)
+                |> deliverOnMainQueue).startStrict(next: { [weak self] videoFilter in
+                    guard let self, self.videoFilter != videoFilter else {
+                        return
+                    }
+                    self.videoFilter = videoFilter
+                    if !self.isUpdating {
+                        self.state?.updated(transition: .immediate)
+                    }
+                })
                 
                 self.setupInputMediaNode(context: component.initialCall.accountContext)
             }
@@ -2269,10 +2404,10 @@ final class VideoChatScreenComponent: Component {
                 )
             }
             
-            let maxSingleColumnWidth: CGFloat = 620.0
+            let isWideLayout = VideoChatScreenComponent.isWideLayout(availableSize: availableSize, deviceMetrics: environment.deviceMetrics)
             let isTwoColumnLayout: Bool
             let isLandscape: Bool
-            if availableSize.width > maxSingleColumnWidth {
+            if isWideLayout {
                 if let mappedParticipants, mappedParticipants.participants.contains(where: { $0.videoDescription != nil || $0.presentationDescription != nil }) {
                     isTwoColumnLayout = true
                 } else {
@@ -2338,7 +2473,7 @@ final class VideoChatScreenComponent: Component {
             
             var rightInset: CGFloat = max(environment.safeInsets.right, 16.0)
             var buttonsOnTheSide = false
-            if availableSize.width > maxSingleColumnWidth && !environment.metrics.isTablet {
+            if isWideLayout && !environment.metrics.isTablet {
                 leftInset += 2.0
                 rightInset += 2.0
                 
@@ -2403,15 +2538,17 @@ final class VideoChatScreenComponent: Component {
                         guard let self else {
                             return
                         }
+                        let controller = self.environment?.controller() as? VideoChatScreenV2Impl
                         self.environment?.controller()?.dismiss()
+                        controller?.pictureInPictureCoordinator?.screenWillClose()
                     }
                 )),
                 environment: {},
                 containerSize: CGSize(width: navigationButtonDiameter, height: navigationButtonDiameter)
             )
             
-            // iPhone Duo, unfolded portrait: the status island is wider than the side controls column's inset, so the
-            // close button keeps the island's inset from the edge instead of adding it to the column's.
+            // iPhone Duo, unfolded portrait: the close button keeps clear of the status island. Where a side controls
+            // column is wider than the island's inset, the column's inset stands.
             let navigationRightButtonRowInset = max(rightInset, max(environment.safeInsets.right, 16.0) + environment.navigationBarTrailingButtonsInset)
             let navigationRightButtonRowFrame = CGRect(origin: CGPoint(x: availableSize.width - navigationRightButtonRowInset - navigationButtonAreaWidth + floor((navigationButtonAreaWidth - navigationRightButtonSize.width) * 0.5) + navigationButtonInset, y: topInset + floor((navigationBarHeight - navigationRightButtonSize.height) * 0.5)), size: navigationRightButtonSize)
             // iPhone Duo: the close button goes in the side strip, as a bar's back button does (this screen draws its own
@@ -2552,7 +2689,8 @@ final class VideoChatScreenComponent: Component {
             }
             if environment.navigationBarTrailingButtonsInset > 0.0 {
                 // iPhone Duo, unfolded portrait: the buttons on the right sit clear of the status island. A centered
-                // title keeps clear of it on both sides; a left-aligned one (the wide layout) runs up to those buttons.
+                // title keeps clear of it on both sides; a left-aligned one (the wide layout, which no posture with the
+                // island takes since #321) runs up to those buttons.
                 if isLandscape {
                     let titleMaxX = (navigationSidebarButtonFrame ?? navigationRightButtonRowFrame).minX - 8.0
                     maxTitleWidth = min(maxTitleWidth, max(1.0, titleMaxX - (navigationLeftButtonFrame.maxX + 20.0)))
@@ -2624,6 +2762,28 @@ final class VideoChatScreenComponent: Component {
                 transition.setFrame(view: titleView, frame: titleFrame)
                 alphaTransition.setAlpha(view: titleView, alpha: self.isAnimatedOutFromPrivateCall ? 0.0 : 1.0)
             }
+
+            // Debug Settings ▸ "Call video debug controls": the upscaler button, under the navigation bar.
+            let callSharedContext = component.initialCall.accountContext.sharedContext
+            if callSharedContext.immediateExperimentalUISettings.callVideoDebugControls {
+                let upscalerDebugControl: CallVideoUpscalerDebugControl
+                if let current = self.upscalerDebugControl {
+                    upscalerDebugControl = current
+                } else {
+                    upscalerDebugControl = CallVideoUpscalerDebugControl()
+                    upscalerDebugControl.sharedContext = callSharedContext
+                    upscalerDebugControl.settings = { [weak self] in
+                        return self?.videoFilter ?? .off
+                    }
+                    self.upscalerDebugControl = upscalerDebugControl
+                    self.containerView.addSubview(upscalerDebugControl)
+                }
+                upscalerDebugControl.frame = CGRect(x: leftInset, y: navigationHeight + 4.0, width: max(1.0, availableSize.width - leftInset - rightInset), height: CallVideoUpscalerDebugControl.height)
+                self.containerView.bringSubviewToFront(upscalerDebugControl)
+            } else if let upscalerDebugControl = self.upscalerDebugControl {
+                self.upscalerDebugControl = nil
+                upscalerDebugControl.removeFromSuperview()
+            }
             
             let areButtonsCollapsed: Bool
             let areButtonsActuallyCollapsed: Bool
@@ -2647,7 +2807,7 @@ final class VideoChatScreenComponent: Component {
                 areButtonsCollapsed = true
                 areButtonsActuallyCollapsed = self.expandedParticipantsVideoState != nil
                 
-                let singleColumnLayout = VideoChatScreenComponent.singleColumnLayout(availableWidth: availableSize.width, maxSingleColumnWidth: maxSingleColumnWidth, leftInset: leftInset, rightInset: rightInset)
+                let singleColumnLayout = VideoChatScreenComponent.singleColumnLayout(availableWidth: availableSize.width, isWideLayout: isWideLayout, leftInset: leftInset, rightInset: rightInset)
                 mainColumnWidth = singleColumnLayout.width
                 mainColumnSideInsets = singleColumnLayout.sideInsets
             }
@@ -2946,24 +3106,14 @@ final class VideoChatScreenComponent: Component {
                 bottom: max(14.0, environment.safeInsets.bottom),
                 right: environment.safeInsets.right
             )
-            let participantsExpandedInsets: UIEdgeInsets
-            if isTwoColumnLayout {
-                participantsExpandedInsets = UIEdgeInsets(
-                    // iPhone Duo, unfolded portrait: with the sidebar hidden the expanded video spans the width, and the
-                    // bar beside the status island ends above the island's bottom, so its pin control sat under the island.
-                    top: self.isTwoColumnSidebarHidden ? max(navigationHeight, environment.fullStatusBarHeight) : navigationHeight,
-                    left: max(14.0, participantsSafeInsets.left),
-                    bottom: participantsSafeInsets.bottom,
-                    right: max(14.0, participantsSafeInsets.right)
-                )
-            } else {
-                participantsExpandedInsets = UIEdgeInsets(
-                    top: participantsSafeInsets.top,
-                    left: participantsSafeInsets.left,
-                    bottom: availableSize.height - expandedParticipantsClippingY,
-                    right: participantsSafeInsets.right
-                )
-            }
+            let participantsExpandedInsets = VideoChatScreenComponent.participantsExpandedInsets(
+                isTwoColumnLayout: isTwoColumnLayout,
+                isTwoColumnSidebarHidden: self.isTwoColumnSidebarHidden,
+                navigationHeight: navigationHeight,
+                fullStatusBarHeight: environment.fullStatusBarHeight,
+                safeInsets: participantsSafeInsets,
+                singleColumnBottomInset: availableSize.height - expandedParticipantsClippingY
+            )
             
             let _ = self.participants.update(
                 transition: transition,
@@ -2980,7 +3130,7 @@ final class VideoChatScreenComponent: Component {
                     expandedInsets: participantsExpandedInsets,
                     safeInsets: participantsSafeInsets,
                     interfaceOrientation: callInterfaceOrientationInDeviceFrame(environment.orientation ?? .portrait, screenPortrait: environment.deviceMetrics.screenPortraitDeviceOrientation(size: availableSize)),
-                    enableVideoSharpening: self.enableVideoSharpening,
+                    videoFilter: self.videoFilter,
                     openParticipantContextMenu: { [weak self] id, sourceView, gesture in
                         guard let self else {
                             return
@@ -4094,12 +4244,41 @@ final class VideoChatScreenComponent: Component {
 
             let captionsState = self.captionsController?.displayState ?? .hidden
             let captionsAlphaTransition: ComponentTransition = .easeInOut(duration: 0.2)
-            if captionsState != .hidden {
+            // Bubbles of the speakers the call knows, or the status line.
+            var captionBubbles: [VideoChatCaptionBubblesComponent.Bubble] = []
+            if case let .bubbles(bubbles) = captionsState, let participants = self.members?.participants {
+                for bubble in bubbles {
+                    guard let peer = participants.first(where: { $0.peer?.id == bubble.peerId })?.peer else {
+                        continue
+                    }
+                    let content = VideoChatCaptionBubblesComponent.bubbleText(settled: bubble.settled, volatile: bubble.volatile)
+                    captionBubbles.append(VideoChatCaptionBubblesComponent.Bubble(id: bubble.id, peer: peer, text: content.text, dimmedLength: content.dimmedLength))
+                }
+            }
+            let showsStatus: Bool
+            if case .status = captionsState {
+                showsStatus = true
+            } else {
+                showsStatus = false
+            }
+            let activeCaptionsView: ComponentView<Empty>? = !captionBubbles.isEmpty ? self.captionBubblesView : (showsStatus ? self.captionsView : nil)
+            for view in [self.captionsView, self.captionBubblesView] where view !== activeCaptionsView {
+                if let componentView = view.view, componentView.superview != nil {
+                    captionsAlphaTransition.setAlpha(view: componentView, alpha: 0.0)
+                }
+            }
+            if let activeCaptionsView {
                 // The screen's own side insets (the safe area, at least 16), as the participants and buttons keep.
                 let captionsWidth: CGFloat = isTwoColumnLayout ? mainColumnWidth : min(440.0, availableSize.width - leftInset - rightInset)
-                let captionsSize = self.captionsView.update(
+                let captionsComponent: AnyComponent<Empty>
+                if !captionBubbles.isEmpty {
+                    captionsComponent = AnyComponent(VideoChatCaptionBubblesComponent(context: call.accountContext, bubbles: captionBubbles))
+                } else {
+                    captionsComponent = AnyComponent(VideoChatCaptionsComponent(state: captionsState, theme: environment.theme, strings: environment.strings))
+                }
+                let captionsSize = activeCaptionsView.update(
                     transition: transition,
-                    component: AnyComponent(VideoChatCaptionsComponent(state: captionsState, theme: environment.theme)),
+                    component: captionsComponent,
                     environment: {},
                     containerSize: CGSize(width: captionsWidth, height: availableSize.height)
                 )
@@ -4118,7 +4297,7 @@ final class VideoChatScreenComponent: Component {
                     captionsBottomInset = max(14.0, environment.safeInsets.bottom)
                 }
                 let captionsFrame = CGRect(origin: CGPoint(x: captionsOriginX, y: availableSize.height - captionsBottomInset - captionsSize.height), size: captionsSize)
-                if let captionsComponentView = self.captionsView.view {
+                if let captionsComponentView = activeCaptionsView.view {
                     if captionsComponentView.superview == nil {
                         captionsComponentView.alpha = 0.0
                         if let messagesListView = self.messagesList.view, messagesListView.superview != nil {
@@ -4129,6 +4308,15 @@ final class VideoChatScreenComponent: Component {
                         captionsComponentView.frame = captionsFrame
                     } else if captionsComponentView.alpha == 0.0 {
                         captionsComponentView.frame = captionsFrame
+                    } else if activeCaptionsView === self.captionBubblesView {
+                        // The bubbles lay themselves out from this view's bottom edge and animate there: the frame
+                        // changes at once (its top moves with every new line), only a move of the bottom animates.
+                        let previousFrame = captionsComponentView.frame
+                        captionsComponentView.frame = captionsFrame
+                        let offset = CGPoint(x: previousFrame.minX - captionsFrame.minX, y: previousFrame.maxY - captionsFrame.maxY)
+                        if offset != CGPoint() {
+                            transition.animatePosition(view: captionsComponentView, from: offset, to: CGPoint(), additive: true)
+                        }
                     } else {
                         transition.setFrame(view: captionsComponentView, frame: captionsFrame)
                     }
@@ -4136,8 +4324,6 @@ final class VideoChatScreenComponent: Component {
                 }
                 // In-call messages float above the captions, wherever the captions sit.
                 messagesBottomInset = max(messagesBottomInset, captionsBottomInset + captionsSize.height + 8.0)
-            } else if let captionsComponentView = self.captionsView.view, captionsComponentView.superview != nil {
-                captionsAlphaTransition.setAlpha(view: captionsComponentView, alpha: 0.0)
             }
 
             let messagesListSize = self.messagesList.update(
@@ -4214,6 +4400,15 @@ final class VideoChatScreenV2Impl: ViewControllerComponentContainer, VoiceChatCo
     
     public var onViewDidAppear: (() -> Void)?
     public var onViewDidDisappear: (() -> Void)?
+    
+    /// The call's Picture in Picture window, owned by `SharedAccountContext` for the whole call.
+    public weak var pictureInPictureCoordinator: CallPictureInPictureCoordinator? {
+        didSet {
+            if self.pictureInPictureCoordinator !== oldValue, self.isNodeLoaded, let componentView = self.node.hostView.componentView as? VideoChatScreenComponent.View {
+                componentView.reportPictureInPicturePin()
+            }
+        }
+    }
     
     private var isDismissed: Bool = true
     private var didAppearOnce: Bool = false
@@ -4298,6 +4493,8 @@ final class VideoChatScreenV2Impl: ViewControllerComponentContainer, VoiceChatCo
             self.idleTimerExtensionDisposable = self.call.accountContext.sharedContext.applicationBindings.pushIdleTimerExtension()
         }
         
+        self.pictureInPictureCoordinator?.screenDidAppear(sourceView: self.view)
+        
         DispatchQueue.main.async {
             self.onViewDidAppear?()
         }
@@ -4308,6 +4505,8 @@ final class VideoChatScreenV2Impl: ViewControllerComponentContainer, VoiceChatCo
         
         self.idleTimerExtensionDisposable?.dispose()
         self.idleTimerExtensionDisposable = nil
+        
+        self.pictureInPictureCoordinator?.screenDidDisappear()
         
         self.didAppearOnce = false
         self.notifyDismissed()

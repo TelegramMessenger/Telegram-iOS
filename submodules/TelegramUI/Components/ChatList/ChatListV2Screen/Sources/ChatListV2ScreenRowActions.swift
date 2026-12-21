@@ -38,6 +38,58 @@ extension ChatListV2Screen {
             }
             self.push(self.context.sharedContext.makeCommunityViewScreen(context: self.context, communityId: communityId, mode: .sheet))
         }
+        // A bot's OPEN button on its row (CLC:1486-1505).
+        host.openWebApp = { [weak self] user in
+            guard let self else {
+                return
+            }
+            self.context.sharedContext.openWebApp(
+                context: self.context,
+                parentController: self,
+                updatedPresentationData: nil,
+                botPeer: .user(user),
+                chatPeer: nil,
+                threadId: nil,
+                buttonText: "",
+                url: "",
+                simple: true,
+                source: .generic,
+                skipTermsOfService: true,
+                payload: nil,
+                verifyAgeCompletion: nil
+            )
+        }
+        // The header notices' actions (CLC:1472-1484, 1507-1527), shared with the old screen in ChatListUI.
+        host.openBirthdaySetup = { [weak self] in
+            guard let self else {
+                return
+            }
+            chatListOpenBirthdaySetup(context: self.context, controller: self)
+        }
+        host.openStarsTopup = { [weak self] amount in
+            guard let self else {
+                return
+            }
+            chatListOpenStarsTopup(context: self.context, controller: self, amount: amount)
+        }
+        host.openAccountFreezeInfo = { [weak self] in
+            guard let self else {
+                return
+            }
+            self.push(self.context.sharedContext.makeAccountFreezeInfoScreen(context: self.context))
+        }
+        host.openPhotoSetup = { [weak self] in
+            guard let self else {
+                return
+            }
+            chatListOpenPhotoSetup(context: self.context, controller: self)
+        }
+        host.openPremiumManagement = { [weak self] in
+            guard let self else {
+                return
+            }
+            chatListOpenPremiumManagement(context: self.context, controller: self)
+        }
         host.peerSelected = { [weak self] peer, threadId, animated, activateInput, promoInfo in
             Task { @MainActor [weak self] in
                 guard let self else {

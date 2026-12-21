@@ -91,6 +91,73 @@ final class MessageSearchScopeTests: XCTestCase {
         XCTAssertEqual(scope, .unread(excludingNotifications: []))
     }
 
+    func testConversationIdentifiersSelectThoseChats() {
+        let scope = messageSearchScope(
+            notificationIdentifiers: nil,
+            notificationIdentifiersOperator: .none,
+            identifiers: nil,
+            conversationIdentifiers: ["\(self.messageId(1).peerId.toInt64())"]
+        )
+        XCTAssertEqual(scope, .conversations([self.messageId(1).peerId]))
+    }
+
+    func testMessageIdentifiersWinOverConversationIdentifiers() {
+        let id = self.messageId(7)
+        let scope = messageSearchScope(
+            notificationIdentifiers: nil,
+            notificationIdentifiersOperator: .none,
+            identifiers: [intentMessageIdentifier(id)],
+            conversationIdentifiers: ["\(id.peerId.toInt64())"]
+        )
+        XCTAssertEqual(scope, .messages([id]))
+    }
+
+    func testNotificationIdentifiersWinOverConversationIdentifiers() {
+        let scope = messageSearchScope(
+            notificationIdentifiers: ["req-1"],
+            notificationIdentifiersOperator: .any,
+            identifiers: nil,
+            conversationIdentifiers: ["\(self.messageId(1).peerId.toInt64())"]
+        )
+        XCTAssertEqual(scope, .notifications(["req-1"]))
+    }
+
+    func testUnparsableConversationIdentifiersSelectNothing() {
+        let scope = messageSearchScope(
+            notificationIdentifiers: nil,
+            notificationIdentifiersOperator: .none,
+            identifiers: nil,
+            conversationIdentifiers: ["not-a-peer"]
+        )
+        XCTAssertEqual(scope, .conversations([]))
+    }
+
+    func testUnreadConversationIdentifierSelectsTheUnreadBacklog() {
+        let scope = messageSearchScope(
+            notificationIdentifiers: nil,
+            notificationIdentifiersOperator: .none,
+            identifiers: nil,
+            conversationIdentifiers: ["unread"]
+        )
+        XCTAssertEqual(scope, .unread(excludingNotifications: []))
+    }
+
+    func testConversationScopeIsReadOffTheIntent() {
+        let peerId = self.messageId(1).peerId
+        let intent = INSearchForMessagesIntent(
+            recipients: nil,
+            senders: nil,
+            searchTerms: nil,
+            attributes: [],
+            dateTime: nil,
+            identifiers: nil,
+            notificationIdentifiers: nil,
+            speakableGroupNames: nil,
+            conversationIdentifiers: ["\(peerId.toInt64())"]
+        )
+        XCTAssertEqual(messageSearchScope(for: intent), .conversations([peerId]))
+    }
+
     func testScopeIsReadOffTheIntent() {
         let intent = INSearchForMessagesIntent(
             recipients: nil,

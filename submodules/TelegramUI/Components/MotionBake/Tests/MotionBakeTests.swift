@@ -254,6 +254,36 @@ final class MotionBakeTests: XCTestCase {
         XCTAssertLessThanOrEqual(breakdown.pass + breakdown.capture + breakdown.install, (bake.lastCost?.cpuMilliseconds ?? 0.0) + 0.5)
     }
 
+    /// The thread CPU clock read lower after a capture than before it on an iPhone 11 on iOS 17.5.1, and the unsigned
+    /// difference trapped (an arithmetic overflow in `record`: a pull at the top of chat list v2 crashed, #344).
+    func test_cpuClockGoingBackwardsCostsNothing() {
+        let header = FakeHeader()
+        // Each read 1 ms lower than the one before it.
+        var cpuTime: UInt64 = 1_000_000_000
+        let bake = MotionBake(
+            roots: { [header.root] },
+            inputKey: { min($0, 54.0) },
+            kinks: { [54.0, 0.0] },
+            threadCPUTime: {
+                cpuTime -= 1_000_000
+                return cpuTime
+            },
+            pass: { [header] offset, mode in header.pass(offset, mode) }
+        )
+        bake.bake(self.timeline([120, 80, 40, 0, -20, 0]), clock: nil)
+        XCTAssertTrue(bake.isBaked, "the recording is made")
+        XCTAssertNotNil(self.positionAnimation(header.child))
+        XCTAssertEqual(bake.lastCost?.passes, 5)
+        XCTAssertEqual(bake.lastCost?.cpuMilliseconds, 0.0)
+        guard let breakdown = bake.lastCostBreakdown else {
+            XCTFail("no breakdown")
+            return
+        }
+        XCTAssertEqual(breakdown.pass, 0.0)
+        XCTAssertEqual(breakdown.capture, 0.0)
+        XCTAssertEqual(breakdown.install, 0.0)
+    }
+
     // MARK: - A run of equal inputs recorded by its ends (the cost of a fling's header, 2026-11-21)
 
     /// The animation's keyframes as (time after its begin, value), so recordings compare by when, not by index.

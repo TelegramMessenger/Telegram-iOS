@@ -3,7 +3,7 @@ import Postbox
 import TelegramApi
 @testable import TelegramCore
 
-/// The client's own Add to News / Remove from News own the stored `in_news` for a short while. Measured on K1: a
+/// The client's own Add to News / Remove from News own the stored `in_news` for a short while. Measured on Simulator A: a
 /// full-channel fetch sent when the chat opened landed after Add to News and stored the channel without `in_news`;
 /// nothing fetched it again, so the channel read as not in News for minutes.
 final class ChannelInNewsLocalChangeTests: XCTestCase {

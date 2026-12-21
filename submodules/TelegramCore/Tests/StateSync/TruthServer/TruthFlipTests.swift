@@ -19,6 +19,21 @@ final class TruthFlipTests: XCTestCase {
         let range = ProcessInfo.processInfo.environment["TRUTH_FLIP_SEEDS"]?.split(separator: "-").compactMap { UInt64($0) } ?? []
         let first: UInt64 = range.count == 2 ? range[0] : 1
         let last: UInt64 = range.count == 2 ? range[1] : 200
+        self.runFlippingSessions(first: first, last: last, flipVariants: nil)
+    }
+
+    /// The three paths over one Postbox, in turn (old, core, the one machine's; the one machine's phase B): seeds 1…50, or
+    /// `TRUTH_FLIP_THREE_SEEDS=<first>-<last>`. On the one machine's target only (each launch names its path, so one
+    /// target runs it all).
+    func testFlipsAcrossThreePaths() throws {
+        try XCTSkipUnless(StateSyncFixture.variant == .oneMachine, "the one machine's target only")
+        let range = ProcessInfo.processInfo.environment["TRUTH_FLIP_THREE_SEEDS"]?.split(separator: "-").compactMap { UInt64($0) } ?? []
+        let first: UInt64 = range.count == 2 ? range[0] : 1
+        let last: UInt64 = range.count == 2 ? range[1] : 50
+        self.runFlippingSessions(first: first, last: last, flipVariants: [.old, .core, .oneMachine])
+    }
+
+    private func runFlippingSessions(first: UInt64, last: UInt64, flipVariants: [LeanSyncCoreVariant]?) {
         var failures: [String] = []
         for seed in first ... last {
             // Topic lists (M5c) on unless `TRUTH_TOPIC_LIST=0`: a forum and saved messages, and their steps.
@@ -63,7 +78,7 @@ final class TruthFlipTests: XCTestCase {
             let world = TruthWorld(seed: seed, initialMessagesPerChat: 3 ... 8, baseDate: self.baseDate, shape: shape)
             let driver: TruthSessionDriver
             do {
-                driver = try TruthSessionDriver(world: world, ptsTotalLimit: session.ptsTotalLimit, seed: seed, flipsImplementation: true)
+                driver = try TruthSessionDriver(world: world, ptsTotalLimit: session.ptsTotalLimit, seed: seed, flipsImplementation: true, flipVariants: flipVariants)
             } catch {
                 failures.append("seed \(seed): the session did not start: \(error)")
                 continue

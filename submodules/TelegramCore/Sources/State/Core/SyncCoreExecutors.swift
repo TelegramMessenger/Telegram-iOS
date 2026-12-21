@@ -16,7 +16,7 @@ extension AccountStateManager.Impl {
     /// store owes a reset that another process recorded (another marker: the extension, an earlier launch, the old
     /// path) go to the channel machine, each once (`askOwedChannelResets`), as the old path's poll hands them to the
     /// coordinator; `ios_disable_parallel_channel_reset_v2`, the coordinator's key, has no coordinator here (M3).
-    func syncCoreReadPollInputs(_ host: SyncCoreHost, token: SyncCoreToken) {
+    func syncCoreReadPollInputs(_ host: any SyncCoreHosting, token: SyncCoreToken) {
         if host.kind == .notificationExtension {
             self.syncCoreReadExtensionPollInputs(host, token: token)
             return
@@ -50,7 +50,7 @@ extension AccountStateManager.Impl {
     /// Whether a state is stored, read once for a host that keeps inputs for its other machines before it has read one
     /// (M8a): a core that is never launched (a supplementary account's) never reads its poll inputs, and starts them
     /// here; a first launch finds none and waits for its reset.
-    func syncCoreReadStoredStateForStart(_ host: SyncCoreHost) {
+    func syncCoreReadStoredStateForStart(_ host: any SyncCoreHosting) {
         let _ = (self.postbox.transaction { transaction -> Bool in
             return (transaction.getState() as? AuthorizedAccountState)?.state != nil
         }
@@ -63,7 +63,7 @@ extension AccountStateManager.Impl {
 
     /// The extension's read (`fetchAndApplyDifference(.notificationExtension)`): it waits for an authorized record in
     /// `stateView()` and reads the `pts_total_limit` (read again before every try, in `syncCoreSend`).
-    private func syncCoreReadExtensionPollInputs(_ host: SyncCoreHost, token: SyncCoreToken) {
+    private func syncCoreReadExtensionPollInputs(_ host: any SyncCoreHosting, token: SyncCoreToken) {
         let queue = self.queue
         let postbox = self.postbox
         let read = postbox.stateView()
@@ -91,12 +91,13 @@ extension AccountStateManager.Impl {
     /// `send`: getDifference (`requestDifference`, `.mainApp`, or the extension's `.notificationExtension` with the
     /// limit read again before every try) or the first launch's batch (M8b), once; the core owns the retries (decision
     /// 8), so every getDifference `MTRpcError` is fed as a definite answer.
-    func syncCoreSend(_ host: SyncCoreHost, token: SyncCoreToken, request: SyncCoreRequest) {
+    func syncCoreSend(_ host: any SyncCoreHosting, token: SyncCoreToken, request: SyncCoreRequest) {
         let queue = self.queue
         switch request {
         case let .getDifference(state, ptsTotalLimit):
             let requested = state.authorized
             let requestStartTime = CFAbsoluteTimeGetCurrent()
+            let sentAt = FetchedAnswerAge.now()
             let network = self.network
             let signal: Signal<Api.updates.Difference, MTRpcError>
             if host.kind == .notificationExtension {
@@ -120,7 +121,7 @@ extension AccountStateManager.Impl {
                 queue.async {
                     host?.pollFinished(token)
                     host?.refreshTriggered(by: syncCoreRefreshDifferenceUpdates(difference))
-                    host?.feed(.answered(token: token, answer: syncCoreAnswer(difference)))
+                    host?.feed(.answered(token: token, answer: syncCoreAnswer(difference, sentAt: sentAt)))
                 }
             }, error: { [weak host] error in
                 queue.async {
@@ -141,7 +142,7 @@ extension AccountStateManager.Impl {
     /// A page that may have been computed before the state (`.repeatNeeded`), getState's error and the root page's are a
     /// transient failure: the core sends the whole batch again after its backoff. The archive's error is an empty
     /// archive page (an account without an archive).
-    private func syncCoreSendFirstLaunchBatch(_ host: SyncCoreHost, token: SyncCoreToken, rootLimit: UInt64, archiveLimit: UInt64) {
+    private func syncCoreSendFirstLaunchBatch(_ host: any SyncCoreHosting, token: SyncCoreToken, rootLimit: UInt64, archiveLimit: UInt64) {
         let queue = self.queue
         let network = self.network
         let accountPeerId = self.accountPeerId
@@ -214,7 +215,7 @@ extension AccountStateManager.Impl {
         }))
     }
 
-    func syncCoreCommit(_ host: SyncCoreHost, token: SyncCoreToken, plan: SyncCoreWritePlan) {
+    func syncCoreCommit(_ host: any SyncCoreHosting, token: SyncCoreToken, plan: SyncCoreWritePlan) {
         let plan = AccountStateManager.syncCorePlanForTesting?(plan) ?? plan
         switch plan.origin {
         case .batch:
@@ -230,7 +231,7 @@ extension AccountStateManager.Impl {
     /// follows; the executor reports the final state's own reason to poll (`forcesPoll`) and `discard`. The push's
     /// channel part is the channel machine's (M3 Task 6): its spanned updates and `updateChannelPts` groups are not in
     /// the plan, and the channels the batch would poll go to the channel machine once it is applied.
-    private func syncCoreCommitBatch(_ host: SyncCoreHost, token: SyncCoreToken, plan: SyncCoreWritePlan) {
+    private func syncCoreCommitBatch(_ host: any SyncCoreHosting, token: SyncCoreToken, plan: SyncCoreWritePlan) {
         // The app stores first (M7b); the extension resolves inline, the thread-info stage once (A6, A7).
         let references = host.referencePolicy
         let openPeers = host.refsOpenPeers
@@ -348,7 +349,7 @@ extension AccountStateManager.Impl {
     /// chain's next slice (the owner, 2026-11-02: "Start after first slice", superseding M3 Task 6's chain-end rule); the
     /// extension's at once, on its own core (Task 8). The extension's replay keeps the stored date
     /// (`.verifiedKeepingStoredDate`).
-    private func syncCoreCommitDifference(_ host: SyncCoreHost, token: SyncCoreToken, plan: SyncCoreWritePlan) {
+    private func syncCoreCommitDifference(_ host: any SyncCoreHosting, token: SyncCoreToken, plan: SyncCoreWritePlan) {
         guard case let .state(basis) = plan.`guard`, let box = plan.sources.first as? SyncCoreDifferenceBox else {
             // `differencePlan` always sets both. Answered, so that the poll asks again instead of waiting for an
             // answer that never comes (we never abandon syncing).
@@ -363,6 +364,7 @@ extension AccountStateManager.Impl {
         let replayer = self.replayer
         let requestedFrom = basis.authorized
         let difference = box.difference
+        let sentAt = box.sentAt
         let plannedState = plan.state?.authorized
         let isExtension = host.kind == .notificationExtension
         let references = host.referencePolicy
@@ -371,6 +373,9 @@ extension AccountStateManager.Impl {
         let replayPolicy = isExtension ? DifferencePolicy.notificationExtension.replayPolicy : DifferencePolicy.mainApp.replayPolicy
         let currentValidityMarker = self.currentValidityMarker
         let asked = Atomic<[(peerId: PeerId, pts: Int32?)]>(value: [])
+        // The channels whose carried top message the commit stored (the main app's, layer 238), set in its transaction.
+        let storedTops = Atomic<[PeerId: MessageIndex]>(value: [:])
+        let deferredCarriedTops = self.deferredCarriedTopNotifications
         let asyncResetChannels: ([(peer: Peer, pts: Int32?)]) -> Void = { peers in
             let _ = asked.modify { current in
                 var current = current
@@ -387,7 +392,7 @@ extension AccountStateManager.Impl {
                 Logger.shared.log("State", "pollDifference initial state \(requestedFrom) != current state \(snapshot.initialState.state)")
                 return .single(.rejected(found: SyncCoreAccountState(snapshot.initialState.state)))
             }
-            return finalStateWithDifference(accountPeerId: accountPeerId, postbox: postbox, network: network, state: snapshot, difference: difference, asyncResetChannels: asyncResetChannels, references: references, raisesTooLongChannels: false)
+            return finalStateWithDifference(accountPeerId: accountPeerId, postbox: postbox, network: network, state: snapshot, difference: difference, asyncResetChannels: asyncResetChannels, references: references, tooLongChannelTops: isExtension ? .none : .storeCarriedMessage(sentAt: sentAt))
             |> deliverOn(queue)
             |> mapToSignal { finalState -> Signal<SyncCoreCommitResult, NoError> in
                 if !finalState.state.preCachedResources.isEmpty {
@@ -397,13 +402,31 @@ extension AccountStateManager.Impl {
                 }
                 let removePossiblyDeliveredMessagesUniqueIds = self?.removePossiblyDeliveredMessagesUniqueIds ?? Dictionary()
                 return postbox.transaction { transaction -> SyncCoreCommitResult in
-                    guard let replayedState = replayer.applyReplay(finalState, policy: replayPolicy, removePossiblyDeliveredMessagesUniqueIds: removePossiblyDeliveredMessagesUniqueIds, transaction: transaction) else {
+                    // The carried tops through the records of recent deletions and edits once more, now (layer 238).
+                    let checkedState = finalStateRecheckingCarriedTops(transaction: transaction, finalState: finalState, sentAt: sentAt)
+                    let _ = storedTops.swap(checkedState.storedChannelTops)
+                    // Read before the replay stores them, as its prepass reads what it leaves out.
+                    let deferred = newIncomingCarriedTops(transaction: transaction, finalState: checkedState)
+                    guard let replayedState = replayer.applyReplay(checkedState, policy: replayPolicy, removePossiblyDeliveredMessagesUniqueIds: removePossiblyDeliveredMessagesUniqueIds, transaction: transaction) else {
                         return .rejected(found: syncCoreStoredState(transaction))
+                    }
+                    if !deferred.isEmpty {
+                        // Notified by each channel's own commit (`syncCoreTakeDeferredCarriedTopNotification`).
+                        let _ = deferredCarriedTops.modify { current in
+                            var current = current
+                            for (peerId, id) in deferred {
+                                if let waiting = current[peerId], waiting.id >= id.id {
+                                    continue
+                                }
+                                current[peerId] = id
+                            }
+                            return current
+                        }
                     }
                     syncCoreAuditCommit(plannedState: plannedState, transaction: transaction)
                     // What the stored messages reference and the store lacks becomes a persisted follow-up (M7b; the
                     // extension's, what its inline resolve left, A6).
-                    syncCoreRegisterReferences(transaction: transaction, messages: syncCoreStoredMessages(state: finalState.state), openPeers: openPeers, skeletons: skeletons)
+                    syncCoreRegisterReferences(transaction: transaction, messages: syncCoreStoredMessages(state: checkedState.state), openPeers: openPeers, skeletons: skeletons)
                     let owed = asked.with { $0 }
                     if !owed.isEmpty, let state = transaction.getState() as? AuthorizedAccountState {
                         var invalidatedChannels = state.invalidatedChannels.filter { record in !owed.contains(where: { $0.peerId == record.peerId }) }
@@ -428,7 +451,7 @@ extension AccountStateManager.Impl {
                     if isExtension {
                         host.resetChannelsNow(channelIds)
                     } else {
-                        host.askChannelResets(channelIds, tops: syncCoreChannelTooLongTops(difference))
+                        host.askChannelResets(channelIds, tops: syncCoreChannelTooLongTops(difference, stored: storedTops.with { $0 }))
                     }
                 }
                 host.feed(.committed(token: token, result: result))
@@ -438,7 +461,7 @@ extension AccountStateManager.Impl {
 
     /// `replayPrebuilt`: `runReplayPrebuilt`'s replay; the caller's completion runs after the answer is fed,
     /// whatever the replay came to.
-    func syncCoreReplayPrebuilt(_ host: SyncCoreHost, token: SyncCoreToken, box: SyncCorePrebuiltBox) {
+    func syncCoreReplayPrebuilt(_ host: any SyncCoreHosting, token: SyncCoreToken, box: SyncCorePrebuiltBox) {
         let finalState = box.finalState
         if !finalState.state.preCachedResources.isEmpty {
             for (resource, data) in finalState.state.preCachedResources {
@@ -467,7 +490,7 @@ extension AccountStateManager.Impl {
 
     /// `waitBeforeReset n`: `AccountStateManager.consecutiveResetDelay(n)`, held where the old path holds its delayed
     /// reset (`accountResetDisposable`, disposed only in `deinit`); no wait for the first reset in a row.
-    func syncCoreWaitBeforeReset(_ host: SyncCoreHost, token: SyncCoreToken, n: UInt64) {
+    func syncCoreWaitBeforeReset(_ host: any SyncCoreHosting, token: SyncCoreToken, n: UInt64) {
         let count = Int(clamping: n)
         host.resetCount = count
         let resetDelay = AccountStateManager.consecutiveResetDelay(count)
@@ -485,7 +508,7 @@ extension AccountStateManager.Impl {
     /// `resetAccount pts`: `_internal_resetAccountState`, held in `accountResetDisposable`, never lowering a stored pts
     /// another writer moved past `pts` (D-e); then the stored state is read for the machine's projection, and each
     /// channel the reset's write moved is the channel machine's `storeChanged` (M3's follow-up 4): it polls from there.
-    func syncCoreResetAccount(_ host: SyncCoreHost, token: SyncCoreToken, pts: UInt64) {
+    func syncCoreResetAccount(_ host: any SyncCoreHosting, token: SyncCoreToken, pts: UInt64) {
         let replyPts = syncCoreValue(pts)
         Logger.shared.log("State", "SyncCoreHost: reset \(host.resetCount) to pts \(replyPts)")
         self.syncCoreRunReset(host, token: token, pts: replyPts, keepsHigherStoredPts: true, installing: nil)
@@ -498,7 +521,7 @@ extension AccountStateManager.Impl {
     /// batch's page for this state is always held: the model proves its commit finds it (`first_commit_takes_its_batch`).
     /// Without it (a host bug) the reset fetches the page itself, as M8a's did: correct, but more round trips, so a debug
     /// build stops there.
-    func syncCoreFirstLaunchCommit(_ host: SyncCoreHost, token: SyncCoreToken, batch: SyncCoreToken, state: SyncCoreAccountState) {
+    func syncCoreFirstLaunchCommit(_ host: any SyncCoreHosting, token: SyncCoreToken, batch: SyncCoreToken, state: SyncCoreAccountState) {
         let installing = state.authorized
         let page = host.firstLaunchPages.removeValue(forKey: batch.n)
         var prefetched: (chats: FetchedChatList, fetchStartedAt: Double, pinnedWriteMark: Int64, folders: FirstLaunchFolders?)?
@@ -514,7 +537,7 @@ extension AccountStateManager.Impl {
 
     /// The reset's run on the core path, both kinds: the write, then the stored state read for the machine's projection,
     /// and each channel the write moved as the channel machine's `storeChanged`.
-    private func syncCoreRunReset(_ host: SyncCoreHost, token: SyncCoreToken, pts replyPts: Int32, keepsHigherStoredPts: Bool, installing: AuthorizedAccountState.State?, prefetched: (chats: FetchedChatList, fetchStartedAt: Double, pinnedWriteMark: Int64, folders: FirstLaunchFolders?)? = nil) {
+    private func syncCoreRunReset(_ host: any SyncCoreHosting, token: SyncCoreToken, pts replyPts: Int32, keepsHigherStoredPts: Bool, installing: AuthorizedAccountState.State?, prefetched: (chats: FetchedChatList, fetchStartedAt: Double, pinnedWriteMark: Int64, folders: FirstLaunchFolders?)? = nil) {
         let postbox = self.postbox
         let queue = self.queue
         let moved = Atomic<Set<PeerId>>(value: Set())
@@ -570,7 +593,7 @@ extension AccountStateManager.Impl {
     }
 
     /// `dispatch`: `runDispatchEvents`, with the delivered incoming ids for the barriers.
-    func syncCoreDispatch(_ host: SyncCoreHost, token: SyncCoreToken, events: AccountFinalStateEvents) {
+    func syncCoreDispatch(_ host: any SyncCoreHosting, token: SyncCoreToken, events: AccountFinalStateEvents) {
         let completed: () -> Void = { [weak self, weak host] in
             guard let self else {
                 return
@@ -587,8 +610,9 @@ extension AccountStateManager.Impl {
 
     /// `endChain`: the resets the chain's slices started (each as its slice committed, `askChannelResets`) that still
     /// run take the chain's end, and the account waits for the channel machine's context to settle (`resetsSettled` →
-    /// `channelResetsEnded`); the events stay the machine's until then.
-    func syncCoreEndChain(_ host: SyncCoreHost, token: SyncCoreToken, events: AccountFinalStateEvents) {
+    /// `channelResetsEnded`); the machine delivers the chain's events at once all the same, since the context's carry
+    /// none of them.
+    func syncCoreEndChain(_ host: any SyncCoreHosting, token: SyncCoreToken, events: AccountFinalStateEvents) {
         let taken = host.chainEndTaken()
         let endPts = host.chainEndPts.map { "\($0)" } ?? "none"
         Logger.shared.log("State", "SyncCoreHost: chain ended, pts \(endPts), channel resets running \(taken)")
@@ -597,7 +621,7 @@ extension AccountStateManager.Impl {
     }
 
     /// `probe`: the barrier's `help.test` round trip (`runStateBarrier`); an error passes too.
-    func syncCoreProbe(_ host: SyncCoreHost, token: SyncCoreToken) {
+    func syncCoreProbe(_ host: any SyncCoreHosting, token: SyncCoreToken) {
         let signal = self.network.request(Api.functions.help.test())
         |> deliverOn(self.queue)
         host.inFlight(token).set(signal.start(error: { [weak host] _ in
@@ -633,7 +657,7 @@ extension AccountStateManager.Impl {
     /// whether a chat-list hole lies above the 20th (after a fresh login or an account reset the top is a hole).
     /// `thenChainEnded`: the chain's end, fed after the page (`endChain`), unless a newer chain started (by the host's
     /// count of chains).
-    func syncCorePriorityReadFirstPage(_ host: SyncCoreHost, thenChainEnded: Int? = nil) {
+    func syncCorePriorityReadFirstPage(_ host: any SyncCoreHosting, thenChainEnded: Int? = nil) {
         let queue = self.queue
         let _ = (self.postbox.transaction { transaction -> ([SyncCoreFirstPageEntry], Bool) in
             return syncCoreFirstPage(transaction)
@@ -645,7 +669,7 @@ extension AccountStateManager.Impl {
     }
 
     /// The foreground's read (decision 4): the stored state, for the machine's projection.
-    func syncCoreReadStoredState(_ host: SyncCoreHost) {
+    func syncCoreReadStoredState(_ host: any SyncCoreHosting) {
         let queue = self.queue
         let _ = (self.postbox.transaction { transaction -> AuthorizedAccountState.State? in
             return (transaction.getState() as? AuthorizedAccountState)?.state
@@ -670,10 +694,14 @@ struct SyncCoreFirstPageEntry: Equatable {
 struct SyncCoreChannelTop: Equatable {
     let id: Int32
     let date: Int32
+    /// The commit stored the message the update carried (layer 238's `last_message`): the store shows the channel at its
+    /// top, so it is no work of the first page's (`syncCoreRankedFirstPage`) and its reset waits for the release.
+    var stored: Bool = false
 }
 
-/// The tops the difference's `updateChannelTooLong`s carry, by channel id (one without flags.1 carries none).
-func syncCoreChannelTooLongTops(_ difference: Api.updates.Difference) -> [Int64: SyncCoreChannelTop] {
+/// The tops the difference's `updateChannelTooLong`s carry, by channel id (one without flags.1 carries none); `stored`:
+/// the channels whose carried message its commit stored (`AccountFinalState.storedChannelTops`), each at that message.
+func syncCoreChannelTooLongTops(_ difference: Api.updates.Difference, stored: [PeerId: MessageIndex] = [:]) -> [Int64: SyncCoreChannelTop] {
     let updates: [Api.Update]
     switch difference {
     case let .difference(data):
@@ -685,7 +713,12 @@ func syncCoreChannelTooLongTops(_ difference: Api.updates.Difference) -> [Int64:
     }
     var tops: [Int64: SyncCoreChannelTop] = [:]
     for update in updates {
-        if case let .updateChannelTooLong(data) = update, let id = data.lastMsgId, let date = data.lastMsgDate {
+        guard case let .updateChannelTooLong(data) = update else {
+            continue
+        }
+        if let index = stored[PeerId(namespace: Namespaces.Peer.CloudChannel, id: PeerId.Id._internalFromInt64Value(data.channelId))] {
+            tops[data.channelId] = SyncCoreChannelTop(id: index.id.id, date: index.timestamp, stored: true)
+        } else if let id = data.lastMsgId, let date = data.lastMsgDate {
             tops[data.channelId] = SyncCoreChannelTop(id: id, date: date)
         }
     }
@@ -697,7 +730,9 @@ func syncCoreChannelTooLongTops(_ difference: Api.updates.Difference) -> [Int64:
 /// index, so a pinned chat keeps its place), and the channels among the first `size` of that. The named channel's
 /// message is not stored until its reset, so its place is the server's word, kept in memory only. One whose update
 /// carried no top (an older server) is on the page whatever its place, as M7a's stopgap had every named channel (the
-/// owner, 2026-11-02: "For now we should play it safe").
+/// owner, 2026-11-02: "For now we should play it safe"). One whose update carried its message, which the commit stored
+/// (`SyncCoreChannelTop.stored`, layer 238), ranks but is none of the page's channels: the store shows it as the server
+/// has it, so `chatListCurrent` does not wait for its reset, which waits for the release like an off-page one's.
 func syncCoreRankedFirstPage(store: [SyncCoreFirstPageEntry], named: [UInt64], tops: [UInt64: SyncCoreChannelTop], size: Int = syncCoreFirstPageSize) -> [UInt64] {
     var ranked: [(peerId: PeerId, index: ChatListIndex)] = store.map { ($0.peerId, $0.index) }
     var unranked: [UInt64] = []
@@ -724,7 +759,7 @@ func syncCoreRankedFirstPage(store: [SyncCoreFirstPageEntry], named: [UInt64], t
     for id in unranked where !channels.contains(id) {
         channels.append(id)
     }
-    return channels
+    return channels.filter { tops[$0]?.stored != true }
 }
 
 /// The root list's top `size` entries (pinned chats first, then by index) with their indices, and whether a chat-list

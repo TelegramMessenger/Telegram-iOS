@@ -1,0 +1,285 @@
+0005: a recording's speech (the VAD's probabilities) before its pack and language are known: SpeechVad (silero_vad.onnx alone), Speech, Transcription::with_speech, which makes the flags with its pack's thresholds (TZF7's vad_on / vad_off); C: tinyasr_speech_new / tinyasr_speech_free / tinyasr_file_new_speech. A message runs the VAD beside its language ID. The same flags and words as a file's own VAD.
+
+diff -ruN a/include/tinyasr.h b/include/tinyasr.h
+--- a/include/tinyasr.h
++++ b/include/tinyasr.h
+@@ -16,6 +16,7 @@
+ typedef struct tinyasr_models tinyasr_models;
+ typedef struct tinyasr_session tinyasr_session;
+ typedef struct tinyasr_file tinyasr_file;
++typedef struct tinyasr_speech tinyasr_speech;
+ 
+ /* Version of the library (its API and the model files it reads): 8. Adds optional paragraph / line-break formatting
+  * via tinyasr_set_para (TPAR4 int4 model files). Reads Silero VAD v5 or v6 and TZF7 model files (which may set
+@@ -133,6 +134,17 @@
+ /* A recorded file (copied; langs and beam as for sessions): only the full-context pass, piece by piece. next returns the next piece's final
+  * words as a JSON array of {"text","start","end"} (seconds), or NULL at the end. NULL if m is NULL. */
+ tinyasr_file *tinyasr_file_new(const tinyasr_models *m, const float *pcm, size_t n, const char *langs, uint32_t beam);
++
++/* A recording's speech (n samples, 16 kHz, copied), made before its pack and language are known (a message: beside its
++ * language ID): Silero VAD's probabilities from vad (silero_vad.onnx's bytes; read here, not kept), its steps through
++ * parallel_for as tinyasr_set_parallel_for's (NULL: one thread). The file's pack makes its speech flags with its own
++ * thresholds (TZF7's vad_on / vad_off), the same flags as the pack's own VAD. NULL if the VAD doesn't load. */
++tinyasr_speech *tinyasr_speech_new(const uint8_t *vad, size_t vad_len, const float *pcm, size_t n,
++                                   tinyasr_parallel_for parallel_for, void *user, uint32_t threads);
++void tinyasr_speech_free(tinyasr_speech *s); /* speech no file took */
++/* As tinyasr_file_new, from the recording's speech (the VAD doesn't run again). Takes s (never free it after). NULL if
++ * m or s is NULL. */
++tinyasr_file *tinyasr_file_new_speech(const tinyasr_models *m, tinyasr_speech *s, const char *langs, uint32_t beam);
+ const char *tinyasr_file_lang(const tinyasr_file *f);
+ const char *tinyasr_file_next(tinyasr_file *f);
+ float tinyasr_file_progress(const tinyasr_file *f); /* 0..1; -1 for NULL */
+diff -ruN a/src/ffi.rs b/src/ffi.rs
+--- a/src/ffi.rs
++++ b/src/ffi.rs
+@@ -374,6 +374,65 @@
+     Box::into_raw(Box::new(CFile { m, f, out: Vec::new() }))
+ }
+ 
++/// A recording's speech, made before its pack and language are known (`tinyasr_speech_new`).
++pub struct CSpeech(crate::Speech);
++
++/// A recording's speech (n samples, 16 kHz, copied): the probabilities of silero_vad.onnx (`vad`, its bytes; read here,
++/// not kept), its steps through `f` as `tinyasr_set_parallel_for`'s (NULL: one thread); a file's pack makes its flags.
++/// NULL if the VAD doesn't load.
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn tinyasr_speech_new(vad: *const u8, vad_len: usize, pcm: *const f32, n: usize, f: Option<ParallelFor>, user: *mut core::ffi::c_void, threads: u32) -> *mut CSpeech {
++    // SAFETY: the caller passes a valid (pointer, length) pair for the VAD, and pcm null or pointing to n floats.
++    let Some(bytes) = (unsafe { bytes(vad, vad_len) }) else {
++        return core::ptr::null_mut();
++    };
++    let Ok(mut v) = crate::SpeechVad::load(bytes) else {
++        return core::ptr::null_mut();
++    };
++    #[cfg(feature = "std")]
++    if let Some(f) = f {
++        let user = User(user);
++        v.set_parallel_for(threads as usize, move |n, task: &(dyn Fn(usize) + Sync)| {
++            unsafe extern "C" fn tramp(ctx: *mut core::ffi::c_void, i: usize) {
++                // SAFETY: ctx is the `&task` below, alive until the host's parallel-for returns.
++                let task = unsafe { &*(ctx as *const &(dyn Fn(usize) + Sync)) };
++                task(i);
++            }
++            let ctx = &task as *const &(dyn Fn(usize) + Sync) as *mut core::ffi::c_void;
++            // SAFETY: the host's function, with its pointer; it returns only when every task has run.
++            unsafe { f(user.get(), n, tramp, ctx) };
++        });
++    }
++    #[cfg(not(feature = "std"))]
++    let _ = (&mut v, f, user, threads);
++    let x = unsafe { samples(pcm, n) };
++    Box::into_raw(Box::new(CSpeech(v.speech(x))))
++}
++
++/// Frees speech no file took.
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn tinyasr_speech_free(s: *mut CSpeech) {
++    if !s.is_null() {
++        // SAFETY: s came from tinyasr_speech_new.
++        drop(unsafe { Box::from_raw(s) });
++    }
++}
++
++/// As `tinyasr_file_new`, from a recording's speech (`tinyasr_speech_new` on the same samples): the VAD doesn't
++/// run again. Takes `s` (freed here; never free it after). NULL if m or s is NULL.
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn tinyasr_file_new_speech(m: *const Models, s: *mut CSpeech, lang_list: *const c_char, beam: u32) -> *mut CFile {
++    // SAFETY: s is null or came from tinyasr_speech_new, and is the caller's to give.
++    let speech = (!s.is_null()).then(|| unsafe { Box::from_raw(s) });
++    // SAFETY: m is null or came from tinyasr_load and outlives the file; lang is null or a C string.
++    let (Some(m), Some(speech)): (Option<&'static Models>, _) = (unsafe { m.as_ref() }, speech) else {
++        return core::ptr::null_mut();
++    };
++    let beam = if beam > 0 { beam as usize } else { crate::DEFAULT_BEAM };
++    let f = Transcription::with_speech(m, speech.0, &unsafe { langs(lang_list) }, beam);
++    Box::into_raw(Box::new(CFile { m, f, out: Vec::new() }))
++}
++
+ #[unsafe(no_mangle)]
+ pub unsafe extern "C" fn tinyasr_file_lang(f: *const CFile) -> *const c_char {
+     // SAFETY: f is null or came from tinyasr_file_new.
+diff -ruN a/src/file.rs b/src/file.rs
+--- a/src/file.rs
++++ b/src/file.rs
+@@ -80,33 +80,60 @@
+ /// A piece's tokens, the language picked and the frame map.
+ type Decoded = (Vec<Token>, Option<usize>, Vec<i64>);
+ 
+-impl<'m> Transcription<'m> {
+-    /// `audio`: 16 kHz. `langs`: as for [`crate::Session::new`] (with several, the recognizer picks for each piece).
+-    /// `beam`: beam width of the decoding ([`crate::DEFAULT_BEAM`]; 1: greedy, fastest).
+-    pub fn new(m: &'m Models, audio: &[f32], langs: &[&str], beam: usize) -> Transcription<'m> {
++/// A recording's audio (whole 40 ms frames) and the VAD's speech probability per 32 ms chunk (Silero): what a file
++/// starts from. [`Transcription::new`] makes it with the pack's VAD; [`crate::SpeechVad`] makes it before the pack and
++/// the language are known (a message: beside its language ID). The pack's thresholds (`vad_on` / `vad_off`, TZF7) make
++/// its speech flags ([`Speech::flags`]), so they are the same either way.
++pub struct Speech {
++    audio: Vec<f32>,
++    probs: Vec<f32>,
++}
++
++impl Speech {
++    /// `audio` (16 kHz) padded to whole frames, and `probs` of it (the VAD's probability per chunk).
++    pub(crate) fn of(audio: &[f32], probs: impl FnOnce(&[f32]) -> Vec<f32>) -> Speech {
+         let vad = crate::prof::start();
+         crate::prof::event(|| format!("vad ({:.1} s of audio)", audio.len() as f64 / SR as f64));
+         let mut a = audio.to_vec();
+         a.resize(a.len().div_ceil(FR as usize) * FR as usize, 0.0);
+-        // speech flags per 40 ms frame, from p > vad_on until p <= vad_off (as live): every chunk's probability at once,
+-        // as the chunks one by one give them
+-        let (vad_on, vad_off) = (m.asr.vad_on, m.asr.vad_off);
+-        let probs = m.with_threads(|| m.vad.probs(&a));
+-        let mut vf = Vec::with_capacity(a.len() / FR as usize);
++        // every chunk's probability at once, as the chunks one by one give them
++        let probs = probs(&a);
++        crate::prof::stop(crate::prof::VAD, vad);
++        crate::prof::aux(crate::prof::VAD, a.len() / 16);
++        crate::prof::event(|| "vad done".into());
++        Speech { audio: a, probs }
++    }
++
++    /// Speech flags per 40 ms frame, from p > `vad_on` until p <= `vad_off` (as live; the pack's thresholds).
++    pub(crate) fn flags(&self, vad_on: f32, vad_off: f32) -> Vec<bool> {
++        let mut vf = Vec::with_capacity(self.audio.len() / FR as usize);
+         let (mut on, mut done, mut k) = (false, 0, 0);
+-        for f in 0..a.len() / FR as usize {
++        for f in 0..self.audio.len() / FR as usize {
+             let end = (f + 1) * FR as usize;
+             while done + CHUNK <= end {
+-                let p = probs[k];
++                let p = self.probs[k];
+                 k += 1;
+                 on = p > vad_on || (on && p > vad_off);
+                 done += CHUNK;
+             }
+             vf.push(on);
+         }
+-        crate::prof::stop(crate::prof::VAD, vad);
+-        crate::prof::aux(crate::prof::VAD, a.len() / 16);
+-        crate::prof::event(|| "vad done".into());
++        vf
++    }
++}
++
++impl<'m> Transcription<'m> {
++    /// `audio`: 16 kHz. `langs`: as for [`crate::Session::new`] (with several, the recognizer picks for each piece).
++    /// `beam`: beam width of the decoding ([`crate::DEFAULT_BEAM`]; 1: greedy, fastest).
++    pub fn new(m: &'m Models, audio: &[f32], langs: &[&str], beam: usize) -> Transcription<'m> {
++        let speech = Speech::of(audio, |a| m.with_threads(|| m.vad.probs(a)));
++        Transcription::with_speech(m, speech, langs, beam)
++    }
++
++    /// As [`Transcription::new`], from the recording's [`Speech`] made already (the VAD doesn't run again).
++    pub fn with_speech(m: &'m Models, speech: Speech, langs: &[&str], beam: usize) -> Transcription<'m> {
++        let vf = speech.flags(m.asr.vad_on, m.asr.vad_off);
++        let a = speech.audio;
+         let langs = allowed(m, langs);
+         let legacy = legacy();
+         Transcription {
+@@ -587,6 +614,50 @@
+         let ws = [w("a", 20.0, 21.9), w("b", 22.9, 23.05), w("c", 23.35, 23.55), w("d", 24.05, 24.5)];
+         assert_eq!((cut(&ws, 0), cut(&ws, 1), cut(&ws, 2)), (560, 580, 595));
+         assert_eq!(seam(&ws, 625, 150, &LangInfo::new("en")), 595);
++    }
++
++    /// A recording's speech from the VAD alone (`SpeechVad`, before the pack and the language are known) has the pack's
++    /// own flags, on one thread or several, and a file from it writes the same words.
++    #[test]
++    fn speech_from_the_vad_alone_is_the_packs() {
++        let (Some(asr), Some(vad), Some(wav)) = (std::env::var_os("TINYASR_TEST_ASR"), std::env::var_os("TINYASR_TEST_VAD"), std::env::var_os("TINYASR_TEST_SPEECH")) else {
++            panic!("TINYASR_TEST_ASR, TINYASR_TEST_VAD, TINYASR_TEST_SPEECH: the pack, silero_vad.onnx and a WAV of speech");
++        };
++        let (asr, vad, wav) = (std::fs::read(asr).unwrap(), std::fs::read(vad).unwrap(), std::fs::read(wav).unwrap());
++        let m = Models::load(crate::Files { asr: &asr, vad: &vad }).unwrap();
++        let data = wav.windows(4).position(|w| w == b"data").expect("a WAV data chunk") + 8;
++        let a: Vec<f32> = wav[data..].chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0).collect();
++        let own = Transcription::new(&m, &a, &["en"], 2);
++        let alone = crate::SpeechVad::load(&vad).unwrap();
++        let mut threaded = crate::SpeechVad::load(&vad).unwrap();
++        threaded.set_parallel_for(3, |n, task: &(dyn Fn(usize) + Sync)| {
++            std::thread::scope(|s| {
++                for i in 0..n {
++                    s.spawn(move || task(i));
++                }
++            })
++        });
++        for speech in [alone.speech(&a), threaded.speech(&a)] {
++            let flags = speech.flags(m.asr.vad_on, m.asr.vad_off);
++            assert_eq!(flags, own.vf);
++            assert!(flags.iter().any(|v| *v) && flags.iter().any(|v| !*v), "speech and pauses");
++        }
++        let words = |f: Transcription| f.flatten().map(|w| (w.text, w.start.to_bits(), w.end.to_bits())).collect::<Vec<_>>();
++        let expected = words(own);
++        assert!(!expected.is_empty());
++        assert_eq!(words(Transcription::with_speech(&m, threaded.speech(&a), &["en"], 2)), expected);
++    }
++
++    /// Speech made before the pack is known keeps the VAD's probabilities: the pack's own thresholds (TZF7's `vad_on` /
++    /// `vad_off`, Arabic's 0.10 / 0.06) make its flags, from p > on until p <= off.
++    #[test]
++    fn speech_flags_follow_the_packs_thresholds() {
++        // 40 ms frames of 640 samples, 32 ms chunks of 512: a frame's flag is the state after its last chunk, and the
++        // frames end after 1, 2, 3, 5, 6 and 7 chunks
++        let probs = [0.2, 0.6, 0.4, 0.3, 0.08, 0.07, 0.0];
++        let speech = Speech { audio: vec![0.0; 6 * FR as usize], probs: probs.to_vec() };
++        assert_eq!(speech.flags(0.5, 0.35), [false, true, true, false, false, false]);
++        assert_eq!(speech.flags(0.10, 0.06), [true, true, true, true, true, false]);
+     }
+ 
+     #[test]
+diff -ruN a/src/lib.rs b/src/lib.rs
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -59,7 +59,7 @@
+ use alloc::string::String;
+ use alloc::vec::Vec;
+ 
+-pub use file::Transcription;
++pub use file::{Speech, Transcription};
+ pub use session::Session;
+ pub use vad::{Vad, VadState};
+ 
+@@ -214,6 +214,43 @@
+     /// without the head or for a turn too short to decode.
+     fn eou(&self, turn: &[f32], lang: usize) -> Option<f32> {
+         self.asr.full_head(turn, lang).1
++    }
++}
++
++/// Silero VAD on its own (silero_vad.onnx, no recognizer): a recording's [`Speech`] before its pack and language are
++/// known, e.g. beside a language ID, for [`Transcription::with_speech`], whose pack makes the same flags from it as its
++/// own VAD.
++pub struct SpeechVad {
++    vad: Vad,
++    #[cfg(feature = "std")]
++    exec: Option<alloc::sync::Arc<par::Exec>>,
++}
++
++impl SpeechVad {
++    pub fn load(vad: &[u8]) -> Result<SpeechVad, &'static str> {
++        Ok(SpeechVad {
++            vad: Vad::from_onnx(vad)?,
++            #[cfg(feature = "std")]
++            exec: None,
++        })
++    }
++
++    /// As [`Models::set_parallel_for`].
++    #[cfg(feature = "std")]
++    pub fn set_parallel_for(&mut self, threads: usize, f: impl Fn(usize, &(dyn Fn(usize) + Sync)) + Send + Sync + 'static) {
++        self.exec = (threads > 1).then(|| alloc::sync::Arc::new(par::Exec::Host(alloc::boxed::Box::new(f), threads)));
++    }
++
++    /// `audio`'s (16 kHz) speech probabilities.
++    pub fn speech(&self, audio: &[f32]) -> Speech {
++        Speech::of(audio, |a| {
++            #[cfg(feature = "std")]
++            let r = par::enter(self.exec.as_ref(), || self.vad.probs(a));
++            #[cfg(not(feature = "std"))]
++            let r = self.vad.probs(a);
++            pool::clear();
++            r
++        })
+     }
+ }
+ 

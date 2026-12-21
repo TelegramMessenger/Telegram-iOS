@@ -6,6 +6,34 @@ import EncryptionProvider
 
 private let keyUseCountThreshold: Int32 = 100
 
+/// What to do with the peer's `decryptedMessageActionRequestKey` received while our own request is out and unanswered
+/// (queued or sent, not yet accepted): concurrent re-keying (core.telegram.org/api/end-to-end/pfs, "Concurrent
+/// Re-Keying"). The instance with the larger `exchange_id`, compared as a signed 64-bit integer, survives; the smaller
+/// is abandoned without an explicit `decryptedMessageActionAbortKey`, and equal ids abandon both. The other side does
+/// the mirror image, as tdlib does (`SecretChatActor::on_inbound_action(decryptedMessageActionRequestKey &)`).
+///
+/// Until 2026-12-04 this client kept the smaller instance and sent an AbortKey for its own larger one. Against a client
+/// following the spec that stalled re-keying for good (each side kept its own request) or, with tdlib, ended the chat:
+/// tdlib takes an AbortKey for the request it has just accepted as a fatal error.
+enum SecretChatConcurrentRekeyResolution: Equatable {
+    /// Ours is larger: the received request is dropped and ours goes on. The peer accepts ours.
+    case keepOwn
+    /// Ours is smaller: ours is dropped and the received one is accepted. The peer drops ours.
+    case acceptReceived
+    /// The ids are equal (2^-64): both are dropped.
+    case abandonBoth
+}
+
+func secretChatConcurrentRekeyResolution(ownExchangeId: Int64, receivedExchangeId: Int64) -> SecretChatConcurrentRekeyResolution {
+    if ownExchangeId > receivedExchangeId {
+        return .keepOwn
+    } else if ownExchangeId < receivedExchangeId {
+        return .acceptReceived
+    } else {
+        return .abandonBoth
+    }
+}
+
 func secretChatInitiateRekeySessionIfNeeded(transaction: Transaction, peerId: PeerId, state: SecretChatState) -> SecretChatState {
     switch state.embeddedState {
         case let .sequenceBasedLayer(sequenceState):
@@ -107,30 +135,35 @@ func secretChatAdvanceRekeySessionIfNeeded(encryptionProvider: EncryptionProvide
                 assertionFailure()
             }
         case let .pfsRequestKey(rekeySessionId, gA):
-            var acceptSession = true
             if let rekeySession = sequenceState.rekeyState {
                 switch rekeySession.data {
                     case .requesting, .requested:
-                        if rekeySessionId < rekeySession.id {
-                            transaction.operationLogAddEntry(peerId: peerId, tag: OperationLogTags.SecretOutgoing, tagLocalIndex: .automatic, tagMergedIndex: .automatic, contents: SecretChatOutgoingOperation(contents: .pfsAbortSession(layer: sequenceState.layerNegotiationState.activeLayer, actionGloballyUniqueId: Int64.random(in: Int64.min ... Int64.max), rekeySessionId: rekeySession.id), mutable: true, delivered: false))
-                        } else {
-                            acceptSession = false
+                        // Both sides asked at once: the larger exchange_id goes on, with no AbortKey sent either way.
+                        // A request of ours still queued goes out ahead of anything sent from here on, so the peer sees
+                        // it and drops it in turn.
+                        switch secretChatConcurrentRekeyResolution(ownExchangeId: rekeySession.id, receivedExchangeId: rekeySessionId) {
+                            case .keepOwn:
+                                Logger.shared.log("SecretChat", "peerId \(peerId) concurrent rekey: keeping own session \(rekeySession.id), dropping received \(rekeySessionId)")
+                                return state
+                            case .abandonBoth:
+                                Logger.shared.log("SecretChat", "peerId \(peerId) concurrent rekey: equal session ids \(rekeySessionId), dropping both")
+                                return state.withUpdatedEmbeddedState(.sequenceBasedLayer(sequenceState.withUpdatedRekeyState(nil)))
+                            case .acceptReceived:
+                                Logger.shared.log("SecretChat", "peerId \(peerId) concurrent rekey: dropping own session \(rekeySession.id), accepting received \(rekeySessionId)")
                         }
                     case .accepting, .accepted:
                         break
                 }
             }
             
-            if acceptSession {
-                let bBytes = malloc(256)!
-                let _ = SecRandomCopyBytes(nil, 256, bBytes.assumingMemoryBound(to: UInt8.self))
-                let b = MemoryBuffer(memory: bBytes, capacity: 256, length: 256, freeWhenDone: true)
-                
-                let rekeySession = SecretChatRekeySessionState(id: rekeySessionId, data: .accepting)
-                
-                transaction.operationLogAddEntry(peerId: peerId, tag: OperationLogTags.SecretOutgoing, tagLocalIndex: .automatic, tagMergedIndex: .automatic, contents: SecretChatOutgoingOperation(contents: .pfsAcceptKey(layer: sequenceState.layerNegotiationState.activeLayer, actionGloballyUniqueId: Int64.random(in: Int64.min ... Int64.max), rekeySessionId: rekeySession.id, gA: gA, b: b), mutable: true, delivered: false))
-                return state.withUpdatedEmbeddedState(.sequenceBasedLayer(sequenceState.withUpdatedRekeyState(rekeySession)))
-            }
+            let bBytes = malloc(256)!
+            let _ = SecRandomCopyBytes(nil, 256, bBytes.assumingMemoryBound(to: UInt8.self))
+            let b = MemoryBuffer(memory: bBytes, capacity: 256, length: 256, freeWhenDone: true)
+            
+            let rekeySession = SecretChatRekeySessionState(id: rekeySessionId, data: .accepting)
+            
+            transaction.operationLogAddEntry(peerId: peerId, tag: OperationLogTags.SecretOutgoing, tagLocalIndex: .automatic, tagMergedIndex: .automatic, contents: SecretChatOutgoingOperation(contents: .pfsAcceptKey(layer: sequenceState.layerNegotiationState.activeLayer, actionGloballyUniqueId: Int64.random(in: Int64.min ... Int64.max), rekeySessionId: rekeySession.id, gA: gA, b: b), mutable: true, delivered: false))
+            return state.withUpdatedEmbeddedState(.sequenceBasedLayer(sequenceState.withUpdatedRekeyState(rekeySession)))
         }
     default:
         break

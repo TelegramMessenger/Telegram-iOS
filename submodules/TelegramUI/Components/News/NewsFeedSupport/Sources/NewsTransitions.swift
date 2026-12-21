@@ -18,6 +18,18 @@ public enum NewsCascade {
     }
 }
 
+/// The row whose cascade an expanded row's floating avatar joins: the one it sits on (its centre within the row), else
+/// the first of its run's rows. Every row of a run shares the avatar, which sits at the run's top or stuck at the
+/// header's edge over a later row; it is no part of any row, so without this it showed at once, before its post faded
+/// in (2026-12-07). `rows` are the run's rows in the cascade, in the list's order, in one coordinate space with
+/// `avatarMidY`.
+public func newsCascadeAvatarRow(avatarMidY: CGFloat, rows: [(index: Int, minY: CGFloat, maxY: CGFloat)]) -> Int? {
+    if let row = rows.first(where: { avatarMidY >= $0.minY && avatarMidY < $0.maxY }) {
+        return row.index
+    }
+    return rows.first?.index
+}
+
 /// A tab tap swaps the pages under a shutter in the list background colour (Feed2 FeedStore.swift:799-815).
 public enum NewsShutter {
     public static let fadeInDuration: Double = 0.14
@@ -50,6 +62,8 @@ public struct NewsReloadTracker: Equatable {
         case idle
         case requested
         case loading
+        /// Ended only by `settle` (then the next state that is not loading) or `expire`: the feed's loads say nothing.
+        case held
     }
 
     /// A reload gives the rows back after this long even if its load never ends: offline, the request is queued
@@ -75,6 +89,15 @@ public struct NewsReloadTracker: Equatable {
         return self.generation
     }
 
+    /// A reload whose load its owner reports (`settle`, `expire`): a fresh feed's, under which a refresh it did not send
+    /// (Reload Feed's, out offline) may land without ending it (the review of 2026-12-17: it showed the stored feed).
+    @discardableResult
+    public mutating func beginHeld() -> Int {
+        self.generation += 1
+        self.phase = .held
+        return self.generation
+    }
+
     /// Ends the reload begun with `token` if it is still running. Returns true when it ended it.
     public mutating func expire(token: Int) -> Bool {
         guard token == self.generation, self.phase != .idle else {
@@ -84,10 +107,20 @@ public struct NewsReloadTracker: Equatable {
         return true
     }
 
+    /// The load the reload began with `token` is over (a fresh feed's batch landed): the next state that is not loading
+    /// ends it, even when the state that showed it loading was never observed (a state taken only once its messages were
+    /// read; the review of 2026-12-16). A later reload's token does nothing.
+    public mutating func settle(token: Int) {
+        guard token == self.generation, self.phase == .requested || self.phase == .held else {
+            return
+        }
+        self.phase = .loading
+    }
+
     /// Feeds the feed's loading flag from a new state. Returns true when this state ends the reload.
     public mutating func observe(isLoading: Bool) -> Bool {
         switch self.phase {
-        case .idle:
+        case .idle, .held:
             return false
         case .requested:
             if isLoading {

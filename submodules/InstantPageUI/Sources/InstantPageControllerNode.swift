@@ -1401,10 +1401,10 @@ final class InstantPageControllerNode: ASDisplayNode, ASScrollViewDelegate {
                 } else {
                     updatedAttributes.append(attribute)
                 }
-            case let .Video(duration, size, flags, preloadSize, coverTime, videoCodec):
+            case let .Video(duration, size, flags, preloadSize, coverTime, videoCodec, displayMetadata):
                 hasSizeAttribute = true
                 if size != dimensions {
-                    updatedAttributes.append(.Video(duration: duration, size: dimensions, flags: flags, preloadSize: preloadSize, coverTime: coverTime, videoCodec: videoCodec))
+                    updatedAttributes.append(.Video(duration: duration, size: dimensions, flags: flags, preloadSize: preloadSize, coverTime: coverTime, videoCodec: videoCodec, displayMetadata: displayMetadata))
                     didUpdate = true
                 } else {
                     updatedAttributes.append(attribute)
@@ -1437,7 +1437,7 @@ final class InstantPageControllerNode: ASDisplayNode, ASScrollViewDelegate {
             if let strongSelf = self, let (webPage, _) = strongSelf.webPage, case let .image(image) = media.media {
                 strongSelf.present(strongSelf.context.sharedContext.makeShareScreen(context: strongSelf.context, params: ShareControllerParams(subject: .image(image.representations.map({ ImageRepresentationWithReference(representation: $0, reference: MediaResourceReference.media(media: .webPage(webPage: WebpageReference(webPage), media: image), resource: $0.resource)) })))), nil)
             }
-        })], catchTapsOutside: true)
+        })], catchTapsOutside: true, isDark: instantPageLinkContextMenuPresentationData(context: self.context, theme: self.theme).theme.overallDarkAppearance)
         self.present(controller, ContextMenuControllerPresentationArguments(sourceNodeAndRect: { [weak self] in
             if let strongSelf = self {
                 for (_, itemNode) in strongSelf.visibleItemsWithNodes {
@@ -1518,6 +1518,7 @@ final class InstantPageControllerNode: ASDisplayNode, ASScrollViewDelegate {
             
             let context = self.context
             let strings = self.strings
+            let isDark = instantPageLinkContextMenuPresentationData(context: context, theme: self.theme).theme.overallDarkAppearance
             let _ = (context.sharedContext.accountManager.sharedData(keys: [ApplicationSpecificSharedDataKeys.translationSettings])
             |> take(1)
             |> deliverOnMainQueue).start(next: { [weak self] sharedData in
@@ -1564,7 +1565,7 @@ final class InstantPageControllerNode: ASDisplayNode, ASScrollViewDelegate {
                     }))
                 }
                 
-                let controller = makeContextMenuController(actions: actions)
+                let controller = makeContextMenuController(actions: actions, isDark: isDark)
                 controller.dismissed = { [weak self] in
                     self?.updateTextSelectionRects([], text: nil)
                 }

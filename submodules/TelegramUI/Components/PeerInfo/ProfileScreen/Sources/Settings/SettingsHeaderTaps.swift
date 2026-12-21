@@ -43,7 +43,7 @@ extension SettingsScreen {
         guard !actions.isEmpty else {
             return
         }
-        let contextMenuController = makeContextMenuController(actions: actions)
+        let contextMenuController = makeContextMenuController(actions: actions, isDark: presentationData.theme.overallDarkAppearance)
         self.present(contextMenuController, in: .window(.root), with: ContextMenuControllerPresentationArguments(sourceViewAndRect: { [weak self, weak sourceView] in
             guard let self, let sourceView else {
                 return nil

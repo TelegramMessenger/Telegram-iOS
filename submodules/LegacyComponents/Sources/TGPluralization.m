@@ -13,7 +13,7 @@ TGPluralFormValue TGPluralForm(unsigned int lc, int n) {
         
         // set2
         case 0x6c76: // lv
-        if (n == 0) // n is 0
+        if (((n % 10) == 0) || (((n % 100) >= 11 && (n % 100) <= 19))) // n mod 10 is 0 or n mod 100 in 11..19
         return TGPluralFormZero;
         if (((n % 10) == 1) && ((n % 100) != 11)) // n mod 10 is 1 and n mod 100 is not 11
         return TGPluralFormOne;

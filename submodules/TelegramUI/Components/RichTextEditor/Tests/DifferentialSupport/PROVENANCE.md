@@ -6,7 +6,9 @@ at the site rather than only in the plan.
 
 ## Vendored verbatim — DO NOT EDIT, DO NOT REFORMAT, DO NOT FIX WARNINGS
 
-Source: `/Users/isaac/Documents/InputDec` (read-only; copied 2026-08-23, Task 9a).
+Source: `InputDec` (read-only; copied 2026-08-23, Task 9a).
+
+The inline-formatting fixture uses a generic simulator label in both copies in this snapshot. Its recorded checksum covers that change.
 
 | Vendored path | Origin | md5 |
 | --- | --- | --- |
@@ -19,7 +21,7 @@ Source: `/Users/isaac/Documents/InputDec` (read-only; copied 2026-08-23, Task 9a
 | `IDTextInputDifferentialRunner.m` | `Tests/TextInputDifferential/IDTextInputDifferentialRunner.m` | `18263950aefe118d86e6d56d14333975` |
 | `TextInputScenarios/ime-ios26.5-v1.json` | `TestFixtures/TextInputScenarios/…` | `364c5d26054f1afc42d0b241b1c1608f` |
 | `TextInputScenarios/autocorrection-ios26.5-v1.json` | `TestFixtures/TextInputScenarios/…` | `823c9115df101e67a41ced50e9deeb63` |
-| `TextInputScenarios/inline-formatting-ios26.5-v1.json` | `TestFixtures/TextInputScenarios/…` | `ef713738906b13233114387e1b1e1345` |
+| `TextInputScenarios/inline-formatting-ios26.5-v1.json` | `TestFixtures/TextInputScenarios/…` | `8d022a6badea557f6e1253e6e8a06954` |
 | `TextInputScenarios/inline-prediction-ios26.5-v1.json` | `TestFixtures/TextInputScenarios/…` | `aa0b7e7194b871ebec9d3b66aa5437f2` |
 
 **An edited vendored file is no longer an oracle.** The only property that makes this corpus worth

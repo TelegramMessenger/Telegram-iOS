@@ -81,6 +81,7 @@ func newsAdItem(ad: NewsFeedAd, environment: NewsFeedItemEnvironment, separatorF
                 actions.menu(.badge(view), ad)
             }
         },
+        typography: NewsFeedTypography(lists: presentationData),
         action: {
             actions?.open(ad)
         }

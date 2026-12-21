@@ -299,10 +299,16 @@ extension WalletContextImpl {
             || (error as? TonConnectFailure) == .handledElsewhere || (error as? TonConnectFailure) == .expired
     }
 
+    private static func isInsufficientBalance(_ error: Error) -> Bool {
+        if case .insufficientBalance = walletError(error) { return true }
+        return false
+    }
+
     private func presentTonConnectError(_ error: Error, requestId: String? = nil) {
         guard !self.isSilentTonConnectError(error) else { return }
         let failure: TonConnectFailure
         if let value = error as? TonConnectFailure { failure = value }
+        else if Self.isInsufficientBalance(error) { failure = .insufficientBalance }
         else { failure = .unavailable }
         self.tonConnectDiagnostic = TonConnectDiagnostic(id: UUID(), failure: failure, requestId: requestId)
         self.publishTonConnectState()
@@ -657,8 +663,21 @@ extension WalletContextImpl {
                 guard let manifest = session.manifest else { throw TonConnectFailure.invalidManifest }
                 let info = TonConnectManifestInfo(manifest)
                 switch active.request {
-                case let .sendTransaction(_, request):
-                    let preview = try await self.authorization.withSession(active.authorization) { try await self.runtime.previewTonConnect(request, wallet: wallet) }
+                case let .sendTransaction(requestId, request):
+                    let preview: SendPreview
+                    do {
+                        preview = try await self.authorization.withSession(active.authorization) { try await self.runtime.previewTonConnect(request, wallet: wallet) }
+                    } catch let error where Self.isInsufficientBalance(error) {
+                        // The engine refuses the preview when the amount (or amount plus fee) exceeds the balance, so there is
+                        // nothing to confirm: answer the dApp with the same error a failed send gives and say why.
+                        try self.checkTonConnect(active)
+                        active.validationError = TonConnectWireFailure(requestId: requestId, code: .unknown, message: "Insufficient balance")
+                        active.failure = .insufficientBalance
+                        _ = try await self.decideTonConnectRequest(id: active.id, approve: true, operationId: UUID(),
+                            showErrors: active.preparationIsUserInitiated)
+                        self.finishTonConnect(active)
+                        return
+                    }
                     active.content = .operation(Self.tonConnectOperation(id: active.id, manifest: info, preview: preview))
                 case let .signData(_, payload):
                     active.content = .signData(WalletContext.TonConnectSignDataRequest(id: active.id, applicationName: info.name,
@@ -841,7 +860,7 @@ extension WalletContextImpl {
             if active.journal?.phase == .received {
                 try await self.storeTonConnect(active, phase: .received, approved: approve)
             }
-            if approve, let request = active.request, request.consumesWalletSequenceNumber {
+            if approve, active.validationError == nil, let request = active.request, request.consumesWalletSequenceNumber {
                 guard case let .wallet(info) = self.currentState.phase else { throw WalletError.unavailable }
                 _ = try await self.waitForPreviousWalletTransfer(wallet: info, generation: self.activationGeneration,
                     operationId: operationId, expiresAt: Int32(clamping: request.validUntil ?? UInt64(max(0, self.tonConnectNow + 300))))

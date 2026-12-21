@@ -36,6 +36,10 @@ public protocol ChatListController: ViewController {
     
     func activateEdit()
     func openEmojiStatusSetup()
+    
+    /// Takes the highlight off the tapped row: for a tap that opened something other than a chat, which never calls
+    /// `NavigateToChatControllerParams.completion` (where the list clears it otherwise).
+    func clearRowHighlight()
 
     // What code outside the chat list reaches the screen for (the stack searches, the story upload, the chat side
     // list): every chat list screen offers it, so either one is found wherever the other is.

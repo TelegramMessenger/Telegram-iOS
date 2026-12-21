@@ -18,7 +18,7 @@ import ChatInputTextNode
 /// in its interior there is nothing to swallow and the rule breaks the link instead. Autocorrect
 /// inside a link hits it too (the space after the corrected word).
 ///
-/// **How it was seen.** K1, 2026-09-23, eighth roam: software keyboard (`axe touch` on key rects)
+/// **How it was seen.** Simulator A, 2026-09-23, eighth roam: software keyboard (`axe touch` on key rects)
 /// 2× ("teh ", "is "), lldb `insertText:` 2× (space, "!"). Legacy control on the keyboard 1×.
 ///
 /// **Suspected cause.** `attributesForTypedText(current:preceding:insertedText:)`

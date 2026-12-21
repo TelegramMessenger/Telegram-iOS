@@ -177,7 +177,7 @@ Current extensions are retained under `docs/superpowers/specs/`.
   keyframe shifts remain translation-only while both edges are open. With either edge finite, a
   shift becomes a durable trajectory-shape invalidation; pending invalidation outranks obsolete
   sampler/CA completion and rebakes once against the latest offset and bounds while preserving
-  analytic current position and velocity. Focused serial K2 verification passed 54/54 tests and the
+  analytic current position and velocity. Focused serial Simulator B verification passed 54/54 tests and the
   complete suite passed 480/480.
 
 - **2026-07-24 — delayed, deduplicated Demo auto-load responses** (`b851ffa`, `b0a634c`;

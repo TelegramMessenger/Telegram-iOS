@@ -1,5 +1,4 @@
 import Foundation
-import NaturalLanguage
 import UIKit
 import SwiftSignalKit
 import Display
@@ -14,8 +13,6 @@ import TooltipComponent
 import Markdown
 import PlainButtonComponent
 import TextFieldComponent
-
-private let languageRecognizer = NLLanguageRecognizer()
 
 enum LocalizedLanguageNameKind {
     case neutral
@@ -406,13 +403,8 @@ final class TextProcessingTranslateContentComponent: Component {
                     plainText = instantPageTranslationText(instantPage)
                 }
 
-                languageRecognizer.processString(plainText)
-                let hypotheses = languageRecognizer.languageHypotheses(withMaximum: 3)
-                languageRecognizer.reset()
-                        
-                let filteredLanguages = hypotheses.sorted(by: { $0.value > $1.value })
-                if let first = filteredLanguages.first {
-                    component.externalState.sourceLanguage = normalizeTranslationLanguage(first.key.rawValue)
+                if let best = translationLanguageHypotheses(text: plainText).best() {
+                    component.externalState.sourceLanguage = best.code
                 } else {
                     component.externalState.sourceLanguage = "en"
                 }

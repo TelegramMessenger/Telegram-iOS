@@ -49,6 +49,7 @@ swift_library(
         "//submodules/TelegramUI/Components/NavigationBarNode",
         "//submodules/TelegramUI/Components/AlertComponent",
         "//submodules/ComponentFlow",
+        "//submodules/DatabaseKey:DatabaseKey",
     ],
     visibility = [
         "//visibility:public",

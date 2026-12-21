@@ -8,7 +8,8 @@ import Display
 /// screen, and covers the panel's Cancel, trash and recording time. The circle then moves up and shrinks, as little as
 /// needed, to end `bottomSpacing` above the panel, centred on the band again; it keeps `topY` at least. The spacing
 /// keeps it clear of the flip and flash buttons that sit beside its lower corners, just above the panel. A circle
-/// that already ends above the panel keeps `frame`.
+/// that already ends above the panel keeps `frame`. A regular-width layout keeps its circle above the panel by the same
+/// rule, on the chat's pane (`videoMessageCameraRegularWidthPreviewFrame`).
 func videoMessageCameraPreviewFrameAbovePanel(frame: CGRect, bandMinX: CGFloat, bandMaxX: CGFloat, topY: CGFloat, panelTop: CGFloat, bottomSpacing: CGFloat = 20.0) -> CGRect {
     let maxY = panelTop - bottomSpacing
     if frame.maxY <= maxY {
@@ -50,11 +51,52 @@ func videoMessageCameraPhonePreviewFrame(size: CGSize, safeInsets: UIEdgeInsets,
     return previewFrame
 }
 
+/// The round preview's frame on a regular-width layout (an iPad, iPhone Duo unfolded in landscape), where the chat can
+/// sit in a pane beside the chat list (`chatPane`, the chat's node in the screen's coordinates). The circle is centred on
+/// that pane, kept to the band beside a side strip (at most 369pt, 12pt in from each side), vertically centred on the
+/// window in landscape and 20% down the space above the keyboard in portrait, then kept above the input panel, whose top
+/// is `panelTop`, as on the Duo's folded screen (`videoMessageCameraPreviewFrameAbovePanel`). It sat by the window's
+/// side in landscape, 44pt from the edge the front camera is at on iPads with it on the short edge (the left edge in
+/// landscape-right, over the chat list), and centred on the window's height whatever the keyboard, which covered its
+/// lower half (#379). Centring on the chat's pane gives up that nearness to the camera, on purpose: the circle belongs
+/// to the chat, and newer iPads have the camera on the long edge. A pane that is unknown or not on the window gives the
+/// window's band.
+func videoMessageCameraRegularWidthPreviewFrame(size: CGSize, chatPane: CGRect?, safeInsets: UIEdgeInsets, statusBarHeight: CGFloat?, isLandscape: Bool, inputHeight: CGFloat, panelTop: CGFloat) -> CGRect {
+    // iPhone Duo: the circle keeps to the band beside the side strip. Equal insets keep it on the full width.
+    let previewBandInsets: (left: CGFloat, right: CGFloat) = safeInsets.left != safeInsets.right ? (safeInsets.left, safeInsets.right) : (0.0, 0.0)
+    var bandMinX = previewBandInsets.left
+    var bandMaxX = size.width - previewBandInsets.right
+    if let chatPane, max(bandMinX, chatPane.minX) < min(bandMaxX, chatPane.maxX) {
+        bandMinX = max(bandMinX, chatPane.minX)
+        bandMaxX = min(bandMaxX, chatPane.maxX)
+    }
+    let bandWidth = bandMaxX - bandMinX
+    let previewSide = max(0.0, min(369.0, bandWidth - 24.0))
+    let previewY: CGFloat
+    if isLandscape {
+        previewY = floorToScreenPixels((size.height - previewSide) / 2.0)
+    } else {
+        previewY = max(statusBarHeight ?? 0.0 + 24.0, (size.height - inputHeight) * 0.2 - previewSide / 2.0)
+    }
+    let previewFrame = CGRect(origin: CGPoint(x: bandMinX + floorToScreenPixels((bandWidth - previewSide) / 2.0), y: previewY), size: CGSize(width: previewSide, height: previewSide))
+    return videoMessageCameraPreviewFrameAbovePanel(frame: previewFrame, bandMinX: bandMinX, bandMaxX: bandMaxX, topY: max(statusBarHeight ?? 0.0, safeInsets.top) + 12.0, panelTop: panelTop)
+}
+
+/// Whether the flash button shows beside the flip button: on a phone, hidden on a regular-width screen, meant for iPads.
+/// iPhone Duo's unfolded screen in landscape is regular-width too, but it is a phone with a flash, so the Duo shows it on
+/// every screen.
+func videoMessageCameraShowsFlashButton(deviceMetrics: DeviceMetrics, isRegularWidth: Bool) -> Bool {
+    if case .iPhoneDuo = deviceMetrics {
+        return true
+    }
+    return !isRegularWidth
+}
+
 /// Whether the flip and flash buttons keep to the chat's pane (`videoMessageCameraLeadingControlInset`) rather than the
 /// window's left edge: on iPhone Duo's regular-width layout (the unfolded screen in landscape), where the chat sits in a
 /// pane beside the chat list and the buttons at the window's edge were in the list's pane, out of sight (c/68104). Every
 /// other layout keeps the window's edge, as before: a compact one, the Duo's included, and an iPad's, whose split layout
-/// has the same shape but was never checked with this rule (#276 is about the Duo).
+/// has the same shape but was never checked with this rule (#276 is about the Duo; #379 moved only the iPad's circle).
 func videoMessageCameraLeadingButtonsKeepToChatPane(deviceMetrics: DeviceMetrics, isRegularWidth: Bool) -> Bool {
     if !isRegularWidth {
         return false
@@ -68,31 +110,34 @@ func videoMessageCameraLeadingButtonsKeepToChatPane(deviceMetrics: DeviceMetrics
 /// The left edge the flip and flash buttons keep to, each then `sideInset` in from it. Where they keep to the chat's
 /// pane (`videoMessageCameraLeadingButtonsKeepToChatPane`: iPhone Duo unfolded, in landscape) that is the pane's left
 /// edge (`chatPaneMinX`, in the screen's coordinates), clear of a side strip whose corner block reaches their rows
-/// `minY..maxY`. The round preview there sits by the window rather than the pane, and above a keyboard the buttons'
-/// rows can cross it (landscape-right puts it at the window's left): the buttons, `controlsWidth` wide from the edge,
-/// then start after `previewFrame` where they still fit in `containerWidth`, else stay at the pane's edge over it.
-/// Every other layout keeps the window's edge, as before.
+/// `minY..maxY`. Should `previewFrame` cross their rows there, the buttons, `controlsWidth` wide from the edge, start
+/// after it where they still fit in the band (`containerWidth` less the right side strip), else stay at the pane's edge
+/// over it. The circle centred on the pane (`videoMessageCameraRegularWidthPreviewFrame`) has as much room on its right
+/// as on its left, so where the buttons cross it they do not fit after it and stay at the pane's edge; measured against
+/// the window's width they went past it into the strip (above a bot keyboard). Every other layout keeps the window's
+/// edge, as before.
 func videoMessageCameraLeadingControlInset(deviceMetrics: DeviceMetrics, isRegularWidth: Bool, chatPaneMinX: CGFloat?, minY: CGFloat, maxY: CGFloat, containerWidth: CGFloat, containerHeight: CGFloat, safeInsets: UIEdgeInsets, reservedCorners: ContainerViewLayoutCorners, previewFrame: CGRect, controlsWidth: CGFloat) -> CGFloat {
     if !videoMessageCameraLeadingButtonsKeepToChatPane(deviceMetrics: deviceMetrics, isRegularWidth: isRegularWidth) {
         return 0.0
     }
     let stripInset = bandSideInsets(forBandFrom: minY, to: maxY, containerHeight: containerHeight, safeInsets: safeInsets, reservedCorners: reservedCorners).left
     let inset = max(0.0, chatPaneMinX ?? 0.0, stripInset)
+    let bandMaxX = containerWidth - max(0.0, safeInsets.right)
     let controlsFrame = CGRect(x: inset, y: minY, width: controlsWidth, height: maxY - minY)
-    if controlsFrame.intersects(previewFrame) && previewFrame.maxX + controlsWidth <= containerWidth {
+    if controlsFrame.intersects(previewFrame) && previewFrame.maxX + controlsWidth <= bandMaxX {
         return max(inset, previewFrame.maxX)
     }
     return inset
 }
 
-/// The left edge of the chat's pane (`chatView`, the chat's node) in `screenView`'s coordinates. The screen's view
-/// covers the window; on its first layout it is not in the window yet, and UIKit then converts through each view's
-/// root, which gives the same result.
-func videoMessageCameraChatPaneMinX(chatView: UIView?, screenView: UIView) -> CGFloat? {
+/// The chat's pane (`chatView`, the chat's node) in `screenView`'s coordinates. The screen's view covers the window; on
+/// its first layout it is not in the window yet, and UIKit then converts through each view's root, which gives the same
+/// result.
+func videoMessageCameraChatPaneFrame(chatView: UIView?, screenView: UIView) -> CGRect? {
     guard let chatView else {
         return nil
     }
-    return chatView.convert(chatView.bounds, to: screenView).minX
+    return chatView.convert(chatView.bounds, to: screenView)
 }
 
 /// The flip and flash buttons' frames: side by side, 11pt apart, from `leadingInset + sideInset`, their bottoms 8pt

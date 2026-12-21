@@ -4,9 +4,10 @@ import Display
 import ComponentFlow
 import MultilineTextComponent
 import TelegramPresentationData
+import NewsFeedSupport
 
 /// "Ad ⋮" after a sponsored post's name (the design of 2026-11-27): "Ad" and a vertical ellipsis in the accent colour on
-/// its tint, 32 × 14 pt, in both modes. A tap is the ad's menu (`NewsFeedPostComponent.adBadgeAction`); it takes its
+/// its tint, 32 × 14 pt at the default text size, in both modes; its title and height follow the line's text size. A tap is the ad's menu (`NewsFeedPostComponent.adBadgeAction`); it takes its
 /// own touches, so the row's tap leaves it.
 final class NewsAdBadgeView: HighlightTrackingButton {
     private let backgroundLayer = SimpleLayer()
@@ -46,9 +47,9 @@ final class NewsAdBadgeView: HighlightTrackingButton {
     }
 
     /// Lays the badge out and returns its size; the caller places it.
-    func update(title: String, theme: PresentationTheme) -> CGSize {
+    func update(title: String, theme: PresentationTheme, typography: NewsFeedTypography) -> CGSize {
         // Measured on the mockups at 402 pt: the title's glyphs 5 pt in, the dots' centre 6.5 pt before the end.
-        let height: CGFloat = 14.0
+        let height: CGFloat = typography.lineMeasure(14.0)
         let leftInset: CGFloat = 5.0
         let dotsSpacing: CGFloat = 5.0
         let dotDiameter: CGFloat = 5.0 / 3.0
@@ -58,7 +59,7 @@ final class NewsAdBadgeView: HighlightTrackingButton {
 
         let titleSize = self.title.update(
             transition: .immediate,
-            component: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: title, font: Font.regular(11.0), textColor: color)))),
+            component: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: title, font: Font.regular(typography.fontSize(11.0)), textColor: color)))),
             environment: {},
             containerSize: CGSize(width: 100.0, height: height)
         )

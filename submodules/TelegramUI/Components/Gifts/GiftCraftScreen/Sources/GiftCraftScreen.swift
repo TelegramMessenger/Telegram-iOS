@@ -32,6 +32,7 @@ import TextFormat
 import GlassBackgroundComponent
 import ConfettiEffect
 import TelegramNotices
+import UndoUI
 
 private final class CraftGiftPageContent: Component {
     typealias EnvironmentType = ViewControllerComponentContainer.Environment
@@ -60,6 +61,7 @@ private final class CraftGiftPageContent: Component {
     let colors: (UIColor, UIColor, UIColor, UIColor, UIColor)
     let gift: StarGift.UniqueGift
     let selectedGiftIds: [Int32: Int64]
+    let pendingGiftIds: Set<Int64>
     let displayState: DisplayState
     let displayInfo: Bool
     let result: CraftTableComponent.Result?
@@ -78,6 +80,7 @@ private final class CraftGiftPageContent: Component {
         colors: (UIColor, UIColor, UIColor, UIColor, UIColor),
         gift: StarGift.UniqueGift,
         selectedGiftIds: [Int32: Int64],
+        pendingGiftIds: Set<Int64>,
         displayState: DisplayState,
         displayInfo: Bool,
         result: CraftTableComponent.Result?,
@@ -95,6 +98,7 @@ private final class CraftGiftPageContent: Component {
         self.colors = colors
         self.gift = gift
         self.selectedGiftIds = selectedGiftIds
+        self.pendingGiftIds = pendingGiftIds
         self.displayState = displayState
         self.displayInfo = displayInfo
         self.result = result
@@ -118,6 +122,9 @@ private final class CraftGiftPageContent: Component {
             return false
         }
         if lhs.selectedGiftIds != rhs.selectedGiftIds {
+            return false
+        }
+        if lhs.pendingGiftIds != rhs.pendingGiftIds {
             return false
         }
         if lhs.displayState != rhs.displayState {
@@ -1154,13 +1161,28 @@ private final class CraftGiftPageContent: Component {
                     CraftTableComponent(
                         context: component.context,
                         gifts: selectedGifts,
+                        pendingGiftIds: component.pendingGiftIds,
                         buttonColor: component.colors.3,
                         isCrafting: isCrafting,
                         result: component.result,
                         // The slots centre in the band beside a side strip (iPhone Duo), like the texts and the dial.
                         centerOffsetX: bandCenterX - availableSize.width / 2.0,
                         select: { [weak self] index in
-                            guard let self, let component = self.component, let environment = self.environment, let genericGift = self.starGiftsMap[component.gift.giftId], let resaleContext = component.resaleContext() else {
+                            guard let self, let component = self.component, let environment = self.environment else {
+                                return
+                            }
+                            if let giftId = component.selectedGiftIds[index], component.pendingGiftIds.contains(giftId) {
+                                // Still on its way to My Gifts: a toast above the sheet instead of the picker.
+                                HapticFeedback().impact(.light)
+                                guard let controller = environment.controller() else {
+                                    return
+                                }
+                                // Above the sheet (this page's top is the sheet's), as wide as the craft button.
+                                let sheetFrame = self.convert(self.bounds, to: controller.view)
+                                presentCraftPurchaseToast(context: component.context, controller: controller, title: nil, text: environment.strings.Gift_Craft_PurchaseInProgress, anchor: sheetFrame, sideInset: ResizableSheetComponent<ViewControllerComponentContainer.Environment>.bottomItemSideInset(inputHeight: 0.0))
+                                return
+                            }
+                            guard let genericGift = self.starGiftsMap[component.gift.giftId], let resaleContext = component.resaleContext() else {
                                 return
                             }
                             
@@ -1447,6 +1469,40 @@ private final class CraftGiftPageContent: Component {
     }
 }
 
+private final class CraftPurchaseToastHolder {
+    static weak var current: UndoOverlayController?
+}
+
+/// The toast for a gift bought for this craft that is still on its way to My Gifts, `craftPurchaseToastSpacing` above
+/// `anchor` (in the controller's view: the craft button, or the sheet) and `sideInset` from the sides; a newer toast
+/// replaces the one on screen.
+private func presentCraftPurchaseToast(context: AccountContext, controller: ViewController?, title: String?, text: String, anchor: CGRect, sideInset: CGFloat) {
+    guard let controller, let layout = controller.currentlyAppliedLayout else {
+        return
+    }
+    // The overlay puts its panel's bottom at `height - insets.bottom - bottomInset - sideInset`, in the layout it is
+    // presented in (`.current`: this controller's).
+    let panelMaxY = anchor.minY - craftPurchaseToastSpacing
+    let bottomInset = max(0.0, layout.size.height - layout.insets(options: [.input]).bottom - sideInset - panelMaxY)
+    CraftPurchaseToastHolder.current?.dismiss()
+    let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+    let toast = UndoOverlayController(
+        presentationData: presentationData,
+        content: .universal(animation: "anim_clock", scale: 0.058, colors: [:], title: title, text: text, customUndoText: nil, timeout: nil),
+        elevatedLayout: false,
+        position: .bottom,
+        appearance: UndoOverlayController.Appearance(sideInset: sideInset, bottomInset: bottomInset),
+        action: { _ in return true }
+    )
+    CraftPurchaseToastHolder.current = toast
+    controller.present(toast, in: .current)
+}
+
+/// The gap between a purchase toast and what it sits above.
+private let craftPurchaseToastSpacing: CGFloat = 12.0
+/// The craft button's height (`ResizableSheetComponent`'s bottom item is laid out for 52).
+private let craftButtonHeight: CGFloat = 52.0
+
 private final class SheetContainerComponent: CombinedComponent {
     typealias EnvironmentType = ViewControllerComponentContainer.Environment
     
@@ -1484,6 +1540,13 @@ private final class SheetContainerComponent: CombinedComponent {
         var displayFailure = false
         var result: CraftTableComponent.Result?
         var selectedGiftIds: [Int32: Int64] = [:]
+        /// Gifts in the slots bought for this craft that are still on their way to My Gifts.
+        var pendingGiftIds = Set<Int64>()
+        /// Shows the confetti over the screen, for a pending gift that reached My Gifts; set by the body.
+        var presentConfetti: (() -> Void)?
+        private var purchaseDisposables: [Int64: Disposable] = [:]
+        private var readyPurchasesDisposable: Disposable?
+        private let craftContext: CraftGiftsContext
         
         let starsTopUpOptionsPromise = Promise<[StarsTopUpOption]?>(nil)
                 
@@ -1492,7 +1555,7 @@ private final class SheetContainerComponent: CombinedComponent {
             if let current = self._resaleContext {
                 return current
             } else {
-                let resaleContext = ResaleGiftsContext(account: self.context.account, giftId: self.giftId, forCrafting: true)
+                let resaleContext = ResaleGiftsContext(account: self.context.account, source: .collection(giftId: self.giftId), forCrafting: true)
                 self._resaleContext = resaleContext
                 return resaleContext
             }
@@ -1500,12 +1563,31 @@ private final class SheetContainerComponent: CombinedComponent {
         
         let preloadDisposable = DisposableSet()
         
-        init(context: AccountContext, gift: StarGift.UniqueGift) {
+        init(context: AccountContext, craftContext: CraftGiftsContext, gift: StarGift.UniqueGift) {
             self.context = context
+            self.craftContext = craftContext
             self.giftId = gift.giftId
             self.selectedGiftIds[0] = gift.id
             
             super.init()
+            
+            self.observePurchase(gift: gift)
+            
+            // A gift bought for crafting that reaches My Gifts becomes craftable, whether or not it is in a slot (the
+            // screen may have been reopened while it was on its way).
+            var readySlugs = Set<String>()
+            self.readyPurchasesDisposable = (GiftCraftOnchainPurchaseManager.states(context: context)
+            |> deliverOnMainQueue).start(next: { [weak self] states in
+                guard let self else {
+                    return
+                }
+                let ready = Set(states.compactMap { $0.value == .ready ? $0.key : nil })
+                let newlyReady = ready.subtracting(readySlugs)
+                readySlugs = ready
+                if !newlyReady.isEmpty {
+                    self.craftContext.reload()
+                }
+            })
                         
             let _ = (ApplicationSpecificNotice.getGiftCraftingTips(accountManager: context.sharedContext.accountManager)
             |> deliverOnMainQueue).start(next: { [weak self] count in
@@ -1525,11 +1607,71 @@ private final class SheetContainerComponent: CombinedComponent {
         
         deinit {
             self.preloadDisposable.dispose()
+            self.readyPurchasesDisposable?.dispose()
+            for disposable in self.purchaseDisposables.values {
+                disposable.dispose()
+            }
+        }
+        
+        /// Follows a gift put into a slot that was bought for crafting (`GiftCraftOnchainPurchaseManager`): pending
+        /// while it moves to My Gifts, a normal slot once it is there, out of the slot if the move fails.
+        func observePurchase(gift: StarGift.UniqueGift) {
+            let giftId = gift.id
+            self.purchaseDisposables[giftId]?.dispose()
+            self.purchaseDisposables[giftId] = (GiftCraftOnchainPurchaseManager.state(context: self.context, slug: gift.slug)
+            |> deliverOnMainQueue).start(next: { [weak self] purchaseState in
+                guard let self else {
+                    return
+                }
+                switch purchaseState {
+                case .inProgress:
+                    if self.pendingGiftIds.insert(giftId).inserted {
+                        self.updated(transition: .spring(duration: 0.4))
+                    }
+                case .ready:
+                    // The craft context reloads for every gift that becomes ready (`readyPurchasesDisposable`).
+                    // Confetti only for one seen on its way here: a reopened screen also gets a gift ready a while ago.
+                    let wasPending = self.pendingGiftIds.contains(giftId)
+                    self.stopObservingPurchase(giftId: giftId)
+                    if wasPending {
+                        self.presentConfetti?()
+                    }
+                    self.updated(transition: .spring(duration: 0.4))
+                case .failed:
+                    self.stopObservingPurchase(giftId: giftId)
+                    for (index, id) in self.selectedGiftIds where id == giftId {
+                        self.selectedGiftIds[index] = nil
+                    }
+                    self.updated(transition: .spring(duration: 0.4))
+                case nil:
+                    // Not bought for crafting (or long done): nothing to follow. After `.inProgress` it means the
+                    // purchase was confirmed but never sent (cancelled at the wallet's prompt, or failed): the gift
+                    // was not bought and leaves its slot.
+                    let wasPending = self.pendingGiftIds.contains(giftId)
+                    self.stopObservingPurchase(giftId: giftId)
+                    if wasPending {
+                        for (index, id) in self.selectedGiftIds where id == giftId {
+                            self.selectedGiftIds[index] = nil
+                        }
+                        self.updated(transition: .spring(duration: 0.4))
+                    }
+                }
+            })
+        }
+        
+        func stopObservingPurchase(giftId: Int64) {
+            self.purchaseDisposables.removeValue(forKey: giftId)?.dispose()
+            self.pendingGiftIds.remove(giftId)
+        }
+        
+        /// Whether a gift in the slots is still on its way to My Gifts.
+        var hasPendingSelectedGifts: Bool {
+            return self.selectedGiftIds.values.contains(where: { self.pendingGiftIds.contains($0) })
         }
     }
     
     func makeState() -> State {
-        return State(context: self.context, gift: self.gift)
+        return State(context: self.context, craftContext: self.craftContext, gift: self.gift)
     }
     
     static var body: Body {
@@ -1546,6 +1688,11 @@ private final class SheetContainerComponent: CombinedComponent {
             
             let strings = environment.strings
             let dateTimeFormat = environment.dateTimeFormat
+            // Where the craft button sits, for the toast above it.
+            let screenWidth = context.availableSize.width
+            let screenHeight = context.availableSize.height
+            let safeBottomInset = environment.safeInsets.bottom
+            let presentsFloatingPanels = environment.presentsFloatingPanels
             
             if externalState.displayFailure {
                 state.displayFailure = true
@@ -1553,6 +1700,11 @@ private final class SheetContainerComponent: CombinedComponent {
             }
             
             let controller = environment.controller
+            state.presentConfetti = {
+                if let navigationController = controller()?.navigationController {
+                    navigationController.view.addSubview(ConfettiView(frame: navigationController.view.bounds))
+                }
+            }
             
             let craftContext = context.component.craftContext
             
@@ -1709,6 +1861,8 @@ private final class SheetContainerComponent: CombinedComponent {
                     buttonAnimatedItems.append(AnimatedTextComponent.Item(id: AnyHashable(buttonAnimatedItems.count), content: .text(String(rawString[startIndex ..< rawString.endIndex]))))
                 }
 
+                // Dimmed while a gift bought for this craft is on its way: Craft only explains why it has to wait.
+                let buttonTextColor = state.hasPendingSelectedGifts ? environment.theme.list.itemCheckColors.foregroundColor.withMultipliedAlpha(0.5) : environment.theme.list.itemCheckColors.foregroundColor
                 buttonContent = AnyComponentWithIdentity(id: "craft", component: AnyComponent(
                     VStack([
                         AnyComponentWithIdentity(
@@ -1717,7 +1871,7 @@ private final class SheetContainerComponent: CombinedComponent {
                                 HStack([
                                     AnyComponentWithIdentity(
                                         id: AnyHashable("label"),
-                                        component: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: environment.strings.Gift_Craft_Craft(giftTitle).string, font: Font.semibold(17.0), textColor: environment.theme.list.itemCheckColors.foregroundColor))))
+                                        component: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: environment.strings.Gift_Craft_Craft(giftTitle).string, font: Font.semibold(17.0), textColor: buttonTextColor))))
                                     )
                                 ], spacing: 2.0)
                             )
@@ -1727,7 +1881,7 @@ private final class SheetContainerComponent: CombinedComponent {
                             component: AnyComponent(
                                 AnimatedTextComponent(
                                     font: Font.with(size: 13.0, weight: .medium, traits: .monospacedNumbers),
-                                    color: environment.theme.list.itemCheckColors.foregroundColor,
+                                    color: buttonTextColor,
                                     items: buttonAnimatedItems,
                                     noDelay: true
                                 )
@@ -1746,6 +1900,71 @@ private final class SheetContainerComponent: CombinedComponent {
                         
             let hideButtons = displayState == .crafting
             
+            // The craft request; the cube's result comes from its answer. A craft from the wallet sends it once its gifts
+            // have reached the profile.
+            let performCraft: ([StarGiftReference]) -> Void = { [weak state] references in
+                guard let state else {
+                    return
+                }
+                let _ = (craftContext.craft(references: references)
+                |> deliverOnMainQueue).start(next: { [weak state] result in
+                    guard let state else {
+                        return
+                    }
+                    state.isCrafting = true
+                    state.result = .gift(result)
+                    state.updated(transition: .spring(duration: 0.8))
+                    // The gifts are spent: they must not be offered for another craft before the reload lands.
+                    craftContext.removeGifts(references: references)
+                    
+                    if case let .unique(uniqueGift) = result.gift {
+                        for attribute in uniqueGift.attributes {
+                            switch attribute {
+                            case let .model(_, file, _, _):
+                                state.preloadDisposable.add(freeMediaFileResourceInteractiveFetched(account: component.context.account, userLocation: .other, fileReference: .standalone(media: file), resource: file.resource).start())
+                            case let .pattern(_, file, _):
+                                state.preloadDisposable.add(freeMediaFileResourceInteractiveFetched(account: component.context.account, userLocation: .other, fileReference: .standalone(media: file), resource: file.resource).start())
+                            default:
+                                break
+                            }
+                        }
+                    }
+                    
+                    Queue.mainQueue().after(1.0) {
+                        craftContext.reload()
+                    }
+                }, error: { error in
+                    switch error {
+                    case .craftFailed:
+                        state.isCrafting = true
+                        state.result = .fail
+                        state.updated(transition: .spring(duration: 0.8))
+                        // A failed craft spends the gifts too.
+                        craftContext.removeGifts(references: references)
+                        
+                        Queue.mainQueue().after(1.0) {
+                            craftContext.reload()
+                        }
+                    default:
+                        if let navigationController = controller()?.navigationController {
+                            var text: String = strings.Login_UnknownError
+                            switch error {
+                            case let .tooEarly(canCraftDate):
+                                let dateString = stringForFullDate(timestamp: canCraftDate, strings: strings, dateTimeFormat: dateTimeFormat)
+                                text = strings.Gift_Craft_Unavailable_Text(dateString).string
+                            case .unavailable:
+                                text = strings.Gift_Craft_Error_NotAvailable
+                            default:
+                                break
+                            }
+                            dismiss(true)
+                            let alertController = textAlertController(context: component.context, title: nil, text: text, actions: [TextAlertAction(type: .defaultAction, title: strings.Common_OK, action: {})])
+                            (navigationController.topViewController as? ViewController)?.present(alertController, in: .window(.root))
+                        }
+                    }
+                })
+            }
+
             let sheet = sheet.update(
                 component: ResizableSheetComponent<EnvironmentType>(
                     content: AnyComponent<EnvironmentType>(
@@ -1758,6 +1977,7 @@ private final class SheetContainerComponent: CombinedComponent {
                             colors: colors,
                             gift: component.gift,
                             selectedGiftIds: state.selectedGiftIds,
+                            pendingGiftIds: state.pendingGiftIds,
                             displayState: displayState,
                             displayInfo: state.displayInfo,
                             result: state.result,
@@ -1768,12 +1988,19 @@ private final class SheetContainerComponent: CombinedComponent {
                                 guard let state else {
                                     return
                                 }
+                                if let previousId = state.selectedGiftIds[index], previousId != gift.gift.id {
+                                    state.stopObservingPurchase(giftId: previousId)
+                                }
                                 state.selectedGiftIds[index] = gift.gift.id
+                                state.observePurchase(gift: gift.gift)
                                 state.updated(transition: .spring(duration: 0.4))
                             },
                             removeGift: { [weak state] index in
                                 guard let state else {
                                     return
+                                }
+                                if let previousId = state.selectedGiftIds[index] {
+                                    state.stopObservingPurchase(giftId: previousId)
                                 }
                                 state.selectedGiftIds[index] = nil
                                 state.updated(transition: .spring(duration: 0.4))
@@ -1853,8 +2080,75 @@ private final class SheetContainerComponent: CombinedComponent {
                                 } else if state.displayFailure {
                                     craftAnotherGift()
                                     dismiss(true)
+                                } else if state.hasPendingSelectedGifts {
+                                    // A gift bought for this craft is still moving to My Gifts: it cannot be crafted yet.
+                                    HapticFeedback().error()
+                                    // Above the craft button and as wide, where `ResizableSheetComponent` lays it out.
+                                    let buttonSideInset = ResizableSheetComponent<ViewControllerComponentContainer.Environment>.bottomItemSideInset(inputHeight: 0.0)
+                                    let buttonBottomInset = presentsFloatingPanels ? buttonSideInset : max(safeBottomInset, buttonSideInset)
+                                    let buttonFrame = CGRect(x: buttonSideInset, y: screenHeight - buttonBottomInset - craftButtonHeight, width: max(0.0, screenWidth - buttonSideInset * 2.0), height: craftButtonHeight)
+                                    presentCraftPurchaseToast(context: component.context, controller: controller(), title: strings.Gift_Craft_ConfirmingPurchase_Title, text: strings.Gift_Craft_ConfirmingPurchase_Text, anchor: buttonFrame, sideInset: buttonSideInset)
                                 } else {
+                                    var indices: [Int] = []
+                                    for index in state.selectedGiftIds.keys.sorted() {
+                                        indices.append(Int(index))
+                                    }
+                                    var references: [StarGiftReference] = []
+                                    var walletGifts: [StarGift.UniqueGift] = []
+                                    for index in indices {
+                                        if let giftId = state.selectedGiftIds[Int32(index)], let gift = externalState.giftsMap[giftId] {
+                                            references.append(gift.reference)
+                                            if isUniqueGiftOwnedByMyWallet(context: component.context, gift: gift.gift) {
+                                                walletGifts.append(gift.gift)
+                                            }
+                                        }
+                                    }
+                                    
                                     HapticFeedback().impact(.medium)
+                                    
+                                    if externalState.testFailOrSuccess == nil, !walletGifts.isEmpty {
+                                        // A gift held in the wallet is crafted from the profile: it is moved there first, and
+                                        // the craft request goes once it has arrived. The cube starts as soon as the move does
+                                        // and spins until the result is known.
+                                        moveWalletGiftsToProfileForCrafting(
+                                            context: component.context,
+                                            gifts: walletGifts,
+                                            getController: controller,
+                                            preparing: { [weak state] in
+                                                guard let state else {
+                                                    return
+                                                }
+                                                state.inProgress = true
+                                                state.updated(transition: .spring(duration: 0.3))
+                                            },
+                                            started: { [weak state] in
+                                                guard let state else {
+                                                    return
+                                                }
+                                                state.isCrafting = true
+                                                state.updated(transition: .spring(duration: 0.8))
+                                            },
+                                            cancelled: { [weak state] in
+                                                guard let state else {
+                                                    return
+                                                }
+                                                state.inProgress = false
+                                                state.updated(transition: .spring(duration: 0.3))
+                                            },
+                                            completion: { [weak state] success in
+                                                // Closed meanwhile: the gifts stay on the profile, uncrafted.
+                                                guard state != nil else {
+                                                    return
+                                                }
+                                                if success {
+                                                    performCraft(references)
+                                                } else {
+                                                    dismiss(true)
+                                                }
+                                            }
+                                        )
+                                        return
+                                    }
                                     
                                     state.inProgress = true
                                     state.updated(transition: .spring(duration: 0.3))
@@ -1872,73 +2166,7 @@ private final class SheetContainerComponent: CombinedComponent {
                                         return
                                     }
                                     
-                                    var indices: [Int] = []
-                                    for index in state.selectedGiftIds.keys.sorted() {
-                                        indices.append(Int(index))
-                                    }
-                                    var references: [StarGiftReference] = []
-                                    for index in indices {
-                                        if let giftId = state.selectedGiftIds[Int32(index)], let gift = externalState.giftsMap[giftId] {
-                                            references.append(gift.reference)
-                                        }
-                                    }
-                                    let _ = (craftContext.craft(references: references)
-                                    |> deliverOnMainQueue).start(next: { [weak state] result in
-                                        guard let state else {
-                                            return
-                                        }
-                                        state.isCrafting = true
-                                        state.result = .gift(result)
-                                        state.updated(transition: .spring(duration: 0.8))
-                                        // The gifts are spent: they must not be offered for another craft before the reload lands.
-                                        craftContext.removeGifts(references: references)
-                                        
-                                        if case let .unique(uniqueGift) = result.gift {
-                                            for attribute in uniqueGift.attributes {
-                                                switch attribute {
-                                                case let .model(_, file, _, _):
-                                                    state.preloadDisposable.add(freeMediaFileResourceInteractiveFetched(account: component.context.account, userLocation: .other, fileReference: .standalone(media: file), resource: file.resource).start())
-                                                case let .pattern(_, file, _):
-                                                    state.preloadDisposable.add(freeMediaFileResourceInteractiveFetched(account: component.context.account, userLocation: .other, fileReference: .standalone(media: file), resource: file.resource).start())
-                                                default:
-                                                    break
-                                                }
-                                            }
-                                        }
-                                        
-                                        Queue.mainQueue().after(1.0) {
-                                            craftContext.reload()
-                                        }
-                                    }, error: { error in
-                                        switch error {
-                                        case .craftFailed:
-                                            state.isCrafting = true
-                                            state.result = .fail
-                                            state.updated(transition: .spring(duration: 0.8))
-                                            // A failed craft spends the gifts too.
-                                            craftContext.removeGifts(references: references)
-                                            
-                                            Queue.mainQueue().after(1.0) {
-                                                craftContext.reload()
-                                            }
-                                        default:
-                                            if let navigationController = controller()?.navigationController {
-                                                var text: String = strings.Login_UnknownError
-                                                switch error {
-                                                case let .tooEarly(canCraftDate):
-                                                    let dateString = stringForFullDate(timestamp: canCraftDate, strings: strings, dateTimeFormat: dateTimeFormat)
-                                                    text = strings.Gift_Craft_Unavailable_Text(dateString).string
-                                                case .unavailable:
-                                                    text = strings.Gift_Craft_Error_NotAvailable
-                                                default:
-                                                    break
-                                                }
-                                                dismiss(true)
-                                                let alertController = textAlertController(context: component.context, title: nil, text: text, actions: [TextAlertAction(type: .defaultAction, title: strings.Common_OK, action: {})])
-                                                (navigationController.topViewController as? ViewController)?.present(alertController, in: .window(.root))
-                                            }
-                                        }
-                                    })
+                                    performCraft(references)
                                 }
                             }
                         )

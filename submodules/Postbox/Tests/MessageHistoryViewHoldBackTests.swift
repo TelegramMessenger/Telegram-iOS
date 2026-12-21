@@ -42,7 +42,7 @@ final class MessageHistoryViewHoldBackTests: XCTestCase {
     private func storeFilledHistory() {
         self.fixture.transaction { transaction in
             let _ = transaction.addMessages((1 ... 5).map(self.message), location: .Random)
-            transaction.removeHole(peerId: self.chat.id, threadId: nil, namespace: self.namespace, space: .everywhere, range: 1 ... (Int32.max - 1))
+            transaction.closeHistoryRange(peerId: self.chat.id, threadId: nil, namespace: self.namespace, space: .everywhere, range: 1 ... (Int32.max - 1))
         }
     }
 
@@ -60,7 +60,7 @@ final class MessageHistoryViewHoldBackTests: XCTestCase {
     private func fill(_ ids: [Int32], closing hole: ClosedRange<Int32>) {
         self.fixture.transaction { transaction in
             let _ = transaction.addMessages(ids.map(self.message), location: .Random)
-            transaction.removeHole(peerId: self.chat.id, threadId: nil, namespace: self.namespace, space: .everywhere, range: hole)
+            transaction.closeHistoryRange(peerId: self.chat.id, threadId: nil, namespace: self.namespace, space: .everywhere, range: hole)
         }
     }
 
@@ -179,7 +179,7 @@ final class MessageHistoryViewHoldBackTests: XCTestCase {
     func testAMessageStoredBelowWhatTheViewShowsOverAHoleAddedUnderItIsHeldBack() {
         self.fixture.transaction { transaction in
             let _ = transaction.addMessages([2, 4].map(self.message), location: .Random)
-            transaction.removeHole(peerId: self.chat.id, threadId: nil, namespace: self.namespace, space: .everywhere, range: 5 ... (Int32.max - 1))
+            transaction.closeHistoryRange(peerId: self.chat.id, threadId: nil, namespace: self.namespace, space: .everywhere, range: 5 ... (Int32.max - 1))
         }
         let recorder = self.observeBottom()
         XCTAssertEqual(self.ids(recorder.waitForValues(count: 1).last!.0), [])

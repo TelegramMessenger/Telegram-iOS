@@ -18,7 +18,7 @@ SPEC = importlib.util.spec_from_file_location(
 MODULE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(MODULE)
 
-UDID = "FA6F7462-AA97-42FE-9E57-8DA0593CE756"
+UDID = "00000000-0000-4000-8000-000000000011"
 STOCK_BUNDLE = "com.inputdec.stockoracle"
 CUSTOM_BUNDLE = "com.inputdec.demo"
 KEYBOARD_SERVICE = "user/501/com.apple.TextInput.kbd"

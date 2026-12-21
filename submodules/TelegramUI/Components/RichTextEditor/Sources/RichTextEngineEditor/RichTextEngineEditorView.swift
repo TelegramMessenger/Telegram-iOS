@@ -220,7 +220,7 @@ public final class RichTextEngineEditorView: UIView {
     /// cells and its chrome. Written by `syncTableFrames()`, read by `syncTableChrome()`, which used
     /// to derive its own: that was the same number until adjacent tables gained a run offset, and
     /// then the cells moved and the grid did not, which is a table drawn on top of the block above it
-    /// (K3, 2026-09-08).
+    /// (Simulator C, 2026-09-08).
     internal var tablePlacements: [BlockID: TablePlacement] = [:]
     /// Where each table's run is scrolled, as the HOST believes it — mirrored from the engine on
     /// every settled pass, and pushed back on the first pass after the table's cells were rebuilt.
@@ -509,7 +509,7 @@ public final class RichTextEngineEditorView: UIView {
             self?.textInteractionMayBegin(at: point, isTap: isTap) ?? true
         }
         // The document's scroll declines a touch on a table's resize knob, or a vertical knob drag
-        // is the scroll's and the knob's own pan is cancelled under it (K3, 2026-09-10). Knobs only:
+        // is the scroll's and the knob's own pan is cancelled under it (Simulator C, 2026-09-10). Knobs only:
         // `tableStructuralKnobContains` says why not the grips.
         engine.tgid_shouldBeginScrollPanHandler = { [weak self] point in
             !(self?.tableStructuralKnobContains(pointInEngine: point) ?? false)
@@ -856,7 +856,7 @@ public final class RichTextEngineEditorView: UIView {
 
     /// **The hint (and label) belong to the TEXT AREA, not to this container.** The element VoiceOver
     /// focuses — the one the AX runtime exposes as a text area — is the engine view inside, not this
-    /// wrapper, so a hint stored here was never spoken: K1's AX tree read `Group … help "Message"` over
+    /// wrapper, so a hint stored here was never spoken: Simulator A's AX tree read `Group … help "Message"` over
     /// `TextArea … help None`. The legacy composer puts the chat's "Message" placeholder on its
     /// `UITextView`, which is the text area; this is the same placement. Forwarded rather than copied,
     /// so there is one value and a host reading it back sees what the text area carries
@@ -888,7 +888,7 @@ public final class RichTextEngineEditorView: UIView {
     /// caret to the replaced span's end and measures — which lays the engine out — before the
     /// command that called it puts the caret where it belongs. What the command wanted is then
     /// drawn by UIKit's zero-delay timer, a run-loop iteration later, which is a painted frame with
-    /// the cursor in the wrong block (K3, 2026-09-15: a fresh detail block blinked its caret in the
+    /// the cursor in the wrong block (Simulator C, 2026-09-15: a fresh detail block blinked its caret in the
     /// body before jumping into the title — the clamp's landing, then the command's).
     ///
     /// **Only for a pass that draws a document change.** `-layoutManagedSubviews` is the resetting

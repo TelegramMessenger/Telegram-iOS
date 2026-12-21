@@ -4,7 +4,7 @@ import Display
 import GlassBackgroundComponent
 
 /// A fade stepped on the display link, for what UIKit does not animate well: a glass effect's tint, which an animated
-/// change shows at once at its start (the profile's bar and tabs on the look switch, measured on K2, 2026-11-13). `step`
+/// change shows at once at its start (the profile's bar and tabs on the look switch, measured on Simulator B, 2026-11-13). `step`
 /// gets the eased fraction every frame and 1 last.
 final class ProfileGlassFade {
     private var link: SharedDisplayLinkDriver.Link?

@@ -19,6 +19,7 @@ import MetalEngine
 import DeviceAccess
 import LibYuvBinding
 import TelegramUIPreferences
+import CallVideoFilter
 
 final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeProtocol, ASGestureRecognizerDelegate {
     private struct PanGestureState {
@@ -60,8 +61,36 @@ final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeP
     var willBeDismissedInteractively: (() -> Void)?
     var dismissedInteractively: (() -> Void)?
     var dismissAllTooltips: (() -> Void)?
-    var restoreUIForPictureInPicture: ((@escaping (Bool) -> Void) -> Void)?
     var conferenceAddParticipant: (() -> Void)?
+    
+    /// The call's Picture in Picture window, owned by `SharedAccountContext`: it is handed this screen's remote video
+    /// source, and its being open hides the screen's videos.
+    weak var pictureInPictureCoordinator: CallPictureInPictureCoordinator? {
+        didSet {
+            if self.pictureInPictureCoordinator !== oldValue {
+                self.pictureInPictureActiveDisposable?.dispose()
+                self.pictureInPictureActiveDisposable = nil
+                if let pictureInPictureCoordinator = self.pictureInPictureCoordinator {
+                    pictureInPictureCoordinator.updatePrivateCallRemoteVideo(self.remoteVideo)
+                    self.pictureInPictureActiveDisposable = (pictureInPictureCoordinator.isWindowActiveSignal
+                    |> deliverOnMainQueue).startStrict(next: { [weak self] isActive in
+                        guard let self else {
+                            return
+                        }
+                        self.callScreen.isPictureInPictureActive = isActive
+                    })
+                } else {
+                    self.callScreen.isPictureInPictureActive = false
+                }
+            }
+        }
+    }
+    private var pictureInPictureActiveDisposable: Disposable?
+    
+    /// The view the Picture in Picture window animates from and back to.
+    var pictureInPictureSourceView: UIView {
+        return self.callScreen
+    }
     
     private var emojiKey: (data: Data, resolvedKey: [String])?
     private var validLayout: (layout: ContainerViewLayout, navigationBarHeight: CGFloat)?
@@ -88,7 +117,6 @@ final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeP
     /// the output it was made for.
     private var loggedVideoAudioOutputDecision: (decision: CallVideoAudioOutputDecision, output: AudioSessionOutput)?
     
-    private var applicationInForegroundDisposable: Disposable?
     
     private var localVideo: AdaptedCallVideoSource?
     private var remoteVideo: AdaptedCallVideoSource?
@@ -102,7 +130,9 @@ final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeP
     private var videoDebugOverlay: CallVideoDebugOverlayView?
     private var videoDebugStatsLine: String?
     private var videoDebugStatsDisposable: Disposable?
+    private var videoFilterDisposable: Disposable?
     private var videoDebugOverlayArea: CGRect?
+    private var upscalerDebugControl: CallVideoUpscalerDebugControl?
 
     init(
         sharedContext: SharedAccountContext,
@@ -186,20 +216,12 @@ final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeP
                 return
             }
             self.back?()
-            self.callScreen.beginPictureInPictureIfPossible()
         }
         self.callScreen.closeAction = { [weak self] in
             guard let self else {
                 return
             }
             self.dismissedInteractively?()
-        }
-        self.callScreen.restoreUIForPictureInPicture = { [weak self] completion in
-            guard let self else {
-                completion(false)
-                return
-            }
-            self.restoreUIForPictureInPicture?(completion)
         }
         self.callScreen.conferenceAddParticipant = { [weak self] in
             guard let self else {
@@ -208,10 +230,10 @@ final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeP
             self.conferenceAddParticipant?()
         }
 
-        var enableVideoSharpening = false
-        if let data = call.context.currentAppConfiguration.with({ $0 }).data, let value = data["ios_call_video_sharpening"] as? Double {
-            enableVideoSharpening = value != 0.0
-        }
+        installCallVideoFilterLog()
+        let appConfigurationData = call.context.currentAppConfiguration.with({ $0 }).data
+        let isEnergySaving = !self.sharedContext.energyUsageSettings.fullTranslucency
+        let videoFilter = callVideoFilterSettings(appConfigurationData: appConfigurationData, experimental: self.sharedContext.immediateExperimentalUISettings, isEnergySaving: isEnergySaving)
         
         self.callScreenState = PrivateCallScreen.State(
             strings: presentationData.strings,
@@ -229,8 +251,22 @@ final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeP
             isRemoteBatteryLow: false,
             isEnergySavingEnabled: !self.sharedContext.energyUsageSettings.fullTranslucency,
             isConferencePossible: false,
-            enableVideoSharpening: enableVideoSharpening
+            videoFilter: videoFilter
         )
+        
+        // Debug Settings can change the filter during the call.
+        self.videoFilterDisposable = (callVideoFilterSettingsSignal(sharedContext: self.sharedContext, appConfigurationData: appConfigurationData, isEnergySaving: isEnergySaving)
+        |> deliverOnMainQueue).startStrict(next: { [weak self] videoFilter in
+            guard let self, var callScreenState = self.callScreenState else {
+                return
+            }
+            if callScreenState.videoFilter != videoFilter {
+                callScreenState.videoFilter = videoFilter
+                self.callScreenState = callScreenState
+                self.update(transition: .immediate)
+                self.updateVideoDebugOverlay()
+            }
+        })
         
         self.isMicrophoneMutedDisposable = (call.isMuted
         |> deliverOnMainQueue).startStrict(next: { [weak self] isMuted in
@@ -259,6 +295,15 @@ final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeP
         panRecognizer.delegate = self.wrappedGestureRecognizerDelegate
         self.view.addGestureRecognizer(panRecognizer)
 
+        if sharedContext.immediateExperimentalUISettings.callVideoDebugControls {
+            let upscalerDebugControl = CallVideoUpscalerDebugControl()
+            upscalerDebugControl.sharedContext = sharedContext
+            upscalerDebugControl.settings = { [weak self] in
+                return self?.callScreenState?.videoFilter ?? .off
+            }
+            self.upscalerDebugControl = upscalerDebugControl
+            self.containerView.addSubview(upscalerDebugControl)
+        }
         if sharedContext.immediateExperimentalUISettings.callVideoDebugControls, let callImpl = call as? PresentationCallImpl {
             let videoDebugOverlay = CallVideoDebugOverlayView()
             videoDebugOverlay.action = { [weak self] in
@@ -292,37 +337,6 @@ final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeP
                 }
             }
         })
-        
-        self.applicationInForegroundDisposable = (self.sharedContext.applicationBindings.applicationInForeground
-        |> filter { $0 }
-        |> deliverOnMainQueue).startStrict(next: { [weak self] _ in
-            guard let self else {
-                return
-            }
-            if self.callScreen.isPictureInPictureRequested {
-                Queue.mainQueue().after(0.5, { [weak self] in
-                    guard let self else {
-                        return
-                    }
-                    if self.callScreen.isPictureInPictureRequested && !self.callScreen.restoreFromPictureInPictureIfPossible() {
-                        Queue.mainQueue().after(0.2, { [weak self] in
-                            guard let self else {
-                                return
-                            }
-                            if self.callScreen.isPictureInPictureRequested && !self.callScreen.restoreFromPictureInPictureIfPossible() {
-                                Queue.mainQueue().after(0.3, { [weak self] in
-                                    guard let self else {
-                                        return
-                                    }
-                                    if self.callScreen.isPictureInPictureRequested && !self.callScreen.restoreFromPictureInPictureIfPossible() {
-                                    }
-                                })
-                            }
-                        })
-                    }
-                })
-            }
-        })
     }
     
     deinit {
@@ -335,15 +349,35 @@ final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeP
         self.audioLevelDisposable?.dispose()
         self.audioOutputCheckTimer?.invalidate()
         self.signalQualityTimer?.invalidate()
-        self.applicationInForegroundDisposable?.dispose()
+        self.pictureInPictureActiveDisposable?.dispose()
         self.videoDebugStatsDisposable?.dispose()
+        self.videoFilterDisposable?.dispose()
+    }
+
+    /// Under the video debug panel when there is one, else at its place.
+    private func layoutUpscalerDebugControl() {
+        guard let upscalerDebugControl = self.upscalerDebugControl, let area = self.videoDebugOverlayArea else {
+            return
+        }
+        var y = area.minY
+        if let videoDebugOverlay = self.videoDebugOverlay, !videoDebugOverlay.frame.isEmpty {
+            y = videoDebugOverlay.frame.maxY + 6.0
+        }
+        upscalerDebugControl.frame = CGRect(x: area.minX, y: y, width: area.width, height: CallVideoUpscalerDebugControl.height)
     }
 
     private func updateVideoDebugOverlay() {
+        defer {
+            self.layoutUpscalerDebugControl()
+        }
         guard let videoDebugOverlay = self.videoDebugOverlay, let callImpl = self.call as? PresentationCallImpl else {
             return
         }
-        videoDebugOverlay.update(overrides: callImpl.videoSendOverrides, statsLine: self.videoDebugStatsLine)
+        var statsLine = self.videoDebugStatsLine ?? ""
+        if let filterLine = self.callScreen.remoteVideoDebugLine {
+            statsLine += statsLine.isEmpty ? filterLine : "; \(filterLine)"
+        }
+        videoDebugOverlay.update(overrides: callImpl.videoSendOverrides, statsLine: statsLine)
         if let area = self.videoDebugOverlayArea {
             let height = videoDebugOverlay.layout(width: area.width)
             videoDebugOverlay.frame = CGRect(origin: area.origin, size: CGSize(width: area.width, height: height))
@@ -379,8 +413,101 @@ final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeP
                         return (kbps > 0 ? "\(kbps) kbps" : "Default (1200 kbps)", updated)
                     }
                     self?.presentVideoDebugChoices(title: "Max send bitrate", options: options, current: current)
+                }),
+                // Scaled down to fit (720p: 1280×720, either orientation), never up.
+                ActionSheetButtonItem(title: "Max resolution: \(current.maxResolution > 0 ? "\(current.maxResolution)p" : "camera's own")", color: .accent, action: { [weak self, weak actionSheet] in
+                    actionSheet?.dismissAnimated()
+                    let options: [(String, OngoingCallVideoSendOverrides)] = ([0, 1080, 720, 540, 360, 270, 180] as [Int32]).map { lines in
+                        var updated = current
+                        updated.maxResolution = lines
+                        return (lines > 0 ? "\(lines)p" : "Camera's own", updated)
+                    }
+                    self?.presentVideoDebugChoices(title: "Max send resolution", options: options, current: current)
                 })
             ]),
+            ActionSheetItemGroup(items: self.videoFilterDebugItems(dismiss: { [weak actionSheet] in
+                actionSheet?.dismissAnimated()
+            })),
+            ActionSheetItemGroup(items: [
+                ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak actionSheet] in
+                    actionSheet?.dismissAnimated()
+                })
+            ])
+        ])
+        self.present?(actionSheet)
+    }
+
+    // The received video's filter (Debug Settings' three call video rows), for both sides of the comparison on one phone.
+    private func videoFilterDebugItems(dismiss: @escaping () -> Void) -> [ActionSheetItem] {
+        let experimental = self.sharedContext.immediateExperimentalUISettings
+        func sharpeningTitle(_ value: Int32?) -> String {
+            switch value {
+            case .none:
+                return "Server"
+            case 0:
+                return "Off"
+            case 1:
+                return "Fixed"
+            case 2:
+                return "Adaptive"
+            default:
+                return "\(value ?? 0)"
+            }
+        }
+        func upscalerTitle(_ value: Bool?) -> String {
+            guard let value else {
+                return "Server"
+            }
+            return value ? "On" : "Off"
+        }
+        func strengthTitle(_ value: Float) -> String {
+            return "×\(value == value.rounded() ? String(Int(value)) : String(value))"
+        }
+        return [
+            ActionSheetTextItem(title: "The received video's filter"),
+            ActionSheetButtonItem(title: "Sharpening: \(sharpeningTitle(experimental.callVideoSharpeningOverride))", color: .accent, action: { [weak self] in
+                dismiss()
+                let options: [(String, Bool, (inout ExperimentalUISettings) -> Void)] = ([nil, 0, 1, 2] as [Int32?]).map { value in
+                    return (sharpeningTitle(value), value == experimental.callVideoSharpeningOverride, { $0.callVideoSharpeningOverride = value })
+                }
+                self?.presentVideoFilterDebugChoices(title: "Video sharpening", options: options)
+            }),
+            ActionSheetButtonItem(title: "Strength: \(strengthTitle(experimental.callVideoSharpeningStrength))", color: .accent, action: { [weak self] in
+                dismiss()
+                let options: [(String, Bool, (inout ExperimentalUISettings) -> Void)] = ([0.5, 1.0, 1.5, 2.0] as [Float]).map { value in
+                    return (strengthTitle(value), value == experimental.callVideoSharpeningStrength, { $0.callVideoSharpeningStrength = value })
+                }
+                self?.presentVideoFilterDebugChoices(title: "Sharpening strength (adaptive)", options: options)
+            }),
+            ActionSheetButtonItem(title: "Upscaler: \(upscalerTitle(experimental.callVideoSuperResolutionOverride))", color: .accent, action: { [weak self] in
+                dismiss()
+                let options: [(String, Bool, (inout ExperimentalUISettings) -> Void)] = ([nil, true, false] as [Bool?]).map { value in
+                    return (upscalerTitle(value), value == experimental.callVideoSuperResolutionOverride, { $0.callVideoSuperResolutionOverride = value })
+                }
+                self?.presentVideoFilterDebugChoices(title: "Video upscaler (adaptive, iOS 26 devices)", options: options)
+            })
+        ]
+    }
+    
+    private func presentVideoFilterDebugChoices(title: String, options: [(String, Bool, (inout ExperimentalUISettings) -> Void)]) {
+        let presentationData = self.presentationData
+        let actionSheet = ActionSheetController(presentationData: presentationData)
+        var items: [ActionSheetItem] = [ActionSheetTextItem(title: title)]
+        for (optionTitle, isCurrent, apply) in options {
+            items.append(ActionSheetButtonItem(title: isCurrent ? "✓ \(optionTitle)" : optionTitle, color: .accent, action: { [weak self, weak actionSheet] in
+                actionSheet?.dismissAnimated()
+                guard let self else {
+                    return
+                }
+                let _ = updateExperimentalUISettingsInteractively(accountManager: self.sharedContext.accountManager, { settings in
+                    var settings = settings
+                    apply(&settings)
+                    return settings
+                }).start()
+            }))
+        }
+        actionSheet.setItemGroups([
+            ActionSheetItemGroup(items: items),
             ActionSheetItemGroup(items: [
                 ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak actionSheet] in
                     actionSheet?.dismissAnimated()
@@ -683,6 +810,8 @@ final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeP
             }
         }
         
+        self.pictureInPictureCoordinator?.updatePrivateCallRemoteVideo(self.remoteVideo)
+        
         if var callScreenState = self.callScreenState {
             if callScreenState.remoteVideo == nil && self.remoteVideo != nil {
                 if let call = self.call as? PresentationCallImpl, let sharedAudioContext = call.sharedAudioContext, case .builtin = sharedAudioContext.currentAudioOutputValue {
@@ -840,8 +969,6 @@ final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeP
                 self.containerView.layer.allowsGroupOpacity = false
             })
         }
-        
-        let _ = self.callScreen.restoreFromPictureInPictureIfPossible()
     }
     
     func animateOut(completion: @escaping () -> Void) {
@@ -903,7 +1030,6 @@ final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeP
                     self.panGestureState = PanGestureState(offsetFraction: panGestureState.offsetFraction < 0.0 ? -1.0 : 1.0)
                     self.notifyDismissedInteractivelyOnPanGestureApply = true
                     self.willBeDismissedInteractively?()
-                    self.callScreen.beginPictureInPictureIfPossible()
                 }
                 
                 self.update(transition: .animated(duration: 0.4, curve: .spring))
@@ -977,12 +1103,17 @@ final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeP
                 fold = division
             }
             self.callScreen.sideColumnBackButtonFrame = layout.sideColumnNavigationButtonFrame
-            if let videoDebugOverlay = self.videoDebugOverlay {
+            if self.videoDebugOverlay != nil || self.upscalerDebugControl != nil {
                 // Under the screen's top row (back button, title), across the band.
                 let sideInset: CGFloat = 16.0
                 self.videoDebugOverlayArea = CGRect(x: callScreenInsets.left + sideInset, y: callScreenInsets.top + 52.0, width: layout.size.width - callScreenInsets.left - callScreenInsets.right - sideInset * 2.0, height: 0.0)
                 self.updateVideoDebugOverlay()
-                self.containerView.bringSubviewToFront(videoDebugOverlay)
+                if let videoDebugOverlay = self.videoDebugOverlay {
+                    self.containerView.bringSubviewToFront(videoDebugOverlay)
+                }
+                if let upscalerDebugControl = self.upscalerDebugControl {
+                    self.containerView.bringSubviewToFront(upscalerDebugControl)
+                }
             }
 self.callScreen.update(
                 size: layout.size,
@@ -1230,7 +1361,8 @@ final class AdaptedCallVideoSource: VideoSource {
                         rotationAngle: rotationAngle,
                         followsDeviceOrientation: followsDeviceOrientation,
                         mirrorDirection: mirrorDirection,
-                        sourceId: sourceId
+                        sourceId: sourceId,
+                        rtpTimestamp: videoFrameData.rtpTimestamp
                     )
                 case let .i420(i420Buffer):
                     guard let pixelBufferPoolState = pixelBufferPoolState.unsafeGet() else {
@@ -1287,7 +1419,8 @@ final class AdaptedCallVideoSource: VideoSource {
                         rotationAngle: rotationAngle,
                         followsDeviceOrientation: followsDeviceOrientation,
                         mirrorDirection: mirrorDirection,
-                        sourceId: sourceId
+                        sourceId: sourceId,
+                        rtpTimestamp: videoFrameData.rtpTimestamp
                     )
                 default:
                     return

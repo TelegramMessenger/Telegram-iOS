@@ -333,7 +333,7 @@ extension RichTextEngineEditorView {
                 // "nothing", however empty their own text is. `ContainerContents.isEmpty` is where
                 // that rule lives — reading text lengths here was a second and narrower answer, and
                 // a quote whose only child was an empty TABLE read as empty and never got its
-                // author line (K3, 2026-09-11). Its model-side twin, which decides the same thing
+                // author line (Simulator C, 2026-09-11). Its model-side twin, which decides the same thing
                 // on a document SET (settle never runs for one), is
                 // `EngineDocumentBridge.isEmptyBodyParagraph`.
                 //
@@ -368,7 +368,7 @@ extension RichTextEngineEditorView {
     /// block, because a code block's only primary role is its (empty) body and its language line is
     /// secondary. `unmakeContainer` then replaced the quote's whole span with one paragraph, so a
     /// Backspace at the start of a fresh quoted code block destroyed the code block AND the quote in
-    /// one keystroke (device, K3 2026-09-08). Every test of the container arm at depth gave the
+    /// one keystroke (device, Simulator C 2026-09-08). Every test of the container arm at depth gave the
     /// quote a NON-EMPTY sibling, which is exactly the shape that hid it.
     ///
     /// Superseded by `ContainerContents.isEmpty` (`+Ancestry.swift`), which asks the same question of

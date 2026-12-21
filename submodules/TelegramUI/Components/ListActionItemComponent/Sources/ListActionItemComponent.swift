@@ -466,13 +466,26 @@ public final class ListActionItemComponent: Component {
         }
         
         /// What activating the row does: the same call a tap on it makes. A switch row flips its switch through the
-        /// switch's own callback.
+        /// switch's own callback. A switch that does not flip on a touch (not interactive) but whose row has an action
+        /// runs that action, as a tap on the row does; without one nothing happens. A disabled switch never flips: its
+        /// row's action runs when there is one (a row that tells why it is off, Power Saving's), else nothing happens.
         override public func accessibilityActivate() -> Bool {
             guard let component = self.component else {
                 return false
             }
             if case let .toggle(toggle) = component.accessory {
-                if !toggle.isInteractive || !toggle.isEnabled {
+                if !toggle.isEnabled {
+                    if let action = component.action {
+                        action(self)
+                        return true
+                    }
+                    return false
+                }
+                if !toggle.isInteractive {
+                    if let action = component.action {
+                        action(self)
+                        return true
+                    }
                     return false
                 }
                 if let action = toggle.action {
@@ -552,7 +565,7 @@ public final class ListActionItemComponent: Component {
                         accessibility.value = defaults.value
                     }
                     traits = defaults.traits
-                    if !toggle.isInteractive || !toggle.isEnabled {
+                    if !toggle.isEnabled || (!toggle.isInteractive && component.action == nil) {
                         traits.formUnion(.notEnabled)
                     }
                 } else {

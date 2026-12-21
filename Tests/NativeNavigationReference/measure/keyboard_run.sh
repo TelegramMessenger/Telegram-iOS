@@ -5,7 +5,7 @@
 #   keyboard_run.sh push -textField 1 -probe 1 -focusAt 0 -- "axe touch -x 201 -y 358 --down --up --delay 0.05 --udid \$UDID"
 # REQUIRE_KB=1 relaunches (up to 4 times) until the probe has seen keyboardWillShow: the simulator sometimes comes up in
 # hardware-keyboard mode. Writes <OUT>/<name>.mp4 and <OUT>/<name>.probe.txt; read the probe with keyboard_table.py.
-U=${UDID:-E643A78E-DB62-4DA4-9F54-BD0836F434AF}
+U=${UDID:?Set a simulator UDID}
 OUT=${OUT:-.}
 NAME=$1; shift
 ARGS=()

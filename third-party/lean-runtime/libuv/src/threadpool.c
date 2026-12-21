@@ -59,6 +59,7 @@ static void worker(void* arg) {
   struct uv__queue* q;
   int is_slow_work;
 
+  uv_thread_setname("libuv-worker");
   uv_sem_post((uv_sem_t*) arg);
   arg = NULL;
 
@@ -193,11 +194,21 @@ void uv__threadpool_cleanup(void) {
 static void init_threads(void) {
   uv_thread_options_t config;
   unsigned int i;
+  size_t buflen;
+  char buf[16];
   const char* val;
+  int err;
+
   uv_sem_t sem;
 
   nthreads = ARRAY_SIZE(default_threads);
-  val = getenv("UV_THREADPOOL_SIZE");
+
+  buflen = ARRAY_SIZE(buf);
+  err = uv_os_getenv("UV_THREADPOOL_SIZE", buf, &buflen);
+  val = NULL;
+  if (err == 0)
+    val = buf;
+  
   if (val != NULL)
     nthreads = atoi(val);
   if (nthreads == 0)
@@ -356,7 +367,7 @@ static void uv__queue_done(struct uv__work* w, int err) {
   uv_work_t* req;
 
   req = container_of(w, uv_work_t, work_req);
-  uv__req_unregister(req->loop, req);
+  uv__req_unregister(req->loop);
 
   if (req->after_work_cb == NULL)
     return;
@@ -390,9 +401,17 @@ int uv_cancel(uv_req_t* req) {
   uv_loop_t* loop;
 
   switch (req->type) {
+  case UV_WRITE:
+    if (uv__is_closing(((uv_write_t*) req)->handle))
+      return UV_EBUSY;
+    return uv__write_cancel((uv_write_t*) req);
   case UV_FS:
     loop =  ((uv_fs_t*) req)->loop;
     wreq = &((uv_fs_t*) req)->work_req;
+#ifdef __linux__
+    if (wreq->done == NULL)
+      return uv__iou_cancel(loop, (uv_fs_t*) req);
+#endif
     break;
   case UV_GETADDRINFO:
     loop =  ((uv_getaddrinfo_t*) req)->loop;

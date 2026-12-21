@@ -41,8 +41,9 @@ func _internal_feedInterestCategories(account: Account) -> Signal<EngineInterest
     |> distinctUntilChanged
 }
 
-/// Replaces the selection: optimistically in the cache, then on the server; reverts on failure.
-func _internal_setFeedInterestCategories(account: Account, ids: [Int32]) -> Signal<Never, NoError> {
+/// Replaces the selection: optimistically in the cache, then on the server; reverts on failure, and fails then (the cache
+/// is back to the server's by the time it does).
+func _internal_setFeedInterestCategories(account: Account, ids: [Int32]) -> Signal<Never, EngineFeedSettingsError> {
 #if TELEGRAM_NEWS_FEED_API
     let entryId = feedInterestCategoriesEntryId()
     return account.postbox.transaction { transaction -> [Int32]? in
@@ -56,26 +57,31 @@ func _internal_setFeedInterestCategories(account: Account, ids: [Int32]) -> Sign
         }
         return previous
     }
-    |> mapToSignal { previous -> Signal<Never, NoError> in
+    |> castError(EngineFeedSettingsError.self)
+    |> mapToSignal { previous -> Signal<Never, EngineFeedSettingsError> in
         return account.network.request(Api.functions.feed.setInterestCategories(categoryIds: ids))
         |> ignoreValues
-        |> `catch` { error -> Signal<Never, NoError> in
+        |> `catch` { error -> Signal<Never, EngineFeedSettingsError> in
+            let restore: Signal<Never, NoError>
             if error.errorDescription == "CATEGORY_ID_INVALID" {
-                return _internal_refreshFeedInterestCategories(account: account)
-            }
-            guard let previous else {
-                return .complete()
-            }
-            return account.postbox.transaction { transaction -> Void in
-                guard var current = transaction.retrieveItemCacheEntry(id: entryId)?.get(EngineInterestCategories.self), current.selectedIds == ids else {
-                    return
+                restore = _internal_refreshFeedInterestCategories(account: account)
+            } else if let previous {
+                restore = account.postbox.transaction { transaction -> Void in
+                    guard var current = transaction.retrieveItemCacheEntry(id: entryId)?.get(EngineInterestCategories.self), current.selectedIds == ids else {
+                        return
+                    }
+                    current.selectedIds = previous
+                    if let entry = CodableEntry(current) {
+                        transaction.putItemCacheEntry(id: entryId, entry: entry)
+                    }
                 }
-                current.selectedIds = previous
-                if let entry = CodableEntry(current) {
-                    transaction.putItemCacheEntry(id: entryId, entry: entry)
-                }
+                |> ignoreValues
+            } else {
+                restore = .complete()
             }
-            |> ignoreValues
+            return restore
+            |> castError(EngineFeedSettingsError.self)
+            |> then(Signal<Never, EngineFeedSettingsError>.fail(.generic))
         }
     }
 #else

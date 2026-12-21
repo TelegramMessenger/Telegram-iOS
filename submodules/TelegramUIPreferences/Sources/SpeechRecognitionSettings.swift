@@ -22,18 +22,21 @@ public struct SpeechRecognitionSettings: Codable, Equatable {
     /// language not here gets the model's default (`TinyASRLanguageCodes.defaultCode`: "uz-Latn", "ar"; the guide of
     /// 2026-11-24, §3.2), in dictation and messages alike.
     public var variants: [String: String]
+    /// Live captions in the video player (off by default; the guide of 2026-11-24, §8.5).
+    public var videoCaptions: Bool
 
     public static var defaultSettings: SpeechRecognitionSettings {
         return SpeechRecognitionSettings(autoDetect: true, enabledLanguages: [])
     }
 
-    public init(autoDetect: Bool, enabledLanguages: [String], localTranscriptionPremium: Bool? = nil, localTranscriptionFree: Bool? = nil, liveText: Bool = true, variants: [String: String] = [:]) {
+    public init(autoDetect: Bool, enabledLanguages: [String], localTranscriptionPremium: Bool? = nil, localTranscriptionFree: Bool? = nil, liveText: Bool = true, variants: [String: String] = [:], videoCaptions: Bool = false) {
         self.autoDetect = autoDetect
         self.enabledLanguages = enabledLanguages
         self.localTranscriptionPremium = localTranscriptionPremium
         self.localTranscriptionFree = localTranscriptionFree
         self.liveText = liveText
         self.variants = variants
+        self.videoCaptions = videoCaptions
     }
 
     public init(from decoder: Decoder) throws {
@@ -56,6 +59,7 @@ public struct SpeechRecognitionSettings: Codable, Equatable {
             variants[language] = code
         }
         self.variants = variants
+        self.videoCaptions = try container.decodeIfPresent(Bool.self, forKey: "videoCaptions") ?? false
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -68,6 +72,7 @@ public struct SpeechRecognitionSettings: Codable, Equatable {
         let variants = self.variants.sorted(by: { $0.key < $1.key })
         try container.encode(variants.map(\.key), forKey: "variantLanguages")
         try container.encode(variants.map(\.value), forKey: "variantCodes")
+        try container.encode(self.videoCaptions, forKey: "videoCaptions")
     }
 
     /// Voice Message Transcription's row tapped (On Device or Cloud-based; the design of 2026-11-27): the value of the

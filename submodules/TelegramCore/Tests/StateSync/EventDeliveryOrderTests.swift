@@ -54,6 +54,49 @@ final class EventDeliveryOrderTests: StateSyncTestCase {
         XCTAssertEqual(self.isUpdating.values, [true, false, true, false])
     }
 
+    /// A difference with a new message that also names a channel too long: the message is notified exactly once, as
+    /// is the reset's top. The old path delivers the difference's events with the reset's context, at the cycle's end;
+    /// the core paths at the chain's end, before the reset answers (layer 238, 2026-12-08: a chain end the running
+    /// reset took dropped them there, and the message was never notified), the cycle still ending with the reset.
+    func testADifferenceThatNamesAChannelTooLongNotifiesItsMessages() {
+        let user = self.seedUserChat(200)
+        let channel = self.seedChannel(302, pts: 50, storedMessageId: 10)
+        self.fixture.seedAccount(state: self.state(pts: 100))
+        self.makeStateManager()
+        self.server.on(Name.getDifference, .result(StateSyncApi.difference(
+            newMessages: [self.incomingMessage(101, from: 200)],
+            otherUpdates: [StateSyncApi.updateChannelTooLong(channelId: 302, pts: 60)],
+            chats: [StateSyncApi.broadcastChannel(id: 302, title: "C302")],
+            users: [StateSyncApi.user(id: 200, firstName: "U200")],
+            state: StateSyncApi.state(pts: 101, qts: 5, date: self.baseDate + 3, seq: 10)
+        )))
+        self.server.on(Name.getPeerDialogs, .hold)
+        self.fixture.resetStateManager()
+        XCTAssertTrue(self.server.waitForRequest(Name.getPeerDialogs))
+        if StateSyncFixture.useLeanSyncCore {
+            self.waitForNotification(of: self.messageId(user, 101))
+            XCTAssertEqual(self.isUpdating.values, [true], "the cycle ended before the reset answered")
+        }
+
+        XCTAssertTrue(self.server.release(Name.getPeerDialogs, with: .result(StateSyncApi.peerDialogs(
+            dialogs: [StateSyncApi.dialog(peer: StateSyncApi.peerChannel(302), topMessage: 15, pts: 60)],
+            messages: [StateSyncApi.channelPost(id: 15, channelId: 302, date: self.baseDate + 3)],
+            chats: [StateSyncApi.broadcastChannel(id: 302, title: "C302")],
+            state: StateSyncApi.state(pts: 101, qts: 5, date: self.baseDate + 3, seq: 10)
+        ))))
+        self.isUpdating.wait { $0 == [true, false] }
+        self.waitForNotification(of: self.messageId(user, 101))
+        self.waitForNotification(of: self.messageId(channel, 15))
+        self.drainOperationQueue()
+
+        let notified = self.notifiedMessageIds().joined()
+        XCTAssertEqual(notified.filter { $0 == self.messageId(user, 101) }.count, 1, "notified: \(self.notifiedMessageIds())")
+        XCTAssertEqual(notified.filter { $0 == self.messageId(channel, 15) }.count, 1, "notified: \(self.notifiedMessageIds())")
+        XCTAssertEqual(self.fixture.accountState()?.state?.pts, 101)
+        XCTAssertEqual(self.fixture.channelState(channel)?.pts, 60)
+        XCTAssertEqual(self.isUpdating.values, [true, false])
+    }
+
     /// Q9's window. While an asynchronous channel reset (the context `addAsyncResetChannels` builds) is pending,
     /// two more polls run: `reset()` twice, so one runs while the other waits. The first names the same channel
     /// again, which the pending context already has (no second messages.getPeerDialogs); neither ends the

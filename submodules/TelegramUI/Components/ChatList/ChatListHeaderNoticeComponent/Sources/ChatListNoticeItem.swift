@@ -14,6 +14,9 @@ import TextNodeWithEntities
 import TextFormat
 import AvatarNode
 import GlobalControlPanelsContext
+import SimBindRules
+import SimBindingModel
+import SimBindingCore
 
 class ChatListNoticeItem: ListViewItem {
     var neighborDescriptor: AnyEquatable {
@@ -403,6 +406,16 @@ final class ChatListNoticeItemNode: ItemListRevealOptionsItemNode {
             case .accountFreeze:
                 titleString = NSAttributedString(string: item.strings.ChatList_FrozenAccount_Title, font: titleFont, textColor: item.theme.list.itemDestructiveColor)
                 textString = NSAttributedString(string: item.strings.ChatList_FrozenAccount_Text, font: smallTextFont, textColor: item.theme.rootController.navigationBar.secondaryTextColor)
+            case let .simBinding(notice):
+                let texts = SimBindingTexts(strings: item.strings)
+                switch notice {
+                case .prompt:
+                    titleString = NSAttributedString(string: texts.string(.noticePromptTitle), font: titleFont, textColor: item.theme.rootController.navigationBar.primaryTextColor)
+                    textString = NSAttributedString(string: texts.string(.noticePromptText), font: smallTextFont, textColor: item.theme.rootController.navigationBar.secondaryTextColor)
+                case let .limited(actionable):
+                    titleString = NSAttributedString(string: texts.string(.noticeLimitedTitle), font: titleFont, textColor: item.theme.list.itemDestructiveColor)
+                    textString = NSAttributedString(string: texts.string(actionable ? .noticeLimitedText : .noticeLimitedPassiveText), font: smallTextFont, textColor: item.theme.rootController.navigationBar.secondaryTextColor)
+                }
             case let .link(_, _, title, subtitle):
                 titleString = stringWithAppliedEntities(title.string, entities: title.entities, baseColor: item.theme.list.itemPrimaryTextColor, linkColor: item.theme.list.itemAccentColor, baseFont: titleFont, linkFont: titleFont, boldFont: titleBoldFont, italicFont: titleItalicFont, boldItalicFont: titleBoldItalicFont, fixedFont: titleFont, blockQuoteFont: titleFont, message: nil)
                 textString = stringWithAppliedEntities(subtitle.string, entities: subtitle.entities, baseColor: item.theme.list.itemPrimaryTextColor, linkColor: item.theme.list.itemAccentColor, baseFont: textFont, linkFont: textFont, boldFont: textBoldFont, italicFont: textItalicFont, boldItalicFont: textBoldItalicFont, fixedFont: textFont, blockQuoteFont: textFont, message: nil)
@@ -502,7 +515,7 @@ final class ChatListNoticeItemNode: ItemListRevealOptionsItemNode {
                     
                     let hasCloseButton: Bool
                     switch item.notice {
-                    case .xmasPremiumGift, .setupBirthday, .birthdayPremiumGift, .premiumGrace, .starsSubscriptionLowBalance, .setupPhoto, .link:
+                    case .xmasPremiumGift, .setupBirthday, .birthdayPremiumGift, .premiumGrace, .starsSubscriptionLowBalance, .setupPhoto, .link, .simBinding(.prompt):
                         hasCloseButton = true
                     default:
                         hasCloseButton = false

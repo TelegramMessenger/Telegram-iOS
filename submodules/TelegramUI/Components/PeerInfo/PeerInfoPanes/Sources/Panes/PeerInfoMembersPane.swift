@@ -18,13 +18,9 @@ import PeerInfoVisualMediaPaneNode
 import PeerInfoPaneNode
 import ContactsPeerItem
 import PeerInfoData
-
-private struct PeerMembersListTransaction {
-    let deletions: [ListViewDeleteItem]
-    let insertions: [ListViewInsertItem]
-    let updates: [ListViewUpdateItem]
-    let animated: Bool
-}
+import CoreList
+import CoreListComponentHost
+import ListViewItemCoreListHost
 
 public enum PeerMembersListAction {
     case open
@@ -36,6 +32,16 @@ public enum PeerMembersListAction {
     case openContextMenu(sourceNode: ASDisplayNode, gesture: ContextGesture?)
 }
 
+/// What a tap on a member's row does (nil: the row is not selectable): the account's own row edits its rank where it may
+/// and does nothing otherwise; any other member's opens.
+private func peerMembersRowAction(accountPeerId: EnginePeer.Id, enclosingPeer: EnginePeer, member: PeerInfoMember) -> PeerMembersListAction? {
+    if member.peer.id == accountPeerId {
+        let actions = availableActionsForMemberOfPeer(accountPeerId: accountPeerId, peer: enclosingPeer, member: member)
+        return actions.contains(.editRank) ? .editRank : nil
+    }
+    return .open
+}
+
 private enum PeerMembersListEntryStableId: Hashable {
     case addMember
     case peer(EnginePeer.Id)
@@ -44,7 +50,7 @@ private enum PeerMembersListEntryStableId: Hashable {
 private enum PeerMembersListEntry: Comparable, Identifiable {
     case addMember(PresentationTheme, String)
     case member(theme: PresentationTheme, index: Int, member: PeerInfoMember)
-        
+
     var stableId: PeerMembersListEntryStableId {
         switch self {
             case .addMember:
@@ -53,7 +59,7 @@ private enum PeerMembersListEntry: Comparable, Identifiable {
                 return .peer(member.id)
         }
     }
-    
+
     static func ==(lhs: PeerMembersListEntry, rhs: PeerMembersListEntry) -> Bool {
         switch lhs {
             case let .addMember(lhsTheme, lhsText):
@@ -70,7 +76,7 @@ private enum PeerMembersListEntry: Comparable, Identifiable {
                 }
         }
     }
-    
+
     static func <(lhs: PeerMembersListEntry, rhs: PeerMembersListEntry) -> Bool {
         switch lhs {
             case .addMember:
@@ -89,7 +95,7 @@ private enum PeerMembersListEntry: Comparable, Identifiable {
                 }
         }
     }
-    
+
     /// `tintsText` (v2): the rows' colours animate as layer properties on a theme change (the look switch); `baseTheme`: the
     /// theme every look derives from, for what they draw once (avatars, the icon).
     func item(context: AccountContext, presentationData: PresentationData, tintsText: Bool, baseTheme: PresentationTheme?, enclosingPeer: EnginePeer, addMemberAction: @escaping () -> Void, action: @escaping (PeerInfoMember, PeerMembersListAction) -> Void, contextAction: ((PeerInfoMember, ASDisplayNode, ContextGesture?) -> Void)?) -> ListViewItem {
@@ -129,7 +135,7 @@ private enum PeerMembersListEntry: Comparable, Identifiable {
                         }
                     }
                 }
-            
+
                 switch member.role {
                 case .creator:
                     labelBackground = true
@@ -140,9 +146,9 @@ private enum PeerMembersListEntry: Comparable, Identifiable {
                 default:
                     break
                 }
-                
+
                 let actions = availableActionsForMemberOfPeer(accountPeerId: context.account.peerId, peer: enclosingPeer, member: member)
-                
+
                 var options: [ItemListPeerItemRevealOption] = []
                 if actions.contains(.promote), case .channel = enclosingPeer {
                     options.append(ItemListPeerItemRevealOption(type: .neutral, title: presentationData.strings.GroupInfo_ActionPromote, action: {
@@ -159,7 +165,7 @@ private enum PeerMembersListEntry: Comparable, Identifiable {
                         action(member, .remove)
                     }))
                 }
-            
+
                 var presence: EnginePeer.Presence
                 if member.peer.id == context.account.peerId {
                     presence = EnginePeer.Presence(status: .present(until: Int32.max), lastActivity: 0)
@@ -168,7 +174,7 @@ private enum PeerMembersListEntry: Comparable, Identifiable {
                 } else {
                     presence = EnginePeer.Presence(status: .longTimeAgo, lastActivity: 0)
                 }
-            
+
                 var status: ContactsPeerItemStatus = .presence(presence, presentationData.dateTimeFormat)
                 if case let .user(user) = member.peer, let botInfo = user.botInfo {
                     let botStatus: String
@@ -179,11 +185,10 @@ private enum PeerMembersListEntry: Comparable, Identifiable {
                     }
                     status = .custom(string: NSAttributedString(string: botStatus, font: Font.regular(floor(presentationData.listsFontSize.itemListBaseFontSize * 14.0 / 17.0)), textColor: presentationData.theme.list.itemSecondaryTextColor), multiline: false, isActive: false, icon: nil)
                 }
-            
-                var canEditRank = false
-                if actions.contains(.editRank) {
-                    canEditRank = true
-                }
+
+                // The pane runs it from the list's selection (`PeerInfoMembersPaneNode.rowSelected`); here it makes the row
+                // selectable or not (`ContactsPeerItem.selectable`).
+                let rowAction = peerMembersRowAction(accountPeerId: context.account.peerId, enclosingPeer: enclosingPeer, member: member)
                 let item = ContactsPeerItem(
                     presentationData: ItemListPresentationData(presentationData),
                     style: .plain,
@@ -205,11 +210,9 @@ private enum PeerMembersListEntry: Comparable, Identifiable {
                     index: nil,
                     header: nil,
                     hideBackground: true,
-                    action: member.peer.id == context.account.peerId && !canEditRank ? nil : { _ in
-                        if member.peer.id == context.account.peerId && canEditRank {
-                            action(member, .editRank)
-                        } else {
-                            action(member, .open)
+                    action: rowAction.map { rowAction in
+                        return { _ in
+                            action(member, rowAction)
                         }
                     },
                     disabledAction: nil,
@@ -237,88 +240,87 @@ private enum PeerMembersListEntry: Comparable, Identifiable {
                 item.tintsText = tintsText
                 item.baseTheme = baseTheme
                 return item
-
-                /*return ItemListPeerItem(
-                    presentationData: ItemListPresentationData(presentationData),
-                    dateTimeFormat: presentationData.dateTimeFormat,
-                    nameDisplayOrder: presentationData.nameDisplayOrder,
-                    context: context,
-                    peer: EnginePeer(member.peer),
-                    presence: member.presence.flatMap(EnginePeer.Presence.init),
-                    text: .presence,
-                    label: label == nil ? .none : .text(label!, .standard),
-                    editing: ItemListPeerItemEditing(editable: !options.isEmpty, editing: false, revealed: false),
-                    revealOptions: ItemListPeerItemRevealOptions(options: options),
-                    switchValue: nil,
-                    enabled: true, 
-                    selectable: member.id != context.account.peerId,
-                    sectionId: 0,
-                    action: {
-                        action(member, .open)
-                    },
-                    setPeerIdWithRevealedOptions: { _, _ in
-                    },
-                    removePeer: { _ in
-                    },
-                    contextAction: contextAction == nil ? nil : { node, gesture in
-                        contextAction?(member, node, gesture)
-                    },
-                    hasTopStripe: false,
-                    noInsets: true,
-                    noCorners: true,
-                    disableInteractiveTransitionIfNecessary: true,
-                    storyStats: member.storyStats,
-                    openStories: { sourceView in
-                        action(member, .openStories(sourceView: sourceView))
-                    }
-                )*/
         }
     }
 }
 
-private func preparedTransition(from fromEntries: [PeerMembersListEntry], to toEntries: [PeerMembersListEntry], context: AccountContext, presentationData: PresentationData, tintsText: Bool, baseTheme: PresentationTheme?, enclosingPeer: EnginePeer, addMemberAction: @escaping () -> Void, action: @escaping (PeerInfoMember, PeerMembersListAction) -> Void, contextAction: ((PeerInfoMember, ASDisplayNode, ContextGesture?) -> Void)?) -> PeerMembersListTransaction {
-    let (deleteIndices, indicesAndItems, updateIndices) = mergeListsStableWithUpdates(leftList: fromEntries, rightList: toEntries)
-    
-    let deletions = deleteIndices.map { ListViewDeleteItem(index: $0, directionHint: nil) }
-    let insertions = indicesAndItems.map { ListViewInsertItem(index: $0.0, previousIndex: $0.2, item: $0.1.item(context: context, presentationData: presentationData, tintsText: tintsText, baseTheme: baseTheme, enclosingPeer: enclosingPeer, addMemberAction: addMemberAction, action: action, contextAction: contextAction), directionHint: nil) }
-    let updates = updateIndices.map { ListViewUpdateItem(index: $0.0, previousIndex: $0.2, item: $0.1.item(context: context, presentationData: presentationData, tintsText: tintsText, baseTheme: baseTheme, enclosingPeer: enclosingPeer, addMemberAction: addMemberAction, action: action, contextAction: contextAction), directionHint: nil) }
-    
-    return PeerMembersListTransaction(deletions: deletions, insertions: insertions, updates: updates, animated: toEntries.count < fromEntries.count)
+/// What a row's item reads besides its entry: a change of any of it builds every row again.
+private struct PeerMembersRowItemsKey: Equatable {
+    let theme: PresentationTheme
+    let strings: PresentationStrings
+    let dateTimeFormat: PresentationDateTimeFormat
+    let nameDisplayOrder: PresentationPersonNameOrder
+    let nameSortOrder: PresentationPersonNameOrder
+    let listsFontSize: PresentationFontSize
+    let tintsText: Bool
+    let baseTheme: PresentationTheme?
+    let enclosingPeer: EnginePeer
+
+    static func ==(lhs: PeerMembersRowItemsKey, rhs: PeerMembersRowItemsKey) -> Bool {
+        return lhs.theme === rhs.theme && lhs.strings === rhs.strings && lhs.dateTimeFormat == rhs.dateTimeFormat && lhs.nameDisplayOrder == rhs.nameDisplayOrder && lhs.nameSortOrder == rhs.nameSortOrder && lhs.listsFontSize == rhs.listsFontSize && lhs.tintsText == rhs.tintsText && lhs.baseTheme === rhs.baseTheme && lhs.enclosingPeer == rhs.enclosingPeer
+    }
 }
 
-public final class PeerInfoMembersPaneNode: ASDisplayNode, PeerInfoPaneNode, PeerInfoIslandPane {
+/// A row's content for the list (`ListViewItemCoreListItem.content`): its entry, and the generation of the item cache,
+/// so a row whose item was built again for an unchanged entry is laid out again.
+private struct PeerMembersRowContent: Equatable {
+    let entry: PeerMembersListEntry
+    let generation: Int
+}
+
+/// Members, on CoreList's own list (`CoreVirtualListView`, `.keyframe`: its flights play on the render server) with
+/// today's rows as they are (`ListViewItemCoreListItem`), as Groups in common: the profile links the list's engine under
+/// its page's (`scrollEngine`), so one drag collapses the page and goes on into the members, and back (the user,
+/// 2026-12-09: the Members tab did not scroll through like the other tabs). A selection reports the row's identity
+/// (`ListViewItemCoreListSelectionRecognizer.onSelected`) and the row's action runs from here (`rowSelected`):
+/// `ListViewItem.selected(listView:)` is not called without a `ListView`. The rows' own gestures are theirs: the swipe
+/// options (Promote, Restrict, Delete), the long press's menu and the avatar's stories.
+public final class PeerInfoMembersPaneNode: ASDisplayNode, PeerInfoPaneNode, PeerInfoIslandPane, ListViewItemNodeAccessibilityFocusHost {
     private let context: AccountContext
     private let membersContext: PeerInfoMembersContext
     private let addMemberAction: () -> Void
     private let action: (PeerInfoMember, PeerMembersListAction) -> Void
-    
+
     public weak var parentController: ViewController?
-    
+
     private let listBackgroundView: UIImageView
     /// v2's coloured profile: the island showing the profile's card colours (a portal), over `listBackgroundView`.
     private let islandView = PeerInfoIslandView(cornerRadius: 26.0)
     /// v2: the page's colour around the island (`PeerInfoIslandPane.updateIslandMaskColor`).
     private var islandMaskColor: UIColor?
-    private var appliedBlocksBackgroundColor: UIColor?
     /// v2: the island's colour takes the layout's transition (an animated theme update).
     public var animatesThemeChanges = false
     /// v2: the theme every look derives from (`PeerInfoPaneContainerNode.paneBaseTheme`), for the rows' avatars and icon.
     public var baseTheme: (() -> PresentationTheme?)?
-    /// The theme the rows were last given, so a change of it under an animated transition reaches them as one.
-    private var appliedRowsTheme: PresentationTheme?
     private let listMaskView: UIImageView
-    private let listNode: ListView
+    /// The list background with its island (under the rows) and the corner masks (over them) follow the content: each
+    /// rides it in a content motion mirror, at the rows' content rect (`updateListBackground`).
+    private let listBackgroundMirror = UIView()
+    private let listMaskMirror = UIView()
+    private let listView: CoreVirtualListView
+    private let selectionRecognizer: ListViewItemCoreListSelectionRecognizer
     private var currentEntries: [PeerMembersListEntry] = []
     private var enclosingPeer: EnginePeer?
     private var currentState: PeerInfoMembersState?
-    private var canLoadMore: Bool = false
-    private var enqueuedTransactions: [PeerMembersListTransaction] = []
-    
-    private var currentParams: (size: CGSize, isScrollingLockedAtTop: Bool)?
-    private let presentationDataPromise = Promise<PresentationData>()
-    
-    private var ignoreListBackgroundUpdates: Bool = false
-    
+    /// The rows' items by entry, kept while their entry and what else they read (`PeerMembersRowItemsKey`) are unchanged:
+    /// the members update with every presence, and a long list would otherwise build every row again each time.
+    private var cachedItems: [PeerMembersListEntryStableId: (entry: PeerMembersListEntry, item: ListViewItem)] = [:]
+    private var cachedItemsKey: PeerMembersRowItemsKey?
+    /// Advances whenever the cache is dropped (`PeerMembersRowContent`).
+    private var cachedItemsGeneration = 0
+
+    private var currentParams: (size: CGSize, topInset: CGFloat, sideInset: CGFloat, bottomInset: CGFloat, isScrollingLockedAtTop: Bool, presentationData: PresentationData)?
+    /// VoiceOver's direction (`accessibilityItemNodeDidBecomeFocused`).
+    private var lastAccessibilityFocusedIndex: Int?
+    /// The lock as last applied: a lock that begins is one that was not applied before (`applyScrollLock`).
+    private var appliedLock = false
+
+    /// The list's engine: the profile links it under the page's (`ScrollFlightLink`), a drag down past the list's top
+    /// moving the page.
+    public var scrollEngine: PhysicsScrollEngine? {
+        return self.listView.physicsScrollEngine
+    }
+
     private let ready = Promise<Bool>()
     private var didSetReady: Bool = false
     public var isReady: Signal<Bool, NoError> {
@@ -333,137 +335,170 @@ public final class PeerInfoMembersPaneNode: ASDisplayNode, PeerInfoPaneNode, Pee
     public var tabBarOffset: CGFloat {
         return 0.0
     }
-        
+
     private var disposable: Disposable?
-    
+
     public init(context: AccountContext, peerId: EnginePeer.Id, membersContext: PeerInfoMembersContext, addMemberAction: @escaping () -> Void, action: @escaping (PeerInfoMember, PeerMembersListAction) -> Void) {
         self.context = context
         self.membersContext = membersContext
         self.addMemberAction = addMemberAction
         self.action = action
-        
-        let presentationData = context.sharedContext.currentPresentationData.with { $0 }
-        self.listNode = ListViewImpl()
-        self.listNode.accessibilityPageScrolledString = { row, count in
-            return presentationData.strings.VoiceOver_ScrollStatus(row, count).string
-        }
-        
+
+        self.listView = CoreVirtualListView(forEmbedding: CGRect(), deceleration: .keyframe)
+        self.selectionRecognizer = ListViewItemCoreListSelectionRecognizer(list: self.listView)
+
         self.listBackgroundView = UIImageView()
         self.listBackgroundView.image = generateStretchableFilledCircleImage(diameter: 26.0 * 2.0, color: .white)?.withRenderingMode(.alwaysTemplate)
         self.listMaskView = UIImageView()
         // The rounded list background and its mask are decoration.
         self.listBackgroundView.accessibilityElementsHidden = true
         self.listMaskView.accessibilityElementsHidden = true
-        self.listMaskView.image = generateImage(CGSize(width: 16.0 + 26.0 * 2.0 + 16.0, height: 26.0 * 2.0), rotatedContext: { size, context in
+        // As Groups in common's: 2 pt of the page's colour past the island's ends.
+        self.listMaskView.image = generateImage(CGSize(width: 16.0 + 26.0 * 2.0 + 16.0, height: 2.0 * 2.0 + 26.0 * 2.0), rotatedContext: { size, context in
             context.clear(CGRect(origin: CGPoint(), size: size))
             context.setFillColor(UIColor.white.cgColor)
             context.fill(CGRect(origin: CGPoint(), size: size))
             context.setFillColor(UIColor.clear.cgColor)
             context.setBlendMode(.copy)
-            context.fillEllipse(in: CGRect(origin: CGPoint(x: 16.0, y: 0.0), size: CGSize(width: 26.0 * 2.0, height: 26.0 * 2.0)))
-        })?.stretchableImage(withLeftCapWidth: 16 + 26, topCapHeight: 26).withRenderingMode(.alwaysTemplate)
-        
+            context.fillEllipse(in: CGRect(origin: CGPoint(x: 16.0, y: 2.0), size: CGSize(width: 26.0 * 2.0, height: 26.0 * 2.0)))
+        })?.stretchableImage(withLeftCapWidth: 16 + 26, topCapHeight: 2 + 26).withRenderingMode(.alwaysTemplate)
+
         super.init()
-        
-        self.listNode.preloadPages = true
-        self.view.addSubview(self.listBackgroundView)
-        self.view.addSubview(self.islandView)
-        self.addSubnode(self.listNode)
-        self.view.addSubview(self.listMaskView)
-        
+
+        self.listBackgroundMirror.isUserInteractionEnabled = false
+        self.listMaskMirror.isUserInteractionEnabled = false
+        self.listBackgroundMirror.addSubview(self.listBackgroundView)
+        self.listBackgroundMirror.addSubview(self.islandView)
+        self.listMaskMirror.addSubview(self.listMaskView)
+        self.view.addSubview(self.listBackgroundMirror)
+        self.view.addSubview(self.listView)
+        self.view.addSubview(self.listMaskMirror)
+        self.listView.addContentMotionMirror(self.listBackgroundMirror)
+        self.listView.addContentMotionMirror(self.listMaskMirror)
+        self.listView.scrollGestureHostView.addGestureRecognizer(self.selectionRecognizer)
+        // The rows' swipe options make a scroll view's pan wait for them, as ListView's did; this names CoreList's pan as
+        // one (chat list v2's rows do the same).
+        self.listView.physicsScrollEngine?.panGestureRecognizer.name = itemListRevealListScrollPanName
+        self.listView.willBeginDragging = { [weak self] in
+            self?.selectionRecognizer.cancel()
+        }
+        self.selectionRecognizer.onSelected = { [weak self] identity in
+            self?.rowSelected(identity)
+        }
+        self.listView.onLoadedEdgeReached = { [weak self] edge in
+            guard edge == .bottom else {
+                return
+            }
+            // Reported at the end of a pass: load on the next turn.
+            DispatchQueue.main.async {
+                self?.loadMoreIfPossible()
+            }
+        }
+        // Joining or leaving the page's chain re-applies the lock: set before the page linked the list, it blocks the
+        // list's scrolling only unchained.
+        self.listView.physicsScrollEngine?.onChainMembershipChanged = { [weak self] in
+            guard let self, let params = self.currentParams else {
+                return
+            }
+            self.applyScrollLock(isLocked: params.isScrollingLockedAtTop)
+        }
+        // Rows load and leave as the content moves; the background's own motion is the mirrors'.
+        self.listView.onVisibleWindowChanged = { [weak self] in
+            self?.updateListBackground(transition: .immediate)
+        }
+
         self.disposable = (combineLatest(queue: .mainQueue(),
             membersContext.state,
-            self.presentationDataPromise.get(),
             context.engine.data.subscribe(TelegramEngine.EngineData.Item.Peer.Peer(id: peerId))
         )
-        |> deliverOnMainQueue).startStrict(next: { [weak self] state, presentationData, enclosingPeer in
-            guard let strongSelf = self, let enclosingPeer = enclosingPeer else {
+        |> deliverOnMainQueue).startStrict(next: { [weak self] state, enclosingPeer in
+            guard let self, let enclosingPeer else {
                 return
             }
-            
-            strongSelf.enclosingPeer = enclosingPeer
-            strongSelf.currentState = state
-            strongSelf.updateState(enclosingPeer: enclosingPeer, state: state, presentationData: presentationData)
+            self.enclosingPeer = enclosingPeer
+            self.currentState = state
+            if let params = self.currentParams {
+                self.updateState(enclosingPeer: enclosingPeer, state: state, presentationData: params.presentationData)
+            }
+            self.loadMoreIfPossible()
         })
-        
-        self.listNode.visibleBottomContentOffsetChanged = { [weak self] offset in
-            guard let strongSelf = self, let state = strongSelf.currentState, case .ready(true) = state.dataState else {
-                return
-            }
-            if case let .known(value) = offset, value < 100.0 {
-                strongSelf.membersContext.loadMore()
-            }
-        }
-        
-        self.listNode.visibleContentOffsetChanged = { [weak self] _, transition in
-            guard let self else {
-                return
-            }
-            if !self.ignoreListBackgroundUpdates {
-                self.updateListBackground(transition: transition)
-            }
-        }
-        self.listNode.displayedItemRangeChanged = { [weak self] _, _ in
-            guard let self else {
-                return
-            }
-            if !self.ignoreListBackgroundUpdates {
-                self.updateListBackground(transition: .immediate)
-            }
-        }
     }
-    
+
     deinit {
         self.disposable?.dispose()
     }
-    
-    public func ensureMessageIsVisible(id: EngineMessage.Id) {   
+
+    public func ensureMessageIsVisible(id: EngineMessage.Id) {
     }
-    
-    public func scrollToTop() -> Bool {
-        if !self.listNode.scrollToOffsetFromTop(0.0, animated: true) {
-            self.listNode.transaction(deleteIndices: [], insertIndicesAndItems: [], updateIndicesAndItems: [], options: [.Synchronous, .LowLatency], scrollToItem: ListViewScrollToItem(index: 0, position: .top(0.0), animated: true, curve: .Default(duration: nil), directionHint: .Up), updateSizeAndInsets: nil, stationaryItemRange: nil, updateOpaqueState: nil, completion: { _ in })
+
+    private func loadMoreIfPossible() {
+        guard let state = self.currentState, case .ready(true) = state.dataState, self.listView.reachedLoadedEdges.contains(.bottom) else {
+            return
+        }
+        self.membersContext.loadMore()
+    }
+
+    private func rowSelected(_ identity: AnyHashable) {
+        self.selectionRecognizer.clearHighlight(animated: true)
+        guard let stableId = identity.base as? PeerMembersListEntryStableId else {
+            return
+        }
+        switch stableId {
+        case .addMember:
+            self.addMemberAction()
+        case let .peer(peerId):
+            guard let enclosingPeer = self.enclosingPeer else {
+                return
+            }
+            for entry in self.currentEntries {
+                if case let .member(_, _, member) = entry, member.id == peerId {
+                    if let rowAction = peerMembersRowAction(accountPeerId: self.context.account.peerId, enclosingPeer: enclosingPeer, member: member) {
+                        self.action(member, rowAction)
+                    }
+                    return
+                }
+            }
+        }
+    }
+
+    /// The first row rests at the top inset (the list is at its top).
+    private var isAtTop: Bool {
+        guard let params = self.currentParams else {
             return true
-        } else {
+        }
+        guard let first = self.listView.loadedItemView(at: 0) else {
+            return self.currentEntries.isEmpty
+        }
+        return self.listView.settledFrame(of: first).minY >= params.topInset - 0.5
+    }
+
+    public func scrollToTop() -> Bool {
+        if self.isAtTop {
             return false
         }
+        self.listView.applyChanges(scrollTo: CoreListScrollTarget(index: 0, pointOffset: 0.0), transition: .easeInOut(duration: 0.3))
+        return true
     }
-    
-    public func update(size: CGSize, topInset: CGFloat, sideInset: CGFloat, bottomInset: CGFloat, deviceMetrics: DeviceMetrics, visibleHeight: CGFloat, isScrollingLockedAtTop: Bool, expandProgress: CGFloat, navigationHeight: CGFloat, presentationData: PresentationData, synchronous: Bool, transition: ContainedViewLayoutTransition) {
-        let isFirstLayout = self.currentParams == nil
-        self.currentParams = (size, isScrollingLockedAtTop)
-        if self.animatesThemeChanges, let appliedRowsTheme = self.appliedRowsTheme, appliedRowsTheme !== presentationData.theme, transition.isAnimated {
-            // The rows' colours animate as layer properties (their tint mode), with no cross-fade: the transition reaches
-            // them through their nodes, as the rows' update (on the presentation data's signal) is immediate.
-            let tintTransition = ComponentTransition(transition)
-            self.listNode.forEachItemNode { itemNode in
-                (itemNode as? ContactsPeerItemNode)?.pendingTintTransition = tintTransition
-                (itemNode as? ItemListPeerActionItemNode)?.pendingTintTransition = tintTransition
-            }
-        }
-        self.appliedRowsTheme = presentationData.theme
-        self.presentationDataPromise.set(.single(presentationData))
-        
-        self.ignoreListBackgroundUpdates = true
-        transition.updateFrame(node: self.listNode, frame: CGRect(origin: CGPoint(), size: size))
-        let (duration, curve) = listViewAnimationDurationAndCurve(transition: transition)
 
-        var scrollToItem: ListViewScrollToItem?
-        if isScrollingLockedAtTop {
-            switch self.listNode.visibleContentOffset() {
-            case let .known(value) where value <= CGFloat.ulpOfOne:
-                break
-            default:
-                scrollToItem = ListViewScrollToItem(index: 0, position: .top(0.0), animated: true, curve: .Spring(duration: duration), directionHint: .Up)
-            }
-        }
-        self.listNode.transaction(deleteIndices: [], insertIndicesAndItems: [], updateIndicesAndItems: [], options: [.Synchronous, .LowLatency], scrollToItem: scrollToItem, updateSizeAndInsets: ListViewUpdateSizeAndInsets(size: size, insets: UIEdgeInsets(top: topInset, left: sideInset + 16.0, bottom: bottomInset, right: sideInset + 16.0), duration: duration, curve: curve), stationaryItemRange: nil, updateOpaqueState: nil, completion: { _ in })
-        
-        self.listNode.scrollEnabled = !isScrollingLockedAtTop
-        
-        self.ignoreListBackgroundUpdates = false
-        self.updateListBackground(transition: transition)
-        
+    public func update(size: CGSize, topInset: CGFloat, sideInset: CGFloat, bottomInset: CGFloat, deviceMetrics: DeviceMetrics, visibleHeight: CGFloat, isScrollingLockedAtTop: Bool, expandProgress: CGFloat, navigationHeight: CGFloat, presentationData: PresentationData, synchronous: Bool, transition: ContainedViewLayoutTransition) {
+        let previousParams = self.currentParams
+        let isFirstLayout = previousParams == nil
+        let themeUpdated = previousParams.flatMap { $0.presentationData.theme !== presentationData.theme } ?? false
+        let sideInsetUpdated = previousParams.flatMap { $0.sideInset != sideInset } ?? false
+        self.currentParams = (size, topInset, sideInset, bottomInset, isScrollingLockedAtTop, presentationData)
+
+        transition.updateFrame(view: self.listView, frame: CGRect(origin: CGPoint(), size: size))
+        // The mirrors take the list's frame (`frame` keeps the origin of their bounds, which is the content's offset).
+        self.listBackgroundMirror.frame = CGRect(origin: CGPoint(), size: size)
+        self.listMaskMirror.frame = CGRect(origin: CGPoint(), size: size)
+        self.listView.applyChanges(newSize: size, newInsets: UIEdgeInsets(top: topInset, left: 0.0, bottom: bottomInset, right: 0.0), transition: CoreListTransition(transition))
+        // Today's rule: load more once less than 100 pt is left to scroll (`ListView.visibleBottomContentOffset`). The
+        // list counts its bottom reached when the content's end is `loadedEdgeMargin` above the viewport's bottom
+        // (positive loads later): 100 pt below the inset's edge is `bottomInset - 100`. A positive 100 was never reached
+        // over the home indicator's inset, and no page after the first loaded.
+        self.listView.loadedEdgeMargin = bottomInset - 100.0
+        self.applyScrollLock(isLocked: isScrollingLockedAtTop)
+
         if self.animatesThemeChanges {
             transition.updateTintColor(view: self.listBackgroundView, color: presentationData.theme.list.itemBlocksBackgroundColor)
         } else {
@@ -477,87 +512,137 @@ public final class PeerInfoMembersPaneNode: ASDisplayNode, PeerInfoPaneNode, Pee
         } else {
             self.listMaskView.tintColor = maskColor
         }
-        self.appliedBlocksBackgroundColor = presentationData.theme.list.blocksBackgroundColor
-        
-        if isFirstLayout, let enclosingPeer = self.enclosingPeer, let state = self.currentState {
-            self.updateState(enclosingPeer: enclosingPeer, state: state, presentationData: presentationData)
+
+        if let enclosingPeer = self.enclosingPeer, let state = self.currentState {
+            if isFirstLayout || sideInsetUpdated || self.rowItemsKey(presentationData: presentationData, enclosingPeer: enclosingPeer) != self.cachedItemsKey {
+                if themeUpdated, self.animatesThemeChanges, transition.isAnimated {
+                    // The rows' colours animate as layer properties (their tint mode), with no cross-fade: the transition
+                    // reaches them through their nodes, as the list's update itself is immediate.
+                    let tintTransition = ComponentTransition(transition)
+                    for view in self.listView.loadedItemViews {
+                        let itemNode = (view as? ListViewItemCoreListView)?.itemNode
+                        (itemNode as? ContactsPeerItemNode)?.pendingTintTransition = tintTransition
+                        (itemNode as? ItemListPeerActionItemNode)?.pendingTintTransition = tintTransition
+                    }
+                }
+                self.updateState(enclosingPeer: enclosingPeer, state: state, presentationData: presentationData)
+            }
+        }
+        self.updateListBackground(transition: transition)
+    }
+
+    /// The pane container's lock (the page below the pin), by the chain's rule (`scrollChainLockDecision`, MediaGrid's):
+    /// unchained, the list back at its top with its scrolling off; chained, the chain keeps it at its top below the pin,
+    /// and the lock only returns a list left scrolled at rest as the lock begins (its motion may still read the frame
+    /// before, and a halt would stop the page with it). The wish is written on a change only: every write of `false`
+    /// halts the engine.
+    private func applyScrollLock(isLocked: Bool) {
+        guard let engine = self.listView.physicsScrollEngine else {
+            return
+        }
+        let lockBegan = isLocked && !self.appliedLock
+        self.appliedLock = isLocked
+        let decision = scrollChainLockDecision(isLocked: isLocked, lockBegan: lockBegan, isChained: engine.isChainedTrailer, isMoving: engine.isMoving, isAtTop: self.isAtTop)
+        if decision.returnsToTop {
+            if engine.isChainedTrailer {
+                // On the chain, as the grids' lock does: at once, at rest. Animated, it ran under a finger already on the
+                // page and read as damping.
+                self.listView.applyChanges(scrollTo: CoreListScrollTarget(index: 0, pointOffset: 0.0), transition: .immediate)
+            } else {
+                let _ = self.scrollToTop()
+            }
+        }
+        let isEnabled = !decision.blocksScroll
+        if engine.isScrollEnabled != isEnabled {
+            engine.isScrollEnabled = isEnabled
         }
     }
-    
+
+    private func rowItemsKey(presentationData: PresentationData, enclosingPeer: EnginePeer) -> PeerMembersRowItemsKey {
+        return PeerMembersRowItemsKey(theme: presentationData.theme, strings: presentationData.strings, dateTimeFormat: presentationData.dateTimeFormat, nameDisplayOrder: presentationData.nameDisplayOrder, nameSortOrder: presentationData.nameSortOrder, listsFontSize: presentationData.listsFontSize, tintsText: self.animatesThemeChanges, baseTheme: self.animatesThemeChanges ? self.baseTheme?() : nil, enclosingPeer: enclosingPeer)
+    }
+
     private func updateState(enclosingPeer: EnginePeer, state: PeerInfoMembersState, presentationData: PresentationData) {
+        guard let params = self.currentParams else {
+            return
+        }
         var entries: [PeerMembersListEntry] = []
         if state.canAddMembers {
             entries.append(.addMember(presentationData.theme, presentationData.strings.GroupInfo_AddParticipant))
         }
+        // CoreList stops the app on an identity listed twice (ListView took it): a member the merged lists (recent, admins,
+        // contacts, bots, the head's refresh) name again is shown once.
+        var memberIds = Set<EnginePeer.Id>()
         for member in state.members {
+            if !memberIds.insert(member.id).inserted {
+                continue
+            }
             entries.append(.member(theme: presentationData.theme, index: entries.count, member: member))
         }
-        
-        let transaction = preparedTransition(from: self.currentEntries, to: entries, context: self.context, presentationData: presentationData, tintsText: self.animatesThemeChanges, baseTheme: self.animatesThemeChanges ? self.baseTheme?() : nil, enclosingPeer: enclosingPeer, addMemberAction: { [weak self] in
-            self?.addMemberAction()
-        }, action: { [weak self] member, action in
-            guard let self else {
-                return
-            }
-            
-            if case .open = action {
-                self.listNode.clearHighlightAnimated(true)
-            }
-            
-            self.action(member, action)
-        }, contextAction: { [weak self] member, sourceNode, gesture in
-            guard let self else {
-                return
-            }
-            var node: ContextExtractedContentContainingNode?
-            if let sourceNode = sourceNode as? ContextExtractedContentContainingNode {
-                node = sourceNode
-            } else {
-                for subnode in sourceNode.subnodes ?? [] {
-                    if let subnode = subnode as? ContextExtractedContentContainingNode {
-                        node = subnode
-                        break
-                    }
-                }
-            }
-            guard let node else {
-                gesture?.cancel()
-                return
-            }
 
-            self.action(member, .openContextMenu(sourceNode: node, gesture: gesture))
-        })
-        self.enclosingPeer = enclosingPeer
+        let key = self.rowItemsKey(presentationData: presentationData, enclosingPeer: enclosingPeer)
+        if key != self.cachedItemsKey {
+            self.cachedItems.removeAll()
+            self.cachedItemsKey = key
+            self.cachedItemsGeneration += 1
+        }
+        var cachedItems: [PeerMembersListEntryStableId: (entry: PeerMembersListEntry, item: ListViewItem)] = [:]
+        var listItems: [ListViewItem] = []
+        for entry in entries {
+            let item: ListViewItem
+            if let cached = self.cachedItems[entry.stableId], cached.entry == entry {
+                item = cached.item
+            } else {
+                item = entry.item(context: self.context, presentationData: presentationData, tintsText: key.tintsText, baseTheme: key.baseTheme, enclosingPeer: enclosingPeer, addMemberAction: { [weak self] in
+                    self?.addMemberAction()
+                }, action: { [weak self] member, action in
+                    self?.action(member, action)
+                }, contextAction: { [weak self] member, sourceNode, gesture in
+                    guard let self else {
+                        return
+                    }
+                    var node: ContextExtractedContentContainingNode?
+                    if let sourceNode = sourceNode as? ContextExtractedContentContainingNode {
+                        node = sourceNode
+                    } else {
+                        for subnode in sourceNode.subnodes ?? [] {
+                            if let subnode = subnode as? ContextExtractedContentContainingNode {
+                                node = subnode
+                                break
+                            }
+                        }
+                    }
+                    guard let node else {
+                        gesture?.cancel()
+                        return
+                    }
+
+                    self.action(member, .openContextMenu(sourceNode: node, gesture: gesture))
+                })
+            }
+            cachedItems[entry.stableId] = (entry, item)
+            listItems.append(item)
+        }
+        self.cachedItems = cachedItems
+
+        let sideInset = params.sideInset + 16.0
+        var items: [CoreListItem] = []
+        for (index, entry) in entries.enumerated() {
+            let neighbors = ListViewItemNeighbors(previous: index > 0 ? listItems[index - 1].neighborDescriptor : nil, next: index + 1 < listItems.count ? listItems[index + 1].neighborDescriptor : nil)
+            items.append(ListViewItemCoreListItem(identity: AnyHashable(entry.stableId), content: AnyEquatable(PeerMembersRowContent(entry: entry, generation: self.cachedItemsGeneration)), listItem: listItems[index], neighbors: neighbors, leftInset: sideInset, rightInset: sideInset))
+        }
+        // A member leaving slides the rows below into its place, as ListView's animated deletion did; the island ends with
+        // them.
+        let transition: ContainedViewLayoutTransition = entries.count < self.currentEntries.count ? .animated(duration: 0.3, curve: .spring) : .immediate
         self.currentEntries = entries
-        self.enqueuedTransactions.append(transaction)
-        self.dequeueTransaction()
-    }
-    
-    private func dequeueTransaction() {
-        guard let _ = self.currentParams, let transaction = self.enqueuedTransactions.first else {
-            return
+        self.listView.applyChanges(items: items, transition: CoreListTransition(transition))
+        self.updateListBackground(transition: transition)
+        if !self.didSetReady {
+            self.didSetReady = true
+            self.ready.set(.single(true))
         }
-        
-        self.enqueuedTransactions.remove(at: 0)
-        
-        var options = ListViewDeleteAndInsertOptions()
-        if transaction.animated {
-            options.insert(.AnimateInsertion)
-        } else {
-            options.insert(.Synchronous)
-        }
-        
-        self.listNode.transaction(deleteIndices: transaction.deletions, insertIndicesAndItems: transaction.insertions, updateIndicesAndItems: transaction.updates, options: options, updateSizeAndInsets: nil, updateOpaqueState: nil, completion: { [weak self] _ in
-            guard let strongSelf = self else {
-                return
-            }
-            if !strongSelf.didSetReady {
-                strongSelf.didSetReady = true
-                strongSelf.ready.set(.single(true))
-            }
-        })
     }
-    
+
     public func updateIslandBackgroundSource(_ source: PortalSourceView?, transition: ContainedViewLayoutTransition) {
         self.islandView.update(source: source, transition: transition)
     }
@@ -570,64 +655,152 @@ public final class PeerInfoMembersPaneNode: ASDisplayNode, PeerInfoPaneNode, Pee
         if self.animatesThemeChanges {
             return
         }
-        if let blocksBackgroundColor = self.appliedBlocksBackgroundColor {
-            transition.updateTintColor(view: self.listMaskView, color: color ?? blocksBackgroundColor)
+        if let presentationData = self.currentParams?.presentationData {
+            transition.updateTintColor(view: self.listMaskView, color: color ?? presentationData.theme.list.blocksBackgroundColor)
         }
     }
 
+    /// The list background, island and masks at the rows' content rect (the mirrors' coordinates): the top from the
+    /// first row and the bottom from the last when they are loaded; an edge whose row is not loaded a screen past the
+    /// loaded window, where no motion between two window changes brings it into view.
     private func updateListBackground(transition: ContainedViewLayoutTransition) {
-        guard self.listNode.visibleSize.width != 0.0 else {
+        guard let params = self.currentParams, params.size.width != 0.0 else {
             return
         }
-        
-        var distanceToTop: CGFloat = -100.0
-        var distanceToBottom: CGFloat = -100.0
-        switch self.listNode.visibleContentOffset() {
-        case let .known(topOffset):
-            distanceToTop = -topOffset + self.listNode.insets.top
-        default:
-            break
+        var minY: CGFloat?
+        var maxY: CGFloat?
+        var loadedMinY: CGFloat?
+        var loadedMaxY: CGFloat?
+        let count = self.currentEntries.count
+        for (index, view) in self.listView.loadedItemEntries {
+            let frame = self.listView.contentFrame(of: view)
+            loadedMinY = min(loadedMinY ?? frame.minY, frame.minY)
+            loadedMaxY = max(loadedMaxY ?? frame.maxY, frame.maxY)
+            if index == 0 {
+                minY = frame.minY
+            }
+            if index == count - 1 {
+                maxY = frame.maxY
+            }
         }
-        switch self.listNode.visibleBottomContentOffset() {
-        case let .known(bottomOffset):
-            distanceToBottom = -bottomOffset + self.listNode.insets.bottom
-        default:
-            break
+        guard let windowMinY = loadedMinY, let windowMaxY = loadedMaxY else {
+            return
         }
-        
-        distanceToTop = max(-100.0, distanceToTop)
-        distanceToBottom = max(-100.0, distanceToBottom)
-        
-        let listBackgroundFrame = CGRect(origin: CGPoint(x: 16.0, y: distanceToTop), size: CGSize(width: max(1.0, self.listNode.visibleSize.width - 16.0 * 2.0), height: max(1.0, self.listNode.visibleSize.height - distanceToBottom - distanceToTop)))
-        let listMaskFrame = CGRect(origin: CGPoint(x: 0.0, y: listBackgroundFrame.minY), size: CGSize(width: listBackgroundFrame.width + 16.0 * 2.0, height: listBackgroundFrame.height))
+        let top = minY ?? (windowMinY - params.size.height)
+        let bottom = maxY ?? (windowMaxY + params.size.height)
+        let listBackgroundFrame = CGRect(origin: CGPoint(x: 16.0, y: top), size: CGSize(width: max(1.0, params.size.width - 16.0 * 2.0), height: max(1.0, bottom - top)))
+        let listMaskFrame = CGRect(origin: CGPoint(x: 0.0, y: listBackgroundFrame.minY - 2.0), size: CGSize(width: listBackgroundFrame.width + 16.0 * 2.0, height: listBackgroundFrame.height + 2.0 * 2.0))
         transition.updateFrame(view: self.listBackgroundView, frame: listBackgroundFrame)
         transition.updateFrame(view: self.listMaskView, frame: listMaskFrame)
         transition.updateFrame(view: self.islandView, frame: listBackgroundFrame)
     }
-    
+
+    // MARK: - VoiceOver
+
+    /// The part of the list VoiceOver reads, in this node's coordinates: inside the insets the host covers, on screen.
+    private func accessibilityBand() -> CGRect? {
+        guard let params = self.currentParams, let window = self.view.window else {
+            return nil
+        }
+        let uncovered = CGRect(x: 0.0, y: params.topInset, width: params.size.width, height: params.size.height - params.topInset - params.bottomInset)
+        let band = uncovered.intersection(self.view.convert(window.bounds, from: window))
+        return band.isNull || band.isEmpty ? nil : band
+    }
+
+    /// VoiceOver focused a row (it walks up to this host, `ListViewItemNode.accessibilityElementDidBecomeFocused`): the
+    /// row comes into the band with part of the next one showing in VoiceOver's direction (MediaGrid's rule).
+    public func accessibilityItemNodeDidBecomeFocused(_ itemNode: ListViewItemNode, focusedFrame: CGRect?) {
+        guard let band = self.accessibilityBand() else {
+            return
+        }
+        for (index, view) in self.listView.loadedItemEntries {
+            guard (view as? ListViewItemCoreListView)?.itemNode === itemNode else {
+                continue
+            }
+            let forward = self.lastAccessibilityFocusedIndex.map { index >= $0 } ?? true
+            self.lastAccessibilityFocusedIndex = index
+            let frame = self.listView.convert(self.listView.presentedFrame(of: view), to: self.view)
+            if let delta = coreListAccessibilityReveal(rowMinY: frame.minY, rowMaxY: frame.maxY, bandMinY: band.minY, bandMaxY: band.maxY, forward: forward) {
+                self.scrollList(by: delta)
+            }
+            return
+        }
+    }
+
+    /// A scroll by `distance`, in steps the list takes (`CoreVirtualListView.scroll(by:)` moves at most its preload margin).
+    private func scrollList(by distance: CGFloat) {
+        var remaining = distance
+        while abs(remaining) > 0.5 {
+            let step = max(-150.0, min(150.0, remaining))
+            if !self.listView.scroll(by: step) {
+                break
+            }
+            remaining -= step
+        }
+    }
+
+    /// VoiceOver's three-finger swipe (ASDK forwards the view's `accessibilityScroll:`): a page of the band, with the
+    /// list's "row of count" status.
+    override public func accessibilityScroll(_ direction: UIAccessibilityScrollDirection) -> Bool {
+        guard let band = self.accessibilityBand(), let presentationData = self.currentParams?.presentationData, let engine = self.listView.physicsScrollEngine, engine.isScrollEnabled else {
+            return false
+        }
+        let distance: CGFloat
+        switch direction {
+        case .down:
+            distance = band.height
+        case .up:
+            distance = -band.height
+        default:
+            return false
+        }
+        let before = engine.offset
+        self.scrollList(by: distance)
+        if abs(engine.offset - before) < 1.0 {
+            return false
+        }
+        var firstIndex: Int?
+        for (index, view) in self.listView.loadedItemEntries {
+            let frame = self.listView.convert(self.listView.presentedFrame(of: view), to: self.view)
+            if frame.maxY > band.minY + 1.0 {
+                firstIndex = index
+                break
+            }
+        }
+        if let firstIndex {
+            let status = presentationData.strings.VoiceOver_ScrollStatus("\(firstIndex + 1)", "\(self.currentEntries.count)").string
+            UIAccessibility.post(notification: .pageScrolled, argument: status)
+        }
+        return true
+    }
+
     public func findLoadedMessage(id: EngineMessage.Id) -> EngineMessage? {
         return nil
     }
-    
+
     public func updateHiddenMedia() {
     }
-    
+
+    /// Today's profile screen hands the speed of a fling that stopped the page at the pin on to the tab, in UIKit's points
+    /// per millisecond as `ListView.transferVelocity` took it: the list decelerates from it on its engine, on UIKit's
+    /// curve as ListView's did. v2 links the list to its page instead and hands it nothing (`pageMotionEnded`).
     public func transferVelocity(_ velocity: CGFloat) {
-        if velocity > 0.0 {
-            self.listNode.transferVelocity(velocity)
+        guard velocity > 0.0, let engine = self.listView.physicsScrollEngine, !engine.isChainedTrailer, engine.isScrollEnabled else {
+            return
         }
+        engine.play(.deceleration(velocity: velocity * 1000.0))
     }
-    
+
     public func cancelPreviewGestures() {
     }
-    
+
     public func transitionNodeForGallery(messageId: EngineMessage.Id, media: EngineMedia) -> (ASDisplayNode, CGRect, () -> (UIView?, UIView?))? {
         return nil
     }
-    
+
     public func addToTransitionSurface(view: UIView) {
     }
-    
+
     public func updateSelectedMessages(animated: Bool) {
     }
 }

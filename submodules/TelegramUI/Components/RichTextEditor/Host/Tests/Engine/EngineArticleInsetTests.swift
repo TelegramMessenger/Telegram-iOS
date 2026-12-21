@@ -9,7 +9,7 @@ import RichTextEditorUIKit
 /// system keyboard / emoji panel is up, plus the action bar and the home indicator.
 ///
 /// Reported from the device: "the inset adjustment behaviour when opening keyboard/emoji keyboard in
-/// the article editor is simply wrong." Measured on K3 with a document ~470pt tall in an 810pt
+/// the article editor is simply wrong." Measured on Simulator C with a document ~470pt tall in an 810pt
 /// editor — a document that fits the visible area more than twice over — the engine let the whole
 /// article be dragged off the top of the screen and snapped it back when the panel closed:
 ///
@@ -33,7 +33,7 @@ final class EngineArticleInsetTests: XCTestCase {
     private var window: UIWindow!
     private var editor: RichTextEngineEditorView!
 
-    /// The article editor's real geometry, read off K3 in-process (`TGIDObservingBlockTextView`).
+    /// The article editor's real geometry, read off Simulator C in-process (`TGIDObservingBlockTextView`).
     private let editorSize = CGSize(width: 402.0, height: 810.0)
     /// `environment.navigationHeight` — the Close / undo / redo bar the content scrolls under.
     private let topInset: CGFloat = 68.0
@@ -178,7 +178,7 @@ final class EngineArticleInsetTests: XCTestCase {
 
     /// **Opening a panel must not leave the caret behind it.** The bands change, the content does
     /// not move on its own, and a caret that was just above the action bar is now under 250pt of
-    /// emoji panel — measured on K3: caret at content y≈488 with the visible area cut to [0, 335],
+    /// emoji panel — measured on Simulator C: caret at content y≈488 with the visible area cut to [0, 335],
     /// and nothing scrolled. The engine scrolls the caret back on an edit and on a selection change
     /// (`-id_scrollCaretToVisibleIfNeeded`) but never on an INSET change, which is the one kind of
     /// change that can hide a caret nobody moved.
@@ -432,7 +432,7 @@ final class EngineArticleInsetTests: XCTestCase {
     // MARK: - The placeholder is content, and sits where content starts
 
     /// The body placeholder stands in for the document's first line, so it rides the top inset band
-    /// exactly as that line does. Measured on K3 it was at the editor's y=12 while the caret it
+    /// exactly as that line does. Measured on Simulator C it was at the editor's y=12 while the caret it
     /// stands in for was at y=84, so "Type something..." was drawn UNDER the Close button: the label
     /// was placed from the text-container inset alone and never saw the CONTENT inset.
     ///

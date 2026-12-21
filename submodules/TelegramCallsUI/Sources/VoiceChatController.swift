@@ -243,6 +243,9 @@ public protocol VoiceChatController: ViewController {
     var parentNavigationController: NavigationController? { get set }
     var onViewDidAppear: (() -> Void)? { get set }
     var onViewDidDisappear: (() -> Void)? { get set }
+    /// The call's Picture in Picture window, owned by `SharedAccountContext` for the whole call; the screen only reports
+    /// to it (appeared, closed, the pin).
+    var pictureInPictureCoordinator: CallPictureInPictureCoordinator? { get set }
     
     func updateCall(call: VideoChatCall)
     

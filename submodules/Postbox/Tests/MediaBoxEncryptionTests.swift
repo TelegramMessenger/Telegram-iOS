@@ -314,6 +314,37 @@ final class MediaBoxEncryptionTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: path))
     }
 
+    func testOversizedRangeReadFinishesWhenPartialDataArrives() {
+        let limit: Int64 = 64 * 1024 * 1024
+        let block = Data(repeating: 0x3a, count: 4 * 1024 * 1024)
+        let lastByte = Data([0x7f])
+
+        for encrypted in [true, false] {
+            let key = encrypted ? MediaBoxEncryptionTests.key(1, 1) : nil
+            let mediaBox = self.makeMediaBox(path: self.basePath + "/oversized-\(encrypted)", key: key, encryptWrites: encrypted)
+            let id = MediaResourceId("video")
+            let received = expectation(description: "oversized range resolved, encrypted=\(encrypted)")
+            let completed = expectation(description: "oversized range completed, encrypted=\(encrypted)")
+            let disposable = mediaBox.resourceData(id: id, size: limit * 2, in: 0 ..< limit + 1).start(next: { data, complete in
+                XCTAssertTrue(data.isEmpty)
+                XCTAssertTrue(complete)
+                received.fulfill()
+            }, completed: {
+                completed.fulfill()
+            })
+
+            self.drain(mediaBox)
+            for offset in stride(from: Int64(0), to: limit, by: block.count) {
+                mediaBox.storeResourceData(id, range: offset ..< offset + Int64(block.count), data: block)
+            }
+            mediaBox.storeResourceData(id, range: limit ..< limit + 1, data: lastByte)
+
+            wait(for: [received, completed], timeout: 10.0)
+            disposable.dispose()
+            XCTAssertEqual(self.rangeRead(mediaBox, id, limit ..< limit + 1, synchronous: false)?.0, lastByte)
+        }
+    }
+
     func testUnverifiableAndKeylessFilesAreUnavailableAndNeverDeleted() {
         let id = MediaResourceId("enc")
         let data = MediaBoxEncryptionTests.payload(10_000)
@@ -768,9 +799,9 @@ final class MediaBoxEncryptionTests: XCTestCase {
             return path
         }
         var listings: [String] = []
-        let countingList: (String) -> [String]? = { path in
+        let countingList: (String, (String) -> Void) -> Void = { path, f in
             listings.append(path)
-            return try? FileManager.default.contentsOfDirectory(atPath: path)
+            MediaBox.enumerateDirectory(path, f)
         }
 
         let unconfigured = self.makeMediaBox(path: self.basePath + "/unconfigured", key: nil, encryptWrites: false)
@@ -778,7 +809,7 @@ final class MediaBoxEncryptionTests: XCTestCase {
         unconfigured.encryptWrites = false
         XCTAssertFalse(FileManager.default.fileExists(atPath: unconfigured.basePath + "/.encryption-configured"))
         let unconfiguredLeftover = leaveLeftover(unconfigured.basePath)
-        XCTAssertFalse(MediaBox.removeEncryptionScratchFilesIfConfiguredBefore(basePath: unconfigured.basePath, olderThan: old + 60, listDirectory: countingList))
+        XCTAssertFalse(MediaBox.removeEncryptionScratchFilesIfConfiguredBefore(basePath: unconfigured.basePath, olderThan: old + 60, enumerateDirectory: countingList))
         XCTAssertEqual(listings, [])
         XCTAssertTrue(FileManager.default.fileExists(atPath: unconfiguredLeftover))
 
@@ -790,7 +821,7 @@ final class MediaBoxEncryptionTests: XCTestCase {
             configured.encryptWrites = false
             XCTAssertTrue(FileManager.default.fileExists(atPath: configured.basePath + "/.encryption-configured"), "\(index)")
             let leftover = leaveLeftover(configured.basePath)
-            XCTAssertTrue(MediaBox.removeEncryptionScratchFilesIfConfiguredBefore(basePath: configured.basePath, olderThan: old + 60, listDirectory: countingList))
+            XCTAssertTrue(MediaBox.removeEncryptionScratchFilesIfConfiguredBefore(basePath: configured.basePath, olderThan: old + 60, enumerateDirectory: countingList))
             XCTAssertEqual(listings, [configured.basePath, configured.basePath + "/cache", configured.basePath + "/short-cache"])
             XCTAssertFalse(FileManager.default.fileExists(atPath: leftover), "\(index)")
             XCTAssertTrue(FileManager.default.fileExists(atPath: configured.basePath + "/.encryption-configured"), "\(index)")

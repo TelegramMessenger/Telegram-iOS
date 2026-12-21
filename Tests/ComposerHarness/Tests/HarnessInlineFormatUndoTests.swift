@@ -17,9 +17,9 @@ import ChatInputTextNode
 /// undo restores the selection), and a text edit round-trips too. So does an italic toggle that is
 /// followed by a paste before undoing twice — only the toggle as the most recent step is broken.
 ///
-/// **How it was seen.** K1, engine, 2026-09-22, three times (Bold once, Italic twice), `undo`/`redo`
+/// **How it was seen.** Simulator A, engine, 2026-09-22, three times (Bold once, Italic twice), `undo`/`redo`
 /// sent to the first responder's `undoManager` — what shake-to-undo and ⌘Z call; neither can be
-/// delivered to K1 (no shake in simctl; HID key events do not reach the app). Screenshot after the
+/// delivered to Simulator A (no shake in simctl; HID key events do not reach the app). Screenshot after the
 /// redo confirms the word is not bold. Legacy is not a usable control in the harness: its Format
 /// menu routes through `updateTextInputStateAndMode`, which the harness does not push back into the
 /// panel (see findings, harness gaps).

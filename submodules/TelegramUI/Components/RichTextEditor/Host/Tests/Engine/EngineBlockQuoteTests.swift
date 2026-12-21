@@ -369,7 +369,7 @@ final class EngineBlockQuoteTests: XCTestCase {
     /// paragraph; every other child is structure the user put there, and a quote holding one has
     /// something to attribute. The author-line rule used to ask whether any primary role held TEXT,
     /// so a quote whose only child was a fresh table read as empty and never showed its author line
-    /// (K3, 2026-09-11) — a second, narrower spelling of a question `ContainerContents.isEmpty`
+    /// (Simulator C, 2026-09-11) — a second, narrower spelling of a question `ContainerContents.isEmpty`
     /// already answers.
     func test_aQuoteWhoseOnlyChildIsAnEmptyTableHasAnAuthorLine() {
         var table = TableBlock.empty(rows: 2, columns: 2)

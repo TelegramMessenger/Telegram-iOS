@@ -28,7 +28,7 @@ ios_test_runner(
     os_version = "26.5",
 )
 
-# Tier 2 runs on the OS the harness is hand-driven on (K1 is iPhone 18 Pro / iOS 27.0), so a
+# Tier 2 runs on the OS the harness is hand-driven on (Simulator A is iPhone 18 Pro / iOS 27.0), so a
 # touch-path defect seen there is reproduced on the same UIKit. Tier 1 stays on 26.5 above.
 ios_test_runner(
     name = "HarnessUITestRunner",

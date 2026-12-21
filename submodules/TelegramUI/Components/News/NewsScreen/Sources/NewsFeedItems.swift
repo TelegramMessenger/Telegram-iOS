@@ -40,15 +40,16 @@ struct NewsFeedItemEnvironment {
     let skeletonRowLayout: NewsSkeletonModelRow
     /// The list the rows are for: whether they load synchronously as they are built.
     let rowLoading: NewsFeedRowLoading
-    let openPost: (EnginePeer, EngineMessage.Id) -> Void
+    /// A post's tap: its channel at the post, in the post's translation as the row shows it (`NewsShownPost.chatTranslation`).
+    let openPost: (EnginePeer, EngineMessage.Id, NewsChatTranslation?) -> Void
     /// A post row's swipe actions: For you's rows swipe both ways (Interesting from the left, Not Interested from the
     /// right); Added's rows and search results do not swipe (nil). The last argument is the post's identity
     /// (`newsPostIdentity`).
     let postSwipe: ((EnginePeer, EngineMessage.Id, AnyHashable) -> NewsPostSwipe)?
     /// The tab's "Post hidden" flow; nil for Added and search results.
     let feedback: NewsFeedItemFeedback?
-    /// A post row's context menu (a long press): the row, its channel, its messages and identity.
-    let postContextMenu: ((NewsFeedPostComponent.View, ContextGesture, EnginePeer, [EngineMessage], AnyHashable) -> Void)?
+    /// A post row's context menu (a long press): the row, its channel, its messages as stored, as shown, and its identity.
+    let postContextMenu: ((NewsFeedPostComponent.View, ContextGesture, EnginePeer, [EngineMessage], NewsShownPost, AnyHashable) -> Void)?
     /// Compact rows, or the expanded posts.
     let displayMode: NewsFeedDisplayMode
     /// The content an expanded row needs, per post (its first message and its identity).
@@ -57,12 +58,26 @@ struct NewsFeedItemEnvironment {
     let spoilerReveals: NewsSpoilerReveals
     /// What a sponsored post's row does (For you's only).
     let adActions: NewsFeedAdActions?
+    /// For you's translation (`NewsForYouTranslation`): a post's messages as its row shows them, by its identity; nil
+    /// when shown as stored. Unset for Added and search results, which are never translated.
+    let translatePost: ((AnyHashable, [EngineMessage]) -> NewsShownPost?)?
+}
+
+/// A post as its row shows it: For you's translation swaps its messages' text and entities for the stored translation
+/// and badges the name line. The stored messages stay the post's for everything else (sharing, events, the chat).
+struct NewsShownPost {
+    let messages: [EngineMessage]
+    let translationBadge: NewsPostTranslationBadge?
+    /// The target the post's translation is on its way into: its text shimmers meanwhile
+    /// (`NewsFeedPostComponent.pendingTranslation`).
+    let pendingTranslation: String?
+    /// The translation its channel opens in, as the row shows it or fetches it (`newsChatTranslation`).
+    let chatTranslation: NewsChatTranslation?
 }
 
 /// What a tab's rows read from its "Post hidden" flow (spec §3).
 struct NewsFeedItemFeedback {
     let state: NewsPostFeedbackState
-    let tab: NewsPostFeedbackPanelComponent.Tab
     let postAppearTimes: [AnyHashable: Double]
     let panelAppearTimes: [AnyHashable: Double]
     let undo: (AnyHashable, EnginePeer.Id) -> Void
@@ -82,6 +97,15 @@ struct NewsFeedItemFeedback {
 /// A panel row's identity: never equal to a post row's, so the panel replaces the post rather than updating it.
 private struct NewsPostFeedbackPanelIdentity: Hashable {
     let post: AnyHashable
+}
+
+/// The post a row shows: its own identity for a post's row, the post a feedback panel stands in for, and the row's own
+/// identity for any other row (which names no post).
+func newsFeedRowPostIdentity(_ identity: AnyHashable) -> AnyHashable {
+    if let panel = identity.base as? NewsPostFeedbackPanelIdentity {
+        return panel.post
+    }
+    return identity
 }
 
 /// The channel a post's row shows.
@@ -140,6 +164,7 @@ func newsPostItem(entry: EngineFeedEntry, messages: [EngineMessage.Id: EngineMes
     let openPost = environment.openPost
     let messageId = first.id
     let identity = newsPostIdentity(entry)
+    let shown = environment.translatePost?(identity, resolved) ?? NewsShownPost(messages: resolved, translationBadge: nil, pendingTranslation: nil, chatTranslation: nil)
     var fading = false
     // On its way out (fading for its panel, or a hidden channel's post until its fade): no swipe, no tap.
     let isLeaving = environment.feedback?.state.isLeaving(identity) ?? false
@@ -154,11 +179,11 @@ func newsPostItem(entry: EngineFeedEntry, messages: [EngineMessage.Id: EngineMes
                 theme: presentationData.theme,
                 strings: presentationData.strings,
                 peer: peer,
-                tab: feedback.tab,
                 phase: phase,
                 fading: panelFading,
                 appearTime: feedback.panelAppearTimes[identity],
                 reduceMotion: presentationData.reduceMotion,
+                typography: NewsFeedTypography(lists: presentationData),
                 undo: {
                     feedback.undo(identity, channel)
                 },
@@ -184,7 +209,7 @@ func newsPostItem(entry: EngineFeedEntry, messages: [EngineMessage.Id: EngineMes
         dateTimeFormat: presentationData.dateTimeFormat,
         nameDisplayOrder: presentationData.nameDisplayOrder,
         peer: peer,
-        messages: resolved,
+        messages: shown.messages,
         timestamp: newest.timestamp,
         loading: environment.rowLoading,
         fresh: fresh,
@@ -197,14 +222,17 @@ func newsPostItem(entry: EngineFeedEntry, messages: [EngineMessage.Id: EngineMes
         spoilerReveals: environment.spoilerReveals,
         contextMenu: isLeaving ? nil : environment.postContextMenu.map { menu in
             return { row, gesture in
-                menu(row, gesture, peer, resolved, identity)
+                menu(row, gesture, peer, resolved, shown, identity)
             }
         },
         separatorFromEdge: separatorFromEdge,
         searchQuery: searchQuery,
+        translationBadge: shown.translationBadge,
+        pendingTranslation: shown.pendingTranslation,
+        typography: NewsFeedTypography(lists: presentationData),
         action: {
             if !isLeaving {
-                openPost(peer, messageId)
+                openPost(peer, messageId, shown.chatTranslation)
             }
         }
     )))
@@ -216,6 +244,6 @@ func newsPlaceholderItems(count: Int, theme: PresentationTheme, rowLayout: NewsS
     }
 }
 
-func newsStatusItem(theme: PresentationTheme, text: String, actionTitle: String?, action: (() -> Void)?) -> CoreListComponentItem {
-    return CoreListComponentItem(identity: AnyHashable("status"), component: AnyComponent(NewsStatusRowComponent(theme: theme, text: text, actionTitle: actionTitle, action: action)))
+func newsStatusItem(presentationData: PresentationData, text: String, actionTitle: String?, action: (() -> Void)?) -> CoreListComponentItem {
+    return CoreListComponentItem(identity: AnyHashable("status"), component: AnyComponent(NewsStatusRowComponent(theme: presentationData.theme, typography: NewsFeedTypography(lists: presentationData), text: text, actionTitle: actionTitle, action: action)))
 }

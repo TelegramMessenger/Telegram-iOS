@@ -209,7 +209,7 @@ final class ChatSendMessageContextScreenComponent: Component {
         private var sourceSendButtonInitialScale: CGFloat?
         
         override init(frame: CGRect) {
-            self.backgroundView = BlurredBackgroundView(color: .clear, enableBlur: true)
+            self.backgroundView = BlurredBackgroundView(color: .clear, enableBlur: true, opaqueWithReducedTransparency: false)
             
             self.scrollView = UIScrollView()
             self.scrollView.showsVerticalScrollIndicator = true
@@ -558,29 +558,6 @@ final class ChatSendMessageContextScreenComponent: Component {
                 
                 items.append(.separator)
             }
-            if case let .sendMessage(sendMessage) = component.params, let aiRewrite = sendMessage.aiRewrite {
-                // A setting of the chat rather than a way to send, so it goes first, apart from the sends: while the
-                // chat rewrites what is sent, turning that off; otherwise the AI Editor, once the menu is gone.
-                items.append(.action(ContextMenuActionItem(
-                    id: AnyHashable("aiRewrite"),
-                    text: aiRewrite.isOn ? environment.strings.Chat_SendMessageMenu_AIRewriteTurnOff : environment.strings.Chat_SendMessageMenu_RewriteWithAI,
-                    icon: { theme in
-                        return generateTintedImage(image: UIImage(bundleImageName: "Chat/Input/Text/InputAIIcon"), color: theme.contextMenu.primaryColor)
-                    }, action: { [weak self] _, _ in
-                        guard let self else {
-                            return
-                        }
-                        if aiRewrite.isOn {
-                            aiRewrite.turnOff()
-                        } else {
-                            aiRewrite.open()
-                        }
-                        self.environment?.controller()?.dismiss()
-                    }
-                )))
-                items.append(.separator)
-            }
-            
             switch component.params {
             case let.sendMessage(sendMessage):
                 if !reminders {
@@ -700,6 +677,34 @@ final class ChatSendMessageContextScreenComponent: Component {
                         )
                         
                         component.sendMessage(.generic, sendParameters)
+                        self.environment?.controller()?.dismiss()
+                    }
+                )))
+            }
+            
+            if case let .sendMessage(sendMessage) = component.params, let aiRewrite = sendMessage.aiRewrite {
+                // A setting of the chat rather than a way to send, so it goes last, apart from the sends: while the
+                // chat rewrites what is sent, turning that off; otherwise the AI Editor, once the menu is gone.
+                if !items.isEmpty {
+                    if case .separator = items.last {
+                    } else {
+                        items.append(.separator)
+                    }
+                }
+                items.append(.action(ContextMenuActionItem(
+                    id: AnyHashable("aiRewrite"),
+                    text: aiRewrite.isOn ? environment.strings.Chat_SendMessageMenu_AIRewriteTurnOff : environment.strings.Chat_SendMessageMenu_RewriteWithAI,
+                    icon: { theme in
+                        return generateTintedImage(image: UIImage(bundleImageName: "Chat/Input/Text/InputAIIcon"), color: theme.contextMenu.primaryColor)
+                    }, action: { [weak self] _, _ in
+                        guard let self else {
+                            return
+                        }
+                        if aiRewrite.isOn {
+                            aiRewrite.turnOff()
+                        } else {
+                            aiRewrite.open()
+                        }
                         self.environment?.controller()?.dismiss()
                     }
                 )))
@@ -1266,6 +1271,17 @@ final class ChatSendMessageContextScreenComponent: Component {
                     }
                     
                     readySendButtonFrame.origin.y = readyActionsStackFrame.maxY + buttonActionsOffset - readySendButtonFrame.height
+
+                    // Over the keyboard (the dual video message recorder keeps the chat's up), all of it above the
+                    // keyboard: an app's window is never above the keyboard's.
+                    if environment.inputHeight > 0.0 {
+                        let keyboardOverlap = readySendButtonFrame.maxY - (availableSize.height - environment.inputHeight)
+                        if keyboardOverlap > 0.0 {
+                            readyMessageItemFrame.origin.y -= keyboardOverlap
+                            readyActionsStackFrame.origin.y -= keyboardOverlap
+                            readySendButtonFrame.origin.y -= keyboardOverlap
+                        }
+                    }
                 }
             }
             

@@ -13,6 +13,9 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, readonly) int32_t size;
 @property (nonatomic, readonly) uint8_t *data;
 @property (nonatomic, readonly) bool isKeyframe;
+/// Decoded for the frames after it and never shown: the decoder gives no frame for it. What a file cut out of a longer
+/// one without encoding it anew has from its keyframe to the cut.
+@property (nonatomic, readonly) bool isDiscarded;
 
 - (void *)impl;
 - (int32_t)sendToDecoder:(FFMpegAVCodecContext *)codecContext;

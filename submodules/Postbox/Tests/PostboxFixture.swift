@@ -21,17 +21,25 @@ final class PostboxFixture {
     }
     private var storage: Storage?
     private var disposables: [Disposable] = []
-    private let seedConfiguration: SeedConfiguration
+    private var seedConfiguration: SeedConfiguration
     private let isMainProcess: Bool
+    private let indexRules: PostboxIndexRules
+    private let indexDecisionObserver: PostboxIndexDecisionObserver?
+    private let indexCheckHooks: PostboxIndexCheckHooks
 
-    /// `isMainProcess` false opens it as an extension does.
-    init(name: String, isMainProcess: Bool = true, seedConfiguration: SeedConfiguration = MessageHistoryTableFixture.makeSeedConfiguration()) {
+    /// `isMainProcess` false opens it as an extension does. `indexRules` picks what decides an anchored chat's index rules
+    /// (`PostboxIndexRule`); `indexDecisionObserver` is told of each decision the Lean index makes under `.lean` and
+    /// `.checked`; `indexCheckHooks` are the side-by-side check's under `.checked`.
+    init(name: String, isMainProcess: Bool = true, seedConfiguration: SeedConfiguration = MessageHistoryTableFixture.makeSeedConfiguration(), indexRules: PostboxIndexRules = .swift, indexDecisionObserver: PostboxIndexDecisionObserver? = nil, indexCheckHooks: PostboxIndexCheckHooks = PostboxIndexCheckHooks()) {
         let _ = FixtureMedia.register
         let _ = FixturePeer.register
         self.queue = Queue(name: name)
         self.basePath = NSTemporaryDirectory() + name + "-" + UUID().uuidString
         self.seedConfiguration = seedConfiguration
         self.isMainProcess = isMainProcess
+        self.indexRules = indexRules
+        self.indexDecisionObserver = indexDecisionObserver
+        self.indexCheckHooks = indexCheckHooks
         let queue = self.queue
         let basePath = self.basePath
         var valueBox: SqliteValueBox?
@@ -52,13 +60,20 @@ final class PostboxFixture {
             isMainProcess: self.isMainProcess,
             isTemporary: true,
             tempDir: nil,
-            useCaches: true
+            useCaches: true,
+            indexRules: self.indexRules,
+            indexDecisionObserver: self.indexDecisionObserver,
+            indexCheckHooks: self.indexCheckHooks
         )
     }
 
     /// Opens a new Postbox over the same value box, as the next launch does: its tables read only what the last one wrote
-    /// into it (their caches went with it). Observers started before are stopped.
-    func reopen() {
+    /// into it (their caches went with it). Observers started before are stopped. A new `seedConfiguration` opens it as a
+    /// later build with another seed would (a hole tag added since).
+    func reopen(seedConfiguration: SeedConfiguration? = nil) {
+        if let seedConfiguration {
+            self.seedConfiguration = seedConfiguration
+        }
         self.releasePostbox()
         if let valueBox = self.storage?.valueBox {
             self.postbox = self.makePostbox(valueBox: valueBox)

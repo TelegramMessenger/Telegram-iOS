@@ -75,6 +75,176 @@ public struct SearchMessagesResult: Equatable {
 public struct SearchMessagesState: Equatable {
     fileprivate let main: SearchMessagesPeerState
     fileprivate let additional: SearchMessagesPeerState?
+    /// The chat's voice messages found by their transcription (`_internal_searchTranscribedVoiceMessages`): found with the
+    /// first page, and joined to each page once the server's results reach them.
+    fileprivate let transcriptions: SearchMessagesPeerState?
+
+    fileprivate init(main: SearchMessagesPeerState, additional: SearchMessagesPeerState?, transcriptions: SearchMessagesPeerState? = nil) {
+        self.main = main
+        self.additional = additional
+        self.transcriptions = transcriptions
+    }
+}
+
+/// The query's words as the bubble's search highlight takes them (Display's `findSubstringRanges`): split at anything
+/// but letters, digits, `#` and `@`, lowercased, a leading `#` or `@` dropped.
+private func transcriptionSearchQueryWords(_ query: String) -> [String] {
+    return query.split(whereSeparator: { !$0.isLetter && !$0.isNumber && $0 != "#" && $0 != "@" }).filter({ !$0.isEmpty && $0 != "#" && $0 != "@" }).map { word -> String in
+        var word = word.lowercased()
+        if word.hasPrefix("#") || word.hasPrefix("@") {
+            word.removeFirst()
+        }
+        return word
+    }
+}
+
+/// Whether every one of `queryWords` matches a word of `text` as the highlight matches it: a shared start, and the
+/// longer word longer by under 37% of its length; a word with an apostrophe is two words.
+private func transcriptionSearchWordsMatch(_ text: String, _ queryWords: [String]) -> Bool {
+    let lowered = text.lowercased()
+    var words: [String] = []
+    lowered.enumerateSubstrings(in: lowered.startIndex ..< lowered.endIndex, options: .byWords) { substring, _, _, _ in
+        guard let substring else {
+            return
+        }
+        if let index = substring.firstIndex(of: "'") {
+            let left = String(substring[..<index])
+            let right = String(substring[substring.index(after: index)...])
+            if !left.isEmpty {
+                words.append(left)
+            }
+            if !right.isEmpty {
+                words.append(right)
+            }
+        } else {
+            words.append(substring)
+        }
+    }
+    return queryWords.allSatisfy { queryWord in
+        return words.contains { word in
+            var count = 0
+            for (c1, c2) in zip(queryWord, word) {
+                if c1 != c2 {
+                    break
+                }
+                count += 1
+            }
+            if count == 0 {
+                return false
+            }
+            let length = Double(max(queryWord.count, word.count))
+            return abs(length - Double(count)) / length < 0.37
+        }
+    }
+}
+
+/// Whether a transcription is a result of an in-chat search for `query`: it has every word of the query, so the bubble
+/// highlights at least one. A query with no words finds nothing.
+func transcriptionMatchesSearchQuery(_ text: String, query: String) -> Bool {
+    let queryWords = transcriptionSearchQueryWords(query)
+    if queryWords.isEmpty {
+        return false
+    }
+    return transcriptionSearchWordsMatch(text, queryWords)
+}
+
+/// A voice message's finished transcription, or nil (pending, failed, empty, not a voice message). Round videos are not
+/// searched: theirs is shown only once opened.
+private func searchableVoiceTranscription(_ message: Message) -> String? {
+    guard let file = message.media.first(where: { $0 is TelegramMediaFile }) as? TelegramMediaFile, file.isVoice else {
+        return nil
+    }
+    guard let transcription = message.attributes.first(where: { $0 is AudioTranscriptionMessageAttribute }) as? AudioTranscriptionMessageAttribute else {
+        return nil
+    }
+    if transcription.isPending || transcription.error != nil || transcription.text.isEmpty {
+        return nil
+    }
+    return transcription.text
+}
+
+/// The stored voice messages of the chat with `peerId` whose finished transcription matches `query`
+/// (`transcriptionMatchesSearchQuery`), within the search's filters (a bound of 0 is none, as the server reads it),
+/// newest first. The server never searches transcriptions, and a secret chat's text index holds none.
+func _internal_searchTranscribedVoiceMessages(transaction: Transaction, peerId: PeerId, query: String, threadId: Int64?, fromId: PeerId?, minDate: Int32?, maxDate: Int32?) -> [Message] {
+    let queryWords = transcriptionSearchQueryWords(query)
+    if queryWords.isEmpty {
+        return []
+    }
+    var result: [Message] = []
+    for namespace in [Namespaces.Message.Cloud, Namespaces.Message.SecretIncoming, Namespaces.Message.Local] {
+        transaction.scanMessages(peerId: peerId, namespace: namespace, tag: .voiceOrInstantVideo, { message in
+            if let threadId, message.threadId != threadId {
+                return true
+            }
+            if let fromId, message.author?.id != fromId {
+                return true
+            }
+            if let minDate, minDate != 0, message.timestamp < minDate {
+                return true
+            }
+            if let maxDate, maxDate != 0, message.timestamp > maxDate {
+                return true
+            }
+            if let text = searchableVoiceTranscription(message), transcriptionSearchWordsMatch(text, queryWords) {
+                result.append(message)
+            }
+            return true
+        })
+    }
+    result.sort(by: { $0.index > $1.index })
+    return result
+}
+
+/// `messages` (the server's results so far) with the `local` matches it doesn't list, newest first. While the server
+/// has more pages, only the matches newer than its oldest result join, so the list stays in order as pages come in.
+func searchMessagesAppendingLocalMatches(_ messages: [Message], serverCompleted: Bool, local: [Message]) -> [Message] {
+    var result = messages
+    let listed = Set(messages.map(\.id))
+    let earliestIndex: MessageIndex? = serverCompleted ? nil : messages.map(\.index).min()
+    if serverCompleted || earliestIndex != nil {
+        for message in local where !listed.contains(message.id) {
+            if let earliestIndex, message.index <= earliestIndex {
+                continue
+            }
+            result.append(message)
+        }
+    }
+    result.sort(by: { $0.index > $1.index })
+    return result
+}
+
+/// Whether an in-chat search with these filters may list voice messages found by their transcription: not under a
+/// reaction filter (Saved Messages' tags), and only a media filter that holds voice messages.
+private func searchesTranscriptions(tags: MessageTags?, reactions: [MessageReaction.Reaction]?) -> Bool {
+    if let reactions, !reactions.isEmpty {
+        return false
+    }
+    if let tags, !tags.contains(.voiceOrInstantVideo) {
+        return false
+    }
+    return true
+}
+
+/// The transcription matches of an in-chat search as a result page's state: complete, with their read state and topics.
+private func transcriptionSearchState(transaction: Transaction, peerId: PeerId, query: String, threadId: Int64?, fromId: PeerId?, minDate: Int32?, maxDate: Int32?) -> SearchMessagesPeerState {
+    let messages = _internal_searchTranscribedVoiceMessages(transaction: transaction, peerId: peerId, query: query, threadId: threadId, fromId: fromId, minDate: minDate, maxDate: maxDate)
+    var readStates: [PeerId: CombinedPeerReadState] = [:]
+    var threadInfo: [MessageId: MessageHistoryThreadData] = [:]
+    if !messages.isEmpty, let readState = transaction.getCombinedPeerReadState(peerId) {
+        readStates[peerId] = readState
+    }
+    for message in messages {
+        for attribute in message.attributes {
+            if let attribute = attribute as? ReplyMessageAttribute, let threadMessageId = attribute.threadMessageId {
+                if let data = transaction.getMessageHistoryThreadInfo(peerId: peerId, threadId: Int64(threadMessageId.id))?.data.get(MessageHistoryThreadData.self) {
+                    threadInfo[message.id] = data
+                    break
+                }
+            }
+        }
+    }
+    return SearchMessagesPeerState(messages: messages, readStates: readStates, threadInfo: threadInfo, totalCount: Int32(messages.count), completed: true, nextRate: nil)
 }
 
 private func mergedState(transaction: Transaction, seedConfiguration: SeedConfiguration, accountPeerId: PeerId, state: SearchMessagesPeerState?, result: Api.messages.Messages?) -> SearchMessagesPeerState? {
@@ -219,10 +389,16 @@ private func mergedResult(_ state: SearchMessagesState) -> SearchMessagesResult 
     messages.sort(by: { lhs, rhs in
         return lhs.index > rhs.index
     })
+    var transcriptionCount: Int32 = 0
+    if let transcriptions = state.transcriptions, !transcriptions.messages.isEmpty {
+        let listed = Set(messages.map(\.id))
+        transcriptionCount = Int32(transcriptions.messages.filter({ !listed.contains($0.id) }).count)
+        messages = searchMessagesAppendingLocalMatches(messages, serverCompleted: state.main.completed, local: transcriptions.messages)
+    }
     
     var readStates: [PeerId: CombinedPeerReadState] = [:]
     for message in messages {
-        let readState = state.main.readStates[message.id.peerId] ?? state.additional?.readStates[message.id.peerId]
+        let readState = state.main.readStates[message.id.peerId] ?? state.additional?.readStates[message.id.peerId] ?? state.transcriptions?.readStates[message.id.peerId]
         if let readState = readState {
             readStates[message.id.peerId] = readState
         }
@@ -230,13 +406,13 @@ private func mergedResult(_ state: SearchMessagesState) -> SearchMessagesResult 
     
     var threadInfo: [MessageId: MessageHistoryThreadData] = [:]
     for message in messages {
-        let data = state.main.threadInfo[message.id] ?? state.additional?.threadInfo[message.id]
+        let data = state.main.threadInfo[message.id] ?? state.additional?.threadInfo[message.id] ?? state.transcriptions?.threadInfo[message.id]
         if let data = data {
             threadInfo[message.id] = data
         }
     }
     
-    return SearchMessagesResult(messages: messages, readStates: readStates, threadInfo: threadInfo, totalCount: state.main.totalCount + (state.additional?.totalCount ?? 0), completed: state.main.completed && (state.additional?.completed ?? true))
+    return SearchMessagesResult(messages: messages, readStates: readStates, threadInfo: threadInfo, totalCount: state.main.totalCount + (state.additional?.totalCount ?? 0) + transcriptionCount, completed: state.main.completed && (state.additional?.completed ?? true))
 }
 
 func _internal_getSearchMessageCount(account: Account, location: SearchMessagesLocation, query: String) -> Signal<Int?, NoError> {
@@ -343,7 +519,13 @@ func _internal_searchMessages(account: Account, location: SearchMessagesLocation
                     if let readState = transaction.getCombinedPeerReadState(peerId) {
                         readStates[peerId] = readState
                     }
-                    let result = transaction.searchMessages(peerId: peerId, query: query, tags: tags)
+                    var result = transaction.searchMessages(peerId: peerId, query: query, tags: tags)
+                    if searchesTranscriptions(tags: tags, reactions: reactions) {
+                        let transcriptions = _internal_searchTranscribedVoiceMessages(transaction: transaction, peerId: peerId, query: query, threadId: threadId, fromId: fromId, minDate: minDate, maxDate: maxDate)
+                        if !transcriptions.isEmpty {
+                            result = searchMessagesAppendingLocalMatches(result, serverCompleted: true, local: transcriptions)
+                        }
+                    }
                     
                     for message in result {
                         for attribute in message.attributes {
@@ -643,7 +825,14 @@ func _internal_searchMessages(account: Account, location: SearchMessagesLocation
                 }
             }
             
-            let updatedState = SearchMessagesState(main: mergedState(transaction: transaction, seedConfiguration: account.postbox.seedConfiguration, accountPeerId: account.peerId, state: state?.main, result: result) ?? SearchMessagesPeerState(messages: [], readStates: [:], threadInfo: [:], totalCount: 0, completed: true, nextRate: nil), additional: additional)
+            var transcriptions: SearchMessagesPeerState?
+            if let state {
+                transcriptions = state.transcriptions
+            } else if case let .peer(peerId, fromId, tags, reactions, threadId, minDate, maxDate) = location, searchesTranscriptions(tags: tags, reactions: reactions) {
+                transcriptions = transcriptionSearchState(transaction: transaction, peerId: peerId, query: query, threadId: threadId, fromId: fromId, minDate: minDate, maxDate: maxDate)
+            }
+
+            let updatedState = SearchMessagesState(main: mergedState(transaction: transaction, seedConfiguration: account.postbox.seedConfiguration, accountPeerId: account.peerId, state: state?.main, result: result) ?? SearchMessagesPeerState(messages: [], readStates: [:], threadInfo: [:], totalCount: 0, completed: true, nextRate: nil), additional: additional, transcriptions: transcriptions)
             return (mergedResult(updatedState), updatedState)
         }
     }

@@ -63,7 +63,6 @@ private final class TextSizeSelectionControllerNode: ASDisplayNode, ASScrollView
     private var chatNodes: [ListViewItemNode]?
     private let maskNode: ASImageNode
     private let maskFillNode: ASDisplayNode
-    private let separatorNode: ASDisplayNode
     private let chatBackgroundNode: WallpaperBackgroundNode
     private let messagesContainerNode: ASDisplayNode
     private var dateHeaderNode: ListViewItemHeaderNode?
@@ -71,6 +70,8 @@ private final class TextSizeSelectionControllerNode: ASDisplayNode, ASScrollView
     private let toolbarNode: TextSelectionToolbarNode
     
     private var validLayout: (ContainerViewLayout, CGFloat)?
+    // While a layout pass resizes the pager, its offset is still the old width's: it must not pick the page.
+    private var isUpdatingPagerLayout = false
     
     init(context: AccountContext, presentationThemeSettings: PresentationThemeSettings, focusOnItemTag: TextSizeSelectionEntryTag?, dismiss: @escaping () -> Void, apply: @escaping (Bool, PresentationFontSize, PresentationFontSize, Bool) -> Void) {
         self.context = context
@@ -119,9 +120,6 @@ private final class TextSizeSelectionControllerNode: ASDisplayNode, ASScrollView
         
         self.maskFillNode = ASDisplayNode()
         
-        self.separatorNode = ASDisplayNode()
-        self.separatorNode.backgroundColor = self.presentationData.theme.rootController.tabBar.separatorColor
-        
         super.init()
         
         self.setViewBlock({
@@ -152,8 +150,6 @@ private final class TextSizeSelectionControllerNode: ASDisplayNode, ASScrollView
         self.scrollNode.addSubnode(self.chatListBackgroundNode)
         self.scrollNode.addSubnode(self.chatBackgroundNode)
         self.scrollNode.addSubnode(self.messagesContainerNode)
-        
-        self.addSubnode(self.separatorNode)
         
         self.toolbarNode.cancel = {
             dismiss()
@@ -186,12 +182,7 @@ private final class TextSizeSelectionControllerNode: ASDisplayNode, ASScrollView
             guard let strongSelf = self else {
                 return
             }
-            switch strongSelf.toolbarNode.customMode {
-            case .chat:
-                strongSelf.presentationThemeSettings.fontSize = value
-            case .list:
-                strongSelf.presentationThemeSettings.listsFontSize = value
-            }
+            strongSelf.toolbarNode.customMode.setFontSize(value, in: &strongSelf.presentationThemeSettings)
             strongSelf.updatePresentationThemeSettings(strongSelf.presentationThemeSettings)
         }
           
@@ -222,8 +213,10 @@ private final class TextSizeSelectionControllerNode: ASDisplayNode, ASScrollView
         let bounds = scrollView.bounds
         if !bounds.width.isZero {
             self.pageControlNode.setPage(scrollView.contentOffset.x / bounds.width)
-            let pageIndex = Int(round(scrollView.contentOffset.x / bounds.width))
-            let customMode: TextSelectionCustomMode = pageIndex >= 1 ? .list : .chat
+            if self.isUpdatingPagerLayout {
+                return
+            }
+            let customMode = TextSizeSelectionPage(contentOffsetX: scrollView.contentOffset.x, pageWidth: bounds.width)
             if customMode != self.toolbarNode.customMode {
                 self.toolbarNode.setCustomMode(customMode)
                 if let (layout, navigationBarHeight) = self.validLayout {
@@ -231,6 +224,13 @@ private final class TextSizeSelectionControllerNode: ASDisplayNode, ASScrollView
                     self.recursivelyEnsureDisplaySynchronously(true)
                 }
             }
+        }
+    }
+    
+    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+        // A width change during the paging snap (an iPad sheet rotating) leaves the pager between two pages.
+        if let (layout, navigationBarHeight) = self.validLayout, scrollView.contentOffset.x != TextSizeSelectionPreviewLayout(size: layout.size).contentOffsetX(showing: self.toolbarNode.customMode) {
+            self.containerLayoutUpdated(layout, navigationBarHeight: navigationBarHeight, transition: .immediate)
         }
     }
     
@@ -417,12 +417,7 @@ private final class TextSizeSelectionControllerNode: ASDisplayNode, ASScrollView
             unreadCount: 1
         ))
         
-        let width: CGFloat
-        if case .regular = layout.metrics.widthClass {
-            width = layout.size.width / 2.0
-        } else {
-            width = layout.size.width
-        }
+        let width = layout.size.width
         
         let params = ListViewItemLayoutParams(width: width, leftInset: layout.safeInsets.left, rightInset: layout.safeInsets.right, availableHeight: layout.size.height)
         if let chatNodes = self.chatNodes {
@@ -499,12 +494,7 @@ private final class TextSizeSelectionControllerNode: ASDisplayNode, ASScrollView
         let message4 = EngineRawMessage(stableId: 2, stableVersion: 0, id: EngineMessage.Id(peerId: otherPeerId, namespace: 0, id: 2), globallyUniqueId: nil, groupingKey: nil, groupInfo: nil, threadId: nil, timestamp: 66001, flags: [], tags: [], globalTags: [], localTags: [], customTags: [], forwardInfo: nil, author: peers[otherPeerId], text: self.presentationData.strings.Appearance_ThemePreview_Chat_1_Text, attributes: [], media: [], peers: peers, associatedMessages: messages, associatedMessageIds: [], associatedMedia: [:], associatedThreadInfo: nil, associatedStories: [:])
         items.append(self.context.sharedContext.makeChatMessagePreviewItem(context: self.context, messages: [EngineMessage(message4)], theme: self.presentationData.theme, strings: self.presentationData.strings, wallpaper: self.presentationData.chatWallpaper, fontSize: self.presentationData.chatFontSize, chatBubbleCorners: self.presentationData.chatBubbleCorners, dateTimeFormat: self.presentationData.dateTimeFormat, nameOrder: self.presentationData.nameDisplayOrder, forcedResourceStatus: nil, tapMessage: nil, clickThroughMessage: nil, backgroundNode: self.chatBackgroundNode, availableReactions: nil, accountPeer: nil, isCentered: false, isPreview: true, isStandalone: false, rank: nil, rankRole: nil, isGiftMessageComposerPreview: false, activateGiftMessageInput: nil))
         
-        let width: CGFloat
-        if case .regular = layout.metrics.widthClass {
-            width = layout.size.width / 2.0
-        } else {
-            width = layout.size.width
-        }
+        let width = layout.size.width
         
         let params = ListViewItemLayoutParams(width: width, leftInset: layout.safeInsets.left, rightInset: layout.safeInsets.right, availableHeight: layout.size.height)
         if let messageNodes = self.messageNodes {
@@ -590,37 +580,24 @@ private final class TextSizeSelectionControllerNode: ASDisplayNode, ASScrollView
         self.validLayout = (layout, navigationBarHeight)
         
         let bounds = CGRect(origin: CGPoint(), size: layout.size)
+        // The previews are pages on every width, iPad as iPhone: the slider edits the visible page's size.
+        let previews = TextSizeSelectionPreviewLayout(size: layout.size)
+        let wasUpdatingPagerLayout = self.isUpdatingPagerLayout
+        self.isUpdatingPagerLayout = true
         self.scrollNode.frame = bounds
+        self.scrollNode.view.contentSize = previews.contentSize
+        let restingOffsetX = previews.contentOffsetX(showing: self.toolbarNode.customMode)
+        if !self.scrollNode.view.isDragging && !self.scrollNode.view.isDecelerating && self.scrollNode.view.contentOffset.x != restingOffsetX {
+            self.scrollNode.view.contentOffset = CGPoint(x: restingOffsetX, y: 0.0)
+        }
+        self.isUpdatingPagerLayout = wasUpdatingPagerLayout
         
         let toolbarHeight = self.toolbarNode.updateLayout(width: layout.size.width, bottomInset: layout.intrinsicInsets.bottom, layout: layout, transition: transition)
         
-        self.chatListBackgroundNode.frame = CGRect(x: bounds.width, y: 0.0, width: bounds.width, height: bounds.height)
-        var chatFrame = CGRect(x: 0.0, y: 0.0, width: bounds.width, height: bounds.height)
+        self.chatListBackgroundNode.frame = previews.chatListFrame
+        let chatFrame = previews.chatFrame
         
-        let bottomInset: CGFloat
-        if case .regular = layout.metrics.widthClass {
-            self.chatListBackgroundNode.frame = CGRect(x: 0.0, y: 0.0, width: bounds.width / 2.0, height: bounds.height)
-            chatFrame = CGRect(x: bounds.width / 2.0, y: 0.0, width: bounds.width / 2.0, height: bounds.height)
-            self.scrollNode.view.contentSize = CGSize(width: bounds.width, height: bounds.height)
-            
-            self.pageControlNode.isHidden = true
-            self.pageControlBackgroundNode.isHidden = true
-            self.separatorNode.isHidden = false
-            
-            self.separatorNode.frame = CGRect(x: bounds.width / 2.0, y: 0.0, width: UIScreenPixel, height: bounds.height - toolbarHeight)
-            
-            bottomInset = 0.0
-        } else {
-            self.chatListBackgroundNode.frame = CGRect(x: bounds.width, y: 0.0, width: bounds.width, height: bounds.height)
-            chatFrame = CGRect(x: 0.0, y: 0.0, width: bounds.width, height: bounds.height)
-            self.scrollNode.view.contentSize = CGSize(width: bounds.width * 2.0, height: bounds.height)
-            
-            self.pageControlNode.isHidden = false
-            self.pageControlBackgroundNode.isHidden = false
-            self.separatorNode.isHidden = true
-            
-            bottomInset = 37.0
-        }
+        let bottomInset: CGFloat = 37.0
         
         self.chatBackgroundNode.frame = chatFrame
         self.chatBackgroundNode.updateLayout(size: chatFrame.size, displayMode: .aspectFill, transition: transition)
@@ -746,11 +723,6 @@ final class TextSizeSelectionController: ViewController {
     }
 }
 
-private enum TextSelectionCustomMode {
-    case list
-    case chat
-}
-
 /// One of the two faces message text can be set in, shown as "Aa" in that face.
 private final class TextSizeFontOptionNode: ASDisplayNode {
     private let backgroundNode = ASDisplayNode()
@@ -824,7 +796,7 @@ private final class TextSelectionToolbarNode: ASDisplayNode {
     private var switchItemNode: ItemListSwitchItemNode
     private var fontSizeItemNode: ThemeSettingsFontSizeItemNode
     
-    private(set) var customMode: TextSelectionCustomMode = .chat
+    private(set) var customMode: TextSizeSelectionPage = .chat
     
     var cancel: (() -> Void)?
     var done: (() -> Void)?
@@ -892,7 +864,7 @@ private final class TextSelectionToolbarNode: ASDisplayNode {
         self.buttonsNode.setDoneEnabled(enabled)
     }
     
-    func setCustomMode(_ customMode: TextSelectionCustomMode) {
+    func setCustomMode(_ customMode: TextSizeSelectionPage) {
         self.customMode = customMode
     }
     
@@ -932,7 +904,7 @@ private final class TextSelectionToolbarNode: ASDisplayNode {
         let switchItem = ItemListSwitchItem(presentationData: ItemListPresentationData(self.presentationData), systemStyle: .glass, title: self.presentationData.strings.Appearance_TextSize_UseSystem, value: self.presentationThemeSettings.useSystemFont, disableLeadingInset: true, noCorners: true, sectionId: 0, style: .blocks, updated: { [weak self] value in
             self?.updateUseSystemFont?(value)
         })
-        let fontSizeItem = ThemeSettingsFontSizeItem(theme: self.presentationData.theme, fontSize: self.customMode == .chat ? self.presentationThemeSettings.fontSize : self.presentationThemeSettings.listsFontSize, enabled: !self.presentationThemeSettings.useSystemFont, disableLeadingInset: true, disableDecorations: true, force: true, sectionId: 0, updated: { [weak self] value in
+        let fontSizeItem = ThemeSettingsFontSizeItem(theme: self.presentationData.theme, fontSize: self.customMode.fontSize(in: self.presentationThemeSettings), enabled: !self.presentationThemeSettings.useSystemFont, disableLeadingInset: true, disableDecorations: true, force: true, sectionId: 0, updated: { [weak self] value in
             self?.updateCustomFontSize?(value)
         }, accessibilityLabel: self.presentationData.strings.Appearance_TextSize_Title, accessibilitySizeUnits: self.presentationData.strings.ChatSettings_TextSizeUnits)
         

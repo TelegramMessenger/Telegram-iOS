@@ -200,7 +200,7 @@ final class RTFImportTests: XCTestCase {
 
     func test_paragraphBeforeTable_isSeparateBlock_notMergedIntoCell() {
         // Cocoa/TextEdit emits a pre-table paragraph with NO \par before \trowd. It must NOT merge into
-        // the table's first cell (the reported ~/Downloads/text1.rtf bug: "Qwefqwef" went into cell[0][0]).
+        // the table's first cell (the reported text1.rtf bug: "Qwefqwef" went into cell[0][0]).
         let d = doc("{\\rtf1 Intro\\trowd\\cellx2000 \\intbl A\\cell\\row }")
         let blocks = d?.blocks ?? []
         let paras = blocks.compactMap { if case .paragraph(let p) = $0 { return p.runs.map(\.text).joined() } else { return nil } }

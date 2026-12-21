@@ -772,7 +772,7 @@ knowledge are confined to `IDPrivateUIKit`; preflight rejects a wrong responder-
 and a same-sized non-`BOOL` detach argument before either typed send.
 
 Pinned stock and custom lifecycle observations on iPhone 17 Pro simulator
-`404DA68C-E273-46A5-8F6C-B3BF556B80D6`, iOS 26.5 (`23F73`):
+`00000000-0000-4000-8000-000000000004`, iOS 26.5 (`23F73`):
 
 | Termination | Stock pre-state | Immediate result | 500 ms settled result |
 |---|---|---|---|
@@ -992,7 +992,7 @@ combining selection status with pixels captured several 75-ms ticks later.
 ## Task 7 final interaction-parity gate
 
 The final floating-cursor gate exercised the recovered contracts on iPhone 17 Pro simulator
-`404DA68C-E273-46A5-8F6C-B3BF556B80D6`, iOS 26.5 build `23F73`, arm64. It did not reopen and
+`00000000-0000-4000-8000-000000000004`, iOS 26.5 build `23F73`, arm64. It did not reopen and
 independently revalidate every listed Hopper offset. No address was invented or converted between
 the simulator file-relative image and the retained device VM table. The clean-room ownership
 boundary remained exact:
@@ -1408,7 +1408,7 @@ that the accepting key did not operate on the original offer. That
 regeneration is keyboard-history dependent and therefore cannot be a frozen
 oracle.
 
-The corrected frozen K3 observation is prefix `i look forward `, offered
+The corrected frozen Simulator C observation is prefix `i look forward `, offered
 suffix `to` at canonical range `{33,2}`. One physical software-keyboard Space
 accepts it in a single keyboard-output transaction, producing the exact
 canonical `…look forward to  ` state with the caret at offset `36`.
@@ -1444,7 +1444,7 @@ delegate-event revision counter; neither changes the user-visible lifecycle.
 ## IME keyboard input-mode provisioning ownership
 
 The iOS 26.5 (23F73) provisioning path is a global keyboard preference read
-by UIKit, not an editor-owned language policy. K3's read-only
+by UIKit, not an editor-owned language policy. Simulator C's read-only
 `.GlobalPreferences.plist` contained `AppleKeyboards` as an array of expanded
 identifier strings and `AppleKeyboardsExpanded` as integer/Boolean `1`.
 
@@ -1453,7 +1453,7 @@ identifier strings and `AppleKeyboardsExpanded` as integer/Boolean `1`.
 | `0xdce4f8` | `-[UIKeyboardInputModeController init]` | Standard object-return initializer. Registers `keyboardsPreferencesChanged:` for `AppleKeyboardsPreferencesChangedNotification`; UIKit owns preference cache invalidation. |
 | `0xddc568` | `-[UIKeyboardInputModeController enabledInputModeIdentifiers:]` | Object return with one `BOOL` argument (`@@:B`). At `0xddc5ec` it obtains the shared preferences controller, asks its actions object for `_TIAppleKeyboardsPreference`, and treats the result as an identifier array. It separately reads `_TIAppleKeyboardsExpandedPreference`; when expanded, it validates and materializes every system input mode. |
 | `0xde6ae4` | `_UIKeyboardInputModeGetIdentifierWithKeyboardLayouts` | AArch64 object argument in `x0`, object return in `x0`. Parses `sw`/`hw` components, supplies supported defaults when absent, and rebuilds the expanded identifier. Host provisioning therefore persists explicit software layout and `hw=Automatic` rather than depending on locale defaults. |
-| `0xdce76c` | `-[UIKeyboardInputModeController inputModeWithIdentifier:]` | Object return with one object argument (`@@:@`). The read-only K3 runtime probe used this factory to validate both target identifiers through UIKit itself. |
+| `0xdce76c` | `-[UIKeyboardInputModeController inputModeWithIdentifier:]` | Object return with one object argument (`@@:@`). The read-only Simulator C runtime probe used this factory to validate both target identifiers through UIKit itself. |
 | `0xde2cf8` | `-[UIKeyboardInputMode primaryLanguage]` | Object return with no explicit arguments (`@@:`). The runtime probe returned `ja-JP` for Japanese Romaji and `zh-Hans` for Simplified Chinese Pinyin. |
 | `0xde2d90` / `0xde2ddc` | `-[UIKeyboardInputMode identifier]` / `normalizedIdentifier` | Object returns (`@@:`). Expanded Japanese normalizes to `ja_JP-Romaji`; expanded Simplified Chinese Pinyin normalizes to `zh_Hans-Pinyin`. |
 
@@ -1470,7 +1470,7 @@ languages `ja-JP` and `zh-Hans`.
 The frozen contract is
 `UITests/Fixtures/ime-keyboard-modes-ios26.5-v1.json`. The harness writes only
 `NSGlobalDomain/AppleKeyboards` and `AppleKeyboardsExpanded` on the already
-booted pinned K3 simulator, then reboots that same simulator to cross a clean
+booted pinned Simulator C, then reboots that same simulator to cross a clean
 UIKit process/cache boundary. It never creates, clones, erases, or selects a
 different device. Active-language validation remains a separate editor-side
 gate; a successful preference write alone is not behavioral IME evidence.
@@ -1554,7 +1554,7 @@ the stock cleanup entry at `0x160fdfc`; the host does not synthesize an IME
 commit or cancellation decision.
 
 The retained `.ime-task8-terminal-differential/` evidence contains six
-independently erased stock/custom pairs on K3, iOS 26.5 (`23F73`): Return
+independently erased stock/custom pairs on Simulator C, iOS 26.5 (`23F73`): Return
 commit followed by one immediate controller Undo before and after the
 structural block boundary for both Japanese Romaji and Simplified Chinese
 Pinyin, plus before-boundary responder loss for both languages. All six
@@ -1597,7 +1597,7 @@ UIKit's late input-mode choice.
 ## Inline formatting and typing attributes
 
 `IDInlineFormattingStockOracleTests` records the following stock `UITextView`
-truth on K3, iOS 26.5 (`23F73`). Trait arrays below are normalized from
+truth on Simulator C, iOS 26.5 (`23F73`). Trait arrays below are normalized from
 `typingAttributes` and the text storage's concrete font/decorations; U+000A is
 treated as an unformatted structural unit for comparison with the independent
 block document.
@@ -2655,7 +2655,7 @@ temporary reflow test were removed after capture, leaving no source diff.
 The pre-change focused baseline
 `.canvas-content-size-task-1-baseline.xcresult` passed 105/105 with zero
 failures and zero skips on simulator
-`FA6F7462-AA97-42FE-9E57-8DA0593CE756`, iOS 26.5 build 23F73.
+`00000000-0000-4000-8000-000000000011`, iOS 26.5 build 23F73.
 
 ### Classification
 
@@ -2800,7 +2800,7 @@ immutable batches, remove-before-add ordering, weak host ownership, and flush
 cleanup remain coordinator-owned. Independent blocks forward the same project
 protocol through their weak host boundary.
 
-Final evidence on simulator `FA6F7462-AA97-42FE-9E57-8DA0593CE756`, iOS 26.5
+Final evidence on simulator `00000000-0000-4000-8000-000000000011`, iOS 26.5
 build 23F73:
 
 - corrected runtime characterization: 7/7;
@@ -2896,7 +2896,7 @@ independent sender for this callback.
 The focused baseline bundle
 `.anchored-frame-callback-task-1-baseline-1.xcresult` passed 38/38 with zero
 failures and zero skips on simulator
-`FA6F7462-AA97-42FE-9E57-8DA0593CE756`. Temporary dual-entry instrumentation
+`00000000-0000-4000-8000-000000000011`. Temporary dual-entry instrumentation
 then exercised provider reuse and scrolling, nonzero-origin fallback,
 provider-backed drawing, and nil-provider fallback drawing. The bundle
 `.anchored-frame-callback-task-1-characterization-1.xcresult` passed 4/4.
@@ -2944,7 +2944,7 @@ contract inventory remains present, so this callback classification does not
 silently remove or weaken the fragment capability boundary.
 
 Current-tree verification on pinned simulator
-`FA6F7462-AA97-42FE-9E57-8DA0593CE756`, iOS 26.5 build 23F73, includes:
+`00000000-0000-4000-8000-000000000011`, iOS 26.5 build 23F73, includes:
 
 - focused callback-removal GREEN: 32/32;
 - attachment/canvas/editor: 94/94;
@@ -2965,7 +2965,7 @@ and differential record is in
 This August 5, 2026 pass uses UIKitCore and UIFoundation from iOS 26.5 build
 23F73. Hopper had both matching binaries open. The focused pre-change baseline
 at `.anchored-bounds-task-1-baseline.xcresult` passed 8/8 with zero failures
-and skips on simulator `FA6F7462-AA97-42FE-9E57-8DA0593CE756`.
+and skips on simulator `00000000-0000-4000-8000-000000000011`.
 
 ### UIFoundation bounds implementation and ABI
 
@@ -3114,8 +3114,8 @@ as their tolerance.
 `.anchored-bounds-task-3-oracle2.xcresult` passed 4/4 with zero failures or
 skips. `.anchored-bounds-task-5-focused.xcresult` passed 69/69 with zero
 failures or skips. `.anchored-bounds-task-5-fast/summary.json` passed 246/246
-in 11.93 seconds with zero failures or skips. All ran on iPhone 17 Pro K3
-simulator `FA6F7462-AA97-42FE-9E57-8DA0593CE756`, iOS 26.5 build 23F73; every
+in 11.93 seconds with zero failures or skips. All ran on iPhone 17 Pro
+simulator `00000000-0000-4000-8000-000000000011`, iOS 26.5 build 23F73; every
 Simulator XCTest invocation used the repository lock and
 `-parallel-testing-enabled NO`.
 
@@ -3183,7 +3183,7 @@ by the stock-differential runtime oracle.
 
 The compile-time withdrawal matrix at
 `.selection-container-reduction-task5-matrix2` ran serially on the pinned
-iPhone 17 Pro K3 simulator, iOS 26.5 build 23F73. The retained build and four
+iPhone 17 Pro simulator, iOS 26.5 build 23F73. The retained build and four
 withdrawn builds each passed all six selected contracts with zero failures or
 skips. The `selectionContainerView` build passed all four method-surface tests
 and the complete touch-chrome batch, but failed the floating batch at its first
@@ -3497,7 +3497,7 @@ text view satisfies it by construction: with a 300×200 view scrolled to `conten
 `-textInputView` (`_UITextContainerView`) and its selection container are both `{{0, 0}, {300, 306}}`
 and the container reports `{0, 0}` as its origin in that view.
 
-Measured on device (K3, 23F73) while the engine's container was anchored to the host's `bounds`
+Measured on device (Simulator C, 23F73) while the engine's container was anchored to the host's `bounds`
 instead: the word's selection rect `{{16, 137}, {25, 24}}` in block-stack space — window
 `{{16, 269.3}, …}`, where the word is drawn — reached the bubble as `referenceRect`
 `{{16, 337.3}, {25, 24}}`, one 68pt content offset below, and the prompt was drawn there.

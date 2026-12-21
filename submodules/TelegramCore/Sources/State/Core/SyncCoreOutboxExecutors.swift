@@ -372,7 +372,7 @@ extension AccountStateManager.Impl {
     /// transaction, go to the loop's runner, each request once; the answer and the host's record of what the request
     /// carried are fed back. A tag whose loop is not running (its manager disposed) answers transient: the machine asks
     /// again after the backoff, and the loop's next start feeds the entries again.
-    func syncCoreOutboxSend(_ host: SyncCoreHost, token: SyncCoreToken, entry: SyncCoreOutboxEntry, runner: SyncCoreOutboxRunner?) {
+    func syncCoreOutboxSend(_ host: any SyncCoreHosting, token: SyncCoreToken, entry: SyncCoreOutboxEntry, runner: SyncCoreOutboxRunner?) {
         let queue = self.queue
         let slot = SyncCoreOutboxLogSlot(entry.slot)
         guard let runner else {
@@ -467,7 +467,7 @@ extension AccountStateManager.Impl {
 
     /// `commit`: removes the entries the host's record of the request names (ruling 2: never the machine's numbers), in
     /// one transaction; a definite answer is logged with its reason. Without a record nothing is removed.
-    func syncCoreOutboxCommit(_ host: SyncCoreHost, token: SyncCoreToken, record: SyncCoreOutboxRecord?, plan: SyncCoreOutboxPlan) {
+    func syncCoreOutboxCommit(_ host: any SyncCoreHosting, token: SyncCoreToken, record: SyncCoreOutboxRecord?, plan: SyncCoreOutboxPlan) {
         let queue = self.queue
         switch plan {
         case .applied:

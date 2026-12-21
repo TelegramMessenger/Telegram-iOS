@@ -422,8 +422,13 @@ private func contentNodeMessagesAndClassesForItem(_ item: ChatMessageItem) -> ([
             messageWithFactCheckToAdd = (message, itemAttributes)
         }
         
+        // A suspicious sender's link previews are not shown, as their links are not.
+        let hidesLinkPreviews = item.associatedData.isSuspiciousPeer && message.effectivelyIncoming(item.context.account.peerId)
         inner: for media in message.media {
             if let webpage = media as? TelegramMediaWebpage {
+                if hidesLinkPreviews {
+                    break inner
+                }
                 if case let .Loaded(content) = webpage.content {
                     if let story = content.story {
                         if let storyItem = message.associatedStories[story.storyId], !storyItem.data.isEmpty {
@@ -2145,7 +2150,7 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
                     if media is TelegramMediaGame || media is TelegramMediaInvoice {
                         needsShareButton = true
                         break loop
-                    } else if let media = media as? TelegramMediaWebpage, case .Loaded = media.content {
+                    } else if let media = media as? TelegramMediaWebpage, case .Loaded = media.content, !(item.associatedData.isSuspiciousPeer && item.message.effectivelyIncoming(item.context.account.peerId)) {
                         needsShareButton = true
                         break loop
                     }
@@ -8618,6 +8623,20 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
         return self.contentNodes.lazy.compactMap(\.resizeAnchor).first
     }
 
+    override public func resizeAnchor(updatingTo item: ChatMessageItem) -> ListViewItemResizeAnchor? {
+        for contentNode in self.contentNodes {
+            guard let id = contentNode.item?.message.id else {
+                continue
+            }
+            for (message, _) in item.content where message.id == id {
+                if let anchor = contentNode.resizeAnchor(updatingTo: message) {
+                    return anchor
+                }
+            }
+        }
+        return nil
+    }
+
     override public var isStreamingContent: Bool {
         if let item = self.item, item.message.attributes.contains(where: { ($0 as? TypingDraftMessageAttribute)?.isStopped == false }) {
             return true
@@ -8966,6 +8985,14 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
     override public func updateStickerSettings(forceStopAnimations: Bool) {
         self.forceStopAnimations = forceStopAnimations
         self.updateVisibility(isScroll: false)
+    }
+
+    override public func updateRoundVideoAutoplaySuspended(_ isSuspended: Bool) {
+        for contentNode in self.contentNodes {
+            if let contentNode = contentNode as? ChatMessageInstantVideoBubbleContentNode {
+                contentNode.interactiveVideoNode.isAutoplaySuspended = isSuspended
+            }
+        }
     }
     
     private func toggleSummarization() {

@@ -82,19 +82,6 @@ API_AVAILABLE(ios(10))
 
 @end
 
-@implementation DeviceSpecificEncryptionParameters
-
-- (instancetype)initWithKey:(NSData * _Nonnull)key salt:(NSData * _Nonnull)salt {
-    self = [super init];
-    if (self != nil) {
-        _key = key;
-        _salt = salt;
-    }
-    return self;
-}
-
-@end
-
 @implementation BuildConfig
 
 + (NSString *)bundleId {
@@ -363,101 +350,6 @@ API_AVAILABLE(ios(10))
     }
     
     return result;
-}
-
-+ (DeviceSpecificEncryptionParameters * _Nonnull)deviceSpecificEncryptionParameters:(NSString * _Nonnull)rootPath baseAppBundleId:(NSString * _Nonnull)baseAppBundleId {
-    CFAbsoluteTime startTime = CFAbsoluteTimeGetCurrent();
-    
-    NSString *filePath = [rootPath stringByAppendingPathComponent:@".tempkey"];
-    //NSString *encryptedPath = [rootPath stringByAppendingPathComponent:@".tempkeyEncrypted"];
-    
-    // The app and its extensions (notification service, widget, intents) derive the key
-    // independently. Two processes that both find no key (or both find a 32-byte key that
-    // still needs a salt) would each generate different random material and the last
-    // writer would win, leaving the other's freshly keyed database unreadable. Serialize
-    // the read-generate-write sequence with an advisory lock held across the whole step.
-    NSString *lockPath = [rootPath stringByAppendingPathComponent:@".tempkey.lock"];
-    // Bounded: the holder may be suspended by iOS between taking and releasing the lock,
-    // and a blocked waiter would stall the app's launch or burn an extension's budget. After
-    // ~2 s proceed unlocked, which is what this code always did before the lock existed.
-    int lockFd = open([lockPath fileSystemRepresentation], O_CREAT | O_RDWR | O_CLOEXEC, S_IRUSR | S_IWUSR);
-    BOOL locked = NO;
-    if (lockFd >= 0) {
-        for (int attempt = 0; attempt < 100; attempt++) {
-            if (flock(lockFd, LOCK_EX | LOCK_NB) == 0) {
-                locked = YES;
-                break;
-            }
-            if (errno != EWOULDBLOCK) {
-                break;
-            }
-            usleep(20 * 1000);
-        }
-        if (!locked) {
-            NSLog(@"deviceSpecificEncryptionParameters: proceeding without the key lock");
-        }
-    }
-    
-    NSData *currentData = [NSData dataWithContentsOfFile:filePath];
-    NSData *resultData = nil;
-    if (currentData != nil && currentData.length == 32 + 16) {
-        resultData = currentData;
-    }
-    if (resultData == nil) {
-        NSMutableData *randomData = [[NSMutableData alloc] initWithLength:32 + 16];
-        if (SecRandomCopyBytes(kSecRandomDefault, randomData.length, randomData.mutableBytes) != errSecSuccess) {
-            // This buffer becomes the database key and is persisted; it must never
-            // be left at the all-zero contents initWithLength: gave it. arc4random_buf
-            // cannot fail.
-            arc4random_buf(randomData.mutableBytes, randomData.length);
-        }
-        if (currentData != nil && currentData.length == 32) { // upgrade key with salt
-            [currentData getBytes:randomData.mutableBytes length:32];
-        }
-        resultData = randomData;
-        // Atomic: a reader that does not take the lock (older builds) must never see a
-        // torn write, which is indistinguishable from "no key yet".
-        [resultData writeToFile:filePath atomically:true];
-    }
-    
-    if (lockFd >= 0) {
-        if (locked) {
-            flock(lockFd, LOCK_UN);
-        }
-        close(lockFd);
-    }
-    
-    /*if (@available(iOS 11, *)) {
-        NSData *currentEncryptedData = [NSData dataWithContentsOfFile:encryptedPath];
-        
-        LocalPrivateKey *localPrivateKey = [self getLocalPrivateKey:baseAppBundleId];
-        
-        if (localPrivateKey == nil) {
-            localPrivateKey = [self addLocalPrivateKey:baseAppBundleId];
-        }
-    
-        if (localPrivateKey != nil) {
-            if (currentEncryptedData != nil) {
-                NSData *decryptedData = [localPrivateKey decrypt:currentEncryptedData];
-                
-                if (![resultData isEqualToData:decryptedData]) {
-                    NSData *encryptedData = [localPrivateKey encrypt:resultData];
-                    [encryptedData writeToFile:encryptedPath atomically:false];
-                    //assert(false);
-                }
-            } else {
-                NSData *encryptedData = [localPrivateKey encrypt:resultData];
-                [encryptedData writeToFile:encryptedPath atomically:false];
-            }
-        }
-    }*/
-    
-    CFAbsoluteTime endTime = CFAbsoluteTimeGetCurrent();
-    NSLog(@"deviceSpecificEncryptionParameters took %f ms", (endTime - startTime) * 1000.0);
-    
-    NSData *key = [resultData subdataWithRange:NSMakeRange(0, 32)];
-    NSData *salt = [resultData subdataWithRange:NSMakeRange(32, 16)];
-    return [[DeviceSpecificEncryptionParameters alloc] initWithKey:key salt:salt];
 }
 
 + (dispatch_queue_t)encryptionQueue {

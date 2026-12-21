@@ -144,6 +144,8 @@ public final class MessageWidgetInstance {
     private var reducedMotion = UIAccessibility.isReduceMotionEnabled
     private var reduceMotionObserver: NSObjectProtocol?
     private var displayLink: CADisplayLink?
+    /// Keeps the link through a few ticks without a frame, so the widget's frames come at the link's own rate.
+    private var frameClock = MessageWidgetFrameClock()
     private var viewStorage: MessageWidgetView?
     public private(set) var diagnostics: [(kind: String, detail: String)] = []
     /// Main's frame: the latest image of every tile (the tile layers' own contents, so it costs nothing extra).
@@ -830,13 +832,18 @@ public final class MessageWidgetInstance {
         }
 
         @objc func tick(_ link: CADisplayLink) {
-            self.instance?.frameTick()
+            self.instance?.displayLinkTick()
         }
     }
 
-    /// Whether the display link should run: a frame is requested and the widget is visible and alive.
+    /// Whether the display link may run at all: the widget is visible and alive.
+    private var mayRunFrames: Bool {
+        return self.visible && !self.destroyed && self.deadReason == nil
+    }
+
+    /// Whether a frame should run: one is requested and the widget is visible and alive.
     private var wantsFrames: Bool {
-        return self.frameRequested && self.visible && !self.destroyed && self.deadReason == nil
+        return self.frameRequested && self.mayRunFrames
     }
 
     /// Tests only: the display link's tick, when the instance wants one. A test process may have no
@@ -847,15 +854,32 @@ public final class MessageWidgetInstance {
         }
     }
 
+    /// Starts the link for a requested frame, and stops it at once when the widget cannot run frames. A link with no
+    /// frame requested runs on until its frame clock stops it (`displayLinkTick`).
     private func updateDisplayLink() {
-        let wanted = self.wantsFrames
-        if wanted, self.displayLink == nil {
+        if !self.mayRunFrames {
+            self.stopDisplayLink()
+        } else if self.frameRequested, self.displayLink == nil {
             let link = CADisplayLink(target: DisplayLinkTarget(instance: self), selector: #selector(DisplayLinkTarget.tick(_:)))
             link.add(to: .main, forMode: .common)
             self.displayLink = link
-        } else if !wanted, let link = self.displayLink {
-            link.invalidate()
-            self.displayLink = nil
+            self.frameClock = MessageWidgetFrameClock()
+        }
+    }
+
+    private func stopDisplayLink() {
+        self.displayLink?.invalidate()
+        self.displayLink = nil
+    }
+
+    private func displayLinkTick() {
+        switch self.frameClock.tick(frameRequested: self.wantsFrames, frameInFlight: self.frameInFlight) {
+        case .frame:
+            self.frameTick()
+        case .idle:
+            break
+        case .stop:
+            self.stopDisplayLink()
         }
     }
 

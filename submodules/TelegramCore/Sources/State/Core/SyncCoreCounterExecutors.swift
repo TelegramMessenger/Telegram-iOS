@@ -89,7 +89,7 @@ extension AccountStateManager.Impl {
     /// holds for it then, which the host records for the commit), sent once; its answer, or a failure as the machine
     /// takes it, is fed back. A confirmation's definite error is split in halves inside (its ended keys come back in the
     /// commit's result); a fill's ends it with nothing; a read-all's is the machine's `rejected`.
-    func syncCoreCountersSend(_ host: SyncCoreHost, token: SyncCoreToken, request: SyncCoreCountersRequest) {
+    func syncCoreCountersSend(_ host: any SyncCoreHosting, token: SyncCoreToken, request: SyncCoreCountersRequest) {
         let queue = self.queue
         let signal: Signal<SyncCoreCountersAnswer, NoError>
         switch request {
@@ -159,7 +159,7 @@ extension AccountStateManager.Impl {
     /// sent again), and once it ends its jumps go on. A read-all's answer moves its pts (a channel's), then commits `more`
     /// while the server has more to read; otherwise, as after a definite answer, the read-all its request covered leaves
     /// the log, acknowledged or not (`endMessageCounterReadAll`), and one the log still holds for the key is fed again.
-    func syncCoreCountersCommit(_ host: SyncCoreHost, token: SyncCoreToken, plan: SyncCoreCountersPlan) {
+    func syncCoreCountersCommit(_ host: any SyncCoreHosting, token: SyncCoreToken, plan: SyncCoreCountersPlan) {
         let queue = self.queue
         let postbox = self.postbox
         let network = self.network
@@ -243,7 +243,7 @@ extension AccountStateManager.Impl {
 
     /// A read-all ends: `stored` leaves the log (`endMessageCounterReadAll`), the commit is done, and the key's read-all
     /// still in the log, if any, is fed again (`SyncCoreHost.counterReadAllEnded`).
-    private func syncCoreCounterReadAllEnded(_ host: SyncCoreHost, token: SyncCoreToken, key: MessageCounterKey, stored: MessageCounterStoredReadAll?, acknowledged: Bool) -> Signal<Void, NoError> {
+    private func syncCoreCounterReadAllEnded(_ host: any SyncCoreHosting, token: SyncCoreToken, key: MessageCounterKey, stored: MessageCounterStoredReadAll?, acknowledged: Bool) -> Signal<Void, NoError> {
         let queue = self.queue
         return endMessageCounterReadAll(postbox: self.postbox, key: key, stored: stored, acknowledged: acknowledged)
         |> map { [weak host] remaining -> Void in

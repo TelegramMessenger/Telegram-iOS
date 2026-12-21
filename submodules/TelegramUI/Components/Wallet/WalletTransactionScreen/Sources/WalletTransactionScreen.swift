@@ -31,6 +31,7 @@ import WalletContext
 import PasscodeCore
 import WalletPagerComponent
 import WalletCollectibleHeaderComponent
+import WalletUsernameCollectibleComponent
 import WalletSendScreen
 import TextSelectionNode
 import Pasteboard
@@ -991,6 +992,13 @@ private final class WalletTransactionContentComponent: Component {
         private let giftSubtitle = ComponentView<Empty>()
         /// The capsule behind an on-chain gift action ("Purchased", …) in the gift header.
         private let giftSubtitleBackground = UIView()
+        /// A collectible username's header: its plate, as the username's sheet in the wallet draws it.
+        private let usernameBackground = WalletUsernameBackgroundView()
+        private let usernameSparkles = WalletUsernameSparklesView()
+        private let usernameTitle = ComponentView<Empty>()
+        private let usernameSubtitle = ComponentView<Empty>()
+        private var usernameBackdropDisposable: Disposable?
+        private var usernameDisplaysPlaceholder: Bool?
         private var accountPeer: EnginePeer?
         private var accountPeerDisposable: Disposable?
         private var gramAnimation = ComponentView<Empty>()
@@ -1109,6 +1117,7 @@ private final class WalletTransactionContentComponent: Component {
             self.discardTransferDisposables.dispose()
             self.commentDecryptionDisposable.dispose()
             self.accountPeerDisposable?.dispose()
+            self.usernameBackdropDisposable?.dispose()
             self.commentAuthorizationDisposable.dispose()
         }
 
@@ -2657,7 +2666,37 @@ private final class WalletTransactionContentComponent: Component {
                 isOwnProfileGiftTransfer = false
             }
             let giftHeaderHeight: CGFloat = 240.0
+            var headerUsername: String?
+            if transaction.kind != .keyChange, headerGift == nil, let collectible = transaction.collectible, collectible.kind == .username {
+                headerUsername = walletCollectibleUsername(name: collectible.name)
+            }
+            var usernameBackdropValue: WalletUsernameBackdrop?
+            if let headerUsername {
+                WalletUsernameBackdrops.shared.load(context: component.context, usernames: [headerUsername])
+                if self.usernameBackdropDisposable == nil {
+                    self.usernameBackdropDisposable = (WalletUsernameBackdrops.shared.updated
+                    |> deliverOnMainQueue).start(next: { [weak self] _ in
+                        self?.componentState?.updated(transition: .immediate)
+                    })
+                }
+                let usernameBackdrop = WalletUsernameBackdrops.shared.backdrop(username: headerUsername, theme: environment.theme)
+                do {
+                    if self.usernameDisplaysPlaceholder == true && !usernameBackdrop.isPlaceholder {
+                        walletUsernameCrossfade([self.usernameBackground, self.usernameTitle.view, self.usernameSubtitle.view])
+                        self.usernameSparkles.alpha = 0.0
+                        UIView.animate(withDuration: 0.25, animations: {
+                            self.usernameSparkles.alpha = 1.0
+                        })
+                    }
+                    self.usernameDisplaysPlaceholder = usernameBackdrop.isPlaceholder
+                }
+                usernameBackdropValue = usernameBackdrop
+            }
+            let usernameBackdrop = usernameBackdropValue
             var controlsBackground: GlassControlGroupComponent.Background = .panel
+            if let usernameBackdrop {
+                controlsBackground = .color(usernameBackdrop.controlColor)
+            }
             var giftVibrantColor = UIColor.white.withAlphaComponent(0.6)
             if let headerGift {
                 let compositionSize = self.giftComposition.update(
@@ -2719,7 +2758,7 @@ private final class WalletTransactionContentComponent: Component {
                     background: controlsBackground
                 ) : nil,
                 centerAlignmentIfPossible: true,
-                isDark: headerGift != nil ? true : theme.overallDarkAppearance
+                isDark: headerGift != nil || headerUsername != nil ? true : theme.overallDarkAppearance
             ))
             let controlsSize = self.controlButtons.update(
                 transition: transition,
@@ -2765,7 +2804,14 @@ private final class WalletTransactionContentComponent: Component {
             if !isKeyChange, let headerView = self.keyUpdateHeader.view {
                 transition.setAlpha(view: headerView, alpha: 0.0)
             }
-            if isKeyChange || transaction.collectible == nil || headerGift != nil, let headerView = self.collectibleHeader.view {
+            if headerUsername == nil {
+                self.usernameBackground.isHidden = true
+                self.usernameSparkles.isHidden = true
+                self.usernameSparkles.setAnimating(false)
+                self.usernameTitle.view?.isHidden = true
+                self.usernameSubtitle.view?.isHidden = true
+            }
+            if isKeyChange || transaction.collectible == nil || headerGift != nil || headerUsername != nil, let headerView = self.collectibleHeader.view {
                 transition.setAlpha(view: headerView, alpha: 0.0)
                 (headerView as? WalletCollectibleHeaderComponent.View)?.setAnimationVisible(false)
             }
@@ -2900,6 +2946,62 @@ private final class WalletTransactionContentComponent: Component {
                 if displaysOnchainGiftAmount {
                     contentHeight += 20.0
                 }
+            } else if let headerUsername, let usernameBackdrop {
+                let text = "@" + headerUsername
+                let fontSize = walletUsernameFittingFontSize(text: text, maximumSize: 56.0, minimumSize: 20.0, width: availableSize.width - 84.0)
+                let titleSize = self.usernameTitle.update(
+                    transition: .immediate,
+                    component: AnyComponent(MultilineTextComponent(
+                        text: .plain(NSAttributedString(string: text, font: walletUsernameFont(size: fontSize), textColor: usernameBackdrop.titleColor)),
+                        horizontalAlignment: .center,
+                        maximumNumberOfLines: 1
+                    )),
+                    environment: {},
+                    containerSize: CGSize(width: availableSize.width - 84.0, height: 100.0)
+                )
+                let titleFrame = CGRect(origin: CGPoint(x: floorToScreenPixels((availableSize.width - titleSize.width) / 2.0), y: floorToScreenPixels(118.0 - titleSize.height / 2.0)), size: titleSize)
+                let subtitleSize = self.usernameSubtitle.update(
+                    transition: .immediate,
+                    component: AnyComponent(MultilineTextComponent(
+                        text: .plain(NSAttributedString(string: environment.strings.Wallet_Username_CollectibleUsername, font: Font.regular(15.0), textColor: usernameBackdrop.subtitleColor)),
+                        horizontalAlignment: .center,
+                        maximumNumberOfLines: 1
+                    )),
+                    environment: {},
+                    containerSize: CGSize(width: availableSize.width - 60.0, height: 100.0)
+                )
+                let subtitleFrame = CGRect(origin: CGPoint(x: floorToScreenPixels((availableSize.width - subtitleSize.width) / 2.0), y: titleFrame.maxY + 2.0), size: subtitleSize)
+
+                let headerFrame = CGRect(x: 0.0, y: 0.0, width: availableSize.width, height: giftHeaderHeight)
+                if self.usernameBackground.superview == nil {
+                    self.insertSubview(self.usernameBackground, at: 0)
+                    self.insertSubview(self.usernameSparkles, aboveSubview: self.usernameBackground)
+                }
+                self.usernameBackground.isHidden = false
+                self.usernameSparkles.isHidden = usernameBackdrop.isPlaceholder
+                self.usernameBackground.frame = headerFrame
+                self.usernameSparkles.frame = headerFrame
+                self.usernameBackground.update(
+                    size: headerFrame.size,
+                    backdrop: usernameBackdrop,
+                    gradientCenter: CGPoint(x: headerFrame.width / 2.0, y: titleFrame.midY + 10.0),
+                    clearRect: titleFrame.union(subtitleFrame).insetBy(dx: -6.0, dy: -2.0),
+                    placements: walletUsernameHeaderPatternPlacements(center: CGPoint(x: headerFrame.width / 2.0, y: titleFrame.midY), width: headerFrame.width)
+                )
+                self.usernameSparkles.update(textFrame: titleFrame)
+                self.usernameSparkles.setAnimating(!usernameBackdrop.isPlaceholder)
+                for (view, frame) in [(self.usernameTitle.view, titleFrame), (self.usernameSubtitle.view, subtitleFrame)] {
+                    guard let view else {
+                        continue
+                    }
+                    if view.superview == nil {
+                        view.isUserInteractionEnabled = false
+                        self.addSubview(view)
+                    }
+                    view.isHidden = false
+                    view.frame = frame
+                }
+                contentHeight = giftHeaderHeight - 6.0
             } else if let collectible = transaction.collectible {
                 let headerSize = self.collectibleHeader.update(
                     transition: transition,
@@ -4291,6 +4393,18 @@ private final class WalletTransactionPreviewSheetComponent: CombinedComponent {
             let environment = context.environment[EnvironmentType.self]
             let controller = environment.controller
             let availableCommentHeight = context.availableSize.height - environment.safeInsets.top - max(environment.safeInsets.bottom, environment.inputHeight)
+            // Over a gift's or a username's coloured header the close button takes the header's glass, as the
+            // content's own controls do.
+            var closeBackgroundColor: UIColor?
+            if let collectible = context.component.source.preparedTransfer?.collectible ?? context.component.source.collectible {
+                if let gift = collectible.nft?.gift {
+                    for case let .backdrop(_, _, _, outerColor, _, _, _) in gift.attributes {
+                        closeBackgroundColor = UIColor(rgb: UInt32(bitPattern: outerColor)).mixedWith(.white, alpha: 0.2)
+                    }
+                } else if collectible.kind == .username {
+                    closeBackgroundColor = WalletUsernameBackdrops.shared.backdrop(username: walletCollectibleUsername(name: collectible.name))?.controlColor
+                }
+            }
             let sheetComponent = sheet.update(
                 component: ResizableSheetComponent<EnvironmentType>(
                     content: AnyComponent<EnvironmentType>(WalletTransactionContentComponent(
@@ -4308,14 +4422,15 @@ private final class WalletTransactionPreviewSheetComponent: CombinedComponent {
                     )),
                     leftItem: AnyComponent(GlassBarButtonComponent(
                         size: CGSize(width: 44.0, height: 44.0),
-                        backgroundColor: nil,
-                        isDark: environment.theme.overallDarkAppearance,
-                        state: .glass,
+                        backgroundColor: closeBackgroundColor,
+                        isDark: closeBackgroundColor != nil ? true : environment.theme.overallDarkAppearance,
+                        // `.glass` ignores the background colour; only the tinted state applies it.
+                        state: closeBackgroundColor != nil ? .tintedGlass : .glass,
                         component: AnyComponentWithIdentity(
                             id: "close",
                             component: AnyComponent(BundleIconComponent(
                                 name: "Navigation/Close",
-                                tintColor: environment.theme.chat.inputPanel.panelControlColor
+                                tintColor: closeBackgroundColor != nil ? .white : environment.theme.chat.inputPanel.panelControlColor
                             ))
                         ),
                         action: { _ in

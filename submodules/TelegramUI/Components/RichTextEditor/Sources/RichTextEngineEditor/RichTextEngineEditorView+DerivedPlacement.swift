@@ -107,7 +107,7 @@ extension RichTextEngineEditorView {
         }
         // The container's interior, opened by a grip's reach on each side: a nested table is flush
         // with that interior, so a grip hanging outside the grid hangs into the container's own
-        // indent — and the table's window has to admit it, or the handle is cut (K3, 2026-09-11).
+        // indent — and the table's window has to admit it, or the handle is cut (Simulator C, 2026-09-11).
         // The interior itself is where the table RESTS, which `tableColumnOutsets` says separately.
         let column = tableColumnOutsets(forTableAt: index)
         let gutter = EngineTableStructuralChrome.gripGutter

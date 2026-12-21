@@ -6,7 +6,7 @@ import RichTextEditorDifferentialHarness
 import RichTextEditorStockParitySupport
 @testable import RichTextEditorUIKit
 
-/// **Ported from `/Users/isaac/Documents/InputDec/Tests/IDBlockSpellingIntegrationTests.m`**
+/// **Ported from `InputDec/Tests/IDBlockSpellingIntegrationTests.m`**
 /// (541 lines, 12 tests). See `PROVENANCE.md`. **One test is ported**; the other eleven are dropped
 /// and each reason is recorded there and summarised below.
 ///
@@ -252,7 +252,7 @@ final class IDBlockSpellingIntegrationParityTests: XCTestCase {
         // calibration test above proves the instrument works, so this branch means the environment
         // and nothing else.
         //
-        // MEASURED 2026-08-26 on iPhone 17 Pro K1: this branch is TAKEN — stock UITextView paints
+        // MEASURED 2026-08-26 on iPhone 17 Pro: this branch is TAKEN — stock UITextView paints
         // no misspelling marker in a SwiftPM xctest process. Which means the user's open
         // "corrected words are not underlined" defect CANNOT be certified by any test in this
         // process, and that is the single most important thing this file has to say.

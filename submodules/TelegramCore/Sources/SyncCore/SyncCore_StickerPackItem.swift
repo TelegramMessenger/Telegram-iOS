@@ -44,9 +44,12 @@ public final class StickerPackItem: ItemCollectionItem, Equatable {
             } else {
                 self.file = malformedFilePlaceholder(id: self.index.id)
             }
-        } else {
-            let file = decoder.decodeObjectForKey("f") as! TelegramMediaFile
+        } else if let file = decoder.decodeObjectForKey("f") as? TelegramMediaFile {
             self.file = TelegramMediaFile.Accessor(file)
+        } else if dropsMalformedFile {
+            return nil
+        } else {
+            self.file = malformedFilePlaceholder(id: self.index.id)
         }
         
         self.indexKeys = decoder.decodeBytesArrayForKey("s")

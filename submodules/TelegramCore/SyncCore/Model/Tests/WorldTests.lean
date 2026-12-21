@@ -222,7 +222,9 @@ def below : World := go (extCatchUp (grow 58 (extCatchUp resetOut))) [.answerAcc
 #guard below.store.pts == below.server.pts && below.floor + 58 == below.server.pts
 def belowQuiesced := below.quiesce (2 * below.bound + 1)
 #guard belowQuiesced.world.syncedB && belowQuiesced.world.terminalB && belowQuiesced.steps ≤ below.bound
-#guard 16 * (below.work + 1) * (below.server.pts - below.store.pts + 2) < belowQuiesced.steps
+-- The reset's answer is 58 below the store the extension moved past it: the core path keeps the stored pts (phase C2;
+-- until then the write installed the reply's pts and the account polled the 58 entries again).
+#guard (go below [.commitAccountReset 0]).store.pts == below.store.pts
 
 -- legacyInputsRunInTheirTurn: a custom operation, a barrier and a prebuilt replay on an idle app end, with the barrier
 -- passed and nothing left.
@@ -342,5 +344,17 @@ def killedAfter : World := go ch0 [.mutate (.receive (.channel 302) none), .chDe
 #guard killedAfter.server.channelPts? 302 == some 2 && channelPts killedAfter 302 == some 1
 def killedSettled := settle killedAfter
 #guard channelsOk killedSettled && channelPts killedSettled 302 == some 2
+
+-- Phase C3 (O1): a page's position and its observation are M3 moves; neither is quiescent (M3's measure does not
+-- price them; the one world's own quiescence still counts the observation).
+def pageCh : Nat := freshCommitted.server.shape.channels.headD 0
+def recorded : World := (freshCommitted.next (.recordPage pageCh)).getD freshCommitted
+#guard (freshCommitted.next (.recordPage pageCh)).isSome
+#guard recorded.pages == freshCommitted.pages ++ [freshCommitted.positionOf pageCh]
+#guard match recorded.pages[0]? with
+  | some p => ((recorded.next (.observe 0)).map fun w => (w.pages, w.chan.core)) ==
+      some ([], ({ recorded with pages := [] }.chFeed (observeInput p)).chan.core)
+  | none => false
+#guard (Choice.recordPage 0).quiescent == false && (Choice.observe 0).quiescent == false
 
 end Model.Tests.WorldTests

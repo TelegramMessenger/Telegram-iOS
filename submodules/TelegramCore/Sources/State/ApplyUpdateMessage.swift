@@ -240,6 +240,8 @@ func applyUpdateMessage(postbox: Postbox, stateManager: AccountStateManager, mes
         }
         
         var updatedMessage: StoreMessage?
+        // The Cloud id the sending copy takes in place, if the chat did not hold it (P2: `storeSentMessageInPlace`).
+        var sentInPlace: (id: MessageId, sequenced: Bool)?
         
         var bubbleUpEmojiOrStickersets: [ItemCollectionId] = []
         
@@ -440,6 +442,8 @@ func applyUpdateMessage(postbox: Postbox, stateManager: AccountStateManager, mes
                     attributes.append(DeferredCloudIdMessageAttribute(id: updatedId.id, pts: ptsBefore))
                     localTags.insert(.DeferredCloudId)
                     storedId = currentMessage.id
+                } else if !transaction.messageExists(id: updatedId) {
+                    sentInPlace = (updatedId, ptsBefore != nil)
                 }
             }
 
@@ -448,6 +452,9 @@ func applyUpdateMessage(postbox: Postbox, stateManager: AccountStateManager, mes
             
             return .update(updatedMessageValue)
         })
+        if let sentInPlace {
+            transaction.storeSentMessageInPlace(sentInPlace.id, sequenced: sentInPlace.sequenced)
+        }
         if let updatedMessage = updatedMessage, case let .Id(updatedId) = updatedMessage.id {
             if message.id.namespace == Namespaces.Message.Local && updatedId.namespace == Namespaces.Message.Cloud && updatedId.peerId.namespace == Namespaces.Peer.CloudChannel {
                 if let threadId = updatedMessage.threadId {
@@ -614,6 +621,9 @@ func applyUpdateGroupMessages(postbox: Postbox, stateManager: AccountStateManage
         }
         
         for (message, _, updatedMessage) in mapping {
+            // The Cloud id the sending copy takes in place, if the chat did not hold it (P2: `storeSentMessageInPlace`):
+            // each in the album's order, the next one's guard seeing the previous stored.
+            var sentInPlace: (id: MessageId, sequenced: Bool)?
             transaction.updateMessage(message.id, update: { currentMessage in
                 let updatedId: MessageId
                 if case let .Id(id) = updatedMessage.id {
@@ -686,14 +696,21 @@ func applyUpdateGroupMessages(postbox: Postbox, stateManager: AccountStateManage
                 var storedId = updatedId
                 var storedAttributes = attributes
                 var localTags = currentMessage.localTags
-                if currentMessage.id.namespace == Namespaces.Message.Local && updatedId.namespace == Namespaces.Message.Cloud && !sentMessageCloudIdIsInPlace(transaction: transaction, peerId: updatedId.peerId, cloudId: updatedId.id, ptsBefore: albumPtsBefore) {
-                    storedAttributes.append(DeferredCloudIdMessageAttribute(id: updatedId.id, pts: albumPtsBefore))
-                    localTags.insert(.DeferredCloudId)
-                    storedId = currentMessage.id
+                if currentMessage.id.namespace == Namespaces.Message.Local && updatedId.namespace == Namespaces.Message.Cloud {
+                    if !sentMessageCloudIdIsInPlace(transaction: transaction, peerId: updatedId.peerId, cloudId: updatedId.id, ptsBefore: albumPtsBefore) {
+                        storedAttributes.append(DeferredCloudIdMessageAttribute(id: updatedId.id, pts: albumPtsBefore))
+                        localTags.insert(.DeferredCloudId)
+                        storedId = currentMessage.id
+                    } else if !transaction.messageExists(id: updatedId) {
+                        sentInPlace = (updatedId, albumPtsBefore != nil)
+                    }
                 }
 
                 return .update(StoreMessage(id: storedId, customStableId: nil, globallyUniqueId: nil, groupingKey: currentMessage.groupingKey, threadId: currentMessage.threadId, timestamp: updatedMessage.timestamp, flags: [], tags: tags, globalTags: globalTags, localTags: localTags, forwardInfo: storeForwardInfo, authorId: currentMessage.author?.id, text: text, attributes: storedAttributes, media: media))
             })
+            if let sentInPlace {
+                transaction.storeSentMessageInPlace(sentInPlace.id, sequenced: sentInPlace.sequenced)
+            }
         }
         
         for file in sentStickers {

@@ -1,11 +1,13 @@
 # ProfileScreen (Profile v2)
 
-**Off by default** (the user, 2026-11-17): profiles open on today's `PeerInfoScreenImpl` unless Debug Settings ▸
-"Profile v2" (`ExperimentalUISettings.profileV2`) is on, except a bot whose profile is its widget page, which lives here
-(the user, 2026-11-18: its cached full user has a widget while widgets render and the widget API is not parked, or
-the debug page is armed; a bot not cached yet opens on today's screen). The server's killswitch
-(`ios_killswitch_disable_profile_v2`) still switches it all off (`ProfileV2Killswitch.opensProfileV2`, `profileScreenRoute` in the factory, read at every open). Turn the flag
-on before checking anything here on a simulator or device.
+**The default since 2026-12-09** (the user: "Switch on profile v2 by default (keep a server-side killswitch)"; it was
+off from 2026-11-17): every profile opens here. The server's killswitch (`ios_killswitch_disable_profile_v2`, any value,
+`false` too) brings today's `PeerInfoScreenImpl` back for every profile, and Debug Settings ▸ "Profile: legacy screen"
+(`ExperimentalUISettings.profileLegacy`, its own key: the old opt-in `profileV2` is no longer read) for one device
+(`ProfileV2Killswitch.opensProfileV2`, `profileScreenRoute` in the factory, both read at every open, so either takes
+effect at the next open). Under the opt-out a bot whose profile is its widget page still opens here, where that page
+lives (the user, 2026-11-18: its cached full user has a widget while widgets render and the widget API is not parked,
+or the debug page is armed; a bot not cached yet opens on today's screen); under the killswitch it does not.
 
 ## The page core (2026-11-20)
 
@@ -48,7 +50,7 @@ Settings tab (Settings v2) draws the same header with the same motion. The desig
   - no glass views;
   - an island anchor of nil;
   - `reservesButtonsBand: false`.
-- **Checked against K2 recordings before and after each move** (`.superpowers/reference/settings-v2-core/`, git-ignored).
+- **Checked against Simulator B recordings before and after each move** (`.superpowers/reference/settings-v2-core/`, git-ignored).
   - The measures: end state, the follow curve against the card, the largest step, and gaps.
   - When a scenario's end state differs, rebuild the previous commit and record it under the same load before blaming
     the move. axe's swipe speed changes with the Mac's load, and S6's rest flipped between runs of the same build.
@@ -84,13 +86,21 @@ list `docs/superpowers/reports/2026-11-10-profile-v2/Q-settings-inventory.md`.
 - **The docked title slides; it is never hidden** (the user, 2026-11-20): it stays centred while it fits the room between
   the bar's keys and otherwise slides into it (`ProfileCollapse.titleShift`); a status line wider than the whole room
   shrinks. Settings measures its keys (`SettingsBarKeys.titleRoomInsets`: the text Edit key, the Duo's side column and
-  status island).
+  status island), and so does the profile (`ProfileBarKeys.titleRoomInsets`: back on the left, the set's keys on the
+  right, built with the bar's own flags, Post Story included). Counted as icon keys, a channel's title ran under Post
+  Story beside the text Edit key (the user, 2026-12-04). The title's size keeps to the narrower room of the open tab's
+  two sets (`titleRoomWidth`: no truncation or shrink changes with the keys); its place follows the set the bar shows
+  (`syncTitleDock`, `ProfileBarKeys.showsPaneSet`), sliding over 0.3 s as the keys swap, so it goes back to the band's
+  centre once the tabs pin and the page's keys leave (the user, 2026-12-04).
 - **Other accounts' rows:** the card row takes the tap (switch) and the long press (the menu over that account's chat
   list); the hosted `ItemListPeerItem` takes only its swipe (Log Out), and the card's tap gives way while it is revealed
   (`ProfileInfoRowCustomContent.defersTaps`). An `ItemListPeerItem`'s `action` fires only from a list's selection, so
   hosted outside a list it never handles a tap itself.
 - **What a host must write into the core itself** (plan 1's review, I-1): `snapshot` (with its own status line),
-  `cardColorAtScreenY` on a coloured look, `pocketHeight`, `avatarActions`, the header pattern (`updateHeaderPattern`),
+  `cardColorAtScreenY` on a coloured look, `pocketHeight` (with tabs `pocketPinnedExtension` too, in it: the soft edge
+  reaches over the pinned tab strip to 2 pt past it, as today's does, the user's 2026-12-09; the pass keeps the extra
+  above the screen until the tabs pin, `profilePocketLift`; a view inside the pocket that must stay at the screen's top
+  goes in `pocketScreenFixedView`, cleared when it goes), `avatarActions`, the header pattern (`updateHeaderPattern`),
   `collapsedScroll`/`hiddenScroll` from `layOutHeader`'s result, and the gifts' gesture (`wireGifts(on:)`).
   `layOutHeader` does not store the snapshot it is given.
 - **The page:** the cards are one `ProfileSectionStackView` passed to `layOutHeader` as its one leading card, so the
@@ -113,16 +123,57 @@ list `docs/superpowers/reports/2026-11-10-profile-v2/Q-settings-inventory.md`.
 The designer's patch (`ProfileColorExtent.header`, the user applied it as delivered): a profile colour or a collectible
 paints the header alone, its gradient fading through a blurred edge (`ProfileHeaderColorFade`, σ 24 pt, its middle
 24 pt below the first card's top) into the standard page; the cards, the tabs and the page under them keep the
-standard look (`profilePageLook`), so the page turns plain while pinned as a standard profile's.
+standard look (`profilePageLook`), so the page turns plain while pinned as a standard profile's. A first personal
+channel card is measured from its card, under its section title, so the colours reach into the channel's block as they
+reach into a first info card (the user, 2026-12-01).
 - **The colours** are `ProfileHeaderColorView` (the core's, at the bottom of the scroller's content: they scroll and
-  stretch with the header) and the pocket's `headerColorPocketView`; the core's pass fades both by
-  `profileHeaderColorPresence` (gone by 90 % of the collapse) at every vertex of a bake.
+  stretch with the header). They stay whole until the look switch below and leave with it, in its 0.3 s, not with the
+  scroll (`ProfilePageCore.headerColorHasLeft`, `applyHeaderColorPresence`; the user, 2026-12-01: "Make the colored
+  background animate non-interactively too", where they had faded by `profileHeaderColorPresence` with the scroll).
+  Their opacity is kept out of the page's pass, so no bake holds it under the switch's fade.
+- **The pocket (the soft edge under the bar) has no tint while the colours show** (`pocketTintPresence`); its page
+  colour comes in on the same switch. Its alpha follows the scroll and a release's flight crosses its 20 pt in about
+  25 ms, so a tint over the colours came in as a grey band over the still-coloured header for the switch's 0.3 s (the
+  user's "the edge effect color may snap", 2026-12-01). The top colour the pocket used to lay over its page colour
+  (`headerColorPocketView`) is gone with it.
+- **The latch reads where the content is on screen** (`presentedOffset`), every frame of a flight
+  (`pageCoreFlightFrame`, a display link the core runs while the page flies). In a keyframe flight the engine's model
+  offset holds the flight's start until it ends, so the latch (the title's switch, the colours, the pocket's tint)
+  switched only after a release's deceleration had carried the header past it.
 - **The header's look** turns standard once less than half of the colours is left (`ProfileHeaderColorLatch`, back
   above 0.62), by a look switch the scroll dispatches (`updateHeaderColorLook`), and with the photo open, which fades into
   the standard page (`pageCorePhotoNeedsUpdate` runs the switch as it starts to open or close).
-- **Over the open photo** the titles take white or dark by the photo under them (`titlesOverPhoto`), and the bar's keys
+- **Edit mode shows the standard look** (the user, 2026-12-04: the colours are the regular view's), as today's profile,
+  whose edit mode has no cover: while `isEditing` the profile's own colours are not laid out (no colour view, edge or
+  latch), and what edit mode shows of the look takes the standard one (`barGradient`: the bar's glass and keys, the
+  status bar, the soft edge under the bar).
+  - The rest page's views that leave in the switch (the titles, the buttons, the island, the pills) keep the look they
+    showed (`editLeavingLook`, taken before the photo's collapse): the standard one turned them light in the switch's
+    first frame at rest, and the colours turned them purple from the open photo.
+  - The colours leave and come back with the switch (0.3 s) by a fade of their own (`animateEditSwitchHeaderColor`), the
+    colour view out of the profile's dissolve: crossed with it, the colours showed in mid-switch from the open photo.
+  - `headerColorGradient` stays the profile's own in edit mode: the pattern tints its icons from it as it fades out over
+    the colours (0.2 s); from white they flashed light (Settings v2, whose dissolve does not take the pattern).
+  - The bar's glass fades in the same 0.3 s (`isSwitchingEditMode`, `fadeAppearance`) from the photo's collapse on, so
+    the bar goes from the glass over the photo to the plain one with no frame in the colours.
+  - Settings v2 does the same for its colours, bar and soft edge (its dissolve does not take the colour view); it has no
+    buttons, and its titles leave at once on the switch, so it keeps no leaving look.
+- **Opened from a chat's avatar** the page starts on the open photo, decided before the layout takes its look
+  (`settlePhotoExpansion`): it lays out once and is lent to the chat's expansion before any other layout, so a look taken
+  before the decision kept the buttons, the island, the pills and the titles in the profile's colours over the photo
+  for the whole expansion, and they snapped as it landed (the user, 2026-12-04). The copy of the top's dimming that flies
+  with the photo (`lendTail`) is always shown, as the page's own: neither reads the photo's lightness, so the two cannot
+  disagree (until 2026-12-08 both left it out over a light top, and when only the page did, the copy vanished as the
+  photo landed).
+- **Over the open photo** the name takes white or dark by the photo under it (`titlesOverPhoto`'s `nameOnDark`), except
+  in the dark theme, where it keeps its white (`profileNameIsWhiteOverPhoto`, the user, 2026-12-01; a coloured profile in
+  the light theme follows the photo, black over @durov's light one). **The status line reads the name's decision** (the
+  user, 2026-12-08: white like the name in the dark theme, where it had followed the photo), with its own alpha (0.75
+  white, 0.6 black); the pills' text and glass (the status badge, the Balance pill) still follow the photo behind the
+  status (`statusOnDark`). The bar's keys
   and the status bar turn dark over a light top (`ProfilePhotoView.currentPageTopLightness`, sampled once per image,
-  `PeerInfoNavigationGlass.lightTinted`), with no top dimming there.
+  `PeerInfoNavigationGlass.lightTinted`). **The top's dimming is over every photo, a light one's too** (the user,
+  2026-12-08), as over a dark one: the pass writes it from `pose.overPhoto` alone.
 - **The action buttons change colour with the switch, as properties** (the user, 2026-11-26): the labels are
   `ProfileTintText`, the static icons `ProfileTintImageView`, a Lottie icon's layer multiply colour is animated by
   `setTintColor(layer:)` before its update (the Lottie view's own animated tint change showed the new colour at once in
@@ -212,7 +263,7 @@ Plan 3's final review (fix pass, 2026-11-16):
 - **A card recorded by a bake is sampled again** by the next apply (`ProfileCardResampleCache.forget`): its colours
   are parked at the destination.
 - **The bake's cost** (`SIMCTL_CHILD_TG_PROFILE_BAKE_LOG=1`, DEBUG: each bake's vertices and main-thread ms through
-  NSLog, `log stream --predicate 'eventMessage CONTAINS "PROFILE-BAKE"'`): on K2 (debug, `-Onone`) 2.8–5.9 ms for
+  NSLog, `log stream --predicate 'eventMessage CONTAINS "PROFILE-BAKE"'`): on Simulator B (debug, `-Onone`) 2.8–5.9 ms for
   84–219 vertices, about half the pass and half building the keyframe animations; a fling bakes once or twice (a
   splice re-bakes). Settings v2 on the iPhone 18 Pro simulator, 2026-11-21: 24–46 ms for 215–423 vertices, which held
   the release turn's commit 35–65 ms and made the content jump at the lift (CoreList's guide, "A flight's LAUNCH is
@@ -247,7 +298,7 @@ Plan 3's final review (fix pass, 2026-11-16):
   tick.
 - **The stall proof** (DEBUG only): `SIMCTL_CHILD_TG_PROFILE_STALL_MS=60 xcrun simctl launch …` blocks the main thread
   60 ms every 4th tick while the page moves on its own; `SIMCTL_CHILD_TG_PROFILE_STEPPED=1` runs the page on main-thread
-  steps (plan 2) for comparison. Measured on K2 (2026-11-16, the same fling): flights 0 gaps over 45 ms between changing
+  steps (plan 2) for comparison. Measured on Simulator B (2026-11-16, the same fling): flights 0 gaps over 45 ms between changing
   frames; stepped 17 gaps of 80 ms.
 
 - **The pull is the engine's drag mapping** (`pullDragMapping`: `ProfilePull.offset(forRaw:)`/`raw(forOffset:)` over
@@ -287,13 +338,21 @@ Plan 3's final review (fix pass, 2026-11-16):
 - **The scroll chain** (plan 4; the user's call of 2026-11-16: one drag going on from the page into the tab is the
   desired behavior): tabs on CoreList's engine (`PeerInfoPaneNode.scrollEngine`: the Media tab's MediaGrid; Stories,
   Posts, Files, Voice and Music on SparseItemGrid's engine since 2026-11-16; Groups in common on `CoreVirtualListView`,
-  Saved and Polls on the chat history's CoreList backend since 2026-11-17) are linked to the page (`ScrollFlightLink`, `sharesDrag`, boundary = the pin). The
+  and Members since 2026-12-09, the user's "the members tab doesn't have transparent scrolling like other tabs do"
+  (`PeerInfoMembersPaneNode`: today's rows hosted as Groups', a long list's row items reused while their entries hold;
+  the rows' swipe options make both the list's pan and the page's, which drives a linked tab, wait for them by name,
+  `itemListRevealListScrollPanName`);
+  Saved and Polls on the chat history's CoreList backend since 2026-11-17; Gifts on its own engine since 2026-12-01, the
+  user's "The gifts profile v2 tab doesn't have the same global scroll as other tabs": `PeerInfoGiftsPaneNode` lays
+  `GiftsListView` out from `presentedOffset`, a screen either side while moving plus a flight's destination, re-laid
+  every quarter screen in a flight) are linked to the page (`ScrollFlightLink`, `sharesDrag`, boundary = the pin). The
   page's pan drives one combined offset: a drag collapses the page to the pin and goes on into the tab's content without
-  lifting, and back; a fling crosses the pin in one flight either way (checked on K2, 2026-11-16, from recorded frames).
+  lifting, and back; a fling crosses the pin in one flight either way (checked on Simulator B, 2026-11-16, from recorded frames).
   The tab's own pan is off while linked; its `isScrollEnabled` (pinch, zoom, selection) is a wish the chain reads, and
   turning it off ends the page's drag. A page that cannot scroll (the media-only page, its holds while stories are
-  selected or a tab reorders) chains nothing: the tab scrolls on its own pan. The other tabs (Members, Gifts, Links,
-  GIFs, the Saved chats list, Similar channels and bots) keep every drag while pinned (the user's ruling, 2026-11-16).
+  selected or a tab reorders) chains nothing: the tab scrolls on its own pan. The other tabs (Links, GIFs, the Saved
+  chats list, Similar channels and bots) keep every drag while pinned (the user's ruling, 2026-11-16, which covered
+  Members until 2026-12-09).
 - **Virtualized tabs at any depth** (Groups, Saved, Polls): such a list knows its top only while its first row is
   loaded, so deep in it the chain moves the tab alone and goes on into the page once its top is declared, in the same
   drag or flight (CoreList guide, "The chain at any depth"). Groups and the chats apply the pane container's lock by
@@ -323,7 +382,7 @@ The reflection under the expanded photo and the blur behind the titles are the p
 ## The suck-in into the island, on layers (2026-11-17)
 
 The avatar drawn into the Dynamic Island is recorded with the header, so it never lags the avatar (the stall proof on
-K2: the neck stays on the avatar in every frame). It replaced a Metal layer redrawn per tick (`ProfileSuction.metal`:
+Simulator B: the neck stays on the avatar in every frame). It replaced a Metal layer redrawn per tick (`ProfileSuction.metal`:
 a smooth minimum of the island's capsule and the avatar, the darkening over the photo).
 - **Without a cutout** (iPad, iPhone Duo, a home-button iPhone) the island is a stand-in pill, 126 pt wide and the
   status bar's height, just above the screen's top (`profileIslandRect`): the suck-in runs as over a cutout, its neck
@@ -341,10 +400,13 @@ a smooth minimum of the island's capsule and the avatar, the darkening over the 
   shape, and the hole it leaves (the area and the avatar's exact shape, even-odd: the black stops at the photo's
   edge, as the shader's did). Every path has the same elements at every step, circle or forum square, or its `path`
   keyframes do not interpolate (`ProfileSuctionShapeTests`).
-- **The neck** is one curve per side (`ProfileSuctionNeck.table`, four values over `suction`): from a foot on the
+- **The neck** is one curve per side (four values over `suction`: `ProfileSuctionNeck.table` for the circle,
+  `.roundedSquareTable` for a forum's square, picked by `profileSuctionNeck(suction:avatar:)`): from a foot on the
   capsule's outline (its distance along it, sliding onto the island's rounded end when the shader's blend climbs
-  there) to the avatar's edge (an angle from its top), with a handle length at each end. It leaves the island along
-  its outline and reaches the avatar along its circle, as the shader's blend does. The user's reports of 2026-11-17:
+  there) to the avatar's outline (its distance along it from the top's middle, `avatarSpread`: on the circle the angle
+  from its top; `profileSuctionAvatarOutline` walks a rounded square's edge, corner and side), with a handle length at
+  each end. It leaves the island along its outline and reaches the avatar along its outline, as the shader's blend
+  does. The user's reports of 2026-11-17:
   - **A corner at either end reads as a third part.** A first version put the curves' handles on the centre line, so
     the neck met both shapes at an angle; a later one entered the photo at an angle (a "crisp tip") and left a notch
     on each side. Both were wrong: keep both ends tangent.
@@ -352,14 +414,14 @@ a smooth minimum of the island's capsule and the avatar, the darkening over the 
     0.5 pt black ring on the photo under the neck, ending abruptly where the neck ends. Masked at the photo's exact
     edge, the sides taper to nothing as the shader's did (where black meets the photo the shared edge pixels only
     darken, so no light seam shows).
-  - **Fitted to the shader** on an iPhone 18 Pro's header (K2: the 120 pt avatar at `rowCenterY` 86 + 50, the
+  - **Fitted to the shader** on an iPhone 18 Pro's header (Simulator B: the 120 pt avatar at `rowCenterY` 86 + 50, the
     94.67 × 36.67 island at y 14 of `DeviceMetrics`; a first table was measured on a 16 Pro's 126 × 37 island by
     mistake): each entry's right edge, row by row from the island's middle to the avatar, within 0.14–0.35 pt RMS of the
     shader's (0.8 at the join), the foot smoothed over suction so it does not wobble between entries. The fit was a
     throwaway macOS Swift tool over the shader's formula. The shader's neck
     follows the gap in points, so other cutouts see it slightly early or late (a 16 Pro's island joins at about 0.32).
-  - **Nothing before the shapes join** (suction 0.299 on K2): one contour cannot part in two, and a neck drawn earlier
-    pinched into a hairline on K2.
+  - **Nothing before the shapes join** (suction 0.299 on Simulator B): one contour cannot part in two, and a neck drawn earlier
+    pinched into a hairline on Simulator B.
   - **The feet never pass the island's ends' outermost points**: the photo's circle while it closes is up to twice the
     avatar's, and the neck's spread, in radii, once reached past the ends as a flat band. On that larger circle the
     shape still differs from the shader's blend (small dents where the neck leaves the island's ends; the table was
@@ -367,8 +429,41 @@ a smooth minimum of the island's capsule and the avatar, the darkening over the 
   - **Its ends on the avatar never rise above the line 1 pt over the island's bottom**, and the handles shrink to nothing
     over the last 2 pt: with the avatar inside the island the neck ran the other way round from the capsule and, filled
     non-zero, cut a light wedge in it (7 × 6 pt on the stand-in pill).
-  - **A forum's square** uses the circle's table and meets the circle inside the square, so its neck is narrower than
-    the shader's around the join and can show a slight angle where it leaves the square.
+  - **A forum's square has its own table** (the product owner, 2026-12-08). With the circle's, the neck met the circle
+    inside the square, so it crossed the square's top edge at an angle, 11–25 pt out, narrower than the shader's.
+    - *From 0.5, derived as the circle's:* the removed shader (`git show d3c6e3648d^:submodules/TelegramUI/Components/PeerInfo/ProfileScreen/MetalResources/ProfileSuction.metal`)
+      took the avatar's corner (`dAvatar`, a rounded square), so those entries are fitted to its smooth minimum with
+      the square (corner half the half side), on Simulator B, with the same four values: the right edge row by row from the
+      island's middle to the avatar's bottom, on which the circle's shipped table scores 0.16–0.27 pt RMS (0.45 at its
+      join), the square's 0.04–0.29. From 0.5 it meets the square's sides, and by 0.85 it wraps them.
+    - *Before 0.5, the circle's neck, not the shader's* (the user, 2026-12-08). Fitted to the shader there too, the
+      square joined along its whole flat top at once: the first frame (about 40 pt of scroll on Simulator B) was a band 10 pt
+      tall and 45 pt wide at its waist (the circle's 6), its feet 39 pt out, meeting the square 7 pt down its corners
+      with nearly a corner where the hole cut the side (a 0.04 pt curvature radius): a wide pop with sharp tips beside
+      the circle's narrow, rounded join. Those entries are now fitted to the circle's neck at the same suction, its
+      rows below the island squeezed so that the circle's outline lands on the square's (the black between the circle
+      and its neck stays in proportion, so the neck flares onto the flat top as it flares onto the circle), with both
+      ends of each side no tighter than an 8 pt radius; from 0.30 the target slides to the shader-fitted entries,
+      reaching the 0.5 one. Fitted entry after entry with a penalty on the change from the previous one, then thinned
+      to the entries whose interpolation stays within 0.6 pt of that fit (13 between 0.299 and 0.4465).
+    - *What it looks like:* it joins at 0.299, as the circle's (above the top's middle both shapes are as far from
+      the island), as the circle's thin neck: feet 30 pt out (31), the waist 5.8 pt (5.4), meeting the flat top 20 pt
+      out. It widens toward the square's sides sooner than the circle's (61 pt across at 0.4 against 49): the slide
+      to the shader's entries starts at 0.30 (started at 0.38, the neck stayed a thin column until about 0.42, then
+      caught up within a few hundredths). From about 0.33 to 0.45 its feet stay on the island's straight bottom
+      (30–37 pt out) while the circle's move onto its round ends (37–45): the island's ends stay round with a small
+      bite under them, where the circle's neck has shoulders from the ends (recorded on the sim, Двач against Telegram
+      Beta Chat). Pulled toward the circle's feet, the fit jumped between the two shapes (feet 37 to 44 pt out within
+      0.005 of suction): one curve per side cannot keep the narrow waist with a foot on the island's end.
+    - *Pinned* (`ProfileSuctionShapeTests`): both ends tangent and the hole flipping at the join, the sides never
+      inside the square (Simulator B and a notch, at the avatar's size), the first neck the circle's (waist, feet, on the flat
+      top), and on a grid off the entries until the gap closes a waist that only grows, no curve more than 10% tighter
+      than the circle's (or 4 pt; 6% at worst today) and ends on the square no tighter than 7.5 pt.
+      On the photo's twice larger square while it closes, and over the stand-in pill late in the suck-in, the sides
+      do go in, as the circle's do into its circle.
+    - *Unchecked on screen:* the hole's corners are circular arcs (`addRoundedRect`), while the avatar's image and soft
+      copy are clipped by `UIBezierPath(roundedRect:cornerRadius:)`. With the join on the corner now, a sliver or an
+      overlap may show beside it if those corners differ.
 - **The layers** (`ProfileSuctionView`): the black shape masked by the hole, and over the photo, clipped to its shape grown by half a display pixel (at the shape exactly the photo's anti-aliased edge showed a light rim under the shade: the user, 2026-11-17),
   the darkening and the island's 36 pt shade (stacked: a little darker than the shader's larger-of-the-two).
 - **Written at every step** while the screen has an island: hidden, frame, alpha, three paths, two opacities. The
@@ -403,12 +498,12 @@ a smooth minimum of the island's capsule and the avatar, the darkening over the 
     (`profileExpansionOpenSpring`). The spring from the pattern's fade (progress 0.6), which the orbit containers ride
     as pattern and landing views. The hand-off waits for the page's return and comes in the turn after the return's
     layout (`ProfileOrbitIntro.landsOnReturn`: neither the timer nor `viewDidAppear` lands a lent page's intro). Handed
-    off at about 0.7 s, before the return, the live orbit froze for that layout (~100 ms on K2, debug) and jumped; the
+    off at about 0.7 s, before the return, the live orbit froze for that layout (~100 ms on Simulator B, debug) and jumped; the
     bake plays through it on the render server (2026-11-18).
   - The loan's intro replaces the push's started in the same turn (`orbitIntroOpen`).
   - Shown without animation, the gifts are live at once.
 - **The gifts and the intro reach the orbits view alone** (`updateGiftOrbits`, on the inputs of the page's last pass,
-  about 1 ms): a full page layout for them held K2's main thread up to ~100 ms (debug) at each delivery and at the
+  about 1 ms): a full page layout for them held Simulator B's main thread up to ~100 ms (debug) at each delivery and at the
   hand-off. While the page is lent its other relayouts go there too. A kind that shows orbits makes its empty containers
   before any gift is known, so that a loan lends them; empty, they skip the drops' pass, make no glint layers and never
   post VoiceOver's layout change (`profileGiftOrbitsPostsLayoutChange`).
@@ -421,14 +516,14 @@ a smooth minimum of the island's capsule and the avatar, the darkening over the 
   - The drops' five pipeline states are built off the main thread as soon as the gifts are known
     (`profileGiftDropWarmUp`; cached by fragment).
   - A new drop starts hidden, so its lens is made only when it shows.
-- **Measured on K2:**
+- **Measured on Simulator B:**
   - gifts known 26–73 ms into the open;
   - the bake's first draws (10–33 ms) fall during the open, which runs on the render server;
   - the hand-off's frame costs about what a live frame does (making the lenses: under 0.1 ms each; the cost is the
     commit, the drops' Metal passes at their handed size).
 - `TG_PROFILE_GIFTS_LOG=1` (DEBUG) logs the gifts' arrival, the landing, the warm-up and the first live ticks.
   Reading `presentation()` in a log before the hand-off opens a transaction and hides the split-commit trap below.
-  `TG_PROFILE_GIFTS_DELAY_MS=<ms>` (DEBUG) holds the gifts' delivery as a first visit's network would: checked on K2 at
+  `TG_PROFILE_GIFTS_DELAY_MS=<ms>` (DEBUG) holds the gifts' delivery as a first visit's network would: checked on Simulator B at
   250 ms (mid-open: the drops spring from nothing through the hand-off) and 600 ms (after it: they spring in live, no
   frame over 30 ms; with the full page layouts each delivery held the main thread 100–200 ms).
   `TG_PROFILE_GIFTS_CHANGE_ON_FLING=1` (DEBUG) changes the gifts during a page flight ("Gifts changed during a page
@@ -461,11 +556,18 @@ plan: `docs/superpowers/{specs,plans}/2026-11-18-profile-gifts-baked-motion*.md`
   shown, nor for a motion that began more than 50 ms before the live state (it stays live).
 - **Trap: a removal and the writes after it must commit together.** The landing's timer turn had no transaction open,
   so `endDropBake`'s explicit transaction was the outermost and committed alone: the drops showed their models, parked
-  at the bake's end half a second further round, for a frame or two before the live values (3 of 4 expansions on K2).
+  at the bake's end half a second further round, for a frame or two before the live values (3 of 4 expansions on Simulator B).
   The orbits view's `update` is one transaction; `recordMotion` never removes a recording (`installMotion` does, in the
   header's transaction).
+- **Trap: a drop's keyframes must install on a drop already in a container** (`installDropBake` puts every drop it
+  animates into the container it first shows in). A gift arriving into a running bake (mid-open, or in a page motion)
+  makes a new drop that the bake shows only from a later keyframe, so the install's arrangement, which places the drops
+  shown now, left it out of the tree; when the arrangement's timer put it in, its keyframes were gone. It showed its
+  model, parked at the bake's end, until the hand-off, whose live orbit sprang it in again: the gifts "animated in
+  twice" (the user, physical Duo, 2026-12-02; reproduced on the Duo simulator with `TG_PROFILE_GIFTS_DELAY_MS` 150 and
+  300). An open with no gifts known yet bakes nothing: gifts known later bake their own spring from nothing.
 - **Trap: the expansion's return relayout.** Handed off before the page's return, the live orbit froze for its ~100 ms
-  layout (K2, debug) and jumped: the expansion's intro lands after it (`landsOnReturn`, above).
+  layout (Simulator B, debug) and jumped: the expansion's intro lands after it (`landsOnReturn`, above).
 - **Gifts changed during a page motion** (the final review's I1, fixed 2026-11-20):
   - **The bake keeps the change** (`ProfileGiftOrbitBake.idsChanges`). A re-record (any layout during the motion) or
     a brake's truncate applies it again. A re-record from a later begin takes its share (`idsChanges(after:)`).
@@ -476,17 +578,17 @@ plan: `docs/superpowers/{specs,plans}/2026-11-18-profile-gifts-baked-motion*.md`
 - **A grab during a page bake** (I2, fixed 2026-11-20 by inspection): `beginTouch` ends the bake and lays the drops out
   in one transaction. In a touch's turn no transaction is open, so `endMotion`'s own committed alone and showed the
   models parked at the bake's end. axe on a loaded Mac cannot time a grab inside a bake.
-- **Cost** (`TG_PROFILE_BAKE_LOG=1`: `drops_ms` beside the bake's `ms`), on K2 at `-Onone` with the Mac at load 600 from
+- **Cost** (`TG_PROFILE_BAKE_LOG=1`: `drops_ms` beside the bake's `ms`), on Simulator B at `-Onone` with the Mac at load 600 from
   other builds: ten flings of 87–224 vertices, the bake 6.5–22.6 ms of which the drops 2.3–7.1 ms, a median 0.47 of the
   header's own time (0.43–0.55). Unmeasured on a device; if a device drops the lift's frame, record the drops on every
   other vertex first.
-- **Checked on K2 from recorded frames**: a push and the chat-title expansion (the drops orbit from the open's first
+- **Checked on Simulator B from recorded frames**: a push and the chat-title expansion (the drops orbit from the open's first
   frames; no pop or freeze at the hand-off); gifts 250 ms late (they spring in from their own bake); the stall proof on a
   settle out of the island (a tracked drop moves on every frame, no 60 ms freezes) and the live orbit taking over at its
   end with no jump; the photo's scatter and return; a pull's spread; the lens inside scaled drops (by eye). **Not
   checked**: a caught fling, and a fling's suck-in frame by frame (axe's flings cross the 100 pt suck-in in two or three
   frames).
-- **Check the installed build before reading a K2 recording**: on 2026-11-18 K2's bundle was replaced between installs
+- **Check the installed build before reading a Simulator B recording**: on 2026-11-18 Simulator B's bundle was replaced between installs
   by one without DEBUG code (another session's, or the restart's installd cache), and every env-var check (logs, the
   stall proof) silently did nothing. A string only the build under test has, found in the installed
   `TelegramUIFramework`, settles it.
@@ -505,7 +607,7 @@ plan: `docs/superpowers/{specs,plans}/2026-11-18-profile-gifts-baked-motion*.md`
   drawn at its destination's place"): the screen view lifts the source's branch of the page above the cards and
   islands until the close's morph completes (`liftForClosingMorph`, `LensTransitionMorphLifting`). Without it the
   closing menu passed under the info card (the user's report, 2026-11-19).
-- **Checked on K2:** More and Mute on a channel, the music pill, a pinned Media tab's bar More, each opening and
+- **Checked on Simulator B:** More and Mute on a channel, the music pill, a pinned Media tab's bar More, each opening and
   closing.
 - **Not checked:** More with the header half-collapsed.
 
@@ -532,7 +634,8 @@ plan: `docs/superpowers/{specs,plans}/2026-11-18-profile-gifts-baked-motion*.md`
 - **The reveal** (`profileChatWallpaperReveal`, ProfileModel):
   - Only with the tabs pinned on a chat tab does the backdrop fade, over the pin's 0.3 s look switch.
   - The pocket's colour fades as the reveal rises (its `update(alpha:)`), giving way to an edge drawn from the wallpaper.
-    That edge lives inside the pocket, so it moves, fades and animates with it.
+    That edge lives inside the pocket, so it fades and animates with it, but stays at the screen's top while the
+    pocket is lifted short of the pin (`pocketScreenFixedView`): it copies the wallpaper for the screen's top.
   - The islands' corner masks fade too, and the status bar follows the wallpaper's `contentStats`.
   - The view's own background colour is left: it draws under every subview, the wallpaper included.
 - **The standard look on a pinned chat tab** (`profileShownLook`, the user's decision of 2026-11-17): a coloured profile
@@ -543,7 +646,7 @@ plan: `docs/superpowers/{specs,plans}/2026-11-18-profile-gifts-baked-motion*.md`
   - A tab change across the chat tabs while pinned runs the look switch (`runLookSwitch`).
   - Trap: the look and the reveal read `shownPaneIsChat`, which follows the open tab only inside that switch. A layout
     between the tab change and its dispatched switch (the tabs' own update) read the new tab, and the wallpaper vanished
-    in one frame on K2. `syncChatTab` notes the change, from the tab callback and from the layout.
+    in one frame on Simulator B. `syncChatTab` notes the change, from the tab callback and from the layout.
   - Trap, the same gap: a swipe let go across the chat tabs. That layout computed the old tab's reveal with the swipe
     already reset, and snapped the backdrop back before the switch animated from there (the user's report).
     `ProfileChatRevealLatch` holds the reveal on screen while a switch (a tab change or the pin) is pending. Its
@@ -563,15 +666,36 @@ plan: `docs/superpowers/{specs,plans}/2026-11-18-profile-gifts-baked-motion*.md`
 
 ## Traps found
 
+- **A layout never animates the header's children while the page's motion is baked** (2026-12-03). A bake parks every
+  model at the motion's end; `ComponentTransition` animates from the model, under a key of its own, added over the
+  bake's keyframes, so it played instead of them (the re-bake that follows a layout re-installs only the
+  `coreListMotion.*` keys, so it does not undo that). The photo's open runs the look switch, which lays the page out
+  animated, on a coloured profile and in Settings v2: the name jumped to its open place, rode up towards the rest and
+  snapped back once a later layout removed that animation. `ProfileHeaderView.update` takes `motionIsBaked` beside its
+  `isAtRest` gate (the header's own frame is not gated: only its size animates, and the open never changes it). The
+  check is the name layer's animation keys during the open: `coreListMotion.position` alone.
+- **A screen with a bar glass of its own overrides the container's bar write** (#349, 2026-12-02). Every return to the app
+  emits the presentation data again with a new theme object. `ViewControllerComponentContainer`'s sink wrote the base
+  bar (plain glass), and the page's next layout wrote its own tinted glass back. Each write changed the glass, so
+  `NavigationBarNode` re-adapted it (`readaptToBackdrop`), and on a device back, add-story and Edit showed light for
+  about 0.3 s. `ProfileScreen` and `SettingsScreen` override `navigationBarPresentationData(for:proposed:)` with
+  their own bar data. A new screen on the page core must do the same. The simulator does not show the flash, because
+  the re-adaptation runs inside the system's zoom back into the app. The check is the resume's bar writes: no glass
+  change, no re-adaptation.
+- **The pane wrapper skips a layout with unchanged inputs** (`PeerInfoPaneWrapper.update`: size, insets, presentation
+  data). An input a pane reads outside them, such as the islands' page colour, which v2's panes only store and apply in
+  their layout, must invalidate the wrapper (`invalidateAppliedParams`), or it never lands. A standard profile's pin
+  changes no parameter and no theme: the Groups and Members masks stayed grey on the pinned page's white (2026-12-01).
+
 - **The pane container locks the tab under the page's own drag.** Below the pin it sets `isScrollingLockedAtTop` from
   inside the page's scroll callback. With plan 2's hand-over that turned the grid's pan off and UIKit cancelled the
-  drag at its first move on K2 (the tabs dipped 10 pt and sprang back) while five synthetic tests were green. Under the
+  drag at its first move on Simulator B (the tabs dipped 10 pt and sprang back) while five synthetic tests were green. Under the
   chain the lock never touches a chained grid's scrolling; a test of a drag through the pin must include the host's
   reaction (`MediaGridChainTests.testAChainedDragThroughThePinWhileThePageLocksTheGrid`, which fails at the first lock
   without it).
 - **The lock comes before the link.** The pane container locks the Media grid (the page below the pin) before the page
   links it, and an unchained lock turns the grid's scrolling off: the chain then never moved it, and a fling up stopped
-  dead at the pin on K2. MediaGrid re-checks its lock when the engine joins or leaves a chain
+  dead at the pin on Simulator B. MediaGrid re-checks its lock when the engine joins or leaves a chain
   (`PhysicsScrollEngine.onChainMembershipChanged`; `MediaGridChainTests.testAGridLockedBeforeItsChainScrollsUnderThePagesDrag`).
 - **The lock's zeroing halted the chain's flight.** A fling down from the grid's content crosses below the pin while
   the grid's offset still reads the frame before (its tick lags the page's); the lock zeroed it with `setOffset`, which
@@ -582,13 +706,13 @@ plan: `docs/superpowers/{specs,plans}/2026-11-18-profile-gifts-baked-motion*.md`
   height), so a chained grid is often inside it; the snap, played from a layout pass or from the chain's release (which
   ends the grid's drag before it installs its flight), halted the pair or moved the grid under the page's drag. A
   chained SparseItemGrid never snaps (`SparseItemGridChainTests.testAChainedReleaseInsideASnappingTopInsetIsTheChains`).
-- **A short `axe swipe` can reach the app as a tap.** On a slow K2, `axe swipe` 300→550 pt (0.08 s, and 0.3 s too)
+- **A short `axe swipe` can reach the app as a tap.** On a slow Simulator B, `axe swipe` 300→550 pt (0.08 s, and 0.3 s too)
   arrived as touch-down and touch-up 1–2 ms apart with no moves, so nothing scrolled and a row highlighted; it read
   as "the first drag after a tab switch moves nothing" until the pan's touches were logged. 350→800 pt (0.12 s) moves
   the same freshly pinned page. Before calling a drag dead, log the recognizer's `touchesMoved`.
 - **`axe tap` does not switch the tabs** (too short a touch for the selector); `axe touch --down --up --delay 0.08` does.
 - **A rest offset after an axe drag proves nothing about tracking.** axe delivered moves in bursts (and, on a
-  simulator slowed with time, one per second: restart it, root guide), so two K2 checks of the un-pin passed while it was broken. Record the drag and track the tabs per
+  simulator slowed with time, one per second: restart it, root guide), so two Simulator B checks of the un-pin passed while it was broken. Record the drag and track the tabs per
   frame (`tools/animation_sheet.py --track`): they must follow every move.
 - The engine's core stays in its dragging phase after a release too slow to decelerate: anything that asks "is a drag
   in progress" reads the engine's own bracket (`isDragging` here, `proposedDragOffset` there), never the core's phase.
@@ -599,7 +723,7 @@ plan: `docs/superpowers/{specs,plans}/2026-11-18-profile-gifts-baked-motion*.md`
 - A fling with axe: one `axe swipe … --duration 0.25 --delta 15` (a 0.12 s swipe arrives as one move and the page's pan
   never begins; `drag_path.py` batches cost a second or more per move on a slowed machine). After a `Make.py test` run
   `bazel-bin` points at the test configuration: build before installing (`install_k2.sh` aborts without an `.ipa`).
-- On K2: an axe drag at x ≲ 20 is the navigation's edge swipe (the page never sees it); `drag_path.py` drags that start
+- On Simulator B: an axe drag at x ≲ 20 is the navigation's edge swipe (the page never sees it); `drag_path.py` drags that start
   on a row long-press it (start in a gap); axe delivers a drag's moves in bursts, so a drag the page does not take ends
   as a row tap (it opened group chats); lldb reads pause the app, so an offset read mid-motion lags (read after the
   motion, or log).

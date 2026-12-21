@@ -39,8 +39,23 @@ class StateSyncTestCase: XCTestCase {
         return .mainApp
     }
 
+    /// The path `makeStateManager` builds on, when set (`LeanSyncCoreOneMachineTests.assertSameRequestLog`); nil: the
+    /// target's.
+    var managerVariant: LeanSyncCoreVariant?
+    /// Called with each manager `makeStateManager` builds, before anything subscribes or resets it.
+    var onStateManagerBuilt: ((AccountStateManager) -> Void)?
+
     override func setUpWithError() throws {
         try super.setUpWithError()
+        try self.openFixture()
+    }
+
+    override func tearDown() {
+        self.closeFixture()
+        super.tearDown()
+    }
+
+    private func openFixture() throws {
         self.fixture = try StateSyncFixture(name: "sync", profile: self.fixtureProfile)
         self.server = ScriptedServer()
         self.network = Network.makeForTesting(engine: self.server, basePath: self.fixture.basePath + "/network", encryptionProvider: UnusedEncryptionProvider())
@@ -49,7 +64,7 @@ class StateSyncTestCase: XCTestCase {
         self.network.shouldKeepConnection.set(.single(true))
     }
 
-    override func tearDown() {
+    private func closeFixture() {
         // Read before they are dropped: what a retained Postbox most likely hangs on.
         let heldAtEnd = self.server?.heldNames ?? []
         self.server?.dropHeld()
@@ -66,7 +81,17 @@ class StateSyncTestCase: XCTestCase {
         }
         self.fixture = nil
         self.server = nil
-        super.tearDown()
+    }
+
+    /// Closes the fixture, the server and the network as `tearDown` does and opens new ones, for a second run of a
+    /// scenario in one test.
+    func rebuildFixture() {
+        self.closeFixture()
+        do {
+            try self.openFixture()
+        } catch {
+            XCTFail("the fixture did not open again: \(error)")
+        }
     }
 
     // MARK: - Building
@@ -74,7 +99,8 @@ class StateSyncTestCase: XCTestCase {
     /// Builds the manager and subscribes the recorders BEFORE `reset()`, so `isUpdating` records its
     /// initial `true` and no event can be missed. Does not call `reset()`.
     func makeStateManager(shouldKeepOnlinePresence: Signal<Bool, NoError> = .single(false), applicationInForeground: Signal<Bool, NoError>? = nil, ignoresShortSentMessages: Bool = false) {
-        let stateManager = self.fixture.makeStateManager(network: self.network, shouldKeepOnlinePresence: shouldKeepOnlinePresence, applicationInForeground: applicationInForeground, ignoresShortSentMessages: ignoresShortSentMessages)
+        let stateManager = self.fixture.makeStateManager(network: self.network, shouldKeepOnlinePresence: shouldKeepOnlinePresence, applicationInForeground: applicationInForeground, ignoresShortSentMessages: ignoresShortSentMessages, variant: self.managerVariant)
+        self.onStateManagerBuilt?(stateManager)
         self.stateManager = stateManager
         self.isUpdating = self.fixture.observe(stateManager.isUpdating)
         self.notifications = self.fixture.observe(stateManager.notificationMessages)

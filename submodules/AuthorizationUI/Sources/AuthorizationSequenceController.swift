@@ -1244,6 +1244,11 @@ public final class AuthorizationSequenceController: NavigationController, ASAuth
                             return nil
                         }
                         return (ApplicationSpecificNotice.forcedPasswordSetupKey(), entry)
+                    }, simCheckRequiredNotice: {
+                        guard let entry = EngineCodableEntry(ApplicationSpecificCounterNotice(value: 1)) else {
+                            return nil
+                        }
+                        return (ApplicationSpecificNotice.simBindingSignUpKey(), entry)
                     })
                     |> deliverOnMainQueue).startStrict(error: { error in
                         Queue.mainQueue().async {
@@ -1370,7 +1375,7 @@ public final class AuthorizationSequenceController: NavigationController, ASAuth
                     }
                     controllers.append(self.awaitingAccountResetController(protectedUntil: protectedUntil, number: number))
                     self.setViewControllers(controllers, animated: !self.viewControllers.isEmpty)
-                case let .signUp(_, _, firstName, lastName, termsOfService, _):
+                case let .signUp(_, _, firstName, lastName, termsOfService, _, _):
                     var controllers: [ViewController] = []
                     var displayCancel = false
                     if !self.otherAccountPhoneNumbers.1.isEmpty {
@@ -1385,7 +1390,9 @@ public final class AuthorizationSequenceController: NavigationController, ASAuth
                     if !self.otherAccountPhoneNumbers.1.isEmpty {
                         controllers.append(self.splashController())
                     }
-                controllers.append(self.paymentController(number: number, phoneCodeHash: codeHash, storeProduct: storeProduct, premiumDays: premiumDays, supportEmailAddress: supportEmailAddress, supportEmailSubject: supportEmailSubject))
+                    // The phone entry under it gives the screen its back button (as the code entry has).
+                    controllers.append(self.phoneEntryController(countryCode: AuthorizationSequenceCountrySelectionController.defaultCountryCode(), number: "", splashController: nil))
+                    controllers.append(self.paymentController(number: number, phoneCodeHash: codeHash, storeProduct: storeProduct, premiumDays: premiumDays, supportEmailAddress: supportEmailAddress, supportEmailSubject: supportEmailSubject))
                     self.setViewControllers(controllers, animated: !self.viewControllers.isEmpty)
             }
         }

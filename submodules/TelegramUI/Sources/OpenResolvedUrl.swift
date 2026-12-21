@@ -1230,6 +1230,16 @@ func openResolvedUrlImpl(
             } else {
                 navigationController.pushViewController(context.sharedContext.makeWalletScreen(context: context), animated: true)
             }
+        case .walletStaking:
+            guard WalletConfiguration.with(appConfiguration: context.currentAppConfiguration.with { $0 }).isAvailable else {
+                present(UndoOverlayController(presentationData: presentationData, content: .info(title: nil, text: presentationData.strings.Wallet_Unavailable, timeout: nil, customUndoText: nil), action: { _ in return false }), nil)
+                return
+            }
+            guard context.walletContext != nil, let navigationController else {
+                return
+            }
+            dismissInput()
+            navigationController.pushViewController(context.sharedContext.makeWalletScreen(context: context, subject: .staking), animated: true)
         case .ton:
             dismissInput()
             if let tonContext = context.tonContext {
@@ -1940,9 +1950,19 @@ func openResolvedUrlImpl(
                     navigationController?.pushViewController(controller)
                 })
             }
-        case let .sendGift(peerId):
+        case let .giftMarket(parameters):
+            let controller = context.sharedContext.makeGiftMarketController(context: context, linkParameters: parameters)
+            navigationController?.pushViewController(controller)
+        case let .sendGift(peerId, collectibles):
             Task { @MainActor [weak navigationController] in
-                if let peerId {
+                if let peerId, collectibles {
+                    let controller = context.sharedContext.makeGiftCollectiblesController(context: context, peerId: peerId, collectiblesOnly: true)
+                    navigationController?.pushViewController(controller)
+                } else if let peerId, peerId == context.account.peerId {
+                    // A gift to oneself offers no Premium, so it does not wait for Premium's options.
+                    let controller = context.sharedContext.makeGiftOptionsController(context: context, peerId: peerId, premiumOptions: [], hasBirthday: false, completion: nil)
+                    navigationController?.pushViewController(controller)
+                } else if let peerId {
                     let giftOptions = await (context.engine.payments.premiumGiftCodeOptions(peerId: nil, onlyCached: true) |> filter { !$0.isEmpty }).get()
                     
                     let premiumOptions = giftOptions.filter { $0.users == 1 }.map { CachedPremiumGiftOption(months: $0.months, currency: $0.currency, amount: $0.amount, botUrl: "", storeProductId: $0.storeProductId) }
@@ -1950,7 +1970,7 @@ func openResolvedUrlImpl(
                     controller.navigationPresentation = .modal
                     navigationController?.pushViewController(controller)
                 } else {
-                    let controller = context.sharedContext.makePremiumGiftController(context: context, source: .settings(nil), completion: nil)
+                    let controller = context.sharedContext.makePremiumGiftController(context: context, source: collectibles ? .collectibles : .settings(nil), completion: nil)
                     navigationController?.pushViewController(controller)
                 }
             }

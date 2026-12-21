@@ -22,6 +22,7 @@ swift_library(
         "//submodules/LottieBinding:LottieBinding",
         "//submodules/AppBundle",
         "//submodules/GZip",
+        "//submodules/ObjCRuntimeUtils:ObjCRuntimeUtils",
     ],
     visibility = [
         "//visibility:public",

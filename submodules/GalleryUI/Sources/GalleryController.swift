@@ -809,6 +809,7 @@ public class GalleryController: ViewController, StandalonePresentableController,
         timecode: Double? = nil,
         playbackRate: Double? = nil,
         synchronousLoad: Bool = false,
+        translationVisit: ChatTranslationVisit? = nil,
         replaceRootController: @escaping (ViewController, Promise<Bool>?) -> Void,
         baseNavigationController: NavigationController?,
         actionInteraction: GalleryControllerActionInteraction? = nil,
@@ -886,14 +887,24 @@ public class GalleryController: ViewController, StandalonePresentableController,
                     }
                     return (message, false)
                 }
-                translateToLanguage = chatTranslationState(context: context, peerId: messageId.peerId, threadId: threadIdValue)
-                |> map { translationState in
-                    if let translationState, translationState.isEnabled {
-                        let translateToLanguage = translationState.toLang ?? baseLanguageCode
-                        return normalizeTranslationLanguage(translateToLanguage)
-                    } else {
-                        return nil
+                // The chat's language: its visit's while it lasts (for its own history, as the history's rule), the
+                // stored state's otherwise. Premium is read only for a visit, which needs it.
+                let visit = chatTranslationVisit(translationVisit, forPeerId: messageId.peerId, threadId: threadIdValue)
+                let isPremium: Signal<Bool, NoError>
+                if visit != nil {
+                    isPremium = context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: context.account.peerId))
+                    |> map { peer -> Bool in
+                        return peer?.isPremium ?? false
                     }
+                } else {
+                    isPremium = .single(false)
+                }
+                translateToLanguage = combineLatest(
+                    chatTranslationState(context: context, peerId: messageId.peerId, threadId: threadIdValue),
+                    isPremium
+                )
+                |> map { translationState, isPremium in
+                    return chatTranslationViewerLanguage(stored: translationState, visit: visit, isPremium: isPremium, baseLang: baseLanguageCode)
                 }
             case let .standaloneMessage(m, _):
                 message = .single((m, m.isCopyProtected()))

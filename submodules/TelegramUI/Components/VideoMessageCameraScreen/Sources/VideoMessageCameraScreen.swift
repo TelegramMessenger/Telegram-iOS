@@ -748,11 +748,7 @@ private final class VideoMessageCameraScreenComponent: CombinedComponent {
                     transition: context.transition
                 )
                 
-                // iPhone Duo's unfolded screen is regular-width too, but it is a phone with a flash.
-                var showFlash = !environment.metrics.isTablet
-                if case .iPhoneDuo = environment.deviceMetrics {
-                    showFlash = true
-                }
+                let showFlash = videoMessageCameraShowsFlashButton(deviceMetrics: environment.deviceMetrics, isRegularWidth: environment.metrics.isTablet)
                 
                 // On iPhone Duo's unfolded landscape, beside the chat list, the buttons keep to the chat's pane.
                 let leadingControlsWidth = sideInset + flipButton.size.width + (showFlash ? 11.0 + 40.0 : 0.0)
@@ -1725,26 +1721,19 @@ public class VideoMessageCameraScreen: ViewController {
             transition.setPosition(view: self.containerView, position: backgroundFrame.center)
             transition.setBounds(view: self.containerView, bounds: CGRect(origin: .zero, size: backgroundFrame.size))
                         
-            let availableHeight = layout.size.height - (layout.inputHeight ?? 0.0)
-            // iPhone Duo: the circle keeps to the band beside the side strip (folded portrait: clear of the status
-            // corner at the strip's top). Equal insets keep it centred on the full width.
-            let previewBandInsets: (left: CGFloat, right: CGFloat) = layout.safeInsets.left != layout.safeInsets.right ? (layout.safeInsets.left, layout.safeInsets.right) : (0.0, 0.0)
-            let previewBandWidth = layout.size.width - previewBandInsets.left - previewBandInsets.right
-            let previewSide = min(369.0, previewBandWidth - 24.0)
+            // Where the chat sits on a regular-width layout: beside the chat list on an iPad and iPhone Duo's unfolded
+            // landscape (nil on a compact one, unused there).
+            var chatPaneFrame: CGRect?
+            if layout.metrics.isTablet, let chatNode = controller.chatNode, chatNode.isNodeLoaded {
+                chatPaneFrame = videoMessageCameraChatPaneFrame(chatView: chatNode.view, screenView: self.view)
+            }
+            
             let previewFrame: CGRect
             if layout.metrics.isTablet {
                 // Use the scene this view actually lives in; `connectedScenes` is unordered and a
                 // tablet can have several window scenes. The first layout comes before the view is in a window.
                 let statusBarOrientation = videoMessageCameraInterfaceOrientation(windowScene: self.containerView.window?.windowScene?.interfaceOrientation, layout: layout.metrics.orientation)
-                
-                // The side the circle sits at keeps that side's strip inset too (iPhone Duo's unfolded screen in landscape).
-                if statusBarOrientation == .landscapeLeft {
-                    previewFrame = CGRect(origin: CGPoint(x: layout.size.width - previewBandInsets.right - 44.0 - previewSide, y: floorToScreenPixels((layout.size.height - previewSide) / 2.0)), size: CGSize(width: previewSide, height: previewSide))
-                } else if statusBarOrientation == .landscapeRight {
-                    previewFrame = CGRect(origin: CGPoint(x: previewBandInsets.left + 44.0, y: floorToScreenPixels((layout.size.height - previewSide) / 2.0)), size: CGSize(width: previewSide, height: previewSide))
-                } else {
-                    previewFrame = CGRect(origin: CGPoint(x: floorToScreenPixels((layout.size.width - previewSide) / 2.0), y: max(layout.statusBarHeight ?? 0.0 + 24.0, availableHeight * 0.2 - previewSide / 2.0)), size: CGSize(width: previewSide, height: previewSide))
-                }
+                previewFrame = videoMessageCameraRegularWidthPreviewFrame(size: layout.size, chatPane: chatPaneFrame, safeInsets: layout.safeInsets, statusBarHeight: layout.statusBarHeight, isLandscape: statusBarOrientation.isLandscape, inputHeight: layout.inputHeight ?? 0.0, panelTop: backgroundFrame.maxY)
             } else {
                 // iPhone Duo: the folded screen is too short for the phone placement above a keyboard.
                 previewFrame = videoMessageCameraPhonePreviewFrame(size: layout.size, safeInsets: layout.safeInsets, statusBarHeight: layout.statusBarHeight, inputHeight: layout.inputHeight ?? 0.0, panelTop: backgroundFrame.maxY, fitsAbovePanel: videoMessageCameraPreviewFitsAbovePanel(deviceMetrics: layout.deviceMetrics, reservedCorners: layout.reservedCorners))
@@ -1787,12 +1776,6 @@ public class VideoMessageCameraScreen: ViewController {
             self.previewSnapshotView?.center = previewBounds.center
             self.loadingView.update(size: previewBounds.size, transition: .immediate)
             
-            // Where the chat sits: beside the chat list on iPhone Duo's unfolded landscape (nil elsewhere, unused there).
-            var chatPaneMinX: CGFloat?
-            if videoMessageCameraLeadingButtonsKeepToChatPane(deviceMetrics: layout.deviceMetrics, isRegularWidth: layout.metrics.isTablet), let chatNode = controller.chatNode, chatNode.isNodeLoaded {
-                chatPaneMinX = videoMessageCameraChatPaneMinX(chatView: chatNode.view, screenView: self.view)
-            }
-            
             let componentSize = self.componentHost.update(
                 transition: transition,
                 component: AnyComponent(
@@ -1803,7 +1786,7 @@ public class VideoMessageCameraScreen: ViewController {
                         previewFrame: previewFrame,
                         safeInsets: layout.safeInsets,
                         layoutHeight: layout.size.height,
-                        chatPaneMinX: chatPaneMinX,
+                        chatPaneMinX: chatPaneFrame?.minX,
                         isPreviewing: self.previewState != nil || self.transitioningToPreview,
                         isMuted: self.previewState?.isMuted ?? true,
                         totalDuration: self.previewState?.composition.duration.seconds ?? 0.0,

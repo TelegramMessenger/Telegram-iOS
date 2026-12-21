@@ -135,7 +135,7 @@ extension RichTextEngineEditorView {
                 // A quote's band spans the text COLUMN at its level — never the union of what it
                 // holds. Every ordinary child returns a full-width line frame, so the union was the
                 // column by accident; a table returns PLACED rects, and a quote whose only child was
-                // a table got a band hugging the grid (device, K3 2026-09-08). The union still
+                // a table got a band hugging the grid (device, Simulator C 2026-09-08). The union still
                 // decides the band's VERTICAL extent, which is what it is for.
                 horizontal = (x: engine.textContainerInset.left + indent, width: availableTableWidth - indent)
             }

@@ -27,7 +27,6 @@ public class LegacyMessageInputPanelNode: ASDisplayNode, TGCaptionPanelView {
     private let isFile: Bool
     private let hasTimer: Bool
     private let customEmojiAvailable: Bool
-    private let pushViewController: (ViewController) -> Void
     private let present: (ViewController) -> Void
     private let presentInGlobalOverlay: (ViewController) -> Void
     private let getNavigationController: () -> NavigationController?
@@ -70,6 +69,7 @@ public class LegacyMessageInputPanelNode: ASDisplayNode, TGCaptionPanelView {
     private weak var tooltipController: TooltipScreen?
 
     private var isAIEnabled: Bool = false
+    private var isOpeningAICompose: Bool = false
 
     private var validLayout: (width: CGFloat, leftInset: CGFloat, rightInset: CGFloat, bottomInset: CGFloat, keyboardHeight: CGFloat, additionalSideInsets: UIEdgeInsets, maxHeight: CGFloat, isSecondary: Bool, metrics: LayoutMetrics)?
 
@@ -80,7 +80,6 @@ public class LegacyMessageInputPanelNode: ASDisplayNode, TGCaptionPanelView {
         isFile: Bool,
         hasTimer: Bool,
         customEmojiAvailable: Bool,
-        pushViewController: @escaping (ViewController) -> Void,
         present: @escaping (ViewController) -> Void,
         presentInGlobalOverlay: @escaping (ViewController) -> Void,
         getNavigationController: @escaping () -> NavigationController?
@@ -91,7 +90,6 @@ public class LegacyMessageInputPanelNode: ASDisplayNode, TGCaptionPanelView {
         self.isFile = isFile
         self.hasTimer = hasTimer
         self.customEmojiAvailable = customEmojiAvailable
-        self.pushViewController = pushViewController
         self.present = present
         self.presentInGlobalOverlay = presentInGlobalOverlay
         self.getNavigationController = getNavigationController
@@ -517,7 +515,7 @@ public class LegacyMessageInputPanelNode: ASDisplayNode, TGCaptionPanelView {
                     currentInputData: inputData,
                     updatedInputData: self.inputMediaNodeDataPromise.get(),
                     defaultToEmojiTab: true,
-                    opaqueTopPanelBackground: false,
+                    opaqueTopPanelBackground: true,
                     useOpaqueTheme: false,
                     interaction: self.inputMediaInteraction,
                     chatPeerId: nil,
@@ -525,6 +523,10 @@ public class LegacyMessageInputPanelNode: ASDisplayNode, TGCaptionPanelView {
                 )
                 inputMediaNode.clipsToBounds = true
                 inputMediaNode.externalTopPanelContainerImpl = nil
+                // The pack icon row is laid out inside the keyboard: it gets the panel's background and the content is
+                // clipped at its bottom, or the content scrolled up behind it (a pack's emoji, a locked pack's "Unlock"
+                // button) would show through it.
+                inputMediaNode.clipContentToTopPanel = true
                 inputMediaNode.useExternalSearchContainer = true
                 self.inputMediaNode = inputMediaNode
             }
@@ -716,14 +718,22 @@ public class LegacyMessageInputPanelNode: ASDisplayNode, TGCaptionPanelView {
     }
 
     private func openAICompose() {
+        // Making the screen takes a moment: a tap meanwhile would open a second one. Once it is up, it covers the panel.
+        if self.isOpeningAICompose {
+            return
+        }
+        let effectiveInputText: NSAttributedString = self.caption()
+        if effectiveInputText.length == 0 {
+            return
+        }
+        self.isOpeningAICompose = true
+
         Task { @MainActor [weak self] in
             guard let self else {
                 return
             }
-
-            let effectiveInputText: NSAttributedString = self.caption()
-            if effectiveInputText.length == 0 {
-                return
+            defer {
+                self.isOpeningAICompose = false
             }
 
             let inputText = trimChatInputText(effectiveInputText)
@@ -732,7 +742,7 @@ public class LegacyMessageInputPanelNode: ASDisplayNode, TGCaptionPanelView {
                 entities = generateTextEntities(inputText.string, enabledTypes: .all, currentEntities: generateChatInputTextEntities(inputText, maxAnimatedEmojisInText: 0))
             }
 
-            self.pushViewController(await self.context.sharedContext.makeTextProcessingScreen(
+            let controller = await self.context.sharedContext.makeTextProcessingScreen(
                 context: self.context,
                 theme: defaultDarkColorPresentationTheme,
                 mode: .edit(
@@ -755,7 +765,12 @@ public class LegacyMessageInputPanelNode: ASDisplayNode, TGCaptionPanelView {
                     storeComposedRichMessageInPasteboard(text)
                 },
                 translateChat: nil
-            ))
+            )
+            // The panel is the caption of a media editor, which is presented over the chat in its window: a screen pushed
+            // onto the chat's navigation stack would stay behind the editor until it closes (#319). Presented the way the
+            // editor presents its own sheets, it opens on top of it.
+            self.prepareForPresentedController(controller)
+            self.present(controller)
         }
     }
 

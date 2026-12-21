@@ -39,6 +39,7 @@ swift_library(
     ]),
     deps = [
         ":TelegramPresentationData",
+        "//submodules/StringPluralization:StringPluralization",
         "//submodules/TelegramUIPreferences:TelegramUIPreferences",
         "//submodules/TelegramCore:TelegramCore",
         "//submodules/Display:Display",

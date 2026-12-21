@@ -31,6 +31,12 @@ import TelegramStringFormatting
 import InvisibleInkDustNode
 import StaticGlassBackground
 import ChatMessageLocalTranscription
+import DualRoundVideoModel
+#if DEBUG
+import AVFoundation
+import CryptoKit
+import DualRoundVideoFile
+#endif
 
 public struct ChatMessageInstantVideoItemLayoutResult {
     public let contentSize: CGSize
@@ -52,6 +58,42 @@ public enum ChatMessageInstantVideoItemLayoutData {
     case unconstrained(width: CGFloat)
     case constrained(left: CGFloat, right: CGFloat)
 }
+
+/// Where an incoming round video's transcribe button and its date and status go. The button keeps the bottom right
+/// corner of the circle's frame, which the circle never reaches (it is clear of any circle at least 205pt across; round
+/// videos are 212pt and 240pt). The status follows it 7pt on where it fits before the width the node is laid out in
+/// (less the status's 4pt); where it doesn't, it moves below the circle, under the button, as a bubble's status that
+/// doesn't fit does (`dateAndStatusOverflow`). Neither is ever moved over the circle to make room.
+struct IncomingInstantVideoTranscribeLayout: Equatable {
+    var buttonFrame: CGRect
+    var statusFrame: CGRect
+    var statusIsBelow: Bool
+}
+
+func incomingInstantVideoTranscribeLayout(videoFrame: CGRect, width: CGFloat, buttonSize: CGSize, statusSize: CGSize) -> IncomingInstantVideoTranscribeLayout {
+    let buttonFrame = CGRect(origin: CGPoint(x: videoFrame.maxX - 30.0, y: videoFrame.maxY - 30.0), size: buttonSize)
+    let besideX = buttonFrame.maxX + 7.0
+    if besideX + statusSize.width + 4.0 <= width {
+        return IncomingInstantVideoTranscribeLayout(buttonFrame: buttonFrame, statusFrame: CGRect(origin: CGPoint(x: besideX, y: videoFrame.maxY - statusSize.height), size: statusSize), statusIsBelow: false)
+    }
+    let belowX = max(videoFrame.minX, min(videoFrame.maxX, width - 4.0) - statusSize.width)
+    return IncomingInstantVideoTranscribeLayout(buttonFrame: buttonFrame, statusFrame: CGRect(origin: CGPoint(x: belowX, y: videoFrame.maxY + 2.0), size: statusSize), statusIsBelow: true)
+}
+
+/// The widest the date beside a free-standing round video may be. Where the status follows an incoming video's transcribe
+/// button it stands beside the circle or below it (`incomingInstantVideoTranscribeLayout`), so it is measured from the
+/// circle as drawn (`drawnVideoFrame`), leaving a 375pt screen 112pt for views and time where the enlarged frame the
+/// circle scales down from left 55pt ("349…:35"). Elsewhere it stands over the bottom of the circle's frame, sliding
+/// further over the circle the wider it is, and keeps its width from the enlarged frame.
+func instantVideoFreeDateAndStatusMaxWidth(width: CGFloat, enlargedVideoFrame: CGRect, drawnVideoFrame: CGRect, isPreview: Bool, followsTranscribeButton: Bool) -> CGFloat {
+    if followsTranscribeButton {
+        return width - drawnVideoFrame.midX - 85.0
+    } else {
+        return width - enlargedVideoFrame.midX - (isPreview ? 65.0 : 85.0)
+    }
+}
+
+let instantVideoTranscribeButtonSize = CGSize(width: 30.0, height: 30.0)
 
 private let textFont = Font.regular(11.0)
 private let nameFont = Font.medium(14.0)
@@ -131,9 +173,17 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
         didSet {
             if self.playerStatus != oldValue {
                 self.updateStatus(animator: nil)
+                #if DEBUG
+                self.debugUpdateRoundVideoProbe()
+                #endif
             }
         }
     }
+    #if DEBUG
+    fileprivate var debugRoundVideoProbeLink: SharedDisplayLinkDriver.Link?
+    fileprivate let debugRoundVideoProbeDataDisposable = MetaDisposable()
+    fileprivate var debugDualFrameOutputSmoke: DebugDualRoundVideoFrameOutputSmoke?
+    #endif
     private let playbackStatusDisposable = MetaDisposable()
     private let playerStatusDisposable = MetaDisposable()
     private let fetchedThumbnailDisposable = MetaDisposable()
@@ -237,6 +287,11 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
         self.playerStatusDisposable.dispose()
         self.fetchedThumbnailDisposable.dispose()
         self.transcribeDisposable?.dispose()
+        #if DEBUG
+        self.debugRoundVideoProbeLink?.invalidate()
+        self.debugRoundVideoProbeDataDisposable.dispose()
+        self.debugDualFrameOutputSmoke?.invalidate()
+        #endif
     }
     
     override public func didLoad() {
@@ -577,15 +632,49 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
             }
             let dateText = stringForMessageTimestampStatus(context: item.context, message: EngineMessage(item.message), dateTimeFormat: item.presentationData.dateTimeFormat, nameDisplayOrder: item.presentationData.nameDisplayOrder, strings: item.presentationData.strings, format: dateFormat, associatedData: item.associatedData, ignoreAuthor: item.presentationData.isPreview)
             
+            var displayVideoFrame = videoFrame
+            displayVideoFrame.size.width *= imageScale
+            displayVideoFrame.size.height *= imageScale
+            
+            // Decided here, as the date and status beside the button are laid out by it.
+            var canDisplayTranscribe = false
+            if statusDisplayType == .free && !isViewOnceMessage && !item.presentationData.isPreview {
+                let premiumConfiguration = PremiumConfiguration.with(appConfiguration: item.context.currentAppConfiguration.with { $0 })
+                if item.message.id.peerId.namespace == Namespaces.Peer.SecretChat {
+                    // A secret chat's are transcribed on the device only, and offered only where it can (the guide
+                    // of 2026-11-24, §8.3; before, never offered).
+                    canDisplayTranscribe = LocalMessageTranscription.isEnabled(context: item.context, peerId: item.message.id.peerId) && LocalMessageTranscription.fitsOnDevice(EngineMessage(item.message))
+                } else if item.associatedData.isPremium || item.associatedData.alwaysDisplayTranscribeButton.providedByGroupBoost {
+                    canDisplayTranscribe = true
+                } else if LocalMessageTranscription.isEnabled(context: item.context, peerId: item.message.id.peerId) {
+                    // Transcribed on the device: offered without Premium.
+                    canDisplayTranscribe = true
+                } else if premiumConfiguration.audioTransciptionTrialCount > 0 {
+                    if incoming {
+                        canDisplayTranscribe = true
+                    }
+                } else if item.associatedData.alwaysDisplayTranscribeButton.canBeDisplayed {
+                    if incoming && notConsumed && item.associatedData.alwaysDisplayTranscribeButton.displayForNotConsumed {
+                        canDisplayTranscribe = true
+                    } else {
+                        canDisplayTranscribe = false
+                    }
+                }
+            }
+            
+            var displaysDateAndStatus = !item.bubbleStyle.hidesIncomingStatus
+            if case .customChatContents = item.associatedData.subject {
+                displaysDateAndStatus = false
+            }
+            // Beside the transcribe button of an incoming video at its size in the list (as `dateAndStatusNode.isHidden`
+            // decides, the status is not shown without bubbles).
+            let statusFollowsTranscribeButton = incoming && canDisplayTranscribe && displaysDateAndStatus && scaleProgress.isZero
+            
             let maxDateAndStatusWidth: CGFloat
             if case .bubble = statusDisplayType {
                 maxDateAndStatusWidth = width
             } else {
-                if item.presentationData.isPreview {
-                    maxDateAndStatusWidth = width - videoFrame.midX - 65.0
-                } else {
-                    maxDateAndStatusWidth = width - videoFrame.midX - 85.0
-                }
+                maxDateAndStatusWidth = instantVideoFreeDateAndStatusMaxWidth(width: width, enlargedVideoFrame: videoFrame, drawnVideoFrame: displayVideoFrame, isPreview: item.presentationData.isPreview, followsTranscribeButton: statusFollowsTranscribeButton)
             }
             
             var isReplyThread = false
@@ -623,10 +712,6 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
             
             let (dateAndStatusSize, dateAndStatusApply) = statusSuggestedWidthAndContinue.1(statusSuggestedWidthAndContinue.0)
             
-            var displayVideoFrame = videoFrame
-            displayVideoFrame.size.width *= imageScale
-            displayVideoFrame.size.height *= imageScale
-            
             var contentSize = displayVideoFrame.size
             var dateAndStatusOverflow = false
             if case .bubble = statusDisplayType, displayVideoFrame.maxX + dateAndStatusSize.width > width {
@@ -635,6 +720,15 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
                 dateAndStatusOverflow = true
             } else if item.presentationData.isPreview {
                 contentSize.width += 44.0
+            }
+            
+            var transcribeLayout: IncomingInstantVideoTranscribeLayout?
+            if statusFollowsTranscribeButton {
+                let layout = incomingInstantVideoTranscribeLayout(videoFrame: displayVideoFrame, width: width, buttonSize: instantVideoTranscribeButtonSize, statusSize: dateAndStatusSize)
+                if layout.statusIsBelow {
+                    contentSize.height = max(contentSize.height, layout.statusFrame.maxY)
+                }
+                transcribeLayout = layout
             }
             
             let result = ChatMessageInstantVideoItemLayoutResult(contentSize: contentSize, overflowLeft: 0.0, overflowRight: dateAndStatusOverflow ? 0.0 : (max(0.0, floorToScreenPixels(videoFrame.midX) + 55.0 + dateAndStatusSize.width - videoFrame.width)))
@@ -802,7 +896,11 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
                                 })
                             }
                             let mediaManager = item.context.sharedContext.mediaManager
-                            let videoNode = UniversalVideoNode(context: item.context, postbox: item.context.account.postbox, audioSession: mediaManager.audioSession, manager: mediaManager.universalVideoManager, decoration: ChatBubbleInstantVideoDecoration(inset: 2.0, backgroundImage: instantVideoBackgroundImage, tapped: {
+                            let captureProtected = item.associatedData.isCopyProtectionEnabled || item.message.isCopyProtected()
+                            // A dual round video message draws through the layer renderer (its layers on the canvas
+                            // around the circle); any other plays as before.
+                            let dualPresentation = dualRoundVideoPresentationFactory(context: item.context, message: EngineMessage(item.message), file: telegramFile, captureProtected: captureProtected)
+                            let decoration = ChatBubbleInstantVideoDecoration(inset: 2.0, backgroundImage: instantVideoBackgroundImage, tapped: {
                                 if let strongSelf = self {
                                     if let item = strongSelf.item {
                                         if strongSelf.infoBackgroundNode.alpha.isZero {
@@ -810,7 +908,11 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
                                         }
                                     }
                                 }
-                            }), content: NativeVideoContent(id: .message(item.message.stableId, telegramFile.fileId), userLocation: .peer(item.message.id.peerId), fileReference: .message(message: MessageReference(item.message), media: telegramFile), streamVideo: streamVideo ? .conservative : .none, enableSound: false, fetchAutomatically: false, isAudioVideoMessage: true, captureProtected: item.associatedData.isCopyProtectionEnabled || item.message.isCopyProtected(), storeAfterDownload: nil), priority: item.associatedData.isStandalone ? .overlay : .embedded, autoplay: item.context.sharedContext.energyUsageSettings.autoplayVideo && !isViewOnceMessage)
+                            })
+                            if dualPresentation != nil {
+                                decoration.updateContentShape(.canvas(path: nil, scale: DualRoundVideoLayout.canvasScale))
+                            }
+                            let videoNode = UniversalVideoNode(context: item.context, postbox: item.context.account.postbox, audioSession: mediaManager.audioSession, manager: mediaManager.universalVideoManager, decoration: decoration, content: NativeVideoContent(id: .message(item.message.stableId, telegramFile.fileId), userLocation: .peer(item.message.id.peerId), fileReference: .message(message: MessageReference(item.message), media: telegramFile), streamVideo: streamVideo ? .conservative : .none, enableSound: false, fetchAutomatically: false, isAudioVideoMessage: true, captureProtected: captureProtected, customPresentation: dualPresentation, storeAfterDownload: nil), priority: item.associatedData.isStandalone ? .overlay : .embedded, autoplay: item.context.sharedContext.energyUsageSettings.autoplayVideo && !isViewOnceMessage)
                             if let previousVideoNode = previousVideoNode {
                                 videoNode.bounds = previousVideoNode.bounds
                                 videoNode.position = previousVideoNode.position
@@ -819,6 +921,9 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
                             strongSelf.videoNode = videoNode
                             strongSelf.insertSubnode(videoNode, belowSubnode: previousVideoNode ?? strongSelf.dateAndStatusNode)
                             videoNode.canAttachContent = strongSelf.shouldAcquireVideoContext
+                            #if DEBUG
+                            strongSelf.debugSetUpRoundVideoProbe(item: item, file: telegramFile)
+                            #endif
                         
                             if isSecretMedia {
                                 let updatedSecretPlaceholderSignal = chatSecretMessageVideo(account: item.context.account, userLocation: .peer(item.message.id.peerId), videoReference: .message(message: MessageReference(item.message), media: telegramFile))
@@ -868,30 +973,7 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
                         }))
                     }
                                                             
-                    var displayTranscribe = false
-                    if statusDisplayType == .free && !isViewOnceMessage && !item.presentationData.isPreview {
-                        let premiumConfiguration = PremiumConfiguration.with(appConfiguration: item.context.currentAppConfiguration.with { $0 })
-                        if item.message.id.peerId.namespace == Namespaces.Peer.SecretChat {
-                            // A secret chat's are transcribed on the device only, and offered only where it can (the guide
-                            // of 2026-11-24, §8.3; before, never offered).
-                            displayTranscribe = LocalMessageTranscription.isEnabled(context: item.context, peerId: item.message.id.peerId) && LocalMessageTranscription.fitsOnDevice(EngineMessage(item.message))
-                        } else if item.associatedData.isPremium || item.associatedData.alwaysDisplayTranscribeButton.providedByGroupBoost {
-                            displayTranscribe = true
-                        } else if LocalMessageTranscription.isEnabled(context: item.context, peerId: item.message.id.peerId) {
-                            // Transcribed on the device: offered without Premium.
-                            displayTranscribe = true
-                        } else if premiumConfiguration.audioTransciptionTrialCount > 0 {
-                            if incoming {
-                                displayTranscribe = true
-                            }
-                        } else if item.associatedData.alwaysDisplayTranscribeButton.canBeDisplayed {
-                            if incoming && notConsumed && item.associatedData.alwaysDisplayTranscribeButton.displayForNotConsumed {
-                                displayTranscribe = true
-                            } else {
-                                displayTranscribe = false
-                            }
-                        }
-                    }
+                    var displayTranscribe = canDisplayTranscribe
                     
                     if displayTranscribe, let transcribeButtonBlurColor {
                         var added = false
@@ -917,12 +999,16 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
                                 }
                             )),
                             environment: {},
-                            containerSize: CGSize(width: 30.0, height: 30.0)
+                            containerSize: instantVideoTranscribeButtonSize
                         )
                         
                         var audioTranscriptionButtonFrame: CGRect
                         if incoming {
-                            audioTranscriptionButtonFrame = CGRect(origin: CGPoint(x: displayVideoFrame.maxX - 30.0, y: displayVideoFrame.maxY - 30.0), size: audioTranscriptionButtonSize)
+                            if let transcribeLayout {
+                                audioTranscriptionButtonFrame = CGRect(origin: transcribeLayout.buttonFrame.origin, size: audioTranscriptionButtonSize)
+                            } else {
+                                audioTranscriptionButtonFrame = CGRect(origin: CGPoint(x: displayVideoFrame.maxX - 30.0, y: displayVideoFrame.maxY - 30.0), size: audioTranscriptionButtonSize)
+                            }
                             if !scaleProgress.isZero {
                                 audioTranscriptionButtonFrame.origin.x = displayVideoFrame.midX + 43.0
                             }
@@ -976,6 +1062,8 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
                     dateAndStatusApply(animation)
                     switch layoutData {
                     case let .unconstrained(width):
+                        // Nothing lays the node out unconstrained, and an incoming status doesn't follow the transcribe
+                        // button here: `transcribeLayout` (a status below the circle) is placed in `.constrained` only.
                         var dateAndStatusOrigin: CGPoint
                         if dateAndStatusOverflow {
                             dateAndStatusOrigin = CGPoint(x: displayVideoFrame.minX - 4.0, y: displayVideoFrame.maxY + 2.0)
@@ -989,7 +1077,9 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
                     case let .constrained(_, right):
                         var dateAndStatusFrame = CGRect(origin: CGPoint(x: min(floorToScreenPixels(displayVideoFrame.midX) + 55.0 + 25.0 * scaleProgress, displayVideoFrame.maxX + right - dateAndStatusSize.width - 4.0), y: displayVideoFrame.maxY - dateAndStatusSize.height), size: dateAndStatusSize)
                         if incoming {
-                            if let audioTranscriptionButton = strongSelf.audioTranscriptionButton, displayTranscribe {
+                            if let transcribeLayout, strongSelf.audioTranscriptionButton != nil, displayTranscribe {
+                                dateAndStatusFrame = transcribeLayout.statusFrame
+                            } else if let audioTranscriptionButton = strongSelf.audioTranscriptionButton, displayTranscribe {
                                 dateAndStatusFrame.origin.x = audioTranscriptionButton.frame.maxX + 7.0
                             } else if item.presentationData.isPreview {
                                 dateAndStatusFrame.origin.x = displayVideoFrame.midX + 64.0
@@ -1330,44 +1420,6 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
             progressRequired = true
         }
         
-        if progressRequired {
-            if self.statusNode == nil {
-                let statusNode = SemanticStatusNode(
-                    backgroundNodeColor: item.presentationData.theme.theme.chat.message.mediaOverlayControlColors.fillColor,
-                    foregroundNodeColor: item.presentationData.theme.theme.chat.message.mediaOverlayControlColors.foregroundColor,
-                    overlayForegroundNodeColor: item.presentationData.theme.theme.chat.message.mediaOverlayControlColors.foregroundColor
-                )
-                statusNode.displaysAsynchronously = !item.presentationData.isPreview
-                self.isUserInteractionEnabled = false
-                self.statusNode = statusNode
-                self.addSubnode(statusNode)
-            }
-        } else {
-            if let statusNode = self.statusNode {
-                self.disappearingStatusNode = statusNode
-                statusNode.transitionToState(.none, animated: true, synchronous: item.presentationData.isPreview, completion: { [weak statusNode, weak self] in
-                    statusNode?.removeFromSupernode()
-                    if self?.disappearingStatusNode === statusNode {
-                        self?.disappearingStatusNode = nil
-                    }
-                })
-                self.statusNode = nil
-            }
-        }
-        
-        let statusFrame = CGRect(origin: CGPoint(x: videoFrame.origin.x + floorToScreenPixels((videoFrame.size.width - 54.0) / 2.0), y: videoFrame.origin.y + floorToScreenPixels((videoFrame.size.height - 54.0) / 2.0)), size: CGSize(width: 54.0, height: 54.0))
-        if let animator = animator {
-            if let statusNode = self.statusNode {
-                animator.updateFrame(layer: statusNode.layer, frame: statusFrame, completion: nil)
-            }
-            if let disappearingStatusNode = self.disappearingStatusNode {
-                animator.updateFrame(layer: disappearingStatusNode.layer, frame: statusFrame, completion: nil)
-            }
-        } else {
-            self.statusNode?.frame = statusFrame
-            self.disappearingStatusNode?.frame = statusFrame
-        }
-        
         var state: SemanticStatusNodeState
         var streamingState: SemanticStatusNodeState = .none
         
@@ -1426,6 +1478,49 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
         if item.presentationData.isPreview {
             state = .play
         }
+        
+        if progressRequired {
+            if self.statusNode == nil {
+                self.isUserInteractionEnabled = false
+                // Made only to show something. A downloaded video's state is `.none`: a node made for it was dropped again
+                // below, on every status of its player (nine times a second for three looping messages).
+                if state != .none {
+                    let statusNode = SemanticStatusNode(
+                        backgroundNodeColor: item.presentationData.theme.theme.chat.message.mediaOverlayControlColors.fillColor,
+                        foregroundNodeColor: item.presentationData.theme.theme.chat.message.mediaOverlayControlColors.foregroundColor,
+                        overlayForegroundNodeColor: item.presentationData.theme.theme.chat.message.mediaOverlayControlColors.foregroundColor
+                    )
+                    statusNode.displaysAsynchronously = !item.presentationData.isPreview
+                    self.statusNode = statusNode
+                    self.addSubnode(statusNode)
+                }
+            }
+        } else {
+            if let statusNode = self.statusNode {
+                self.disappearingStatusNode = statusNode
+                statusNode.transitionToState(.none, animated: true, synchronous: item.presentationData.isPreview, completion: { [weak statusNode, weak self] in
+                    statusNode?.removeFromSupernode()
+                    if self?.disappearingStatusNode === statusNode {
+                        self?.disappearingStatusNode = nil
+                    }
+                })
+                self.statusNode = nil
+            }
+        }
+        
+        let statusFrame = CGRect(origin: CGPoint(x: videoFrame.origin.x + floorToScreenPixels((videoFrame.size.width - 54.0) / 2.0), y: videoFrame.origin.y + floorToScreenPixels((videoFrame.size.height - 54.0) / 2.0)), size: CGSize(width: 54.0, height: 54.0))
+        if let animator = animator {
+            if let statusNode = self.statusNode {
+                animator.updateFrame(layer: statusNode.layer, frame: statusFrame, completion: nil)
+            }
+            if let disappearingStatusNode = self.disappearingStatusNode {
+                animator.updateFrame(layer: disappearingStatusNode.layer, frame: statusFrame, completion: nil)
+            }
+        } else {
+            self.statusNode?.frame = statusFrame
+            self.disappearingStatusNode?.frame = statusFrame
+        }
+        
         
         let streamingProgressDiameter: CGFloat = 20.0
         let streamingCacheStatusFrame = CGRect(origin: statusFrame.origin.offsetBy(dx: 37.0, dy: 37.0), size: CGSize(width: streamingProgressDiameter, height: streamingProgressDiameter))
@@ -1489,6 +1584,8 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
                 playbackStatusNode = current
             } else {
                 playbackStatusNode = InstantVideoRadialStatusNode(color: UIColor(white: 1.0, alpha: 0.6), hasSeek: !isViewOnceMessage, sparks: isViewOnceMessage)
+                // A dual message's overlay keeps to its shape, over the canvas around its circle.
+                playbackStatusNode.outline = dualRoundVideoStatusOutline(message: EngineMessage(item.message), contentOutset: 1.5)
                 playbackStatusNode.alpha = 0.0
                 Queue.mainQueue().after(0.15) {
                     playbackStatusNode.alpha = 1.0
@@ -1512,7 +1609,11 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
                 
                 self.playbackStatusNode = playbackStatusNode
             }
-            let playbackStatusFrame = videoFrame.insetBy(dx: 1.5, dy: 1.5)
+            var playbackStatusFrame = videoFrame.insetBy(dx: 1.5, dy: 1.5)
+            if playbackStatusNode.outline != nil {
+                // The room around the circle that the message's shape reaches into.
+                playbackStatusFrame = DualRoundVideoLayout.canvas(around: playbackStatusFrame)
+            }
             if playbackStatusNode.bounds.width > 0.0 && playbackStatusNode.bounds.width != playbackStatusFrame.width, let animator {
                 animator.animateScale(layer: playbackStatusNode.layer, from: playbackStatusNode.bounds.width / playbackStatusFrame.width, to: 1.0, completion: nil)
             }
@@ -1683,12 +1784,16 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
         if let audioTranscriptionButton = self.audioTranscriptionButton, !audioTranscriptionButton.isHidden, audioTranscriptionButton.frame.contains(point) {
             return audioTranscriptionButton
         }
-        if let playbackNode = self.playbackStatusNode, !self.isPlaying, !playbackNode.frame.insetBy(dx: 0.2 * playbackNode.frame.width, dy: 0.2 * playbackNode.frame.height).contains(point) {
-            let distanceFromCenter = sqrt(pow(point.x - playbackNode.position.x, 2.0) + pow(point.y - playbackNode.position.y, 2.0))
-            if distanceFromCenter < 0.2 * playbackNode.frame.width {
-                return self.view
-            } else {
-                return playbackNode.view
+        if let playbackNode = self.playbackStatusNode, !self.isPlaying {
+            // Its circle: its frame, or the middle of a dual message's canvas.
+            let circleFrame = playbackNode.circleFrame.offsetBy(dx: playbackNode.frame.minX - playbackNode.bounds.minX, dy: playbackNode.frame.minY - playbackNode.bounds.minY)
+            if !circleFrame.insetBy(dx: 0.2 * circleFrame.width, dy: 0.2 * circleFrame.height).contains(point) {
+                let distanceFromCenter = sqrt(pow(point.x - playbackNode.position.x, 2.0) + pow(point.y - playbackNode.position.y, 2.0))
+                if distanceFromCenter < 0.2 * circleFrame.width {
+                    return self.view
+                } else {
+                    return playbackNode.view
+                }
             }
         }
         if let viaBotNode = self.viaBotNode, viaBotNode.frame.contains(point), !viaBotNode.alpha.isZero {
@@ -1803,7 +1908,47 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
     public func pause() {
         self.videoNode?.pause()
     }
-    
+
+    /// While a video message recorder covers the chat, muted autoplay holds still on the frame it shows
+    /// (`ChatControllerNode.updateRoundVideoAutoplaySuspended`): under the recorder's blur it was decoded and drawn for
+    /// nothing, and the blur sampled it again each frame. A message played with sound is the media manager's and goes on.
+    public var isAutoplaySuspended: Bool = false {
+        didSet {
+            guard self.isAutoplaySuspended != oldValue else {
+                return
+            }
+            if self.isAutoplaySuspended {
+                var isPlayedWithSound = false
+                if let status = self.status, case .playbackStatus = status.mediaStatus {
+                    isPlayedWithSound = true
+                }
+                if Self.suspendsAutoplay(isPlayedWithSound: isPlayedWithSound, playback: self.playerStatus?.status) {
+                    self.isPausedForSuspension = true
+                    self.videoNode?.pause()
+                }
+            } else if self.isPausedForSuspension {
+                self.isPausedForSuspension = false
+                self.videoNode?.play()
+            }
+        }
+    }
+    private var isPausedForSuspension = false
+
+    /// Whether a suspension pauses a message: one that plays muted (or is buffering to), not one played with sound.
+    static func suspendsAutoplay(isPlayedWithSound: Bool, playback: MediaPlayerPlaybackStatus?) -> Bool {
+        guard !isPlayedWithSound, let playback else {
+            return false
+        }
+        switch playback {
+        case .playing:
+            return true
+        case let .buffering(_, whilePlaying, _, _):
+            return whilePlaying
+        case .paused:
+            return false
+        }
+    }
+
     public func playMediaWithSound() -> (action: (Double?) -> Void, soundEnabled: Bool, isVideoMessage: Bool, isUnread: Bool, badgeNode: ASDisplayNode?)? {
         if let item = self.item {
             var isUnconsumed = false
@@ -2339,3 +2484,106 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
         return nil
     }
 }
+
+#if DEBUG
+/// The side track as the probe logs it on both ends: `time:camera` per sample, times to the millisecond.
+public func debugRoundVideoProbeSidesDescription(_ sides: DualRoundVideoSideTimeline?) -> String {
+    guard let sides else {
+        return "none"
+    }
+    return sides.samples.map { String(format: "%.3f:%@", $0.time, DualRoundVideoSideTimeline.encode($0.left)) }.joined(separator: ",")
+}
+
+// Video message v2, Task 0: the probe message (`ChatControllerDebugRoundVideoProbe`) is cut to the window around its
+// bar, at the time the playback clock gives; and its file's md5 is logged, to compare the copy the server sends back
+// with the one sent.
+extension ChatMessageInteractiveInstantVideoNode {
+    private var isDebugRoundVideoProbe: Bool {
+        return self.item?.message.derivedDataAttribute?.data[DebugRoundVideoProbeGeometry.derivedDataKey] != nil
+    }
+
+    fileprivate func debugSetUpRoundVideoProbe(item: ChatMessageBubbleContentItem, file: TelegramMediaFile) {
+        let isSideBySide = item.message.derivedDataAttribute?.data[DebugRoundVideoProbeGeometry.sideBySideDerivedDataKey] != nil
+        guard isSideBySide || item.message.derivedDataAttribute?.data[DebugRoundVideoProbeGeometry.derivedDataKey] != nil else {
+            return
+        }
+        if !isSideBySide {
+            (self.videoNode?.decoration as? ChatBubbleInstantVideoDecoration)?.updateContentShape(.canvas(path: CGMutablePath(), scale: 1.0))
+            self.debugApplyRoundVideoProbeMask()
+        }
+
+        let messageId = item.message.id
+        let fileId = file.fileId
+        self.debugRoundVideoProbeDataDisposable.set((item.context.engine.resources.data(id: EngineMediaResource.Id(file.resource.id))
+        |> filter { $0.isComplete }
+        |> take(1)
+        |> deliverOn(Queue.concurrentDefaultQueue())).startStrict(next: { [weak self] data in
+            guard let bytes = data.read() else {
+                Logger.shared.log("RoundVideoProbe", "received message=\(messageId) file=\(fileId): unreadable")
+                return
+            }
+            let md5 = Insecure.MD5.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+            let url = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("round-video-probe-\(md5).mp4")
+            let _ = try? bytes.write(to: url)
+            if isSideBySide && DebugDualRoundVideoFrameOutputSmoke.isEnabled {
+                let smokeUrl = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("round-video-smoke-\(md5).mp4")
+                let _ = try? bytes.write(to: smokeUrl)
+                if let (samples, duration, geometry) = DebugDualRoundVideoFrameOutputSmoke.readSamples(of: smokeUrl) {
+                    Queue.mainQueue().async {
+                        guard let self, self.debugDualFrameOutputSmoke == nil, let decoration = self.videoNode?.decoration as? ChatBubbleInstantVideoDecoration else {
+                            return
+                        }
+                        Logger.shared.log("DualFrameOutputSmoke", "message=\(messageId) geometry=\(geometry.width)x\(geometry.height) main=\(geometry.main) secondary=\(geometry.secondary)")
+                        let smoke = DebugDualRoundVideoFrameOutputSmoke(samples: samples, duration: duration, geometry: geometry)
+                        decoration.contentContainerNode.layer.addSublayer(smoke.rootLayer)
+                        self.debugDualFrameOutputSmoke = smoke
+                    }
+                }
+            }
+            Task {
+                let asset = AVURLAsset(url: url)
+                var description = "no video track"
+                if let track = try? await asset.loadTracks(withMediaType: .video).first, let loaded = try? await track.load(.naturalSize, .nominalFrameRate) {
+                    description = "\(Int(loaded.0.width))x\(Int(loaded.0.height)) fps=\(loaded.1)"
+                }
+                if isSideBySide {
+                    let sides = await DualRoundVideoFileReader.sides(of: url)
+                    description += " sides=\(debugRoundVideoProbeSidesDescription(sides))"
+                }
+                let _ = try? FileManager.default.removeItem(at: url)
+                Logger.shared.log("RoundVideoProbe", "received message=\(messageId) file=\(fileId) bytes=\(bytes.count) md5=\(md5) \(description)")
+            }
+        }))
+    }
+
+    fileprivate func debugUpdateRoundVideoProbe() {
+        guard self.isDebugRoundVideoProbe else {
+            return
+        }
+        var isPlaying = false
+        if let status = self.playerStatus, case .playing = status.status {
+            isPlaying = true
+        }
+        if isPlaying {
+            if self.debugRoundVideoProbeLink == nil {
+                self.debugRoundVideoProbeLink = SharedDisplayLinkDriver.shared.add(framesPerSecond: .max, { [weak self] _ in
+                    self?.debugApplyRoundVideoProbeMask()
+                })
+            }
+        } else if let link = self.debugRoundVideoProbeLink {
+            self.debugRoundVideoProbeLink = nil
+            link.invalidate()
+        }
+        self.debugApplyRoundVideoProbeMask()
+    }
+
+    private func debugApplyRoundVideoProbeMask() {
+        guard self.isDebugRoundVideoProbe, let decoration = self.videoNode?.decoration as? ChatBubbleInstantVideoDecoration else {
+            return
+        }
+        let time = DualRoundVideoPlaybackClock.playbackTime(status: self.playerStatus, duration: DebugRoundVideoProbeGeometry.duration, now: CACurrentMediaTime())
+        let side = decoration.contentContainerNode.bounds.width
+        decoration.updateContentShape(.canvas(path: DebugRoundVideoProbeGeometry.clipPath(at: time, side: side), scale: 1.0))
+    }
+}
+#endif

@@ -257,14 +257,24 @@ public enum RustEngineAuthorizationRequiredAction: Equatable {
     case ignore
 }
 
-public func rustEngineAuthorizationRequiredAction(isMain: Bool) -> RustEngineAuthorizationRequiredAction {
+public func rustEngineAuthorizationRequiredAction(isMain: Bool, text: String) -> RustEngineAuthorizationRequiredAction {
+    if rustEngineIsSimBindRequired(text: text) {
+        return .ignore
+    }
     return isMain ? .logOut : .ignore
 }
 
-/// A worker re-transfers its authorization after every `401` except `SESSION_PASSWORD_NEEDED`
-/// (`MTRequestMessageService` calls `requestMessageServiceAuthorizationRequired:` for those).
+/// A worker re-transfers its authorization after every `401` except `SESSION_PASSWORD_NEEDED` and
+/// `SIM_BIND_REQUIRED` (`MTRequestMessageService` calls `requestMessageServiceAuthorizationRequired:` for the others).
 public func rustEngineWorkerShouldTransferAuthToken(code: Int32, text: String) -> Bool {
-    return code == 401 && !text.contains("SESSION_PASSWORD_NEEDED")
+    return code == 401 && !text.contains("SESSION_PASSWORD_NEEDED") && !rustEngineIsSimBindRequired(text: text)
+}
+
+/// SIM binding (India): the server froze the session until the account's SIM binding is renewed. The authorization
+/// stands, so this `401` neither logs out nor re-transfers. The engine already surfaces it as an ordinary error
+/// (`rpc::is_sim_bind_required`); this keeps an engine build without that from logging out.
+private func rustEngineIsSimBindRequired(text: String) -> Bool {
+    return text == "SIM_BIND_REQUIRED"
 }
 
 /// A session that imports the authorization itself (`auth.importAuthorization`, the bridge's own transfer)

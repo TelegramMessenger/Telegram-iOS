@@ -20,6 +20,7 @@ import SavedMessagesScreen
 import WallpaperGalleryScreen
 import ChatMessageNotificationItem
 import FaceScanScreen
+import ChatSecurityAlertOverlay
 
 public func navigateToChatControllerImpl(_ params: NavigateToChatControllerParams) {
     if case let .peer(peer) = params.chatLocation {
@@ -69,11 +70,31 @@ public func navigateToChatControllerImpl(_ params: NavigateToChatControllerParam
         }
     }
     
+    // Telegram Notifications holds the login codes: during a call or a screen recording an alert opens in its place.
+    var requiresSecurityAlert: Signal<Bool, NoError> = .single(false)
+    if case let .peer(peer) = params.chatLocation, peer.id.isTelegramNotifications {
+        requiresSecurityAlert = chatSecurityAlertRequired(appCallActive: params.context.sharedContext.hasOngoingCall.get()) |> take(1)
+    }
+    
     let _ = combineLatest(
         queue: Queue.mainQueue(),
         viewForumAsMessages |> take(1),
-        requiresAgeVerification
-    ).start(next: { viewForumAsMessages, requiresAgeVerification in
+        requiresAgeVerification,
+        requiresSecurityAlert
+    ).start(next: { viewForumAsMessages, requiresAgeVerification, requiresSecurityAlert in
+        if requiresSecurityAlert {
+            params.navigationController.pushViewController(ChatSecurityAlertScreen(context: params.context), animated: params.animated)
+            // The list clears its tapped row in `params.completion`, which takes a chat: there is none here.
+            for controller in params.navigationController.viewControllers {
+                if let controller = controller as? ChatListController {
+                    controller.clearRowHighlight()
+                } else if let controller = controller as? TabBarController, let chatListController = controller.currentController as? ChatListController {
+                    chatListController.clearRowHighlight()
+                }
+            }
+            return
+        }
+        
         if requiresAgeVerification, let parentController = params.navigationController.viewControllers.last as? ViewController {
             presentAgeVerification(context: params.context, parentController: parentController, completion: {
                 navigateToChatControllerImpl(params.withSkipAgeVerification(true))
@@ -180,11 +201,11 @@ public func navigateToChatControllerImpl(_ params: NavigateToChatControllerParam
                     }
                     var popAndComplete = true
                     var switchToThreadHandled = false
-                    if let subject = params.subject, case let .message(messageSubject, highlight, timecode, setupReply, _) = subject {
+                    if let subject = params.subject, case let .message(messageSubject, highlight, timecode, setupReply, _, setupEdit) = subject {
                         if case let .id(messageId) = messageSubject {
                             let navigationController = params.navigationController
                             let animated = params.animated
-                            let navigateToMessageParams = NavigateToMessageParams(timestamp: timecode, quote: (highlight?.quote).flatMap { quote in NavigateToMessageParams.Quote(string: quote.string, offset: quote.offset) }, subject: highlight?.subject, setupReply: setupReply)
+                            let navigateToMessageParams = NavigateToMessageParams(timestamp: timecode, quote: (highlight?.quote).flatMap { quote in NavigateToMessageParams.Quote(string: quote.string, offset: quote.offset) }, subject: highlight?.subject, setupReply: setupReply, setupEdit: setupEdit)
                             let navigateInCurrentThread: () -> Void = { [weak navigationController, weak controller] in
                                 guard let controller else {
                                     return
@@ -270,6 +291,8 @@ public func navigateToChatControllerImpl(_ params: NavigateToChatControllerParam
                     controller.purposefulAction = params.purposefulAction
                     // Entering the chat by any way but a recommendation ends the visit it had.
                     controller.feedRecommendationVisit = params.feedRecommendationVisit
+                    controller.opensFromNewsForYou = params.opensFromNewsForYou
+                    controller.translationVisit = params.translationVisit
                     if let activateInput = params.activateInput {
                         if case let .replyThread(replyThread) = params.chatLocation, (replyThread.isForumPost || replyThread.isMonoforumPost) {
                         } else {
@@ -330,6 +353,8 @@ public func navigateToChatControllerImpl(_ params: NavigateToChatControllerParam
             
             controller.purposefulAction = params.purposefulAction
             controller.feedRecommendationVisit = params.feedRecommendationVisit
+            controller.opensFromNewsForYou = params.opensFromNewsForYou
+            controller.translationVisit = params.translationVisit
             if let search = params.activateMessageSearch {
                 controller.activateSearch(domain: search.0, query: search.1)
             }

@@ -327,7 +327,7 @@ else ()
 
   # In CMake before 3.12 it is problematic to pass repeated flags like -Xclang.
   # For this reason we place them in CMAKE_CXX_FLAGS instead.
-  # See https://gitlab.kitware.com/cmake/cmake/issues/15826
+  # See CMake issue #15826
 
   # Machine flags.
   set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -funwind-tables")

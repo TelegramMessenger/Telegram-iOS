@@ -33,6 +33,15 @@ public protocol ContextControllerActionsListItemNode: ASDisplayNode {
     var needsPadding: Bool { get }
 }
 
+/// A custom item with rows of its own (the send-as menu's scrolling list of peers): a press that slides over the menu
+/// highlights and, released, selects one of its rows, as it does the menu's own rows.
+public protocol ContextMenuCustomNodeWithRows: ContextMenuCustomNode {
+    /// Highlights the row at `location`, in the item's coordinates, or none for nil; whether the highlighted row changed.
+    func updateRowHighlight(at location: CGPoint?) -> Bool
+    /// Clears the highlight, performing the highlighted row's action first if `performAction`.
+    func finishRowHighlight(performAction: Bool)
+}
+
 public final class ContextControllerActionsListActionItemNode: HighlightTrackingButtonNode, ContextControllerActionsListItemNode {
     private let context: AccountContext?
     private let getController: () -> ContextControllerProtocol?
@@ -46,6 +55,7 @@ public final class ContextControllerActionsListActionItemNode: HighlightTracking
     private let iconNode: ASImageNode
     private let additionalIconNode: ASImageNode
     private var badgeIconNode: ASImageNode?
+    private var titleIconNode: ASImageNode?
     private var animationNode: AnimationNode?
     
     private var currentAnimatedIconContent: ContextMenuActionItem.IconAnimation?
@@ -441,6 +451,31 @@ public final class ContextControllerActionsListActionItemNode: HighlightTracking
             additionalIconSize = additionalIcon.size
         }
         
+        // An icon right after the title (the send-as menu's lock on a peer that needs Premium).
+        let titleIconSpacing: CGFloat = 7.0
+        let titleIconSize: CGSize?
+        if let titleIcon = self.item.textIcon(presentationData.theme) {
+            let titleIconNode: ASImageNode
+            if let current = self.titleIconNode {
+                titleIconNode = current
+            } else {
+                titleIconNode = ASImageNode()
+                titleIconNode.isAccessibilityElement = false
+                titleIconNode.isUserInteractionEnabled = false
+                titleIconNode.displaysAsynchronously = false
+                self.titleIconNode = titleIconNode
+                self.addSubnode(titleIconNode)
+            }
+            titleIconNode.image = titleIcon
+            titleIconSize = titleIcon.size
+        } else {
+            if let titleIconNode = self.titleIconNode {
+                self.titleIconNode = nil
+                titleIconNode.removeFromSupernode()
+            }
+            titleIconSize = nil
+        }
+        
         let badgeSize: CGSize?
         if let badge = self.item.badge {
             var badgeImage: UIImage?
@@ -530,6 +565,11 @@ public final class ContextControllerActionsListActionItemNode: HighlightTracking
             maxTextWidth -= 8.0
         }
         
+        if let titleIconSize {
+            maxTextWidth -= titleIconSize.width
+            maxTextWidth -= titleIconSpacing
+        }
+        
         maxTextWidth = max(1.0, maxTextWidth)
         
         let titleSize: CGSize
@@ -552,7 +592,11 @@ public final class ContextControllerActionsListActionItemNode: HighlightTracking
         
         var minSize = CGSize()
         minSize.width += sideInset
-        minSize.width += max(titleSize.width, subtitleSize.width)
+        var titleLineWidth = titleSize.width
+        if let titleIconSize {
+            titleLineWidth += titleIconSpacing + titleIconSize.width
+        }
+        minSize.width += max(titleLineWidth, subtitleSize.width)
         if let iconSize = iconSize {
             minSize.width += max(standardIconWidth, iconSize.width)
             minSize.width += iconSideInset
@@ -602,8 +646,14 @@ public final class ContextControllerActionsListActionItemNode: HighlightTracking
             }
             transition.updateFrameAdditive(node: self.subtitleNode, frame: subtitleFrame)
             
+            var titleTrailingX = titleFrame.maxX
+            if let titleIconNode = self.titleIconNode, let titleIconSize {
+                transition.updateFrame(node: titleIconNode, frame: CGRect(origin: CGPoint(x: titleFrame.maxX + titleIconSpacing, y: titleFrame.minY + floorToScreenPixels((titleFrame.height - titleIconSize.height) * 0.5)), size: titleIconSize))
+                titleTrailingX = titleFrame.maxX + titleIconSpacing + titleIconSize.width
+            }
+            
             if let badgeIconNode = self.badgeIconNode, let iconSize = badgeIconNode.image?.size {
-                transition.updateFrame(node: badgeIconNode, frame: CGRect(origin: CGPoint(x: titleFrame.maxX + 8.0, y: titleFrame.minY + floor((titleFrame.height - iconSize.height) * 0.5)), size: iconSize))
+                transition.updateFrame(node: badgeIconNode, frame: CGRect(origin: CGPoint(x: titleTrailingX + 8.0, y: titleFrame.minY + floor((titleFrame.height - iconSize.height) * 0.5)), size: iconSize))
             }
             
             if let iconSize {
@@ -1195,6 +1245,21 @@ public final class ContextControllerActionsListStackItem: ContextControllerActio
                     break
                 }
             }
+            var highlightedRowChanged = false
+            for itemNode in self.itemNodes {
+                if let rowsNode = (itemNode.node as? ContextControllerActionsListCustomItemNode)?.itemNode as? ContextMenuCustomNodeWithRows {
+                    let rowLocation: CGPoint? = itemNode.node.frame.contains(location) ? self.view.convert(location, to: rowsNode.view) : nil
+                    if rowsNode.updateRowHighlight(at: rowLocation) {
+                        highlightedRowChanged = true
+                    }
+                }
+            }
+            if highlightedRowChanged && self.highlightedItemNode === highlightedItemNode {
+                if self.hapticFeedback == nil {
+                    self.hapticFeedback = HapticFeedback()
+                }
+                self.hapticFeedback?.tap()
+            }
             if self.highlightedItemNode !== highlightedItemNode {
                 self.highlightedItemNode?.node.updateIsHighlighted(isHighlighted: false)
                 highlightedItemNode?.node.updateIsHighlighted(isHighlighted: true)
@@ -1210,6 +1275,11 @@ public final class ContextControllerActionsListStackItem: ContextControllerActio
         }
         
         func highlightGestureFinished(performAction: Bool) {
+            for itemNode in self.itemNodes {
+                if let rowsNode = (itemNode.node as? ContextControllerActionsListCustomItemNode)?.itemNode as? ContextMenuCustomNodeWithRows {
+                    rowsNode.finishRowHighlight(performAction: performAction)
+                }
+            }
             if let highlightedItemNode = self.highlightedItemNode {
                 self.highlightedItemNode = nil
                 highlightedItemNode.node.updateIsHighlighted(isHighlighted: false)

@@ -11,7 +11,7 @@ import ChatInputTextNode
 /// it into either composer restores it — checked on legacy too); any destination that reads plain text
 /// gets an empty line where the table was.
 ///
-/// **How it was seen.** K1, 2026-09-23, sixth roam: a table made by markdown paste, `selectAll:` /
+/// **How it was seen.** Simulator A, 2026-09-23, sixth roam: a table made by markdown paste, `selectAll:` /
 /// a selection inside the cells, `copy:` through lldb, then `UIPasteboard.general.string`. Seen 2×
 /// (whole document, cells only).
 ///

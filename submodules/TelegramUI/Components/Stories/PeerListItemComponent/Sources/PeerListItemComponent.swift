@@ -187,6 +187,7 @@ public final class PeerListItemComponent: Component {
             case neutral
             case accent
             case constructive
+            case destructive
         }
         
         public var text: String
@@ -1230,6 +1231,8 @@ public final class PeerListItemComponent: Component {
             case .constructive:
                 //TODO:release
                 labelColor = UIColor(rgb: 0x33C758)
+            case .destructive:
+                labelColor = component.theme.list.itemDestructiveColor
             }
             
             var animateLabelDirection: Bool?

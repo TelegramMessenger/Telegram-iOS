@@ -27,6 +27,9 @@ public final class OpenChatMessageParams {
     public let mediaSubject: GalleryMediaSubject?
     public let standalone: Bool
     public let copyProtected: Bool
+    /// The chat's translation visit (`ChatTranslationVisit`), so the media viewer shows its captions in the language
+    /// the chat shows its messages in.
+    public let translationVisit: ChatTranslationVisit?
     public let reverseMessageGalleryOrder: Bool
     public let mode: ChatControllerInteractionOpenMessageMode
     public let navigationController: NavigationController?
@@ -62,6 +65,7 @@ public final class OpenChatMessageParams {
         mediaSubject: GalleryMediaSubject? = nil,
         standalone: Bool,
         copyProtected: Bool = false,
+        translationVisit: ChatTranslationVisit? = nil,
         reverseMessageGalleryOrder: Bool,
         mode: ChatControllerInteractionOpenMessageMode = .default,
         navigationController: NavigationController?,
@@ -95,6 +99,7 @@ public final class OpenChatMessageParams {
         self.mediaSubject = mediaSubject
         self.standalone = standalone
         self.copyProtected = copyProtected
+        self.translationVisit = translationVisit
         self.reverseMessageGalleryOrder = reverseMessageGalleryOrder
         self.mode = mode
         self.navigationController = navigationController

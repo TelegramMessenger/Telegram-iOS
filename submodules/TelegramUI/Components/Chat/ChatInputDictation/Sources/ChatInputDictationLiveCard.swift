@@ -215,6 +215,8 @@ public final class ChatInputDictationLiveCard: UIView {
     private var texts: Texts?
     /// The input field, in this view.
     private var inputFieldFrame: CGRect?
+    /// The height of the input field's one row: the field is taller by its accessory panel (a reply) above it.
+    private var rowHeight: CGFloat?
     private var font = Font.regular(17.0)
     private var visibleLineCount = 1
     private var maxCornerRadius: CGFloat = 20.0
@@ -530,8 +532,9 @@ public final class ChatInputDictationLiveCard: UIView {
     }
 
     /// `inputFieldFrame` is the input field's, in this view; `fontSize` is the field's text size; `sendColumnFrame` the
-    /// composer's send button's, in this view, where the field's own send button may go.
-    public func update(theme: PresentationTheme, texts: Texts, inputFieldFrame: CGRect, fontSize: CGFloat, sendColumnFrame: CGRect?, sendIcon: UIImage?, sendGlyphColor: UIColor = .white, textWidth: CGFloat? = nil, transition: ContainedViewLayoutTransition) {
+    /// composer's send button's, in this view, where the field's own send button may go; `rowHeight` the height of the
+    /// field's one row (the field is taller by a reply panel above it), which one line of the card is as tall as.
+    public func update(theme: PresentationTheme, texts: Texts, inputFieldFrame: CGRect, fontSize: CGFloat, sendColumnFrame: CGRect?, rowHeight: CGFloat? = nil, sendIcon: UIImage?, sendGlyphColor: UIColor = .white, textWidth: CGFloat? = nil, transition: ContainedViewLayoutTransition) {
         self.sendColumnFrame = sendColumnFrame
         self.fieldTextWidth = textWidth
         self.textSendButton.update(theme: theme, icon: sendIcon, waveColor: sendGlyphColor)
@@ -543,6 +546,7 @@ public final class ChatInputDictationLiveCard: UIView {
         self.theme = theme
         self.texts = texts
         self.inputFieldFrame = inputFieldFrame
+        self.rowHeight = rowHeight
         self.font = Font.regular(fontSize)
         if self.caret.layer.animation(forKey: "blink") == nil, !self.isDismissing {
             self.restartCaretBlink(delay: 0.0)
@@ -637,7 +641,7 @@ public final class ChatInputDictationLiveCard: UIView {
         var minHeight = ChatInputDictationLiveCard.minHeight
         var maxCornerRadius = ChatInputDictationLiveCard.maxCornerRadius
         if self.sendColumnFrame != nil {
-            minHeight = max(minHeight, inputFieldFrame.height)
+            minHeight = max(minHeight, self.rowHeight ?? inputFieldFrame.height)
             maxCornerRadius = floor(minHeight * 0.5)
         }
         self.maxCornerRadius = maxCornerRadius

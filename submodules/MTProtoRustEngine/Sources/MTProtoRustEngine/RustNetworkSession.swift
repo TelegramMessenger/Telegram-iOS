@@ -520,7 +520,7 @@ final class RustNetworkSession: NetworkEngineSession, RustEngineEventHandler {
         if isCancelled {
             disposable.dispose()
         }
-        rustEngineLog("\(self.logPrefix) moved #\(engineId) \(pending.request.shortMetadata.description)\(delay > 0.0 ? " after \(delay) s" : "")")
+        rustEngineLog("\(self.logPrefix) moved #\(engineId) \(pending.request.metadata.description)\(delay > 0.0 ? " after \(delay) s" : "")")
     }
 
     private func handleReleased(_ event: RustEngineEvent) {
@@ -552,7 +552,8 @@ final class RustNetworkSession: NetworkEngineSession, RustEngineEventHandler {
         case let .move(delay):
             self.moveToDrainTarget(pending, after: delay, mayHaveRun: mayHaveRun)
         case .fail:
-            rustEngineImportantLog("\(self.logPrefix) #\(event.requestId) \(pending.request.shortMetadata.description) may have run here and may not run again: \(networkEngineSwitchedError.errorDescription ?? "")")
+            let reason = networkEngineSwitchedError.errorDescription ?? ""
+            rustEngineImportantLog("\(self.logPrefix) #\(event.requestId) \(pending.request.metadata.description) may have run here and may not run again: \(reason)", short: "\(self.logPrefix) #\(event.requestId) \(pending.request.shortMetadata.description) may have run here and may not run again: \(reason)")
             self.finish(pending)
             pending.request.completed(.failure(NetworkEngineRequestFailure(error: networkEngineSwitchedError, info: NetworkEngineResponseInfo(timestamp: 0.0, networkType: self.lastNetworkIsCellular ? 1 : 0, duration: 0.0))))
         }
@@ -658,7 +659,7 @@ final class RustNetworkSession: NetworkEngineSession, RustEngineEventHandler {
             request.invoke_after = invokeAfter
             mt_session_send(engine, self.handle, &request)
         }
-        rustEngineLog("\(self.logPrefix) send #\(requestId) \(pending.request.shortMetadata.description)\(invokeAfter != 0 ? " after #\(invokeAfter)" : "")")
+        rustEngineLog("\(self.logPrefix) send #\(requestId) \(pending.request.metadata.description)\(invokeAfter != 0 ? " after #\(invokeAfter)" : "")")
     }
 
     private func cancel(_ pending: RustPendingRequest) {
@@ -744,7 +745,7 @@ final class RustNetworkSession: NetworkEngineSession, RustEngineEventHandler {
         case .verificationRequired:
             self.handleVerificationRequired(event)
         case .authorizationRequired:
-            let action = rustEngineAuthorizationRequiredAction(isMain: self.isMain)
+            let action = rustEngineAuthorizationRequiredAction(isMain: self.isMain, text: event.text)
             rustEngineImportantLog("\(self.logPrefix) authorization required: 401 \(event.text), \(action)")
             switch action {
             case .logOut:
@@ -909,7 +910,7 @@ final class RustNetworkSession: NetworkEngineSession, RustEngineEventHandler {
         info.chainedToMessageId = rustEngineCompletedChainedTo(flags: event.flags, messageId: event.integer2)
         let data = event.payload ?? Data()
         if let result = pending.request.parse(data) {
-            rustEngineLog("\(self.logPrefix) completed #\(event.requestId)")
+            rustEngineLog("\(self.logPrefix) completed #\(event.requestId) \(result)")
             self.finish(pending)
             pending.request.completed(.success(NetworkEngineResponse(result: result, info: info)))
         } else {
@@ -918,7 +919,7 @@ final class RustNetworkSession: NetworkEngineSession, RustEngineEventHandler {
     }
 
     private func handleParseFailure(_ pending: RustPendingRequest, info: NetworkEngineResponseInfo) {
-        rustEngineImportantLog("\(self.logPrefix) response for #\(pending.engineId) \(pending.request.shortMetadata.description) could not be parsed")
+        rustEngineImportantLog("\(self.logPrefix) response for #\(pending.engineId) \(pending.request.metadata.description) could not be parsed", short: "\(self.logPrefix) response for #\(pending.engineId) \(pending.request.shortMetadata.description) could not be parsed")
         self.invalidateInitialization()
         let errorContext = pending.errorState.applyParseFailure()
         let gateAllowsRetry = pending.errorState.parseFailures < RustEngineParseFailurePolicy.maxAttempts && pending.request.shouldContinueAfterError(NetworkEngineErrorContext(floodWaitSeconds: errorContext.floodWaitSeconds, floodWaitErrorText: errorContext.floodWaitErrorText, internalServerErrorCount: errorContext.internalServerErrorCount))
@@ -1114,6 +1115,7 @@ final class RustNetworkSession: NetworkEngineSession, RustEngineEventHandler {
             rustEngineLog("\(self.logPrefix) could not parse an incoming message of \(data.count) bytes")
             return
         }
+        rustEngineLog("\(self.logPrefix) received \(message)")
         for sink in self.sinks {
             sink.networkSessionDidReceive(message: message)
         }

@@ -183,7 +183,7 @@ final class RichTextEmojiKeyboardController {
                 currentInputData: currentData,
                 updatedInputData: self.dataPromise.get(),
                 defaultToEmojiTab: true,
-                opaqueTopPanelBackground: false,
+                opaqueTopPanelBackground: true,
                 useOpaqueTheme: false,
                 interaction: self.interaction,
                 chatPeerId: nil,
@@ -194,6 +194,10 @@ final class RichTextEmojiKeyboardController {
             // external PagerExternalTopPanelContainer the host must place in its hierarchy — which we don't,
             // so the pack bar would be invisible (mirrors ComposePollScreen).
             node.externalTopPanelContainerImpl = nil
+            // The pack icon row is laid out inside the keyboard: it gets the panel's background and the content is
+            // clipped at its bottom, or the content scrolled up behind it (a pack's emoji, a locked pack's "Unlock"
+            // button) would show through it.
+            node.clipContentToTopPanel = true
             self.inputNode = node
             container.addSubview(node.view)
             animateIn = true

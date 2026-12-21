@@ -253,6 +253,11 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
     public let attachmentButton: HighlightTrackingButton
     public let attachmentButtonBackground: GlassBackgroundView
     let attachmentButtonIcon: UIImageView
+    /// The attach button's glyph, for a screen over the chat that turns into it as it goes (the dual round video's
+    /// trash).
+    public var attachmentButtonIconImage: UIImage? {
+        return self.attachmentButtonIcon.image
+    }
     private var commentsButtonIcon: RasterizedCompositionMonochromeLayer?
     private var commentsButtonCenterIcon: UIImageView?
     private var commentsButtonContentsLayer: RasterizedCompositionImageLayer?
@@ -1076,7 +1081,11 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
                     if sendMedia {
                         interfaceInteraction.finishMediaRecording(.send(viewOnce: strongSelf.viewOnce))
                     } else {
-                        strongSelf.audioRecordingRemoveAnimationState = .recordingToAttachButton
+                        // A recording another screen draws (the dual round video's) has its own way of going into the
+                        // attach button: the row's red dot doesn't turn into a bin there.
+                        if !strongSelf.mediaActionButtons.micButton.suppressesRecordingVisuals {
+                            strongSelf.audioRecordingRemoveAnimationState = .recordingToAttachButton
+                        }
                         interfaceInteraction.finishMediaRecording(.dismiss)
                     }
                 } else {
@@ -1099,6 +1108,9 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
                     let _ = strongSelf.updateLayout(width: width, leftInset: leftInset, rightInset: rightInset, bottomInset: bottomInset, additionalSideInsets: additionalSideInsets, maxHeight: maxHeight, maxOverlayHeight: maxOverlayHeight, isSecondary: isSecondary, transition: .immediate, interfaceState: presentationInterfaceState, metrics: metrics, deviceMetrics: deviceMetrics, isMediaInputExpanded: isMediaInputExpanded)
                 }
             }
+        }
+        self.mediaActionButtons.micButton.updateRecordingTranslation = { [weak self] translation in
+            self?.interfaceInteraction?.updateMediaRecordingTranslation(translation)
         }
         self.mediaActionButtons.micButton.stopRecording = { [weak self] in
             if let strongSelf = self, let interfaceInteraction = strongSelf.interfaceInteraction {
@@ -3402,6 +3414,15 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
                 audioRecordingTimeNode.layer.animateAlpha(from: CGFloat(audioRecordingTimeNode.layer.presentation()?.opacity ?? 1), to: 0, duration: 0.15, delay: 0, removeOnCompletion: false)
                 audioRecordingCancelIndicator.layer.animateAlpha(from: CGFloat(audioRecordingCancelIndicator.layer.presentation()?.opacity ?? 1), to: 0, duration: 0.15, delay: 0, removeOnCompletion: false)
             }
+
+            // A recording another screen draws (the dual round video's, with its own timer and hint in this row): the
+            // row's time, dot and slide-to-cancel are not shown, nor do they show going away (the button's flag is
+            // cleared after the recording state). Hidden, not faded: the layout sets the hint's alpha and the dot runs
+            // an opacity animation.
+            let suppressesRecordingVisuals = self.mediaActionButtons.micButton.suppressesRecordingVisuals
+            audioRecordingInfoContainerNode.isHidden = suppressesRecordingVisuals
+            audioRecordingDotView.isHidden = suppressesRecordingVisuals
+            audioRecordingCancelIndicator.isHidden = suppressesRecordingVisuals
         } else if self.audioRecordingInfoContainerNode != nil {
             self.mediaActionButtons.micButton.audioRecorder = nil
             self.mediaActionButtons.micButton.videoRecordingStatus = nil
@@ -4465,7 +4486,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
                 
         transition.updateAlpha(node: self.viewOnceButton, alpha: viewOnceIsVisible ? 1.0 : 0.0)
         transition.updateTransformScale(node: self.viewOnceButton, scale: viewOnceIsVisible ? 1.0 : 0.01)
-        if let user = interfaceState.renderedPeer?.peer as? TelegramUser, user.id != interfaceState.accountPeerId && user.botInfo == nil && interfaceState.sendPaidMessageStars == nil {
+        if let user = interfaceState.renderedPeer?.peer as? TelegramUser, chatInputRecordingOffersViewOnce(isOtherUser: user.id != interfaceState.accountPeerId, isBot: user.botInfo != nil, paysForMessages: interfaceState.sendPaidMessageStars != nil, voiceMessagesAvailable: interfaceState.voiceMessagesAvailable) {
             self.viewOnceButton.isHidden = false
         } else {
             self.viewOnceButton.isHidden = true

@@ -38,6 +38,8 @@ final class MessageItemComponent: Component {
     private let entities: [MessageTextEntity]
     private let availableReactions: [ReactionItem]?
     private let openPeer: ((EnginePeer) -> Void)?
+    /// The text's last UTF-16 units drawn dimmed (a live caption's unsure words).
+    private let dimmedSuffixLength: Int
     
     init(
         context: AccountContext,
@@ -46,7 +48,8 @@ final class MessageItemComponent: Component {
         text: String,
         entities: [MessageTextEntity],
         availableReactions: [ReactionItem]?,
-        openPeer: ((EnginePeer) -> Void)?
+        openPeer: ((EnginePeer) -> Void)?,
+        dimmedSuffixLength: Int = 0
     ) {
         self.context = context
         self.icon = icon
@@ -55,6 +58,7 @@ final class MessageItemComponent: Component {
         self.entities = entities
         self.availableReactions = availableReactions
         self.openPeer = openPeer
+        self.dimmedSuffixLength = dimmedSuffixLength
     }
     
     static func == (lhs: MessageItemComponent, rhs: MessageItemComponent) -> Bool {
@@ -71,6 +75,9 @@ final class MessageItemComponent: Component {
             return false
         }
         if lhs.entities != rhs.entities {
+            return false
+        }
+        if lhs.dimmedSuffixLength != rhs.dimmedSuffixLength {
             return false
         }
         if (lhs.availableReactions ?? []).isEmpty != (rhs.availableReactions ?? []).isEmpty {
@@ -287,6 +294,10 @@ final class MessageItemComponent: Component {
                 )
             } else {
                 let textWithAppliedEntities = stringWithAppliedEntities(text, entities: entities, baseColor: textColor, linkColor: linkColor, baseFont: textFont, linkFont: textFont, boldFont: boldTextFont, italicFont: italicFont, boldItalicFont: boldItalicTextFont, fixedFont: monospaceFont, blockQuoteFont: textFont, message: nil, entityFiles: self.entityFiles).mutableCopy() as! NSMutableAttributedString
+                let dimmedLength = min(component.dimmedSuffixLength, textWithAppliedEntities.length)
+                if dimmedLength > 0 {
+                    textWithAppliedEntities.addAttribute(.foregroundColor, value: textColor.withAlphaComponent(0.55), range: NSRange(location: textWithAppliedEntities.length - dimmedLength, length: dimmedLength))
+                }
                 if !peerName.isEmpty {
                     textWithAppliedEntities.insert(NSAttributedString(string: "\u{2066}\(peerName)\u{2069} ", font: boldTextFont, textColor: textColor), at: 0)
                 }

@@ -15,7 +15,7 @@ differs from its source. Two of them:
   `Host/TGRichTextInputDecHostPreflight.m` was carved out of that file and defines a class with the same name; without
   the attribute the two collide at link time.
 
-All of InputDec (source, tests, fixtures, scripts, docs) is in this repo; nothing exists only in `~/Documents/InputDec`.
+All of InputDec (source, tests, fixtures, scripts, docs) is in this repo; nothing exists only in `InputDec`.
 
 ## Tests
 

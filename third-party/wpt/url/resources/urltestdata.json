@@ -6394,15 +6394,15 @@
   "# file URLs relative to other file URLs (via https://github.com/jsdom/whatwg-url/pull/60)",
   {
     "input": "pix/submit.gif",
-    "base": "file:///C:/Users/Domenic/Dropbox/GitHub/tmpvar/jsdom/test/level2/html/files/anchor.html",
-    "href": "file:///C:/Users/Domenic/Dropbox/GitHub/tmpvar/jsdom/test/level2/html/files/pix/submit.gif",
+    "base": "file:///C:/example/tmpvar/jsdom/test/level2/html/files/anchor.html",
+    "href": "file:///C:/example/tmpvar/jsdom/test/level2/html/files/pix/submit.gif",
     "protocol": "file:",
     "username": "",
     "password": "",
     "host": "",
     "hostname": "",
     "port": "",
-    "pathname": "/C:/Users/Domenic/Dropbox/GitHub/tmpvar/jsdom/test/level2/html/files/pix/submit.gif",
+    "pathname": "/C:/example/tmpvar/jsdom/test/level2/html/files/pix/submit.gif",
     "search": "",
     "hash": ""
   },

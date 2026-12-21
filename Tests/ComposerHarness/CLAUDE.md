@@ -87,27 +87,27 @@ $BZL test $CACHE --test_output=all --test_filter='HarnessSendTests' \
 - Read **the build's own** exit code, not a background task's: grep the output for
   `Build completed successfully` or the `ERROR:` line.
 
-### Install and drive on K1
+### Install and drive on a dedicated simulator
 
-**K1 only.** K3 carries the user's logged-in Telegram and must never be touched by this work. The
+Use a dedicated test simulator without personal data. The
 harness's bundle id is `org.telegram.ComposerHarness`, distinct from Telegram's.
 
 ```bash
-K1=$(xcrun simctl list devices available | grep " K1 " | grep -oE '[0-9A-F-]{36}')
-xcrun simctl boot "$K1" 2>/dev/null; xcrun simctl bootstatus "$K1" -b >/dev/null
+UDID="${UDID:?Set a dedicated simulator UDID}"
+xcrun simctl boot "$UDID" 2>/dev/null; xcrun simctl bootstatus "$UDID" -b >/dev/null
 STAGE=$(mktemp -d)
 unzip -q -o bazel-bin/Tests/ComposerHarness/ComposerHarness.ipa -d "$STAGE"
-xcrun simctl uninstall "$K1" org.telegram.ComposerHarness 2>/dev/null
-xcrun simctl install "$K1" "$STAGE/Payload/ComposerHarness.app"
-xcrun simctl launch "$K1" org.telegram.ComposerHarness \
+xcrun simctl uninstall "$UDID" org.telegram.ComposerHarness 2>/dev/null
+xcrun simctl install "$UDID" "$STAGE/Payload/ComposerHarness.app"
+xcrun simctl launch "$UDID" org.telegram.ComposerHarness \
   -harness-scenario two-paragraphs -harness-backend engine
-xcrun simctl io "$K1" screenshot /tmp/harness.png
+xcrun simctl io "$UDID" screenshot /tmp/harness.png
 ```
 
 **Never trust a written-down simulator UDID, including one in this file.** Xcode updates recreate
-the K-sims and change both names and UDIDs. A stale UDID interpolated into `id=` leaves xcodebuild
+the simulators and change both names and UDIDs. A stale UDID interpolated into `id=` leaves xcodebuild
 blocked in `simctl diagnose` for ten minutes at 0% CPU, which reads as a hung build. Re-read them
-each session with the `grep " K1 "` above.
+each session with `xcrun simctl list devices available`.
 
 ## The arrange channel
 
@@ -150,7 +150,7 @@ The backend control on screen rebuilds the panel from scratch, because
 - **Rotation.** The app supports portrait and both landscapes (p14, 2026-09-24). A hosted test rotates
   for real with `view.window?.windowScene?.requestGeometryUpdate(.iOS(interfaceOrientations:))`, then
   polls until `root.view.bounds.width` has changed (about 0.5 s). It must rotate back to portrait before
-  it returns. There is no command-line rotation for K1: `simctl` and `axe` have none.
+  it returns. There is no command-line rotation for Simulator A: `simctl` and `axe` have none.
 - **Keyboard height.** The chat lowers the panel's `maxHeight` when the keyboard comes up; the harness
   does not. `HarnessPanelHost.maxHeight` (default 400) is the knob that stands in for it. Findings that
   depend on it are HEIGHT findings, so they are provisional. The Bazel test simulators have a hardware
@@ -158,7 +158,7 @@ The backend control on screen rebuilds the panel from scratch, because
 - **Accessibility.** In the hosted process the AX bundle is not active: `isAccessibilityElement` and the
   traits read false / 0 for every text view, stock included, even after a `dlopen` of `UIKit.axbundle`.
   Properties the engine view overrides itself (`accessibilityValue`, and the hint the panel sets) are
-  real. For the tree VoiceOver actually sees, run `axe describe-ui --udid <K1>` against the running
+  real. For the tree VoiceOver actually sees, run `axe describe-ui --udid <udid>` against the running
   harness.
 
 ## External content sets and timing (p15)
@@ -286,7 +286,7 @@ The backend control on screen rebuilds the panel from scratch, because
   (`<BAZEL_TEST_iPhone 17 udid>/data/Library/Caches/com.apple.coresymbolicationd/data`) had grown to 22 GB
   by p23. The volume filled mid-sweep, and the run died with "No space left on device" and no test failure
   named. Check `df -h` after trap runs. The file is a regenerable cache in a BAZEL_TEST simulator (never a
-  K-sim) and can be deleted.
+  simulator) and can be deleted.
 - **The InputDec host suite's one flake (p22).** `IDSelectionDisplayFlushParityTests` failed its "before
   typing" precondition 5 of 8 focused runs and 1 of 3 full `hostapp.sh test` runs, for the STOCK oracle as
   often as for the engine, in the first case of a fresh process: the cursor's first placement can take longer
@@ -356,7 +356,7 @@ Accessibility identifiers: `harness.root`, `harness.modelDump`, `harness.backend
 
 | | Tier 1 — hosted in-process | Tier 2 — XCUITest |
 |---|---|---|
-| Target | `ComposerHarnessTests` (iPhone 17 / iOS 26.5) | `ComposerHarnessUITests` (iPhone 18 Pro / iOS 27.0, like K1) |
+| Target | `ComposerHarnessTests` (iPhone 17 / iOS 26.5) | `ComposerHarnessUITests` (iPhone 18 Pro / iOS 27.0, like Simulator A) |
 | Drives | the panel's API | real touches, real keyboard |
 | Asserts | the model directly | `harness.modelDump` value, screenshots |
 | Use when | the model is wrong after an edit | it only reproduces through real input delivery — caret placement, selection gestures, keyboard attach, autocorrect, IME |
@@ -372,12 +372,12 @@ saying what broke, how it was seen, and which tier it is at and why.
 `throw XCTSkip(...)` in a UI test after `app.launch()` does not skip: XCTest terminates the app, then
 snapshots it for failure triage, and the case FAILS with "Application … is not running". Decide
 whether a case can run before launching, or don't write it. Bazel's runner simulator also does not
-autocorrect (hardware keyboard), so keyboard-correction behaviour is observable on K1 only.
+autocorrect (hardware keyboard), so keyboard-correction behaviour is observable on Simulator A only.
 
 ## A Tier 2 "crashed" with no crash report
 
 XCTest reports any exit it did not ask for as "crashed", and a process that exits through
-`exit_with_reason` leaves no `.ips`. Read the Tier 2 simulator's own log instead (read-only; never a K-sim):
+`exit_with_reason` leaves no `.ips`. Read the Tier 2 simulator's own log instead (read-only; never a simulator):
 
 ```bash
 UDID=$(xcrun simctl list devices | grep "BAZEL_TEST_iPhone 18 Pro" | grep -oE '[0-9A-F-]{36}')

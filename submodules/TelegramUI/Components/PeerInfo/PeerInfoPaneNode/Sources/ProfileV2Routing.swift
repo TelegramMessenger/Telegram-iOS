@@ -12,11 +12,12 @@ public enum ProfileV2Killswitch {
         return appConfigurationValue(ProfileV2Killswitch.appConfigurationKey) != nil
     }
 
-    /// Whether a profile opens on the v2 screen: off by default (the user, 2026-11-17), on with Debug Settings ▸
-    /// "Profile v2" (`debugFlag`, `ExperimentalUISettings.profileV2`), and for a bot whose profile is its widget page
-    /// (`botHasProfileWidget`: the page lives in v2; the user, 2026-11-18). The killswitch still switches it off.
-    public static func opensProfileV2(debugFlag: Bool, botHasProfileWidget: Bool, appConfigurationValue: (String) -> Any?) -> Bool {
-        return (debugFlag || botHasProfileWidget) && !ProfileV2Killswitch.isActive(appConfigurationValue: appConfigurationValue)
+    /// Whether a profile opens on the v2 screen: by default (the user, 2026-12-09; it was off from 2026-11-17), unless
+    /// Debug Settings ▸ "Profile: legacy screen" keeps today's screen on this device (`debugOptOut`,
+    /// `ExperimentalUISettings.profileLegacy`); a bot whose profile is its widget page opens on v2 all the same
+    /// (`botHasProfileWidget`: the page lives there; the user, 2026-11-18). The killswitch switches it all off.
+    public static func opensProfileV2(debugOptOut: Bool, botHasProfileWidget: Bool, appConfigurationValue: (String) -> Any?) -> Bool {
+        return (!debugOptOut || botHasProfileWidget) && !ProfileV2Killswitch.isActive(appConfigurationValue: appConfigurationValue)
     }
 }
 

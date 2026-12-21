@@ -18,6 +18,9 @@ swift_library(
         "//submodules/TelegramCallsUI",
         "//submodules/Display",
         "//submodules/UndoUI",
+        "//submodules/TelegramNotices",
+        "//submodules/SimBindRules",
+        "//submodules/TelegramUI/Components/Settings/SimBindingCore",
     ],
     visibility = [
         "//visibility:public",

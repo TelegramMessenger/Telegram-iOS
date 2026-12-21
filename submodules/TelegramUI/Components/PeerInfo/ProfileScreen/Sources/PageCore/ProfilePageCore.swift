@@ -8,6 +8,7 @@ import AccountContext
 import ComponentFlow
 import CoreList
 import EdgeEffect
+import ItemListUI
 import PeerInfoPaneNode
 import ProfileModel
 import ProfileMotion
@@ -115,7 +116,18 @@ final class ProfilePageCore {
     /// title fades into the page's top colour. In the scroll view above the cards and the tabs' content, below the
     /// tab strip and the header; it moves with the scroll so it stays at the screen's top.
     let pocketView = EdgeEffectView()
+    /// The band's whole height, `pocketPinnedExtension` included.
     var pocketHeight: CGFloat = 0.0
+    /// How much further the band reaches once the tabs pin, over the tab strip (`profilePocketPinnedExtension`); until
+    /// then it rides that much above the screen's top (`profilePocketLift`), so its clear bottom is the rest band's.
+    var pocketPinnedExtension: CGFloat = 0.0
+    /// A view inside the pocket kept at the screen's top whatever the lift, at the band's whole height (the chat tabs'
+    /// wallpaper edge: it copies the wallpaper for the screen's top, so lifted with the pocket it showed it out of line
+    /// while the reveal held on a page short of the pin).
+    weak var pocketScreenFixedView: UIView?
+    /// The lift of the last pass applied or played (at the model offset; the edit switch halts the page's motion
+    /// before reading it): the switch slides the pocket from it.
+    var shownPocketLift: CGFloat = 0.0
     /// The header's colours over a standard page (`ProfileColorExtent.header`), made by the first coloured header and
     /// kept; whether it shows now (the reveal of a chat tab's wallpaper fades it with the backdrop).
     var headerColorView: ProfileHeaderColorView?
@@ -124,12 +136,21 @@ final class ProfilePageCore {
     /// bar's colour as they scroll away.
     var headerColorGradient: ProfileGradient?
     var headerColorFade: ProfileHeaderColorFade?
-    /// The pocket's colour while the header keeps its colours: the profile's top colour, opaque, over the pocket's page
-    /// colour, as much as the colours are left as the header collapses (`profileHeaderColorPresence`, in
-    /// `applyHeaderMotion`), so the bar's colour leaves with the scroll, never on a timer. In the pocket, so it moves
-    /// and fades with it.
-    let headerColorPocketView = EdgeEffectView()
-    var headerColorPocketColor: UIColor?
+    /// A header-only coloured profile's colours (on the page and in the bar) have left: whole until the header's look
+    /// switches to standard as it collapses (`ProfileHeaderColorLatch`), then gone, faded by the switch's 0.3 s as the
+    /// title's colours are, back with the switch as it comes down. Not with the scroll (the user, 2026-12-01: "Make the
+    /// colored background animate non-interactively too", reversing the earlier scroll-linked fade). Kept out of the
+    /// page's pass: a bake would hold the value under the switch's fade.
+    var headerColorHasLeft = false
+    /// Ticks while the page flies (`updateFlightFrameLink`).
+    private var flightFrameLink: SharedDisplayLinkDriver.Link?
+    /// The pocket's tint (its page colour) while a header-only profile keeps its colours: none, so the soft edge lays no
+    /// colour over the colours it comes in over, which scroll; it comes in on the switch that takes them away. The pocket's
+    /// own alpha follows the scroll, and a release's flight crossed its 20 pt in about 25 ms: a grey band came in over
+    /// the still-coloured header for the switch's 0.3 s (the user, 2026-12-01: "the edge effect color may snap").
+    var pocketTintPresence: CGFloat {
+        return self.headerColorFade != nil && !self.headerColorHasLeft ? 0.0 : 1.0
+    }
     /// The photo opens into the standard page (a standard profile's, a header-only coloured one's): the header turns
     /// to the look over it as the photo starts to open or close, in one switch with the colours' fade.
     var photoOpensIntoStandardPage = false
@@ -210,6 +231,12 @@ final class ProfilePageCore {
 
     init() {
         self.pageScroller = ProfilePageScroller(frame: CGRect())
+        // A list row's swipe options (Members' Promote, Restrict, Delete; the Saved chats' row actions; Settings v2's
+        // other accounts) make a scroll view's pan wait for them; this names the page's pan as one. It drives a tab
+        // linked to the page, whose own pan is then off: without the name a sideways swipe on such a row went to the page
+        // at its 10 pt, before the row's 25 pt. A drag that is mostly vertical fails the row's recognizer at 10 pt, so it
+        // costs the page nothing. Here, not in the scroller, whose test library has no ItemListUI.
+        self.pageScroller.engine.panGestureRecognizer.name = itemListRevealListScrollPanName
         self.backdropView = ProfileBackdropView()
         self.headerView = ProfileHeaderView()
         self.motion = ProfileMotion(reduceMotion: {
@@ -242,9 +269,6 @@ final class ProfilePageCore {
         self.pocketView.isUserInteractionEnabled = false
         self.pocketView.alpha = 0.0
         self.pageContentView.addSubview(self.pocketView)
-        self.headerColorPocketView.isUserInteractionEnabled = false
-        self.headerColorPocketView.alpha = 0.0
-        self.pocketView.addSubview(self.headerColorPocketView)
         self.wirePage()
         self.wireHeader()
     }
@@ -283,6 +307,21 @@ final class ProfilePageCore {
 
     /// The page's callbacks: the scroll's step, the drag's begin and end, the release rule, the flights baked into the
     /// header, the photo's sideways pan, the touch that re-settles a caught page, the motion clock's frames.
+    /// The host's frame while the page flies (`pageCoreFlightFrame`); nothing ticks on the main thread otherwise during a
+    /// flight, whose motion plays on the render server.
+    private func updateFlightFrameLink(isFlying: Bool) {
+        if isFlying {
+            if self.flightFrameLink == nil {
+                self.flightFrameLink = SharedDisplayLinkDriver.shared.add(framesPerSecond: .max, { [weak self] _ in
+                    self?.host?.pageCoreFlightFrame()
+                })
+            }
+        } else {
+            self.flightFrameLink?.invalidate()
+            self.flightFrameLink = nil
+        }
+    }
+
     private func wirePage() {
         self.pageScroller.onDidScroll = { [weak self] in
             self?.pageDidScroll()
@@ -300,7 +339,11 @@ final class ProfilePageCore {
             return self?.pageRelease(state) ?? .automatic
         }
         self.pageScroller.onFlightChanged = { [weak self] flight in
-            self?.pageMotion.flightChanged(flight.map { ProfilePageFlight(timeline: $0.timeline, arrivalVelocity: $0.stopArrival?.velocity) })
+            guard let self else {
+                return
+            }
+            self.pageMotion.flightChanged(flight.map { ProfilePageFlight(timeline: $0.timeline, arrivalVelocity: $0.stopArrival?.velocity) })
+            self.updateFlightFrameLink(isFlying: flight != nil)
         }
         self.pageScroller.onFlightBraked = { [weak self] braked in
             self?.pageMotion.flightBraked(ProfilePageFlight(timeline: braked.timeline, arrivalVelocity: braked.stopArrival?.velocity))

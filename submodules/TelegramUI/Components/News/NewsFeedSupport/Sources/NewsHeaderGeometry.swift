@@ -165,7 +165,7 @@ public func newsHeaderTopBandContains(y: CGFloat, geometry: NewsHeaderGeometry) 
 
 /// How visible the header's soft scroll edge (blur plus extra whitening) is. The mockup's system soft edge is absent
 /// at rest, so its search row is untouched, and near full once content has scrolled ~12 pt under the header
-/// (measured on K1). While search is active its results scroll under the field, so the edge stays on.
+/// (measured on Simulator A). While search is active its results scroll under the field, so the edge stays on.
 public func newsHeaderSoftEdgeAlpha(listOffset: CGFloat, isSearchActive: Bool) -> CGFloat {
     if isSearchActive {
         return 1.0

@@ -208,4 +208,19 @@ final class NewsHeaderRecordingTests: XCTestCase {
         }
         XCTAssertTrue(NewsRefreshModel.idleDropPose(gap: 40.0, canPull: true).isVisible, "non-vacuity: a visible pose")
     }
+
+    // A scroll to the top is followed until the rows as drawn have landed, which is after the pass's model has: Core
+    // Animation starts the pass's animations at its commit, after the pass's synchronous loads (2026-12-04).
+    func testAScrollPassIsFollowedUntilTheDrawnRowsLand() {
+        // The model is still travelling.
+        XCTAssertFalse(newsViewportFollowIsOver(modelOffset: 120.0, drawnDistanceToRest: -300.0, now: 1.0, deadline: 2.0))
+        // The model has landed, the rows are still on their way.
+        XCTAssertFalse(newsViewportFollowIsOver(modelOffset: 0.0, drawnDistanceToRest: -3.0, now: 1.0, deadline: 2.0))
+        // Both have landed.
+        XCTAssertTrue(newsViewportFollowIsOver(modelOffset: 0.0, drawnDistanceToRest: -0.3, now: 1.0, deadline: 2.0))
+        // Row 0 is not loaded: the model decides.
+        XCTAssertTrue(newsViewportFollowIsOver(modelOffset: 0.0, drawnDistanceToRest: nil, now: 1.0, deadline: 2.0))
+        // The deadline ends it whatever is left.
+        XCTAssertTrue(newsViewportFollowIsOver(modelOffset: 50.0, drawnDistanceToRest: -100.0, now: 2.1, deadline: 2.0))
+    }
 }

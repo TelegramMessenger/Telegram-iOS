@@ -333,6 +333,10 @@ public final class DisplayLinkAnimator {
 
 public final class ConstantDisplayLinkAnimator {
     private var displayLink: SharedDisplayLinkDriver.Link?
+    /// The rate the shared display link is asked for while this animator runs. The default, 60 fps, steps the animation
+    /// on every other frame of a 120 Hz iPhone screen at most (an iPad's link runs at 120 Hz for any request); an
+    /// animation that moves beside 120 Hz Core Animation ones asks for `.max` (#303).
+    public let framesPerSecond: SharedDisplayLinkDriver.FramesPerSecond
     private let update: () -> Void
     private var completed = false
     
@@ -353,7 +357,7 @@ public final class ConstantDisplayLinkAnimator {
         didSet {
             if self.isPaused != oldValue {
                 if !self.isPaused && self.displayLink == nil {
-                    let displayLink = SharedDisplayLinkDriver.shared.add { [weak self] _ in
+                    let displayLink = SharedDisplayLinkDriver.shared.add(framesPerSecond: self.framesPerSecond) { [weak self] _ in
                         self?.tick()
                     }
                     self.displayLink = displayLink
@@ -365,7 +369,8 @@ public final class ConstantDisplayLinkAnimator {
         }
     }
     
-    public init(update: @escaping () -> Void) {
+    public init(framesPerSecond: SharedDisplayLinkDriver.FramesPerSecond = .fps(60), update: @escaping () -> Void) {
+        self.framesPerSecond = framesPerSecond
         self.update = update
     }
     

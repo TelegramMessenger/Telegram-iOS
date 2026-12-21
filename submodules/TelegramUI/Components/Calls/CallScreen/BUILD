@@ -9,6 +9,16 @@ load("//build-system/bazel-utils:plist_fragment.bzl",
     "plist_fragment",
 )
 
+# The call video filter's shaders, which CallVideoFilter's host tests compile on the Mac.
+filegroup(
+    name = "CallVideoFilterMetalSources",
+    srcs = glob(
+        ["Metal/CallVideo*.metal"],
+        allow_empty = True,
+    ),
+    visibility = ["//visibility:public"],
+)
+
 filegroup(
     name = "CallScreenMetalSources",
     srcs = glob([
@@ -65,6 +75,7 @@ swift_library(
         "//submodules/ComponentFlow",
         "//submodules/SSignalKit/SwiftSignalKit",
         "//submodules/TelegramUI/Components/AnimatedTextComponent",
+        "//submodules/TelegramUI/Components/Calls/CallVideoFilter",
         "//submodules/Components/MultilineTextComponent",
         "//submodules/AppBundle",
         "//submodules/UIKitRuntimeUtils",

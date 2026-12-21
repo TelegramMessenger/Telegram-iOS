@@ -7,7 +7,7 @@ import LegacyComponents
 import LocalAuthentication
 import TelegramPresentationData
 import TelegramUIPreferences
-import ItemListUI
+import FormScreen
 import PresentationDataUtils
 import AccountContext
 import LocalAuth
@@ -40,22 +40,14 @@ private enum PasscodeOptionsSection: Int32 {
     case wallet
 }
 
-public enum PasscodeOptionsEntryTag: ItemListItemTag, Equatable {
+public enum PasscodeOptionsEntryTag: Hashable {
     case togglePasscode
     case changePasscode
     case autolock
     case touchId
-   
-    public func isEqual(to other: ItemListItemTag) -> Bool {
-        if let other = other as? PasscodeOptionsEntryTag, self == other {
-            return true
-        } else {
-            return false
-        }
-    }
 }
 
-private enum PasscodeOptionsEntry: ItemListNodeEntry {
+private enum PasscodeOptionsEntry: Comparable {
     case togglePasscode(PresentationTheme, String, Bool)
     case changePasscode(PresentationTheme, String)
     case settingInfo(PresentationTheme, String)
@@ -68,7 +60,7 @@ private enum PasscodeOptionsEntry: ItemListNodeEntry {
     case autoLock(PresentationTheme, String, String)
     case touchId(PresentationTheme, String, Bool)
     
-    var section: ItemListSectionId {
+    var section: Int32 {
         switch self {
             case .togglePasscode, .changePasscode, .settingInfo:
                 return PasscodeOptionsSection.setting.rawValue
@@ -152,40 +144,39 @@ private enum PasscodeOptionsEntry: ItemListNodeEntry {
         return lhs.stableId < rhs.stableId
     }
     
-    func item(presentationData: ItemListPresentationData, arguments: Any) -> ListViewItem {
-        let arguments = arguments as! PasscodeOptionsControllerArguments
+    func formElement(arguments: PasscodeOptionsControllerArguments) -> FormElement {
         switch self {
             case let .telegramHeader(_, text), let .walletHeader(_, text):
-                return ItemListSectionHeaderItem(presentationData: presentationData, text: text, sectionId: self.section)
+                return .header(text)
             case let .walletInfo(_, text):
-                return ItemListTextItem(presentationData: presentationData, text: .plain(text), sectionId: self.section)
+                return .footer(.plain(text))
             case let .walletPasscode(_, title, value, enabled):
-                return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: title, value: value, enableInteractiveChanges: false, enabled: enabled, sectionId: self.section, style: .blocks, updated: { value in
+                // Asks first (ItemList's `enableInteractiveChanges: false`): the change goes through authentication.
+                return .row(FormRow(id: AnyHashable(self.stableId), tag: nil, kind: .toggle(FormToggle(title: title, isOn: value, isEnabled: enabled, mode: .asksFirst, updated: { value in
                     arguments.changeWalletProtection(false, value)
-                })
+                }))))
             case let .walletBiometrics(_, title, value, enabled):
-                return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: title, value: value, enableInteractiveChanges: false, enabled: enabled, sectionId: self.section, style: .blocks, updated: { value in
+                return .row(FormRow(id: AnyHashable(self.stableId), tag: nil, kind: .toggle(FormToggle(title: title, isOn: value, isEnabled: enabled, mode: .asksFirst, updated: { value in
                     arguments.changeWalletProtection(true, value)
-                })
-
+                }))))
             case let .togglePasscode(_, title, _):
-                return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: title, kind: .generic, alignment: .natural, sectionId: self.section, style: .blocks, action: {
+                return .row(FormRow(id: AnyHashable(self.stableId), tag: PasscodeOptionsEntryTag.togglePasscode, kind: .action(FormAction(title: title, style: .generic, action: {
                     arguments.turnPasscodeOff()
-                }, tag: PasscodeOptionsEntryTag.togglePasscode)
+                }))))
             case let .changePasscode(_, title):
-                return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: title, kind: .generic, alignment: .natural, sectionId: self.section, style: .blocks, action: {
+                return .row(FormRow(id: AnyHashable(self.stableId), tag: PasscodeOptionsEntryTag.changePasscode, kind: .action(FormAction(title: title, style: .generic, action: {
                     arguments.changePasscode()
-                }, tag: PasscodeOptionsEntryTag.changePasscode)
+                }))))
             case let .settingInfo(_, text):
-                return ItemListTextItem(presentationData: presentationData, text: .plain(text), sectionId: self.section)
+                return .footer(.plain(text))
             case let .autoLock(_, title, value):
-                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: title, label: value, sectionId: self.section, style: .blocks, action: {
+                return .row(FormRow(id: AnyHashable(self.stableId), tag: PasscodeOptionsEntryTag.autolock, kind: .disclosure(FormDisclosure(title: title, value: value, icon: nil, titleIcon: nil, action: {
                     arguments.changePasscodeTimeout()
-                }, tag: PasscodeOptionsEntryTag.autolock)
+                }))))
             case let .touchId(_, title, value):
-                return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: title, value: value, sectionId: self.section, style: .blocks, updated: { value in
+                return .row(FormRow(id: AnyHashable(self.stableId), tag: PasscodeOptionsEntryTag.touchId, kind: .toggle(FormToggle(title: title, isOn: value, isEnabled: true, updated: { value in
                     arguments.changeTouchId(value)
-                }, tag: PasscodeOptionsEntryTag.touchId)
+                }))))
         }
     }
 }
@@ -198,7 +189,7 @@ private struct PasscodeOptionsControllerState: Equatable {
     var faceID = false
 }
 
-private final class PasscodeOptionsListController: ItemListController {
+private final class PasscodeOptionsFormScreen: FormScreen {
     var sessionState: PasscodeSettingsSessionState?
 
     override func viewWillLeaveNavigation() {
@@ -315,7 +306,8 @@ public func passcodeOptionsController(context: AccountContext, focusOnItemTag: P
     var presentInGlobalOverlayImpl: ((ViewController) -> Void)?
     var pushControllerImpl: ((ViewController) -> Void)?
     var popControllerImpl: (() -> Void)?
-    var findAutolockReferenceNode: (() -> ItemListDisclosureItemNode?)?
+    var findAutolockReferenceView: (() -> UIView?)?
+    var setAutolockHasContextMenu: ((Bool) -> Void)?
     var currentAutolockTimeout: Int32?
     
     let actionsDisposable = DisposableSet()
@@ -659,18 +651,18 @@ public func passcodeOptionsController(context: AccountContext, focusOnItemTag: P
             }, accessibilityIsSelected: currentAutolockTimeout == t)))
         }
         
-        guard let sourceNode = findAutolockReferenceNode?() else {
+        guard let sourceView = findAutolockReferenceView?() else {
             return
         }
         let contextController = makeContextController(
             presentationData: presentationData,
-            source: .reference(PasscodeOptionsContextReferenceContentSource(sourceView: sourceNode.labelNode.view)),
+            source: .reference(PasscodeOptionsContextReferenceContentSource(sourceView: sourceView)),
             items: .single(ContextController.Items(content: .list(items))),
             gesture: nil
         )
-        sourceNode.updateHasContextMenu(hasContextMenu: true)
-        contextController.dismissed = { [weak sourceNode] in
-            sourceNode?.updateHasContextMenu(hasContextMenu: false)
+        setAutolockHasContextMenu?(true)
+        contextController.dismissed = {
+            setAutolockHasContextMenu?(false)
         }
         presentInGlobalOverlayImpl?(contextController)
     }, changeTouchId: { [passcodeOptionsDataPromise] value in
@@ -687,20 +679,25 @@ public func passcodeOptionsController(context: AccountContext, focusOnItemTag: P
     
     let signal = combineLatest(context.sharedContext.presentationData, statePromise.get(), passcodeOptionsDataPromise.get()) |> deliverOnMainQueue
     |> filter { _, state, _ in state.protectionLoaded }
-    |> map { presentationData, state, passcodeOptionsData -> (ItemListControllerState, (ItemListNodeState, Any)) in
+    |> map { presentationData, state, passcodeOptionsData -> FormScreenContent in
         currentAutolockTimeout = passcodeOptionsData.presentationSettings.autolockTimeout
 
-        let controllerState = ItemListControllerState(presentationData: ItemListPresentationData(presentationData), title: .text(presentationData.strings.PasscodeSettings_Title), leftNavigationButton: nil, rightNavigationButton: nil, backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back), animateChanges: false)
-        let listState = ItemListNodeState(presentationData: ItemListPresentationData(presentationData), entries: passcodeOptionsControllerEntries(context: context, presentationData: presentationData, state: state, passcodeOptionsData: passcodeOptionsData), style: .blocks, ensureVisibleItemTag: focusOnItemTag, emptyStateItem: nil, animateChanges: true)
-        
-        return (controllerState, (listState, arguments))
+        let entries = passcodeOptionsControllerEntries(context: context, presentationData: presentationData, state: state, passcodeOptionsData: passcodeOptionsData)
+        return FormScreenContent(
+            presentationData: presentationData,
+            title: presentationData.strings.PasscodeSettings_Title,
+            backTitle: presentationData.strings.Common_Back,
+            rightButton: nil,
+            animateChanges: true,
+            sections: formSections(entries, section: { AnyHashable($0.section) }, element: { $0.formElement(arguments: arguments) })
+        )
     } |> afterDisposed {
         actionsDisposable.dispose()
         sessionState.close()
         activeBiometricContext?.invalidate()
     }
     
-    let controller = PasscodeOptionsListController(context: context, state: signal)
+    let controller = PasscodeOptionsFormScreen(context: context, content: signal, focusTag: focusOnItemTag)
     controller.sessionState = sessionState
     isControllerAvailable = { [weak controller] in
         guard let controller, let navigation = controller.navigationController as? NavigationController else { return false }
@@ -739,22 +736,11 @@ public func passcodeOptionsController(context: AccountContext, focusOnItemTag: P
     popControllerImpl = { [weak controller] in
         let _ = (controller?.navigationController as? NavigationController)?.popViewController(animated: true)
     }
-    findAutolockReferenceNode = { [weak controller] in
-        return controller?.itemNode(forTag: PasscodeOptionsEntryTag.autolock) as? ItemListDisclosureItemNode
+    findAutolockReferenceView = { [weak controller] in
+        return controller?.rowValueView(tag: PasscodeOptionsEntryTag.autolock)
     }
-    
-    if let focusOnItemTag {
-        var didFocusOnItem = false
-        controller.afterTransactionCompleted = { [weak controller] in
-            if !didFocusOnItem, let controller {
-                controller.forEachItemNode { itemNode in
-                    if let itemNode = itemNode as? ItemListItemNode, let tag = itemNode.tag, tag.isEqual(to: focusOnItemTag) {
-                        didFocusOnItem = true
-                        itemNode.displayHighlight()
-                    }
-                }
-            }
-        }
+    setAutolockHasContextMenu = { [weak controller] hasContextMenu in
+        controller?.setRowHasContextMenu(tag: PasscodeOptionsEntryTag.autolock, hasContextMenu)
     }
     
     refreshProtection(false)

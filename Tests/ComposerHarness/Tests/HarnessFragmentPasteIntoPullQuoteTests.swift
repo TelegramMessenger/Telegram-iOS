@@ -17,7 +17,7 @@ import ChatInputTextNode
 /// inside a code block or a block quote; a pull quote was left to the general path, which splices
 /// structure at the top level. `HarnessFragmentPasteIntoContainerTests` covers the other two.
 ///
-/// **How it was seen.** K1, 2026-09-23, ninth roam, during the sweep of the eighth wave (recorded
+/// **How it was seen.** Simulator A, 2026-09-23, ninth roam, during the sweep of the eighth wave (recorded
 /// there as the documented limit); reproduced here first.
 ///
 /// **Tier 1**: `copy(_:)` and `paste(_:)` on the engine view are what the edit menu calls; the

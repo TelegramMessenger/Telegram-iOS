@@ -8,6 +8,7 @@ import ComponentFlow
 import AccountContext
 import AlertComponent
 import AlertInputFieldComponent
+import SimBindingCore
 
 // Debug Settings ▸ SIM Plan Check: asks iOS whether this iPhone has an active cellular plan for a phone number, the
 // check India's SIM binding needs (`CTCellularPlanStatus`'s phone-number API, iOS 27+).
@@ -28,24 +29,6 @@ private struct SimPlanStatusCheckReport {
     var text: String {
         return ([self.verdict, ""] + self.details).joined(separator: "\n")
     }
-}
-
-// Country code's first digits and the last two: enough to tell numbers apart in a report or log, not to read one.
-private func maskedPhoneNumber(_ number: String) -> String {
-    let digits = Array(number.filter(\.isNumber))
-    guard digits.count > 4 else {
-        return "+" + String(repeating: "•", count: digits.count)
-    }
-    return "+" + String(digits.prefix(2)) + String(repeating: "•", count: digits.count - 4) + String(digits.suffix(2))
-}
-
-// "+", then digits only; nil unless it is a plausible E.164 number.
-private func normalizedPhoneNumber(_ value: String) -> String? {
-    let digits = value.filter(\.isNumber)
-    guard (8 ... 15).contains(digits.count) else {
-        return nil
-    }
-    return "+" + digits
 }
 
 private func deviceModelIdentifier() -> String {
@@ -104,7 +87,7 @@ private func runSimPlanStatusCheck(phoneNumber: String) async -> SimPlanStatusCh
 
     var start = clock.now
     do {
-        let value = try await CTCellularPlanStatus.authorizationStatus(forPhoneNumber: phoneNumber)
+        let value = try await SimPlanStatus.authorizationStatus(phoneNumber: phoneNumber)
         authorization = value
         steps.append("Status: \(authorizationName(value)) (\(milliseconds(since: start)) ms)")
     } catch let error {
@@ -115,7 +98,7 @@ private func runSimPlanStatusCheck(phoneNumber: String) async -> SimPlanStatusCh
     if authorization == .notAuthorized {
         start = clock.now
         do {
-            let value = try await CTCellularPlanStatus.requestAuthorization(forPhoneNumber: phoneNumber)
+            let value = try await SimPlanStatus.requestAuthorization(phoneNumber: phoneNumber)
             authorization = value
             steps.append("Request: \(authorizationName(value)) (\(milliseconds(since: start)) ms)")
         } catch let error {
@@ -128,7 +111,7 @@ private func runSimPlanStatusCheck(phoneNumber: String) async -> SimPlanStatusCh
     if authorization == .authorized {
         start = clock.now
         do {
-            let value = try await CTCellularPlanStatus.hint(forPhoneNumber: phoneNumber)
+            let value = try await SimPlanStatus.hint(phoneNumber: phoneNumber)
             hint = value
             let availability = value.0 == .available ? "available" : "unavailable"
             let confidence = value.1 == .high ? "high" : "low"
@@ -167,7 +150,7 @@ private func runSimPlanStatusCheck(phoneNumber: String) async -> SimPlanStatusCh
     }
 
     let details = [
-        "Number: \(maskedPhoneNumber(phoneNumber))"
+        "Number: \(SimPlanStatus.maskedPhoneNumber(phoneNumber))"
     ] + steps + [
         "Lines: \(cellularLinesDescription())",
         "Device: \(deviceModelIdentifier()), iOS \(UIDevice.current.systemVersion)",
@@ -241,7 +224,7 @@ private func presentSimPlanOtherNumberInput(context: AccountContext, present: @e
         ]
     )
     applyImpl = { [weak controller] in
-        guard let phoneNumber = normalizedPhoneNumber(inputState.value) else {
+        guard let phoneNumber = SimPlanStatus.normalizedPhoneNumber(inputState.value) else {
             inputState.animateError()
             return
         }
@@ -264,7 +247,7 @@ func presentSimPlanStatusCheck(context: AccountContext, present: @escaping (View
     |> deliverOnMainQueue).start(next: { peer in
         var accountNumber: String?
         if case let .user(user) = peer, let phone = user.phone {
-            accountNumber = normalizedPhoneNumber(phone)
+            accountNumber = SimPlanStatus.normalizedPhoneNumber(phone)
         }
 
         var actions: [AlertScreen.Action] = []

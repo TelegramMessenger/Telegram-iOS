@@ -11,6 +11,7 @@ import TelegramPresentationData
 import PeerListItemComponent
 import ContextUI
 import CallScreen
+import CallVideoFilter
 
 final class VideoChatParticipantsComponent: Component {
     struct Layout: Equatable {
@@ -151,7 +152,7 @@ final class VideoChatParticipantsComponent: Component {
     let expandedInsets: UIEdgeInsets
     let safeInsets: UIEdgeInsets
     let interfaceOrientation: UIInterfaceOrientation
-    let enableVideoSharpening: Bool
+    let videoFilter: CallVideoFilterSettings
     let openParticipantContextMenu: (EnginePeer.Id, ContextExtractedContentContainingView, ContextGesture?) -> Void
     let openInvitedParticipantContextMenu: (EnginePeer.Id, ContextExtractedContentContainingView, ContextGesture?) -> Void
     let updateMainParticipant: (VideoParticipantKey?, Bool?) -> Void
@@ -173,7 +174,7 @@ final class VideoChatParticipantsComponent: Component {
         expandedInsets: UIEdgeInsets,
         safeInsets: UIEdgeInsets,
         interfaceOrientation: UIInterfaceOrientation,
-        enableVideoSharpening: Bool,
+        videoFilter: CallVideoFilterSettings,
         openParticipantContextMenu: @escaping (EnginePeer.Id, ContextExtractedContentContainingView, ContextGesture?) -> Void,
         openInvitedParticipantContextMenu: @escaping (EnginePeer.Id, ContextExtractedContentContainingView, ContextGesture?) -> Void,
         updateMainParticipant: @escaping (VideoParticipantKey?, Bool?) -> Void,
@@ -194,7 +195,7 @@ final class VideoChatParticipantsComponent: Component {
         self.expandedInsets = expandedInsets
         self.safeInsets = safeInsets
         self.interfaceOrientation = interfaceOrientation
-        self.enableVideoSharpening = enableVideoSharpening
+        self.videoFilter = videoFilter
         self.openParticipantContextMenu = openParticipantContextMenu
         self.openInvitedParticipantContextMenu = openInvitedParticipantContextMenu
         self.updateMainParticipant = updateMainParticipant
@@ -241,7 +242,7 @@ final class VideoChatParticipantsComponent: Component {
         if lhs.interfaceOrientation != rhs.interfaceOrientation {
             return false
         }
-        if lhs.enableVideoSharpening != rhs.enableVideoSharpening {
+        if lhs.videoFilter != rhs.videoFilter {
             return false
         }
         return true
@@ -1124,7 +1125,7 @@ final class VideoChatParticipantsComponent: Component {
                         contentInsets: itemContentInsets,
                         controlInsets: itemControlInsets,
                         interfaceOrientation: component.interfaceOrientation,
-                        enableVideoSharpening: component.enableVideoSharpening,
+                        videoFilter: component.videoFilter,
                         action: { [weak self] in
                             guard let self, let component = self.component else {
                                 return
@@ -1278,25 +1279,35 @@ final class VideoChatParticipantsComponent: Component {
                         let participant = self.listParticipants[i]
                         participantItemId = participant.id
                         
+                        var isSpeaking = false
+                        if let participantPeer = participant.peer {
+                            isSpeaking = videoChatParticipantListIsSpeaking(muteState: participant.muteState, isSpeaking: component.speakingParticipants.contains(participantPeer.id))
+                        }
+                        
                         let subtitle: PeerListItemComponent.Subtitle
-                        if participant.id == .peer(component.call.accountContext.account.peerId) {
+                        switch videoChatParticipantListStatus(
+                            isMyPeer: participant.id == .peer(component.call.accountContext.account.peerId),
+                            muteState: participant.muteState,
+                            isSpeaking: isSpeaking,
+                            volume: participant.volume,
+                            about: participant.about
+                        ) {
+                        case .you:
                             subtitle = PeerListItemComponent.Subtitle(text: component.strings.VoiceChat_You, color: .accent)
-                        } else if let participantPeer = participant.peer, component.speakingParticipants.contains(participantPeer.id) {
-                            if let volume = participant.volume, volume / 100 != 100 {
-                                subtitle = PeerListItemComponent.Subtitle(text: component.strings.VoiceChat_StatusSpeakingVolume("\(volume / 100)%").string, color: .constructive)
+                        case .mutedForYou:
+                            subtitle = PeerListItemComponent.Subtitle(text: component.strings.VoiceChat_StatusMutedForYou, color: .destructive)
+                        case let .speaking(volumePercent):
+                            if let volumePercent {
+                                subtitle = PeerListItemComponent.Subtitle(text: component.strings.VoiceChat_StatusSpeakingVolume("\(volumePercent)%").string, color: .constructive)
                             } else {
                                 subtitle = PeerListItemComponent.Subtitle(text: component.strings.VoiceChat_StatusSpeaking, color: .constructive)
                             }
-                        } else if let about = participant.about, !about.isEmpty {
+                        case let .about(about):
                             subtitle = PeerListItemComponent.Subtitle(text: about, color: .neutral)
-                        } else {
+                        case .listening:
                             subtitle = PeerListItemComponent.Subtitle(text: component.strings.VoiceChat_StatusListening, color: .neutral)
                         }
                         
-                        var isSpeaking = false
-                        if let participantPeer = participant.peer {
-                            isSpeaking = component.speakingParticipants.contains(participantPeer.id)
-                        }
                         let rightAccessoryComponent: AnyComponent<Empty> = AnyComponent(VideoChatParticipantStatusComponent(
                             muteState: participant.muteState,
                             hasRaiseHand: participant.hasRaiseHand,
@@ -1550,6 +1561,7 @@ final class VideoChatParticipantsComponent: Component {
                         },
                         speakingParticipants: component.speakingParticipants,
                         interfaceOrientation: component.interfaceOrientation,
+                        videoFilter: component.videoFilter,
                         updateSelectedParticipant: { [weak self] key in
                             guard let self, let component = self.component else {
                                 return

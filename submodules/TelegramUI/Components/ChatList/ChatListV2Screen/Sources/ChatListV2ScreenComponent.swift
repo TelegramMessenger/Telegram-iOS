@@ -753,6 +753,7 @@ final class ChatListV2ScreenComponent: Component {
                 }
             }
             (self.environment?.controller() as? ChatListV2Screen)?.dismissAllUndoControllers()
+            self.page?.closeRevealedOptions()
             self.pendingSwitchId = nil
             self.pendingSwitchDisposable.set(nil)
             guard let data = component.shared.pageData(for: id) else {
@@ -899,9 +900,12 @@ final class ChatListV2ScreenComponent: Component {
                 inlinePage.update(size: frame.size, insets: UIEdgeInsets(top: headerHeight, left: 0.0, bottom: environment.safeInsets.bottom, right: environment.safeInsets.right), transition: .immediate)
                 if self.inlineSeparator.superlayer !== inlinePage.layer {
                     inlinePage.layer.addSublayer(self.inlineSeparator)
+                    // Above what the page adds later: a lifted row while a pinned topic is reordered covered it.
+                    self.inlineSeparator.zPosition = 1.0
                 }
                 self.inlineSeparator.backgroundColor = environment.theme.rootController.navigationBar.separatorColor.cgColor
-                self.inlineSeparator.frame = CGRect(origin: CGPoint(x: -UIScreenPixel, y: 0.0), size: CGSize(width: UIScreenPixel, height: frame.height))
+                // Inside the page's bounds: a page clips to them (#369), and at x -1 px the line was cut away.
+                self.inlineSeparator.frame = CGRect(origin: CGPoint(x: 0.0, y: 0.0), size: CGSize(width: UIScreenPixel, height: frame.height))
                 if case let .forum(peerId) = inlinePage.data.interactionHost.location {
                     highlighted = ChatListHighlightedLocation(location: .peer(id: peerId), progress: self.inlineFraction)
                 }
@@ -1069,6 +1073,7 @@ final class ChatListV2ScreenComponent: Component {
             switch recognizer.state {
             case .began:
                 screen.dismissAllUndoControllers()
+                self.page?.closeRevealedOptions()
                 self.pagerFractionOffset = 0.0
                 let presentedFraction = self.page?.layer.presentation().flatMap { $0.frame.minX / size.width } ?? 0.0
                 if canOpenStoryCamera, !hasLiveStream, self.pagerFraction.isZero, abs(presentedFraction) <= 0.001 {
@@ -1436,8 +1441,10 @@ final class ChatListV2ScreenComponent: Component {
             }
         }
 
+        /// The tapped row's highlight fades on the current page and on the inline forum's (CLCN:2411-2414).
         func clearRowHighlight() {
             self.page?.selectionRecognizer.clearHighlight(animated: true)
+            self.inlinePage?.selectionRecognizer.clearHighlight(animated: true)
         }
 
         /// The status bar tap and the tab's re-tap: the stories strip back to its start, the list to its top.
@@ -1452,8 +1459,11 @@ final class ChatListV2ScreenComponent: Component {
             }
         }
 
+        /// The offset the tab's re-tap reads: the open forum's topic list while one is open, as the old screen reads
+        /// its inline stack, so a forum opened from far down the chat list closes once its topics are at the top
+        /// (#323).
         var currentOffset: ChatListV2ScrollOffset? {
-            return self.page?.listView.offset
+            return (self.inlinePage ?? self.page)?.listView.offset
         }
 
         /// The overscroll's actions while a finger pulls (CLCN:2353-2472): pulled past the strip's second stage, the focused

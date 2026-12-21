@@ -238,6 +238,20 @@ public struct ChatInputDictationLanguages: Equatable {
         return ChatInputDictationLanguages.transcribedLanguages(catalog: ChatInputDictationModels.catalog)
     }
 
+    /// The user's languages where group call captions start someone they know nothing of
+    /// (`CallCaptionsEngine.Configuration.startLanguages`; Android's call route, `DictationLanguages.collect`): their last
+    /// dictation language, the keyboards' (with Telegram's, `dictationKeyboards`), the system's; as labels, each once.
+    public static func callCaptionStartLanguages(lastDictationLanguage: String?, keyboards: [String], systemLanguage: String?) -> [String] {
+        var result: [String] = []
+        for identifier in [lastDictationLanguage].compactMap({ $0 }) + keyboards + [systemLanguage].compactMap({ $0 }) where ChatInputDictationLanguages.isLanguage(identifier) {
+            let label = DictationLanguageLabel.label(forIdentifier: identifier)
+            if !result.contains(label) {
+                result.append(label)
+            }
+        }
+        return result
+    }
+
     /// A dictation's candidates as the speech settings say: with Auto-Detect off, the enabled languages (the remembered
     /// one first when it is checked); otherwise `candidates(...)`, the keyboards', with the remembered language beside.
     public static func dictationCandidates(remembered: String?, currentKeyboard: String?, keyboardIsUp: Bool, keyboards: [String]) -> ChatInputDictationLanguages {

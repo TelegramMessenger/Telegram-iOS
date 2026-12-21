@@ -353,7 +353,30 @@ public final class OngoingGroupCallContext {
         /// is: Debug Settings ▸ "Group calls: screen share as camera", reference engine only.
         case genericInAppScreenCapture
     }
-    
+
+    /// How an in-app screen share allowed to send AV1 (`allowAv1ScreencastSending`) sends it (tgcalls
+    /// `GroupAv1ScreencastLayers`, "AV1 in group calls" in its guide).
+    public enum Av1ScreencastLayers {
+        /// One layer, AV1 as the share's codec: a viewer without AV1 sees nothing.
+        case single
+        /// Two layers: the 240p one in H264, the top one in AV1 (WebRTC's mixed-codec simulcast).
+        case top
+        /// Both of two layers in AV1, WebRTC's AV1 simulcast (the engine's default).
+        case every
+    }
+
+    /// How incoming video frames are scheduled for display, the debug smooth screen share's (tgcalls
+    /// `GroupVideoJitterTiming`, `group/SteadyVideoJitterTiming.h`). The reference engine only; every incoming video of
+    /// the call, cameras included.
+    public enum VideoJitterTiming {
+        /// WebRTC's own timing.
+        case webrtc
+        /// WebRTC's timing, with the steady model's report (`SteadyVideoTiming #N …`) in the call log every 5 s.
+        case measure
+        /// The steady model: a video's render schedule holds still while its delays stay inside 300 ms.
+        case steady
+    }
+
     public struct NetworkState: Equatable {
         public var isConnected: Bool
         public var isTransitioningFromBroadcastToRtc: Bool
@@ -413,14 +436,18 @@ public final class OngoingGroupCallContext {
         public var ssrcGroups: [SsrcGroup]
         public var minQuality: Quality
         public var maxQuality: Quality
+        /// The least time this channel's frames wait between arriving and being shown, in ms (WebRTC's minimum playout
+        /// delay); 0: WebRTC's own delay. A viewer's smooth screen share asks 300 for a screen share's channel.
+        public var minPlayoutDelayMs: Int32
 
-        public init(audioSsrc: UInt32, peerId: Int64, endpointId: String, ssrcGroups: [SsrcGroup], minQuality: Quality, maxQuality: Quality) {
+        public init(audioSsrc: UInt32, peerId: Int64, endpointId: String, ssrcGroups: [SsrcGroup], minQuality: Quality, maxQuality: Quality, minPlayoutDelayMs: Int32 = 0) {
             self.audioSsrc = audioSsrc
             self.peerId = peerId
             self.endpointId = endpointId
             self.ssrcGroups = ssrcGroups
             self.minQuality = minQuality
             self.maxQuality = maxQuality
+            self.minPlayoutDelayMs = minPlayoutDelayMs
         }
     }
 
@@ -581,6 +608,9 @@ public final class OngoingGroupCallContext {
         public let deviceRelativeOrientation: OngoingCallVideoOrientation?
         public let mirrorHorizontally: Bool
         public let mirrorVertically: Bool
+        /// The frame's RTP timestamp (90 kHz, the sender's stamp); 0 when it has none (a local preview, the broadcast
+        /// player's frames).
+        public let rtpTimestamp: UInt32
 
         public init(frameData: CallVideoFrameData) {
             if let nativeBuffer = frameData.buffer as? CallVideoFrameNativePixelBuffer {
@@ -609,6 +639,7 @@ public final class OngoingGroupCallContext {
             }
             self.mirrorHorizontally = frameData.mirrorHorizontally
             self.mirrorVertically = frameData.mirrorVertically
+            self.rtpTimestamp = frameData.rtpTimestamp
         }
 
         // A frame decoded by the broadcast player through VideoToolbox (BroadcastMediaC.h); `rotation` is the part
@@ -628,6 +659,7 @@ public final class OngoingGroupCallContext {
             self.deviceRelativeOrientation = nil
             self.mirrorHorizontally = false
             self.mirrorVertically = false
+            self.rtpTimestamp = 0
         }
 
         // A frame the broadcast player decoded in software (BroadcastMediaC.h); the planes are owned by the frame.
@@ -639,6 +671,7 @@ public final class OngoingGroupCallContext {
             self.deviceRelativeOrientation = nil
             self.mirrorHorizontally = false
             self.mirrorVertically = false
+            self.rtpTimestamp = 0
         }
     }
 
@@ -724,6 +757,8 @@ public final class OngoingGroupCallContext {
             sharedAudioDevice: OngoingCallContext.AudioDevice?,
             encryptionContext: OngoingGroupCallEncryptionContext?,
             allowAv1ScreencastSending: Bool,
+            av1ScreencastLayers: Av1ScreencastLayers,
+            videoJitterTiming: VideoJitterTiming,
             broadcastPlayer: Bool
         ) {
             self.queue = queue
@@ -834,7 +869,27 @@ public final class OngoingGroupCallContext {
                     }
                 },
                 useReferenceImpl: useReferenceImpl,
-                allowAv1ScreencastSending: allowAv1ScreencastSending
+                allowAv1ScreencastSending: allowAv1ScreencastSending,
+                av1ScreencastLayers: {
+                    switch av1ScreencastLayers {
+                    case .single:
+                        return .single
+                    case .top:
+                        return .top
+                    case .every:
+                        return .every
+                    }
+                }(),
+                videoJitterTiming: {
+                    switch videoJitterTiming {
+                    case .webrtc:
+                        return .webRtc
+                    case .measure:
+                        return .measure
+                    case .steady:
+                        return .steady
+                    }
+                }()
             )
 #else
             self.context = GroupCallThreadLocalContext(
@@ -1089,7 +1144,7 @@ public final class OngoingGroupCallContext {
                     case .full:
                         mappedMaxQuality = .full
                     }
-                    return OngoingGroupCallRequestedVideoChannel(
+                    let requested = OngoingGroupCallRequestedVideoChannel(
                         audioSsrc: channel.audioSsrc,
                         userId: channel.peerId,
                         endpointId: channel.endpointId,
@@ -1101,6 +1156,10 @@ public final class OngoingGroupCallContext {
                         minQuality: mappedMinQuality,
                         maxQuality: mappedMaxQuality
                     )
+#if os(iOS)
+                    requested.minPlayoutDelayMs = channel.minPlayoutDelayMs
+#endif
+                    return requested
                 })
 #if os(iOS)
                 self.broadcastSession?.setRequestedVideoChannels(channels.map { channel in
@@ -1221,6 +1280,28 @@ public final class OngoingGroupCallContext {
             self.isMuted.set(isMuted)
             self.context.setIsMuted(isMuted)
         }
+
+        // Live captions: iOS's context only (Telegram-Mac's has a caption sink of its own).
+        #if os(iOS)
+        func setCaptionAudioEnabled(_ enabled: Bool) {
+            self.context.setCaptionAudioEnabled(enabled)
+        }
+
+        func takeCaptionAudio() -> [UInt32: [Float]] {
+            var result: [UInt32: [Float]] = [:]
+            for (key, data) in self.context.takeCaptionAudio() {
+                let count = data.count / MemoryLayout<Float>.size
+                result[key.uint32Value] = data.withUnsafeBytes { buffer in
+                    return Array(buffer.bindMemory(to: Float.self).prefix(count))
+                }
+            }
+            return result
+        }
+
+        func captionAudioStatistics() -> String? {
+            return self.context.captionAudioStatistics()
+        }
+        #endif
 
         func setIsNoiseSuppressionEnabled(_ isNoiseSuppressionEnabled: Bool) {
             self.isNoiseSuppressionEnabled.set(isNoiseSuppressionEnabled)
@@ -1473,10 +1554,10 @@ public final class OngoingGroupCallContext {
         }
     }
     
-    public init(inputDeviceId: String = "", outputDeviceId: String = "", audioSessionActive: Signal<Bool, NoError>, video: OngoingCallVideoCapturer?, requestMediaChannelDescriptions: @escaping (Set<UInt32>, @escaping ([MediaChannelDescription]) -> Void) -> Disposable, rejoinNeeded: @escaping () -> Void, outgoingAudioBitrateKbit: Int32?, videoContentType: VideoContentType, enableNoiseSuppression: Bool, disableAudioInput: Bool, enableSystemMute: Bool, useReferenceImpl: Bool, prioritizeVP8: Bool, logPath: String, onMutedSpeechActivityDetected: @escaping (Bool) -> Void, isConference: Bool, audioIsActiveByDefault: Bool, isStream: Bool, sharedAudioDevice: OngoingCallContext.AudioDevice?, encryptionContext: OngoingGroupCallEncryptionContext?, allowAv1ScreencastSending: Bool = false, broadcastPlayer: Bool = false, dredFixedPacketLossPercent: Int32 = 0, dredReceiveEnabled: Bool = false, opusDnnWeights: Data? = nil) {
+    public init(inputDeviceId: String = "", outputDeviceId: String = "", audioSessionActive: Signal<Bool, NoError>, video: OngoingCallVideoCapturer?, requestMediaChannelDescriptions: @escaping (Set<UInt32>, @escaping ([MediaChannelDescription]) -> Void) -> Disposable, rejoinNeeded: @escaping () -> Void, outgoingAudioBitrateKbit: Int32?, videoContentType: VideoContentType, enableNoiseSuppression: Bool, disableAudioInput: Bool, enableSystemMute: Bool, useReferenceImpl: Bool, prioritizeVP8: Bool, logPath: String, onMutedSpeechActivityDetected: @escaping (Bool) -> Void, isConference: Bool, audioIsActiveByDefault: Bool, isStream: Bool, sharedAudioDevice: OngoingCallContext.AudioDevice?, encryptionContext: OngoingGroupCallEncryptionContext?, allowAv1ScreencastSending: Bool = false, av1ScreencastLayers: Av1ScreencastLayers = .every, videoJitterTiming: VideoJitterTiming = .webrtc, broadcastPlayer: Bool = false, dredFixedPacketLossPercent: Int32 = 0, dredReceiveEnabled: Bool = false, opusDnnWeights: Data? = nil) {
         let queue = self.queue
         self.impl = QueueLocalObject(queue: queue, generate: {
-            return Impl(queue: queue, inputDeviceId: inputDeviceId, outputDeviceId: outputDeviceId, audioSessionActive: audioSessionActive, video: video, requestMediaChannelDescriptions: requestMediaChannelDescriptions, rejoinNeeded: rejoinNeeded, outgoingAudioBitrateKbit: outgoingAudioBitrateKbit, dredFixedPacketLossPercent: dredFixedPacketLossPercent, dredReceiveEnabled: dredReceiveEnabled, opusDnnWeights: opusDnnWeights, videoContentType: videoContentType, enableNoiseSuppression: enableNoiseSuppression, disableAudioInput: disableAudioInput, enableSystemMute: enableSystemMute, useReferenceImpl: useReferenceImpl, prioritizeVP8: prioritizeVP8, logPath: logPath, onMutedSpeechActivityDetected: onMutedSpeechActivityDetected, isConference: isConference, audioIsActiveByDefault: audioIsActiveByDefault, isStream: isStream, sharedAudioDevice: sharedAudioDevice, encryptionContext: encryptionContext, allowAv1ScreencastSending: allowAv1ScreencastSending, broadcastPlayer: broadcastPlayer)
+            return Impl(queue: queue, inputDeviceId: inputDeviceId, outputDeviceId: outputDeviceId, audioSessionActive: audioSessionActive, video: video, requestMediaChannelDescriptions: requestMediaChannelDescriptions, rejoinNeeded: rejoinNeeded, outgoingAudioBitrateKbit: outgoingAudioBitrateKbit, dredFixedPacketLossPercent: dredFixedPacketLossPercent, dredReceiveEnabled: dredReceiveEnabled, opusDnnWeights: opusDnnWeights, videoContentType: videoContentType, enableNoiseSuppression: enableNoiseSuppression, disableAudioInput: disableAudioInput, enableSystemMute: enableSystemMute, useReferenceImpl: useReferenceImpl, prioritizeVP8: prioritizeVP8, logPath: logPath, onMutedSpeechActivityDetected: onMutedSpeechActivityDetected, isConference: isConference, audioIsActiveByDefault: audioIsActiveByDefault, isStream: isStream, sharedAudioDevice: sharedAudioDevice, encryptionContext: encryptionContext, allowAv1ScreencastSending: allowAv1ScreencastSending, av1ScreencastLayers: av1ScreencastLayers, videoJitterTiming: videoJitterTiming, broadcastPlayer: broadcastPlayer)
         })
     }
     
@@ -1491,6 +1572,31 @@ public final class OngoingGroupCallContext {
             impl.setIsMuted(isMuted)
         }
     }
+
+    #if os(iOS)
+    /// Live captions: the call's caption audio tap on or off (off costs the audio threads nothing).
+    public func setCaptionAudioEnabled(_ enabled: Bool) {
+        self.impl.with { impl in
+            impl.setCaptionAudioEnabled(enabled)
+        }
+    }
+
+    /// Every speaker's audio since the last call, by SSRC (0: the user's microphone), 16 kHz mono. Waits for the
+    /// context's queue: call it from a worker, never from that queue.
+    public func takeCaptionAudio() -> [UInt32: [Float]] {
+        return self.impl.syncWith { impl in
+            return impl.takeCaptionAudio()
+        }
+    }
+
+    /// The caption audio tap's counts for the captions' log (rings claimed, frames dropped), nil without a tap. Waits
+    /// for the context's queue, as `takeCaptionAudio` does.
+    public func captionAudioStatistics() -> String? {
+        return self.impl.syncWith { impl in
+            return impl.captionAudioStatistics()
+        }
+    }
+    #endif
 
     public func setIsNoiseSuppressionEnabled(_ isNoiseSuppressionEnabled: Bool) {
         self.impl.with { impl in

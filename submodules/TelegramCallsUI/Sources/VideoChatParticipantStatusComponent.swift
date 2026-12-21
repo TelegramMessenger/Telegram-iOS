@@ -126,7 +126,7 @@ final class VideoChatParticipantStatusComponent: Component {
                             iconTintColor = UIColor(rgb: 0x33C758)
                         } else {
                             if let muteState = component.muteState {
-                                if muteState.canUnmute {
+                                if muteState.canUnmute && !muteState.mutedByYou {
                                     iconTintColor = UIColor(white: 1.0, alpha: 0.4)
                                 } else {
                                     iconTintColor = UIColor(rgb: 0xFF3B30)

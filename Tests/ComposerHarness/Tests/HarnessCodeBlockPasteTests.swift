@@ -16,7 +16,7 @@ import ChatInputTextNode
 /// second newline. Pasting a snippet into a code block is the common case for code, and the tail
 /// of the user's code silently stops being code.
 ///
-/// **How it was seen.** K1, 2026-09-22, twice on the engine (`"line1\n\tline2\nline3"` and
+/// **How it was seen.** Simulator A, 2026-09-22, twice on the engine (`"line1\n\tline2\nline3"` and
 /// `"l1\nl2\nl3"`), `two-paragraphs` → select the second paragraph → Format ▸ Code → caret inside
 /// the body → `paste:` on the engine text view. Legacy control (same steps, legacy's
 /// `formatAttributesCodeBlock`): all three lines stay in the code block.
@@ -65,7 +65,7 @@ final class HarnessCodeBlockPasteTests: XCTestCase {
 
     /// The same split in a PULL QUOTE, the other leaf container that keeps its lines as newlines in
     /// one block — and there the ejected paragraph also carries the pull quote's italic presentation
-    /// as real `italic` in the model (K1: `[pullQuote "The quick l1\nl2"] [paragraph i"l3 brown fox…"]`).
+    /// as real `italic` in the model (Simulator A: `[pullQuote "The quick l1\nl2"] [paragraph i"l3 brown fox…"]`).
     /// Quotes (container of paragraphs) and plain paragraphs split correctly.
     func testPastingSeveralLinesIntoAPullQuoteKeepsThemInThePullQuote() throws {
         let root = try HarnessEngine.root()

@@ -13,7 +13,7 @@ import RichTextInputDecObjC
 ///
 /// ## What this file exists to make possible
 ///
-/// Upstream (`/Users/isaac/Documents/InputDec/Tests/`) certifies its host `IDBlockTextView`
+/// Upstream (`InputDec/Tests/`) certifies its host `IDBlockTextView`
 /// against a stock `UITextView` standing beside it in the same window. The port substitutes
 /// **Telegram's** host — a `RichTextEditorView` built for the `.inputDec` backend, i.e. a
 /// `IDDocumentCanvasView` — for `IDBlockTextView`, and keeps the stock arm verbatim.

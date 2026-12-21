@@ -38,7 +38,7 @@ for attachment in media {
             var isAnimated = false
             inner: for attribute in file.attributes {
                 switch attribute {
-                    case let .Video(_, _, flags, _, _, _):
+                    case let .Video(_, _, flags, _, _, _, _):
                         if flags.contains(.instantRoundVideo) {
                             refinedTag = .voiceOrInstantVideo
                         } else {
@@ -126,7 +126,7 @@ if let attribute = richText {
                 var isAnimated = false
                 inner: for attribute in file.attributes {
                     switch attribute {
-                        case let .Video(_, _, flags, _, _, _):
+                        case let .Video(_, _, flags, _, _, _, _):
                             if flags.contains(.instantRoundVideo) {
                                 refinedTag = .voiceOrInstantVideo
                             } else {

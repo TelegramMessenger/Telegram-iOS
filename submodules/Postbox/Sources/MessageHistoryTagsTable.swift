@@ -189,9 +189,10 @@ class MessageHistoryTagsTable: Table {
         return Int(self.valueBox.count(self.table, start: lowerBoundKey, end: upperBoundKey))
     }
     
+    /// The tag's newest index (by date, then id), nil with none: read from the upper bound down, as `earlierIndices`.
     func latestIndex(tag: MessageTags, peerId: PeerId, namespace: MessageId.Namespace) -> MessageIndex? {
         var result: MessageIndex?
-        self.valueBox.range(self.table, start: self.lowerBound(tag: tag, peerId: peerId, namespace: namespace), end: self.upperBound(tag: tag, peerId: peerId, namespace: namespace), keys: { key in
+        self.valueBox.range(self.table, start: self.upperBound(tag: tag, peerId: peerId, namespace: namespace), end: self.lowerBound(tag: tag, peerId: peerId, namespace: namespace), keys: { key in
             result = extractKey(key)
             return true
         }, limit: 1)

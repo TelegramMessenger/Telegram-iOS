@@ -257,6 +257,8 @@ def o3 : Server := (askExt o2 (.editPeerFolders #[{ peer := .user 202, folderId 
 #guard (askExt o2 (.editPeerFolders #[{ peer := .user 202, folderId := 1 }])).2 ==
   some (.boxedUpdates #[.folderPeers #[{ peer := .user 202, folderId := 1 }] 7 1])
 #guard (askExt o3 (.editPeerFolders #[{ peer := .user 202, folderId := 1 }])).2 == some (.boxedUpdates #[])
+-- A root order naming an archived chat (one queued before another device archived it) leaves it out.
+#guard (askExt o3 (.reorderPinnedDialogs 0 #[.user 202, .chat 801])).1.pinned == [.chat 801]
 #guard match (askExt o3 (.getDialogs (some 1) 0 0 none 100)).2 with
   | some (.dialogs dialogs _) => dialogPeers dialogs == [.user 202] && dialogs.toList.map (·.folderId) == [some 1]
   | _ => false

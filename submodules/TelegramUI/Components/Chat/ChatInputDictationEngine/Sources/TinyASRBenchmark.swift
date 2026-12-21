@@ -9,22 +9,26 @@ public enum TinyASRBenchmark {
     public struct Setup: CustomStringConvertible {
         public let threads: Int
         public let parallelism: TinyASRParallelism
+        /// The file pass's encoder calls go to the host encoder (the GPU's); no stream.
+        public let usesHostEncoder: Bool
 
         public var description: String {
-            if self.threads == 1 {
-                return "1 thread"
-            }
-            return "\(self.threads) threads \(self.parallelism == .capped ? "capped" : "uncapped")"
+            let base = self.threads == 1 ? "1 thread" : "\(self.threads) threads \(self.parallelism == .capped ? "capped" : "uncapped")"
+            return self.usesHostEncoder ? base + " + host encoder" : base
         }
     }
 
     /// One thread, then `threads` capped (the app's) and uncapped (before the review). One thread alone when
-    /// `threads` is 1.
-    public static func setups(threads: Int) -> [Setup] {
-        guard threads > 1 else {
-            return [Setup(threads: 1, parallelism: .capped)]
+    /// `threads` is 1. With `hostEncoder`, last, the app's setup with the host encoder.
+    public static func setups(threads: Int, hostEncoder: Bool = false) -> [Setup] {
+        var setups = [Setup(threads: 1, parallelism: .capped, usesHostEncoder: false)]
+        if threads > 1 {
+            setups += [Setup(threads: threads, parallelism: .capped, usesHostEncoder: false), Setup(threads: threads, parallelism: .uncapped, usesHostEncoder: false)]
         }
-        return [Setup(threads: 1, parallelism: .capped), Setup(threads: threads, parallelism: .capped), Setup(threads: threads, parallelism: .uncapped)]
+        if hostEncoder {
+            setups.append(Setup(threads: threads, parallelism: .capped, usesHostEncoder: true))
+        }
+        return setups
     }
 
     /// The samples of a 16 kHz mono 16-bit PCM WAV file, or nil for anything else.
@@ -89,9 +93,10 @@ public enum TinyASRBenchmark {
     /// Runs every setup `rounds` times, logging a line per setup a round and a summary (medians) at the end. `samples`:
     /// 16 kHz speech in `language`, which the pack writes; the stream gets its first `streamSeconds`, `paced` in real
     /// time (false: as fast as it goes, for tests). Blocks the caller for the whole run (a paced stream takes its audio's
-    /// length each time): call it on a queue of the QoS the app's callers have, user-initiated.
-    public static func run(asr: Data, vad: Data, samples: [Float], language: String, threads: Int, beam: UInt32, rounds: Int, streamSeconds: Double, paced: Bool, log: (String) -> Void) {
-        let setups = TinyASRBenchmark.setups(threads: threads)
+    /// length each time): call it on a queue of the QoS the app's callers have, user-initiated. `hostEncoder`: the app's
+    /// GPU encoder for this pack, timed in an arm of its own (its file pass only).
+    public static func run(asr: Data, vad: Data, samples: [Float], language: String, threads: Int, beam: UInt32, rounds: Int, streamSeconds: Double, paced: Bool, hostEncoder: TinyASRHostEncoder? = nil, log: (String) -> Void) {
+        let setups = TinyASRBenchmark.setups(threads: threads, hostEncoder: hostEncoder != nil)
         var models: [TinyASRModels] = []
         for setup in setups {
             guard let loaded = try? TinyASRModels(asr: asr, vad: vad, threads: setup.threads, parallelism: setup.parallelism) else {
@@ -113,14 +118,20 @@ public enum TinyASRBenchmark {
                 let model = models[index]
                 let cpuBefore = TinyASRBenchmark.processCPUTime()
                 let start = CFAbsoluteTimeGetCurrent()
-                if let file = TinyASRFile(models: model, samples: samples, languages: [language], beam: beam) {
+                var encoderLine: String?
+                if let file = TinyASRFile(models: model, samples: samples, languages: [language], beam: beam, encoder: setup.usesHostEncoder ? hostEncoder : nil) {
                     while file.next() != nil {
                     }
+                    encoderLine = file.encoderLog
                 }
                 let fileTime = CFAbsoluteTimeGetCurrent() - start
                 let fileCPUTime = TinyASRBenchmark.processCPUTime() - cpuBefore
                 fileTimes[index].append(fileTime)
                 fileCPU[index].append(fileCPUTime)
+                if setup.usesHostEncoder {
+                    log("TinyASRBenchmark round \(round), \(setup): file \(TinyASRBenchmark.format(fileTime)) s (real-time factor \(TinyASRBenchmark.format(fileTime / max(fileSeconds, 0.001), 3)), cpu \(TinyASRBenchmark.format(fileCPUTime)) s); \(encoderLine ?? "no encoder line"); thermal state \(ProcessInfo.processInfo.thermalState.rawValue)")
+                    continue
+                }
 
                 var latencies: [Double] = []
                 let streamCPUBefore = TinyASRBenchmark.processCPUTime()
@@ -155,6 +166,10 @@ public enum TinyASRBenchmark {
             }
         }
         for (index, setup) in setups.enumerated() {
+            if setup.usesHostEncoder {
+                log("TinyASRBenchmark summary, \(setup): file median \(TinyASRBenchmark.format(TinyASRBenchmark.percentile(fileTimes[index], 0.5))) s, cpu \(TinyASRBenchmark.format(TinyASRBenchmark.percentile(fileCPU[index], 0.5))) s")
+                continue
+            }
             log("TinyASRBenchmark summary, \(setup): file median \(TinyASRBenchmark.format(TinyASRBenchmark.percentile(fileTimes[index], 0.5))) s, cpu \(TinyASRBenchmark.format(TinyASRBenchmark.percentile(fileCPU[index], 0.5))) s; stream cpu median \(TinyASRBenchmark.format(TinyASRBenchmark.percentile(streamCPU[index], 0.5))) s, push p50 \(TinyASRBenchmark.format(TinyASRBenchmark.percentile(pushes[index], 0.5), 1)) ms, p95 \(TinyASRBenchmark.format(TinyASRBenchmark.percentile(pushes[index], 0.95), 1)) ms, max \(TinyASRBenchmark.format(pushes[index].max() ?? 0, 1)) ms")
         }
     }

@@ -451,7 +451,7 @@ final class TextProcessingContentComponent: Component {
                 guard let style = component.styles.first(where: { .style($0.reference.id) == id.id }) else {
                     return
                 }
-                environment.controller()?.push(await TextStyleEditScreen(
+                environment.controller()?.openTextProcessingSubscreen(await TextStyleEditScreen(
                     context: component.context,
                     mode: .edit(style.cloudStyle),
                     completion: { [weak self] style in
@@ -482,7 +482,7 @@ final class TextProcessingContentComponent: Component {
             }
             
             if style.isCreator {
-                environment.controller()?.push(textAlertController(
+                environment.controller()?.openTextProcessingSubscreen(textAlertController(
                     context: component.context,
                     title: environment.strings.TextProcessing_AlertCreatorDeleteStyle_Title,
                     text: environment.strings.TextProcessing_AlertCreatorDeleteStyle_Text,
@@ -498,7 +498,7 @@ final class TextProcessingContentComponent: Component {
                     ]
                 ))
             } else {
-                environment.controller()?.push(textAlertController(
+                environment.controller()?.openTextProcessingSubscreen(textAlertController(
                     context: component.context,
                     title: environment.strings.TextProcessing_AlertDeleteStyle_Title,
                     text: environment.strings.TextProcessing_AlertDeleteStyle_Text,
@@ -1101,12 +1101,12 @@ final class TextProcessingContentComponent: Component {
                                             guard let self else {
                                                 return
                                             }
-                                            self.environment?.controller()?.push(c)
+                                            self.environment?.controller()?.openTextProcessingSubscreen(c)
                                         })
                                     }
-                                    environment.controller()?.push(controller)
+                                    environment.controller()?.openTextProcessingSubscreen(controller)
                                 } else {
-                                    environment.controller()?.push(textAlertController(
+                                    environment.controller()?.openTextProcessingSubscreen(textAlertController(
                                         context: component.context,
                                         title: environment.strings.TextProcessing_AlertTooManyStyles_Title,
                                         text: environment.strings.TextProcessing_AlertTooManyStyles_Text,
@@ -1118,7 +1118,7 @@ final class TextProcessingContentComponent: Component {
                                 return
                             }
                             
-                            environment.controller()?.push(await TextStyleEditScreen(
+                            environment.controller()?.openTextProcessingSubscreen(await TextStyleEditScreen(
                                 context: component.context,
                                 mode: .create,
                                 completion: { [weak self] style in
@@ -1153,6 +1153,8 @@ final class TextProcessingContentComponent: Component {
                         guard let self, let component = self.component, let environment = self.environment else {
                             return
                         }
+                        // Presented in a window over another screen (a media editor's caption), there is no stack to open
+                        // the profile on: one pushed behind that screen would stay hidden until it closes.
                         guard let navigationController = environment.controller()?.navigationController as? NavigationController else {
                             return
                         }
@@ -1772,7 +1774,7 @@ private final class TextProcessingSheetComponent: Component {
                         guard let self else {
                             return
                         }
-                        self.environment?.controller()?.push(c)
+                        self.environment?.controller()?.openTextProcessingSubscreen(c)
                     },
                     reactionItems: nil,
                     availableMessageEffects: availableMessageEffects,
@@ -1837,10 +1839,19 @@ private final class TextProcessingSheetComponent: Component {
                         let controller = component.context.sharedContext.makePremiumIntroController(context: context, source: .aiTools, forceDark: false, dismissed: nil)
                         replaceImpl?(controller)
                     }, dismissed: nil)
-                    replaceImpl = { [weak controller] c in
-                        controller?.replace(with: c)
+                    replaceImpl = { [weak self, weak controller] c in
+                        guard let controller else {
+                            return
+                        }
+                        if textProcessingSubscreenRoute(navigationController: controller.navigationController) == .push {
+                            controller.replace(with: c)
+                        } else {
+                            // Presented in a window, it has no stack to replace itself in; it has already dismissed itself
+                            // (animated) before calling its action.
+                            self?.environment?.controller()?.openTextProcessingSubscreen(c)
+                        }
                     }
-                    self.environment?.controller()?.push(controller)
+                    self.environment?.controller()?.openTextProcessingSubscreen(controller)
                 }
             } else {
                 var isPrompt = false
@@ -2177,7 +2188,7 @@ private final class TextProcessingSheetComponent: Component {
                                 guard let self, let component = self.component, let environment = self.environment else {
                                     return
                                 }
-                                environment.controller()?.push(component.context.sharedContext.makeCocoonInfoScreen(context: component.context))
+                                environment.controller()?.openTextProcessingSubscreen(component.context.sharedContext.makeCocoonInfoScreen(context: component.context))
                             }
                         )
                     ) : nil,

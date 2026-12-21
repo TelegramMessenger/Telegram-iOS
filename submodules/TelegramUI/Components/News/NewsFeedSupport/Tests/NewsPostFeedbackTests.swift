@@ -87,8 +87,7 @@ final class NewsPostFeedbackTests: XCTestCase {
         XCTAssertEqual(state.row(post: self.p3, channel: self.channelB), .post(fading: false))
     }
 
-    func testRemoveFromNewsHidesTheChannelToo() {
-        XCTAssertTrue(NewsPostFeedbackChoice.removeChannelFromNews.hidesChannel)
+    func testOnlyTheChannelChoiceHidesTheChannel() {
         XCTAssertTrue(NewsPostFeedbackChoice.hideChannel.hidesChannel)
         XCTAssertFalse(NewsPostFeedbackChoice.fewerLikeThis.hidesChannel)
     }

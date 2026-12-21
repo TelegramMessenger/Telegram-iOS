@@ -174,7 +174,7 @@ final class ChatMediaSendLivePhotoTests: XCTestCase {
 
     private func videoAttribute(_ file: TelegramMediaFile) -> (duration: Double, size: PixelDimensions, flags: TelegramMediaVideoFlags)? {
         for attribute in file.attributes {
-            if case let .Video(duration, size, flags, _, _, _) = attribute {
+            if case let .Video(duration, size, flags, _, _, _, _) = attribute {
                 return (duration, size, flags)
             }
         }
@@ -298,7 +298,7 @@ final class ChatMediaSendLivePhotoTests: XCTestCase {
         var kinds: [String] = []
         for attribute in video.attributes {
             switch attribute {
-            case let .Video(duration, size, flags, _, _, _):
+            case let .Video(duration, size, flags, _, _, _, _):
                 XCTAssertEqual(duration, 2.75)
                 XCTAssertEqual(flags, [])
                 XCTAssertEqual(size, chatMediaEditorVideoFileDimensions(values: values, duration: 2.75))

@@ -3,7 +3,7 @@
 # (e.g. RichTextEditorUIKitTests/MapperTests). Set SCHEME/DEVICE env to override.
 set -o pipefail
 SCHEME="${SCHEME:-RichTextEditor-Package}"
-DEVICE="${DEVICE:-03A7DA9C-1832-49B8-9858-2F54F2FB5A04}"  # iPhone 18 Pro K1 BY UDID — a bare `name=` collides across the K-sims and picks an
+DEVICE="${DEVICE:?Set a simulator UDID}"  # iPhone 18 Pro BY UDID — a bare `name=` collides across the simulators and picks an
 # ambiguous destination. Re-created by the Xcode 27 update (2026-09-15), which removed every simulator.
 FILTER=""
 [ -n "$1" ] && FILTER="-only-testing:$1"

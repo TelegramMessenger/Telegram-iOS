@@ -1,5 +1,14 @@
 import Foundation
 
+/// What the pacer does with a captured frame.
+enum ScreencastFrameDecision: Equatable {
+    case send
+    /// The capturer is still converting the previous frame.
+    case heldBackInFlight
+    /// Less than 0.75 of the frame interval after the last frame sent.
+    case heldBackTooSoon
+}
+
 /// Decides which captured screen frames go to the encoder.
 ///
 /// - At most `maxFramesPerSecond`: a frame is accepted when at least 0.75 of the frame interval
@@ -24,16 +33,21 @@ struct ScreencastFramePacer {
         self.idleRepeatInterval = idleRepeatInterval
     }
 
-    mutating func shouldAccept(timestamp: Double, isPreviousFrameInFlight: Bool) -> Bool {
+    /// Whether the frame of `timestamp` goes to the encoder, and if not, why (a busy capturer first).
+    mutating func decide(timestamp: Double, isPreviousFrameInFlight: Bool) -> ScreencastFrameDecision {
         if isPreviousFrameInFlight {
-            return false
+            return .heldBackInFlight
         }
         if let lastAcceptedTimestamp = self.lastAcceptedTimestamp, timestamp - lastAcceptedTimestamp < self.minimumInterval {
-            return false
+            return .heldBackTooSoon
         }
         self.lastAcceptedTimestamp = timestamp
         self.lastSentTimestamp = timestamp
-        return true
+        return .send
+    }
+
+    mutating func shouldAccept(timestamp: Double, isPreviousFrameInFlight: Bool) -> Bool {
+        return self.decide(timestamp: timestamp, isPreviousFrameInFlight: isPreviousFrameInFlight) == .send
     }
 
     mutating func shouldRepeatLastFrame(now: Double, isPreviousFrameInFlight: Bool) -> Bool {
@@ -79,14 +93,11 @@ struct ScreencastFrameScheduler {
         self.quietInterval = quietInterval
     }
 
-    /// A frame with a new image arrived at `now` (it is now the latest). True: send it now.
-    mutating func frameArrived(at now: Double, isPreviousFrameInFlight: Bool) -> Bool {
-        if self.pacer.shouldAccept(timestamp: now, isPreviousFrameInFlight: isPreviousFrameInFlight) {
-            self.heldBackSince = nil
-            return true
-        }
-        self.heldBackSince = now
-        return false
+    /// A frame with a new image arrived at `now` (it is now the latest). `.send`: send it now.
+    mutating func frameArrived(at now: Double, isPreviousFrameInFlight: Bool) -> ScreencastFrameDecision {
+        let decision = self.pacer.decide(timestamp: now, isPreviousFrameInFlight: isPreviousFrameInFlight)
+        self.heldBackSince = decision == .send ? nil : now
+        return decision
     }
 
     mutating func tick(at now: Double, isPreviousFrameInFlight: Bool) -> TickAction {

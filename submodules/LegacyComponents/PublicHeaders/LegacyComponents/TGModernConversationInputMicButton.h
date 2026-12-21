@@ -30,6 +30,9 @@
 
 @optional
 
+// Whether a touch down on the button is a press (one too soon after the last may not be). One that isn't does nothing,
+// however long it is held. Without it every touch is.
+- (bool)micButtonInteractionShouldBegin;
 - (void)micButtonInteractionBegan;
 - (void)micButtonInteractionCancelled:(CGPoint)velocity;
 - (void)micButtonInteractionCompleted:(CGPoint)velocity;
@@ -99,6 +102,11 @@
 // recording is shown: a host may show something of its own in that view instead of the icon.
 @property (nonatomic, readonly) UIView *innerIconWrapperView;
 @property (nonatomic, readonly) UIImageView *innerIconView;
+// Set while another screen draws the recording (the dual round video's): none of the button's recording is on screen,
+// so its display link, which only moves those views, stays paused.
+@property (nonatomic) bool visualsSuppressed;
+// Whether it has asked its display link to run (tests: a test process has no display link).
+@property (nonatomic, readonly) bool isDisplayLinkRunning;
 
 - (void)animateIn;
 - (void)animateOut:(BOOL)toSmallSize;

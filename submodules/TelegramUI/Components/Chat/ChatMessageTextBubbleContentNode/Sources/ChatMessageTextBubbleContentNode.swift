@@ -1327,36 +1327,41 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
         if isTranslating, !rects.isEmpty {
             if showTextAsPlaceholder {
                 self.textNode.textNode.isHidden = true
+                rects = rects.map { $0.insetBy(dx: 0.0, dy: 6.0 + UIScreenPixel) }
+                if rects.count == 2 {
+                    rects[0].origin.y += 1.0
+                    rects[1].origin.y -= 1.0
+                }
+            }
+            let color: UIColor
+            let isIncoming = item.message.effectivelyIncoming(item.context.account.peerId)
+            let messageTheme = item.presentationData.theme.theme.chat.message
+            if showTextAsPlaceholder {
+                color = isIncoming ? messageTheme.incoming.secondaryTextColor.withMultipliedAlpha(0.25) : messageTheme.outgoing.secondaryTextColor.withMultipliedAlpha(0.25)
+            } else if item.associatedData.grayscaleTranslatingShimmer {
+                color = ShimmeringLinkNode.grayscaleColor(isDark: item.presentationData.theme.theme.overallDarkAppearance)
+            } else {
+                if item.presentationData.theme.theme.overallDarkAppearance {
+                    color = isIncoming ? messageTheme.incoming.primaryTextColor.withAlphaComponent(0.1) : messageTheme.outgoing.primaryTextColor.withAlphaComponent(0.1)
+                } else {
+                    color = isIncoming ? messageTheme.incoming.accentTextColor.withAlphaComponent(0.1) : messageTheme.outgoing.secondaryTextColor.withAlphaComponent(0.1)
+                }
             }
             let shimmeringNode: ShimmeringLinkNode
             if let current = self.shimmeringNode {
                 shimmeringNode = current
             } else {
-                let color: UIColor
-                let isIncoming = item.message.effectivelyIncoming(item.context.account.peerId)
-                let messageTheme = item.presentationData.theme.theme.chat.message
-                if showTextAsPlaceholder {
-                    rects = rects.map { $0.insetBy(dx: 0.0, dy: 6.0 + UIScreenPixel) }
-                    if rects.count == 2 {
-                        rects[0].origin.y += 1.0
-                        rects[1].origin.y -= 1.0
-                    }
-                    color = isIncoming ? messageTheme.incoming.secondaryTextColor.withMultipliedAlpha(0.25) : messageTheme.outgoing.secondaryTextColor.withMultipliedAlpha(0.25)
-                } else {
-                    if item.presentationData.theme.theme.overallDarkAppearance {
-                        color = isIncoming ? messageTheme.incoming.primaryTextColor.withAlphaComponent(0.1) : messageTheme.outgoing.primaryTextColor.withAlphaComponent(0.1)
-                    } else {
-                        color = isIncoming ? messageTheme.incoming.accentTextColor.withAlphaComponent(0.1) : messageTheme.outgoing.secondaryTextColor.withAlphaComponent(0.1)
-                    }
-                }
                 shimmeringNode = ShimmeringLinkNode(color: color, isSkeleton: showTextAsPlaceholder)
-                shimmeringNode.updateRects(rects)
-                shimmeringNode.frame = self.textNode.textNode.frame
-                shimmeringNode.updateLayout(self.textNode.textNode.frame.size)
                 shimmeringNode.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.2)
                 self.shimmeringNode = shimmeringNode
                 self.containerNode.insertSubnode(shimmeringNode, belowSubnode: self.textNode.textNode)
             }
+            // Every layout: the text can change under a shimmer already shown (a width change, a feed post's Show more
+            // while its translation is on its way), and so can the theme (light to dark), and what it showed when it
+            // appeared would stay.
+            shimmeringNode.updateRects(rects, color: color)
+            shimmeringNode.frame = self.textNode.textNode.frame
+            shimmeringNode.updateLayout(self.textNode.textNode.frame.size)
         } else if let shimmeringNode = self.shimmeringNode {
             self.shimmeringNode = nil
             shimmeringNode.alpha = 0.0

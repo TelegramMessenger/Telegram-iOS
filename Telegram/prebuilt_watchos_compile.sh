@@ -68,4 +68,7 @@ fi
 # (that would resolve $OUT_ZIP against the DerivedData dir). --keepParent makes the
 # archive root the .app itself even when $APP is an absolute path.
 rm -f "$OUT_ZIP"
-/usr/bin/ditto -c -k --keepParent "$APP" "$OUT_ZIP"
+# --norsrc --noextattr --noqtn --noacl: without them ditto stores every file's extended attributes
+# (macOS puts com.apple.provenance on what the build writes) as an AppleDouble ._ file beside it,
+# which the bundler unpacks into the .ipa as files the watch app's signature does not cover.
+/usr/bin/ditto -c -k --norsrc --noextattr --noqtn --noacl --keepParent "$APP" "$OUT_ZIP"

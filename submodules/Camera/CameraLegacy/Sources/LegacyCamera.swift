@@ -6,6 +6,7 @@ import CoreImage
 import TelegramCore
 import DeviceModel
 import Camera
+import ObjCRuntimeUtils
 
 final class CameraSession {
     private let singleSession: AVCaptureSession?
@@ -38,6 +39,60 @@ final class CameraSession {
     
     var supportsDualCam: Bool {
         return self.multiSession != nil
+    }
+    
+    // AVCaptureSession's add methods throw an Objective-C exception when the session refuses the object, even right
+    // after `canAdd…` returned true (seen in the field from `addInput` with `canAddInput` true, iOS 27.2). Swift cannot
+    // catch that, so it aborted the process; these report it as a failure instead.
+    
+    @discardableResult
+    func addInput(_ input: AVCaptureInput, withConnections: Bool) -> Bool {
+        guard self.session.canAddInput(input) else {
+            return false
+        }
+        let session = self.session
+        return self.perform("addInput(\(input), withConnections: \(withConnections))") {
+            if withConnections {
+                session.addInput(input)
+            } else {
+                session.addInputWithNoConnections(input)
+            }
+        }
+    }
+    
+    @discardableResult
+    func addOutput(_ output: AVCaptureOutput, withConnections: Bool) -> Bool {
+        guard self.session.canAddOutput(output) else {
+            return false
+        }
+        let session = self.session
+        return self.perform("addOutput(\(output), withConnections: \(withConnections))") {
+            if withConnections {
+                session.addOutput(output)
+            } else {
+                session.addOutputWithNoConnections(output)
+            }
+        }
+    }
+    
+    @discardableResult
+    func addConnection(_ connection: AVCaptureConnection) -> Bool {
+        guard self.session.canAddConnection(connection) else {
+            return false
+        }
+        let session = self.session
+        return self.perform("addConnection(\(connection))") {
+            session.addConnection(connection)
+        }
+    }
+    
+    private func perform(_ description: String, _ f: () -> Void) -> Bool {
+        guard let exception = RuntimeUtils.catchException(in: f) else {
+            return true
+        }
+        let session = self.session
+        Logger.shared.log("Camera", "\(description) threw \(exception.name.rawValue): \(exception.reason ?? "nil"); session: \(type(of: session)), hasMultiCam: \(self.hasMultiCam), running: \(session.isRunning), interrupted: \(session.isInterrupted), preset: \(session.sessionPreset.rawValue), inputs: \(session.inputs), outputs: \(session.outputs)")
+        return false
     }
 }
 

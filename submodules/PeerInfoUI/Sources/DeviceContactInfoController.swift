@@ -1437,7 +1437,7 @@ public func deviceContactInfoController(context: ShareControllerAccountContext, 
                     
                     let content: UndoOverlayContent = .copy(text: presentationData.strings.Conversation_TextCopied)
                     presentControllerImpl?(UndoOverlayController(presentationData: presentationData, content: content, elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), nil)
-                })])
+                })], isDark: presentationData.theme.overallDarkAppearance)
                 strongController.present(contextMenuController, in: .window(.root), with: ContextMenuControllerPresentationArguments(sourceNodeAndRect: { [weak resultItemNode] in
                     if let strongController = controller, let resultItemNode = resultItemNode {
                         return (resultItemNode, resultItemNode.contentBounds.insetBy(dx: 0.0, dy: -2.0), strongController.displayNode, strongController.view.bounds)

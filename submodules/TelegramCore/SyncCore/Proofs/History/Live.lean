@@ -695,18 +695,21 @@ theorem HMInv.next {w w' : HistoryWorld} (mi : HMInv w) {c : HChoice} (h : w.nex
   | answer i =>
     simp only [HistoryWorld.next, Option.map_eq_some_iff] at h
     obtain ⟨⟨token, entry, b, sent⟩, hq, rfl⟩ := h
+    try replace hq := (filter_some hq).1
     refine { off := fun hc => ?_, on := fun s hc => ?_ }
     · have := (mi.off hc).2.1; rw [this] at hq; simp at hq
     · exact (mi.on s hc).answer hq _ rfl _
-  | fail i =>
+  | fail i | refuse i =>
     simp only [HistoryWorld.next, Option.map_eq_some_iff] at h
     obtain ⟨⟨token, entry, b, sent⟩, hq, rfl⟩ := h
+    try replace hq := (filter_some hq).1
     refine { off := fun hc => ?_, on := fun s hc => ?_ }
     · have := (mi.off hc).2.1; rw [this] at hq; simp at hq
     · exact (mi.on s hc).fail hq _
   | confirmAnswer i =>
     simp only [HistoryWorld.next, Option.map_eq_some_iff] at h
     obtain ⟨⟨token, content, peer, batch⟩, hq, rfl⟩ := h
+    try replace hq := (filter_some hq).1
     have hoff : w.core = none → False := fun hc => by
       have := (mi.off hc).2.2.1; rw [this] at hq; simp at hq
     dsimp only
@@ -723,9 +726,10 @@ theorem HMInv.next {w w' : HistoryWorld} (mi : HMInv w) {c : HChoice} (h : w.nex
       refine (mi.on s hc).confirmMove hq _ ?_ _ ?_
       · exact setRecord_tokens w _ ⟨r, hrm, rfl⟩
       · simp [inItem]
-  | confirmFail i =>
+  | confirmFail i | refuseConfirm i =>
     simp only [HistoryWorld.next, Option.map_eq_some_iff] at h
     obtain ⟨⟨token, content, peer, batch⟩, hq, rfl⟩ := h
+    try replace hq := (filter_some hq).1
     refine { off := fun hc => ?_, on := fun s hc => ?_ }
     · have := (mi.off hc).2.2.1; rw [this] at hq; simp at hq
     · refine (mi.on s hc).confirmMove hq w.answered (fun q hq => ⟨q, hq, rfl⟩) _ ?_
@@ -765,7 +769,7 @@ theorem HMInv.next {w w' : HistoryWorld} (mi : HMInv w) {c : HChoice} (h : w.nex
       | some _ => rfl
       | none => simp [HistoryWorld.wanted, hc] at he
     exact mi.feed rfl rfl rfl rfl rfl rfl (fun y hy => hy) (fun y hy => Or.inl hy) hsome
-  | validate peer =>
+  | validate peer sp =>
     simp only [HistoryWorld.next] at h
     split at h
     · rename_i hcond
@@ -775,7 +779,7 @@ theorem HMInv.next {w w' : HistoryWorld} (mi : HMInv w) {c : HChoice} (h : w.nex
       split at h
       · cases h
       · cases h
-        exact mi.feed rfl rfl rfl rfl rfl rfl (fun y hy => hy) (fun y hy => Or.inl hy) hcond.1
+        exact mi.feed rfl rfl rfl rfl rfl rfl (fun y hy => hy) (fun y hy => Or.inl hy) hcond.1.1
     · cases h
   | unvalidate =>
     simp only [HistoryWorld.next, Option.map_eq_some_iff] at h
@@ -857,10 +861,41 @@ theorem HMInv.next {w w' : HistoryWorld} (mi : HMInv w) {c : HChoice} (h : w.nex
     split at h
     · cases h; exact mi.congr rfl rfl rfl rfl rfl rfl rfl
     · cases h
-  | dialogTop peer =>
+  | dialogTop peer ns =>
     simp only [HistoryWorld.next, Option.bind_eq_some_iff, Option.map_eq_some_iff] at h
     obtain ⟨c, _, top, _, rfl⟩ := h
     exact mi.congr rfl rfl rfl rfl rfl rfl rfl
+  | seed peer sp =>
+    simp only [HistoryWorld.next] at h
+    split at h
+    · cases h
+    · cases h; exact mi.congr rfl rfl rfl rfl rfl rfl rfl
+  | retag peer id e =>
+    simp only [HistoryWorld.next] at h
+    split at h
+    · cases h; exact mi.congr rfl rfl rfl rfl rfl rfl rfl
+    · cases h
+  | clearedTo peer top =>
+    simp only [HistoryWorld.next] at h
+    split at h
+    · cases h; exact mi.congr rfl rfl rfl rfl rfl rfl rfl
+    · cases h
+  | clear peer th =>
+    simp only [HistoryWorld.next] at h
+    split at h
+    · cases h; exact mi.congr rfl rfl rfl rfl rfl rfl rfl
+    · cases h
+  | historyStart peer th id =>
+    simp only [HistoryWorld.next] at h
+    split at h
+    · cases h; exact mi.congr rfl rfl rfl rfl rfl rfl rfl
+    · cases h
+  | sentInPlace peer =>
+    simp only [HistoryWorld.next, Option.bind_eq_some_iff] at h
+    obtain ⟨c, _, h⟩ := h
+    split at h
+    · cases h; exact mi.congr rfl rfl rfl rfl rfl rfl rfl
+    · cases h
   | deliverOwed peer =>
     simp only [HistoryWorld.next, Option.bind_eq_some_iff] at h
     obtain ⟨c, _, h⟩ := h

@@ -79,7 +79,7 @@ final class ProfileOrbitPresenceSpringTests: XCTestCase {
         XCTAssertEqual(moments.first(where: { $0.id == "b" })?.presence ?? -1.0, ProfileOrbitPresenceSpring.value(at: 0.12), accuracy: 1e-9)
     }
 
-    /// The deferred minor found on K2: the bake's step (dt 0) held the crowd scale at 1.0, so six drops sprang in a quarter
+    /// The deferred minor found on Simulator B: the bake's step (dt 0) held the crowd scale at 1.0, so six drops sprang in a quarter
     /// larger than they sit and shrank for a second after the hand-off. The bake settles it first.
     func test_aSettledCrowdIsTheRestingOne() {
         let orbit = self.makeOrbit()

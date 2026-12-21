@@ -168,7 +168,7 @@ final class GiftListItemComponent: Component {
                 if let current = self.resaleGiftsContexts[id] {
                     resaleGiftsContext = current
                 } else {
-                    resaleGiftsContext = ResaleGiftsContext(account: component.context.account, giftId: id, forCrafting: false)
+                    resaleGiftsContext = ResaleGiftsContext(account: component.context.account, source: .collection(giftId: id), forCrafting: false)
                     self.resaleGiftsContexts[id] = resaleGiftsContext
                 }
                 

@@ -38,6 +38,7 @@ private enum SubscriberAction: Equatable, Hashable {
     case openGroup
     case openChat
     case addToNews
+    case addToChats
     case addedToNews
     case addedToChats(muted: Bool)
 }
@@ -68,6 +69,8 @@ private func titleAndColorForAction(_ action: SubscriberAction, theme: Presentat
             return (strings.SavedMessages_OpenChat, theme.chat.inputPanel.panelControlAccentColor)
         case .addToNews:
             return (strings.Channel_AddToNews, theme.chat.inputPanel.panelControlAccentColor)
+        case .addToChats:
+            return (strings.Channel_AddToChats, theme.chat.inputPanel.panelControlAccentColor)
         case .addedToNews:
             return (strings.Channel_AddedToNews, theme.chat.inputPanel.panelControlAccentColor)
         case .addedToChats:
@@ -75,7 +78,7 @@ private func titleAndColorForAction(_ action: SubscriberAction, theme: Presentat
     }
 }
 
-private func actionForPeer(context: AccountContext, peer: EnginePeer, interfaceState: ChatPresentationInterfaceState, isJoining: Bool, pending: NewsChannelBarPending, isMuted: Bool) -> SubscriberAction? {
+private func actionForPeer(context: AccountContext, peer: EnginePeer, interfaceState: ChatPresentationInterfaceState, isJoining: Bool, opensFromNewsForYou: Bool, pending: NewsChannelBarPending, isMuted: Bool) -> SubscriberAction? {
     if case let .replyThread(message) = interfaceState.chatLocation, message.peerId == context.account.peerId {
         if let peer = interfaceState.savedMessagesTopicPeer {
             if case let .channel(channel) = peer {
@@ -128,9 +131,11 @@ private func actionForPeer(context: AccountContext, peer: EnginePeer, interfaceS
                 isBroadcast = true
             }
             // Before the participation switch below: a light join (in_news, not joined) shows the News states.
-            switch newsChannelBarAction(isBroadcast: isBroadcast, isInNews: channel.flags.contains(.isInNews), participation: participation, isMuted: isMuted, featureEnabled: isNewsFeedEnabled(appConfiguration: context.currentAppConfiguration.with { $0 }, isPremium: context.isPremium), pending: pending) {
+            switch newsChannelBarAction(isBroadcast: isBroadcast, isInNews: channel.flags.contains(.isInNews), participation: participation, isMuted: isMuted, featureEnabled: isNewsFeedEnabled(appConfiguration: context.currentAppConfiguration.with { $0 }, isPremium: context.isPremium), opensFromForYou: opensFromNewsForYou, pending: pending) {
             case .addToNews:
                 return .addToNews
+            case .addToChats:
+                return .addToChats
             case .addedToNews:
                 return .addedToNews
             case let .addedToChats(muted):
@@ -235,6 +240,11 @@ public final class ChatChannelSubscriberInputPanelNode: ChatInputPanelNode {
     /// stored channel shows them, so a menu item is applied before its menu closes.
     private var removeFromNewsRequest: NewsChannelBarRequest?
     private var muteRequest: NewsChannelBarRequest?
+    /// The Add to Chats offer that follows an Add to News tap (`NewsChannelBarAddToChatsOffer`).
+    private var addToChatsOffer: NewsChannelBarAddToChatsOffer?
+    /// The offer was taken before Add to News was answered: the join goes once it is (sent beside it, the join could
+    /// be answered first and the light join land after it). Meanwhile `addToChatsRequest` shows "Added to Chats".
+    private var joinsAfterAddToNews = false
     /// Set from a menu item's tap until its menu is dismissed: the island puts every change in place without its own
     /// transition, and the closing menu morphs into it.
     private var islandAppliesChangesImmediately = false
@@ -253,7 +263,31 @@ public final class ChatChannelSubscriberInputPanelNode: ChatInputPanelNode {
         if case let .setMuted(value)? = self.muteRequest?.kind {
             muted = value
         }
-        return NewsChannelBarPending(isAddingToNews: self.addToNewsRequest != nil, isJoining: self.isJoining || self.addToChatsRequest != nil, isRemovingFromChats: self.pendingRemoval != nil, isRemovingFromNews: self.removeFromNewsRequest != nil, muted: muted)
+        let offersAddToChats = self.addToChatsOffer?.isActive(now: CACurrentMediaTime()) ?? false
+        return NewsChannelBarPending(isAddingToNews: self.addToNewsRequest != nil, isJoining: self.isJoining || self.addToChatsRequest != nil, isRemovingFromChats: self.pendingRemoval != nil, isRemovingFromNews: self.removeFromNewsRequest != nil, muted: muted, offersAddToChats: offersAddToChats)
+    }
+
+    /// From an Add to News tap, the bar offers Add to Chats for `NewsChannelBarAddToChatsOffer.duration`, then shows
+    /// "Added to News" (the owner, 2026-12-09).
+    private func startAddToChatsOffer() {
+        let offer = NewsChannelBarAddToChatsOffer(startedAt: CACurrentMediaTime())
+        self.addToChatsOffer = offer
+        Queue.mainQueue().after(NewsChannelBarAddToChatsOffer.duration + 0.05) { [weak self] in
+            guard let self, self.addToChatsOffer == offer else {
+                return
+            }
+            self.addToChatsOffer = nil
+            self.relayoutPanel()
+        }
+    }
+
+    /// Add to News did not go through (an error, or a join web view the bot decides): no offer, and no join after it.
+    private func endAddToChatsOffer() {
+        self.addToChatsOffer = nil
+        if self.joinsAfterAddToNews {
+            self.joinsAfterAddToNews = false
+            self.addToChatsRequest = nil
+        }
     }
 
     /// A request's answer came back (marked by the caller): the bar keeps showing its outcome until the stored channel
@@ -359,6 +393,7 @@ public final class ChatChannelSubscriberInputPanelNode: ChatInputPanelNode {
                 return
             }
             self.haptic.impact(.light, intensity: NewsIslandMetrics.changeHapticIntensity)
+            self.startAddToChatsOffer()
             if let pendingRemoval = self.pendingRemoval {
                 // Add to News on a channel still joined would change nothing, and a join sent before the server has
                 // the leave can be undone by it: the deferred leave goes first, and Add to News waits until the
@@ -388,6 +423,33 @@ public final class ChatChannelSubscriberInputPanelNode: ChatInputPanelNode {
             } else {
                 self.startAddToNews(context: context, peer: EnginePeer(peer))
             }
+        case .addToChats:
+            if self.addToChatsOffer != nil {
+                // The offer that follows Add to News: taken while that request may still run, so not behind
+                // `acceptsTap`. It joins as the "Added to News" menu's Add to Chats does.
+                self.addToChatsOffer = nil
+                self.haptic.impact(.light, intensity: NewsIslandMetrics.changeHapticIntensity)
+                if let request = self.addToNewsRequest, request.answeredAt == nil {
+                    self.joinsAfterAddToNews = true
+                    self.addToChatsRequest = NewsChannelBarRequest(kind: .addToChats)
+                    self.relayoutPanel()
+                } else {
+                    self.startAddToChats(context: context, peer: EnginePeer(peer))
+                }
+                return
+            }
+            guard self.pending.acceptsTap else {
+                return
+            }
+            self.haptic.impact(.light, intensity: NewsIslandMetrics.changeHapticIntensity)
+            if let pendingRemoval = self.pendingRemoval, pendingRemoval.cancel() {
+                // Still joined: the removal waiting behind its toast is taken back, as its Undo does.
+                self.pendingRemoval = nil
+                self.barToast?.dismiss()
+                self.relayoutPanel()
+                return
+            }
+            self.startAddToChats(context: context, peer: EnginePeer(peer))
         case .addedToNews, .addedToChats:
             guard self.pending.acceptsTap else {
                 return
@@ -408,6 +470,47 @@ public final class ChatChannelSubscriberInputPanelNode: ChatInputPanelNode {
         }
     }
     
+    /// The bar's own Add to Chats (`SubscriberAction.addToChats`), as the menu's: the join, muted (a channel added to
+    /// Chats starts without notifications), and its toast. A leave already on its way goes first.
+    private func startAddToChats(context: AccountContext, peer: EnginePeer) {
+        let title = peer.compactDisplayTitle
+        let join: () -> Void = { [weak self] in
+            guard let self else {
+                return
+            }
+            self.startJoin(context: context, peer: peer, isAddToChats: true, muteAfterJoin: !(self.presentationInterfaceState?.peerIsMuted ?? false), onJoined: { [weak self] in
+                self?.presentBarToast(.addedToChats, title: title)
+            })
+        }
+        guard let pendingRemoval = self.pendingRemoval else {
+            join()
+            return
+        }
+        // The leave is being sent: a join sent before the server has it can be undone by it (as Add to News waits).
+        self.pendingRemoval = nil
+        self.barToast?.dismiss()
+        self.addToChatsRequest = NewsChannelBarRequest(kind: .addToChats)
+        self.relayoutPanel()
+        let peerId = peer.id
+        pendingRemoval.commit(completion: { [weak self] in
+            guard let self else {
+                return
+            }
+            self.newsActionDisposable.set((context.engine.data.subscribe(TelegramEngine.EngineData.Item.Peer.Peer(id: peerId))
+            |> filter { peer -> Bool in
+                if case let .channel(channel) = peer, case .member = channel.participationStatus {
+                    return false
+                }
+                return true
+            }
+            |> take(1)
+            |> timeout(10.0, queue: .mainQueue(), alternate: .single(nil))
+            |> deliverOnMainQueue).startStrict(next: { _ in
+                join()
+            }))
+        })
+    }
+
     private func startAddToNews(context: AccountContext, peer: EnginePeer) {
         self.addToNewsRequest = NewsChannelBarRequest(kind: .addToNews)
         self.relayoutPanel()
@@ -422,10 +525,17 @@ public final class ChatChannelSubscriberInputPanelNode: ChatInputPanelNode {
                 // The answer arrives before the channel with `in_news` is stored.
                 self.addToNewsRequest?.answer(at: CACurrentMediaTime())
                 self.settleAnsweredRequest()
-                self.presentBarToast(.addedToNews, title: title)
+                if self.joinsAfterAddToNews {
+                    // The offer was taken meanwhile: Add to Chats' toast follows its join, in place of this one.
+                    self.joinsAfterAddToNews = false
+                    self.startAddToChats(context: context, peer: peer)
+                } else {
+                    self.presentBarToast(.addedToNews, title: title)
+                }
             case let .webView(webView):
                 // Not added yet: the bot's web view decides. Show the bar as it really is.
                 self.addToNewsRequest = nil
+                self.endAddToChatsOffer()
                 self.relayoutPanel()
                 self.openJoinWebView(webView, context: context, peer: peer)
             }
@@ -434,6 +544,7 @@ public final class ChatChannelSubscriberInputPanelNode: ChatInputPanelNode {
                 return
             }
             self.addToNewsRequest = nil
+            self.endAddToChatsOffer()
             self.relayoutPanel()
             // The same outcomes as Join: a request-sent toast, the old-channels screen, or an alert.
             self.presentJoinError(error, context: context, retry: { [weak self] in
@@ -473,6 +584,8 @@ public final class ChatChannelSubscriberInputPanelNode: ChatInputPanelNode {
                 }
             }
         }
+        // On the main queue: the mute after the join is a Postbox transaction, which ends on the Postbox queue, and
+        // the callbacks lay out the bar and present toasts (an `UndoOverlayController` made off the main queue aborts).
         let observedJoin = joinSignal
         |> afterDisposed { [weak self] in
             Queue.mainQueue().async {
@@ -481,6 +594,7 @@ public final class ChatChannelSubscriberInputPanelNode: ChatInputPanelNode {
                 }
             }
         }
+        |> deliverOnMainQueue
         let onNext: (JoinChannelResult) -> Void = { [weak self] result in
             guard let strongSelf = self else {
                 return
@@ -888,13 +1002,13 @@ public final class ChatChannelSubscriberInputPanelNode: ChatInputPanelNode {
         }
         
         var centerAction: (title: String, isAccent: Bool)?
-        if let context = self.context, let peer = interfaceState.renderedPeer?.peer, let action = actionForPeer(context: context, peer: EnginePeer(peer), interfaceState: interfaceState, isJoining: self.isJoining, pending: self.pending, isMuted: interfaceState.peerIsMuted) {
+        if let context = self.context, let peer = interfaceState.renderedPeer?.peer, let action = actionForPeer(context: context, peer: EnginePeer(peer), interfaceState: interfaceState, isJoining: self.isJoining, opensFromNewsForYou: self.chatControllerInteraction?.opensFromNewsForYou ?? false, pending: self.pending, isMuted: interfaceState.peerIsMuted) {
             self.action = action
             let (title, _) = titleAndColorForAction(action, theme: interfaceState.theme, strings: interfaceState.strings)
             
             var isAccent = false
             switch self.action {
-            case .join, .joinGroup, .applyToJoin, .addToNews:
+            case .join, .joinGroup, .applyToJoin, .addToNews, .addToChats:
                 isAccent = true
             default:
                 break
@@ -906,6 +1020,8 @@ public final class ChatChannelSubscriberInputPanelNode: ChatInputPanelNode {
         switch self.action {
         case .addToNews:
             islandContent = .addToNews
+        case .addToChats:
+            islandContent = .addToChats
         case .addedToNews:
             islandContent = .addedToNews
         case let .addedToChats(muted):
@@ -1051,7 +1167,7 @@ public final class ChatChannelSubscriberInputPanelNode: ChatInputPanelNode {
             }
             islandView.update(
                 content: islandContent,
-                labels: NewsChannelIslandView.Labels(addToNews: interfaceState.strings.Channel_AddToNews, addedToNews: interfaceState.strings.Channel_AddedToNews, addedToChats: interfaceState.strings.Channel_AddedToChats, menuHint: interfaceState.strings.Channel_IslandMenuHint),
+                labels: NewsChannelIslandView.Labels(addToNews: interfaceState.strings.Channel_AddToNews, addToChats: interfaceState.strings.Channel_AddToChats, addedToNews: interfaceState.strings.Channel_AddedToNews, addedToChats: interfaceState.strings.Channel_AddedToChats, menuHint: interfaceState.strings.Channel_IslandMenuHint),
                 theme: interfaceState.theme,
                 preferClearGlass: interfaceState.preferredGlassType == .clear,
                 leftLimit: leftLimit,

@@ -556,8 +556,14 @@ public final class AuthorizationSequencePaymentScreen: ViewControllerComponentCo
         self.attemptNavigation = { _ in
             return false
         }
-        self.navigationBar?.backPressed = {
-            back()
+        self.navigationBar?.backPressed = { [weak self] in
+            guard let self else {
+                return
+            }
+            self.present(textAlertController(sharedContext: sharedContext, title: nil, text: presentationData.strings.Login_Fee_ChangeNumber_Text, actions: [TextAlertAction(type: .genericAction, title: presentationData.strings.Common_Cancel, action: {
+            }), TextAlertAction(type: .defaultAction, title: presentationData.strings.Login_Fee_ChangeNumber_Change, action: {
+                back()
+            })]), in: .window(.root))
         }
     }
     

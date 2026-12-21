@@ -30,7 +30,7 @@ private func FFMpegFileReader_readPacketCallback(userData: UnsafeMutableRawPoint
         var bufferOffset = 0
         let doRead: (Range<Int64>) -> Void = { range in
             let maxCount = max(0, Int(readCount) - bufferOffset)
-            if maxCount > 0, let count = resource.mediaBox.internal_readResourceData(id: resource.resource.id, size: resource.resourceSize, in: range, into: buffer.advanced(by: bufferOffset), maxCount: maxCount) {
+            if maxCount > 0, let count = resource.read(range: range, into: buffer.advanced(by: bufferOffset), maxCount: maxCount) {
                 bufferOffset += count
                 resource.readingPosition += Int64(count)
             }
@@ -62,6 +62,14 @@ private func FFMpegFileReader_readPacketCallback(userData: UnsafeMutableRawPoint
         } else {
             return FFMPEG_CONSTANT_AVERROR_EOF
         }
+    case let .custom(custom):
+        let count = min(Int64(bufferSize), custom.size - custom.readingPosition)
+        guard count > 0, let data = custom.read(custom.readingPosition ..< (custom.readingPosition + count)), !data.isEmpty, Int64(data.count) <= count else {
+            return FFMPEG_CONSTANT_AVERROR_EOF
+        }
+        data.copyBytes(to: buffer, count: data.count)
+        custom.readingPosition += Int64(data.count)
+        return Int32(data.count)
     }
 }
 
@@ -73,6 +81,8 @@ private func FFMpegFileReader_seekCallback(userData: UnsafeMutableRawPointer?, o
             return file.getSize() ?? 0
         case let .resource(resource):
             return resource.size
+        case let .custom(custom):
+            return custom.size
         }
     }
     switch context.source {
@@ -87,6 +97,62 @@ private func FFMpegFileReader_seekCallback(userData: UnsafeMutableRawPointer?, o
         }
         resource.readingPosition = target
         return target
+    case let .custom(custom):
+        guard let target = ffmpegIOSeekTarget(offset: offset, whence: whence, position: custom.readingPosition, size: custom.size) else {
+            return -Int64(EINVAL)
+        }
+        custom.readingPosition = target
+        return target
+    }
+}
+
+/// A media box resource's stored file, read through one reader kept open once it is stored, with what the media box's
+/// range reads give (`MediaBox.resourceData(id:size:in:mode:)`): each read through the media box opens the file again,
+/// and an encrypted file's header and keystream, on the media box's own queue. The first read is left to the media box,
+/// which marks the file as used for its cleanup. Any thread.
+final class MediaBoxStoredFile {
+    private let mediaBox: MediaBox
+    private let id: MediaResourceId
+    private let lock = NSLock()
+    private var reader: MediaBoxFileReader?
+
+    init(mediaBox: MediaBox, id: MediaResourceId) {
+        self.mediaBox = mediaBox
+        self.id = id
+    }
+
+    /// The file is stored, and open here.
+    var isStored: Bool {
+        self.lock.lock()
+        defer {
+            self.lock.unlock()
+        }
+        return self.reader != nil
+    }
+
+    /// `range` of the stored file, clipped to it (empty past its end, or over 64 MB, as the media box gives it); nil while
+    /// nothing is open here, for the caller to read through the media box (the file is opened for the next read if it is
+    /// stored).
+    func data(in range: Range<Int64>) -> Data? {
+        self.lock.lock()
+        defer {
+            self.lock.unlock()
+        }
+        guard let reader = self.reader else {
+            if case let .reader(reader) = self.mediaBox.encryption.openReader(path: self.mediaBox.storePathsForId(self.id).complete) {
+                self.reader = reader
+            }
+            return nil
+        }
+        let lowerBound = max(0, range.lowerBound)
+        let length = max(lowerBound, range.upperBound) - lowerBound
+        let fileSize = reader.contentSize
+        let start = min(lowerBound, fileSize)
+        let count = min(length, fileSize - start)
+        guard count > 0, count <= 64 * 1024 * 1024 else {
+            return Data()
+        }
+        return reader.readData(offset: start, count: Int(count))
     }
 }
 
@@ -94,6 +160,8 @@ public final class FFMpegFileReader {
     public enum SourceDescription {
         case file(String)
         case resource(mediaBox: MediaBox, resource: MediaResource, resourceSize: Int64, mappedRanges: [Range<Int64>])
+        /// `read` gives the bytes of a range, waiting for them; nil when they can't be had.
+        case custom(size: Int64, read: (Range<Int64>) -> Data?)
     }
     
     public final class StreamInfo: Equatable {
@@ -141,7 +209,8 @@ public final class FFMpegFileReader {
         }
     }
     
-    fileprivate enum Source {
+    // (Internal for the tests.)
+    enum Source {
         final class Resource {
             let mediaBox: MediaBox
             let resource: MediaResource
@@ -162,10 +231,55 @@ public final class FFMpegFileReader {
                 }
                 self.size = size
             }
+
+            /// The complete file, kept open for the reads after the first that found it: each read through the media box
+            /// opened it again, and an encrypted file's header and keystream with it (6% of a core on an iPhone XS for
+            /// three looping round videos). Until then (a file still downloading) every read goes through the media box.
+            private var completeReader: MediaBoxFileReader?
+
+            func read(range: Range<Int64>, into buffer: UnsafeMutableRawPointer, maxCount: Int) -> Int? {
+                if let completeReader = self.completeReader {
+                    return Self.read(completeReader, range: range, into: buffer, maxCount: maxCount)
+                }
+                let result = self.mediaBox.internal_readResourceData(id: self.resource.id, size: self.resourceSize, in: range, into: buffer, maxCount: maxCount)
+                if case let .reader(reader) = self.mediaBox.encryption.openReader(path: self.mediaBox.storePathsForId(self.resource.id).complete) {
+                    self.completeReader = reader
+                }
+                return result
+            }
+
+            /// As the media box reads a complete file (`internal_readResourceData`): the range clipped to the file, at most
+            /// 64 MB, nil for an empty or failed read.
+            static func read(_ reader: MediaBoxFileReader, range: Range<Int64>, into buffer: UnsafeMutableRawPointer, maxCount: Int) -> Int? {
+                if maxCount <= 0 {
+                    return 0
+                }
+                let completeSize = reader.contentSize
+                let lowerBound = min(completeSize, max(0, range.lowerBound))
+                let upperBound = min(completeSize, max(0, range.upperBound))
+                guard lowerBound < upperBound, upperBound - lowerBound <= 64 * 1024 * 1024 else {
+                    return nil
+                }
+                let count = Int(min(Int64(maxCount), upperBound - lowerBound))
+                let result = reader.read(buffer, count: count, at: lowerBound)
+                return result >= 0 ? result : nil
+            }
+        }
+
+        final class Custom {
+            let size: Int64
+            let read: (Range<Int64>) -> Data?
+            var readingPosition: Int64 = 0
+            
+            init(size: Int64, read: @escaping (Range<Int64>) -> Data?) {
+                self.size = size
+                self.read = read
+            }
         }
         
         case file(ManagedFile)
         case resource(Resource)
+        case custom(Custom)
     }
     
     private enum Decoder {
@@ -251,7 +365,7 @@ public final class FFMpegFileReader {
         self.init(source: source, passthroughDecoder: passthroughDecoder, useHardwareAcceleration: useHardwareAcceleration, skipLoopFilter: skipLoopFilter, selectedStream: selectedStream, seek: seek, maxReadablePts: maxReadablePts, ignoreEditList: false)
     }
 
-    init?(source: SourceDescription, passthroughDecoder: Bool = false, useHardwareAcceleration: Bool, skipLoopFilter: Bool = false, selectedStream: SelectedStream, seek: Seek?, maxReadablePts: (streamIndex: Int, pts: Int64, isEnded: Bool)?, ignoreEditList: Bool, skipNonReferenceFramesBefore: Double? = nil, probeOnlySelectedMediaType: Bool = false) {
+    init?(source: SourceDescription, passthroughDecoder: Bool = false, useHardwareAcceleration: Bool, skipLoopFilter: Bool = false, selectedStream: SelectedStream, seek: Seek?, maxReadablePts: (streamIndex: Int, pts: Int64, isEnded: Bool)?, ignoreEditList: Bool, skipNonReferenceFramesBefore: Double? = nil, probeOnlySelectedMediaType: Bool = false, audioOutput: (sampleRate: Int, channelCount: Int)? = nil) {
         let _ = FFMpegMediaFrameSourceContextHelpers.registerFFMpegGlobals
         
         switch source {
@@ -262,6 +376,8 @@ public final class FFMpegFileReader {
             self.source = .file(file)
         case let .resource(mediaBox, resource, resourceSize, mappedRanges):
             self.source = .resource(Source.Resource(mediaBox: mediaBox, resource: resource, resourceSize: resourceSize, mappedRanges: mappedRanges))
+        case let .custom(size, read):
+            self.source = .custom(Source.Custom(size: size, read: read))
         }
         
         self.maxReadablePts = maxReadablePts
@@ -397,7 +513,7 @@ public final class FFMpegFileReader {
                             if codecContext.open() {
                                 stream = Stream(
                                     info: info,
-                                    decoder: .audio(FFMpegAudioFrameDecoder(codecContext: codecContext, sampleRate: 48000, channelCount: FFMpegAudioFrameDecoder.playbackChannelCount(codecContext: codecContext)))
+                                    decoder: .audio(FFMpegAudioFrameDecoder(codecContext: codecContext, sampleRate: audioOutput?.sampleRate ?? 48000, channelCount: audioOutput?.channelCount ?? FFMpegAudioFrameDecoder.playbackChannelCount(codecContext: codecContext)))
                                 )
                                 break outer
                             }

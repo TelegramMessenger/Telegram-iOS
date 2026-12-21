@@ -2,7 +2,7 @@
 
 **THIS REPOSITORY IS THE SOURCE OF TRUTH FOR THESE FILES (2026-09-15).** The old header said DO NOT
 HAND-EDIT and named `InputDec/Scripts/export-behavior-kernel.sh` as the way to change them. There is
-nothing to export FROM any more: `~/Documents/InputDec` lost its `.git` and is an archive, so this
+nothing to export FROM any more: `InputDec` lost its `.git` and is an archive, so this
 copy is the live one. Edit `Kernel/`, `include/Kernel/` and the two carved `Host/` pairs here, like
 any other source.
 
@@ -14,7 +14,7 @@ and a deliberate one has to re-record the pin and say why. The generator itself 
 across yet; until it is, a change to the manifest is hand-maintained, which is a reason to prefer
 regenerating over editing.
 
-- taken from: /Users/isaac/Documents/InputDec (archive since 2026-09-15)
+- taken from: InputDec (archive since 2026-09-15)
 - last revision taken: fdad9ca519f5f27a07362e00dc6cefdcb73ca369
 - exported: 2026-08-24T19:50:23Z
 - certified OS band: 26.5 (build 23F73) — the only combination this kernel has been run on
@@ -93,4 +93,4 @@ Host/TGRichTextInputDecSelectionRect.m, include/TGRichTextInputDecSelectionRect.
 
 ## Upstream green-run evidence
 xcodebuild test -project InputDec.xcodeproj -scheme InputDec \
-  -destination id=FA6F7462-AA97-42FE-9E57-8DA0593CE756 -parallel-testing-enabled NO
+  -destination id=00000000-0000-4000-8000-000000000011 -parallel-testing-enabled NO

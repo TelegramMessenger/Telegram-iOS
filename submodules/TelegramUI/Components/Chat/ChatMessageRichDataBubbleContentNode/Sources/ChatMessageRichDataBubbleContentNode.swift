@@ -2022,6 +2022,8 @@ public class ChatMessageRichDataBubbleContentNode: ChatMessageBubbleContentNode 
                     rects[1].origin.y -= 1.0
                 }
                 color = isIncoming ? messageTheme.incoming.secondaryTextColor.withMultipliedAlpha(0.25) : messageTheme.outgoing.secondaryTextColor.withMultipliedAlpha(0.25)
+            } else if item.associatedData.grayscaleTranslatingShimmer {
+                color = ShimmeringLinkNode.grayscaleColor(isDark: item.presentationData.theme.theme.overallDarkAppearance)
             } else if item.presentationData.theme.theme.overallDarkAppearance {
                 color = isIncoming ? messageTheme.incoming.primaryTextColor.withAlphaComponent(0.1) : messageTheme.outgoing.primaryTextColor.withAlphaComponent(0.1)
             } else {

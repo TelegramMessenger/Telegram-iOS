@@ -171,4 +171,10 @@ final class SiriSendMessageTargetTests: XCTestCase {
         XCTAssertEqual(person?.customIdentifier, "tg\(group.id.toInt64())")
         XCTAssertEqual(person?.displayName, "Big Group")
     }
+
+    /// CarPlay's New Message row names no chat: the message goes to the recipient the user named.
+    func testNewMessageRowSendsToTheNamedRecipient() {
+        XCTAssertEqual(siriSendMessageTarget(conversationIdentifier: carPlayNewMessageConversationIdentifier, recipientCustomIdentifier: "tg1001"), PeerId(1001))
+        XCTAssertNil(siriSendMessageTarget(conversationIdentifier: carPlayNewMessageConversationIdentifier, recipientCustomIdentifier: nil))
+    }
 }

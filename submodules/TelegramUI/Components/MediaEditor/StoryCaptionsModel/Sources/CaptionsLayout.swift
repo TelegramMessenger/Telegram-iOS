@@ -226,7 +226,7 @@ public final class CaptionsLayout {
     private let face: CaptionsFace
     private let groups: [Group]
 
-    public init(words: [CaptionWord], style: CaptionsStyle, width: CGFloat, measurer: CaptionsTextMeasurer) {
+    public init(words: [CaptionWord], style: CaptionsStyle, width: CGFloat, measurer: CaptionsTextMeasurer, phrasing: CaptionsPhrasing = .object) {
         let sanitized = captionsSanitizedWords(words)
         self.words = sanitized
         self.style = style
@@ -249,10 +249,16 @@ public final class CaptionsLayout {
         let displayTexts: [String] = sanitized.map { style.animation == .words ? $0.text.uppercased() : $0.text }
         let baseSize = style.fontSize
 
-        let phrases = captionsPhrases(words: sanitized, fits: { range in
-            let lines = captionsWrap(words: Array(displayTexts[range]), face: face, fontSize: baseSize, width: width, measurer: measurer)
-            return lines.count <= (style.animation == .wordHighlight ? captionsWordHighlightLineCap : captionsLineCap)
-        })
+        let phrases: [CaptionsPhrase]
+        switch phrasing {
+        case .object:
+            phrases = captionsPhrases(words: sanitized, fits: { range in
+                let lines = captionsWrap(words: Array(displayTexts[range]), face: face, fontSize: baseSize, width: width, measurer: measurer)
+                return lines.count <= (style.animation == .wordHighlight ? captionsWordHighlightLineCap : captionsLineCap)
+            })
+        case .line:
+            phrases = captionsLinePhrases(words: sanitized, widths: displayTexts.map { measurer.width(of: $0, face: face, fontSize: baseSize) }, spaceWidth: measurer.width(of: " ", face: face, fontSize: baseSize), maxWidth: width)
+        }
         self.phrases = phrases
 
         // Per phrase: lines of (word index, x offset, width) at their own font size, relative to the line origin.
@@ -266,7 +272,14 @@ public final class CaptionsLayout {
         var phraseLines: [[LineLayout]] = []
         for phrase in phrases {
             let indices = Array(phrase.words)
-            let wrapped = captionsWrap(words: indices.map { displayTexts[$0] }, face: face, fontSize: baseSize, width: width, measurer: measurer)
+            let wrapped: [[Int]]
+            switch phrasing {
+            case .object:
+                wrapped = captionsWrap(words: indices.map { displayTexts[$0] }, face: face, fontSize: baseSize, width: width, measurer: measurer)
+            case .line:
+                // One line whatever its exact width (the phrasing adds the words' widths); wider, it is scaled down.
+                wrapped = [Array(indices.indices)]
+            }
             var lines: [LineLayout] = []
             for line in wrapped {
                 let lineWords = line.map { indices[$0] }

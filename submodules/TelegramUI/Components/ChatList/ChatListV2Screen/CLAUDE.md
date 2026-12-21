@@ -47,6 +47,11 @@ Code outside the screens reaches either one through `ChatListController` (Accoun
   offers is reached through a ChatListUI function that already may (`chatListDownloadsState`), not a new access here.
 - **ChatListUI edits for v2 are visibility-only or additive**, or a move of old code into a shared function the old
   screen then calls unchanged. The old screen's behaviour must not change.
+- **Every callback of a page's interaction host is assigned** (`setupPageHost`, the row and notice actions in
+  `setupRowActions`): an unassigned one is a tap that does nothing. The mini app's OPEN button and five header notices
+  were such taps from v2's first version until #328. A debug build asserts it (`chatListV2UnassignedCallbacks`); only a
+  callback no main-list row calls, or one the old screen leaves unset too (the selection limit), joins
+  `ChatListV2PageInteractionHost.callbacksUnsetOnTheChatList`.
 - **`CoreListItem` conformers are classes.**
 - **Never read `getAppConfigValue` per row**; read configuration once per update.
 - **A row reads state the entries do not carry.** The folders (their tags) and Premium are such inputs on every
@@ -75,6 +80,12 @@ Code outside the screens reaches either one through `ChatListController` (Accoun
   skipped pass still reports the offset with the layout's transition (`ChatListV2ListView.reportLayout`): the header and
   its pinned tint follow those reports, and without the root page's animated one a forum opening or closing inline cut
   the header's crossfade short (the forum list's first report, immediate, came first).
+- **A page clips to its bounds** (`ChatListV2PageView`), as ListView does (LV:597): a row swiped open moves its content
+  out of the row's bounds, and an unclipped neighbour page drew its open row over the current page, beside that page's
+  own rows (#369). A folder switch (a tab's tap, the pager's `.began`) also closes the open swipe of the page it leaves
+  (`closeRevealedOptions`, the old screen's `onFilterSwitch`); at `.began`, as there, so a cancelled swipe or the story
+  camera's swipe closes it too. What a page draws must stay inside its bounds: the inline forum's separator is its
+  page's first pixel column (at x -1 px the clip cut it away).
 - **Neighbour pages** load once the screen has appeared and are matched to the header's fold while a swipe runs; only
   the current page has callbacks wired and is visible to VoiceOver.
 - **The chat side list** (`isSideList`) uses inline side-list rows, the "All Messages" row of Saved Messages and direct
@@ -146,7 +157,7 @@ Code outside the screens reaches either one through `ChatListController` (Accoun
 
 - Host: `./build-input/bazel-9.2.0-darwin-arm64 test //submodules/TelegramUI/Components/ChatList/ChatListV2Model:ChatListV2ModelTests`
   (switch, window, scroll rules, folders and pager, selection, story order, scroll indicator, animation policy, window
-  requests).
+  requests, callback wiring).
 - iOS (`Make.py test --target`): `//submodules/TelegramUI/Components/ChatList/ChatListV2ListHost:ChatListV2ListHostTests`
   (offsets, scroll targets), `//submodules/TelegramUI/Components/MotionBake:MotionBakeTests` (the header's recording, shared
   with News), `//submodules/TelegramUI/Components/ListViewItemCoreListHost:ListViewItemCoreListHostTests`

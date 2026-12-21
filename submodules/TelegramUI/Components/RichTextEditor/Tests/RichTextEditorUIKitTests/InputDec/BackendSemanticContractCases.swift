@@ -69,7 +69,7 @@ class BackendSemanticContractCases: XCTestCase {
         XCTAssertEqual(h.canvas.text(in: whole), "Alpha\nBeta")
     }
 
-    /// CORRECTED BY TASK C3 (empirically, against a real K1 simulator run — Step 3 of the task
+    /// CORRECTED BY TASK C3 (empirically, against a real Simulator A run — Step 3 of the task
     /// brief failed with the brief's literal `offset: -1` until this was fixed; see
     /// `task-C3-report.md`). `beginningOfDocument` is NOT the position axis's raw `0` — the
     /// package `CLAUDE.md`'s "verification traps" entry documents that the axis is sparse and

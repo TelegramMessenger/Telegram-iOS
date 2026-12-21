@@ -3,7 +3,7 @@ import UIKit
 import TelegramVoip
 
 /// Debug Settings ▸ "Call video debug controls": a translucent panel on the 1:1 call screen with the camera sender's
-/// codec and bitrate overrides and the engine's latest "video stats" line. A tap opens the controls
+/// codec, bitrate and resolution overrides and the engine's latest "video stats" line. A tap opens the controls
 /// (`CallControllerNodeV2.presentVideoDebugControls`).
 final class CallVideoDebugOverlayView: UIControl {
     private let label = UILabel()
@@ -34,10 +34,16 @@ final class CallVideoDebugOverlayView: UIControl {
         self.action?()
     }
 
+    /// The panel's first line: the send overrides in force.
+    static func headline(overrides: OngoingCallVideoSendOverrides) -> String {
+        let bitrate = overrides.maxBitrateKbps > 0 ? "\(overrides.maxBitrateKbps) kbps" : "default"
+        let size = overrides.maxResolution > 0 ? "≤\(overrides.maxResolution)p" : "camera"
+        return "Video debug (tap): codec \(overrides.codec ?? "auto"), max \(bitrate), size \(size)"
+    }
+
     func update(overrides: OngoingCallVideoSendOverrides, statsLine: String?) {
         var lines: [String] = []
-        let bitrate = overrides.maxBitrateKbps > 0 ? "\(overrides.maxBitrateKbps) kbps" : "default"
-        lines.append("Video debug (tap): codec \(overrides.codec ?? "auto"), max \(bitrate)")
+        lines.append(CallVideoDebugOverlayView.headline(overrides: overrides))
         if let statsLine, !statsLine.isEmpty {
             // "send …; receive …; process CPU N%": a line per part.
             lines.append(contentsOf: statsLine.components(separatedBy: "; "))

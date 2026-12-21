@@ -95,6 +95,8 @@ extension ProfilePageCore {
         input.leadingCardHeights = leadingCardHeights
         // My Profile has no buttons' band (today's, slice 7b).
         input.reservesButtonsBand = page.reservesButtonsBand
+        // A topic's status is its group's pill (`ProfileHeaderView`), drawn lower than a line of text.
+        input.statusIsPill = snapshot.group?.topic != nil
 
         // The pills: "when?" (a hidden last seen) and Balance (a wallet of at least 0.1 TON), as today's header.
         // Measured here for the layout (their colour does not change their size), drawn below in the header's.
@@ -142,8 +144,11 @@ extension ProfilePageCore {
                 // with its colours gone): each line white or dark, whichever reads better over what lies behind it (the
                 // theme's grey vanished on the photo's haze). The level keeps its own colours.
                 let titles = self.titlesOverPhoto(page: theme.list.blocksBackgroundColor)
-                colors.name = titles.nameOnDark ? .white : .black
-                colors.status = titles.statusOnDark ? UIColor(white: 1.0, alpha: 0.75) : UIColor(white: 0.0, alpha: 0.6)
+                // The name keeps its white in the dark theme; in the light theme it follows the photo. The status line
+                // under it takes the name's choice, with its own alpha (the user, 2026-12-08).
+                let nameIsWhite = profileNameIsWhiteOverPhoto(nameOnDark: titles.nameOnDark, isDarkTheme: theme.overallDarkAppearance, look: snapshot.look)
+                colors.name = nameIsWhite ? .white : .black
+                colors.status = nameIsWhite ? UIColor(white: 1.0, alpha: 0.75) : UIColor(white: 0.0, alpha: 0.6)
                 colors.pillText = titles.statusOnDark ? .white : .black
                 colors.pillGlass = .glass(tint: nil, isDark: titles.statusOnDark)
             } else {
@@ -166,15 +171,17 @@ extension ProfilePageCore {
         let titleMaxWidth = min(ProfileCollapseMetrics.titleMaxWidthLimit, titleRoomWidth)
         transition.setFrame(view: self.headerView, frame: CGRect(origin: CGPoint(), size: CGSize(width: availableSize.width, height: layout.contentBottom)))
         // The layout places the header's children at rest, at scroll 0, where the header carries no scroll; the pass
-        // that follows carries it again (`applyHeaderCarry`).
+        // that follows carries it again (`applyHeaderCarry`). No transaction of its own: in a turn with none open yet (the
+        // look switch's layout, dispatched from the scroll) an explicit one is the outermost and commits at once, so the
+        // header showed uncarried until the pass's commit: the title jumped up by the scroll for two frames as a coloured
+        // header turned standard under a drag (the user, 2026-12-01, @durov). A view's own layer has no implicit action.
         if self.headerView.bounds.minY != 0.0 {
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            self.headerView.bounds.origin.y = 0.0
-            CATransaction.commit()
+            UIView.performWithoutAnimation {
+                self.headerView.bounds.origin.y = 0.0
+            }
         }
         // A Saved sub-chat's header shows the saved peer (today's `savedMessagesPeer ?? peer`, slice 7a).
-        self.headerView.update(context: context, peer: page.headerPeer, snapshot: snapshot, nameLines: nameLines, layout: layout, bandMinX: bandMinX, bandWidth: bandWidth, titleMaxWidth: titleMaxWidth, colors: colors, pills: pills, theme: theme, strings: strings, transition: transition)
+        self.headerView.update(context: context, peer: page.headerPeer, snapshot: snapshot, nameLines: nameLines, layout: layout, bandMinX: bandMinX, bandWidth: bandWidth, titleMaxWidth: titleMaxWidth, colors: colors, pills: pills, theme: theme, strings: strings, motionIsBaked: self.pageMotion.isBaked, transition: transition)
         self.applyAvatarUpload()
         self.headerView.updateStoryRing(self.isEditing ? nil : self.storyRing, colors: profileStoryRingColors(context: context, theme: theme, peer: self.peer), isLoading: self.isLoadingStories, transition: transition)
         // The rest geometry the per-scroll pass reads (`applyHeaderMotion`). The island: the screen's cutout, else a
@@ -224,7 +231,8 @@ extension ProfilePageCore {
     /// Whether the open photo is dark behind the name and behind the status: the photo's bottom (`currentPageTopLightness`)
     /// rows faded into the page's colour as its tail draws it, about 35 % of the page's colour behind the name and 55 %
     /// behind the status (measured on light and dark photos in both themes). Dark where white text has the higher
-    /// contrast (relative luminance under 0.179).
+    /// contrast (relative luminance under 0.179). The name and the status line take their colour from `nameOnDark`
+    /// (`profileNameIsWhiteOverPhoto`); the pills' text and glass from `statusOnDark`.
     func titlesOverPhoto(page: UIColor) -> (nameOnDark: Bool, statusOnDark: Bool) {
         let photo = self.photoView.currentPageTopLightness()
         var pr: CGFloat = 0.0, pg: CGFloat = 0.0, pb: CGFloat = 0.0, pa: CGFloat = 0.0
@@ -271,17 +279,62 @@ extension ProfilePageCore {
     }
 
     /// The switch puts the page at the top: from a scrolled page the content slides there as it dissolves (each view
-    /// dissolves where it is, so a jump of the scroll would move their old images at once).
-    func animateEditSwitchScroll(from previousOffset: CGFloat, pocketAlpha previousPocketAlpha: CGFloat) {
+    /// dissolves where it is, so a jump of the scroll would move their old images at once). The pocket stays where it
+    /// was on screen, sliding only by its lift's change (`previousPocketLift`, `shownPocketLift` before the switch's
+    /// layout): edit mode has no pin, so a page short of it lifts the band over the tabs at once.
+    func animateEditSwitchScroll(from previousOffset: CGFloat, pocketAlpha previousPocketAlpha: CGFloat, pocketLift previousPocketLift: CGFloat) {
         let duration = ProfilePageCore.editSwitchDuration
         let delta = previousOffset - self.pageScroller.offset
         if abs(delta) > 0.5 {
             self.pageScroller.contentView.layer.animate(from: NSValue(cgPoint: CGPoint(x: 0.0, y: delta)), to: NSValue(cgPoint: CGPoint()), keyPath: "bounds.origin", timingFunction: CAMediaTimingFunctionName.easeInEaseOut.rawValue, duration: duration, additive: true)
-            self.pocketView.layer.animate(from: NSValue(cgPoint: CGPoint(x: 0.0, y: delta)), to: NSValue(cgPoint: CGPoint()), keyPath: "position", timingFunction: CAMediaTimingFunctionName.easeInEaseOut.rawValue, duration: duration, additive: true)
+        }
+        let liftChange = self.shownPocketLift - previousPocketLift
+        let pocketDelta = delta + liftChange
+        if abs(pocketDelta) > 0.5 {
+            self.pocketView.layer.animate(from: NSValue(cgPoint: CGPoint(x: 0.0, y: pocketDelta)), to: NSValue(cgPoint: CGPoint()), keyPath: "position", timingFunction: CAMediaTimingFunctionName.easeInEaseOut.rawValue, duration: duration, additive: true)
+        }
+        // The view kept at the screen's top took the new lift at once: it slides the other way, so it stays there.
+        if abs(liftChange) > 0.5, let pocketScreenFixedView = self.pocketScreenFixedView {
+            pocketScreenFixedView.layer.animate(from: NSValue(cgPoint: CGPoint(x: 0.0, y: -liftChange)), to: NSValue(cgPoint: CGPoint()), keyPath: "position", timingFunction: CAMediaTimingFunctionName.easeInEaseOut.rawValue, duration: duration, additive: true)
         }
         if abs(previousPocketAlpha - self.pocketView.alpha) > 0.001 {
             self.pocketView.layer.animate(from: NSNumber(value: Float(previousPocketAlpha - self.pocketView.alpha)), to: NSNumber(value: Float(0.0)), keyPath: "opacity", timingFunction: CAMediaTimingFunctionName.easeInEaseOut.rawValue, duration: duration, additive: true)
         }
+    }
+
+    /// The header's colours over edit mode's switch: edit mode shows the standard look, so they leave as it opens and come
+    /// back as it closes, in one fade of the colour view from what showed before the switch (`previousPresence`,
+    /// `shownHeaderColorPresence`). Only this fade: the profile's dissolve, crossing it, showed the colours in mid-switch
+    /// from the open photo (it crossed the colourless page over the photo into colours fading out), and Settings v2's
+    /// does not take the colour view at all. What the switch's layout started on the colours' other parts settles at once
+    /// under it: from the open photo, the photo's collapse brings them back (`fadeView`), and from a collapsed header the
+    /// latch's reset does (`colorLayer`).
+    func animateEditSwitchHeaderColor(from previousPresence: CGFloat?) {
+        guard let view = self.headerColorView, let previousPresence else {
+            return
+        }
+        view.fadeView.layer.removeAnimation(forKey: "opacity")
+        view.colorLayer.removeAnimation(forKey: "opacity")
+        let parts = view.fadeView.alpha * CGFloat(view.colorLayer.opacity)
+        guard parts > 0.001 else {
+            return
+        }
+        let from = min(1.0, previousPresence / parts)
+        if abs(from - view.alpha) > 0.001 {
+            view.layer.animateAlpha(from: from, to: view.alpha, duration: ProfilePageCore.editSwitchDuration)
+        }
+    }
+
+    /// How much of the header's colours shows on screen now, before a switch's layout (`animateEditSwitchHeaderColor`):
+    /// the colour view's alpha (a chat tab's reveal, edit mode), the photo's fade and the latch's presence.
+    var shownHeaderColorPresence: CGFloat? {
+        guard let view = self.headerColorView else {
+            return nil
+        }
+        func shown(_ layer: CALayer) -> CGFloat {
+            return CGFloat(layer.presentation()?.opacity ?? layer.opacity)
+        }
+        return shown(view.layer) * shown(view.fadeView.layer) * shown(view.colorLayer)
     }
 
     /// Moves the edit page to `offset` with `transition` (the keyboard's, or the field's focus). The soft edge,

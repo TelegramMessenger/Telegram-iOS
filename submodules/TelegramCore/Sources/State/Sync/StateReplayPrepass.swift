@@ -23,7 +23,9 @@ struct ReplayPrepass {
     let addedConferenceInvitationMessagesIds: [MessageId]
     /// The scheduled messages, now sent, added at the top of their history and not stored before the replay.
     let wasScheduledMessageIds: [MessageId]
-    /// The incoming messages added at the top of their history and not stored before the replay.
+    /// The incoming messages added at the top of their history and not stored before the replay, but a channel's
+    /// carried top (`AccountFinalState.storedChannelTops`), which its channel's commit notifies
+    /// (`AccountStateManager.Impl.deferredCarriedTopNotifications`).
     let addedIncomingMessageIds: [MessageId]
     /// The pending wallet transfers whose message id the final state's outgoing ids resolve.
     let mappedWalletMessageIds: [MessageId]
@@ -78,6 +80,9 @@ struct ReplayPrepass {
 
         var addedOperationIncomingMessageIds: [MessageId] = []
         var addedConferenceInvitationMessagesIds: [MessageId] = []
+        // No read state comes with a channel's carried top (layer 238): the channel's own commit notifies it against
+        // the read state that commit brings (`newIncomingCarriedTops`, `AccountStateManager.Impl.deferredCarriedTopNotifications`).
+        let carriedTopIds = Set(finalState.storedChannelTops.values.map { $0.id })
 
         for operation in finalState.state.operations {
             switch operation {
@@ -86,7 +91,9 @@ struct ReplayPrepass {
                     for message in messages {
                         if case let .Id(id) = message.id {
                             if message.flags.contains(.Incoming) {
-                                addedOperationIncomingMessageIds.append(id)
+                                if !carriedTopIds.contains(id) {
+                                    addedOperationIncomingMessageIds.append(id)
+                                }
                                 if let authorId = message.authorId {
                                     var isAutomatic = false
                                     for attribute in message.attributes {
@@ -144,6 +151,36 @@ struct ReplayPrepass {
 
         return ReplayPrepass(peerActivityTimestamps: peerActivityTimestamps, holesFromPreviousStateMessageIds: holesFromPreviousStateMessageIds, readInboxCloudMessageIds: readInboxCloudMessageIds, addedConferenceInvitationMessagesIds: addedConferenceInvitationMessagesIds, wasScheduledMessageIds: wasScheduledMessageIds, addedIncomingMessageIds: addedIncomingMessageIds, mappedWalletMessageIds: mappedWalletMessageIds)
     }
+}
+
+/// The carried tops (layer 238's `last_message`, `AccountFinalState.storedChannelTops`) that `finalState`'s replay adds
+/// as new incoming messages, by channel: those `ReplayPrepass` leaves out of `addedIncomingMessageIds` and would
+/// otherwise notify. Read in the replay's transaction before the replay, as the prepass reads them; the core path's
+/// difference commit keeps them for the channels' own commits (`AccountStateManager.Impl.deferredCarriedTopNotifications`).
+func newIncomingCarriedTops(transaction: Transaction, finalState: AccountFinalState) -> [PeerId: MessageId] {
+    let carriedTopIds = Set(finalState.storedChannelTops.values.map { $0.id })
+    if carriedTopIds.isEmpty {
+        return [:]
+    }
+    var incoming = Set<MessageId>()
+    for operation in finalState.state.operations {
+        if case let .AddMessages(messages, location) = operation, location == .UpperHistoryBlock || location == .InOrder {
+            for message in messages {
+                if case let .Id(id) = message.id, carriedTopIds.contains(id), message.flags.contains(.Incoming) {
+                    incoming.insert(id)
+                }
+            }
+        }
+    }
+    if incoming.isEmpty {
+        return [:]
+    }
+    let alreadyStored = transaction.filterStoredMessageIds(incoming)
+    var result: [PeerId: MessageId] = [:]
+    for id in incoming where !alreadyStored.contains(id) {
+        result[id.peerId] = id
+    }
+    return result
 }
 
 /// The highest incoming read mark each peer's cloud messages get in `operations`, for counting new messages

@@ -11,8 +11,9 @@ import EncryptionProvider
 /// to be polled. What they ask for collects in `channelRecovery`.
 extension UpdateInterpreter {
     /// Since layer 234 the update can carry the id and date of the channel message it stands for (`last_msg_id`,
-    /// `last_msg_date`, flags.1). When the channel is to be polled, the date is noted in `channelRecovery`;
-    /// `finalStateWithChannelRecovery` sorts the dialog at it while the channel waits for its reset.
+    /// `last_msg_date`, flags.1), since layer 238 the message itself (`last_message`, flags.2). When the channel is to
+    /// be polled, both are noted in `channelRecovery`; `finalStateWithChannelRecovery` sorts the dialog at the date
+    /// (the old path) or stores the message (the core path's app) while the channel waits for its reset.
     /// The channel's counter keys are forgotten whether it is polled or not (`forgetChannelMessageCountersOnTooLong`):
     /// the update says its updates without a pts may be lost.
     mutating func applyChannelTooLong(_ updateChannelTooLongData: Api.Update.Cons_updateChannelTooLong) {
@@ -30,6 +31,18 @@ extension UpdateInterpreter {
         }
         if polls, updateChannelTooLongData.lastMsgId != nil, let lastMessageDate = updateChannelTooLongData.lastMsgDate {
             channelRecovery.noteLastMessageDate(peerId, date: lastMessageDate)
+        }
+        if polls, let apiMessage = updateChannelTooLongData.lastMessage {
+            // Its peers are loaded with the difference's but not required (`channelTooLongCarriedMessagePeerIds`): a
+            // message naming one neither stored nor in the batch is not stored, and the channel waits for its reset
+            // as when the update carries none.
+            let peers = updatedState.peers
+            let missingPeerIds = apiMessagePeerIds(apiMessage).filter { peers[$0] == nil }
+            if !missingPeerIds.isEmpty {
+                Logger.shared.log("State", "channel \(peerId): updateChannelTooLong's message names peers neither stored nor in the batch (\(missingPeerIds)), not stored")
+            } else if let message = StoreMessage(apiMessage: apiMessage, accountPeerId: accountPeerId, peerIsForum: updatedState.isPeerForum(peerId: peerId)), case let .Id(id) = message.id, id.peerId == peerId, id.namespace == Namespaces.Message.Cloud {
+                channelRecovery.noteLastMessage(peerId, message: message)
+            }
         }
     }
     

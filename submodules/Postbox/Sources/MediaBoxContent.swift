@@ -214,19 +214,91 @@ public enum MediaBoxContent {
     @discardableResult
     public static func removeUnreadableFiles(inDirectory directory: String) -> Int {
         let encryption = MediaBoxContent.encryption(forPath: directory + "/")
-        guard encryption.isConfigured, let names = try? FileManager.default.contentsOfDirectory(atPath: directory) else {
+        guard encryption.isConfigured, let cipher = encryption.cipher() else {
             return 0
         }
+        let environment = MediaBox.migrationEnvironment
+        let started = environment.clock()
+        let scanStarted = Int(started.wall / 1_000_000_000)
+        let markerPath = directory + "/" + MediaBoxEncryption.unreadableScanMarkerName
+        guard let handle = opendir(directory) else {
+            return 0
+        }
+        defer {
+            closedir(handle)
+        }
+        let usesWatermark = environment.isLocalVolume(directory) && environment.renameUpdatesChangeTime(directory)
+        var changedSince: Int?
+        if usesWatermark {
+            if !environment.ignoresUnreadableScanWatermark(), let data = FileManager.default.contents(atPath: markerPath), let value = cipher.unreadableScanWatermark(marker: data), value <= Int64(scanStarted) {
+                changedSince = Int(value)
+            }
+        } else {
+            unlink(markerPath)
+        }
+        let descriptor = dirfd(handle)
+        var watermark = scanStarted - environment.watermarkSlack
+        var complete = true
         var removed = 0
-        for name in names where !name.hasPrefix(".") {
-            let path = directory + "/" + name
-            var value = stat()
-            guard lstat(path, &value) == 0, (value.st_mode & S_IFMT) == S_IFREG, let format = encryption.format(path: path), case .unverifiable = format else {
+        while true {
+            errno = 0
+            guard let entry = environment.readDirectoryEntry(handle) else {
+                if errno != 0 {
+                    complete = false
+                }
+                break
+            }
+            let name = withUnsafePointer(to: &entry.pointee.d_name) { pointer in
+                return pointer.withMemoryRebound(to: CChar.self, capacity: Int(entry.pointee.d_namlen) + 1) { String(cString: $0) }
+            }
+            if name.hasPrefix(".") {
                 continue
             }
-            if unlink(path) == 0 {
-                removed += 1
+            var info = stat()
+            if fstatat(descriptor, name, &info, AT_SYMLINK_NOFOLLOW) != 0 {
+                if errno != ENOENT {
+                    complete = false
+                }
+                continue
             }
+            if (info.st_mode & S_IFMT) != S_IFREG {
+                continue
+            }
+            let changed = Int(info.st_ctimespec.tv_sec)
+            if let changedSince = changedSince, changed < changedSince {
+                continue
+            }
+            let file = openat(descriptor, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+            if file < 0 {
+                if errno != ENOENT {
+                    watermark = min(watermark, changed)
+                }
+                continue
+            }
+            let format = encryption.format(fd: file)
+            if case .plain = format, info.st_size >= Int64(MediaBoxFileCipher.magic.count) {
+                var signature = [UInt8](repeating: 0, count: MediaBoxFileCipher.magic.count)
+                let count = signature.withUnsafeMutableBytes { bytes -> Int in
+                    return environment.readSignature(file, bytes.baseAddress!, bytes.count)
+                }
+                if count < signature.count {
+                    watermark = min(watermark, changed)
+                }
+            }
+            close(file)
+            guard case .unverifiable = format else {
+                continue
+            }
+            if unlinkat(descriptor, name, 0) == 0 {
+                removed += 1
+            } else if errno != ENOENT {
+                watermark = min(watermark, changed)
+            }
+        }
+        let finished = environment.clock()
+        let drift = (finished.wall - started.wall) - (finished.monotonic - started.monotonic)
+        if usesWatermark && complete && abs(drift) <= environment.maxClockDrift && encryption.cipher() === cipher {
+            MediaBox.writeMarker(cipher.unreadableScanMarker(watermark: Int64(watermark)), to: markerPath)
         }
         return removed
     }

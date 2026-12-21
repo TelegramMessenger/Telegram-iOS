@@ -106,7 +106,7 @@ public func presentChatMediaEditor(
 private func chatMediaEditorVideoParameters(file: TelegramMediaFile, path: String) -> (dimensions: PixelDimensions, duration: Double)? {
     var attributeParameters: (dimensions: PixelDimensions, duration: Double)?
     for attribute in file.attributes {
-        if case let .Video(duration, size, _, _, _, _) = attribute {
+        if case let .Video(duration, size, _, _, _, _, _) = attribute {
             attributeParameters = (size, duration)
             break
         }

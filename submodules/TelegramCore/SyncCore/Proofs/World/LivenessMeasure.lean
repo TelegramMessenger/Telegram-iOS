@@ -1383,27 +1383,35 @@ theorem rowc_chainEnded {c : State Unit} (hwf : WF c) {ev0 evs : Array Unit} {t 
     cases hcr : c.channelResets with
     | endedEarly ended =>
       have heq : c.onChainEnded true =
-          (({ c.pop with channelResets := .none } : State Unit).finish ended.toArray).andThen State.start := by
+          (({ c.pop with channelResets := .none } : State Unit).finish (evs ++ ended.toArray)).andThen State.start := by
         unfold State.onChainEnded; rw [hq]; simp [State.pop, hcr]
-      rw [heq]; exact Nat.lt_of_le_of_lt (finishCost _ ended.toArray hpq ⟨b, by simpa [State.pop] using hb⟩) (by omega)
+      rw [heq]; exact Nat.lt_of_le_of_lt (finishCost _ (evs ++ ended.toArray) hpq ⟨b, by simpa [State.pop] using hb⟩) (by omega)
     | none =>
-      have heq : c.onChainEnded true = ({ c.pop with channelResets := .awaiting } : State Unit).start := by
+      -- the chain's events go in now; the cycle ends when the context does
+      have heq : c.onChainEnded true = (({ c.pop with channelResets := .awaiting } : State Unit).insertEvents evs).start := by
         unfold State.onChainEnded; rw [hq]; simp [State.pop, hcr]
       rw [heq]
-      have := start_cost' (s := ({ c.pop with channelResets := .awaiting } : State Unit)) X spts store
-        (by simpa [hpq] using hidle) (by simpa [hpq] using hbar') ⟨b, by simpa [State.pop] using hb⟩
+      obtain ⟨_, hcnt, hsst⟩ := insertEvents_queue ({ c.pop with channelResets := .awaiting } : State Unit) evs
+      have := start_cost' (s := ({ c.pop with channelResets := .awaiting } : State Unit).insertEvents evs) X spts store
+        (idle_insertEvents _ evs (by simpa [hpq] using hidle)) (by rw [hcnt]; simpa [hpq] using hbar')
+        (by rw [hsst]; exact ⟨b, by simpa [State.pop] using hb⟩)
+      have hins := isum_insertEvents X ({ c.pop with channelResets := .awaiting } : State Unit) evs
       have hqe : ({ c.pop with channelResets := .awaiting } : State Unit).queue = rest := by simp [hpq]
-      rw [hqe] at this
-      exact Nat.lt_of_le_of_lt this (by omega)
+      rw [hqe] at hins
+      omega
     | awaiting =>
-      have heq : c.onChainEnded true = ({ c.pop with channelResets := .awaiting } : State Unit).start := by
+      -- the chain's events go in now; the cycle ends when the context does
+      have heq : c.onChainEnded true = (({ c.pop with channelResets := .awaiting } : State Unit).insertEvents evs).start := by
         unfold State.onChainEnded; rw [hq]; simp [State.pop, hcr]
       rw [heq]
-      have := start_cost' (s := ({ c.pop with channelResets := .awaiting } : State Unit)) X spts store
-        (by simpa [hpq] using hidle) (by simpa [hpq] using hbar') ⟨b, by simpa [State.pop] using hb⟩
+      obtain ⟨_, hcnt, hsst⟩ := insertEvents_queue ({ c.pop with channelResets := .awaiting } : State Unit) evs
+      have := start_cost' (s := ({ c.pop with channelResets := .awaiting } : State Unit).insertEvents evs) X spts store
+        (idle_insertEvents _ evs (by simpa [hpq] using hidle)) (by rw [hcnt]; simpa [hpq] using hbar')
+        (by rw [hsst]; exact ⟨b, by simpa [State.pop] using hb⟩)
+      have hins := isum_insertEvents X ({ c.pop with channelResets := .awaiting } : State Unit) evs
       have hqe : ({ c.pop with channelResets := .awaiting } : State Unit).queue = rest := by simp [hpq]
-      rw [hqe] at this
-      exact Nat.lt_of_le_of_lt this (by omega)
+      rw [hqe] at hins
+      omega
 
 /-! ### The rows' costs: the poll's head -/
 
@@ -3636,11 +3644,13 @@ theorem measure_commitFirstLaunchSkip {w : World} (L : LInv w) (B : LInbox w) {i
 theorem resetTo_state (store : Store) (tops : List ResetTop) (P : Nat) :
     (store.resetTo tops P).state = store.state.map fun s => { s with pts := P } := rfl
 
-/-- The reset's write: the head's drop to the poll from `P` pays the extension's rise to `P` and its flip. -/
+/-- The reset's write: the head's drop to the poll from `P` pays the extension's rise to `P` and its flip. Past its
+answer (the extension moved the store above `P` meanwhile, phase C2) the write keeps the stored pts, so the store, the
+floor and the extension rise no further than to `P`'s. -/
 theorem measure_commitReset {w : World} (L : LInv w) (B : LInbox w) (X : LExt w) (G : LRP w) {i : Nat}
     {x : Token × Nat × List ResetTop} (hx : w.accountResetAnswers[i]? = some x) :
-    ({ w with store := w.store.resetTo x.2.2 x.2.1, accountResetAnswers := w.accountResetAnswers.eraseIdx i,
-               inbox := w.inbox ++ [.resetDone x.1 (w.store.resetTo x.2.2 x.2.1).state] } : World).measure <
+    ({ w with store := w.store.accountResetWrite x.2.2 x.2.1, accountResetAnswers := w.accountResetAnswers.eraseIdx i,
+               inbox := w.inbox ++ [.resetDone x.1 (w.store.accountResetWrite x.2.2 x.2.1).state] } : World).measure <
       w.measure := by
   obtain ⟨t, P, tops⟩ := x
   have hmem : (t, P, tops) ∈ w.accountResetAnswers := List.mem_of_getElem? hx
@@ -3651,9 +3661,9 @@ theorem measure_commitReset {w : World} (L : LInv w) (B : LInbox w) (X : LExt w)
   have hr := G c hcore t P (.inr (.inr ⟨tops, hmem⟩))
   rw [hrun] at hr; obtain rfl := Option.some.inj hr
   obtain ⟨ev0, rfl⟩ : ∃ ev, op = .fetchDifference ev := by cases op <;> simp [Entry.valid] at hv ⊢
-  have hW0 := inv_commitReset L.inv hx
-  have BW : LInbox ({ w with store := w.store.resetTo tops P, accountResetAnswers := w.accountResetAnswers.eraseIdx i, inbox := w.inbox ++ [.resetDone t (w.store.resetTo tops P).state] } : World) :=
-    linbox_commitReset L B hx (S := w.store.resetTo tops P) rfl w.chan
+  have hW0 := inv_commitResetWrite L.inv hx
+  have BW : LInbox ({ w with store := w.store.accountResetWrite tops P, accountResetAnswers := w.accountResetAnswers.eraseIdx i, inbox := w.inbox ++ [.resetDone t (w.store.accountResetWrite tops P).state] } : World) :=
+    linbox_commitReset L B hx (S := w.store.accountResetWrite tops P) rfl w.chan
   have hiw := appItem_rans L.inv B hmem
   -- nothing else is on its way: the answer is the one item
   have h1 := B.one; rw [items_len] at h1
@@ -3669,7 +3679,7 @@ theorem measure_commitReset {w : World} (L : LInv w) (B : LInbox w) (X : LExt w)
     | some b => exact ⟨b, rfl⟩
     | none => exact absurd hs (noStore_false (L.core c hcore) hq (by simp [NoBasis]))
   have hW := hW0 (by rw [hb]; rfl)
-  generalize hWd : ({ w with store := w.store.resetTo tops P, accountResetAnswers := w.accountResetAnswers.eraseIdx i, inbox := w.inbox ++ [.resetDone t (w.store.resetTo tops P).state] } : World) = W at hW BW ⊢
+  generalize hWd : ({ w with store := w.store.accountResetWrite tops P, accountResetAnswers := w.accountResetAnswers.eraseIdx i, inbox := w.inbox ++ [.resetDone t (w.store.accountResetWrite tops P).state] } : World) = W at hW BW ⊢
   have hWc : W.core = some c := by rw [← hWd, ← hcore]
   have hWsv : W.server = w.server := by rw [← hWd]
   have hWx : W.ext = w.ext := by rw [← hWd]
@@ -3677,8 +3687,11 @@ theorem measure_commitReset {w : World} (L : LInv w) (B : LInbox w) (X : LExt w)
   have hWpo : W.pushes.length + W.owedResets = w.pushes.length + w.owedResets := by rw [← hWd]
   have hWxe : quiet W.extEffects = quiet w.extEffects := by rw [← hWd]
   have hWe : quiet W.effects = quiet w.effects := by rw [← hWd]
-  have hWpts : W.store.pts = P := by rw [← hWd]; simp [Store.pts, resetTo_state, hb]
-  have hiW : W.appItem = .inp (.resetDone t (w.store.resetTo tops P).state) :=
+  have hwr := accountResetWrite_state (store := w.store) (by rw [hb]; rfl) tops P
+  have hWpts : P ≤ W.store.pts := by
+    rw [← hWd]; show P ≤ (w.store.accountResetWrite tops P).pts
+    rw [hwr.2]; split <;> omega
+  have hiW : W.appItem = .inp (.resetDone t (w.store.accountResetWrite tops P).state) :=
     (appItem_inp hW BW (by rw [← hWd]; simp)).1
   -- the replies: the head's `P` alone
   have hrep : ∀ Q ∈ W.replies, Q = P := by
@@ -3698,7 +3711,7 @@ theorem measure_commitReset {w : World} (L : LInv w) (B : LInbox w) (X : LExt w)
     unfold World.replies at hQ
     rw [hWc] at hQ
     have hWE : W.effects = w.effects := by rw [← hWd]
-    have hWI : W.inbox = [.resetDone t (w.store.resetTo tops P).state] := by rw [← hWd]; simp [hI]
+    have hWI : W.inbox = [.resetDone t (w.store.accountResetWrite tops P).state] := by rw [← hWd]; simp [hI]
     have hWS : W.accountResets = [] := by rw [← hWd]; exact hS
     have hWA : W.accountResetAnswers = [] := by
       rw [← hWd]; show w.accountResetAnswers.eraseIdx i = []
@@ -3713,22 +3726,22 @@ theorem measure_commitReset {w : World} (L : LInv w) (B : LInbox w) (X : LExt w)
     simp only [queueReplies] at hq'
     rw [hq'] at hQ
     simpa [runningReplyPts] using hQ
-  have hfW : W.floor = P := by
-    rw [floor_eq, hWpts]
-    rcases foldl_min_cases W.replies P with h | h
-    · exact h
-    · exact hrep _ h
+  have hfW : P ≤ W.floor := by
+    rw [floor_eq]
+    rcases foldl_min_cases W.replies W.store.pts with h | h
+    · rw [h]; exact hWpts
+    · rw [hrep _ h]; exact Nat.le_refl _
   have hfw : w.floor ≤ P :=
     floor_le_reply (mem_replies.mpr (.inr (.inr (.inr (.inr (.inl (List.mem_map.mpr ⟨_, hmem, rfl⟩)))))))
-  have hgS : W.gapS ≤ w.server.pts - P := by unfold World.gapS; rw [hWsv, hWpts]; omega
-  have hgF : W.gapF = w.server.pts - P := by unfold World.gapF; rw [hWsv, hfW]
+  have hgS : W.gapS ≤ w.server.pts - P := by unfold World.gapS; rw [hWsv]; omega
+  have hgF : W.gapF ≤ w.server.pts - P := by unfold World.gapF; rw [hWsv]; omega
   refine measure_store_step (d := 64 * (w.server.pts - P) + 26) hcore hWc (by rw [hWsv])
     (by have := extCost_any X hWx hWxi (by rw [hWsv]) (by
-          rw [← hWd]; show (w.store.resetTo tops P).state.isSome = _; rw [resetTo_state]; cases w.store.state <;> rfl)
+          rw [← hWd]; exact accountResetWrite_isSome w.store tops P)
         have : W.gapS - w.gapS ≤ w.server.pts - P := by omega
         omega)
-    hWpo (by rw [hfW]; exact hfw) hWxe hq hidle ?_
-  rw [hiW, hiw, hWe, hgF]
+    hWpo (Nat.le_trans hfw hfW) hWxe hq hidle ?_
+  rw [hiW, hiw, hWe]
   simp [appEntry, pollCost, resetPath, afterReset]
   omega
 
@@ -4434,8 +4447,8 @@ def acctAnswerW (w : World) (i : Nat) (x : Token × Nat) : World :=
 
 /-- The account reset's write as the account's measure sees it. -/
 def resetW (w : World) (i : Nat) (x : Token × Nat × List ResetTop) : World :=
-  { w with store := w.store.resetTo x.2.2 x.2.1, accountResetAnswers := w.accountResetAnswers.eraseIdx i,
-           inbox := w.inbox ++ [.resetDone x.1 (w.store.resetTo x.2.2 x.2.1).state] }
+  { w with store := w.store.accountResetWrite x.2.2 x.2.1, accountResetAnswers := w.accountResetAnswers.eraseIdx i,
+           inbox := w.inbox ++ [.resetDone x.1 (w.store.accountResetWrite x.2.2 x.2.1).state] }
 
 /-- Every quiescent step of the account (the app's core, its reset, the extension) lowers its measure. -/
 theorem measure_step {w w' : World} (h : Reachable w) {ch : Choice} (hqs : ch.quiescent = true) (hc : ch.chq = false)

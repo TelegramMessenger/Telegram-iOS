@@ -193,6 +193,10 @@ public final class OverlayUniversalVideoNode: OverlayMediaItemNode, AVPictureInP
     public func controlPlay() {
         self.videoNode.play()
     }
+    
+    override public func pausePlayback() {
+        self.videoNode.pause()
+    }
 
     @available(iOSApplicationExtension 15.0, iOS 15.0, *)
     override public func makeNativeContentSource() -> AVPictureInPictureController.ContentSource? {

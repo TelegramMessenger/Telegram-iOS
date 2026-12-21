@@ -9,7 +9,7 @@
 interruption/interaction lifecycle `b86e927`; Demo/documentation verification `5972200`; final
 settled carry-owner pruning and regression coverage `e783719`.
 
-**Final verification:** 67/67 focused viewport tests and 314/314 complete K2 tests passed; the Debug
+**Final verification:** 67/67 focused viewport tests and 314/314 complete Simulator B tests passed; the Debug
 build and log-driven Slow Animations Demo sequence succeeded. Final whole-range review found no
 remaining Critical, Important, or Minor issues.
 
@@ -303,4 +303,4 @@ strip placement, generation, and CA keys. Screenshot and video recording are not
 4. User drag/physics modifies settled state without catching or mutating the programmatic track.
 5. A later scroll target replaces continuously; unrelated passes are exact viewport no-ops.
 6. Model/CA parity detects any divergence, including model-layer changes during additive playback.
-7. The retained full K2 test suite passes, and the Slow Animations Demo checkpoint matches the approved visual.
+7. The retained full Simulator B test suite passes, and the Slow Animations Demo checkpoint matches the approved visual.

@@ -19,7 +19,8 @@ extension ReplayContext {
                             if let action = media as? TelegramMediaAction {
                                 switch action.action {
                                 case .topicCreated:
-                                    transaction.removeHole(peerId: id.peerId, threadId: threadId, namespace: Namespaces.Message.Cloud, space: .everywhere, range: 1 ... id.id)
+                                    // A topic's history starts at its creation message (a history-start law, P24).
+                                    transaction.markHistoryStart(peerId: id.peerId, namespace: Namespaces.Message.Cloud, threadId: threadId, id: id.id)
                                 case let .topicEdited(components):
                                     self.applyEditForumTopic(id.peerId, threadId, components)
                                 default:
@@ -195,10 +196,8 @@ extension ReplayContext {
                                     }
                                 })
                             case .groupCreated, .channelMigratedFromGroup:
-                                let holesAtHistoryStart = transaction.getHole(containing: MessageId(peerId: chatPeerId, namespace: Namespaces.Message.Cloud, id: id.id - 1))
-                                for (space, _) in holesAtHistoryStart {
-                                    transaction.removeHole(peerId: chatPeerId, threadId: nil, namespace: Namespaces.Message.Cloud, space: MessageHistoryHoleOperationSpace(space), range: 1 ... id.id)
-                                }
+                                // A chat's history starts at its creation or migration message (a history-start law, P24).
+                                transaction.markHistoryStart(peerId: chatPeerId, namespace: Namespaces.Message.Cloud, threadId: nil, id: id.id)
                             case let .setChatWallpaper(wallpaper, _):
                                 if message.authorId == accountPeerId {
                                     transaction.updatePeerCachedData(peerIds: [message.id.peerId], update: { peerId, current in
@@ -385,6 +384,11 @@ extension ReplayContext {
     }
     
     func applyUpdateMessagePoll(_ pollId: MediaId, _ apiPoll: Api.Poll?, _ results: Api.PollResults, _ messageId: MessageId?, _ threadId: Int64?) {
+        // A fetch already in flight, whose answer predates these results, stores them in its copy of the message, stored
+        // here or not (`recordRecentPollResults`). An update naming no message records nothing.
+        if let messageId {
+            recordRecentPollResults(transaction: transaction, id: messageId, results: results)
+        }
         // The message the update names, if it is not stored: its vote membership by id (min results say nothing). A
         // stored message's poll moves through the media update below.
         if let messageId, !transaction.messageExists(id: messageId), let hasUnseenVotes = TelegramMediaPollResults(apiResults: results).hasUnseenVotes {
@@ -509,6 +513,9 @@ extension ReplayContext {
     }
     
     func applyUpdateMessageReactions(_ messageId: MessageId, _ threadId: Int64?, _ reactions: Api.MessageReactions) {
+        // A fetch already in flight, whose answer predates these reactions, stores them in its copy of the message,
+        // stored here or not (`recordRecentReactions`; truth seeds 340 and 849 of 251-1000).
+        recordRecentReactions(transaction: transaction, id: messageId, reactions: reactions)
         if !transaction.messageExists(id: messageId) {
             // A message that is not stored: its reaction membership by id (min reactions carry no unread ones).
             if case let .messageReactions(messageReactionsData) = reactions, (messageReactionsData.flags & (1 << 0)) == 0 {
@@ -558,19 +565,19 @@ extension ReplayContext {
         }
     }
     
-    func applyUpdateAudioTranscription(_ messageId: MessageId, _ id: Int64, _ isPending: Bool, _ text: String) {
+    func applyUpdateAudioTranscription(_ messageId: MessageId, _ id: Int64, _ isPending: Bool, _ text: String, _ timestamps: [AudioTranscriptionMessageAttribute.Timestamp]) {
         transaction.updateMessage(messageId, update: { currentMessage in
             var attributes = currentMessage.attributes
             var found = false
             loop: for j in 0 ..< attributes.count {
                 if let attribute = attributes[j] as? AudioTranscriptionMessageAttribute {
-                    attributes[j] = AudioTranscriptionMessageAttribute(id: id, text: text, isPending: isPending, didRate: attribute.didRate, error: nil)
+                    attributes[j] = AudioTranscriptionMessageAttribute(id: id, text: text, isPending: isPending, didRate: attribute.didRate, error: nil, timestamps: timestamps)
                     found = true
                     break loop
                 }
             }
             if !found {
-                attributes.append(AudioTranscriptionMessageAttribute(id: id, text: text, isPending: isPending, didRate: false, error: nil))
+                attributes.append(AudioTranscriptionMessageAttribute(id: id, text: text, isPending: isPending, didRate: false, error: nil, timestamps: timestamps))
             }
 
             return .update(StoreMessage(updating: currentMessage, attributes: attributes, tags: currentMessage.tags))

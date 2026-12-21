@@ -98,6 +98,47 @@ func syncCoreChannelAnswer(_ dialogs: Api.messages.PeerDialogs, peerId: PeerId, 
     return .dialog(pts: nil, top: nil, messages: [], content: content)
 }
 
+/// The `updateMessageReactions` a channel's push commit replays after its edits. `edits` are the channel updates the
+/// commit applies and `pushes` the updates of each pushed container the plan holds. For each message the commit edits,
+/// the reactions update comes from the container of its newest applied edit, if that container has one (the answer to
+/// `messages.sendReaction` carries both). An edit's reactions are the copy every member gets: no chosen order, and
+/// counts that may not have the account's new reaction yet. The old path replayed a container as one batch, the edit
+/// first, so the reactions update decided the account's reactions; the account machine commits it on its own, before
+/// or after the edit.
+func syncCoreReactionsOfEditedMessages(_ pushes: [[Api.Update]], edits: [Api.Update]) -> [Api.Update] {
+    var newestEditPts: [MessageId: Int32] = [:]
+    for update in edits {
+        if case let .updateEditChannelMessage(data) = update, let id = data.message.id() {
+            newestEditPts[id] = max(newestEditPts[id] ?? data.pts, data.pts)
+        }
+    }
+    if newestEditPts.isEmpty {
+        return []
+    }
+    var reactionsById: [MessageId: Api.Update] = [:]
+    var order: [MessageId] = []
+    for push in pushes {
+        var newestEditedByPush = Set<MessageId>()
+        for update in push {
+            if case let .updateEditChannelMessage(data) = update, let id = data.message.id(), newestEditPts[id] == data.pts {
+                newestEditedByPush.insert(id)
+            }
+        }
+        for update in push {
+            if case let .updateMessageReactions(data) = update {
+                let id = MessageId(peerId: data.peer.peerId, namespace: Namespaces.Message.Cloud, id: data.msgId)
+                if newestEditedByPush.contains(id) {
+                    if reactionsById[id] == nil {
+                        order.append(id)
+                    }
+                    reactionsById[id] = update
+                }
+            }
+        }
+    }
+    return order.compactMap { reactionsById[$0] }
+}
+
 /// A channel request's error (the plan's rulings): CHANNEL_PRIVATE and CHANNEL_INVALID exclude the channel; every other
 /// error is definite, and the machine retries it with the backoff.
 func syncCoreChannelFailure(_ error: MTRpcError) -> SyncCoreChannelAnswer {
@@ -111,7 +152,7 @@ func syncCoreChannelFailure(_ error: MTRpcError) -> SyncCoreChannelAnswer {
 
 extension AccountStateManager.Impl {
     /// The first launch: the channels the store still owes a reset (`invalidatedChannels`), reset outside any context.
-    func syncCoreReadOwedChannelResets(_ host: SyncCoreHost) {
+    func syncCoreReadOwedChannelResets(_ host: any SyncCoreHosting) {
         let queue = self.queue
         host.beginChannelRead()
         let _ = (self.postbox.transaction { transaction -> [Int64] in
@@ -139,7 +180,7 @@ extension AccountStateManager.Impl {
 
     /// A push's channel part: each channel's stored state and whether the account can reach it (an access hash in the
     /// store or in the push's chats), read in one transaction, then its groups in push order.
-    func syncCoreClassifyChannelPush(_ host: SyncCoreHost, source: SyncCoreGroupsBox) {
+    func syncCoreClassifyChannelPush(_ host: any SyncCoreHosting, source: SyncCoreGroupsBox) {
         let groups = source.groups
         var channelIds = Set<Int64>()
         var tooLongChannels = Set<PeerId>()
@@ -196,7 +237,7 @@ extension AccountStateManager.Impl {
 
     /// Channels a commit asked to poll (a pushed batch's explicit polls, `updatePinnedForumTopics` without an order):
     /// each crosses as a too-long push without a pts, with what the store holds for it.
-    func syncCoreRequestChannelPolls(_ host: SyncCoreHost, peerIds: Set<PeerId>) {
+    func syncCoreRequestChannelPolls(_ host: any SyncCoreHosting, peerIds: Set<PeerId>) {
         let channelIds = peerIds.filter { $0.namespace == Namespaces.Peer.CloudChannel }.map { $0.id._internalGetInt64Value() }
         if channelIds.isEmpty {
             return
@@ -224,7 +265,7 @@ extension AccountStateManager.Impl {
     }
 
     /// `readState`: the channel's stored state, which the request is decided and guarded against.
-    func syncCoreChannelReadState(_ host: SyncCoreHost, token: SyncCoreToken, channelId: Int64) {
+    func syncCoreChannelReadState(_ host: any SyncCoreHosting, token: SyncCoreToken, channelId: Int64) {
         let queue = self.queue
         let peerId = syncCoreChannelPeerId(channelId)
         let read = self.postbox.transaction { transaction -> SyncCoreChannelState? in
@@ -239,7 +280,7 @@ extension AccountStateManager.Impl {
 
     /// `send`: getChannelDifference (`pollChannel`'s request, sent once) or getPeerDialogs (`resetChannels`'), from the
     /// stored peer; a channel without an access hash cannot be asked, and answers as unavailable.
-    func syncCoreChannelSend(_ host: SyncCoreHost, token: SyncCoreToken, request: SyncCoreChannelRequest) {
+    func syncCoreChannelSend(_ host: any SyncCoreHosting, token: SyncCoreToken, request: SyncCoreChannelRequest) {
         let queue = self.queue
         let network = self.network
         let channelId: Int64
@@ -278,9 +319,11 @@ extension AccountStateManager.Impl {
             }
         }
         let postbox = self.postbox
+        let deferredCarriedTops = self.deferredCarriedTopNotifications
         // An answer that excludes the channel (unavailable, or a reset's getPeerDialogs with no dialog for it) is definite:
         // the store no longer owes the channel a reset (M3's follow-up 3), or every launch would try it once and exclude
-        // it again. A sighting includes it again and polls.
+        // it again. A sighting includes it again and polls. A carried top waiting for the channel's commit to be notified
+        // (`deferredCarriedTopNotifications`) is dropped: a later commit would notify a stale post.
         let answered: (SyncCoreChannelAnswer) -> Void = { [weak host] answer in
             let excludes: Bool
             switch answer {
@@ -296,6 +339,11 @@ extension AccountStateManager.Impl {
                 return
             }
             let _ = (postbox.transaction { transaction -> Void in
+                let _ = deferredCarriedTops.modify { current in
+                    var current = current
+                    current[peerId] = nil
+                    return current
+                }
                 if let state = transaction.getState() as? AuthorizedAccountState {
                     let remaining = syncCoreOwedRecordsSettled(state.invalidatedChannels, peerId: peerId, sent: owedAtSend.with { $0 })
                     if remaining.count != state.invalidatedChannels.count {
@@ -330,7 +378,7 @@ extension AccountStateManager.Impl {
     /// then one transaction: the guard against the channel's stored state, the `.verified` replay, and for a reset its
     /// `invalidatedChannels` record cleared. The replay's events are delivered at once; the channels the push's
     /// interpretation asked to poll go back to the machine.
-    func syncCoreChannelCommit(_ host: SyncCoreHost, token: SyncCoreToken, plan: SyncCoreChannelWritePlan) {
+    func syncCoreChannelCommit(_ host: any SyncCoreHosting, token: SyncCoreToken, plan: SyncCoreChannelWritePlan) {
         let postbox = self.postbox
         let network = self.network
         let accountPeerId = self.accountPeerId
@@ -342,6 +390,7 @@ extension AccountStateManager.Impl {
         let origin = plan.origin
         let polls = Atomic<Set<PeerId>>(value: Set())
         let historyGapEpochs = self.historyGapEpochs
+        let deferredCarriedTops = self.deferredCarriedTopNotifications
         // The app stores first and registers what the messages reference (M7b); the extension resolves inline, the
         // thread-info stage once (A6, A7), and registers what it leaves.
         let references = host.referencePolicy
@@ -353,15 +402,18 @@ extension AccountStateManager.Impl {
         case .push:
             var users: [Api.User] = []
             var chats: [Api.Chat] = []
+            var pushes: [[Api.Update]] = []
             for source in plan.sources {
                 if let box = source as? SyncCoreGroupsBox {
                     for group in box.groups {
                         users.append(contentsOf: group.users)
                         chats.append(contentsOf: group.chats)
                     }
+                    pushes.append(box.groups.flatMap { $0.updates })
                 }
             }
-            let updates = plan.updates.compactMap { ($0.content as? SyncCoreUpdateBox)?.update }
+            let channelUpdates = plan.updates.compactMap { ($0.content as? SyncCoreUpdateBox)?.update }
+            let updates = channelUpdates + syncCoreReactionsOfEditedMessages(pushes, edits: channelUpdates)
             finalState = initialStateWithUpdateGroups(postbox: postbox, groups: [.withPts(updates: updates, users: users, chats: chats)])
             |> mapToSignal { snapshot -> Signal<AccountFinalState?, NoError> in
                 var state = snapshot
@@ -458,7 +510,20 @@ extension AccountStateManager.Impl {
                     }
                 }
                 syncCoreAuditChannelCommit(peerId: peerId, plannedState: plannedState, transaction: transaction)
-                return (.applied, AccountFinalStateEvents(state: replayedState))
+                var events = AccountFinalStateEvents(state: replayedState)
+                switch origin {
+                case .difference, .tooLong, .reset:
+                    var settles = false
+                    if case .reset = origin {
+                        settles = true
+                    }
+                    if let id = syncCoreTakeDeferredCarriedTopNotification(deferredCarriedTops, peerId: peerId, state: finalState.state, settles: settles), !events.addedIncomingMessageIds.contains(id) {
+                        events = events.union(with: AccountFinalStateEvents(addedIncomingMessageIds: [id]))
+                    }
+                case .push:
+                    break
+                }
+                return (.applied, events)
             }
         }
         host.channelInFlight(token).set(signal.start(next: { [weak self, weak host] result, events in
@@ -489,6 +554,47 @@ extension AccountStateManager.Impl {
             }
         }))
     }
+}
+
+/// The channel commit's side of `AccountStateManager.Impl.deferredCarriedTopNotifications` (layer 238), inside an
+/// applied difference, too-long or reset commit of `peerId`, after its replay. Only the commit's stores at the top or in
+/// order count (`.UpperHistoryBlock`, `.InOrder`: the ones its prepass would notify). The carried top the difference
+/// stored for the channel is returned, to be notified with the commit's events against the read state the commit
+/// brought, when the commit stores it again so (its replay's prepass left it out, as stored), a newer one beside it or
+/// not; it is dropped when the commit stores only newer messages of the channel so (those are notified as the commit's
+/// own, as before layer 238), and when the commit is a reset (`settles`: what the reset stores is the channel's top, so
+/// one it does not store again is not to be notified; a reset whose answer predates the carried top loses its
+/// notification). Otherwise it keeps waiting (a difference or too-long answer that stores neither).
+private func syncCoreTakeDeferredCarriedTopNotification(_ deferred: Atomic<[PeerId: MessageId]>, peerId: PeerId, state: AccountMutableState, settles: Bool) -> MessageId? {
+    guard let waiting = deferred.with({ $0[peerId] }) else {
+        return nil
+    }
+    var storesIt = false
+    var storesNewer = false
+    for operation in state.operations {
+        if case let .AddMessages(messages, location) = operation, location == .UpperHistoryBlock || location == .InOrder {
+            for message in messages {
+                if case let .Id(id) = message.id, id.peerId == peerId, id.namespace == waiting.namespace {
+                    if id == waiting {
+                        storesIt = true
+                    } else if id.id > waiting.id {
+                        storesNewer = true
+                    }
+                }
+            }
+        }
+    }
+    if !storesIt && !storesNewer && !settles {
+        return nil
+    }
+    let _ = deferred.modify { current in
+        var current = current
+        if current[peerId] == waiting {
+            current[peerId] = nil
+        }
+        return current
+    }
+    return storesIt ? waiting : nil
 }
 
 /// The runtime audit (spec section 8), DEBUG only: an applied channel commit stored the pts the machine planned.

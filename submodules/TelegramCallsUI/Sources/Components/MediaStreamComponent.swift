@@ -1043,6 +1043,8 @@ public final class MediaStreamComponentController: ViewControllerComponentContai
     
     public var onViewDidAppear: (() -> Void)?
     public var onViewDidDisappear: (() -> Void)?
+    /// Never set: a stream's Picture in Picture is its player's own.
+    public weak var pictureInPictureCoordinator: CallPictureInPictureCoordinator?
     
     private var initialOrientation: UIInterfaceOrientation?
     

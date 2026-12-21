@@ -7,14 +7,14 @@ The `.xcodeproj` is generated and untracked; edit `project.yml`. The `CoreList` 
 ```sh
 cd submodules/TelegramUI/Components/MediaGrid
 xcodegen generate --quiet
-SIM=1E2D6B6F-63B7-410A-8A66-A4564F280971   # recreated 2026-11-15 (the previous one, 4FAA8C5A…, no longer existed)
+SIM="${UDID:?Select a simulator UDID}"
 xcodebuild -project MediaGrid.xcodeproj -scheme MediaGridDemo -destination "id=$SIM" -parallel-testing-enabled NO -collect-test-diagnostics never test
 xcodebuild -project MediaGrid.xcodeproj -scheme MediaGridDemo -destination "id=$SIM" build
 ```
 
 `-collect-test-diagnostics never` keeps a failing run from sitting in `simctl diagnose`. CoreList's suite (the engine is shared) runs the same way from `../CoreList`: `xcodebuild -project CoreListDemo.xcodeproj -scheme CoreListDemo -destination "id=$SIM" -parallel-testing-enabled NO -collect-test-diagnostics never test`. Expected: MediaGridTests 299 tests (2 skipped), MediaGridPhotoLibraryTests 73, CoreList 1048 (unchanged, not re-run in Task 5), 0 failures.
 
-Run only on the dedicated simulator `MediaGridDemo iPhone 18 Pro 27.0` (UDID above); never on the booted logged-in simulators.
+Use a dedicated iPhone 18 Pro simulator running iOS 27.0 without personal data.
 
 Sources import only UIKit, QuartzCore, Foundation, Photos and CoreList. No Display, AsyncDisplayKit, SwiftSignalKit, Postbox, TelegramCore or LegacyComponents. APIs newer than iOS 13 need `#available` guards, since the sources also compile in the app.
 

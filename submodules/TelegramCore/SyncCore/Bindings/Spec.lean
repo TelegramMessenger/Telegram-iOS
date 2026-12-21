@@ -12,6 +12,8 @@ import SyncCore.Priority.Host
 import SyncCore.Refs.Host
 import SyncCore.Counters.Host
 import SyncCore.Refresh.Host
+import SyncCore.One.Host
+import SyncCore.Writes.Host
 
 /-! What crosses between Swift and the core: the account, channel, chat-list, history, topic-list, read-state and outbox
 machines at `H := Handle`, the priority machine (M7), the reference follow-ups' (M7b, `Refs`), the unread counters'
@@ -26,7 +28,7 @@ namespace Bindings
 def spec : BindingSpec := {
   imports := #[`SyncCore.Sequence, `SyncCore.Smoke, `SyncCore.Account.Host, `SyncCore.Channels.Host, `SyncCore.ChatList.Host,
     `SyncCore.History.Host, `SyncCore.TopicList.Host, `SyncCore.ReadState.Host, `SyncCore.Outbox.Host, `SyncCore.Priority.Host, `SyncCore.Refs.Host,
-    `SyncCore.Counters.Host, `SyncCore.Refresh.Host]
+    `SyncCore.Counters.Host, `SyncCore.Refresh.Host, `SyncCore.One.Host, `SyncCore.Writes.Host]
   toLean := #[``SyncCore.Span, ``SyncCore.Account.Policy, ``SyncCore.Account.PolicyKind, ``SyncCore.AccountState, ``SyncCore.Token, ``SyncCore.UserId,
     ``SyncCore.ChatId, ``SyncCore.ChannelId, ``SyncCore.PeerId, ``SyncCore.MessageId, ``SyncCore.MessageRecord,
     ``SyncCore.UpdateKind, ``SyncCore.UpdateRecord, ``SyncCore.UpdateGroup, ``SyncCore.RequestError,
@@ -43,7 +45,12 @@ def spec : BindingSpec := {
     ``SyncCore.Outbox.Answer, ``SyncCore.Outbox.Input, ``SyncCore.Priority.Input, ``SyncCore.Refs.Kind,
     ``SyncCore.Refs.Key, ``SyncCore.Refs.Answer, ``SyncCore.Refs.CommitResult, ``SyncCore.Refs.Input,
     ``SyncCore.Counters.Kind, ``SyncCore.Counters.Key, ``SyncCore.Counters.Answer, ``SyncCore.Counters.CommitResult,
-    ``SyncCore.Counters.Input, ``SyncCore.Refresh.Entry, ``SyncCore.Refresh.Input]
+    ``SyncCore.Counters.Input, ``SyncCore.Refresh.Entry, ``SyncCore.Refresh.Input, ``SyncCore.Sync.Input,
+    ``SyncCore.One.Clock, ``SyncCore.One.Config, ``SyncCore.One.HostInput, ``SyncCore.One.Input, ``SyncCore.One.Position, ``SyncCore.One.PageEntry,
+    ``SyncCore.One.ChannelTop,
+    ``SyncCore.Index.Space, ``SyncCore.Index.IdRange, ``SyncCore.Writes.FillRead, ``SyncCore.Writes.CloseRead,
+    ``SyncCore.Writes.RaiseRead, ``SyncCore.Writes.TopView, ``SyncCore.Writes.TopArgs,
+    ``SyncCore.Writes.ResetView, ``SyncCore.Writes.ResetArgs, ``SyncCore.Writes.PrevView]
   toSwift := #[``SyncCore.SpanClass, ``SyncCore.Account.Effect, ``SyncCore.Account.Request, ``SyncCore.Account.WritePlan,
     ``SyncCore.Account.PlanOrigin, ``SyncCore.StateGuard, ``SyncCore.SyncStatus, ``SyncCore.AccountState, ``SyncCore.Token,
     ``SyncCore.MessageRecord, ``SyncCore.UpdateRecord, ``SyncCore.UpdateKind, ``SyncCore.MessageId, ``SyncCore.PeerId,
@@ -60,11 +67,15 @@ def spec : BindingSpec := {
     ``SyncCore.Priority.Status, ``SyncCore.Refs.Effect, ``SyncCore.Refs.Request, ``SyncCore.Refs.Plan,
     ``SyncCore.Refs.Key, ``SyncCore.Refs.Kind, ``SyncCore.Counters.Effect, ``SyncCore.Counters.Request,
     ``SyncCore.Counters.Plan, ``SyncCore.Counters.Key, ``SyncCore.Counters.Kind, ``SyncCore.Refresh.Effect,
-    ``SyncCore.Refresh.Entry]
+    ``SyncCore.Refresh.Entry, ``SyncCore.One.Effect, ``SyncCore.One.MachineEffect, ``SyncCore.One.Head,
+    ``SyncCore.One.Domain, ``SyncCore.One.Probe, ``SyncCore.One.Reoffer,
+    ``SyncCore.History.Source,
+    ``SyncCore.Index.Space, ``SyncCore.Index.IdRange, ``SyncCore.Writes.Call, ``SyncCore.Writes.Step,
+    ``SyncCore.Writes.Outcome, ``SyncCore.Writes.ResetCalls]
   opaqueRefs := #[``SyncCore.Account.State, ``SyncCore.Channels.State, ``SyncCore.ChatList.State,
     ``SyncCore.History.State, ``SyncCore.TopicList.State, ``SyncCore.ReadState.State, ``SyncCore.Outbox.State,
     ``SyncCore.Priority.State, ``SyncCore.Refs.State, ``SyncCore.Counters.State,
-    ``SyncCore.Refresh.State]
+    ``SyncCore.Refresh.State, ``SyncCore.One.State]
   handle := ``SyncCore.Handle
   typeArgument := ``SyncCore.Handle
   functions := #[
@@ -95,6 +106,21 @@ def spec : BindingSpec := {
     { name := ``SyncCore.Counters.Host.countersStep, labeled := false },
     { name := ``SyncCore.Refresh.Host.refreshInitial },
     { name := ``SyncCore.Refresh.Host.refreshStep, labeled := false },
+    { name := ``SyncCore.One.Host.oneInitial },
+    { name := ``SyncCore.One.Host.oneStep, labeled := false },
+    { name := ``SyncCore.One.Host.oneProbe },
+    { name := ``SyncCore.One.Host.oneHead },
+    { name := ``SyncCore.One.Host.oneChannelContextPending },
+    { name := ``SyncCore.One.Host.oneResetRead },
+    { name := ``SyncCore.Writes.Host.writesFillCommit },
+    { name := ``SyncCore.Writes.Host.writesCloseSteps },
+    { name := ``SyncCore.Writes.Host.writesRaiseSteps },
+    { name := ``SyncCore.Writes.Host.writesDialogTop },
+    { name := ``SyncCore.Writes.Host.writesResetChat },
+    { name := ``SyncCore.Writes.Host.writesPreviousState },
+    { name := ``SyncCore.Writes.Host.writesTopicReset },
+    { name := ``SyncCore.Writes.Host.writesFillUnguarded },
+    { name := ``SyncCore.Writes.Host.writesThreadClose },
     { name := ``SyncCore.classify },
     { name := ``SyncCore.describe, labeled := false },
     { name := ``SyncCore.describeAll, labeled := false }

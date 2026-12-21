@@ -51,13 +51,18 @@ private final class PeerWalletOverlayComponent: Component {
     final class State: ComponentState {
         var peer: EnginePeer
         private(set) var card: WalletCard?
-        var balance: Int64? { self.card?.balance }
+        /// The staked part: one's own wallet's live position, else what the card says (nil: unknown).
+        var stakedBalance: Int64? { self.stakingInfo?.staked ?? self.card?.stakedBalance }
+        /// The card's balance with the staked part added.
+        var balance: Int64? { (self.card?.balance).map { $0 + max(0, self.stakedBalance ?? 0) } }
         var address: String? { self.card?.address }
         var stickers: [WalletContext.CardSticker] = []
         var stickerMedia: [String: WalletGiftStickerMedia] = [:]
         var fiatCurrency: WalletContext.FiatCurrency = .usd
         var fiatRate: WalletContext.FiatRate?
         var hasOwnWallet: Bool
+        /// The staked part of the balance, shown on the card only in one's own profile.
+        var stakingInfo: WalletStakingInfo?
         private let disposables = DisposableSet()
 
         init(context: AccountContext, peer: EnginePeer, card: WalletCard?) {
@@ -93,6 +98,23 @@ private final class PeerWalletOverlayComponent: Component {
                         self.updated(transition: .immediate)
                     }
                 }))
+                if peer.id == context.account.peerId {
+                    self.disposables.add(walletContext.staking.beginUpdates())
+                    self.disposables.add((combineLatest(
+                        walletContext.staking.info,
+                        context.engine.data.subscribe(TelegramEngine.EngineData.Item.Configuration.App())
+                        |> map { WalletConfiguration.with(appConfiguration: $0).isStakingAvailable }
+                        |> distinctUntilChanged
+                    )
+                    |> deliverOnMainQueue).startStrict(next: { [weak self] info, isAvailable in
+                        guard let self else { return }
+                        let info = isAvailable ? info : nil
+                        if self.stakingInfo != info {
+                            self.stakingInfo = info
+                            self.updated(transition: .immediate)
+                        }
+                    }))
+                }
             }
         }
 
@@ -555,7 +577,12 @@ private final class PeerWalletOverlayComponent: Component {
             } else if let balance = state.balance {
                 let amount = formatTonAmountText(balance, dateTimeFormat: environment.dateTimeFormat, formatString: environment.strings.Currency_Grams)
                 let name = state.peer.displayTitle(strings: environment.strings, displayOrder: component.context.sharedContext.currentPresentationData.with { $0 }.nameDisplayOrder)
-                noticeString = environment.strings.Wallet_PeerBalanceNotice(name, amount).string
+                if let staked = state.stakedBalance, staked > 0 {
+                    let stakedAmount = formatTonAmountText(staked, dateTimeFormat: environment.dateTimeFormat, formatString: environment.strings.Currency_Grams)
+                    noticeString = environment.strings.Wallet_PeerBalanceNoticeStaked(name, amount, stakedAmount).string
+                } else {
+                    noticeString = environment.strings.Wallet_PeerBalanceNotice(name, amount).string
+                }
             } else {
                 noticeString = nil
             }
@@ -590,6 +617,15 @@ private final class PeerWalletOverlayComponent: Component {
             }
             let cardHeightLimit = max(1.0, buttonTop - 24.0 - cardTopLimit)
             let cardWidth = min(430.0, max(1.0, contentWidth - 44.0), cardHeightLimit * 370.0 / 220.0)
+            var staked: WalletCardComponent.Staked?
+            if let stakedBalance = state.stakedBalance, stakedBalance > 0 {
+                let amount = formatTonAmountText(stakedBalance, dateTimeFormat: environment.dateTimeFormat, maxDecimalPositions: 2)
+                let reward = (state.stakingInfo?.monthlyProfit ?? state.card?.monthlyProfit).flatMap { profit -> String? in
+                    guard profit > 0 else { return nil }
+                    return environment.strings.Wallet_Staking_CardMonthlyReward(formatTonAmountText(profit, dateTimeFormat: environment.dateTimeFormat, maxDecimalPositions: 3)).string
+                }
+                staked = WalletCardComponent.Staked(amount: environment.strings.Wallet_Staking_StakedAmount(amount).string, reward: reward)
+            }
             let cardSize = self.card.update(
                 transition: transition,
                 component: AnyComponent(WalletCardComponent(
@@ -602,7 +638,8 @@ private final class PeerWalletOverlayComponent: Component {
                     address: state.address ?? "",
                     isVisible: environment.isVisible,
                     cardPressed: openQr,
-                    qrPressed: openQr
+                    qrPressed: openQr,
+                    staked: staked
                 )),
                 environment: {},
                 containerSize: CGSize(width: cardWidth, height: cardHeightLimit)

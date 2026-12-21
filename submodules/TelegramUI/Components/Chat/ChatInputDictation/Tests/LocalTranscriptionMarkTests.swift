@@ -65,6 +65,49 @@ final class LocalTranscriptionMarkTests: XCTestCase {
         XCTAssertTrue(LocalTranscriptionWay.failureReplaces(hasFinishedText: false, madeOnDevice: false))
     }
 
+    /// A remake over a finished text (made the other way, or Debug Settings ▸ "Speech: Re-transcribe Every Time") keeps
+    /// that text until its own is final: its first partial replaced the whole text for a moment, which then came back
+    /// (the user, 2026-12-03). With no finished text (none yet, a pending one, a failure's) partials show as they come.
+    func testARemakeKeepsTheFinishedTextUntilItsOwnIsFinal() {
+        XCTAssertFalse(LocalTranscriptionWay.partialReplaces(hasFinishedText: true, showsAsNew: false))
+        XCTAssertTrue(LocalTranscriptionWay.partialReplaces(hasFinishedText: false, showsAsNew: false))
+    }
+
+    /// Debug Settings ▸ "Speech: Re-transcribe Every Time" times the device's path, so its remake shows as a first
+    /// transcription does: its text as it comes. Kept on screen, the old text showed at once and the remake's own landed
+    /// unseen (the user, 2026-12-03: "I press the button and see the text in ~50ms tops").
+    func testATimedRemakeShowsItsTextAsItComes() {
+        XCTAssertTrue(LocalTranscriptionWay.partialReplaces(hasFinishedText: true, showsAsNew: true))
+    }
+
+    /// The bubble hides the text stored before a timed remake until the remake's own text replaces it (or the remake ends).
+    func testATimedRemakeHidesTheStoredTextUntilItsOwnComes() {
+        XCTAssertNil(LocalTranscriptionWay.shownText(stored: "old", hidden: "old"))
+        XCTAssertEqual(LocalTranscriptionWay.shownText(stored: "new", hidden: "old"), "new")
+        XCTAssertEqual(LocalTranscriptionWay.shownText(stored: "old", hidden: nil as String?), "old")
+        XCTAssertNil(LocalTranscriptionWay.shownText(stored: nil as String?, hidden: "old"))
+    }
+
+    /// Debug Settings ▸ "Speech: Re-transcribe Every Time" (timing the device's path): every open transcribes the message
+    /// anew on the device, whoever made its text and whether a remake failed before, as long as the device's path runs
+    /// for it; never the server, and nothing where the device can't.
+    func testAForcedRemakeRunsOnTheDeviceAtEveryOpen() {
+        // made on the device, the switch on: as it is, unless forced
+        XCTAssertFalse(LocalTranscriptionWay.remakes(madeOnDevice: true, switchSaysDevice: true, deviceRuns: true, fitsOnDevice: true, failedOnDeviceBefore: false, serverAllowed: true))
+        XCTAssertTrue(LocalTranscriptionWay.remakes(madeOnDevice: true, switchSaysDevice: true, deviceRuns: true, fitsOnDevice: true, failedOnDeviceBefore: false, forcedOnDevice: true, serverAllowed: true))
+        // a remake that failed before: tried again
+        XCTAssertTrue(LocalTranscriptionWay.remakes(madeOnDevice: false, switchSaysDevice: true, deviceRuns: true, fitsOnDevice: true, failedOnDeviceBefore: true, forcedOnDevice: true, serverAllowed: true))
+        // the device's path off, or a message over the limit: nothing forced, and the server never asked for it
+        var asked = 0
+        func allowed() -> Bool {
+            asked += 1
+            return false
+        }
+        XCTAssertFalse(LocalTranscriptionWay.remakes(madeOnDevice: true, switchSaysDevice: true, deviceRuns: false, fitsOnDevice: true, failedOnDeviceBefore: false, forcedOnDevice: true, serverAllowed: allowed()))
+        XCTAssertFalse(LocalTranscriptionWay.remakes(madeOnDevice: true, switchSaysDevice: true, deviceRuns: true, fitsOnDevice: false, failedOnDeviceBefore: false, forcedOnDevice: true, serverAllowed: allowed()))
+        XCTAssertEqual(asked, 0)
+    }
+
     /// The review of phase 4, finding 3: a secret chat's messages are never in the cloud namespace (incoming ones are
     /// `SecretIncoming`, sent ones stay `Local`), and the round video's Transcribe did nothing there.
     func testASecretChatsMessagesCanBeTranscribed() {

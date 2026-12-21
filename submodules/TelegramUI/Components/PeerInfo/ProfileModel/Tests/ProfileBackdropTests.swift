@@ -73,7 +73,7 @@ final class ProfileBackdropTests: XCTestCase {
 
     /// Pinning or unpinning switches the look only on a standard profile: only there does the page's layout take the
     /// switch's colour animation (a coloured profile's cards eased from the colours they had off the screen while
-    /// pinned, brighter for 0.3 s as a fling carried into the page, K2 2026-11-16).
+    /// pinned, brighter for 0.3 s as a fling carried into the page, Simulator B 2026-11-16).
     func test_pinningSwitchesTheLookOnlyOnAStandardProfile() {
         XCTAssertTrue(profilePinSwitchesLook(look: .standard, onChatTab: false))
         XCTAssertFalse(profilePinSwitchesLook(look: .colorful(self.electricPurple), onChatTab: false))
@@ -130,7 +130,7 @@ final class ProfileBackdropTests: XCTestCase {
         XCTAssertTrue(profileLookSwitchReadaptsGlass(pageIsPlain: true, revealFrom: 0.0, revealTo: 1.0))
         // A pinned tab change from a chat tab to a plain tab: the wallpaper gives way to the page.
         XCTAssertTrue(profileLookSwitchReadaptsGlass(pageIsPlain: true, revealFrom: 1.0, revealTo: 0.0))
-        // To the plain page otherwise: re-adapting as Edit left flashed the back button light for two frames (K2).
+        // To the plain page otherwise: re-adapting as Edit left flashed the back button light for two frames (Simulator B).
         XCTAssertFalse(profileLookSwitchReadaptsGlass(pageIsPlain: true, revealFrom: 0.0, revealTo: 0.0))
     }
 

@@ -54,16 +54,58 @@ func raiseHistoryAnchorOverMainHoles(transaction: Transaction, peerId: PeerId, t
     raiseHistoryAnchor(transaction: transaction, peerId: peerId, to: id)
 }
 
-/// R1's anchor from a dialog (the no-hidden-gap design): a chat whose first anchor a dialog gives (a channel's new state,
-/// a private chat or basic group still without one) takes the dialog's top, stored already. What lies below the top is
-/// unknown, so `[1, top - 1]` is holed in every space (each tag, each stored thread), with nothing stored there too: a
-/// history a fill closed earlier says nothing of what came since, and a message the account's difference still owes
-/// below the top must stay under a hole of each of its spaces.
+/// R1's anchor from a dialog (the no-hidden-gap design) for a private chat or basic group still without one
+/// (`setFirstHistoryAnchorsFromDialogTops`): the dialog's top, stored already. What lies below the top is unknown, so
+/// `[1, top - 1]` is holed in every space (each tag, each stored thread), with nothing stored there too: a history a
+/// fill closed earlier says nothing of what came since, and a message the account's difference still owes below the top
+/// must stay under a hole of each of its spaces. A channel's comes with its new state: `setNewChannelStateFromDialogTop`.
 func setHistoryAnchorFromDialogTop(transaction: Transaction, peerId: PeerId, topMessageId: MessageId.Id) {
+    if let current = historyAnchorId(transaction: transaction, peerId: peerId), current > topMessageId {
+        syncChannelAnchorMirror(transaction: transaction, peerId: peerId)
+        return
+    }
     if topMessageId > 1 {
         transaction.addHoleInEverySpace(peerId: peerId, namespace: Namespaces.Message.Cloud, range: 1 ... (topMessageId - 1))
     }
     setHistoryAnchor(transaction: transaction, peerId: peerId, anchor: .id(topMessageId))
+}
+
+/// A channel's new state from a dialog (a channel without a `ChannelState`: the pinned chats' sync, a folder's, the old
+/// path's chat-list page): its pts the dialog's, and its anchor the dialog's top, stored already, as the state's mirror
+/// (F-1: every message above the top is newer than the dialog's pts). The ids between the anchor it had and the top are
+/// holed in every space (each tag, each stored thread), from 1 without one; every id at or below an anchor is stored or
+/// under a hole of each of its spaces already (the history model's `SpacesOk`), so it is not holed again (owner,
+/// 2026-12-13: the cleaner rule, `setHistoryAnchorForPtsJump`'s, in place of `[1, top - 1]`).
+///
+/// An anchor above the top stays (a fill to the top raised it while the channel had no state; phase C2's H3, owner
+/// 2026-12-02): everything at or below it is stored or holed already, and lowered below posts that wait under a hole (the
+/// account reset's, over posts the server may have deleted) it let in-order delivery from the new state clear that hole.
+///
+/// The anchor is read before the state is written: Postbox reads a channel's anchor as the higher of its own and the
+/// state's mirror, and a read that differs writes and raises it (`messageHistoryAnchor`), so read after the mirror it
+/// was the top raised over the posts stored above it, and the holes below the top were never written (test 6, owner
+/// 2026-12-13).
+func setNewChannelStateFromDialogTop(transaction: Transaction, peerId: PeerId, pts: Int32, topMessageId: MessageId.Id) {
+    let current = historyAnchorId(transaction: transaction, peerId: peerId)
+    let kept = current.map { $0 > topMessageId } ?? false
+    if !kept {
+        let lowestUnknown = (current ?? 0) + 1
+        if lowestUnknown <= topMessageId - 1 {
+            transaction.addHoleInEverySpace(peerId: peerId, namespace: Namespaces.Message.Cloud, range: lowestUnknown ... (topMessageId - 1))
+        }
+    }
+    transaction.setPeerChatState(peerId, state: ChannelState(pts: pts, invalidatedPts: nil, synchronizedUntilMessageId: topMessageId))
+    if kept {
+        syncChannelAnchorMirror(transaction: transaction, peerId: peerId)
+    } else {
+        setHistoryAnchor(transaction: transaction, peerId: peerId, anchor: .id(topMessageId))
+    }
+}
+
+/// A channel's new state from a dialog whose anchor the proved write (`ProvedHistoryWrites.swift`, `writeDialogTop`) has
+/// moved already: its pts the dialog's, its anchor's mirror the anchor as it stands.
+func setNewChannelStateMirroringAnchor(transaction: Transaction, peerId: PeerId, pts: Int32) {
+    transaction.setPeerChatState(peerId, state: ChannelState(pts: pts, invalidatedPts: nil, synchronizedUntilMessageId: historyAnchorId(transaction: transaction, peerId: peerId)))
 }
 
 /// The first anchors dialogs give private chats and basic groups (`setHistoryAnchorFromDialogTop`): each chat of `tops`
@@ -164,10 +206,11 @@ func storedMessageHistoryAnchor(transaction: Transaction, peerId: PeerId, anchor
 
 /// Where the account's in-order delivery (its difference, `updateNewMessage`) stores a message: in order for a private
 /// chat or basic group, whose history the account's pts covers; a channel's message the account's pts does not order
-/// (if the server ever sends one there) as a dialog's top.
+/// (if the server ever sends one there) out of order, holed below itself and claiming nothing above it, where it is no
+/// dialogs answer's top (P6(a) of the C4a.2 plan; it was stored as a dialog's top, which cleared the holes above it).
 func accountInOrderLocation(_ message: StoreMessage) -> AddMessagesLocation {
     if case let .Id(id) = message.id, id.peerId.namespace != Namespaces.Peer.CloudChannel {
         return .InOrder
     }
-    return .UpperHistoryBlock
+    return .Random
 }

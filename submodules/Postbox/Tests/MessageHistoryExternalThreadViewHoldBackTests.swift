@@ -37,8 +37,8 @@ final class MessageHistoryExternalThreadViewHoldBackTests: XCTestCase {
         let (peer, namespace) = (self.peer, self.namespace)
         self.fixture.transaction { transaction -> Void in
             let _ = transaction.addMessages((1 ... 5).map(self.comment), location: .Random)
-            transaction.removeHole(peerId: peer, threadId: nil, namespace: namespace, space: .everywhere, range: 1 ... (Int32.max - 1))
-            transaction.removeHole(peerId: peer, threadId: 5, namespace: namespace, space: .everywhere, range: 1 ... (Int32.max - 1))
+            transaction.closeHistoryRange(peerId: peer, threadId: nil, namespace: namespace, space: .everywhere, range: 1 ... (Int32.max - 1))
+            transaction.closeHistoryRange(peerId: peer, threadId: 5, namespace: namespace, space: .everywhere, range: 1 ... (Int32.max - 1))
         }
         let input = MessageHistoryViewExternalInput(content: .thread(peerId: peer, id: 5, holes: [:]), maxReadIncomingMessageId: nil, maxReadOutgoingMessageId: nil)
         let views = self.fixture.observe(self.fixture.postbox.aroundMessageHistoryViewForLocation(.thread(peerId: peer, threadId: 5, data: .single(input)), anchor: .upperBound, ignoreMessagesInTimestampRange: nil, ignoreMessageIds: [], count: 20, fixedCombinedReadStates: nil, topTaggedMessageIdNamespaces: [], tag: nil, appendMessagesFromTheSameGroup: false, namespaces: .all, orderStatistics: []) |> map { $0.0 })
@@ -51,7 +51,7 @@ final class MessageHistoryExternalThreadViewHoldBackTests: XCTestCase {
         XCTAssertEqual(self.ids(views.waitForValues(count: 2).last!), Array(1 ... 5), "the view shows 9 beside 5 over the thread's hole 6...8")
 
         self.fixture.transaction { transaction -> Void in
-            transaction.removeHole(peerId: peer, threadId: 5, namespace: namespace, space: .everywhere, range: 6 ... 8)
+            transaction.closeHistoryRange(peerId: peer, threadId: 5, namespace: namespace, space: .everywhere, range: 6 ... 8)
         }
         XCTAssertEqual(self.ids(views.waitForValues(count: 3).last!), [1, 2, 3, 4, 5, 9])
     }

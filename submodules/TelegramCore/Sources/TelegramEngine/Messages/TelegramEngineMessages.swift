@@ -1062,19 +1062,7 @@ public extension TelegramEngine {
         /// Sets one key of the message's local derived data, keeping its other keys; nil removes the key. (The variant
         /// below replaces all of it.)
         public func storeLocallyDerivedData(messageId: MessageId, key: String, value: CodableEntry?) -> Signal<Never, NoError> {
-            return self.account.postbox.transaction { transaction -> Void in
-                transaction.updateMessage(messageId, update: { currentMessage in
-                    let storeForwardInfo = currentMessage.forwardInfo.flatMap(StoreMessageForwardInfo.init)
-                    var data = currentMessage.derivedDataAttribute?.data ?? [:]
-                    data[key] = value
-                    var attributes = currentMessage.attributes.filter { !($0 is DerivedDataMessageAttribute) }
-                    if !data.isEmpty {
-                        attributes.append(DerivedDataMessageAttribute(data: data))
-                    }
-                    return .update(StoreMessage(id: currentMessage.id, customStableId: nil, globallyUniqueId: currentMessage.globallyUniqueId, groupingKey: currentMessage.groupingKey, threadId: currentMessage.threadId, timestamp: currentMessage.timestamp, flags: StoreMessageFlags(currentMessage.flags), tags: currentMessage.tags, globalTags: currentMessage.globalTags, localTags: currentMessage.localTags, forwardInfo: storeForwardInfo, authorId: currentMessage.author?.id, text: currentMessage.text, attributes: attributes, media: currentMessage.media))
-                })
-            }
-            |> ignoreValues
+            return _internal_storeLocallyDerivedData(postbox: self.account.postbox, messageId: messageId, key: key, value: value)
         }
 
         public func storeLocallyDerivedData(messageId: MessageId, data: [String: CodableEntry]) -> Signal<Never, NoError> {
@@ -2321,7 +2309,21 @@ public extension TelegramEngine {
             }
         }
         
+        public func prepareScheduledRichText(_ messages: [Message]) -> Signal<Void, NoError> {
+            let requests = messages.compactMap { message -> Signal<RichTextMessageAttribute?, NoError>? in
+                guard message.id.namespace == Namespaces.Message.ScheduledCloud,
+                      let rich = message.attributes.first(where: { $0 is RichTextMessageAttribute }) as? RichTextMessageAttribute,
+                      !(rich.fullInstantPage ?? rich.instantPage).isComplete else { return nil }
+                return self.requestFullRichText(id: message.id, scheduled: message)
+            }
+            return requests.isEmpty ? .single(()) : combineLatest(requests) |> map { _ in () }
+        }
+
         public func requestFullRichText(id: EngineMessage.Id) -> Signal<RichTextMessageAttribute?, NoError> {
+            return self.requestFullRichText(id: id, scheduled: nil)
+        }
+
+        private func requestFullRichText(id: EngineMessage.Id, scheduled: Message?) -> Signal<RichTextMessageAttribute?, NoError> {
             let account = self.account
             return self.account.postbox.transaction { transaction -> Api.InputPeer? in
                 return transaction.getPeer(id.peerId).flatMap(apiInputPeer)
@@ -2330,7 +2332,7 @@ public extension TelegramEngine {
                 guard let inputPeer else {
                     return .single(nil)
                 }
-                if id.namespace != Namespaces.Message.Cloud {
+                if id.namespace != (scheduled == nil ? Namespaces.Message.Cloud : Namespaces.Message.ScheduledCloud) {
                     return .single(nil)
                 }
                 return account.network.request(Api.functions.messages.getRichMessage(peer: inputPeer, id: id.id))
@@ -2343,22 +2345,22 @@ public extension TelegramEngine {
                         return .single(nil)
                     }
                     
-                    let messages: [Api.Message]
+                    let receivedMessages: [Api.Message]
                     let users: [Api.User]
                     let chats: [Api.Chat]
                     switch result {
                     case let .channelMessages(channelMessages):
-                        messages = channelMessages.messages
+                        receivedMessages = channelMessages.messages
                         users = channelMessages.users
                         chats = channelMessages.chats
                     case let .messages(messagesValue):
-                        messages = messagesValue.messages
+                        receivedMessages = messagesValue.messages
                         users = messagesValue.users
                         chats = messagesValue.chats
                     case .messagesNotModified:
                         return .single(nil)
                     case let .messagesSlice(messagesSlice):
-                        messages = messagesSlice.messages
+                        receivedMessages = messagesSlice.messages
                         users = messagesSlice.users
                         chats = messagesSlice.chats
                     }
@@ -2368,9 +2370,22 @@ public extension TelegramEngine {
                         if let peer = transaction.getPeer(id.peerId), peer.isForum {
                             peerIsForum = true
                         }
+                        let storeMessage: StoreMessage?
+                        if let scheduled {
+                            guard let current = transaction.getMessage(id), current.stableId == scheduled.stableId,
+                                  current.stableVersion == scheduled.stableVersion, current.timestamp == scheduled.timestamp else { return nil }
+                            storeMessage = receivedMessages.lazy.compactMap {
+                                StoreMessage(apiMessage: $0, accountPeerId: account.peerId, peerIsForum: peerIsForum)
+                            }.first { value in
+                                guard case let .Id(received) = value.id, received.peerId == id.peerId, received.id == id.id,
+                                      value.timestamp == scheduled.timestamp else { return false }
+                                return value.attributes.contains { ($0 as? RichTextMessageAttribute)?.instantPage.isComplete == true }
+                            }
+                        } else {
+                            storeMessage = receivedMessages.first.flatMap { StoreMessage(apiMessage: $0, accountPeerId: account.peerId, peerIsForum: peerIsForum) }
+                        }
                         updatePeers(transaction: transaction, accountPeerId: account.peerId, peers: AccumulatedPeers(chats: chats, users: users))
-                        
-                        if let apiMessage = messages.first, let storeMessage = StoreMessage(apiMessage: apiMessage, accountPeerId: account.peerId, peerIsForum: peerIsForum) {
+                        if let storeMessage {
                             transaction.updateMessage(id, update: { currentMessage in
                                 var storeForwardInfo: StoreMessageForwardInfo?
                                 if let forwardInfo = currentMessage.forwardInfo {

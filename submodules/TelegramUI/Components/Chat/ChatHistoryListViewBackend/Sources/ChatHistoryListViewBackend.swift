@@ -29,10 +29,10 @@ public struct ChatHistoryListViewUpdateItem {
     public let stableId: UInt64
     public let item: ListViewItem
     public let directionHint: ListViewItemOperationDirectionHint?
-    /// The edge of the item that stays put on screen if its height changes (a message widget's resize anchor), while it
-    /// is on screen; nil leaves the list's own placement.
+    /// The edge of the item that stays put on screen if its height changes (a message widget's resize anchor, a voice
+    /// message's or a round video's transcription), while it is on screen; nil leaves the list's own placement.
     public let resizeAnchor: ListViewItemResizeAnchor?
-    
+
     public init(index: Int, previousIndex: Int, stableId: UInt64, item: ListViewItem, directionHint: ListViewItemOperationDirectionHint?, resizeAnchor: ListViewItemResizeAnchor? = nil) {
         self.index = index
         self.previousIndex = previousIndex
@@ -40,6 +40,26 @@ public struct ChatHistoryListViewUpdateItem {
         self.item = item
         self.directionHint = directionHint
         self.resizeAnchor = resizeAnchor
+    }
+
+    /// The updates of a transition of the chat's history (not one a message asked for), the first whose row asks to
+    /// keep an edge (`anchor`) carrying it: the list keeps one row's edge per pass (`CoreListChatHistoryBackend
+    /// .keepingEdge`). Only in a transition that just updates rows, where the row asking is what changes height: one
+    /// that inserts or deletes rows (a message arriving below an open transcription at the chat's bottom would land under
+    /// the input panel) or scrolls places them itself, and `anchor` is not asked.
+    public static func keepingEdges(_ updates: [ChatHistoryListViewUpdateItem], insertsOrDeletes: Bool, scrolls: Bool, anchor: (ChatHistoryListViewUpdateItem) -> ListViewItemResizeAnchor?) -> [ChatHistoryListViewUpdateItem] {
+        if insertsOrDeletes || scrolls {
+            return updates
+        }
+        var result = updates
+        for i in result.indices {
+            let update = result[i]
+            if let edge = anchor(update) {
+                result[i] = ChatHistoryListViewUpdateItem(index: update.index, previousIndex: update.previousIndex, stableId: update.stableId, item: update.item, directionHint: update.directionHint, resizeAnchor: edge)
+                break
+            }
+        }
+        return result
     }
 }
 

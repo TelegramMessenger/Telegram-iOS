@@ -1,0 +1,714 @@
+0002: faster whole-file passes, the same words: pieces decoded beside the scan (one language, threads), the last piece and its closing check beside the rest, the VAD in one batch (bit-identical), a TDT beam search with shared decoder states and a same-text memo (the same decisions). TINYASR_FILE_SERIAL=1: one piece at a time (tests).
+
+diff -ruN a/src/file.rs b/src/file.rs
+--- a/src/file.rs
++++ b/src/file.rs
+@@ -6,6 +6,10 @@
+ //! the encoder output the head read, `next_here`); a piece cut at 20 s keeps
+ //! its words up to the last . ? ! (else up to its longest pause) and the rest is decoded again with the next piece,
+ //! as the live session does.
++//!
++//! With one language (and threads: std, not wasm), a piece that ends a sentence is decoded on a second thread while
++//! the next piece is scanned, and the audio's last piece beside the one before it, its closing end-of-turn check beside
++//! its own decode: the same words as one piece at a time (`TINYASR_FILE_SERIAL=1`, for tests), sooner.
+ 
+ use alloc::format;
+ use alloc::vec::Vec;
+@@ -14,7 +18,7 @@
+ 
+ use crate::session::{CAP, FR, PAD, SR, close, compress, longest_pause, open_end};
+ use crate::text::{W, balance_quotes, cap, end_mark, heard_until, is_end, show_quotes, spans, trim_trail, units, words};
+-use crate::vad::{CHUNK, VadState};
++use crate::vad::CHUNK;
+ use crate::{Models, Word, allowed};
+ 
+ /// Frames of silence that end a sentence.
+@@ -33,26 +37,33 @@
+     ended: bool,
+     last_end: f64, // end of the last word given out (s)
+     para: crate::tinypar::ParaState,
+-    pending: alloc::collections::VecDeque<(Vec<Word>, usize)>, // multi-piece lookahead (~4 pieces) when tinypar is bound
++    para_pending: alloc::collections::VecDeque<(Vec<Word>, usize)>, // multi-piece lookahead (~4 pieces) when tinypar is bound
+     eof: bool,
+     #[cfg(feature = "std")]
+     host: Option<crate::host::Host>, // the host's encoder for this file's full-context passes
++    pending: Option<(Piece, Option<Decoded>)>, // the next piece, scanned (and, the last one, decoded) beside a decode
+ }
+ 
++/// A piece's tokens, the language picked and the frame map.
++type Decoded = (Vec<Token>, Option<usize>, Vec<i64>);
++
+ impl<'m> Transcription<'m> {
+     /// `audio`: 16 kHz. `langs`: as for [`crate::Session::new`] (with several, the recognizer picks for each piece).
+     /// `beam`: beam width of the decoding ([`crate::DEFAULT_BEAM`]; 1: greedy, fastest).
+     pub fn new(m: &'m Models, audio: &[f32], langs: &[&str], beam: usize) -> Transcription<'m> {
+         let mut a = audio.to_vec();
+         a.resize(a.len().div_ceil(FR as usize) * FR as usize, 0.0);
+-        // speech flags per 40 ms frame, from p > vad_on until p <= vad_off (as live)
++        // speech flags per 40 ms frame, from p > vad_on until p <= vad_off (as live): every chunk's probability at once,
++        // as the chunks one by one give them
+         let (vad_on, vad_off) = (m.asr.vad_on, m.asr.vad_off);
++        let probs = m.with_threads(|| m.vad.probs(&a));
+         let mut vf = Vec::with_capacity(a.len() / FR as usize);
+-        let (mut st, mut on, mut done) = (VadState::new(), false, 0);
++        let (mut on, mut done, mut k) = (false, 0, 0);
+         for f in 0..a.len() / FR as usize {
+             let end = (f + 1) * FR as usize;
+             while done + CHUNK <= end {
+-                let p = m.vad.chunk(&mut st, &a[done..done + CHUNK]);
++                let p = probs[k];
++                k += 1;
+                 on = p > vad_on || (on && p > vad_off);
+                 done += CHUNK;
+             }
+@@ -71,10 +82,11 @@
+             ended: true,
+             last_end: 0.0,
+             para: crate::tinypar::ParaState::new(),
+-            pending: alloc::collections::VecDeque::new(),
++            para_pending: alloc::collections::VecDeque::new(),
+             eof: false,
+             #[cfg(feature = "std")]
+             host: None,
++            pending: None,
+         }
+     }
+ 
+@@ -119,15 +131,15 @@
+         let m = self.m;
+         if let Some(ref para) = m.para {
+             // Buffer up to 4 upcoming pieces (~10-16 sentences) so tinypar has rich bidirectional future context!
+-            while !self.eof && self.pending.len() < 5 {
++            while !self.eof && self.para_pending.len() < 5 {
+                 match self.next_piece() {
+-                    Some(w) => self.pending.push_back((w, self.lang)),
++                    Some(w) => self.para_pending.push_back((w, self.lang)),
+                     None => self.eof = true,
+                 }
+             }
+-            let (cur_w, cur_lang) = self.pending.pop_front()?;
++            let (cur_w, cur_lang) = self.para_pending.pop_front()?;
+             let mut la_words = Vec::new();
+-            for (pw, _) in &self.pending {
++            for (pw, _) in &self.para_pending {
+                 la_words.extend_from_slice(pw);
+             }
+             let la_sents = crate::tinypar::ParaState::split_texts(&la_words);
+@@ -151,8 +163,52 @@
+     }
+ }
+ 
++/// A piece the scan found, not decoded yet.
++struct Piece {
++    a: usize,     // first frame of the audio it is decoded from (with its left context)
++    b: usize,     // the frame it ends at
++    open0: usize, // where its own words start
++    quiet: usize, // frames of silence at its end
++    end: bool,    // a sentence end (the end-of-turn head, or 3 s of silence)
++    full: bool,   // cut at CAP: where the next piece starts depends on its words
++    last: bool,   // the audio ends inside it
++    heard: Option<f64>,                         // where the audio the head read stops (s)
++    pre: Option<(Vec<i64>, (Vec<f32>, usize))>, // the frame map and encoder output the head read
++    closing: Option<Option<f32>>,               // the last piece: its closing end-of-turn P, computed beside its decode
++}
++
++/// A decoding thread runs at the caller's priority (on Apple a new thread gets the default QoS otherwise, and may run on
++/// an efficiency core while the caller waits for it). Every caller of a file is user-initiated.
++#[cfg(all(feature = "std", not(target_family = "wasm")))]
++#[allow(unsafe_code)]
++fn match_priority() {
++    #[cfg(target_vendor = "apple")]
++    {
++        unsafe extern "C" {
++            fn pthread_set_qos_class_self_np(qos: u32, relative: i32) -> i32;
++        }
++        // SAFETY: sets this thread's own QoS class; no memory is touched.
++        unsafe {
++            pthread_set_qos_class_self_np(0x19, 0); // QOS_CLASS_USER_INITIATED
++        }
++    }
++}
++
+ impl Transcription<'_> {
+-    fn next_here(&mut self) -> Option<Vec<Word>> {
++    /// Pieces decode beside the scan: one language, threads (std, not wasm), not `TINYASR_FILE_SERIAL`.
++    fn pipelined(&self) -> bool {
++        #[cfg(all(feature = "std", not(target_family = "wasm")))]
++        {
++            self.langs.len() == 1 && std::env::var_os("TINYASR_FILE_SERIAL").is_none()
++        }
++        #[cfg(not(all(feature = "std", not(target_family = "wasm"))))]
++        {
++            false
++        }
++    }
++
++    /// From `open0` (with `ctx` frames of left context) to the end of the next sentence; None at the end of the audio.
++    fn scan_piece(&self) -> Option<Piece> {
+         let n = self.vf.len();
+         // one language: when the end-of-turn head ends the sentence, the piece is decoded from the encoder output the
+         // head has just read: one encoder pass, not two. That audio ends 0.24 s into the pause, with no silence added
+@@ -160,90 +216,194 @@
+         // the same or better (FLEURS, LibriSpeech, Golos, VOA: WER within +-0.3 of decoding the piece again with the
+         // silence added, no last words lost)
+         let share = self.langs.len() == 1 && self.m.asr.has_head();
+-        loop {
+-            let first = (self.open0..n).find(|&i| self.vf[i])?;
+-            // the piece: up to 3 s of silence, at most CAP of audio from its first speech
+-            let cap_end = first + (CAP / FR) as usize;
+-            let (mut b, mut quiet, mut eou) = (first, 0, false);
+-            let mut pre = None; // the frame map and encoder output the head read
+-            let mut heard = None; // and where its audio stops (s)
+-            while b < n && b < cap_end && quiet < LONG {
+-                quiet = if self.vf[b] { 0 } else { quiet + 1 };
+-                b += 1;
+-                // 0.24 s into a pause: has the speaker finished? (the turn so far, <= 30 s; ended at 0.48 s of silence)
+-                if quiet == 6 && self.m.asr.has_head() && self.vf[b..(b + 6).min(n)].iter().all(|v| !v) {
+-                    let p = if share && self.ctx == 0 {
+-                        // the turn as a decoding hears it (long silences cut), up to this point of the pause
+-                        let (mut x, map) = compress(&self.audio[self.open0 * FR as usize..b * FR as usize], &self.vf[self.open0..b], self.open0 as i64);
+-                        x.truncate(map.len() * FR as usize);
+-                        let e = self.m.asr.encode_audio(&x, self.lang);
+-                        let p = e.as_ref().and_then(|(enc, te)| self.m.asr.head_on(enc, *te, self.lang).1);
+-                        if p.is_some_and(|p| p > 0.5) {
+-                            pre = e.map(|e| (map, e));
+-                            heard = Some((b as i64 * FR) as f64 / SR as f64);
+-                        }
+-                        p
+-                    } else {
+-                        let from = self.open0.max(b.saturating_sub(750));
+-                        self.m.eou(&self.audio[from * FR as usize..b * FR as usize], self.lang)
+-                    };
++        let first = (self.open0..n).find(|&i| self.vf[i])?;
++        // the piece: up to 3 s of silence, at most CAP of audio from its first speech
++        let cap_end = first + (CAP / FR) as usize;
++        let (mut b, mut quiet, mut eou) = (first, 0, false);
++        let mut pre = None; // the frame map and encoder output the head read
++        let mut heard = None; // and where its audio stops (s)
++        while b < n && b < cap_end && quiet < LONG {
++            quiet = if self.vf[b] { 0 } else { quiet + 1 };
++            b += 1;
++            // 0.24 s into a pause: has the speaker finished? (the turn so far, <= 30 s; ended at 0.48 s of silence)
++            if quiet == 6 && self.m.asr.has_head() && self.vf[b..(b + 6).min(n)].iter().all(|v| !v) {
++                let p = if share && self.ctx == 0 {
++                    // the turn as a decoding hears it (long silences cut), up to this point of the pause
++                    let (mut x, map) = compress(&self.audio[self.open0 * FR as usize..b * FR as usize], &self.vf[self.open0..b], self.open0 as i64);
++                    x.truncate(map.len() * FR as usize);
++                    let e = self.m.asr.encode_audio(&x, self.lang);
++                    let p = e.as_ref().and_then(|(enc, te)| self.m.asr.head_on(enc, *te, self.lang).1);
+                     if p.is_some_and(|p| p > 0.5) {
+-                        b = (b + 6).min(n);
+-                        eou = true;
+-                        break;
++                        pre = e.map(|e| (map, e));
++                        heard = Some((b as i64 * FR) as f64 / SR as f64);
+                     }
++                    p
++                } else {
++                    let from = self.open0.max(b.saturating_sub(750));
++                    self.m.eou(&self.audio[from * FR as usize..b * FR as usize], self.lang)
++                };
++                if p.is_some_and(|p| p > 0.5) {
++                    b = (b + 6).min(n);
++                    eou = true;
++                    break;
+                 }
+             }
+-            let end = eou || quiet >= LONG; // the sentence is over: a dot if the model wrote none
+-            let full = !end && b >= cap_end && b < n; // cut short: more speech may follow
+-            let last = !end && b >= n; // the audio ends inside the sentence
+-            let a = self.open0.saturating_sub(self.ctx);
+-            let (tk, picked, map) = match pre {
+-                Some((map, (enc, te))) => (self.m.asr.search(&enc, te, self.lang, self.beam, false), Some(self.lang), map),
+-                None => {
+-                    let (x, map) = compress(&self.audio[a * FR as usize..b * FR as usize], &self.vf[a..b], a as i64);
+-                    let (tk, picked) = self.m.full(&x, &self.langs, self.beam, false);
+-                    (tk, picked, map)
+-                }
+-            };
+-            if let Some(l) = picked {
+-                self.lang = l;
++        }
++        let end = eou || quiet >= LONG; // the sentence is over: a dot if the model wrote none
++        let full = !end && b >= cap_end && b < n; // cut short: more speech may follow
++        let last = !end && b >= n; // the audio ends inside the sentence
++        Some(Piece { a: self.open0.saturating_sub(self.ctx), b, open0: self.open0, quiet, end, full, last, heard, pre, closing: None })
++    }
++
++    /// A piece's tokens, the language picked and the frame map. Reads only the models and the audio, so it may run on
++    /// another thread.
++    #[allow(clippy::too_many_arguments)]
++    fn decode(m: &Models, audio: &[f32], vf: &[bool], langs: &[usize], lang: usize, beam: usize, a: usize, b: usize,
++              pre: Option<(Vec<i64>, (Vec<f32>, usize))>) -> Decoded {
++        match pre {
++            Some((map, (enc, te))) => (m.asr.search(&enc, te, lang, beam, false), Some(lang), map),
++            None => {
++                let (x, map) = compress(&audio[a * FR as usize..b * FR as usize], &vf[a..b], a as i64);
++                let (tk, picked) = m.full(&x, langs, beam, false);
++                (tk, picked, map)
+             }
+-            let tk: Vec<Token> = tk.iter().map(|t| Token { frame: map[(t.frame as usize).min(map.len() - 1)] as u32, ..*t }).collect();
+-            // the left context's own words are dropped
+-            let o0 = (self.open0 as i64 * FR) as f64 / SR as f64 - 0.02;
+-            let mut ws: Vec<W> = words(&self.m.asr.pieces, &tk, 0.0).into_iter().filter(|w| w.t >= o0).collect();
+-            if let (Some(t), Some(w)) = (heard, ws.last_mut()) {
+-                heard_until(w, t);
+-            }
+-            let (keep, next, ctx) = if !full || ws.len() < 2 {
+-                // a sentence end or the end of the audio
+-                if end {
+-                    if let Some(last) = ws.last_mut() {
+-                        if !is_end(&last.w, &self.m.asr.langs[self.lang]) {
+-                            last.w = format!("{}{}", trim_trail(&last.w, &self.m.asr.langs[self.lang]), end_mark(&self.m.asr.langs[self.lang]));
+-                        }
++        }
++    }
++
++    /// A piece decoded here, alone.
++    fn decode_here(&self, pc: &mut Piece) -> Decoded {
++        let pre = pc.pre.take();
++        Self::decode(self.m, &self.audio, &self.vf, &self.langs, self.lang, self.beam, pc.a, pc.b, pre)
++    }
++
++    /// The closing end-of-turn P of a piece the audio ends inside (as live: the turn with at least 0.24 s of silence
++    /// after it). Reads only the models and the audio, so it may run on another thread.
++    fn closing_p(m: &Models, audio: &[f32], lang: usize, open0: usize, b: usize, quiet: usize) -> Option<f32> {
++        let from = open0.max(b.saturating_sub(750));
++        let mut turn = audio[from * FR as usize..b * FR as usize].to_vec();
++        turn.resize(turn.len() + (PAD as usize - quiet.min(PAD as usize)) * FR as usize, 0.0);
++        m.eou(&turn, lang)
++    }
++
++    /// The audio's last piece, decoded with its closing end-of-turn check beside it (`closing` set; one language).
++    #[cfg(all(feature = "std", not(target_family = "wasm")))]
++    fn decode_last(&self, pc: &mut Piece) -> Decoded {
++        let pre = pc.pre.take();
++        let (m, audio, vf, langs, lang, beam, host) = (self.m, &self.audio, &self.vf, &self.langs, self.lang, self.beam, self.host);
++        let (a, b, open0, quiet) = (pc.a, pc.b, pc.open0, pc.quiet);
++        let (d, p) = std::thread::scope(|s| {
++            let h = s.spawn(move || {
++                match_priority();
++                crate::host::with(host, || Self::closing_p(m, audio, lang, open0, b, quiet))
++            });
++            let d = Self::decode(m, audio, vf, langs, lang, beam, a, b, pre);
++            (d, h.join().unwrap())
++        });
++        pc.closing = Some(p);
++        d
++    }
++
++    #[cfg(not(all(feature = "std", not(target_family = "wasm"))))]
++    fn decode_last(&self, pc: &mut Piece) -> Decoded {
++        self.decode_here(pc)
++    }
++
++    /// A piece that ends a sentence (where the next one starts does not depend on its words), decoded on a second
++    /// thread while the next piece is scanned here; that one, if the audio ends inside it, is decoded here too.
++    #[cfg(all(feature = "std", not(target_family = "wasm")))]
++    fn decode_beside_next(&mut self, pc: &mut Piece) -> Decoded {
++        let pre = pc.pre.take();
++        // as `finish` will set them: the next piece starts at the end of this one, with no left context
++        self.open0 = pc.b.max(pc.open0 + 1);
++        self.ctx = 0;
++        let (m, langs, lang, beam, a, b, host) = (self.m, &self.langs, self.lang, self.beam, pc.a, pc.b, self.host);
++        let (audio, vf) = (&self.audio, &self.vf);
++        let this = &*self;
++        let (d, next) = std::thread::scope(|s| {
++            let h = s.spawn(move || {
++                match_priority();
++                crate::host::with(host, || Self::decode(m, audio, vf, langs, lang, beam, a, b, pre))
++            });
++            let next = this.scan_piece().map(|mut nx| {
++                if nx.last {
++                    let d = this.decode_last(&mut nx);
++                    (nx, Some(d))
++                } else {
++                    (nx, None)
++                }
++            });
++            (h.join().unwrap(), next)
++        });
++        self.pending = next;
++        d
++    }
++
++    #[cfg(not(all(feature = "std", not(target_family = "wasm"))))]
++    fn decode_beside_next(&mut self, pc: &mut Piece) -> Decoded {
++        self.decode_here(pc)
++    }
++
++    /// The piece's words, where the next piece starts and its left context.
++    fn finish(&mut self, pc: &Piece, tk: Vec<Token>, picked: Option<usize>, map: Vec<i64>) -> (Vec<W>, usize, usize) {
++        if let Some(l) = picked {
++            self.lang = l;
++        }
++        let tk: Vec<Token> = tk.iter().map(|t| Token { frame: map[(t.frame as usize).min(map.len() - 1)] as u32, ..*t }).collect();
++        // the left context's own words are dropped
++        let o0 = (pc.open0 as i64 * FR) as f64 / SR as f64 - 0.02;
++        let mut ws: Vec<W> = words(&self.m.asr.pieces, &tk, 0.0).into_iter().filter(|w| w.t >= o0).collect();
++        if let (Some(t), Some(w)) = (pc.heard, ws.last_mut()) {
++            heard_until(w, t);
++        }
++        let (keep, next, ctx) = if !pc.full || ws.len() < 2 {
++            // a sentence end or the end of the audio
++            if pc.end {
++                if let Some(last) = ws.last_mut() {
++                    if !is_end(&last.w, &self.m.asr.langs[self.lang]) {
++                        last.w = format!("{}{}", trim_trail(&last.w, &self.m.asr.langs[self.lang]), end_mark(&self.m.asr.langs[self.lang]));
+                     }
+-                } else if last && ws.last().is_some_and(|w| open_end(&w.w, &self.m.asr.langs[self.lang])) {
+-                    // the audio ends inside the sentence, with no mark or a plain full stop: the end-of-turn head (as
+-                    // live, on the turn with at least 0.24 s of silence after it) gives a full stop if the speaker had
+-                    // finished, "..." if not
+-                    let from = self.open0.max(b.saturating_sub(750));
+-                    let mut turn = self.audio[from * FR as usize..b * FR as usize].to_vec();
+-                    turn.resize(turn.len() + (PAD as usize - quiet.min(PAD as usize)) * FR as usize, 0.0);
+-                    if let (Some(p), Some(w)) = (self.m.eou(&turn, self.lang), ws.last_mut()) {
+-                        w.w = close(&w.w, p > 0.5, &self.m.asr.langs[self.lang]);
+-                    }
+                 }
+-                (ws.len(), b, 0)
+-            } else if let Some(j) = (0..ws.len() - 1).rev().find(|&j| is_end(&ws[j].w, &self.m.asr.langs[self.lang])) {
+-                (j + 1, cut(&ws, j), (SR / FR) as usize)
++            } else if pc.last && ws.last().is_some_and(|w| open_end(&w.w, &self.m.asr.langs[self.lang])) {
++                // the audio ends inside the sentence, with no mark or a plain full stop: the end-of-turn head (as
++                // live, on the turn with at least 0.24 s of silence after it) gives a full stop if the speaker had
++                // finished, "..." if not
++                let p = match pc.closing {
++                    Some(p) => p,
++                    None => Self::closing_p(self.m, &self.audio, self.lang, pc.open0, pc.b, pc.quiet),
++                };
++                if let (Some(p), Some(w)) = (p, ws.last_mut()) {
++                    w.w = close(&w.w, p > 0.5, &self.m.asr.langs[self.lang]);
++                }
++            }
++            (ws.len(), pc.b, 0)
++        } else if let Some(j) = (0..ws.len() - 1).rev().find(|&j| is_end(&ws[j].w, &self.m.asr.langs[self.lang])) {
++            (j + 1, cut(&ws, j), (SR / FR) as usize)
++        } else {
++            let j = longest_pause(&ws).unwrap_or(ws.len() - 2);
++            (j + 1, cut(&ws, j), (4 * SR / FR) as usize)
++        };
++        let next = next.max(pc.open0 + 1);
++        ws.truncate(keep);
++        (ws, next, ctx)
++    }
++
++    fn next_here(&mut self) -> Option<Vec<Word>> {
++        let pipelined = self.pipelined();
++        loop {
++            let (mut pc, done) = match self.pending.take() {
++                Some(p) => p,
++                None => (self.scan_piece()?, None),
++            };
++            let (tk, picked, map) = if let Some(d) = done {
++                d
++            } else if pipelined && pc.last {
++                self.decode_last(&mut pc)
++            } else if pipelined && !pc.full {
++                self.decode_beside_next(&mut pc)
+             } else {
+-                let j = longest_pause(&ws).unwrap_or(ws.len() - 2);
+-                (j + 1, cut(&ws, j), (4 * SR / FR) as usize)
++                self.decode_here(&mut pc)
+             };
+-            let next = next.max(self.open0 + 1);
+-            ws.truncate(keep);
++            let (mut ws, next, ctx) = self.finish(&pc, tk, picked, map);
+             self.open0 = next;
+             self.ctx = ctx;
+             if ws.is_empty() {
+diff -ruN a/src/model.rs b/src/model.rs
+--- a/src/model.rs
++++ b/src/model.rs
+@@ -1151,6 +1151,16 @@
+     pending: bool, // TDT beam: the last token is not yet in `dec` (advanced only if the hypothesis survives pruning)
+ }
+ 
++/// A TDT beam-search hypothesis: as `Hyp`, but its decoder state is shared by the candidates made from it, and copied
++/// only when one of them is advanced (`Arc::make_mut`).
++#[derive(Clone)]
++struct TdtHyp {
++    dec: alloc::sync::Arc<Decoding>,
++    logp: f32,
++    toks: Vec<Token>,
++    pending: bool, // the last token is not yet in `dec` (advanced only if the hypothesis survives pruning)
++}
++
+ struct DecConv2 {
+     k2: usize,
+     dw_w: Vec<f32>, // dec_dim x k2
+@@ -1950,6 +1960,15 @@
+         }
+     }
+ 
++    /// TDT beam search (NeMo's `default` TDT beam, as the server scores): per frame, the `beam` best hypotheses each
++    /// extended by their `beam` best (token, duration) pairs; a pair lands in the bucket of the frame it jumps to
++    /// (duration 0: the same frame, next round, at most TDT_MAX_SYM rounds); equal texts merge (log-add).
++    ///
++    /// Faster than copying every hypothesis for every candidate, with the same decisions: a candidate shares its
++    /// parent's decoder state (copied only when it is advanced), a text advanced within the last `durations - 1` frames
++    /// gets that state again instead of a new decoder step (the same token with another duration lands in a later
++    /// frame), texts compare from their ends, and each hypothesis' best tokens come from one pass (the first index on
++    /// equal scores).
+     fn beam_tdt(&self, dur: &Linear, enc: &[f32], t: usize, lang: usize, beam: usize) -> Vec<Token> {
+         let ep = self.joiner.enc.apply(enc, t);
+         let mut ihc = IhCache::default();
+@@ -1959,9 +1978,9 @@
+             let lse = crate::kernels::log_sum_exp(v, m);
+             v.iter().map(|x| x - lse).collect::<Vec<f32>>()
+         };
+-        let same = |a: &Hyp, b: &Hyp| a.toks.len() == b.toks.len() && a.toks.iter().zip(&b.toks).all(|(x, y)| x.id == y.id);
++        let same = |a: &TdtHyp, b: &TdtHyp| a.toks.len() == b.toks.len() && a.toks.iter().rev().zip(b.toks.iter().rev()).all(|(x, y)| x.id == y.id);
+         // merge `hy` into `list` (log-add on equal text)
+-        let push = |list: &mut Vec<Hyp>, hy: Hyp| {
++        let push = |list: &mut Vec<TdtHyp>, hy: TdtHyp| {
+             if let Some(o) = list.iter_mut().find(|o| same(o, &hy)) {
+                 let (a, b) = (o.logp.max(hy.logp), o.logp.min(hy.logp));
+                 o.logp = a + (1.0 + exp(b - a)).ln();
+@@ -1969,12 +1988,15 @@
+                 list.push(hy);
+             }
+         };
+-        let mut buckets: Vec<Vec<Hyp>> = (0..t).map(|_| Vec::new()).collect();
+-        let mut done: Vec<Hyp> = Vec::new();
++        let mut buckets: Vec<Vec<TdtHyp>> = (0..t).map(|_| Vec::new()).collect();
++        let mut done: Vec<TdtHyp> = Vec::new();
+         if t == 0 {
+             return Vec::new();
+         }
+-        buckets[0] = self.start_beam(lang);
++        buckets[0] = vec![TdtHyp { dec: alloc::sync::Arc::new(Decoding::new(self, lang)), logp: 0.0, toks: Vec::new(), pending: false }];
++        // decoder states of texts advanced in the last `max_dur` frames: (frame, the text's ids, the state)
++        let mut memo: Vec<(usize, Vec<u32>, alloc::sync::Arc<Decoding>)> = Vec::new();
++        let max_dur = dur.n().saturating_sub(1);
+         for i in 0..t {
+             let mut cur = core::mem::take(&mut buckets[i]);
+             for _round in 0..=TDT_MAX_SYM {
+@@ -1983,14 +2005,26 @@
+                 }
+                 cur.sort_by(|a, b| b.logp.total_cmp(&a.logp));
+                 cur.truncate(beam);
+-                {  // decoder step for the survivors only, as one batch
++                {  // decoder step for the survivors only, as one batch; a text advanced shortly before: its state again
++                    memo.retain(|m| m.0 + max_dur >= i);
++                    for h in cur.iter_mut().filter(|h| h.pending) {
++                        let hit = memo.iter().find(|m| m.1.len() == h.toks.len() && m.1.iter().rev().zip(h.toks.iter().rev()).all(|(a, b)| *a == b.id));
++                        if let Some(m) = hit {
++                            h.dec = m.2.clone();
++                            h.pending = false;
++                        }
++                    }
+                     let pend: Vec<u32> = cur.iter().filter(|h| h.pending).map(|h| h.toks.last().unwrap().id).collect();
+-                    let mut decs: Vec<&mut Decoding> = cur.iter_mut().filter(|h| h.pending).map(|h| { h.pending = false; &mut h.dec }).collect();
++                    let mut decs: Vec<&mut Decoding> = cur.iter_mut().filter(|h| h.pending).map(|h| alloc::sync::Arc::make_mut(&mut h.dec)).collect();
+                     self.advance_batch(&mut decs, &pend, &mut ihc);
++                    for h in cur.iter_mut().filter(|h| h.pending) {
++                        h.pending = false;
++                        memo.push((i, h.toks.iter().map(|t| t.id).collect(), h.dec.clone()));
++                    }
+                 }
+-                let mut stay: Vec<Hyp> = Vec::new(); // zero-duration tokens: same frame, next round
++                let mut stay: Vec<TdtHyp> = Vec::new(); // zero-duration tokens: same frame, next round
+                 let nh = cur.len();
+-                let hrows = self.joint_rows(&ep, i, &cur.iter().map(|h| &h.dec).collect::<Vec<_>>());
++                let hrows = self.joint_rows(&ep, i, &cur.iter().map(|h| &*h.dec).collect::<Vec<_>>());
+                 let lgall = out.apply(&hrows, nh);
+                 let ldall = dur.apply(&hrows, nh);
+                 let (vn, dn) = (lgall.len() / nh, ldall.len() / nh);
+@@ -1999,10 +2033,25 @@
+                     let ld = lsm(&ldall[hi * dn..(hi + 1) * dn]);
+                     // this hypothesis' best `beam` (token, duration) pairs
+                     let mut cand: Vec<(f32, usize, usize)> = Vec::new();
+-                    let mut order: Vec<usize> = (0..lt.len()).collect();
+-                    let kk = beam.min(order.len());
+-                    order.select_nth_unstable_by(kk - 1, |a, b| lt[*b].total_cmp(&lt[*a]));
+-                    for &k in &order[..kk] {
++                    // its kk best tokens, best first (one pass; the first index on equal scores)
++                    let kk = beam.min(lt.len()).min(16);
++                    let mut top = [(f32::MIN, 0usize); 16];
++                    let mut nt = 0;
++                    for (k, &v) in lt.iter().enumerate() {
++                        if nt == kk && !(v > top[kk - 1].0) {
++                            continue;
++                        }
++                        let mut j = if nt < kk { nt } else { kk - 1 };
++                        while j > 0 && v > top[j - 1].0 {
++                            top[j] = top[j - 1];
++                            j -= 1;
++                        }
++                        top[j] = (v, k);
++                        if nt < kk {
++                            nt += 1;
++                        }
++                    }
++                    for &(_, k) in &top[..nt] {
+                         for (d, &l) in ld.iter().enumerate() {
+                             if ids[k] == 0 && d == 0 {
+                                 continue;
+@@ -2034,13 +2083,13 @@
+             for mut hy in cur {  // still on this frame after TDT_MAX_SYM zero-duration rounds: forced on by one frame
+                 if hy.pending {
+                     let id = hy.toks.last().map(|x| x.id).unwrap_or(0);
+-                    self.advance(&mut hy.dec, id);
++                    self.advance(alloc::sync::Arc::make_mut(&mut hy.dec), id);
+                     hy.pending = false;
+                 }
+                 if i + 1 >= t { push(&mut done, hy) } else { push(&mut buckets[i + 1], hy) }
+             }
+         }
+-        Model::best(&done)
++        done.iter().max_by(|a, b| a.logp.total_cmp(&b.logp)).map(|h| h.toks.clone()).unwrap_or_default()
+     }
+ 
+     fn start_beam(&self, lang: usize) -> Vec<Hyp> {
+diff -ruN a/src/vad.rs b/src/vad.rs
+--- a/src/vad.rs
++++ b/src/vad.rs
+@@ -148,3 +148,146 @@
+     }
+     col
+ }
++
++impl Vad {
++    /// Speech probabilities of every whole 512-sample chunk of `a`, as `chunk` gives them one by one from a fresh
++    /// state, to the bit: everything before the LSTM cell depends only on the audio (the 64 samples of context are the
++    /// previous chunk's), so it runs for all chunks at once as a few large products; only the cell's recurrence runs
++    /// chunk by chunk. A whole-file pass's VAD in about a third of the time.
++    pub fn probs(&self, a: &[f32]) -> Vec<f32> {
++        let nc = a.len() / CHUNK;
++        if nc == 0 {
++            return Vec::new();
++        }
++        const T: usize = 4; // STFT frames per chunk: (64 + 512 + 64 - 256) / 128 + 1
++        // every chunk's STFT frames: context + chunk, reflect-padded by 64 on the right
++        let mut frames = vec![0.0; nc * T * 256];
++        let mut buf = [0.0f32; CTX + CHUNK + 64];
++        for k in 0..nc {
++            if k == 0 {
++                buf[..CTX].iter_mut().for_each(|v| *v = 0.0);
++            } else {
++                buf[..CTX].copy_from_slice(&a[k * CHUNK - CTX..k * CHUNK]);
++            }
++            buf[CTX..CTX + CHUNK].copy_from_slice(&a[k * CHUNK..(k + 1) * CHUNK]);
++            let n = CTX + CHUNK;
++            for i in 0..64 {
++                buf[n + i] = buf[n - 2 - i];
++            }
++            for i in 0..T {
++                frames[(k * T + i) * 256..(k * T + i + 1) * 256].copy_from_slice(&buf[i * 128..i * 128 + 256]);
++            }
++        }
++        let spec = gemm(&frames, nc * T, &self.basis, None);
++        drop(frames);
++        let mut h: Vec<f32> = spec.chunks_exact(258).flat_map(|r| (0..129).map(move |k| (r[k] * r[k] + r[129 + k] * r[129 + k]).sqrt())).collect();
++        drop(spec);
++        // the 4 convolutions, each chunk's frames on their own (padding inside the chunk)
++        let (mut fr, mut ch) = (T, 129);
++        for c in &self.convs {
++            let out_t = (fr - 1) / c.stride + 1;
++            let per = out_t * ch * 3; // one chunk's rows
++            let g = 64; // chunks per task
++            let mut col = crate::pool::any(nc * per);
++            crate::par::chunks_mut(&mut col, g * per, nc * per, |blk, dst| {
++                for (i, d) in dst.chunks_exact_mut(per).enumerate() {
++                    let k = blk * g + i;
++                    im2col_into(&h[k * fr * ch..(k + 1) * fr * ch], fr, ch, c.stride, d);
++                }
++            });
++            h = gemm(&col, nc * out_t, &c.w, Some(&c.b));
++            h.iter_mut().for_each(|v| *v = v.max(0.0));
++            (fr, ch) = (out_t, c.w.n);
++        }
++        // one frame of 128 per chunk: the cell's input product for all chunks, then the recurrence
++        let gi = gemm(&h, nc, &self.w_ih, Some(&self.b));
++        let (mut hs, mut cs) = (vec![0.0; H], vec![0.0; H]);
++        let mut out = Vec::with_capacity(nc);
++        for k in 0..nc {
++            let gh = gemm(&hs, 1, &self.w_hh, None);
++            let g0 = &gi[k * 4 * H..(k + 1) * 4 * H];
++            for j in 0..H {
++                let g = |q: usize| g0[q * H + j] + gh[q * H + j];
++                let (i, f, c, o) = (sigmoid(g(0)), sigmoid(g(1)), tanh(g(2)), sigmoid(g(3)));
++                cs[j] = f * cs[j] + i * c;
++                hs[j] = o * tanh(cs[j]);
++            }
++            let z: f32 = hs.iter().zip(&self.out_w).map(|(h, w)| h.max(0.0) * w).sum::<f32>() + self.out_b;
++            out.push(sigmoid(z));
++        }
++        out
++    }
++}
++
++/// `im2col` into `col` (output frames x ch * 3, written whole).
++fn im2col_into(x: &[f32], frames: usize, ch: usize, stride: usize, col: &mut [f32]) {
++    for (t, row) in col.chunks_exact_mut(ch * 3).enumerate() {
++        for j in 0..3 {
++            let src = (t * stride + j) as isize - 1;
++            if src < 0 || src as usize >= frames {
++                for i in 0..ch {
++                    row[i * 3 + j] = 0.0;
++                }
++                continue;
++            }
++            let s = &x[src as usize * ch..(src as usize + 1) * ch];
++            for (i, v) in s.iter().enumerate() {
++                row[i * 3 + j] = *v;
++            }
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    /// Speech, then 30 s of synthetic audio (tones, noise, silence, a 0.2 s burst), so the VAD's probabilities swing
++    /// both ways: Silero hears no speech in the synthetic part alone (0.09 at most). The speech is a 16 kHz mono 16-bit
++    /// WAV at `TINYASR_TEST_SPEECH` (the dictation engine's `en-talk.wav`: about a minute, with pauses).
++    fn audio() -> Vec<f32> {
++        let Some(path) = std::env::var_os("TINYASR_TEST_SPEECH") else {
++            panic!("TINYASR_TEST_SPEECH: the path of a 16 kHz mono 16-bit WAV of speech");
++        };
++        let wav = std::fs::read(path).unwrap();
++        let data = wav.windows(4).position(|w| w == b"data").expect("a WAV data chunk") + 8;
++        let mut a: Vec<f32> = wav[data..].chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0).collect();
++        let sr = 16000;
++        let mut s: u32 = 12345;
++        for i in 0..30 * sr {
++            let t = i as f32 / sr as f32;
++            s = s.wrapping_mul(1664525).wrapping_add(1013904223);
++            let noise = (s >> 8) as f32 / (1u32 << 24) as f32 * 2.0 - 1.0;
++            let v = match (i / sr) % 6 {
++                0 => 0.3 * (2.0 * core::f32::consts::PI * 220.0 * t).sin() + 0.2 * (2.0 * core::f32::consts::PI * 660.0 * t).sin(),
++                1 => 0.2 * noise,
++                2 => 0.0,
++                3 => 0.5 * (2.0 * core::f32::consts::PI * (150.0 + 100.0 * (3.0 * t).sin()) * t).sin() * (1.0 + (7.0 * t).sin()) / 2.0,
++                4 => if i % sr < sr / 5 { 0.8 * noise } else { 0.001 * noise },
++                _ => 0.05 * noise + 0.3 * (2.0 * core::f32::consts::PI * 440.0 * t).sin() * ((t * 2.0).floor() as i32 % 2) as f32,
++            };
++            a.push(v);
++        }
++        a
++    }
++
++    /// The batched pass gives every chunk the probability `chunk` gives it from a fresh state, bit for bit.
++    #[test]
++    fn batched_probs_equal_chunked() {
++        let Some(path) = std::env::var_os("TINYASR_TEST_VAD") else {
++            panic!("TINYASR_TEST_VAD: the path of silero_vad.onnx");
++        };
++        let vad = Vad::from_onnx(&std::fs::read(path).unwrap()).unwrap();
++        let a = audio();
++        let batched = vad.probs(&a);
++        let mut st = VadState::new();
++        let one: Vec<f32> = (0..a.len() / CHUNK).map(|k| vad.chunk(&mut st, &a[k * CHUNK..(k + 1) * CHUNK])).collect();
++        assert_eq!(batched.len(), one.len());
++        let (lo, hi) = one.iter().fold((f32::MAX, f32::MIN), |(l, h), &p| (l.min(p), h.max(p)));
++        assert!(hi > 0.9 && lo < 0.1, "the audio swings both ways: {lo}..{hi}");
++        for (k, (x, y)) in batched.iter().zip(&one).enumerate() {
++            assert_eq!(x.to_bits(), y.to_bits(), "chunk {k}: {x} vs {y}");
++        }
++        assert!(vad.probs(&a[..CHUNK - 1]).is_empty());
++    }
++}

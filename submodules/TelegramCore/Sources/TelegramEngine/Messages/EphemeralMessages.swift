@@ -518,7 +518,7 @@ private func performPreparedEphemeralMessageSend(account: Account, prepared: Pre
         }
 
         flags |= (1 << 8)
-        return account.network.request(Api.functions.ephemeral.sendMessage(flags: flags, peer: prepared.inputPeer, receiverId: prepared.inputUser, queryId: nil, message: messageText, entities: apiEntities.isEmpty ? nil : apiEntities, media: media, replyMarkup: nil, richMessage: richMessage, randomId: prepared.randomId, replyTo: prepared.replyTo))
+        return account.network.request(Api.functions.ephemeral.sendMessage(flags: flags, peer: prepared.inputPeer, receiverId: prepared.inputUser, queryId: nil, message: messageText, transcriptionTimestamps: nil, entities: apiEntities.isEmpty ? nil : apiEntities, media: media, replyMarkup: nil, richMessage: richMessage, randomId: prepared.randomId, replyTo: prepared.replyTo))
         |> map { result -> Api.Updates? in
             return result
         }

@@ -580,6 +580,16 @@ final class ChatInputDictationLiveModelTests: XCTestCase {
         XCTAssertFalse(chatInputDictationRecordsWhileVoiceForbidden(voiceMessagesAvailable: true, canDictate: true))
     }
 
+    /// Issue #360: send once is offered in a private chat with another user, not a bot, without paid messages, and not
+    /// where the user doesn't accept voice messages: the recording there is dictation's, its voice never sent.
+    func testSendOnceIsOfferedOnlyWhereTheVoiceCanBeSent() {
+        XCTAssertTrue(chatInputRecordingOffersViewOnce(isOtherUser: true, isBot: false, paysForMessages: false, voiceMessagesAvailable: true))
+        XCTAssertFalse(chatInputRecordingOffersViewOnce(isOtherUser: true, isBot: false, paysForMessages: false, voiceMessagesAvailable: false))
+        XCTAssertFalse(chatInputRecordingOffersViewOnce(isOtherUser: false, isBot: false, paysForMessages: false, voiceMessagesAvailable: true))
+        XCTAssertFalse(chatInputRecordingOffersViewOnce(isOtherUser: true, isBot: true, paysForMessages: false, voiceMessagesAvailable: true))
+        XCTAssertFalse(chatInputRecordingOffersViewOnce(isOtherUser: true, isBot: false, paysForMessages: true, voiceMessagesAvailable: true))
+    }
+
     /// There, stopping (or pausing) takes the card's text into the field and drops the audio; the send arrow sends the
     /// text; with nothing heard, the recording is discarded.
     func testAForbiddenVoiceRecordingEndsInTextOrNothing() {

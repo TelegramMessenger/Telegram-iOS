@@ -1916,6 +1916,8 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         var hasTranslationPanel = false
         if !hideTopPanels, let _ = self.chatPresentationInterfaceState.translationState, self.emptyType == nil {
             if case .overlay = self.chatPresentationInterfaceState.mode {
+            } else if case .standard(.previewing) = self.chatPresentationInterfaceState.mode {
+                // A preview follows the state for the chat it opens into (ChatControllerContentData), and shows no bar.
             } else if self.chatPresentationInterfaceState.renderedPeer?.peer?.restrictionText(platform: "ios", contentSettings: self.context.currentContentSettings.with { $0 }) != nil {
             } else if self.chatPresentationInterfaceState.search != nil {
             } else {
@@ -3151,10 +3153,6 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
             apparentNavigateButtonsFrame.origin.y -= 16.0
         }
         
-        if !self.historyNode.rotated {
-            apparentNavigateButtonsFrame = CGRect(origin: CGPoint(x: layout.size.width - layout.safeInsets.right - navigateButtonsSize.width - 6.0, y: insets.top + 6.0), size: navigateButtonsSize)
-        }
-        
         var isInputExpansionEnabled = false
         if case .media = self.chatPresentationInterfaceState.inputMode, inputNodeForState != nil {
             isInputExpansionEnabled = true
@@ -3169,9 +3167,11 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         transition.updateBounds(node: self.inputPanelOverlayNode, bounds: CGRect(origin: CGPoint(x: 0.0, y: apparentInputBackgroundFrame.origin.y), size: layout.size), beginWithCurrentState: true)
         transition.updateFrame(node: self.inputPanelBackgroundNode, frame: apparentInputBackgroundFrame, beginWithCurrentState: true)
         
+        var headerPanelsMaxY: CGFloat?
         if let headerPanelsComponentView = self.headerPanelsView?.view, let headerPanelsSize {
             sidePanelTopInset += 8.0
             let headerPanelsFrame = CGRect(origin: CGPoint(x: layout.safeInsets.left, y: sidePanelTopInset), size: headerPanelsSize)
+            headerPanelsMaxY = headerPanelsFrame.maxY
             var headerPanelsTransition = ComponentTransition(transition)
             if headerPanelsComponentView.superview == nil {
                 headerPanelsTransition.animateAlpha(view: headerPanelsComponentView, from: 0.0, to: 1.0)
@@ -3238,6 +3238,12 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         
         self.inputPanelBottomBackgroundSeparatorBaseOffset = intrinsicInputPanelBackgroundNodeSize.height
         
+        if !self.historyNode.rotated {
+            // A top-down history (a profile tab's embedded chat) has its scroll-to-top button at the top right, below
+            // the header panels (the translation bar) rather than over their right end and its buttons.
+            let navigateButtonsMinY = (headerPanelsMaxY ?? insets.top) + 6.0
+            apparentNavigateButtonsFrame = CGRect(origin: CGPoint(x: layout.size.width - layout.safeInsets.right - navigateButtonsSize.width - 6.0, y: navigateButtonsMinY), size: navigateButtonsSize)
+        }
         transition.updateFrame(node: self.navigateButtons, frame: apparentNavigateButtonsFrame)
         self.navigateButtons.update(rect: apparentNavigateButtonsFrame, within: layout.size, transition: transition)
 
@@ -4465,6 +4471,17 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
             }
         }
     }
+
+    /// While a video message recorder covers the chat its round videos' muted autoplay holds still: under the
+    /// recorder's blur they were decoded and drawn for nothing (on an iPhone XS three dual messages cost Telegram half a
+    /// core and the compositor as much), and the blur and the recorder's glass sampled them again each frame.
+    func updateRoundVideoAutoplaySuspended(_ isSuspended: Bool) {
+        self.historyNode.forEachItemNode { itemNode in
+            if let itemNode = itemNode as? ChatMessageItemView {
+                itemNode.updateRoundVideoAutoplaySuspended(isSuspended)
+            }
+        }
+    }
     
     var isInputViewFocused: Bool {
         if let inputPanelNode = self.inputPanelNode as? ChatTextInputPanelNode {
@@ -4567,11 +4584,10 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
             return nil
         }
         
-        var peerId: PeerId?
-        if case let .peer(id) = self.chatPresentationInterfaceState.chatLocation {
-            peerId = id
-        }
-        
+        // A forum topic's or a reply thread's group too: the keyboard's preview menus offer sending (silently,
+        // scheduled) only with a chat peer.
+        let peerId = self.chatPresentationInterfaceState.chatLocation.peerId
+
         guard let interfaceInteraction = self.interfaceInteraction else {
             return nil
         }

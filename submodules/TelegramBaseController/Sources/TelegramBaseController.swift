@@ -189,7 +189,6 @@ open class TelegramBaseController: ViewController, KeyShortcutResponder {
     
     open func joinGroupCall(peerId: EnginePeer.Id, invite: String?, activeCall: EngineGroupCallDescription) {
         let context = self.context
-        let presentationData = self.context.sharedContext.currentPresentationData.with { $0 }
         
         self.view.endEditing(true)
         
@@ -230,47 +229,14 @@ open class TelegramBaseController: ViewController, KeyShortcutResponder {
                     if let defaultJoinAsPeerId = defaultJoinAsPeerId {
                         completion(defaultJoinAsPeerId)
                     } else {
-                        let controller = ActionSheetController(presentationData: presentationData)
-                        let dismissAction: () -> Void = { [weak controller] in
-                            controller?.dismissAnimated()
+                        let controller = VideoChatJoinAsScreen(context: context, peers: peers, completion: completion)
+                        // A chat outside a navigation controller (an in-app notification's overlay chat) has nothing
+                        // to push on: the sheet is presented over the window there, as the action sheet was.
+                        if let navigationController = strongSelf.navigationController as? NavigationController {
+                            navigationController.pushViewController(controller)
+                        } else {
+                            strongSelf.present(controller, in: .window(.root))
                         }
-                        
-                        var items: [ActionSheetItem] = []
-                        var isGroup = false
-                        for peer in peers {
-                            if case .legacyGroup = peer.peer {
-                                isGroup = true
-                                break
-                            } else if case let .channel(channel) = peer.peer, case .group = channel.info {
-                                isGroup = true
-                                break
-                            }
-                        }
-                            
-                        items.append(VoiceChatAccountHeaderActionSheetItem(title: presentationData.strings.VoiceChat_SelectAccount, text: isGroup ? presentationData.strings.VoiceChat_DisplayAsInfoGroup : presentationData.strings.VoiceChat_DisplayAsInfo))
-                        for peer in peers {
-                            var subtitle: String?
-                            if peer.peer.id.namespace == Namespaces.Peer.CloudUser {
-                                subtitle = presentationData.strings.VoiceChat_PersonalAccount
-                            } else if let subscribers = peer.subscribers {
-                                if case let .channel(channel) = peer.peer, case .broadcast = channel.info {
-                                    subtitle = strongSelf.presentationData.strings.Conversation_StatusSubscribers(subscribers)
-                                } else {
-                                    subtitle = strongSelf.presentationData.strings.Conversation_StatusMembers(subscribers)
-                                }
-                            }
-                            
-                            items.append(VoiceChatPeerActionSheetItem(context: context, peer: peer.peer, title: peer.peer.displayTitle(strings: presentationData.strings, displayOrder: presentationData.nameDisplayOrder), subtitle: subtitle ?? "", action: {
-                                dismissAction()
-                                completion(peer.peer.id)
-                            }))
-                        }
-                        
-                        controller.setItemGroups([
-                            ActionSheetItemGroup(items: items),
-                            ActionSheetItemGroup(items: [ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, action: { dismissAction() })])
-                        ])
-                        strongSelf.present(controller, in: .window(.root))
                     }
                 }
             })

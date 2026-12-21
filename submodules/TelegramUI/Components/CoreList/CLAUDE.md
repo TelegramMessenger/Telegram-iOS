@@ -21,23 +21,21 @@ the one membership exception). Demo and tests are excluded from the Bazel `CoreL
 # Build
 xcodebuild -project CoreListDemo.xcodeproj -scheme CoreListDemo \
   -configuration Debug \
-  -destination 'platform=iOS Simulator,name=iPhone 18 Pro K2' build
+  -destination 'platform=iOS Simulator,name=iPhone 18 Pro' build
 
 # Run all tests
 xcodebuild -project CoreListDemo.xcodeproj -scheme CoreListDemo \
-  -destination 'platform=iOS Simulator,name=iPhone 18 Pro K2' \
+  -destination 'platform=iOS Simulator,name=iPhone 18 Pro' \
   -parallel-testing-enabled NO -collect-test-diagnostics never test
 
 # Run one test class
 xcodebuild -project CoreListDemo.xcodeproj -scheme CoreListDemo \
-  -destination 'platform=iOS Simulator,name=iPhone 18 Pro K2' \
+  -destination 'platform=iOS Simulator,name=iPhone 18 Pro' \
   -parallel-testing-enabled NO -collect-test-diagnostics never test \
   -only-testing:CoreListDemoTests/CoreVirtualListAnimationTests
 ```
 
-Every test command needs all three: the dedicated **iPhone 18 Pro K2** destination
-(`E643A78E-DB62-4DA4-9F54-BD0836F434AF`; a similarly named simulator is a different device; if K2 is unavailable,
-stop and ask); `-parallel-testing-enabled NO`; and
+Every test command needs all three: a dedicated simulator, `-parallel-testing-enabled NO`; and
 `-collect-test-diagnostics never` — without it a run with a failing test hangs effectively forever in
 `XCTHRunDestinationAllocator.collectSimulatorDiagnostics`, while passing runs exit normally.
 
@@ -819,10 +817,8 @@ clock); `TestScrollEngine` has no render server.
     `velocity × (δ_new − δ_old)` per retarget, and an equal-endpoint track finishes δ early. Don't "fix" it by
     sending hosts to `settledFrame(of:)`; the real fix (one commit-resolved origin for model and CA) does not
     exist.
-  - **Don't re-stamp `ListAnimationTrack.startTime` to the commit time:** `install` arms a one-shot
-    `scheduleAnalyticCompletion(deadline: startTime + duration)`; firing early, `model.complete` fails and
-    nothing re-drives `finalize`, stranding non-fading carousel exits and `viewportOffset: 0 -> 0` retargets
-    (invisible with `emitsCA: false`).
+  - **Don't re-stamp `ListAnimationTrack.startTime` to the commit time:** every CA callback would then come
+    before the model deadline, and each teardown would wait for the re-armed timer (early stops, below).
   - `InsetRectOverlayAnimator` (`.atCommit`, `from` from `presentation()`) steps `velocity × δ` per retarget.
     Accepted; don't re-stamp.
 - **Slow Animations reaches the emitted animation as `speed`, not as a longer duration**, as in
@@ -838,6 +834,14 @@ clock); `TestScrollEngine` has no render server.
   (whose completion runs `finishViewportGeneration`) depend on completions, so `install` drives such tracks
   from the ANALYTIC deadline (`deliversNoCoreAnimationCompletion`); `beginExit` bypasses the equal-target
   early-out on purpose. `assertOverlayInvariants` cannot see this leak. `NoOpAnimationCompletionTests`.
+- **Core Animation stops a list's animations early when its view leaves the window** (a screen pushed over
+  it, a tab switched away) or the app goes to the background, and reports `finished == false` at once,
+  before the model deadline (measured on the simulator: `EarlyAnimationStopTests`). `finalize` cannot
+  complete the track then, so its early branch re-arms the completion on the model deadline
+  (`scheduleAnalyticCompletion`). Without that the completion never came again: the pass's viewport
+  carries, crossing carries and ghost blocks stayed in the overlays for good, a second layer of rows over
+  the live ones (News, #350: after a channel opened from the feed and closed). A completion must never
+  depend on Core Animation calling back at the end.
 
 ### Scroll engine and physics
 
@@ -985,7 +989,7 @@ clock); `TestScrollEngine` has no render server.
 ## Project conventions
 
 - Stage task-named files by explicit path; never `git add .`/`-A`.
-- K2 simulator and xcodebuild flags: see Build / Test.
+- Simulator B and xcodebuild flags: see Build / Test.
 
 ## Documentation authority
 

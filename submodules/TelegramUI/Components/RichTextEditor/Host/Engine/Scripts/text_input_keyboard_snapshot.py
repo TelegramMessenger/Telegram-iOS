@@ -11,7 +11,7 @@ import stat
 import sys
 
 
-PINNED_UDID = "FA6F7462-AA97-42FE-9E57-8DA0593CE756"
+PINNED_UDID = "00000000-0000-4000-8000-000000000011"
 RUNTIME = {"osVersion": "26.5", "osBuild": "23F73"}
 DEFAULT_ROOTS = (
     "Library/Keyboard",

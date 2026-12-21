@@ -1,15 +1,17 @@
 // The budget probe (check_budget.py): the core, the shaken standard library and the runtime, as the app links them,
-// measured against baseline.c. It keeps every exported function (`SYNC_CORE_FUNCTIONS`, the generated header's list) so
-// the link keeps at least what the app's would, and runs a launch, the strings canary and a classification.
+// measured against baseline.c. It keeps every exported function (`SYNC_CORE_FUNCTIONS` and the index's
+// `SYNC_INDEX_FUNCTIONS`, the generated headers' lists) so the link keeps at least what the app's would, and runs a
+// launch, the strings canary and a classification.
 
 #include <stdio.h>
 #include <time.h>
 
 #include "SyncCoreBindings.h"
+#include "SyncIndexBindings.h"
 #include "lean_sync_core_host.h"
 
 #define KEEP(function) (void *)function,
-static void *volatile kept[] = { SYNC_CORE_FUNCTIONS(KEEP) };
+static void *volatile kept[] = { SYNC_CORE_FUNCTIONS(KEEP) SYNC_INDEX_FUNCTIONS(KEEP) };
 
 static void release(void *swift_object) {
     (void)swift_object;

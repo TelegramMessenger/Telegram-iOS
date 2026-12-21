@@ -14,25 +14,32 @@ import NewsFeedSupport
 public final class NewsChannelIslandView: UIView {
     public enum Content: Equatable {
         case addToNews
+        /// The offer where the channel was not opened from For you (`NewsChannelBarAction.addToChats`): painted as Add to
+        /// News is, the join it starts landing on "Added to Chats".
+        case addToChats
         case addedToNews
         case addedToChats(muted: Bool)
 
         var isPaint: Bool {
-            if case .addToNews = self {
+            switch self {
+            case .addToNews, .addToChats:
                 return true
+            case .addedToNews, .addedToChats:
+                return false
             }
-            return false
         }
     }
 
     public struct Labels: Equatable {
         public var addToNews: String
+        public var addToChats: String
         public var addedToNews: String
         public var addedToChats: String
         public var menuHint: String
 
-        public init(addToNews: String, addedToNews: String, addedToChats: String, menuHint: String) {
+        public init(addToNews: String, addToChats: String, addedToNews: String, addedToChats: String, menuHint: String) {
             self.addToNews = addToNews
+            self.addToChats = addToChats
             self.addedToNews = addedToNews
             self.addedToChats = addedToChats
             self.menuHint = menuHint
@@ -87,7 +94,7 @@ public final class NewsChannelIslandView: UIView {
     private var incoming: NewsIslandLabel?
     private var outgoing: NewsIslandLabel?
     private var rollStart: Double?
-    private var dye: (start: Double, toPaint: Bool)?
+    private var dye: (start: Double, fromPaint: Bool, toPaint: Bool)?
     private var width: (from: CGFloat, to: CGFloat, start: Double)?
     private var press: (from: CGFloat, to: CGFloat, start: Double, spring: NewsSpring, settle: Double)?
     private var link: SharedDisplayLinkDriver.Link?
@@ -165,8 +172,10 @@ public final class NewsChannelIslandView: UIView {
             self.incoming?.layer.removeFromSuperlayer()
             self.incoming = self.makeLabel(content: content, labels: labels)
         } else if let previous, previous != content {
-            if previous.isPaint != content.isPaint {
-                self.dye = (now, content.isPaint)
+            // Paint and glass dye into each other under the shine; a change between two painted contents (Add to News
+            // → Add to Chats) glares over the paint all the same. Between two glass contents the label only rolls.
+            if previous.isPaint || content.isPaint {
+                self.dye = (now, previous.isPaint, content.isPaint)
                 DispatchQueue.main.asyncAfter(deadline: .now() + NewsIslandMetrics.settleHapticDelay, execute: { [weak self] in
                     self?.haptic.impact(.soft, intensity: NewsIslandMetrics.settleHapticIntensity)
                 })
@@ -195,6 +204,9 @@ public final class NewsChannelIslandView: UIView {
         switch content {
         case .addToNews:
             self.button.accessibilityLabel = labels.addToNews
+            self.button.accessibilityHint = nil
+        case .addToChats:
+            self.button.accessibilityLabel = labels.addToChats
             self.button.accessibilityHint = nil
         case .addedToNews:
             self.button.accessibilityLabel = labels.addedToNews
@@ -235,6 +247,9 @@ public final class NewsChannelIslandView: UIView {
         case .addToNews:
             let plus = UIImage(systemName: "plus", withConfiguration: symbol) ?? UIImage()
             pieces = [.icon(plus, baselineOffset: 0.0), .text(" " + labels.addToNews)]
+        case .addToChats:
+            let plus = UIImage(systemName: "plus", withConfiguration: symbol) ?? UIImage()
+            pieces = [.icon(plus, baselineOffset: 0.0), .text(" " + labels.addToChats)]
         case .addedToNews:
             pieces = [.text(labels.addedToNews + " "), .icon(chevron, baselineOffset: 0.0)]
         case let .addedToChats(muted):
@@ -335,7 +350,7 @@ public final class NewsChannelIslandView: UIView {
 
         let dye: NewsIslandDye
         if let current = self.dye, now - current.start < NewsIslandDye.duration {
-            dye = NewsIslandDye.at(now - current.start, toPaint: current.toPaint)
+            dye = NewsIslandDye.at(now - current.start, fromPaint: current.fromPaint, toPaint: current.toPaint)
         } else {
             self.dye = nil
             dye = NewsIslandDye.still(paint: content.isPaint)

@@ -57,6 +57,7 @@ swift_library(
     deps = [
         "//submodules/AccountContext",
         "//submodules/AccountUtils",
+        "//submodules/TelegramUI/Components/Chat/ChatSecurityAlertOverlay",
         "//submodules/CallListUI",
         "//submodules/ContactListUI",
         "//submodules/PassportUI",

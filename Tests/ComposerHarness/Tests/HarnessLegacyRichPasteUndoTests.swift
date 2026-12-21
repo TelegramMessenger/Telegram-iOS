@@ -17,7 +17,7 @@ import ChatInputTextNode
 /// wipes the history), and applies to every paste that `chatInputTextNodeShouldPaste` takes itself:
 /// `private.telegramtext`, RTF/RTFD from other apps, and the custom-emoji marker reattach.
 ///
-/// **How it was seen.** K1, 2026-09-23, eighth roam (sweep of the Format-undo and Cut fixes):
+/// **How it was seen.** Simulator A, 2026-09-23, eighth roam (sweep of the Format-undo and Cut fixes):
 /// `insertText:`, `copy:`/`cut:` and `paste:` on the `ChatInputTextView` through lldb, then its
 /// `undoManager` (`canUndo`, `undo`). Seen 2× (plain copy of "quick", formatted cut of
 /// "quick brown"), plain-text control 1×.

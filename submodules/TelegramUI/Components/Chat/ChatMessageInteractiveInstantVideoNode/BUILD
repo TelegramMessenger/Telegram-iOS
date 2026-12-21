@@ -1,4 +1,6 @@
 load("@build_bazel_rules_swift//swift:swift.bzl", "swift_library")
+load("@build_bazel_rules_apple//apple:ios.bzl", "ios_unit_test")
+load("@build_bazel_rules_apple//apple/testing/default_runner:ios_test_runner.bzl", "ios_test_runner")
 
 swift_library(
     name = "ChatMessageInteractiveInstantVideoNode",
@@ -41,6 +43,52 @@ swift_library(
         "//submodules/TelegramUI/Components/Chat/ChatInstantVideoMessageDurationNode",
         "//submodules/TelegramUI/Components/ChatControllerInteraction",
         "//submodules/TelegramUI/Components/Chat/ChatMessageLocalTranscription",
+        "//submodules/TelegramUI/Components/DualVideoMessage/DualRoundVideoFile",
+        "//submodules/TelegramUI/Components/DualVideoMessage/DualRoundVideoModel",
+        "//submodules/TelegramUI/Components/DualVideoMessage/DualRoundVideoPlayback",
+        "//submodules/TelegramUI/Components/DualVideoMessage/DualRoundVideoMessageData",
+        "//submodules/MediaResources",
+    ],
+    visibility = [
+        "//visibility:public",
+    ],
+)
+
+swift_library(
+    name = "ChatMessageInteractiveInstantVideoNodeTestsLib",
+    testonly = True,
+    srcs = glob([
+        "Tests/**/*.swift",
+    ]),
+    deps = [
+        ":ChatMessageInteractiveInstantVideoNode",
+        "//submodules/AsyncDisplayKit",
+        "//submodules/Display",
+        "//submodules/TelegramUI/Components/Chat/InstantVideoRadialStatusNode",
+        "//submodules/MediaPlayer:UniversalMediaPlayer",
+        "//submodules/SSignalKit/SwiftSignalKit",
+        "//submodules/TelegramCore",
+        "//submodules/TelegramUniversalVideoContent",
+        "//submodules/UIKitRuntimeUtils",
+        "//submodules/TelegramUI/Components/DualVideoMessage/DualRoundVideoModel",
+        "//submodules/TelegramUI/Components/DualVideoMessage/DualRoundVideoPlayback",
+        "//submodules/TelegramUI/Components/DualVideoMessage/DualRoundVideoMessageData",
+        "//submodules/MediaResources",
+    ],
+)
+
+ios_test_runner(
+    name = "ChatMessageInteractiveInstantVideoNodeTestRunner",
+    device_type = "iPhone 17",
+    os_version = "26.5",
+)
+
+ios_unit_test(
+    name = "ChatMessageInteractiveInstantVideoNodeTests",
+    minimum_os_version = "15.0",
+    runner = ":ChatMessageInteractiveInstantVideoNodeTestRunner",
+    deps = [
+        ":ChatMessageInteractiveInstantVideoNodeTestsLib",
     ],
     visibility = [
         "//visibility:public",

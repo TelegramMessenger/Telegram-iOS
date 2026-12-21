@@ -18,7 +18,7 @@ import ChatInputTextNode
 ///
 /// Removing a link (the prompt's Remove) goes through the same stripping. Italic + link: italic lost.
 ///
-/// **How it was seen.** K1, 2026-09-23, seventh roam: `formatAttributesLink:` through lldb, the
+/// **How it was seen.** Simulator A, 2026-09-23, seventh roam: `formatAttributesLink:` through lldb, the
 /// harness link alert answered by triggering its Apply action, model from the readout. Bold ×1,
 /// italic ×1, quote split ×1; the engine keeps bold (oracle).
 ///

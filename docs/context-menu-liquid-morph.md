@@ -208,10 +208,10 @@ there until the whole morph completes:
   shapes the merge, and shows as a darker disc that shrinks to a speck under the icon (the user's second report: "a
   small peck of old glass", still there after a hide at the droplet's size).
 - **An opening** collapses the button to a quarter of its size (13.5 pt for a 54 pt button) under the menu. Through the
-  menu's glass it shows as a faint lighter spot (6 luminance levels on K2's mute menu, at (263, 367) pt) from about
+  menu's glass it shows as a faint lighter spot (6 luminance levels on Simulator B's mute menu, at (263, 367) pt) from about
   0.3 s until the opening completes, about 0.9 s in (the user's third report). **It is left there** (the user's call,
   2026-11-19): hidden, a close that took the opening over (a menu closed before its opening completed) snapped the menu
-  white and opaque at its start. Bisected on K2 with launch switches; the lift below and a glass animation were not the
+  white and opaque at its start. Bisected on Simulator B with launch switches; the lift below and a glass animation were not the
   cause. The opening's hide selected the button's view by its scale (its own transform ends at 0.25; growing views end
   at 1) and hid it at its final size; why showing it again on the takeover snapped was not found.
 
@@ -219,7 +219,7 @@ there until the whole morph completes:
 takes the morph views in UIKit's morph container (a direct subview of the window) whose final frame, after
 `performTransition`, is no larger than the pivot, follows each one's presentation frame every frame and sets it hidden
 once it has entered the destination's frame (this transition's destination preview, on screen; seen outside it, then
-wholly inside), or, never having been outside, once it has come down to its final size after being larger. On K2 a
+wholly inside), or, never having been outside, once it has come down to its final size after being larger. On Simulator B a
 close hides the menu at 0.24-0.27 s (18-29 pt across). Views that existed before `performTransition` count only when the
 transition takes a running morph over (a close during the opening, a quick dismiss): UIKit then retargets the opening's
 menu view to the pivot, and a close a frame or two into the opening finds it still at the pivot's size, so an inherited
@@ -240,7 +240,7 @@ What was ruled out, and why:
 - **Hidden, not alpha.** UIKit sets a morph view's alpha back every frame while the morph runs; it keeps the view's
   hidden state. An override-alpha assertion on it changes neither alpha nor layer opacity, so it is not used.
 - **No fade.** An opacity animation on the morph view (0.08 s, from the moment it was inside the source) showed in its
-  presentation layer, but on screen (K2, mute button) the disc kept its full darkness: its darkest pixel stayed 79-86
+  presentation layer, but on screen (Simulator B, mute button) the disc kept its full darkness: its darkest pixel stayed 79-86
   luminance levels below the settled button through the fade, down to a nominal opacity of 0.09 (81-92 without the
   fade). Partial opacity does not reach the glass, so the view is hidden at once.
 - **The destination's frame is its preview's, not a morph view's.** UIKit's transform views between the morph container
@@ -252,7 +252,7 @@ What was ruled out, and why:
   edge was hidden at 49 pt while it still merged, in the prototype, which is one more reason the opening passes no
   flag.)
 - **No glass animation.** Starting the button's glass at the menu's tint and animating it back over 0.3 s (the
-  user's suggestion) only delayed the lavender by 30-50 ms on K2; the close's material change stays UIKit's cross-fade
+  user's suggestion) only delayed the lavender by 30-50 ms on Simulator B; the close's material change stays UIKit's cross-fade
   (below).
 - **The morph view's class is named, twice.** It is `UIKit.MagicMorphView` on iOS 27 and `_UIMagicMorphView` on 26.5
   (both in `Identifiers.inc`; a later rename hides nothing). The leaves of the morph container are no substitute: on
@@ -272,9 +272,9 @@ without it (the close's alongside block does not run synchronously there).
 on 2026-11-19, never alone): its coordinator was still alive 2 s after the check and released once the test method
 returned, so it is autoreleased into XCTest's pool around the test, a late release and not a leak. On iOS 26.5 the
 hidden view holds only the menu's portal and the pivot (the source's portal is in the other morph view), and the source
-renders the same with it hidden. On K2 (iOS 27 simulator) the More, mute and music pill closes keep their liquid merge
+renders the same with it hidden. On Simulator B (iOS 27 simulator) the More, mute and music pill closes keep their liquid merge
 into the source and leave no disc or spot, and the gallery's 26 checks and its overlap check pass. A quick dismiss
-(a close before the opening completes) on K2: scripted taps reached it only with UIKit's animations slowed 10× (lldb,
+(a close before the opening completes) on Simulator B: scripted taps reached it only with UIKit's animations slowed 10× (lldb,
 `reference-sim-slow-animations-lldb`); the user checked it by hand.
 
 ## A close is drawn at its destination's place (2026-11-19)
@@ -285,7 +285,7 @@ and UIKit fades out the one at the morph's source end (its presentation opacity 
 An opening is therefore drawn in the menu's glass, in the overlay above everything; a close in its destination's, the
 button's, at that view's place among its parent's subviews. On profile v2 the cards and islands come after the action
 buttons in the page, so the closing menu passed under the info card: its labels drew over the collapsing menu and its
-background darkened it (the user's report; K2 frames).
+background darkened it (the user's report; Simulator B frames).
 
 A close therefore asks the nearest ancestor of its destination that adopts `LensTransitionMorphLifting` (defined with
 `LensTransitionContainer`) to lift the destination's branch, and puts it back when the morph completes (or the

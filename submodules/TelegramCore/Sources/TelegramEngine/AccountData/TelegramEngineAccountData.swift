@@ -1,10 +1,41 @@
 import Foundation
 import SwiftSignalKit
 import Postbox
+import SimBindRules
 internal import TelegramApi
 
 public enum SetEmojiStatusError {
     case generic
+}
+
+/// SIM binding (India): the account's `account.simBindState`, as the server last reported it.
+public struct EngineSimBindState: Equatable {
+    /// The account has a main device for SIM checks.
+    public let bound: Bool
+    /// This session is that main device.
+    public let primary: Bool
+    public let weak: Bool
+    public let untilDate: Int32?
+    /// The account falls under SIM binding.
+    public let required: Bool
+    /// This session is frozen until the SIM is confirmed: the app shows nothing of the account.
+    public let restricted: Bool
+    /// The session may read but not write: messages and some other calls wait at the network's gate until the SIM is
+    /// confirmed.
+    public let limited: Bool
+    /// What the server asks the app to show the user about the binding.
+    public let prompt: SimBindPromptKind?
+
+    init(_ state: SimBindState) {
+        self.bound = state.bound
+        self.primary = state.primary
+        self.weak = state.weak
+        self.untilDate = state.untilDate
+        self.required = state.required
+        self.restricted = state.restricted
+        self.limited = state.limited
+        self.prompt = state.prompt
+    }
 }
 
 private final class AccountEmojiStatusRequestDependencyTag: NetworkRequestDependencyTag {
@@ -47,6 +78,116 @@ public extension TelegramEngine {
 
         init(account: Account) {
             self.account = account
+        }
+
+        /// The account's SIM binding (India) as the server last reported it, saved across launches and updated as each
+        /// fresh state is saved; nil when the server never reported one. In DEBUG builds the simulations of Debug Settings
+        /// (freeze, role, prompt, limited) are laid over it and never saved.
+        public func simBindState() -> Signal<EngineSimBindState?, NoError> {
+            let saved = savedSimBindState(postbox: self.account.postbox)
+            #if DEBUG
+            let state = combineLatest(saved, SimBindDebug.simulatesFreezeSignal, SimBindDebug.simulatedRoleSignal, SimBindDebug.simulatedPromptSignal, SimBindDebug.simulatesLimitedSignal)
+            |> map { saved, simulatesFreeze, role, prompt, simulatesLimited -> SimBindState? in
+                return simBindDebugOverlay(saved, simulatesFreeze: simulatesFreeze, role: role, prompt: prompt, limited: simulatesLimited)
+            }
+            #else
+            let state = saved
+            #endif
+            return state
+            |> map { state -> EngineSimBindState? in
+                return state.map(EngineSimBindState.init)
+            }
+            |> distinctUntilChanged
+        }
+
+        /// One value each time a request of this account is refused `403 SIM_BIND_LIMITED` and waits (for the app's
+        /// toast); nothing on an account without a state context (an extension's).
+        public func simBindLimitedEvents() -> Signal<Void, NoError> {
+            guard let context = self.account.simBindStateContext else {
+                return .never()
+            }
+            return context.limitedEvents
+        }
+
+        /// The app showed the server's SIM-binding prompt (its sheet or chat-list notice): the diagnostics report's
+        /// `verify_shown` (Part 4; main app only, nothing elsewhere).
+        public func simBindPromptShown() {
+            self.account.simBindStateContext?.promptShown()
+        }
+
+        /// How many SIM-binding diagnostics events wait to be sent (Debug Settings).
+        public func simBindDiagnosticsQueueLength() -> Signal<Int, NoError> {
+            let postbox = self.account.postbox
+            return postbox.preferencesView(keys: [PreferencesKeys.simBindDiagnostics])
+            |> mapToSignal { _ -> Signal<Int, NoError> in
+                return simBindDiagnosticsQueue(postbox: postbox)
+                |> map { $0.events.count }
+            }
+            |> distinctUntilChanged
+        }
+
+        /// The silent push's SIM report (main app only): completes when it is answered or skipped, or after 25 s; nothing on
+        /// an account without a state context.
+        public func reportSimStatusForPush() -> Signal<Never, NoError> {
+            guard let context = self.account.simBindStateContext else {
+                return .complete()
+            }
+            return context.reportForPush()
+        }
+
+        /// The SIM-binding flow of this account and what the flows learned in this process (main app only); one idle
+        /// value on an account without a state context.
+        public func simBindProgress() -> Signal<EngineSimBindProgress, NoError> {
+            guard let context = self.account.simBindStateContext else {
+                return .single(EngineSimBindProgress())
+            }
+            return context.flowProgress
+        }
+
+        /// Verify Now (`allow == false`, trigger `recovery`) or Allow SIM Check (`permission_result`). Only after a tap:
+        /// it may show iOS's permission prompt.
+        public func startSimBindReport(allow: Bool) {
+            self.account.simBindStateContext?.withFlows { $0.startReport(allow: allow) }
+        }
+
+        /// Binds this device natively (Flow C); `fallBackToSms` (Make Main, Confirm Again) goes on with an SMS when
+        /// another device is the strong main one.
+        public func startSimBindNative(fallBackToSms: Bool) {
+            self.account.simBindStateContext?.withFlows { $0.startNative(fallBackToSms: fallBackToSms) }
+        }
+
+        /// Binds this device with an SMS it sends (Flow B), with a new challenge.
+        public func startSimBindOutbound() {
+            self.account.simBindStateContext?.withFlows { $0.startOutbound() }
+        }
+
+        /// Open Messages Again, Send Again: the kept challenge with a new presentation, or `smsExpired` past its expiry.
+        public func reopenSimBindComposer() {
+            self.account.simBindStateContext?.withFlows { $0.reopenComposer() }
+        }
+
+        /// The composer presented for `presentationId` closed: `sent` (sent or failed) starts asking the server.
+        public func simBindComposerFinished(presentationId: Int64, sent: Bool) {
+            self.account.simBindStateContext?.withFlows { $0.composerFinished(presentationId: presentationId, sent: sent) }
+        }
+
+        /// Binds this device with a code the server sends (Flow A), a new request each time.
+        public func requestSimBindCode() {
+            self.account.simBindStateContext?.withFlows { $0.requestCode() }
+        }
+
+        public func confirmSimBindCode(_ code: String) {
+            self.account.simBindStateContext?.withFlows { $0.confirmCode(code) }
+        }
+
+        public func cancelSimBindFlow() {
+            self.account.simBindStateContext?.withFlows { $0.cancel() }
+        }
+
+        /// The server's SIM-binding switches for the account (`sim_bind_enabled`, `sim_bind_native`,
+        /// `sim_bind_prompt_interval`), as they change; in DEBUG builds Debug Settings' "SIM Binding UI" overrides them.
+        public func simBindSwitches() -> Signal<SimBindSwitches, NoError> {
+            return TelegramCore.simBindSwitches(postbox: self.account.postbox)
         }
 
         public func acceptTermsOfService(id: String) -> Signal<Void, NoError> {

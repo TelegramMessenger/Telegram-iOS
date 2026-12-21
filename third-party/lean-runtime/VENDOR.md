@@ -6,19 +6,19 @@ standard library are compiled to C by Bazel on every build (`build-system/lean/`
 
 | Directory | Source | Version |
 |---|---|---|
-| `lean/runtime/`, `lean/include/lean/{lean.h,lean_libuv.h,lean_gmp.h}`, `lean/util/{alloc,io,macros}.h` | github.com/leanprover/lean4 `src/runtime`, `src/include/lean`, `src/util` | v4.34.1, `5045d0056413266e57c625dcd7c365b10e377c52` |
-| `libuv/` (`include/`, `src/*.c`, the darwin and common `src/unix/*.c`, as libuv's CMake builds them for Apple) | github.com/libuv/libuv | v1.48.0, `e9f29cb984231524e3931aa0ae2c5dae1a32884e` (the version Lean's CMake pins) |
-| `mimalloc/` (`include/`, `src/`) | github.com/microsoft/mimalloc | v3.4.4, `1f06f694972279bbc7ec72902e8570f5784d0fc9` (the version Lean's CMake pins; its `mimalloc.h` equals the v4.34.1 release's) |
+| `lean/runtime/`, `lean/include/lean/{lean.h,lean_libuv.h,lean_gmp.h}`, `lean/util/{alloc,io,macros}.h` | github.com/leanprover/lean4 `src/runtime`, `src/include/lean`, `src/util` | v4.36.0, `611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9` |
+| `libuv/` (`include/`, `src/*.c`, the darwin and common `src/unix/*.c`, as libuv's CMake builds them for Apple) | github.com/libuv/libuv | v1.53.0 |
+| `mimalloc/` (`include/`, `src/`) | github.com/microsoft/mimalloc | v3.7.2 |
 
 The toolchain's version must match: the Lean release that generates the C (`MODULE.bazel`, `lean_toolchain`) is the
-same v4.34.1, and `lean.h` here is byte-identical to the release's `include/lean/lean.h`. Upgrading Lean means
+same v4.36.0, and `lean.h` here is byte-identical to the release's `include/lean/lean.h`. Upgrading Lean means
 upgrading all of this together, re-applying the changes below, and re-running `//third-party/lean-runtime/...` and
 `//submodules/TelegramCore/SyncCore/...`.
 
 ## Files that upstream generates (fixed here)
 
-- `lean/include/lean/config.h` and `version.h`: the v4.34.1 release's `include/lean/` copies (`LEAN_MIMALLOC` on).
-- `lean/include/lean/mimalloc.h`: mimalloc v3.4.4's `include/mimalloc.h`, where Lean's CMake copies it.
+- `lean/include/lean/config.h` and `version.h`: the v4.36.0 release's `include/lean/` copies (`LEAN_MIMALLOC` on).
+- `lean/include/lean/mimalloc.h`: mimalloc v3.7.2's `include/mimalloc.h`, where Lean's CMake copies it.
 - `lean/githash.h`: `LEAN_GITHASH`, the commit above (CMake writes it upstream).
 - `mimalloc/lean_static.cpp`: `#include "src/static.c"`; Lean's CMake compiles `static.c` as C++.
 
@@ -51,6 +51,11 @@ them.
    a mutex and condition variable provide the once-cell wait and wake operations. Different cells share
    the condition variable, so unlock wakes all waiters and each rechecks its own cell. The mutex is
    released before running the initializer, which can initialize other cells.
+6. **`lean/runtime/mimalloc.cpp`: mimalloc 3.7.2 lazy theap init.** On macOS with mimalloc 3.7.2 (`MI_THEAP_INITASNULL`),
+   uninitialized threads have `_mi_theap_default() == NULL` rather than `&_mi_theap_empty`, so `lean_alloc_small_object_core`
+   initializes `tls->mi_theap_default = mi_theap_get_default()` when it still holds the empty sentinel.
+7. **`lean/runtime/platform.cpp`: export `lean_get_githash`.** Upstream 4.36.0 omitted `LEAN_EXPORT` on
+   `lean_get_githash`, hiding the symbol under `-fvisibility=hidden` when linking `LeanSyncCoreC` into `SharedCore`.
 
 `LeanRuntimeInitTests` pins changes 2 and 4 (no SIGSEGV/SIGBUS handler, SIGPIPE unchanged, no new thread) in a fresh
 process, linked with stubs of the standard library's functions (`tests/make_stdlib_stubs.py`): start-up calls

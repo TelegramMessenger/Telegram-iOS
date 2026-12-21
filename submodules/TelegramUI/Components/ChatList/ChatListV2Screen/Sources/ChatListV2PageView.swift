@@ -76,6 +76,10 @@ final class ChatListV2PageView: UIView {
 
         super.init(frame: CGRect())
 
+        // A row's content leaves the row's bounds while it is swiped open; ListView clips its rows (LV:597). Unclipped, a
+        // neighbour page's open row was drawn over the current page, a second copy beside its rows (#369).
+        self.clipsToBounds = true
+
         // The chat side list scrolls only as far as its rows reach (`ChatListContainerItemNode`).
         self.listView.keepsMinimalScrollHeight = !data.interactionHost.isSideList
         // VoiceOver's page status (CIN:331-333).
@@ -241,6 +245,16 @@ final class ChatListV2PageView: UIView {
         self.data.interactionHost.updateState { state in
             var state = state
             state.hiddenItemShouldBeTemporaryRevealed = true
+            return state
+        }
+    }
+
+    /// A folder switch closes the open swipe of the page it leaves (#369; the old screen's `onFilterSwitch`), so the row
+    /// is closed when the page comes back.
+    func closeRevealedOptions() {
+        self.data.interactionHost.updateState { state in
+            var state = state
+            state.peerIdWithRevealedOptions = nil
             return state
         }
     }

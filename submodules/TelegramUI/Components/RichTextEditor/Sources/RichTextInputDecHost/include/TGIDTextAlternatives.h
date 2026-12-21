@@ -17,7 +17,7 @@ NS_ASSUME_NONNULL_BEGIN
 /// prompt offers (`UITextSelectionInteraction` asks `rangeWithTextAlternatives:atPosition:`). The
 /// engine's `IDBlockTextView` implements none of the family, so the keyboard fell back to plain
 /// `insertText:` and a corrected word was indistinguishable from a typed one — no underline, no
-/// revert (K3, 2026-09-11). Recovered by in-process disassembly of `UITextView`,
+/// revert (Simulator C, 2026-09-11). Recovered by in-process disassembly of `UITextView`,
 /// `UITextInputController` and `UITextSelectionInteraction` on iOS 26.5 (`23F73`); the package
 /// `CLAUDE.md` has the record.
 ///

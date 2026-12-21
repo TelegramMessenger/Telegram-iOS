@@ -42,7 +42,7 @@ NSString *IDNeutralSelectorName(NSString *privateSelectorName);
 /// The authorization fixtures under `Host/Engine/Tests/Fixtures/` cite these by name as the evidence
 /// behind each private-UIKit decision, and the suites assert their SHAPE. They deliberately do NOT
 /// assert the bundle is on disk, and that is not laziness about finishing the import: of the 48
-/// artifacts those fixtures name, 22 survive in the `~/Documents/InputDec` archive and **26 exist
+/// artifacts those fixtures name, 22 survive in the `InputDec` archive and **26 exist
 /// nowhere at all**. `.xcresult` bundles are transient run output and these are upstream's TDD audit
 /// trail (`…task3-withdrawal-red`, `…task3-withdrawn-green`), so the check was true on one machine at
 /// one moment and is unsatisfiable anywhere now, upstream included.

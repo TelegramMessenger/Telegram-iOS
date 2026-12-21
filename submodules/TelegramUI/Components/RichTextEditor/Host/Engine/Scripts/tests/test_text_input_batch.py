@@ -110,7 +110,7 @@ def valid_catalog(subsystem="autocorrection"):
     return {
         "schema": 1,
         "runtime": {"osVersion": "26.5", "osBuild": "23F73"},
-        "udid": "FA6F7462-AA97-42FE-9E57-8DA0593CE756",
+        "udid": "00000000-0000-4000-8000-000000000011",
         "subsystem": subsystem,
         "rows": rows,
         "groups": groups,
@@ -350,7 +350,7 @@ def write_batch_export(directory, batch, observations=None):
         "batchId": batch["id"],
         "subsystem": batch["subsystem"],
         "runtime": {"osVersion": "26.5", "osBuild": "23F73"},
-        "udid": "FA6F7462-AA97-42FE-9E57-8DA0593CE756",
+        "udid": "00000000-0000-4000-8000-000000000011",
         "observations": observed,
     }
     (directory / "metadata.json").write_text(json.dumps(metadata))

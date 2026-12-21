@@ -976,6 +976,44 @@ final class TruthSessionTests: XCTestCase {
         XCTAssertFalse(result.found.contains(where: { $0.kind != .validationPending }), "\(result.found)")
     }
 
+    /// Chat folders, seed 70 under load (the one machine's 20-run loops, 2026-11-30: once on each core target): the
+    /// driver's local change lands as the app's does, onto the folders as they are when it is written. A folder made
+    /// elsewhere (its push lost) that the sync's answer stored into the app's folders and the base between the driver's
+    /// read and its write was written over by the change, made from the read; the next sync read it as deleted here and
+    /// deleted it on the server. The app's own folder edits compute inside their write (`updateChatListFiltersInteractively`).
+    func testALocalFolderChangeKeepsAFolderStoredJustBeforeIt() throws {
+        let shape = TruthShape.small.withFolders
+        let seed = try XCTUnwrap((UInt64(1) ... 80).first(where: { TruthWorld(seed: $0, initialMessagesPerChat: 3 ... 8, baseDate: self.baseDate, shape: shape).chatFolders.count >= 2 }), "no seed with two folders")
+        let world = TruthWorld(seed: seed, initialMessagesPerChat: 3 ... 8, baseDate: self.baseDate, shape: shape)
+        let driver = try TruthSessionDriver(world: world, ptsTotalLimit: 10000, seed: seed)
+        driver.waitForChatFolders()
+        let before = Set(world.chatFolders.map { $0.id })
+        driver.run([.chatFolderElsewhere(.create, lost: true)])
+        let made = try XCTUnwrap(world.chatFolders.first(where: { !before.contains($0.id) }), "no folder made elsewhere")
+        let filter = TruthSessionDriver.chatListFilter(made)
+        // The sync's store at its answer, between the change's read and its write: the app's folders and the base both
+        // take the folder made elsewhere.
+        driver.beforeLocalFolderWrite = { [weak driver] in
+            guard let driver else {
+                return
+            }
+            driver.beforeLocalFolderWrite = nil
+            driver.fixture.transaction { transaction -> Void in
+                let _ = updateChatListFiltersState(transaction: transaction, { state in
+                    var state = state
+                    state.filters.append(filter)
+                    state.remoteFilters = (state.remoteFilters ?? []) + [filter]
+                    return state
+                })
+            }
+        }
+        driver.run([.chatFolderLocally(.reorder)])
+        driver.converge()
+        XCTAssertTrue(world.chatFolders.contains(where: { $0.id == made.id }), "the folder made elsewhere was deleted: \(world.chatFolders.map { $0.id })")
+        XCTAssertEqual(driver.compare(), [])
+        XCTAssertTrue(driver.close(), "the Postbox outlived the session")
+    }
+
     /// Chat folders (decision 4): seeds 1…5 of the small world with folders and their steps.
     func testChatFolderSessionsSmoke() {
         var failures: [String] = []
@@ -1352,6 +1390,10 @@ final class TruthSessionTests: XCTestCase {
         }
         if truthFoldersOn {
             shape = shape.withFolders
+        }
+        // The dormant channel (phase C4h) only with `TRUTH_DORMANT=1`, and beyond the first page only in the large world.
+        if ProcessInfo.processInfo.environment["TRUTH_DORMANT"] == "1" {
+            shape = shape.withDormantChannel
         }
         if truthStickersOn {
             shape = shape.withStickers

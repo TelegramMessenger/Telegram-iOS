@@ -225,8 +225,18 @@ final class RustEngineMappingTests: XCTestCase {
         // from another device has to drop the account. Routing it through MTContext.checkIfLoggedOut
         // instead never logged out, because that probe completes on the session's own stored
         // temporary key without contacting the server.
-        XCTAssertEqual(rustEngineAuthorizationRequiredAction(isMain: true), .logOut)
-        XCTAssertEqual(rustEngineAuthorizationRequiredAction(isMain: false), .ignore)
+        XCTAssertEqual(rustEngineAuthorizationRequiredAction(isMain: true, text: "AUTH_KEY_UNREGISTERED"), .logOut)
+        XCTAssertEqual(rustEngineAuthorizationRequiredAction(isMain: false, text: "AUTH_KEY_UNREGISTERED"), .ignore)
+    }
+
+    func testSimBindRequiredNeverLogsOutOrTransfers() {
+        // SIM binding (India): a frozen session is answered 401 SIM_BIND_REQUIRED. The authorization stands; an engine
+        // build that still raises the event for it must not log out or re-transfer.
+        XCTAssertEqual(rustEngineAuthorizationRequiredAction(isMain: true, text: "SIM_BIND_REQUIRED"), .ignore)
+        XCTAssertEqual(rustEngineAuthorizationRequiredAction(isMain: true, text: "AUTH_KEY_UNREGISTERED"), .logOut)
+        XCTAssertEqual(rustEngineAuthorizationRequiredAction(isMain: false, text: "AUTH_KEY_UNREGISTERED"), .ignore)
+        XCTAssertFalse(rustEngineWorkerShouldTransferAuthToken(code: 401, text: "SIM_BIND_REQUIRED"))
+        XCTAssertTrue(rustEngineWorkerShouldTransferAuthToken(code: 401, text: "AUTH_KEY_UNREGISTERED"))
     }
 
     func testOnlyNonCdnSessionsWithTemporaryKeysRunPfsInTheEngine() {

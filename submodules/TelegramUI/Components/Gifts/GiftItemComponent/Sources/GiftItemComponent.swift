@@ -188,6 +188,9 @@ public final class GiftItemComponent: Component {
     let badge: String?
     let resellPrice: Int64?
     let resellPriceCurrency: CurrencyAmount.Currency
+    /// The currency of a unique gift's price button: its `#` draws as that currency's glyph. A Gram price also makes
+    /// the TON-only corner badge redundant, so it is not drawn.
+    let priceCurrency: CurrencyAmount.Currency
     let isLoading: Bool
     let isHidden: Bool
     let isSoldOut: Bool
@@ -231,6 +234,7 @@ public final class GiftItemComponent: Component {
         badge: String? = nil,
         resellPrice: Int64? = nil,
         resellPriceCurrency: CurrencyAmount.Currency = .stars,
+        priceCurrency: CurrencyAmount.Currency = .stars,
         isLoading: Bool = false,
         isHidden: Bool = false,
         isSoldOut: Bool = false,
@@ -268,6 +272,7 @@ public final class GiftItemComponent: Component {
         self.badge = badge
         self.resellPrice = resellPrice
         self.resellPriceCurrency = resellPriceCurrency
+        self.priceCurrency = priceCurrency
         self.isLoading = isLoading
         self.isHidden = isHidden
         self.isSoldOut = isSoldOut
@@ -336,6 +341,9 @@ public final class GiftItemComponent: Component {
             return false
         }
         if lhs.resellPriceCurrency != rhs.resellPriceCurrency {
+            return false
+        }
+        if lhs.priceCurrency != rhs.priceCurrency {
             return false
         }
         if lhs.isLoading != rhs.isLoading {
@@ -1283,7 +1291,8 @@ public final class GiftItemComponent: Component {
                             text: price,
                             color: buttonColor,
                             tinted: tinted,
-                            starsColor: starsColor
+                            starsColor: starsColor,
+                            currency: component.priceCurrency
                         )
                     ),
                     environment: {},
@@ -1340,7 +1349,7 @@ public final class GiftItemComponent: Component {
                     }
                 }
                 
-                if case let .uniqueGift(gift, _) = component.subject, gift.resellForTonOnly {
+                if case let .uniqueGift(gift, _) = component.subject, gift.resellForTonOnly, component.priceCurrency != .ton {
                     let tonSize = self.ton.update(
                         transition: .immediate,
                         component: AnyComponent(
@@ -1584,11 +1593,12 @@ public final class GiftItemComponent: Component {
                 if self.layer.sublayers?.first !== glassView.layer {
                     self.layer.insertSublayer(glassView.layer, at: 0)
                 }
-                // A collectible: its backdrop, the centre's colour leaning a third to the edge's, nearly opaque, as a
-                // coloured glass button. A plain gift: the card's colour, lightly.
+                // A collectible: its backdrop, the centre's colour leaning a third to the edge's, opaque, as a coloured
+                // glass button (any transparency lets the glass's own light or dark base through, which washed Onyx
+                // Black out to a mid grey in the light theme). A plain gift: the card's colour, lightly.
                 let tint: UIColor
                 if let backgroundColor, let secondBackgroundColor {
-                    tint = secondBackgroundColor.mixedWith(backgroundColor, alpha: 0.35).withAlphaComponent(0.85)
+                    tint = secondBackgroundColor.mixedWith(backgroundColor, alpha: 0.35)
                 } else {
                     tint = component.theme.list.itemBlocksBackgroundColor.withAlphaComponent(0.5)
                 }
@@ -2112,6 +2122,8 @@ public final class StarsButtonContentComponent: Component {
     let starsColor: UIColor?
     let font: UIFont
     let height: CGFloat
+    /// What the text's `#` draws as.
+    let currency: CurrencyAmount.Currency
     
     public init(
         context: AccountContext,
@@ -2120,7 +2132,8 @@ public final class StarsButtonContentComponent: Component {
         tinted: Bool = false,
         starsColor: UIColor? = nil,
         font: UIFont = Font.semibold(11.0),
-        height: CGFloat = 30.0
+        height: CGFloat = 30.0,
+        currency: CurrencyAmount.Currency = .stars
     ) {
         self.context = context
         self.text = text
@@ -2129,6 +2142,7 @@ public final class StarsButtonContentComponent: Component {
         self.starsColor = starsColor
         self.font = font
         self.height = height
+        self.currency = currency
     }
 
     public static func ==(lhs: StarsButtonContentComponent, rhs: StarsButtonContentComponent) -> Bool {
@@ -2151,6 +2165,9 @@ public final class StarsButtonContentComponent: Component {
             return false
         }
         if lhs.height != rhs.height {
+            return false
+        }
+        if lhs.currency != rhs.currency {
             return false
         }
         return true
@@ -2188,7 +2205,7 @@ public final class StarsButtonContentComponent: Component {
             let attributedText = NSMutableAttributedString(string: component.text, font: component.font, textColor: textColor)
             let range = (attributedText.string as NSString).range(of: "#")
             if range.location != NSNotFound {
-                attributedText.addAttribute(ChatTextInputAttributes.customEmoji, value: ChatTextInputTextCustomEmojiAttribute(interactivelySelectedFromPackId: nil, fileId: 0, file: nil, custom: .stars(tinted: component.tinted)), range: range)
+                attributedText.addAttribute(ChatTextInputAttributes.customEmoji, value: ChatTextInputTextCustomEmojiAttribute(interactivelySelectedFromPackId: nil, fileId: 0, file: nil, custom: component.currency == .ton ? .ton(tinted: component.tinted) : .stars(tinted: component.tinted)), range: range)
                 attributedText.addAttribute(.font, value: Font.semibold(component.tinted ? 14.0 : 15.0), range: range)
                 attributedText.addAttribute(.baselineOffset, value: -3.0, range: range)
                 attributedText.addAttribute(.baselineOffset, value: 1.5, range: NSRange(location: range.upperBound + 1, length: attributedText.length - range.upperBound - 1))

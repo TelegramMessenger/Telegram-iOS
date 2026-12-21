@@ -14,24 +14,28 @@ import WalletContext
 import WalletCollectibleImageComponent
 import GiftItemComponent
 
-private final class WalletTransactionAddressTitleComponent: Component {
+/// A wallet address as three chips (start, a faded middle, end), as transactions show it.
+public final class WalletTransactionAddressTitleComponent: Component {
     let address: String
     let textColor: UIColor
     let backgroundColor: UIColor
+    let isRegular: Bool
 
-    init(address: String, textColor: UIColor, backgroundColor: UIColor) {
+    public init(address: String, textColor: UIColor, backgroundColor: UIColor, isRegular: Bool = false) {
         self.address = address
         self.textColor = textColor
         self.backgroundColor = backgroundColor
+        self.isRegular = isRegular
     }
 
-    static func ==(lhs: WalletTransactionAddressTitleComponent, rhs: WalletTransactionAddressTitleComponent) -> Bool {
+    public static func ==(lhs: WalletTransactionAddressTitleComponent, rhs: WalletTransactionAddressTitleComponent) -> Bool {
         return lhs.address == rhs.address
             && lhs.textColor == rhs.textColor
             && lhs.backgroundColor == rhs.backgroundColor
+            && lhs.isRegular == rhs.isRegular
     }
 
-    final class View: UIView {
+    public final class View: UIView {
         private let contentView = UIView()
         private var backgrounds: [UIView] = []
         private var labels: [UILabel] = []
@@ -73,7 +77,7 @@ private final class WalletTransactionAddressTitleComponent: Component {
             fatalError("init(coder:) has not been implemented")
         }
 
-        func update(component: WalletTransactionAddressTitleComponent, availableSize: CGSize) -> CGSize {
+        public func update(component: WalletTransactionAddressTitleComponent, availableSize: CGSize) -> CGSize {
             let groups = [
                 String(component.address.prefix(4)),
                 String(component.address.dropFirst(4).prefix(2)) + String(component.address.suffix(6).prefix(2)),
@@ -82,6 +86,7 @@ private final class WalletTransactionAddressTitleComponent: Component {
             for index in 0 ..< self.labels.count {
                 self.labels[index].text = groups[index]
                 self.labels[index].textColor = component.textColor
+                self.labels[index].font = Font.with(size: 16.0, design: .monospace, weight: component.isRegular ? .regular : .semibold)
                 self.backgrounds[index].backgroundColor = component.backgroundColor
             }
             self.accessibilityLabel = component.address
@@ -97,11 +102,11 @@ private final class WalletTransactionAddressTitleComponent: Component {
         }
     }
 
-    func makeView() -> View {
+    public func makeView() -> View {
         return View(frame: .zero)
     }
 
-    func update(
+    public func update(
         view: View,
         availableSize: CGSize,
         state: EmptyComponentState,

@@ -758,6 +758,11 @@ public final class ChatListNavigationBar: Component {
                 environment: {},
                 containerSize: CGSize(width: currentLayout.size.width, height: 44.0)
             )
+            if let rowView = (self.headerContent.view as? ChatListHeaderComponent.View)?.navigationBarComponentView, rowView.glassNeedsReadaptation == nil {
+                rowView.glassNeedsReadaptation = { [weak self] in
+                    self?.readaptGlass()
+                }
+            }
             let headerContentY: CGFloat
             if component.activeSearch != nil {
                 headerContentY = -headerContentSize.height
@@ -1258,6 +1263,15 @@ extension ChatListNavigationBar.View: NavigationBarComponentTransitionSource {
         self.glassHold.hold(held, interrupted: interrupted, content: content, rowFrame: self.transitionRowFrame)
         self.applyGlassVisibility()
         return true
+    }
+
+    /// A pill whose glass UIKit materialized in place (Done bringing Chats' compose circle and story/proxy capsule back) is
+    /// glass the header's container only half takes in: when the next Edit took the pills away, their empty glass stayed
+    /// opaque until it was removed, under the title that had already moved over it. Setting the containers' effect again
+    /// once the capsules settle takes it in, as `NavigationBarNode` does for the regular bar.
+    func readaptGlass() {
+        (self.headerBackgroundContainer as? GlassBackgroundContainerView)?.readaptToBackdrop()
+        self.sideColumnContainer?.readaptToBackdrop()
     }
 
     func applyGlassVisibility(transition: ComponentTransition = .immediate) {

@@ -16,6 +16,8 @@ public struct AccountSessionFlags: OptionSet {
     public static let passwordPending = AccountSessionFlags(rawValue: (1 << 2))
     public static let acceptsSecretChats = AccountSessionFlags(rawValue: (1 << 3))
     public static let acceptsIncomingCalls = AccountSessionFlags(rawValue: (1 << 4))
+    /// SIM binding (India): the account's main device for SIM checks (`authorization.sim_bind_primary`, layer 239).
+    public static let simBindPrimary = AccountSessionFlags(rawValue: (1 << 6))
 }
 
 public struct RecentAccountSession: Equatable {
@@ -118,6 +120,9 @@ extension RecentAccountSession {
                 }
                 if (flags & (1 << 4)) == 0 {
                     accountSessionFlags.insert(.acceptsIncomingCalls)
+                }
+                if (flags & (1 << 6)) != 0 {
+                    accountSessionFlags.insert(.simBindPrimary)
                 }
                 self.init(hash: hash, deviceModel: deviceModel, platform: platform, systemVersion: systemVersion, apiId: apiId, appName: appName, appVersion: appVersion, creationDate: dateCreated, activityDate: dateActive, ip: ip, country: country, region: region, flags: accountSessionFlags)
         }

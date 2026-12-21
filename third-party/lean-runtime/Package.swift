@@ -47,10 +47,15 @@ let package = Package(
             publicHeadersPath: "include",
             cxxSettings: [
                 .headerSearchPath("."),
+                .headerSearchPath("../mimalloc/src"),
+                .headerSearchPath("../mimalloc/include"),
                 .define("LEAN_EXPORTING"),
-                // Without it, start-up never returns from uv_run (VENDOR.md).
                 .define("LEAN_MULTI_THREAD"),
                 .define("__CLANG__"),
+                .define("MI_SHARED_LIB"),
+                .define("MI_SHARED_LIB_EXPORT"),
+                .define("MI_WIN_NOREDIRECT"),
+                .define("MI_SECURE", to: "0"),
                 .unsafeFlags(["-O3", "-DNDEBUG", "-fvisibility=hidden", "-fvisibility-inlines-hidden", "-ffp-contract=off", "-w"]),
             ],
             linkerSettings: [.linkedLibrary("c++")]

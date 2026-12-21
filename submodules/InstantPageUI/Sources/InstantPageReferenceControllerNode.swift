@@ -405,7 +405,7 @@ class InstantPageReferenceControllerNode: ViewControllerTracingNode, ASScrollVie
                 if let strongSelf = self, case let .Loaded(content) = strongSelf.webPage.webPage.content {
                     strongSelf.present(strongSelf.context.sharedContext.makeShareScreen(context: strongSelf.context, params: ShareControllerParams(subject: .quote(text: text, url: content.url))), nil)
                 }
-            })])
+            })], isDark: instantPageLinkContextMenuPresentationData(context: self.context, theme: self.theme).theme.overallDarkAppearance)
             controller.dismissed = { [weak self] in
                 self?.updateTextSelectionRects([], text: nil)
             }

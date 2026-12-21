@@ -45,10 +45,9 @@ final class LeanSyncCoreSparseTests: StateSyncTestCase {
         XCTAssertNil(result ?? nil)
     }
 
-    /// M-5 (M5b's review) suspected a confirmation here: the host shapes a user's list fill as reconciling without reading
-    /// the user's forum flag (`fillAwaitedHole`). But `historyFillCandidates` reads no candidates for a bot with a forum,
-    /// so the stored post its answer leaves out is not confirmed, as on the old path.
-    func testABotWithAForumsListFillConfirmsNothing() {
+    /// A bot with a forum is a private chat: its list fill confirms the stored post its answer leaves out, as on the old
+    /// path (C4b.1's P4c, 2026-12-14; before, neither path confirmed it), and deletes it when it is gone.
+    func testABotWithAForumsListFillConfirms() {
         let botId = StateSyncFixture.userPeerId(600)
         self.fixture.seedPeers([TelegramUser(
             id: botId, accessHash: .personal(1), firstName: "Bot", lastName: nil, username: nil, phone: nil, photo: [],
@@ -66,6 +65,7 @@ final class LeanSyncCoreSparseTests: StateSyncTestCase {
 
         XCTAssertNotNil(result ?? nil, "the list's fill ended without a result")
         XCTAssertEqual(self.server.requestNames.filter { $0 == search }.count, 1)
-        XCTAssertFalse(self.server.requestNames.contains(getMessages), "a bot with a forum's list fill confirmed what it left out: \(self.server.requestNames)")
+        XCTAssertTrue(self.server.requestNames.contains(getMessages), "a bot with a forum's list fill did not confirm what it left out: \(self.server.requestNames)")
+        XCTAssertNil(self.fixture.message(self.messageId(botId, 20)))
     }
 }

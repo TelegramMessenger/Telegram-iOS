@@ -455,14 +455,14 @@ final class MessageHistoryHoleIndexTable: Table {
         return result
     }
 
-    func remove(peerId: PeerId, namespace: MessageId.Namespace, space: MessageHistoryHoleSpace, range: ClosedRange<MessageId.Id>, operations: inout [MessageHistoryIndexHoleOperationKey: [MessageHistoryIndexHoleOperation]]) {
+    func remove(peerId: PeerId, namespace: MessageId.Namespace, space: MessageHistoryHoleSpace, range: ClosedRange<MessageId.Id>, includeTags: Bool = true, operations: inout [MessageHistoryIndexHoleOperationKey: [MessageHistoryIndexHoleOperation]]) {
         self.ensureInitialized(peerId: peerId)
         
         self.removeInternal(peerId: peerId, namespace: namespace, space: space, range: range, operations: &operations)
         
         switch space {
             case .everywhere:
-                if let namespaceHoleTags = self.seedConfiguration.messageHoles[peerId.namespace]?[namespace] {
+                if includeTags, let namespaceHoleTags = self.seedConfiguration.messageHoles[peerId.namespace]?[namespace] {
                     for tag in namespaceHoleTags {
                         self.removeInternal(peerId: peerId, namespace: namespace, space: .tag(tag), range: range, operations: &operations)
                     }

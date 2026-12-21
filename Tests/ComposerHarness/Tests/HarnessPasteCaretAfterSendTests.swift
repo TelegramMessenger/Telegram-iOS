@@ -15,7 +15,7 @@ import ChatInputTextNode
 ///     control: the same without the typing (a set to "abc" and then a paste) is right. That is the
 ///     tenth wave's fix, `HarnessPasteCaretTests`.
 ///
-/// **How it was seen.** The eleventh wave's K1 on-screen sweep of the tenth-wave fixes, 2026-09-23. It
+/// **How it was seen.** The eleventh wave's Simulator A on-screen sweep of the tenth-wave fixes, 2026-09-23. It
 /// was driven through the panel's real `sendButtonPressed`, then `insertText:` and `paste:` on the
 /// engine view, and the readout said `"abc paZsted"`. It reproduced in-process at the first attempt.
 ///

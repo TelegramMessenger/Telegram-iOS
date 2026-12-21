@@ -14,7 +14,7 @@ import XCTest
 /// by the overscroll residual and eases back over the pass duration. Reported from the demo as "scroll
 /// into the rubber-band area, wait for it to settle, then spamming Swap makes the first header drift
 /// upwards, then it corrects itself" — a bounce settles carrying a fractional residual (0.33pt
-/// measured on the K2 simulator), and every subsequent pass replays that jump.
+/// measured on the Simulator B), and every subsequent pass replays that jump.
 ///
 /// The physics fixture is the one that can express this: its core is clampless, whereas the
 /// UIScrollView-backed fixture has overscroll writes clamped back to the edge by UIKit.

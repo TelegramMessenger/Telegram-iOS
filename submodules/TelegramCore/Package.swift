@@ -29,6 +29,7 @@ let package = Package(
         .package(name: "EncryptionProvider", path: "../EncryptionProvider"),
         .package(name: "Emoji", path: "../Emoji"),
         .package(name: "MediaPreuploadRegistry", path: "../MediaPreuploadRegistry"),
+        .package(name: "SimBindRules", path: "../SimBindRules"),
         // The Lean sync core: run SyncCore/generate-swiftpm.sh first (its sources are generated).
         .package(name: "LeanSyncCore", path: "./SyncCore"),
     ],
@@ -51,12 +52,15 @@ let package = Package(
                            .product(name: "FlatSerialization", package: "FlatSerialization", condition: nil),
                            .product(name: "EncryptionProvider", package: "EncryptionProvider", condition: nil),
                            .product(name: "MediaPreuploadRegistry", package: "MediaPreuploadRegistry", condition: nil),
+                           .product(name: "SimBindRules", package: "SimBindRules", condition: nil),
                            .product(name: "LeanSyncCoreC", package: "LeanSyncCore", condition: nil)],
             path: "Sources",
             swiftSettings: [
                 .unsafeFlags(["-warnings-as-errors"]),
                 .define("TELEGRAM_NEWS_FEED_API"),
                 .define("TELEGRAM_BOT_PROFILE_WIDGET_API"),
+                .define("TELEGRAM_AGENT_API"),
+                .define("TELEGRAM_PAGE_BLOCK_GROUP_API"),
             ]),
         .testTarget(
             name: "TelegramCoreTests",
@@ -65,6 +69,8 @@ let package = Package(
             swiftSettings: [
                 .define("TELEGRAM_NEWS_FEED_API"),
                 .define("TELEGRAM_BOT_PROFILE_WIDGET_API"),
+                .define("TELEGRAM_AGENT_API"),
+                .define("TELEGRAM_PAGE_BLOCK_GROUP_API"),
             ]
         ),
     ]

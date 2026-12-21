@@ -88,7 +88,7 @@
       "provenance": {
         "sourceFixture": "IDInlineFormattingStockOracleTests",
         "stockEvidence": "UIKitCore iOS 26.5 typing-attribute truth table",
-        "targetRuntime": "iOS 26.5 (23F73), K3"
+        "targetRuntime": "iOS 26.5 (23F73), Simulator C"
       }
     },
     {
@@ -191,7 +191,7 @@
       "provenance": {
         "sourceFixture": "IDInlineFormattingStockOracleTests",
         "stockEvidence": "UIKitCore iOS 26.5 typing-attribute truth table",
-        "targetRuntime": "iOS 26.5 (23F73), K3"
+        "targetRuntime": "iOS 26.5 (23F73), Simulator C"
       }
     },
     {
@@ -295,7 +295,7 @@
       "provenance": {
         "sourceFixture": "IDInlineFormattingStockOracleTests",
         "stockEvidence": "UIKitCore iOS 26.5 typing-attribute truth table",
-        "targetRuntime": "iOS 26.5 (23F73), K3"
+        "targetRuntime": "iOS 26.5 (23F73), Simulator C"
       }
     },
     {
@@ -383,7 +383,7 @@
       "provenance": {
         "sourceFixture": "IDInlineFormattingStockOracleTests",
         "stockEvidence": "UIKitCore iOS 26.5 typing-attribute truth table",
-        "targetRuntime": "iOS 26.5 (23F73), K3"
+        "targetRuntime": "iOS 26.5 (23F73), Simulator C"
       }
     },
     {
@@ -490,7 +490,7 @@
       "provenance": {
         "sourceFixture": "IDInlineFormattingStockOracleTests",
         "stockEvidence": "UIKitCore iOS 26.5 typing-attribute truth table",
-        "targetRuntime": "iOS 26.5 (23F73), K3"
+        "targetRuntime": "iOS 26.5 (23F73), Simulator C"
       }
     },
     {
@@ -618,7 +618,7 @@
       "provenance": {
         "sourceFixture": "IDInlineFormattingStockOracleTests",
         "stockEvidence": "UIKitCore iOS 26.5 typing-attribute truth table",
-        "targetRuntime": "iOS 26.5 (23F73), K3"
+        "targetRuntime": "iOS 26.5 (23F73), Simulator C"
       }
     },
     {
@@ -706,7 +706,7 @@
       "provenance": {
         "sourceFixture": "IDInlineFormattingStockOracleTests",
         "stockEvidence": "UIKitCore iOS 26.5 typing-attribute truth table",
-        "targetRuntime": "iOS 26.5 (23F73), K3"
+        "targetRuntime": "iOS 26.5 (23F73), Simulator C"
       }
     },
     {
@@ -794,7 +794,7 @@
       "provenance": {
         "sourceFixture": "IDInlineFormattingStockOracleTests",
         "stockEvidence": "UIKitCore iOS 26.5 typing-attribute truth table",
-        "targetRuntime": "iOS 26.5 (23F73), K3"
+        "targetRuntime": "iOS 26.5 (23F73), Simulator C"
       }
     },
     {
@@ -900,7 +900,7 @@
       "provenance": {
         "sourceFixture": "IDInlineFormattingStockOracleTests",
         "stockEvidence": "UIKitCore iOS 26.5 typing-attribute truth table",
-        "targetRuntime": "iOS 26.5 (23F73), K3"
+        "targetRuntime": "iOS 26.5 (23F73), Simulator C"
       }
     },
     {
@@ -1027,7 +1027,7 @@
       "provenance": {
         "sourceFixture": "IDInlineFormattingStockOracleTests",
         "stockEvidence": "UIKitCore iOS 26.5 typing-attribute truth table",
-        "targetRuntime": "iOS 26.5 (23F73), K3"
+        "targetRuntime": "iOS 26.5 (23F73), Simulator C"
       }
     },
     {
@@ -1154,7 +1154,7 @@
       "provenance": {
         "sourceFixture": "IDInlineFormattingStockOracleTests",
         "stockEvidence": "UIKitCore iOS 26.5 typing-attribute truth table",
-        "targetRuntime": "iOS 26.5 (23F73), K3"
+        "targetRuntime": "iOS 26.5 (23F73), Simulator C"
       }
     },
     {
@@ -1260,7 +1260,7 @@
       "provenance": {
         "sourceFixture": "IDInlineFormattingStockOracleTests",
         "stockEvidence": "UIKitCore iOS 26.5 typing-attribute truth table",
-        "targetRuntime": "iOS 26.5 (23F73), K3"
+        "targetRuntime": "iOS 26.5 (23F73), Simulator C"
       }
     },
     {
@@ -1384,7 +1384,7 @@
       "provenance": {
         "sourceFixture": "IDInlineFormattingStockOracleTests",
         "stockEvidence": "UIKitCore iOS 26.5 typing-attribute truth table",
-        "targetRuntime": "iOS 26.5 (23F73), K3"
+        "targetRuntime": "iOS 26.5 (23F73), Simulator C"
       }
     },
     {
@@ -1487,7 +1487,7 @@
       "provenance": {
         "sourceFixture": "IDInlineFormattingStockOracleTests",
         "stockEvidence": "UIKitCore iOS 26.5 typing-attribute truth table",
-        "targetRuntime": "iOS 26.5 (23F73), K3"
+        "targetRuntime": "iOS 26.5 (23F73), Simulator C"
       }
     }
   ]

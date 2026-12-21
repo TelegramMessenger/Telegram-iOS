@@ -33,7 +33,7 @@ import RichTextEditorCore
 /// return the programme to exactly the state five rounds of hands-on testing already proved
 /// dangerous. It goes green when the marker is withdrawn on correction.
 ///
-/// ## What was measured — 6 runs, iPhone 17 Pro K1, iOS 26.5, 2026-08-27
+/// ## What was measured — 6 runs, iPhone 17 Pro, iOS 26.5, 2026-08-27
 ///
 /// | arm | marker appears | marker clears on correction | corrected red px |
 /// | --- | --- | --- | --- |

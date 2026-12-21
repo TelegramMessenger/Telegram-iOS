@@ -81,8 +81,12 @@ final class ShareScreenEmojiInputView: UIInputView {
         )
         self.disposable.set((self.data.get() |> deliverOnMainQueue).start(next: { [weak self] data in
             guard let self, self.node == nil else { return }
-            let node = ChatEntityKeyboardInputNode(context: context, currentInputData: data, updatedInputData: self.data.get(), defaultToEmojiTab: true, opaqueTopPanelBackground: false, useOpaqueTheme: false, interaction: interaction, chatPeerId: nil, stateContext: self.stateContext)
+            let node = ChatEntityKeyboardInputNode(context: context, currentInputData: data, updatedInputData: self.data.get(), defaultToEmojiTab: true, opaqueTopPanelBackground: true, useOpaqueTheme: false, interaction: interaction, chatPeerId: nil, stateContext: self.stateContext)
             node.externalTopPanelContainerImpl = nil
+            // The pack icon row is laid out inside the keyboard: it gets the panel's background and the content is
+            // clipped at its bottom, or the content scrolled up behind it (a pack's emoji, a locked pack's "Unlock"
+            // button) would show through it.
+            node.clipContentToTopPanel = true
             node.clipsToBounds = true
             self.node = node
             self.addSubview(node.view)

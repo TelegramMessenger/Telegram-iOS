@@ -74,6 +74,20 @@ final class ChatListV2PageInteractionHost {
     var didBeginSelectingChats: (() -> Void)?
     var reachedSelectionLimit: ((Int32) -> Void)?
 
+    /// The callbacks the screen leaves nil. No row of the main chat list calls the pickers' and the search's (a
+    /// disabled or additional-category row, a sponsored search result; the old screen leaves these unset too) or
+    /// `activateSearch` (wired by the old screen, but no row of either list calls it). `reachedSelectionLimit` is
+    /// called, by selecting a 101st chat in edit mode, but the old screen leaves it unset too: on both screens that
+    /// selection does nothing. Every other one is assigned by `setupPageHost`, which asserts it
+    /// (`chatListV2UnassignedCallbacks`).
+    static let callbacksUnsetOnTheChatList: Set<String> = [
+        "disabledPeerSelected",
+        "additionalCategorySelected",
+        "activateSearch",
+        "openAdInfo",
+        "reachedSelectionLimit"
+    ]
+
     init(context: AccountContext, location: ChatListControllerLocation, chatListFilter: ChatListFilter?, presentationData: ChatListPresentationData, isSideList: Bool) {
         self.context = context
         self.location = location

@@ -27,7 +27,7 @@ extension RichTextEngineEditorView {
             + flatLength(ofRoleAt: spanBefore.upperBound)
         // A fold ADDS or REMOVES the whole body from the axis, so every offset past the block moves
         // by exactly that much. Restoring the absolute offset left the caret on different text in
-        // the details case (K3, 2026-09-08).
+        // the details case (Simulator C, 2026-09-08).
         //
         // The two OVERLAP at the span's end, deliberately, and that is what makes the order below
         // load-bearing rather than decorative. For a FOLDED quote the atom's end IS the span's end,

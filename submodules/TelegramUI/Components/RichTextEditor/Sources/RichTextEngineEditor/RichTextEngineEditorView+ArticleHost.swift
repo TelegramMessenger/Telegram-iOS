@@ -98,7 +98,7 @@ extension RichTextEngineEditorView {
     /// For a host that nests this editor inside something with a drag of its own. Telegram's
     /// attachment sheet dismisses on a downward pan, its recogniser recognises SIMULTANEOUSLY with
     /// every other pan, and it decides by walking up to the nearest vertical scroll view — so a
-    /// finger put down to CATCH a coasting table started the sheet's dismiss instead (K3,
+    /// finger put down to CATCH a coasting table started the sheet's dismiss instead (Simulator C,
     /// 2026-09-11). A table's run is not in the touch's responder chain at all and cannot defend
     /// itself; the host declines its own gesture on the editor's behalf while this is true.
     public var hasTableScrollInFlight: Bool { engine.id_hasPlacedRunInFlight }
@@ -226,7 +226,7 @@ extension RichTextEngineEditorView {
     /// The anchor is resolved against the whole tree. Looked up in the TOP-LEVEL list, as it was, a
     /// caret inside a quote matched nothing, the lookup fell back to `blocks.count`, and the table
     /// was appended at the END of the document — the user saw it arrive beside the quote instead of
-    /// in it (device, K3 2026-09-08).
+    /// in it (device, Simulator C 2026-09-08).
     public func insertTable(rows: Int, cols: Int) {
         let before = document
         let selection = engineSelectedRange

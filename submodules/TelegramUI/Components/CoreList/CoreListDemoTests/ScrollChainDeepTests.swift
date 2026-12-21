@@ -247,7 +247,7 @@ final class ScrollChainDeepTests: XCTestCase {
     /// A list's top withdrawn mid-drag (row 0 unloaded as the drag scrolls deeper) comes with a coordinate re-base: the
     /// chain treats it as an unknown top, so the trailer takes the drag until its top is declared again. Keeping the last
     /// top (old coordinates) handed the drag to the leader with the list hundreds of points from its top, and the
-    /// profile's lock then animated the list back (Groups, K2 2026-11-16).
+    /// profile's lock then animated the list back (Groups, Simulator B 2026-11-16).
     func testATopWithdrawnMidDragBecomesUnknownUntilDeclaredAgain() {
         let (leader, trailer, link) = self.makeChain(trailerOffset: 300, trailerMin: 0)
         self.drag(leader, .began, translation: 0)

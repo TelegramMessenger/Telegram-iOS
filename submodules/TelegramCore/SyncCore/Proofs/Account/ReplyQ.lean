@@ -228,7 +228,7 @@ theorem cq_onChainEnded (s : State H) (taken : Bool) (h : RQ Q s) : CQ Q (s.onCh
   · split
     · split
       · exact cq_finish_start _ _ (rq_pop s h)
-      · exact cq_start _ (rq_pop s h)
+      · exact cq_start _ (rq_insertEvents _ _ (rq_pop s h))
     · exact cq_finish_start _ _ (rq_pop s h)
   · exact cq_none s h
 

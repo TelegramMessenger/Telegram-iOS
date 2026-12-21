@@ -2277,7 +2277,7 @@ static BOOL IDFloatingReconstructionCycleIsQuiescent(NSDictionary *state,
 /// UIScrollView delays a content touch by ~150ms while it decides whether the gesture is a scroll,
 /// and everything this view's content does with a touch is then that late. A placed run's coast
 /// (~800ms) survives that; its rubber band (~300ms) usually does not, so a bouncing run could not be
-/// caught while a coasting one could (K3, 2026-09-12). The pan can still cancel a delivered touch
+/// caught while a coasting one could (Simulator C, 2026-09-12). The pan can still cancel a delivered touch
 /// once it knows the gesture is a scroll — that is `canCancelContentTouches`, which stays on.
 - (void)testAContentTouchIsDeliveredWithoutTheScrollViewsDelay {
     IDBlockTextView *view = [self viewWithStrings:@[@"one"] frame:CGRectMake(0, 0, 320, 400)];
@@ -2312,7 +2312,7 @@ static BOOL IDFloatingReconstructionCycleIsQuiescent(NSDictionary *state,
     NSObject *catchingTouch = [NSObject new];   // stands in for the touch; held strongly here
 
     // A touch ending with NO catch behind it leaves the run alone — the ordinary rubber band is
-    // UIKit's to animate, and clamping it here ate it in one frame (K3: "the bounce is still not
+    // UIKit's to animate, and clamping it here ate it in one frame (Simulator C: "the bounce is still not
     // catching", because there was no bounce left to catch).
     run.contentOffset = CGPointMake(maxOffset + 30.0, 0.0);
     settleRun(run, settle, nil);
@@ -2335,7 +2335,7 @@ static BOOL IDFloatingReconstructionCycleIsQuiescent(NSDictionary *state,
 
 /// A run is still IN FLIGHT at the one instant UIKit says it is not.
 ///
-/// Traced on device (K3, iOS 27.0, a run 25pt into its rubber band): the frame before the touch
+/// Traced on device (Simulator C, iOS 27.0, a run 25pt into its rubber band): the frame before the touch
 /// reads `decel=1`, the `gestureRecognizer:shouldReceiveTouch:` callback reads
 /// `decel=0 drag=0 track=1`, and the frame 16ms later reads `decel=1` again — after which the run
 /// springs home under a finger that is still down. So the catch's gate, which asked
@@ -2410,7 +2410,7 @@ static BOOL IDFloatingReconstructionCycleIsQuiescent(NSDictionary *state,
 ///
 /// A sheet that dismisses on a downward pan recognises simultaneously with every other pan and
 /// decides by walking up to the nearest vertical scroll view, so a finger put down to catch a
-/// coasting run starts the dismiss instead of catching it (Telegram, K3, 2026-09-11). The run is not
+/// coasting run starts the dismiss instead of catching it (Telegram, Simulator C, 2026-09-11). The run is not
 /// in the touch's responder chain and cannot defend itself; the host does, and this is what it asks.
 - (void)testAHostCanAskWhetherAPlacedRunIsInFlight {
     IDBlockTextView *view = [self viewWithStrings:@[@"top", @"a", @"b"] frame:CGRectMake(0, 0, 320, 400)];
@@ -2642,7 +2642,7 @@ static BOOL IDFloatingReconstructionCycleIsQuiescent(NSDictionary *state,
 /// UIScrollView holds an out-of-range offset on purpose while it rubber-bands, and every scroll tick
 /// re-runs the pass (`scrollViewDidScroll:` marks the text view for layout). A pass that clamped the
 /// offset on every run cancelled the band one frame at a time — a run wider than the canvas never
-/// overscrolled at all (Telegram, K3, 2026-09-10). The pass owns the offset only when it changes the
+/// overscrolled at all (Telegram, Simulator C, 2026-09-10). The pass owns the offset only when it changes the
 /// run's geometry.
 - (void)testALayoutPassLeavesARubberBandedOffsetAloneUntilTheRunsGeometryChanges {
     IDBlockTextView *view = [self viewWithStrings:@[@"top", @"a", @"b", @"bottom"] frame:CGRectMake(0, 0, 320, 400)];

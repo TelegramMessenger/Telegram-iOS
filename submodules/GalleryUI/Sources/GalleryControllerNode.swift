@@ -99,6 +99,16 @@ open class GalleryControllerNode: ASDisplayNode, ASScrollViewDelegate, ASGesture
         if #available(iOSApplicationExtension 11.0, iOS 11.0, *) {
             self.scrollView.contentInsetAdjustmentBehavior = .never
         }
+        if #available(iOS 26.0, *) {
+            // This scroll view only carries the swipe that dismisses: UIKit's automatic edge effects would blur what lies
+            // under it. Closing onto a profile's expanded photo showed its top one as a haze over the status bar and the
+            // photo's corners, which went crisp only once the gallery was gone. The gallery draws its own
+            // (`headerEdgeEffectView`).
+            self.scrollView.topEdgeEffect.isHidden = true
+            self.scrollView.bottomEdgeEffect.isHidden = true
+            self.scrollView.leftEdgeEffect.isHidden = true
+            self.scrollView.rightEdgeEffect.isHidden = true
+        }
         
         self.headerEdgeEffectView = EdgeEffectView()
         self.headerEdgeEffectView.isUserInteractionEnabled = false

@@ -54,6 +54,8 @@ public final class MotionBake {
     private var motion: MotionTimeline?
     /// The layer whose local time the motion is on (`bake(_:clock:)`).
     private let clock: MotionClock
+    /// The calling thread's CPU time in nanoseconds, which the recording's cost is measured in.
+    private let threadCPUTime: () -> UInt64
 
     /// The last recording's keyframes (kinks included, a run of equal inputs by its ends), passes run, wall time and the main thread's own CPU time (the
     /// budget's measure: wall time also counts whatever else the machine runs).
@@ -62,8 +64,8 @@ public final class MotionBake {
     /// installing the animations.
     public private(set) var lastCostBreakdown: (pass: Double, capture: Double, install: Double)?
 
-    /// `staging`: by default on the clock of the motion being recorded.
-    public init(roots: @escaping () -> [CALayer], captures: Captures = [], inputKey: @escaping (CGFloat) -> CGFloat, kinks: @escaping () -> [CGFloat], excludedSubtrees: @escaping () -> [CALayer] = { [] }, staging: MotionBakeStaging? = nil, pass: @escaping (CGFloat, PassMode) -> Bool) {
+    /// `staging`: by default on the clock of the motion being recorded. `threadCPUTime`: the calling thread's CPU clock.
+    public init(roots: @escaping () -> [CALayer], captures: Captures = [], inputKey: @escaping (CGFloat) -> CGFloat, kinks: @escaping () -> [CGFloat], excludedSubtrees: @escaping () -> [CALayer] = { [] }, staging: MotionBakeStaging? = nil, threadCPUTime: @escaping () -> UInt64 = { clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) }, pass: @escaping (CGFloat, PassMode) -> Bool) {
         let clock = MotionClock()
         self.clock = clock
         self.staging = staging ?? MotionBakeStaging(now: {
@@ -74,6 +76,7 @@ public final class MotionBake {
         self.inputKey = inputKey
         self.kinks = kinks
         self.excludedSubtrees = excludedSubtrees
+        self.threadCPUTime = threadCPUTime
         self.pass = pass
     }
 
@@ -115,7 +118,7 @@ public final class MotionBake {
             return
         }
         let start = CACurrentMediaTime()
-        let startCPU = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+        let startCPU = self.threadCPUTime()
         let path = motionBakeInsertingKinkVertices(timeline.vertices.map { MotionBakeVertex(t: $0.t, offset: $0.channels.first ?? 0.0) }, kinks: self.kinks())
         let pathKeys = path.map { self.inputKey($0.offset) }
         if let firstKey = pathKeys.first, pathKeys.allSatisfy({ $0 == firstKey }) {
@@ -143,25 +146,32 @@ public final class MotionBake {
                 recorder.copy(vertex: index, from: index - 1)
                 continue
             }
-            let passStart = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+            let passStart = self.threadCPUTime()
             if !self.pass(vertices[index].offset, .record) {
                 self.recording?.remove()
                 self.recording = nil
                 return
             }
-            let captureStart = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+            let captureStart = self.threadCPUTime()
             recorder.capture(vertex: index)
-            let captureEnd = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
-            passNanoseconds += captureStart - passStart
-            captureNanoseconds += captureEnd - captureStart
+            let captureEnd = self.threadCPUTime()
+            passNanoseconds += MotionBake.cpuNanoseconds(from: passStart, to: captureStart)
+            captureNanoseconds += MotionBake.cpuNanoseconds(from: captureStart, to: captureEnd)
             passes += 1
         }
-        let installStart = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+        let installStart = self.threadCPUTime()
         self.install(recorder.recording(on: expanded))
-        let installNanoseconds = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - installStart
+        let installNanoseconds = MotionBake.cpuNanoseconds(from: installStart, to: self.threadCPUTime())
         self.lastCostBreakdown = (Double(passNanoseconds) / 1_000_000.0, Double(captureNanoseconds) / 1_000_000.0, Double(installNanoseconds) / 1_000_000.0)
-        let cpuMilliseconds = Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - startCPU) / 1_000_000.0
+        let cpuMilliseconds = Double(MotionBake.cpuNanoseconds(from: startCPU, to: self.threadCPUTime())) / 1_000_000.0
         self.lastCost = (vertices.count, passes, (CACurrentMediaTime() - start) * 1000.0, cpuMilliseconds)
+    }
+
+    /// The thread's CPU time from `start` to `end`, none where the second read is the lower: the clock is not monotonic
+    /// on every device (an iPhone 11 on iOS 17.5.1 read it lower after a capture than before it, and the unsigned
+    /// difference trapped on a pull to the top of chat list v2, #344).
+    private static func cpuNanoseconds(from start: UInt64, to end: UInt64) -> UInt64 {
+        return end >= start ? end - start : 0
     }
 
     /// A touch braked the flight: the braked timeline (on `clock`, as `bake(_:clock:)`) recorded in place of the running

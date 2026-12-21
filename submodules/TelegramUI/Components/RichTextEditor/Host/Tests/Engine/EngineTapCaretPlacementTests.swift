@@ -7,7 +7,7 @@ import RichTextEditorCore
 ///
 /// Reported from the device: "in the chat composer often when I tap on the field to focus, it opens
 /// context menu like I tapped twice." The menu is real and it is UIKit's, not ours — traced live on
-/// K3 with breakpoints on the private text-interaction path:
+/// Simulator C with breakpoints on the private text-interaction path:
 ///
 ///     _handleMultiTapGesture:            state=Began taps=1      <- ONE physical tap
 ///       _checkForRepeatedTap:

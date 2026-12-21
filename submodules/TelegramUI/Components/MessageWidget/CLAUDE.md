@@ -227,7 +227,10 @@ the gate differently asks for its own relayout, because nothing else lays out a 
   slices of CPU in all wherever they run, the boot task's own included, the core's wakes once the boot task has spent
   its slice:
   `WidgetSnapshot.bootCpuMilliseconds`, `MessageWidgetCore.bootDemotionExemptionSlices`). Keyed tasks (`timer-<id>`, `wake`, `frame`, `visibility`, `width`, `draw`) replace one still
-  queued, and one frame task is in flight at a time. Tests run each widget on a pool of its
+  queued, and one frame task is in flight at a time. **The display link outlives a frame by four idle ticks**
+  (`MessageWidgetFrameClock`): re-created for every frame, it ran a widget whose frame snapshots main applied after
+  their tick (a demoted one's) at the display's 120 Hz, since a new link's first tick is the next refresh, and the
+  others at the link's own 60 (the stress kit on an iPhone Air, 2026-10-31). Tests run each widget on a pool of its
   own with `.unbounded` (each wait ends with its task); background-path tests pass a capped policy and hold a task
   with `gateNextTaskForTesting()` (never with `.unbounded`: main would wait for a task that waits for main).
 - **The layer-tree codec** (`WidgetRuntime/Sources/Render/LayerTreeCodec.h`; the runtime extension's wire format for
@@ -1143,7 +1146,7 @@ the gate differently asks for its own relayout, because nothing else lays out a 
   hosts the real chat bubbles (`ChatMessageItemImpl` → `ChatMessageWidgetBubbleContentNode`) over the composer
   harness's loginless app context, with the conformance set, the corpus or its fixtures, and a readout
   (`harness.readout`) that Tier 1 reads in process and Tier 2 (XCUITest) out of process. Develop and regression-test
-  widget behaviour there, on K1, never K3.
+  widget behaviour there, on Simulator A, never Simulator C.
 - **Tests.** `Make.py test --target //submodules/TelegramUI/Components/MessageWidget/MessageWidget:MessageWidgetTests`
   (incl. `BubbleSizeTests`, `ChannelTests`, fixtures 01–05 within 4 pt of WebKit; `Fixtures/` holds examples 01–10),
   `…/MessageWidget:MessageWidgetCorpusTests` (the corpus check above), `…/WidgetRuntimeIOS:WidgetRuntimeIOSTests`,

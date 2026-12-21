@@ -83,7 +83,7 @@ final class TruthWorldTests: XCTestCase {
     }
 
     /// A cleared chat holds nothing; the chat list keeps its old top as a history-cleared service message with the old
-    /// id and date (K1, 2026-10-24), and history and `getMessages` do not have it. A new message ends that.
+    /// id and date (Simulator A, 2026-10-24), and history and `getMessages` do not have it. A new message ends that.
     func testClearHistoryLeavesTheOldTopAsAService() {
         let world = self.emptyWorld()
         world.receive(in: .user(201), from: nil, text: "a")

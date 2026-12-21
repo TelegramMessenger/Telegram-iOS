@@ -260,7 +260,7 @@ extension RichTextEngineEditorView {
     /// its body — so a tap in the empty space under the block, below the hairline that marks where the
     /// block ends, put the caret INSIDE it. Everything typed or inserted next went into the block: on
     /// device this read as "the add-table button did nothing", because the table landed in the block
-    /// rather than after it (K3, 2026-09-08). The same held for a trailing quote, code block or table.
+    /// rather than after it (Simulator C, 2026-09-08). The same held for a trailing quote, code block or table.
     ///
     /// Idempotent by the same rule legacy uses: nothing is appended when the last top-level block is
     /// already an empty paragraph. That is what makes it safe here, at a predicate UIKit may call for

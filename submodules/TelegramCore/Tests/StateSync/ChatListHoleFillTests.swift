@@ -96,7 +96,7 @@ final class ChatListHoleFillTests: StateSyncTestCase {
         self.fixture.storeMessage(peerId: user, id: 10, timestamp: self.baseDate, authorId: user, text: "top", location: .UpperHistoryBlock)
         self.fixture.storeMessage(peerId: user, id: 11, timestamp: self.baseDate + 1, authorId: user, text: "deleted on the server")
         self.fixture.transaction { transaction -> Void in
-            transaction.removeHole(peerId: user, threadId: nil, namespace: Namespaces.Message.Cloud, space: .everywhere, range: 10 ... (Int32.max - 1))
+            transaction.closeHistoryRange(peerId: user, threadId: nil, namespace: Namespaces.Message.Cloud, space: .everywhere, range: 10 ... (Int32.max - 1))
         }
         XCTAssertFalse(self.fixture.holes(peerId: user).contains(11), "precondition: 11 is not under a hole")
         self.scriptPage(

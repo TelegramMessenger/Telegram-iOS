@@ -1,6 +1,6 @@
 # Provenance: the animation code
 
-Ported from twidget (`~/build/twidget`, this project's own earlier renderer) at `e10b2f5`
+Ported from twidget (`twidget`, this project's own earlier renderer) at `e10b2f5`
 (2026-10-19), as the native-runtime spec's §7 asks ("Vendor twidget's portable
 `Sources/TwidgetCore/src/animations.{h,cpp}`"). It is owned here from the port on (V5e plan, Task 1): edit it in place.
 Nothing is re-synced from twidget.

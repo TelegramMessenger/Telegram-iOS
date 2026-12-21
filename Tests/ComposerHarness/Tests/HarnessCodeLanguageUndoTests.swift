@@ -16,7 +16,7 @@ import ChatInputTextNode
 /// A related, milder symptom on the same line: typing `swift` is TWO undo steps (`swift` → `s` →
 /// nothing), where typing a word in the body is one.
 ///
-/// **How it was seen.** K1, engine, 2026-09-22, three times (`two-paragraphs` → select the second
+/// **How it was seen.** Simulator A, engine, 2026-09-22, three times (`two-paragraphs` → select the second
 /// paragraph → Format ▸ Code → tap the "Language" line), with `insertText:` / `deleteBackward` /
 /// `undo` sent to the engine text view. Body-text runs round-trip correctly in the same session.
 /// Legacy has no code blocks, so there is no control.

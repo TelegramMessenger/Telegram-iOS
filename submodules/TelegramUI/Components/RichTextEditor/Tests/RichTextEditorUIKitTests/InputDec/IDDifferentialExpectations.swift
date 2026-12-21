@@ -91,7 +91,7 @@ enum IDDifferentialExpectations {
         // produced by backend-agnostic canvas code and belong in the fourth, shared-with-legacy class
         // alongside `editor-has-no-pending-caret-format-inputdec` above.
         //
-        // MEASURED, not asserted (K1, build 23F73, all four families in one invocation): the counts
+        // MEASURED, not asserted (Simulator A, build 23F73, all four families in one invocation): the counts
         // are unchanged (108 `caretRect`, 108 `selectionRects`), but the caretRect predicate was
         // NARROWED from "any dict-vs-dict difference on this field" to legacy's own "the caret's SIZE
         // agrees and only its origin moves" — and it still matches 108/108 with 0 unexplained. Under

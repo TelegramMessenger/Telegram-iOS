@@ -490,16 +490,19 @@ extension NavigationBarComponent.View {
         if capsule.matched == nil, capsule.lentGlass == nil, self.glassMergesShapes() {
             // A pill leaving alone fades in a glass container of its own: UIKit's animated change of a glass's visibility
             // re-renders the other shapes of its container from light, which lit the bar's back button for the fade (Edit
-            // leaving as a coloured profile's tabs pin, K2 2026-11-17).
+            // leaving as a coloured profile's tabs pin, Simulator B 2026-11-17).
             // A pill still appearing fades out by hand, in a container of its own: its glass's visibility is already off
             // in UIKit's model, yet the dematerialization never shows, the shape staying drawn until the capsule leaves,
             // then gone in one frame (a coloured profile's "…" as its Media tab is left at once: the user's report and
             // the simulator, 2026-11-26). A container's alpha hides its glass; a glass's own does not.
             self.lendInPlaceGlass(capsule, alone: true, fades: isAppearing)
-            if isAppearing, self.inPlaceCapsules.allSatisfy({ $0 === capsule }) {
+            if isAppearing, self.inPlaceCapsules.allSatisfy({ $0 === capsule || ($0.isRemoved && $0.fadeContainer != nil) }) {
                 // The bar's glass it appeared in goes on drawing its shape faintly until it adapts again, which it does once
                 // its capsules settle (`glassNeedsReadaptation`): the end of this removal. Now, while nothing else of the
-                // bar animates in place (it would cut that short).
+                // bar animates in place (it would cut that short); pills leaving the same way are already out of the bar's
+                // glass, in containers of their own. Two of them removed together (a channel's Post Story and Edit as its
+                // tabs pin again before they had appeared) left two faint empty pills for the removal's 0.45 s (the user,
+                // 2026-12-05): the second's removal adapts the bar's glass for both.
                 self.glassNeedsReadaptation?()
             }
         }

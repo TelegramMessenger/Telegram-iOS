@@ -11,7 +11,7 @@ import ChatInputTextNode
 /// the engine draws blue ones, and inside a dark quote the blue highlight is the low-contrast band
 /// the third roam noticed. Any custom accent (orange, green…) is likewise ignored.
 ///
-/// **How it was seen.** K1, 2026-09-23, fifth roam, `-harness-theme dark`: screenshots of a caret and
+/// **How it was seen.** Simulator A, 2026-09-23, fifth roam, `-harness-theme dark`: screenshots of a caret and
 /// of a selection inside a quote on both backends, twice each; lldb `tintColor` on the engine text view
 /// is `systemBlueColor` while legacy's `ChatInputTextView` reports `UIExtendedSRGBColorSpace 1 1 1 1`
 /// (the dark accent).

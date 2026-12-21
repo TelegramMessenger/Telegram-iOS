@@ -8,10 +8,10 @@ import UIKit
 ///
 ///     one-paragraph, focus with a press in "quick" (caret 6), long press 1.3 s on "lazy" (line 2)
 ///       engine  → caret stays 6..<6, the edit menu appears
-///       legacy  → caret moves onto line 2 (42..<42 on K1)
+///       legacy  → caret moves onto line 2 (42..<42 on Simulator A)
 ///
 /// **How it was seen.** The drag-and-drop wave, 2026-09-24, while writing the long-press control for
-/// the text drag (`HarnessTextDragUITests`). Verified PRE-EXISTING on K1 with drag and drop compiled out
+/// the text drag (`HarnessTextDragUITests`). Verified PRE-EXISTING on Simulator A with drag and drop compiled out
 /// of the engine: identical behaviour, so it is not the drag interaction's.
 ///
 /// **Cause (fixed 2026-09-24).** The loupe moved the caret when it began and UIKit moved it BACK on

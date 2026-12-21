@@ -1,4 +1,4 @@
-// PORTED from /Users/isaac/Documents/InputDec/Tests/IDBlockTouchSelectionParityTests.m:1-88
+// PORTED from InputDec/Tests/IDBlockTouchSelectionParityTests.m:1-88
 // @ fdad9ca519f5f27a07362e00dc6cefdcb73ca369. Bodies verbatim; the only changes are that the
 // upstream file-statics gain external linkage, `IDSendTestLoupeGesture` returns the cancel flag
 // instead of `NSCAssert`ing on it, and two one-line `objc_msgSend` accessors upstream inlines at

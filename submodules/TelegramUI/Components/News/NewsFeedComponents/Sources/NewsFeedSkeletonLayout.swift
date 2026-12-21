@@ -8,9 +8,9 @@ import TelegramPresentationData
 import TelegramUIPreferences
 import NewsFeedSupport
 
-/// Lays out a post row at `width` with placeholder content (a channel name of typical length, a text long
-/// enough for the three-line limit) and reads its parts. The content is never shown.
-public func newsFeedSkeletonRowLayout(context: AccountContext, theme: PresentationTheme, strings: PresentationStrings, dateTimeFormat: PresentationDateTimeFormat, nameDisplayOrder: PresentationPersonNameOrder, width: CGFloat) -> NewsSkeletonModelRow {
+/// Lays out a post row at `width` and the lists' text size (`typography`) with placeholder content (a channel name of
+/// typical length, a text long enough for the three-line limit) and reads its parts. The content is never shown.
+public func newsFeedSkeletonRowLayout(context: AccountContext, theme: PresentationTheme, strings: PresentationStrings, dateTimeFormat: PresentationDateTimeFormat, nameDisplayOrder: PresentationPersonNameOrder, typography: NewsFeedTypography, width: CGFloat) -> NewsSkeletonModelRow {
     let peerId = EnginePeer.Id(namespace: Namespaces.Peer.CloudChannel, id: EnginePeer.Id.Id._internalFromInt64Value(1))
     let peer = EnginePeer.channel(TelegramChannel(
         id: peerId,
@@ -70,7 +70,7 @@ public func newsFeedSkeletonRowLayout(context: AccountContext, theme: Presentati
     let row = ComponentView<Empty>()
     let size = row.update(
         transition: .immediate,
-        component: AnyComponent(NewsFeedPostComponent(context: context, theme: theme, strings: strings, dateTimeFormat: dateTimeFormat, nameDisplayOrder: nameDisplayOrder, peer: peer, messages: [message], timestamp: timestamp, loading: NewsFeedRowLoading(), action: {})),
+        component: AnyComponent(NewsFeedPostComponent(context: context, theme: theme, strings: strings, dateTimeFormat: dateTimeFormat, nameDisplayOrder: nameDisplayOrder, peer: peer, messages: [message], timestamp: timestamp, loading: NewsFeedRowLoading(), typography: typography, action: {})),
         environment: {},
         containerSize: CGSize(width: width, height: 10000.0)
     )

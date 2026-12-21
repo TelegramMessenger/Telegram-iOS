@@ -18,7 +18,7 @@ import ChatInputTextNode
 /// keyboard's correction then replaces the word with UNmarked text: the corrected word is revealed
 /// in a message the user spoilered, or drops out of inline code.
 ///
-/// **How it was seen.** K1, 2026-09-23, eighth roam, software keyboard driven by `axe touch` on the
+/// **How it was seen.** Simulator A, 2026-09-23, eighth roam, software keyboard driven by `axe touch` on the
 /// key rects: spoiler 2× (" teh  ", " xyz "), monospace 2×, bold / italic / strikethrough controls.
 /// Reduced to `replaceRange(_:withText:)` — what the keyboard sends to accept a correction — which
 /// gives the same result in-process (spoiler lost, bold kept).
@@ -73,7 +73,7 @@ final class HarnessAutocorrectMarkerTests: XCTestCase {
                        "the corrected word lost inline code: \(content.blocks)")
     }
 
-    /// NOT a control, although the roam wrote it as one: on K1 an autocorrected word kept its bold,
+    /// NOT a control, although the roam wrote it as one: on Simulator A an autocorrected word kept its bold,
     /// but a programmatic `replace(_:withText:)` — the UITextInput call this reduction uses, and what
     /// dictation, text replacement and some keyboards issue — drops bold as well (controller,
     /// 2026-09-23). A stock UITextView gives the replacement the replaced text's attributes.

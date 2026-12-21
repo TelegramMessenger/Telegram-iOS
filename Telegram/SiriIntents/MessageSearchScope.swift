@@ -15,11 +15,18 @@ enum MessageSearchScope: Equatable {
     case notifications([String])
     /// The messages Siri already knows by identifier (a "repeat", or a follow-up).
     case messages([EngineMessage.Id])
+    /// The named chats: a conversation the user picked from the CarPlay list
+    /// (`CPMessageListItem.conversationIdentifier`, the chat's peer id as `INMessage` publishes it).
+    case conversations([EnginePeer.Id])
     /// Every unread message, minus those behind the named notifications.
     case unread(excludingNotifications: [String])
 }
 
-func messageSearchScope(notificationIdentifiers: [String]?, notificationIdentifiersOperator: INConditionalOperator, identifiers: [String]?) -> MessageSearchScope {
+/// The `conversationIdentifier` of the CarPlay chat list's "Unread Messages" row
+/// (`CarPlayChatListController.unreadConversationIdentifier` in the app must match it).
+let carPlayUnreadConversationIdentifier = "unread"
+
+func messageSearchScope(notificationIdentifiers: [String]?, notificationIdentifiersOperator: INConditionalOperator, identifiers: [String]?, conversationIdentifiers: [String]? = nil) -> MessageSearchScope {
     // Message identifiers are the ones this extension handed to Siri, so they name the exact
     // messages and need no lookup; they win over a notification link that may be missing.
     if let identifiers {
@@ -42,6 +49,15 @@ func messageSearchScope(notificationIdentifiers: [String]?, notificationIdentifi
         // Explicit identifiers this build cannot parse name nothing; do not widen to the backlog.
         return .messages([])
     }
+    if let conversationIdentifiers, conversationIdentifiers.contains(carPlayUnreadConversationIdentifier) {
+        // The CarPlay list's "Unread Messages" row: the same as "Read my messages".
+        return .unread(excludingNotifications: [])
+    }
+    if let conversationIdentifiers, !conversationIdentifiers.isEmpty {
+        // A conversation this build cannot parse names nothing either: reading another chat's
+        // messages after the user picked one would be worse than reading none.
+        return .conversations(conversationIdentifiers.compactMap(Int64.init).map { EnginePeer.Id($0) })
+    }
     return .unread(excludingNotifications: [])
 }
 
@@ -49,6 +65,7 @@ func messageSearchScope(for intent: INSearchForMessagesIntent) -> MessageSearchS
     return messageSearchScope(
         notificationIdentifiers: intent.notificationIdentifiers,
         notificationIdentifiersOperator: intent.notificationIdentifiersOperator,
-        identifiers: intent.identifiers
+        identifiers: intent.identifiers,
+        conversationIdentifiers: intent.conversationIdentifiers
     )
 }

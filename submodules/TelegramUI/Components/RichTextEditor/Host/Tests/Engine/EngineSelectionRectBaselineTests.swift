@@ -10,7 +10,7 @@ import RichTextInputDecUpstream
 /// stamps that value onto every rect it hands out, from the baseline the layout controller reports
 /// through `requestTextGeometryAtPosition:typingAttributes:resultBlock:` — a four-argument block the
 /// engine used to invoke with the rect alone, so the stamped baseline was an unset register: infinity
-/// on K3, an underline at y = infinity (2026-09-11). Two layers now answer it, and these pin both from
+/// on Simulator C, an underline at y = infinity (2026-09-11). Two layers now answer it, and these pin both from
 /// the host's side: the stamped value UIKit writes, and the per-line value the engine's rect answers.
 @available(iOS 18.4, *)
 final class EngineSelectionRectBaselineTests: XCTestCase {

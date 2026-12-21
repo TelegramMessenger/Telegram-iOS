@@ -281,12 +281,24 @@ public final class Logger {
         }
     }
     
+    /// Tests only: a line of one of `tapTags` is passed to `tap` too, whether or not the logger writes anywhere (the
+    /// truth server's record of why a counter was left unconfirmed). Other tags cost nothing more. `tap` is called on
+    /// the logging thread. Set both before logging starts.
+    public var tapTags: Set<String> = []
+    public var tap: ((String, String) -> Void)?
+
     public func log(_ tag: String, _ what: @autoclosure () -> String) {
+        var tapped: String?
+        if let tap = self.tap, self.tapTags.contains(tag) {
+            let string = what()
+            tapped = string
+            tap(tag, string)
+        }
         if !self.logToFile && !self.logToConsole {
             return
         }
         
-        let string = what()
+        let string = tapped ?? what()
         
         var rawTime = time_t()
         time(&rawTime)

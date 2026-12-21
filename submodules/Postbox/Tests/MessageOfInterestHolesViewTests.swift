@@ -48,14 +48,14 @@ final class MessageOfInterestHolesViewTests: XCTestCase {
             // range (the seed configuration registers the namespace for holes); a history
             // fetch then stores what it got and removes the hole over that range.
             let _ = transaction.addMessages((12 ... 39).map(self.message), location: .Random)
-            transaction.removeHole(peerId: self.peer, threadId: nil, namespace: self.namespace, space: .everywhere, range: 12 ... (Int32.max - 1))
+            transaction.closeHistoryRange(peerId: self.peer, threadId: nil, namespace: self.namespace, space: .everywhere, range: 12 ... (Int32.max - 1))
             transaction.resetIncomingReadStates([self.peer: [self.namespace: .idBased(maxIncomingReadId: 12, maxOutgoingReadId: 12, maxKnownId: 39, count: 27, markedUnread: false)]])
         }
     }
 
     /// A fetch fills 10...11; 1...9 is still a hole.
     private func fillTopOfTheHole(_ transaction: Transaction) {
-        transaction.removeHole(peerId: self.peer, threadId: nil, namespace: self.namespace, space: .everywhere, range: 10 ... 11)
+        transaction.closeHistoryRange(peerId: self.peer, threadId: nil, namespace: self.namespace, space: .everywhere, range: 10 ... 11)
         let _ = transaction.addMessages((10 ... 11).map(self.message), location: .Random)
     }
 
@@ -137,9 +137,9 @@ final class MessageOfInterestHolesViewTests: XCTestCase {
     private func checkMissingReadAnchorDoesNotWalkBackwards(readId: Int32) {
         self.fixture.transaction { transaction in
             let _ = transaction.addMessages((1000 ... 1060).map(self.message), location: .Random)
-            transaction.removeHole(peerId: self.peer, threadId: nil, namespace: self.namespace, space: .everywhere, range: 1000 ... (Int32.max - 1))
+            transaction.closeHistoryRange(peerId: self.peer, threadId: nil, namespace: self.namespace, space: .everywhere, range: 1000 ... (Int32.max - 1))
             if readId > 0 {
-                transaction.removeHole(peerId: self.peer, threadId: nil, namespace: self.namespace, space: .everywhere, range: 1 ... readId)
+                transaction.closeHistoryRange(peerId: self.peer, threadId: nil, namespace: self.namespace, space: .everywhere, range: 1 ... readId)
             }
             transaction.resetIncomingReadStates([self.peer: [self.namespace: .idBased(maxIncomingReadId: readId, maxOutgoingReadId: readId, maxKnownId: 1060, count: 1060 - readId, markedUnread: false)]])
         }
@@ -149,7 +149,7 @@ final class MessageOfInterestHolesViewTests: XCTestCase {
 
         self.fixture.transaction { transaction in
             let _ = transaction.addMessages((940 ... 999).map(self.message), location: .Random)
-            transaction.removeHole(peerId: self.peer, threadId: nil, namespace: self.namespace, space: .everywhere, range: 940 ... 999)
+            transaction.closeHistoryRange(peerId: self.peer, threadId: nil, namespace: self.namespace, space: .everywhere, range: 940 ... 999)
         }
 
         let views = recorder.waitForValues(count: 2)

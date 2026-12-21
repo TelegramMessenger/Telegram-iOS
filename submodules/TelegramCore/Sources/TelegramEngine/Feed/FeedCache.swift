@@ -9,6 +9,8 @@ private enum FeedCacheKind: UInt8 {
     case interestCategories = 2
     case readState = 3
     case sponsoredMessages = 4
+    case settings = 5
+    case forYouShown = 6
 }
 
 private func feedCacheEntryId(_ kind: FeedCacheKind, filterId: Int32? = nil) -> ItemCacheEntryId {
@@ -32,6 +34,11 @@ func forYouFeedCacheEntryId() -> ItemCacheEntryId {
     return feedCacheEntryId(.forYouFeed)
 }
 
+/// When For you was last shown (`CachedForYouShown`): an entry of its own, so noting it never rewrites the stored feed.
+func forYouShownCacheEntryId() -> ItemCacheEntryId {
+    return feedCacheEntryId(.forYouShown)
+}
+
 /// A feed's last ads answer (`FeedSponsoredMessagesContext`): the kind, then the feed.
 func feedSponsoredMessagesEntryId(_ feed: EngineFeedSponsoredMessagesFeed) -> ItemCacheEntryId {
     let key = ValueBoxKey(length: 2)
@@ -44,6 +51,11 @@ func feedInterestCategoriesEntryId() -> ItemCacheEntryId {
     return feedCacheEntryId(.interestCategories)
 }
 
+/// News's saved settings (`EngineFeedSettings`), from every answer that carries them.
+func feedSettingsEntryId() -> ItemCacheEntryId {
+    return feedCacheEntryId(.settings)
+}
+
 struct CachedAddedFeed: Codable, Equatable {
     var entries: [EngineFeedEntry]
     var readMaxPosition: EngineFeedPosition?
@@ -51,6 +63,12 @@ struct CachedAddedFeed: Codable, Equatable {
 
 struct CachedForYouFeed: Codable, Equatable {
     var items: [EngineForYouItem]
+}
+
+/// When For you last stopped being shown, in wall-clock seconds since 1970 (`ForYouFeedContext.noteShown(at:)`): how long
+/// the user was away decides what the next open shows (News's `newsForYouOpening`).
+struct CachedForYouShown: Codable, Equatable {
+    var time: Double
 }
 
 /// The read mark of one feed, written by this session's reads and by `updateReadFeed` from other sessions.

@@ -5,7 +5,7 @@ set -euo pipefail
 readonly root="${0:A:h:h}"
 cd "${root}"
 
-readonly simulator_id="${1:-FA6F7462-AA97-42FE-9E57-8DA0593CE756}"
+readonly simulator_id="${1:-00000000-0000-4000-8000-000000000011}"
 readonly output_directory="${2:-.inline-prediction-task2-stock-truth-$(date +%Y%m%d-%H%M%S)}"
 readonly expected_os_version="${3:-26.5}"
 readonly expected_os_build="${4:-23F73}"

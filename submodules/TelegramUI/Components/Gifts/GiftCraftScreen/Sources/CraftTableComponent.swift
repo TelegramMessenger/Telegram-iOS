@@ -1,4 +1,5 @@
 import Foundation
+import ActivityIndicator
 import UIKit
 import Display
 import ComponentFlow
@@ -26,6 +27,8 @@ final class CraftTableComponent: Component {
     
     let context: AccountContext
     let gifts: [Int32: GiftItem]
+    /// Gifts bought for this craft that are still on their way to My Gifts: a spinner instead of the remove button.
+    let pendingGiftIds: Set<Int64>
     let buttonColor: UIColor
     let isCrafting: Bool
     let result: Result?
@@ -40,6 +43,7 @@ final class CraftTableComponent: Component {
     public init(
         context: AccountContext,
         gifts: [Int32: GiftItem],
+        pendingGiftIds: Set<Int64> = Set(),
         buttonColor: UIColor,
         isCrafting: Bool,
         result: Result?,
@@ -51,6 +55,7 @@ final class CraftTableComponent: Component {
     ) {
         self.context = context
         self.gifts = gifts
+        self.pendingGiftIds = pendingGiftIds
         self.buttonColor = buttonColor
         self.isCrafting = isCrafting
         self.result = result
@@ -68,10 +73,16 @@ final class CraftTableComponent: Component {
         if lhs.gifts != rhs.gifts {
             return false
         }
+        if lhs.pendingGiftIds != rhs.pendingGiftIds {
+            return false
+        }
         if lhs.buttonColor != rhs.buttonColor {
             return false
         }
         if lhs.isCrafting != rhs.isCrafting {
+            return false
+        }
+        if (lhs.result == nil) != (rhs.result == nil) {
             return false
         }
         if lhs.centerOffsetX != rhs.centerOffsetX {
@@ -90,6 +101,7 @@ final class CraftTableComponent: Component {
         private let craftFailPlayOnce = ActionSlot<Void>()
         
         private var didSetupFinishAnimation = false
+        private var didStartCraftSequence = false
         private var flipFaces = false
 
         private var isSuccess = false
@@ -116,6 +128,23 @@ final class CraftTableComponent: Component {
             fatalError("init(coder:) has not been implemented")
         }
                 
+        /// Sets the cube's end up for the result, once the sticker sequence has started and the result is known, and
+        /// lets the cube settle on it.
+        private func setupResultAnimationIfNeeded() {
+            guard let component = self.component, let result = component.result else {
+                return
+            }
+            switch result {
+            case let .gift(gift):
+                if case let .unique(uniqueGift) = gift.gift {
+                    self.setupSuccessAnimation(uniqueGift)
+                }
+            case .fail:
+                self.setupFailureAnimation()
+            }
+            self.animationView.releaseFinish()
+        }
+        
         func setupFailureAnimation() {
             guard !self.didSetupFinishAnimation else {
                 return
@@ -399,6 +428,7 @@ final class CraftTableComponent: Component {
                         GiftSlotComponent(
                             context: component.context,
                             gift: gift,
+                            isPending: gift.flatMap { component.pendingGiftIds.contains($0.gift.id) } ?? false,
                             buttonColor: component.buttonColor,
                             isCrafting: component.isCrafting,
                             action: {
@@ -431,21 +461,19 @@ final class CraftTableComponent: Component {
                     HapticFeedback().impact(.light)
                 }
                 
+                // Crafting from the wallet starts before the result is known: the cube spins until it comes.
+                if component.result == nil {
+                    self.animationView.holdFinish()
+                }
+                
                 self.anvilPlayOnce.invoke(Void())
                 Queue.mainQueue().after(0.75, {
                     self.animationView.startStickerSequence(indices: indices)
-                    
-                    switch component.result {
-                    case let .gift(gift):
-                        if case let .unique(uniqueGift) = gift.gift {
-                            self.setupSuccessAnimation(uniqueGift)
-                        }
-                    case .fail:
-                        self.setupFailureAnimation()
-                    default:
-                        break
-                    }
+                    self.didStartCraftSequence = true
+                    self.setupResultAnimationIfNeeded()
                 })
+            } else if self.didStartCraftSequence, previousComponent?.result == nil, component.result != nil {
+                self.setupResultAnimationIfNeeded()
             }
                         
             return availableSize
@@ -465,6 +493,7 @@ final class CraftTableComponent: Component {
 final class GiftSlotComponent: Component {
     let context: AccountContext
     let gift: GiftItem?
+    let isPending: Bool
     let buttonColor: UIColor
     let isCrafting: Bool
     let action: () -> Void
@@ -473,6 +502,7 @@ final class GiftSlotComponent: Component {
     public init(
         context: AccountContext,
         gift: GiftItem?,
+        isPending: Bool,
         buttonColor: UIColor,
         isCrafting: Bool,
         action: @escaping () -> Void,
@@ -480,6 +510,7 @@ final class GiftSlotComponent: Component {
     ) {
         self.context = context
         self.gift = gift
+        self.isPending = isPending
         self.buttonColor = buttonColor
         self.isCrafting = isCrafting
         self.action = action
@@ -491,6 +522,9 @@ final class GiftSlotComponent: Component {
             return false
         }
         if lhs.gift != rhs.gift {
+            return false
+        }
+        if lhs.isPending != rhs.isPending {
             return false
         }
         if lhs.buttonColor != rhs.buttonColor {
@@ -511,6 +545,8 @@ final class GiftSlotComponent: Component {
         private var badge: ComponentView<Empty>?
         private var removeIcon: ComponentView<Empty>?
         private let removeButton = HighlightTrackingButton()
+        /// On the remove button's circle while the gift is still on its way to My Gifts.
+        private var pendingIndicator: ActivityIndicator?
         
         private var component: GiftSlotComponent?
         private weak var state: EmptyComponentState?
@@ -574,7 +610,7 @@ final class GiftSlotComponent: Component {
                 self.icon = nil
             }
             
-            if (previousComponent?.gift?.gift.id == nil) != (component.gift?.gift.id == nil) || ((previousComponent?.isCrafting ?? false) != component.isCrafting && component.isCrafting) {
+            if (previousComponent?.gift?.gift.id == nil) != (component.gift?.gift.id == nil) || ((previousComponent?.isCrafting ?? false) != component.isCrafting && component.isCrafting) || (previousComponent?.isPending ?? false) != component.isPending {
                 if let badgeView = self.badge?.view {
                     if transition.animation.isImmediate {
                         badgeView.removeFromSuperview()
@@ -707,7 +743,7 @@ final class GiftSlotComponent: Component {
                     }
                     
                     
-                    if let _ = component.removeAction {
+                    if component.removeAction != nil || component.isPending {
                         let removeButton: ComponentView<Empty>
                         var removeButtonTransition = transition
                         if let current = self.removeIcon {
@@ -725,10 +761,10 @@ final class GiftSlotComponent: Component {
                                     AnyComponentWithIdentity(id: "background", component: AnyComponent(
                                         RoundedRectangle(color: buttonColor, cornerRadius: 13.5, size: CGSize(width: 27.0, height: 27.0))
                                     )),
-                                    AnyComponentWithIdentity(id: "icon", component: AnyComponent(
+                                    component.isPending ? nil : AnyComponentWithIdentity(id: "icon", component: AnyComponent(
                                         BundleIconComponent(name: "Media Gallery/PictureInPictureClose", tintColor: .white)
                                     ))
-                                ])
+                                ].compactMap { $0 })
                             ),
                             environment: {},
                             containerSize: CGSize(width: 27.0, height: 27.0)
@@ -750,10 +786,29 @@ final class GiftSlotComponent: Component {
                 }
             }
             
+            if component.isPending && !component.isCrafting, let removeIconView = self.removeIcon?.view {
+                let indicator: ActivityIndicator
+                if let current = self.pendingIndicator {
+                    indicator = current
+                } else {
+                    indicator = ActivityIndicator(type: .custom(.white, 14.0, 2.0, true))
+                    indicator.isUserInteractionEnabled = false
+                    self.pendingIndicator = indicator
+                }
+                if indicator.view.superview !== removeIconView {
+                    removeIconView.addSubview(indicator.view)
+                }
+                let indicatorSize = CGSize(width: 14.0, height: 14.0)
+                indicator.frame = CGRect(origin: CGPoint(x: floorToScreenPixels((removeIconView.bounds.width - indicatorSize.width) / 2.0), y: floorToScreenPixels((removeIconView.bounds.height - indicatorSize.height) / 2.0)), size: indicatorSize)
+            } else if let indicator = self.pendingIndicator {
+                self.pendingIndicator = nil
+                indicator.view.removeFromSuperview()
+            }
+            
             self.isUserInteractionEnabled = !component.isCrafting
             self.button.frame = CGRect(origin: .zero, size: availableSize)
             
-            self.removeButton.isUserInteractionEnabled = component.removeAction != nil
+            self.removeButton.isUserInteractionEnabled = component.removeAction != nil && !component.isPending
             if let removeIcon = self.removeIcon?.view {
                 self.removeButton.frame = removeIcon.frame.insetBy(dx: -8.0, dy: -8.0)
             }

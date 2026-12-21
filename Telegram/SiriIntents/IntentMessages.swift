@@ -103,6 +103,11 @@ struct UnreadMessagesViews {
     var history: (PeerId, MessageHistoryViewReadState?) -> Signal<MessageHistoryView, NoError>
 }
 
+/// How many of the chat list's top entries the scan looks at. Channels take entries too, and the
+/// CarPlay list's Unread Messages row lights for an unread chat anywhere among the private chats
+/// and groups it shows (about twice its item limit, plus 20, fetched), so the scan reaches that far.
+let unreadMessagesChatListCount = 60
+
 /// How long the scan waits for a view to settle. Each chat list or history fill is one
 /// network round trip; Siri gives the extension about ten seconds in total.
 private let unreadMessagesSettleTimeout: Double = 3.0
@@ -114,7 +119,7 @@ private let unreadMessagesSettleTimeout: Double = 3.0
 func unreadMessages(account: Account) -> Signal<[INMessage], NoError> {
     return unreadMessages(views: UnreadMessagesViews(
         accountPeerId: account.peerId,
-        chatList: firstSettledValue(account.viewTracker.tailChatListView(groupId: .root, count: 20) |> map { $0.0 }, isSettled: { view in
+        chatList: firstSettledValue(account.viewTracker.tailChatListView(groupId: .root, count: unreadMessagesChatListCount) |> map { $0.0 }, isSettled: { view in
             return !view.entries.contains(where: { entry in
                 if case .HoleEntry = entry {
                     return true
@@ -133,7 +138,7 @@ func unreadMessages(account: Account) -> Signal<[INMessage], NoError> {
 func unreadMessages(postbox: Postbox, accountPeerId: PeerId) -> Signal<[INMessage], NoError> {
     return unreadMessages(views: UnreadMessagesViews(
         accountPeerId: accountPeerId,
-        chatList: postbox.tailChatListView(groupId: .root, count: 20, summaryComponents: ChatListEntrySummaryComponents()) |> take(1) |> map { $0.0 },
+        chatList: postbox.tailChatListView(groupId: .root, count: unreadMessagesChatListCount, summaryComponents: ChatListEntrySummaryComponents()) |> take(1) |> map { $0.0 },
         history: { peerId, fixedCombinedReadStates in
             return postbox.aroundMessageHistoryViewForLocation(.peer(peerId: peerId, threadId: nil), anchor: .upperBound, ignoreMessagesInTimestampRange: nil, ignoreMessageIds: Set(), count: 10, fixedCombinedReadStates: fixedCombinedReadStates, topTaggedMessageIdNamespaces: Set(), tag: nil, appendMessagesFromTheSameGroup: false, namespaces: .not(Namespaces.Message.allNonRegular), orderStatistics: .combinedLocation) |> take(1) |> map { $0.0 }
         }
@@ -158,8 +163,6 @@ func unreadMessages(views: UnreadMessagesViews) -> Signal<[INMessage], NoError> 
             let index = entryData.index
             let peerId = index.messageIndex.id.peerId
             let readState = entryData.readState
-            let isMuted = entryData.isRemovedFromTotalUnreadCount
-            
             if !unreadMessagesIncludePeer(peerId) {
                 considered.append("\(peerId): excluded namespace")
                 continue
@@ -172,8 +175,10 @@ func unreadMessages(views: UnreadMessagesViews) -> Signal<[INMessage], NoError> 
                 fixedCombinedReadStates = .peer([peerId: readState.state])
             }
             
-            guard !isMuted, hasUnread else {
-                considered.append("\(peerId): \(isMuted ? "muted" : "no unread") (readState: \(readState.map { "\($0.state)" } ?? "nil"))")
+            // Muted chats are read too: "read my messages" means all of them, even though a muted
+            // chat alone does not light the CarPlay list's Unread Messages row.
+            guard hasUnread else {
+                considered.append("\(peerId): no unread (readState: \(readState.map { "\($0.state)" } ?? "nil"))")
                 continue
             }
             considered.append("\(peerId): scanning")
@@ -218,6 +223,63 @@ func unreadMessages(views: UnreadMessagesViews) -> Signal<[INMessage], NoError> 
                 return messages
             }
         }
+    }
+}
+
+/// The history a conversation read looks at, one view per chat.
+struct ConversationMessagesViews {
+    var accountPeerId: PeerId
+    var history: (PeerId) -> Signal<MessageHistoryView, NoError>
+}
+
+/// How many of a chat's latest messages a conversation read looks at.
+private let conversationMessagesHistoryCount = 10
+
+/// A chat the user picked from the CarPlay list: its unread messages, or, when it has none,
+/// its latest readable message, so that picking a chat never answers with silence.
+func conversationMessages(account: Account, peerIds: [PeerId]) -> Signal<[INMessage], NoError> {
+    return conversationMessages(views: ConversationMessagesViews(
+        accountPeerId: account.peerId,
+        history: { peerId in
+            return firstSettledValue(account.viewTracker.aroundMessageHistoryViewForLocation(.peer(peerId: peerId, threadId: nil), index: .upperBound, anchorIndex: .upperBound, count: conversationMessagesHistoryCount, fixedCombinedReadStates: nil, orderStatistics: .combinedLocation) |> map { $0.0 }, isSettled: { !$0.isLoading }, timeout: unreadMessagesSettleTimeout)
+        }
+    ), peerIds: peerIds)
+}
+
+/// The same read over the raw store, for tests.
+func conversationMessages(postbox: Postbox, accountPeerId: PeerId, peerIds: [PeerId]) -> Signal<[INMessage], NoError> {
+    return conversationMessages(views: ConversationMessagesViews(
+        accountPeerId: accountPeerId,
+        history: { peerId in
+            return postbox.aroundMessageHistoryViewForLocation(.peer(peerId: peerId, threadId: nil), anchor: .upperBound, ignoreMessagesInTimestampRange: nil, ignoreMessageIds: Set(), count: conversationMessagesHistoryCount, fixedCombinedReadStates: nil, topTaggedMessageIdNamespaces: Set(), tag: nil, appendMessagesFromTheSameGroup: false, namespaces: .not(Namespaces.Message.allNonRegular), orderStatistics: .combinedLocation) |> take(1) |> map { $0.0 }
+        }
+    ), peerIds: peerIds)
+}
+
+func conversationMessages(views: ConversationMessagesViews, peerIds: [PeerId]) -> Signal<[INMessage], NoError> {
+    let peerIds = peerIds.filter(unreadMessagesIncludePeer)
+    if peerIds.isEmpty {
+        return .single([])
+    }
+    return combineLatest(peerIds.map { peerId -> Signal<[INMessage], NoError> in
+        return views.history(peerId)
+        |> take(1)
+        |> map { view -> [INMessage] in
+            var readState: CombinedPeerReadState?
+            if case let .peer(states)? = view.fixedReadStates {
+                readState = states[peerId]
+            }
+            let readable = view.entries.map(\.message).filter { intentMessageIsReadable($0, accountPeerId: views.accountPeerId) }
+            let unread = readable.filter { message in
+                return readState.flatMap { !$0.isIncomingMessageIndexRead(message.index) } ?? false
+            }
+            let selected = unread.isEmpty ? Array(readable.suffix(1)) : unread
+            Logger.shared.log("SiriIntents", "conversationMessages \(peerId): history entries: \(view.entries.count), isLoading: \(view.isLoading), readable: \(readable.count), unread: \(unread.count)")
+            return selected.compactMap(messageWithTelegramMessage)
+        }
+    })
+    |> map { results -> [INMessage] in
+        return results.flatMap { $0 }.sorted { $0.dateSent!.compare($1.dateSent!) == .orderedDescending }
     }
 }
 

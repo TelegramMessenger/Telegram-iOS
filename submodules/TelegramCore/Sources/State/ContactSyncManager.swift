@@ -38,6 +38,7 @@ private final class ContactSyncManagerImpl {
     private let network: Network
     private let accountPeerId: PeerId
     private let stateManager: AccountStateManager
+    private let importRecordsUpdated: ValuePipe<Void>
     private var nextId: Int32 = 0
     private var operations: [ContactSyncOperation] = []
     
@@ -47,12 +48,13 @@ private final class ContactSyncManagerImpl {
     private let importableContactsDisposable = MetaDisposable()
     private let significantStateUpdateCompletedDisposable = MetaDisposable()
     
-    init(queue: Queue, postbox: Postbox, network: Network, accountPeerId: PeerId, stateManager: AccountStateManager) {
+    init(queue: Queue, postbox: Postbox, network: Network, accountPeerId: PeerId, stateManager: AccountStateManager, importRecordsUpdated: ValuePipe<Void>) {
         self.queue = queue
         self.postbox = postbox
         self.network = network
         self.accountPeerId = accountPeerId
         self.stateManager = stateManager
+        self.importRecordsUpdated = importRecordsUpdated
     }
     
     deinit {
@@ -184,6 +186,7 @@ private final class ContactSyncManagerImpl {
                     for (identifier, timestamp) in result.addedReimportAttempts {
                         strongSelf.reimportAttempts[identifier] = timestamp
                     }
+                    strongSelf.importRecordsUpdated.putNext(Void())
                     
                     completion()
                 }))
@@ -383,10 +386,15 @@ final class ContactSyncManager {
     private let queue = Queue()
     private let impl: QueueLocalObject<ContactSyncManagerImpl>
     
+    /// Fires after each sync of the device's contacts, which may have rewritten the import records (a device
+    /// contact deleted and saved again is imported under a new identifier).
+    let importRecordsUpdated = ValuePipe<Void>()
+    
     init(postbox: Postbox, network: Network, accountPeerId: PeerId, stateManager: AccountStateManager) {
         let queue = self.queue
+        let importRecordsUpdated = self.importRecordsUpdated
         self.impl = QueueLocalObject(queue: queue, generate: {
-            return ContactSyncManagerImpl(queue: queue, postbox: postbox, network: network, accountPeerId: accountPeerId, stateManager: stateManager)
+            return ContactSyncManagerImpl(queue: queue, postbox: postbox, network: network, accountPeerId: accountPeerId, stateManager: stateManager, importRecordsUpdated: importRecordsUpdated)
         })
     }
     

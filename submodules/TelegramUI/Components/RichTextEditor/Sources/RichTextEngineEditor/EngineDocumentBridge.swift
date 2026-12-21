@@ -408,7 +408,7 @@ public struct EngineDocumentBridge {
                 // block, a captionless medium and an empty nested quote are all structure the user
                 // put there, and a quote holding one has something to attribute. Asked as "any
                 // primary engine block non-empty" — which it was — a quote whose only child was a
-                // fresh table never got its author line (K3, 2026-09-11). Settle's twin is
+                // fresh table never got its author line (Simulator C, 2026-09-11). Settle's twin is
                 // `authorLinePresenceThatIsWrong`, which asks `ContainerContents.isEmpty`; the two
                 // must agree or a document SET and the next keystroke disagree about one document.
                 let quoted = children.contains { !Self.isEmptyBodyParagraph($0) }

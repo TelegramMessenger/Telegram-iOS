@@ -114,6 +114,7 @@ import MediaEditorScreen
 import WallpaperGalleryScreen
 import WallpaperGridScreen
 import VideoMessageCameraScreen
+import DualVideoMessageCamera
 import TopMessageReactions
 import AudioWaveform
 import PeerNameColorScreen
@@ -147,6 +148,22 @@ extension ChatControllerImpl {
     }
     
     func requestVideoRecorder() {
+        #if DEBUG
+        if self.sendDebugRoundVideoProbeIfRequested() {
+            return
+        }
+        #endif
+        var isScheduledMessagesChat = false
+        if case .scheduledMessages = self.presentationInterfaceState.subject {
+            isScheduledMessagesChat = true
+        }
+        // The dual screen sends by itself, and is gone before the chat could ask: where a send needs the chat's
+        // preview first (paid messages: the price and its confirmation; slowmode), today's screen records.
+        let sendNeedsChatPreview = self.presentationInterfaceState.sendPaidMessageStars != nil || self.presentationInterfaceState.slowmodeState != nil
+        if !isScheduledMessagesChat, !sendNeedsChatPreview, DualVideoMessageAvailability.isRecordingEnabled(context: self.context) {
+            self.requestDualVideoRecorder()
+            return
+        }
         if self.videoRecorderValue == nil {
             if let currentInputPanelFrame = self.chatDisplayNode.currentInputPanelFrame() {
                 if self.recorderFeedback == nil {
@@ -246,7 +263,177 @@ extension ChatControllerImpl {
         }
     }
     
+    /// The button records video: what the recording screen opens with gets ready now, not while it opens (an older phone
+    /// takes seconds over it the first time, the circle empty meanwhile). Cheap to call again.
+    func prepareDualVideoRecorder() {
+        guard self.presentationInterfaceState.interfaceState.mediaRecordingMode == .video, DualVideoMessageAvailability.isRecordingEnabled(context: self.context) else {
+            return
+        }
+        DualVideoMessageCameraScreen.prepare()
+    }
+
+    /// A screen the dual recorder's send menu opens over it (the reminder's picker, the Premium screen) would be under
+    /// the keyboard, as an app's window never is above it, and the picker's own `dismissInput()` does nothing while the
+    /// recording is on (until the recorder has gone): the keyboard goes down first, as over the chat's own Send, and the
+    /// recorder's bar follows the input panel down (`updateDualVideoRecorderInputPanel`).
+    func dismissKeyboardUnderDualVideoRecorder() {
+        self.chatDisplayNode.dismissTextInput()
+    }
+
+    /// The chat's input panel moved under the dual recorder (the keyboard went down or came up, as under the send menu's
+    /// "Set a Reminder"): the recorder's bar, buttons and video button go with it, on the chat's transition. The recorder
+    /// was given the chat's parts once, where they were when it opened.
+    func updateDualVideoRecorderInputPanel(transition: ContainedViewLayoutTransition) {
+        guard let screen = self.dualVideoRecorderValue, let from = self.dualVideoRecorderInputPanelFrame, let panel = self.chatDisplayNode.currentInputPanelFrame() else {
+            return
+        }
+        let chatView = self.chatDisplayNode.view
+        let to = chatView.convert(panel, to: nil)
+        guard to.maxY != from.maxY else {
+            return
+        }
+        self.dualVideoRecorderInputPanelFrame = to
+        screen.followInputPanel(from: from, to: to, chatArea: chatView.convert(self.chatDisplayNode.historyNode.frame, to: nil), transition: transition)
+    }
+
+    /// The dual round video's recording screen, over the chat, flying out of the video button. Until it has gone
+    /// (`onDismissed`), a press starts nothing: a recording can't start while the screen still flies away.
+    func requestDualVideoRecorder() {
+        if self.isVideoRecorderActive {
+            // A press during the screen's flight away is ignored, but so would be every press after a screen whose
+            // `onDismissed` never came, with nothing on screen: the log says which.
+            Logger.shared.log("DualVideoMessageCamera", "recorder requested while one is up (dual \(self.dualVideoRecorderValue != nil), other \(self.videoRecorderValue != nil))")
+            return
+        }
+        guard let currentInputPanelFrame = self.chatDisplayNode.currentInputPanelFrame() else {
+            return
+        }
+
+        var viewOnceAvailable = false
+        if let peerId = self.chatLocation.peerId {
+            var isBot = false
+            if let user = self.presentationInterfaceState.renderedPeer?.peer as? TelegramUser, user.botInfo != nil {
+                isBot = true
+            }
+            viewOnceAvailable = peerId.namespace == Namespaces.Peer.CloudUser && peerId != self.context.account.peerId && !isBot && self.presentationInterfaceState.sendPaidMessageStars == nil
+        }
+
+        // Where the chat's parts are on screen (the screen is presented over the whole window), taken before the
+        // recording state hides the attach button.
+        // The input row is the panel's row of buttons, not its frame: that is the window's width, with the side
+        // insets inside it (the screen's bar, buttons and record button would reach the screen's edges).
+        let chatView = self.chatDisplayNode.view
+        var inputRow = chatView.convert(currentInputPanelFrame, to: nil)
+        let chatArea = chatView.convert(self.chatDisplayNode.historyNode.frame, to: nil)
+        var sourceRect = inputRow
+        var attachRect: CGRect?
+        var attachIcon: UIImage?
+        if let textInputPanelNode = self.chatDisplayNode.textInputPanelNode {
+            let attachmentButtonBackground = textInputPanelNode.attachmentButtonBackground
+            if attachmentButtonBackground.window != nil, !attachmentButtonBackground.isHidden {
+                attachRect = attachmentButtonBackground.convert(attachmentButtonBackground.bounds, to: nil)
+                // (In the panel's colour, as its button tints it: the screen shows the glyph as it is.)
+                attachIcon = textInputPanelNode.attachmentButtonIconImage.flatMap {
+                    DualVideoMessageCameraScreen.Host.attachGlyph($0, tintColor: self.presentationInterfaceState.theme.chat.inputPanel.panelControlColor)
+                }
+            }
+            if let micButton = textInputPanelNode.micButton {
+                sourceRect = micButton.convert(micButton.bounds, to: nil)
+                if let micButtonParent = micButton.superview {
+                    // (Its center: the button may be scaled by the press.)
+                    let field = textInputPanelNode.textInputBackgroundNode.view
+                    inputRow = DualVideoMessageCameraScreen.Host.inputRow(
+                        attachButton: attachRect,
+                        field: field.convert(field.bounds, to: nil),
+                        videoButtonCenter: micButtonParent.convert(micButton.center, to: nil)
+                    )
+                }
+            }
+        }
+
+        self.dualVideoRecorderInputPanelFrame = chatView.convert(currentInputPanelFrame, to: nil)
+        let screen = DualVideoMessageCameraScreen(
+            context: self.context,
+            host: DualVideoMessageCameraScreen.Host(
+                sourceRect: sourceRect,
+                inputRow: inputRow,
+                chatArea: chatArea,
+                attachRect: attachRect,
+                attachIcon: attachIcon,
+                controlColumnTop: nil
+            ),
+            viewOnceAvailable: viewOnceAvailable,
+            completion: { [weak self] message, options in
+                // Nil: deleted or cancelled. The screen goes by itself (`onDismissed`).
+                guard let self, var message else {
+                    return
+                }
+                let replyMessageSubject = self.presentationInterfaceState.interfaceState.replyMessageSubject
+                let correlationId = Int64.random(in: 0 ..< Int64.max)
+                message = message
+                    .withUpdatedReplyToMessageId(replyMessageSubject?.subjectModel)
+                    .withUpdatedCorrelationId(correlationId)
+
+                // No flight into the bubble yet (the screen fades out): no correlation id for the transition.
+                self.chatDisplayNode.setupSendActionOnViewUpdate({ [weak self] in
+                    guard let self else {
+                        return
+                    }
+                    self.chatDisplayNode.collapseInput()
+                    self.updateChatPresentationInterfaceState(animated: true, interactive: false, {
+                        $0.updatedInterfaceState { $0.withUpdatedReplyMessageSubject(nil).withUpdatedSendMessageEffect(nil).withUpdatedMediaDraftState(nil).withUpdatedPostSuggestionState(nil) }
+                    })
+                }, nil)
+
+                // (As the send menu chose, if it was held: without sound, when online, at a time picked. An effect chosen
+                // there is the chat's, as for any message: `transformEnqueueMessages` adds it.)
+                let transformedMessages = self.transformEnqueueMessages([message], silentPosting: options.silentPosting ?? self.presentationInterfaceState.interfaceState.silentPosting, scheduleTime: options.scheduleTime, repeatPeriod: options.repeatPeriod)
+                self.sendMessages(transformedMessages)
+            }
+        )
+        // A take the file could not be written for is lost: said here, the screen going as a stop goes. Over the window,
+        // where the screen is: a part recorded on after a stop goes back to the preview, which stays up, and the chat's
+        // own context is under it.
+        screen.onRecordingFailed = { [weak self] report in
+            guard let self else {
+                return
+            }
+            // With an earlier part kept, the preview keeps it: only the new part is said to be lost.
+            let text: String
+            switch report {
+            case .lost:
+                text = self.presentationData.strings.DualVideo_RecordingFailed
+            case .partKept:
+                text = self.presentationData.strings.DualVideo_RecordingFailedPartKept
+            }
+            self.present(UndoOverlayController(presentationData: self.presentationData, content: .info(title: nil, text: text, timeout: nil, customUndoText: nil), elevatedLayout: false, action: { _ in return true }), in: .window(.root))
+        }
+        self.dualVideoRecorder.set(.single(screen))
+    }
+
     func dismissMediaRecorder(_ action: ChatFinishMediaRecordingAction) {
+        // Only a press the screen holds: once it has released the chat (it flies away until `onDismissed`), the input
+        // panel is back and a voice message may be recording, whose own end this is.
+        // (A route other than `.notDual` means the screen exists.)
+        let dualVideoRecorderValue = self.dualVideoRecorderValue
+        // The screen decides lock, cancel and stop; what the chat's button saw is passed on as it was. (The slowmode and
+        // paid-message rewrites below never apply: in those chats today's screen records.)
+        switch action.dualRecorderRoute(hasAudioRecorder: self.audioRecorderValue != nil, hasDualScreen: dualVideoRecorderValue != nil) {
+        case .sendHeldRecording:
+            dualVideoRecorderValue?.sendHeldRecording()
+            return
+        case .stopHeldRecording:
+            dualVideoRecorderValue?.stopHeldRecording()
+            return
+        case .cancelHeldRecording:
+            dualVideoRecorderValue?.cancelHeldRecording()
+            return
+        case .ignore:
+            // The screen previews itself.
+            return
+        case .notDual:
+            break
+        }
         if case .dictate = action {
             // The recorder keeps running for the input panel's dictation, which stops it.
             if self.audioRecorderValue != nil {
@@ -574,6 +761,9 @@ extension ChatControllerImpl {
             self.maybePresentAudioPauseTooltip()
         } else if let videoRecorderValue = self.videoRecorderValue {
             videoRecorderValue.lockVideoRecording()
+        } else if let dualVideoRecorderValue = self.dualVideoRecorderValue {
+            // Usually late: the screen locks at 90 pt up, the button at 110 (or on a release past 60).
+            dualVideoRecorderValue.lockRecording()
         }
     }
     

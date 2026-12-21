@@ -1114,6 +1114,9 @@ private final class ChatListFilterPresetController: ItemListController {
                 hasStickers: false,
                 hasGifs: false,
                 hideBackground: true,
+                // The pack icon row is laid out inside the keyboard: the content scrolled up behind it is masked at its
+                // bottom, as in the chat input.
+                maskEdge: .clip,
                 sendGif: nil
             )
         )

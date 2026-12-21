@@ -216,7 +216,7 @@ extension HarnessSharedAccountContext {
     public func makeAttachmentFileController(context: AccountContext, updatedPresentationData: (initial: PresentationData, signal: Signal<PresentationData, NoError>)?, audio: Bool, bannedSendMedia: (Int32, Bool)?, presentGallery: @escaping () -> Void, presentFiles: @escaping () -> Void, presentDocumentScanner: (() -> Void)?, send: @escaping ([AnyMediaReference], Bool, Int32?, NSAttributedString?) -> Void) -> AttachmentFileController {
         fatalError("harness: SharedAccountContext.makeAttachmentFileController is not provided")
     }
-    public func makeGalleryCaptionPanelView(context: AccountContext, chatLocation: ChatLocation, isScheduledMessages: Bool, isFile: Bool, hasTimer: Bool, customEmojiAvailable: Bool, pushViewController: @escaping (ViewController) -> Void, present: @escaping (ViewController) -> Void, presentInGlobalOverlay: @escaping (ViewController) -> Void, getNavigationController: @escaping () -> NavigationController?) -> NSObject? {
+    public func makeGalleryCaptionPanelView(context: AccountContext, chatLocation: ChatLocation, isScheduledMessages: Bool, isFile: Bool, hasTimer: Bool, customEmojiAvailable: Bool, present: @escaping (ViewController) -> Void, presentInGlobalOverlay: @escaping (ViewController) -> Void, getNavigationController: @escaping () -> NavigationController?) -> NSObject? {
         fatalError("harness: SharedAccountContext.makeGalleryCaptionPanelView is not provided")
     }
     public func makeHashtagSearchController(context: AccountContext, peer: EnginePeer?, query: String, stories: Bool, forceDark: Bool) -> ViewController {
@@ -363,6 +363,9 @@ extension HarnessSharedAccountContext {
     public func makeRecentSessionsController(context: AccountContext, activeSessionsContext: ActiveSessionsContext) -> ViewController & RecentSessionsController {
         fatalError("harness: SharedAccountContext.makeRecentSessionsController is not provided")
     }
+    public func makeSimVerificationScreen(context: AccountContext, startsMainAction: Bool) -> ViewController {
+        fatalError("harness: SharedAccountContext.makeSimVerificationScreen is not provided")
+    }
     public func makeChatQrCodeScreen(context: AccountContext, peer: EnginePeer, threadId: Int64?, temporary: Bool) -> ViewController {
         fatalError("harness: SharedAccountContext.makeChatQrCodeScreen is not provided")
     }
@@ -387,11 +390,14 @@ extension HarnessSharedAccountContext {
     public func makeGiftOptionsController(context: AccountContext, peerId: EnginePeer.Id, premiumOptions: [CachedPremiumGiftOption], hasBirthday: Bool, completion: (() -> Void)?) -> ViewController {
         fatalError("harness: SharedAccountContext.makeGiftOptionsController is not provided")
     }
-    public func makeGiftCollectiblesController(context: AccountContext, peerId: EnginePeer.Id) -> ViewController {
+    public func makeGiftCollectiblesController(context: AccountContext, peerId: EnginePeer.Id, collectiblesOnly: Bool) -> ViewController {
         fatalError("harness: SharedAccountContext.makeGiftCollectiblesController is not provided")
     }
     public func makeGiftStoreController(context: AccountContext, peerId: EnginePeer.Id, gift: StarGift.Gift) -> ViewController {
         fatalError("harness: SharedAccountContext.makeGiftStoreController is not provided")
+    }
+    public func makeGiftMarketController(context: AccountContext, linkParameters: [String: String]?) -> ViewController {
+        fatalError("harness: SharedAccountContext.makeGiftMarketController is not provided")
     }
     public func makePremiumPrivacyControllerController(context: AccountContext, subject: PremiumPrivacySubject, peerId: EnginePeer.Id) -> ViewController {
         fatalError("harness: SharedAccountContext.makePremiumPrivacyControllerController is not provided")
@@ -516,7 +522,7 @@ extension HarnessSharedAccountContext {
     public func makeStarsIntroScreen(context: AccountContext) -> ViewController {
         fatalError("harness: SharedAccountContext.makeStarsIntroScreen is not provided")
     }
-    public func makeWalletScreen(context: AccountContext, opensCollectibles: Bool) -> ViewController {
+    public func makeWalletScreen(context: AccountContext, subject: WalletScreenSubject) -> ViewController {
         fatalError("harness: SharedAccountContext.makeWalletScreen is not provided")
     }
     public func makeWalletReceiveScreen(context: AccountContext, address: String) -> ViewController {
@@ -576,7 +582,7 @@ extension HarnessSharedAccountContext {
     public func makeWalletTransactionPreviewScreen(context: AccountContext, walletContext: WalletContext, address: String, recipientPeer: EnginePeer?, collectible: WalletContext.Collectible, comment: String?, dismissSendScreen: @escaping () -> Void) -> ViewController {
         fatalError("harness: SharedAccountContext.makeWalletTransactionPreviewScreen is not provided")
     }
-    public func makeWalletCollectibleScreen(context: AccountContext, walletContext: WalletContext, collectible: WalletContext.Collectible, stickerHost: WalletCollectibleStickerHost?, collectibleSent: @escaping (String) -> Void, giftUpdated: @escaping (StarGift.UniqueGift) -> Void) -> ViewController {
+    public func makeWalletCollectibleScreen(context: AccountContext, walletContext: WalletContext, collectible: WalletContext.Collectible, stickerHost: WalletCollectibleStickerHost?, collectibleSent: @escaping (String) -> Void, giftUpdated: @escaping (StarGift.UniqueGift) -> Void, openTransfer: Bool) -> ViewController {
         fatalError("harness: SharedAccountContext.makeWalletCollectibleScreen is not provided")
     }
     public func authorizeWalletAccess(context: AccountContext, completion: @escaping (Bool) -> Void) {

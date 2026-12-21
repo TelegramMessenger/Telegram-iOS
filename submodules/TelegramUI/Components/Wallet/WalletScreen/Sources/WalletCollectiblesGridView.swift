@@ -8,6 +8,7 @@ import ComponentFlow
 import WalletContext
 import WalletCollectibleHeaderComponent
 import WalletGiftStickerMediaComponent
+import WalletUsernameCollectibleComponent
 
 final class WalletCollectiblesGridView: UIView {
     private final class ItemView: UIControl {
@@ -21,6 +22,9 @@ final class WalletCollectiblesGridView: UIView {
         private var decorationAttributes: [StarGift.UniqueGift.Attribute] = []
         private(set) var stickerReady = false
         var action: (() -> Void)?
+        var contextAction: ((UIView) -> Void)?
+        private var usernameTile: WalletUsernameTileView?
+        private var longPressGesture: UILongPressGestureRecognizer?
 
         override init(frame: CGRect) {
             super.init(frame: frame)
@@ -133,6 +137,42 @@ final class WalletCollectiblesGridView: UIView {
         @objc private func pressed() {
             self.action?()
         }
+
+        /// A collectible username draws its plate, and opens its menu on a long press.
+        func updateUsername(_ username: String?, theme: PresentationTheme, side: CGFloat, cornerRadius: CGFloat) {
+            if let username {
+                let tile: WalletUsernameTileView
+                if let current = self.usernameTile {
+                    tile = current
+                } else {
+                    tile = WalletUsernameTileView()
+                    self.usernameTile = tile
+                    self.addSubview(tile)
+                }
+                tile.isHidden = false
+                tile.frame = CGRect(x: 0.0, y: 0.0, width: side, height: side)
+                tile.update(username: username, theme: theme, cornerRadius: cornerRadius)
+                if self.longPressGesture == nil {
+                    let gesture = UILongPressGestureRecognizer(target: self, action: #selector(self.longPressed(_:)))
+                    gesture.minimumPressDuration = 0.35
+                    self.addGestureRecognizer(gesture)
+                    self.longPressGesture = gesture
+                }
+                self.longPressGesture?.isEnabled = true
+            } else {
+                self.usernameTile?.isHidden = true
+                self.longPressGesture?.isEnabled = false
+            }
+        }
+
+        @objc private func longPressed(_ gesture: UILongPressGestureRecognizer) {
+            if gesture.state == .began {
+                self.cancelTracking(with: nil)
+                self.isHighlighted = false
+                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                self.contextAction?(self)
+            }
+        }
     }
 
     var visibleGiftsChanged: (([WalletContext.Collectible]) -> Void)?
@@ -220,6 +260,7 @@ final class WalletCollectiblesGridView: UIView {
     private var context: AccountContext?
     private var theme: PresentationTheme?
     private var openCollectible: ((WalletContext.Collectible) -> Void)?
+    var openCollectibleMenu: ((WalletContext.Collectible, UIView) -> Void)?
     private var itemSide: CGFloat = 0.0
     private let spacing: CGFloat = 10.0
 
@@ -269,9 +310,11 @@ final class WalletCollectiblesGridView: UIView {
             }
             view.accessibilityValue = item.subtitle
             view.action = { [weak self] in self?.openCollectible?(item) }
-            view.media.isHidden = item.kind == .gift
+            view.contextAction = item.kind == .username ? { [weak self] sourceView in self?.openCollectibleMenu?(item, sourceView) } : nil
+            view.updateUsername(item.kind == .username ? walletCollectibleUsername(name: item.name) : nil, theme: theme, side: frame.width, cornerRadius: Self.cornerRadius)
+            view.media.isHidden = item.kind == .gift || item.kind == .username
             view.giftTile.isHidden = item.kind != .gift
-            if item.kind != .gift {
+            if item.kind != .gift && item.kind != .username {
                 view.media.update(context: context, theme: theme, image: item.image ?? item.thumbnail, lottie: nil,
                     size: frame.size, cornerRadius: Self.cornerRadius, transition: itemTransition)
             }

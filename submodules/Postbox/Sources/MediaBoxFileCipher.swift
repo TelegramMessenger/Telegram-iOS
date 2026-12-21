@@ -145,15 +145,77 @@ public final class MediaBoxFileCipher {
     static let magic: [UInt8] = Array("TGMBENC1".utf8)
     static let formatVersion: UInt8 = 1
 
+    static let migrationMarkerMagic: [UInt8] = Array("TGMBMIG1".utf8)
+    static let unreadableScanMarkerMagic: [UInt8] = Array("TGMBUNR1".utf8)
+    static let migrationMarkerVersion: UInt8 = 1
+    static let migrationMarkerLength: Int = 56
+
     public let keyId: UInt32
     private let encryptionKey: [UInt8]
     private let macKey: [UInt8]
+    private let migrationKey: [UInt8]
 
     public init(key: MediaBoxEncryptionKey) {
         self.keyId = key.id
         let rawKey = [UInt8](key.key)
         self.encryptionKey = mediaBoxHmacSha256(key: rawKey, data: Array("telegram.mediabox.v1.content".utf8))
         self.macKey = mediaBoxHmacSha256(key: rawKey, data: Array("telegram.mediabox.v1.header".utf8))
+        self.migrationKey = mediaBoxHmacSha256(key: rawKey, data: Array("telegram.mediabox.v1.migration".utf8))
+    }
+
+    func migrationMarker(watermark: Int64) -> Data {
+        return self.watermarkMarker(magic: MediaBoxFileCipher.migrationMarkerMagic, watermark: watermark)
+    }
+
+    func migrationWatermark(marker: Data) -> Int64? {
+        return self.watermark(marker: marker, magic: MediaBoxFileCipher.migrationMarkerMagic)
+    }
+
+    func unreadableScanMarker(watermark: Int64) -> Data {
+        return self.watermarkMarker(magic: MediaBoxFileCipher.unreadableScanMarkerMagic, watermark: watermark)
+    }
+
+    func unreadableScanWatermark(marker: Data) -> Int64? {
+        return self.watermark(marker: marker, magic: MediaBoxFileCipher.unreadableScanMarkerMagic)
+    }
+
+    private func watermarkMarker(magic: [UInt8], watermark: Int64) -> Data {
+        var bytes = [UInt8](repeating: 0, count: 24)
+        for i in 0 ..< magic.count {
+            bytes[i] = magic[i]
+        }
+        bytes[8] = MediaBoxFileCipher.migrationMarkerVersion
+        bytes[9] = MediaBoxFileCipher.formatVersion
+        for i in 0 ..< 4 {
+            bytes[12 + i] = UInt8(truncatingIfNeeded: self.keyId >> (8 * UInt32(i)))
+        }
+        let value = UInt64(bitPattern: watermark)
+        for i in 0 ..< 8 {
+            bytes[16 + i] = UInt8(truncatingIfNeeded: value >> (8 * UInt64(i)))
+        }
+        return Data(bytes + mediaBoxHmacSha256(key: self.migrationKey, data: bytes))
+    }
+
+    private func watermark(marker: Data, magic: [UInt8]) -> Int64? {
+        let bytes = [UInt8](marker)
+        if bytes.count != MediaBoxFileCipher.migrationMarkerLength || Array(bytes[0 ..< 8]) != magic {
+            return nil
+        }
+        if bytes[8] != MediaBoxFileCipher.migrationMarkerVersion || bytes[9] != MediaBoxFileCipher.formatVersion || bytes[10] != 0 || bytes[11] != 0 {
+            return nil
+        }
+        let keyId = UInt32(bytes[12]) | (UInt32(bytes[13]) << 8) | (UInt32(bytes[14]) << 16) | (UInt32(bytes[15]) << 24)
+        if keyId != self.keyId {
+            return nil
+        }
+        if !mediaBoxConstantTimeEquals(bytes[24 ..< 56], mediaBoxHmacSha256(key: self.migrationKey, data: Array(bytes[0 ..< 24]))) {
+            return nil
+        }
+        var value: UInt64 = 0
+        for i in 0 ..< 8 {
+            value |= UInt64(bytes[16 + i]) << (8 * UInt64(i))
+        }
+        return Int64(bitPattern: value)
     }
 
     static func hasSignature(_ bytes: [UInt8]) -> Bool {
@@ -330,11 +392,13 @@ public final class MediaBoxEncryption {
     
     static let scratchFileSuffixes: [String] = [".mbtmp", ".mbcopy", ".mbrotate"]
     static let configuredMarkerName = ".encryption-configured"
+    static let migrationMarkerName = ".encryption-migrated"
+    static let unreadableScanMarkerName = ".unreadable-scanned"
     
     private let configuredMarkerPath: String?
     
     static func isInternalFileName(_ name: String) -> Bool {
-        return name == MediaBoxEncryption.configuredMarkerName || MediaBoxEncryption.isScratchFileName(name)
+        return name == MediaBoxEncryption.configuredMarkerName || name == MediaBoxEncryption.migrationMarkerName || MediaBoxEncryption.isScratchFileName(name)
     }
     
     static func isScratchFileName(_ name: String) -> Bool {

@@ -14,6 +14,7 @@ import UndoUI
 import Pasteboard
 import AdsInfoScreen
 import AdsReportScreen
+import NewsFeedSupport
 import NewsFeedComponents
 
 /// The News tab: For you and Added feeds under the chat list's header and search.
@@ -21,6 +22,9 @@ public final class NewsScreen: ViewController {
     private let context: AccountContext
     private var presentationData: PresentationData
     private var presentationDataDisposable: Disposable?
+    /// The settings sheet's data, read before the sheet is pushed (`presentSettings`).
+    private let settingsDataDisposable = MetaDisposable()
+    private var isPreparingSettings = false
 
     private let _ready = Promise<Bool>()
     /// The page News opens on has what it starts with (`NewsScreenNode.ready`): a tab switch waits for it, so a cached
@@ -81,7 +85,8 @@ public final class NewsScreen: ViewController {
             guard let self else {
                 return
             }
-            if presentationData.theme !== self.presentationData.theme || presentationData.strings !== self.presentationData.strings {
+            // The text sizes too: the feed follows them (`NewsFeedTypography`), the lists' and the chats'.
+            if presentationData.theme !== self.presentationData.theme || presentationData.strings !== self.presentationData.strings || presentationData.listsFontSize != self.presentationData.listsFontSize || presentationData.chatFontSize != self.presentationData.chatFontSize {
                 self.presentationData = presentationData
                 self.statusBar.statusBarStyle = presentationData.theme.rootController.statusBarStyle.style
                 self.title = presentationData.strings.News_Title
@@ -99,6 +104,7 @@ public final class NewsScreen: ViewController {
 
     deinit {
         self.presentationDataDisposable?.dispose()
+        self.settingsDataDisposable.dispose()
     }
 
     override public func loadDisplayNode() {
@@ -147,7 +153,13 @@ public final class NewsScreen: ViewController {
         self.isAppeared = false
         if self.nodeAppeared {
             self.nodeAppeared = false
-            self.newsNode.didDisappear()
+            // A screen pushed over the tab bar (a channel opened from a post), rather than another tab selected: the
+            // way back is a return, on which For you only offers a fresh feed.
+            var pushedOver = false
+            if let navigationController = self.navigationController as? NavigationController, let top = navigationController.viewControllers.last {
+                pushedOver = top !== self && top !== self.parent
+            }
+            self.newsNode.didDisappear(pushedOver: pushedOver)
         }
     }
 
@@ -206,8 +218,8 @@ public final class NewsScreen: ViewController {
     }
 
     /// A post row's context menu (the design of 2026-11-27): For you's Interesting and Not Interested side by side, then
-    /// Share; Added's, Share only. Over the post's preview: a compact row's channel chat at the post, an expanded row's
-    /// card.
+    /// Share; Added's, Share only. A translated For you post adds Show Original (Show Translation once switched). Over
+    /// the post's preview: a compact row's channel chat at the post, an expanded row's card.
     private func openPostMenu(row: NewsFeedPostComponent.View, gesture: ContextGesture, menu: NewsPostMenu) {
         let strings = self.presentationData.strings
         var items: [ContextMenuItem] = []
@@ -230,6 +242,17 @@ public final class NewsScreen: ViewController {
                 menu.share()
             })
         })))
+        if let translation = menu.translation {
+            items.append(.action(ContextMenuActionItem(text: translation.isTranslated ? strings.Conversation_Translation_ShowOriginal : strings.News_Post_ShowTranslation, icon: { theme in
+                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Translate"), color: theme.contextMenu.primaryColor)
+            }, action: { _, f in
+                f(.default)
+                // The row switches its text once the menu has closed over it.
+                Queue.mainQueue().after(0.25, {
+                    translation.toggle()
+                })
+            })))
+        }
 
         let navigationController = self.navigationController as? NavigationController
         let source: ContextContentSource
@@ -242,6 +265,10 @@ public final class NewsScreen: ViewController {
             let chatController = self.context.sharedContext.makeChatController(context: self.context, chatLocation: .peer(id: peer.id), subject: .message(id: .id(messageId), highlight: nil, timecode: nil, setupReply: false), botStart: nil, mode: .standard(.previewing), params: nil)
             chatController.customNavigationController = navigationController
             chatController.canReadHistory.set(false)
+            // A tap opens this chat itself (`animateFromPreviewing`), never through the navigation's parameters.
+            chatController.opensFromNewsForYou = menu.isForYou
+            // The post as its row shows it: translated, the chat too, for this visit (a tap opens this chat).
+            chatController.translationVisit = menu.translationVisit
             chatController.dismissPreviewing = { animateIn in
                 return dismissPreviewingImpl?(animateIn) ?? {}
             }
@@ -250,7 +277,9 @@ public final class NewsScreen: ViewController {
             source = .controller(NewsPostPreviewContentSource(controller: chatController, sourceView: row, navigationController: navigationController, passthroughTouches: true))
         case let .card(component):
             previewChatController = nil
-            let cardController = NewsPostPreviewController(component: component, maxHeight: self.previewCardMaxHeight(menuHeight: menu.hasFeedbackActions ? 144.0 : 50.0))
+            // The menu's measured height: the votes' row and Share, or Share alone; an action more for the translation.
+            let menuHeight: CGFloat = (menu.hasFeedbackActions ? 144.0 : 50.0) + (menu.translation != nil ? 44.0 : 0.0)
+            let cardController = NewsPostPreviewController(component: component, maxHeight: self.previewCardMaxHeight(menuHeight: menuHeight))
             if let cardRead = menu.cardRead {
                 cardController.onScroll = { geometry in
                     cardRead.update(geometry)
@@ -426,7 +455,39 @@ public final class NewsScreen: ViewController {
         return max(200.0, window.bounds.height - top - 10.0 - menuHeight - bottom)
     }
 
-    private func presentToast(_ content: UndoOverlayContent) {
+    /// A News language picker (`newsTranslationLanguagePicker`), as a modal sheet over News.
+    func presentTranslationLanguagePicker(mode: NewsTranslationLanguagePickerMode) {
+        (self.navigationController as? NavigationController)?.pushViewController(newsTranslationLanguagePicker(context: self.context, mode: mode))
+    }
+
+    /// The News Settings sheet (the header's settings key), pushed as a modal sheet over News, which takes the focus: News'
+    /// reads end until it closes. Its pickers are pushed over it; `save` gets the sections changed as it closes.
+    /// The sheet is pushed once the device's values it shows are read (a few milliseconds): it slides in by the height
+    /// of its first layout. A tap while they are read does nothing.
+    /// `channelUnhidden`: the sheet's Unhide was taken.
+    func presentSettings(channelUnhidden: @escaping (EnginePeer.Id) -> Void, save: @escaping (NewsSettingsChanges, EngineFeedSettings?) -> Void) {
+        guard !self.isPreparingSettings else {
+            return
+        }
+        self.isPreparingSettings = true
+        self.settingsDataDisposable.set((newsSettingsSheetData(context: self.context)
+        |> take(1)
+        |> deliverOnMainQueue).start(next: { [weak self] data in
+            guard let self else {
+                return
+            }
+            self.isPreparingSettings = false
+            let screen = NewsSettingsScreen(context: self.context, initialData: data, openLanguagePicker: { [weak self] mode in
+                self?.presentTranslationLanguagePicker(mode: mode)
+            }, presentToast: { [weak self] content in
+                self?.presentToast(content)
+            }, channelUnhidden: channelUnhidden, completion: save)
+            (self.navigationController as? NavigationController)?.pushViewController(screen)
+        }))
+    }
+
+    /// A toast over the window: the menus' confirmations, and the feed's errors (`NewsScreenNode`).
+    func presentToast(_ content: UndoOverlayContent) {
         self.present(UndoOverlayController(presentationData: self.presentationData, content: content, elevatedLayout: false, action: { _ in
             return false
         }), in: .window(.root))

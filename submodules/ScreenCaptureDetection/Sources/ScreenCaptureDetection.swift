@@ -31,7 +31,7 @@ private final class ScreenRecordingObserver: NSObject {
     }
 }
 
-private func screenRecordingActive() -> Signal<Bool, NoError> {
+public func screenRecordingActive() -> Signal<Bool, NoError> {
     return Signal { subscriber in
         if #available(iOSApplicationExtension 11.0, iOS 11.0, *) {
             subscriber.putNext(UIScreen.main.isCaptured)

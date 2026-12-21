@@ -839,7 +839,7 @@ final class RichTextAttachmentScreenComponent: Component {
         /// SIMULTANEOUSLY with every other pan and decides by walking up to the nearest VERTICAL
         /// scroll view (`AttachmentContainer.findScrollView` skips a run by its aspect ratio and
         /// finds the engine), so with the editor unfocused a finger put down to CATCH a coasting
-        /// table began the dismiss instead of catching it (user, K3 2026-09-11). The table's run is
+        /// table began the dismiss instead of catching it (user, Simulator C 2026-09-11). The table's run is
         /// not even in that touch's responder chain, so it cannot decline the gesture itself — the
         /// screen declines on its behalf, for exactly as long as the run is moving.
         func isPanGestureEnabled() -> Bool {

@@ -365,7 +365,7 @@ if(FIPS_DELOCATE OR NOT OPENSSL_NO_ASM)
   else()
     enable_language(ASM)
     set(OPENSSL_ASM TRUE)
-    # Work around https://gitlab.kitware.com/cmake/cmake/-/issues/20771 in older
+    # Work around CMake issue #20771 in older
     # CMake versions.
     if(APPLE AND CMAKE_VERSION VERSION_LESS 3.19)
       if(CMAKE_OSX_SYSROOT)

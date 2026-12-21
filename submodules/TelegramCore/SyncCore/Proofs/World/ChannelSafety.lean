@@ -47,7 +47,7 @@ def ChannelChange (w w' : World) : Prop :=
   (w'.store.channels.states = w.store.channels.states ∧ w'.store.channels.messages = w.store.channels.messages) ∨
   (∃ t p, Channels.Effect.commit t p ∈ w.chan.effects ∧ w'.store.channels = (w.store.channels.commit p).1 ∧
     w'.server = w.server) ∨
-  (∃ x ∈ w.chan.resetDialogs, w'.store.channels = w.store.channels.resetDialogs x.2 ∧ w'.server = w.server)
+  (∃ x ∈ w.chan.resetDialogs, w'.store.channels = w.store.channels.resetDialogs w.server x.2 ∧ w'.server = w.server)
 
 theorem channelsStarted_store (w : World) : w.channelsStarted.store = w.store :=
   channelsStarted_keeps (fun v => v.store = w.store) (fun _ _ h => h) rfl
@@ -261,27 +261,55 @@ theorem commit_deletes {s : Server} (hg : GoodChannels s) {cs : ChannelStore} (h
 
 /-! ### The account reset's channel write -/
 
+/-- The past arm (phase C2): a channel past its answer keeps every state, and loses no stored message (the write adds a
+hole and at most stores the answer's top). -/
+theorem resetChannel_past {cs : ChannelStore} {ch pts : Nat} {top : Option Nat} {msg : Option StoredMessage}
+    {touched : Nat → Nat → Nat → Bool} {current : Channels.ChannelState} (hcur : cs.state ch = some current)
+    (hpast : pts < current.pts) :
+    (∀ c, (cs.resetChannel ch pts top msg touched).state c = cs.state c) ∧
+    (∀ c x, (cs.message c x).isSome → ((cs.resetChannel ch pts top msg touched).message c x).isSome) := by
+  unfold ChannelStore.resetChannel
+  rw [hcur]
+  simp only [hpast, ↓reduceIte]
+  generalize hH : ({ cs with holes := cs.holes ++ [(ch, some (if cs.maxStoredId ch ≤ top.getD 0 then
+    top.getD 0 else cs.maxStoredId ch + 1))] } : ChannelStore) = H
+  have hHstate : ∀ c, H.state c = cs.state c := fun c => by rw [← hH]; rfl
+  have hHmsg : ∀ c x, H.message c x = cs.message c x := fun c x => by rw [← hH]; rfl
+  split
+  · exact ⟨hHstate, fun c x h => by rw [hHmsg]; exact h⟩
+  · refine ⟨fun c => ?_, fun c x h => ?_⟩
+    · rw [← hHstate]; unfold ChannelStore.putTopIn; split <;> rfl
+    · rw [cs_putTopIn_message, hHmsg]
+      split
+      · exact putPairs_some _ x _ h
+      · exact h
+
 theorem resetChannel_state_of {cs : ChannelStore} {ch pts : Nat} {top : Option Nat} {msg : Option StoredMessage}
+    {touched : Nat → Nat → Nat → Bool}
     {c : Nat} {st : Channels.ChannelState} (hst : cs.state c = some st) :
-    ∃ st', (cs.resetChannel ch pts top msg).state c = some st' ∧ (st' = st ∨ (ch = c ∧ st'.pts = pts)) := by
+    ∃ st', (cs.resetChannel ch pts top msg touched).state c = some st' ∧ (st' = st ∨ (ch = c ∧ st'.pts = pts)) := by
   cases hcur : cs.state ch with
   | none =>
-    rw [(resetChannel_none cs ch pts top msg hcur).1 c]
+    rw [(resetChannel_none cs ch pts top msg touched hcur).1 c]
     by_cases hc : c = ch
     · subst hc; rw [hst] at hcur; cases hcur
     · rw [ite_false_of hc]; exact ⟨st, hst, .inl rfl⟩
   | some current =>
-    by_cases hne : current.pts = pts
-    · have : cs.resetChannel ch pts top msg = cs := by unfold ChannelStore.resetChannel; rw [hcur]; simp [hne]
-      rw [this]; exact ⟨st, hst, .inl rfl⟩
-    · rw [(resetChannel_hole cs ch pts top msg hcur hne).1 c]
+    by_cases hpast : pts < current.pts
+    · rw [(resetChannel_past hcur hpast).1 c]; exact ⟨st, hst, .inl rfl⟩
+    by_cases heq : current.pts = pts
+    · rw [(resetChannel_at cs ch pts top msg touched hcur heq).1 c]
+      by_cases hc : c = ch
+      · rw [ite_true_of hc]; exact ⟨_, rfl, .inr ⟨hc.symm, rfl⟩⟩
+      · rw [ite_false_of hc]; exact ⟨st, hst, .inl rfl⟩
+    · rw [(resetChannel_hole cs ch pts top msg touched hcur (by omega)).1 c]
       by_cases hc : c = ch
       · rw [ite_true_of hc]; exact ⟨_, rfl, .inr ⟨hc.symm, rfl⟩⟩
       · rw [ite_false_of hc]; exact ⟨st, hst, .inl rfl⟩
 
-theorem resetDialogs_state (ds : List (Nat × Nat × ResetTop)) {c : Nat} :
+theorem resetDialogs_state (s : Server) (ds : List (Nat × Nat × ResetTop)) {c : Nat} :
     ∀ (cs : ChannelStore) (st : Channels.ChannelState), cs.state c = some st →
-      ∃ st', (cs.resetDialogs ds).state c = some st' ∧ (st' = st ∨ ∃ d ∈ ds, d.1 = c ∧ st'.pts = d.2.1) := by
+      ∃ st', (cs.resetDialogs s ds).state c = some st' ∧ (st' = st ∨ ∃ d ∈ ds, d.1 = c ∧ st'.pts = d.2.1) := by
   unfold ChannelStore.resetDialogs
   induction ds with
   | nil => intro cs st h; exact ⟨st, h, .inl rfl⟩
@@ -289,7 +317,8 @@ theorem resetDialogs_state (ds : List (Nat × Nat × ResetTop)) {c : Nat} :
     intro cs st h
     simp only [List.foldl_cons]
     obtain ⟨st1, h1, hor⟩ : ∃ st1, (if d.2.2.listed = true then cs.resetChannel d.1 d.2.1 d.2.2.top d.2.2.message
-        else cs.resetUnlisted d.1 d.2.2.top).state c = some st1 ∧ (st1 = st ∨ (d.1 = c ∧ st1.pts = d.2.1)) := by
+        (s.touchedBetween d.1) else cs.resetUnlisted d.1 d.2.2.top).state c = some st1 ∧
+        (st1 = st ∨ (d.1 = c ∧ st1.pts = d.2.1)) := by
       split
       · exact resetChannel_state_of h
       · exact ⟨st, h, .inl rfl⟩
@@ -302,11 +331,12 @@ theorem resetDialogs_state (ds : List (Nat × Nat × ResetTop)) {c : Nat} :
     · exact .inr ⟨d', List.mem_cons_of_mem _ hd', h3, h4⟩
 
 theorem resetChannel_lost {cs : ChannelStore} {ch pts : Nat} {top : Option Nat} {msg : Option StoredMessage}
-    {c x : Nat} (before : (cs.message c x).isSome) (after : (cs.resetChannel ch pts top msg).message c x = none) :
+    {touched : Nat → Nat → Nat → Bool}
+    {c x : Nat} (before : (cs.message c x).isSome) (after : (cs.resetChannel ch pts top msg touched).message c x = none) :
     ch = c ∧ top.all (· < x) = true := by
   cases hcur : cs.state ch with
   | none =>
-    rw [(resetChannel_none cs ch pts top msg hcur).2.2 c x] at after
+    rw [(resetChannel_none cs ch pts top msg touched hcur).2.2 c x] at after
     by_cases hc : c = ch
     · rw [ite_true_of hc] at after
       subst hc
@@ -316,10 +346,17 @@ theorem resetChannel_lost {cs : ChannelStore} {ch pts : Nat} {top : Option Nat} 
       rw [after] at this; cases this
     · rw [ite_false_of hc, cs_writeHole_other_message cs hc] at after; rw [after] at before; cases before
   | some current =>
-    by_cases hne : current.pts = pts
-    · have : cs.resetChannel ch pts top msg = cs := by unfold ChannelStore.resetChannel; rw [hcur]; simp [hne]
-      rw [this] at after; rw [after] at before; cases before
-    · rw [(resetChannel_hole cs ch pts top msg hcur hne).2.2 c x] at after
+    by_cases hpast : pts < current.pts
+    · have := (resetChannel_past hcur hpast (top := top) (msg := msg) (touched := touched)).2 c x before
+      rw [after] at this; cases this
+    have hwritten : (cs.resetChannel ch pts top msg touched).message c x =
+        if c = ch then (topPuts top msg).foldl (fun acc q => if q.1 = x then some q.2 else acc)
+          ((cs.writeHole ch top).message c x)
+        else (cs.writeHole ch top).message c x := by
+      by_cases heq : current.pts = pts
+      · exact (resetChannel_at cs ch pts top msg touched hcur heq).2.2 c x
+      · exact (resetChannel_hole cs ch pts top msg touched hcur (by omega)).2.2 c x
+    · rw [hwritten] at after
       by_cases hc : c = ch
       · rw [ite_true_of hc] at after
         subst hc
@@ -329,8 +366,8 @@ theorem resetChannel_lost {cs : ChannelStore} {ch pts : Nat} {top : Option Nat} 
         rw [after] at this; cases this
       · rw [ite_false_of hc, cs_writeHole_other_message cs hc] at after; rw [after] at before; cases before
 
-theorem resetDialogs_lost (ds : List (Nat × Nat × ResetTop)) {c x : Nat} :
-    ∀ cs : ChannelStore, (cs.message c x).isSome → (cs.resetDialogs ds).message c x = none →
+theorem resetDialogs_lost (s : Server) (ds : List (Nat × Nat × ResetTop)) {c x : Nat} :
+    ∀ cs : ChannelStore, (cs.message c x).isSome → (cs.resetDialogs s ds).message c x = none →
         ∃ d ∈ ds, d.1 = c ∧ d.2.2.top.all (· < x) = true := by
   unfold ChannelStore.resetDialogs
   induction ds with
@@ -338,7 +375,7 @@ theorem resetDialogs_lost (ds : List (Nat × Nat × ResetTop)) {c x : Nat} :
   | cons d rest ih =>
     intro cs h1 h2
     simp only [List.foldl_cons] at h2
-    cases hm : ((if d.2.2.listed = true then cs.resetChannel d.1 d.2.1 d.2.2.top d.2.2.message
+    cases hm : ((if d.2.2.listed = true then cs.resetChannel d.1 d.2.1 d.2.2.top d.2.2.message (s.touchedBetween d.1)
         else cs.resetUnlisted d.1 d.2.2.top).message c x).isSome
     · split at hm
       · obtain ⟨h3, h4⟩ := resetChannel_lost h1 (none_of_not_isSome hm)
@@ -368,7 +405,7 @@ theorem channel_pts_monotone {w w' : World} (h : Reachable w) (s : Step w w') {c
     rcases hor with hle | ⟨hch, hh, rfl⟩
     · exact .inl hle
     · exact .inr (.inl ⟨t, p, hp, hch, hh, rfl⟩)
-  · obtain ⟨st', h1, hor⟩ := resetDialogs_state x.2 _ st hst
+  · obtain ⟨st', h1, hor⟩ := resetDialogs_state w.server x.2 _ st hst
     refine ⟨st', by rw [hcs]; exact h1, ?_⟩
     rcases hor with rfl | ⟨d, hd, h3, h4⟩
     · exact .inl (Nat.le_refl _)
@@ -395,7 +432,7 @@ theorem channel_deletes_only_known {w w' : World} (h : Reachable w) (s : Step w 
     · left; rw [hsv, channelRecord_of hg hc, hf]; rfl
     · exact .inr (.inl ⟨t, p, hp, hch, top, hh, hall⟩)
   · rw [hcs] at after
-    obtain ⟨d, hd, h3, h4⟩ := resetDialogs_lost x.2 _ hb after
+    obtain ⟨d, hd, h3, h4⟩ := resetDialogs_lost w.server x.2 _ hb after
     exact .inr (.inr ⟨x, hx, d, hd, h3, h4⟩)
 
 end Proofs

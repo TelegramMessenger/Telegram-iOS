@@ -813,13 +813,13 @@ public final class ProfileScreen: ViewControllerComponentContainer, PeerInfoScre
     private var glassFade: ProfileBarGlassFade?
 
     /// The bar's glass to `glass` by hand, its tint and its glyphs a step every frame: UIKit's animated glass change shows
-    /// the new tint at its start, so the capsules flashed light on the look switch (measured on K2, 2026-11-13).
+    /// the new tint at its start, so the capsules flashed light on the look switch (measured on Simulator B, 2026-11-13).
     /// `readaptsGlass`: the glass adapts again to the page at every step (`profileLookSwitchReadaptsGlass`), for a switch
     /// back to the colour, where Edit appears as the tabs unpin, and for one that reveals or hides the chat tabs' wallpaper
     /// behind the bar, where Search appears as the tabs pin on a chat tab: the bar's own re-adaptation waits until a
     /// capsule's appearance settles (0.6 s), so Edit showed light over the cover, and Search tinted over the wallpaper, until
     /// then. Not on the way to the plain page otherwise: re-adapting there as Edit leaves flashed the back button light for
-    /// two frames (measured on K2).
+    /// two frames (measured on Simulator B).
     func fadeAppearance(to glass: PeerInfoNavigationGlass, duration: Double, readaptsGlass: Bool) {
         // Under the bot's profile page the hidden profile's look switches are recorded, not shown: the bar is the page's.
         if self.widgetPage != nil {
@@ -906,22 +906,41 @@ public final class ProfileScreen: ViewControllerComponentContainer, PeerInfoScre
             }
             return
         }
-        self.statusBar.statusBarStyle = style
+        // Faded (0.3 s) once the screen shows, as the look switch's colours: it switched in one frame at the colour change.
+        self.statusBar.updateStatusBarStyle(style, animated: self.didAppear)
+    }
+
+    /// The bar's glass: the bot's profile page is the page's colour under its bar, plain glass whatever the hidden
+    /// profile's cover asks.
+    private var barGlass: PeerInfoNavigationGlass {
+        return self.widgetPage != nil ? .plain : self.navigationGlass
+    }
+
+    /// The bar's presentation data for `glass` over `presentationData`, made once for each glass, theme and strings.
+    private func navigationBarData(glass: PeerInfoNavigationGlass, presentationData: PresentationData) -> NavigationBarPresentationData {
+        if let applied = self.appliedNavigationBarData, applied.glass == glass, applied.theme === presentationData.theme, applied.strings === presentationData.strings {
+            return applied.data
+        }
+        let base = NavigationBarPresentationData(presentationData: presentationData)
+        let data = NavigationBarPresentationData(theme: peerInfoNavigationBarTheme(glass: glass, base: base.theme), strings: base.strings)
+        self.appliedNavigationBarData = (glass, presentationData.theme, presentationData.strings, data)
+        return data
+    }
+
+    /// The container's update of the presentation data (on every return to the app, with the same theme again) gives the
+    /// bar this page's glass at once, not the base one until the page's next layout: the two changes of the glass made it
+    /// adapt again to the page, which showed the buttons light for a moment on a device.
+    override public func navigationBarPresentationData(for presentationData: PresentationData, proposed: NavigationBarPresentationData) -> NavigationBarPresentationData {
+        if let fade = self.glassFade, self.widgetPage == nil {
+            return fade.shownPresentationData(presentationData)
+        }
+        return self.navigationBarData(glass: self.barGlass, presentationData: presentationData)
     }
 
     private func applyAppearance(transition: ContainedViewLayoutTransition = .immediate) {
-        // The bot's profile page is the page's colour under its bar: plain glass, whatever the hidden profile's cover asks.
-        let glass: PeerInfoNavigationGlass = self.widgetPage != nil ? .plain : self.navigationGlass
         // A hand-stepped fade owns the bar's glass until it ends (its last step applies the glass).
         if let navigationBar = self.navigationBar, self.glassFade == nil || self.widgetPage != nil {
-            let data: NavigationBarPresentationData
-            if let applied = self.appliedNavigationBarData, applied.glass == glass, applied.theme === self.presentationData.theme, applied.strings === self.presentationData.strings {
-                data = applied.data
-            } else {
-                let base = NavigationBarPresentationData(presentationData: self.presentationData)
-                data = NavigationBarPresentationData(theme: peerInfoNavigationBarTheme(glass: glass, base: base.theme), strings: base.strings)
-                self.appliedNavigationBarData = (glass, self.presentationData.theme, self.presentationData.strings, data)
-            }
+            let data = self.navigationBarData(glass: self.barGlass, presentationData: self.presentationData)
             // A no-op unless the container replaced it: the bar compares its theme by identity.
             navigationBar.updatePresentationData(data, transition: transition)
             if self.navigationButtonColor != data.theme.buttonColor {
@@ -934,7 +953,7 @@ public final class ProfileScreen: ViewControllerComponentContainer, PeerInfoScre
 
     /// The chat's expansion lands on this page as on today's profile (`PeerInfoScreenImpl`), when it was opened from the
     /// chat (`profileExpansionAllowed`): a push keeps today's 8 pt limit, so an open that pinned its tabs first is a plain
-    /// push; the close goes from any scroll position (spec §2.11; the page is lent where it is, recorded on K2 in 1a).
+    /// push; the close goes from any scroll position (spec §2.11; the page is lent where it is, recorded on Simulator B in 1a).
     override public func navigationExpansionDestination(below controller: ViewController, operation: NavigationExpansionOperation) -> NavigationExpansionDestination? {
         // The bot's profile page lands as a fully scrolled profile would; its own scroll never refuses the push.
         if let page = self.widgetPage {
@@ -1035,7 +1054,13 @@ public final class ProfileScreen: ViewControllerComponentContainer, PeerInfoScre
             opening = .expansion
         }
         // Only the expansion's loan replaces a running push's intro; nothing restarts one (the final review's M4).
-        guard self.orbitIntro.start(opening, springStart: timing.springStart, handOff: timing.handOff, isDisappearing: self.isDisappearing) else {
+        let started = self.orbitIntro.start(opening, springStart: timing.springStart, handOff: timing.handOff, isDisappearing: self.isDisappearing)
+        #if DEBUG
+        if profileGiftsLogEnabled {
+            NSLog("PROFILE-GIFTS start %@ started=%d springStart=%.3f handOff=%.3f t=%.3f", opening == .push ? "push" : "expansion", started ? 1 : 0, timing.springStart ?? -1.0, timing.handOff, now)
+        }
+        #endif
+        guard started else {
             return
         }
         self.orbitIntroOpen += 1
@@ -1465,6 +1490,12 @@ final class ProfileBarGlassFade {
 
     func cancel() {
         self.fade?.cancel()
+    }
+
+    /// The bar's presentation data for what the fade shows now, in `presentationData`'s theme.
+    func shownPresentationData(_ presentationData: PresentationData) -> NavigationBarPresentationData {
+        let base = NavigationBarPresentationData(presentationData: presentationData)
+        return NavigationBarPresentationData(theme: peerInfoNavigationBarTheme(glassTintColor: self.shown.tintColor, buttonColor: self.shown.buttonColor, base: base.theme), strings: base.strings)
     }
 }
 

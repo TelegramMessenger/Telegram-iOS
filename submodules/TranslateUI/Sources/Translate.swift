@@ -139,8 +139,22 @@ public var popularTranslationLanguages = [
     "uk"
 ]
 
-@available(iOS 12.0, *)
-private let languageRecognizer = NLLanguageRecognizer()
+/// UTF-16 ranges of a message's entities whose text says nothing of its language: links, mentions, hashtags,
+/// commands, code, numbers, custom emoji and dates (shown in the reader's own language), for
+/// `translationLanguageSample(text:removing:)`.
+public func translationLanguageIgnoredRanges(_ entities: [MessageTextEntity]?) -> [Range<Int>] {
+    guard let entities else {
+        return []
+    }
+    return entities.compactMap { entity -> Range<Int>? in
+        switch entity.type {
+        case .Url, .Email, .Mention, .TextMention, .Hashtag, .BotCommand, .Code, .Pre, .PhoneNumber, .BankCard, .TonAddress, .CustomEmoji, .FormattedDate:
+            return entity.range
+        default:
+            return nil
+        }
+    }
+}
 
 public func effectiveIgnoredTranslationLanguages(context: AccountContext, ignoredLanguages: [String]?) -> Set<String> {
     var baseLang = context.sharedContext.currentPresentationData.with { $0 }.strings.baseLanguageCode
@@ -230,23 +244,24 @@ func translationAvailability(text: String, showTranslate: Bool, showTranslateIfT
     }
     let showTranslate = showTranslate && translateButtonAvailable
     
-    let text = String(text.prefix(64))
-    languageRecognizer.processString(text)
-    let hypotheses = languageRecognizer.languageHypotheses(withMaximum: 3)
-    languageRecognizer.reset()
+    // Asked for every message on screen: 128 letters (it used to be the first 64 characters, links and emoji included).
+    let hypotheses = translationLanguageHypotheses(text: text, maxLength: 128)
     
-    var supportedTranslationLanguages = supportedTranslationLanguages
+    var supportedTranslationLanguages = Set(supportedTranslationLanguages)
     if !showTranslate && showTranslateIfTopical {
         supportedTranslationLanguages = ["uk", "ru"]
     }
-            
-    let filteredLanguages = hypotheses.filter { supportedTranslationLanguages.contains(normalizeTranslationLanguage($0.key.rawValue)) }.sorted(by: { $0.value > $1.value })
-    if let language = filteredLanguages.first {
-        let languageCode = normalizeTranslationLanguage(language.key.rawValue)
-        return (!dontTranslateLanguages.contains(languageCode), languageCode)
-    } else {
+    
+    guard let best = hypotheses.best(among: supportedTranslationLanguages) else {
         return (false, nil)
     }
+    var languageCode = best.code
+    // A word or two, or an even call, in a language the user's own is confused with is taken as theirs: "Да" is not
+    // Bulgarian to a Russian reader.
+    if !hypotheses.isReliable || best.probability < 0.5 {
+        languageCode = translationLanguageResolvingShortConfusion(languageCode, userLanguages: dontTranslateLanguages)
+    }
+    return (!dontTranslateLanguages.contains(languageCode), languageCode)
 }
 
 /// The page a message's Translate translates: a rich message's (sent with `text: ""`) as sent, its full page once
@@ -529,14 +544,8 @@ func alternativeTranslateText(text: String, fromLang: String?, toLang: String) -
             if let fromLang {
                 effectiveFromLang = fromLang
             } else {
-                languageRecognizer.processString(text)
-                let hypotheses = languageRecognizer.languageHypotheses(withMaximum: 3)
-                languageRecognizer.reset()
-                
-                let filteredLanguages = hypotheses.filter { supportedTranslationLanguages.contains(normalizeTranslationLanguage($0.key.rawValue)) }.sorted(by: { $0.value > $1.value })
-                if let language = filteredLanguages.first {
-                    let languageCode = normalizeTranslationLanguage(language.key.rawValue)
-                    effectiveFromLang = languageCode
+                if let language = translationLanguageHypotheses(text: text).best(among: Set(supportedTranslationLanguages)) {
+                    effectiveFromLang = language.code
                 } else {
                     effectiveFromLang = "en"
                 }

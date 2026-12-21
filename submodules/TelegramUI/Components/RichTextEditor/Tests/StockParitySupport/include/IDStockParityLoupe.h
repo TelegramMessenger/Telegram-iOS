@@ -1,4 +1,4 @@
-// PORTED from /Users/isaac/Documents/InputDec/Tests/IDBlockTouchSelectionParityTests.m:1-88
+// PORTED from InputDec/Tests/IDBlockTouchSelectionParityTests.m:1-88
 // @ fdad9ca519f5f27a07362e00dc6cefdcb73ca369 — the file-static helpers at the top of that suite,
 // lifted into a shared target because Task P1 had to DROP the loupe test outright for want of them.
 //

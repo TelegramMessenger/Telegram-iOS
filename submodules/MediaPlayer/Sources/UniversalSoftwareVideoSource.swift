@@ -288,14 +288,24 @@ private final class UniversalSoftwareVideoSourceImpl {
     
         self.currentNumberOfReads = 0
         self.currentReadBytes = 0
-        for i in 0 ..< 10 {
-            let _ = i
+        // A trimmed video message starts with the frames from its keyframe to the cut, which are never shown: they are
+        // no tries, or a cut more than ten frames after its keyframe would have no picture.
+        var triesLeft = 10
+        var discardedLeft = 600
+        var framesRead = 0
+        while triesLeft > 0 {
             let (decodableFrame, loop) = self.readDecodableFrame()
+            framesRead += 1
             if let decodableFrame = decodableFrame {
                 if let renderedFrame = videoStream.decoder.render(frame: decodableFrame) {
-                    print("Frame rendered in \(self.currentNumberOfReads) reads, \(self.currentReadBytes) bytes, total frames read: \(i + 1)")
+                    print("Frame rendered in \(self.currentNumberOfReads) reads, \(self.currentReadBytes) bytes, total frames read: \(framesRead)")
                     return (renderedFrame, CGFloat(videoStream.rotationAngle), CGFloat(videoStream.aspect), loop)
                 }
+            }
+            if let decodableFrame = decodableFrame, decodableFrame.packet.isDiscarded, discardedLeft > 0 {
+                discardedLeft -= 1
+            } else {
+                triesLeft -= 1
             }
         }
         print("No frame in \(self.currentReadBytes / 1024) KB")

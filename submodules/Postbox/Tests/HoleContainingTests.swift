@@ -21,7 +21,7 @@ final class HoleContainingTests: XCTestCase {
         let peerId = MessageHistoryTableFixture.peerId(self.peer)
         let namespace = PostboxFixture.messageNamespace
         fixture.transaction { transaction -> Void in
-            transaction.removeHole(peerId: peerId, threadId: nil, namespace: namespace, space: .everywhere, range: 1 ... (Int32.max - 1))
+            transaction.closeHistoryRange(peerId: peerId, threadId: nil, namespace: namespace, space: .everywhere, range: 1 ... (Int32.max - 1))
             transaction.addHole(peerId: peerId, threadId: nil, namespace: namespace, space: .everywhere, range: 50 ... 100)
         }
         func hole(_ id: Int32) -> [MessageHistoryHoleSpace: ClosedRange<MessageId.Id>] {
@@ -49,7 +49,7 @@ final class HoleContainingTests: XCTestCase {
         let peerId = MessageHistoryTableFixture.peerId(self.peer)
         let namespace = PostboxFixture.messageNamespace
         fixture.transaction { transaction -> Void in
-            transaction.removeHole(peerId: peerId, threadId: nil, namespace: namespace, space: .everywhere, range: 1 ... (Int32.max - 1))
+            transaction.closeHistoryRange(peerId: peerId, threadId: nil, namespace: namespace, space: .everywhere, range: 1 ... (Int32.max - 1))
             transaction.addHole(peerId: peerId, threadId: nil, namespace: namespace, space: .everywhere, range: 20 ... 40)
             transaction.addHole(peerId: peerId, threadId: nil, namespace: namespace, space: .everywhere, range: 50 ... 100)
         }
@@ -90,7 +90,7 @@ final class HoleContainingTests: XCTestCase {
 
         let remaining = fixture.transaction { transaction -> IndexSet in
             for (space, _) in holesBelow {
-                transaction.removeHole(peerId: peerId, threadId: nil, namespace: namespace, space: MessageHistoryHoleOperationSpace(space), range: 1 ... firstId)
+                transaction.closeHistoryRange(peerId: peerId, threadId: nil, namespace: namespace, space: MessageHistoryHoleOperationSpace(space), range: 1 ... firstId)
             }
             return transaction.getHoles(peerId: peerId, namespace: namespace)
         }

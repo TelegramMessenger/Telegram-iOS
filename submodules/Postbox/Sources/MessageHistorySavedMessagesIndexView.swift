@@ -107,9 +107,39 @@ final class MutableMessageHistorySavedMessagesIndexView: MutablePostboxView {
         if transaction.updatedMessageThreadPeerIds.contains(self.peerId) || transaction.updatedPinnedThreads.contains(self.peerId) || transaction.updatedPeerThreadCombinedStates.contains(self.peerId) || transaction.currentUpdatedMessageTagSummaries.contains(where: { $0.key.peerId == self.peerId }) || transaction.currentUpdatedMessageActionsSummaries.contains(where: { $0.key.peerId == self.peerId }) || transaction.currentUpdatedPeerChatListEmbeddedStates.contains(self.peerId) || transaction.currentUpdatedPeerNotificationSettings[self.peerId] != nil || transaction.updatedPinnedThreads.contains(self.peerId) {
             self.reload(postbox: postbox)
             updated = true
+        } else if let operations = transaction.currentOperationsByPeerId[self.peerId], self.operationsTouchTopMessages(operations) {
+            // An edit keeps the message's index, so the threads table (whose changes reload above) is not touched.
+            self.reload(postbox: postbox)
+            updated = true
         }
         
         return updated
+    }
+    
+    private func operationsTouchTopMessages(_ operations: [MessageHistoryOperation]) -> Bool {
+        if self.items.isEmpty {
+            return false
+        }
+        let topMessageIds = Set(self.items.map(\.index.id))
+        for operation in operations {
+            switch operation {
+            case let .InsertMessage(message):
+                if topMessageIds.contains(message.id) {
+                    return true
+                }
+            case let .Remove(indices):
+                if indices.contains(where: { topMessageIds.contains($0.0.id) }) {
+                    return true
+                }
+            case let .UpdateEmbeddedMedia(index, _), let .UpdateTimestamp(index, _):
+                if topMessageIds.contains(index.id) {
+                    return true
+                }
+            case .UpdateReadState, .UpdateGroupInfos:
+                break
+            }
+        }
+        return false
     }
     
     func topHole() -> ForumTopicListHolesEntry? {

@@ -174,6 +174,95 @@ final class MessageCounterEventsTests: StateSyncTestCase {
         XCTAssertEqual(self.stats(self.key(channel, .pollVote)), MessageCounterStats(count: 0, knownMembers: 0, lowest: nil, confirmed: true))
     }
 
+    /// A message deleted here whose delete the server has not taken yet (its `CloudChatRemoveMessages` entry still queued,
+    /// as while offline or after a failed request) is no member: an unread reaction or unread votes the server sends for it
+    /// in the meantime count nothing, since the server's delete answers the app's own request and no update takes the
+    /// count back (truth seed 115 of 1-250, old path: a reaction counted on a message the app had deleted).
+    func testAnUpdateOfAMessageWhoseDeleteIsQueuedCountsNothing() {
+        self.fixture.seedAccount(state: self.state(pts: 100))
+        let channel = self.seedChannel(self.channelId, pts: 50, storedMessageId: nil)
+        self.launchIdle()
+        self.seedKnownMembers(self.key(channel, .reaction), [])
+        self.seedKnownMembers(self.key(channel, .pollVote), [])
+        self.storeOwnReacted(channel, 25)
+        self.fixture.transaction { transaction -> Void in
+            deleteMessagesInteractively(transaction: transaction, stateManager: nil, postbox: self.fixture.postbox, messageIds: [self.messageId(channel, 25)], type: .forEveryone, removeIfPossiblyDelivered: false)
+        }
+        let queued = self.fixture.transaction { transaction -> Bool in
+            var found = false
+            transaction.operationLogEnumerateEntries(peerId: channel, tag: OperationLogTags.CloudChatRemoveMessages, { _ in
+                found = true
+                return false
+            })
+            return found
+        } ?? false
+        XCTAssertTrue(queued, "the delete waits for its request")
+        let users = [StateSyncApi.user(id: self.reactorId, firstName: "Reactor")]
+
+        self.push([self.reactions(channelId: self.channelId, msgId: 25, unread: true)], users: users)
+        XCTAssertEqual(self.stats(self.key(channel, .reaction)), MessageCounterStats(count: 0, knownMembers: 0, lowest: nil, confirmed: true))
+
+        self.push([self.pollUpdate(channelId: self.channelId, msgId: 25, unreadVotes: true)])
+        XCTAssertEqual(self.stats(self.key(channel, .pollVote)), MessageCounterStats(count: 0, knownMembers: 0, lowest: nil, confirmed: true))
+
+        // Another message, not deleted here, counts as before.
+        self.push([self.reactions(channelId: self.channelId, msgId: 26, unread: true)], users: users)
+        XCTAssertEqual(self.stats(self.key(channel, .reaction)), MessageCounterStats(count: 1, knownMembers: 1, lowest: 26, confirmed: true))
+    }
+
+    /// An own post of the channel, nobody's reaction on it, or with poll `pollId` whose votes are all seen.
+    private func ownPost(_ id: Int32, pollId: Int64? = nil) -> Api.Message {
+        let media: Api.MessageMedia? = pollId.map { pollId in
+            let poll: Api.Poll = .poll(.init(id: pollId, flags: 0, question: .textWithEntities(.init(text: "poll", entities: [])), answers: [], closePeriod: nil, closeDate: nil, countriesIso2: nil, hash: 0))
+            return .messageMediaPoll(.init(flags: 0, poll: poll, results: .pollResults(.init(flags: 0, results: nil, totalVoters: nil, recentVoters: nil, solution: nil, solutionEntities: nil, solutionMedia: nil)), attachedMedia: nil))
+        }
+        return .message(.init(flags: (1 << 1) | (1 << 14) | (media != nil ? (1 << 9) : 0), flags2: 0, id: id, fromId: nil, fromBoostsApplied: nil, fromRank: nil, peerId: StateSyncApi.peerChannel(self.channelId), savedPeerId: nil, fwdFrom: nil, viaBotId: nil, viaBusinessBotId: nil, guestchatViaFrom: nil, replyTo: nil, date: self.baseDate + id, message: "own", transcriptionTimestamps: nil, media: media, replyMarkup: nil, entities: nil, views: nil, forwards: nil, replies: nil, editDate: nil, postAuthor: nil, groupedId: nil, reactions: nil, restrictionReason: nil, ttlPeriod: nil, quickReplyShortcutId: nil, effect: nil, factcheck: nil, reportDeliveryUntilDate: nil, paidMessageStars: nil, suggestedPost: nil, scheduleRepeatPeriod: nil, summaryFromLanguage: nil, richMessage: nil))
+    }
+
+    /// A history fill answered before a reaction and a poll vote landed on messages it brings, and stored after them,
+    /// keeps them (truth seeds 340 and 849 of 251-1000): the answer's copies predate the updates, as an edit's
+    /// (`fetchedMessagesWithRecentEdits`), so storing them would take the reaction and the votes out of the messages and
+    /// out of their confirmed keys, where nothing would put them back. A message not stored when its update landed
+    /// (counted by id) too.
+    func testAFillAnsweredBeforeAReactionOrVoteKeepsThem() {
+        self.fixture.seedAccount(state: self.state(pts: 100))
+        let channel = self.seedChannel(self.channelId, pts: 50, storedMessageId: nil)
+        self.launchIdle()
+        let answer = StateSyncApi.channelMessages(pts: 50, [self.ownPost(26, pollId: 77), self.ownPost(25)])
+
+        // The posts are stored by a first fill.
+        self.addHistoryFillHole(channel)
+        self.server.on("messages.getHistory", .hold)
+        let first = self.fixture.observe(self.historyFill(peerInput: .direct(peerId: channel, threadId: nil), direction: self.downwardFillDirection(channel)))
+        XCTAssertTrue(self.server.waitForRequest("messages.getHistory"), "no fill was sent: \(self.server.requestNames)")
+        XCTAssertTrue(self.server.release("messages.getHistory", with: .result(answer)))
+        first.wait { !$0.isEmpty }
+        XCTAssertNotNil(self.fixture.message(self.messageId(channel, 25)), "precondition: the first fill stored 25")
+        self.seedKnownMembers(self.key(channel, .reaction), [])
+        self.seedKnownMembers(self.key(channel, .pollVote), [])
+
+        // A second fill is sent; the reactions and the vote land while it is in flight, 27's before it is stored.
+        self.addHistoryFillHole(channel)
+        let second = self.fixture.observe(self.historyFill(peerInput: .direct(peerId: channel, threadId: nil), direction: self.downwardFillDirection(channel)))
+        XCTAssertTrue(self.server.waitForRequest("messages.getHistory", count: 2), "no second fill was sent: \(self.server.requestNames)")
+        self.push([self.reactions(channelId: self.channelId, msgId: 25, unread: true)], users: [StateSyncApi.user(id: self.reactorId, firstName: "Reactor")])
+        self.push([self.reactions(channelId: self.channelId, msgId: 27, unread: true)], users: [StateSyncApi.user(id: self.reactorId, firstName: "Reactor")])
+        self.push([self.pollUpdate(channelId: self.channelId, msgId: 26, unreadVotes: true)])
+        XCTAssertNil(self.fixture.message(self.messageId(channel, 27)), "precondition: 27 is not stored")
+        XCTAssertEqual(self.stats(self.key(channel, .reaction)), MessageCounterStats(count: 2, knownMembers: 2, lowest: 25, confirmed: true), "precondition: the reactions count")
+        XCTAssertEqual(self.stats(self.key(channel, .pollVote)), MessageCounterStats(count: 1, knownMembers: 1, lowest: 26, confirmed: true), "precondition: the vote counts")
+
+        // Its answer, produced before them, is stored after them.
+        XCTAssertTrue(self.server.release("messages.getHistory", with: .result(StateSyncApi.channelMessages(pts: 50, [self.ownPost(27), self.ownPost(26, pollId: 77), self.ownPost(25)]))))
+        second.wait { !$0.isEmpty }
+
+        XCTAssertEqual(self.storedReactionsUnseen(channel, 25), true, "the older answer took the reaction out of the message")
+        XCTAssertEqual(self.storedReactionsUnseen(channel, 27), true, "the older answer stored 27 without its reaction")
+        XCTAssertEqual(self.stats(self.key(channel, .reaction)), MessageCounterStats(count: 2, knownMembers: 2, lowest: 25, confirmed: true), "the older answer took the reactions out of their key")
+        XCTAssertEqual(self.stats(self.key(channel, .pollVote)), MessageCounterStats(count: 1, knownMembers: 1, lowest: 26, confirmed: true), "the older answer took the vote out of its key")
+        self.answerHeldChannelRequests()
+    }
+
     /// An own message of the channel with `id`, its reactions seen (as a read here leaves them).
     private func storeOwnReacted(_ channel: PeerId, _ id: Int32) {
         let seen = ReactionsMessageAttribute(canViewList: true, isTags: false, reactions: [], recentPeers: [ReactionsMessageAttribute.RecentPeer(value: .builtin("👍"), isLarge: false, isUnseen: false, isMy: false, peerId: StateSyncFixture.userPeerId(self.reactorId), timestamp: nil)], topPeers: [])
@@ -454,6 +543,38 @@ final class MessageCounterEventsTests: StateSyncTestCase {
 
         XCTAssertEqual(self.fixture.accountState()?.state?.pts, 101, "the batch was not applied")
         XCTAssertEqual(self.stats(key)?.confirmed, false, "a message given counter state both ways in one batch left its key confirmed")
+        XCTAssertEqual(self.stats(key)?.knownMembers, 0)
+    }
+
+    /// A difference slice carries a pts-less update (a reaction on 7) as it stands when the server answers, newer than
+    /// the pts updates of the chain's later answers: the next slice's read of 7's contents, made before that reaction,
+    /// would take 7 out of the key the server still counts it in (truth seed 26). The client cannot order the two, so a
+    /// slice forgets the keys of the messages its pts-less updates give counter state (confirmed means exact, D7).
+    func testASliceGivingAMessageCounterStateWithoutAPtsForgetsItsKeys() {
+        self.fixture.seedAccount(state: self.state(pts: 100))
+        let user = self.seedUserChat(309)
+        let key = self.key(user, .reaction)
+        let message = StoreMessage(id: self.messageId(user, 7), customStableId: nil, globallyUniqueId: nil, groupingKey: nil, threadId: nil, timestamp: self.baseDate + 7, flags: [], tags: [], globalTags: [], localTags: [], forwardInfo: nil, authorId: StateSyncFixture.accountPeerId, text: "own", attributes: [], media: [])
+        self.fixture.transaction { transaction -> Void in
+            let _ = transaction.addMessages([message], location: .Random)
+        }
+        self.seedKnownMembers(key, [5])
+        self.makeStateManager()
+        self.server.on(Name.getDifference, .result(StateSyncApi.differenceSlice(
+            otherUpdates: [self.userReaction(userId: 309, msgId: 7)],
+            intermediateState: StateSyncApi.state(pts: 105, qts: 5, date: self.baseDate + 20, seq: 10)
+        )))
+        self.server.on(Name.getDifference, .result(StateSyncApi.difference(
+            otherUpdates: [.updateReadMessagesContents(.init(flags: 0, messages: [7], pts: 106, ptsCount: 1, date: nil))],
+            state: StateSyncApi.state(pts: 106, qts: 5, date: self.baseDate + 20, seq: 10)
+        )))
+        self.fixture.resetStateManager()
+        self.isUpdating.wait { $0.last == false }
+        self.drainOperationQueue()
+
+        XCTAssertEqual(self.server.requestNames.filter { $0 == Name.getDifference }.count, 2, "the chain did not run")
+        XCTAssertEqual(self.fixture.accountState()?.state?.pts, 106, "the chain was not applied")
+        XCTAssertEqual(self.stats(key)?.confirmed, false, "a later slice's older read took 7 out of a confirmed key")
         XCTAssertEqual(self.stats(key)?.knownMembers, 0)
     }
 

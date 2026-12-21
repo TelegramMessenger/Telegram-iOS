@@ -5,7 +5,7 @@ import RichTextEditorCore
 import RichTextEditorDifferentialHarness
 @testable import RichTextEditorUIKit
 
-/// **Ported from `/Users/isaac/Documents/InputDec/Tests/IDInlineFormattingStockOracleTests.m`**
+/// **Ported from `InputDec/Tests/IDInlineFormattingStockOracleTests.m`**
 /// (279 lines, 6 tests). See `PROVENANCE.md` in this directory for the full deviation record.
 ///
 /// ## What upstream's file is, and why the port has three arms where upstream has one

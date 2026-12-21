@@ -701,8 +701,9 @@ theorem emits_onChainEnded {s : Server} {c : State Unit} {P : WritePlan Unit →
   · split
     · split
       · exact emits_finish_andThen (c := { c.pop with channelResets := .none }) hP hpq (wf_pop c hwf) _ _ (.inr hpr)
-      · exact emits_src_none (emits_src_eq (emits_start (c := { c.pop with channelResets := .awaiting }) hP hpq (wf_pop c hwf))
-          hpr)
+      · exact emits_src_none (emits_src_eq (emits_start hP
+          (queueGenuine_insertEvents (c := { c.pop with channelResets := .awaiting }) hpq _)
+          (wf_insertEvents _ _ (wf_pop c hwf))) (by rw [running_insertEvents]; exact hpr))
     · exact emits_finish_andThen hP hpq (wf_pop c hwf) _ _ (.inr hpr)
   · exact emits_none h
 
@@ -2044,6 +2045,47 @@ theorem reset_deletes {shape : Shape} (hnd : shape.chats.Nodup) {sa s : Server}
     obtain ⟨c₀, hc₀, hc₀cr, _⟩ := creation_entry hcr
     exact record_none_extend ha h hmore hra ⟨c₀, hc₀, hc₀cr⟩
 
+/-- The account reset's write past its answer (`Store.resetPastTo`, phase C2) deletes only a cleared chat's top: a
+listed chat's top whose answer carries no message, which the server no longer has. -/
+theorem resetPast_deletes {shape : Shape} (hnd : shape.chats.Nodup) {sa s : Server}
+    (ha : ServerReachable shape sa) (h : ServerReachable shape s) {more : List LogEntry}
+    (hmore : s.accountLog = sa.accountLog ++ more) {store : Store} {id : Nat} {m : StoredMessage}
+    (hm : store.message id = some m) (listed : Peer → Bool)
+    (hafter : (store.resetPastTo (pageTops sa listed)).message id = none) : s.record id = none := by
+  have ga := good_of_reachable ha
+  have hnda : (sa.chats.map (·.peer)).Nodup := by rw [ga.peers]; exact Shape.accountChats_nodup hnd
+  have hafter' : (((pageTops sa listed).filter (·.listed)).foldl (fun st t => st.putTop t) store).message id = none := by
+    have heq : (store.resetPastTo (pageTops sa listed)).message id =
+        (((pageTops sa listed).filter (·.listed)).foldl (fun st t => st.putTop t) store).message id := by
+      show ((pageTops sa listed).foldl (fun st t => if t.listed then st.putTop t else st) store).message id = _
+      rw [topsFold_listed]
+    rw [← heq]; exact hafter
+  obtain ⟨t, ht, htop, hmsg⟩ := topsFold_none _ id store m hm hafter'
+  obtain ⟨st, hst, _, rfl⟩ := mem_listedTops.mp ht
+  change (sa.resetTop st.peer).top = some id at htop
+  change (sa.resetTop st.peer).message = none at hmsg
+  have hcr := resetTop_chat hnd ha hst htop
+  have hempty : st.messages = [] := by
+    unfold Server.resetTop at htop hmsg
+    simp only [Option.map_eq_some_iff] at htop
+    obtain ⟨T, hT, _⟩ := htop
+    rcases top_cases (chat?_of_mem ga.noChannels hnda hst) (sortedChats_of_reachable ha st hst) hT with
+      ⟨m', _, hTm, _, _⟩ | ⟨he, _⟩
+    · simp [hT, hTm] at hmsg
+    · exact he
+  have hra : sa.record id = none := by
+    cases hrr : sa.accountMessage? id with
+    | none => unfold Server.record; rw [hrr]; rfl
+    | some m' =>
+      exfalso
+      obtain ⟨st', hst', hpeer', hm'mem, _⟩ := record_in_chat ha hrr
+      have hch : st.peer = m'.chat := by
+        have := creationChat_of_record ha hrr; rw [hcr] at this; exact Option.some.inj this
+      have : st' = st := chat_unique hnda hst' hst (by rw [hpeer', hch])
+      subst this; rw [hempty] at hm'mem; cases hm'mem
+  obtain ⟨c₀, hc₀, hc₀cr, _⟩ := creation_entry hcr
+  exact record_none_extend ha h hmore hra ⟨c₀, hc₀, hc₀cr⟩
+
 /-! ### A core's clauses under list changes, and the server growing -/
 
 theorem coreInv_lists {s : Server} {l : Limits} {E R I T} {c : State Unit} (ci : CoreInv s l E R I T c)
@@ -2498,6 +2540,39 @@ it, and a delivery mark (a channel's push or answer) changes nothing the account
 
 theorem inv_chan {w : World} (inv : Inv w) (cw : ChannelWorld) : Inv { w with chan := cw } :=
   ⟨inv.shape, inv.store, inv.pushes, inv.app, inv.ext, inv.resets⟩
+
+theorem inv_pages {w : World} (inv : Inv w) (ps : List (SyncCore.One.Position Unit)) : Inv { w with pages := ps } :=
+  ⟨inv.shape, inv.store, inv.pushes, inv.app, inv.ext, inv.resets⟩
+
+/-! ### A page's moves (phase C3, O1) -/
+
+/-- `recordPage` records the channel's position and changes nothing else. -/
+theorem next_recordPage {w w' : World} {c : Nat} (h : w.next (.recordPage c) = some w') :
+    w' = { w with pages := w.pages ++ [w.positionOf c] } ∧ w.chan.core.isSome = true := by
+  simp only [World.next] at h
+  split at h
+  · rename_i hc
+    simp only [Option.some.injEq] at h
+    simp only [Bool.and_eq_true, Bool.not_eq_true'] at hc
+    exact ⟨h.symm, hc.1.1⟩
+  · cases h
+
+/-- `observe` feeds the channel machine a reachable recorded position and drops it from the list. -/
+theorem next_observe {w w' : World} {i : Nat} (h : w.next (.observe i) = some w') :
+    ∃ p, w.pages[i]? = some p ∧ p.reachable = true ∧ w.chan.core.isSome = true ∧
+      w' = { w with pages := w.pages.eraseIdx i }.chFeed (observeInput p) := by
+  simp only [World.next] at h
+  split at h
+  · rename_i hc
+    split at h
+    · rename_i p hp
+      split at h
+      · rename_i hr
+        simp only [Option.some.injEq] at h
+        exact ⟨p, hp, hr, hc, h.symm⟩
+      · cases h
+    · cases h
+  · cases h
 
 theorem storeInv_channels {store : Store} {s : Server} (h : StoreInv store s) (x : ChannelStore) :
     StoreInv { store with channels := x } s :=
@@ -3041,6 +3116,47 @@ theorem inv_commitReset {w : World} (inv : Inv w) {i : Nat} {x : Token × Nat ×
       fun y hy => ri.answersOk y (mem_eraseIdx hy),
       ri.firstIdle, ri.freshFirsts, ri.freshFirstAnswers, ri.firstLe, ri.firstAnswersOk, ri.pagesOk⟩
 
+/-- An account reset past its answer (phase C2, `Store.resetPastTo`: another writer moved the account past the answer):
+the stored pts kept, so `Inv` holds as for `inv_commitReset`, the store by `resetPastH`. -/
+theorem inv_commitResetPast {w : World} (inv : Inv w) {i : Nat} {x : Token × Nat × List ResetTop}
+    (hx : w.accountResetAnswers[i]? = some x) (hst : w.store.state.isSome = true) :
+    Inv { w with store := w.store.resetPastTo x.2.2, accountResetAnswers := w.accountResetAnswers.eraseIdx i,
+                 inbox := w.inbox ++ [.resetDone x.1 (w.store.resetPastTo x.2.2).state] } := by
+  have hmem := List.mem_of_getElem? hx
+  have ri := inv.resets
+  obtain ⟨c, hcore⟩ : ∃ c, w.core = some c := by
+    cases hc : w.core with
+    | none => rw [(ri.idle hc).2] at hmem; cases hmem
+    | some c => exact ⟨c, rfl⟩
+  obtain ⟨shape, sa, hnd, ha, hs, ⟨more, hmore⟩, _, listed, htops⟩ := ri.answersOk x hmem
+  obtain ⟨hag, hpe, hkn, hpts⟩ := resetPastH hnd ha hs hmore hst inv.store.agrees inv.store.peers inv.store.keys listed
+  rw [← htops] at hag hpe hkn hpts
+  have pr := inv.app
+  rw [hcore] at pr
+  have pr' := proc_addInput pr (.resetDone x.1 (w.store.resetPastTo x.2.2).state)
+    (fun t ht => by simp [Input.token?] at ht; subst ht; exact ri.freshAnswers c hcore x hmem) rfl
+    (fun _ _ h => by cases h) rfl
+  refine ⟨inv.shape, ⟨hag, hpe, hkn, ?_⟩, inv.pushes, ?_, inv.ext, ?_⟩
+  · show (w.store.resetPastTo x.2.2).pts ≤ w.server.pts
+    rw [hpts]; exact inv.store.ptsLe
+  · show Proc _ _ w.core _ _ _ _
+    rw [hcore]; exact pr'
+  · exact ⟨fun h => (by rw [hcore] at h; cases h), fun c' h y hy => ri.freshResets c' h y hy,
+      fun c' h y hy => ri.freshAnswers c' h y (mem_eraseIdx hy), ri.replyLe,
+      fun y hy => ri.answersOk y (mem_eraseIdx hy),
+      ri.firstIdle, ri.freshFirsts, ri.freshFirstAnswers, ri.firstLe, ri.firstAnswersOk, ri.pagesOk⟩
+
+/-- The account reset's write of the account's part, past its answer or not (`Store.accountResetWrite`). -/
+theorem inv_commitResetWrite {w : World} (inv : Inv w) {i : Nat} {x : Token × Nat × List ResetTop}
+    (hx : w.accountResetAnswers[i]? = some x) (hst : w.store.state.isSome = true) :
+    Inv { w with store := w.store.accountResetWrite x.2.2 x.2.1, accountResetAnswers := w.accountResetAnswers.eraseIdx i,
+                 inbox := w.inbox ++ [.resetDone x.1 (w.store.accountResetWrite x.2.2 x.2.1).state] } := by
+  by_cases hpast : x.2.1 < w.store.pts
+  · have he : w.store.accountResetWrite x.2.2 x.2.1 = w.store.resetPastTo x.2.2 := if_pos hpast
+    rw [he]; exact inv_commitResetPast inv hx hst
+  · have he : w.store.accountResetWrite x.2.2 x.2.1 = w.store.resetTo x.2.2 x.2.1 := if_neg hpast
+    rw [he]; exact inv_commitReset inv hx hst
+
 /-- An account reset over a store without a state writes nothing (M8a): the core hears what is stored. -/
 theorem inv_commitResetSkip {w : World} (inv : Inv w) {i : Nat} {x : Token × Nat × List ResetTop}
     (hx : w.accountResetAnswers[i]? = some x) :
@@ -3269,7 +3385,7 @@ theorem inv_step {w w' : World} (inv : Inv w) (s : Step w w') : Inv w' := by
     obtain ⟨x, hx, rfl⟩ := h
     split
     · rename_i hst
-      exact inv_chFeed_fold_ite (inv_chan (inv_storeChannels (inv_commitReset inv hx hst) _) _) _ _ _
+      exact inv_chFeed_fold_ite (inv_chan (inv_storeChannels (inv_commitResetWrite inv hx hst) _) _) _ _ _
     · exact inv_chan (inv_commitResetSkip inv hx) _
   | answerFirstPages i =>
     simp only [World.next, Option.map_eq_some_iff] at h
@@ -3454,6 +3570,10 @@ theorem inv_step {w w' : World} (inv : Inv w) (s : Step w w') : Inv w' := by
     · simp only [Option.some.injEq] at h; subst h
       exact inv_chFeed inv _
     · cases h
+  | recordPage c => obtain ⟨rfl, -⟩ := next_recordPage h; exact inv_pages inv _
+  | observe i =>
+    obtain ⟨p, -, -, -, rfl⟩ := next_observe h
+    exact inv_chFeed (inv_pages inv _) _
 
 theorem inv_initial {shape : Shape} (hnd : shape.chats.Nodup) (baseDate : Nat)
     (limits : Limits) (policy : Account.Policy) (ptsTotalLimit : Option Nat) :

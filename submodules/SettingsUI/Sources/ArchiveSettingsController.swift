@@ -5,7 +5,7 @@ import SwiftSignalKit
 import TelegramCore
 import TelegramPresentationData
 import TelegramUIPreferences
-import ItemListUI
+import FormScreen
 import PresentationDataUtils
 import AccountContext
 import UndoUI
@@ -32,7 +32,7 @@ private enum ArchiveSettingsSection: Int32 {
     case unknown
 }
 
-private enum ArchiveSettingsControllerEntry: ItemListNodeEntry {
+private enum ArchiveSettingsControllerEntry: Comparable {
     case unmutedHeader
     case unmutedValue(Bool)
     case unmutedFooter
@@ -45,7 +45,7 @@ private enum ArchiveSettingsControllerEntry: ItemListNodeEntry {
     case unknownValue(isOn: Bool, isLocked: Bool)
     case unknownFooter
     
-    var section: ItemListSectionId {
+    var section: Int32 {
         switch self {
         case .unmutedHeader, .unmutedValue, .unmutedFooter:
             return ArchiveSettingsSection.unmuted.rawValue
@@ -83,35 +83,36 @@ private enum ArchiveSettingsControllerEntry: ItemListNodeEntry {
         return lhs.stableId < rhs.stableId
     }
     
-    func item(presentationData: ItemListPresentationData, arguments: Any) -> ListViewItem {
-        let arguments = arguments as! ArchiveSettingsControllerArguments
+    func formElement(presentationData: PresentationData, arguments: ArchiveSettingsControllerArguments) -> FormElement {
         switch self {
         case .unmutedHeader:
-            return ItemListSectionHeaderItem(presentationData: presentationData, text: presentationData.strings.ArchiveSettings_UnmutedChatsHeader, sectionId: self.section)
+            return .header(presentationData.strings.ArchiveSettings_UnmutedChatsHeader)
         case let .unmutedValue(value):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: presentationData.strings.ArchiveSettings_KeepArchived, value: value, sectionId: self.section, style: .blocks, updated: { value in
+            return .row(FormRow(id: AnyHashable(self.stableId), tag: nil, kind: .toggle(FormToggle(title: presentationData.strings.ArchiveSettings_KeepArchived, isOn: value, isEnabled: true, updated: { value in
                 arguments.updateUnmuted(value)
-            })
+            }))))
         case .unmutedFooter:
-            return ItemListTextItem(presentationData: presentationData, text: .markdown(presentationData.strings.ArchiveSettings_UnmutedChatsFooter), sectionId: self.section)
+            return .footer(.markdown(presentationData.strings.ArchiveSettings_UnmutedChatsFooter))
         case .foldersHeader:
-            return ItemListSectionHeaderItem(presentationData: presentationData, text: presentationData.strings.ArchiveSettings_FolderChatsHeader, sectionId: self.section)
+            return .header(presentationData.strings.ArchiveSettings_FolderChatsHeader)
         case let .foldersValue(value):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: presentationData.strings.ArchiveSettings_KeepArchived, value: value, sectionId: self.section, style: .blocks, updated: { value in
+            return .row(FormRow(id: AnyHashable(self.stableId), tag: nil, kind: .toggle(FormToggle(title: presentationData.strings.ArchiveSettings_KeepArchived, isOn: value, isEnabled: true, updated: { value in
                 arguments.updateFolders(value)
-            })
+            }))))
         case .foldersFooter:
-            return ItemListTextItem(presentationData: presentationData, text: .markdown(presentationData.strings.ArchiveSettings_FolderChatsFooter), sectionId: self.section)
+            return .footer(.markdown(presentationData.strings.ArchiveSettings_FolderChatsFooter))
         case .unknownHeader:
-            return ItemListSectionHeaderItem(presentationData: presentationData, text: presentationData.strings.ArchiveSettings_UnknownChatsHeader, sectionId: self.section)
+            return .header(presentationData.strings.ArchiveSettings_UnknownChatsHeader)
         case let .unknownValue(isOn, isLocked):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: presentationData.strings.ArchiveSettings_AutomaticallyArchive, value: isOn, enableInteractiveChanges: !isLocked, enabled: true, displayLocked: isLocked, sectionId: self.section, style: .blocks, updated: { value in
+            // Locked for an account that may not set it: a tap on the row explains why (ItemList's `displayLocked` and
+            // `activatedWhileDisabled`).
+            return .row(FormRow(id: AnyHashable(self.stableId), tag: nil, kind: .toggle(FormToggle(title: presentationData.strings.ArchiveSettings_AutomaticallyArchive, isOn: isOn, isEnabled: true, mode: isLocked ? .locked : .regular, updated: { value in
                 arguments.updateUnknown(value)
-            }, activatedWhileDisabled: {
+            }, activatedWhileLocked: {
                 arguments.updateUnknown(nil)
-            })
+            }))))
         case .unknownFooter:
-            return ItemListTextItem(presentationData: presentationData, text: .markdown(presentationData.strings.ArchiveSettings_UnknownChatsFooter), sectionId: self.section)
+            return .footer(.markdown(presentationData.strings.ArchiveSettings_UnknownChatsFooter))
         }
     }
 }
@@ -177,7 +178,7 @@ public func archiveSettingsController(context: AccountContext) -> ViewController
         context.engine.data.subscribe(TelegramEngine.EngineData.Item.Peer.Peer(id: context.account.peerId))
     )
     |> deliverOnMainQueue
-    |> map { presentationData, settings, appConfiguration, accountPeer -> (ItemListControllerState, (ItemListNodeState, Any)) in
+    |> map { presentationData, settings, appConfiguration, accountPeer -> FormScreenContent in
         var presentationData = presentationData
 
         let updatedTheme = presentationData.theme.withModalBlocksBackground()
@@ -186,18 +187,23 @@ public func archiveSettingsController(context: AccountContext) -> ViewController
         let isPremium = accountPeer?.isPremium ?? false
         let isPremiumDisabled = PremiumConfiguration.with(appConfiguration: appConfiguration).isPremiumDisabled
         
-        let controllerState = ItemListControllerState(presentationData: ItemListPresentationData(presentationData), title: .text(presentationData.strings.ArchiveSettings_Title), leftNavigationButton: nil, rightNavigationButton: nil, backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back))
-        let listState = ItemListNodeState(presentationData: ItemListPresentationData(presentationData), entries: archiveSettingsControllerEntries(
+        let entries = archiveSettingsControllerEntries(
             presentationData: presentationData,
             settings: settings,
             isPremium: isPremium,
             isPremiumEnabled: !isPremiumDisabled
-        ), style: .blocks, animateChanges: true)
-        
-        return (controllerState, (listState, arguments))
+        )
+        return FormScreenContent(
+            presentationData: presentationData,
+            title: presentationData.strings.ArchiveSettings_Title,
+            backTitle: presentationData.strings.Common_Back,
+            rightButton: nil,
+            animateChanges: true,
+            sections: formSections(entries, section: { AnyHashable($0.section) }, element: { $0.formElement(presentationData: presentationData, arguments: arguments) })
+        )
     }
     
-    let controller = ItemListController(context: context, state: signal)
+    let controller = FormScreen(context: context, content: signal)
     controller.navigationPresentation = .modal
     
     presentUndoImpl = { [weak controller] content in

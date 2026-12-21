@@ -5,7 +5,7 @@ import RichTextEditorCore
 
 /// **The drawn cursor must be on the caret when the layout pass ends — not a run-loop turn later.**
 ///
-/// The user's report was "when typing the cursor sometimes lags behind the typed text": on K3 the
+/// The user's report was "when typing the cursor sometimes lags behind the typed text": on Simulator C the
 /// caret stayed at the line's start through the first five keystrokes while the glyphs advanced,
 /// then jumped and thereafter trailed by about a character.
 ///
@@ -133,7 +133,7 @@ final class EngineCaretFollowsTypingTests: XCTestCase {
     /// the flush is spent on the clamp and the command's real caret waits for UIKit's zero-delay
     /// timer — a painted frame with the cursor in the wrong place.
     ///
-    /// Reported from K3 as "when adding a detail block, the cursor momentarily blinks in its body,
+    /// Reported from Simulator C as "when adding a detail block, the cursor momentarily blinks in its body,
     /// and then jumps into the title" (2026-09-15). Those two positions are exactly the clamp's
     /// landing and the command's: the replaced span ends at the details' body, and
     /// `insertDetailsBlock` wants the title.

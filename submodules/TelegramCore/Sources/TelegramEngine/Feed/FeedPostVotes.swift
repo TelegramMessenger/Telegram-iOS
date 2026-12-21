@@ -10,31 +10,32 @@ func requestFeedPostVote(peer: Api.InputPeer, messageId: Int32, like: Bool, requ
 }
 #endif
 
-/// `feed.likePost` / `feed.dislikePost` for a stored post. A failure is logged and dropped: there is nothing to
-/// retry it against, and the next vote on the post replaces it on the server.
-func _internal_voteFeedPost(account: Account, id: MessageId, like: Bool) -> Signal<Never, NoError> {
+/// `feed.likePost` / `feed.dislikePost` for a stored post: true once the server answered, false on a failure or without
+/// the peer. A failure is logged and dropped: there is nothing to retry it against, and the next vote on the post replaces
+/// it on the server.
+func _internal_voteFeedPost(account: Account, id: MessageId, like: Bool) -> Signal<Bool, NoError> {
 #if TELEGRAM_NEWS_FEED_API
     let method = like ? "likePost" : "dislikePost"
     return account.postbox.transaction { transaction -> Api.InputPeer? in
         return transaction.getPeer(id.peerId).flatMap(apiInputPeer)
     }
-    |> mapToSignal { inputPeer -> Signal<Never, NoError> in
+    |> mapToSignal { inputPeer -> Signal<Bool, NoError> in
         guard let inputPeer else {
             Logger.shared.log("ForYouFeed", "\(method) \(id): no peer")
-            return .complete()
+            return .single(false)
         }
         return requestFeedPostVote(peer: inputPeer, messageId: id.id, like: like, request: { account.network.request($0) })
-        |> `catch` { error -> Signal<Api.Bool, NoError> in
-            Logger.shared.log("ForYouFeed", "\(method) \(id): \(error.errorDescription ?? "error")")
-            return .complete()
-        }
-        |> mapToSignal { _ -> Signal<Never, NoError> in
+        |> map { _ -> Bool in
             Logger.shared.log("ForYouFeed", "\(method) \(id): ok")
-            return .complete()
+            return true
+        }
+        |> `catch` { error -> Signal<Bool, NoError> in
+            Logger.shared.log("ForYouFeed", "\(method) \(id): \(error.errorDescription ?? "error")")
+            return .single(false)
         }
     }
 #else
     // Parked (TELEGRAM_NEWS_FEED_API off): nothing is sent.
-    return .complete()
+    return .single(false)
 #endif
 }

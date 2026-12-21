@@ -18,6 +18,7 @@ swift_library(
         "//submodules/AccountContext",
         "//submodules/TelegramUIPreferences",
         "//submodules/Media/ConvertOpusToAAC",
+        "//submodules/MediaPlayer:UniversalMediaPlayer",
         "//submodules/TelegramUI/Components/Chat/ChatInputDictation",
         "//submodules/TelegramUI/Components/Chat/ChatInputDictationEngine",
     ],

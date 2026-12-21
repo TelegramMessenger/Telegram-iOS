@@ -78,7 +78,7 @@ final class LegacyDifferentialTests: XCTestCase {
     /// SHARE the identifier `com.apple.CoreSimulator.SimRuntime.iOS-26-5`.** `simctl list devices`
     /// groups both under one bare `-- iOS 26.5 --` heading and a device's `device.plist` records
     /// only that identifier, so **from outside the process there is no way to tell which of the two
-    /// a device will boot** (verified: `iPhone 17 Pro K1`'s plist says only the identifier; the
+    /// a device will boot** (verified: `iPhone 17 Pro`'s plist says only the identifier; the
     /// booted runtime root, `/Library/Developer/CoreSimulator/Volumes/iOS_23F73`, is visible only
     /// from the running process's own file handles).
     ///
@@ -204,7 +204,7 @@ final class LegacyDifferentialTests: XCTestCase {
     /// The build(s) the corpus itself names, parsed out of `provenance.targetRuntime`.
     ///
     /// **Step 3c: `targetRuntime` is NOT one string.** All 14 inline-formatting scenarios say
-    /// `iOS 26.5 (23F73), K3`; the other 54 say `iOS 26.5 (23F73)`. Both spellings are pinned
+    /// `iOS 26.5 (23F73), Simulator C`; the other 54 say `iOS 26.5 (23F73)`. Both spellings are pinned
     /// EXACTLY by the vendored decoder (not prefix-matched), and this is the only place the corpus
     /// names a capture DEVICE. Parsing the parenthesised build tolerates both spellings without
     /// normalising either away.

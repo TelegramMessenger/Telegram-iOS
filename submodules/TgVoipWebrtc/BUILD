@@ -328,7 +328,13 @@ broadcast_media_sources = [
     "BroadcastMedia/BroadcastMediaC.cpp",
 ]
 
-sources = sources + broadcast_audio_sources + glob(["BroadcastAudio/*.h"]) + broadcast_media_sources + glob(["BroadcastMedia/*.h"]) + [
+# Live captions in group calls: the audio tap (16 kHz rings per SSRC), compiled into the app and into the host library
+# `caption_audio_tap` below. tgcalls never includes it.
+call_captions_sources = [
+    "CallCaptions/CaptionAudioTap.cpp",
+]
+
+sources = sources + broadcast_audio_sources + glob(["BroadcastAudio/*.h"]) + broadcast_media_sources + glob(["BroadcastMedia/*.h"]) + call_captions_sources + glob(["CallCaptions/*.h"]) + [
     # The shared call audio device's mixer (`.cpp` in Sources/ is not globbed); host test below.
     "Sources/SharedAudioDeviceMixer.cpp",
 ]
@@ -344,6 +350,7 @@ objc_library(
     copts = [
         "-I{}/tgcalls/tgcalls".format(package_name()),
         "-I{}/BroadcastAudio".format(package_name()),
+        "-I{}/CallCaptions".format(package_name()),
         "-Ithird-party/webrtc/webrtc",
         "-Ithird-party/webrtc/dependencies",
         "-Ithird-party/webrtc/webrtc/sdk/objc",
@@ -362,6 +369,8 @@ objc_library(
         "-DTGCALLS_ENABLE_AV1=1",
         # Our WebRTC fork has Opus DRED (group/GroupOpusDred.h); builds of tgcalls against another WebRTC do not define it.
         "-DTGCALLS_ENABLE_OPUS_DRED=1",
+        # M159's video jitter timing factory (group/SteadyVideoJitterTiming.h); older WebRTCs have none.
+        "-DTGCALLS_ENABLE_STEADY_VIDEO_TIMING=1",
         "-std=c++20",
         "-w",
         #"-Werror",
@@ -540,6 +549,14 @@ cc_test(
 )
 
 cc_test(
+    name = "group_reference_audio_sink_test",
+    srcs = ["tgcalls/tgcalls/group/GroupReferenceAudioSinkTest.cpp"],
+    copts = av1_test_copts,
+    linkopts = av1_test_linkopts,
+    deps = [":tgcalls_core"],
+)
+
+cc_test(
     name = "group_reference_levels_test",
     srcs = ["tgcalls/tgcalls/group/GroupReferenceLevelsTest.cpp"],
     copts = av1_test_copts,
@@ -613,6 +630,22 @@ cc_test(
 cc_test(
     name = "group_av1_decision_test",
     srcs = ["tgcalls/tgcalls/group/GroupAv1DecisionTest.cpp"],
+    copts = av1_test_copts,
+    linkopts = av1_test_linkopts,
+    deps = [":tgcalls_core"],
+)
+
+cc_test(
+    name = "video_frame_timing_stats_test",
+    srcs = ["tgcalls/tgcalls/group/VideoFrameTimingStatsTest.cpp"],
+    copts = av1_test_copts,
+    linkopts = av1_test_linkopts,
+    deps = [":tgcalls_core"],
+)
+
+cc_test(
+    name = "steady_video_jitter_timing_test",
+    srcs = ["tgcalls/tgcalls/group/SteadyVideoJitterTimingTest.cpp"],
     copts = av1_test_copts,
     linkopts = av1_test_linkopts,
     deps = [":tgcalls_core"],
@@ -1034,6 +1067,7 @@ cc_library(
         "-DTGCALLS_ALLOW_TEST_KNOBS=1",
         "-DTGCALLS_ENABLE_AV1=1",
         "-DTGCALLS_ENABLE_OPUS_DRED=1",
+        "-DTGCALLS_ENABLE_STEADY_VIDEO_TIMING=1",
         "-std=c++20",
         "-w",
     ] + select({
@@ -1097,6 +1131,29 @@ cc_test(
     copts = broadcast_audio_copts,
     linkopts = ["-framework", "CoreFoundation", "-framework", "QuartzCore"],
     deps = [":broadcast_audio_core"],
+)
+
+cc_library(
+    name = "caption_audio_tap",
+    srcs = call_captions_sources,
+    hdrs = glob(["CallCaptions/*.h"]),
+    copts = [
+        "-I{}/CallCaptions".format(package_name()),
+        "-std=c++20",
+    ],
+    visibility = [
+        "//visibility:public",
+    ],
+)
+
+cc_test(
+    name = "caption_audio_tap_test",
+    srcs = ["CallCaptions/Tests/CaptionAudioTapTest.cpp"],
+    copts = [
+        "-I{}/CallCaptions".format(package_name()),
+        "-std=c++20",
+    ],
+    deps = [":caption_audio_tap"],
 )
 
 cc_test(

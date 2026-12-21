@@ -3290,7 +3290,7 @@ static NSArray<NSString *> *IDFinalOwnershipAuditViolationsForSources(
         if ([relativePath isEqualToString:
             @"Scripts/run-text-input-fast.sh"]) {
             XCTAssertTrue([body containsString:
-                @"FA6F7462-AA97-42FE-9E57-8DA0593CE756"],
+                @"00000000-0000-4000-8000-000000000011"],
                 @"%@", relativePath);
             XCTAssertTrue([body containsString:
                 @"-parallel-testing-enabled NO"], @"%@", relativePath);
@@ -4967,7 +4967,7 @@ static NSArray<NSString *> *IDFinalOwnershipAuditViolationsForSources(
             @"withdrawnKeyboard", @"withdrawnUI",
         ]]));
     // TWO of this fixture's five entries name neither a well-formed `.xcresult` nor any file that
-    // exists in the `~/Documents/InputDec` archive — measured 2026-09-15, and the ONLY two such
+    // exists in the `InputDec` archive — measured 2026-09-15, and the ONLY two such
     // entries in the whole fixture corpus. The on-disk assertion this loop replaced failed on them
     // too; that was invisible because the case was already red for the artifacts nobody has any
     // more. They are pinned BY NAME rather than waved through, so the shape check stays strict for

@@ -1,7 +1,7 @@
 # Canvas 2D: where this code came from
 
 `CanvasOps.h` and `CanvasInterpreter.{h,cpp}` are a port of twidget's portable canvas interpreter, this project's own
-earlier renderer (`~/build/twidget`, commit `e10b2f5`, "Draw rounded borders whose sides differ as per-side rings"):
+earlier renderer (`twidget`, commit `e10b2f5`, "Draw rounded borders whose sides differ as per-side rings"):
 
 - `Sources/TwidgetCore/src/canvas_ops.h` → `CanvasOps.h`;
 - `Sources/TwidgetCore/src/canvas.h` and `canvas.cpp` → `CanvasInterpreter.h` and `CanvasInterpreter.cpp`;

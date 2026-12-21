@@ -79,10 +79,9 @@ private func syncCoreHistoryId(_ id: MessageId.Id) -> UInt64 {
 /// The machine's entry for a view's hole: the peer, the thread and the interned space; the direction by ids; the count;
 /// and the facts `fetchMessageHistoryHole` reads about it (its shape): `aroundHoleFillRange` applies to a direct
 /// no-thread everywhere Cloud fill, the sparse around rule to a thread or sub-peer (every hole with a thread is one) or a
-/// custom tag, live locations close everything, and `historyFillReconciles` (`userIsForum`: the peer is a user with a
-/// forum, which never reconciles). `occupied`: the thread opener's fill of a thread the server reported comments for (M5b,
-/// T-2), whose empty page closes nothing.
-func syncCoreHistoryEntry(_ viewEntry: MessageHistoryHolesViewEntry, space: UInt64, userIsForum: Bool, occupied: Bool = false) -> SyncCoreHistoryEntry {
+/// custom tag, live locations close everything, and `historyFillReconciles`. `occupied`: the thread opener's fill of a
+/// thread the server reported comments for (M5b, T-2), whose empty page closes nothing.
+func syncCoreHistoryEntry(_ viewEntry: MessageHistoryHolesViewEntry, space: UInt64, occupied: Bool = false) -> SyncCoreHistoryEntry {
     let hole: MessageHistoryViewPeerHole
     switch viewEntry.hole {
     case let .peer(peerHole):
@@ -109,15 +108,8 @@ func syncCoreHistoryEntry(_ viewEntry: MessageHistoryHolesViewEntry, space: UInt
     if case .everywhere = viewEntry.space {
         isEverywhere = true
     }
-    // `historyFillReconciles`, from the hole and what the host read of its peer.
-    var reconciles = false
-    if hole.threadId == nil && hole.namespace == Namespaces.Message.Cloud && !isCustomTag && !isLiveLocation {
-        if hole.peerId.namespace == Namespaces.Peer.CloudGroup {
-            reconciles = true
-        } else if hole.peerId.namespace == Namespaces.Peer.CloudUser {
-            reconciles = !userIsForum
-        }
-    }
+    // `historyFillReconciles`, from the hole.
+    let reconciles = historyFillReconciles(peerInput: .direct(peerId: hole.peerId, threadId: hole.threadId), namespace: hole.namespace, space: viewEntry.space)
     return SyncCoreHistoryEntry(
         key: SyncCoreHistoryKey(peer: UInt64(bitPattern: hole.peerId.toInt64()), thread: hole.threadId.map { UInt64(bitPattern: $0) }, space: space),
         direction: direction,
@@ -153,6 +145,8 @@ final class SyncCoreHistoryPageBox {
     let answeredAt: Double
     let gapEpoch: Int
     let holeSequence: Int64
+    /// Where the peer's feed stood when it was sent: a move of it by another process counts as a gap (`ForeignFeedMark`).
+    let feedMark: ForeignFeedMark
     /// The highest id known to exist when the request went out: the stored top or the page's highest. Every message made
     /// since has a higher id (the Lean model's `next`).
     let knownTopId: Int32
@@ -167,7 +161,7 @@ final class SyncCoreHistoryPageBox {
     var batch: [MessageId] = []
     var confirmation: StoredMessageConfirmation?
 
-    init(viewEntry: MessageHistoryHolesViewEntry, source: FetchMessageHistoryHoleSource, peer: Peer, peerInput: FetchMessageHistoryHoleThreadInput, namespace: MessageId.Namespace, answer: HistoryFillAnswer, filledRange: ClosedRange<MessageId.Id>, strictFilledIndices: IndexSet, reconciles: Bool, sentAt: Double, answeredAt: Double, gapEpoch: Int, holeSequence: Int64, knownTopId: Int32, invalidatedPtsAtSend: Int32?, channelGapsAtSend: Int, newestAtSend: MessageId.Id?) {
+    init(viewEntry: MessageHistoryHolesViewEntry, source: FetchMessageHistoryHoleSource, peer: Peer, peerInput: FetchMessageHistoryHoleThreadInput, namespace: MessageId.Namespace, answer: HistoryFillAnswer, filledRange: ClosedRange<MessageId.Id>, strictFilledIndices: IndexSet, reconciles: Bool, sentAt: Double, answeredAt: Double, gapEpoch: Int, holeSequence: Int64, feedMark: ForeignFeedMark, knownTopId: Int32, invalidatedPtsAtSend: Int32?, channelGapsAtSend: Int, newestAtSend: MessageId.Id?) {
         self.viewEntry = viewEntry
         self.source = source
         self.peer = peer
@@ -181,6 +175,7 @@ final class SyncCoreHistoryPageBox {
         self.answeredAt = answeredAt
         self.gapEpoch = gapEpoch
         self.holeSequence = holeSequence
+        self.feedMark = feedMark
         self.knownTopId = knownTopId
         self.invalidatedPtsAtSend = invalidatedPtsAtSend
         self.channelGapsAtSend = channelGapsAtSend
@@ -206,6 +201,13 @@ func syncCoreHistoryFailure(_ error: MTRpcError) -> SyncCoreRequestError {
 /// the gap's snapshot and reflects whatever it hid. Not for live locations, which close on the server's word alone.
 /// Read in the commit's own transaction.
 func syncCoreHistoryStaleCommitAllowed(transaction: Transaction, box: SyncCoreHistoryPageBox, closedRange: ClosedRange<MessageId.Id>, channelGaps: Int) -> Bool {
+    return syncCoreHistoryStaleInvalidated(transaction: transaction, box: box, channelGaps: channelGaps) && closedRange.upperBound <= box.knownTopId
+}
+
+/// Whether the gap since a page's send invalidated it (`syncCoreHistoryStaleCommitAllowed` but for its range's bound;
+/// the proved write's `FillCommitView.invalidated`): a channel's page whose pts is below the channel's `invalidatedPts`,
+/// or one sent before that mark moved; never a live location's.
+func syncCoreHistoryStaleInvalidated(transaction: Transaction, box: SyncCoreHistoryPageBox, channelGaps: Int) -> Bool {
     guard box.peer is TelegramChannel, !box.reconciles, let pagePts = box.answer.channelPts else {
         return false
     }
@@ -216,10 +218,7 @@ func syncCoreHistoryStaleCommitAllowed(transaction: Transaction, box: SyncCoreHi
         return false
     }
     let invalidatedSinceSend = (box.invalidatedPtsAtSend.map { invalidatedPts > $0 } ?? true) || channelGaps != box.channelGapsAtSend
-    if !(pagePts < invalidatedPts || invalidatedSinceSend) {
-        return false
-    }
-    return closedRange.upperBound <= box.knownTopId
+    return pagePts < invalidatedPts || invalidatedSinceSend
 }
 
 /// Whether a fill's closed range starts at or below its answer's lowest message, on a chat that does not confirm (the
@@ -236,6 +235,43 @@ func syncCoreHistoryClosesFromAnswer(reconciles: Bool, answerIds: [MessageId.Id]
     return closedRange.lowerBound <= lowest
 }
 
+/// Why the core path's guard refuses a fill's commit before its transaction (`syncCoreHistoryCommit`).
+enum SyncCoreHistoryStaticRefusal: Equatable {
+    /// The range is not inside what the page justifies.
+    case outsideFilled
+    /// The range starts above its answer's lowest message on a chat that does not confirm.
+    case aboveAnswer
+    /// A candidate inside the range was not confirmed (or none were read).
+    case unconfirmed([MessageId])
+}
+
+/// The core path's guard on a fill's commit before its transaction, nil when it passes: the range inside what the page
+/// justifies, from its answer, and on a confirming chat every candidate inside it confirmed.
+func syncCoreHistoryStaticGuard(filledRange: ClosedRange<MessageId.Id>, closedRange: ClosedRange<MessageId.Id>, reconciles: Bool, answerIds: [MessageId.Id], candidates: [MessageId]?, batch: [MessageId], confirmed: Bool) -> SyncCoreHistoryStaticRefusal? {
+    if closedRange.lowerBound < filledRange.lowerBound || filledRange.upperBound < closedRange.upperBound {
+        return .outsideFilled
+    }
+    if !syncCoreHistoryClosesFromAnswer(reconciles: reconciles, answerIds: answerIds, closedRange: closedRange) {
+        return .aboveAnswer
+    }
+    if reconciles {
+        let unconfirmed = (candidates ?? []).filter { closedRange.contains($0.id) && (!confirmed || !batch.contains($0)) }
+        if candidates == nil || !unconfirmed.isEmpty {
+            return .unconfirmed(unconfirmed)
+        }
+    }
+    return nil
+}
+
+/// The core path's guard inside the write's transaction: a gap since the send races the page, unless it invalidated a
+/// channel's page that closes at or below its known top (`syncCoreHistoryStaleCommitAllowed`), which is written stale.
+func syncCoreHistoryGapDecision(gapMoved: Bool, staleAllowed: Bool) -> ProvedFillDecision {
+    if gapMoved {
+        return staleAllowed ? .stale : .raced
+    }
+    return .applied
+}
+
 /// The gaps written over a peer's history since the session began: the account resets (`chatListResetEpoch`, every
 /// peer) and the channel commits that add a hole (too long, reset), each counted inside its own transaction.
 func syncCoreHistoryGapEpoch(peerId: PeerId, resets: Atomic<Int>, gaps: Atomic<[PeerId: Int]>) -> Int {
@@ -243,26 +279,10 @@ func syncCoreHistoryGapEpoch(peerId: PeerId, resets: Atomic<Int>, gaps: Atomic<[
 }
 
 extension AccountStateManager.Impl {
-    /// Whether each user is a bot with a forum (`historyFillReconciles` reads it), for the holes' entries.
-    func syncCoreHistoryReadUserForums(_ host: SyncCoreHost, peerIds: Set<PeerId>) {
-        let queue = self.queue
-        let _ = (self.postbox.transaction { transaction -> [PeerId: Bool] in
-            var result: [PeerId: Bool] = [:]
-            for peerId in peerIds {
-                result[peerId] = transaction.getPeer(peerId)?.isForumOrMonoForum ?? false
-            }
-            return result
-        }).start(next: { [weak host] result in
-            queue.async {
-                host?.historyUserForumsRead(result)
-            }
-        })
-    }
-
     /// `send`: the hole's request from the machine's bounds, sent once; its answer parsed and boxed. A request that
     /// cannot be built (no peer, a sub-peer not stored, an unknown filter: the old path's `.never()`) answers
     /// `unavailable`. A preload fill asks through the background download session (`ChatHistoryPreloadManager`'s).
-    func syncCoreHistorySend(_ host: SyncCoreHost, token: SyncCoreToken, viewEntry: MessageHistoryHolesViewEntry, bounds: SyncCoreHistoryBounds, preload: Bool) {
+    func syncCoreHistorySend(_ host: any SyncCoreHosting, token: SyncCoreToken, viewEntry: MessageHistoryHolesViewEntry, bounds: SyncCoreHistoryBounds, preload: Bool) {
         let queue = self.queue
         let postbox = self.postbox
         let accountPeerId = self.accountPeerId
@@ -288,28 +308,21 @@ extension AccountStateManager.Impl {
         let minMaxRange = lo ... max(lo, Int32(clamping: bounds.hi))
         Logger.shared.log("State", "SyncCoreHost: history fill \(peerInput) direction \(viewEntry.direction) space \(viewEntry.space) count \(count)\(preload ? " (preload)" : "")")
         let signal: Signal<SyncCoreHistoryAnswer, NoError> = sources
-        |> mapToSignal { source -> Signal<(FetchMessageHistoryHoleSource, Peer?, Peer?, Int64, Int32, Int32?, MessageId.Id?), NoError> in
-            return postbox.transaction { transaction -> (FetchMessageHistoryHoleSource, Peer?, Peer?, Int64, Int32, Int32?, MessageId.Id?) in
+        |> mapToSignal { source -> Signal<(FetchMessageHistoryHoleSource, Peer?, Peer?, Int64, ForeignFeedMark, Int32, Int32?, MessageId.Id?), NoError> in
+            return postbox.transaction { transaction -> (FetchMessageHistoryHoleSource, Peer?, Peer?, Int64, ForeignFeedMark, Int32, Int32?, MessageId.Id?) in
                 let holeSequence = transaction.holeAdditionSequence()
+                let feedMark = ForeignFeedMark(transaction: transaction, peerId: hole.peerId)
                 let storedTopId = transaction.getTopPeerMessageId(peerId: hole.peerId, namespace: hole.namespace)?.id ?? 0
                 let invalidatedPts = (transaction.getPeerChatState(hole.peerId) as? ChannelState)?.invalidatedPts
                 let newestAtSend = historyFillSpaceProvenTop(transaction: transaction, peerId: hole.peerId, threadId: hole.threadId, namespace: hole.namespace, space: viewEntry.space)
                 guard let peer = transaction.getPeer(hole.peerId) else {
-                    return (source, nil, nil, holeSequence, storedTopId, invalidatedPts, newestAtSend)
+                    return (source, nil, nil, holeSequence, feedMark, storedTopId, invalidatedPts, newestAtSend)
                 }
                 let subPeer = peerInput.requestSubPeerId(accountPeerId: accountPeerId, peer: peer).flatMap(transaction.getPeer)
-                return (source, peer, subPeer, holeSequence, storedTopId, invalidatedPts, newestAtSend)
+                return (source, peer, subPeer, holeSequence, feedMark, storedTopId, invalidatedPts, newestAtSend)
             }
         }
-        |> mapToSignal { [weak host] source, peer, subPeer, holeSequence, storedTopId, invalidatedPtsAtSend, newestAtSend -> Signal<SyncCoreHistoryAnswer, NoError> in
-            if let peer, hole.peerId.namespace == Namespaces.Peer.CloudUser, hole.threadId == nil {
-                // The user's forum flag as this fill reads it (M-1): one that changed since the host read it re-wants
-                // the user's holes with the new shape.
-                let isForum = peer.isForumOrMonoForum
-                queue.async {
-                    host?.historyUserForumSeen(hole.peerId, isForum: isForum)
-                }
-            }
+        |> mapToSignal { source, peer, subPeer, holeSequence, feedMark, storedTopId, invalidatedPtsAtSend, newestAtSend -> Signal<SyncCoreHistoryAnswer, NoError> in
             guard let peer, let inputPeer = forceApiInputPeer(peer), let build = historyFillRequest(accountPeerId: accountPeerId, source: source, peer: peer, inputPeer: inputPeer, subPeer: subPeer, hash: 0, peerInput: peerInput, direction: viewEntry.direction, space: viewEntry.space, count: count, coreBounds: coreBounds) else {
                 Logger.shared.log("State", "SyncCoreHost: history fill \(peerInput) space \(viewEntry.space): the request cannot be built")
                 return .single(.unavailable)
@@ -317,14 +330,14 @@ extension AccountStateManager.Impl {
             let sentAt = FetchedAnswerAge.now()
             let gapEpoch = syncCoreHistoryGapEpoch(peerId: hole.peerId, resets: resets, gaps: gaps)
             let channelGaps = gaps.with { $0[hole.peerId] } ?? 0
-            let reconciles = historyFillReconciles(peer: peer, peerInput: peerInput, namespace: hole.namespace, space: viewEntry.space)
+            let reconciles = historyFillReconciles(peerInput: peerInput, namespace: hole.namespace, space: viewEntry.space)
             return build.request
             |> mapToSignal { result -> Signal<SyncCoreHistoryAnswer, MTRpcError> in
                 let answeredAt = FetchedAnswerAge.now()
                 return postbox.transaction { transaction -> SyncCoreHistoryAnswer in
                     let answer = parseHistoryFillAnswer(transaction: transaction, postbox: postbox, result: result, accountPeerId: accountPeerId, peer: peer, peerInput: peerInput, namespace: hole.namespace, space: viewEntry.space)
                     let (filledRange, strictFilledIndices) = historyFillFilledRange(answer: answer, accountPeerId: accountPeerId, peer: peer, peerInput: peerInput, namespace: hole.namespace, direction: viewEntry.direction, space: viewEntry.space, count: count, minMaxRange: minMaxRange, implicitelyFillHole: build.implicitelyFillHole)
-                    let box = SyncCoreHistoryPageBox(viewEntry: viewEntry, source: source, peer: peer, peerInput: peerInput, namespace: hole.namespace, answer: answer, filledRange: filledRange, strictFilledIndices: strictFilledIndices, reconciles: reconciles, sentAt: sentAt, answeredAt: answeredAt, gapEpoch: gapEpoch, holeSequence: holeSequence, knownTopId: max(storedTopId, answer.ids.max() ?? 0), invalidatedPtsAtSend: invalidatedPtsAtSend, channelGapsAtSend: channelGaps, newestAtSend: newestAtSend)
+                    let box = SyncCoreHistoryPageBox(viewEntry: viewEntry, source: source, peer: peer, peerInput: peerInput, namespace: hole.namespace, answer: answer, filledRange: filledRange, strictFilledIndices: strictFilledIndices, reconciles: reconciles, sentAt: sentAt, answeredAt: answeredAt, gapEpoch: gapEpoch, holeSequence: holeSequence, feedMark: feedMark, knownTopId: max(storedTopId, answer.ids.max() ?? 0), invalidatedPtsAtSend: invalidatedPtsAtSend, channelGapsAtSend: channelGaps, newestAtSend: newestAtSend)
                     return .page(content: box, ids: answer.ids.map(syncCoreHistoryId), total: answer.serverCount.map { UInt64(clamping: Int64($0)) }, offsetIdOffset: answer.serverOffsetIdOffset.map { UInt64(clamping: Int64($0)) }, inexact: answer.serverInexact)
                 }
                 |> castError(MTRpcError.self)
@@ -343,7 +356,7 @@ extension AccountStateManager.Impl {
 
     /// `readCandidates`: the stored messages the page leaves out over what it justifies (`filledRange`), with their
     /// versions and the answer's, kept with the page; those inside the machine's range cross back.
-    func syncCoreHistoryReadCandidates(_ host: SyncCoreHost, token: SyncCoreToken, closed: SyncCoreHistoryIdRange, content: AnyObject?) {
+    func syncCoreHistoryReadCandidates(_ host: any SyncCoreHosting, token: SyncCoreToken, closed: SyncCoreHistoryIdRange, content: AnyObject?) {
         let queue = self.queue
         guard let box = content as? SyncCoreHistoryPageBox else {
             host.feedHistory(.candidates(token: token, ids: []))
@@ -366,7 +379,7 @@ extension AccountStateManager.Impl {
 
     /// `confirm`: the batch's confirmation (`confirmStoredMessagesOnce`, each request sent once), kept with the page;
     /// the ids it found gone cross back, or its error, classified (H-c: a failed confirmation closes nothing).
-    func syncCoreHistoryConfirm(_ host: SyncCoreHost, token: SyncCoreToken, batch: [UInt64], content: AnyObject?) {
+    func syncCoreHistoryConfirm(_ host: any SyncCoreHosting, token: SyncCoreToken, batch: [UInt64], content: AnyObject?) {
         let queue = self.queue
         guard let box = content as? SyncCoreHistoryPageBox else {
             host.feedHistory(.confirmed(token: token, gone: []))
@@ -399,7 +412,7 @@ extension AccountStateManager.Impl {
     /// fails writes nothing: `raced` when a gap came in between (asked again after the backoff: an unjoined channel's first
     /// poll answers too long while the open's fill is in flight), else `guarded`; an answer too old to store writes only its confirmation (`stale`); otherwise
     /// the page is written as the old path writes it, closing the machine's range (`applied`).
-    func syncCoreHistoryCommit(_ host: SyncCoreHost, token: SyncCoreToken, plan: SyncCoreHistoryHostPlan) {
+    func syncCoreHistoryCommit(_ host: any SyncCoreHosting, token: SyncCoreToken, plan: SyncCoreHistoryHostPlan) {
         let queue = self.queue
         let postbox = self.postbox
         let accountPeerId = self.accountPeerId
@@ -416,26 +429,18 @@ extension AccountStateManager.Impl {
             return
         }
         let closedRange = Int32(clamping: plan.closed.lo) ... Int32(clamping: plan.closed.hi)
-        if closedRange.lowerBound < box.filledRange.lowerBound || box.filledRange.upperBound < closedRange.upperBound {
-            Logger.shared.log("State", "SyncCoreHost: history fill \(describe): \(closedRange) is not inside what the page justifies, \(box.filledRange); closing nothing")
-            host.feedHistory(.committed(token: token, result: .guarded))
-            host.historyFillCommitted(plan.entry, result: nil, committed: .guarded)
-            return
-        }
-        if !syncCoreHistoryClosesFromAnswer(reconciles: box.reconciles, answerIds: box.answer.ids, closedRange: closedRange) {
-            Logger.shared.log("State", "SyncCoreHost: history fill \(describe): \(closedRange) starts above its answer's lowest message, \(box.answer.ids.min() ?? 0); closing nothing")
-            host.feedHistory(.committed(token: token, result: .guarded))
-            host.historyFillCommitted(plan.entry, result: nil, committed: .guarded)
-            return
-        }
-        if box.reconciles {
-            let unconfirmed = (box.candidates ?? []).filter { closedRange.contains($0.id) && (box.confirmation == nil || !box.batch.contains($0)) }
-            if box.candidates == nil || !unconfirmed.isEmpty {
+        if let refusal = syncCoreHistoryStaticGuard(filledRange: box.filledRange, closedRange: closedRange, reconciles: box.reconciles, answerIds: box.answer.ids, candidates: box.candidates, batch: box.batch, confirmed: box.confirmation != nil) {
+            switch refusal {
+            case .outsideFilled:
+                Logger.shared.log("State", "SyncCoreHost: history fill \(describe): \(closedRange) is not inside what the page justifies, \(box.filledRange); closing nothing")
+            case .aboveAnswer:
+                Logger.shared.log("State", "SyncCoreHost: history fill \(describe): \(closedRange) starts above its answer's lowest message, \(box.answer.ids.min() ?? 0); closing nothing")
+            case let .unconfirmed(unconfirmed):
                 Logger.shared.log("State", "SyncCoreHost: history fill \(describe): \(unconfirmed) inside \(closedRange) not confirmed; closing nothing")
-                host.feedHistory(.committed(token: token, result: .guarded))
-                host.historyFillCommitted(plan.entry, result: nil, committed: .guarded)
-                return
             }
+            host.feedHistory(.committed(token: token, result: .guarded))
+            host.historyFillCommitted(plan.entry, result: nil, committed: .guarded)
+            return
         }
         let reconciliation = box.confirmation.map { _ in
             HistoryFillReconciliation(plan: HistoryFillConfirmationPlan(batch: box.batch, closedRange: closedRange), versions: box.candidateVersions, answerVersions: box.answerVersions)
@@ -446,21 +451,53 @@ extension AccountStateManager.Impl {
         let peerId = box.peer.id
         let guarded = Atomic<Bool>(value: false)
         let staleWrite = Atomic<Bool>(value: false)
+        let leanGuarded = Atomic<Bool>(value: false)
+        let writes = ProvedHistoryWrites.current
+        let gapMoved: (Transaction) -> Bool = { transaction in
+            return syncCoreHistoryGapEpoch(peerId: peerId, resets: resets, gaps: gaps) != box.gapEpoch || transaction.holeAdded(peerId: peerId, namespace: box.namespace, intersecting: closedRange, since: box.holeSequence) || box.feedMark.moved(transaction: transaction, peerId: peerId)
+        }
+        let invalidated: (Transaction) -> Bool = { transaction in
+            return syncCoreHistoryStaleInvalidated(transaction: transaction, box: box, channelGaps: gaps.with { $0[peerId] } ?? 0)
+        }
+        let provedGuard: ProvedFillGuard? = writes == .lean ? ProvedFillGuard(gapMoved: gapMoved, invalidated: invalidated, knownTopId: box.knownTopId, reconciles: box.reconciles, candidates: box.candidates, batch: box.batch, decided: { decision in
+            switch decision {
+            case .raced:
+                let _ = guarded.swap(true)
+            case .guarded:
+                let _ = leanGuarded.swap(true)
+            case .stale:
+                let _ = staleWrite.swap(true)
+            case .applied:
+                break
+            }
+        }) : nil
         let pendingReferences = host.historyPendingReferences
         let openPeers = host.refsOpenPeers
         let skeletons = host.refsSkeletons
         let signal = postbox.transaction { transaction -> Signal<FetchMessageHistoryHoleResult?, NoError> in
-            let store = historyFillStore(transaction: transaction, postbox: postbox, source: box.source, accountPeerId: accountPeerId, peer: box.peer, peerInput: box.peerInput, namespace: box.namespace, space: box.viewEntry.space, answer: box.answer, filledRange: box.filledRange, closedRange: closedRange, closedStrictFilledIndices: closedStrictFilledIndices, reconciliation: reconciliation, sentAt: box.sentAt, answeredAt: box.answeredAt, newestAtSend: box.newestAtSend, pendingReferences: pendingReferences, writeGuard: { transaction in
-                if syncCoreHistoryGapEpoch(peerId: peerId, resets: resets, gaps: gaps) != box.gapEpoch || transaction.holeAdded(peerId: peerId, namespace: box.namespace, intersecting: closedRange, since: box.holeSequence) {
-                    if syncCoreHistoryStaleCommitAllowed(transaction: transaction, box: box, closedRange: closedRange, channelGaps: gaps.with { $0[peerId] } ?? 0) {
-                        let _ = staleWrite.swap(true)
-                        return true
-                    }
+            let store = historyFillStore(transaction: transaction, postbox: postbox, source: box.source, accountPeerId: accountPeerId, peer: box.peer, peerInput: box.peerInput, namespace: box.namespace, space: box.viewEntry.space, answer: box.answer, filledRange: box.filledRange, closedRange: closedRange, closedStrictFilledIndices: closedStrictFilledIndices, reconciliation: reconciliation, sentAt: box.sentAt, answeredAt: box.answeredAt, newestAtSend: box.newestAtSend, pendingReferences: pendingReferences, writeGuard: provedGuard != nil ? nil : { transaction in
+                let moved = gapMoved(transaction)
+                let decision = syncCoreHistoryGapDecision(gapMoved: moved, staleAllowed: moved && syncCoreHistoryStaleCommitAllowed(transaction: transaction, box: box, closedRange: closedRange, channelGaps: gaps.with { $0[peerId] } ?? 0))
+                switch decision {
+                case .stale:
+                    let _ = staleWrite.swap(true)
+                case .raced:
                     let _ = guarded.swap(true)
-                    return false
+                case .guarded, .applied:
+                    break
                 }
-                return true
-            }, registerReferences: SyncCoreHost.storesFirst ? { transaction, messages in
+                if writes == .checked, case let .direct(_, threadId) = box.peerInput, box.namespace == Namespaces.Message.Cloud {
+                    // The proved write's decision on the same facts (`writeFill`): the guards above have passed, so it
+                    // differs only in the gap's branch.
+                    let read = provedFillGuardRead(gapMoved: moved, invalidated: invalidated(transaction), filledRange: box.filledRange, reconciles: box.reconciles, candidates: box.candidates, batch: box.batch, confirmed: box.confirmation != nil, answerIds: box.answer.ids, knownTopId: box.knownTopId, sp: provedHistoryWriteSpace(threadId: threadId, space: box.viewEntry.space), newestAtSend: box.newestAtSend)
+                    let proved = provedFillDecision(syncCoreWritesFillCommit(r: read, lo: UInt64(max(0, closedRange.lowerBound)), hi: UInt64(max(0, closedRange.upperBound))))
+                    if proved != decision {
+                        Logger.shared.log("State", "SyncCoreHost: history fill \(describe): the proved write decides \(proved), the Swift guard \(decision)")
+                        assertionFailure("history fill \(describe): the proved write decides \(proved), the Swift guard \(decision)")
+                    }
+                }
+                return decision != .raced
+            }, provedGuard: provedGuard, registerReferences: SyncCoreHost.storesFirst ? { transaction, messages in
                 syncCoreRegisterReferences(transaction: transaction, messages: messages, openPeers: openPeers, skeletons: skeletons)
             } : nil)
             return store(box.confirmation)
@@ -470,8 +507,11 @@ extension AccountStateManager.Impl {
         host.historyInFlight(token).set(signal.start(next: { [weak host] result in
             queue.async {
                 let committed: SyncCoreHistoryCommitResult
-                if guarded.with({ $0 }) {
-                    Logger.shared.log("State", "SyncCoreHost: history fill \(describe): a gap was written since it was sent; writing nothing, asked again after the backoff")
+                if leanGuarded.with({ $0 }) {
+                    Logger.shared.log("State", "SyncCoreHost: history fill \(describe): the proved write's guard refused it; writing nothing")
+                    committed = .guarded
+                } else if guarded.with({ $0 }) {
+                    Logger.shared.log("State", "SyncCoreHost: history fill \(describe): a gap was written, or another process moved the chat's feed, since it was sent; writing nothing, asked again after the backoff")
                     committed = .raced
                 } else if result == nil {
                     Logger.shared.log("State", "SyncCoreHost: history fill \(describe): the answer is too old to store")

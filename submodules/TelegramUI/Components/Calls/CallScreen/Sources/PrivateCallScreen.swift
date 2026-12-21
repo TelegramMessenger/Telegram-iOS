@@ -8,8 +8,9 @@ import ComponentFlow
 import SwiftSignalKit
 import UIKitRuntimeUtils
 import TelegramPresentationData
+import CallVideoFilter
 
-public final class PrivateCallScreen: OverlayMaskContainerView, AVPictureInPictureControllerDelegate, UIGestureRecognizerDelegate {
+public final class PrivateCallScreen: OverlayMaskContainerView, UIGestureRecognizerDelegate {
     public struct State: Equatable {
         public struct SignalInfo: Equatable {
             public var quality: Double
@@ -85,7 +86,7 @@ public final class PrivateCallScreen: OverlayMaskContainerView, AVPictureInPictu
         public var isRemoteBatteryLow: Bool
         public var isEnergySavingEnabled: Bool
         public var isConferencePossible: Bool
-        public var enableVideoSharpening: Bool
+        public var videoFilter: CallVideoFilterSettings
         
         public init(
             strings: PresentationStrings,
@@ -103,7 +104,7 @@ public final class PrivateCallScreen: OverlayMaskContainerView, AVPictureInPictu
             isRemoteBatteryLow: Bool,
             isEnergySavingEnabled: Bool,
             isConferencePossible: Bool,
-            enableVideoSharpening: Bool
+            videoFilter: CallVideoFilterSettings
         ) {
             self.strings = strings
             self.lifecycleState = lifecycleState
@@ -120,7 +121,7 @@ public final class PrivateCallScreen: OverlayMaskContainerView, AVPictureInPictu
             self.isRemoteBatteryLow = isRemoteBatteryLow
             self.isEnergySavingEnabled = isEnergySavingEnabled
             self.isConferencePossible = isConferencePossible
-            self.enableVideoSharpening = enableVideoSharpening
+            self.videoFilter = videoFilter
         }
         
         public static func ==(lhs: State, rhs: State) -> Bool {
@@ -169,7 +170,7 @@ public final class PrivateCallScreen: OverlayMaskContainerView, AVPictureInPictu
             if lhs.isConferencePossible != rhs.isConferencePossible {
                 return false
             }
-            if lhs.enableVideoSharpening != rhs.enableVideoSharpening {
+            if lhs.videoFilter != rhs.videoFilter {
                 return false
             }
             return true
@@ -225,6 +226,10 @@ public final class PrivateCallScreen: OverlayMaskContainerView, AVPictureInPictu
     private let overlayContentsVideoContainerBackgroundView: RoundedCornersView
     
     private var videoContainerViews: [VideoContainerView] = []
+    /// What the filter does to the other party's video, for the debug overlay.
+    public var remoteVideoDebugLine: String? {
+        return self.videoContainerViews.first(where: { $0.isRemoteVideo })?.videoDebugLine
+    }
     
     private var activeRemoteVideoSource: VideoSource?
     private var waitingForFirstRemoteVideoFrameDisposable: Disposable?
@@ -245,8 +250,28 @@ public final class PrivateCallScreen: OverlayMaskContainerView, AVPictureInPictu
     private var swapLocalAndRemoteVideo: Bool = false
     private var pinchRecognizer: UIPinchGestureRecognizer?
     private weak var zoomingVideoContainerView: VideoContainerView?
-    public private(set) var isPictureInPictureRequested: Bool = false
-    private var isPictureInPictureActive: Bool = false
+    /// The call's Picture in Picture window is open (`CallPictureInPictureCoordinator`): the screen's videos are
+    /// hidden while it is, and the controls come back when it closes.
+    public var isPictureInPictureActive: Bool = false {
+        didSet {
+            if self.isPictureInPictureActive == oldValue || self.isUpdating {
+                return
+            }
+            if self.isPictureInPictureActive {
+                self.update(transition: .easeInOut(duration: 0.2))
+            } else {
+                let wereControlsHidden = self.areControlsHidden
+                self.areControlsHidden = true
+                self.displayEmojiTooltip = false
+                self.update(transition: .immediate)
+                
+                if !wereControlsHidden {
+                    self.areControlsHidden = false
+                    self.update(transition: .spring(duration: 0.4))
+                }
+            }
+        }
+    }
     
     private var hideEmojiTooltipTimer: Foundation.Timer?
     private var hideControlsTimer: Foundation.Timer?
@@ -271,13 +296,7 @@ public final class PrivateCallScreen: OverlayMaskContainerView, AVPictureInPictu
     public var endCallAction: (() -> Void)?
     public var backAction: (() -> Void)?
     public var closeAction: (() -> Void)?
-    public var restoreUIForPictureInPicture: ((@escaping (Bool) -> Void) -> Void)?
     public var conferenceAddParticipant: (() -> Void)?
-    
-    private let pipView: PrivateCallPictureInPictureView
-    private var pipContentSource: AnyObject?
-    private var pipVideoCallViewController: UIViewController?
-    private var pipController: AVPictureInPictureController?
     
     public override init(frame: CGRect) {
         self.overlayContentsView = UIView()
@@ -302,8 +321,6 @@ public final class PrivateCallScreen: OverlayMaskContainerView, AVPictureInPictu
         self.statusView = StatusView()
         
         self.backButtonView = BackButtonView(frame: CGRect())
-        
-        self.pipView = PrivateCallPictureInPictureView(frame: CGRect(origin: CGPoint(), size: CGSize()))
         
         super.init(frame: frame)
         
@@ -375,16 +392,6 @@ public final class PrivateCallScreen: OverlayMaskContainerView, AVPictureInPictu
             self.closeAction?()
         }
         
-        if #available(iOS 16.0, *) {
-            let pipVideoCallViewController = PrivateCallPictureInPictureController()
-            pipVideoCallViewController.pipView = self.pipView
-            pipVideoCallViewController.view.addSubview(self.pipView)
-            self.pipView.frame = pipVideoCallViewController.view.bounds
-            self.pipView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-            self.pipView.translatesAutoresizingMaskIntoConstraints = true
-            self.pipVideoCallViewController = pipVideoCallViewController
-        }
-        
         if let blurFilter = makeBlurFilter() {
             blurFilter.setValue(10.0 as NSNumber, forKey: "inputRadius")
             self.overlayContentsView.layer.filters = [blurFilter]
@@ -412,47 +419,6 @@ public final class PrivateCallScreen: OverlayMaskContainerView, AVPictureInPictu
         }
         
         return result
-    }
-    
-    public func pictureInPictureControllerWillStartPictureInPicture(_ pictureInPictureController: AVPictureInPictureController) {
-        self.isPictureInPictureActive = true
-        self.isPictureInPictureRequested = true
-        if !self.isUpdating {
-            self.update(transition: .easeInOut(duration: 0.2))
-        }
-    }
-    
-    public func pictureInPictureControllerWillStopPictureInPicture(_ pictureInPictureController: AVPictureInPictureController) {
-        self.isPictureInPictureRequested = false
-    }
-    
-    public func pictureInPictureControllerDidStopPictureInPicture(_ pictureInPictureController: AVPictureInPictureController) {
-        self.isPictureInPictureActive = false
-        self.isPictureInPictureRequested = false
-        if !self.isUpdating {
-            let wereControlsHidden = self.areControlsHidden
-            self.areControlsHidden = true
-            self.displayEmojiTooltip = false
-            self.update(transition: .immediate)
-            
-            if !wereControlsHidden {
-                self.areControlsHidden = false
-                self.update(transition: .spring(duration: 0.4))
-            }
-        }
-    }
-    
-    public func pictureInPictureController(_ pictureInPictureController: AVPictureInPictureController, restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completionHandler: @escaping (Bool) -> Void) {
-        self.isPictureInPictureRequested = false
-        if self.activeLocalVideoSource != nil || self.activeRemoteVideoSource != nil {
-            if let restoreUIForPictureInPicture = self.restoreUIForPictureInPicture {
-                restoreUIForPictureInPicture(completionHandler)
-            } else {
-                completionHandler(false)
-            }
-        } else {
-            completionHandler(false)
-        }
     }
     
     public func addIncomingAudioLevel(value: Float) {
@@ -589,21 +555,6 @@ public final class PrivateCallScreen: OverlayMaskContainerView, AVPictureInPictu
             self.zoomingVideoContainerView = nil
         default:
             break
-        }
-    }
-    
-    public func beginPictureInPictureIfPossible() {
-        if let pipController = self.pipController, (self.activeLocalVideoSource != nil || self.activeRemoteVideoSource != nil) {
-            pipController.startPictureInPicture()
-        }
-    }
-    
-    public func restoreFromPictureInPictureIfPossible() -> Bool {
-        if let pipController = self.pipController, pipController.isPictureInPictureActive {
-            pipController.stopPictureInPicture()
-            return !self.isPictureInPictureRequested
-        } else {
-            return true
         }
     }
     
@@ -844,41 +795,6 @@ public final class PrivateCallScreen: OverlayMaskContainerView, AVPictureInPictu
                     self.update(transition: .spring(duration: 0.4))
                 }
             })
-        }
-        
-        if #available(iOS 16.0, *) {
-            if havePrimaryVideo, let pipVideoCallViewController = self.pipVideoCallViewController as? AVPictureInPictureVideoCallViewController {
-                if self.pipController == nil {
-                    let pipContentSource = AVPictureInPictureController.ContentSource(activeVideoCallSourceView: self, contentViewController: pipVideoCallViewController)
-                    let pipController = AVPictureInPictureController(contentSource: pipContentSource)
-                    self.pipController = pipController
-                    pipController.canStartPictureInPictureAutomaticallyFromInline = true
-                    pipController.delegate = self
-                }
-            } else if let pipController = self.pipController {
-                self.pipController = nil
-                
-                if pipController.isPictureInPictureActive {
-                    pipController.stopPictureInPicture()
-                }
-                
-                if self.isPictureInPictureActive {
-                    self.isPictureInPictureActive = false
-                }
-            }
-        }
-        
-        self.pipView.isRenderingEnabled = self.isPictureInPictureActive
-        self.pipView.video = self.activeRemoteVideoSource ?? self.activeLocalVideoSource
-        if let pipVideoCallViewController = self.pipVideoCallViewController {
-            if let video = self.pipView.video, let currentOutput = video.currentOutput {
-                var rotatedResolution = currentOutput.resolution
-                let resolvedRotationAngle = currentOutput.rotationAngle
-                if resolvedRotationAngle == Float.pi * 0.5 || resolvedRotationAngle == Float.pi * 3.0 / 2.0 {
-                    rotatedResolution = CGSize(width: rotatedResolution.height, height: rotatedResolution.width)
-                }
-                pipVideoCallViewController.preferredContentSize = rotatedResolution
-            }
         }
         
         let currentAreControlsHidden = havePrimaryVideo && self.areControlsHidden
@@ -1189,7 +1105,7 @@ public final class PrivateCallScreen: OverlayMaskContainerView, AVPictureInPictu
                 videoContainerView = current
             } else {
                 animateIn = true
-                videoContainerView = VideoContainerView(key: videoContainerKey, enableSharpening: params.state.enableVideoSharpening)
+                videoContainerView = VideoContainerView(key: videoContainerKey)
                 switch videoContainerKey {
                 case .foreground:
                     self.overlayContentsView.layer.addSublayer(videoContainerView.blurredContainerLayer)
@@ -1222,6 +1138,9 @@ public final class PrivateCallScreen: OverlayMaskContainerView, AVPictureInPictu
             if videoContainerView.video !== videoSource {
                 videoContainerView.video = videoSource
             }
+            videoContainerView.videoFilter = params.state.videoFilter
+            videoContainerView.isRemoteVideo = videoSource === self.activeRemoteVideoSource
+            videoContainerView.isPictureInPictureActive = self.isPictureInPictureActive
             let isVideoPaused = videoSource === self.activeRemoteVideoSource && params.state.isRemoteVideoPaused
             
             let videoContainerFrame = i == 0 ? expandedVideoFrame : screenVideoFrame

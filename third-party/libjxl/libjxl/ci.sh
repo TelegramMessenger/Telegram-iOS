@@ -5,7 +5,7 @@
 # license that can be found in the LICENSE file.
 
 # Continuous integration helper module. This module is meant to be called from
-# the .gitlab-ci.yml file during the continuous integration build, as well as
+# the CI configuration during the continuous integration build, as well as
 # from the command line for developers.
 
 set -eu
@@ -231,17 +231,7 @@ merge_request_commits() {
     MR_HEAD_SHA=$(git -C "${MYDIR}" rev-parse -q "${CI_BUILD_REF:-HEAD}")
   fi
 
-  if [[ -n "${CI_MERGE_REQUEST_IID:-}" ]]; then
-    # Merge request pipeline in CI. In this case the upstream is called "origin"
-    # but it refers to the forked project that's the source of the merge
-    # request. We need to get the target of the merge request, for which we need
-    # to query that repository using our CI_JOB_TOKEN.
-    echo "machine gitlab.com login gitlab-ci-token password ${CI_JOB_TOKEN}" \
-      >> "${HOME}/.netrc"
-    git -C "${MYDIR}" fetch "${CI_MERGE_REQUEST_PROJECT_URL}" \
-      "${CI_MERGE_REQUEST_TARGET_BRANCH_NAME}"
-    MR_ANCESTOR_SHA=$(git -C "${MYDIR}" rev-parse -q FETCH_HEAD)
-  elif [[ -n "${GITHUB_BASE_REF:-}" ]]; then
+  if [[ -n "${GITHUB_BASE_REF:-}" ]]; then
     # Pull request workflow in GitHub Actions. GitHub checkout action uses
     # "origin" as the remote for the git checkout.
     git -C "${MYDIR}" fetch -q origin "${GITHUB_BASE_REF}"
@@ -275,7 +265,7 @@ load_mr_vars_from_commit() {
     local mr_iid=$(git rev-list --format=%B --max-count=1 HEAD |
       grep -F "${CI_PROJECT_URL}" | grep -F "/merge_requests" | head -n 1)
     # mr_iid contains a string like this if it matched:
-    #  Part-of: <https://gitlab.com/wg1/jpeg-xlm/merge_requests/123456>
+    #  Part-of: <https://example.org/project/merge_requests/123456>
     if [[ -n "${mr_iid}" ]]; then
       mr_iid=$(echo "${mr_iid}" |
         sed -E 's,^.*merge_requests/([0-9]+)>.*$,\1,')

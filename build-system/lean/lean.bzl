@@ -60,7 +60,10 @@ def _compile(ctx, emit_c, allowed_imports, stdlib_modules = None, extra_inputs =
     modules = []
     own_oleans = []
     c_files = []
-    for src in ctx.files.srcs:
+    # Every module's name, so each compile can refuse an import of a module listed after it: it would build only on an
+    # older build's .olean left in the output tree (lean_build.py's `later_imports`).
+    all_modules = [_module_path(src, root).replace("/", ".") for src in ctx.files.srcs]
+    for index, src in enumerate(ctx.files.srcs):
         module_path = _module_path(src, root)
         # A generated source (the bindings' module) lives under the output tree: lean's --root must be there too.
         lean_root = src.root.path + "/" + root if src.root.path else root
@@ -85,6 +88,8 @@ def _compile(ctx, emit_c, allowed_imports, stdlib_modules = None, extra_inputs =
             arguments += ["--c", c_file.path]
         if allowed_imports:
             arguments += ["--allowed-imports", ",".join(allowed_imports)]
+        if index + 1 < len(all_modules):
+            arguments += ["--later-modules", ",".join(all_modules[index + 1:])]
         if emit_c and stdlib_modules:
             arguments += ["--stdlib-modules", stdlib_modules.path]
         ctx.actions.run_shell(
@@ -120,7 +125,7 @@ def _lean_library_impl(ctx):
 
 lean_library = rule(
     doc = "Lean modules compiled to .olean and C, one action per module, in `srcs` order (a module may import " +
-          "the ones before it and `deps`).",
+          "the ones before it and `deps`; an import of one listed after it fails its compile).",
     implementation = _lean_library_impl,
     attrs = dict({
         "srcs": attr.label_list(allow_files = [".lean"], mandatory = True),

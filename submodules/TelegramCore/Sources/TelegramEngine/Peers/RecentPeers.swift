@@ -190,7 +190,8 @@ private func storeRecentlyUsedInlineBots(postbox: Postbox, accountPeerId: PeerId
     return postbox.transaction { transaction -> Void in
         updatePeers(transaction: transaction, accountPeerId: accountPeerId, peers: parsedPeers)
         
-        let sortedPeersWithRating = peersWithRating.sorted(by: { $0.1 > $1.1 })
+        var seenPeerIds = Set<PeerId>()
+        let sortedPeersWithRating = peersWithRating.sorted(by: { $0.1 > $1.1 }).filter { seenPeerIds.insert($0.0).inserted }
         
         transaction.replaceOrderedItemListItems(collectionId: Namespaces.OrderedItemList.CloudRecentInlineBots, items: sortedPeersWithRating.compactMap { (peerId, rating) in
             if let entry = CodableEntry(RecentPeerItem(rating: rating)) {

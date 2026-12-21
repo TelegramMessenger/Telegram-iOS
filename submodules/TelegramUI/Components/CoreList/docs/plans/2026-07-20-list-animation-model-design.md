@@ -333,7 +333,7 @@ The off-screen height-rebind follow-up added real controller/list coverage for c
 targets, same-pass reentry, stale height completions, reset cleanup, height-only autonomous reaping, and exact
 same-target CA no-op behavior. A deterministic install seam directly proves stale CA `PendingCompletion`
 callbacks cannot clear a rebound replacement generation or its installed height key. The final focused
-model/compiler/list checkpoint passed 85/85, and the retained full K2 suite passed 287/287 with zero failures.
+model/compiler/list checkpoint passed 85/85, and the retained full Simulator B suite passed 287/287 with zero failures.
 Final read-only re-review found no Critical, Important, or Minor issues.
 
 ## 2026-07-23 seeded mixed-pass stress coverage

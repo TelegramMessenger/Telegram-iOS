@@ -26,21 +26,23 @@ final class ProfileV2KillswitchTests: XCTestCase {
         }))
     }
 
-    /// Profile v2 is off by default (the user, 2026-11-17): Debug Settings ▸ "Profile v2" turns it on, and the server's
-    /// killswitch still switches it off.
-    func test_v2OnlyWithTheDebugFlag() {
-        XCTAssertFalse(ProfileV2Killswitch.opensProfileV2(debugFlag: false, botHasProfileWidget: false, appConfigurationValue: { _ in nil }))
-        XCTAssertTrue(ProfileV2Killswitch.opensProfileV2(debugFlag: true, botHasProfileWidget: false, appConfigurationValue: { _ in nil }))
-        XCTAssertFalse(ProfileV2Killswitch.opensProfileV2(debugFlag: true, botHasProfileWidget: false, appConfigurationValue: { key in
-            return key == "ios_killswitch_disable_profile_v2" ? true : nil
-        }))
+    /// Profile v2 is the default (the user, 2026-12-09): Debug Settings ▸ "Profile: legacy screen" keeps today's screen
+    /// on one device, and the server's killswitch on every one.
+    func test_v2ByDefault() {
+        XCTAssertTrue(ProfileV2Killswitch.opensProfileV2(debugOptOut: false, botHasProfileWidget: false, appConfigurationValue: { _ in nil }))
+        XCTAssertFalse(ProfileV2Killswitch.opensProfileV2(debugOptOut: true, botHasProfileWidget: false, appConfigurationValue: { _ in nil }))
+        for value: Any in [true, false] {
+            XCTAssertFalse(ProfileV2Killswitch.opensProfileV2(debugOptOut: false, botHasProfileWidget: false, appConfigurationValue: { key in
+                return key == "ios_killswitch_disable_profile_v2" ? value : nil
+            }), "\(value)")
+        }
     }
 
-    /// A bot whose profile is its widget opens on v2 with the flag off: the widget page lives there (the user,
-    /// 2026-11-18). The killswitch still switches it off.
+    /// A bot whose profile is its widget opens on v2 on a device that keeps today's screen: the widget page lives there
+    /// (the user, 2026-11-18). The killswitch still switches it off.
     func test_aBotsWidgetPageOpensOnV2() {
-        XCTAssertTrue(ProfileV2Killswitch.opensProfileV2(debugFlag: false, botHasProfileWidget: true, appConfigurationValue: { _ in nil }))
-        XCTAssertFalse(ProfileV2Killswitch.opensProfileV2(debugFlag: false, botHasProfileWidget: true, appConfigurationValue: { key in
+        XCTAssertTrue(ProfileV2Killswitch.opensProfileV2(debugOptOut: true, botHasProfileWidget: true, appConfigurationValue: { _ in nil }))
+        XCTAssertFalse(ProfileV2Killswitch.opensProfileV2(debugOptOut: true, botHasProfileWidget: true, appConfigurationValue: { key in
             return key == "ios_killswitch_disable_profile_v2" ? true : nil
         }))
     }

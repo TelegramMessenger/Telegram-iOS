@@ -16,9 +16,11 @@ func rustEngineLog(_ text: @autoclosure () -> String) {
     }
 }
 
-func rustEngineImportantLog(_ text: String) {
+/// `short`, when given, replaces `text` in the short log: as MtProtoKit's, it names a request without its arguments
+/// (`shortMetadata`), while the full log has them (`metadata`).
+func rustEngineImportantLog(_ text: String, short: String? = nil) {
     Logger.shared.log(rustEngineLogTag, text)
-    Logger.shared.shortLog(rustEngineLogTag, text)
+    Logger.shared.shortLog(rustEngineLogTag, short ?? text)
 }
 
 final class RustEngineLock {

@@ -216,7 +216,7 @@ extension RichTextEngineEditorView {
                 while index < currentRoles.count, currentRoles[index].containerID == table.id { index += 1 }
             }
             // A table in the ROLES with no grid draws NOTHING — no chrome, no cells, no word about
-            // it. That silence is what made the K3 "the table is not inserted" report take a whole
+            // it. That silence is what made the Simulator C "the table is not inserted" report take a whole
             // session to localise: the document was right every time and the screen was empty. It is
             // a programming error, not a state to tolerate, so say so.
             guard let grid = tableGrids[table.id], let frame = tableFrame(forTableAt: index) else {
@@ -241,7 +241,7 @@ extension RichTextEngineEditorView {
                 // number is computed rather than derived again here. It used to recompute
                 // `tableGapAbove` for itself, which was the same value until adjacent tables gained a
                 // run offset — and then the cells moved and the grid did not, so a table drew on top
-                // of the one above it while its text sat correctly below (device, K3 2026-09-08).
+                // of the one above it while its text sat correctly below (device, Simulator C 2026-09-08).
                 // Two places deriving one number is what this comment used to promise against.
                 // NO fallback. A missing offset means the table was not placed, and guessing a
                 // plausible number is what let a grid draw in the wrong place while looking

@@ -593,8 +593,8 @@ theorem linv_step {w w' : World} (L : LInv w) (B : LInbox w) (hsl : 0 < w.limits
     obtain ⟨x, hx, rfl⟩ := h
     by_cases hst : w.store.state.isSome = true
     · rw [if_pos hst] at inv' ⊢
-      let S : Store := { w.store.resetTo x.2.2 x.2.1 with
-        channels := w.store.channels.resetDialogs (((w.chan.resetDialogs.find? (·.1 == x.1)).map (·.2)).getD []) }
+      let S : Store := { w.store.accountResetWrite x.2.2 x.2.1 with
+        channels := w.store.channels.resetDialogs w.server (((w.chan.resetDialogs.find? (·.1 == x.1)).map (·.2)).getD []) }
       have key : ∀ v, (∃ cw, v = commitResetW w i x S cw) → Inv v → LInv v ∧ LInbox v := by
         rintro v ⟨cw, rfl⟩ inv''
         exact ⟨linv_commitReset (S := S) L hx rfl hst cw inv'', linbox_commitReset (S := S) L B hx rfl cw⟩
@@ -609,7 +609,7 @@ theorem linv_step {w w' : World} (L : LInv w) (B : LInbox w) (hsl : 0 < w.limits
     · rw [if_pos hc] at inv' ⊢
       have hn : w.store.state = none := Option.isNone_iff_eq_none.mp hc
       let S : Store := { w.store.firstLaunchTo x.2.2 x.2.1 with
-        channels := w.store.channels.resetDialogs (((w.chan.resetDialogs.find? (·.1 == x.1)).map (·.2)).getD []) }
+        channels := w.store.channels.resetDialogs w.server (((w.chan.resetDialogs.find? (·.1 == x.1)).map (·.2)).getD []) }
       have key : ∀ v, (∃ cw, v = commitFirstW w i x S cw) → Inv v → LInv v ∧ LInbox v := by
         rintro v ⟨cw, rfl⟩ inv''
         refine ⟨linv_commitFirstLaunch (S := S) L hx hn rfl rfl cw inv'', linbox_commitFirstW (S := S) L B hx (fun _ => ?_) cw⟩

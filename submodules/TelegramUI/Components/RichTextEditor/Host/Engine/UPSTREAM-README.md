@@ -17,8 +17,8 @@ This repository was built and verified with:
 
 - Xcode 26.5 (`17F42`).
 - The iOS 26.5 (`23F73`) simulator runtime and SDK 26.5.
-- The pinned iPhone 17 Pro K3 simulator with UUID
-  `FA6F7462-AA97-42FE-9E57-8DA0593CE756`.
+- The pinned iPhone 17 Pro simulator with UUID
+  `00000000-0000-4000-8000-000000000011`.
 - An iOS 26.0 deployment target.
 - XcodeGen available as `xcodegen` (the development machine uses `/opt/homebrew/bin/xcodegen`).
 
@@ -196,7 +196,7 @@ explicit runtime reason only when that checker is unavailable.
 ## Layered text-input verification
 
 Text-input verification is split by what it can prove. All three commands use
-the pinned K3 simulator and a repository-wide lock. Simulator parallel testing
+the pinned Simulator C and a repository-wide lock. Simulator parallel testing
 must remain disabled; do not overlap XCTest runs.
 
 The routine `test-fast` gate runs the 54 versioned semantic scenarios through
@@ -204,7 +204,7 @@ fresh stock and custom hosts in both orders:
 
 ```sh
 Scripts/run-text-input-fast.sh \
-  --udid FA6F7462-AA97-42FE-9E57-8DA0593CE756 \
+  --udid 00000000-0000-4000-8000-000000000011 \
   --output .text-input-fast
 ```
 
@@ -220,7 +220,7 @@ The representative `test-keyboard-sentinel` gate uses real system keyboards:
 
 ```sh
 Scripts/run-text-input-keyboard-sentinels.sh \
-  --udid FA6F7462-AA97-42FE-9E57-8DA0593CE756 \
+  --udid 00000000-0000-4000-8000-000000000011 \
   --output .text-input-keyboard-sentinels
 ```
 
@@ -264,11 +264,11 @@ with:
 
 ```sh
 Scripts/run-text-input-fast.sh \
-  --udid FA6F7462-AA97-42FE-9E57-8DA0593CE756 \
+  --udid 00000000-0000-4000-8000-000000000011 \
   --output .text-input-fast
 
 Scripts/run-text-input-keyboard-sentinels.sh \
-  --udid FA6F7462-AA97-42FE-9E57-8DA0593CE756 \
+  --udid 00000000-0000-4000-8000-000000000011 \
   --output .text-input-keyboard-sentinels
 ```
 
@@ -281,7 +281,7 @@ independently isolated complete matrix:
 
 ```sh
 Scripts/run-text-input-ios26-certification.sh \
-  --udid FA6F7462-AA97-42FE-9E57-8DA0593CE756 \
+  --udid 00000000-0000-4000-8000-000000000011 \
   --output .text-input-ios26-certification
 ```
 
@@ -324,7 +324,7 @@ Run the complete clean test suite on the pinned simulator:
 ```sh
 rm -rf .derivedData-final
 xcodebuild clean test -parallel-testing-enabled NO -project InputDec.xcodeproj -scheme InputDec \
-  -destination 'platform=iOS Simulator,id=FA6F7462-AA97-42FE-9E57-8DA0593CE756' \
+  -destination 'platform=iOS Simulator,id=00000000-0000-4000-8000-000000000011' \
   -derivedDataPath .derivedData-final
 ```
 
@@ -333,16 +333,16 @@ Build independently against SDK 26.5:
 ```sh
 xcodebuild build -project InputDec.xcodeproj -scheme InputDec \
   -sdk iphonesimulator26.5 \
-  -destination 'platform=iOS Simulator,id=FA6F7462-AA97-42FE-9E57-8DA0593CE756' \
+  -destination 'platform=iOS Simulator,id=00000000-0000-4000-8000-000000000011' \
   -derivedDataPath .derivedData-final
 ```
 
 Install and launch the built app:
 
 ```sh
-xcrun simctl install FA6F7462-AA97-42FE-9E57-8DA0593CE756 \
+xcrun simctl install 00000000-0000-4000-8000-000000000011 \
   .derivedData-final/Build/Products/Debug-iphonesimulator/InputDec.app
-xcrun simctl launch FA6F7462-AA97-42FE-9E57-8DA0593CE756 com.inputdec.demo
+xcrun simctl launch 00000000-0000-4000-8000-000000000011 com.inputdec.demo
 ```
 
 The app is storyboard-free and opens directly into the demo editor when compatibility checks pass.
@@ -355,7 +355,7 @@ viewport stability:
 
 ```sh
 xcodebuild test -parallel-testing-enabled NO -project InputDec.xcodeproj -scheme InputDec \
-  -destination 'platform=iOS Simulator,id=FA6F7462-AA97-42FE-9E57-8DA0593CE756' \
+  -destination 'platform=iOS Simulator,id=00000000-0000-4000-8000-000000000011' \
   -derivedDataPath .derivedData-ui \
   -only-testing:InputDecUITests/IDTextLayoutCanvasUITests
 ```
@@ -364,7 +364,7 @@ For manual inspection, install the app and launch one of `caret`, `selection`, `
 `attachment`:
 
 ```sh
-xcrun simctl launch FA6F7462-AA97-42FE-9E57-8DA0593CE756 \
+xcrun simctl launch 00000000-0000-4000-8000-000000000011 \
   com.inputdec.demo --id-ui-scenario spelling
 ```
 
@@ -378,7 +378,7 @@ backward-delete merging, caret autoscroll, and spelling. Launch it with:
 
 ```sh
 xcodebuild test -parallel-testing-enabled NO -project InputDec.xcodeproj -scheme InputDec \
-  -destination 'platform=iOS Simulator,id=FA6F7462-AA97-42FE-9E57-8DA0593CE756' \
+  -destination 'platform=iOS Simulator,id=00000000-0000-4000-8000-000000000011' \
   -derivedDataPath .derivedData-ui \
   -only-testing:InputDecUITests/IDBlockTextViewUITests
 ```
@@ -386,7 +386,7 @@ xcodebuild test -parallel-testing-enabled NO -project InputDec.xcodeproj -scheme
 Each launch uses one of `caret`, `selection`, `boundary`, or `spelling`:
 
 ```sh
-xcrun simctl launch FA6F7462-AA97-42FE-9E57-8DA0593CE756 \
+xcrun simctl launch 00000000-0000-4000-8000-000000000011 \
   com.inputdec.demo --id-block-ui-scenario boundary
 ```
 
@@ -479,14 +479,14 @@ the current source defines 499 unit/integration tests under `Tests/` and 117 UI 
 scenarios. Simulator tests must run with `-parallel-testing-enabled NO`; parallel execution is
 unsupported by this harness and does not count as verification evidence.
 
-Native spelling-marker verification uses a persistent English-US profile on the pinned K3
+Native spelling-marker verification uses a persistent English-US profile on the pinned Simulator C
 simulator. Install or restore it explicitly after running an IME suite:
 
 ```bash
 Scripts/with-inputdec-simulator-test-lock.sh \
-  --udid FA6F7462-AA97-42FE-9E57-8DA0593CE756 -- \
+  --udid 00000000-0000-4000-8000-000000000011 -- \
   Scripts/provision-english-us-keyboard.sh \
-    FA6F7462-AA97-42FE-9E57-8DA0593CE756 \
+    00000000-0000-4000-8000-000000000011 \
     <fresh-evidence-directory> --verify
 ```
 
@@ -494,7 +494,7 @@ Ordinary spelling verification is read-only with respect to simulator keyboard s
 
 ```bash
 Scripts/run-verification-stabilization.sh \
-  --udid FA6F7462-AA97-42FE-9E57-8DA0593CE756 \
+  --udid 00000000-0000-4000-8000-000000000011 \
   --output <fresh-evidence-directory>
 ```
 

@@ -30,6 +30,8 @@ struct AudioSessionCategoryOptions: OptionSet, Equatable {
     static let mixWithOthers = AudioSessionCategoryOptions(rawValue: 1 << 0)
     static let allowBluetoothHFP = AudioSessionCategoryOptions(rawValue: 1 << 1)
     static let allowBluetoothA2DP = AudioSessionCategoryOptions(rawValue: 1 << 2)
+    /// `playAndRecord` only.
+    static let defaultToSpeaker = AudioSessionCategoryOptions(rawValue: 1 << 3)
 }
 
 struct AudioSessionConfiguration: Equatable {
@@ -87,7 +89,19 @@ func audioSessionCategory(for type: ManagedAudioSessionType, headphones: Bool, o
 }
 
 /// The options a holder asks for, given the category the session is going to have.
-private func audioSessionOptions(for type: ManagedAudioSessionType, category: AudioSessionCategory) -> AudioSessionCategoryOptions {
+///
+/// `respectsSystemRecordingInput` is Debug Settings ▸ "Recording: respect system microphone"
+/// (`ManagedAudioSessionImpl.respectsSystemRecordingInput`, passed in so the policy stays host-testable). With it on, a
+/// recording allows Bluetooth only as an A2DP output, never HFP: HFP offers a connected headset's hands-free microphone
+/// as an input, and voice and video messages lost the system-selected USB microphone to AirPods that way (#307). A
+/// Bluetooth headset's own microphone is then never used for recording. `speaker: false` reaches the speaker through
+/// `.defaultToSpeaker` instead of the speaker port override, which `applyAudioSessionOutputMode` skips then: by #307's
+/// diagnosis (not yet checked on a device) the override also moves the input to the built-in microphone.
+private func audioSessionOptions(
+    for type: ManagedAudioSessionType,
+    category: AudioSessionCategory,
+    respectsSystemRecordingInput: Bool
+) -> AudioSessionCategoryOptions {
     var options: AudioSessionCategoryOptions = []
     switch type {
     case let .play(mixWithOthers):
@@ -104,10 +118,17 @@ private func audioSessionOptions(for type: ManagedAudioSessionType, category: Au
         options.insert(.allowBluetoothHFP)
         options.insert(.allowBluetoothA2DP)
         options.insert(.mixWithOthers)
-    case let .record(_, video, mixWithOthers):
-        options.insert(.allowBluetoothHFP)
-        if video {
+    case let .record(speaker, video, mixWithOthers):
+        if respectsSystemRecordingInput {
             options.insert(.allowBluetoothA2DP)
+            if !speaker {
+                options.insert(.defaultToSpeaker)
+            }
+        } else {
+            options.insert(.allowBluetoothHFP)
+            if video {
+                options.insert(.allowBluetoothA2DP)
+            }
         }
         if mixWithOthers {
             options.insert(.mixWithOthers)
@@ -129,13 +150,23 @@ private func audioSessionMode(for type: ManagedAudioSessionType) -> AudioSession
     }
 }
 
-/// The configuration `ManagedAudioSessionImpl` applies for one holder.
-func audioSessionConfiguration(for type: ManagedAudioSessionType, outputMode: AudioSessionOutputMode, headphones: Bool) -> AudioSessionConfiguration {
+/// The configuration `ManagedAudioSessionImpl` applies for one holder. `respectsSystemRecordingInput`: see
+/// `audioSessionOptions`.
+func audioSessionConfiguration(
+    for type: ManagedAudioSessionType,
+    outputMode: AudioSessionOutputMode,
+    headphones: Bool,
+    respectsSystemRecordingInput: Bool = false
+) -> AudioSessionConfiguration {
     let category = audioSessionCategory(for: type, headphones: headphones, outputMode: outputMode)
     return AudioSessionConfiguration(
         category: category,
         mode: audioSessionMode(for: type),
-        options: audioSessionOptions(for: type, category: category)
+        options: audioSessionOptions(
+            for: type,
+            category: category,
+            respectsSystemRecordingInput: respectsSystemRecordingInput
+        )
     )
 }
 
@@ -315,14 +346,27 @@ func audioSessionRouteOwner(_ types: [ManagedAudioSessionType]) -> Int? {
 ///   `videoRecording` mode for a video recorder; the union of everyone's options, restricted to what
 ///   the category accepts; mixable only if every holder mixes.
 ///
-/// For a single holder this is `audioSessionConfiguration(for:outputMode:headphones:)`.
-func mergedAudioSessionConfiguration(_ holders: [(type: ManagedAudioSessionType, outputMode: AudioSessionOutputMode)], headphones: Bool) -> AudioSessionConfiguration? {
+/// For a single holder this is `audioSessionConfiguration(for:outputMode:headphones:respectsSystemRecordingInput:)`.
+///
+/// `respectsSystemRecordingInput` (see `audioSessionOptions`) changes only a recorder's options, so it does not apply
+/// under a call (a voice message recorded during one joins the call's session, HFP included), and a recorder's
+/// `.defaultToSpeaker` is in the union next to a player too: the recorder owns the route then anyway.
+func mergedAudioSessionConfiguration(
+    _ holders: [(type: ManagedAudioSessionType, outputMode: AudioSessionOutputMode)],
+    headphones: Bool,
+    respectsSystemRecordingInput: Bool = false
+) -> AudioSessionConfiguration? {
     if holders.isEmpty {
         return nil
     }
     for holder in holders {
         if case .call = AudioSessionHolderClass(holder.type) {
-            return audioSessionConfiguration(for: holder.type, outputMode: holder.outputMode, headphones: headphones)
+            return audioSessionConfiguration(
+                for: holder.type,
+                outputMode: holder.outputMode,
+                headphones: headphones,
+                respectsSystemRecordingInput: respectsSystemRecordingInput
+            )
         }
     }
 
@@ -349,10 +393,14 @@ func mergedAudioSessionConfiguration(_ holders: [(type: ManagedAudioSessionType,
 
     var options: AudioSessionCategoryOptions = []
     for holder in holders {
-        options.formUnion(audioSessionOptions(for: holder.type, category: category))
+        options.formUnion(audioSessionOptions(
+            for: holder.type,
+            category: category,
+            respectsSystemRecordingInput: respectsSystemRecordingInput
+        ))
     }
     if category != .playAndRecord {
-        options.subtract([.allowBluetoothHFP, .allowBluetoothA2DP])
+        options.subtract([.allowBluetoothHFP, .allowBluetoothA2DP, .defaultToSpeaker])
     }
     if allMix {
         options.insert(.mixWithOthers)

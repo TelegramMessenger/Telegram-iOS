@@ -191,9 +191,9 @@ final class EngineDetailsGateTests: XCTestCase {
         XCTAssertEqual(strings(), ["Notes", ""])
     }
 
-    // MARK: the K3 pass, 2026-09-08
+    // MARK: the Simulator C pass, 2026-09-08
 
-    /// K3 #1. Tab is the title's other exit: a language line has none, but a title sits above a body
+    /// Simulator C #1. Tab is the title's other exit: a language line has none, but a title sits above a body
     /// the way a form field sits above the next, and Tab is what a user reaches for.
     func test_tabInTheTitleOfAnExpandedDetailsMovesIntoTheBody() {
         load([details("d", title: "T", [para("a", "one")])])
@@ -207,7 +207,7 @@ final class EngineDetailsGateTests: XCTestCase {
         XCTAssertEqual(editor.engineSelectedRange, NSRange(location: 2, length: 0), "at the body's start")
     }
 
-    /// K3 #2. A COLLAPSED details has no body on the engine's axis, and unfolding it is not what the
+    /// Simulator C #2. A COLLAPSED details has no body on the engine's axis, and unfolding it is not what the
     /// user asked for — they asked to leave. Both exits land on the block AFTER the details, at its
     /// own level, and mint one when there is none.
     func test_tabInTheTitleOfACollapsedDetailsGoesToTheBlockAfterIt() {
@@ -227,7 +227,7 @@ final class EngineDetailsGateTests: XCTestCase {
         XCTAssertEqual(editor.engineSelectedRange, NSRange(location: 2, length: 0))
     }
 
-    /// K3 #4. The paragraph after a details must stay outside it. Backspace anywhere in a FOLLOWING
+    /// Simulator C #4. The paragraph after a details must stay outside it. Backspace anywhere in a FOLLOWING
     /// paragraph was pulling the first one into the block.
     func test_backspaceInAParagraphAfterADetailsLeavesItOutsideTheBlock() {
         load([details("d", title: "T", [para("a", "one")]), para("x", "abc"), para("y", "def")])
@@ -244,14 +244,14 @@ final class EngineDetailsGateTests: XCTestCase {
                                              Cell(id: BlockID("\(id)c1"), blocks: [para("\(id)p1", "")])])]))
     }
 
-    /// K3 #4 is NOT reproduced by any of these, and they are kept as the boundary of what was
+    /// Simulator C #4 is NOT reproduced by any of these, and they are kept as the boundary of what was
     /// checked: a paragraph after a details stays outside it through BOTH doors, whether the details'
     /// body ends in a paragraph or in a table, and whether the Backspace is at the paragraph's start,
     /// mid-text, or in a later paragraph of the run.
     func test_aParagraphAfterADetailsStaysOutsideItThroughBothDoors() {
         for endsInATable in [false, true] {
             let body: [Block] = endsInATable ? [table("t")] : [para("a", "one")]
-            // `p1` is the FIRST paragraph after the block — the one the K3 report says moves in.
+            // `p1` is the FIRST paragraph after the block — the one the Simulator C report says moves in.
             load([details("d", title: "T", body), para("p1", "aaa"), para("p2", "bbb")])
             let before = roles()
             let p1 = editor.currentRoles.count - 2
@@ -340,7 +340,7 @@ final class EngineDetailsGateTests: XCTestCase {
         XCTAssertEqual(strings().suffix(3).joined(separator: "|"), "aaa|bbb|cc", "PROBE I strings: \(strings())")
     }
 
-    /// The shape the K3 report actually describes: a details holding a table, several paragraphs
+    /// The shape the Simulator C report actually describes: a details holding a table, several paragraphs
     /// after it, and a Backspace somewhere in them — with a LAYOUT pass in between, which is what a
     /// device does and a bare harness edit does not.
     func test_probeBackspaceAfterALayoutPassWithATableInTheDetails() {

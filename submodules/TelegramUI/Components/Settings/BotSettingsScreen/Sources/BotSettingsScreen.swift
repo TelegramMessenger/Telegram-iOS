@@ -3,8 +3,8 @@ import Display
 import SwiftSignalKit
 import TelegramCore
 import TelegramPresentationData
-import ItemListUI
 import AccountContext
+import FormScreen
 
 private final class BotSettingsArguments {
     let context: AccountContext
@@ -23,10 +23,10 @@ private enum BotSettingsSection: Int32 {
     case settings
 }
 
-private enum BotSettingsEntry: ItemListNodeEntry {
+private enum BotSettingsEntry: Comparable {
     case biometryAccess(value: Bool)
     
-    var section: ItemListSectionId {
+    var section: Int32 {
         switch self {
         case .biometryAccess:
             return BotSettingsSection.settings.rawValue
@@ -55,21 +55,17 @@ private enum BotSettingsEntry: ItemListNodeEntry {
         return lhs.stableId < rhs.stableId
     }
     
-    func item(presentationData: ItemListPresentationData, arguments: Any) -> ListViewItem {
-        let arguments = arguments as! BotSettingsArguments
+    func formElement(presentationData: PresentationData, arguments: BotSettingsArguments) -> FormElement {
         switch self {
         case let .biometryAccess(value):
-            return ItemListSwitchItem(
-                presentationData: presentationData,
-                systemStyle: .glass,
+            return .row(FormRow(id: AnyHashable(self.stableId), tag: nil, kind: .toggle(FormToggle(
                 title: presentationData.strings.Settings_BotSettings_Biometry,
-                value: value,
-                sectionId: self.section,
-                style: .blocks,
+                isOn: value,
+                isEnabled: true,
                 updated: { value in
                     arguments.updateBiometryAccess(value)
                 }
-            )
+            ))))
         }
     }
 }
@@ -130,18 +126,23 @@ public func botSettingsScreen(context: AccountContext, peerId: EnginePeer.Id) ->
         data
     )
     |> deliverOnMainQueue
-    |> map { presentationData, state, data -> (ItemListControllerState, (ItemListNodeState, Any)) in
+    |> map { presentationData, state, data -> FormScreenContent in
         let (peer, biometricsState) = data
         
-        let controllerState = ItemListControllerState(presentationData: ItemListPresentationData(presentationData), title: .text(peer?.compactDisplayTitle ?? ""), leftNavigationButton: nil, rightNavigationButton: nil, backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back), animateChanges: false)
-        let listState = ItemListNodeState(presentationData: ItemListPresentationData(presentationData), entries: botSettingsEntries(presentationData: presentationData, peer: peer, biometricsState: biometricsState), style: .blocks, animateChanges: true)
-        
-        return (controllerState, (listState, arguments))
+        let entries = botSettingsEntries(presentationData: presentationData, peer: peer, biometricsState: biometricsState)
+        return FormScreenContent(
+            presentationData: presentationData,
+            title: peer?.compactDisplayTitle ?? "",
+            backTitle: presentationData.strings.Common_Back,
+            rightButton: nil,
+            animateChanges: true,
+            sections: formSections(entries, section: { AnyHashable($0.section) }, element: { $0.formElement(presentationData: presentationData, arguments: arguments) })
+        )
     } |> afterDisposed {
         actionsDisposable.dispose()
     }
     
-    let controller = ItemListController(context: context, state: signal)
+    let controller = FormScreen(context: context, content: signal)
     
     pushControllerImpl = { [weak controller] c in
         (controller?.navigationController as? NavigationController)?.pushViewController(c)

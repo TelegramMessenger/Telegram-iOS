@@ -196,7 +196,7 @@ internal final class CollapsedQuotePreviewView: UIView {
 
     /// XCTest's door to the glyph's action. A `UITapGestureRecognizer` cannot be fired without a
     /// real touch, and driving one through `UIApplication` from a unit test would be testing the
-    /// harness rather than the editor. The UI-level check is the K3 pass's.
+    /// harness rather than the editor. The UI-level check is the Simulator C pass's.
     internal func simulateGlyphTapForTesting() { onExpand?() }
 
     /// Hide the glyphs, hide the hosted views, draw the dust — ONE pass with ONE answer.

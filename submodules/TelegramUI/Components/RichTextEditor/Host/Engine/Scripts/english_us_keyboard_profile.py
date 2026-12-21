@@ -9,7 +9,7 @@ import subprocess
 import sys
 
 
-PINNED_UDID = "FA6F7462-AA97-42FE-9E57-8DA0593CE756"
+PINNED_UDID = "00000000-0000-4000-8000-000000000011"
 EXPECTED_RUNTIME = {"osVersion": "26.5", "osBuild": "23F73"}
 EXPECTED_PROFILE = {
     "locale": "en_US",
@@ -25,7 +25,7 @@ class ProfileError(RuntimeError):
 
 def verification_plan(udid):
     if udid != PINNED_UDID:
-        raise ProfileError(f"refusing non-K3 simulator: {udid}")
+        raise ProfileError(f"refusing unconfigured simulator: {udid}")
     simctl = ["xcrun", "simctl"]
     return [
         simctl + ["getenv", udid, "SIMULATOR_RUNTIME_VERSION"],

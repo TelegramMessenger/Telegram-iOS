@@ -6,7 +6,7 @@ import RichTextEditorDifferentialHarness
 import RichTextEditorStockParitySupport
 @testable import RichTextEditorUIKit
 
-/// **Ported from `/Users/isaac/Documents/InputDec/Tests/IDBlockTouchSelectionParityTests.m`**
+/// **Ported from `InputDec/Tests/IDBlockTouchSelectionParityTests.m`**
 /// (444 lines, 6 tests). See `PROVENANCE.md` in this directory.
 ///
 /// Upstream stands its host `IDBlockTextView` beside a stock `UITextView` in one window, gives both

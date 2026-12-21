@@ -20,7 +20,7 @@ import ChatInputTextNode
 /// generally, Backspace at the start of any heading whose previous paragraph is EMPTY demotes it;
 /// with an empty previous line the natural result is to delete that line.
 ///
-/// **How it was seen.** K1, 2026-09-23, seventh roam, while sweeping the sixth wave's heading fix
+/// **How it was seen.** Simulator A, 2026-09-23, seventh roam, while sweeping the sixth wave's heading fix
 /// for side effects: headings from markdown paste, `insertText:@"\n"` and `deleteBackward` on the
 /// engine text view through lldb. Seen 2× (mid-document h2, document-start h2). Undo restores it.
 ///

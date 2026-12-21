@@ -81,7 +81,7 @@ extension RichTextEngineEditorView {
         // A fold ADDS or REMOVES the whole body from the engine's axis, so every offset past the
         // block moves by exactly that much. Restoring the caret's absolute offset left it on
         // different text — fold a details holding "one" and a caret in the paragraph below landed
-        // three characters earlier (K3, 2026-09-08).
+        // three characters earlier (Simulator C, 2026-09-08).
         let spanBefore = span(of: id, around: index)
         let spanEndBefore = flatOffset(ofRoleAt: spanBefore.upperBound) + flatLength(ofRoleAt: spanBefore.upperBound)
         let caretWasAfterTheBlock = selectionBefore.location >= spanEndBefore
@@ -92,7 +92,7 @@ extension RichTextEngineEditorView {
                 // FIRST, and that order is the whole of it: for a COLLAPSED details the title's end IS
                 // the span's end, so the "after the block" test below claims it too — and claiming it
                 // shifted a caret sitting at the end of a folded title all the way to the end of the
-                // body the unfold had just revealed (K3, 2026-09-08).
+                // body the unfold had just revealed (Simulator C, 2026-09-08).
                 engineSelectedRange = selectionBefore
             } else if caretWasAfterTheBlock {
                 let spanAfter = span(of: id, around: title)
@@ -110,7 +110,7 @@ extension RichTextEngineEditorView {
         recordUndoStepForStructuralChange(restoring: before, selection: selectionBefore)
     }
 
-    /// The title's exit, shared by Return and Tab (K3, 2026-09-08). A title sits above a body the
+    /// The title's exit, shared by Return and Tab (Simulator C, 2026-09-08). A title sits above a body the
     /// way a form field sits above the next one, so Tab is what a user reaches for and it has to mean
     /// the same thing Return already did.
     ///
@@ -130,7 +130,7 @@ extension RichTextEngineEditorView {
         moveCaretPastDetails(details.id, from: index)
     }
 
-    /// Tab from anywhere inside a details: out of the block entirely (K3 QoL, 2026-09-08). From the
+    /// Tab from anywhere inside a details: out of the block entirely (Simulator C QoL, 2026-09-08). From the
     /// TITLE it is the title's own exit — into the body first, which is one Tab away from here — and
     /// from the body it lands on the block after the details, minting one when there is none.
     ///

@@ -1,5 +1,6 @@
 import Foundation
 import UIKit
+import CoreText
 import Display
 import ComponentFlow
 import MultilineTextComponent
@@ -123,6 +124,10 @@ public final class ButtonTextContentComponent: Component {
     public let badgeStyle: BadgeStyle
     public let badgeIconName: String?
     public let combinedAlignment: Bool
+    /// Set for a title in a button whose width a localized title can overflow: it shrinks down to this size to fit on
+    /// one line, and wraps to two at it if it still does not (`fittingTitleLayout`); a single word wider than that breaks
+    /// inside it. Without it the title is cut. Only the title is fitted: a badge beside it is not counted.
+    public let minimumFontSize: CGFloat?
     
     public init(
         text: String,
@@ -133,7 +138,8 @@ public final class ButtonTextContentComponent: Component {
         badgeForeground: UIColor,
         badgeStyle: BadgeStyle = .round,
         badgeIconName: String? = nil,
-        combinedAlignment: Bool = false
+        combinedAlignment: Bool = false,
+        minimumFontSize: CGFloat? = nil
     ) {
         self.text = text
         self.badge = badge
@@ -144,6 +150,7 @@ public final class ButtonTextContentComponent: Component {
         self.badgeStyle = badgeStyle
         self.badgeIconName = badgeIconName
         self.combinedAlignment = combinedAlignment
+        self.minimumFontSize = minimumFontSize
     }
     
     public static func ==(lhs: ButtonTextContentComponent, rhs: ButtonTextContentComponent) -> Bool {
@@ -174,7 +181,32 @@ public final class ButtonTextContentComponent: Component {
         if lhs.combinedAlignment != rhs.combinedAlignment {
             return false
         }
+        if lhs.minimumFontSize != rhs.minimumFontSize {
+            return false
+        }
         return true
+    }
+    
+    /// The width TextNode compares with the space it has: a line fits only when this is less than it (`calculateLayout`).
+    static func titleLineWidth(text: String, fontSize: CGFloat) -> CGFloat {
+        let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, font: Font.semibold(fontSize)))
+        return CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil) - CTLineGetTrailingWhitespaceWidth(line))
+    }
+    
+    /// The title on one line at the largest size from `fontSize` down to `minimumFontSize`, in half-point steps, at
+    /// which it fits `width`; on two lines at `minimumFontSize` when not even that size fits.
+    static func fittingTitleLayout(text: String, fontSize: CGFloat, minimumFontSize: CGFloat, width: CGFloat) -> (fontSize: CGFloat, maximumNumberOfLines: Int) {
+        let minimumFontSize = min(minimumFontSize, fontSize)
+        var currentFontSize = fontSize
+        while true {
+            if titleLineWidth(text: text, fontSize: currentFontSize) < width {
+                return (currentFontSize, 1)
+            }
+            if currentFontSize <= minimumFontSize {
+                return (minimumFontSize, 2)
+            }
+            currentFontSize = max(minimumFontSize, currentFontSize - 0.5)
+        }
     }
 
     public final class View: UIView {
@@ -207,12 +239,19 @@ public final class ButtonTextContentComponent: Component {
                 badgeSpacing += 4.0
             }
             
+            var fontSize = component.fontSize
+            var maximumNumberOfLines = 1
+            if let minimumFontSize = component.minimumFontSize {
+                (fontSize, maximumNumberOfLines) = ButtonTextContentComponent.fittingTitleLayout(text: component.text, fontSize: component.fontSize, minimumFontSize: minimumFontSize, width: availableSize.width)
+            }
+            
             let contentSize = self.content.update(
                 transition: .immediate,
                 component: AnyComponent(
                     MultilineTextComponent(
-                        text: .plain(NSAttributedString(string: component.text, font: Font.semibold(component.fontSize), textColor: component.textColor)),
-                        maximumNumberOfLines: 1
+                        text: .plain(NSAttributedString(string: component.text, font: Font.semibold(fontSize), textColor: component.textColor)),
+                        horizontalAlignment: maximumNumberOfLines > 1 ? .center : .natural,
+                        maximumNumberOfLines: maximumNumberOfLines
                     )
                 ),
                 environment: {},

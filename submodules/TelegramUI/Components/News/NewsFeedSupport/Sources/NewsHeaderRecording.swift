@@ -98,6 +98,24 @@ public func newsFeedReportsSettledOffset(viewportAnimationOffset: CGFloat, isFli
     return !isFlightActive && !followsViewportAnimation && abs(viewportAnimationOffset) > 0.5
 }
 
+/// Whether the list stops following a scroll pass's travel (`NewsFeedListView.followViewportAnimation`): once the pass's
+/// animation model has landed and the rows as drawn have too (`drawnDistanceToRest`, nil when row 0 is not loaded), or at
+/// the deadline. The rows land later than the model: Core Animation starts a pass's animations at its commit, after the
+/// pass's own work (loading expanded rows synchronously took 52 ms on the simulator, 2026-12-04), while the model counts
+/// from the pass's submission.
+public func newsViewportFollowIsOver(modelOffset: CGFloat, drawnDistanceToRest: CGFloat?, now: Double, deadline: Double) -> Bool {
+    if now > deadline {
+        return true
+    }
+    guard modelOffset == 0.0 else {
+        return false
+    }
+    guard let drawnDistanceToRest else {
+        return true
+    }
+    return abs(drawnDistanceToRest) <= 0.5
+}
+
 /// When the check of where the list rests runs (`NewsFeedListView.reportOffsetOnceSettled`): after this pass's
 /// animation (its duration and a frame's grace) and never before one still pending. An immediate pass during a
 /// scroll's travel (Added's read mark advancing as the scroll starts) would otherwise run the check at the travel's

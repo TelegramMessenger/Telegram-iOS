@@ -66,6 +66,7 @@ swift_library(
     ]),
     deps = [
         ":TextProcessingScreen",
+        "//submodules/Display",
     ],
 )
 

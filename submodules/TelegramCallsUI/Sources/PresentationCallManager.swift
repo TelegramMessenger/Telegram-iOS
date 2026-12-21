@@ -479,30 +479,20 @@ public final class PresentationCallManagerImpl: PresentationCallManager {
                     return EmptyDisposable
                 }
                 |> runOn(Queue.mainQueue())
-                let postbox = context.account.postbox
+                let engine = context.engine
                 strongSelf.startCallDisposable.set((accessEnabledSignal
                 |> mapToSignal { accessEnabled -> Signal<(EnginePeer?, String?), NoError> in
                     if !accessEnabled {
                         return .single((nil, nil))
                     }
-                    return postbox.transaction { transaction -> (EnginePeer?, String?) in
-                        var foundLocalId: String?
-                        transaction.enumerateDeviceContactImportInfoItems({ _, value in
-                            if let value = value as? TelegramDeviceContactImportedData {
-                                switch value {
-                                case let .imported(data, _, importedPeerId):
-                                    if importedPeerId == peerId {
-                                        foundLocalId = data.localIdentifiers.first
-                                        return false
-                                    }
-                                default:
-                                    break
-                                }
-                            }
-                            return true
-                        })
-                        
-                        return (transaction.getPeer(peerId).flatMap(EnginePeer.init), foundLocalId)
+                    // The device contact the call's donation names: the one the message donations name and the
+                    // donation refresh follows (`findLocalContactIdentifiers`, the same card at every launch).
+                    return combineLatest(
+                        engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: peerId)),
+                        engine.contacts.findLocalContactIdentifiers(peerIds: [peerId])
+                    )
+                    |> map { peer, localContactIdentifiers -> (EnginePeer?, String?) in
+                        return (peer, localContactIdentifiers[peerId])
                     }
                 }
                 |> deliverOnMainQueue).start(next: { peer, localContactId in

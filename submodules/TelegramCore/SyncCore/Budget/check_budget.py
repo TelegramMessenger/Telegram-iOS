@@ -15,7 +15,7 @@
   make it flaky).
 
 usage: check_budget.py --probe BIN --baseline BIN --eager eager_globals.txt --header SyncCoreBindings.h
-                       [--deterministic] [--out HEADER]
+                       --header SyncIndexBindings.h [--deterministic] [--out HEADER]
 """
 
 import argparse
@@ -34,8 +34,12 @@ import tempfile
 # (the same standing instruction), when the outbox's machine crossed the bindings (783 KiB with it: 801,344 bytes).
 # 896 KiB from M7b (owner, 2026-11-03: "Raise to 896 KiB (Recommended)"), when the reference follow-ups' machine crossed
 # the bindings (836 KiB with it: 856,240 bytes). 1024 KiB from unread counters plan 3 (the standing "ignore the size
-# budget"), when the counters machine crossed the bindings (955 KiB with it: 978,368 bytes).
-SIZE_LIMIT = 1024 * 1024
+# budget"), when the counters machine crossed the bindings (955 KiB with it: 978,368 bytes). 1152 KiB from the one
+# machine's phase B (the owner's O5: the next 128 KiB step with at least 32 KiB of headroom), when its one step crossed
+# the bindings (1,025 KiB with it: 1,050,032 bytes). 1280 KiB from its Task 8 (O5 again), when the one step's glue and
+# timers made it 1,177 KiB (1,205,008 bytes). 1408 KiB from C4a's rebase onto layer 238 (O5 again), when the proved
+# history index and the carried channel tops together made it 1,309 KiB (1,340,176 bytes).
+SIZE_LIMIT = 1408 * 1024
 INIT_LIMIT_NS = 1_000_000
 EXPECTED = {'describe': '1234567/64', 'describeAll': '1,2,3'}
 
@@ -64,14 +68,14 @@ def kept_variables(binary):
 
 
 def header_functions(header):
-    """The functions the generated header declares (`sync_core_…`): what the app may call."""
-    return set(re.findall(r'\b(sync_core_\w+)\(', open(header).read()))
+    """The functions a generated header declares (`sync_core_…`, the index's `sync_index_…`): what the app may call."""
+    return set(re.findall(r'\b((?:sync_core|sync_index)_\w+)\(', open(header).read()))
 
 
 def defined_functions(binary):
-    """The `sync_core_…` functions the binary defines: after `-dead_strip`, the ones it calls."""
+    """The `sync_core_…` and `sync_index_…` functions the binary defines: after `-dead_strip`, the ones it calls."""
     out = subprocess.run(['nm', binary], check=True, capture_output=True, text=True).stdout
-    return {match.group(1) for match in re.finditer(r' T _(sync_core_\w+)$', out, re.MULTILINE)}
+    return {match.group(1) for match in re.finditer(r' T _((?:sync_core|sync_index)_\w+)$', out, re.MULTILINE)}
 
 
 def probe_output(binary):
@@ -85,7 +89,8 @@ def main():
     parser.add_argument('--probe', required=True)
     parser.add_argument('--baseline', required=True)
     parser.add_argument('--eager', required=True)
-    parser.add_argument('--header', required=True)
+    parser.add_argument('--header', required=True, action='append',
+                        help='a generated header: the core\'s, then the index\'s (repeated)')
     parser.add_argument('--deterministic', action='store_true')
     parser.add_argument('--out')
     args = parser.parse_args()
@@ -106,9 +111,12 @@ def main():
     if not kept or not eager <= kept:
         failures.append('the linker check found %d kept variables, not all %d the shaker initializes (missing: %s): '
                         'nm\'s output no longer parses' % (len(kept), len(eager), ', '.join(sorted(eager - kept))))
-    declared = header_functions(args.header)
-    if not declared:
-        failures.append('the generated header %s declares no sync_core_ functions' % args.header)
+    declared = set()
+    for header in args.header:
+        functions = header_functions(header)
+        if not functions:
+            failures.append('the generated header %s declares no functions' % header)
+        declared |= functions
     uncalled = sorted(declared - defined_functions(args.probe))
     if uncalled:
         failures.append('the probe does not call %s: Budget/probe.c must call every exported function, or the link '

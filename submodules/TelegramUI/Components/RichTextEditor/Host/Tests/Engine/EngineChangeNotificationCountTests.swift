@@ -402,7 +402,7 @@ final class EngineChangeNotificationCountTests: XCTestCase {
     /// the selection funnel, which schedules a host `onChange`; the article host answers one by
     /// re-running its component update, which asks for the traits — which parked the selection
     /// again. A structural selection therefore left the editor in a run-loop-cadence LOOP, and
-    /// scrolling the table fought it for the main thread (K3, 2026-09-11: "scrolling a table lags a
+    /// scrolling the table fought it for the main thread (Simulator C, 2026-09-11: "scrolling a table lags a
     /// lot"). Counted over a window rather than waited for, like everything else in this file.
     func test_readingTheToolbarsTraitsOverAStructuralSelectionSchedulesNothing() {
         var table = TableBlock.empty(rows: 2, columns: 3)

@@ -42,21 +42,7 @@ private func storyCaptionsLog(_ text: @autoclosure () -> String) {
 
 /// tinyasr's words as caption words: a piece that joins the previous one (no space between) extends that word.
 func storyCaptionWords(_ words: [TinyASRWord]) -> [CaptionWord] {
-    var result: [CaptionWord] = []
-    for word in words {
-        if word.joinsPrevious, var last = result.last {
-            last.text += word.text
-            last.end = max(last.end, word.end)
-            result[result.count - 1] = last
-        } else {
-            let text = word.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            if text.isEmpty {
-                continue
-            }
-            result.append(CaptionWord(text: text, start: word.start, end: max(word.start, word.end)))
-        }
-    }
-    return result
+    return TinyASRWord.wholeWords(words).map { CaptionWord(text: $0.text, start: $0.start, end: $0.end) }
 }
 
 /// Transcribes the story video's audio on the device with the transcriber voice and video messages use

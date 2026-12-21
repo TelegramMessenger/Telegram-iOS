@@ -86,7 +86,7 @@ final class IDSpellingOracleFeasibilityTests: XCTestCase {
     /// Step 1 — **the environment characterisation**, and the reason upstream's single `status`
     /// enum must not be read as a verdict here.
     ///
-    /// Measured 2026-08-26 in this SwiftPM xctest process, iPhone 17 Pro K1:
+    /// Measured 2026-08-26 in this SwiftPM xctest process, iPhone 17 Pro:
     ///
     /// | fact | value |
     /// | --- | --- |

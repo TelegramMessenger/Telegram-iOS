@@ -42,7 +42,7 @@ extension RichTextEngineEditorView {
         // A quote is no longer a refusal. Legacy's v1 rule made media inside a quote a no-op and the
         // nesting rung kept it, but the RENDER half landed with that rung, so the only thing left
         // refusing was this guard — and to a user holding a quote the + button simply did nothing
-        // (device, K3 2026-09-08). The unit now takes the caret's own ancestry, so it lands as a
+        // (device, Simulator C 2026-09-08). The unit now takes the caret's own ancestry, so it lands as a
         // child of the quote the caret is in, at any depth. A caret in a CELL still places the unit
         // after the whole table, which is the container rule below, not a depth rule.
         guard roleIndex(atFlatOffset: engineSelectedRange.location) != nil else { return }

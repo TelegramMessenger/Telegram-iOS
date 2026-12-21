@@ -5,7 +5,7 @@ import SwiftSignalKit
 import TelegramCore
 import TelegramPresentationData
 import TelegramUIPreferences
-import ItemListUI
+import FormScreen
 import PresentationDataUtils
 import AccountContext
 
@@ -41,24 +41,16 @@ private enum AutodownloadMediaCategorySection: Int32 {
     case types
 }
 
-public enum AutodownloadMediaCategoryEntryTag: ItemListItemTag, Equatable {
+public enum AutodownloadMediaCategoryEntryTag: Hashable {
     case master
     case usage
     case photos
     case stories
     case videos
     case files
-    
-    public func isEqual(to other: ItemListItemTag) -> Bool {
-        if let other = other as? AutodownloadMediaCategoryEntryTag, self == other {
-            return true
-        } else {
-            return false
-        }
-    }
 }
 
-private enum AutodownloadMediaCategoryEntry: ItemListNodeEntry {
+private enum AutodownloadMediaCategoryEntry: Comparable {
     case master(PresentationTheme, String, Bool)
     case dataUsageHeader(PresentationTheme, String)
     case dataUsageItem(PresentationTheme, PresentationStrings, AutomaticDownloadDataUsage, Int?, Bool)
@@ -69,7 +61,7 @@ private enum AutodownloadMediaCategoryEntry: ItemListNodeEntry {
     case files(PresentationTheme, String, String, Bool)
     case voiceMessagesInfo(PresentationTheme, String)
     
-    var section: ItemListSectionId {
+    var section: Int32 {
         switch self {
             case .master:
                 return AutodownloadMediaCategorySection.master.rawValue
@@ -166,39 +158,48 @@ private enum AutodownloadMediaCategoryEntry: ItemListNodeEntry {
         return lhs.stableId < rhs.stableId
     }
     
-    func item(presentationData: ItemListPresentationData, arguments: Any) -> ListViewItem {
-        let arguments = arguments as! AutodownloadMediaConnectionTypeControllerArguments
+    func formElement(arguments: AutodownloadMediaConnectionTypeControllerArguments) -> FormElement {
+        let id = AnyHashable(self.stableId)
         switch self {
             case let .master(_, text, value):
-                return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: text, value: value, enableInteractiveChanges: true, enabled: true, sectionId: self.section, style: .blocks, updated: { value in
+                return .row(FormRow(id: id, tag: AutodownloadMediaCategoryEntryTag.master, kind: .toggle(FormToggle(title: text, isOn: value, isEnabled: true, updated: { value in
                     arguments.toggleMaster(value)
-                }, tag: AutodownloadMediaCategoryEntryTag.master)
+                }))))
             case let .dataUsageHeader(_, text):
-                return ItemListSectionHeaderItem(presentationData: presentationData, text: text, sectionId: self.section)
-            case let .dataUsageItem(theme, strings, value, customPosition, enabled):
-                return AutodownloadDataUsagePickerItem(theme: theme, strings: strings, systemStyle: .glass, value: value, customPosition: customPosition, enabled: enabled, sectionId: self.section, updated: { preset in
-                    arguments.changePreset(preset)
-                }, tag: AutodownloadMediaCategoryEntryTag.usage)
+                return .header(text)
+            case let .dataUsageItem(_, strings, value, customPosition, enabled):
+                let labels = autodownloadDataUsageLabels(low: strings.AutoDownloadSettings_DataUsageLow, medium: strings.AutoDownloadSettings_DataUsageMedium, high: strings.AutoDownloadSettings_DataUsageHigh, custom: strings.AutoDownloadSettings_DataUsageCustom, customPosition: customPosition)
+                return .row(FormRow(id: id, tag: AutodownloadMediaCategoryEntryTag.usage, kind: .slider(FormSlider(
+                    content: .stops(labels: labels, selectedIndex: autodownloadDataUsageStop(value, customPosition: customPosition), markPositions: true),
+                    title: nil,
+                    isEnabled: enabled,
+                    accessibilityLabel: strings.AutoDownloadSettings_DataUsage,
+                    updated: { value in
+                        if case let .stop(stop) = value, let usage = autodownloadDataUsage(stop: stop, customPosition: customPosition) {
+                            arguments.changePreset(usage)
+                        }
+                    }
+                ))))
             case let .typesHeader(_, text):
-                return ItemListSectionHeaderItem(presentationData: presentationData, text: text, sectionId: self.section)
+                return .header(text)
             case let .photos(_, text, value, enabled):
-                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, icon: PresentationResourcesSettings.photos, title: text, enabled: enabled, label: value, labelStyle: .detailText, sectionId: self.section, style: .blocks, action: {
+                return .row(FormRow(id: id, tag: AutodownloadMediaCategoryEntryTag.photos, kind: .disclosure(FormDisclosure(title: text, value: "", detail: value, icon: PresentationResourcesSettings.photos, titleIcon: nil, isEnabled: enabled, action: {
                     arguments.customize(.photo)
-                }, tag: AutodownloadMediaCategoryEntryTag.photos)
+                }))))
             case let .stories(_, text, value, enabled):
-                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, icon: PresentationResourcesSettings.stories, title: text, enabled: enabled, label: value, labelStyle: .detailText, sectionId: self.section, style: .blocks, action: {
+                return .row(FormRow(id: id, tag: AutodownloadMediaCategoryEntryTag.stories, kind: .disclosure(FormDisclosure(title: text, value: "", detail: value, icon: PresentationResourcesSettings.stories, titleIcon: nil, isEnabled: enabled, action: {
                     arguments.customize(.story)
-                }, tag: AutodownloadMediaCategoryEntryTag.stories)
+                }))))
             case let .videos(_, text, value, enabled):
-                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, icon: PresentationResourcesSettings.videos, title: text, enabled: enabled, label: value, labelStyle: .detailText, sectionId: self.section, style: .blocks, action: {
+                return .row(FormRow(id: id, tag: AutodownloadMediaCategoryEntryTag.videos, kind: .disclosure(FormDisclosure(title: text, value: "", detail: value, icon: PresentationResourcesSettings.videos, titleIcon: nil, isEnabled: enabled, action: {
                     arguments.customize(.video)
-                }, tag: AutodownloadMediaCategoryEntryTag.videos)
+                }))))
             case let .files(_, text, value, enabled):
-                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, icon: PresentationResourcesSettings.files, title: text, enabled: enabled, label: value, labelStyle: .detailText, sectionId: self.section, style: .blocks, action: {
+                return .row(FormRow(id: id, tag: AutodownloadMediaCategoryEntryTag.files, kind: .disclosure(FormDisclosure(title: text, value: "", detail: value, icon: PresentationResourcesSettings.files, titleIcon: nil, isEnabled: enabled, action: {
                     arguments.customize(.file)
-                }, tag: AutodownloadMediaCategoryEntryTag.files)
+                }))))
             case let .voiceMessagesInfo(_, text):
-                return ItemListTextItem(presentationData: presentationData, text: .plain(text), sectionId: self.section)
+                return .footer(.plain(text))
         }
     }
 }
@@ -360,7 +361,7 @@ func autodownloadMediaConnectionTypeController(context: AccountContext, connecti
     
     let signal = combineLatest(context.sharedContext.presentationData, context.sharedContext.accountManager.sharedData(keys: [SharedDataKeys.autodownloadSettings, ApplicationSpecificSharedDataKeys.automaticMediaDownloadSettings]))
         |> deliverOnMainQueue
-        |> map { presentationData, sharedData -> (ItemListControllerState, (ItemListNodeState, Any)) in
+        |> map { presentationData, sharedData -> FormScreenContent in
             var automaticMediaDownloadSettings: MediaAutoDownloadSettings
             if let value = sharedData.entries[ApplicationSpecificSharedDataKeys.automaticMediaDownloadSettings]?.get(MediaAutoDownloadSettings.self) {
                 automaticMediaDownloadSettings = value
@@ -384,30 +385,21 @@ func autodownloadMediaConnectionTypeController(context: AccountContext, connecti
                     title = presentationData.strings.AutoDownloadSettings_WifiTitle
             }
             
-            let controllerState = ItemListControllerState(presentationData: ItemListPresentationData(presentationData), title: .text(title), leftNavigationButton: nil, rightNavigationButton: nil, backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back), animateChanges: false)
-            let listState = ItemListNodeState(presentationData: ItemListPresentationData(presentationData), entries: autodownloadMediaConnectionTypeControllerEntries(presentationData: presentationData, connectionType: connectionType, settings: automaticMediaDownloadSettings), style: .blocks, ensureVisibleItemTag: focusOnItemTag, emptyStateItem: nil, animateChanges: false)
-            
-            return (controllerState, (listState, arguments))
+            let entries = autodownloadMediaConnectionTypeControllerEntries(presentationData: presentationData, connectionType: connectionType, settings: automaticMediaDownloadSettings)
+            return FormScreenContent(
+                presentationData: presentationData,
+                title: title,
+                backTitle: presentationData.strings.Common_Back,
+                rightButton: nil,
+                animateChanges: false,
+                sections: formSections(entries, section: { AnyHashable($0.section) }, element: { $0.formElement(arguments: arguments) })
+            )
     }
     
-    let controller = ItemListController(context: context, state: signal)
+    let controller = FormScreen(context: context, content: signal, focusTag: focusOnItemTag)
     pushControllerImpl = { [weak controller] c in
         if let controller = controller {
             (controller.navigationController as? NavigationController)?.pushViewController(c)
-        }
-    }
-    
-    if let focusOnItemTag {
-        var didFocusOnItem = false
-        controller.afterTransactionCompleted = { [weak controller] in
-            if !didFocusOnItem, let controller {
-                controller.forEachItemNode { itemNode in
-                    if let itemNode = itemNode as? ItemListItemNode, let tag = itemNode.tag, tag.isEqual(to: focusOnItemTag) {
-                        didFocusOnItem = true
-                        itemNode.displayHighlight()
-                    }
-                }
-            }
         }
     }
     

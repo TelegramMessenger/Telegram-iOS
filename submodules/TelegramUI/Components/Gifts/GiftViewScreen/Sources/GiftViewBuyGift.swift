@@ -15,6 +15,8 @@ public func buyStarGiftImpl(
     showAttributes: Bool,
     acceptedPrice: CurrencyAmount? = nil,
     skipConfirmation: Bool = false,
+    /// Goes straight to the confirmation, with no message screen before it (buying for oneself in the Gift Market).
+    skipMessage: Bool = false,
     message: GiftMessageScreen.Result? = nil,
     starsTopUpOptions: Signal<[StarsTopUpOption]?, NoError>,
     buyGift: ((String, EnginePeer.Id, CurrencyAmount?, Bool, String?, [MessageTextEntity]?) -> Signal<Never, BuyStarGiftError>)?,
@@ -340,6 +342,11 @@ public func buyStarGiftImpl(
                 }
 
                 updateIsBalanceVisible(false)
+            }
+
+            if skipMessage {
+                presentConfirmation(GiftMessageScreen.Result(hideName: true, text: nil, entities: nil), nil)
+                return
             }
 
             weak var messageController: GiftMessageScreen?

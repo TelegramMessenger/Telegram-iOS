@@ -244,6 +244,13 @@ public final class PresentationContext {
             }))
         } else {
             self.controllers.append((controller, level))
+            // As in the branch above: a controller presented before this context has a view and a layout (the SIM-binding
+            // block as an account's context starts) can dismiss itself.
+            (controller as? UIViewController)?.navigation_setDismiss({ [weak self, weak controller] in
+                if let self, let controller {
+                    self.dismiss(controller)
+                }
+            }, rootController: nil)
             self.updateViews()
         }
     }

@@ -23,8 +23,22 @@ Tested in `Postbox/Tests/SqliteValueBoxRecoveryPolicyTests.swift`. The app and i
   EIO, unknown). EPERM and EACCES (data protection before first unlock), descriptor exhaustion, out of memory and disk
   full never advance it; a successful open resets it.
 - The same owner fold gates in-place reencryption (`forceEncryptionIfNoSet`): a non-owner never rewrites the live file.
-- `.tempkey` creation in `BuildConfig.m` is serialized across processes with `flock` on `.tempkey.lock`: two
-  generators would each key a database with material only one of them persisted.
+- An owner's re-encryption reports `upgradeProgress(0.0)` before its export, so the main app shows its upgrade screen
+  and holds a background task (`SqliteValueBoxKeyRotationTests`).
+- The database key (`.tempkey` or its keychain item) is found, upgraded and created under `flock` on `.tempkey.lock`
+  (`DatabaseKeyFiles.withLock`, `submodules/DatabaseKey/CLAUDE.md`): two generators would each key a database with
+  material only one of them persisted.
+
+## Another process's commit: caches, views and the list of tables
+
+The notification extension writes the same database while the app runs. At the start of a transaction `afterBegin` finds
+that another process committed (the stored `transactionStateVersion` moved) and reads again what this process holds in
+memory: the tables' caches, the views, and the connection's list of tables (`SqliteValueBox.reloadTables`). The list
+matters because a table is created at its first write: a read of a table the connection does not know answers nothing
+and a removal in it does nothing, without an error. Until 2026-12-16 it was read at the opening only, so what the
+extension was the first to write into a table stayed invisible to the running app until the app wrote there itself or
+restarted (a poll not found by its id, its votes dropped). Such a commit also moves `externalCommitSequence`. Pinned:
+`AnotherProcessTablesTests` (TelegramCoreTests).
 
 ## Postbox shared-media removal (deferred design: tombstones)
 
@@ -151,14 +165,21 @@ for every writer, so a writer added later is safe without knowing it.
   its state's mirror). Before and after every store the anchor rises to just below the lowest main hole above it, never
   above the newest stored message (`raiseMessageHistoryAnchor`): before, so a message that took its id in place
   (`updateMessage`, which moves no anchor: the account's own send) is not holed below the store above it. An `.InOrder`
-  store moves it to its highest id; otherwise only `Transaction.setMessageHistoryAnchor` moves it (TelegramCore's
-  `HistoryAnchors.swift`: too-long answers, dialog tops, pts jumps, fills that reach the top, a cleared history, the
-  account reset); a caller that raises it on the main history's holes alone adds those it passes to every space first
-  (`addHoleInEverySpace`), as a fill to the top does.
+  store moves it to its highest id; otherwise only `Transaction.setMessageHistoryAnchor` (TelegramCore's
+  `HistoryAnchors.swift`: too-long answers, dialog tops, pts jumps, fills that reach the top, the account reset) and the
+  interactive clear (`clearHistoryToTop`, "The history index's moves" below) move it; a caller that raises it on the
+  main history's holes alone adds those it passes to every space first (`addHoleInEverySpace`), as a fill to the top
+  does. Every anchor write, and the first read's, raises it at once as
+  well (the Lean history model raises after every write, 2026-12-01): written below stored messages with no main hole
+  between (a chat-list page's pts jump below the stored top, a fill to the top below a newer stored post), it no longer
+  leaves the chat decided by the lower anchor until the next store, where in-order delivery cleared a hole added in
+  between. So a writer adds its holes before it writes the anchor (TelegramCore's replay raises a channel's
+  synchronized-until anchor after its previous-state holes, `applySynchronizedUntilRaises`).
 - **Every `addMessages` names where its messages lie** (`AddMessagesLocation`), and `storeKeepingHistoryAnchor` applies
   it for an anchored chat:
   - `.Random` and `.UpperHistoryBlock`: a new message above the anchor holes `[anchor + 1, id − 1]` in every space it
-    lies in (`addHoleBelow`: the main history without the tag fan-out, each of its tags, its thread).
+    lies in (`addHoleBelow`: the main history without the tag fan-out, each of its tags, its thread and the thread's
+    seeded tag spaces).
     `.UpperHistoryBlock` (a dialog's top) also drops the holes above the batch's highest id when nothing of the chat is
     stored above it and it lies above the anchor (`clearHolesAbove`).
   - `.InOrder`: proves the history complete from the anchor to its highest id, removes the holes there (the main
@@ -177,7 +198,8 @@ for every writer, so a writer added later is safe without knowing it.
     `testADialogsTopBelowTheAnchorKeepsTheHoleOverTheNextOwedId`; at the anchor itself
     `testADialogsTopAtTheAnchorClearsNoHoleAboveIt`, `testInOrderDeliveryAtTheAnchorClearsNoHoleAboveIt`).
   - `.Fill(space, threadId:, range:)`: in its own space only what lies between the space's floor (the highest of the
-    anchor, the space's newest message stored before the page, read beside the anchor, and a thread's fill mark) and
+    anchor, the space's newest message stored before the page by id, read beside the anchor (`newestStoredId`, below),
+    and a thread's fill mark) and
     the range, or the page's lowest message when the page lies below the range (a confirming chat's plan cut just above
     a candidate), outside the space's holes (`holeFillSpaceBelowPage`: a comment link's page above a thread closed to
     its top earlier says nothing of the comments made since, nor a private chat's page of a message the account's
@@ -186,16 +208,172 @@ for every writer, so a writer added later is safe without knowing it.
     message.
 
   A chat the seed does not anchor stores as before. Tests: `MessageHistoryAnchorTests` (its reopen over the same value
-  box, `PostboxFixture.reopen`, checks what the table wrote), `MessageHistoryThreadsTableTests`.
+  box, `PostboxFixture.reopen`, checks what the table wrote), `MessageHistoryThreadsTableTests`; TelegramCore's
+  differential test 5 (`HistoryIndexDifferentialTests`) runs these rules against the Lean model's history store, one
+  operation at a time.
 - **A thread's fill mark** (`MessageHistoryMetadataTable`, prefix 18, per thread and namespace): the newest id a fill of
   the thread's own space saw with nothing unproven below its page, so every message of the thread made since has a
   higher id. `addHoleInEverySpace` starts the thread's hole just above it (a too-long answer right after a comments open
   asks the opened thread nothing again). `Transaction.raiseMessageHistoryThreadFillMark` raises it only when every id
   from just above the thread's floor (the higher of the chat's anchor and the mark) to the page's newest is closed by
   the fill or under one of the thread's holes: a page above ids made unseen after the thread was closed to its top
-  proves nothing of them. It never lowers; `clearHistory` drops the cleared thread's marks (the chat's: every thread's).
+  proves nothing of them. It never lowers; a clear drops the cleared thread's marks (a whole chat's: every thread's).
+  A thread's clear holes what it deletes and leaves the rest of the chat's holes alone (until 2026-12-01 it removed the
+  chat's main and tag holes: a deleted forum topic or a cleared thread took them off the rest of the chat's history); no
+  clear but the interactive one removes a hole ("The history index's moves" below).
   TelegramCore raises it for channels only (`raiseHistoryThreadFillMark`), and counts it in what a fill of the thread
   proves (`historyFillSpaceProvenTop`): raised over comments left under the thread's hole, it outlives its page.
+
+## The history index's moves (named: who may claim a history complete)
+
+Every write to an anchored chat's holes, anchor and fill marks is one of `Transaction`'s moves; there is no free
+`removeHole` (C4a.2 of the proved store, 2026-12). A move that claims part of a history complete (no server message the
+store lacks lies among the ids it closes) may be called only where a precondition makes the claim true, and its callers
+are listed: `build-system/Make/ClaimCallersCheck.py` (every `Make.py build` and `test`) counts each move's calls per
+file outside Postbox and tests against `submodules/Postbox/ClaimCallers.txt`, which only shrinks (TelegramCore's
+`Sources/State/CLAUDE.md`, "The census"). Tests: `IndexMovesTests`, TelegramCore's `HistoryClearTests` and differential
+test 5.
+
+- **Claiming:** the `.InOrder`, `.UpperHistoryBlock` and `.Fill` stores (above), `setMessageHistoryAnchor` and
+  `raiseMessageHistoryThreadFillMark` (above), and:
+  - `closeHistoryRange`, the interim close: a range of a space known complete leaves its holes (a main history's close
+    in every space of the chat, a thread's in its own space and its seeded tag spaces). Its callers are TelegramCore's
+    three closes (a fill's, the account reset's clearing above a top, the reply-thread opener's) until phase C4b makes
+    them proved writes.
+  - `markHistoryStart(peerId:namespace:threadId:id:)`, under the three history-start laws (the server holds no message
+    of the space below `id`: a topic's creation message, a chat's creation or migration message; a topic this client
+    created starts at `Int32.max`): `[1, id − 1]` out of the topic's holes (its own space, its seeded tag spaces), or out
+    of every space's of the chat but a custom tag's. Nothing for id 1.
+  - `storeSentMessageInPlace(_:sequenced:)`, after `updateMessage` gave the account's sending copy its Cloud id in place
+    (which moves no anchor and holes nothing): sequenced (the send's answer carried a pts) nothing but the derived
+    anchor's raise; not sequenced (no send's answer today) R2's hole below it in every space, as `.Random`; nothing for
+    an id the chat held before the copy took it (the copy merged into the message the difference brought).
+  - `clearHistoryToTop(_:namespace:top:forEachMedia:)`, the interactive clear of a whole chat, under the `deleteHistory`
+    law (the account's server history is empty up to the top): the messages go, every space's holes up to the top are
+    removed but a custom tag's (which keep theirs, claiming less), `1…top` is recorded as recently deleted (a fill in
+    flight brings nothing back under it) and the anchor rises to the top.
+- **Claiming nothing:** a `.Random` store, `addHole`, `addHoleInEverySpace`, a deletion (by ids or a range), a retag,
+  and `clearHistory`, every other clear (a deleted private chat, a left basic group, a migrated group's old history, a
+  removed topic, a date range, the debug resets): a whole chat's holes `[1, hi]` in every space (`hi` the higher of the
+  anchor and the newest id it deletes) and its anchor kept; a thread's or a date range's holes `[lo, hi]` of what it
+  deletes in each space each message lay in; nothing for a namespace without a hole index (scheduled messages, a secret
+  chat). Until C4a.2 every clear removed the cleared chat's main and tag holes, so a deleted chat that came back with a
+  new message called what lay below it complete; it now refetches when next opened (D18 of the proved-store design).
+  Postbox's own retired-tag removal (`MessageCounterConversion`) claims nothing: a retired tag is no space.
+- **A retag** (`updateMessage` changing a stored message's tags or custom tags in place: a pin, an unpin, an edit, a
+  reaction tag) holes below the message in each space it joins, R2's hole from just above the anchor (and the seeded
+  space of each such tag in its thread); a space it leaves gets nothing. Before, a message pinned above the anchor stood
+  in the pinned list above pinned messages the store did not hold, under no hole; that list now fetches once. A store
+  over a held message is a retag too (`retagHeldMessages`, under every rule set, its thread kept): the message table
+  rewrites the held copy's tags in place and R2 skips a held id, so a fill's or a difference's copy carrying a tag the
+  stored one lacked (a pin whose update was missed) stood in that tag's list under no hole until 2026-12-11. It runs
+  after the store's own decision, so in-order delivery, which moves the anchor over the message, holes nothing. A main
+  fill's close, after its store, takes back what its page proves and leaves the tag's space a hole below the page down
+  to the anchor, also where it had none: the message is now that space's newest (a fill of the tag's own space holed
+  below its page before as well). Tests: `IndexMovesTests`' `testReStoringAHeld…`, each under every rule set.
+
+## A space's newest stored id is read by id
+
+Every history space but the main history (a thread's own, a tag's, a thread's tag's, a custom tag's) is keyed by
+`MessageIndex`, date first, so its newest entry (`latestIndex`, `MessageHistoryThreadsTable.getTop`) is its newest by id
+only while dates rise with ids. Imported history breaks that: an old date above newer ids. A fill's floor below its page
+and TelegramCore's I-2 (`historyFillSpaceProvenTop`) need the newest by id: read by date, the floor held more holes and
+I-2 kept fewer, taking a hole off an unstored message below an imported one (`HiddenGapTests`'
+`…OverImportedHistory…`; C4a.2 Task 8). `newestStoredId(…, floor:)` (public as
+`Transaction.getMessageHistorySpaceNewestId`) is exact above `floor` (every caller takes the higher of the two): from
+the newest by date `d` it walks, in turns of growing chunks, the id index down from the top to the higher of `d` and the
+floor, looking up in the space only messages dated before `d` (a member above `d`'s id is dated before it), and the
+space below `d` by date, whichever ends first. Measured (`SpaceNewestIdBenchmarkTests`, in `PostboxBenchmarks`):
+within a quarter of the by-date read for an anchored chat and for an unanchored one with a rare tag, with or without
+imported history; about 10 ms more per fill (three reads) for an unanchored chat whose common tag's newest is 10,000
+ids below its top, both walks running.
+
+## A topic's tag spaces (seeded lazily)
+
+A forum topic's media tab and pinned bar are a thread's tag spaces (`MessageHistoryThreadHoleIndexTable`,
+`space: .tag`), holed as every other space (D18 of the proved-store design, 2026-12-07; until then they kept no hole, so
+a topic's tab called what was stored complete and asked nothing). They are seeded lazily: a thread's tag space has rows
+only once a view or a fill reads it or a write names it (`ensureSeeded`; the seeded tags per thread in
+`MessageHistoryMetadataTable`, prefix 19, `Transaction.isThreadTagHoleSpaceSeeded`), and is one hole over every id
+until then. A fan-out (a hole added or removed in the thread's own space, R2 below a message, a gap in every space)
+reaches only the seeded ones (`addIfSeeded`), so it claims less where nobody looked. `addHoleInEverySpace` holes a
+seeded tag space from the range's start, not from above the thread's fill mark, which proves the thread's own space
+only. A topic tag space's fill floor is its newest message by id, as every space's (below). Eager seeding measured 4× (a gap over a 3,000-topic forum) and 8×
+(the first gap after an upgrade) the owner's limits; lazy seeding stays within them
+(`ThreadTagHoleSpacesBenchmarkTests`, in `PostboxBenchmarks`). Tests: `ThreadTagHoleSpacesTests`, TelegramCore's
+`ForumTopicMediaTabTests`.
+
+## Custom-tag spaces (holed as every space)
+
+Saved Messages' tag filter (a reaction tag's list, with or without a regular tag: `MessageCustomTagHoleIndexTable`,
+`MessageCustomTagWithTagHoleIndexTable`) is a fourth kind of history space, holed as the others (D18, C4a.2): R2's hole
+below a new message reaches its custom tags' spaces (in the whole chat and in its thread; a space with a regular tag
+once initialized, as a topic's tag spaces); in-order delivery clears them over the batch; a hole in every space reaches
+every initialized custom space; a custom fill holes its own space below its page, its floor the space's newest by id; a
+retag that joins a custom tag holes it below the message. The interactive clear and a chat's history start leave them
+alone (they claim less there). Until C4a.2 they held no hole, so a message stored out of order stood in a tag's list
+above messages the store did not hold; such a list now fetches once. The Lean model encodes a custom tag as a
+pseudo-thread above `customBase` (`TelegramCore/SyncCore/CLAUDE.md`). Tests: `IndexMovesTests`, test 5 (two custom tags
+in private chats).
+
+## The proved index (`PostboxIndexRules`)
+
+`Postbox.indexRules` (`openPostbox(…, indexRules:)`) picks what decides an anchored chat's holes, anchor and fill marks
+(phase C4a of the proved store; the decisions and their proofs: `TelegramCore/SyncCore/CLAUDE.md`, `SyncCore/Index/`,
+`Proofs/Index/`):
+
+- `.swift`: Postbox's own rules (`storeKeepingHistoryAnchor`, `addHole`, the moves above).
+- `.lean`: the proved Lean index's decisions, which Postbox applies (`ProvedIndexRules.swift`), for every rule of
+  `PostboxIndexRule`, one per export of `SyncCore/Index/Host.lean`: the four stores, the anchor's raise and its write, a
+  thread's fill mark, a hole in one space and in every space, a range closed, a history's start, a retag, the sent
+  message in place, the interactive clear and the claim-less clears (a whole chat's, a thread's).
+- `.checked`: `.swift`, each rule checked against the Lean decision (below).
+
+A chat the seed does not anchor runs Postbox's Swift under each, and so do the two writes the index has no decision
+for: an anchor written as none (a reset's; its raise is the index's) and a whole chat's clear by dates. The app opens
+with what TelegramCore's switch resolves (`ProvedHistoryIndexSwitch.swift`: `.lean` by default since C4a landed,
+`.swift` under the server's killswitch or Debug Settings; TelegramCore's `Sources/State/CLAUDE.md`, "The proved history
+index's switch"); `.swift` and `.checked` go one release after (`docs/state-sync.md`, rule 31). `openPostbox`'s own
+parameter default stays `.swift`: the app's two writing opens always pass the switch's rules. TelegramCore's targets:
+`TelegramCoreTests` runs the old path under the app's default, `TelegramCoreTestsSwiftIndex` under `.swift`
+(`POSTBOX_INDEX_RULES=swift`), `TelegramCoreTestsLeanSyncCore` and `TelegramCoreTestsOneMachine` under `.checked`;
+differential test 5 and `ProvedIndexRulesTests` run each, and test 5 also alternates them over one database, as the app
+and the notification extension may open it under different rules.
+
+- **The views** (`SyncCore/Index/Types.lean`: `StoreView`, `FillView`, `AnchorView`, `MarkView`, `StartView`,
+  `ClearView`; each field's comment names the query that fills it) are read where Swift's rule reads them: for a store,
+  the anchor after its first read's seed and before the explicit raise (the decision's raise replaces it), the newest
+  stored id before the batch's rows (`getTopPeerMessageIndex`, the id index's top: the highest stored id whatever its
+  date), the hole facts, the threads and the items after the rows. A `.Random` store reads neither the lowest hole above
+  the batch nor the threads, which only in-order delivery decides by (`decideRandom_frame`): reading them would
+  initialize thread hole indexes. A fill's view reads its space's floor by id (`newestStoredId`, above).
+- **The writes** (`Prim`) are applied in the decision's order to the tables Swift's rules write: `add` in the main
+  history without the tag fan-out, in a tag, in a thread's own space, in a thread's seeded tag space (`addIfSeeded`);
+  `addIn` and `removeIn` in exactly the space they name (seeded first); `addEverywhere` through `addHole`, so the hole
+  addition is recorded; the removals straight to the tables; the anchor, a thread's mark, the marks a clear drops. The
+  rows a decision notes (`noteStored`, `noteDeleted`, `noteCleared`) are Postbox's, written before the rule ran. An empty
+  range writes nothing.
+- **The trusted rows** (the design's §5): each view's query and each primitive against what the tables say,
+  `ProvedIndexTrustedRowsTests` (its `abs` is the model's store without the messages).
+- **A batch's repeated id** is stored as its last copy (the message table updates the first), so the view's first copy
+  carries the last copy's thread and every copy's hole tags. With the copies in one thread this is Swift's result; in
+  two, Swift also holes the thread the message no longer lies in, which `.lean` leaves alone.
+- **A thread id of 0** crosses as none (thread ids are message ids, 1 and up).
+- **The side-by-side check** (`.checked`, `ProvedIndexCheck.swift`) never runs a rule twice: before a rule Postbox reads
+  the chat's index without writing (`PostboxIndexSnapshot`: the anchor, the marks, the holes of every space written
+  down), reads the Lean view where `.lean` reads it and collects the decision without applying it, lets the Swift rule
+  write, then compares the index with the decision applied to the snapshot in memory, by covered ids per space, the
+  anchor and the marks. A difference is logged and fails an assertion naming the chat, the rule and both results
+  (`PostboxIndexCheckHooks`, tests only). A rule nested in a checked one runs unchecked, part of the Swift the decision
+  replaces, and a batch storing one id in two threads (where the two differ by design, above) is stored unchecked.
+  Only the Swift rule writes the tables (running both with a restore between would not undo a first touch, which seeds
+  a space and sets its metadata key). Under `.swift` every path writes as before. Tests: `IndexSideBySideTests` (the check on every rule,
+  and a perturbed decision caught).
+- `.swift` asks the Lean index nothing; the test-only `indexDecisionObserver` (`Postbox.init`) sees every decision
+  `.lean` makes, which is how the tests tell the two apart. Tests: `ProvedIndexRulesTests` (the two rule sets side by
+  side, per rule, query and primitive; `testEveryRuleKindIsDecidedByLeanUnderLean`). The benchmarks
+  (`testBenchmarkLargeChat`, `testBenchmarkEveryRule`, in `PostboxBenchmarks`) time each rule's move on a channel of
+  100,000 posts under both.
 
 ## A hole added under a loaded history view
 

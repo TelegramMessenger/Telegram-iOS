@@ -114,20 +114,26 @@ theorem holesIn_addIn_other (s : HStore) {sp sp' : Space} (h : sp' ≠ sp) (lo h
     (s.addIn sp lo hi).holesIn sp' = s.holesIn sp' := by
   unfold HStore.addIn; exact holesIn_withHolesIn_other s _ h
 
+theorem holesIn_addFanIn_other (s : HStore) {sp sp' : Space} (h : sp' ≠ sp) (lo hi : Nat) :
+    (s.addFanIn sp lo hi).holesIn sp' = s.holesIn sp' := by
+  unfold HStore.addFanIn; split
+  · exact holesIn_addIn_other s h lo hi
+  · rfl
+
 /-- A fill's other spaces' holes leave its own space's alone. -/
 theorem holesIn_fillOthers_spf (s : HStore) (m : Nat → List Space) (spf : Space) (fresh : List Nat) (a : Nat)
     (closed : Nat × Nat) : (s.fillOthers m spf fresh a closed).holesIn spf = s.holesIn spf := by
   have key : ∀ (l : List Space), (∀ sp ∈ l, sp ≠ spf) → ∀ (t : HStore) (lo hi : Nat),
-      (t.addAllIn l lo hi).holesIn spf = t.holesIn spf := by
+      (t.addFanAllIn l lo hi).holesIn spf = t.holesIn spf := by
     intro l hl
     induction l with
     | nil => intro t lo hi; rfl
     | cons y rest ih =>
       intro t lo hi
-      unfold HStore.addAllIn at ih ⊢
+      unfold HStore.addFanAllIn at ih ⊢
       simp only [List.foldl_cons]
       rw [ih (fun sp hsp => hl sp (by simp [hsp]))]
-      exact holesIn_addIn_other t (Ne.symm (hl y (by simp))) lo hi
+      exact holesIn_addFanIn_other t (Ne.symm (hl y (by simp))) lo hi
   unfold HStore.fillOthers
   generalize fresh.filter (a + 1 < ·) = l
   induction l generalizing s with
@@ -197,20 +203,79 @@ theorem allWell_addAllIn {s : HStore} (h : AllWell s) (sps : List Space) {lo hi 
   | nil => exact h
   | cons x rest ih => exact ih (allWell_addIn h x h1 h2)
 
+theorem allWell_removeAllIn {s : HStore} (h : AllWell s) (sps : List Space) (lo hi : Nat) :
+    AllWell (s.removeAllIn sps lo hi) := by
+  unfold HStore.removeAllIn
+  induction sps generalizing s with
+  | nil => exact h
+  | cons x rest ih => exact ih (allWell_removeIn h x lo hi)
+
+theorem allWell_foldl_removeAllIn {s : HStore} (h : AllWell s) (sps : List Space) :
+    ∀ (parts : List (Nat × Nat)), AllWell (parts.foldl (fun t p => t.removeAllIn sps p.1 p.2) s)
+  | [] => h
+  | q :: rest => allWell_foldl_removeAllIn (allWell_removeAllIn h sps q.1 q.2) sps rest
+
+theorem allWell_addFanIn {s : HStore} (h : AllWell s) (sp : Space) {lo hi : Nat} (h1 : 1 ≤ lo) (h2 : hi ≤ topId) :
+    AllWell (s.addFanIn sp lo hi) := by
+  unfold HStore.addFanIn; split
+  · exact allWell_addIn h sp h1 h2
+  · exact h
+
+theorem allWell_removeFanIn {s : HStore} (h : AllWell s) (sp : Space) (lo hi : Nat) :
+    AllWell (s.removeFanIn sp lo hi) := by
+  unfold HStore.removeFanIn; split
+  · exact allWell_removeIn h sp lo hi
+  · exact h
+
+theorem allWell_addFanAllIn {s : HStore} (h : AllWell s) (sps : List Space) {lo hi : Nat} (h1 : 1 ≤ lo)
+    (h2 : hi ≤ topId) : AllWell (s.addFanAllIn sps lo hi) := by
+  unfold HStore.addFanAllIn
+  induction sps generalizing s with
+  | nil => exact h
+  | cons x rest ih => exact ih (allWell_addFanIn h x h1 h2)
+
+theorem allWell_removeFanAllIn {s : HStore} (h : AllWell s) (sps : List Space) (lo hi : Nat) :
+    AllWell (s.removeFanAllIn sps lo hi) := by
+  unfold HStore.removeFanAllIn
+  induction sps generalizing s with
+  | nil => exact h
+  | cons x rest ih => exact ih (allWell_removeFanIn h x lo hi)
+
+theorem allWell_foldl_removeFanAllIn {s : HStore} (h : AllWell s) (sps : List Space) :
+    ∀ (parts : List (Nat × Nat)), AllWell (parts.foldl (fun t p => t.removeFanAllIn sps p.1 p.2) s)
+  | [] => h
+  | q :: rest => allWell_foldl_removeFanAllIn (allWell_removeFanAllIn h sps q.1 q.2) sps rest
+
+/-- A read seeding a thread's tag space writes the one hole over every id it was already. -/
+theorem allWell_seedIn {s : HStore} (h : AllWell s) (sp : Space) : AllWell (s.seedIn sp) := fun sp' x hx => by
+  rw [holesIn_seedIn] at hx; exact h sp' x hx
+
+theorem storeOk_seedIn {s : HStore} (h : StoreOk s) (sp : Space) : StoreOk (s.seedIn sp) :=
+  StoreOk.mk2 (allWell_seedIn h.all sp) (by rw [(seedIn_mainEq s sp).stored]; exact h.stored)
+
+theorem allWell_closeThreadTags {s : HStore} (h : AllWell s) (sp : Space) (parts : List (Nat × Nat)) :
+    AllWell (s.closeThreadTags sp parts) := by
+  unfold HStore.closeThreadTags
+  obtain ⟨o, n⟩ := sp
+  cases o with
+  | none => exact h
+  | some th =>
+    dsimp only
+    split
+    · exact allWell_foldl_removeFanAllIn h (HStore.threadTagSpaces th) parts
+    · exact h
+
 theorem allWell_addOthersEvery {s : HStore} (h : AllWell s) {lo hi : Nat} (h1 : 1 ≤ lo) (h2 : hi ≤ topId) :
     AllWell (s.addOthersEvery lo hi) := by
-  unfold HStore.addOthersEvery; dsimp only
+  unfold HStore.addOthersEvery
   have h0 := allWell_addAllIn h tagSpaces h1 h2
-  generalize ((s.spaceHoles.map (·.1)).filter fun sp => sp.1.isSome && sp.2 == 0) = ths
+  generalize s.writtenThreads = ths
   generalize s.addAllIn tagSpaces lo hi = t at h0
   induction ths generalizing t with
   | nil => exact h0
   | cons x rest ih =>
     simp only [List.foldl_cons]
-    apply ih
-    split
-    · exact allWell_addIn h0 _ (by omega) h2
-    · exact h0
+    exact ih _ (allWell_addFanAllIn (allWell_addIn h0 _ (by omega) h2) _ h1 h2)
 
 theorem allWell_removeTags {s : HStore} (h : AllWell s) (lo hi : Nat) : AllWell (s.removeTags lo hi) := by
   unfold HStore.removeTags
@@ -223,21 +288,23 @@ theorem allWell_foldl_removeTags (l : List (Nat × Nat)) {s : HStore} (h : AllWe
     AllWell (l.foldl (fun t p => t.removeTags p.1 p.2) s) := by
   induction l generalizing s with
   | nil => exact h
-  | cons x rest ih => exact ih (allWell_removeTags h _ _)
+  | cons x rest ih =>
+    rw [List.foldl_cons]
+    exact ih (allWell_removeTags h x.1 x.2)
 
-theorem allWell_foldl_addAllIn (l : List Nat) (f : Nat → List Space) {lo : Nat} (g : Nat → Nat) {s : HStore}
+theorem allWell_foldl_addFanAllIn (l : List Nat) (f : Nat → List Space) {lo : Nat} (g : Nat → Nat) {s : HStore}
     (h : AllWell s) (h1 : 1 ≤ lo) (h2 : ∀ id ∈ l, g id ≤ topId) :
-    AllWell (l.foldl (fun t id => t.addAllIn (f id) lo (g id)) s) := by
+    AllWell (l.foldl (fun t id => t.addFanAllIn (f id) lo (g id)) s) := by
   induction l generalizing s with
   | nil => exact h
   | cons x rest ih =>
-    exact ih (allWell_addAllIn h _ h1 (h2 x (by simp))) fun id hid => h2 id (by simp [hid])
+    exact ih (allWell_addFanAllIn h _ h1 (h2 x (by simp))) fun id hid => h2 id (by simp [hid])
 
 theorem allWell_fillOthers {s : HStore} (h : AllWell s) (m : Nat → List Space) (spf : Space) (fresh : List Nat)
     (a : Nat) (closed : Nat × Nat) (h2 : ∀ id ∈ fresh, (if spf = Space.main then closed.1 - 1 else id - 1) ≤ topId) :
     AllWell (s.fillOthers m spf fresh a closed) := by
   unfold HStore.fillOthers
-  exact allWell_foldl_addAllIn _ (fun j => (m j).filter (· != spf))
+  exact allWell_foldl_addFanAllIn _ (fun j => (m j).filter (· != spf))
     (fun j => if spf = Space.main then closed.1 - 1 else j - 1) h (by omega) (fun id hid => h2 id (List.mem_filter.mp hid).1)
 
 theorem holesIn_raised (s : HStore) (sp : Space) : s.raised.holesIn sp = s.holesIn sp := by
@@ -372,21 +439,94 @@ theorem mainOk_deliverInOrder {s : HStore} (h : MainOk s) {xs : List Nat} (hx : 
 theorem storeOk_raised {s : HStore} (h : StoreOk s) : StoreOk s.raised :=
   StoreOk.mk2 (allWell_raised h.all) (by rw [raised_stored]; exact h.stored)
 
-theorem storeOk_storeOutAll {s : HStore} (h : StoreOk s) (m : Nat → List Space) {id : Nat} (htop : id ≤ topId)
-    (hnew : id ∉ s.stored) : StoreOk (s.storeOutAll m id) := by
-  have hst : (s.storeOut id).stored.Nodup := by
+theorem storeOk_joinSpaces {s : HStore} (h : StoreOk s) {id : Nat} (htop : id ≤ topId) (joined : List Space) :
+    StoreOk (s.joinSpaces id joined) := by
+  have hst : (s.joinSpaces id joined).stored = s.stored := addFanAllIn_field (·.stored) addIn_st s joined _ _
+  exact StoreOk.mk2 (allWell_addFanAllIn h.all _ (by omega) (by omega)) (by rw [hst]; exact h.stored)
+
+/-! The clears (P3 of the C4a.2 plan) keep a store well formed. -/
+
+theorem allWell_deleteIds {s : HStore} (h : AllWell s) (ids : List Nat) : AllWell (s.deleteIds ids) := fun sp x hx => by
+  have : (s.deleteIds ids).holesIn sp = s.holesIn sp := by
+    simp only [HStore.holesIn, deleteIds_holes, deleteIds_spaceHoles]
+  rw [this] at hx; exact h sp x hx
+
+theorem deleteIds_stored_sublist (s : HStore) (ids : List Nat) : (s.deleteIds ids).stored.Sublist s.stored := by
+  induction ids generalizing s with
+  | nil => exact List.Sublist.refl _
+  | cons x xs ih => exact (ih (s.deleteId x)).trans List.filter_sublist
+
+theorem storeOk_clearTo {s : HStore} (h : StoreOk s) (top : Nat) : StoreOk (s.clearTo top) := by
+  have h1 : AllWell (((s.deleteIds s.stored).removeIn Space.main 1 top).removeTags 1 top) :=
+    allWell_removeTags (allWell_removeIn (allWell_deleteIds h.all _) _ _ _) _ _
+  refine StoreOk.mk2 (fun sp x hx => ?_) (by rw [clearTo_stored]; exact List.nodup_nil)
+  by_cases hm : sp = Space.main
+  · subst hm
+    have e : (s.clearTo top).holesIn Space.main =
+        (((s.deleteIds s.stored).removeIn Space.main 1 top).removeTags 1 top).holesIn Space.main := by
+      simp only [HStore.holesIn, if_true]; rfl
+    rw [e] at hx; exact h1 _ x hx
+  · have e1 : (s.clearTo top).holesIn sp =
+        (((((s.deleteIds s.stored).removeIn Space.main 1 top).removeTags 1 top).spaceHoles.lookup sp).map
+          (fun v => if sp.isCustom then v else subtractRange v 1 top)).getD [(1, topId)] := by
+      simp only [HStore.holesIn, hm, if_false, HStore.clearTo]
+      rw [lookup_clearTo_spaceHoles]
+    rw [e1] at hx
+    have h1' := h1 sp
+    simp only [HStore.holesIn, hm, if_false] at h1'
+    cases hl : (((s.deleteIds s.stored).removeIn Space.main 1 top).removeTags 1 top).spaceHoles.lookup sp with
+    | none =>
+      rw [hl] at hx; simp only [Option.map_none, Option.getD_none, List.mem_singleton] at hx; subst hx
+      exact ⟨Nat.le_refl _, by decide, Nat.le_refl _⟩
+    | some l =>
+      rw [hl] at hx h1'; simp only [Option.map_some, Option.getD_some] at hx h1'
+      by_cases hc : sp.isCustom
+      · simp only [hc, ite_true] at hx; exact h1' x hx
+      · simp only [hc, Bool.false_eq_true, ite_false] at hx; exact wellHole_subtract h1' 1 top x hx
+
+theorem storeOk_clearChat {s : HStore} (h : StoreOk s) : StoreOk s.clearChat := by
+  have h0 : AllWell ({ s with marks := [] } : HStore) := fun sp x hx => h.all sp x hx
+  refine StoreOk.mk2 ?_ (by rw [clearChat_stored]; exact List.nodup_nil)
+  rw [clearChat_eq]
+  exact allWell_deleteIds (allWell_addOthersEvery (allWell_addIn h0 Space.main (Nat.le_refl _) (Nat.min_le_left _ _))
+    (Nat.le_refl _) (Nat.min_le_left _ _)) _
+
+theorem storeOk_clearThread {s : HStore} (h : StoreOk s) (m : Nat → List Space) (th : Nat) :
+    StoreOk (s.clearThread m th) := by
+  have h0 : AllWell ({ s with marks := s.marks.filter (·.1 != th) } : HStore) := fun sp x hx => h.all sp x hx
+  rcases clearThread_cases s m th with ⟨_, he⟩ | ⟨lo, hi, hlo, hhi, he⟩
+  · rw [he]; exact ⟨h.holes, h.stored, h0⟩
+  · rw [he]
+    refine StoreOk.mk2 (allWell_deleteIds (allWell_foldl_addFanAllIn _ m (fun _ => hi) h0 hlo (fun _ _ => hhi)) _) ?_
+    have hst : ((s.threadIds m th).foldl (fun t i => t.addFanAllIn (m i) lo hi)
+        ({ s with marks := s.marks.filter (·.1 != th) } : HStore)).stored = s.stored :=
+      foldl_field (·.stored) _ (fun t i => addFanAllIn_field (·.stored) addIn_st t (m i) lo hi) _ _
+    have hsub := deleteIds_stored_sublist ((s.threadIds m th).foldl (fun t i => t.addFanAllIn (m i) lo hi)
+      ({ s with marks := s.marks.filter (·.1 != th) } : HStore)) (s.threadIds m th)
+    rw [hst] at hsub
+    exact h.stored.sublist hsub
+
+theorem storeOk_clearIn {s : HStore} (h : StoreOk s) (m : Nat → List Space) (th : Option Nat) :
+    StoreOk (s.clearIn m th) := by
+  cases th with
+  | none => exact storeOk_clearChat h
+  | some t => exact storeOk_clearThread h m t
+
+theorem storeOk_storeOutAllFresh {s : HStore} (h : StoreOk s) (m : Nat → List Space) {id : Nat} (htop : id ≤ topId)
+    (hnew : id ∉ s.stored) : StoreOk (s.storeOutAllFresh m id) := by
+  have hst : (s.storeOutFresh id).stored.Nodup := by
     show (s.stored ++ [id]).Nodup
     rw [List.nodup_append]
     refine ⟨h.stored, by simp, ?_⟩
     intro a ha b hb hab
     simp only [List.mem_singleton] at hb
     subst hb; subst hab; exact hnew ha
-  have hA : AllWell (s.storeOut id) := allWell_of_main h.all rfl fun x hx => by
+  have hA : AllWell (s.storeOutFresh id) := allWell_of_main h.all rfl fun x hx => by
     rcases List.mem_append.mp hx with hx | hx
     · exact h.holes x hx
     · exact wellHole_uncovered _ (by omega) (by omega) x hx
-  refine StoreOk.mk2 (allWell_addAllIn hA _ (by omega) (by omega)) ?_
-  rw [(storeOutAll_mainEq s m id).stored]; exact hst
+  refine StoreOk.mk2 (allWell_addFanAllIn hA _ (by omega) (by omega)) ?_
+  rw [(storeOutAllFresh_mainEq s m id).stored]; exact hst
 
 theorem storeOk_deliverAll {s : HStore} (h : StoreOk s) (m : Nat → List Space) {xs : List Nat} (hx : xs.Nodup)
     (htop : ∀ i ∈ xs, i ≤ topId) : StoreOk (s.deliverAll m xs) := by
@@ -404,11 +544,13 @@ theorem storeOk_deliverAll {s : HStore} (h : StoreOk s) (m : Nat → List Space)
       · rename_i a _
         split
         · have h0 := allWell_removeTags hDA (a + 1) hi
-          generalize ((xs.flatMap m).filter fun (sp : Space) => sp.1.isSome) = ths
+          generalize ((xs.flatMap m).filterMap (·.1)) = ths
           generalize (s.deliverInOrder xs).removeTags (a + 1) hi = t at h0
           induction ths generalizing t with
           | nil => exact h0
-          | cons y rest ih => exact ih _ (allWell_removeIn h0 _ _ _)
+          | cons y rest ih =>
+            simp only [List.foldl_cons]
+            exact ih _ (allWell_removeFanAllIn h0 (HStore.threadSpaces y) (a + 1) hi)
         · exact hDA
       · exact allWell_addOthersEvery hDA (Nat.le_refl 1) (by omega)
     split
@@ -448,11 +590,54 @@ theorem storeOk_gappedAll {s : HStore} (h : StoreOk s) (u b : List Nat) {lo hi :
     · omega
   · exact h1
 
+theorem allWell_foldl_addIn_whole : ∀ (l : List Space) {s : HStore}, AllWell s →
+    AllWell (l.foldl (fun t sp => t.addIn sp 1 topId) s)
+  | [], _, h => h
+  | sp :: rest, _, h => by
+    simp only [List.foldl_cons]
+    exact allWell_foldl_addIn_whole rest (allWell_addIn h sp (Nat.le_refl _) (Nat.le_refl _))
+
+/-- A forum's topics holed from 1 (H4) keep a store well formed. -/
+theorem storeOk_holeThreadsFromOne {s : HStore} (h : StoreOk s) : StoreOk s.holeThreadsFromOne := by
+  have hme := holeThreadsFromOne_mainEq s
+  refine ⟨fun x hx => by rw [hme.holes] at hx; exact h.holes x hx, by rw [hme.stored]; exact h.stored, ?_⟩
+  unfold HStore.holeThreadsFromOne
+  generalize (((s.spaceHoles.map (·.1)).filter fun sp => sp.1.isSome && sp.2 == 0).filterMap (·.1)) = l
+  have h0 : AllWell s := h.all
+  clear hme h
+  induction l generalizing s with
+  | nil => exact h0
+  | cons x rest ih =>
+    simp only [List.foldl_cons]
+    exact ih (allWell_addFanAllIn h0 (HStore.threadSpaces x) (Nat.le_refl 1) (Nat.le_refl _))
+
+theorem allWell_foldl_seedIn_addIn (l : List Space) (u : HStore) {lo : Nat} (hlo : 1 ≤ lo) (h : AllWell u) :
+    AllWell (l.foldl (fun u sp => (u.seedIn sp).addIn sp lo topId) u) := by
+  induction l generalizing u with
+  | nil => exact h
+  | cons x rest ih =>
+    simp only [List.foldl_cons]
+    exact ih _ (allWell_addIn (allWell_seedIn h x) x hlo (Nat.le_refl topId))
+
+/-- A forum's topic list reset (C4b.2a) keeps a store well formed. -/
+theorem storeOk_topicListReset {s : HStore} (h : StoreOk s) (m : Nat → List Space) (topics : List Nat) :
+    StoreOk (s.topicListReset m topics) := by
+  refine StoreOk.mk2 ?_ (by rw [(topicListReset_mainEq s m topics).stored]; exact h.stored)
+  unfold HStore.topicListReset
+  have h0 : AllWell s := h.all
+  clear h
+  induction topics generalizing s with
+  | nil => exact h0
+  | cons th rest ih =>
+    simp only [List.foldl_cons]
+    exact ih (allWell_foldl_seedIn_addIn _ _ (Nat.le_max_left 1 (s.topicLower m th))
+      (allWell_addIn h0 ((some th, 0) : Space) (Nat.le_max_left 1 (s.topicLower m th)) (Nat.le_refl topId)))
+
 theorem storeOk_tooLongStoreAll {s : HStore} (h : StoreOk s) (m : Nat → List Space) {S : List Nat}
     (hsorted : S.Pairwise (· < ·)) (htopS : ∀ i ∈ S, i ≤ topId) : StoreOk (tooLongStoreAll m s S) := by
-  have hT : ∀ x ∈ (tooLongStore s S).holes, WellHole x := by
+  have hB : ∀ x ∈ (tooLongBase s S).holes, WellHole x := by
     intro x hx
-    simp only [tooLongStore, List.mem_append] at hx
+    simp only [tooLongBase, List.mem_append] at hx
     rcases hx with hx | hx
     · exact h.holes x hx
     · generalize hth : tooLongHole s.synced S = th at hx
@@ -462,19 +647,42 @@ theorem storeOk_tooLongStoreAll {s : HStore} (h : StoreOk s) (m : Nat → List S
         have hy := tooLongHole_well (x := y) (by rw [hth]; simp)
         simp only [Option.map_some, Option.getD_some] at hx
         exact wellHole_uncovered _ hy.1 hy.2.2 x hx
-  have hTA : AllWell (tooLongStore s S) := allWell_of_main h.all rfl hT
+  -- the top's clear (H1) only cuts holes
+  have hT : ∀ x ∈ (tooLongStore s S).holes, WellHole x := by
+    unfold tooLongStore; split
+    · unfold HStore.clearAboveIf HStore.clearAbove; split
+      · split
+        · exact wellHole_subtract hB _ _
+        · exact hB
+      · exact hB
+    · exact hB
+  have hTA : AllWell (tooLongStore s S) := allWell_of_main h.all (by rw [tooLongStore_spaceHoles']; rfl) hT
   have hnew : ∀ id ∈ (S.reverse.take hCount).filter (fun i => !s.stored.contains i), id - 1 ≤ topId := fun id hid => by
     have := htopS id (List.mem_reverse.mp (List.mem_of_mem_take (List.mem_filter.mp hid).1)); omega
   refine StoreOk.mk2 ?_ ?_
   · unfold tooLongStoreAll; dsimp only
-    have hF := allWell_foldl_addAllIn _ (fun id => (m id).filter (· != Space.main)) (lo := s.anchor + 1)
+    have hF := allWell_foldl_addFanAllIn _ (fun id => (m id).filter (· != Space.main)) (lo := s.anchor + 1)
       (fun id => id - 1) hTA (by omega) hnew
+    -- the tags' clear (H1) only cuts holes
+    have hF2 : AllWell (match listMax S with
+        | some top => (List.foldl (fun t id => t.addFanAllIn ((m id).filter (· != Space.main)) (s.anchor + 1) (id - 1))
+            (tooLongStore s S) ((S.reverse.take hCount).filter fun i => !s.stored.contains i)).clearTagsAboveIf
+            (s.clearsAbove top) top
+        | none => List.foldl (fun t id => t.addFanAllIn ((m id).filter (· != Space.main)) (s.anchor + 1) (id - 1))
+            (tooLongStore s S) ((S.reverse.take hCount).filter fun i => !s.stored.contains i)) := by
+      split
+      · unfold HStore.clearTagsAboveIf HStore.clearTagsAbove; split
+        · split
+          · exact allWell_removeTags hF _ _
+          · exact hF
+        · exact hF
+      · exact hF
     split
     · rename_i y hy
       have hw := tooLongHole_well (x := y) (by rw [hy]; simp)
-      exact allWell_addOthersEvery hF hw.1 hw.2.2
-    · exact hF
-  · rw [(tooLongStoreAll_mainEq m s S).stored]
+      exact allWell_addIn (allWell_addOthersEvery hF2 hw.1 hw.2.2) pinnedSpace (Nat.le_refl 1) hw.2.2
+    · exact hF2
+  · rw [(tooLongStoreAll_mainEq m s S).stored, tooLongStore_stored]
     show (s.stored ++ _).Nodup
     rw [List.nodup_append]
     refine ⟨h.stored, ((List.pairwise_reverse.mpr (hsorted.imp fun hab => (Nat.ne_of_lt hab).symm) :
@@ -491,7 +699,7 @@ theorem storeOk_validateStoreAll {s : HStore} (h : StoreOk s) (m : Nat → List 
   have hVA : AllWell (validateStore s page gone found) := allWell_of_main h.all rfl hV.1
   refine StoreOk.mk2 ?_ (by rw [(validateStoreAll_mainEq m s page gone found).stored]; exact hV.2)
   unfold validateStoreAll
-  exact allWell_foldl_addAllIn _ _ (fun id => id - 1) hVA (by omega) fun id hid => by
+  exact allWell_foldl_addFanAllIn _ _ (fun id => id - 1) hVA (by omega) fun id hid => by
     have := htop id (List.mem_filter.mp hid).1; omega
 
 /-- A fill's commit, fresh or stale, keeps every space's holes ranges inside `[1, topId]`: a main fill's other spaces
@@ -540,8 +748,8 @@ theorem storeOk_closeFillIn {s : HStore} (h : StoreOk s) (m : Nat → List Space
       (by unfold HStore.closeFill; rw [raised_spaceHoles]) hC.1
     refine StoreOk.mk2 (allWell_foldl_removeTags _ hCA) ?_
     rw [(foldl_removeTags_mainEq _ _).stored]; exact hC.2
-  · exact StoreOk.mk2 (allWell_withHolesIn h.all (wellHole_closeSkipping (h.all sp) _ _))
-      (by rw [withHolesIn_stored]; exact h.stored)
+  · exact StoreOk.mk2 (allWell_closeThreadTags (allWell_withHolesIn h.all (wellHole_closeSkipping (h.all sp) _ _)) _ _)
+      (by rw [(closeThreadTags_mainEq _ _ _).stored, withHolesIn_stored]; exact h.stored)
 
 theorem storeOk_markAfter {s' s : HStore} (h : StoreOk s') (m : Nat → List Space) (sp : Space) (ch : Bool)
     (answer : List Nat) (closed : Nat × Nat) (n₀ : Nat) : StoreOk (s'.markAfter s m sp ch answer closed n₀) := by
@@ -567,6 +775,47 @@ theorem storeOk_staleIn {s : HStore} (h : StoreOk s) (m : Nat → List Space) (s
   dsimp only
   refine storeOk_markAfter (storeOk_closeFillIn ?_ _ _ _ _ _) _ _ _ _ _ _
   exact ⟨h1.holes, h1.stored, h1.all⟩
+
+theorem storeOk_addHoleOf {s : HStore} (h : StoreOk s) (sp : Space) {lo hi : Nat} (h1 : 1 ≤ lo) (h2 : hi ≤ topId) :
+    StoreOk (s.addHoleOf sp lo hi) := by
+  refine StoreOk.mk2 ?_ (by
+    rw [addHoleOf_field HStore.stored (fun t sp lo hi => by simp [HStore.addIn]) s sp lo hi]; exact h.stored)
+  unfold HStore.addHoleOf
+  split
+  · exact allWell_addAllIn h.all _ h1 h2
+  · split
+    · split
+      · exact allWell_addFanAllIn h.all _ h1 h2
+      · exact allWell_addIn h.all _ h1 h2
+    · exact allWell_addIn h.all _ h1 h2
+
+/-- A confirming fill's re-holes (P4a of the C4b.1 plan) keep a store well formed: each keeps to `[1, topId]`. -/
+theorem storeOk_reholeAfter {s : HStore} (h : StoreOk s) (sp : Space) (ch : Bool) (filled closed : Nat × Nat)
+    (ro : List Nat) : StoreOk (s.reholeAfter sp ch filled closed ro) := by
+  unfold HStore.reholeAfter
+  have step : ∀ (l : List Nat) (t : HStore), StoreOk t → StoreOk (l.foldl (fun t j =>
+      if closed.1 ≤ j ∧ j ≤ closed.2 ∧ 1 ≤ j ∧ j ≤ topId then t.addHoleOf sp j j else t) t) := by
+    intro l
+    induction l with
+    | nil => intro t ht; exact ht
+    | cons j rest ih =>
+      intro t ht
+      simp only [List.foldl_cons]
+      refine ih _ ?_
+      split
+      · rename_i hj; exact storeOk_addHoleOf ht sp hj.2.2.1 hj.2.2.2
+      · exact ht
+  refine step ro _ ?_
+  cases ch
+  · simp only [Bool.false_eq_true, ↓reduceIte]
+    have hl : StoreOk (if filled.1 < closed.1 then s.addHoleOf sp (max 1 filled.1) (min topId (closed.1 - 1)) else s) := by
+      split
+      · exact storeOk_addHoleOf h sp (Nat.le_max_left _ _) (Nat.min_le_left _ _)
+      · exact h
+    split
+    · exact storeOk_addHoleOf hl sp (by omega) (Nat.min_le_left _ _)
+    · exact hl
+  · exact h
 
 theorem storeOk_fillToTop (w : HistoryWorld) (r : PageRec) (page : List Nat) {s : HStore} (h : StoreOk s) :
     StoreOk (w.fillToTop r page s) := by
@@ -667,8 +916,8 @@ theorem HolesOk.perform {w : HistoryWorld} (h : HolesOk w) (e : History.Effect T
             obtain ⟨⟨⟨⟨⟨⟨⟨_, _⟩, _⟩, _⟩, _⟩, hcl⟩, _⟩, hbd⟩ := hok
             unfold topId; omega
           refine HolesOk.of (fun q => ?_) hfa hft hfr
-          exact storeOk_set h _ (storeOk_raised (storeOk_fillToTop _ _ _ (storeOk_commitIn (h.store _) _ _ _ hpn hpt
-            _ _ _ _ fun _ => hb))) q
+          exact storeOk_set h _ (storeOk_raised (storeOk_fillToTop _ _ _ (storeOk_reholeAfter (storeOk_commitIn
+            (h.store _) _ _ _ hpn hpt _ _ _ _ fun _ => hb) _ _ _ _ _))) q
         · exact ⟨h.holes, h.stored, hfa, hft, h.spaces, hfr⟩
 
 /-- A confirming chat's account reset keeps every store's holes ranges inside `[1, topId]` and its ids once. -/
@@ -693,11 +942,11 @@ theorem storeOk_accountReset {s : HStore} (h : StoreOk s) (m : Nat → List Spac
   split
   · rename_i t ht
     have htt : t ≤ topId := htopS t (listMax_mem ht)
-    generalize hA1 : (if A0.stored.contains t = true then A0 else A0.storeOutAll m t) = A1
+    generalize hA1 : (if A0.stored.contains t = true then A0 else A0.storeOutAllFresh m t) = A1
     have a1 : StoreOk A1 := by
       rw [← hA1]; split
       · exact a0
-      · rename_i hc; exact storeOk_storeOutAll a0 m htt (by simpa using hc)
+      · rename_i hc; exact storeOk_storeOutAllFresh a0 m htt (by simpa using hc)
     have hm : ∀ x ∈ subtractRange A1.holes t topId, WellHole x := wellHole_subtract a1.holes t topId
     refine StoreOk.mk2 (allWell_removeTags (allWell_of_main a1.all (by rfl) hm) t topId) ?_
     rw [(removeTags_mainEq _ _ _).stored]
@@ -740,11 +989,11 @@ theorem storeOk_accountResetPast {s : HStore} (h : StoreOk s) (m : Nat → List 
     rw [← hA0]
     exact StoreOk.mk2 (allWell_addOthersEvery b0.all (Nat.le_refl _) (Nat.le_refl _))
       (by rw [(addOthersEvery_mainEq _ _ _).stored]; exact b0.stored)
-  generalize hA1 : (if A0.stored.contains top = true then A0 else A0.storeOutAll m top) = A1
+  generalize hA1 : (if A0.stored.contains top = true then A0 else A0.storeOutAllFresh m top) = A1
   have a1 : StoreOk A1 := by
     rw [← hA1]; split
     · exact a0
-    · rename_i hc; exact storeOk_storeOutAll a0 m htop (by simpa using hc)
+    · rename_i hc; exact storeOk_storeOutAllFresh a0 m htop (by simpa using hc)
   exact ⟨a1.holes, a1.stored, a1.all⟩
 
 /-- A channel's account reset's hole (`channelResetHoles`) keeps the store's holes inside `[1, topId]` and its ids
@@ -770,7 +1019,7 @@ theorem storeOk_chTopClear {s0 : HStore} (h : StoreOk s0) (m : Nat → List Spac
   have a1 : StoreOk A1 := by
     rw [← hA1]; unfold channelResetTop; split
     · exact h
-    · rename_i hc; exact storeOk_storeOutAll h m htop (by simpa using hc)
+    · rename_i hc; exact storeOk_storeOutAllFresh h m htop (by simpa using hc)
   have c1 : StoreOk (A1.clearAboveIf c top) := by
     have hm : ∀ x ∈ (A1.clearAboveIf c top).holes, WellHole x :=
       (mainOk_clearAboveIf ⟨a1.holes, a1.stored⟩ _ top).1
@@ -816,15 +1065,15 @@ theorem storeOk_channelReset {s : HStore} (h : StoreOk s) (m : Nat → List Spac
     have b := storeOk_chTopClear h0 m true (hserver top htop)
     exact ⟨b.holes, b.stored, b.all⟩
 
-theorem storeOk_dialogTopAll {s : HStore} (h : StoreOk s) (m : Nat → List Space) (cf : Bool) {top : Nat}
-    (htop : top ≤ topId) : StoreOk (s.dialogTopAll m cf top) := by
+theorem storeOk_dialogTopAll {s : HStore} (h : StoreOk s) (m : Nat → List Space) (cf ns : Bool) {top : Nat}
+    (htop : top ≤ topId) : StoreOk (s.dialogTopAll m cf ns top) := by
   unfold HStore.dialogTopAll
   dsimp only
-  generalize hA1 : (if s.stored.contains top = true then s else s.storeOutAll m top) = A1
+  generalize hA1 : (if s.stored.contains top = true then s else s.storeOutAllFresh m top) = A1
   have a1 : StoreOk A1 := by
     rw [← hA1]; split
     · exact h
-    · rename_i hc; exact storeOk_storeOutAll h m htop (by simpa using hc)
+    · rename_i hc; exact storeOk_storeOutAllFresh h m htop (by simpa using hc)
   generalize hA2 : (A1.clearAboveIf (s.clearsAbove top) top).clearTagsAboveIf (s.clearsAbove top) top = A2
   have a2 : StoreOk A2 := by
     rw [← hA2]
@@ -863,21 +1112,38 @@ theorem storeOk_dialogTopAll {s : HStore} (h : StoreOk s) (m : Nat → List Spac
       · exact a2
     · exact a2
   split
+  · have hm : ∀ x ∈ A3.holes ++ uncovered A3.holes (A3.anchor + 1) (top - 1), WellHole x := fun x hx => by
+      rcases List.mem_append.mp hx with hx | hx
+      · exact a3.holes x hx
+      · exact wellHole_uncovered _ (by omega) (by omega) x hx
+    have a4 : StoreOk (({ A3 with holes := A3.holes ++ uncovered A3.holes (A3.anchor + 1) (top - 1) } : HStore).addOthersEvery
+        (A3.anchor + 1) (top - 1)) :=
+      StoreOk.mk2 (allWell_addOthersEvery (allWell_of_main
+        (t := ({ A3 with holes := A3.holes ++ uncovered A3.holes (A3.anchor + 1) (top - 1) } : HStore)) a3.all (by rfl) hm)
+        (by omega) (show top - 1 ≤ topId by omega)) (by rw [(addOthersEvery_mainEq _ _ _).stored]; exact a3.stored)
+    exact ⟨a4.holes, a4.stored, allWell_of_main a4.all (by rfl) a4.holes⟩
   · exact a3
-  · split
-    · exact a3
-    · have hm : ∀ x ∈ A3.holes ++ uncovered A3.holes 1 (top - 1), WellHole x := fun x hx => by
-        rcases List.mem_append.mp hx with hx | hx
-        · exact a3.holes x hx
-        · exact wellHole_uncovered _ (Nat.le_refl _) (by omega) x hx
-      have a4 : StoreOk (({ A3 with holes := A3.holes ++ uncovered A3.holes 1 (top - 1) } : HStore).addOthersEvery 1
-          (top - 1)) :=
-        StoreOk.mk2 (allWell_addOthersEvery (allWell_of_main
-          (t := ({ A3 with holes := A3.holes ++ uncovered A3.holes 1 (top - 1) } : HStore)) a3.all (by rfl) hm)
-          (Nat.le_refl _) (show top - 1 ≤ topId by omega)) (by rw [(addOthersEvery_mainEq _ _ _).stored]; exact a3.stored)
-      exact ⟨a4.holes, a4.stored, allWell_of_main a4.all (by rfl) a4.holes⟩
 
-theorem HolesOk.next {w w' : HistoryWorld} (h : HolesOk w) (hi : HInv w) (hao : AnchorOk w) {c : HChoice}
+theorem serverIds_sorted_of {w : HistoryWorld} (hsc : ∀ c ∈ w.chats, c.server.Pairwise (· < ·)) (p : Nat) :
+    (w.serverIds p).Pairwise (· < ·) := by
+  unfold HistoryWorld.serverIds
+  cases hc : w.chat? p with
+  | none => simp
+  | some c => simpa using hsc c (chat?_mem hc).1
+
+theorem serverIds_top_of {w : HistoryWorld} (htc : ∀ c ∈ w.chats, ∀ i ∈ c.server, i ≤ topId) (p : Nat) :
+    ∀ j ∈ w.serverIds p, j ≤ topId := by
+  intro j hj
+  unfold HistoryWorld.serverIds at hj
+  cases hc : w.chat? p with
+  | none => rw [hc] at hj; simp at hj
+  | some c => rw [hc] at hj; simp only [Option.map_some, Option.getD_some] at hj; exact htc c (chat?_mem hc).1 j hj
+
+theorem HolesOk.next {w w' : HistoryWorld} {c : HChoice} (h : HolesOk w) (hsc : ∀ c ∈ w.chats, c.server.Pairwise (· < ·))
+    (htc : ∀ c ∈ w.chats, ∀ i ∈ c.server, i ≤ topId)
+    (hsf : c.ofMachine = false → ∀ p, ∀ i ∈ (w.store p).stored, i < w.nextId)
+    (hbs : c.ofMachine = false → ∀ p, (w.store p).behind.Pairwise (· < ·))
+    (hbb : c.ofMachine = false → ∀ p, ∀ b ∈ (w.store p).behind, b ≤ topId)
     (hn : w.next c = some w') : HolesOk w' := by
   have hw : ∀ {v : HistoryWorld} (p : Nat) (X : HStore), v.stores = (w.writeStore p X).stores →
       v.answered = w.answered → StoreOk X → (hsp : v.spaces = w.spaces := by first | rfl | simp) → HolesOk v :=
@@ -916,11 +1182,11 @@ theorem HolesOk.next {w w' : HistoryWorld} (h : HolesOk w) (hi : HInv w) (hao : 
     · simp only [List.mem_append, List.mem_singleton] at hr
       rcases hr with hr | rfl
       · exact h.ids r hr
-      · exact nodup_of_sorted (pageOf_sorted ((hi.serverIds _).1.filter _) _ _)
+      · exact nodup_of_sorted (pageOf_sorted ((serverIds_sorted_of hsc _).filter _) _ _)
     · simp only [List.mem_append, List.mem_singleton] at hr
       rcases hr with hr | rfl
       · exact h.idsTop r hr
-      · exact fun i hi' => hao.serverTop _ i (List.mem_filter.mp (pageOf_sub hi')).1
+      · exact fun i hi' => serverIds_top_of htc _ i (List.mem_filter.mp (pageOf_sub hi')).1
     · simp only [List.mem_append, List.mem_singleton] at hr
       rcases hr with hr | rfl
       · exact h.recSpaces r hr
@@ -928,7 +1194,7 @@ theorem HolesOk.next {w w' : HistoryWorld} (h : HolesOk w) (hi : HInv w) (hao : 
         have := (List.mem_filter.mp (pageOf_sub hi')).2
         show entry.sp ∈ w.spacesOf i
         simpa using this
-  | fail i =>
+  | fail i | refuse i =>
     simp only [HistoryWorld.next, Option.map_eq_some_iff] at hn
     obtain ⟨_, _, rfl⟩ := hn
     exact same rfl rfl
@@ -943,7 +1209,7 @@ theorem HolesOk.next {w w' : HistoryWorld} (h : HolesOk w) (hi : HInv w) (hao : 
       have hrm := (record?_mem (Option.bind_eq_some_iff.mp hr |>.choose_spec.2)).1
       exact ⟨h.holes, h.stored, setRecord_ids h.ids (h.ids r hrm), setRecord_idsTop h.idsTop (h.idsTop r hrm),
         h.spaces, setRecord_recSpaces h.recSpaces (h.recSpaces r hrm)⟩
-  | confirmFail i =>
+  | confirmFail i | refuseConfirm i =>
     simp only [HistoryWorld.next, Option.map_eq_some_iff] at hn
     obtain ⟨_, _, rfl⟩ := hn
     exact same rfl rfl
@@ -971,7 +1237,7 @@ theorem HolesOk.next {w w' : HistoryWorld} (h : HolesOk w) (hi : HInv w) (hao : 
     simp only [HistoryWorld.next, Option.map_eq_some_iff] at hn
     obtain ⟨_, _, rfl⟩ := hn
     exact hfeed _ _ rfl rfl rfl
-  | validate peer =>
+  | validate peer sp =>
     simp only [HistoryWorld.next] at hn
     split at hn
     · simp only [Option.bind_eq_some_iff] at hn
@@ -1061,7 +1327,7 @@ theorem HolesOk.next {w w' : HistoryWorld} (h : HolesOk w) (hi : HInv w) (hao : 
       cases hn
       simp only [Bool.and_eq_true, Bool.not_eq_true', List.contains_eq_mem, decide_eq_false_iff_not,
         decide_eq_true_eq] at hcond
-      exact hw peer _ rfl rfl (storeOk_storeOutAll (h.store peer) _ (hao.serverTop peer id hcond.1) hcond.2)
+      exact hw peer _ rfl rfl (storeOk_storeOutAllFresh (h.store peer) _ (serverIds_top_of htc peer id hcond.1) hcond.2)
     · cases hn
   | tooLong peer drop =>
     simp only [HistoryWorld.next, Option.bind_eq_some_iff] at hn
@@ -1069,12 +1335,16 @@ theorem HolesOk.next {w w' : HistoryWorld} (h : HolesOk w) (hi : HInv w) (hao : 
     split at hn
     · cases hn
       have hcm := (chat?_mem hc).1
-      refine hw peer _ rfl rfl (storeOk_tooLongStoreAll (h.store peer) _ ((hi.sorted c hcm).filter _) fun i hi' => ?_)
-      exact (hao.chat c hcm).top i (List.mem_filter.mp hi').1
+      have hT := storeOk_tooLongStoreAll (h.store peer) w.spacesOf ((hsc c hcm).filter (fun x => !drop.contains x)) fun i hi' =>
+        htc c hcm i (List.mem_filter.mp hi').1
+      refine hw peer _ rfl rfl ?_
+      unfold tooLongWrite; split
+      · exact storeOk_topicListReset hT _ _
+      · exact hT
     · cases hn
       have hcm := (chat?_mem hc).1
       exact hw peer _ rfl rfl (storeOk_accountReset (h.store peer) _ fun i hi' =>
-        (hao.chat c hcm).top i (List.mem_filter.mp hi').1)
+        htc c hcm i (List.mem_filter.mp hi').1)
   | resetPastNoTop peer =>
     simp only [HistoryWorld.next, Option.bind_eq_some_iff] at hn
     obtain ⟨c, _, hn⟩ := hn
@@ -1090,7 +1360,7 @@ theorem HolesOk.next {w w' : HistoryWorld} (h : HolesOk w) (hi : HInv w) (hao : 
       cases hn
       have hcm := (chat?_mem hc).1
       obtain ⟨_, htop, _⟩ := resetPast_cond hcond
-      exact hw peer _ rfl rfl (storeOk_accountResetPast (h.store peer) _ ((hao.chat c hcm).top top htop))
+      exact hw peer _ rfl rfl (storeOk_accountResetPast (h.store peer) _ (htc c hcm top htop))
     · cases hn
   | channelReset peer how =>
     simp only [HistoryWorld.next, Option.bind_eq_some_iff] at hn
@@ -1101,14 +1371,71 @@ theorem HolesOk.next {w w' : HistoryWorld} (h : HolesOk w) (hi : HInv w) (hao : 
       have hcm := (chat?_mem hc).1
       obtain ⟨_, hen⟩ : c.reconciles = false ∧ channelResetEnabled c.server (w.store peer) how = true := by
         simpa using hcond
-      exact hw peer _ rfl rfl (storeOk_channelReset (h.store peer) _ (channelReset_cond hen)
-        fun i hi' => (hao.chat c hcm).top i hi')
+      have hok := storeOk_channelReset (h.store peer) w.spacesOf (channelReset_cond hen)
+        fun i hi' => htc c hcm i hi'
+      refine hw peer _ rfl rfl ?_
+      unfold channelResetWrite; split
+      · exact storeOk_holeThreadsFromOne hok
+      · exact hok
     · cases hn
-  | dialogTop peer =>
+  | dialogTop peer ns =>
     simp only [HistoryWorld.next, Option.bind_eq_some_iff, Option.map_eq_some_iff] at hn
     obtain ⟨c, hc, top, htop, rfl⟩ := hn
     have hcm := (chat?_mem hc).1
-    exact hw peer _ rfl rfl (storeOk_dialogTopAll (h.store peer) _ _ ((hao.chat c hcm).top top (listMax_mem htop)))
+    exact hw peer _ rfl rfl (storeOk_dialogTopAll (h.store peer) _ _ _ (htc c hcm top (listMax_mem htop)))
+  | seed peer sp =>
+    simp only [HistoryWorld.next] at hn
+    split at hn
+    · cases hn
+    · cases hn; exact hset peer _ rfl rfl (storeOk_seedIn (h.store peer) sp)
+  | retag peer id e =>
+    simp only [HistoryWorld.next] at hn
+    split at hn
+    · rename_i hcond
+      cases hn
+      have hf := retagOk_facts hcond
+      refine HolesOk.of (fun q => ?_) h.ids h.idsTop (fun r hr i hi' => ?_)
+      · exact storeOk_set h peer (storeOk_raised (storeOk_joinSpaces (h.store peer)
+          (serverIds_top_of htc peer id hf.server) _)) q
+      · by_cases hid : i = id
+        · subst hid; rw [spacesOf_retag_eq w i e _ rfl]; exact hf.answered r hr hi'
+        · rw [spacesOf_retag_ne w e hid _ rfl]; exact h.recSpaces r hr i hi'
+    · cases hn
+  | clearedTo peer top =>
+    simp only [HistoryWorld.next] at hn
+    split at hn
+    · cases hn
+      exact HolesOk.of (fun q => storeOk_set h peer (storeOk_raised (storeOk_clearTo (h.store peer) top)) q) h.ids h.idsTop
+        (fun r hr i hi' => h.recSpaces r hr i hi')
+    · cases hn
+  | clear peer th =>
+    simp only [HistoryWorld.next] at hn
+    split at hn
+    · cases hn
+      exact HolesOk.of (fun q => storeOk_set h peer (storeOk_raised (storeOk_clearIn (h.store peer) w.spacesOf th)) q)
+        h.ids h.idsTop (fun r hr i hi' => h.recSpaces r hr i hi')
+    · cases hn
+  | historyStart peer th id =>
+    simp only [HistoryWorld.next] at hn
+    split at hn
+    · cases hn
+      have hok : StoreOk ((w.store peer).startAt ((w.store peer).startSpaces th) id) :=
+        StoreOk.mk2 (allWell_removeFanAllIn (h.store peer).all _ _ _) (by rw [startAt_stored]; exact (h.store peer).stored)
+      exact HolesOk.of (fun q => storeOk_set h peer (storeOk_raised hok) q) h.ids h.idsTop
+        (fun r hr i hi' => h.recSpaces r hr i hi')
+    · cases hn
+  | sentInPlace peer =>
+    simp only [HistoryWorld.next, Option.bind_eq_some_iff] at hn
+    obtain ⟨c, _, hn⟩ := hn
+    split at hn
+    · cases hn
+      refine hw peer _ rfl rfl ⟨(h.store peer).holes, ?_, (h.store peer).all⟩
+      show ((w.store peer).stored ++ [w.nextId]).Nodup
+      rw [List.nodup_append]
+      refine ⟨(h.store peer).stored, by simp, fun a ha b hb hab => ?_⟩
+      have := hsf rfl peer a ha
+      simp at hb; omega
+    · cases hn
   | deliverOwed peer more =>
     simp only [HistoryWorld.next, Option.bind_eq_some_iff] at hn
     obtain ⟨c, _, hn⟩ := hn
@@ -1116,12 +1443,12 @@ theorem HolesOk.next {w w' : HistoryWorld} (h : HolesOk w) (hi : HInv w) (hao : 
     · cases hn
     · rename_i b rest hbr
       cases hn
-      have hsorted := hao.sorted peer
+      have hsorted := hbs rfl peer
       rw [hbr] at hsorted
       refine hw peer _ rfl rfl (storeOk_deliverAll (s := { w.store peer with behind := (b :: rest).drop (more + 1) })
         ⟨(h.store peer).holes, (h.store peer).stored, (h.store peer).all⟩ _
         (nodup_of_sorted ((hsorted.sublist (List.take_sublist _ _)).filter _)) (fun i hi' => ?_))
-      exact (hao.bound peer i (by rw [hbr]; exact (List.take_sublist _ _).subset (List.mem_filter.mp hi').1)).2
+      exact hbb rfl peer i (by rw [hbr]; exact (List.take_sublist _ _).subset (List.mem_filter.mp hi').1)
 
 theorem holesOk_always {w : HistoryWorld} (h : HReachable w) : HolesOk w := by
   induction h with
@@ -1131,18 +1458,52 @@ theorem holesOk_always {w : HistoryWorld} (h : HReachable w) : HolesOk w := by
     · simp [HistoryWorld.store] at hx; subst hx; unfold WellHole; decide
     · simp [HistoryWorld.store, HStore.holesIn] at hx
       subst hx; unfold WellHole; decide
-  | step hr hs ih => exact ih.next (hInvAll_always hr).1 (hInvAll_always hr).2.2 hs
+  | step hr hs ih =>
+    have a := hInvAll_always hr
+    exact ih.next a.1.sorted (fun c hc => (a.2.2.chat c hc).top) (fun _ => a.1.storedFresh) (fun _ => a.2.2.sorted)
+      (fun _ p b hb => (a.2.2.bound p b hb).2) hs
   | kill _ ih => exact ⟨ih.holes, ih.stored, fun r hr => by simp [HistoryWorld.killed] at hr,
       fun r hr => by simp [HistoryWorld.killed] at hr, ih.spaces, fun r hr => by simp [HistoryWorld.killed] at hr⟩
   | launch _ _ ih => exact ⟨ih.holes, ih.stored, ih.ids, ih.idsTop, ih.spaces, ih.recSpaces⟩
+
+/-- What history's liveness reads of a world (C4c, finding 1): the safety invariants, the machine's and the holes'. Every
+reachable world has it (`hGood_always`), and every step keeps it (`HGood.step`). -/
+structure HGood (w : HistoryWorld) : Prop where
+  inv : HInv w
+  gaps : GapsOk w
+  anchor : AnchorOk w
+  hm : HMInv w
+  holes : HolesOk w
+
+theorem HGood.all {w : HistoryWorld} (g : HGood w) : HInv w ∧ GapsOk w ∧ AnchorOk w := ⟨g.inv, g.gaps, g.anchor⟩
+
+theorem HGood.invGaps {w : HistoryWorld} (g : HGood w) : HInv w ∧ GapsOk w := ⟨g.inv, g.gaps⟩
+
+theorem HGood.step {w w' : HistoryWorld} (g : HGood w) {c : HChoice} (hn : w.next c = some w') : HGood w' :=
+  have a := hInvAll_step g.all hn
+  ⟨a.1, a.2.1, a.2.2, g.hm.next hn, g.holes.next g.inv.sorted (fun c hc => (g.anchor.chat c hc).top) (fun _ => g.inv.storedFresh)
+    (fun _ => g.anchor.sorted) (fun _ p b hb => (g.anchor.bound p b hb).2) hn⟩
+
+theorem hGood_always {w : HistoryWorld} (h : HReachable w) : HGood w :=
+  ⟨(hInvAll_always h).1, (hInvAll_always h).2.1, (hInvAll_always h).2.2, hmInv_always h, holesOk_always h⟩
 
 /-! ### The viewed spaces' held ids (`hV`, the measure's last part) -/
 
 /-- The ids in `[0, topId]` a store holds under a hole of space `sp`. -/
 def holeCount (s : HStore) (sp : Space) : Nat := ((List.range (topId + 1)).filter fun i => s.inHoleIn sp i).length
 
-/-- The viewed spaces' held ids, summed (Task 3: the measure's last part). -/
-def hV (w : HistoryWorld) : Nat := (w.viewing.map fun v => holeCount (w.store v.1) v.2).sum
+/-- The viewed spaces of chats the world knows (C4f: a left channel's views are excused; its leftover pages commit
+without counting). -/
+def kview (w : HistoryWorld) : List (Nat × Space) := w.viewing.filter fun v => (w.chat? v.1).isSome
+
+theorem mem_kview {w : HistoryWorld} {v : Nat × Space} : v ∈ kview w ↔ v ∈ w.viewing ∧ (w.chat? v.1).isSome = true := by
+  simp [kview]
+
+theorem kview_congr {w W : HistoryWorld} (hc : W.chats = w.chats) (hv : W.viewing = w.viewing) : kview W = kview w := by
+  simp only [kview, HistoryWorld.chat?, hc, hv]
+
+/-- The viewed spaces' held ids, summed (Task 3: the measure's last part), over the chats the world knows. -/
+def hV (w : HistoryWorld) : Nat := ((kview w).map fun v => holeCount (w.store v.1) v.2).sum
 
 theorem feed_stores (w : HistoryWorld) (x : History.Input Token) : (w.feed x).stores = w.stores ∧
     (w.feed x).viewing = w.viewing := by
@@ -1355,60 +1716,78 @@ def unstoredN (w : HistoryWorld) : Nat :=
 chat's raise lowers it, so the copy of the main holes a fill to the top passes, which adds holes in other spaces,
 is paid for (a chat no view shows counts in neither part), and so is a close whose raise lets I-2 keep a window.
 Quiescent steps make no id, so the next id stays. -/
-def anchorGapN (w : HistoryWorld) : Nat := (w.viewing.map fun v => w.nextId - (w.store v.1).anchor).sum
+def anchorGapN (w : HistoryWorld) : Nat := ((kview w).map fun v => w.nextId - (w.store v.1).anchor).sum
+
+/-- The stored ids below the next id a chat's server no longer has (P4a of the C4b.1 plan): no quiescent step stores
+one (a page holds server ids, an owed id is one), and a confirming chat's partial close deletes one, which pays for
+the rest of its range held again. -/
+def ghostCount (n : Nat) (s : HStore) (srv : List Nat) : Nat :=
+  ((List.range n).filter fun i => s.stored.contains i && !srv.contains i).length
+
+def ghostN (w : HistoryWorld) : Nat := (w.chats.map fun c => ghostCount w.nextId (w.store c.peer) c.server).sum
+
+abbrev M6 := Nat × Nat × Nat × Nat × Nat × Nat
 
 /-- Liveness's measure. -/
-def mu (w : HistoryWorld) : Nat × Nat × Nat × Nat × Nat := (staleN w, owingN w, unstoredN w, anchorGapN w, hV w)
+def mu (w : HistoryWorld) : M6 := (staleN w, owingN w, unstoredN w, anchorGapN w, ghostN w, hV w)
 
-abbrev muRel : WellFoundedRelation (Nat × Nat × Nat × Nat × Nat) :=
-  Prod.lex Nat.lt_wfRel (Prod.lex Nat.lt_wfRel (Prod.lex Nat.lt_wfRel (Prod.lex Nat.lt_wfRel Nat.lt_wfRel)))
+abbrev muRel : WellFoundedRelation M6 :=
+  Prod.lex Nat.lt_wfRel (Prod.lex Nat.lt_wfRel (Prod.lex Nat.lt_wfRel (Prod.lex Nat.lt_wfRel
+    (Prod.lex Nat.lt_wfRel Nat.lt_wfRel))))
 
-def MLt (a b : Nat × Nat × Nat × Nat × Nat) : Prop := muRel.rel a b
-def MLe (a b : Nat × Nat × Nat × Nat × Nat) : Prop := MLt a b ∨ a = b
+def MLt (a b : M6) : Prop := muRel.rel a b
+def MLe (a b : M6) : Prop := MLt a b ∨ a = b
 
-theorem mlt_iff {a b : Nat × Nat × Nat × Nat × Nat} : MLt a b ↔ a.1 < b.1 ∨ (a.1 = b.1 ∧ (a.2.1 < b.2.1 ∨
+theorem mlt_iff {a b : M6} : MLt a b ↔ a.1 < b.1 ∨ (a.1 = b.1 ∧ (a.2.1 < b.2.1 ∨
     (a.2.1 = b.2.1 ∧ (a.2.2.1 < b.2.2.1 ∨ (a.2.2.1 = b.2.2.1 ∧ (a.2.2.2.1 < b.2.2.2.1 ∨
-      (a.2.2.2.1 = b.2.2.2.1 ∧ a.2.2.2.2 < b.2.2.2.2))))))) := by
-  show Prod.Lex (· < ·) (Prod.Lex (· < ·) (Prod.Lex (· < ·) (Prod.Lex (· < ·) (· < ·)))) a b ↔ _
+      (a.2.2.2.1 = b.2.2.2.1 ∧ (a.2.2.2.2.1 < b.2.2.2.2.1 ∨
+        (a.2.2.2.2.1 = b.2.2.2.2.1 ∧ a.2.2.2.2.2 < b.2.2.2.2.2))))))))) := by
+  show Prod.Lex (· < ·) (Prod.Lex (· < ·) (Prod.Lex (· < ·) (Prod.Lex (· < ·) (Prod.Lex (· < ·) (· < ·))))) a b ↔ _
   simp only [Prod.lex_def]
 
-theorem mle_iff {a b : Nat × Nat × Nat × Nat × Nat} : MLe a b ↔ a.1 < b.1 ∨ (a.1 = b.1 ∧ (a.2.1 < b.2.1 ∨
+theorem mle_iff {a b : M6} : MLe a b ↔ a.1 < b.1 ∨ (a.1 = b.1 ∧ (a.2.1 < b.2.1 ∨
     (a.2.1 = b.2.1 ∧ (a.2.2.1 < b.2.2.1 ∨ (a.2.2.1 = b.2.2.1 ∧ (a.2.2.2.1 < b.2.2.2.1 ∨
-      (a.2.2.2.1 = b.2.2.2.1 ∧ a.2.2.2.2 ≤ b.2.2.2.2))))))) := by
+      (a.2.2.2.1 = b.2.2.2.1 ∧ (a.2.2.2.2.1 < b.2.2.2.2.1 ∨
+        (a.2.2.2.2.1 = b.2.2.2.2.1 ∧ a.2.2.2.2.2 ≤ b.2.2.2.2.2))))))))) := by
   unfold MLe
   rw [mlt_iff]
-  obtain ⟨a1, a2, a3, a4, a5⟩ := a
-  obtain ⟨b1, b2, b3, b4, b5⟩ := b
+  obtain ⟨a1, a2, a3, a4, a5, a6⟩ := a
+  obtain ⟨b1, b2, b3, b4, b5, b6⟩ := b
   simp only [Prod.mk.injEq]
   omega
 
 theorem mlt_wf : WellFounded MLt := muRel.wf
 
-theorem MLe.refl (a : Nat × Nat × Nat × Nat × Nat) : MLe a a := Or.inr rfl
+theorem MLe.refl (a : M6) : MLe a a := Or.inr rfl
 
-theorem MLe.trans {a b c : Nat × Nat × Nat × Nat × Nat} (h1 : MLe a b) (h2 : MLe b c) : MLe a c := by
+theorem MLe.trans {a b c : M6} (h1 : MLe a b) (h2 : MLe b c) : MLe a c := by
   rw [mle_iff] at *; omega
 
-theorem MLt.trans_le {a b c : Nat × Nat × Nat × Nat × Nat} (h1 : MLt a b) (h2 : MLe b c) : MLt a c := by
+theorem MLt.trans_le {a b c : M6} (h1 : MLt a b) (h2 : MLe b c) : MLt a c := by
   rw [mlt_iff] at *; rw [mle_iff] at h2; omega
 
-theorem MLe.trans_lt {a b c : Nat × Nat × Nat × Nat × Nat} (h1 : MLe a b) (h2 : MLt b c) : MLt a c := by
+theorem MLe.trans_lt {a b c : M6} (h1 : MLe a b) (h2 : MLt b c) : MLt a c := by
   rw [mlt_iff] at *; rw [mle_iff] at h1; omega
 
-theorem mle_mk {a b : Nat × Nat × Nat × Nat × Nat} (h1 : a.1 ≤ b.1) (h2 : a.2.1 ≤ b.2.1) (h3 : a.2.2.1 ≤ b.2.2.1)
+theorem mle_mk {a b : M6} (h1 : a.1 ≤ b.1) (h2 : a.2.1 ≤ b.2.1) (h3 : a.2.2.1 ≤ b.2.2.1)
     (h4 : a.2.2.1 = b.2.2.1 → a.2.2.2.1 ≤ b.2.2.2.1)
-    (h5 : a.2.2.1 = b.2.2.1 → a.2.2.2.1 = b.2.2.2.1 → a.2.2.2.2 ≤ b.2.2.2.2) : MLe a b := by
+    (h5 : a.2.2.1 = b.2.2.1 → a.2.2.2.1 = b.2.2.2.1 → a.2.2.2.2.1 ≤ b.2.2.2.2.1)
+    (h6 : a.2.2.1 = b.2.2.1 → a.2.2.2.1 = b.2.2.2.1 → a.2.2.2.2.1 = b.2.2.2.2.1 → a.2.2.2.2.2 ≤ b.2.2.2.2.2) :
+    MLe a b := by
   rw [mle_iff]; omega
 
-theorem mlt_mk1 {a b : Nat × Nat × Nat × Nat × Nat} (h1 : a.1 < b.1) : MLt a b := by rw [mlt_iff]; omega
-theorem mlt_mk2 {a b : Nat × Nat × Nat × Nat × Nat} (h1 : a.1 ≤ b.1) (h2 : a.2.1 < b.2.1) : MLt a b := by
+theorem mlt_mk1 {a b : M6} (h1 : a.1 < b.1) : MLt a b := by rw [mlt_iff]; omega
+theorem mlt_mk2 {a b : M6} (h1 : a.1 ≤ b.1) (h2 : a.2.1 < b.2.1) : MLt a b := by
   rw [mlt_iff]; omega
-theorem mlt_mk3 {a b : Nat × Nat × Nat × Nat × Nat} (h1 : a.1 ≤ b.1) (h2 : a.2.1 ≤ b.2.1) (h3 : a.2.2.1 < b.2.2.1) :
+theorem mlt_mk3 {a b : M6} (h1 : a.1 ≤ b.1) (h2 : a.2.1 ≤ b.2.1) (h3 : a.2.2.1 < b.2.2.1) :
     MLt a b := by rw [mlt_iff]; omega
-theorem mlt_mk4 {a b : Nat × Nat × Nat × Nat × Nat} (h1 : a.1 ≤ b.1) (h2 : a.2.1 ≤ b.2.1) (h3 : a.2.2.1 ≤ b.2.2.1)
+theorem mlt_mk4 {a b : M6} (h1 : a.1 ≤ b.1) (h2 : a.2.1 ≤ b.2.1) (h3 : a.2.2.1 ≤ b.2.2.1)
     (h4 : a.2.2.2.1 < b.2.2.2.1) : MLt a b := by rw [mlt_iff]; omega
-theorem mlt_mk5 {a b : Nat × Nat × Nat × Nat × Nat} (h1 : a.1 ≤ b.1) (h2 : a.2.1 ≤ b.2.1) (h3 : a.2.2.1 ≤ b.2.2.1)
-    (h4 : a.2.2.2.1 ≤ b.2.2.2.1) (h5 : a.2.2.2.2 < b.2.2.2.2) : MLt a b := by rw [mlt_iff]; omega
+theorem mlt_mk5 {a b : M6} (h1 : a.1 ≤ b.1) (h2 : a.2.1 ≤ b.2.1) (h3 : a.2.2.1 ≤ b.2.2.1)
+    (h4 : a.2.2.2.1 ≤ b.2.2.2.1) (h5 : a.2.2.2.2.1 < b.2.2.2.2.1) : MLt a b := by rw [mlt_iff]; omega
+theorem mlt_mk6 {a b : M6} (h1 : a.1 ≤ b.1) (h2 : a.2.1 ≤ b.2.1) (h3 : a.2.2.1 ≤ b.2.2.1)
+    (h4 : a.2.2.2.1 ≤ b.2.2.2.1) (h5 : a.2.2.2.2.1 ≤ b.2.2.2.2.1) (h6 : a.2.2.2.2.2 < b.2.2.2.2.2) : MLt a b := by
+  rw [mlt_iff]; omega
 
 theorem filterLen_mono {α : Type} (p q : α → Bool) :
     ∀ l : List α, (∀ x ∈ l, p x = true → q x = true) → (l.filter p).length ≤ (l.filter q).length
@@ -1526,27 +1905,62 @@ theorem holeCount_lt {s t : HStore} {sp : Space} (h : ∀ i, i ≤ topId → t.h
     · exact absurd ((inHoleIn_iff _ _ _).mp hb) ht
 
 theorem hV_le {w W : HistoryWorld} (hv : W.viewing = w.viewing)
-    (h : ∀ v ∈ w.viewing, holeCount (W.store v.1) v.2 ≤ holeCount (w.store v.1) v.2) : hV W ≤ hV w := by
-  unfold hV; rw [hv]; exact sum_le_map _ _ _ h
+    (h : ∀ v ∈ w.viewing, (w.chat? v.1).isSome = true → holeCount (W.store v.1) v.2 ≤ holeCount (w.store v.1) v.2)
+    (hc : W.chats = w.chats := by first | rfl | assumption | simp_all) : hV W ≤ hV w := by
+  unfold hV; rw [kview_congr hc hv]
+  exact sum_le_map _ _ _ fun v hvm => h v (mem_kview.mp hvm).1 (mem_kview.mp hvm).2
 
 theorem hV_lt {w W : HistoryWorld} (hv : W.viewing = w.viewing)
-    (h : ∀ v ∈ w.viewing, holeCount (W.store v.1) v.2 ≤ holeCount (w.store v.1) v.2) {v : Nat × Space}
-    (hvm : v ∈ w.viewing) (hlt : holeCount (W.store v.1) v.2 < holeCount (w.store v.1) v.2) : hV W < hV w := by
-  unfold hV; rw [hv]
-  have := sum_le_sub w.viewing _ _ 1 h v hvm (by omega)
+    (h : ∀ v ∈ w.viewing, (w.chat? v.1).isSome = true → holeCount (W.store v.1) v.2 ≤ holeCount (w.store v.1) v.2)
+    {v : Nat × Space} (hvm : v ∈ w.viewing) (hlt : holeCount (W.store v.1) v.2 < holeCount (w.store v.1) v.2)
+    (hk : (w.chat? v.1).isSome = true) (hc : W.chats = w.chats := by first | rfl | assumption | simp_all) :
+    hV W < hV w := by
+  unfold hV; rw [kview_congr hc hv]
+  have := sum_le_sub (kview w) _ _ 1 (fun d hd => h d (mem_kview.mp hd).1 (mem_kview.mp hd).2) v
+    (mem_kview.mpr ⟨hvm, hk⟩) (by omega)
   omega
 
 theorem anchorGapN_le {w W : HistoryWorld} (hv : W.viewing = w.viewing) (hn : W.nextId = w.nextId)
-    (h : ∀ v ∈ w.viewing, (w.store v.1).anchor ≤ (W.store v.1).anchor) : anchorGapN W ≤ anchorGapN w := by
-  unfold anchorGapN; rw [hv, hn]; exact sum_le_map _ _ _ fun v hvm => by have := h v hvm; omega
+    (h : ∀ v ∈ w.viewing, (w.chat? v.1).isSome = true → (w.store v.1).anchor ≤ (W.store v.1).anchor)
+    (hc : W.chats = w.chats := by first | rfl | assumption | simp_all) : anchorGapN W ≤ anchorGapN w := by
+  unfold anchorGapN; rw [kview_congr hc hv, hn]
+  exact sum_le_map _ _ _ fun v hvm => by have := h v (mem_kview.mp hvm).1 (mem_kview.mp hvm).2; omega
 
 theorem anchorGapN_lt {w W : HistoryWorld} (hv : W.viewing = w.viewing) (hn : W.nextId = w.nextId)
-    (h : ∀ v ∈ w.viewing, (w.store v.1).anchor ≤ (W.store v.1).anchor) {v : Nat × Space} (hvm : v ∈ w.viewing)
-    (hlt : (w.store v.1).anchor < (W.store v.1).anchor) (htop : (w.store v.1).anchor < w.nextId) :
+    (h : ∀ v ∈ w.viewing, (w.chat? v.1).isSome = true → (w.store v.1).anchor ≤ (W.store v.1).anchor)
+    {v : Nat × Space} (hvm : v ∈ w.viewing)
+    (hlt : (w.store v.1).anchor < (W.store v.1).anchor) (htop : (w.store v.1).anchor < w.nextId)
+    (hk : (w.chat? v.1).isSome = true) (hc : W.chats = w.chats := by first | rfl | assumption | simp_all) :
     anchorGapN W < anchorGapN w := by
-  unfold anchorGapN; rw [hv, hn]
-  have := sum_le_sub w.viewing (fun v => w.nextId - (W.store v.1).anchor) (fun v => w.nextId - (w.store v.1).anchor)
-    1 (fun d hd => by have := h d hd; omega) v hvm (by omega)
+  unfold anchorGapN; rw [kview_congr hc hv, hn]
+  have := sum_le_sub (kview w) (fun v => w.nextId - (W.store v.1).anchor) (fun v => w.nextId - (w.store v.1).anchor)
+    1 (fun d hd => by have := h d (mem_kview.mp hd).1 (mem_kview.mp hd).2; omega) v (mem_kview.mpr ⟨hvm, hk⟩) (by omega)
+  omega
+
+theorem ghostN_le {w W : HistoryWorld} (hc : W.chats = w.chats) (hn : W.nextId = w.nextId)
+    (h : ∀ c ∈ w.chats, ∀ i, i ∈ (W.store c.peer).stored → i ∉ c.server → i ∈ (w.store c.peer).stored) :
+    ghostN W ≤ ghostN w := by
+  unfold ghostN ghostCount; rw [hc, hn]
+  refine sum_le_map _ _ _ fun c hcm => filterLen_mono _ _ _ fun i _ hx => ?_
+  simp only [Bool.and_eq_true, Bool.not_eq_true', List.contains_eq_mem, decide_eq_true_eq,
+    decide_eq_false_iff_not] at hx ⊢
+  exact ⟨h c hcm i hx.1 hx.2, hx.2⟩
+
+theorem ghostN_lt {w W : HistoryWorld} (hc : W.chats = w.chats) (hn : W.nextId = w.nextId)
+    (h : ∀ c ∈ w.chats, ∀ i, i ∈ (W.store c.peer).stored → i ∉ c.server → i ∈ (w.store c.peer).stored)
+    {c : HChat} (hcm : c ∈ w.chats) {i : Nat} (hin : i < w.nextId) (hs : i ∈ (w.store c.peer).stored)
+    (hsrv : i ∉ c.server) (hs' : i ∉ (W.store c.peer).stored) : ghostN W < ghostN w := by
+  unfold ghostN ghostCount; rw [hc, hn]
+  have hmono : ∀ d ∈ w.chats, ((List.range w.nextId).filter fun i => (W.store d.peer).stored.contains i &&
+      !d.server.contains i).length ≤ ((List.range w.nextId).filter fun i => (w.store d.peer).stored.contains i &&
+      !d.server.contains i).length := fun d hdm => filterLen_mono _ _ _ fun j _ hx => by
+    simp only [Bool.and_eq_true, Bool.not_eq_true', List.contains_eq_mem, decide_eq_true_eq,
+      decide_eq_false_iff_not] at hx ⊢
+    exact ⟨h d hdm j hx.1 hx.2, hx.2⟩
+  have := sum_le_sub w.chats _ _ 1 hmono c hcm (filterLen_lt _ _ _ (fun j _ hx => by
+      simp only [Bool.and_eq_true, Bool.not_eq_true', List.contains_eq_mem, decide_eq_true_eq,
+        decide_eq_false_iff_not] at hx ⊢
+      exact ⟨h c hcm j hx.1 hx.2, hx.2⟩) ⟨i, List.mem_range.mpr hin, by simp [hs, hsrv], by simp [hs']⟩)
   omega
 
 /-- Writing one store and dropping records: nothing stale grows, the owing chats stay, the server's ids no store
@@ -1556,14 +1970,16 @@ theorem hmu_write {w W : HistoryWorld} {p : Nat} {X : HStore} (hst : ∀ q, W.st
     (hc : W.chats = w.chats) (hv : W.viewing = w.viewing) (hreq : W.requests = w.requests) (hg : W.gaps = w.gaps)
     (hn : W.nextId = w.nextId) (hans : staleRecN w.gaps W.answered ≤ staleRecN w.gaps w.answered) (hbeh : X.behind = (w.store p).behind)
     (hkeep : ∀ c ∈ w.chats, c.peer = p → ∀ i ∈ c.server, i ∈ (w.store p).stored → i ∈ X.stored)
-    (hanc : (w.store p).anchor ≤ X.anchor) :
+    (hanc : (w.store p).anchor ≤ X.anchor)
+    (hghost : ∀ c ∈ w.chats, c.peer = p → ∀ i, i ∈ X.stored → i ∉ c.server → i ∈ (w.store p).stored) :
     staleN W ≤ staleN w ∧ owingN W = owingN w ∧ unstoredN W ≤ unstoredN w ∧ anchorGapN W ≤ anchorGapN w ∧
+      ghostN W ≤ ghostN w ∧
       ((∀ sp i, i ≤ topId → X.holeIn sp i → (w.store p).holeIn sp i) → hV W ≤ hV w) := by
   have hbq : ∀ q, (W.store q).behind = (w.store q).behind := fun q => by
     rw [hst]; split
     · rename_i h; subst h; exact hbeh
     · rfl
-  refine ⟨?_, ?_, ?_, ?_, fun hl => ?_⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, fun hl => ?_⟩
   · unfold staleN staleReqN; rw [hreq, hg]; omega
   · exact Nat.le_antisymm (owingN_le hc fun c _ => Nat.le_of_eq (by rw [hbq]))
       (owingN_le (w := W) (w' := w) hc.symm fun c _ => Nat.le_of_eq (by rw [hbq]))
@@ -1571,11 +1987,15 @@ theorem hmu_write {w W : HistoryWorld} {p : Nat} {X : HStore} (hst : ∀ q, W.st
     rw [hst]; split
     · rename_i h; subst h; exact hkeep c hcm rfl i hi hs
     · exact hs
-  · refine anchorGapN_le hv hn fun c _ => ?_
+  · refine anchorGapN_le hv hn fun c _ _ => ?_
     rw [hst]; split
     · rename_i h; subst h; exact hanc
     · exact Nat.le_refl _
-  · refine hV_le hv fun v _ => ?_
+  · refine ghostN_le hc hn fun c hcm i hi hs => ?_
+    rw [hst] at hi; split at hi
+    · rename_i h; subst h; exact hghost c hcm rfl i hi hs
+    · exact hi
+  · refine hV_le hv fun v _ _ => ?_
     rw [hst]; split
     · rename_i h; subst h; exact holeCount_le fun i hi h' => hl _ i hi h'
     · exact Nat.le_refl _
@@ -1588,16 +2008,20 @@ theorem commit_write_mu {w W : HistoryWorld} {p : Nat} {X : HStore}
     (hn : W.nextId = w.nextId) (hans : staleRecN w.gaps W.answered ≤ staleRecN w.gaps w.answered) (hbeh : X.behind = (w.store p).behind)
     (hkeep : ∀ c ∈ w.chats, c.peer = p → ∀ i ∈ c.server, i ∈ (w.store p).stored → i ∈ X.stored)
     (hanc : (w.store p).anchor ≤ X.anchor)
+    (hghost : ∀ c ∈ w.chats, c.peer = p → ∀ i, i ∈ X.stored → i ∉ c.server → i ∈ (w.store p).stored)
     (hcase : (∃ c ∈ w.chats, c.peer = p ∧ ∃ i ∈ c.server, i ∉ (w.store p).stored ∧ i ∈ X.stored) ∨
       ((w.store p).anchor < X.anchor ∧ (w.store p).anchor < w.nextId ∧ ∃ sp, (p, sp) ∈ w.viewing) ∨
       (∀ sp, (p, sp) ∉ w.viewing) ∨
-      (∀ sp i, i ≤ topId → X.holeIn sp i → (w.store p).holeIn sp i)) : MLe (mu W) (mu w) := by
-  obtain ⟨hs, ho, hu, ha, hh⟩ := hmu_write hst hc hv hreq hg hn hans hbeh hkeep hanc
-  have hanc' : ∀ v ∈ w.viewing, (w.store v.1).anchor ≤ (W.store v.1).anchor := fun v _ => by
+      (∀ sp i, i ≤ topId → X.holeIn sp i → (w.store p).holeIn sp i) ∨
+      (∃ c ∈ w.chats, c.peer = p ∧ ∃ i < w.nextId, i ∈ (w.store p).stored ∧ i ∉ c.server ∧ i ∉ X.stored))
+    (hpk : (w.chat? p).isSome = true := by assumption) :
+    MLe (mu W) (mu w) := by
+  obtain ⟨hs, ho, hu, ha, hgh, hh⟩ := hmu_write hst hc hv hreq hg hn hans hbeh hkeep hanc hghost
+  have hanc' : ∀ v ∈ w.viewing, (w.chat? v.1).isSome = true → (w.store v.1).anchor ≤ (W.store v.1).anchor := fun v _ _ => by
     rw [hst]; split
     · rename_i h; rw [h]; exact hanc
     · exact Nat.le_refl _
-  rcases hcase with ⟨c, hcm, hcp, i, hi, hni, hn'⟩ | ⟨hlt, htop, sp, hvm⟩ | hnv | hcov
+  rcases hcase with ⟨c, hcm, hcp, i, hi, hni, hn'⟩ | ⟨hlt, htop, sp, hvm⟩ | hnv | hcov | hgc
   · refine Or.inl (mlt_mk3 hs (Nat.le_of_eq ho) ?_)
     refine unstoredN_lt hc (fun d hdm j hj hsj => ?_) hcm hi (by rw [hcp]; exact hni) ?_
     · rw [hst]; split
@@ -1605,17 +2029,59 @@ theorem commit_write_mu {w W : HistoryWorld} {p : Nat} {X : HStore}
       · exact hsj
     · rw [hst, hcp]; simp only [ite_true]; exact hn'
   · refine Or.inl (mlt_mk4 hs (Nat.le_of_eq ho) hu ?_)
-    refine anchorGapN_lt hv hn hanc' hvm ?_ htop
+    refine anchorGapN_lt hv hn hanc' hvm ?_ htop hpk
     show (w.store p).anchor < (W.store p).anchor
     rw [hst]; simp only [ite_true]; exact hlt
-  · refine mle_mk hs (Nat.le_of_eq ho) hu (fun _ => ha) fun _ _ => ?_
-    refine hV_le hv fun v hvm => ?_
+  · refine mle_mk hs (Nat.le_of_eq ho) hu (fun _ => ha) (fun _ _ => hgh) fun _ _ _ => ?_
+    refine hV_le hv fun v hvm _ => ?_
     rw [hst]; split
     · rename_i h
       have : (p, v.2) ∈ w.viewing := by rw [← h]; exact hvm
       exact absurd this (hnv v.2)
     · exact Nat.le_refl _
-  · exact mle_mk hs (Nat.le_of_eq ho) hu (fun _ => ha) fun _ _ => hh hcov
+  · exact mle_mk hs (Nat.le_of_eq ho) hu (fun _ => ha) (fun _ _ => hgh) fun _ _ _ => hh hcov
+  · obtain ⟨c, hcm, hcp, i, hin, hsi, hsrv, hxi⟩ := hgc
+    refine Or.inl (mlt_mk5 hs (Nat.le_of_eq ho) hu ha ?_)
+    refine ghostN_lt hc hn (fun d hdm j hj hjs => ?_) hcm hin (by rw [hcp]; exact hsi) hsrv
+      (by rw [hst, hcp]; simpa using hxi)
+    rw [hst] at hj; split at hj
+    · rename_i hq; rw [hq]; exact hghost d hdm hq j hj hjs
+    · exact hj
+
+/-- A write of a chat the world does not know (C4f: a left channel's leftover page) keeps the measure: no part reads its
+store but the stale records, which it only drops. -/
+theorem commit_write_mu_unknown {w W : HistoryWorld} {p : Nat} {X : HStore}
+    (hst : ∀ q, W.store q = if q = p then X else w.store q)
+    (hc : W.chats = w.chats) (hv : W.viewing = w.viewing) (hreq : W.requests = w.requests) (hg : W.gaps = w.gaps)
+    (hn : W.nextId = w.nextId) (hans : staleRecN w.gaps W.answered ≤ staleRecN w.gaps w.answered)
+    (hk : w.chat? p = none) : MLe (mu W) (mu w) := by
+  have hne : ∀ q, (w.chat? q).isSome = true → q ≠ p := fun q hq h => by rw [h, hk] at hq; cases hq
+  have hcne : ∀ c ∈ w.chats, c.peer ≠ p := fun c hcm h => by
+    have h1 := chat?_isSome w p; rw [hk] at h1
+    have h2 : (w.chats.map (·.peer)).contains p = true := by
+      rw [List.contains_iff_mem, List.mem_map]; exact ⟨c, hcm, h⟩
+    rw [← h1] at h2; cases h2
+  have hso : ∀ q, q ≠ p → W.store q = w.store q := fun q hq => by rw [hst]; simp [hq]
+  refine mle_mk ?_ ?_ ?_ (fun _ => ?_) (fun _ _ => ?_) (fun _ _ _ => ?_)
+  · show staleReqN W + staleRecN W.gaps W.answered ≤ staleReqN w + staleRecN w.gaps w.answered
+    unfold staleReqN; rw [hreq, hg]; omega
+  · exact owingN_le hc fun c hcm => by rw [hso _ (hcne c hcm)]; exact Nat.le_refl _
+  · exact unstoredN_le hc fun c hcm i hi hs => by rw [hso _ (hcne c hcm)]; exact hs
+  · exact anchorGapN_le hv hn fun v _ hk' => by rw [hso _ (hne _ hk')]; exact Nat.le_refl _
+  · exact ghostN_le hc hn fun c hcm i hi hs => by rw [hso _ (hcne c hcm)] at hi; exact hi
+  · exact hV_le hv fun v _ hk' => by rw [hso _ (hne _ hk')]; exact Nat.le_refl _
+
+/-- An unknown chat's commit, in the commits' own terms. -/
+theorem commit_mu_unknown {w W : HistoryWorld} {p : Nat} {X : HStore} {t : Token}
+    (hstores : W.stores = (w.writeStore p X).stores)
+    (hc : W.chats = w.chats) (hv : W.viewing = w.viewing) (hreq : W.requests = w.requests) (hg : W.gaps = w.gaps)
+    (hn : W.nextId = w.nextId) (hans : W.answered = w.answered.filter (·.token != t))
+    (hk : w.chat? p = none) : MLe (mu W) (mu w) := by
+  refine commit_write_mu_unknown (X := X.raised) (fun q => ?_) hc hv hreq hg hn
+    (by rw [hans]; exact staleRecN_filter_le _ _ _) hk
+  have hs' : W.stores = (w.setStore p X.raised).stores := hstores
+  have : W.store q = (w.setStore p X.raised).store q := by simp only [HistoryWorld.store, hs']
+  rw [this, store_setStore]
 
 /-- A commit's write that drops the measure: it stores a server id the store lacked, raises the chat's anchor, or holds
 no new id in any space and no longer holds an id a viewed space of the chat held. -/
@@ -1626,12 +2092,16 @@ theorem commit_write_lt {w W : HistoryWorld} {p : Nat} {X : HStore}
     (hbeh : X.behind = (w.store p).behind)
     (hkeep : ∀ c ∈ w.chats, c.peer = p → ∀ i ∈ c.server, i ∈ (w.store p).stored → i ∈ X.stored)
     (hanc : (w.store p).anchor ≤ X.anchor)
+    (hghost : ∀ c ∈ w.chats, c.peer = p → ∀ i, i ∈ X.stored → i ∉ c.server → i ∈ (w.store p).stored)
     (hcase : (∃ c ∈ w.chats, c.peer = p ∧ ∃ i ∈ c.server, i ∉ (w.store p).stored ∧ i ∈ X.stored) ∨
       ((w.store p).anchor < X.anchor ∧ (w.store p).anchor < w.nextId ∧ ∃ sp, (p, sp) ∈ w.viewing) ∨
       ((∀ sp i, i ≤ topId → X.holeIn sp i → (w.store p).holeIn sp i) ∧ ∃ sp, (p, sp) ∈ w.viewing ∧
-        ∃ i, i ≤ topId ∧ (w.store p).holeIn sp i ∧ ¬ X.holeIn sp i)) : MLt (mu W) (mu w) := by
-  rcases hcase with h1 | h2 | ⟨hcov, sp, hvm, i, hi, hsi, hx⟩
-  · obtain ⟨hs, ho, _⟩ := hmu_write hst hc hv hreq hg hn hans hbeh hkeep hanc
+        ∃ i, i ≤ topId ∧ (w.store p).holeIn sp i ∧ ¬ X.holeIn sp i) ∨
+      (∃ c ∈ w.chats, c.peer = p ∧ ∃ i < w.nextId, i ∈ (w.store p).stored ∧ i ∉ c.server ∧ i ∉ X.stored))
+    (hpk : (w.chat? p).isSome = true := by assumption) :
+    MLt (mu W) (mu w) := by
+  rcases hcase with h1 | h2 | ⟨hcov, sp, hvm, i, hi, hsi, hx⟩ | hgc
+  · obtain ⟨hs, ho, _⟩ := hmu_write hst hc hv hreq hg hn hans hbeh hkeep hanc hghost
     obtain ⟨c, hcm, hcp, j, hj, hni, hn'⟩ := h1
     refine mlt_mk3 hs (Nat.le_of_eq ho) ?_
     refine unstoredN_lt hc (fun d hdm k hk hsk => ?_) hcm hj (by rw [hcp]; exact hni) ?_
@@ -1639,25 +2109,33 @@ theorem commit_write_lt {w W : HistoryWorld} {p : Nat} {X : HStore}
       · rename_i hq; rw [hq] at hsk; exact hkeep d hdm hq k hk hsk
       · exact hsk
     · rw [hst, hcp]; simp only [ite_true]; exact hn'
-  · obtain ⟨hs, ho, hu, _⟩ := hmu_write hst hc hv hreq hg hn hans hbeh hkeep hanc
-    have hanc' : ∀ v ∈ w.viewing, (w.store v.1).anchor ≤ (W.store v.1).anchor := fun v _ => by
+  · obtain ⟨hs, ho, hu, _⟩ := hmu_write hst hc hv hreq hg hn hans hbeh hkeep hanc hghost
+    have hanc' : ∀ v ∈ w.viewing, (w.chat? v.1).isSome = true → (w.store v.1).anchor ≤ (W.store v.1).anchor := fun v _ _ => by
       rw [hst]; split
       · rename_i h; rw [h]; exact hanc
       · exact Nat.le_refl _
     obtain ⟨hlt, htop, sp, hvm⟩ := h2
     refine mlt_mk4 hs (Nat.le_of_eq ho) hu ?_
-    refine anchorGapN_lt hv hn hanc' hvm ?_ htop
+    refine anchorGapN_lt hv hn hanc' hvm ?_ htop hpk
     show (w.store p).anchor < (W.store p).anchor
     rw [hst]; simp only [ite_true]; exact hlt
-  · obtain ⟨hs, ho, hu, ha, _⟩ := hmu_write hst hc hv hreq hg hn hans hbeh hkeep hanc
-    refine mlt_mk5 hs (Nat.le_of_eq ho) hu ha ?_
-    refine hV_lt hv (fun v _ => ?_) hvm ?_
+  · obtain ⟨hs, ho, hu, ha, hgh, _⟩ := hmu_write hst hc hv hreq hg hn hans hbeh hkeep hanc hghost
+    refine mlt_mk6 hs (Nat.le_of_eq ho) hu ha hgh ?_
+    refine hV_lt hv (fun v _ _ => ?_) hvm ?_ hpk
     · rw [hst]; split
       · rename_i h; subst h; exact holeCount_le fun j hj h' => hcov _ j hj h'
       · exact Nat.le_refl _
     · show holeCount (W.store p) sp < holeCount (w.store p) sp
       rw [hst]; simp only [ite_true]
       exact holeCount_lt (fun j hj h' => hcov sp j hj h') hi hsi hx
+  · obtain ⟨hs, ho, hu, ha, _, _⟩ := hmu_write hst hc hv hreq hg hn hans hbeh hkeep hanc hghost
+    obtain ⟨c, hcm, hcp, i, hin, hsi, hsrv, hxi⟩ := hgc
+    refine mlt_mk5 hs (Nat.le_of_eq ho) hu ha ?_
+    refine ghostN_lt hc hn (fun d hdm j hj hjs => ?_) hcm hin (by rw [hcp]; exact hsi) hsrv
+      (by rw [hst, hcp]; simpa using hxi)
+    rw [hst] at hj; split at hj
+    · rename_i hq; rw [hq]; exact hghost d hdm hq j hj hjs
+    · exact hj
 
 /-! #### A commit holds no new id when it stores none -/
 
@@ -1687,9 +2165,9 @@ theorem commitMain_cover {m : Nat → List Space} {s X4 : HStore} {page gone ans
     (hsh : ∃ s2 : HStore,
       (∀ j, j ∈ s2.stored ↔ (j ∈ s.stored ∨ j ∈ page) ∧ j ∉ gone) ∧ s2.marks = s.marks ∧
       s2.anchor = (s.storePage page closed).anchor ∧ (∀ i, s2.hole i ↔ (s.storePage page closed).hole i) ∧
-      (∀ sp, sp ≠ Space.main → ∀ i, s2.holeIn sp i ↔ s.holeIn sp i ∨
+      (∀ sp, sp ≠ Space.main → ∀ i, s2.holeIn sp i ↔ s.holeIn sp i ∨ (s.reaches sp = true ∧
         ∃ j ∈ (page.filter (fun i => !s.stored.contains i)).filter (s.anchor + 1 < ·), sp ∈ (m j).filter (· != Space.main) ∧ s.anchor + 1 ≤ i ∧
-          i ≤ closed.1 - 1) ∧
+          i ≤ closed.1 - 1)) ∧
       X4 = (uncovered (clipTo s2.holes (keptBelowNewer s2 answer closed n₀)) closed.1 closed.2).foldl
           (fun t p => t.removeTags p.1 p.2) (s2.closeFill answer closed n₀))
     (hfresh : ∀ j ∈ page, j ∈ s.stored) : ∀ sp i, X4.holeIn sp i → s.holeIn sp i := by
@@ -1708,7 +2186,7 @@ theorem commitMain_cover {m : Nat → List Space} {s X4 : HStore} {page gone ans
     · exact ⟨x, hx, h1, h2⟩
     · rw [fillHoleBelowPage_nil hfresh] at hx; cases hx
   · rw [hX4, holeIn_foldl_removeTags, holeIn_closeFill _ _ _ _ hm, hs2in sp hm] at h'
-    rcases h'.1 with h1 | ⟨j, hj, _⟩
+    rcases h'.1 with h1 | ⟨_, j, hj, _⟩
     · exact h1
     · have hj' := (List.mem_filter.mp hj).1
       exact absurd (hfresh j (List.mem_filter.mp hj').1) (by simpa using (List.mem_filter.mp hj').2)
@@ -1735,20 +2213,20 @@ theorem commitOther_cover {m : Nat → List Space} {s X : HStore} {spf : Space} 
     (hsh : ∃ s2 : HStore,
       (∀ j, j ∈ s2.stored ↔ (j ∈ s.stored ∨ j ∈ page) ∧ j ∉ gone) ∧ s2.marks = s.marks ∧
       (∀ i, s.anchor < i → i ≤ s2.anchor → ¬ s2.hole i) ∧ s.anchor ≤ s2.anchor ∧
-      (∀ sp, sp ≠ Space.main → sp ≠ spf → ∀ i, s2.holeIn sp i ↔ s.holeIn sp i ∨
+      (∀ sp, sp ≠ Space.main → sp ≠ spf → ∀ i, s2.holeIn sp i ↔ s.holeIn sp i ∨ (s.reaches sp = true ∧
         ∃ j ∈ (page.filter (fun i => !s.stored.contains i)).filter (s.anchor + 1 < ·), sp ∈ (m j).filter (· != spf) ∧ s.anchor + 1 ≤ i ∧
-          i ≤ j - 1) ∧
+          i ≤ j - 1)) ∧
       (∀ i, s2.holeIn spf i ↔ s.holeIn spf i ∨
         ∃ h, listMax page = some h ∧ s.fillFloor m spf + 1 ≤ i ∧ i ≤ provenFrom page closed h - 1) ∧
-      X = (s2.withHolesIn spf (closeSkipping (s2.holesIn spf) closed
-        (keptBelowNewerIn s2 m spf answer closed n₀))).markAfter s2 m spf ch answer closed n₀)
+      X = ((s2.withHolesIn spf (closeSkipping (s2.holesIn spf) closed
+        (keptBelowNewerIn s2 m spf answer closed n₀))).closeThreadTags spf
+          (uncovered (clipTo (s2.holesIn spf) (keptBelowNewerIn s2 m spf answer closed n₀)) closed.1 closed.2)).markAfter
+            s2 m spf ch answer closed n₀)
     (hfresh : ∀ j ∈ page, j ∈ s.stored) (hpsp : ∀ j ∈ page, spf ∈ m j) : ∀ sp i, X.holeIn sp i → s.holeIn sp i := by
   have hmain := commitOther_mainHole (m := m) (ch := ch) (gone := gone) (answer := answer) (closed := closed)
     (n₀ := n₀) hspf hfresh
   obtain ⟨s2, _, _, _, _, hs2o, hs2f, hX'⟩ := hsh
-  obtain ⟨mk, hmkX⟩ := markAfter_shape
-    (s2.withHolesIn spf (closeSkipping (s2.holesIn spf) closed (keptBelowNewerIn s2 m spf answer closed n₀))) s2 m spf
-    ch answer closed n₀
+  obtain ⟨mk, hmkX⟩ := markAfter_shape ((s2.withHolesIn spf (closeSkipping (s2.holesIn spf) closed (keptBelowNewerIn s2 m spf answer closed n₀))).closeThreadTags spf (uncovered (clipTo (s2.holesIn spf) (keptBelowNewerIn s2 m spf answer closed n₀)) closed.1 closed.2)) s2 m spf ch answer closed n₀
   intro sp i h'
   by_cases hm : sp = Space.main
   · subst hm
@@ -1756,6 +2234,9 @@ theorem commitOther_cover {m : Nat → List Space} {s X : HStore} {spf : Space} 
     rw [hX] at h'
     exact hmain i h'
   rw [hX', hmkX] at h'
+  change (HStore.closeThreadTags _ _ _).holeIn sp i at h'
+  rw [holeIn_closeThreadTags] at h'
+  replace h' := h'.1
   by_cases hsf : sp = spf
   · subst hsf
     change (s2.withHolesIn sp _).holeIn sp i at h'
@@ -1772,7 +2253,7 @@ theorem commitOther_cover {m : Nat → List Space} {s X : HStore} {spf : Space} 
       omega
   · change (s2.withHolesIn spf _).holeIn sp i at h'
     rw [holeIn_withHolesIn_other _ _ hsf, hs2o sp hm hsf] at h'
-    rcases h' with h1 | ⟨j, hj, _⟩
+    rcases h' with h1 | ⟨_, j, hj, _⟩
     · exact h1
     · have hj' := (List.mem_filter.mp hj).1
       exact absurd (hfresh j (List.mem_filter.mp hj').1) (by simpa using (List.mem_filter.mp hj').2)
@@ -1809,7 +2290,7 @@ theorem commitStoreIn_anchor_ge (m : Nat → List Space) (sp : Space) (ch : Bool
 
 /-- A fresh commit (`closeOk`): the measure does not rise. A hole it adds in any space comes with a server id it
 stores, or with the anchor it raises to the top (its copy of the main holes it passes). -/
-theorem fresh_mu {w W : HistoryWorld} (h : HolesOk w) (hi : HInv w) (hao : AnchorOk w) {r : PageRec}
+theorem fresh_partial_lt {w W : HistoryWorld} (h : HolesOk w) (hi : HInv w) (hao : AnchorOk w) {r : PageRec}
     (hrm : r ∈ w.answered)
     (hgap : r.gaps = w.gaps) {closed : Nat × Nat}
     (hchats : W.chats = w.chats) (hv : W.viewing = w.viewing) (hreq : W.requests = w.requests)
@@ -1817,19 +2298,19 @@ theorem fresh_mu {w W : HistoryWorld} (h : HolesOk w) (hi : HInv w) (hao : Ancho
     (hans : W.answered = w.answered.filter (·.token != r.token))
     (hstores : W.stores = (w.writeStore r.entry.key.peer (w.fillToTop r
       (r.ids.filter fun i => !w.deleted.contains (r.entry.key.peer, i))
-      (commitStoreIn w.spacesOf r.entry.sp (!w.reconciles r.entry.key.peer) (w.store r.entry.key.peer)
+      ((commitStoreIn w.spacesOf r.entry.sp (!w.reconciles r.entry.key.peer) (w.store r.entry.key.peer)
         (r.ids.filter fun i => !w.deleted.contains (r.entry.key.peer, i)) (r.gone.getD []) r.ids closed
-        r.newest))).stores) :
-    MLe (mu W) (mu w) := by
-  have okR := hi.records r hrm hgap
+        r.newest).reholeAfter r.entry.sp (!w.reconciles r.entry.key.peer) r.justified closed []))).stores)
+    (hpay : w.reconciles r.entry.key.peer = true → (r.justified.1 < closed.1 ∨ closed.2 < r.justified.2) →
+      ∃ g ∈ r.gone.getD [], g ∈ (w.store r.entry.key.peer).stored)
+    (hP : w.reconciles r.entry.key.peer = true ∧ (r.justified.1 < closed.1 ∨ closed.2 < r.justified.2)) :
+    MLt (mu W) (mu w) := by
+  have hpk := known_of_reconciles hP.1
+  have okR := hi.records r hrm hgap hpk
   generalize hpage : r.ids.filter (fun i => !w.deleted.contains (r.entry.key.peer, i)) = page at hstores
+  have hwd := commit_rehole_wider w r page w.spacesOf (w.store r.entry.key.peer) (r.gone.getD []) r.ids closed r.newest
   generalize hX4 : commitStoreIn w.spacesOf r.entry.sp (!w.reconciles r.entry.key.peer) (w.store r.entry.key.peer)
-    page (r.gone.getD []) r.ids closed r.newest = X4 at hstores
-  have hst : ∀ q, W.store q = if q = r.entry.key.peer then (w.fillToTop r page X4).raised else w.store q := fun q => by
-    have hs' : W.stores = (w.setStore r.entry.key.peer (w.fillToTop r page X4).raised).stores := hstores
-    have : W.store q = (w.setStore r.entry.key.peer (w.fillToTop r page X4).raised).store q := by
-      simp only [HistoryWorld.store, hs']
-    rw [this, store_setStore]
+    page (r.gone.getD []) r.ids closed r.newest = X4 at hstores hwd
   have hpageS : ∀ j ∈ page, j ∈ w.serverIds r.entry.key.peer := fun j hj => by
     rw [← hpage] at hj
     obtain ⟨h1, h2⟩ := List.mem_filter.mp hj
@@ -1872,48 +2353,166 @@ theorem fresh_mu {w W : HistoryWorld} (h : HolesOk w) (hi : HInv w) (hao : Ancho
     rw [← hX4]; exact commitStoreIn_anchor_ge _ _ _ _ _ _ _ _ _
   have hans' : staleRecN w.gaps W.answered ≤ staleRecN w.gaps w.answered := by
     rw [hans]; exact staleRecN_filter_le _ _ _
-  refine commit_write_mu hst hchats hv hreq hgaps hnx hans' hbeh hkeep hanc ?_
-  by_cases hnew : ∃ j ∈ page, j ∉ (w.store r.entry.key.peer).stored
-  · obtain ⟨j, hj, hjn⟩ := hnew
-    obtain ⟨c, hcm, hcp, hjc⟩ := chat_of_serverIds (hpageS j hj)
-    exact Or.inl ⟨c, hcm, hcp, j, hjc, hjn, (hXs j).mpr ⟨Or.inr hj, hgone j (hpageS j hj)⟩⟩
-  have hfresh : ∀ j ∈ page, j ∈ (w.store r.entry.key.peer).stored := fun j hj =>
-    Classical.byContradiction fun hn => hnew ⟨j, hj, hn⟩
-  by_cases hspm : r.entry.sp = Space.main
-  · have hsh := commitMain_shape w.spacesOf (!w.reconciles r.entry.key.peer) (w.store r.entry.key.peer) page
-      (r.gone.getD []) r.ids closed r.newest
-    rw [hspm] at hX4
-    rw [hX4] at hsh
-    have hcov := commitMain_cover hsh hfresh
-    rcases fillToTop_cases w r page X4 with he | ⟨n, hn, he⟩
-    · right; right; right
-      intro sp i _ h'
-      rw [holeIn_raised, he] at h'
-      exact hcov sp i h'
-    · by_cases hle : n ≤ X4.anchor
-      · right; right; right
+  have hghostY : ∀ c ∈ w.chats, c.peer = r.entry.key.peer → ∀ i, i ∈ ((w.fillToTop r page X4).raised).stored →
+      i ∉ c.server → i ∈ (w.store r.entry.key.peer).stored := fun c hcm hcp i hi' hns => by
+    rcases ((hXs i).mp hi').1 with h' | h'
+    · exact h'
+    · exact absurd (by have := hpageS i h'; rw [← hcp, serverIds_of_mem hi.nodup hcm] at this; exact this) hns
+  obtain ⟨g, hgm, hgs⟩ := hpay hP.1 hP.2
+  have hgo : g ∉ w.serverIds r.entry.key.peer ∧ g < w.nextId := by
+    cases hg : r.gone with
+    | none => rw [hg] at hgm; cases hgm
+    | some G => rw [hg] at hgm; exact okR.gone G hg g hgm
+  have hst : ∀ q, W.store q = if q = r.entry.key.peer then (w.fillToTop r page (X4.reholeAfter r.entry.sp
+      (!w.reconciles r.entry.key.peer) r.justified closed [])).raised else w.store q := fun q => by
+    have hs' : W.stores = (w.setStore r.entry.key.peer (w.fillToTop r page (X4.reholeAfter r.entry.sp
+      (!w.reconciles r.entry.key.peer) r.justified closed [])).raised).stores := hstores
+    have : W.store q = (w.setStore r.entry.key.peer (w.fillToTop r page (X4.reholeAfter r.entry.sp
+        (!w.reconciles r.entry.key.peer) r.justified closed [])).raised).store q := by
+      simp only [HistoryWorld.store, hs']
+    rw [this, store_setStore]
+  obtain ⟨c, hc⟩ : ∃ c, w.chat? r.entry.key.peer = some c := by
+    have h1 := hP.1
+    unfold HistoryWorld.reconciles at h1
+    cases hc : w.chat? r.entry.key.peer with
+    | none => rw [hc] at h1; cases h1
+    | some c => exact ⟨c, rfl⟩
+  obtain ⟨hcm, hcp⟩ := chat?_mem hc
+  have hsrv : w.serverIds r.entry.key.peer = c.server := by rw [← hcp]; exact serverIds_of_mem hi.nodup hcm
+  refine commit_write_lt hst hchats hv hreq hgaps hnx hans' (by rw [hwd.behind]; exact hbeh)
+    (fun d hdm hdp k hk hks => by rw [hwd.stored]; exact hkeep d hdm hdp k hk hks)
+    (by rw [hwd.anchor]; exact hanc) (fun d hdm hdp k hk hks => hghostY d hdm hdp k (by rw [← hwd.stored]; exact hk) hks)
+    (Or.inr (Or.inr (Or.inr ⟨c, hcm, hcp, g, hgo.2, hgs, by rw [← hsrv]; exact hgo.1, ?_⟩)))
+  rw [hwd.stored]
+  exact fun h' => ((hXs g).mp h').2 hgm
+
+theorem fresh_mu {w W : HistoryWorld} (h : HolesOk w) (hi : HInv w) (hao : AnchorOk w) {r : PageRec}
+    (hrm : r ∈ w.answered)
+    (hgap : r.gaps = w.gaps) {closed : Nat × Nat}
+    (hchats : W.chats = w.chats) (hv : W.viewing = w.viewing) (hreq : W.requests = w.requests)
+    (hgaps : W.gaps = w.gaps) (hnx : W.nextId = w.nextId)
+    (hans : W.answered = w.answered.filter (·.token != r.token))
+    (hstores : W.stores = (w.writeStore r.entry.key.peer (w.fillToTop r
+      (r.ids.filter fun i => !w.deleted.contains (r.entry.key.peer, i))
+      ((commitStoreIn w.spacesOf r.entry.sp (!w.reconciles r.entry.key.peer) (w.store r.entry.key.peer)
+        (r.ids.filter fun i => !w.deleted.contains (r.entry.key.peer, i)) (r.gone.getD []) r.ids closed
+        r.newest).reholeAfter r.entry.sp (!w.reconciles r.entry.key.peer) r.justified closed []))).stores)
+    (hpay : w.reconciles r.entry.key.peer = true → (r.justified.1 < closed.1 ∨ closed.2 < r.justified.2) →
+      ∃ g ∈ r.gone.getD [], g ∈ (w.store r.entry.key.peer).stored) :
+    MLe (mu W) (mu w) := by
+  by_cases hP : w.reconciles r.entry.key.peer = true ∧ (r.justified.1 < closed.1 ∨ closed.2 < r.justified.2)
+  · exact Or.inl (fresh_partial_lt h hi hao hrm hgap hchats hv hreq hgaps hnx hans hstores hpay hP)
+  cases hkn : w.chat? r.entry.key.peer with
+  | none => exact commit_mu_unknown hstores hchats hv hreq hgaps hnx hans hkn
+  | some _ =>
+  have hpk : (w.chat? r.entry.key.peer).isSome = true := by rw [hkn]; rfl
+  have okR := hi.records r hrm hgap hpk
+  generalize hpage : r.ids.filter (fun i => !w.deleted.contains (r.entry.key.peer, i)) = page at hstores
+  have hwd := commit_rehole_wider w r page w.spacesOf (w.store r.entry.key.peer) (r.gone.getD []) r.ids closed r.newest
+  generalize hX4 : commitStoreIn w.spacesOf r.entry.sp (!w.reconciles r.entry.key.peer) (w.store r.entry.key.peer)
+    page (r.gone.getD []) r.ids closed r.newest = X4 at hstores hwd
+  have hpageS : ∀ j ∈ page, j ∈ w.serverIds r.entry.key.peer := fun j hj => by
+    rw [← hpage] at hj
+    obtain ⟨h1, h2⟩ := List.mem_filter.mp hj
+    rcases okR.ids j h1 with h' | h'
+    · exact h'
+    · simp [h'] at h2
+  have hgone : ∀ i ∈ w.serverIds r.entry.key.peer, i ∉ r.gone.getD [] := fun i hs hg' => by
+    cases hg : r.gone with
+    | none => rw [hg] at hg'; cases hg'
+    | some g => rw [hg] at hg'; exact (okR.gone g hg i hg').1 hs
+  have hpsub : ∀ j ∈ page, j ∈ r.ids := fun j hj => by rw [← hpage] at hj; exact (List.mem_filter.mp hj).1
+  -- what the commit stores, as each kind's own lemma reads it
+  have hXs : ∀ j, j ∈ ((w.fillToTop r page X4).raised).stored ↔
+      (j ∈ (w.store r.entry.key.peer).stored ∨ j ∈ page) ∧ j ∉ r.gone.getD [] := by
+    by_cases hspm : r.entry.sp = Space.main
+    · have hsh := commitMain_shape w.spacesOf (!w.reconciles r.entry.key.peer) (w.store r.entry.key.peer) page
+        (r.gone.getD []) r.ids closed r.newest
+      rw [hspm] at hX4
+      rw [hX4] at hsh
+      exact (commitMain_post hsh (fillToTop_cases w r page X4)).1
+    · have hsh := commitOther_shape w.spacesOf hspm (!w.reconciles r.entry.key.peer) (w.store r.entry.key.peer) page
+        (r.gone.getD []) r.ids closed r.newest
+      rw [hX4] at hsh
+      rw [fillToTop_other w hspm]
+      exact (commitOther_post hsh).1
+  have hkeep : ∀ c ∈ w.chats, c.peer = r.entry.key.peer → ∀ i ∈ c.server,
+      i ∈ (w.store r.entry.key.peer).stored → i ∈ ((w.fillToTop r page X4).raised).stored := fun c hcm hcp i hi' hsi =>
+    (hXs i).mpr ⟨Or.inl hsi, hgone i (by rw [← hcp, serverIds_of_mem hi.nodup hcm]; exact hi')⟩
+  have hbeh : ((w.fillToTop r page X4).raised).behind = (w.store r.entry.key.peer).behind := by
+    rw [raised_behind]
+    rcases fillToTop_cases w r page X4 with he | ⟨n, _, he⟩
+    · rw [he, ← hX4, commitStoreIn_behind]
+    · rw [he]
+      obtain ⟨a, ha⟩ := raiseTo_eq (X4.copyMainHoles (X4.anchor + 1) n) page
+      rw [ha]; show (X4.copyMainHoles _ _).behind = _
+      rw [(copyMainHoles_mainEq _ _ _).behind, ← hX4, commitStoreIn_behind]
+  have hanc : (w.store r.entry.key.peer).anchor ≤ ((w.fillToTop r page X4).raised).anchor := by
+    refine Nat.le_trans ?_ (anchor_le_raised _)
+    refine Nat.le_trans ?_ (fillToTop_anchor_ge _ _ _ _)
+    rw [← hX4]; exact commitStoreIn_anchor_ge _ _ _ _ _ _ _ _ _
+  have hans' : staleRecN w.gaps W.answered ≤ staleRecN w.gaps w.answered := by
+    rw [hans]; exact staleRecN_filter_le _ _ _
+  have hghostY : ∀ c ∈ w.chats, c.peer = r.entry.key.peer → ∀ i, i ∈ ((w.fillToTop r page X4).raised).stored →
+      i ∉ c.server → i ∈ (w.store r.entry.key.peer).stored := fun c hcm hcp i hi' hns => by
+    rcases ((hXs i).mp hi').1 with h' | h'
+    · exact h'
+    · exact absurd (by have := hpageS i h'; rw [← hcp, serverIds_of_mem hi.nodup hcm] at this; exact this) hns
+  · have hid : X4.reholeAfter r.entry.sp (!w.reconciles r.entry.key.peer) r.justified closed [] = X4 := by
+      unfold HStore.reholeAfter
+      cases hrc : w.reconciles r.entry.key.peer
+      · rfl
+      · have h1 : ¬ r.justified.1 < closed.1 := fun h => hP ⟨hrc, Or.inl h⟩
+        have h2 : ¬ closed.2 < r.justified.2 := fun h => hP ⟨hrc, Or.inr h⟩
+        simp [h1, h2]
+    rw [hid] at hstores
+    have hst : ∀ q, W.store q = if q = r.entry.key.peer then (w.fillToTop r page X4).raised else w.store q := fun q => by
+      have hs' : W.stores = (w.setStore r.entry.key.peer (w.fillToTop r page X4).raised).stores := hstores
+      have : W.store q = (w.setStore r.entry.key.peer (w.fillToTop r page X4).raised).store q := by
+        simp only [HistoryWorld.store, hs']
+      rw [this, store_setStore]
+    refine commit_write_mu hst hchats hv hreq hgaps hnx hans' hbeh hkeep hanc hghostY ?_
+    by_cases hnew : ∃ j ∈ page, j ∉ (w.store r.entry.key.peer).stored
+    · obtain ⟨j, hj, hjn⟩ := hnew
+      obtain ⟨c, hcm, hcp, hjc⟩ := chat_of_serverIds (hpageS j hj)
+      exact Or.inl ⟨c, hcm, hcp, j, hjc, hjn, (hXs j).mpr ⟨Or.inr hj, hgone j (hpageS j hj)⟩⟩
+    have hfresh : ∀ j ∈ page, j ∈ (w.store r.entry.key.peer).stored := fun j hj =>
+      Classical.byContradiction fun hn => hnew ⟨j, hj, hn⟩
+    by_cases hspm : r.entry.sp = Space.main
+    · have hsh := commitMain_shape w.spacesOf (!w.reconciles r.entry.key.peer) (w.store r.entry.key.peer) page
+        (r.gone.getD []) r.ids closed r.newest
+      rw [hspm] at hX4
+      rw [hX4] at hsh
+      have hcov := commitMain_cover hsh hfresh
+      rcases fillToTop_cases w r page X4 with he | ⟨n, hn, he⟩
+      · right; right; right; left
         intro sp i _ h'
-        rw [holeIn_raised, he, holeIn_raiseTo, copyMainHoles_empty _ (by omega)] at h'
+        rw [holeIn_raised, he] at h'
         exact hcov sp i h'
-      · have h4 : (w.store r.entry.key.peer).anchor ≤ X4.anchor := by
-          rw [← hX4]; exact commitStoreIn_anchor_ge _ _ _ _ _ _ _ _ _
-        have h5 : n ≤ ((w.fillToTop r page X4).raised).anchor := by
-          refine Nat.le_trans ?_ (anchor_le_raised _)
-          rw [he, raiseTo_anchor _ hn]; omega
-        by_cases hvw : ∃ sp, (r.entry.key.peer, sp) ∈ w.viewing
-        · right; left
-          exact ⟨by omega, hao.synced r.entry.key.peer, hvw⟩
-        · right; right; left
-          exact fun sp hsp => hvw ⟨sp, hsp⟩
-  · rw [fillToTop_other w hspm] at *
-    have hsh := commitOther_shape w.spacesOf hspm (!w.reconciles r.entry.key.peer) (w.store r.entry.key.peer) page
-      (r.gone.getD []) r.ids closed r.newest
-    have hcov := commitOther_cover hspm hX4.symm (by rw [hX4] at hsh; exact hsh) hfresh
-      (fun j hj => h.recSpaces r hrm j (hpsub j hj))
-    right; right; right
-    intro sp i _ h'
-    rw [holeIn_raised] at h'
-    exact hcov sp i h'
+      · by_cases hle : n ≤ X4.anchor
+        · right; right; right; left
+          intro sp i _ h'
+          rw [holeIn_raised, he, holeIn_raiseTo, copyMainHoles_empty _ (by omega)] at h'
+          exact hcov sp i h'
+        · have h4 : (w.store r.entry.key.peer).anchor ≤ X4.anchor := by
+            rw [← hX4]; exact commitStoreIn_anchor_ge _ _ _ _ _ _ _ _ _
+          have h5 : n ≤ ((w.fillToTop r page X4).raised).anchor := by
+            refine Nat.le_trans ?_ (anchor_le_raised _)
+            rw [he, raiseTo_anchor _ hn]; omega
+          by_cases hvw : ∃ sp, (r.entry.key.peer, sp) ∈ w.viewing
+          · right; left
+            exact ⟨by omega, hao.synced r.entry.key.peer, hvw⟩
+          · right; right; left
+            exact fun sp hsp => hvw ⟨sp, hsp⟩
+    · rw [fillToTop_other w hspm] at *
+      have hsh := commitOther_shape w.spacesOf hspm (!w.reconciles r.entry.key.peer) (w.store r.entry.key.peer) page
+        (r.gone.getD []) r.ids closed r.newest
+      have hcov := commitOther_cover hspm hX4.symm (by rw [hX4] at hsh; exact hsh) hfresh
+        (fun j hj => h.recSpaces r hrm j (hpsub j hj))
+      right; right; right; left
+      intro sp i _ h'
+      rw [holeIn_raised] at h'
+      exact hcov sp i h'
 
 /-- A revalidation's commit: the measure does not rise; R2's hole below its new ids comes with a server id it stores. -/
 theorem validate_mu {w W : HistoryWorld} (h : HolesOk w) (hi : HInv w) {r : PageRec} (hrm : r ∈ w.answered)
@@ -1925,7 +2524,11 @@ theorem validate_mu {w W : HistoryWorld} (h : HolesOk w) (hi : HInv w) {r : Page
       (validateStoreAll w.spacesOf (w.store r.entry.key.peer)
         (r.ids.filter fun i => !w.deleted.contains (r.entry.key.peer, i)) (r.gone.getD []) found)).stores) :
     MLe (mu W) (mu w) := by
-  have okR := hi.records r hrm hgap
+  cases hkn : w.chat? r.entry.key.peer with
+  | none => exact commit_mu_unknown hstores hchats hv hreq hgaps hnx hans hkn
+  | some _ =>
+  have hpk : (w.chat? r.entry.key.peer).isSome = true := by rw [hkn]; rfl
+  have okR := hi.records r hrm hgap hpk
   generalize hpage : r.ids.filter (fun i => !w.deleted.contains (r.entry.key.peer, i)) = page at hstores
   generalize hG : r.gone.getD [] = G at hstores
   have hst : ∀ q, W.store q = if q = r.entry.key.peer then
@@ -1956,7 +2559,11 @@ theorem validate_mu {w W : HistoryWorld} (h : HolesOk w) (hi : HInv w) {r : Page
   refine commit_write_mu hst hchats hv hreq hgaps hnx hans' (by rw [raised_behind, hme.behind]; rfl)
     (fun c hcm hcp i hi' hsi => (hXs i).mpr (Or.inl ⟨hsi, hgone i (by
       rw [← hcp, serverIds_of_mem hi.nodup hcm]; exact hi')⟩))
-    (Nat.le_trans (by rw [hme.anchor]; exact Nat.le_refl _) (anchor_le_raised _)) ?_
+    (Nat.le_trans (by rw [hme.anchor]; exact Nat.le_refl _) (anchor_le_raised _))
+    (fun c hcm hcp i hi' hns => by
+      rcases (hXs i).mp hi' with h' | h'
+      · exact h'.1
+      · exact absurd (by have := hpageS i h'.1; rw [← hcp, serverIds_of_mem hi.nodup hcm] at this; exact this) hns) ?_
   by_cases hnew : ∃ j ∈ page, j ∉ (w.store r.entry.key.peer).stored
   · obtain ⟨j, hj, hjn⟩ := hnew
     obtain ⟨c, hcm, hcp, hjc⟩ := chat_of_serverIds (hpageS j hj)
@@ -1965,7 +2572,7 @@ theorem validate_mu {w W : HistoryWorld} (h : HolesOk w) (hi : HInv w) {r : Page
     List.filter_eq_nil_iff.mpr fun j hj => by
       have : j ∈ (w.store r.entry.key.peer).stored := Classical.byContradiction fun hn => hnew ⟨j, hj, hn⟩
       simpa using this
-  right; right; right
+  right; right; right; left
   intro sp i _ h'
   rw [holeIn_raised] at h'
   unfold validateStoreAll at h'
@@ -1986,7 +2593,7 @@ theorem mu_eq {w W : HistoryWorld} (hs : W.stores = w.stores) (hc : W.chats = w.
     (hr : W.requests = w.requests) (ha : W.answered = w.answered) (hg : W.gaps = w.gaps)
     (hn : W.nextId = w.nextId := by first | rfl | simp) : mu W = mu w := by
   have hst : ∀ p, W.store p = w.store p := fun p => by simp [HistoryWorld.store, hs]
-  simp only [mu, staleN, staleReqN, owingN, unstoredN, anchorGapN, hV, hst, hc, hv, hr, ha, hg, hn]
+  simp only [mu, kview, HistoryWorld.chat?, staleN, staleReqN, owingN, unstoredN, anchorGapN, ghostN, hV, hst, hc, hv, hr, ha, hg, hn]
 
 theorem same_mu {w W : HistoryWorld} (hs : W.stores = w.stores) (hc : W.chats = w.chats) (hv : W.viewing = w.viewing)
     (hr : W.requests = w.requests) (ha : W.answered = w.answered) (hg : W.gaps = w.gaps)
@@ -2004,30 +2611,68 @@ theorem drop_mu {w W : HistoryWorld} (c : Token) (hs : W.stores = w.stores) (hc 
     (hv : W.viewing = w.viewing) (hr : W.requests = w.requests) (ha : W.answered = w.answered.filter (·.token != c))
     (hg : W.gaps = w.gaps) (hn : W.nextId = w.nextId := by first | rfl | simp) : MLe (mu W) (mu w) := by
   have hst : ∀ p, W.store p = w.store p := fun p => by simp [HistoryWorld.store, hs]
-  refine mle_mk ?_ ?_ ?_ (fun _ => ?_) fun _ _ => ?_
+  refine mle_mk ?_ ?_ ?_ (fun _ => ?_) (fun _ _ => ?_) fun _ _ _ => ?_
   · show staleReqN W + staleRecN W.gaps W.answered ≤ staleReqN w + staleRecN w.gaps w.answered
     simp only [staleReqN, hr, hg, ha]
     have := staleRecN_filter_le w.gaps w.answered c
     omega
   · simp only [mu, owingN, hst, hc]; exact Nat.le_refl _
   · simp only [mu, unstoredN, hst, hc]; exact Nat.le_refl _
-  · simp only [mu, anchorGapN, hst, hv, hn]; exact Nat.le_refl _
-  · simp only [mu, hV, hst, hv]; exact Nat.le_refl _
+  · simp only [mu, kview, HistoryWorld.chat?, anchorGapN, hst, hv, hn, hc]; exact Nat.le_refl _
+  · simp only [mu, ghostN, hst, hc, hn]; exact Nat.le_refl _
+  · simp only [mu, kview, HistoryWorld.chat?, hV, hst, hv, hc]; exact Nat.le_refl _
+
+/-- A commit pays for the rest of its range held again (P4a): when it is a confirming chat's partial close, its
+confirmation found gone an id the store still holds. A run that commits one page at a time has it (`HPRun`); two
+confirmations racing over the same ids may not. -/
+def CommitPays (w : HistoryWorld) (plan : Plan Token) : Prop :=
+  ∀ r, plan.content.bind w.record? = some r → r.gaps = w.gaps → r.entry.shape.validates = false →
+    w.closeOk r plan.closed = true → w.reconciles r.entry.key.peer = true →
+    (r.justified.1 < plan.closed.1 ∨ plan.closed.2 < r.justified.2) →
+    ∃ g ∈ r.gone.getD [], g ∈ (w.store r.entry.key.peer).stored
+
+/-- A step pays when it performs a commit that pays. -/
+def StepPays (w : HistoryWorld) (c : HChoice) : Prop :=
+  ∀ i t plan, c = .perform i → w.effects[i]? = some (.commit t plan) → CommitPays w plan
+
+theorem StepPays.ofNotPerform {w : HistoryWorld} {c : HChoice} (h : ∀ i, c ≠ .perform i) : StepPays w c :=
+  fun i _ _ hc => absurd hc (h i)
+
+theorem StepPays.ofEffect {w : HistoryWorld} {i : Nat} {e : History.Effect Token} (he : w.effects[i]? = some e)
+    (hne : ∀ t plan, e ≠ .commit t plan) : StepPays w (.perform i) :=
+  fun j t plan hc h => by
+    cases hc; rw [he] at h; cases h; exact absurd rfl (hne t plan)
+
+theorem StepPays.commit {w : HistoryWorld} {i : Nat} {t : Token} {plan : Plan Token}
+    (he : w.effects[i]? = some (.commit t plan)) (h : CommitPays w plan) : StepPays w (.perform i) :=
+  fun j t' plan' hc h' => by
+    cases hc; rw [he] at h'; cases h'; exact h
+
+/-- A commit of record `r` pays when `r` does. -/
+theorem CommitPays.of {w : HistoryWorld} {plan : Plan Token} {r : PageRec} (hcont : plan.content = some r.token)
+    (hrec : w.record? r.token = some r)
+    (h : w.reconciles r.entry.key.peer = true → (r.justified.1 < plan.closed.1 ∨ plan.closed.2 < r.justified.2) →
+      ∃ g ∈ r.gone.getD [], g ∈ (w.store r.entry.key.peer).stored) : CommitPays w plan := by
+  intro r' hr' _ _ _ hrc hpart
+  rw [hcont, Option.bind_some, hrec] at hr'
+  cases hr'
+  exact h hrc hpart
 
 /-- A performed effect keeps the measure from rising. -/
-theorem perform_mu {w : HistoryWorld} (h : HolesOk w) (hi : HInv w) (hao : AnchorOk w) (e : History.Effect Token) :
+theorem perform_mu {w : HistoryWorld} (h : HolesOk w) (hi : HInv w) (hao : AnchorOk w) (e : History.Effect Token)
+    (hpay : ∀ t plan, e = .commit t plan → CommitPays w plan) :
     MLe (mu (w.performEffect e)) (mu w) ∧ (w.performEffect e).viewing = w.viewing := by
   cases e with
   | send t entry b =>
     refine ⟨Or.inr ?_, rfl⟩
     have hsn : staleN (w.performEffect (.send t entry b)) = staleN w := by
       simp [staleN, staleReqN, HistoryWorld.performEffect, List.filter_append]
-    show (staleN _, owingN _, unstoredN _, anchorGapN _, hV _) =
-      (staleN w, owingN w, unstoredN w, anchorGapN w, hV w)
+    show (staleN _, owingN _, unstoredN _, anchorGapN _, ghostN _, hV _) =
+      (staleN w, owingN w, unstoredN w, anchorGapN w, ghostN w, hV w)
     rw [hsn]; rfl
   | startTimer t ms => exact same_mu rfl rfl rfl rfl rfl rfl
   | cancel t =>
-    refine ⟨mle_mk ?_ (Nat.le_refl _) (Nat.le_refl _) (fun _ => Nat.le_refl _) (fun _ _ => Nat.le_refl _), rfl⟩
+    refine ⟨mle_mk ?_ (Nat.le_refl _) (Nat.le_refl _) (fun _ => Nat.le_refl _) (fun _ _ => Nat.le_refl _) (fun _ _ _ => Nat.le_refl _), rfl⟩
     show staleReqN _ + staleRecN _ _ ≤ staleReqN w + staleRecN w.gaps w.answered
     simp only [staleReqN, HistoryWorld.performEffect]
     have : ((w.requests.filter (·.1 != t)).filter fun q => q.2.2.2 != w.gaps).length ≤
@@ -2042,7 +2687,7 @@ theorem perform_mu {w : HistoryWorld} (h : HolesOk w) (hi : HInv w) (hao : Ancho
       have hrec := Option.bind_eq_some_iff.mp hr |>.choose_spec.2
       have hf := firstRec_of_record? hrec
       refine ⟨Or.inr ?_, rfl⟩
-      simp only [mu, staleN, staleReqN, HistoryWorld.setRecord, owingN, unstoredN, anchorGapN, hV, HistoryWorld.store]
+      simp only [mu, kview, HistoryWorld.chat?, staleN, staleReqN, HistoryWorld.setRecord, owingN, unstoredN, anchorGapN, ghostN, hV, HistoryWorld.store]
       rw [staleRecN_setRecord hf (by rfl) (by rfl)]
     · exact same_mu rfl rfl rfl rfl rfl rfl
   | confirm t entry batch content =>
@@ -2052,7 +2697,7 @@ theorem perform_mu {w : HistoryWorld} (h : HolesOk w) (hi : HInv w) (hao : Ancho
       have hrec := Option.bind_eq_some_iff.mp hr |>.choose_spec.2
       have hf := firstRec_of_record? hrec
       refine ⟨Or.inr ?_, rfl⟩
-      simp only [mu, staleN, staleReqN, HistoryWorld.setRecord, owingN, unstoredN, anchorGapN, hV, HistoryWorld.store]
+      simp only [mu, kview, HistoryWorld.chat?, staleN, staleReqN, HistoryWorld.setRecord, owingN, unstoredN, anchorGapN, ghostN, hV, HistoryWorld.store]
       rw [staleRecN_setRecord hf (by rfl) (by rfl)]
     · exact same_mu rfl rfl rfl rfl rfl rfl
   | commit t plan =>
@@ -2076,6 +2721,7 @@ theorem perform_mu {w : HistoryWorld} (h : HolesOk w) (hi : HInv w) (hao : Ancho
             exact drop_mu (w := w) (W := _) r.token rfl rfl rfl rfl rfl rfl
           · simp only [↓reduceIte]
             exact fresh_mu (W := _) h hi hao hrm hg' rfl rfl rfl rfl rfl rfl rfl
+              (fun hrc hpart => hpay t plan rfl r hr hg' hval hok hrc hpart)
         · simp only [↓reduceIte]
           have hg' : r.gaps ≠ w.gaps := by simpa using hg
           cases hok : w.staleCloseOk r plan.closed
@@ -2098,18 +2744,21 @@ theorem perform_mu {w : HistoryWorld} (h : HolesOk w) (hi : HInv w) (hao : Ancho
 
 /-- A quiescent step keeps the views and raises no measure. -/
 theorem quiescent_mu {w w' : HistoryWorld} (h : HolesOk w) (hi : HInv w) (hao : AnchorOk w) {c : HChoice}
-    (hq : c.quiescent = true) (hn : w.next c = some w') : MLe (mu w') (mu w) ∧ w'.viewing = w.viewing := by
+    (hq : c.quiescent = true) (hn : w.next c = some w') (hpay : StepPays w c) :
+    MLe (mu w') (mu w) ∧ w'.viewing = w.viewing := by
   cases c with
   | perform i =>
     simp only [HistoryWorld.next, Option.map_eq_some_iff] at hn
-    obtain ⟨e, _, rfl⟩ := hn
+    obtain ⟨e, he, rfl⟩ := hn
     exact perform_mu (w := { w with effects := w.effects.eraseIdx i })
       ⟨h.holes, h.stored, h.ids, h.idsTop, h.spaces, h.recSpaces⟩
       (hi.congr rfl rfl rfl rfl rfl rfl) (hao.keep rfl rfl rfl hao.sent (fun r hr => ⟨r, hr, rfl, rfl, rfl, rfl⟩) rfl) e
+      (fun t plan hep => hpay i t plan rfl (by rw [he, hep]))
   | answer i =>
     simp only [HistoryWorld.next, Option.map_eq_some_iff] at hn
     obtain ⟨⟨token, entry, b, sent⟩, hq', rfl⟩ := hn
-    refine ⟨mle_mk ?_ (Nat.le_refl _) (Nat.le_refl _) (fun _ => Nat.le_refl _) (fun _ _ => Nat.le_refl _), rfl⟩
+    replace hq' := (filter_some hq').1
+    refine ⟨mle_mk ?_ (Nat.le_refl _) (Nat.le_refl _) (fun _ => Nat.le_refl _) (fun _ _ => Nat.le_refl _) (fun _ _ _ => Nat.le_refl _), rfl⟩
     have hil : i < w.requests.length := by
       refine Nat.lt_of_not_le fun hc => ?_
       rw [List.getElem?_eq_none hc] at hq'; cases hq'
@@ -2117,13 +2766,28 @@ theorem quiescent_mu {w w' : HistoryWorld} (h : HolesOk w) (hi : HInv w) (hao : 
       rw [List.getElem?_eq_getElem hil] at hq'; simpa using hq'
     have h1 := filter_eraseIdx_length (fun q => q.2.2.2 != w.gaps) w.requests i hil
     rw [hget] at h1
-    have h2 := staleRecN_append w.gaps w.answered { token, gaps := sent, entry, b, ids := pageOf (w.serverIn entry.key.peer entry.sp) entry.direction b, total := serverTotal (w.serverIn entry.key.peer entry.sp), offset := serverOffset (w.serverIn entry.key.peer entry.sp) entry.direction, next := w.nextId, newest := (w.sentNewest.lookup token).getD 0 }
+    have h2 := staleRecN_append w.gaps w.answered { token, gaps := sent, entry, b, ids := pageOf (w.serverIn entry.key.peer entry.sp) entry.direction b, total := serverTotal (w.serverIn entry.key.peer entry.sp), offset := serverOffset (w.serverIn entry.key.peer entry.sp) entry.direction, next := w.nextFor entry.key.peer ((w.sentNewest.lookup token).getD 0 + 1), newest := (w.sentNewest.lookup token).getD 0 }
     show staleReqN _ + staleRecN _ _ ≤ staleReqN w + staleRecN w.gaps w.answered
     simp only [staleReqN]
     simp only at h1 h2
     by_cases hs : (sent != w.gaps) = true
     · simp only [hs, ite_true] at h1 h2; omega
     · simp only [hs, Bool.false_eq_true, ite_false] at h1 h2; omega
+  | refuse i =>
+    simp only [HistoryWorld.next, Option.map_eq_some_iff] at hn
+    obtain ⟨⟨token, entry, b, sent⟩, hq', rfl⟩ := hn
+    refine ⟨mle_mk ?_ (Nat.le_refl _) (Nat.le_refl _) (fun _ => Nat.le_refl _) (fun _ _ => Nat.le_refl _) (fun _ _ _ => Nat.le_refl _), rfl⟩
+    have hil : i < w.requests.length := by
+      refine Nat.lt_of_not_le fun hc => ?_
+      rw [List.getElem?_eq_none hc] at hq'; simp at hq'
+    have h1 := filter_eraseIdx_length (fun q => q.2.2.2 != w.gaps) w.requests i hil
+    show staleReqN _ + staleRecN _ _ ≤ staleReqN w + staleRecN w.gaps w.answered
+    simp only [staleReqN]
+    split at h1 <;> omega
+  | refuseConfirm i =>
+    simp only [HistoryWorld.next, Option.map_eq_some_iff] at hn
+    obtain ⟨_, _, rfl⟩ := hn
+    exact same_mu rfl rfl rfl rfl rfl rfl
   | confirmAnswer i =>
     simp only [HistoryWorld.next, Option.map_eq_some_iff] at hn
     obtain ⟨⟨token, content, peer, batch⟩, _, rfl⟩ := hn
@@ -2135,7 +2799,7 @@ theorem quiescent_mu {w w' : HistoryWorld} (h : HolesOk w) (hi : HInv w) (hao : 
       have hrec := Option.bind_eq_some_iff.mp hr |>.choose_spec.2
       have hf := firstRec_of_record? hrec
       refine ⟨Or.inr ?_, rfl⟩
-      simp only [mu, staleN, staleReqN, HistoryWorld.setRecord, owingN, unstoredN, anchorGapN, hV, HistoryWorld.store]
+      simp only [mu, kview, HistoryWorld.chat?, staleN, staleReqN, HistoryWorld.setRecord, owingN, unstoredN, anchorGapN, ghostN, hV, HistoryWorld.store]
       rw [staleRecN_setRecord hf (by rfl) (by rfl)]
   | deliver i =>
     simp only [HistoryWorld.next] at hn
@@ -2161,7 +2825,7 @@ theorem quiescent_mu {w w' : HistoryWorld} (h : HolesOk w) (hi : HInv w) (hao : 
     simp only [HistoryWorld.next, Option.map_eq_some_iff] at hn
     obtain ⟨e, _, rfl⟩ := hn
     exact feed_mu w _
-  | validate peer =>
+  | validate peer sp =>
     simp only [HistoryWorld.next] at hn
     split at hn
     · simp only [Option.bind_eq_some_iff] at hn
@@ -2218,6 +2882,12 @@ theorem quiescent_mu {w w' : HistoryWorld} (h : HolesOk w) (hi : HInv w) (hao : 
   | resetPast => simp [HChoice.quiescent] at hq
   | channelReset => simp [HChoice.quiescent] at hq
   | dialogTop => simp [HChoice.quiescent] at hq
+  | seed => simp [HChoice.quiescent] at hq
+  | retag => simp [HChoice.quiescent] at hq
+  | clearedTo => simp [HChoice.quiescent] at hq
+  | clear => simp [HChoice.quiescent] at hq
+  | historyStart => simp [HChoice.quiescent] at hq
+  | sentInPlace => simp [HChoice.quiescent] at hq
   | link => simp [HChoice.quiescent] at hq
 
 /-! ### Quiescent runs -/
@@ -2234,17 +2904,44 @@ theorem HQRun.trans {a b c : HistoryWorld} (r1 : HQRun a b) (r2 : HQRun b c) : H
 theorem HQRun.single {w w' : HistoryWorld} {c : HChoice} (hq : c.quiescent = true) (hn : w.next c = some w') :
     HQRun w w' := .step hq hn (.refl _)
 
-theorem HQRun.reachable {w w' : HistoryWorld} (r : HQRun w w') (h : HReachable w) : HReachable w' := by
+theorem HQRun.good {w w' : HistoryWorld} (r : HQRun w w') (h : HGood w) : HGood w' := by
   induction r with
   | refl => exact h
   | step _ hn _ ih => exact ih (.step h hn)
 
-theorem HQRun.measure {w w' : HistoryWorld} (r : HQRun w w') (h : HReachable w) :
+/-- A quiescent run whose every commit pays (`StepPays`): the runs liveness measures. A run from a settled world that
+answers one page at a time and carries it through its commit is one. -/
+inductive HPRun : HistoryWorld → HistoryWorld → Prop
+  | refl (w : HistoryWorld) : HPRun w w
+  | step {w w₁ w₂ : HistoryWorld} {c : HChoice} : c.quiescent = true → w.next c = some w₁ → StepPays w c →
+      HPRun w₁ w₂ → HPRun w w₂
+
+theorem HPRun.toQ {w w' : HistoryWorld} (r : HPRun w w') : HQRun w w' := by
+  induction r with
+  | refl => exact .refl _
+  | step hq hn _ _ ih => exact .step hq hn ih
+
+theorem HPRun.trans {a b c : HistoryWorld} (r1 : HPRun a b) (r2 : HPRun b c) : HPRun a c := by
+  induction r1 with
+  | refl => exact r2
+  | step hq hn hp _ ih => exact .step hq hn hp (ih r2)
+
+theorem HPRun.single {w w' : HistoryWorld} {c : HChoice} (hq : c.quiescent = true) (hn : w.next c = some w')
+    (hp : StepPays w c) : HPRun w w' := .step hq hn hp (.refl _)
+
+/-- A quiescent step other than a perform pays. -/
+theorem HPRun.single' {w w' : HistoryWorld} {c : HChoice} (hq : c.quiescent = true) (hn : w.next c = some w')
+    (hc : ∀ i, c ≠ .perform i) : HPRun w w' := .single hq hn (StepPays.ofNotPerform hc)
+
+theorem HPRun.good {w w' : HistoryWorld} (r : HPRun w w') (h : HGood w) : HGood w' :=
+  r.toQ.good h
+
+theorem HPRun.measure {w w' : HistoryWorld} (r : HPRun w w') (h : HGood w) :
     MLe (mu w') (mu w) ∧ w'.viewing = w.viewing := by
   induction r with
   | refl => exact ⟨MLe.refl _, rfl⟩
-  | step hq hn _ ih =>
-    have h1 := quiescent_mu (holesOk_always h) (hInvAll_always h).1 (hInvAll_always h).2.2 hq hn
+  | step hq hn hp _ ih =>
+    have h1 := quiescent_mu (HGood.holes h) (HGood.all h).1 (HGood.all h).2.2 hq hn hp
     have h2 := ih (.step h hn)
     exact ⟨h2.1.trans h1.1, h2.2.trans h1.2⟩
 
@@ -2370,7 +3067,7 @@ theorem next_core {w w' : HistoryWorld} {c : HChoice} (hn : w.next c = some w') 
   | answer i =>
     simp only [HistoryWorld.next, Option.map_eq_some_iff] at hn
     obtain ⟨_, _, rfl⟩ := hn; exact hc
-  | fail i =>
+  | fail i | refuse i =>
     simp only [HistoryWorld.next, Option.map_eq_some_iff] at hn
     obtain ⟨_, _, rfl⟩ := hn; exact hc
   | confirmAnswer i =>
@@ -2378,7 +3075,7 @@ theorem next_core {w w' : HistoryWorld} {c : HChoice} (hn : w.next c = some w') 
     obtain ⟨⟨token, content, peer, batch⟩, _, rfl⟩ := hn
     dsimp only
     cases content.bind w.record? <;> exact hc
-  | confirmFail i =>
+  | confirmFail i | refuseConfirm i =>
     simp only [HistoryWorld.next, Option.map_eq_some_iff] at hn
     obtain ⟨_, _, rfl⟩ := hn; exact hc
   | deliver i =>
@@ -2401,7 +3098,7 @@ theorem next_core {w w' : HistoryWorld} {c : HChoice} (hn : w.next c = some w') 
     simp only [HistoryWorld.next, Option.map_eq_some_iff] at hn
     obtain ⟨_, _, rfl⟩ := hn
     exact hfeed _ _ hc
-  | validate peer =>
+  | validate peer sp =>
     simp only [HistoryWorld.next] at hn
     split at hn
     · simp only [Option.bind_eq_some_iff] at hn
@@ -2492,10 +3189,41 @@ theorem next_core {w w' : HistoryWorld} {c : HChoice} (hn : w.next c = some w') 
     split at hn
     · cases hn; exact hc
     · cases hn
-  | dialogTop peer =>
+  | dialogTop peer ns =>
     simp only [HistoryWorld.next, Option.bind_eq_some_iff, Option.map_eq_some_iff] at hn
     obtain ⟨c, _, top, _, rfl⟩ := hn
     exact hc
+  | seed peer sp =>
+    simp only [HistoryWorld.next] at hn
+    split at hn
+    · cases hn
+    · cases hn; exact hc
+  | retag peer id e =>
+    simp only [HistoryWorld.next] at hn
+    split at hn
+    · cases hn; exact hc
+    · cases hn
+  | clearedTo peer top =>
+    simp only [HistoryWorld.next] at hn
+    split at hn
+    · cases hn; exact hc
+    · cases hn
+  | clear peer th =>
+    simp only [HistoryWorld.next] at hn
+    split at hn
+    · cases hn; exact hc
+    · cases hn
+  | historyStart peer th id =>
+    simp only [HistoryWorld.next] at hn
+    split at hn
+    · cases hn; exact hc
+    · cases hn
+  | sentInPlace peer =>
+    simp only [HistoryWorld.next, Option.bind_eq_some_iff] at hn
+    obtain ⟨_, _, hn⟩ := hn
+    split at hn
+    · cases hn; exact hc
+    · cases hn
   | link peer sp id =>
     simp only [HistoryWorld.next] at hn
     split at hn
@@ -2510,9 +3238,9 @@ theorem next_core {w w' : HistoryWorld} {c : HChoice} (hn : w.next c = some w') 
 
 /-- One step of the drain, whichever comes first: a stale want withdrawn, the first effect performed, the first request
 answered, the first confirmation answered, the first input delivered. -/
-theorem hDrain_step {w : HistoryWorld} (h : HReachable w) {s : HState} (hc : w.core = some s) (hns : ¬ Settled w) :
+theorem hDrain_step {w : HistoryWorld} (h : HGood w) {s : HState} (hc : w.core = some s) (hns : ¬ Settled w) :
     ∃ c w', c.quiescent = true ∧ w.next c = some w' ∧ DrainLt w' w := by
-  have m := (hmInv_always h).on s hc
+  have m := (HGood.hm h).on s hc
   cases hf : w.wanted.find? (stale w) with
   | some e =>
     refine ⟨.unwant, _, rfl, ?_, drain_unwant hc m (List.mem_of_find?_eq_some hf)⟩
@@ -2529,18 +3257,40 @@ theorem hDrain_step {w : HistoryWorld} (h : HReachable w) {s : HState} (hc : w.c
     cases hr : w.requests with
     | cons q rest =>
       obtain ⟨t, entry, b, g⟩ := q
-      refine ⟨.answer 0, _, rfl, by simp [HistoryWorld.next, hr]; rfl, Or.inr ⟨?_, ?_⟩⟩
-      · simp [tfCount, List.filter_append, isTimer]
-      · simp only [drainW, hc, hr, List.eraseIdx_cons_zero, List.length_cons, fbCount_append]
-        simp only [fbCount, List.filter_cons, List.filter_nil, fedBack, ite_true, List.length_cons, List.length_nil]
-        omega
+      -- a known chat's request is answered, an unknown (left) chat's refused (C4f)
+      cases hk : (w.chat? entry.key.peer).isSome
+      · have hn : (w.chat? entry.key.peer).isNone = true := by cases h' : w.chat? entry.key.peer <;> simp_all
+        refine ⟨.refuse 0, _, rfl, by
+          simp only [HistoryWorld.next, hr, List.getElem?_cons_zero, Option.filter, hn, ite_true, Option.map_some]; rfl,
+          Or.inr ⟨?_, ?_⟩⟩
+        · simp [tfCount, List.filter_append, isTimer]
+        · simp only [drainW, hc, hr, List.eraseIdx_cons_zero, List.length_cons, fbCount_append]
+          simp only [fbCount, List.filter_cons, List.filter_nil, fedBack, ite_true, List.length_cons, List.length_nil]
+          omega
+      · refine ⟨.answer 0, _, rfl, by
+          simp only [HistoryWorld.next, hr, List.getElem?_cons_zero, Option.filter, hk, ite_true, Option.map_some]; rfl,
+          Or.inr ⟨?_, ?_⟩⟩
+        · simp [tfCount, List.filter_append, isTimer]
+        · simp only [drainW, hc, hr, List.eraseIdx_cons_zero, List.length_cons, fbCount_append]
+          simp only [fbCount, List.filter_cons, List.filter_nil, fedBack, ite_true, List.length_cons, List.length_nil]
+          omega
     | nil =>
     cases hcf : w.confirms with
     | cons q rest =>
       obtain ⟨t, content, peer, batch⟩ := q
+      cases hk : (w.chat? (w.confirmChat (t, content, peer, batch))).isSome
+      · have hn : (w.chat? (w.confirmChat (t, content, peer, batch))).isNone = true := by
+          cases h' : w.chat? (w.confirmChat (t, content, peer, batch)) <;> simp_all
+        refine ⟨.refuseConfirm 0, _, rfl, by
+          simp only [HistoryWorld.next, hcf, List.getElem?_cons_zero, Option.filter, hn, ite_true, Option.map_some]; rfl,
+          Or.inr ⟨?_, ?_⟩⟩
+        · simp [tfCount, List.filter_append, isTimer]
+        · simp only [drainW, hc, hcf, List.length_cons, fbCount_append, List.eraseIdx_cons_zero]
+          simp only [fbCount, List.filter_cons, List.filter_nil, fedBack, ite_true, List.length_cons, List.length_nil]
+          omega
       have hW : ∃ an g, w.next (.confirmAnswer 0) = some { w with answered := an, confirms := rest, inbox := w.inbox ++ [.confirmed t g] } := by
-        simp only [HistoryWorld.next, hcf, List.getElem?_cons_zero, Option.map_some, Option.some.injEq,
-          List.eraseIdx_cons_zero]
+        simp only [HistoryWorld.next, hcf, List.getElem?_cons_zero, Option.filter, hk, ite_true, Option.map_some,
+          Option.some.injEq, List.eraseIdx_cons_zero]
         cases content.bind w.record? with
         | none => exact ⟨w.answered, _, rfl⟩
         | some r => exact ⟨_, _, rfl⟩
@@ -2574,7 +3324,7 @@ theorem hDrain_step {w : HistoryWorld} (h : HReachable w) {s : HState} (hc : w.c
     exact absurd ⟨he, hr, hcf, hi, hf⟩ hns
 
 /-- The drain: from a reachable world whose core runs, quiescent steps reach a settled one. -/
-theorem hDrain : ∀ (a : Nat) (w : HistoryWorld), tfCount w < a → ∀ (b : Nat), drainW w < b → HReachable w →
+theorem hDrain : ∀ (a : Nat) (w : HistoryWorld), tfCount w < a → ∀ (b : Nat), drainW w < b → HGood w →
     w.core.isSome = true → ∃ w', HQRun w w' ∧ Settled w' ∧ w'.core.isSome = true
   | 0, _, ha, _, _, _, _ => absurd ha (Nat.not_lt_zero _)
   | a + 1, w, ha, 0, hb, _, _ => absurd hb (Nat.not_lt_zero _)
@@ -2583,7 +3333,7 @@ theorem hDrain : ∀ (a : Nat) (w : HistoryWorld), tfCount w < a → ∀ (b : Na
     · exact ⟨w, .refl w, hs, hc⟩
     · obtain ⟨s, hcs⟩ := Option.isSome_iff_exists.mp hc
       obtain ⟨c, w', hq, hn, hlt⟩ := hDrain_step h hcs hs
-      have h' := HReachable.step h hn
+      have h' := HGood.step h hn
       have hc' := next_core hn hc
       rcases hlt with hlt | ⟨hle, hlt⟩
       · obtain ⟨w'', r, hs'', hc''⟩ := hDrain a w' (by omega) (drainW w' + 1) (by omega) h' hc'
@@ -2783,16 +3533,16 @@ theorem Same.firstHole {w0 w : HistoryWorld} (h : Same w0 w) (p : Nat) (sp : Spa
   rw [h.store p, hc]
 
 theorem Same.hV {w0 w : HistoryWorld} (h : Same w0 w) : hV w = hV w0 := by
-  have hm : (w.viewing.map fun v => holeCount (w.store v.1) v.2) =
-      w0.viewing.map fun v => holeCount (w0.store v.1) v.2 := by
-    rw [h.viewing]
+  have hm : ((kview w).map fun v => holeCount (w.store v.1) v.2) =
+      (kview w0).map fun v => holeCount (w0.store v.1) v.2 := by
+    rw [kview_congr h.chats h.viewing]
     exact List.map_congr_left fun v _ => by rw [h.store v.1]
   unfold Model.hV
   rw [hm]
 
 /-- Nothing in flight and nothing running: the fill of the first hole has not started. -/
 structure Pre (w0 w : HistoryWorld) (s : HState) : Prop where
-  reach : HReachable w
+  reach : HGood w
   core : w.core = some s
   effects : w.effects = []
   requests : w.requests = []
@@ -2803,7 +3553,7 @@ structure Pre (w0 w : HistoryWorld) (s : HState) : Prop where
 
 /-- The fill of `e` started alone: its request is the only thing in flight but timers. -/
 structure Started (w0 w : HistoryWorld) (e : Entry) : Prop where
-  reach : HReachable w
+  reach : HGood w
   same : Same w0 w
   shape : ∃ (s : HState) (f : Fill Token), w.core = some s ∧ s.running = [f] ∧ f.entry = e ∧
     (∃ k, f.stage = .request k) ∧ s.nextToken = f.token.n + 1 ∧
@@ -2822,7 +3572,7 @@ theorem feed_same (w : HistoryWorld) (x : History.Input Token) : Same w (w.feed 
 def startedWorld (w1 : HistoryWorld) (S : HState) (src : Source) (e : Entry) : HistoryWorld := { w1 with core := some (startedState S src e), effects := w1.effects ++ [.send S.token e (bounds e.direction e.count)] }
 
 theorem started_mk {w0 w1 : HistoryWorld} {S : HState} {src : Source} {e : Entry} (hS : S.running = [])
-    (hreach : HReachable (startedWorld w1 S src e))
+    (hreach : HGood (startedWorld w1 S src e))
     (hsame : Same w0 w1) (he : w1.effects = []) (hr : w1.requests = []) (hc : w1.confirms = []) (hi : w1.inbox = [])
     (ha : ∀ r ∈ w1.answered, r.token.n < S.nextToken) : Started w0 (startedWorld w1 S src e) e where
   reach := hreach
@@ -2870,18 +3620,18 @@ def firedWorld (w : HistoryWorld) (j : Nat) : HistoryWorld := { w with timers :=
 
 theorem fire_deliver {w : HistoryWorld} {s : HState} (hc : w.core = some s) (hi : w.inbox = []) {j : Nat} {t : Token}
     (ht : w.timers[j]? = some t) :
-    HQRun w ((firedWorld w j).feed (.timerFired t)) := by
+    HPRun w ((firedWorld w j).feed (.timerFired t)) := by
   have h1 : w.next (.fire j) = some { w with timers := w.timers.eraseIdx j, inbox := w.inbox ++ [.timerFired t] } := by
     simp [HistoryWorld.next, ht]
   have h2 : ({ w with timers := w.timers.eraseIdx j, inbox := w.inbox ++ [.timerFired t] } : HistoryWorld).next
       (.deliver 0) = some ((firedWorld w j).feed (.timerFired t)) := by
     simp [HistoryWorld.next, hc, hi, firedWorld]
-  exact .step rfl h1 (.single rfl h2)
+  exact .step rfl h1 (StepPays.ofNotPerform (fun _ h => by cases h)) (.single' rfl h2 (fun _ h => by cases h))
 
 /-- The fill's only blocker is its backoff: firing and delivering its timer starts it. -/
 theorem phase_backoff {w0 w : HistoryWorld} {s : HState} {e : Entry} (P : Pre w0 w s) {src : Source}
-    (hew : (src, e) ∈ s.wanted) (hnp : s.isPaused e = false) : ∃ w', HQRun w w' ∧ Started w0 w' e := by
-  have m := (hmInv_always P.reach).on s P.core
+    (hew : (src, e) ∈ s.wanted) (hnp : s.isPaused e = false) : ∃ w', HPRun w w' ∧ Started w0 w' e := by
+  have m := (HGood.hm P.reach).on s P.core
   have hnr := not_ready_of_idle m.facts.idle hew
   have hb : s.backingOff e = true := by
     cases hb : s.backingOff e
@@ -2938,15 +3688,15 @@ theorem phase_backoff {w0 w : HistoryWorld} {s : HState} {e : Entry} (P : Pre w0
   obtain ⟨src', hst⟩ := start_some hready hew (ready_of_free (s := S3) P.running hnp hbe src)
   rw [hstep, hst] at run
   refine ⟨_, run, ?_⟩
-  exact started_mk P.running (run.reachable P.reach) (P.same.trans ⟨rfl, rfl, rfl, rfl⟩) P.effects P.requests P.confirms rfl
+  exact started_mk P.running (run.good P.reach) (P.same.trans ⟨rfl, rfl, rfl, rfl⟩) P.effects P.requests P.confirms rfl
     (fun r hr => m.fresh_a r hr)
 
 theorem Same.refl (w : HistoryWorld) : Same w w := ⟨rfl, rfl, rfl, rfl⟩
 
 /-- The fill's pause blocks it: firing and delivering the pause's timer starts it, or leaves only its backoff. -/
 theorem phase_pause {w0 w : HistoryWorld} {s : HState} {e : Entry} (P : Pre w0 w s) {src : Source}
-    (hew : (src, e) ∈ s.wanted) (hp : s.isPaused e = true) : ∃ w', HQRun w w' ∧ Started w0 w' e := by
-  have m := (hmInv_always P.reach).on s P.core
+    (hew : (src, e) ∈ s.wanted) (hp : s.isPaused e = true) : ∃ w', HPRun w w' ∧ Started w0 w' e := by
+  have m := (HGood.hm P.reach).on s P.core
   obtain ⟨p0, hp0, hp0e⟩ : ∃ p0 ∈ s.paused, p0.1 = e := by
     simp only [State.isPaused, List.any_eq_true, beq_iff_eq] at hp
     exact hp
@@ -2982,11 +3732,11 @@ theorem phase_pause {w0 w : HistoryWorld} {s : HState} {e : Entry} (P : Pre w0 w
   rw [hstep] at run
   rcases start_only hready with ⟨src', hst⟩ | hst
   · rw [hst] at run
-    exact ⟨_, run, started_mk P.running (run.reachable P.reach) (P.same.trans ⟨rfl, rfl, rfl, rfl⟩) P.effects P.requests
+    exact ⟨_, run, started_mk P.running (run.good P.reach) (P.same.trans ⟨rfl, rfl, rfl, rfl⟩) P.effects P.requests
       P.confirms rfl (fun r hr => m.fresh_a r hr)⟩
   · rw [hst] at run
     have P' : Pre w0 { firedWorld w j with core := some S3, effects := (firedWorld w j).effects ++ [] } S3 :=
-      { reach := by simpa [Stepped.none] using run.reachable P.reach
+      { reach := by simpa [Stepped.none] using run.good P.reach
         core := rfl
         effects := by simp [firedWorld, P.effects]
         requests := P.requests
@@ -2999,11 +3749,11 @@ theorem phase_pause {w0 w : HistoryWorld} {s : HState} {e : Entry} (P : Pre w0 w
 
 /-- A viewed space's first hole not yet wanted: the host wants it, which starts it or leaves it paused or backing off. -/
 theorem phase_want {w0 w : HistoryWorld} {s : HState} {e : Entry} {p : Nat} {sp : Space} (P : Pre w0 w s)
-    (hp : (p, sp) ∈ w.viewing) (hfh : w.firstHole p sp = some e) (hnw : e ∉ w.wanted) : ∃ w', HQRun w w' ∧ Started w0 w' e := by
-  have m := (hmInv_always P.reach).on s P.core
+    (hp : (p, sp) ∈ w.viewing) (hfh : w.firstHole p sp = some e) (hnw : e ∉ w.wanted) : ∃ w', HPRun w w' ∧ Started w0 w' e := by
+  have m := (HGood.hm P.reach).on s P.core
   have hn : w.next (.want p sp) = some (w.feed (.wanted .view e)) := by
     simp [HistoryWorld.next, P.core, hp, hfh, hnw]
-  have run := HQRun.single rfl hn
+  have run := HPRun.single' rfl hn (fun _ h => by cases h)
   rw [feed_some _ _ P.core] at run
   have hns : (Source.view, e) ∉ s.wanted := fun h => hnw (wanted_of_mem P.core h)
   let S1 : HState := { s with wanted := (.view, e) :: s.wanted }
@@ -3024,11 +3774,11 @@ theorem phase_want {w0 w : HistoryWorld} {s : HState} {e : Entry} {p : Nat} {sp 
   rw [hstep] at run
   rcases start_only hready with ⟨src', hst⟩ | hst
   · rw [hst] at run
-    exact ⟨_, run, started_mk P.running (run.reachable P.reach) (P.same.trans ⟨rfl, rfl, rfl, rfl⟩) P.effects P.requests
+    exact ⟨_, run, started_mk P.running (run.good P.reach) (P.same.trans ⟨rfl, rfl, rfl, rfl⟩) P.effects P.requests
       P.confirms P.inbox (fun r hr => m.fresh_a r hr)⟩
   · rw [hst] at run
     have P' : Pre w0 { w with core := some S1, effects := w.effects ++ [] } S1 :=
-      { reach := by simpa [Stepped.none] using run.reachable P.reach
+      { reach := by simpa [Stepped.none] using run.good P.reach
         core := rfl
         effects := by simp [P.effects]
         requests := P.requests
@@ -3036,7 +3786,7 @@ theorem phase_want {w0 w : HistoryWorld} {s : HState} {e : Entry} {p : Nat} {sp 
         inbox := P.inbox
         running := P.running
         same := P.same.trans ⟨rfl, rfl, rfl, rfl⟩ }
-    have run' : HQRun w { w with core := some S1, effects := w.effects ++ [] } := by simpa [Stepped.none] using run
+    have run' : HPRun w { w with core := some S1, effects := w.effects ++ [] } := by simpa [Stepped.none] using run
     have hew : (Source.view, e) ∈ S1.wanted := List.mem_cons_self
     cases hpe : S1.isPaused e
     · obtain ⟨w', r', hst'⟩ := phase_backoff P' hew hpe
@@ -3046,7 +3796,7 @@ theorem phase_want {w0 w : HistoryWorld} {s : HState} {e : Entry} {p : Nat} {sp 
 
 /-- Phase 1: from nothing in flight and nothing running, a viewed space's first hole's fill starts alone. -/
 theorem phase1 {w0 w : HistoryWorld} {s : HState} {e : Entry} {p : Nat} {sp : Space} (P : Pre w0 w s)
-    (hp : (p, sp) ∈ w.viewing) (hfh : w.firstHole p sp = some e) : ∃ w', HQRun w w' ∧ Started w0 w' e := by
+    (hp : (p, sp) ∈ w.viewing) (hfh : w.firstHole p sp = some e) : ∃ w', HPRun w w' ∧ Started w0 w' e := by
   by_cases hw : e ∈ w.wanted
   · have hew := wanted_mem P.core hw
     cases hpe : s.isPaused e
@@ -3250,9 +4000,9 @@ theorem commitMain_close {m : Nat → List Space} {s X4 : HStore} {page gone ans
     (hsh : ∃ s2 : HStore,
       (∀ j, j ∈ s2.stored ↔ (j ∈ s.stored ∨ j ∈ page) ∧ j ∉ gone) ∧ s2.marks = s.marks ∧
       s2.anchor = (s.storePage page closed).anchor ∧ (∀ i, s2.hole i ↔ (s.storePage page closed).hole i) ∧
-      (∀ sp, sp ≠ Space.main → ∀ i, s2.holeIn sp i ↔ s.holeIn sp i ∨
+      (∀ sp, sp ≠ Space.main → ∀ i, s2.holeIn sp i ↔ s.holeIn sp i ∨ (s.reaches sp = true ∧
         ∃ j ∈ (page.filter (fun i => !s.stored.contains i)).filter (s.anchor + 1 < ·), sp ∈ (m j).filter (· != Space.main) ∧ s.anchor + 1 ≤ i ∧
-          i ≤ closed.1 - 1) ∧
+          i ≤ closed.1 - 1)) ∧
       X4 = (uncovered (clipTo s2.holes (keptBelowNewer s2 answer closed n₀)) closed.1 closed.2).foldl
           (fun t p => t.removeTags p.1 p.2) (s2.closeFill answer closed n₀))
     (hfresh : ∀ j ∈ page, j ∈ s.stored) (hn0 : s.proven ≤ n₀) (hanc : X4.anchor ≤ s.anchor) {i : Nat}
@@ -3300,20 +4050,22 @@ theorem commitOther_close {m : Nat → List Space} {s X : HStore} {spf : Space} 
     (hsh : ∃ s2 : HStore,
       (∀ j, j ∈ s2.stored ↔ (j ∈ s.stored ∨ j ∈ page) ∧ j ∉ gone) ∧ s2.marks = s.marks ∧
       (∀ i, s.anchor < i → i ≤ s2.anchor → ¬ s2.hole i) ∧ s.anchor ≤ s2.anchor ∧
-      (∀ sp, sp ≠ Space.main → sp ≠ spf → ∀ i, s2.holeIn sp i ↔ s.holeIn sp i ∨
+      (∀ sp, sp ≠ Space.main → sp ≠ spf → ∀ i, s2.holeIn sp i ↔ s.holeIn sp i ∨ (s.reaches sp = true ∧
         ∃ j ∈ (page.filter (fun i => !s.stored.contains i)).filter (s.anchor + 1 < ·), sp ∈ (m j).filter (· != spf) ∧ s.anchor + 1 ≤ i ∧
-          i ≤ j - 1) ∧
+          i ≤ j - 1)) ∧
       (∀ i, s2.holeIn spf i ↔ s.holeIn spf i ∨
         ∃ h, listMax page = some h ∧ s.fillFloor m spf + 1 ≤ i ∧ i ≤ provenFrom page closed h - 1) ∧
-      X = (s2.withHolesIn spf (closeSkipping (s2.holesIn spf) closed
-        (keptBelowNewerIn s2 m spf answer closed n₀))).markAfter s2 m spf ch answer closed n₀)
+      X = ((s2.withHolesIn spf (closeSkipping (s2.holesIn spf) closed
+        (keptBelowNewerIn s2 m spf answer closed n₀))).closeThreadTags spf
+          (uncovered (clipTo (s2.holesIn spf) (keptBelowNewerIn s2 m spf answer closed n₀)) closed.1 closed.2)).markAfter
+            s2 m spf ch answer closed n₀)
     (hfresh : ∀ j ∈ page, j ∈ s.stored) (hn0 : s.provenIn m spf ≤ n₀) (hanc : X.anchor ≤ s.anchor) {i : Nat}
     (hc1 : closed.1 ≤ i) (hc2 : i ≤ closed.2) : ¬ X.holeIn spf i := by
   obtain ⟨s2, hs2s, hs2m, _, _, _, _, hX'⟩ := hsh
-  obtain ⟨mk, hmk⟩ := markAfter_shape (s2.withHolesIn spf (closeSkipping (s2.holesIn spf) closed
-    (keptBelowNewerIn s2 m spf answer closed n₀))) s2 m spf ch answer closed n₀
+  obtain ⟨mk, hmk⟩ := markAfter_shape ((s2.withHolesIn spf (closeSkipping (s2.holesIn spf) closed (keptBelowNewerIn s2 m spf answer closed n₀))).closeThreadTags spf (uncovered (clipTo (s2.holesIn spf) (keptBelowNewerIn s2 m spf answer closed n₀)) closed.1 closed.2)) s2 m spf ch answer closed n₀
   rw [hmk] at hX'
-  have hXa : X.anchor = s2.anchor := by rw [hX']; exact (withHolesIn_mainEq s2 hspf _).anchor
+  have hXa : X.anchor = s2.anchor := by
+    rw [hX']; exact ((closeThreadTags_mainEq _ _ _).trans (withHolesIn_mainEq s2 hspf _)).anchor
   have hnew : s2.newestIn m spf ≤ s.newestIn m spf := newestIn_le_of fun j hj => by
     rcases ((hs2s j).mp hj).1 with h | h
     · exact h
@@ -3328,7 +4080,11 @@ theorem commitOther_close {m : Nat → List Space} {s X : HStore} {spf : Space} 
     unfold HStore.provenIn at h hn0
     omega
   have hX : X.holeIn spf i ↔ (s2.withHolesIn spf (closeSkipping (s2.holesIn spf) closed
-      (keptBelowNewerIn s2 m spf answer closed n₀))).holeIn spf i := by rw [hX']; exact Iff.rfl
+      (keptBelowNewerIn s2 m spf answer closed n₀))).holeIn spf i := by
+    rw [hX']
+    show (HStore.closeThreadTags _ _ _).holeIn spf i ↔ _
+    rw [holeIn_closeThreadTags]
+    exact ⟨fun h => h.1, fun h => ⟨h, fun ⟨⟨th, he, _, hm⟩, _⟩ => by rw [he] at hm; exact own_not_threadTag th th hm⟩⟩
   rw [hX, holeIn_withHolesIn_same, hk]
   intro h'
   rcases ((inHole_closeSkipping _ closed none (fun lo hi h => by cases h) i).mp h').2 with hc | ⟨lo, hi, hkk, _⟩
@@ -3342,12 +4098,35 @@ raising the chat's anchor drops the anchors' gap; any other stores no new id and
 theorem commit_progress {W : HistoryWorld} (hh : HolesOk W) (hi : HInv W) (hao : AnchorOk W) {t : Token}
     {plan : Plan Token} {r : PageRec} (hcont : plan.content = some r.token) (hrec : W.record? r.token = some r)
     (hgaps : r.gaps = W.gaps) (hval : r.entry.shape.validates = false) (hok : W.closeOk r plan.closed = true)
-    (hp : (r.entry.key.peer, r.entry.sp) ∈ W.viewing)
+    (hp : (r.entry.key.peer, r.entry.sp) ∈ W.viewing) (hpk : (W.chat? r.entry.key.peer).isSome = true)
     (hn0 : (W.store r.entry.key.peer).provenIn W.spacesOf r.entry.sp ≤ r.newest) {i : Nat}
-    (hih : (W.store r.entry.key.peer).holeIn r.entry.sp i) (hc1 : plan.closed.1 ≤ i) (hc2 : i ≤ plan.closed.2) :
+    (hih : (W.store r.entry.key.peer).holeIn r.entry.sp i) (hc1 : plan.closed.1 ≤ i) (hc2 : i ≤ plan.closed.2)
+    (hpay : W.reconciles r.entry.key.peer = true → (r.justified.1 < plan.closed.1 ∨ plan.closed.2 < r.justified.2) →
+      ∃ g ∈ r.gone.getD [], g ∈ (W.store r.entry.key.peer).stored) :
     MLt (mu (W.commit t plan)) (mu W) := by
   have hrm := (record?_mem hrec).1
-  have okR := hi.records r hrm hgaps
+  have okR := hi.records r hrm hgaps hpk
+  have hWa : W.commit t plan = { W.writeStore r.entry.key.peer (W.fillToTop r
+      (r.ids.filter fun i => !W.deleted.contains (r.entry.key.peer, i))
+      ((commitStoreIn W.spacesOf r.entry.sp (!W.reconciles r.entry.key.peer) (W.store r.entry.key.peer)
+        (r.ids.filter fun i => !W.deleted.contains (r.entry.key.peer, i)) (r.gone.getD []) r.ids plan.closed
+        r.newest).reholeAfter r.entry.sp (!W.reconciles r.entry.key.peer) r.justified plan.closed [])) with
+      answered := W.answered.filter (·.token != r.token),
+      inbox := W.inbox ++ [History.Input.committed t .applied] } := by
+    unfold HistoryWorld.commit
+    simp only [hcont, Option.bind_some, hrec, hval, hgaps, bne_self_eq_false, Bool.false_eq_true, ite_false, hok,
+      ite_true]
+  by_cases hP : W.reconciles r.entry.key.peer = true ∧ (r.justified.1 < plan.closed.1 ∨ plan.closed.2 < r.justified.2)
+  · rw [hWa]
+    exact fresh_partial_lt hh hi hao hrm hgaps rfl rfl rfl rfl rfl rfl rfl hpay hP
+  have hid : ∀ X : HStore, X.reholeAfter r.entry.sp (!W.reconciles r.entry.key.peer) r.justified plan.closed [] = X := by
+    intro X
+    unfold HStore.reholeAfter
+    cases hrc : W.reconciles r.entry.key.peer
+    · rfl
+    · have h1 : ¬ r.justified.1 < plan.closed.1 := fun h => hP ⟨hrc, Or.inl h⟩
+      have h2 : ¬ plan.closed.2 < r.justified.2 := fun h => hP ⟨hrc, Or.inr h⟩
+      simp [h1, h2]
   have hW : W.commit t plan = { W.writeStore r.entry.key.peer (W.fillToTop r
       (r.ids.filter fun i => !W.deleted.contains (r.entry.key.peer, i))
       (commitStoreIn W.spacesOf r.entry.sp (!W.reconciles r.entry.key.peer) (W.store r.entry.key.peer)
@@ -3355,9 +4134,7 @@ theorem commit_progress {W : HistoryWorld} (hh : HolesOk W) (hi : HInv W) (hao :
         r.newest)) with
       answered := W.answered.filter (·.token != r.token),
       inbox := W.inbox ++ [History.Input.committed t .applied] } := by
-    unfold HistoryWorld.commit
-    simp only [hcont, Option.bind_some, hrec, hval, hgaps, bne_self_eq_false, Bool.false_eq_true, ite_false, hok,
-      ite_true]
+    rw [hWa, hid]
   rw [hW]
   generalize hpage : r.ids.filter (fun i => !W.deleted.contains (r.entry.key.peer, i)) = page
   generalize hX4 : commitStoreIn W.spacesOf r.entry.sp (!W.reconciles r.entry.key.peer) (W.store r.entry.key.peer)
@@ -3405,7 +4182,12 @@ theorem commit_progress {W : HistoryWorld} (hh : HolesOk W) (hi : HInv W) (hao :
     rw [← hX4]; exact commitStoreIn_anchor_ge _ _ _ _ _ _ _ _ _
   have hX4a : X4.anchor ≤ ((W.fillToTop r page X4).raised).anchor :=
     Nat.le_trans (fillToTop_anchor_ge _ _ _ _) (anchor_le_raised _)
-  refine commit_write_lt hst rfl rfl rfl rfl rfl (staleRecN_filter_le _ _ _) hbeh hkeep (by omega) ?_
+  have hghostY : ∀ c ∈ W.chats, c.peer = r.entry.key.peer → ∀ i, i ∈ ((W.fillToTop r page X4).raised).stored →
+      i ∉ c.server → i ∈ (W.store r.entry.key.peer).stored := fun c hcm hcp i hi' hns => by
+    rcases ((hXs i).mp hi').1 with h' | h'
+    · exact h'
+    · exact absurd (by have := hpageS i h'; rw [← hcp, serverIds_of_mem hi.nodup hcm] at this; exact this) hns
+  refine commit_write_lt hst rfl rfl rfl rfl rfl (staleRecN_filter_le _ _ _) hbeh hkeep (by omega) hghostY ?_
   by_cases hnew : ∃ j ∈ page, j ∉ (W.store r.entry.key.peer).stored
   · obtain ⟨j, hj, hjn⟩ := hnew
     obtain ⟨c, hcm, hcp, hjc⟩ := chat_of_serverIds (hpageS j hj)
@@ -3434,7 +4216,7 @@ theorem commit_progress {W : HistoryWorld} (hh : HolesOk W) (hi : HInv W) (hao :
           refine Nat.le_trans ?_ (anchor_le_raised _)
           rw [he, raiseTo_anchor _ hn]; omega
         rw [he, holeIn_raiseTo, copyMainHoles_empty _ (by omega)]
-    refine Or.inr (Or.inr ⟨fun sp' j _ h' => hcov sp' j ((hft sp' j).mp h'), r.entry.sp, hp, i, hiT, hih, ?_⟩)
+    refine Or.inr (Or.inr (Or.inl ⟨fun sp' j _ h' => hcov sp' j ((hft sp' j).mp h'), r.entry.sp, hp, i, hiT, hih, ?_⟩))
     rw [hft, hspm, holeIn_main]
     rw [hspm, provenIn_main_eq (spacesOf_main W)] at hn0
     exact commitMain_close hsh hfresh hn0 (by omega) hc1 hc2
@@ -3445,7 +4227,7 @@ theorem commit_progress {W : HistoryWorld} (hh : HolesOk W) (hi : HInv W) (hao :
     have hft : ∀ sp' j, ((W.fillToTop r page X4).raised).holeIn sp' j ↔ X4.holeIn sp' j := fun sp' j => by
       rw [holeIn_raised, fillToTop_other W hspm]
     have hXa : X4.anchor ≤ (W.store r.entry.key.peer).anchor := by omega
-    refine Or.inr (Or.inr ⟨fun sp' j _ h' => hcov sp' j ((hft sp' j).mp h'), r.entry.sp, hp, i, hiT, hih, ?_⟩)
+    refine Or.inr (Or.inr (Or.inl ⟨fun sp' j _ h' => hcov sp' j ((hft sp' j).mp h'), r.entry.sp, hp, i, hiT, hih, ?_⟩))
     rw [hft]
     exact commitOther_close hspm hsh hfresh hn0 hXa hc1 hc2
 
@@ -3461,7 +4243,7 @@ theorem edge_hole {x h2 : Nat} (hx : 1 ≤ x) (hxh : x ≤ h2) : edge (.range h2
 
 def p2Ids (w : HistoryWorld) (e : Entry) : List Nat := pageOf (w.serverIn e.key.peer e.sp) e.direction (bounds e.direction e.count)
 
-def p2Rec (w : HistoryWorld) (t : Token) (e : Entry) : PageRec := { token := t, gaps := w.gaps, entry := e, b := bounds e.direction e.count, ids := p2Ids w e, total := serverTotal (w.serverIn e.key.peer e.sp), offset := serverOffset (w.serverIn e.key.peer e.sp) e.direction, next := w.nextId, newest := (w.store e.key.peer).provenIn w.spacesOf e.sp }
+def p2Rec (w : HistoryWorld) (t : Token) (e : Entry) : PageRec := { token := t, gaps := w.gaps, entry := e, b := bounds e.direction e.count, ids := p2Ids w e, total := serverTotal (w.serverIn e.key.peer e.sp), offset := serverOffset (w.serverIn e.key.peer e.sp) e.direction, next := w.nextFor e.key.peer ((w.store e.key.peer).provenIn w.spacesOf e.sp + 1), newest := (w.store e.key.peer).provenIn w.spacesOf e.sp }
 
 def p2Answer (w : HistoryWorld) (t : Token) (e : Entry) : History.Input Token := .answered t (.page t (p2Ids w e) (serverTotal (w.serverIn e.key.peer e.sp)) (serverOffset (w.serverIn e.key.peer e.sp) e.direction) false)
 
@@ -3472,40 +4254,237 @@ def p2World2 (w : HistoryWorld) (t : Token) (e : Entry) : HistoryWorld := { w wi
 def p2World3 (w : HistoryWorld) (s : HState) (t : Token) (e : Entry) : HistoryWorld := { w with effects := (s.step (p2Answer w t e)).effects.toList, requests := [], answered := w.answered ++ [p2Rec w t e], inbox := [], core := some (s.step (p2Answer w t e)).state, sentNewest := (t, (w.store e.key.peer).provenIn w.spacesOf e.sp) :: w.sentNewest }
 
 /-- The prefix of Phase 2: the request is sent and answered, and the answer delivered. -/
-theorem phase2_prefix {w0 w : HistoryWorld} {e : Entry} (St : Started w0 w e) :
+theorem phase2_prefix {w0 w : HistoryWorld} {e : Entry} (St : Started w0 w e)
+    (hkn : (w.chat? e.key.peer).isSome = true) :
     ∃ (s : HState) (f : Fill Token) (k : Nat), s.running = [f] ∧ f.entry = e ∧ f.stage = .request k ∧
       s.nextToken = f.token.n + 1 ∧ (∀ q ∈ w.answered, q.token ≠ f.token) ∧ w.confirms = [] ∧
-      HQRun w (p2World3 w s f.token e) := by
+      HPRun w (p2World3 w s f.token e) := by
   obtain ⟨s, f, hc, hrun, hfe, ⟨k, hk⟩, hnt, heff, hreq, hcf, hinb, hans⟩ := St.shape
   refine ⟨s, f, k, hrun, hfe, hk, hnt, hans, hcf, ?_⟩
   have h1 : w.next (.perform 0) = some (p2World1 w f.token e) := by
     simp [HistoryWorld.next, heff, HistoryWorld.performEffect, hreq, p2World1]
     rfl
+  have hk' : ∃ x ∈ w.chats, x.peer = e.key.peer := by
+    obtain ⟨c, hc'⟩ := Option.isSome_iff_exists.mp hkn
+    exact ⟨c, (chat?_mem hc').1, (chat?_mem hc').2⟩
   have h2 : (p2World1 w f.token e).next (.answer 0) = some (p2World2 w f.token e) := by
     simp [HistoryWorld.next, p2World1, p2World2, hinb, p2Rec, p2Answer, p2Ids, HistoryWorld.serverIn,
       HistoryWorld.spacesOf, HistoryWorld.serverIds,
-      HistoryWorld.chat?]
+      HistoryWorld.chat?, Option.filter, hk']
+    all_goals rfl
   have h3 : (p2World2 w f.token e).next (.deliver 0) = some (p2World3 w s f.token e) := by
     simp only [HistoryWorld.next, p2World2, hc, Option.isSome_some, ite_true, List.getElem?_cons_zero,
       Option.map_some, List.eraseIdx_cons_zero]
     rw [feed_some _ _ rfl]
     simp [p2World3, hc]
-  exact .step rfl h1 (.step rfl h2 (.single rfl h3))
+  exact .step rfl h1 (StepPays.ofEffect (by rw [heff]; rfl) (fun _ _ h => by cases h))
+    (.step rfl h2 (StepPays.ofNotPerform (fun _ h => by cases h)) (.single' rfl h3 (fun _ h => by cases h)))
+
+/-! ### The orderly drain: one page at a time, every commit paying
+
+From a world where no page is between its answer and its commit (`HQuiet`), the drain performs every effect, delivers
+every input and withdraws every stale want first, and answers a request only then, carrying its page through its commit
+before anything else (`pipe_answer`). A confirming chat's partial close then finds what its confirmation asked about
+still stored, so it pays (`CommitPays`). `Agree`: every fill waiting on its request has that request (and the send
+before it) of its own entry and bounds, and no page answered under its token yet. -/
+
+def HQuiet (w : HistoryWorld) : Prop :=
+  w.confirms = [] ∧ (∀ e ∈ w.effects, pipeEff e = false) ∧ (∀ x ∈ w.inbox, pipeIn x = false)
+
+def Agree (w : HistoryWorld) (s : HState) : Prop :=
+  ∀ f ∈ s.running, ∀ k, f.stage = .request k →
+    (∀ e b, History.Effect.send f.token e b ∈ w.effects → e = f.entry ∧ b = bounds f.entry.direction f.entry.count) ∧
+    (∀ q ∈ w.requests, q.1 = f.token → q.2.1 = f.entry ∧ q.2.2.1 = bounds f.entry.direction f.entry.count) ∧
+    (∀ r ∈ w.answered, r.token ≠ f.token)
+
+def DrainOk (w : HistoryWorld) : Prop := HQuiet w ∧ ∀ s, w.core = some s → Agree w s
+
+theorem DrainLt.trans {a b c : HistoryWorld} (h1 : DrainLt a b) (h2 : DrainLt b c) : DrainLt a c := by
+  unfold DrainLt at *; omega
+
+theorem drainOk_settled {w : HistoryWorld} (h : HGood w) (hs : Settled w) : DrainOk w := by
+  refine ⟨⟨hs.2.2.1, by simp [hs.1], by simp [hs.2.2.2.1]⟩, fun s hc => ?_⟩
+  have m := (HGood.hm h).on s hc
+  intro f hf
+  rw [settled_running m hs] at hf
+  cases hf
+
+/-- A step of the core on an input outside a page's pipeline keeps the drain's facts. -/
+theorem drainOk_feed {w : HistoryWorld} {s : HState} (hc : w.core = some s) (m : HMOn w s) (hq : DrainOk w)
+    {x : History.Input Token} (hx : pipeIn x = false) {I : List (History.Input Token)} (hI : ∀ y ∈ I, y ∈ w.inbox) :
+    DrainOk { w with inbox := I, core := some (s.step x).state, effects := w.effects ++ (s.step x).effects.toList } := by
+  have row := rowOk s x m.facts
+  obtain ⟨⟨hcf, heff, hinb⟩, hag⟩ := hq
+  have ag := hag s hc
+  have hsend : ∀ f ∈ (s.step x).state.running, ∀ e b, History.Effect.send f.token e b ∈ (s.step x).effects.toList →
+      e = f.entry ∧ b = bounds f.entry.direction f.entry.count := fun f hf e b he => by
+    obtain ⟨g, hg, hgt, hge, hgb⟩ := row.sends _ e b he
+    have := tok_eq_of_nodup row.facts.nodup hf hg hgt
+    subst this
+    exact ⟨hge.symm, by rw [hgb, hge]⟩
+  refine ⟨⟨hcf, fun e he => ?_, fun y hy => hinb y (hI y hy)⟩, fun s' hs' => ?_⟩
+  · rcases List.mem_append.mp he with he | he
+    · exact heff e he
+    · cases hp : pipeEff e
+      · rfl
+      · have := row.pipe e he hp; rw [hx] at this; cases this
+  · simp only [Option.some.injEq] at hs'
+    subst hs'
+    intro f hf k hk
+    rcases row.run f hf with ⟨hfo, _⟩ | ⟨hlo, _, _⟩
+    · obtain ⟨a1, a2, a3⟩ := ag f hfo k hk
+      refine ⟨fun e b he => ?_, a2, a3⟩
+      rcases List.mem_append.mp he with he | he
+      · exact a1 e b he
+      · exact hsend f hf e b he
+    · refine ⟨fun e b he => ?_, fun q hq hqt => ?_, fun r hr hrt => ?_⟩
+      · rcases List.mem_append.mp he with he | he
+        · have := m.fresh (f.token.n, 0) (by rw [mem_items]; exact Or.inl ⟨_, he, rfl⟩); omega
+        · exact hsend f hf e b he
+      · have := m.fresh (q.1.n, 0) (by rw [mem_items]; exact Or.inr (Or.inl ⟨q, hq, rfl⟩))
+        rw [hqt] at this; omega
+      · have := m.fresh_a r hr; rw [hrt] at this; omega
+
+/-- Performing an effect outside a page's pipeline keeps the drain's facts. -/
+theorem drainOk_perform {w : HistoryWorld} (hq : DrainOk w) {e : History.Effect Token}
+    {rest : List (History.Effect Token)} (he : w.effects = e :: rest) :
+    DrainOk ({ w with effects := w.effects.eraseIdx 0 }.performEffect e) := by
+  obtain ⟨⟨hcf, heff, hinb⟩, hag⟩ := hq
+  have hpe := heff e (by rw [he]; exact List.mem_cons_self)
+  have hrest : ∀ y ∈ rest, y ∈ w.effects := fun y hy => by rw [he]; exact List.mem_cons_of_mem _ hy
+  have hw : w.effects.eraseIdx 0 = rest := by rw [he]; rfl
+  rw [hw]
+  cases e with
+  | send t en b =>
+    refine ⟨⟨hcf, fun y hy => heff y (hrest y hy), hinb⟩, fun s hc => ?_⟩
+    intro f hf k hk
+    obtain ⟨a1, a2, a3⟩ := hag s hc f hf k hk
+    refine ⟨fun e' b' h' => a1 e' b' (hrest _ h'), fun q hq hqt => ?_, a3⟩
+    simp only [HistoryWorld.performEffect, List.mem_append, List.mem_singleton] at hq
+    rcases hq with hq | rfl
+    · exact a2 q hq hqt
+    · simp only at hqt; subst hqt
+      exact a1 en b (by rw [he]; exact List.mem_cons_self)
+  | startTimer t ms =>
+    exact ⟨⟨hcf, fun y hy => heff y (hrest y hy), hinb⟩, fun s hc f hf k hk => by
+      obtain ⟨a1, a2, a3⟩ := hag s hc f hf k hk
+      exact ⟨fun e' b' h' => a1 e' b' (hrest _ h'), a2, a3⟩⟩
+  | cancel t =>
+    refine ⟨⟨by simp [HistoryWorld.performEffect, hcf], fun y hy => heff y (hrest y hy), fun y hy => ?_⟩,
+      fun s hc f hf k hk => ?_⟩
+    · simp only [HistoryWorld.performEffect, List.mem_filter] at hy; exact hinb y hy.1
+    · obtain ⟨a1, a2, a3⟩ := hag s hc f hf k hk
+      refine ⟨fun e' b' h' => a1 e' b' (hrest _ h'), fun q hq hqt => ?_, a3⟩
+      simp only [HistoryWorld.performEffect, List.mem_filter] at hq
+      exact a2 q hq.1 hqt
+  | readCandidates => simp [pipeEff] at hpe
+  | confirm => simp [pipeEff] at hpe
+  | commit => simp [pipeEff] at hpe
+
+theorem drain_answer0 {w : HistoryWorld} {s : HState} (hc : w.core = some s) {q : Token × Entry × Bounds × Nat}
+    {rest : List (Token × Entry × Bounds × Nat)} (hr : w.requests = q :: rest) {w' : HistoryWorld}
+    (hn : w.next (.answer 0) = some w') : DrainLt w' w := by
+  obtain ⟨t, entry, b, g⟩ := q
+  simp only [HistoryWorld.next, Option.map_eq_some_iff] at hn
+  obtain ⟨x, hx, rfl⟩ := hn
+  have hx1 := (filter_some hx).1
+  simp only [hr, List.getElem?_cons_zero, Option.some.injEq] at hx1; subst hx1
+  refine Or.inr ⟨?_, ?_⟩
+  · simp [tfCount, List.filter_append, isTimer]
+  · simp only [drainW, hc, hr, List.eraseIdx_cons_zero, List.length_cons, fbCount_append]
+    simp only [fbCount, List.filter_cons, List.filter_nil, fedBack, ite_true, List.length_cons, List.length_nil]
+    omega
+
+theorem drain_confirmAnswer0 {w : HistoryWorld} {s : HState} (hc : w.core = some s)
+    {q : Token × Option Token × Nat × List Nat} {rest : List (Token × Option Token × Nat × List Nat)}
+    (hcf : w.confirms = q :: rest) {w' : HistoryWorld} (hn : w.next (.confirmAnswer 0) = some w') : DrainLt w' w := by
+  obtain ⟨t, content, peer, batch⟩ := q
+  have hkn : (w.chat? (w.confirmChat (t, content, peer, batch))).isSome = true := by
+    simp only [HistoryWorld.next, Option.map_eq_some_iff] at hn
+    obtain ⟨x, hx, -⟩ := hn
+    obtain ⟨hx1, hx2⟩ := filter_some hx
+    simp only [hcf, List.getElem?_cons_zero, Option.some.injEq] at hx1; subst hx1; exact hx2
+  have hW : ∃ an g, w.next (.confirmAnswer 0) = some { w with answered := an, confirms := rest, inbox := w.inbox ++ [.confirmed t g] } := by
+    simp only [HistoryWorld.next, hcf, List.getElem?_cons_zero, Option.filter, hkn, ite_true, Option.map_some,
+      Option.some.injEq, List.eraseIdx_cons_zero]
+    cases content.bind w.record? with
+    | none => exact ⟨w.answered, _, rfl⟩
+    | some r => exact ⟨_, _, rfl⟩
+  obtain ⟨an, g, hW⟩ := hW
+  rw [hW] at hn; cases hn
+  refine Or.inr ⟨?_, ?_⟩
+  · simp [tfCount, List.filter_append, isTimer]
+  · simp only [drainW, hc, hcf, List.length_cons, fbCount_append]
+    simp only [fbCount, List.filter_cons, List.filter_nil, fedBack, ite_true, List.length_cons, List.length_nil]
+    omega
+
+theorem drain_deliver0 {w : HistoryWorld} {s : HState} (hc : w.core = some s) (m : HMOn w s) {x : History.Input Token}
+    {rest : List (History.Input Token)} (hi : w.inbox = x :: rest) : DrainLt ({ w with inbox := rest }.feed x) w := by
+  rw [feed_some _ x (by exact hc)]
+  cases hx : isTimer x
+  · have hk := m.kinds x (by rw [hi]; exact List.mem_cons_self ..)
+    have hfb : fedBack x = true := by cases x <;> simp_all [inItem, isTimer, fedBack]
+    have hw := row_weight s x m.facts hfb
+    right
+    refine ⟨by simp [tfCount, hi, hx], ?_⟩
+    simp only [drainW, hc, hi, hEffSum, List.map_append, List.sum_append] at hw ⊢
+    simp only [fbCount, List.filter_cons, hfb, ite_true, List.length_cons]
+    omega
+  · left
+    simp [tfCount, hi, hx]
+
+theorem agree_of {V V' : HistoryWorld} {s s' : HState} (ha : Agree V s)
+    (hrun : ∀ g ∈ s'.running, ∀ k, g.stage = .request k → g ∈ s.running)
+    (heff : ∀ tk e b, History.Effect.send tk e b ∈ V'.effects → History.Effect.send tk e b ∈ V.effects)
+    (hreq : ∀ q ∈ V'.requests, q ∈ V.requests)
+    (hans : ∀ r ∈ V'.answered, (∀ g ∈ s'.running, ∀ k, g.stage = .request k → g.token ≠ r.token) ∨
+      ∃ r' ∈ V.answered, r'.token = r.token) : Agree V' s' := by
+  intro g hg k hk
+  obtain ⟨a1, a2, a3⟩ := ha g (hrun g hg k hk) k hk
+  refine ⟨fun e b he => a1 e b (heff _ e b he), fun q hq hqt => a2 q (hreq q hq) hqt, fun r hr hrt => ?_⟩
+  rcases hans r hr with h | ⟨r', hr', h⟩
+  · exact h g hg k hk hrt.symm
+  · exact a3 r' hr' (h.trans hrt)
+
+/-- A world whose machine runs no fill waiting on its request agrees with it. -/
+theorem agree_of_noreq {W : HistoryWorld} {s : HState} (h : ∀ g ∈ s.running, ∀ k, g.stage ≠ .request k) :
+    Agree W s := fun g hg k hk => absurd hk (h g hg k)
+
+theorem noreq_replace_single {s : HState} {f : Fill Token} (hr : s.running = [f]) {st : Stage Token}
+    (hst : ∀ k, st ≠ .request k) : ∀ g ∈ (s.replace f st).running, ∀ k, g.stage ≠ .request k := by
+  intro g hg k
+  rw [(replace_single hr st).1] at hg
+  simp only [List.mem_singleton] at hg
+  subst hg; exact hst k
+
+/-- The drain's facts after a commit performed with nothing else in flight but timers. -/
+theorem drainOk_commit {V : HistoryWorld} {T : Token} {plan : Plan Token} (hcf : V.confirms = []) (hinb : V.inbox = [])
+    (hag : ∀ s, V.core = some s → Agree V s) : DrainOk (({ V with effects := [] } : HistoryWorld).commit T plan) := by
+  obtain ⟨st, an, r, hst, hW⟩ := commit_shape ({ V with effects := [] } : HistoryWorld) T plan
+  rw [hW]
+  refine ⟨⟨hcf, by simp, ?_⟩, fun s hs => ?_⟩
+  · intro x hx; simp [hinb] at hx; subst hx; rfl
+  · exact agree_of (hag s hs) (fun g hg _ _ => hg) (fun _ _ _ h => by simp at h) (fun q hq => hq)
+      (fun q hq => Or.inr (by obtain ⟨q', h1, h2⟩ := hst q hq; exact ⟨q', h1, h2.symm⟩))
 
 /-- The last step of Phase 2: the commit performed. -/
-theorem finish_commit {w0 W : HistoryWorld} (hreach : HReachable W) (hs : Same w0 W) {t : Token} {plan : Plan Token}
+theorem finish_commit {w0 W : HistoryWorld} (hreach : HGood W) (hs : Same w0 W) {t : Token} {plan : Plan Token}
     (heff : W.effects = [.commit t plan]) {r : PageRec} (hcont : plan.content = some r.token)
     (hrec : W.record? r.token = some r) (hgaps : r.gaps = W.gaps) (hval : r.entry.shape.validates = false)
     (hok : ({ W with effects := [] } : HistoryWorld).closeOk r plan.closed = true) {p : Nat} {sp : Space}
-    (hpeer : r.entry.key.peer = p) (hsp : r.entry.sp = sp) (hp : (p, sp) ∈ w0.viewing)
+    (hpeer : r.entry.key.peer = p) (hsp : r.entry.sp = sp) (hp : (p, sp) ∈ w0.viewing) (hpk : (W.chat? p).isSome = true)
     (hn0 : r.newest = (w0.store p).provenIn w0.spacesOf sp) {hs0 : Nat × Nat} (hhole : hs0 ∈ (W.store p).holesIn sp)
-    {i : Nat} (hi1 : hs0.1 ≤ i) (hi2 : i ≤ hs0.2) (hc1 : plan.closed.1 ≤ i) (hc2 : i ≤ plan.closed.2) :
-    ∃ w', HQRun W w' ∧ MLt (mu w') (mu W) := by
+    {i : Nat} (hi1 : hs0.1 ≤ i) (hi2 : i ≤ hs0.2) (hc1 : plan.closed.1 ≤ i) (hc2 : i ≤ plan.closed.2)
+    (hpay : W.reconciles r.entry.key.peer = true → (r.justified.1 < plan.closed.1 ∨ plan.closed.2 < r.justified.2) →
+      ∃ g ∈ r.gone.getD [], g ∈ (W.store r.entry.key.peer).stored)
+    (hcf : W.confirms = []) (hinb : W.inbox = []) (hnr : ∀ s, W.core = some s → ∀ g ∈ s.running, ∀ k, g.stage ≠ .request k) :
+    ∃ w', HPRun W w' ∧ MLt (mu w') (mu W) ∧ DrainOk w' := by
   have hn : W.next (.perform 0) = some (({ W with effects := [] } : HistoryWorld).commit t plan) := by
     simp [HistoryWorld.next, heff, HistoryWorld.performEffect]
-  have hh := holesOk_always hreach
-  have hiv := hInvAll_always hreach
-  refine ⟨_, .single rfl hn, ?_⟩
+  have hh := HGood.holes hreach
+  have hiv := HGood.all hreach
+  refine ⟨_, .single rfl hn (StepPays.commit (by rw [heff]; rfl) (CommitPays.of hcont hrec hpay)), ?_,
+    drainOk_commit hcf hinb (fun s hs => agree_of_noreq (hnr s hs))⟩
   subst hpeer hsp
   have hp' : (r.entry.key.peer, r.entry.sp) ∈ ({ W with effects := [] } : HistoryWorld).viewing := by
     show _ ∈ W.viewing
@@ -3520,7 +4499,7 @@ theorem finish_commit {w0 W : HistoryWorld} (hreach : HReachable W) (hs : Same w
   have := commit_progress (W := { W with effects := [] }) (t := t)
     ⟨hh.holes, hh.stored, hh.ids, hh.idsTop, hh.spaces, hh.recSpaces⟩ (hiv.1.congr rfl rfl rfl rfl rfl rfl)
     (hiv.2.2.keep rfl rfl rfl hiv.2.2.sent (fun q hq => ⟨q, hq, rfl, rfl, rfl, rfl⟩) rfl)
-    hcont hrec hgaps hval hok hp' hn0' hih hc1 hc2
+    hcont hrec hgaps hval hok hp' hpk hn0' hih hc1 hc2 hpay
   have he : mu ({ W with effects := [] } : HistoryWorld) = mu W := mu_eq rfl rfl rfl rfl rfl rfl
   rw [he] at this; exact this
 
@@ -3545,6 +4524,40 @@ theorem confirm_found {W : HistoryWorld} {t : Token} {r : PageRec} (hr : W.recor
 def goneOf (W : HistoryWorld) (r : PageRec) (batch : List Nat) : List Nat :=
   batch.filter fun id => !(W.serverIds r.entry.key.peer).contains id && (W.store r.entry.key.peer).stored.contains id
 
+/-- A plan cut short asks about some candidate. -/
+theorem confirmPlan_batch (d : Direction) (closed : Nat × Nat) (cands : List Nat) (lim : Nat)
+    (h : (confirmPlan d closed cands lim).2 ≠ closed) : ∃ b ∈ (confirmPlan d closed cands lim).1, b ∈ cands := by
+  simp only [confirmPlan] at h ⊢
+  have hmem : ∀ c, c ∈ orderByDistance (edge d closed) cands ↔ c ∈ cands := fun _ => mem_orderByDistance
+  generalize orderByDistance (edge d closed) cands = O at h hmem
+  cases O with
+  | nil => simp at h
+  | cons a t =>
+    obtain ⟨n, hn⟩ : ∃ n, max 1 lim = n + 1 := ⟨max 1 lim - 1, by omega⟩
+    rw [hn]
+    exact ⟨a, by simp, (hmem a).mp List.mem_cons_self⟩
+
+/-- A candidate of a page answered in `w` (its page the server's then), read in a world of the same chats: stored, and
+not on the server (its page holds every server id it justifies). -/
+theorem cand_ghost {w V : HistoryWorld} (hi : HInv w) {R : PageRec}
+    (hids : R.ids = pageOf (w.serverIn R.entry.key.peer R.entry.sp) R.entry.direction R.b)
+    (htot : R.total = serverTotal (w.serverIn R.entry.key.peer R.entry.sp))
+    (hoff : R.offset = serverOffset (w.serverIn R.entry.key.peer R.entry.sp) R.entry.direction)
+    (hs : safeShape R.entry = true) (hb : R.b = bounds R.entry.direction R.entry.count)
+    (hc : V.chats = w.chats) (hsp : V.spaces = w.spaces) {i : Nat} (hiC : i ∈ candsOf V R) :
+    i ∈ (V.store R.entry.key.peer).stored ∧ i ∉ V.serverIds R.entry.key.peer := by
+  simp only [candsOf, List.mem_filter, Bool.and_eq_true, Bool.not_eq_true', List.contains_eq_mem,
+    decide_eq_true_eq, decide_eq_false_iff_not] at hiC
+  obtain ⟨hst, ⟨hspc, hin⟩, hnid⟩ := hiC
+  refine ⟨hst, fun hsrv => hnid ?_⟩
+  have hsrv' : i ∈ w.serverIds R.entry.key.peer := by
+    simpa [HistoryWorld.serverIds, HistoryWorld.chat?, hc] using hsrv
+  exact hi.freshWindow R hids htot hoff hs hb i hsrv' (spacesOf_congr hsp i ▸ hspc) hin
+
+theorem goneOf_mem {W : HistoryWorld} {R : PageRec} {batch : List Nat} {b : Nat} (hb : b ∈ batch)
+    (hs : b ∈ (W.store R.entry.key.peer).stored) (hsrv : b ∉ W.serverIds R.entry.key.peer) : b ∈ goneOf W R batch :=
+  List.mem_filter.mpr ⟨hb, by simp [hs, hsrv]⟩
+
 def foundOf (W : HistoryWorld) (r : PageRec) (batch : List Nat) : List Nat :=
   batch.filter fun id => (W.serverIds r.entry.key.peer).contains id
 
@@ -3552,11 +4565,11 @@ def foundOf (W : HistoryWorld) (r : PageRec) (batch : List Nat) : List Nat :=
 def answeredWorld (W : HistoryWorld) (r : PageRec) (tk : Token) (G : List Nat) : HistoryWorld := { W.setRecord r with confirms := [], inbox := W.inbox ++ [.confirmed tk G] }
 
 theorem confirmAnswer_found {W : HistoryWorld} {t tk : Token} {r : PageRec} (hr : W.record? t = some r) {peer : Nat}
-    {batch : List Nat} (hc : W.confirms = [(tk, some t, peer, batch)]) :
+    {batch : List Nat} (hc : W.confirms = [(tk, some t, peer, batch)]) (hpk : (W.chat? r.entry.key.peer).isSome = true) :
     W.next (.confirmAnswer 0) =
       some (answeredWorld W { r with batch, gone := some (goneOf W r batch), found := some (foundOf W r batch) } tk
         (goneOf W r batch)) := by
-  simp [HistoryWorld.next, hc, hr, goneOf, foundOf, answeredWorld]
+  simp [HistoryWorld.next, hc, hr, goneOf, foundOf, answeredWorld, Option.filter, HistoryWorld.confirmChat, hpk]
 
 /-- A world whose only input was delivered to its machine `sm`. -/
 def fedWorld (W : HistoryWorld) (sm : HState) (x : History.Input Token) : HistoryWorld := { W with inbox := [], core := some (sm.step x).state, effects := W.effects ++ (sm.step x).effects.toList }
@@ -3573,16 +4586,17 @@ theorem perform_single {W : HistoryWorld} {E : History.Effect Token} (he : W.eff
   simp [HistoryWorld.next, he]
 
 theorem phase2 {w0 w : HistoryWorld} {p h2 : Nat} {sp : Space} (St : Started w0 w (holeEntry p sp h2 (w0.reconciles p)))
-    (hp : (p, sp) ∈ w0.viewing) {hs0 : Nat × Nat} (hhole : hs0 ∈ (w0.store p).holesIn sp) (htop : hs0.2 = h2) :
-    ∃ w', HQRun w w' ∧ MLt (mu w') (mu w) := by
-  have hh := holesOk_always St.reach
+    (hp : (p, sp) ∈ w0.viewing) (hpk : (w0.chat? p).isSome = true) {hs0 : Nat × Nat}
+    (hhole : hs0 ∈ (w0.store p).holesIn sp) (htop : hs0.2 = h2) :
+    ∃ w', HPRun w w' ∧ MLt (mu w') (mu w) ∧ DrainOk w' := by
+  have hh := HGood.holes St.reach
   have hhole' : hs0 ∈ (w.store p).holesIn sp := by rw [St.same.store]; exact hhole
   have hwell := hh.spaces p sp hs0 hhole'
   unfold WellHole at hwell
   have h1 : 1 ≤ h2 := by omega
   have htop' : h2 ≤ topId := by omega
   generalize hrc : w0.reconciles p = rc at St
-  obtain ⟨s, f, k, hrun, hfe, hk, hnt, hans, hcf0, run⟩ := phase2_prefix St
+  obtain ⟨s, f, k, hrun, hfe, hk, hnt, hans, hcf0, run⟩ := phase2_prefix St (known_of_chats St.same.chats.symm hpk)
   obtain ⟨x, hJ, hx1, hxh, hids⟩ := justified_top (S := w.serverIn p sp) (p := p) (sp := sp) (rc := rc) h1 htop'
   have hstep : s.step (p2Answer w f.token (holeEntry p sp h2 rc)) = s.afterPage f (some f.token)
       (x, h2) (p2Ids w (holeEntry p sp h2 rc)) k := by
@@ -3601,7 +4615,7 @@ theorem phase2 {w0 w : HistoryWorld} {p h2 : Nat} {sp : Space} (St : Started w0 
   have hrcw : (p2World3 w s f.token (holeEntry p sp h2 rc)).reconciles p = rc := by
     rw [← hrc]; simp [HistoryWorld.reconciles, HistoryWorld.chat?, p2World3, St.same.chats]
   have hsame3 : Same w0 (p2World3 w s f.token (holeEntry p sp h2 rc)) := St.same.trans ⟨rfl, rfl, rfl, rfl⟩
-  have hreach3 := run.reachable St.reach
+  have hreach3 := run.good St.reach
   cases rc with
   | false =>
     have heff : (p2World3 w s f.token (holeEntry p sp h2 false)).effects = [.commit s.token
@@ -3619,10 +4633,17 @@ theorem phase2 {w0 w : HistoryWorld} {p h2 : Nat} {sp : Space} (St : Started w0 
         rw [this]; rfl
       · simp only [HistoryWorld.fromPage, Bool.or_eq_true, List.all_eq_true, decide_eq_true_eq]
         exact Or.inr fun i hi => (hids i hi).1
-    obtain ⟨w', r', hlt⟩ := finish_commit (p := p) (sp := sp) (i := h2) (r := p2Rec w f.token (holeEntry p sp h2 false)) hreach3 hsame3 heff
-      rfl hrec rfl rfl hok rfl rfl hp (by show (w.store p).provenIn w.spacesOf sp = _; rw [St.same.store, St.same.spacesOf])
+    have hst1 : (s.step (p2Answer w f.token (holeEntry p sp h2 false))).state = s.replace f .committing := by
+      rw [hstep]; simp [State.afterPage, hfe, holeEntry]
+    obtain ⟨w', r', hlt, hq'⟩ := finish_commit (p := p) (sp := sp) (i := h2) (r := p2Rec w f.token (holeEntry p sp h2 false)) hreach3 hsame3 heff
+      rfl hrec rfl rfl hok rfl rfl hp (known_of_chats hsame3.chats.symm hpk) (by show (w.store p).provenIn w.spacesOf sp = _; rw [St.same.store, St.same.spacesOf])
       (by rw [hsame3.store]; exact hhole) (by omega) (by omega) (by simp; omega) (by simp)
-    · exact ⟨w', run.trans r', hlt.trans_le (run.measure St.reach).1⟩
+      (fun h _ => by
+        rw [show (p2Rec w f.token (holeEntry p sp h2 false)).entry.key.peer = p from rfl, hrcw] at h; cases h)
+      hcf0 rfl (fun s' hs' => by
+        simp only [p2World3, Option.some.injEq] at hs'
+        subst hs'; rw [hst1]; exact noreq_replace_single hrun (fun _ h => by cases h))
+    · exact ⟨w', run.trans r', hlt.trans_le (run.measure St.reach).1, hq'⟩
   | true =>
     have hW3core : (p2World3 w s f.token (holeEntry p sp h2 true)).core =
         some (s.replace f (.reading (some f.token) (x, h2) k)) := by
@@ -3647,9 +4668,9 @@ theorem phase2 {w0 w : HistoryWorld} {p h2 : Nat} {sp : Space} (St : Started w0 
         some (s.replace f (.reading (some f.token) (x, h2) k)) := hW3core
     have hV3gaps : ({ p2World3 w s f.token (holeEntry p sp h2 true) with effects := [] } : HistoryWorld).gaps = w.gaps :=
       rfl
-    have hV3reach : HReachable (({ p2World3 w s f.token (holeEntry p sp h2 true) with effects := [] } : HistoryWorld).performEffect
+    have hV3reach : HGood (({ p2World3 w s f.token (holeEntry p sp h2 true) with effects := [] } : HistoryWorld).performEffect
         (.readCandidates s.token (holeEntry p sp h2 true) (x, h2) (p2Ids w (holeEntry p sp h2 true)) (some f.token))) := by
-      rw [h4]; exact HReachable.step hreach3 hn4
+      rw [h4]; exact HGood.step hreach3 hn4
     rw [h4] at hV3reach
     have hV3inbox : ({ p2World3 w s f.token (holeEntry p sp h2 true) with effects := [] } : HistoryWorld).inbox = [] := rfl
     have hV3conf : ({ p2World3 w s f.token (holeEntry p sp h2 true) with effects := [] } : HistoryWorld).confirms = [] :=
@@ -3697,11 +4718,12 @@ theorem phase2 {w0 w : HistoryWorld} {p h2 : Nat} {sp : Space} (St : Started w0 
     generalize ({ V3.setRecord { R0 with cands := some C } with inbox := V3.inbox ++ [.candidates s.token C] } :
         HistoryWorld) = W4 at hn4 hV3reach hW4core hW4inbox hW4ans hW4same hW4eff hW4conf hW4gaps
     have hn5 := deliver_single hW4core hW4inbox
-    have hreach5 := HReachable.step hV3reach hn5
+    have hreach5 := HGood.step hV3reach hn5
     have hstep5 := step_candidates hs1.1 (rfl : ({ f with token := s.token, stage := .reading (some f.token) (x, h2) k } :
       Fill Token).stage = _) C
-    have run5 : HQRun w (fedWorld W4 (s.replace f (.reading (some f.token) (x, h2) k)) (.candidates s.token C)) :=
-      run.trans (.step rfl hn4 (.single rfl hn5))
+    have run5 : HPRun w (fedWorld W4 (s.replace f (.reading (some f.token) (x, h2) k)) (.candidates s.token C)) :=
+      run.trans (.step rfl hn4 (StepPays.ofEffect (by rw [hW3eff]; rfl) (fun _ _ h => by cases h))
+        (.single' rfl hn5 (fun _ h => by cases h)))
     have hsame5 : Same w0 (fedWorld W4 (s.replace f (.reading (some f.token) (x, h2) k)) (.candidates s.token C)) :=
       hW4same.trans ⟨rfl, rfl, rfl, rfl⟩
     have hrc5 : ∀ (W : HistoryWorld), Same w0 W → W.reconciles p = true := fun W hW => by
@@ -3733,10 +4755,20 @@ theorem phase2 {w0 w : HistoryWorld} {p h2 : Nat} {sp : Space} (St : Started w0 
         · rw [hR0peer, hrc']; rfl
         · simp only [HistoryWorld.fromPage]; rw [hR0peer, hrc']; rfl
       rw [hCe] at hreach5 hsame5 hhole5 run5
-      obtain ⟨w', r', hlt⟩ := finish_commit (p := p) (i := h2) (r := { R0 with cands := some [] }) hreach5 hsame5
-        heff5 (by simp [hR0tok]) hrec5 (by rw [← hW4gaps] at hR0gaps; exact hR0gaps) (by simp [hR0entry, holeEntry]) hok hR0peer hR0sp hp hR0newest hhole5
+      have hst5 : ((s.replace f (.reading (some f.token) (x, h2) k)).step (.candidates s.token [])).state =
+          (s.replace f (.reading (some f.token) (x, h2) k)).replace
+            { f with token := s.token, stage := .reading (some f.token) (x, h2) k } .committing := by
+        rw [hCe] at hstep5; rw [hstep5]; simp [State.onCandidates]
+      obtain ⟨w', r', hlt, hq'⟩ := finish_commit (p := p) (i := h2) (r := { R0 with cands := some [] }) hreach5 hsame5
+        heff5 (by simp [hR0tok]) hrec5 (by rw [← hW4gaps] at hR0gaps; exact hR0gaps) (by simp [hR0entry, holeEntry]) hok hR0peer hR0sp hp (known_of_chats hsame5.chats.symm hpk) hR0newest hhole5
         (by omega) (by omega) (by simp; omega) (by simp)
-      exact ⟨w', run5.trans r', hlt.trans_le (run5.measure St.reach).1⟩
+        (fun _ hpart => by
+          have hj : ({ R0 with cands := some [] } : PageRec).justified = (x, h2) := hJr
+          rw [hj] at hpart; simp at hpart)
+        hW4conf rfl (fun s' hs' => by
+          simp only [fedWorld, Option.some.injEq] at hs'
+          subst hs'; rw [hst5]; exact noreq_replace_single hs1.1 (fun _ h => by cases h))
+      exact ⟨w', run5.trans r', hlt.trans_le (run5.measure St.reach).1, hq'⟩
     | cons c0 rest =>
       have hCne : C.isEmpty = false := by rw [hCe]; rfl
       have hpos : ∀ c ∈ C, 0 < c := fun c hc => by have := hCin c hc; omega
@@ -3744,9 +4776,10 @@ theorem phase2 {w0 w : HistoryWorld} {p h2 : Nat} {sp : Space} (St : Started w0 
       obtain ⟨c1, hc1, hxc1, hc1h⟩ := cut_keeps_top hCnd hxh (fun c hc => (hCin c hc).2) confirmationLimit
       have hcut : (confirmPlan (.range h2 1) (x, h2) C confirmationLimit).2 = (c1, h2) := by
         unfold confirmPlan; simp only [edge_hole hx1 hxh]; exact hc1
-      generalize hP : confirmPlan (.range h2 1) (x, h2) C confirmationLimit = P at hsafe hcut
+      have hbatch := confirmPlan_batch (.range h2 1) (x, h2) C confirmationLimit
+      generalize hP : confirmPlan (.range h2 1) (x, h2) C confirmationLimit = P at hsafe hcut hbatch
       obtain ⟨batch, cut⟩ := P
-      simp only at hcut hsafe
+      simp only at hcut hsafe hbatch
       subst hcut
       have heff5 : (fedWorld W4 (s.replace f (.reading (some f.token) (x, h2) k)) (.candidates s.token C)).effects =
           [.confirm (s.replace f (.reading (some f.token) (x, h2) k)).token (holeEntry p sp h2 true) batch
@@ -3767,7 +4800,7 @@ theorem phase2 {w0 w : HistoryWorld} {p h2 : Nat} {sp : Space} (St : Started w0 
         exact this
       have hn6 := perform_single heff5
       rw [confirm_found hrecV5] at hn6
-      have hreach6 := HReachable.step hreach5 hn6
+      have hreach6 := HGood.step hreach5 hn6
       have hW6conf : ({ ({ fedWorld W4 (s.replace f (.reading (some f.token) (x, h2) k)) (.candidates s.token C) with
           effects := [] } : HistoryWorld).setRecord { R0 with cands := some C, batch := batch, gone := none } with
           confirms := ({ fedWorld W4 (s.replace f (.reading (some f.token) (x, h2) k)) (.candidates s.token C) with
@@ -3828,8 +4861,9 @@ theorem phase2 {w0 w : HistoryWorld} {p h2 : Nat} {sp : Space} (St : Started w0 
       have hrecW6 : W6.record? f.token = some { R0 with cands := some C, batch := batch, gone := none } := by
         have := record_app hW6ans hans2
         rw [← hR0tok]; exact this
-      have hn7 := confirmAnswer_found hrecW6 hW6conf
-      have hreach7 := HReachable.step hreach6 hn7
+      have hn7 := confirmAnswer_found hrecW6 hW6conf (by
+        show (W6.chat? R0.entry.key.peer).isSome = true; rw [hR0peer]; exact known_of_chats hW6same.chats.symm hpk)
+      have hreach7 := HGood.step hreach6 hn7
       generalize hG : goneOf W6 { R0 with cands := some C, batch := batch, gone := none } batch = G at hn7 hreach7
       generalize foundOf W6 { R0 with cands := some C, batch := batch, gone := none } batch = FD at hn7 hreach7
       have hW7core : (answeredWorld W6 { R0 with cands := some C, batch := batch, gone := some G, found := some FD }
@@ -3848,10 +4882,12 @@ theorem phase2 {w0 w : HistoryWorld} {p h2 : Nat} {sp : Space} (St : Started w0 
           (s.replace f (.reading (some f.token) (x, h2) k)).token G).effects = [] := hW6eff
       have hW7gaps : (answeredWorld W6 { R0 with cands := some C, batch := batch, gone := some G, found := some FD }
           (s.replace f (.reading (some f.token) (x, h2) k)).token G).gaps = w.gaps := hW6gaps
+      have hW7conf : (answeredWorld W6 { R0 with cands := some C, batch := batch, gone := some G, found := some FD }
+          (s.replace f (.reading (some f.token) (x, h2) k)).token G).confirms = [] := rfl
       generalize (answeredWorld W6 { R0 with cands := some C, batch := batch, gone := some G, found := some FD }
-          (s.replace f (.reading (some f.token) (x, h2) k)).token G) = W7 at hn7 hreach7 hW7core hW7inbox hW7ans hW7same hW7eff hW7gaps
+          (s.replace f (.reading (some f.token) (x, h2) k)).token G) = W7 at hn7 hreach7 hW7core hW7inbox hW7ans hW7same hW7eff hW7gaps hW7conf
       have hn8 := deliver_single hW7core hW7inbox
-      have hreach8 := HReachable.step hreach7 hn8
+      have hreach8 := HGood.step hreach7 hn8
       have hs2 := replace_single hs1.1 (.confirming (some f.token) (c1, h2) k)
       have hstep8 := step_confirmed hs2.1 rfl G
       have heff8 : (fedWorld W7 ((s.replace f (.reading (some f.token) (x, h2) k)).replace
@@ -3903,12 +4939,508 @@ theorem phase2 {w0 w : HistoryWorld} {p h2 : Nat} {sp : Space} (St : Started w0 
             (.confirming (some f.token) (c1, h2) k))
           (.confirmed (s.replace f (.reading (some f.token) (x, h2) k)).token G)).store p).holesIn sp := by
         rw [hsame8.store]; exact hhole
-      obtain ⟨w', r', hlt⟩ := finish_commit (p := p) (i := h2)
+      have hst8 : (((s.replace f (.reading (some f.token) (x, h2) k)).replace
+            { f with token := s.token, stage := .reading (some f.token) (x, h2) k }
+            (.confirming (some f.token) (c1, h2) k)).step (.confirmed (s.replace f (.reading (some f.token) (x, h2) k)).token G)).state =
+          ((s.replace f (.reading (some f.token) (x, h2) k)).replace
+            { f with token := s.token, stage := .reading (some f.token) (x, h2) k }
+            (.confirming (some f.token) (c1, h2) k)).replace
+            { { f with token := s.token, stage := .reading (some f.token) (x, h2) k } with
+              token := (s.replace f (.reading (some f.token) (x, h2) k)).token,
+              stage := .confirming (some f.token) (c1, h2) k } .committing := by
+        rw [hstep8]; simp [State.onConfirmed]
+      obtain ⟨w', r', hlt, hq'⟩ := finish_commit (p := p) (i := h2)
         (r := { R0 with cands := some C, batch := batch, gone := some G, found := some FD }) hreach8 hsame8 heff8
-        (by simp [hR0tok]) hrec8 (by rw [← hW7gaps] at hR0gaps; exact hR0gaps) (by simp [hR0entry, holeEntry]) hok hR0peer hR0sp hp hR0newest hhole8
+        (by simp [hR0tok]) hrec8 (by rw [← hW7gaps] at hR0gaps; exact hR0gaps) (by simp [hR0entry, holeEntry]) hok hR0peer hR0sp hp (known_of_chats hsame8.chats.symm hpk) hR0newest hhole8
         (by omega) (by omega) (by simp; omega) (by simp)
-      have run8 := run5.trans (.step rfl hn6 (.step rfl hn7 (HQRun.single rfl hn8)))
-      exact ⟨w', run8.trans r', hlt.trans_le (run8.measure St.reach).1⟩
+        (fun _ hpart => by
+          have hj : ({ R0 with cands := some C, batch := batch, gone := some G, found := some FD } :
+            PageRec).justified = (x, h2) := hJr
+          rw [hj] at hpart
+          have hxc : x < c1 := by simp at hpart; omega
+          obtain ⟨b, hbB, hbC⟩ := hbatch (by intro h; simp at h; omega)
+          rw [← hC] at hbC
+          have hiw := (HGood.all St.reach).1
+          obtain ⟨hbs, hbsrv⟩ := cand_ghost hiw (R := R0) (by rw [← hR0]; rfl) (by rw [← hR0]; rfl) (by rw [← hR0]; rfl)
+            (by rw [hR0entry]; exact safeShape_hole p sp h2 true h1 htop') (by rw [hR0entry]; exact hR0b)
+            (hV3same.chats.trans St.same.chats.symm) (hV3same.spaces.trans St.same.spaces.symm) hbC
+          rw [hR0peer] at hbs hbsrv
+          rw [hV3same.store] at hbs
+          have hsrv6 : W6.serverIds p = V3.serverIds p := by
+            simp [HistoryWorld.serverIds, HistoryWorld.chat?, hW6same.chats, hV3same.chats]
+          refine ⟨b, ?_, ?_⟩
+          · show b ∈ G
+            rw [← hG]
+            refine goneOf_mem hbB ?_ ?_
+            · show b ∈ (W6.store R0.entry.key.peer).stored
+              rw [hR0peer, hW6same.store]; exact hbs
+            · show b ∉ W6.serverIds R0.entry.key.peer
+              rw [hR0peer, hsrv6]; exact hbsrv
+          · show b ∈ (HistoryWorld.store _ R0.entry.key.peer).stored
+            rw [hR0peer, hsame8.store]; exact hbs)
+        hW7conf rfl (fun s' hs' => by
+          simp only [fedWorld, Option.some.injEq] at hs'
+          subst hs'; rw [hst8]; exact noreq_replace_single hs2.1 (fun _ h => by cases h))
+      have run8 := run5.trans (.step rfl hn6 (StepPays.ofEffect (by rw [heff5]; rfl) (fun _ _ h => by cases h))
+        (.step rfl hn7 (StepPays.ofNotPerform (fun _ h => by cases h)) (HPRun.single' rfl hn8 (fun _ h => by cases h))))
+      exact ⟨w', run8.trans r', hlt.trans_le (run8.measure St.reach).1, hq'⟩
+
+theorem find_unique {α : Type} {l : List α} {p : α → Bool} {x : α} (hx : x ∈ l) (hp : p x = true)
+    (hu : ∀ y ∈ l, p y = true → y = x) : l.find? p = some x := by
+  cases h : l.find? p with
+  | none => exact absurd hp (by simpa using List.find?_eq_none.mp h x hx)
+  | some y => rw [hu y (List.mem_of_find?_eq_some h) (List.find?_some h)]
+
+theorem fill?_mem {s : HState} (hn : (owners s).Nodup) {f : Fill Token} (hf : f ∈ s.running) :
+    s.fill? f.token = some f :=
+  find_unique hf (by simp) fun g hg h => tok_eq_of_nodup hn hf hg (by simpa using h)
+
+theorem fill?_replace {s : HState} (hn : (owners s).Nodup) {f : Fill Token} (hf : f ∈ s.running)
+    (hlt : ∀ g ∈ s.running, g.token.n < s.nextToken) (st : Stage Token) :
+    (s.replace f st).fill? s.token = some { f with token := s.token, stage := st } := by
+  rw [replace_eq]
+  refine find_unique (List.mem_map.mpr ⟨f, hf, by simp [replaceFn]⟩) (by simp) fun y hy hp => ?_
+  obtain ⟨g, hg, rfl⟩ := List.mem_map.mp hy
+  by_cases h : (g.token == f.token) = true
+  · have := tok_eq_of_nodup hn hf hg (by simpa using h)
+    subst this; simp [replaceFn]
+  · simp only [replaceFn, h] at hp
+    have := hlt g hg
+    simp [State.token] at hp
+    rw [hp] at this; simp at this
+
+theorem req_replace {s : HState} {f g : Fill Token} {st : Stage Token} (hst : ∀ k, st ≠ .request k)
+    (hg : g ∈ (s.replace f st).running) {k : Nat} (hk : g.stage = .request k) : g ∈ s.running ∧ g.token ≠ f.token := by
+  rw [replace_eq] at hg
+  obtain ⟨g0, hg0, rfl⟩ := List.mem_map.mp hg
+  by_cases h : (g0.token == f.token) = true
+  · simp only [replaceFn, h, ite_true] at hk; exact absurd hk (hst k)
+  · simp only [replaceFn, h] at hk ⊢
+    exact ⟨hg0, by simpa using h⟩
+
+theorem run_lt {w : HistoryWorld} {s : HState} (m : HMOn w s) : ∀ g ∈ s.running, g.token.n < s.nextToken :=
+  fun g hg => m.fresh _ (m.ev_run g hg)
+
+theorem step_answered_g {s : HState} {t : Token} {f : Fill Token} (hf : s.fill? t = some f) {k : Nat}
+    (hk : f.stage = .request k) (c : Token) (ids : List Nat) (tt o : Option Nat) :
+    s.step (.answered t (.page c ids tt o false)) =
+      s.afterPage f (some c) (closedBy f.entry (bounds f.entry.direction f.entry.count) ids tt o false) ids k := by
+  simp [State.step, hf, hk, State.onAnswer]
+
+theorem step_candidates_g {s : HState} {t : Token} {f : Fill Token} (hf : s.fill? t = some f) {c : Option Token}
+    {cl : Nat × Nat} {k : Nat} (hk : f.stage = .reading c cl k) (ids : List Nat) :
+    s.step (.candidates t ids) = s.onCandidates f c cl k ids := by
+  simp [State.step, hf, hk]
+
+theorem step_confirmed_g {s : HState} {t : Token} {f : Fill Token} (hf : s.fill? t = some f) {c : Option Token}
+    {cl : Nat × Nat} {k : Nat} (hk : f.stage = .confirming c cl k) (gone : List Nat) :
+    s.step (.confirmed t gone) = s.onConfirmed f c cl gone := by
+  simp [State.step, hf, hk]
+
+/-- A page's commit, alone in flight, performed: it pays, and leaves the drain's facts. -/
+theorem pipe_commit {V : HistoryWorld} {sv : HState} {T : Token} {plan : Plan Token} (hcv : V.core = some sv)
+    (heff : V.effects = [.commit T plan]) (hcf : V.confirms = []) (hinb : V.inbox = []) (hag : Agree V sv)
+    (hpay : CommitPays V plan) :
+    ∃ V', HPRun V V' ∧ DrainOk V' ∧ DrainLt V' V := by
+  have hn := perform_single heff
+  have hlt := drain_perform hcv heff
+  rw [heff] at hlt
+  simp only [List.eraseIdx_cons_zero] at hlt
+  refine ⟨_, .single rfl hn (StepPays.commit (by rw [heff]; rfl) hpay), ?_, hlt⟩
+  obtain ⟨st, an, r, hst, hW⟩ := commit_shape ({ V with effects := [] } : HistoryWorld) T plan
+  simp only [HistoryWorld.performEffect]
+  rw [hW]
+  refine ⟨⟨hcf, by simp, ?_⟩, fun s hs => ?_⟩
+  · intro x hx; simp [hinb] at hx; subst hx; rfl
+  · simp only [hcv, Option.some.injEq] at hs
+    subst hs
+    exact agree_of hag (fun g hg _ _ => hg) (fun _ _ _ h => by simp at h) (fun q hq => hq)
+      (fun q hq => Or.inr (by obtain ⟨q', h1, h2⟩ := hst q hq; exact ⟨q', h1, h2.symm⟩))
+
+theorem agree_pipe {w V : HistoryWorld} {s s' : HState} {t : Token} {R : PageRec} (hag : Agree w s)
+    (hrun : ∀ g ∈ s'.running, ∀ k, g.stage = .request k → g ∈ s.running ∧ g.token ≠ t)
+    (heff : ∀ tk e b, History.Effect.send tk e b ∉ V.effects) (hreq : ∀ q ∈ V.requests, q ∈ w.requests)
+    (hans : V.answered = w.answered ++ [R]) (hRt : R.token = t) : Agree V s' :=
+  agree_of hag (fun g hg k hk => (hrun g hg k hk).1) (fun tk e b h => absurd h (heff tk e b)) hreq
+    (fun r hr => by
+      rw [hans, List.mem_append, List.mem_singleton] at hr
+      rcases hr with hr | rfl
+      · exact Or.inr ⟨r, hr, rfl⟩
+      · exact Or.inl fun g hg k hk => by rw [hRt]; exact (hrun g hg k hk).2)
+
+theorem drain_deliver_single {W : HistoryWorld} {sm : HState} {x : History.Input Token} (hc : W.core = some sm)
+    (m : HMOn W sm) (hi : W.inbox = [x]) : DrainLt (fedWorld W sm x) W := by
+  have := drain_deliver0 hc m hi
+  rw [feed_some _ x (by exact hc)] at this
+  exact this
+
+theorem not_request_committing : ∀ k, (Stage.committing : Stage Token) ≠ .request k := fun _ h => by cases h
+
+/-- The last input of a confirming page delivered, and its commit performed. -/
+theorem pipe_confirmed {w W : HistoryWorld} {s sv : HState} {t T : Token} {f : Fill Token} {cut : Nat × Nat}
+    {k : Nat} {G : List Nat} {R : PageRec} (hW : HGood W) (hcv : W.core = some sv)
+    (hinb : W.inbox = [.confirmed T G]) (heff : W.effects = []) (hcf : W.confirms = [])
+    (hf : sv.fill? T = some f) (hk : f.stage = .confirming (some t) cut k)
+    (hans : W.answered = w.answered ++ [R]) (hRt : R.token = t) (hRg : R.gone = some G)
+    (hA : ∀ q ∈ w.answered, q.token ≠ t)
+    (hag : Agree w s) (hrun : ∀ g ∈ sv.running, ∀ k, g.stage = .request k → g ∈ s.running ∧ g.token ≠ t)
+    (hreq : ∀ q ∈ W.requests, q ∈ w.requests)
+    (hpay : safeShape R.entry = true → R.b = bounds R.entry.direction R.entry.count → cut ≠ R.justified →
+      ∃ g ∈ G, g ∈ (W.store R.entry.key.peer).stored) :
+    ∃ w', HPRun W w' ∧ DrainOk w' ∧ DrainLt w' W := by
+  have m := (HGood.hm hW).on sv hcv
+  have hn := deliver_single hcv hinb
+  have hlt := drain_deliver_single hcv m hinb
+  have hstep := step_confirmed_g hf hk G
+  have hcv' : (fedWorld W sv (.confirmed T G)).core = some (sv.replace f .committing) := by
+    simp only [fedWorld, hstep, State.onConfirmed]
+  have heff' : (fedWorld W sv (.confirmed T G)).effects =
+      [.commit sv.token { entry := f.entry, content := some t, closed := cut, gone := G }] := by
+    simp [fedWorld, hstep, State.onConfirmed, heff]
+  have hans' : (fedWorld W sv (.confirmed T G)).answered = w.answered ++ [R] := hans
+  obtain ⟨w', r', hq', hlt'⟩ := pipe_commit hcv' heff' hcf rfl
+    (agree_pipe hag (fun g hg k hk => hrun g (req_replace not_request_committing hg hk).1 k hk)
+      (by simp [heff']) hreq hans' hRt)
+    (by
+      intro r hr _ _ hok _ hpart
+      have hrec := record_app hans' (fun q hq => by rw [hRt]; exact hA q hq)
+      simp only [Option.bind_some, hRt] at hr hrec
+      rw [hrec] at hr; cases hr
+      simp only [HistoryWorld.closeOk, Bool.and_eq_true, beq_iff_eq] at hok
+      have hne : cut ≠ R.justified := by intro h; rw [h] at hpart; simp at hpart
+      obtain ⟨g, hg, hgs⟩ := hpay hok.1.1.1.1.1.1.1 hok.1.1.1.1.1.1.2 hne
+      exact ⟨g, by rw [hRg]; exact hg, hgs⟩)
+  exact ⟨w', (HPRun.single' rfl hn (fun _ h => by cases h)).trans r', hq', hlt'.trans hlt⟩
+
+theorem not_request_reading {c : Option Token} {cl : Nat × Nat} {k : Nat} :
+    ∀ j, (Stage.reading c cl k : Stage Token) ≠ .request j := fun _ h => by cases h
+theorem not_request_confirming {c : Option Token} {cl : Nat × Nat} {k : Nat} :
+    ∀ j, (Stage.confirming c cl k : Stage Token) ≠ .request j := fun _ h => by cases h
+
+/-- A confirming page's candidates delivered: it commits at once, or its confirmation runs, then its commit. -/
+theorem pipe_cands {w W : HistoryWorld} {s sv : HState} {t T : Token} {f : Fill Token} {J : Nat × Nat}
+    {k : Nat} {CF : List Nat} {R : PageRec} (hW : HGood W) (hcv : W.core = some sv)
+    (hinb : W.inbox = [.candidates T CF]) (heff : W.effects = []) (hcf : W.confirms = [])
+    (hf : sv.fill? T = some f) (hk : f.stage = .reading (some t) J k)
+    (hans : W.answered = w.answered ++ [R]) (hRt : R.token = t) (hJ : R.justified = J) (hfe : f.entry = R.entry)
+    (hA : ∀ q ∈ w.answered, q.token ≠ t)
+    (hag : Agree w s) (hrun : ∀ g ∈ sv.running, ∀ k, g.stage = .request k → g ∈ s.running ∧ g.token ≠ t)
+    (hreq : ∀ q ∈ W.requests, q ∈ w.requests)
+    (hghost : safeShape R.entry = true → R.b = bounds R.entry.direction R.entry.count →
+      ∀ c ∈ CF, c ∈ (W.store R.entry.key.peer).stored ∧ c ∉ W.serverIds R.entry.key.peer)
+    (hpk : (W.chat? R.entry.key.peer).isSome = true) :
+    ∃ w', HPRun W w' ∧ DrainOk w' ∧ DrainLt w' W := by
+  have m := (HGood.hm hW).on sv hcv
+  have hn := deliver_single hcv hinb
+  have hlt := drain_deliver_single hcv m hinb
+  have hstep := step_candidates_g hf hk CF
+  have hA' : ∀ q ∈ w.answered, q.token ≠ R.token := fun q hq => by rw [hRt]; exact hA q hq
+  cases hCF : CF.isEmpty with
+  | true =>
+    have hcv' : (fedWorld W sv (.candidates T CF)).core = some (sv.replace f .committing) := by
+      simp [fedWorld, hstep, State.onCandidates, hCF]
+    have heff' : (fedWorld W sv (.candidates T CF)).effects =
+        [.commit sv.token { entry := f.entry, content := some t, closed := J, gone := [] }] := by
+      simp [fedWorld, hstep, State.onCandidates, hCF, heff]
+    have hans' : (fedWorld W sv (.candidates T CF)).answered = w.answered ++ [R] := hans
+    obtain ⟨w', r', hq', hlt'⟩ := pipe_commit hcv' heff' hcf rfl
+      (agree_pipe hag (fun g hg k hk => hrun g (req_replace not_request_committing hg hk).1 k hk)
+        (by simp [heff']) hreq hans' hRt)
+      (by
+        intro r hr _ _ _ _ hpart
+        have hrec := record_app hans' hA'
+        simp only [Option.bind_some, hRt] at hr hrec
+        rw [hrec] at hr; cases hr
+        rw [hJ] at hpart; simp at hpart)
+    exact ⟨w', (HPRun.single' rfl hn (fun _ h => by cases h)).trans r', hq', hlt'.trans hlt⟩
+  | false =>
+    have hbatch := confirmPlan_batch f.entry.direction J CF confirmationLimit
+    generalize hP : confirmPlan f.entry.direction J CF confirmationLimit = P at hbatch
+    obtain ⟨batch, cut⟩ := P
+    simp only at hbatch
+    have hcv4 : (fedWorld W sv (.candidates T CF)).core =
+        some (sv.replace f (.confirming (some t) cut k)) := by
+      simp [fedWorld, hstep, State.onCandidates, hCF, hP]
+    have heff4 : (fedWorld W sv (.candidates T CF)).effects = [.confirm sv.token f.entry batch (some t)] := by
+      simp [fedWorld, hstep, State.onCandidates, hCF, hP, heff]
+    have hreach4 := HGood.step hW hn
+    have hrec4 : ({ fedWorld W sv (.candidates T CF) with effects := [] } : HistoryWorld).record? t = some R := by
+      have := record_app (w := { fedWorld W sv (.candidates T CF) with effects := [] }) hans hA'
+      rw [hRt] at this; exact this
+    have hn5 := perform_single heff4
+    have hlt5 := drain_perform hcv4 heff4
+    rw [heff4] at hlt5
+    simp only [List.eraseIdx_cons_zero] at hlt5
+    rw [confirm_found hrec4] at hn5 hlt5
+    have hreach5 := HGood.step hreach4 hn5
+    generalize hW4 : fedWorld W sv (.candidates T CF) = W4 at hcv4 heff4 hrec4 hn hn5 hlt5 hreach4 hreach5
+    have hW4s : W4.stores = W.stores ∧ W4.chats = W.chats ∧ W4.confirms = [] ∧ W4.answered = w.answered ++ [R] ∧
+        W4.requests = W.requests ∧ W4.inbox = [] := by
+      rw [← hW4]; exact ⟨rfl, rfl, hcf, hans, rfl, rfl⟩
+    -- the confirmation answered
+    have hans5 : ({ ({ W4 with effects := [] } : HistoryWorld).setRecord { R with batch, gone := none } with
+        confirms := ({ W4 with effects := [] } : HistoryWorld).confirms ++ [(sv.token, some t, f.entry.key.peer, batch)] } :
+        HistoryWorld).answered = w.answered ++ [{ R with batch, gone := none }] :=
+      setRecord_app (w := { W4 with effects := [] }) hW4s.2.2.2.1 hA' rfl
+    have hcf5 : ({ ({ W4 with effects := [] } : HistoryWorld).setRecord { R with batch, gone := none } with
+        confirms := ({ W4 with effects := [] } : HistoryWorld).confirms ++ [(sv.token, some t, f.entry.key.peer, batch)] } :
+        HistoryWorld).confirms = [(sv.token, some t, f.entry.key.peer, batch)] := by
+      simp [hW4s.2.2.1]
+    generalize hW5 : ({ ({ W4 with effects := [] } : HistoryWorld).setRecord { R with batch, gone := none } with
+        confirms := ({ W4 with effects := [] } : HistoryWorld).confirms ++ [(sv.token, some t, f.entry.key.peer, batch)] } :
+        HistoryWorld) = W5 at hans5 hcf5 hn5 hlt5 hreach5
+    have hW5s : W5.stores = W.stores ∧ W5.chats = W.chats ∧ W5.core = some (sv.replace f (.confirming (some t) cut k)) ∧
+        W5.effects = [] ∧ W5.requests = W.requests ∧ W5.inbox = [] := by
+      rw [← hW5]; exact ⟨hW4s.1, hW4s.2.1, hcv4, rfl, hW4s.2.2.2.2.1, hW4s.2.2.2.2.2⟩
+    have hrec5 : W5.record? t = some { R with batch, gone := none } := by
+      rw [← hRt]; exact record_app hans5 hA'
+    have hn6 := confirmAnswer_found hrec5 hcf5 (by
+      show (W5.chat? R.entry.key.peer).isSome = true; simpa [HistoryWorld.chat?, hW5s.2.1] using hpk)
+    have hlt6 := drain_confirmAnswer0 hW5s.2.2.1 hcf5 hn6
+    have hreach6 := HGood.step hreach5 hn6
+    generalize hG : goneOf W5 { R with batch, gone := none } batch = G at hn6 hlt6 hreach6
+    generalize hFD : foundOf W5 { R with batch, gone := none } batch = FD at hn6 hlt6 hreach6
+    have m3 := m
+    have hf' := fill?_replace m3.facts.nodup (fill?_some hf).1 (run_lt m3) (.confirming (some t) cut k)
+    obtain ⟨w', r', hq', hlt'⟩ := pipe_confirmed (w := w) (s := s) (t := t) (T := sv.token) (G := G)
+      (R := { R with batch, gone := some G, found := some FD }) hreach6
+      (by simp only [answeredWorld]; exact hW5s.2.2.1) (by simp [answeredWorld, HistoryWorld.setRecord, hW5s.2.2.2.2.2])
+      (by simp only [answeredWorld, HistoryWorld.setRecord]; exact hW5s.2.2.2.1) rfl hf' rfl
+      (setRecord_app hans5 hA' rfl) hRt rfl hA hag
+      (fun g hg k hk => hrun g (req_replace not_request_confirming hg hk).1 k hk)
+      (fun q hq => hreq q (by simp only [answeredWorld, HistoryWorld.setRecord] at hq; rw [hW5s.2.2.2.2.1] at hq; exact hq))
+      (fun hs hb hne => by
+        obtain ⟨b, hbB, hbC⟩ := hbatch (by rw [← hJ]; exact hne)
+        obtain ⟨hbs, hbsrv⟩ := hghost hs hb b hbC
+        have hsrv : W5.serverIds R.entry.key.peer = W.serverIds R.entry.key.peer := by
+          simp [HistoryWorld.serverIds, HistoryWorld.chat?, hW5s.2.1]
+        refine ⟨b, ?_, ?_⟩
+        · rw [← hG]
+          refine goneOf_mem hbB ?_ ?_
+          · show b ∈ (W5.store R.entry.key.peer).stored
+            simp only [HistoryWorld.store, hW5s.1]; exact hbs
+          · show b ∉ W5.serverIds R.entry.key.peer
+            rw [hsrv]; exact hbsrv
+        · show b ∈ (HistoryWorld.store _ R.entry.key.peer).stored
+          simp only [answeredWorld, HistoryWorld.setRecord, HistoryWorld.store, hW5s.1]; exact hbs)
+    refine ⟨w', ?_, hq', hlt'.trans (hlt6.trans (hlt5.trans (by rw [← hW4]; exact hlt)))⟩
+    exact (HPRun.single' rfl hn (fun _ h => by cases h)).trans
+      (.step rfl hn5 (StepPays.ofEffect (by rw [heff4]; rfl) (fun _ _ h => by cases h))
+        (.step rfl hn6 (StepPays.ofNotPerform (fun _ h => by cases h)) r'))
+
+/-- The record a request's answer keeps. -/
+def ansRec (w : HistoryWorld) (t : Token) (en : Entry) (bd : Bounds) (g : Nat) : PageRec :=
+  { token := t, gaps := g, entry := en, b := bd, ids := pageOf (w.serverIn en.key.peer en.sp) en.direction bd,
+    total := serverTotal (w.serverIn en.key.peer en.sp),
+    offset := serverOffset (w.serverIn en.key.peer en.sp) en.direction,
+    next := w.nextFor en.key.peer ((w.sentNewest.lookup t).getD 0 + 1), newest := (w.sentNewest.lookup t).getD 0 }
+
+/-- A request answered and its page carried through its commit before anything else moves. -/
+theorem pipe_answer {w : HistoryWorld} {s : HState} (h : HGood w) (hc : w.core = some s) (hq : DrainOk w)
+    (heff : w.effects = []) (hinb : w.inbox = []) {q : Token × Entry × Bounds × Nat}
+    {rest : List (Token × Entry × Bounds × Nat)} (hr : w.requests = q :: rest) :
+    ∃ w', HPRun w w' ∧ DrainOk w' ∧ DrainLt w' w := by
+  obtain ⟨t, en, b, g⟩ := q
+  have hcf := hq.1.1
+  have hag := hq.2 s hc
+  have m := (HGood.hm h).on s hc
+  cases hkn : (w.chat? en.key.peer).isSome
+  · -- an unknown (left) chat's request is refused; its failure waits outside a page's pipeline (C4f)
+    have hno : (w.chat? en.key.peer).isNone = true := by cases h' : w.chat? en.key.peer <;> simp_all
+    have hn1 : w.next (.refuse 0) =
+        some { w with requests := rest, inbox := [.answered t (.failed leftError)] } := by
+      simp only [HistoryWorld.next, hr, List.getElem?_cons_zero, Option.filter, hno, ite_true, Option.map_some, hinb,
+        List.eraseIdx_cons_zero, List.nil_append]
+    refine ⟨_, .single' rfl hn1 (fun _ h => by cases h), ⟨⟨hcf, by simp [heff], by simp [pipeIn]⟩, fun s' hs' => ?_⟩,
+      Or.inr ⟨?_, ?_⟩⟩
+    · obtain rfl : s' = s := Option.some.inj (hs'.symm.trans hc)
+      exact agree_of hag (fun g hg _ _ => hg) (fun _ _ _ h => h)
+        (fun q hq => by rw [hr]; exact List.mem_cons_of_mem _ hq) (fun r hr => Or.inr ⟨r, hr, rfl⟩)
+    · simp [tfCount, hinb, isTimer]
+    · simp only [drainW, hc, hr, hinb, List.length_cons]
+      simp only [fbCount, List.filter_cons, List.filter_nil, fedBack, ite_true, List.length_cons, List.length_nil]
+      omega
+  generalize hR : ansRec w t en b g = R
+  have hRt : R.token = t := by rw [← hR]; rfl
+  have hn1 : w.next (.answer 0) = some { w with
+      inbox := [.answered t (.page t R.ids R.total R.offset false)], requests := rest, answered := w.answered ++ [R] } := by
+    rw [← hR]; simp [HistoryWorld.next, hr, hinb, ansRec, Option.filter, hkn]
+  have hlt1 := drain_answer0 hc hr hn1
+  have hreach1 := HGood.step h hn1
+  generalize hW1 : ({ w with
+      inbox := [.answered t (.page t R.ids R.total R.offset false)], requests := rest, answered := w.answered ++ [R] } :
+      HistoryWorld) = W1 at hn1 hlt1 hreach1
+  have hW1s : W1.core = some s ∧ W1.inbox = [.answered t (.page t R.ids R.total R.offset false)] ∧ W1.effects = [] ∧
+      W1.confirms = [] ∧ W1.requests = rest ∧ W1.answered = w.answered ++ [R] ∧ W1.stores = w.stores ∧
+      W1.chats = w.chats ∧ W1.spaces = w.spaces := by
+    rw [← hW1]; exact ⟨hc, rfl, heff, hcf, rfl, rfl, rfl, rfl, rfl⟩
+  have m1 := (HGood.hm hreach1).on s hW1s.1
+  have hn2 := deliver_single hW1s.1 hW1s.2.1
+  have hlt2 := drain_deliver_single hW1s.1 m1 hW1s.2.1
+  have hreach2 := HGood.step hreach1 hn2
+  have run2 : HPRun w (fedWorld W1 s (.answered t (.page t R.ids R.total R.offset false))) :=
+    .step rfl hn1 (StepPays.ofNotPerform (fun _ h => by cases h)) (.single' rfl hn2 (fun _ h => by cases h))
+  have hreqR : ∀ q ∈ rest, q ∈ w.requests := fun q hq => by rw [hr]; exact List.mem_cons_of_mem _ hq
+  have quiet : s.step (.answered t (.page t R.ids R.total R.offset false)) = Stepped.none s →
+      (∀ g ∈ s.running, ∀ k, g.stage = .request k → g.token ≠ t) →
+      ∃ w', HPRun w w' ∧ DrainOk w' ∧ DrainLt w' w := by
+    intro hst hnt
+    refine ⟨_, run2, ⟨⟨hW1s.2.2.2.1, ?_, ?_⟩, fun s' hs' => ?_⟩, hlt2.trans hlt1⟩
+    · simp [fedWorld, hst, Stepped.none, hW1s.2.2.1]
+    · simp [fedWorld]
+    · simp only [fedWorld, hst, Stepped.none, Option.some.injEq] at hs'
+      subst hs'
+      exact agree_of hag (fun g hg _ _ => hg) (fun _ _ _ h => by simp [fedWorld, hst, Stepped.none, hW1s.2.2.1] at h)
+        (fun q hq => hreqR q (by simpa [fedWorld, hW1s.2.2.2.2.1] using hq))
+        (fun r hr => by
+          simp only [fedWorld, hW1s.2.2.2.2.2.1, List.mem_append, List.mem_singleton] at hr
+          rcases hr with hr | hr
+          · exact Or.inr ⟨r, hr, rfl⟩
+          · exact Or.inl fun g hg k hk => by rw [hr, hRt]; exact hnt g hg k hk)
+  cases hfill : s.fill? t with
+  | none => exact quiet (by simp [State.step, hfill]) (fun g hg _ _ => fill?_none hfill g hg)
+  | some f =>
+  obtain ⟨hfm, hft⟩ := fill?_some hfill
+  have hother : ∀ g ∈ s.running, ∀ k, g.stage = .request k → g.token = t → g = f := fun g hg _ _ hgt =>
+    tok_eq_of_nodup m.facts.nodup hfm hg (hgt.trans hft.symm)
+  cases hk : f.stage with
+  | reading c cl j =>
+    exact quiet (by simp [State.step, hfill, hk]) (fun g hg k' hk' hgt => by
+      have := hother g hg k' hk' hgt; subst this; rw [hk] at hk'; cases hk')
+  | confirming c cl j =>
+    exact quiet (by simp [State.step, hfill, hk]) (fun g hg k' hk' hgt => by
+      have := hother g hg k' hk' hgt; subst this; rw [hk] at hk'; cases hk')
+  | committing =>
+    exact quiet (by simp [State.step, hfill, hk]) (fun g hg k' hk' hgt => by
+      have := hother g hg k' hk' hgt; subst this; rw [hk] at hk'; cases hk')
+  | request k =>
+  obtain ⟨_, a2, a3⟩ := hag f hfm k hk
+  obtain ⟨hen, hb⟩ := a2 (t, en, b, g) (by rw [hr]; exact List.mem_cons_self) hft.symm
+  simp only at hen hb
+  subst hen hb
+  have hA : ∀ q ∈ w.answered, q.token ≠ t := fun q hq => by rw [← hft]; exact a3 q hq
+  have hA' : ∀ q ∈ w.answered, q.token ≠ R.token := fun q hq => by rw [hRt]; exact hA q hq
+  have hRe : R.entry = f.entry := by rw [← hR]; rfl
+  have hstep := step_answered_g hfill hk t R.ids R.total R.offset
+  have hJ : R.justified = closedBy f.entry (bounds f.entry.direction f.entry.count) R.ids R.total R.offset false := by
+    rw [← hR]; rfl
+  generalize hJd : closedBy f.entry (bounds f.entry.direction f.entry.count) R.ids R.total R.offset false = J
+    at hstep hJ
+  have hrunR : ∀ (st : Stage Token), (∀ j, st ≠ .request j) →
+      ∀ g ∈ (s.replace f st).running, ∀ k, g.stage = .request k → g ∈ s.running ∧ g.token ≠ t :=
+    fun st hst g hg k hk => by
+      obtain ⟨h1, h2⟩ := req_replace hst hg hk
+      exact ⟨h1, by rw [← hft]; exact h2⟩
+  have hreq2 : ∀ q ∈ (fedWorld W1 s (.answered t (.page t R.ids R.total R.offset false))).requests, q ∈ w.requests :=
+    fun q hq => hreqR q (by simpa [fedWorld, hW1s.2.2.2.2.1] using hq)
+  have hans2 : (fedWorld W1 s (.answered t (.page t R.ids R.total R.offset false))).answered = w.answered ++ [R] :=
+    hW1s.2.2.2.2.2.1
+  cases hrc : f.entry.shape.reconciles with
+  | false =>
+    have hcv2 : (fedWorld W1 s (.answered t (.page t R.ids R.total R.offset false))).core =
+        some (s.replace f .committing) := by
+      simp [fedWorld, hstep, State.afterPage, hrc]
+    have heff2 : (fedWorld W1 s (.answered t (.page t R.ids R.total R.offset false))).effects =
+        [.commit s.token { entry := f.entry, content := some t, closed := J, gone := [] }] := by
+      simp [fedWorld, hstep, State.afterPage, hrc, hW1s.2.2.1]
+    obtain ⟨w', r', hq', hlt'⟩ := pipe_commit hcv2 heff2 hW1s.2.2.2.1 rfl
+      (agree_pipe hag (hrunR _ not_request_committing) (by simp [heff2]) hreq2 hans2 hRt)
+      (by
+        intro r hr _ _ _ _ hpart
+        have hrec := record_app hans2 hA'
+        simp only [Option.bind_some, hRt] at hr hrec
+        rw [hrec] at hr; cases hr
+        rw [hJ] at hpart; simp at hpart)
+    exact ⟨w', run2.trans r', hq', hlt'.trans (hlt2.trans hlt1)⟩
+  | true =>
+    have hcv2 : (fedWorld W1 s (.answered t (.page t R.ids R.total R.offset false))).core =
+        some (s.replace f (.reading (some t) J k)) := by
+      simp [fedWorld, hstep, State.afterPage, hrc]
+    have heff2 : (fedWorld W1 s (.answered t (.page t R.ids R.total R.offset false))).effects =
+        [.readCandidates s.token f.entry J R.ids (some t)] := by
+      simp [fedWorld, hstep, State.afterPage, hrc, hW1s.2.2.1]
+    generalize hW2 : fedWorld W1 s (.answered t (.page t R.ids R.total R.offset false)) = W2
+      at hcv2 heff2 hreq2 hans2 run2 hreach2 hn2 hlt2
+    have hW2s : W2.stores = w.stores ∧ W2.chats = w.chats ∧ W2.spaces = w.spaces ∧ W2.inbox = [] ∧
+        W2.confirms = [] := by
+      rw [← hW2]; exact ⟨hW1s.2.2.2.2.2.2.1, hW1s.2.2.2.2.2.2.2.1, hW1s.2.2.2.2.2.2.2.2, rfl, hW1s.2.2.2.1⟩
+    have hrec2 : ({ W2 with effects := [] } : HistoryWorld).record? t = some R := by
+      rw [← hRt]; exact record_app (w := { W2 with effects := [] }) hans2 hA'
+    have hn3 := perform_single heff2
+    have hlt3 := drain_perform hcv2 heff2
+    rw [heff2] at hlt3
+    simp only [List.eraseIdx_cons_zero] at hlt3
+    rw [readCandidates_found hrec2] at hn3 hlt3
+    have hreach3 := HGood.step hreach2 hn3
+    -- the candidates are ghosts: stored, and not on the server
+    have hghost : safeShape R.entry = true → R.b = bounds R.entry.direction R.entry.count →
+        ∀ c ∈ candsOf ({ W2 with effects := [] } : HistoryWorld) R, c ∈ (w.store R.entry.key.peer).stored ∧
+          c ∉ w.serverIds R.entry.key.peer := fun hs hb c hcC => by
+      have := cand_ghost (HGood.all h).1 (R := R) (by rw [← hR]; rfl) (by rw [← hR]; rfl) (by rw [← hR]; rfl) hs hb
+        hW2s.2.1 hW2s.2.2.1 hcC
+      simpa [HistoryWorld.store, HistoryWorld.serverIds, HistoryWorld.chat?, hW2s.1, hW2s.2.1] using this
+    generalize hC : candsOf ({ W2 with effects := [] } : HistoryWorld) R = C at hn3 hlt3 hreach3 hghost
+    have hans3 : ({ ({ W2 with effects := [] } : HistoryWorld).setRecord { R with cands := some C } with
+        inbox := ({ W2 with effects := [] } : HistoryWorld).inbox ++ [.candidates s.token (C.filter (inRange J))] } :
+        HistoryWorld).answered = w.answered ++ [{ R with cands := some C }] :=
+      setRecord_app (w := { W2 with effects := [] }) hans2 hA' rfl
+    generalize hW3 : ({ ({ W2 with effects := [] } : HistoryWorld).setRecord { R with cands := some C } with
+        inbox := ({ W2 with effects := [] } : HistoryWorld).inbox ++ [.candidates s.token (C.filter (inRange J))] } :
+        HistoryWorld) = W3 at hn3 hlt3 hreach3 hans3
+    have hW3s : W3.core = some (s.replace f (.reading (some t) J k)) ∧
+        W3.inbox = [.candidates s.token (C.filter (inRange J))] ∧ W3.effects = [] ∧ W3.confirms = [] ∧
+        W3.requests = W2.requests ∧ W3.stores = w.stores ∧ W3.chats = w.chats := by
+      rw [← hW3]
+      exact ⟨hcv2, by simp [hW2s.2.2.2.1], rfl, hW2s.2.2.2.2, rfl, hW2s.1, hW2s.2.1⟩
+    have hf1 := fill?_replace m.facts.nodup hfm (run_lt m) (.reading (some t) J k)
+    obtain ⟨w', r', hq', hlt'⟩ := pipe_cands (w := w) (s := s) (t := t) (R := { R with cands := some C })
+      hreach3 hW3s.1 hW3s.2.1 hW3s.2.2.1 hW3s.2.2.2.1 hf1 rfl hans3 hRt (by rw [← hJ]; rfl) hRe.symm hA hag
+      (hrunR _ not_request_reading) (fun q hq => hreq2 q (by rw [← hW3s.2.2.2.2.1]; exact hq))
+      (fun hs hb c hc => by
+        have := hghost hs hb c (List.mem_filter.mp hc).1
+        simpa [HistoryWorld.store, HistoryWorld.serverIds, HistoryWorld.chat?, hW3s.2.2.2.2.2.1,
+          hW3s.2.2.2.2.2.2] using this)
+      (by rw [hRe]; simpa [HistoryWorld.chat?, hW3s.2.2.2.2.2.2] using hkn)
+    refine ⟨w', run2.trans (.step rfl hn3 (StepPays.ofEffect (by rw [heff2]; rfl) (fun _ _ h => by cases h)) r'),
+      hq', hlt'.trans (hlt3.trans (hlt2.trans hlt1))⟩
+
+/-- One move of the orderly drain: a stale want withdrawn, an effect performed, an input delivered, or a request's
+page carried through its commit; every commit pays. -/
+theorem hDrainO_step {w : HistoryWorld} (h : HGood w) {s : HState} (hc : w.core = some s) (hq : DrainOk w)
+    (hns : ¬ Settled w) : ∃ w', HPRun w w' ∧ DrainOk w' ∧ DrainLt w' w := by
+  have m := (HGood.hm h).on s hc
+  cases hf : w.wanted.find? (stale w) with
+  | some e =>
+    have hn : w.next .unwant = some (w.feed (.unwanted .view e)) := by
+      simp only [HistoryWorld.next]
+      have : (w.wanted.find? fun e => !(w.viewing.contains (e.key.peer, e.sp) && w.firstHole e.key.peer e.sp == some e)) =
+          some e := hf
+      rw [this]; rfl
+    refine ⟨_, .single' rfl hn (fun _ h => by cases h), ?_, drain_unwant hc m (List.mem_of_find?_eq_some hf)⟩
+    rw [feed_some _ _ hc]
+    exact drainOk_feed hc m hq rfl (fun y hy => hy)
+  | none =>
+    cases he : w.effects with
+    | cons e rest =>
+      have hn : w.next (.perform 0) = some ({ w with effects := w.effects.eraseIdx 0 }.performEffect e) := by
+        simp [HistoryWorld.next, he]
+      have hpe := hq.1.2.1 e (by rw [he]; exact List.mem_cons_self)
+      refine ⟨_, .single rfl hn (StepPays.ofEffect (by rw [he]; rfl) (fun t plan h => by subst h; simp [pipeEff] at hpe)),
+        drainOk_perform hq he, drain_perform hc he⟩
+    | nil =>
+    cases hi : w.inbox with
+    | cons x rest =>
+      have hn : w.next (.deliver 0) = some ({ w with inbox := rest }.feed x) := by
+        simp only [HistoryWorld.next, hc, Option.isSome_some, ite_true, hi, List.getElem?_cons_zero, Option.map_some,
+          List.eraseIdx_cons_zero]
+      refine ⟨_, .single' rfl hn (fun _ h => by cases h), ?_, drain_deliver0 hc m hi⟩
+      rw [feed_some _ x (by exact hc)]
+      exact drainOk_feed hc m hq (hq.1.2.2 x (by rw [hi]; exact List.mem_cons_self))
+        (fun y hy => by rw [hi]; exact List.mem_cons_of_mem _ hy)
+    | nil =>
+    cases hr : w.requests with
+    | cons q rest => exact pipe_answer h hc hq he hi hr
+    | nil => exact absurd ⟨he, hr, hq.1.1, hi, hf⟩ hns
 
 /-! ### The theorem -/
 
@@ -3917,43 +5449,235 @@ theorem HQRun.core {w w' : HistoryWorld} (r : HQRun w w') (h : w.core.isSome = t
   | refl => exact h
   | step _ hn _ ih => exact ih (next_core hn h)
 
-theorem synced_or_hole (w : HistoryWorld) :
-    HistorySynced.b w = true ∨ ∃ v ∈ w.viewing, (w.store v.1).holesIn v.2 ≠ [] := by
-  unfold HistorySynced.b
-  by_cases h : ∀ v ∈ w.viewing, (w.store v.1).holesIn v.2 = []
-  · left; simp only [List.all_eq_true, List.isEmpty_iff]; exact h
-  · right
-    exact Classical.byContradiction fun hn => h fun v hv => Classical.byContradiction fun hne => hn ⟨v, hv, hne⟩
+theorem HPRun.core {w w' : HistoryWorld} (r : HPRun w w') (h : w.core.isSome = true) : w'.core.isSome = true :=
+  r.toQ.core h
 
-theorem synced_aux (M : Nat × Nat × Nat × Nat × Nat) : ∀ (w : HistoryWorld), mu w = M → HReachable w →
-    w.core.isSome = true → ∃ w', HQRun w w' ∧ HistorySynced.b w' = true := by
+/-- The orderly drain: from a reachable world with the drain's facts whose core runs, quiescent steps that pay reach a
+settled one. -/
+theorem hDrainO : ∀ (a : Nat) (w : HistoryWorld), tfCount w < a → ∀ (b : Nat), drainW w < b → HGood w →
+    w.core.isSome = true → DrainOk w → ∃ w', HPRun w w' ∧ Settled w' ∧ w'.core.isSome = true
+  | 0, _, ha, _, _, _, _, _ => absurd ha (Nat.not_lt_zero _)
+  | a + 1, w, ha, 0, hb, _, _, _ => absurd hb (Nat.not_lt_zero _)
+  | a + 1, w, ha, b + 1, hb, h, hc, hq => by
+    by_cases hs : Settled w
+    · exact ⟨w, .refl w, hs, hc⟩
+    · obtain ⟨s, hcs⟩ := Option.isSome_iff_exists.mp hc
+      obtain ⟨w', r, hq', hlt⟩ := hDrainO_step h hcs hq hs
+      have h' := r.good h
+      have hc' := r.core hc
+      rcases hlt with hlt | ⟨hle, hlt⟩
+      · obtain ⟨w'', r', hs'', hc''⟩ := hDrainO a w' (by omega) (drainW w' + 1) (by omega) h' hc' hq'
+        exact ⟨w'', r.trans r', hs'', hc''⟩
+      · obtain ⟨w'', r', hs'', hc''⟩ := hDrainO (a + 1) w' (by omega) b (by omega) h' hc' hq'
+        exact ⟨w'', r.trans r', hs'', hc''⟩
+
+/-- Every viewed space of a known chat without holes: a chat the world does not know (a left channel's, phase C4f) is
+excused; on a reachable world every viewed space's chat is known (`knownViews_always`), so it is `HistorySynced.b`. -/
+def HistorySynced.bK (w : HistoryWorld) : Bool :=
+  w.viewing.all fun v => (w.chat? v.1).isNone || ((w.store v.1).holesIn v.2).isEmpty
+
+theorem synced_or_hole (w : HistoryWorld) :
+    HistorySynced.bK w = true ∨ ∃ v ∈ w.viewing, (w.chat? v.1).isSome = true ∧ (w.store v.1).holesIn v.2 ≠ [] := by
+  unfold HistorySynced.bK
+  by_cases h : ∀ v ∈ w.viewing, (w.chat? v.1).isSome = true → (w.store v.1).holesIn v.2 = []
+  · left
+    simp only [List.all_eq_true, Bool.or_eq_true, List.isEmpty_iff]
+    intro v hv
+    cases hk : (w.chat? v.1).isSome
+    · left; cases h' : w.chat? v.1 <;> simp_all
+    · right; exact h v hv hk
+  · right
+    exact Classical.byContradiction fun hn => h fun v hv hk => Classical.byContradiction fun hne => hn ⟨v, hv, hk, hne⟩
+
+/-- From a settled world: the first hole's fill lowers the measure, and the orderly drain after it does not raise it. -/
+theorem synced_settled (M : M6) : ∀ (w : HistoryWorld), mu w = M → HGood w → Settled w →
+    w.core.isSome = true → ∃ w', HQRun w w' ∧ HistorySynced.bK w' = true := by
   induction M using WellFounded.induction mlt_wf with
   | _ M ih =>
-    intro w hm h hc
-    obtain ⟨w1, r1, hset, hc1⟩ := hDrain (tfCount w + 1) w (Nat.lt_succ_self _) (drainW w + 1) (Nat.lt_succ_self _) h hc
-    have h1 := r1.reachable h
-    have hm1 := r1.measure h
-    rcases synced_or_hole w1 with hs | ⟨⟨p, sp⟩, hp, hne⟩
-    · exact ⟨w1, r1, hs⟩
+    intro w1 hm h1 hset hc1
+    rcases synced_or_hole w1 with hs | ⟨⟨p, sp⟩, hp, hpk, hne⟩
+    · exact ⟨w1, .refl w1, hs⟩
     · obtain ⟨s1, hcs1⟩ := Option.isSome_iff_exists.mp hc1
-      have m := (hmInv_always h1).on s1 hcs1
+      have m := (HGood.hm h1).on s1 hcs1
       obtain ⟨hs0, hhole, hfh⟩ := firstHole_spec hne
       have P : Pre w1 w1 s1 := ⟨h1, hcs1, hset.1, hset.2.1, hset.2.2.1, hset.2.2.2.1, settled_running m hset,
         Same.refl w1⟩
       obtain ⟨w2, r2, St⟩ := phase1 P hp hfh
-      obtain ⟨w3, r3, hlt⟩ := phase2 St hp hhole rfl
-      have r := r1.trans (r2.trans r3)
-      have hlt' : MLt (mu w3) M := by
+      obtain ⟨w3, r3, hlt, hq3⟩ := phase2 St hp hpk hhole rfl
+      have r := r2.trans r3
+      have h3 := r.good h1
+      obtain ⟨w4, r4, hset4, hc4⟩ := hDrainO (tfCount w3 + 1) w3 (Nat.lt_succ_self _) (drainW w3 + 1)
+        (Nat.lt_succ_self _) h3 (r.core hc1) hq3
+      have hlt' : MLt (mu w4) M := by
         rw [← hm]
-        exact (hlt.trans_le (r2.measure h1).1).trans_le hm1.1
-      obtain ⟨w4, r4, hs4⟩ := ih (mu w3) hlt' w3 rfl (r.reachable h) (r.core hc)
-      exact ⟨w4, r.trans r4, hs4⟩
+        exact (r4.measure h3).1.trans_lt (hlt.trans_le (r2.measure h1).1)
+      obtain ⟨w5, r5, hs5⟩ := ih (mu w4) hlt' w4 rfl (r4.good h3) hset4 hc4
+      exact ⟨w5, (r.trans r4).toQ.trans r5, hs5⟩
 
-/-- History's liveness (M5 Task 4, plan decision 6; per space, Task 3): from every reachable world whose core runs,
+/-- History's liveness (M5 Task 4, plan decision 6; per space, Task 3): from every good world whose core runs,
 quiescent steps (performs, answers, confirmation answers, deliveries, owed deliveries, timers, the host's wants and
-withdrawn links) reach one where every viewed space of a chat has no hole. A gap, a failure, a deletion or a new message is not needed for it, and no view changes. -/
+withdrawn links, refusals of a chat the world does not know) reach one where every viewed space of a known chat has no
+hole; a chat the world does not know (a left channel's, phase C4f) is excused. A gap, a failure, a deletion or a new
+message is not needed for it, and no view changes. -/
+theorem history_synced_good {w : HistoryWorld} (h : HGood w) (hc : w.core.isSome = true) :
+    ∃ w', HQRun w w' ∧ HistorySynced.bK w' = true := by
+  obtain ⟨w1, r1, hset, hc1⟩ := hDrain (tfCount w + 1) w (Nat.lt_succ_self _) (drainW w + 1) (Nat.lt_succ_self _) h hc
+  obtain ⟨w', r', hs⟩ := synced_settled (mu w1) w1 rfl (r1.good h) hset hc1
+  exact ⟨w', r1.trans r', hs⟩
+
+/-! ### Every viewed space's chat is known on a reachable world -/
+
+/-- Every viewed space's chat is one the world knows (phase C4f: a view opens only on a known chat, and no move forgets
+one). -/
+def KnownViews (w : HistoryWorld) : Prop := ∀ v ∈ w.viewing, (w.chat? v.1).isSome = true
+
+theorem KnownViews.of {w w' : HistoryWorld} (hv : KnownViews w) (hp : w'.chats.map (·.peer) = w.chats.map (·.peer))
+    (hvw : w'.viewing = w.viewing) : KnownViews w' := fun v h => by
+  rw [chat?_isSome, hp, ← chat?_isSome]; exact hv v (hvw ▸ h)
+
+theorem KnownViews.same {w w' : HistoryWorld} (hv : KnownViews w) (h : Same w w') : KnownViews w' :=
+  hv.of (by rw [h.chats]) h.viewing
+
+theorem peers_map {l : List HChat} {g : HChat → HChat} (hg : ∀ d, (g d).peer = d.peer) :
+    (l.map g).map (·.peer) = l.map (·.peer) := by
+  simp only [List.map_map]; congr 1; funext d; exact hg d
+
+theorem peers_ite (l : List HChat) (peer : Nat) (f : HChat → HChat) (hf : ∀ d, (f d).peer = d.peer) :
+    (l.map fun d => if (d.peer == peer) = true then f d else d).map (·.peer) = l.map (·.peer) :=
+  peers_map fun d => by split; exact hf d; rfl
+
+theorem perform_chats_viewing (w : HistoryWorld) (e : History.Effect Token) :
+    (w.performEffect e).chats = w.chats ∧ (w.performEffect e).viewing = w.viewing := by
+  cases e with
+  | commit t plan =>
+    obtain ⟨_, _, _, _, heq⟩ := commit_shape w t plan
+    simp only [HistoryWorld.performEffect]; rw [heq]; exact ⟨rfl, rfl⟩
+  | readCandidates => simp only [HistoryWorld.performEffect]; split <;> exact ⟨rfl, rfl⟩
+  | confirm => simp only [HistoryWorld.performEffect]; split <;> exact ⟨rfl, rfl⟩
+  | send => exact ⟨rfl, rfl⟩
+  | startTimer => exact ⟨rfl, rfl⟩
+  | cancel => exact ⟨rfl, rfl⟩
+
+theorem knownViews_next {w w' : HistoryWorld} (ih : KnownViews w) {c : HChoice} (hs : w.next c = some w') :
+    KnownViews w' := by
+  cases c with
+  | viewOn peer sp =>
+    simp only [HistoryWorld.next] at hs
+    split at hs
+    · cases hs
+    · rename_i hc
+      cases hs
+      simp only [Bool.or_eq_true, not_or] at hc
+      intro v hv
+      rcases List.mem_cons.mp hv with rfl | hv
+      · show (w.chat? peer).isSome = true
+        cases h' : w.chat? peer <;> simp_all
+      · exact ih v hv
+  | viewOff peer sp =>
+    simp only [HistoryWorld.next] at hs
+    split at hs
+    · cases hs; exact fun v hv => ih v (List.mem_filter.mp hv).1
+    · cases hs
+  | perform i =>
+    simp only [HistoryWorld.next, Option.map_eq_some_iff] at hs
+    obtain ⟨e, _, rfl⟩ := hs
+    obtain ⟨h1, h2⟩ := perform_chats_viewing { w with effects := w.effects.eraseIdx i } e
+    exact ih.of (by rw [h1]) h2
+  | answer i | fail i | refuse i | confirmFail i | refuseConfirm i | fire i =>
+    simp only [HistoryWorld.next, Option.map_eq_some_iff] at hs
+    obtain ⟨_, _, rfl⟩ := hs; exact ih.of rfl rfl
+  | confirmAnswer i =>
+    simp only [HistoryWorld.next, Option.map_eq_some_iff] at hs
+    obtain ⟨⟨token, content, peer, batch⟩, _, rfl⟩ := hs
+    cases content.bind w.record? <;> exact ih.of rfl rfl
+  | deliver i =>
+    simp only [HistoryWorld.next] at hs
+    split at hs
+    · simp only [Option.map_eq_some_iff] at hs
+      obtain ⟨x, _, rfl⟩ := hs
+      exact (ih.of rfl rfl : KnownViews { w with inbox := w.inbox.eraseIdx i }).same (feed_same _ x)
+    · cases hs
+  | want peer sp | validate peer sp =>
+    simp only [HistoryWorld.next] at hs
+    split at hs
+    · simp only [Option.bind_eq_some_iff] at hs
+      obtain ⟨e, _, hs⟩ := hs
+      split at hs
+      · cases hs
+      · cases hs; exact ih.same (feed_same _ _)
+    · cases hs
+  | unwant | unvalidate | unlink =>
+    simp only [HistoryWorld.next, Option.map_eq_some_iff] at hs
+    obtain ⟨_, _, rfl⟩ := hs; exact ih.same (feed_same _ _)
+  | link peer sp id =>
+    simp only [HistoryWorld.next] at hs
+    split at hs
+    · split at hs
+      · cases hs
+      · cases hs; exact ih.same (feed_same _ _)
+    · cases hs
+  | newMessage peer | newMessages peer more | missed peer | sentInPlace peer =>
+    simp only [HistoryWorld.next, Option.bind_eq_some_iff] at hs
+    obtain ⟨c, _, hs⟩ := hs
+    repeat' split at hs
+    all_goals first | (cases hs; done) | (cases hs; exact ih.of (peers_ite _ _ _ fun _ => rfl) rfl)
+  | delete peer id =>
+    simp only [HistoryWorld.next] at hs
+    split at hs
+    · cases hs; exact ih.of (peers_ite _ _ _ fun _ => rfl) rfl
+    · cases hs
+  | gap peer lo hi' drop | tooLong peer drop =>
+    simp only [HistoryWorld.next, Option.bind_eq_some_iff] at hs
+    obtain ⟨c, _, hs⟩ := hs
+    repeat' split at hs
+    all_goals first | (cases hs; done) | (cases hs; exact ih.of (peers_ite _ _ _ fun _ => rfl) rfl)
+  | resetPast peer top | resetPastNoTop peer | channelReset peer how =>
+    simp only [HistoryWorld.next, Option.bind_eq_some_iff] at hs
+    obtain ⟨c, _, hs⟩ := hs
+    split at hs
+    · cases hs; exact ih.of rfl rfl
+    · cases hs
+  | deliverOwed peer more =>
+    simp only [HistoryWorld.next, Option.bind_eq_some_iff] at hs
+    obtain ⟨c, _, hs⟩ := hs
+    split at hs
+    · cases hs
+    · cases hs; exact ih.of rfl rfl
+  | dialogTop peer ns =>
+    simp only [HistoryWorld.next, Option.bind_eq_some_iff, Option.map_eq_some_iff] at hs
+    obtain ⟨c, _, top, _, rfl⟩ := hs
+    exact ih.of rfl rfl
+  | foreignWrite peer id | seed peer sp | retag peer id e | clearedTo peer top | clear peer th | historyStart peer th id =>
+    simp only [HistoryWorld.next] at hs
+    split at hs
+    all_goals first | (cases hs; done) | (cases hs; exact ih.of rfl rfl)
+
+theorem knownViews_always {w : HistoryWorld} (h : HReachable w) : KnownViews w := by
+  induction h with
+  | initial => intro v hv; cases hv
+  | step _ hs ih => exact knownViews_next ih hs
+  | kill _ ih => exact ih.of rfl rfl
+  | launch _ _ ih => exact ih.of rfl rfl
+
+theorem HQRun.knownViews {w w' : HistoryWorld} (r : HQRun w w') (h : KnownViews w) : KnownViews w' := by
+  induction r with
+  | refl => exact h
+  | step _ hn _ ih => exact ih (knownViews_next h hn)
+
+theorem synced_of_bK {w : HistoryWorld} (hv : KnownViews w) (h : HistorySynced.bK w = true) :
+    HistorySynced.b w = true := by
+  unfold HistorySynced.bK at h; unfold HistorySynced.b
+  simp only [List.all_eq_true, Bool.or_eq_true] at h ⊢
+  intro v hv'
+  rcases h v hv' with h1 | h1
+  · have := hv v hv'; cases h' : w.chat? v.1 <;> simp_all
+  · exact h1
+
+/-- History's liveness from every reachable world whose core runs (`history_synced_good` over `hGood_always`: a
+reachable world's viewed spaces are all of chats it knows). -/
 theorem history_synced_reachable {w : HistoryWorld} (h : HReachable w) (hc : w.core.isSome = true) :
-    ∃ w', HQRun w w' ∧ HistorySynced.b w' = true :=
-  synced_aux (mu w) w rfl h hc
+    ∃ w', HQRun w w' ∧ HistorySynced.b w' = true := by
+  obtain ⟨w', r, hs⟩ := history_synced_good (hGood_always h) hc
+  exact ⟨w', r, synced_of_bK (r.knownViews (knownViews_always h)) hs⟩
 
 end Model

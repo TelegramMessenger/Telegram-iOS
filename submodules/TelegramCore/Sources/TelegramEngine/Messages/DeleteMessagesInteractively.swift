@@ -218,28 +218,28 @@ func _internal_clearHistoryInteractively(postbox: Postbox, peerId: PeerId, threa
         if peerId.namespace == Namespaces.Peer.CloudUser || peerId.namespace == Namespaces.Peer.CloudGroup || peerId.namespace == Namespaces.Peer.CloudChannel {
             cloudChatAddClearHistoryOperation(transaction: transaction, peerId: peerId, threadId: threadId, explicitTopMessageId: nil, minTimestamp: nil, maxTimestamp: nil, type: CloudChatClearHistoryType(type))
             if type == .scheduledMessages {
-                _internal_clearHistory(transaction: transaction, mediaBox: postbox.mediaBox, peerId: peerId, threadId: threadId, namespaces: .just(Namespaces.Message.allScheduled))
+                _internal_clearHistory(transaction: transaction, mediaBox: postbox.mediaBox, peerId: peerId, threadId: threadId, namespaces: .just(Namespaces.Message.allScheduled), claim: .none)
             } else {
                 var topIndex: MessageIndex?
                 if let topMessageId = transaction.getTopPeerMessageId(peerId: peerId, namespace: Namespaces.Message.Cloud), let topMessage = transaction.getMessage(topMessageId) {
                     topIndex = topMessage.index
                 }
             
-                _internal_clearHistory(transaction: transaction, mediaBox: postbox.mediaBox, peerId: peerId, threadId: threadId, namespaces: .not(Namespaces.Message.allNonRegular))
+                // The whole chat's clear claims its history up to its top under the `deleteHistory` law (P3 of the C4a.2
+                // plan): `clearHistoryToTop` records the cleared range as recently deleted (the owner's ruling on M6b's
+                // P2: a fill in flight brings nothing back under the cleared top) and raises the anchor to the top, so
+                // the cleared placeholder stored there, or the chat's next store above it, holes nothing below over the
+                // cleared history. A thread's clear claims nothing: it holes what it deletes.
+                let claim: HistoryClearClaim
                 if threadId == nil, let topIndex = topIndex, topIndex.id.id >= 1 {
-                    // The whole cleared range is recorded as recently deleted, as `removeMessagesInRange` records one
-                    // (the owner's ruling on M6b's P2): the clear removes only what is stored, and a fill in flight
-                    // can bring older messages never stored here, which must not be written under the cleared top.
-                    // Nothing is left in the range to remove.
-                    transaction.deleteMessagesInRange(peerId: peerId, namespace: Namespaces.Message.Cloud, minId: 1, maxId: topIndex.id.id, forEachMedia: nil)
-                    // Nothing up to the cleared top is missing now: the anchor rises to it, so the cleared placeholder
-                    // stored there, or the chat's next store above it, holes nothing below over the cleared history (an
-                    // anchor below the account's own message, renamed in place, did).
-                    raiseHistoryAnchor(transaction: transaction, peerId: peerId, to: topIndex.id.id)
+                    claim = .toTop(topIndex.id.id)
+                } else {
+                    claim = .none
                 }
+                _internal_clearHistory(transaction: transaction, mediaBox: postbox.mediaBox, peerId: peerId, threadId: threadId, namespaces: .not(Namespaces.Message.allNonRegular), claim: claim)
                 if let cachedData = transaction.getPeerCachedData(peerId: peerId) as? CachedChannelData, let migrationReference = cachedData.migrationReference {
                     cloudChatAddClearHistoryOperation(transaction: transaction, peerId: migrationReference.maxMessageId.peerId, threadId: threadId, explicitTopMessageId: MessageId(peerId: migrationReference.maxMessageId.peerId, namespace: migrationReference.maxMessageId.namespace, id: migrationReference.maxMessageId.id + 1), minTimestamp: nil, maxTimestamp: nil, type: CloudChatClearHistoryType(type))
-                    _internal_clearHistory(transaction: transaction, mediaBox: postbox.mediaBox, peerId: migrationReference.maxMessageId.peerId, threadId: threadId, namespaces: .all)
+                    _internal_clearHistory(transaction: transaction, mediaBox: postbox.mediaBox, peerId: migrationReference.maxMessageId.peerId, threadId: threadId, namespaces: .all, claim: .none)
                 }
                 if let topIndex = topIndex {
                     if peerId.namespace == Namespaces.Peer.CloudUser {
@@ -261,7 +261,7 @@ func _internal_clearHistoryInteractively(postbox: Postbox, peerId: PeerId, threa
                 }
             }
         } else if peerId.namespace == Namespaces.Peer.SecretChat {
-            _internal_clearHistory(transaction: transaction, mediaBox: postbox.mediaBox, peerId: peerId, threadId: nil, namespaces: .all)
+            _internal_clearHistory(transaction: transaction, mediaBox: postbox.mediaBox, peerId: peerId, threadId: nil, namespaces: .all, claim: .none)
             
             if let state = transaction.getPeerChatState(peerId) as? SecretChatState {
                 var layer: SecretChatLayer?

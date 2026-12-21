@@ -5,7 +5,7 @@ set -euo pipefail
 readonly root="${0:A:h:h}"
 cd "$root"
 
-readonly pinned_udid="FA6F7462-AA97-42FE-9E57-8DA0593CE756"
+readonly pinned_udid="00000000-0000-4000-8000-000000000011"
 udid=""
 output=""
 lock_owned=0
@@ -36,7 +36,7 @@ while (( $# > 0 )); do
 done
 
 [[ "$udid" == "$pinned_udid" ]] || {
-  print -u2 -- "Refusing non-K3 simulator: $udid"
+  print -u2 -- "Refusing unconfigured simulator: $udid"
   exit 64
 }
 [[ -n "$output" ]] || { usage; exit 64; }
@@ -102,7 +102,7 @@ def summarize(root, logical_rows, expected_comparisons):
     summary = {
         "schema": 1,
         "runtime": {"osVersion": "26.5", "osBuild": "23F73"},
-        "udid": "FA6F7462-AA97-42FE-9E57-8DA0593CE756",
+        "udid": "00000000-0000-4000-8000-000000000011",
         "logicalRows": logical_rows,
         "repetitions": 2,
         "orders": ["stock-custom", "custom-stock"],

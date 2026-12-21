@@ -16,7 +16,7 @@ import ChatInputTextNode
 /// block quote or a code block unwraps the container to plain paragraph(s) (first pass, and
 /// re-checked for code here), so the pull quote is also the odd one out. Legacy has no pull quotes.
 ///
-/// **How it was seen.** K1, engine, 2026-09-22, twice: `two-paragraphs` → select a word in the
+/// **How it was seen.** Simulator A, engine, 2026-09-22, twice: `two-paragraphs` → select a word in the
 /// second paragraph → Format ▸ Pull Quote (the command leaves the caret at 17, the quote's start) →
 /// keyboard Backspace. Screenshot shows "First paragraph.*Second paragraph.*" with the second half
 /// italic. (At the very start of the document the same Backspace does nothing at all.)

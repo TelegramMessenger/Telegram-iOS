@@ -19,6 +19,7 @@ final class MediaBoxContentTests: XCTestCase {
         self.encryptsNewMediaByDefault = MediaBox.encryptsNewMediaByDefault
         self.basePath = NSTemporaryDirectory() + "MediaBoxContentTests-" + UUID().uuidString
         try? FileManager.default.createDirectory(atPath: self.basePath, withIntermediateDirectories: true)
+        MediaBox.migrationEnvironment.ignoresUnreadableScanWatermark = { false }
     }
 
     override func tearDown() {
@@ -36,6 +37,7 @@ final class MediaBoxContentTests: XCTestCase {
         }
         self.mediaBoxes = []
         MediaBox.encryptsNewMediaByDefault = self.encryptsNewMediaByDefault
+        MediaBox.migrationEnvironment = MediaBoxEncryptionMigrationEnvironment()
         let _ = try? FileManager.default.removeItem(atPath: self.basePath)
         super.tearDown()
     }
@@ -598,6 +600,306 @@ final class MediaBoxContentTests: XCTestCase {
         XCTAssertEqual(MediaBoxContent.read(path: directory + "/new.png"), Data(repeating: 2, count: 900))
         XCTAssertEqual(MediaBoxContent.read(path: directory + "/plain.png"), Data(repeating: 3, count: 900))
         XCTAssertEqual(MediaBoxContent.removeUnreadableFiles(inDirectory: directory), 0)
+    }
+
+    private func sealWithPreviousKey(_ directory: String, names: [String]) -> String {
+        let sealed = self.basePath + "/sealed-" + UUID().uuidString
+        try? FileManager.default.createDirectory(atPath: sealed, withIntermediateDirectories: true)
+        let previous = self.makeMediaBox(name: "previous-" + UUID().uuidString, key: MediaBoxContentTests.key(3, 4), encryptWrites: true)
+        previous.protect(directory: sealed)
+        for name in names {
+            XCTAssertTrue(MediaBoxContent.write(Data(repeating: 1, count: 900), to: sealed + "/" + name))
+            XCTAssertTrue(self.hasHeader(sealed + "/" + name))
+        }
+        self.mediaBoxes.removeAll(where: { $0 === previous })
+        return sealed
+    }
+
+    private func plant(_ name: String, from sealed: String, into directory: String) {
+        XCTAssertTrue(FileManager.default.createFile(atPath: directory + "/" + name, contents: FileManager.default.contents(atPath: sealed + "/" + name)))
+    }
+
+    private func shiftClock(by seconds: Int64) {
+        MediaBox.migrationEnvironment.clock = {
+            return (Int64(bitPattern: clock_gettime_nsec_np(CLOCK_REALTIME)) + seconds * 1_000_000_000, Int64(bitPattern: clock_gettime_nsec_np(CLOCK_MONOTONIC)))
+        }
+    }
+
+    func testUnreadableScanSkipsFilesUnchangedSinceItsLastCompleteScan() throws {
+        let directory = self.basePath + "/lottie"
+        try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+        let sealed = self.sealWithPreviousKey(directory, names: ["a", "b", "c"])
+        self.plant("a", from: sealed, into: directory)
+        let current = self.makeMediaBox(name: "current", key: MediaBoxContentTests.key(8, 9), encryptWrites: true)
+        current.protect(directory: directory)
+        XCTAssertTrue(MediaBoxContent.write(Data(repeating: 2, count: 900), to: directory + "/new"))
+        let markerPath = directory + "/" + MediaBoxEncryption.unreadableScanMarkerName
+
+        self.shiftClock(by: 100)
+        XCTAssertEqual(MediaBoxContent.removeUnreadableFiles(inDirectory: directory), 1)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory + "/a"))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: markerPath))
+        XCTAssertFalse((try FileManager.default.contentsOfDirectory(atPath: directory)).contains(where: { $0.hasSuffix(".mbtmp") }))
+
+        self.plant("b", from: sealed, into: directory)
+        XCTAssertEqual(MediaBoxContent.removeUnreadableFiles(inDirectory: directory), 0)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: directory + "/b"))
+        XCTAssertEqual(MediaBoxContent.read(path: directory + "/new"), Data(repeating: 2, count: 900))
+
+        self.shiftClock(by: 0)
+        XCTAssertEqual(MediaBoxContent.removeUnreadableFiles(inDirectory: directory), 1)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory + "/b"))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: markerPath))
+        self.plant("c", from: sealed, into: directory)
+        XCTAssertEqual(MediaBoxContent.removeUnreadableFiles(inDirectory: directory), 1)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory + "/c"))
+        XCTAssertEqual(MediaBoxContent.read(path: directory + "/new"), Data(repeating: 2, count: 900))
+    }
+
+    func testUnreadableScanMarkerIsIgnoredForAnotherKeyOrAForgedMarker() throws {
+        let directory = self.basePath + "/lottie"
+        try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+        let sealed = self.sealWithPreviousKey(directory, names: ["a", "b"])
+        let markerPath = directory + "/" + MediaBoxEncryption.unreadableScanMarkerName
+        var current: MediaBox? = self.makeMediaBox(name: "current", key: MediaBoxContentTests.key(8, 9), encryptWrites: true)
+        current!.protect(directory: directory)
+        self.shiftClock(by: 100)
+        XCTAssertEqual(MediaBoxContent.removeUnreadableFiles(inDirectory: directory), 0)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: markerPath))
+        XCTAssertTrue(MediaBoxContent.write(Data(repeating: 2, count: 900), to: directory + "/new"))
+        self.plant("a", from: sealed, into: directory)
+        XCTAssertEqual(MediaBoxContent.removeUnreadableFiles(inDirectory: directory), 0)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: directory + "/a"))
+
+        var marker = try XCTUnwrap(FileManager.default.contents(atPath: markerPath))
+        marker[20] ^= 0x01
+        XCTAssertTrue(FileManager.default.createFile(atPath: markerPath, contents: marker))
+        XCTAssertEqual(MediaBoxContent.removeUnreadableFiles(inDirectory: directory), 1)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory + "/a"))
+
+        self.plant("b", from: sealed, into: directory)
+        XCTAssertEqual(MediaBoxContent.removeUnreadableFiles(inDirectory: directory), 0)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: directory + "/b"))
+        self.mediaBoxes.removeAll(where: { $0 === current })
+        current = nil
+        let rotated = self.makeMediaBox(name: "rotated", key: MediaBoxContentTests.key(10, 11), encryptWrites: true)
+        rotated.protect(directory: directory)
+        XCTAssertEqual(MediaBoxContent.removeUnreadableFiles(inDirectory: directory), 2)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory + "/b"))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory + "/new"))
+    }
+
+    func testUnreadableScanKeepsNoWatermarkWithoutAProvenCompletePass() throws {
+        let directory = self.basePath + "/lottie"
+        try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+        let sealed = self.sealWithPreviousKey(directory, names: ["a", "b"])
+        let markerPath = directory + "/" + MediaBoxEncryption.unreadableScanMarkerName
+        let current = self.makeMediaBox(name: "current", key: MediaBoxContentTests.key(8, 9), encryptWrites: true)
+        current.protect(directory: directory)
+        self.shiftClock(by: 100)
+        XCTAssertEqual(MediaBoxContent.removeUnreadableFiles(inDirectory: directory), 0)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: markerPath))
+
+        MediaBox.migrationEnvironment.renameUpdatesChangeTime = { _ in false }
+        self.plant("a", from: sealed, into: directory)
+        XCTAssertEqual(MediaBoxContent.removeUnreadableFiles(inDirectory: directory), 1)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: markerPath))
+        MediaBox.migrationEnvironment.renameUpdatesChangeTime = { MediaBox.renameUpdatesChangeTime(directory: $0) }
+
+        MediaBox.migrationEnvironment.isLocalVolume = { _ in false }
+        XCTAssertEqual(MediaBoxContent.removeUnreadableFiles(inDirectory: directory), 0)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: markerPath))
+        MediaBox.migrationEnvironment.isLocalVolume = { MediaBox.isLocalVolume($0) }
+
+        MediaBox.migrationEnvironment.readDirectoryEntry = { handle in
+            let entry = readdir(handle)
+            if entry == nil {
+                errno = EIO
+            }
+            return entry
+        }
+        XCTAssertEqual(MediaBoxContent.removeUnreadableFiles(inDirectory: directory), 0)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: markerPath))
+        MediaBox.migrationEnvironment.readDirectoryEntry = { readdir($0) }
+
+        MediaBox.migrationEnvironment.maxClockDrift = -1
+        XCTAssertEqual(MediaBoxContent.removeUnreadableFiles(inDirectory: directory), 0)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: markerPath))
+        MediaBox.migrationEnvironment.maxClockDrift = 1_000_000_000
+
+        XCTAssertEqual(MediaBoxContent.removeUnreadableFiles(inDirectory: directory), 0)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: markerPath))
+        self.plant("b", from: sealed, into: directory)
+        XCTAssertEqual(MediaBoxContent.removeUnreadableFiles(inDirectory: directory), 0)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: directory + "/b"))
+        self.shiftClock(by: 0)
+        XCTAssertEqual(MediaBoxContent.removeUnreadableFiles(inDirectory: directory), 1)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory + "/b"))
+    }
+
+    private func sealed(with key: MediaBoxEncryptionKey, names: [String]) -> String {
+        let sealed = self.basePath + "/sealed-" + UUID().uuidString
+        try? FileManager.default.createDirectory(atPath: sealed, withIntermediateDirectories: true)
+        let box = self.makeMediaBox(name: "sealer-" + UUID().uuidString, key: key, encryptWrites: true)
+        box.protect(directory: sealed)
+        for name in names {
+            XCTAssertTrue(MediaBoxContent.write(Data(repeating: 1, count: 900), to: sealed + "/" + name))
+        }
+        self.mediaBoxes.removeAll(where: { $0 === box })
+        return sealed
+    }
+
+    private func changeTime(_ path: String) -> Int {
+        var info = stat()
+        XCTAssertEqual(lstat(path, &info), 0)
+        return Int(info.st_ctimespec.tv_sec)
+    }
+
+    private func scanWatermark(_ directory: String, key: MediaBoxEncryptionKey) -> Int64? {
+        guard let data = FileManager.default.contents(atPath: directory + "/" + MediaBoxEncryption.unreadableScanMarkerName) else {
+            return nil
+        }
+        return MediaBoxFileCipher(key: key).unreadableScanWatermark(marker: data)
+    }
+
+    func testUnreadableScanHoldsBackItsWatermarkForAFileItCannotOpen() throws {
+        let directory = self.basePath + "/lottie"
+        try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+        let sealed = self.sealed(with: MediaBoxContentTests.key(3, 4), names: ["x", "b"])
+        self.plant("x", from: sealed, into: directory)
+        XCTAssertEqual(chmod(directory + "/x", 0), 0)
+        self.addTeardownBlock {
+            _ = chmod(directory + "/x", 0o600)
+        }
+        let current = MediaBoxContentTests.key(8, 9)
+        let box = self.makeMediaBox(name: "current", key: current, encryptWrites: true)
+        box.protect(directory: directory)
+        self.shiftClock(by: 100)
+        XCTAssertEqual(MediaBoxContent.removeUnreadableFiles(inDirectory: directory), 0)
+        XCTAssertEqual(self.scanWatermark(directory, key: current), Int64(self.changeTime(directory + "/x")))
+        self.plant("b", from: sealed, into: directory)
+        XCTAssertEqual(MediaBoxContent.removeUnreadableFiles(inDirectory: directory), 1)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory + "/b"))
+    }
+
+    func testUnreadableScanHoldsBackItsWatermarkForAFileItCannotRemove() throws {
+        let directory = self.basePath + "/lottie"
+        try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+        let sealed = self.sealed(with: MediaBoxContentTests.key(3, 4), names: ["x", "b"])
+        self.plant("x", from: sealed, into: directory)
+        XCTAssertEqual(chflags(directory + "/x", UInt32(UF_IMMUTABLE)), 0)
+        self.addTeardownBlock {
+            _ = chflags(directory + "/x", 0)
+        }
+        let current = MediaBoxContentTests.key(8, 9)
+        let box = self.makeMediaBox(name: "current", key: current, encryptWrites: true)
+        box.protect(directory: directory)
+        self.shiftClock(by: 100)
+        XCTAssertEqual(MediaBoxContent.removeUnreadableFiles(inDirectory: directory), 0)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: directory + "/x"))
+        XCTAssertEqual(self.scanWatermark(directory, key: current), Int64(self.changeTime(directory + "/x")))
+        self.plant("b", from: sealed, into: directory)
+        XCTAssertEqual(MediaBoxContent.removeUnreadableFiles(inDirectory: directory), 1)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory + "/b"))
+    }
+
+    func testUnreadableScanHoldsBackItsWatermarkWhenAHeaderReadFails() throws {
+        let directory = self.basePath + "/lottie"
+        try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+        let sealed = self.sealed(with: MediaBoxContentTests.key(3, 4), names: ["b"])
+        XCTAssertTrue(FileManager.default.createFile(atPath: directory + "/p", contents: Data(repeating: 5, count: 900)))
+        XCTAssertTrue(FileManager.default.createFile(atPath: directory + "/s", contents: Data(repeating: 5, count: 7)))
+        let current = MediaBoxContentTests.key(8, 9)
+        let box = self.makeMediaBox(name: "current", key: current, encryptWrites: true)
+        box.protect(directory: directory)
+        self.shiftClock(by: 100)
+        var failedReads: [Int] = []
+        MediaBox.migrationEnvironment.readSignature = { descriptor, buffer, count in
+            var info = stat()
+            fstat(descriptor, &info)
+            failedReads.append(Int(info.st_size))
+            errno = EIO
+            return -1
+        }
+        XCTAssertEqual(MediaBoxContent.removeUnreadableFiles(inDirectory: directory), 0)
+        XCTAssertEqual(failedReads, [900])
+        XCTAssertEqual(self.scanWatermark(directory, key: current), Int64(self.changeTime(directory + "/p")))
+        MediaBox.migrationEnvironment.readSignature = { mediaBoxReadFully($0, $1, $2, 0) }
+        self.plant("b", from: sealed, into: directory)
+        XCTAssertEqual(MediaBoxContent.removeUnreadableFiles(inDirectory: directory), 1)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory + "/b"))
+        let watermark = try XCTUnwrap(self.scanWatermark(directory, key: current))
+        XCTAssertEqual(watermark, Int64(Int(Date().timeIntervalSince1970) + 100 - 2), accuracy: 2)
+        XCTAssertEqual(MediaBoxContent.read(path: directory + "/p"), Data(repeating: 5, count: 900))
+    }
+
+    func testUnreadableScanSometimesIgnoresItsWatermark() throws {
+        let directory = self.basePath + "/lottie"
+        try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+        let sealed = self.sealed(with: MediaBoxContentTests.key(3, 4), names: ["b"])
+        let current = MediaBoxContentTests.key(8, 9)
+        let box = self.makeMediaBox(name: "current", key: current, encryptWrites: true)
+        box.protect(directory: directory)
+        self.shiftClock(by: 100)
+        XCTAssertEqual(MediaBoxContent.removeUnreadableFiles(inDirectory: directory), 0)
+        XCTAssertNotNil(self.scanWatermark(directory, key: current))
+        self.plant("b", from: sealed, into: directory)
+        XCTAssertEqual(MediaBoxContent.removeUnreadableFiles(inDirectory: directory), 0)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: directory + "/b"))
+        MediaBox.migrationEnvironment.ignoresUnreadableScanWatermark = { true }
+        XCTAssertEqual(MediaBoxContent.removeUnreadableFiles(inDirectory: directory), 1)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory + "/b"))
+        XCTAssertNotNil(self.scanWatermark(directory, key: current))
+    }
+
+    func testUnreadableScanKeyChangeDuringTheScanLeavesNoWatermark() throws {
+        let directory = self.basePath + "/lottie"
+        try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+        let first = MediaBoxContentTests.key(8, 9)
+        let second = MediaBoxContentTests.key(10, 11)
+        let sealed = self.sealed(with: second, names: ["g"])
+        self.plant("g", from: sealed, into: directory)
+        let box = self.makeMediaBox(name: "current", key: first, encryptWrites: true)
+        box.protect(directory: directory)
+        self.shiftClock(by: 100)
+        var calls = 0
+        MediaBox.migrationEnvironment.readDirectoryEntry = { handle in
+            calls += 1
+            if calls == 1 {
+                box.encryptionKeyProvider = { second }
+            }
+            let entry = readdir(handle)
+            if entry == nil {
+                box.encryptionKeyProvider = { first }
+            }
+            return entry
+        }
+        XCTAssertEqual(MediaBoxContent.removeUnreadableFiles(inDirectory: directory), 0)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: directory + "/g"))
+        XCTAssertNil(self.scanWatermark(directory, key: first))
+        MediaBox.migrationEnvironment.readDirectoryEntry = { readdir($0) }
+        XCTAssertEqual(MediaBoxContent.removeUnreadableFiles(inDirectory: directory), 1)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory + "/g"))
+    }
+
+    func testUnreadableScanSameKeyReinstalledDuringTheScanLeavesNoWatermark() throws {
+        let directory = self.basePath + "/lottie"
+        try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+        let current = MediaBoxContentTests.key(8, 9)
+        let box = self.makeMediaBox(name: "current", key: current, encryptWrites: true)
+        box.protect(directory: directory)
+        XCTAssertTrue(MediaBoxContent.write(Data(repeating: 2, count: 900), to: directory + "/new"))
+        self.shiftClock(by: 100)
+        var calls = 0
+        MediaBox.migrationEnvironment.readDirectoryEntry = { handle in
+            calls += 1
+            if calls == 1 {
+                box.encryptionKeyProvider = { current }
+            }
+            return readdir(handle)
+        }
+        XCTAssertEqual(MediaBoxContent.removeUnreadableFiles(inDirectory: directory), 0)
+        XCTAssertNil(self.scanWatermark(directory, key: current))
     }
 
     func testAppendWriterEncryptsFramesThatReadBackAtTheirOffsets() throws {

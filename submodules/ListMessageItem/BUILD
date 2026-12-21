@@ -36,6 +36,7 @@ swift_library(
         "//submodules/ManagedAnimationNode:ManagedAnimationNode",
         "//submodules/WallpaperResources:WallpaperResources",
         "//submodules/ShimmerEffect:ShimmerEffect",
+        "//submodules/TelegramUI/Components/DualVideoMessage/DualRoundVideoMessageData",
     ],
     visibility = [
         "//visibility:public",

@@ -25,7 +25,6 @@
 #include <stdint.h>
 #include <errno.h>
 
-#include <dlfcn.h>
 #include <mach/mach.h>
 #include <mach/mach_time.h>
 #include <mach-o/dyld.h> /* _NSGetExecutablePath */
@@ -34,7 +33,6 @@
 #include <unistd.h>  /* sysconf */
 
 static uv_once_t once = UV_ONCE_INIT;
-static uint64_t (*time_func)(void);
 static mach_timebase_info_data_t timebase;
 
 
@@ -56,16 +54,12 @@ void uv__platform_loop_delete(uv_loop_t* loop) {
 static void uv__hrtime_init_once(void) {
   if (KERN_SUCCESS != mach_timebase_info(&timebase))
     abort();
-
-  time_func = (uint64_t (*)(void)) dlsym(RTLD_DEFAULT, "mach_continuous_time");
-  if (time_func == NULL)
-    time_func = mach_absolute_time;
 }
 
 
 uint64_t uv__hrtime(uv_clocktype_t type) {
   uv_once(&once, uv__hrtime_init_once);
-  return time_func() * timebase.numer / timebase.denom;
+  return mach_continuous_time() * timebase.numer / timebase.denom;
 }
 
 
@@ -127,12 +121,20 @@ uint64_t uv_get_total_memory(void) {
 
 
 uint64_t uv_get_constrained_memory(void) {
-  return 0;  /* Memory constraints are unknown. */
+  return uv__get_rlimit_max_memory();
 }
 
 
 uint64_t uv_get_available_memory(void) {
-  return uv_get_free_memory();
+  vm_statistics_data_t info;
+  mach_msg_type_number_t count = sizeof(info) / sizeof(integer_t);
+
+  if (host_statistics(mach_host_self(), HOST_VM_INFO,
+                      (host_info_t)&info, &count) != KERN_SUCCESS) {
+    return 0;
+  }
+
+  return ((uint64_t) info.free_count + (uint64_t) info.inactive_count + (uint64_t) info.purgeable_count) * sysconf(_SC_PAGESIZE);
 }
 
 
@@ -151,20 +153,23 @@ void uv_loadavg(double avg[3]) {
 
 int uv_resident_set_memory(size_t* rss) {
   mach_msg_type_number_t count;
-  task_basic_info_data_t info;
+  task_vm_info_data_t info;
   kern_return_t err;
 
-  count = TASK_BASIC_INFO_COUNT;
+  /* phys_footprint, not resident_size: the latter keeps counting pages
+   * freed with madvise(MADV_FREE_REUSABLE), i.e. it never comes down.
+   */
+  count = TASK_VM_INFO_REV1_COUNT;
   err = task_info(mach_task_self(),
-                  TASK_BASIC_INFO,
+                  TASK_VM_INFO,
                   (task_info_t) &info,
                   &count);
   (void) &err;
-  /* task_info(TASK_BASIC_INFO) cannot really fail. Anything other than
+  /* task_info(TASK_VM_INFO) cannot really fail. Anything other than
    * KERN_SUCCESS implies a libuv bug.
    */
   assert(err == KERN_SUCCESS);
-  *rss = info.resident_size;
+  *rss = info.phys_footprint;
 
   return 0;
 }

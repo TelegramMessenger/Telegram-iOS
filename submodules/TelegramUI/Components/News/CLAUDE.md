@@ -22,6 +22,11 @@ bar's item shows, switch every post row between **Compact** (channel line, up to
 data key `newsFeedSettings`), read by `NewsScreenNode` and applied to both feeds and search results through
 `NewsFeedItemEnvironment.displayMode`.
 
+**News opens on the feed shown last** (the user, 2026-12-03; the account's since layer 237, below "News's saved
+settings"): a tab tapped is saved, and a new screen reads it once and shows that page at once (`restoreStoredTab`),
+before it is ready: `NewsScreen.ready` also waits for the read, so the other feed never shows first. A tab tapped before
+the read stands. Only the feed shown asks the server (below, "Pinch, row swipes…": the feeds' held requests).
+
 **Search results highlight their query** (`NewsFeedPostComponent.searchQuery`, set by `NewsSearchContentNode` to the
 query the shown results answer). A compact row does what the chat list's results do (`ChatListItem`): its text starts
 just before the first match behind an "…" when the match is more than 24 characters in (`newsSearchSnippetStart`,
@@ -61,6 +66,11 @@ below Show more is marked once the text is expanded.
   the right: `icon` with `iconPosition: .left`, and the check as `additionalLeftIcon`, which
   `ContextControllerActionsStackNode` lays out on the RIGHT despite its name (the rich-text editor's list items use
   the same pair).
+- **The name line's badges.** A channel's third-party verification icon (`verificationIconFileId`, #370) goes left of
+  its name, after the avatar, in both modes, as the chat header and the chat list draw it: the verified check's 16 pt,
+  3 pt before the name (`newsNameLineStart`), tinted with the accent in Compact (as the chat list) and with the name's
+  colour in Expanded (as a bubble's author line). The verified check, a translation's badge and the time follow the
+  name; the name truncates before any of them. A sponsored post shows neither the icon nor the check.
 - **One component, two layouts.** `NewsFeedPostComponent` keeps its compact layout untouched in `updateCompact`
   and adds `updateExpanded`; the avatar, channel name, badge and time are the *same* `ComponentView`s, restyled
   and moved, so a mode change is one animated CoreList pass (`NewsScreenNode.displayModeTransition`, the 0.5 s
@@ -139,8 +149,8 @@ below Show more is marked once the text is expanded.
   a round video with buttons is not covered: those item nodes lay out their buttons themselves.
 - **Photos and videos never reach the bubble; round videos do.** `newsExpandedPostParts` strips photos and videos
   (not `isInstantVideo`) into the horizontal gallery (`newsExpandedGalleryLayout`: one item keeps its aspect,
-  several share the 270 pt height; a video shows its thumbnail with "▶ 0:12", as the compact row does, and opens
-  the viewer) and gives the bubble a copy of the message with the rest of its media, which the chat's nodes draw
+  several share the 270 pt height; a video shows its thumbnail with "▶ 0:12", as the compact row does, plays in place
+  (below) and opens the viewer) and gives the bubble a copy of the message with the rest of its media, which the chat's nodes draw
   and play as in a chat (the feed item gets the user's autoplay settings, and each item node is told it is
   `.visible`). Left in the bubble, a video would sit above the text, as in a chat, while the photos sit under the
   text in the gallery. The reactions and comments-thread attributes are stripped as well, and the row draws
@@ -150,6 +160,30 @@ below Show more is marked once the text is expanded.
   the tab bar's glass as the list scrolls, it would get a soft blur at its edges that rides with the row. A gallery photo
   is a `TransformImageNode`, so the media viewer zooms out of it and back into it (`NewsGalleryTransition` →
   `OpenChatMessageParams.transitionNode`), as from a chat's photo.
+- **The gallery's videos and GIFs play in place, every one** (the user, 2026-12-03; `NewsGalleryVideoPlayer`, over the
+  item's poster), muted, as a chat's media bubble plays its own, **but past the chat's rule**: the chat plays only what
+  auto-download fetches in full (the channel preset's video size limit, 10 MB on Wi-Fi by default), the feed plays any
+  video the autoplay switches allow (`energyUsageSettings`; `newsInlineVideoPlayback`, NewsFeedSupport, tested). A file
+  on disk or auto-downloaded in full (the auto-download settings for channels on the network now,
+  `NewsMediaAutoplaySettings`, which the screen keeps current) loops whole and is fetched while on screen, as in the
+  chat. **Anything else streams and loops its first two minutes** (`newsInlineVideoStreamedLoopDuration`; the player
+  seeks back to 0, to within its half-second tick: `endTimestamp` is not implemented by the content node;
+  `TG_NEWS_DEBUG_LOOP_SECONDS=8`, a debug launch variable, shortens it to show the loop in a recording), fetching only
+  the ranges it plays (`fetchAutomatically` off gates only the complete download); an adaptive video always streams
+  (`HLSVideoContent`; the smallest quality's file with `ios_inline_hls_v2` off). A file that cannot stream (no
+  `supportsStreaming`, or under 384 KB, `isMediaStreamable`) and is not auto-downloaded stays still: it would have to
+  download whole first. Never: secret media, a concealed spoiler until revealed, a sponsored post (its picture is its
+  link). A GIF loops and a video loops without sound; "▶ 0:12" counts down the time left while it plays, as the chat's
+  badge. **It plays only while on screen**: the list tells every loaded row what of it is in the viewport inside the
+  window on each frame it moves and after each pass (`NewsFeedListView.updateMediaVisibility`), so the 600 pt preload
+  margin, a page off to the side, a screen out of the window and the feeds under the search's results (`isCovered`)
+  play nothing, and the strip's own scrolling counts too. **A tap hands the player to the viewer**: one content id
+  (`.message(stableId, fileId)`) and `.automaticPlayback` (`NewsGalleryTransition.playsInPlace`), as from a chat's
+  playing video. A mode morph carries the poster; the video shows again where it lands. Not as in the chat: no
+  4-second preload under `.prefetch` and no preload of an adaptive video's first seconds (both need the Postbox
+  handle), and nothing is saved to Photos. The post's card does not play. The compact thumbnail (82 pt) stays still, as
+  a chat list's previews do. The bubble's own media (round videos, a link preview's video) follow the feed item's fixed
+  `.contact` / `.cellular` auto-download inputs (`makeStandaloneChatMessageItem`) and the chat's rule.
 - **The avatar floats, as a group chat's gutter avatar does.** An expanded row hides its own avatar and
   publishes `NewsFloatingAvatarAttachedItem` through `CoreListComponentItem.attachedItems`, keyed by the
   channel: CoreList's run attachments (`CoreListAttachedItem`, the mechanism behind the chat's date and avatar
@@ -181,13 +215,39 @@ below Show more is marked once the text is expanded.
   cut's last three lines crossfade (the …, a word it pushed down), on the row's colour, so the glyphs both drawings
   share stay exact (not on a fresh row's tint, nor over the swipe's surface: an opaque band would hide them), and the
   text is drawn synchronously for that
-  pass: the chat's text draws a frame after its layout. A bubble with anything under the text (media, an inline
-  keyboard, a fact check) or above it, a link preview, a width change or the reverse (no UI) still crossfades in
-  place (`fadeOutSnapshot`: what was there fades out as a snapshot over the new content). Crossfading every Show
-  more would dim the lines both drawings share and fade the new ones in at once, past the row's growing bottom. The
-  rows below stay loaded through the pass: the list's margin grows by the post's hidden lines (`textExpansionGrowth`,
-  `prepareHeightChange`). Without that, a pass that only reconfigures rows carries nothing out of CoreList's window,
-  and they would vanish in the first frame. Only the list on screen animates, the others take the change at once;
+  pass: the chat's text draws a frame after its layout. **The band fades as one picture** (`allowsGroupOpacity` on
+  its clip): the app ships with `UIViewGroupOpacity` off, and without it the backing and the snapshot on it take the
+  alpha one by one, so the lines both drawings share lost a fifth of their ink halfway and came back, a blink
+  (measured 2026-12-07). A bubble with anything under the text (media, an inline keyboard, a fact check) or above
+  it, or a link preview, **crossfades in place** (`expandsInPlace`): there the cut need not be drawn as the start of
+  the whole text (with its preview the bubble lays the whole text out narrower than the cut's text-only bubble,
+  rewrapping a paragraph or a URL and moving every line under it: `ChatMessageBubbleItemNode` lays every content node out
+  at the smallest width limit any of them reports, `maximumNodeWidth = min(…, maxNodeWidth)`, and a preview drawn large limits it to its
+  media's 300 pt plus its insets, so the text wraps at 315 pt instead of 332 on a 402 pt row; inline thumbnails, videos
+  and documents set no limit, and rows under 386 pt are never capped), so the old
+  picture (the bubble, Show more, the preview bubble) fades out as one on the row's colour over the new content at
+  full strength, drawn synchronously, each pixel going straight from old to new, while the bubble's clip grows from
+  the old picture's bottom with the gallery and the rows below. On a tinted row, a width change and the reverse (no
+  UI), what was there still fades out as a snapshot over the new content fading in (`fadeOutSnapshot`), which dims
+  what both share halfway. Crossfading every Show
+  more would dim the lines both drawings share and fade the new ones in at once, past the row's growing bottom.
+  **A long expansion animates only what ends on screen** (`heldGrowth`, `newsShowMoreHeldGrowth`): before the pass
+  the list hands the post its bottom (`NewsFeedListView.prepareTextExpansion`; the list's bounds, under the glass tab
+  bar, not its inset edge), and the pass's layout leaves out the growth that would carry the revealed text's bottom
+  past it. The gallery, the row's end and the rows below travel at most to the screen's bottom on the spring, and the
+  rest is laid out at once when it ends (`releaseHeldGrowth`: a row self-update, `.immediate`, which CoreList anchors
+  at the top edge), everything that jumps already below the screen. A drag beginning meanwhile releases it first
+  (`willBeginDragging`), since the scroll would bring the held layout up, and the list runs the released rows' pass
+  there and then (`releaseHeldTextExpansions`, `applyChanges(transition: .immediate)`): the row's own request is a pass
+  on the next turn, and until then the drag's first move showed the cut text with the next row right under it (a
+  link-preview post in search, three frames at 120 Hz). The clip stops at the held edge, where the held gallery begins,
+  until that layout (unclipped, the text ran on under the gallery for a frame). Before,
+  the rows below crossed a post's whole growth on the spring, most of it in its first frames; a 1500 pt reading list
+  now moves its gallery 545 pt, to the screen's bottom (2026-12-07). A hold is armed only by the animated update that
+  toggles the text, kept by the pass's second measure, and dropped by a collapse, a width change or a switch to
+  Compact, none of which asks for a layout of its own. The rows below stay loaded through the pass: the list's margin
+  grows by their travel (`prepareHeightChange`). Without that, a pass that only reconfigures rows carries nothing out
+  of CoreList's window, and they would vanish in the first frame. Only the list on screen animates, the others take the change at once;
   in search that is the search's own list.
 - **An expanded row does not highlight on a press** (`highlightsOnPress`, by the row's own mode): it is read in place,
   as a post in a feed. A compact row highlights as the chat list's rows do.
@@ -211,9 +271,26 @@ below Show more is marked once the text is expanded.
   **A long press is a context gesture** (`ContextControllerSourceView` around the row's content, as the chat
   list's rows): activating it fails the row's tap and the swipe, so nothing opens under the menu, and the bubble's
   own context gesture is off (`ChatMessageItemAssociatedData.hostHandlesGestures`), so it cannot race the row's. It
-  does not begin where the bubble owns the long press (a link's copy / open menu). **The menu shows a preview of the
-  post, not the row** (the design of 2026-11-27; `NewsScreen.openPostMenu`, both through a `.controller` source that
-  grows out of the row, `NewsPostPreviewContentSource`): a compact row's is the channel's chat at the post (the chat
+  does not begin where the bubble owns the long press. **A long press on a link opens the chat's link menu** (2026-12-07):
+  the same code as a chat's (`makeChatLinkContextMenu`, `ChatControllerOpenLinkContextMenu.swift`), reached through the
+  feed item's `longTap` (`openChatMessageFeedLongTap`) and `ChatMessageFeedItemActions.linkMenu`, which the screen sets
+  (`NewsScreenNode.expandedContent`). The link is lifted out of the bubble (the bubble's own lifted node) under a blur,
+  kept inside the list's viewport; Open, Open in Browser / Open in App (by the account's browser settings and
+  exceptions, always confirmed, its "always" choice storing the domain's exception), Copy Link (Copy Email for a
+  `mailto:`) and Add to Reading List. Its alert and toast present in `.window(.root)`, whatever context the menu asks
+  for: the screen has no `.current` one, and a toast presented there never shows. Open is the row's own open of the
+  link, so it reports `open_link` / `open_iv` as a tap does; Open in Browser / Open in App reports the same once
+  confirmed (a chat reports neither from its menu); a sponsored post's report nothing. Reads stop while the menu is open, as a chat's `canReadHistory` does.
+  **A long press on a mention, a hashtag or a phone number opens the chat's menu for it too** (2026-12-08), built by
+  the same functions as a chat's (`ChatEntityContextMenus.swift`, over a `ChatEntityContextMenuHost`): a mention's
+  Send Message / Open Group / Open Channel opens the peer as the row does (`ChatMessageFeedItemActions.openPeer`, so it
+  reports as a mention's tap), its peer row pushes the profile; a hashtag's Search pushes the hashtag search in the
+  post's channel (public posts too for a public channel), as a chat's Search does there; a phone number's calls are
+  the account's (`requestCall`), Call via Carrier the system's `tel:`, Add to Contacts pushed on News's navigation,
+  Invite to Telegram the system's composer. Their taps still do nothing (above). A long press on a bank card, a date, a
+  timecode, a TON address or a bot command opens nothing, and the post's card opens no menu (`linkMenu` nil).
+  **The menu shows a preview of the post, not the row** (the design of 2026-11-27; `NewsScreen.openPostMenu`, both
+  through a `.controller` source that grows out of the row, `NewsPostPreviewContentSource`): a compact row's is the channel's chat at the post (the chat
   list's preview of a search result: `.standard(.previewing)`, `canReadHistory` off until a tap on it opens the chat,
   which counts as `open_post` but starts no recommendation visit); an expanded row's, and every sponsored post's, is
   the post on a card (`NewsPostPreviewController`): the row's component with `isPreview` (its own avatar drawn, no
@@ -242,9 +319,9 @@ below Show more is marked once the text is expanded.
   with the cell; a row the floating avatar is not over shows none. A release without a menu restores it on the next
   turn (the activation follows the `.ended` at once and keeps it, `pressActivated`), and so does a release before the
   press's first progress update, which gets no `.ended` (`endPressIfReleasedEarly`); the menu's dismissal restores it
-  (`contextMenuEnded`), unless a new press has begun meanwhile (`isPressing`). The row's lift machinery (an `.extracted`
-  source on `contextContentView`, scaled to leave 16 pt a side, rounded to 26 pt, `finishPutBack`) is still in the row
-  but nothing opens a menu with it now. A press that opens the menu is ended twice (the source view's `.ended(0)` at
+  (`contextMenuEnded`), unless a new press has begun meanwhile (`isPressing`). The press scales `pressScaleView` (the
+  row's old `.extracted` lift, unused since the design of 2026-11-27, was deleted on 2026-12-08). A press that opens
+  the menu is ended twice (the source view's `.ended(0)` at
   activation, then the menu's `endPressedAppearance`); the second must not re-animate the release, or the press drops
   in one frame. **The menu** (`NewsPostMenu`): For you's Interesting and Not Interested side by side, each a thumb over
   its title (`NewsVoteContextItem`, a custom row of two buttons, 72 pt with the separator's row under it: it takes taps only, not the drag from the long
@@ -295,7 +372,17 @@ instead (design: `docs/superpowers/specs/2026-11-20-news-keyframe-scrolling-desi
   Scroll to top (the tab's re-tap, either pill) stays an animated pass, and **the header follows its travel frame by
   frame**, where the rows are drawn (`NewsFeedListView.followViewportAnimation`, `newsFeedReportsSettledOffset`): on the
   pass's own spring it ran its unfold from the first frame, while its pose changes only over the last `blockHeight` of
-  the travel, so the search opened over rows still on their way (2026-11-30).
+  the travel, so the search opened over rows still on their way (2026-11-30). **"Where the rows are drawn" is row 0's
+  presentation layer** (`drawnScrollOffset`, 2026-12-04), not CoreList's `presentedFrame(of:)`.
+  - **Why not `presentedFrame`:** it samples CoreList's animation model, which counts from the pass's submission. Core
+    Animation starts the pass's animations at its commit, after the pass's own work.
+  - **Measured on the simulator:** a scroll to the top loading expanded rows synchronously spent 52 ms in
+    `applyChanges`. The model's row 0 ran about 55 ms ahead of the screen, up to 320 pt, so the search still unfolded
+    over posts sliding in.
+  - **When the follow ends:** once the drawn rows have landed too (`newsViewportFollowIsOver`, NewsFeedSupport,
+    tested).
+  - **Elsewhere:** CoreList's `presentedFrame` leads the screen by a heavy pass's commit delay in every host; its own
+    comment promises at most a frame.
 - The feeds preload 600 pt (chat list v2's root list), so a fling toward the top is recorded again before the fold.
 - Not yet checked on screen (News was parked when this landed): the design's criteria (the field, the pill and the
   stuck avatars within 1 pt of the content in every frame of ten flings to the top, with a stall proof; the snaps;
@@ -333,43 +420,136 @@ that; they stay as cheap guards. A post arriving live while Added rests at its t
 consistent: Added's live updates keep the visible content in place (`.preserveVisibleContent` never pins the loaded
 top), so the post goes in above the first row, under the header, and the search folds with the list.
 
-## For you refreshes on opening, as Added; a cached feed opens still (2026-11-11)
+## For you opens by the time away; a cached feed opens still (2026-11-11; the time away 2026-12-16)
 
-Opening the feed refreshes For you where Added revalidates: `didAppear`, the app coming to the foreground with News on
-screen, and selecting the For you tab (`NewsForYouFeedBinding.refreshOnOpen`). **The batch is handled as Added's newer
-posts are**: it goes into the rows above what is on screen, which stays put (that one pass takes
-`.preserveVisibleContent`, `updated(insertsAbove:)`; For you's default `.automatic` keeps a list resting at its top
-there, which would scroll the new posts in), and For you's own pill, on a page overlay of its own
-(`forYouOverlayView`, laid out with the page as Added's is), reads "↑ New posts", with no count (unlike Added's "↑ N
-new"). It shows while any of the batch's posts are above the first row on screen and not scrolled to
-(`NewsForYouNewPosts`): For you has no read state, so "seen"
-follows Added's reading, a post whole on screen and every new post below it, and a seen post is never counted again.
-Its tap scrolls to the top, as the For you tab's re-tap does; nothing is revealed, marked fresh or slid in (that is the
-pull's). As with Added's live posts, a batch landing while the list rests at its top goes in under the header and the
-search folds with the list.
+Opening the feed decides For you where Added revalidates, each only while its page is the one shown
+(`NewsScreenNode.openShownFeed`; 2026-12-03): `didAppear`, the app coming to the foreground with News on screen, and
+selecting the tab (`NewsForYouFeedBinding.open`, `AddedFeedContext.revalidate`). **For you opens by how long it was not
+shown** (the server's developer, 2026-12-16; `newsForYouOpening`, NewsFeedSupport, tested; spec
+`docs/superpowers/specs/2026-12-16-news-for-you-freshness-design.md`):
+
+- **Under 10 minutes** (`NewsForYouOpening.keepInterval`): as it was, where it was.
+- **Under an hour** (`replaceInterval`): as it was, with For you's New posts pill at once, before any request. The pill
+  stays until a pull, Reload Feed or a fresh feed takes its offer (`offersFreshFeed`, in memory); a later open that keeps
+  the feed leaves it up.
+- **An hour or more** (or no time stored: the first open after the update): **a fresh feed**. The stored posts never
+  show: the skeleton stands in from the page's first frame (`reload`, as Reload Feed's) and the list goes to its top
+  (`replacementBegan`) until the fresh batch replaces the feed whole (`ForYouFeedContext.refreshReplacing`: the
+  `refresh` flag's 100 posts, `forYouReplacementItems`; the old feed's posts are gone from the list and the cache).
+  The skeleton ends at the first state with the batch's posts: the context reports `.replaced` before it pushes that
+  state, and the binding settles the reload then (`NewsReloadTracker.settle`), since it takes no state before its
+  messages are read and may never see the refresh running. Only the fresh feed's answer ends it (`beginHeld`: the
+  feed's loads say nothing), since a refresh it did not send (Reload Feed's, out offline) may land under it before its
+  request leaves: ending there showed the stored feed (the review of 2026-12-17).
+- **Only an offer, never a swap, on a return** (`mayReplace` false): Back from a screen pushed over News (a channel
+  opened from a post: `NewsScreen.viewDidDisappear` passes `pushedOver`, the navigation's top no longer News's tab bar
+  controller; `NewsPushReturn`, used up at `didAppear` and ended by leaving the tab, so a push popped while another tab was
+  selected leaves no return behind) and a foreground return with a viewer or the in-app browser
+  over News (`isCovered`) stop at the pill: the rows under someone coming back to them stay.
+- **The pill's tap brings a fresh feed the same way** (`takeFreshFeed`). It is asked for at the tap (the user,
+  2026-12-16), not ahead. **Offline, or a batch without posts, keeps the feed**: the request is waited for while the
+  connection is up (online or updating, `newsConnectionIsUp`), up to 30 s, and given up after 5 s without a connection,
+  counted from the request at the earliest and reset by a reconnect (`newsForYouReplacementWait`, asked again at the time
+  it names and at every change of `account.network.connectionStatus`). Given up, the request is cancelled
+  (`cancelReplacingRefresh`, its late answer dropped) and the rows come back with the pill (`.kept`), which fades in
+  with the rows' cascade, on its first row's delay (`newsPillAppearDelay`, `NewsFeedListView.cascadeElapsed`), not
+  about 150 ms ahead of it. That fade is keyed `opacity`, so a hide takes it over as any alpha transition: an immediate
+  one removes it, an animated one fades from what it shows (keyed apart, it kept the pill showing over the model's 0, and
+  an animated hide began at the model's 1, a flash; the reviews of 2026-12-17). A wait cut at
+  5 s whatever the connection (the first build) dropped slow but working links' answers, and every tap took another
+  batch.
+
+"Not shown" is News off screen, on Added, or the app in the background; a viewer, the in-app browser, a sheet or the
+search over For you leave it shown (`NewsScreenNode.updateForYouShown` → `noteShown`). The time it stopped is stored with
+the feed (`FeedCacheKind.forYouShown`, read with the stored feed: `State.lastShownTime`), wall clock so time asleep
+counts. The rule waits for the stored feed (`.wait`: the first open usually comes before it), and a pending open is
+decided in the binding's state observer before its rows reach the list, so a cold launch an hour later never shows a
+frame of stored posts. A feed without posts is left to its first load (`.firstLoad`), and what holds the rows (a pull and its
+snapshot, Reload Feed's skeleton, a fresh feed) keeps the feed (`.keep`, `newsForYouOpeningIsBusy`); a refresh nothing
+waits for any more (Reload Feed's, out offline past its skeleton) does not, and a fresh feed takes it as its own if it is
+still out when the fresh feed's request leaves (one landing before merges under the skeleton). An open
+while For you is still shown (Added tapped and For you again before the tabs' shutter swapped them) keeps it too: its
+last stop measures no time away. **The skeleton goes in before the page's first frame, the request only once it is
+shown**: `prepareOpen` (`didEnterHierarchy`, `UIApplication.willEnterForegroundNotification`, a tap on the For you tab
+before its layout) decides and may put the skeleton in; `open` (`didAppear`, the app active again, the tab's page
+shown) sends the request on a later turn (the context pushes its state synchronously, which must not happen mid-layout
+or inside the binding's own state observer). A tab swipe that only peeks at News sends nothing; its skeleton waits off
+screen for the page's next showing, without a timer (nothing is asked of the server until then). A fresh feed asked
+while News's requests are still held (loaded, never shown) waits with them, its caller's completion kept apart from the
+held start (`ForYouReplacementAsk`, tested): a cancel before they go answers `.kept` and leaves the start nothing to
+send. Before, the cancel answered nothing and the start still replaced the feed later (the review of 2026-12-17; no
+caller cancels before the requests go today). The ask owns the hold's kept start, so its tests run it against a real
+`FeedRequestHold` and count the requests it sends; the context's and the binding's wiring has no test (the context needs
+an `Account`, NewsScreen has no test target). Under a fresh feed's skeleton a pull ends at once, and Reload Feed and the bottom
+edge do nothing: the batch decides the feed. A debug build launched with `TG_FOR_YOU_KEEP_SECONDS=<n>` /
+`TG_FOR_YOU_REPLACE_SECONDS=<n>` (`SIMCTL_CHILD_` on a simulator) moves the two intervals.
+
+Until 2026-12-16 an open refreshed For you (the first time after launch, then ten minutes after its last refresh) and
+put the batch above the rows, sliding in at the top or under a pill counting its posts above the screen
+(`NewsForYouOpenRefresh`, `NewsForYouNewPosts`, `newsForYouOpenBatchSlidesIn`, all removed): the old feed was never left.
+
+Both pills (`NewsNewPostsPillComponent`) are accent glass with the accent's foreground text, as the media picker's Send
+pill (2026-12-03; panel glass with accent text before).
+
+**Added's "↑ N new" reads the language pack's plain text where the pack has no plural forms for it**
+(`newsPackPlainCountFormat`, NewsFeedSupport, tested; 2026-12-07). `News.NewPostsCount` was a plain string until
+2026-11-10 (d9d118cfc2) and the translation platform still has it so ("Новых: %@" in Russian), while the generated
+plural accessor reads only `_1` … `_any` and falls back to the bundled English: Russian showed "↑ 40 new" beside "↑
+Новые публикации". Once a pack has the plural forms the accessor reads them. A plain text without the count's argument
+is another string under the same name and is not used (`Passport.Scans` is "SCANS" in the same packs), which is why
+this is the pill's own rule and not the generator's.
 
 Every refresh's request carries `feed.getForYou`'s `refresh` flag; load-more's and search's do not
 (`requestForYouBatch`). Unlike Added's revalidation a refresh is not idempotent: every one takes a batch the server never
-hands out again (100 posts, `forYouRefreshBatchLimit`, for a pull and Reload Feed too; load-more takes 40), puts it above the rows and
-pushes as much off the bottom of the stored top 300 (`forYouSnapshotLimit`). So **an open
-refreshes only the first time after launch, or ten minutes after the feed's last refresh** (`NewsForYouOpenRefresh
-.interval`; `lastRefreshTime`, wall clock so time asleep counts, set by an open's, a pull's or a reload's refresh and by
-the feed's first load). `newsForYouOpenRefresh` (NewsFeedSupport, tested) also waits for the cached feed (`.wait`: the
-first open usually comes before it, and the context drops a `refresh()` before its snapshot), leaves a feed without
-posts to its own first load (`.firstLoad`: a refresh would race it, and without the server's feed it would turn the
-error row into the empty one) and needs the feed's one refresh free (none in flight, no reload, no pull). Posts still
-under the pill do not hold a refresh back: the next batch joins them. An open's refresh in flight becomes a pull's or a
-reload's (the context runs one refresh at a time); both clear the pill's posts (they show the feed from its top).
-The start runs on a later turn (`DispatchQueue.main`): the context lives on the main queue and pushes its state
-synchronously, which must not happen mid-layout or inside the binding's own state observer. The context drops a `loadMore()` while it refreshes, and an open's refresh runs while the list is read, so
-the node asks the bottom edge again when a refresh ends (`forYouWasRefreshing`): a list resting at its bottom would
-otherwise sit there with nothing loading.
+hands out again (100 posts, `forYouRefreshBatchLimit`; load-more takes 40). A pull's and Reload Feed's put it above the
+rows and push as much off the bottom of the stored top 300 (`forYouSnapshotLimit`; a pull's may then replace the feed,
+below); a fresh feed's replaces the feed. The context runs one refresh at a time (a fresh feed asked during one takes it
+as its own) and drops a `loadMore()` while it refreshes, so the node asks the bottom edge again when a refresh ends
+(`forYouWasRefreshing`): a list resting at its bottom would otherwise sit there with nothing loading.
 
-**A cached feed opens without an animation.** Neither list shows its skeleton before its stored posts are read (For
-you's `didLoadSnapshot`, `NewsForYouListStatus.awaitingSnapshot`; Added's `AddedFeedContext.State.didLoadSnapshot`,
-set once its cache entry is read, with or without a window): the list is blank for that read, and the stored posts then appear as
-they are. The skeleton's fade and the rows' cascade (`setShowsSkeleton`, which cascades only rows that replace a
-skeleton) are left to loads from the network: an empty cache, Reload Feed, Added's jump to the newest. For you's
+**A pull that brings at least 40 new posts replaces For you** (2026-12-11, the user: drop the feed cache and replace it
+with the new contents when there are enough new posts). Its batch lands on top as every refresh's does
+(`mergingForYouRefresh`, which also notes the batch's messages, `keptIds`, when 40 of its posts are new; repeats of old
+posts count for nothing). The reveal plays as before, the old posts sliding down under the new ones; once its transition
+has run (`NewsScreenNode.revealPullRefresh`) the binding hands the context the posts of the rows the list draws
+(`drawnItemIdentities`: under the header's and the tab bar's glass too, which the read viewport leaves out; a "Post
+hidden" panel stands for its post, `newsFeedRowPostIdentity`; `replaceFeedAfterPull` →
+`ForYouFeedContext.replaceWithLastRefresh(shownMessageIds:)`), and the context keeps only the batch's posts and the
+interests block, where the list has them, dropping the rest from the list and the stored feed
+(`forYouItemsReplacedByRefresh`). **Only when every post it drops comes after the last post drawn**
+(`forYouReplacementOnlyDropsBelowScreen`; none drawn: no replacement): then only rows below the screen go, and nothing
+on it moves whichever row the list's pass keeps in place. A post dropped above the screen, even one wholly under the
+header, can be the row the `.automatic` pass anchors to, and the rows on screen would jump up by its height (the review
+of 2026-12-12, for a pull's result revealed into a list scrolled down meanwhile). A result that arrives while the feed is
+read among or below its old posts keeps them, as every feed did before. Recorded on Simulator C (2026-12-11, the threshold at 10):
+265 posts, then 39, dropped below the screen after the reveal had settled, no frame changing but the pinch hint's loop,
+and scrolling to the cut feed's end loaded more as before; with this rule (2026-12-12) a pull at the top replaced 348 posts with 100, nothing moving, and a pull scrolled two flings down while it loaded was refused, the flings decelerating evenly through its reveal and the refusal (old posts were on screen there, which the first rule refused as well: the case the rule adds, kept repeats on screen below dropped posts, is checked by `FeedEntryGroupingTests` only). **The batch's repeats stay**: a pull's 31 items repeated 20
+posts of the open's refresh 20 s before, and dropping them left the feed 11 posts (the first build); kept, the same kind
+of pull left 30 (69 → 30). A refresh forgets the last one's replacement as it begins; Reload Feed (even one chosen
+during a pull, `pullMayReplace`) only prepends, but a pull takes over a refresh still out as its own (a reload's waiting
+offline), whose batch may then replace. The threshold is
+`forYouReplacingRefreshMinimumPosts`, a load-more's batch, not tuned. What refreshes brought: on the evening of
+2026-12-11 31 items several times (pulls a minute apart, 11 of the second's posts new) and 101 once; on 2026-12-12
+101 items at an open and at two pulls 18 s and 105 s after it. So a pull may replace or only prepend, by the server's batch. A debug
+build launched with `TG_FOR_YOU_REPLACE_MIN_POSTS=<n>` (`SIMCTL_CHILD_` on a simulator) replaces from n new posts.
+
+**A cached feed opens without an animation when it is read in time.** Off screen, neither list shows its skeleton
+before its stored posts are read (For you's `didLoadSnapshot`, `NewsForYouListStatus.awaitingSnapshot`; Added's
+`AddedFeedContext.State.didLoadSnapshot`, set once its cache entry is read, with or without a window): the list is
+blank for that read, and the stored posts then appear as they are. **On screen it shows the skeleton instead**
+(`NewsListSkeletonFloor`, from `NewsScreenNode.didEnterHierarchy`; 2026-12-07): the read outlasted the tab bar's wait
+on a device as the app launched, and the page stood blank, not even a skeleton, until the posts appeared. The posts
+then replace the skeleton as a load's do. **Only before a page's first content**: the floor latches once it is decided,
+since Added's `hasDecidedFirstContent` is false again while a new window's messages load (a revalidation, a live post),
+and unlatched it flashed the skeleton over Added's posts and cascaded them back in (the first build of this, on the
+simulator). The skeleton's fade and the rows' cascade (`setShowsSkeleton`, which
+cascades only rows that replace a skeleton) are otherwise left to loads from the network: an empty cache, Reload Feed,
+Added's jump to the newest. An expanded post's floating avatar, which is no part of its row, fades and rises with the
+row it sits on (`newsCascadeAvatarRow`, on the avatar's own layer: the attachment view's alpha and frame are
+CoreList's); until 2026-12-07 it showed at once, before its post. **For you's first read shows its top posts first** (`newsForYouStoredHeadPostCount`, 20:
+`NewsForYouFeedBinding.messages`, `newsForYouResolution`): the stored feed's 300 posts have about 410 messages, 322 ms
+to read on the Mac simulator, against a few dozen for the top 20; the rest follow below the screen. Meanwhile the
+bottom edge loads nothing from the server (`loadMoreAtBottom`); a later state (a refresh, a load) shows whole only. For you's
 observer takes no state before its messages are loaded; Added's does, so a window whose messages are still loading
 keeps what the list shows (`lastRowsWereLoading`): falling through, a stored window would show the skeleton (its first
 load is still under way) and cascade. **`NewsScreen.ready` waits for that first content** of the page News opens on
@@ -404,6 +584,24 @@ gets News as any other.
 - **Losing access mid-session.** The tab goes as soon as the app config or the Premium status says so. A request refused
   before that (a config not yet refreshed) shows the feed's error row with Retry; neither feed context retries a failed
   request by itself, and the list asks for more only when it arrives at its bottom edge or its posts grew.
+- **The channel bar's offer depends on where the chat was opened** (the user, 2026-12-03). A channel neither joined nor
+  in News offers "+ Add to Chats" (the join, muted, as the menu's Add to Chats), and "+ Add to News" only in a chat
+  opened from For you: its rows, a compact row's preview tapped open, a post's forward header, mention, link or reply
+  header, a sponsored post's link (`NavigateToChatControllerParams.opensFromNewsForYou`, `ChatController`'s and
+  `ChatControllerInteraction`'s `opensFromNewsForYou`, `newsChannelBarAction(opensFromForYou:)`). Every navigation into
+  the chat sets it, as the recommendation visit, so a chat opened again from elsewhere offers Add to Chats; the preview
+  sets it on the chat it makes, which a tap pushes itself. A peer opened from the media viewer over a post does not.
+  A channel in News or joined shows its state wherever it was opened. Add to Chats tapped while a Remove from Chats
+  waits behind its toast takes the removal back, as the toast's Undo does.
+- **Add to News is followed by Add to Chats for 3 seconds** (the owner, 2026-12-09; `NewsChannelBarAddToChatsOffer`,
+  `NewsChannelBarPending.offersAddToChats`, tested). From the tap the island rolls to "+ Add to Chats" where it would
+  show "Added to News", under the same sliding glare as the dye into "Added to News" (a change between two painted
+  contents glares over the paint: `NewsIslandDye.at(_:fromPaint:toPaint:)`), then settles there; a removal or a join
+  shows as before it. Its tap joins, as the "Added to
+  News" menu's Add to Chats (muted, its toast in place of Add to News's), and is taken while Add to News is still out
+  (outside `acceptsTap`): the bar shows "Added to Chats" at once and the join goes after Add to News's answer, so the
+  light join can never land after it. An Add to News that fails or opens a join web view drops the offer and that join.
+  Closing the chat before Add to News's answer drops the join too (the bar owns Add to News's request).
 
 ## Spoilers: a tap reveals them (2026-11-25)
 
@@ -524,9 +722,12 @@ concealed, in both modes; a tap on one reveals it in place and opens nothing.
   edges, are not the row's). The tab bar loads News beside the selected tab ahead of a swipe, as it does any tab
   (`TabBarControllerImpl.preloadNeighbour`), so its rows are built before the swipe and not during it. Loading News
   sends nothing to the server: both feeds are created with their requests held (`requestsHeld`, TelegramCore's
-  `FeedRequestHold`), and the first `NewsScreenNode.didAppear()` releases them, starts the interests refresh
-  (`refreshInterestCategories`) and resumes event reporting (`releaseRequestsIfNeeded`). The tab's menu (Mark All as
-  Read, Reload Feed) releases them too, without counting as an open. News shows as itself (reads, the open refresh, feed
+  `FeedRequestHold`). **Only the feed shown asks the server** (the user, 2026-12-03): a feed's requests (its page, its
+  sponsored posts, For you's interests: `refreshInterestCategories`) go out the first time its page is shown, News
+  appearing on it or a tap on its tab (`releaseRequestsIfNeeded(page:)`), and the first release resumes event
+  reporting; the other feed shows what it has stored until then. Before, the first `didAppear` released and refreshed
+  both: a cold open sent For you's and Added's six requests together. The tab's menu releases only the feed it acts on
+  (Mark All as Read Added's, Reload Feed the page shown's), without counting as an open. News shows as itself (reads, the opening's request, feed
   events) only once a swipe commits to it, not while one peeks at it (`NewsScreen.appearNodeIfShown`). The floating
   avatar sitting on a swiped row slides with it (`NewsFloatingAvatarView.swipeOffset`, set from the control's offset
   by the row it is over).
@@ -542,7 +743,7 @@ concealed, in both modes; a tap on one reveals it in place and opens nothing.
   at their final size (no morph, a fade). Before an animated pass that changes heights
   `NewsFeedListView.prepareHeightChange(travel:preloadsRows:duration:)` (or `screens:`) raises `preloadMargin` by
   how far rows may travel, until the pass has run. A growing layout only raises it: the switch to Expanded 3 screens,
-  or 4 for a list kept at its top (all its rows travel downward), Show more the post's hidden lines. A shrinking one
+  or 4 for a list kept at its top (all its rows travel downward), Show more the post's hidden lines, at most a screen. A shrinking one
   also runs an immediate pass **with the items handed over again** (CoreList skips a pass with nothing changed before
   it builds a window), so the rows it will pull in are laid out first, in their old layout: the switch to Compact 4
   screens. A margin already that wide (a switch flipped back mid-flight)
@@ -553,14 +754,364 @@ concealed, in both modes; a tap on one reveals it in place and opens nothing.
   the header line's foot, so three lines make a 98 pt row, as tall as one with a thumbnail (`NewsPostRowMetrics`
   `textTopOffset`, `textBottomInset`).
 
+## Text size and Dynamic Type (2026-12-03)
+
+The feed follows the app's text size (Settings ▸ Appearance ▸ Text Size, which follows the system's Dynamic Type
+while "Use System Text Size" is on; a system size changed in Settings reaches the screen as new presentation data
+when the app comes back to the foreground, which is also how to see it on a simulator after `xcrun simctl ui <udid>
+content_size …`):
+`NewsFeedTypography` (NewsFeedSupport, tested) scales every design value by the size's base over 17, rounding fonts down as the
+chat list does and lines that hold text up.
+- **Lists' or chats' size.** Compact rows, the feedback panel, the status rows, the interests block and the search's
+  empty state take the lists' size (`NewsFeedTypography(lists:)`). An expanded post's channel line (name, views,
+  time, chevron, the "Ad" badge) takes the chats' (`NewsFeedPostExpandedContent.typography`), as the bubble's text
+  below it does.
+- **What grows with the text:**
+  - the compact header line (22 pt by design) and its avatar (16 pt) (`NewsPostRowMetrics.headerHeight(_:)`,
+    `avatarSize(_:)`, `textTop(_:)`), with the text starting under the line;
+  - the expanded channel line (18 pt by design, `NewsExpandedPostMetrics.headerHeight(_:)`);
+  - interest chips;
+  - the feedback panel's choices.
+- **What keeps its size:** the 82 pt thumbnail, the expanded 36 pt avatar and the gallery, the header (tabs, search,
+  island) and the New posts pill. A compact row with a thumbnail grows past 98 pt when its text needs it.
+- **The mode morph** scales the compact text from its own size to the bubble's (`textScale`).
+- **The skeleton** is measured at the lists' size, cached by it.
+- **Rows rebuild on a size change.**
+  - **The screen:** `NewsScreen` passes new presentation data on when the theme, the strings or either text size
+    changed. It used to pass only theme and strings changes, so a text size alone never reached a loaded feed.
+  - **The lists:** `NewsScreenNode.updatePresentationData` rebuilds both lists (`updateLists`) and an open search's
+    results.
+  - **The rows:** every row component compares its typography.
+
 ## The interests block (2026-11-27)
 
 "What are you interested in?" is centred in the channel name's font (15 pt semibold) over the category chips in rows
-centred on the block (`NewsInterestsBlockComponent`, two passes: every chip measured, then wrapped): 30 pt chips, the
+centred on the block (`NewsChipsBlockComponent`, two passes: every chip measured, then wrapped): 30 pt chips, the
 emoji and a 13 pt semibold title in the accent colour on its 8 % tint (filled when selected, unchanged), 6 pt apart
 both ways, the title 10 pt from the top, the chips 11 pt under its line and 12 pt above the foot. In Expanded the post
 above it ends with a separator from the row's 16 pt inset, as a compact row's (`separatorFromEdge`), not under the
 content column: that is the design's line between a post and a block that is not one.
+
+## For you's pinch hint (2026-12-05)
+
+A row in For you whose card loops two fingertips pinching a schematic post into the other layout, over "Pinch in to
+collapse the list" (Expanded) or "Pinch out to expand the list" (Compact): `NewsPinchHintComponent`, owned by For you's
+binding as `NewsPinchHint`. Its rules, the designer's motion spec and the loop are `NewsPinchHint.swift` (NewsFeedSupport,
+tested).
+
+- **Where**: after the first post in Expanded, the second in Compact (`newsPinchHintRowIndex`: posts count, not ads,
+  the prompts or the interests block; a post's ad goes with it, so the hint follows the ad); none with fewer posts. A
+  mode switch moves it and swaps its card in the morph pass (CoreList moves the row). Like the interests block it is no
+  post: no feed position, not in the skeleton, no read metrics, nothing for ads' placement or the New posts pill. Unlike
+  it, the post above keeps its own separator (from the content column in Expanded), as in the mockup.
+- **When** (`NewsPinchHintState`): until a pinch switches the feed's mode (on either page; the header's switch and the
+  menu do not count), the row leaving in that pinch's morph pass; and for at most three visits. A visit counts once per
+  News visit (until `leftTab`), the first time the row is half on screen with For you shown and News on screen
+  (`noteForYouPinchHintSeen`, the folders prompt's rule); the third stays until its visit ends. Both facts are the
+  account's notices (`newsPinchHintPinched` 96, `newsPinchHintVisits` 97, a counter), read as the screen starts; nothing
+  shows before. Clear Tips and `TG_NEWS_RESET_SETTINGS=1` reset them (`resetNewsPrompts`).
+- **The card is the spec's table** (`NewsPinchHintSpec`, the page "Pinch to Zoom", its Detailed variant: compare values
+  with the page, not with the clips recorded from it): 160 × 96 pt, radius 18, every element's frame, radius and opacity
+  in both layouts, the fingertips on a 31° line through the centre between ±52 and ±12 pt, 20 pt trails from accent 0 to
+  30 %, 44 pt ripples. One 3.5 s cycle: touch 0.38 s, the move 0.72 s on cubic-bezier(0.45, 0, 0.2, 1) (the clips' dots
+  follow it within 0.003), lift 0.3, hold 1.3, fade out 0.2, a jump to the start while invisible and a 0.2 s fade in,
+  rest; the first cycle after 0.5 s. The colours are the page's light and dark pairs, by the theme's dark appearance, not
+  the theme's accent.
+- **Render server only**: each layer gets one repeating key-frame group (`NewsPinchHintTimeline.makeLoop`), all begun at
+  one moment converted to each layer's time, with the start state as the model (no backwards fill: the ripples' first
+  frame would show). The loop restarts only when the direction or Reduce Motion changes or the row enters the window
+  (Core Animation drops it on the way out): CoreList updates rows often. Reduce Motion (the app's or the system's) shows
+  the end state, fingertips down at their end points and the trails at full length.
+- **The row**: the card 8 pt under its top, the caption 8 pt under the card (15 pt semibold in a 22 pt line, centred,
+  `NewsFeedTypography(lists:)`; the card keeps its size), 12 pt under it, then its separator, inset as the posts' of
+  the mode (`separatorFrame`: from the 54 pt content column in Expanded, from 16 pt in Compact; the user, 2026-12-06):
+  146 pt at the default size. VoiceOver: one element, the caption. The clips put the card 16 pt under the separator above (the
+  spec says 8). A row first laid out inside an animated pass takes its frames at once.
+- **Recording it**: a debug build launched with `TG_NEWS_PINCH_HINT=1` (`SIMCTL_CHILD_TG_NEWS_PINCH_HINT=1` for `simctl
+  launch`) shows the hint whatever the notices say, through pinches, and stores nothing.
+
+## News's saved settings (layer 237, 2026-12-05)
+
+The server keeps News's settings per account (`EngineFeedSettings`, TelegramCore's `TelegramEngine/Feed/FeedSettings.swift`,
+cached whole from every answer that carries them, `updateForYouSettings` from other sessions too). The server's notes:
+`docs/superpowers/specs/2026-12-05-news-layer-237-server-notes.md`; the plan: `docs/superpowers/plans/2026-12-05-news-layer-237-settings.md`.
+The rules below are `NewsFeedAccountSettings.swift` (NewsFeedSupport, tested).
+
+- **The tab News opens on** is the cached `openAdded` once the device has the account's settings, the device's
+  `NewsFeedSettings.selectedTab` until then (`newsStartPage`), read once as the screen starts. `feed.getSettings`
+  (`refreshSettings`) goes out once, with News's first held requests (`releaseRequestsIfNeeded`); a tab it names that
+  differs moves News there by the restore's path, only while the user has not picked a tab on this screen and no tab
+  switch or search is under way (`newsServerTabPage`). Nothing else moves the tab: a later change of the cache (another
+  session's `updateForYouSettings`, a feed page's answer) is never read for it. **Only the user's tap saves a tab**
+  (`setSelectedSegment` → `saveSelectedTab`: `feed.setSelectedTab` and the device's setting); the restores, paging,
+  search and refreshes never do. A tap cancels a `getSettings` still out, whose answer would store the old tab after the
+  tap's. The start page is known before its feed asks (the cache), so the first feed's requests go out beside
+  `getSettings` rather than after it, as the notes would have it.
+- **Hiding a channel.** "Don't show posts from ‹channel›" (the "Post hidden" panel, `NewsPostFeedbackChoice
+  .hideChannel`) calls `setChannelHidden(hidden: true)`; its posts leave the current For you at once and stay gone for
+  the screen's lifetime even when the call fails. The stored feed leaves them out from the choice
+  (`ForYouFeedContext.setChannelPostsHidden`; `forYouSnapshotItems`'s `droppingPeerIds`, tested), so a relaunch does not
+  bring them back (it did until the review of 2026-12-17). They go back there when the server refused every hide of the
+  channel and took none since its last Unhide (two panels of one channel can each choose it), as it still sends them,
+  and when the settings sheet's Unhide is taken with no hide of the channel out; with one out, its answer decides
+  (`NewsChannelHideRequests`, tested; hiding is idempotent on the server, so a second hide fails only as any request
+  can). **Best effort on order**: the screen hears of an Unhide only at its answer, and the requests are not chained (no
+  dependency tag), so the server may run a hide and an Unhide of one channel out together in either order and answer in
+  another; the stored feed may then keep or leave out the channel's posts against the server's state. The screen's calls
+  to it and to the context have no test (NewsScreen has no test target, the context needs an `Account`). No
+  `hide_channel` feed event goes out for it (the notes). The server keeps at most 1000 hidden channels and removes none
+  by itself: `HIDDEN_CHANNELS_LIMIT` shows a toast saying to show one in News again first
+  (`News.HideChannel.LimitReached`); another failure, the generic error toast.
+- **A disliked post stays out of the stored feed** (the review of 2026-12-17): the "Post hidden" panel lives in memory
+  (`NewsPostFeedbackController`), so a relaunch showed the post again from the stored feed. "Not interested" marks the
+  post as it is cast (`ForYouFeedContext.setPostDisliked`, from the panel's vote in `NewsScreenNode`): the stored feed
+  leaves it out (`forYouSnapshotItems`'s `droppingMessageIds`, an album by any of its messages, tested), stored at once,
+  while the list keeps it for its panel. Marked at the cast, not the answer: an Undo queued behind a dislike still out
+  would otherwise mark a post back on screen, and a dislike that never reaches the server still hid the post on screen.
+  **Its Undo takes the mark back once the server took the like** (answered `true`, and no dislike of the post cast
+  since waits: the queue names the post as the like ends, `NewsPostVoteQueue.finished(answered:)`'s `restoredPost`,
+  tested; `sendVote` applies it, untested), so the stored feed follows the server: a like that never lands leaves the
+  post out after a relaunch, as the server still has it disliked (the review of 2026-12-17; the mark went at the Undo
+  before). The marks are the screen's: a new screen reads a stored feed without the posts.
+- **A dislike drops the unseen tail** (the server's developer, 2026-12-16): once the server took "Not interested"
+  (`feed.dislikePost` answers `true`; `NewsScreenNode.forYouDislikeEnded`), For you's rows below the last one the list
+  draws go (`dropUnseenTail` → `ForYouFeedContext.dropUnseenTail`, `forYouTailCut`): posts, and the interests block
+  unless it is drawn itself, from the list and the cache, so the next batch follows the dislike. **No load-more goes out
+  while a dislike waits to be sent, for its answer or for the answer's cut a turn later** (`NewsPostVoteQueue
+  .holdsLoadMore`, `dislikeEndHandled`, which the bottom edge and the status rows' Retry ask:
+  `NewsForYouFeedBinding.holdsLoadMore`): sent between two dislikes it was cancelled by the second's answer, its batch
+  taken from the server and lost. **One asked for meanwhile is remembered and shows as loading** (`NewsHeldLoadMore`,
+  tested; the status rows read it as `newsForYouListStatus`'s `awaitsLoadMore`, the loading row over Retry's): it goes
+  once the dislike's answer is handled and no other holds it (`loadMoreHoldMayHaveEnded`, after the cut, which may have
+  sent it already), or is dropped by a pull or a fresh feed. Before, a Retry tap showed nothing until the dislike
+  landed, offline for as long as the connection was gone (the review of 2026-12-17). No timeout sends it under the hold:
+  it would be cut with the tail. **A refresh in flight holds it too** (`NewsHeldLoadMore.isHeld`): the feed refuses a
+  load-more while it refreshes, so a Retry tap or the bottom edge during Reload Feed's refresh (out offline past its
+  skeleton) showed nothing; it now shows as loading and goes at the first state the binding takes that is not refreshing
+  (`stateMayEndHold`). A pull's refresh does not hold it: its result may replace the feed once revealed, dropping a
+  batch that landed before, so a Retry under a pull is refused and not waited for, as before (`feedAccepts`; the bottom
+  edge is asked again when the refresh ends, `forYouWasRefreshing`). One the feed would refuse for good (exhausted,
+  already loading) is not waited for. **Both decisions read the feed's state as it is now**
+  (`ForYouFeedContext.currentState`), not the binding's copy, which waits for its messages and may lag a cut (the review
+  of 2026-12-17). These rules are `NewsHeldLoadMore`'s and tested. What the feed itself requires besides no refresh in
+  flight (and its requests released) is `ForYouFeedContext.State.acceptsLoadMoreBesidesRefresh` (tested), which
+  `loadMore()`'s own guard reads too (untested: the context needs an `Account`). The binding reads `isHeld`'s and
+  `feedAccepts`' inputs (the feed's state, the dislike's hold, the pull) in one place, `loadMoreInputs`, which has no
+  test, and neither have its calls (nor `stateMayEndHold`'s, from the state the binding took). A load-more already out
+  when the dislike was cast is cancelled at its answer and sent again at once unless another dislike is still to come
+  (`forYouDislikeOutcome`, tested), also at the feed's end with nothing below to drop (`.nothingBelow`), so its loading
+  row never leaves. The list asks its bottom edge again when the cut's state lands (`rechecksForYouEdgeAfterCut`:
+  CoreList reports an edge only on entering it), or at once when the answer changed nothing and no dislike holds the
+  load-more (the edges it refused meanwhile). Not while a pull or a fresh feed holds the rows. Hiding a channel cuts
+  nothing (its posts already go).
+- **Added's sources prompts** (`NewsAddedSources`, rows at Added's top, `NewsChipsBlockComponent` as the interests
+  block): "Include N archived channels here?" (Yes / No) while N > 0, the saved `excludeArchive` is off and the account
+  has not answered it; Yes saves `excludeArchive: false`, No `true` (folders nil: kept). Then "Show channels from these
+  folders:", a chip per folder News offers (below, "Channel counts") and per selected one, selected = the saved
+  `filterIds` (none: every channel); a chip toggles
+  its folder and saves the whole list a second after the last tap (`[]` when none is left, never nil). It follows the
+  archive question once that is answered or not asked (no archived channel on the device, or the archive already left
+  out: the user's "then" read so the folders question is not lost for them), and shows from the first time its row is
+  half on screen with Added shown until News leaves its tab (`leftTab`): Added opens at its read mark, often far below
+  its top, so being in the rows is not being seen. "Answered" and "shown" are the account's notices
+  (`ApplicationSpecificNotice.newsAddedArchivePromptAnswered…` / `newsAddedFoldersPromptShown…`, kept by
+  `engine.notices` in the account, not the device's notices); the answer is stored once its save went through (a failed
+  save asks again). Nothing shows before the settings, the counts and the notices are read: never on the defaults.
+- **Saves** go out one at a time, each reading the sources when it is sent: the server rewrites `exclude_archive` with
+  every save, so a chip tapped while No's save is out sends No's answer. One that changed the sources (the archive's
+  flag, or the folders as a set) reloads Added once the queue is done (`reloadForSources`: the rows stay until the new
+  window replaces them), and the new window opens at the list's top, where the prompt is, unless the user scrolled
+  meanwhile. A failed save shows the generic error toast and the saved values again. The prompt heads every list but
+  the skeleton (the empty and error rows too: a folder picked may leave Added without posts); it has no feed position.
+  A prompt coming or going while Added rests at its top shows there (the `.automatic` anchor).
+- **Channel counts** (`TelegramEngine.Feed.channelCounts`): no API counts channels, so TelegramCore counts the broadcast
+  channels **stored on this device** in the chat list's archive (those added to News aside: they are in Added anyway)
+  and in each folder, by the folder's channel rules as the folder's chat list applies them, recomputed when the folders
+  change. Chats the device has not loaded are not counted. **A folder of unread chats only ("Exclude Read") is never
+  offered** as a source, in the sheet or the folders block (`showsUnreadOnly`, `newsOffersSourceFolder`; the user,
+  2026-12-05): what it holds changes with every read. Folders that exclude muted or archived chats are offered. A
+  selected one keeps its toggle or chip (the saved selection's, so it stays until a change is saved), so that it can be
+  turned off.
+- **For you's translation** (`NewsForYouTranslation`, owned by the For you binding; its rules are
+  `NewsForYouTranslation.swift` in NewsFeedSupport, tested). On while the saved `forYouTranslateToLanguage` is set; For
+  you only: never Added, search results (the server matched their query in the original), ads or the interests block.
+  - **Languages** are detected on the device (`NLLanguageRecognizer` over the text without links, mentions, hashtags and
+    code, its first 256 characters; nothing under 10 characters; a supported language at even odds or better), once
+    per message and text, and compared normalized (`normalizeTranslationLanguage`: "pt" for "pt-BR"). A stored
+    translation is matched by its `toLang` against the target as saved, as the engine stores it.
+  - **What is asked**: the messages of the posts near the screen (`newsTranslationWindow`: those on screen, 3 above, 12
+    below), an album's one by one, with text in a language that is neither the target nor excluded and nothing stored
+    for the target, scanned after each For you pass and when its visible rows change, skipped while neither the window,
+    the feed nor what the scan decides by (the settings, the notice, the exclusions picked, an answer) changed. One
+    `translatePosts` at a time (the engine batches it, 20 posts / 32,000 characters); its answer takes the next. A message is asked once per target and text (`NewsTranslationRequests`): never again while
+    in flight or once answered without a translation, since the engine reports neither failure nor an empty result;
+    again if a translation it got was replaced since. A change of target or turning it off drops the request in
+    flight, whose late answer would replace the new language's translation (the engine keeps one per message).
+  - **What shows** (`newsPostItem` through `NewsFeedItemEnvironment.translatePost`): a message whose stored translation
+    is into the current target, in a language neither the target nor excluded, shows the translation's text and
+    entities (the entities' attribute replaced in place), so compact, expanded with its Show more cut and the long
+    press's card all read it; the rules are the current ones (exclusions picked on the chips apply before their save),
+    so a change of language, exclusions or off (another session's `updateForYouSettings` too) applies to the rows at
+    once and a translation stored under other settings never shows. The stored messages stay the post's for sharing,
+    feed events and its chat. The name line shows "RU → EN" (`NewsTranslationBadgeView`, the secondary colour on its
+    10 % pill, after the name and its verified badge in both modes, moved by the morph's pass; VoiceOver hears
+    "Translated from Russian to English" after the name). **Show Original** / **Show Translation** in the post's menu
+    switch one post for the screen's lifetime.
+  - **A translated post opens its channel translated, for that visit** (the user, 2026-12-17; design
+    `docs/superpowers/specs/2026-12-17-news-chat-translation-visit-design.md`). The row's tap and a compact row's chat
+    preview hand the chat a `ChatTranslationVisit` (AccountContext: the channel, the post's language, the feed's target
+    as saved) when the row shows the translation or shimmers for it (`newsChatTranslation`, NewsFeedSupport, tested),
+    with Premium and chat translation available (`newsChatTranslationVisit`); a post switched to Show Original, links,
+    mentions and reply headers in a post open the chat as before. The visit applies over the chat's stored translation
+    state (TranslateUI's `chatTranslationLanguages`, `chatTranslationStateShown`, tested), to that channel's own history
+    only (`chatTranslationVisit(_:forPeerId:threadId:)`: a controller switching its location in place leaves it), so the
+    post shows the translation the feed stored at once, under the same `toLang` ("pt-BR" stays "pt-BR", which the chat's
+    exact comparison needs), and the rest of the channel translates as a chat does. **The post keeps it through the
+    chat's history fill**: a server copy of a stored message keeps its translation while the text, its entities and a
+    rich message's page's blocks are unchanged, the copy's blocks taken as Postbox stores them (an embedded post with no
+    webpage decodes with a zero id): compared as a whole, the page also differs by its photos' refreshed file references
+    and its views. A text's translation is kept when it is not empty (one that is the text itself stays: a text already
+    in the target comes back as itself, and dropped it shimmered and was asked for on every fill), a rich message's (its
+    page, stored with no text) whatever its text, on a copy that has a page and when the page has blocks, a poll's not (`keptTranslation`, TelegramCore's seed
+    `mergeMessageAttributes`, which Postbox now hands both texts; `TranslationMergeTests`). An edit update or a feed
+    page's copy keeps it on the same terms (`mergedServerMessageUpdate`, `ServerMessageMergeTests`). Until 2026-12-18 the
+    fill kept text translations only, and a rich post opened translated showed its original under the shimmer until it
+    was asked again. Before, the fill that opens the channel at the post stored the server's copy without it, and
+    0.7 s after the push the post showed its original under the translating shimmer for 2 s, until the chat's and the
+    feed's requests brought it back (recorded on Simulator C, 2026-12-17). Nothing is stored for the visit: the same channel
+    opened from Chats later is as it was. It passes over Translate Entire Chats off and the app's Do Not Translate, as
+    the feed's choice. The bar's actions act on the visit and store as they always do: Show Original turns it off (the
+    bar stays, showing the original, and its Translate turns the visit on again; ended, the chat fell back to its stored
+    state, which showed another stored language for a pass, or took the bar away with nothing stored), a language
+    retargets it, Do Not Translate ends it (`chatTranslationVisit(_:afterBarAction:)`, tested). The bar shows for a
+    visit, on or off, whatever the post's language (`chatTranslationBarShows`, tested: the stored state's rule hides it
+    for a post in the app's language while off), and the bar of a thread switched to in place leaves the visit from its
+    first update (the history hands the content data the visit as set, and the content data matches it to its own
+    location: matched by the history's, the bar's first state after the switch still had it). **The media viewer**
+    opened from the chat shows captions in the history's language, the visit's while it lasts
+    (`OpenChatMessageParams.translationVisit`, TranslateUI's `chatTranslationViewerLanguage`, tested; read once, as the
+    stored state always was); the profile reads the stored state. **The pinned
+    message translates into the history's target** (`ChatPresentationTranslationState.messagesToLang`, TranslateUI's
+    `chatTranslationMessagesLanguage`, tested): normalized, a "pt-BR" visit's panel asked for "pt", stored it over the
+    feed's "pt-BR" and the history asked again, each replacing the other's (the review of 2026-12-17). It asks once while
+    its request is out (`ChatTranslationRequestGate`, tested: message, language, text and a rich message's page blocks, so
+    a page edited with the same text is asked again): the history fill re-stores the
+    pinned message, and the panel's next request cancelled the one already sent, so the server translated a rich message
+    twice per fill (Simulator C's log, 2026-12-17). The message menus (Copy, Speak, a rich message's copy, a summary's) take the
+    stored translation under that language too: under the bar's `toLang` they missed a visit's "pt-BR" and a target the
+    normalization renames (the review of 2026-12-17). **A compact row's
+    chat preview opened by a tap shows the bar**: a preview (`.standard(.previewing)`) follows the chat's translation
+    state as the chat does, and only the bar waits for the tap (`ChatControllerNode`'s `hasTranslationPanel`, and the
+    report panel's inset for it); the tap turns the preview into the chat in place, which subscribed to nothing again, so
+    the chat showed translated with no bar to show the original (this held for the chat list's previews too). The
+    avatar's long press opens its menu once the tap made the preview the chat (`updateInfoAvatarContextAction`, on the
+    controller's mode as it is: the content data, made in the preview, kept it off), and so do the overscroll to the
+    channel's next unread channel and the gift suggestion (`ChatControllerImpl.ContentData.updateMode`: made in a
+    preview, the content data armed neither). **The
+    visit reaches the history however soon it is set**: the history and the bar combine the stored state with the visit
+    on the main queue, the visit subscribed to there as well (TranslateUI's `chatTranslationStateWithVisit`, tested; the
+    bar subscribes from a background queue, where the visit's promise would hand over a value older than one set on the
+    main queue meanwhile). Combined where each comes from, a pair made
+    on Postbox's queue before the chat set its visit (milliseconds after the history subscribed; a preview's nearly
+    always) was queued for the main queue and landed after the visit's pair, which `deliverOn` runs at once there: the
+    chat showed the original under a bar saying Show Original, until it closed (recorded on Simulator C, 2026-12-17).
+  - **While a translation is on its way the text shimmers**, as a translated chat's messages do (the user, 2026-12-06):
+    a message the last scan found pending (`NewsTranslationRequests.isPending`: to translate, asked or still to ask, not
+    answered without a translation) whose row does not show that translation yet, in a language the current rules
+    still take, makes its post's `pendingTranslation` the target (`NewsShownPost`). The scan publishes the set and a
+    change lays For you out again; a row's pass only looks it up (it detects nothing). Nothing shimmers before the
+    settings are read (no rules, no target). Compact: the chat's `ShimmeringLinkNode` under each line
+    (`TextNodeLayout.lineRangeRects`, line by line: `rangeRects` over the whole of a text cut to three lines answers
+    nil, having no end edge), grey in both modes (the user, 2026-12-07: `ShimmeringLinkNode.grayscaleColor`, black at
+    0.06 in light, as light as the chat's accent tint, white at 0.1 in dark, as the chat's), inside the text
+    component's view so it rides the morph and the fades, in a view-backed ASDK container (the node starts its shine from the node
+    hierarchy). Expanded: the bubble is the chat's, given the target as its `translateToLanguage`
+    (`ChatMessageFeedItemActions`) and the same grey (`ChatMessageItemAssociatedData.grayscaleTranslatingShimmer`, which
+    the text and rich-data nodes read), so its text node shimmers until a translation into it is stored (the link
+    preview's bubble after Show more gets none); that node now refreshes its shimmer's rects and colour on every
+    layout, so Show more (and in a chat a width change) moves the shimmer with the lines, and a theme change while it
+    shows recolours it (it kept the colour it was made in: white on white after dark to light;
+    `ShimmeringLinkNode.color` now recolours its ground, where it used to paint the whole node). When the translation lands the text turns at
+    once and the shimmer fades out over it, on the old lines' rects as a chat's does (recorded 2026-12-07 in both
+    modes: no frame of the original without it). In Expanded the header's badge can lead the bubble's new text by a
+    frame or two (the bubble lays out on its own pass); the text still shimmers then. The long
+    press's card does not shimmer. To see it, a debug build launched with `TG_NEWS_DEBUG_TRANSLATING=1` reads no
+    stored translation and sends no request, so every post it would translate stays pending.
+  - **A post switching between its original and its translation animates as a chat's message takes its translation**
+    (the user, 2026-12-07): a translation landing, Show Original / Show Translation, the rules changing. For you's pass
+    runs on Show more's spring (`displayModeTransition`, with `prepareHeightChange` for a screen either way) when
+    `newsForYouTranslationSwitchAnimates` says so: a post on screen switched (`NewsForYouTranslation.takeSwitchedPosts`,
+    noted in `shown`: target and translated messages, an album's second message included), the pass's rows are the
+    same, nothing moves the list and For you is shown; any other pass stays immediate. In an animated update of the
+    same mode whose shown text changed (`switchesText`), the row crossfades on the chat's durations
+    (`crossfadeContents`: out 0.12 s, in 0.1 s): Compact a snapshot of the text over the new one, which takes its
+    bounds at once; Expanded the content's crossfade (`textSwitches`, beside Show more's), the bubble drawn
+    synchronously first. The badge fades with the text; the shimmer leaves with the snapshot. The header's name,
+    verified mark and time do too when they move (`placeHeaderPiece`, snapshots taken before their components update):
+    the badge comes and goes in one step, and the time sliding over its place on the spring, or a name narrowing for it,
+    crossed it for 0.1 s (recorded 2026-12-07). The rows below ride the spring.
+  - **The prompts** at For you's top (`NewsForYouTranslationPrompts`, rows like Added's: no feed position, out of the
+    skeleton, the `.automatic` anchor only while For you rests at its top): "Translate posts in other languages into
+    ‹language›?" (Translate / Not Now) while translation is off, the account has not answered
+    (`ApplicationSpecificNotice.newsForYouTranslatePromptAnswered…`) and a post near the screen was in a language
+    neither the target nor one the user reads (the app's Do Not Translate: its list, else the app's and the device's
+    languages). The language is the app's message Translation target (`translationTargetLanguage`: the language last
+    picked in the Translation sheet, else the app's), supported or English. Not Now is the answer at once; Translate
+    saves the target with it alone excluded (the notes' "flags = 3") and is the answer once that went through (a failed
+    save asks again, with the generic error toast). The prompt stays while that save is out, its taps ignored, and the
+    chips take its place in one pass when it answers, for that visit (`leftTab` ends it): "Don't translate posts
+    in", chips for the target, the feed's detected languages (most messages first), the excluded ones and popular
+    ones, eight in all, fixed as they first show, then "Other ›" (the Do Not Translate picker). A tap applies at once
+    and saves the whole list with the current target a second after the last change, one save at a time.
+  - **Pickers** (`newsTranslationLanguagePicker`, for the settings sheet too): Do Not Translate (checkmarks) and
+    Translate To (one, closes on a tap), an ItemList pushed as a modal sheet with an X, a search field over the
+    supported languages by name in the app's language and their own, or code. They save nothing: the caller does.
+  - **Asking again**: Debug Settings ▸ Clear Tips resets News's prompts (`resetNewsPrompts`). A debug build launched with
+    `TG_NEWS_RESET_SETTINGS=1` resets them too, puts Added's sources back and then turns For you's translation off with
+    no exclusions; it runs when Added is first shown on that launch (`NewsAddedSources.start`).
+
+- **The News Settings sheet** (`NewsSettingsScreen`, slice 4; its rules are `NewsSettingsSheet.swift` in
+  NewsFeedSupport, tested). The gear at the header's leading end (`NewsHeaderView.updateButtons`' `leftButton`,
+  `Camera/Settings`, shown while `isNewsFeedEnabled`) is a circle of the switch's size as far in from its edge, so the
+  centred island keeps 10 pt from both with no change to `newsHeaderGeometry` (tested); on iPhone Duo both go into the
+  side column, the gear first, or both stay in the row when the column is too short for two (neither overflows), which
+  the island's geometry asks `sideColumnItemsLayout` about. The sheet is a `ResizableSheetComponent` pushed as `.flatModal`: a modal container takes
+  the focus, so News' reads end while it is open; the pickers are pushed over it. **It is pushed only once the device's
+  values it shows are read** (`newsSettingsSheetData`, a few milliseconds; another tap meanwhile does nothing): the sheet
+  slides in by the height of its first layout (`ResizableSheetComponent.animateIn`), and pushed first it laid out with
+  no sections, sliding in from about 100 pt below its place, mid-screen (the user's report, 2026-12-05). What arrives
+  once it shows (the first Hidden Channels page, interests or settings fetched) grows it on a spring.
+  - **Sections show once their values are read**, never on the defaults: Interests (the cached categories as
+    `NewsChipComponent`s; the sheet fetches them as it opens, since only For you's first showing does otherwise), Show in
+    Added ("Archived Channels", on = `!excludeArchive`, then a toggle per folder News offers or selected,
+    `newsSettingsFolderRows`: on = in `filterIds`; every toggle off is `[]`, every channel, the user's rule, and
+    a deleted folder's id leaves the list with the first folder toggled), Translation ("Translate Posts", on = a target;
+    turned on it takes the saved target, else the prompt's language, `newsDefaultTranslationTarget`, keeping the list;
+    Translate To and Do Not Translate, the codes joined, only while on), Hidden Channels. The device's channel counts are the
+    subtitles ("N channels"). The settings are fetched as it opens only when none are cached.
+  - **A row shows the saved value** (the cache, followed while the sheet is open) until the user changes that section
+    there (`NewsSettingsField`); a chip selection picked in a feed and not saved yet is not shown.
+  - **Saving.** Every way out (the X, a tap outside, a swipe) runs one close, which hands News the sections the user
+    changed that differ from the cache as it is then (`newsSettingsChanges`, lists as sets) and the cached settings.
+    Each goes by its own call (`NewsScreenNode.saveSettings`): the interests (`setInterestCategories`, which fails when
+    the server refuses them, through For you's binding, which drops its chips' pending selection; each such save runs
+    to its end apart from the chips' saves, so a chip tapped right after the close cannot cut it short and lose the
+    toast); the sources whole
+    through `NewsAddedSources`' queue (after a prompt's save still out; a change reloads Added once it was shown); then
+    the translation (`setForYouTranslation`: the target, nil off, and the list only when it changed), after the sources'
+    answer because each answer is stored whole. "Settings saved" (`.info`) shows only once every call went through, the
+    generic error toast otherwise, and nothing when nothing changed (`newsSettingsSaveOutcome`). A choice saved there
+    answers the feed's prompt asking it: the archive's flag the archive question, the folders the folders block, the
+    translation the Translate prompt (their notices).
+  - **Hidden Channels** (`NewsHiddenChannelsList`): the first page (offset "", 50) as the sheet opens, the next with the
+    previous `next_offset` once the content's end is within 400 pt of the visible area's bottom, checked on every scroll
+    and layout (rows Unhide took out load more), one at a time; a failed page is asked again only from the user's scroll.
+    Rows: avatar, name and subscribers (`EngineFeedHiddenChannel.subscriberCount`, the answer's `participants_count`; no
+    subtitle without one) and an Unhide pill, a `ListActionItemComponent` with an interactive custom accessory
+    (`PeerListItemComponent` hosts its accessory with interaction off). **Unhide acts at once**: the row leaves and the
+    count drops (the section goes with the last row); a failure puts the row back where it was, with the generic error
+    toast. The current For you still hides a channel hidden on this screen (the rule above); the next feed is the
+    server's.
 
 ## Sponsored posts (2026-11-27; the server's since layer 236, 2026-11-30)
 
@@ -569,13 +1120,13 @@ whose author is the sponsor. Each feed asks `feed.getSponsoredMessages` (For you
 its `FeedSponsoredMessagesContext` (TelegramCore, `TelegramEngine/Feed/`), and its binding places the answer's ads through
 a `NewsFeedAdsModel` (design: `docs/superpowers/specs/2026-11-30-news-feed-ads-layer-236-design.md`).
 
-- **The context** is held with the feeds: nothing is published or asked for until News is first shown, so News built
-  beside the selected tab sends nothing and places no stale ads. The release publishes the feed's last answer if it is
+- **The context** is held with its feed: nothing is published or asked for until that feed is first shown, so News
+  built beside the selected tab sends nothing and places no stale ads. The release publishes the feed's last answer if it is
   under 5 minutes old (the item cache, `FeedCacheKind.sponsoredMessages`), then asks the server; one request at a time
   (a refresh while one is in flight does nothing); a failed request publishes no ads. The answer is parsed by the channel
   ads' parser (`sponsoredMessageEntries`), and each ad becomes a post of its sponsor (`toFeedMessage(index:)`: the ad's
   `photo` as the sponsor's picture, its `media` as the post's, one id per ad of an answer).
-- **When a feed asks**: For you at its open refresh, a pull and Reload Feed; Added at a pull, Reload Feed and a jump to
+- **When a feed asks**: For you at a fresh feed (an open's or the pill's), a pull and Reload Feed; Added at a pull, Reload Feed and a jump to
   the newest. Live posts and revalidation do not.
 - **Placement** (`newsAdPlacements`, NewsFeedSupport, tested): the first ad after `first_after_posts` posts (0 is read as
   1; missing, `posts_between`), then one every `posts_between` posts (missing: one ad only), counted from the list's
@@ -698,7 +1249,7 @@ is what News drives; its names (`EngineFeedSurface`, `EngineFeedAction`) are the
   root list on screen in the foreground reports, `ChatListControllerImpl.updateListViewsNode`). The server does not
   take it yet.
 - **Actions** (`NewsFeedEvents` → `TelegramEngine.Feed.reportEvent`, whose reporter batches, persists and retries them):
-  `open_post` (the row's tap, a tap on a compact row's chat preview), `hide_channel` (the panel's "Don't show posts from…"), `forward` with kind
+  `open_post` (the row's tap, a tap on a compact row's chat preview), `forward` with kind
   `copy_link` (the share screen's Copy Link, `ShareControllerParams.onMediaTimestampLinkCopied`) or `external` (its
   system share sheet, `externalShareStarted`); a forward to a chat is the server's to see. `open_link` (kind `external`
   when the link resolves to a web page, `in_app` otherwise), `open_iv` (Instant View, a telegra.ph link in the text

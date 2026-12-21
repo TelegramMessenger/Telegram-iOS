@@ -21,7 +21,7 @@ final class StarGiftUniquePurchaseActionTests: XCTestCase {
             let wire = Buffer()
             wire.appendInt32(0x7e1c1187)
             wire.appendInt32(test.flags | (test.resaleAmount == nil ? 0 : 1 << 8))
-            wire.appendInt32(Int32(bitPattern: 0x87214192))
+            wire.appendInt32(Int32(bitPattern: 0xc6f3afb3)) // starGiftUnique#c6f3afb3
             wire.appendInt32(0)
             wire.appendInt64(100)
             wire.appendInt64(5)

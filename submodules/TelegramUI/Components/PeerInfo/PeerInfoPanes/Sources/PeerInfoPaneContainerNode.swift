@@ -41,6 +41,12 @@ public final class PeerInfoPaneWrapper {
         self.node.parentController = nil
     }
     
+    /// The pane's next update reaches it even with the same parameters: an input it reads outside them changed (the
+    /// islands' page colour, which v2's panes apply in their layout).
+    public func invalidateAppliedParams() {
+        self.appliedParams = nil
+    }
+    
     public func update(size: CGSize, topInset: CGFloat, sideInset: CGFloat, bottomInset: CGFloat, deviceMetrics: DeviceMetrics, visibleHeight: CGFloat, isScrollingLockedAtTop: Bool, expandProgress: CGFloat, navigationHeight: CGFloat, presentationData: PresentationData, synchronous: Bool, transition: ContainedViewLayoutTransition) {
         if let (currentSize, currentTopInset, currentSideInset, currentBottomInset, _, currentVisibleHeight, currentIsScrollingLockedAtTop, currentExpandProgress, currentNavigationHeight, currentPresentationData) = self.appliedParams {
             if currentSize == size && currentTopInset == topInset, currentSideInset == sideInset && currentBottomInset == bottomInset && currentVisibleHeight == visibleHeight && currentIsScrollingLockedAtTop == isScrollingLockedAtTop && currentExpandProgress == expandProgress && currentNavigationHeight == navigationHeight && currentPresentationData === presentationData {
@@ -720,11 +726,20 @@ public final class PeerInfoPaneContainerNode: ASDisplayNode, ASGestureRecognizer
             return
         }
         self.islandMaskColor = color
+        // v2's panes only store the colour and apply it in their layout, with the theme it comes with: the container's
+        // next update must reach them, which a standard profile's pin (same parameters, same theme) did not, leaving the
+        // grouped grey around the islands on the pinned page's white.
         for (_, pane) in self.currentPanes {
-            (pane.node as? PeerInfoIslandPane)?.updateIslandMaskColor(color, transition: transition)
+            if let islandPane = pane.node as? PeerInfoIslandPane {
+                islandPane.updateIslandMaskColor(color, transition: transition)
+                pane.invalidateAppliedParams()
+            }
         }
         for (_, pane) in self.pendingPanes {
-            (pane.pane.node as? PeerInfoIslandPane)?.updateIslandMaskColor(color, transition: .immediate)
+            if let islandPane = pane.pane.node as? PeerInfoIslandPane {
+                islandPane.updateIslandMaskColor(color, transition: .immediate)
+                pane.pane.invalidateAppliedParams()
+            }
         }
     }
 
@@ -752,7 +767,7 @@ public final class PeerInfoPaneContainerNode: ASDisplayNode, ASGestureRecognizer
     private var appliedTabsBackground: (size: CGSize, isDark: Bool)?
 
     /// v2: the strip's tint set at once, between layouts: a hand-stepped tint fade. UIKit's animated change of a glass
-    /// effect's tint jumps to the new tint at its start (measured on K2, 2026-11-13).
+    /// effect's tint jumps to the new tint at its start (measured on Simulator B, 2026-11-13).
     public func applyTabsBackgroundTint(_ tint: GlassBackgroundView.TintColor?) {
         self.tabsBackgroundTint = tint
         guard let applied = self.appliedTabsBackground else {

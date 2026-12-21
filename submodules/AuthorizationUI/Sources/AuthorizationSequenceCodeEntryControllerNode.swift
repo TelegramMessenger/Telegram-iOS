@@ -312,7 +312,7 @@ final class AuthorizationSequenceCodeEntryControllerNode: ASDisplayNode, UITextF
                 
                 let controller = makeContextMenuController(actions: [ContextMenuAction(content: .text(title: strongSelf.strings.Common_Paste, accessibilityLabel: strongSelf.strings.Common_Paste), action: { [weak self] in
                     self?.updateCode(code)
-                })])
+                })], isDark: strongSelf.theme.overallDarkAppearance)
                 
                 strongSelf.present(
                     controller,

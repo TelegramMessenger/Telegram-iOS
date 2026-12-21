@@ -11,11 +11,18 @@ public enum NewsExpandedPostMetrics {
     public static let avatarContentSpacing: CGFloat = 10.0
     public static let rightInset: CGFloat = 16.0
     public static let headerTop: CGFloat = 6.0
-    public static let headerHeight: CGFloat = 18.0
     public static let headerSpacing: CGFloat = 4.0
+    /// The channel line's fonts at the default text size (`NewsFeedTypography`, the chats' text size): the name, and
+    /// the views and time.
+    public static let titleFontSize: CGFloat = 14.0
+    public static let metaFontSize: CGFloat = 11.0
+    /// The channel line, 18 pt at the default text size, grows with its name.
+    public static func headerHeight(_ typography: NewsFeedTypography) -> CGFloat {
+        return typography.lineMeasure(18.0)
+    }
     /// The text starts under the channel line.
-    public static var textTop: CGFloat {
-        return headerTop + headerHeight + 3.0
+    public static func textTop(_ typography: NewsFeedTypography) -> CGFloat {
+        return headerTop + headerHeight(typography) + 3.0
     }
     public static let galleryHeight: CGFloat = 270.0
     public static let galleryItemSpacing: CGFloat = 4.0
@@ -158,4 +165,19 @@ public func newsThumbnailDrawingSize(dimensions: CGSize, square: CGSize) -> CGSi
     } else {
         return CGSize(width: square.width, height: covering(square.height, square.width / aspect))
     }
+}
+
+/// How much of Show more's growth its animated pass leaves out: the part that would carry the revealed text's bottom
+/// (`newEdge`, where the clip around the text ends) past what is on screen (`visibleBottom`, the list's bottom in the
+/// same coordinates). The pass then moves what is under the text by `growth` less this, on its spring, which ends with
+/// all of it below the screen, and the rest is laid out at once (`NewsExpandedPostContentView`): a long post's rows
+/// below travel the screen's height at the spring's pace, not the post's whole length in its first frames. At most
+/// `growth` (an edge already off screen animates nothing), 0 for a shrink, and 0 below a point: a sliver is not worth a
+/// second layout.
+public func newsShowMoreHeldGrowth(growth: CGFloat, newEdge: CGFloat, visibleBottom: CGFloat) -> CGFloat {
+    guard growth > 0.0 else {
+        return 0.0
+    }
+    let held = min(growth, max(0.0, newEdge - visibleBottom))
+    return held < 1.0 ? 0.0 : held
 }

@@ -951,25 +951,26 @@ theorem tl_cycles (P : TopicListWorld → Prop) (peer : Nat)
         ((W.tl.leftOut hole (W.tl.pageOf hole)).filter fun x => W.tl.deleted.contains (hole.peer, x)) → P W'.tl)
     (n : Nat) : ∀ W : TWorld, TReachable W → W.tl.core.isSome = true → peer ∈ W.tl.viewing → TlQuiet W.tl →
       P W.tl → tlMu W.tl.topics W.tl.store peer ≤ n →
-      ∃ W', TQuiescentRun W W' ∧ W'.main = W.main ∧ W'.tl.store.boundaryOf peer = .complete ∧ P W'.tl := by
+      ∃ W', TQuiescentRun W W' ∧ W'.main = W.main ∧ W'.tl.store.boundaryOf peer = .complete ∧ P W'.tl ∧
+        TlQuiet W'.tl ∧ W'.tl.core.isSome = true ∧ W'.tl.viewing = W.tl.viewing := by
   induction n with
   | zero =>
     intro W h hc hv hq hp hm
     by_cases hb : W.tl.store.boundaryOf peer = .complete
-    · exact ⟨W, .refl W, rfl, hb, hp⟩
+    · exact ⟨W, .refl W, rfl, hb, hp, hq, hc, rfl⟩
     · exfalso; unfold tlMu at hm; simp only [hb, ↓reduceIte] at hm; omega
   | succ n ih =>
     intro W h hc hv hq hp hm
     by_cases hb : W.tl.store.boundaryOf peer = .complete
-    · exact ⟨W, .refl W, rfl, hb, hp⟩
+    · exact ⟨W, .refl W, rfl, hb, hp, hq, hc, rfl⟩
     · obtain ⟨s, hs⟩ := Option.isSome_iff_exists.mp hc
       obtain ⟨W2, r2, hm2, hq2, hv2, hc2, ht2, _, hole, hhp, hhb, hst⟩ := tl_fill_cycle h hs hq hv hb
       have h2 := r2.reachable h
       have hlt : tlMu W2.tl.topics W2.tl.store peer < tlMu W.tl.topics W.tl.store peer := by
         rw [ht2, hst, ← hhp]; exact mu_write (by rw [hhp]; exact hhb) _
-      obtain ⟨W3, r3, hm3, hb3, hp3⟩ := ih W2 h2 hc2 (by rw [hv2]; exact hv) hq2
+      obtain ⟨W3, r3, hm3, hb3, hp3, hq3, hc3, hv3⟩ := ih W2 h2 hc2 (by rw [hv2]; exact hv) hq2
         (hP W W2 hole h hp hhp hhb ht2 hst) (by omega)
-      exact ⟨W3, r2.trans r3, hm3.trans hm2, hb3, hp3⟩
+      exact ⟨W3, r2.trans r3, hm3.trans hm2, hb3, hp3, hq3, hc3, hv3.trans hv2⟩
 
 theorem tl_afterMain_frame (tl : TopicListWorld) (main : World) (c : Choice) :
     (tl.afterMain main c).viewing = tl.viewing ∧ (TlQuiet tl → TlQuiet (tl.afterMain main c)) ∧
@@ -1068,7 +1069,7 @@ theorem tl_clean_reachable {w : TWorld} (h : TReachable w) {peer : Nat} (hv : pe
     rcases hs1 with hs | hs
     · rw [hs, htop]; rfl
     · rw [hs]; rfl
-  obtain ⟨W3, r3, hm3, hb3, hcl3⟩ := tl_cycles (fun v => TlCleanBelow v peer) peer
+  obtain ⟨W3, r3, hm3, hb3, hcl3, -⟩ := tl_cycles (fun v => TlCleanBelow v peer) peer
     (fun W W' hole hW hP hhp hhb ht hst => cleanBelow_write (tlKnown_always hW) hP hhp hhb ht hst) _ W1 h1 hc1
     (by rw [hv1]; exact hv) (hq1 hq) hclean1 (Nat.le_refl _)
   have h3 := r3.reachable h1

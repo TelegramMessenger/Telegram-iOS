@@ -1,4 +1,5 @@
 import XCTest
+import TelegramVoip
 @testable import TelegramCallsUI
 
 final class GroupCallEngineSelectionTests: XCTestCase {
@@ -50,6 +51,22 @@ final class GroupCallEngineSelectionTests: XCTestCase {
 
         let off = GroupCallEngineSelection.resolve(debugCustomEngine: false, appConfigCustomEngine: false, debugScreenAsCamera: false, debugAv1ScreenSharing: false, isStream: false)
         XCTAssertFalse(off.shareAllowsAv1Sending(capturesInApp: true))
+    }
+
+    // The in-app share sends AV1 the split way: the 240p layer in H264 (every viewer can decode it, and it is the
+    // layer the production bridge forwards to all of them), the top layer in AV1 (tgcalls' Top).
+    func testAnAv1ShareSendsItsTopLayerInAv1BesideAnH264Layer() {
+        let selection = GroupCallEngineSelection.resolve(debugCustomEngine: false, appConfigCustomEngine: false, debugScreenAsCamera: false, debugAv1ScreenSharing: true, isStream: false)
+        XCTAssertEqual(selection.av1ScreencastLayers, OngoingGroupCallContext.Av1ScreencastLayers.top)
+    }
+
+    // A debug build launched with TG_GROUP_CALL_AV1_SCREEN_SHARING=1 (or 0) turns the switch on (or off) whatever Debug
+    // Settings hold, so a phone can be tried without its settings screen.
+    func testTheLaunchEnvironmentTurnsAv1ScreenSharingOnOrOff() {
+        XCTAssertEqual(GroupCallEngineSelection.debugAv1ScreenSharingOverride(environment: ["TG_GROUP_CALL_AV1_SCREEN_SHARING": "1"]), true)
+        XCTAssertEqual(GroupCallEngineSelection.debugAv1ScreenSharingOverride(environment: ["TG_GROUP_CALL_AV1_SCREEN_SHARING": "0"]), false)
+        XCTAssertNil(GroupCallEngineSelection.debugAv1ScreenSharingOverride(environment: [:]))
+        XCTAssertNil(GroupCallEngineSelection.debugAv1ScreenSharingOverride(environment: ["TG_GROUP_CALL_AV1_SCREEN_SHARING": "yes"]))
     }
 
     func testAStreamNeverSendsAv1() {

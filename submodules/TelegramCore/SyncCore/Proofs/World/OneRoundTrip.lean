@@ -251,6 +251,8 @@ theorem batchHeld_of_reachable {w : World} (h : Reachable w) : w.store.state = n
       | chDropPush _ | chFail _ | chFire _ =>
       simp only [World.next, Option.map_eq_some_iff] at hstep; obtain ⟨_, _, rfl⟩ := hstep; exact H
     | dropOther _ => simp only [World.next, Option.some.injEq] at hstep; subst hstep; exact H
+    | recordPage _ => obtain ⟨-, hc⟩ := next_recordPage hstep; rw [hs.1] at hc; cases hc
+    | observe _ => obtain ⟨p, -, -, hc, -⟩ := next_observe hstep; rw [hs.1] at hc; cases hc
     | fail _ | fire _ =>
       simp only [World.next, Option.map_eq_some_iff] at hstep; obtain ⟨_, _, rfl⟩ := hstep
       exact batchHeld_sub H (fun t b st h => h) (answered_of_append (fun b st h => by cases h)) (fun p h => h)

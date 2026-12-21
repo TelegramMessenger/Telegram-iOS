@@ -41,7 +41,7 @@ internal struct EngineTableGrid: Equatable {
     /// How much wider than its rect a cell's placed FRAME is, so the run holds the table's trailing
     /// border: `borderWidth` for a cell that reaches the last column, else 0. The engine's run is the
     /// union of the placed frames, and the outer border lies outside every cell — so the last column's
-    /// right border could never scroll into view (K3, 2026-09-11). The same amount goes on the cell's
+    /// right border could never scroll into view (Simulator C, 2026-09-11). The same amount goes on the cell's
     /// right inset, so its text column is unchanged; both sites read it from HERE.
     internal func trailingBorderExtension(for geometry: CellGeometry) -> CGFloat {
         geometry.rect.maxX >= size.width - borderWidth - 0.5 ? borderWidth : 0

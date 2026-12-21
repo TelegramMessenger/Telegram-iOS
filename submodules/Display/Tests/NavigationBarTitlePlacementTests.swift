@@ -67,6 +67,42 @@ final class NavigationBarTitlePlacementTests: XCTestCase {
         XCTAssertEqual(navigationBarTextTitleOriginX(width: 402.0, leftInset: 0.0, rightInset: 0.0, leftTitleInset: 70.0, rightTitleInset: 86.0, titleWidth: 100.0), 151.0)
     }
 
+    // MARK: - A bar row a screen lays out itself (the location viewer)
+
+    func test_buttonsTitleInsets_buttonsOnBothSides() {
+        // A 44pt close and a 129pt "Show All" 16pt in from the edges, 10pt before the title.
+        let insets = navigationBarButtonsTitleInsets(leftInset: 0.0, rightInset: 0.0, leftButtonsWidth: 44.0, rightButtonsWidth: 129.0)
+        XCTAssertEqual(insets.left, 70.0)
+        XCTAssertEqual(insets.right, 155.0)
+    }
+
+    func test_buttonsTitleInsets_noRightButtons_balanced() {
+        let insets = navigationBarButtonsTitleInsets(leftInset: 0.0, rightInset: 0.0, leftButtonsWidth: 44.0, rightButtonsWidth: 0.0)
+        XCTAssertEqual(insets.left, 70.0)
+        XCTAssertEqual(insets.right, 16.0)
+    }
+
+    func test_buttonsTitleInsets_duoPortrait_noLeftButtons_mirrorsTheRightButtons() {
+        // The close moved into the side strip: the left mirrors the right buttons' 86pt beyond the strip.
+        let insets = navigationBarButtonsTitleInsets(leftInset: 0.0, rightInset: 84.0, leftButtonsWidth: 0.0, rightButtonsWidth: 60.0)
+        XCTAssertEqual(insets.left, 86.0)
+        XCTAssertEqual(insets.right, 170.0)
+    }
+
+    func test_buttonsTitle_longRightButton_titleKeepsClearOfIt() {
+        // Russian on a 390pt iPhone (the report): "Геопозиция" (96pt) beside "Показать все" (129pt). Centered on the
+        // full width it ended at 243, 2pt short of the button at 245; between the buttons it ends 45pt before it.
+        let insets = navigationBarButtonsTitleInsets(leftInset: 0.0, rightInset: 0.0, leftButtonsWidth: 44.0, rightButtonsWidth: 129.0)
+        let x = navigationBarTextTitleOriginX(width: 390.0, leftInset: 0.0, rightInset: 0.0, leftTitleInset: insets.left, rightTitleInset: insets.right, titleWidth: 96.0)
+        XCTAssertEqual(x, 104.0)
+        XCTAssertLessThanOrEqual(x + 96.0 + 10.0, 390.0 - 16.0 - 129.0)
+    }
+
+    func test_buttonsTitle_shortRightButton_staysCentered() {
+        let insets = navigationBarButtonsTitleInsets(leftInset: 0.0, rightInset: 0.0, leftButtonsWidth: 44.0, rightButtonsWidth: 44.0)
+        XCTAssertEqual(navigationBarTextTitleOriginX(width: 402.0, leftInset: 0.0, rightInset: 0.0, leftTitleInset: insets.left, rightTitleInset: insets.right, titleWidth: 70.0), 166.0)
+    }
+
     // MARK: - NavigationBarTitleView
 
     func test_titleView_duoPortrait_centeredInTheBand() {

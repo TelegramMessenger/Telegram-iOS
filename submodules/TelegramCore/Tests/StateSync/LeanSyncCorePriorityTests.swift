@@ -206,6 +206,176 @@ final class LeanSyncCorePriorityTests: StateSyncTestCase {
         XCTAssertEqual(syncCoreRankedFirstPage(store: store, named: [402], tops: [402: SyncCoreChannelTop(id: 1, date: 1)], size: 2), [401])
     }
 
+    /// Layer 238: a named channel's `updateChannelTooLong` carries its last message (`last_message`, flags.2), which
+    /// the difference's commit stores as the dialog's top; the channel ranks first on the page but is none of its
+    /// channels, so the title waits only for 302's reset (on the page by its top, its update carrying no message), and
+    /// 301's reset goes at the release (the owner, 2026-12-08: "defer getChannelDifference for these updates until after
+    /// Updating status passes"). No read state comes with the stored post, so the difference's events at the chain's
+    /// end leave it out, and the reset, whose top is newer, notifies only that top (as before layer 238); the reset still
+    /// writes its pts, and its newer top leaves no id between the old history and it uncovered.
+    func testANamedChannelWhoseMessageIsStoredWaitsForTheRelease() {
+        for i in 0 ..< 20 {
+            let peerId = self.seedUserChat(Int64(500 + i))
+            self.fixture.storeMessage(peerId: peerId, id: Int32(10 + i), timestamp: self.baseDate - 100 + Int32(i), authorId: peerId, text: "m")
+        }
+        let carried = self.seedChannel(301, pts: 50, storedMessageId: nil)
+        self.fixture.storeMessage(peerId: carried, id: 10, timestamp: self.baseDate - 1000, authorId: nil, text: "old")
+        let plain = self.seedChannel(302, pts: 50, storedMessageId: nil)
+        self.fixture.storeMessage(peerId: plain, id: 10, timestamp: self.baseDate - 1001, authorId: nil, text: "old")
+        self.closeChatListHoles()
+        self.fixture.seedAccount(state: self.state(pts: 100))
+        self.makeStateManager()
+        self.server.on(Name.getDifference, .result(StateSyncApi.difference(
+            newMessages: [self.incomingMessage(40, from: 500)],
+            otherUpdates: [
+                StateSyncApi.updateChannelTooLong(channelId: 301, pts: 60, top: (id: 15, date: self.baseDate), lastMessage: StateSyncApi.channelPost(id: 15, channelId: 301, date: self.baseDate, text: "carried")),
+                StateSyncApi.updateChannelTooLong(channelId: 302, pts: 60, top: (id: 15, date: self.baseDate - 1))
+            ],
+            chats: [StateSyncApi.broadcastChannel(id: 301, title: "C301"), StateSyncApi.broadcastChannel(id: 302, title: "C302")],
+            state: StateSyncApi.state(pts: 100, qts: 5, date: self.baseDate + 1, seq: 10)
+        )))
+        self.server.on(Name.getPeerDialogs, .hold)
+        self.server.on(Name.getPeerDialogs, .hold)
+        self.fixture.resetStateManager()
+
+        XCTAssertTrue(self.server.waitForRequest(Name.getPeerDialogs, count: 1))
+        self.server.flush()
+        self.managerQueueRoundTrip()
+        XCTAssertEqual(self.resetChannels(), [302], "the channel whose message was stored was reset before the release")
+        XCTAssertTrue(self.probe().held)
+        let stored = self.fixture.transaction { transaction -> (MessageIndex?, String?) in
+            return (transaction.getPeerChatListIndex(carried)?.1.messageIndex, transaction.getMessage(self.messageId(carried, 15))?.text)
+        }
+        XCTAssertEqual(stored?.0?.id, self.messageId(carried, 15), "the dialog is not at the carried message")
+        XCTAssertEqual(stored?.1, "carried")
+        XCTAssertTrue(self.fixture.holes(peerId: carried).contains(integersIn: 11 ... 14), "the ids between the old history and the carried message are not under a hole")
+        XCTAssertEqual(self.fixture.accountState()?.invalidatedChannels.map(\.peerId).contains(carried), true, "a kill before the deferred reset would lose it")
+        XCTAssertEqual(self.isUpdatingChatList.values.last, true, "the title did not wait for the other channel's reset")
+        // The difference's events go out at the chain's end, the deferred reset's wait notwithstanding, without the
+        // carried post (one batch: had it been in them, it would be in the user's message's batch).
+        self.waitForNotification(of: self.messageId(StateSyncFixture.userPeerId(500), 40))
+        XCTAssertFalse(self.notifiedMessageIds().joined().contains(self.messageId(carried, 15)), "the carried post was notified before its channel's reset")
+
+        XCTAssertTrue(self.server.release(Name.getPeerDialogs, with: .result(self.channelDialogs(302, topMessage: 15, pts: 60))))
+        XCTAssertTrue(self.server.waitForRequest(Name.getPeerDialogs, count: 2))
+        XCTAssertEqual(self.resetChannels().last, 301)
+        self.managerQueueRoundTrip()
+        XCTAssertEqual(self.isUpdatingChatList.values.last, false, "the title waited for the deferred reset")
+        XCTAssertEqual(self.isUpdating.values.last, true, "updating ended before the deferred reset")
+
+        XCTAssertTrue(self.server.release(Name.getPeerDialogs, with: .result(StateSyncApi.peerDialogs(
+            dialogs: [StateSyncApi.dialog(peer: StateSyncApi.peerChannel(301), topMessage: 20, pts: 61)],
+            messages: [StateSyncApi.channelPost(id: 20, channelId: 301, date: self.baseDate + 3)],
+            chats: [StateSyncApi.broadcastChannel(id: 301, title: "C301")],
+            state: StateSyncApi.state(pts: 100, qts: 5, date: self.baseDate + 1, seq: 10)
+        ))))
+        self.isUpdating.wait { $0 == [true, false] }
+        self.drainOperationQueue()
+        XCTAssertEqual(self.isUpdatingChatList.values, [true, false])
+        XCTAssertEqual(self.fixture.channelState(carried)?.pts, 61)
+        let holes = self.fixture.holes(peerId: carried)
+        let stillStored = self.fixture.transaction { transaction -> Set<Int32> in
+            return Set((11 ... 19).filter { transaction.messageExists(id: self.messageId(carried, $0)) })
+        } ?? []
+        for id in 11 ... 19 where !stillStored.contains(Int32(id)) {
+            XCTAssertTrue(holes.contains(id), "id \(id) between the stored history and the reset's top is neither stored nor under a hole")
+        }
+        self.waitForNotification(of: self.messageId(carried, 20))
+        XCTAssertEqual(self.notifiedMessageIds().joined().filter { $0 == self.messageId(carried, 20) }.count, 1, "the reset's top was not notified exactly once")
+        XCTAssertFalse(self.notifiedMessageIds().joined().contains(self.messageId(carried, 15)), "the carried post below the reset's top was notified")
+        XCTAssertEqual(self.probe().capReleases, 0)
+    }
+
+    /// The common case of the test above: the deferred reset's top is the carried post itself, so the reset stores it
+    /// again, and the post is notified once, by the reset's commit, against the read state the reset brings (none came
+    /// with the difference, whose events leave it out).
+    func testAStoredTopTheResetConfirmsIsNotifiedOnce() {
+        let carried = self.runCarriedTopThroughItsReset(readInboxMaxId: 0)
+        XCTAssertEqual(self.notifiedMessageIds().joined().filter { $0 == self.messageId(carried, 15) }.count, 1, "the carried post was not notified exactly once")
+        XCTAssertTrue(self.notifiedUnread(self.messageId(carried, 15)), "the carried post was not notified as unread")
+    }
+
+    /// The reset's read state covers the carried post (read on another device while the difference was in flight): the
+    /// post is not notified as unread, as a reset's own read top is not.
+    func testACarriedTopTheResetReadsIsNotNotified() {
+        let carried = self.runCarriedTopThroughItsReset(readInboxMaxId: 15)
+        XCTAssertFalse(self.notifiedUnread(self.messageId(carried, 15)), "a carried post the reset's read state covers was notified")
+    }
+
+    /// The two tests above: channel 301's carried post 15 is stored with a difference that also delivers a user's
+    /// message (the batch its events would be in), then the deferred reset answers with 15 as its top and
+    /// `readInboxMaxId`. Returns the channel's id once the reset's events went out.
+    private func runCarriedTopThroughItsReset(readInboxMaxId: Int32, file: StaticString = #filePath, line: UInt = #line) -> PeerId {
+        for i in 0 ..< 20 {
+            let peerId = self.seedUserChat(Int64(500 + i))
+            self.fixture.storeMessage(peerId: peerId, id: Int32(10 + i), timestamp: self.baseDate - 100 + Int32(i), authorId: peerId, text: "m")
+        }
+        let carried = self.seedChannel(301, pts: 50, storedMessageId: nil)
+        self.fixture.storeMessage(peerId: carried, id: 10, timestamp: self.baseDate - 1000, authorId: nil, text: "old")
+        self.closeChatListHoles()
+        self.fixture.seedAccount(state: self.state(pts: 100))
+        self.makeStateManager()
+        self.server.on(Name.getDifference, .result(StateSyncApi.difference(
+            newMessages: [self.incomingMessage(40, from: 500)],
+            otherUpdates: [
+                StateSyncApi.updateChannelTooLong(channelId: 301, pts: 60, top: (id: 15, date: self.baseDate), lastMessage: StateSyncApi.channelPost(id: 15, channelId: 301, date: self.baseDate, text: "carried"))
+            ],
+            chats: [StateSyncApi.broadcastChannel(id: 301, title: "C301")],
+            state: StateSyncApi.state(pts: 100, qts: 5, date: self.baseDate + 1, seq: 10)
+        )))
+        self.server.on(Name.getPeerDialogs, .hold)
+        self.fixture.resetStateManager()
+
+        // Nothing else on the page waits: the hold is released and the deferred reset goes.
+        XCTAssertTrue(self.server.waitForRequest(Name.getPeerDialogs, count: 1), file: file, line: line)
+        XCTAssertEqual(self.resetChannels(), [301], file: file, line: line)
+        self.waitForNotification(of: self.messageId(StateSyncFixture.userPeerId(500), 40), file: file, line: line)
+        XCTAssertFalse(self.notifiedMessageIds().joined().contains(self.messageId(carried, 15)), "the carried post was notified with the difference's events", file: file, line: line)
+        XCTAssertTrue(self.server.release(Name.getPeerDialogs, with: .result(StateSyncApi.peerDialogs(
+            dialogs: [StateSyncApi.dialog(peer: StateSyncApi.peerChannel(301), topMessage: 15, readInboxMaxId: readInboxMaxId, pts: 60)],
+            messages: [StateSyncApi.channelPost(id: 15, channelId: 301, date: self.baseDate, text: "carried")],
+            chats: [StateSyncApi.broadcastChannel(id: 301, title: "C301")],
+            state: StateSyncApi.state(pts: 100, qts: 5, date: self.baseDate + 1, seq: 10)
+        ))), file: file, line: line)
+        self.isUpdating.wait { $0 == [true, false] }
+        self.drainOperationQueue(file: file, line: line)
+        XCTAssertEqual(self.fixture.channelState(carried)?.pts, 60, file: file, line: line)
+        XCTAssertEqual(self.fixture.message(self.messageId(carried, 15))?.text, "carried", file: file, line: line)
+        XCTAssertTrue(self.fixture.holes(peerId: carried).contains(integersIn: 11 ... 14), file: file, line: line)
+        // The reset's commit hands the post to the notification read with its events, read or not.
+        self.waitForNotification(of: self.messageId(carried, 15), file: file, line: line)
+        XCTAssertEqual(self.probe().capReleases, 0, file: file, line: line)
+        return carried
+    }
+
+    /// Whether `id` came in a notification entry flagged to notify: an unread message (a read one comes unflagged).
+    private func notifiedUnread(_ id: MessageId) -> Bool {
+        return self.notifications.values.contains(where: { batch in
+            return batch.contains(where: { entry in entry.2 && entry.0.contains(where: { $0.id == id }) })
+        })
+    }
+
+    /// `syncCoreRankedFirstPage` leaves out a channel whose top the commit stored (layer 238): it ranks, pushing the
+    /// others down, but is none of the page's channels, in the store's page too.
+    func testTheFirstPageLeavesOutAStoredTop() {
+        func channel(_ id: Int64) -> PeerId { return StateSyncFixture.channelPeerId(id) }
+        func index(_ peerId: PeerId, _ id: Int32, _ date: Int32) -> ChatListIndex {
+            return ChatListIndex(pinningIndex: nil, messageIndex: MessageIndex(id: MessageId(peerId: peerId, namespace: Namespaces.Message.Cloud, id: id), timestamp: date))
+        }
+        let store = [
+            SyncCoreFirstPageEntry(peerId: channel(401), index: index(channel(401), 5, 300)),
+            SyncCoreFirstPageEntry(peerId: channel(402), index: index(channel(402), 7, 200))
+        ]
+        // 401's top was stored: it ranks first, but only 402 and 403 are the page's channels; 403's top is not stored.
+        let tops: [UInt64: SyncCoreChannelTop] = [
+            401: SyncCoreChannelTop(id: 6, date: 400, stored: true),
+            403: SyncCoreChannelTop(id: 3, date: 250)
+        ]
+        XCTAssertEqual(syncCoreRankedFirstPage(store: store, named: [401, 403], tops: tops, size: 3), [403, 402])
+        // At a size of 1, 401 alone ranks on the page, and the page has no channels.
+        XCTAssertEqual(syncCoreRankedFirstPage(store: store, named: [401, 403], tops: tops, size: 1), [])
+    }
+
     /// M7a's left-open note (the owner, 2026-11-03: "Then do the deferred core items"): a chat among the top 20 whose
     /// peer the store lacks still takes its place on the first page, so a hole far below the page is not above it
     /// (before, the page came up one short and any hole counted as above it, so that catch-up ended only at the cap).

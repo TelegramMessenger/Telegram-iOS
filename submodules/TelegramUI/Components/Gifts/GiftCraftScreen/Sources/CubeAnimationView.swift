@@ -85,6 +85,13 @@ final class CubeAnimationView: UIView {
     private var sequenceStartTimestamp: CFTimeInterval = 0
     
     var isSuccess = false
+    
+    /// While set, the last gift's landing does not settle the cube: it keeps tumbling until `releaseFinish()`, for a
+    /// craft whose result is not known yet (a gift still moving from the wallet to the profile).
+    private(set) var holdsFinish = false
+    private var isFinishPending = false
+    private var holdSpinTimer: Foundation.Timer?
+    private var holdSpinDirection = SIMD2<Float>(1.0, 0.0)
 
     var onStickerLaunch: (() -> Void)?
     var onFinishApproach: ((Bool, Bool) -> Void)?
@@ -136,6 +143,10 @@ final class CubeAnimationView: UIView {
 
     required init?(coder: NSCoder) {
         preconditionFailure()
+    }
+    
+    deinit {
+        self.holdSpinTimer?.invalidate()
     }
 
     override func layoutSubviews() {
@@ -256,6 +267,10 @@ final class CubeAnimationView: UIView {
 
     func resetAll() {
         self.isRunning = false
+        self.holdsFinish = false
+        self.isFinishPending = false
+        self.holdSpinTimer?.invalidate()
+        self.holdSpinTimer = nil
         self.resetStickers()
         self.resetCube()
         self.activeStickOrder = self.defaultStickOrder
@@ -562,7 +577,13 @@ final class CubeAnimationView: UIView {
             self.applyImpulse(direction: direction, emphasized: emphasized, replace: true)
             self.applyImpactSpring(direction: direction, emphasized: emphasized)
             if willFinish {
-                self.startFinishingAnimation()
+                if self.holdsFinish {
+                    self.holdSpinDirection = direction
+                    self.isFinishPending = true
+                    self.startHoldSpin()
+                } else {
+                    self.startFinishingAnimation()
+                }
             }
             self.startSpinLoopIfNeeded()
         }
@@ -752,6 +773,39 @@ final class CubeAnimationView: UIView {
         }
     }
 
+    /// Holds the cube's settling until `releaseFinish()`; set before the sticker sequence starts.
+    func holdFinish() {
+        self.holdsFinish = true
+    }
+    
+    /// Lets the cube settle: at once when the last gift has landed, otherwise when it lands.
+    func releaseFinish() {
+        guard self.holdsFinish else {
+            return
+        }
+        self.holdsFinish = false
+        self.holdSpinTimer?.invalidate()
+        self.holdSpinTimer = nil
+        if self.isFinishPending {
+            self.isFinishPending = false
+            self.startFinishingAnimation()
+        }
+    }
+    
+    /// Keeps the cube spinning while it waits: a push every second, the same way, against the spin's damping.
+    private func startHoldSpin() {
+        self.holdSpinTimer?.invalidate()
+        let timer = Foundation.Timer(timeInterval: 1.0, repeats: true, block: { [weak self] _ in
+            guard let self, self.isFinishPending else {
+                return
+            }
+            self.applyImpulse(direction: self.holdSpinDirection, emphasized: false, replace: false)
+            self.startSpinLoopIfNeeded()
+        })
+        RunLoop.main.add(timer, forMode: .common)
+        self.holdSpinTimer = timer
+    }
+    
     private func startFinishingAnimation() {
         self.finishDelayTimerX?.invalidate()
         var delay: TimeInterval = 0.75

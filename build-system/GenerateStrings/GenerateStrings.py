@@ -491,15 +491,32 @@ static NSString * _Nonnull getSingleIndirect(_PresentationStrings * _Nonnull str
     return getSingle(strings, strings->_idToKey[@(keyId)], nil);
 }
 
+static NSString * _Nullable getPackString(_PresentationStrings * _Nonnull strings, NSString * _Nonnull key) {
+    NSString *result = strings.primaryComponent.dict[key];
+    if (!result) {
+        result = strings.secondaryComponent.dict[key];
+    }
+    return result;
+}
+
+// The language's form for the count, in the pack and then its base language; then the language's general form
+// (`_any`, which every plural entry of a pack has); only then the bundled English, for a key the language does not
+// have: its form for the language's rule, then English's own. A pack missing one form of a key it translates (a
+// Russian pack without "many") showed that count in English when the general form came after the bundled English.
 static NSString * _Nonnull getPluralized(_PresentationStrings * _Nonnull strings, NSString * _Nonnull key,
     int32_t value) {
-    NSString *parsedKey = [[NSString alloc] initWithFormat:@"%@%@", key, getPluralizationSuffix(strings.lc, value)];
-    bool isFound = false;
-    NSString *formatString = getSingle(strings, parsedKey, &isFound);
-    if (!isFound) {
-        // fall back to English
-        parsedKey = [[NSString alloc] initWithFormat:@"%@%@", key, getPluralizationSuffix(0x656e, value)];
-        formatString = getSingle(nil, parsedKey, nil);
+    NSString *formKey = [[NSString alloc] initWithFormat:@"%@%@", key, getPluralizationSuffix(strings.lc, value)];
+    NSString *formatString = getPackString(strings, formKey);
+    if (!formatString) {
+        formatString = getPackString(strings, [[NSString alloc] initWithFormat:@"%@_any", key]);
+    }
+    if (!formatString) {
+        bool isFound = false;
+        formatString = getSingle(nil, formKey, &isFound);
+        if (!isFound) {
+            NSString *englishKey = [[NSString alloc] initWithFormat:@"%@%@", key, getPluralizationSuffix(0x656e, value)];
+            formatString = getSingle(nil, englishKey, nil);
+        }
     }
     NSString *stringValue = formatNumberWithGroupingSeparator(strings.groupingSeparator, value);
     NSArray<_FormattedStringRange *> *argumentRanges = extractArgumentRanges(formatString);

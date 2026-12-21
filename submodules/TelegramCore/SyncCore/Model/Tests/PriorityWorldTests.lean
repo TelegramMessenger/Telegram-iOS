@@ -89,7 +89,7 @@ def hLaunched : HHeldWorld := { h0 with h := h0.h.launched }
 -- An open chat's revalidation batch is visible: given while held too.
 #guard (hLaunched.next .hold).bind (·.next (.inner (.viewOn 1 Space.main))) |>.isSome
 def hHeld := ((hLaunched.next .hold).bind (·.next (.inner (.viewOn 1 Space.main)))).getD hLaunched
-#guard (hHeld.next (.inner (.validate 1))).isSome == (hHeld.h.next (.validate 1)).isSome
+#guard (hHeld.next (.inner (.validate 1 Space.main))).isSome == (hHeld.h.next (.validate 1 Space.main)).isSome
 #guard ((hHeld.next .release).map (·.held)) == some false
 
 -- Read state: a stored validation is not given while held, a push is.

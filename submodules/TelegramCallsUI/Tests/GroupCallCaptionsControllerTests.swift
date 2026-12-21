@@ -1,17 +1,19 @@
 import Foundation
 import XCTest
 import SwiftSignalKit
+import TelegramCore
+import ChatInputDictationEngine
 @testable import TelegramCallsUI
 
-private final class FakeSessionHandle: GroupCallCaptionsSessionHandle {
-    let localeIdentifier: String
-    let update: (CaptionsDisplayState) -> Void
+private final class FakeSession: GroupCallCaptionsSessionHandle {
+    let update: ([CallCaption]) -> Void
+    let status: (CallCaptionsEngine.Status) -> Void
     var startCount = 0
     var stopCount = 0
 
-    init(localeIdentifier: String, update: @escaping (CaptionsDisplayState) -> Void) {
-        self.localeIdentifier = localeIdentifier
+    init(update: @escaping ([CallCaption]) -> Void, status: @escaping (CallCaptionsEngine.Status) -> Void) {
         self.update = update
+        self.status = status
     }
 
     func start() {
@@ -23,226 +25,114 @@ private final class FakeSessionHandle: GroupCallCaptionsSessionHandle {
     }
 }
 
+/// Live captions in a group call (spec 2026-12-07): bubbles per speaker, at most 3, a finished one gone 5 s after its
+/// last update; a session only while captions are on, the screen visible and the app active.
 final class GroupCallCaptionsControllerTests: XCTestCase {
-    private var availability = ValuePromise<GroupCallCaptionAvailability>(.available, ignoreRepeated: true)
-    private var sessions: [FakeSessionHandle] = []
-    private var persisted: [(Bool, String?)] = []
-    private var scheduled: [(Double, () -> Void)] = []
-    private var defaultLocale: String? = "en-US"
-    private var installFails: Set<String> = []
-    /// Downloads of these identifiers wait for the test to finish them.
-    private var installsHeld: Set<String> = []
-    private var heldInstalls: [(identifier: String, progress: (Int) -> Void, completion: (Bool) -> Void)] = []
-    private let languages = [CaptionLanguageEntry(identifier: "ru", title: "Russian", isInstalled: true)]
-    private var downloadTitle: ((String) -> String)?
+    private var now: Double = 0.0
+    private var scheduled: [(at: Double, f: () -> Void)] = []
+    private var sessions: [FakeSession] = []
+    private var persisted: [Bool] = []
+    private let peerA = EnginePeer.Id(namespace: Namespaces.Peer.CloudUser, id: EnginePeer.Id.Id._internalFromInt64Value(1))
+    private let peerB = EnginePeer.Id(namespace: Namespaces.Peer.CloudUser, id: EnginePeer.Id.Id._internalFromInt64Value(2))
 
-    private func makeController(isEnabled: Bool, localeIdentifier: String?) -> GroupCallCaptionsController {
-        let environment = GroupCallCaptionsController.Environment(
-            availability: self.availability.get(),
-            makeSession: { [unowned self] identifier, update in
-                let session = FakeSessionHandle(localeIdentifier: identifier, update: update)
-                self.sessions.append(session)
-                return session
-            },
-            defaultLocale: { [unowned self] completion in
-                completion(self.defaultLocale)
-            },
-            ensureInstalled: { [unowned self] identifier, progress, completion in
-                if self.installsHeld.contains(identifier) {
-                    self.heldInstalls.append((identifier, progress, completion))
-                } else if self.installFails.contains(identifier) {
-                    progress(10)
-                    completion(false)
-                } else {
-                    progress(100)
-                    completion(true)
-                }
-            },
-            languages: { [unowned self] completion in
-                completion(self.languages)
-            },
-            languageTitle: { identifier in
-                return "title(\(identifier))"
-            },
-            persist: { [unowned self] enabled, identifier in
-                self.persisted.append((enabled, identifier))
-            },
-            after: { [unowned self] delay, f in
-                self.scheduled.append((delay, f))
-            },
-            log: { _ in },
-            downloadTitle: self.downloadTitle
-        )
-        return GroupCallCaptionsController(environment: environment, isEnabled: isEnabled, localeIdentifier: localeIdentifier, stateUpdated: {})
-    }
-
-    private var running: [FakeSessionHandle] {
-        return self.sessions.filter { $0.startCount > $0.stopCount }
-    }
-
-    func testRunsOnlyWhenEnabledVisibleAndAvailable() {
-        let controller = self.makeController(isEnabled: false, localeIdentifier: "en-US")
+    private func makeController(isEnabled: Bool = true) -> GroupCallCaptionsController {
+        let peerA = self.peerA
+        let peerB = self.peerB
+        let environment = GroupCallCaptionsController.Environment(start: { [unowned self] update, status in
+            let session = FakeSession(update: update, status: status)
+            self.sessions.append(session)
+            return session
+        }, speaker: { key in
+            switch key {
+            case 0:
+                return peerA
+            case 1234:
+                return peerB
+            default:
+                return nil
+            }
+        }, now: { [unowned self] in
+            return self.now
+        }, after: { [unowned self] delay, f in
+            self.scheduled.append((self.now + delay, f))
+        }, persist: { [unowned self] value in
+            self.persisted.append(value)
+        }, log: { _ in })
+        let controller = GroupCallCaptionsController(environment: environment, isEnabled: isEnabled, stateUpdated: {})
         controller.setIsScreenVisible(true)
-        XCTAssertTrue(self.running.isEmpty)
+        return controller
+    }
 
+    private func advance(to time: Double) {
+        self.now = time
+        let due = self.scheduled.filter { $0.at <= time }
+        self.scheduled.removeAll(where: { $0.at <= time })
+        for entry in due {
+            entry.f()
+        }
+    }
+
+    private func caption(_ id: Int64, key: UInt32, text: String, finished: Bool = false, at time: Double? = nil) -> CallCaption {
+        return CallCaption(id: id, key: key, finalized: text, volatile: "", isFinished: finished, language: "en", lastUpdate: time ?? self.now)
+    }
+
+    private func bubbles(_ controller: GroupCallCaptionsController) -> [CaptionBubble] {
+        if case let .bubbles(bubbles) = controller.displayState {
+            return bubbles
+        }
+        return []
+    }
+
+    func testCaptionsBecomeBubblesOfTheirSpeakers() {
+        let controller = self.makeController()
+        XCTAssertEqual(self.sessions.count, 1)
+        self.sessions[0].update([self.caption(1, key: 0, text: "hi"), self.caption(2, key: 1234, text: "hello")])
+        XCTAssertEqual(self.bubbles(controller).map(\.peerId), [self.peerA, self.peerB])
+        XCTAssertEqual(self.bubbles(controller).map(\.settled), ["hi", "hello"])
+    }
+
+    func testACaptionWithoutASpeakerShowsNothing() {
+        let controller = self.makeController()
+        self.sessions[0].update([self.caption(1, key: 99, text: "who")])
+        XCTAssertTrue(self.bubbles(controller).isEmpty)
+    }
+
+    func testTheNewestThreeShow() {
+        let controller = self.makeController()
+        self.sessions[0].update((1 ... 5).map { self.caption(Int64($0), key: 0, text: "s\($0)") })
+        XCTAssertEqual(self.bubbles(controller).map(\.id), [3, 4, 5])
+    }
+
+    func testAFinishedCaptionLeavesFiveSecondsAfterItsLastUpdate() {
+        let controller = self.makeController()
+        self.sessions[0].update([self.caption(1, key: 0, text: "done", finished: true, at: 0.0)])
+        self.advance(to: 4.9)
+        XCTAssertEqual(self.bubbles(controller).count, 1)
+        self.advance(to: 5.0)
+        XCTAssertTrue(self.bubbles(controller).isEmpty)
+    }
+
+    func testASessionRunsOnlyWhileOnVisibleAndActive() {
+        let controller = self.makeController(isEnabled: false)
+        XCTAssertEqual(self.sessions.count, 0)
         controller.setEnabled(true)
-        XCTAssertEqual(self.running.count, 1)
-
-        controller.setIsScreenVisible(false)
-        XCTAssertTrue(self.running.isEmpty)
-
-        controller.setIsScreenVisible(true)
-        XCTAssertEqual(self.running.count, 1)
-
-        self.availability.set(.broadcast)
-        XCTAssertTrue(self.running.isEmpty)
-
-        self.availability.set(.available)
-        XCTAssertEqual(self.running.count, 1)
-
-        controller.setEnabled(false)
-        XCTAssertTrue(self.running.isEmpty)
-        XCTAssertEqual(controller.displayState, .hidden)
-        XCTAssertEqual(self.persisted.last?.0, false)
-    }
-
-    func testUnavailableShowsCopy() {
-        self.availability.set(.broadcast)
-        let controller = self.makeController(isEnabled: true, localeIdentifier: "en-US")
-        controller.setIsScreenVisible(true)
-        XCTAssertEqual(controller.displayState, .status(.unavailable("Captions aren't available when listening to a large voice chat.")))
-        XCTAssertTrue(self.running.isEmpty)
-    }
-
-    func testRecognizerUnavailableShowsCopy() {
-        self.availability.set(.recognizerUnavailable)
-        let controller = self.makeController(isEnabled: true, localeIdentifier: "en-US")
-        controller.setIsScreenVisible(true)
-        XCTAssertEqual(controller.displayState, .status(.unavailable("Speech recognition isn't available on this device.")))
-        XCTAssertTrue(self.sessions.isEmpty)
-    }
-
-    func testLanguageTitleComesFromTheEnvironment() {
-        let controller = self.makeController(isEnabled: true, localeIdentifier: "auto")
-        XCTAssertEqual(controller.languageTitle(for: "auto"), "title(auto)")
-    }
-
-    func testLanguagesComeFromTheEnvironment() {
-        let controller = self.makeController(isEnabled: true, localeIdentifier: "en")
-        var result: [CaptionLanguageEntry]?
-        controller.listLanguages({ result = $0 })
-        XCTAssertEqual(result, self.languages)
-    }
-
-    func testStopsWhileTheAppIsInTheBackground() {
-        let controller = self.makeController(isEnabled: true, localeIdentifier: "en-US")
-        controller.setIsScreenVisible(true)
-        XCTAssertEqual(self.running.count, 1)
-
+        XCTAssertEqual(self.sessions.count, 1)
+        XCTAssertEqual(self.persisted, [true])
         controller.setIsAppActive(false)
-        XCTAssertTrue(self.running.isEmpty)
-
+        XCTAssertEqual(self.sessions[0].stopCount, 1)
+        XCTAssertEqual(controller.displayState, .hidden)
         controller.setIsAppActive(true)
-        XCTAssertEqual(self.running.count, 1)
-    }
-
-    func testDownloadFailureKeepsPreviousLocale() {
-        self.installFails = ["de-DE"]
-        let controller = self.makeController(isEnabled: true, localeIdentifier: "en-US")
-        controller.setIsScreenVisible(true)
-        XCTAssertEqual(self.running.map(\.localeIdentifier), ["en-US"])
-
-        controller.setLocale("de-DE")
-        XCTAssertEqual(controller.displayState, .status(.downloadFailed(language: "title(de-DE)")))
-        XCTAssertEqual(controller.localeIdentifier, "en-US")
-        XCTAssertFalse(self.persisted.contains(where: { $0.1 == "de-DE" }))
-        XCTAssertTrue(self.running.isEmpty)
-
-        XCTAssertEqual(self.scheduled.map(\.0), [3.0])
-        self.scheduled.removeFirst().1()
-        XCTAssertEqual(self.running.map(\.localeIdentifier), ["en-US"])
-    }
-
-    func testNoLocaleAsksToChoose() {
-        self.defaultLocale = nil
-        let controller = self.makeController(isEnabled: true, localeIdentifier: nil)
-        controller.setIsScreenVisible(true)
-        XCTAssertEqual(controller.displayState, .status(.chooseLanguage))
-        XCTAssertTrue(self.sessions.isEmpty)
-    }
-
-    func testDownloadLinesNameTheDownloadTitle() {
-        self.downloadTitle = { _ in "the Nemotron model" }
-        self.installsHeld = ["auto"]
-        let controller = self.makeController(isEnabled: true, localeIdentifier: "auto")
-        controller.setIsScreenVisible(true)
-        let install = self.heldInstalls.removeFirst()
-        install.progress(34)
-        XCTAssertEqual(controller.displayState, .status(.downloading(language: "the Nemotron model", percent: 34)))
-        install.completion(false)
-        XCTAssertEqual(controller.displayState, .status(.downloadFailed(language: "the Nemotron model")))
-    }
-
-    func testDownloadShowsProgressThenSwitches() {
-        self.installsHeld = ["de-DE"]
-        let controller = self.makeController(isEnabled: true, localeIdentifier: "en-US")
-        controller.setIsScreenVisible(true)
-
-        controller.setLocale("de-DE")
-        XCTAssertTrue(self.running.isEmpty)
-        let install = self.heldInstalls.removeFirst()
-        install.progress(42)
-        XCTAssertEqual(controller.displayState, .status(.downloading(language: "title(de-DE)", percent: 42)))
-
-        install.progress(100)
-        install.completion(true)
-        XCTAssertEqual(controller.localeIdentifier, "de-DE")
-        XCTAssertEqual(self.running.map(\.localeIdentifier), ["de-DE"])
-        XCTAssertEqual(self.persisted.last?.1, "de-DE")
-        XCTAssertEqual(controller.displayState, .hidden)
-    }
-
-    func testInstalledModelShowsNoDownloadLine() {
-        self.installsHeld = ["en-US"]
-        let controller = self.makeController(isEnabled: true, localeIdentifier: "en-US")
-        controller.setIsScreenVisible(true)
-        self.heldInstalls.first?.progress(100)
-        XCTAssertEqual(controller.displayState, .hidden)
-    }
-
-    func testCurrentLocaleDownloadFailureRetriesWhenShownAgain() {
-        self.installFails = ["en-US"]
-        let controller = self.makeController(isEnabled: true, localeIdentifier: "en-US")
-        controller.setIsScreenVisible(true)
-        XCTAssertEqual(controller.displayState, .status(.downloadFailed(language: "title(en-US)")))
-        XCTAssertTrue(self.sessions.isEmpty)
-        XCTAssertTrue(self.scheduled.isEmpty)
-
-        self.installFails = []
-        controller.setIsScreenVisible(false)
-        controller.setIsScreenVisible(true)
-        XCTAssertEqual(self.running.map(\.localeIdentifier), ["en-US"])
-    }
-
-    /// A model installed but not allocated to the app makes the session ask for a language; picking the same one again
-    /// must retry it.
-    func testPickingTheSameLanguageAfterNotInstalledRetries() {
-        let controller = self.makeController(isEnabled: true, localeIdentifier: "en-US")
-        controller.setIsScreenVisible(true)
-        XCTAssertEqual(self.running.count, 1)
-        self.running[0].update(.status(.chooseLanguage))
-        XCTAssertEqual(controller.displayState, .status(.chooseLanguage))
-
-        controller.setLocale("en-US")
         XCTAssertEqual(self.sessions.count, 2)
-        XCTAssertEqual(self.running.map(\.localeIdentifier), ["en-US"])
+        controller.setEnabled(false)
+        XCTAssertEqual(self.sessions[1].stopCount, 1)
+        XCTAssertEqual(controller.displayState, .hidden)
     }
 
-    func testDefaultLocaleIsPersistedAndUsed() {
-        let controller = self.makeController(isEnabled: true, localeIdentifier: nil)
-        controller.setIsScreenVisible(true)
-        XCTAssertEqual(controller.localeIdentifier, "en-US")
-        XCTAssertEqual(self.running.map(\.localeIdentifier), ["en-US"])
-        XCTAssertEqual(self.persisted.last?.1, "en-US")
+    func testADownloadShowsUntilTheFirstCaption() {
+        let controller = self.makeController()
+        self.sessions[0].status(.downloading(percent: 40))
+        XCTAssertEqual(controller.displayState, .status(.downloading(percent: 40)))
+        self.sessions[0].update([self.caption(1, key: 0, text: "hi")])
+        XCTAssertEqual(self.bubbles(controller).count, 1)
     }
 }

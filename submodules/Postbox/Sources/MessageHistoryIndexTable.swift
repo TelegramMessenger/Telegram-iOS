@@ -255,6 +255,21 @@ final class MessageHistoryIndexTable: Table {
         return result
     }
 
+    /// The stored messages of `peerId` in `namespace` with an id inside `range`, highest id first, at most `limit` of them
+    /// (`limit <= 0` returns every one). `range` must not start below 0: the index orders negative ids after positive ones.
+    func indicesDescending(peerId: PeerId, namespace: MessageId.Namespace, range: ClosedRange<MessageId.Id>, limit: Int) -> [MessageIndex] {
+        assert(range.lowerBound >= 0)
+        var result: [MessageIndex] = []
+        // The range bounds of `ValueBox.range` are exclusive.
+        let lowerKey = self.key(MessageId(peerId: peerId, namespace: namespace, id: range.lowerBound)).predecessor
+        let upperKey = self.key(MessageId(peerId: peerId, namespace: namespace, id: range.upperBound)).successor
+        self.valueBox.range(self.table, start: upperKey, end: lowerKey, values: { key, value in
+            result.append(readHistoryIndexEntry(peerId, namespace: namespace, key: key, value: value))
+            return true
+        }, limit: limit)
+        return result
+    }
+
     // Kept beside `indexForId(higherThan:)` and `earlierEntries(id:count:)` for the negative-id guard: those
     // can return a negative id (sorted after every positive one), these two never do.
 

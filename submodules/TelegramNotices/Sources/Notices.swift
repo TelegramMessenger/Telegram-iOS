@@ -1,6 +1,7 @@
 import Foundation
 import TelegramCore
 import SwiftSignalKit
+import GiftMarketModel
 import TelegramPermissions
 
 public final class ApplicationSpecificBoolNotice: Codable {
@@ -212,6 +213,16 @@ private enum ApplicationSpecificGlobalNotice: Int32 {
     case walletGramTooltip = 90
     case walletCardStickersTutorial = 91
     case shareCreateGroupTooltip = 92
+    case newsAddedArchivePromptAnswered = 93
+    case newsAddedFoldersPromptShown = 94
+    case newsForYouTranslatePromptAnswered = 95
+    case newsPinchHintPinched = 96
+    case newsPinchHintVisits = 97
+    // 98: the Gift Market's first open, which once hid its Settings row's NEW pill. Do not reuse.
+    case giftMarketRecentSearches = 99
+    case simBindingSheetShown = 100
+    case simBindingNoticeDismissed = 101
+    case simBindingSignUp = 102
     
     var key: EngineDataBuffer {
         let v = EngineDataBuffer(length: 4)
@@ -617,6 +628,42 @@ private struct ApplicationSpecificNoticeKeys {
 
     static func shareCreateGroupTooltip() -> EngineNoticeEntryKey {
         return EngineNoticeEntryKey(namespace: noticeNamespace(namespace: globalNamespace), key: ApplicationSpecificGlobalNotice.shareCreateGroupTooltip.key)
+    }
+
+    static func newsAddedArchivePromptAnswered() -> EngineNoticeEntryKey {
+        return EngineNoticeEntryKey(namespace: noticeNamespace(namespace: globalNamespace), key: ApplicationSpecificGlobalNotice.newsAddedArchivePromptAnswered.key)
+    }
+
+    static func newsAddedFoldersPromptShown() -> EngineNoticeEntryKey {
+        return EngineNoticeEntryKey(namespace: noticeNamespace(namespace: globalNamespace), key: ApplicationSpecificGlobalNotice.newsAddedFoldersPromptShown.key)
+    }
+
+    static func newsForYouTranslatePromptAnswered() -> EngineNoticeEntryKey {
+        return EngineNoticeEntryKey(namespace: noticeNamespace(namespace: globalNamespace), key: ApplicationSpecificGlobalNotice.newsForYouTranslatePromptAnswered.key)
+    }
+
+    static func newsPinchHintPinched() -> EngineNoticeEntryKey {
+        return EngineNoticeEntryKey(namespace: noticeNamespace(namespace: globalNamespace), key: ApplicationSpecificGlobalNotice.newsPinchHintPinched.key)
+    }
+
+    static func newsPinchHintVisits() -> EngineNoticeEntryKey {
+        return EngineNoticeEntryKey(namespace: noticeNamespace(namespace: globalNamespace), key: ApplicationSpecificGlobalNotice.newsPinchHintVisits.key)
+    }
+
+    static func giftMarketRecentSearches() -> EngineNoticeEntryKey {
+        return EngineNoticeEntryKey(namespace: noticeNamespace(namespace: globalNamespace), key: ApplicationSpecificGlobalNotice.giftMarketRecentSearches.key)
+    }
+
+    static func simBindingSheetShown() -> EngineNoticeEntryKey {
+        return EngineNoticeEntryKey(namespace: noticeNamespace(namespace: globalNamespace), key: ApplicationSpecificGlobalNotice.simBindingSheetShown.key)
+    }
+
+    static func simBindingNoticeDismissed() -> EngineNoticeEntryKey {
+        return EngineNoticeEntryKey(namespace: noticeNamespace(namespace: globalNamespace), key: ApplicationSpecificGlobalNotice.simBindingNoticeDismissed.key)
+    }
+
+    static func simBindingSignUp() -> EngineNoticeEntryKey {
+        return EngineNoticeEntryKey(namespace: noticeNamespace(namespace: globalNamespace), key: ApplicationSpecificGlobalNotice.simBindingSignUp.key)
     }
 }
 
@@ -2782,5 +2829,113 @@ public struct ApplicationSpecificNotice {
                 transaction.setNotice(ApplicationSpecificNoticeKeys.shareCreateGroupTooltip(), entry)
             }
         }
+    }
+
+    // News's prompts (layer 237: Added's sources, For you's translation), once each per account: kept in the account's own
+    // notices (`engine.notices`, read through `EngineData.Item.Notices.Notice`), not the device's.
+
+    /// "Include N archived channels here?" was answered (Yes or No).
+    public static func newsAddedArchivePromptAnsweredKey() -> EngineNoticeEntryKey {
+        return ApplicationSpecificNoticeKeys.newsAddedArchivePromptAnswered()
+    }
+
+    public static func setNewsAddedArchivePromptAnswered(engine: TelegramEngine) -> Signal<Never, NoError> {
+        return engine.notices.set(id: ApplicationSpecificNoticeKeys.newsAddedArchivePromptAnswered(), item: ApplicationSpecificBoolNotice())
+    }
+
+    /// "Show channels from these folders:" was seen.
+    public static func newsAddedFoldersPromptShownKey() -> EngineNoticeEntryKey {
+        return ApplicationSpecificNoticeKeys.newsAddedFoldersPromptShown()
+    }
+
+    public static func setNewsAddedFoldersPromptShown(engine: TelegramEngine) -> Signal<Never, NoError> {
+        return engine.notices.set(id: ApplicationSpecificNoticeKeys.newsAddedFoldersPromptShown(), item: ApplicationSpecificBoolNotice())
+    }
+
+    /// "Translate posts in other languages into ‹language›?" was answered (Translate or Not Now).
+    public static func newsForYouTranslatePromptAnsweredKey() -> EngineNoticeEntryKey {
+        return ApplicationSpecificNoticeKeys.newsForYouTranslatePromptAnswered()
+    }
+
+    public static func setNewsForYouTranslatePromptAnswered(engine: TelegramEngine) -> Signal<Never, NoError> {
+        return engine.notices.set(id: ApplicationSpecificNoticeKeys.newsForYouTranslatePromptAnswered(), item: ApplicationSpecificBoolNotice())
+    }
+
+    /// For you's pinch hint (`NewsPinchHintState`): a pinch switched the feed's mode, and the visits the hint was seen
+    /// on, read together. No pinch and no visit until stored.
+    public static func newsPinchHint(engine: TelegramEngine) -> Signal<(pinched: Bool, visits: Int32), NoError> {
+        return engine.data.subscribe(
+            TelegramEngine.EngineData.Item.Notices.Notice(key: ApplicationSpecificNoticeKeys.newsPinchHintPinched()),
+            TelegramEngine.EngineData.Item.Notices.Notice(key: ApplicationSpecificNoticeKeys.newsPinchHintVisits())
+        )
+        |> map { pinched, visits -> (pinched: Bool, visits: Int32) in
+            return (pinched != nil, visits?.get(ApplicationSpecificCounterNotice.self)?.value ?? 0)
+        }
+    }
+
+    /// The Gift Market's recent searches (collections and text), newest first.
+    public static func giftMarketRecentSearches(engine: TelegramEngine) -> Signal<GiftMarketRecentSearches, NoError> {
+        return engine.data.subscribe(TelegramEngine.EngineData.Item.Notices.Notice(key: ApplicationSpecificNoticeKeys.giftMarketRecentSearches()))
+        |> map { entry -> GiftMarketRecentSearches in
+            return entry?.get(GiftMarketRecentSearches.self) ?? GiftMarketRecentSearches()
+        }
+        |> distinctUntilChanged
+    }
+
+    public static func recordGiftMarketRecentSearch(engine: TelegramEngine, entry: GiftMarketRecentSearches.Entry) -> Signal<Never, NoError> {
+        return engine.data.get(TelegramEngine.EngineData.Item.Notices.Notice(key: ApplicationSpecificNoticeKeys.giftMarketRecentSearches()))
+        |> mapToSignal { current -> Signal<Never, NoError> in
+            var searches = current?.get(GiftMarketRecentSearches.self) ?? GiftMarketRecentSearches()
+            searches.record(entry)
+            return engine.notices.set(id: ApplicationSpecificNoticeKeys.giftMarketRecentSearches(), item: searches)
+        }
+    }
+
+    /// A pinch switched News's feed between Compact and Expanded: the pinch hint does not show again.
+    public static func setNewsPinchHintPinched(engine: TelegramEngine) -> Signal<Never, NoError> {
+        return engine.notices.set(id: ApplicationSpecificNoticeKeys.newsPinchHintPinched(), item: ApplicationSpecificBoolNotice())
+    }
+
+    /// The visits the pinch hint was seen on.
+    public static func setNewsPinchHintVisits(engine: TelegramEngine, count: Int32) -> Signal<Never, NoError> {
+        return engine.notices.set(id: ApplicationSpecificNoticeKeys.newsPinchHintVisits(), item: ApplicationSpecificCounterNotice(value: count))
+    }
+
+    /// SIM binding (India): when the server's prompt sheet was last shown (Unix time), the account's.
+    public static func simBindingSheetShownKey() -> EngineNoticeEntryKey {
+        return ApplicationSpecificNoticeKeys.simBindingSheetShown()
+    }
+
+    public static func setSimBindingSheetShown(engine: TelegramEngine, value: Int32?) -> Signal<Never, NoError> {
+        return engine.notices.set(id: ApplicationSpecificNoticeKeys.simBindingSheetShown(), item: value.map(ApplicationSpecificCounterNotice.init(value:)))
+    }
+
+    /// SIM binding: when the chat list's notice was last closed (Unix time).
+    public static func simBindingNoticeDismissedKey() -> EngineNoticeEntryKey {
+        return ApplicationSpecificNoticeKeys.simBindingNoticeDismissed()
+    }
+
+    public static func setSimBindingNoticeDismissed(engine: TelegramEngine, value: Int32?) -> Signal<Never, NoError> {
+        return engine.notices.set(id: ApplicationSpecificNoticeKeys.simBindingNoticeDismissed(), item: value.map(ApplicationSpecificCounterNotice.init(value:)))
+    }
+
+    /// SIM binding: the sign-up said `sim_check_required` (set to 1 by `signUpWithName` in the sign-up's transaction);
+    /// cleared once the app asked for the check.
+    public static func simBindingSignUpKey() -> EngineNoticeEntryKey {
+        return ApplicationSpecificNoticeKeys.simBindingSignUp()
+    }
+
+    public static func setSimBindingSignUp(engine: TelegramEngine, value: Int32?) -> Signal<Never, NoError> {
+        return engine.notices.set(id: ApplicationSpecificNoticeKeys.simBindingSignUp(), item: value.map(ApplicationSpecificCounterNotice.init(value:)))
+    }
+
+    /// Debug Settings ▸ Clear Tips: News's prompts and its pinch hint show again (they are the account's, which the
+    /// device's notices' reset does not reach).
+    public static func resetNewsPrompts(engine: TelegramEngine) -> Signal<Never, NoError> {
+        return engine.notices.set(id: ApplicationSpecificNoticeKeys.newsAddedArchivePromptAnswered(), item: nil as ApplicationSpecificBoolNotice?)
+        |> then(engine.notices.set(id: ApplicationSpecificNoticeKeys.newsAddedFoldersPromptShown(), item: nil as ApplicationSpecificBoolNotice?))
+        |> then(engine.notices.set(id: ApplicationSpecificNoticeKeys.newsForYouTranslatePromptAnswered(), item: nil as ApplicationSpecificBoolNotice?))
+        |> then(engine.notices.set(id: ApplicationSpecificNoticeKeys.newsPinchHintPinched(), item: nil as ApplicationSpecificBoolNotice?))
+        |> then(engine.notices.set(id: ApplicationSpecificNoticeKeys.newsPinchHintVisits(), item: nil as ApplicationSpecificCounterNotice?))
     }
 }

@@ -12,6 +12,9 @@ import Pdf
 
 extension ChatControllerImpl: VNDocumentCameraViewControllerDelegate {
     func presentDocumentScanner() {
+        // Leftovers of an earlier session (a crash, or a build that did not clean up).
+        removeDocumentCameraTemporaryFiles()
+
         let documentScanner = VNDocumentCameraViewController()
         documentScanner.delegate = self
         if let rootViewController = self.context.sharedContext.mainWindow?.viewController?.view.window?.rootViewController {
@@ -108,5 +111,26 @@ extension ChatControllerImpl: VNDocumentCameraViewControllerDelegate {
     public func documentCameraViewController(_ controller: VNDocumentCameraViewController, didFinishWith scan: VNDocumentCameraScan) {
         controller.dismiss(animated: true)
         self.enqueueScan(scan: scan, convertToPdf: true)
+        // Every page has been read into our own resources by now.
+        removeDocumentCameraTemporaryFiles()
     }
+
+    public func documentCameraViewControllerDidCancel(_ controller: VNDocumentCameraViewController) {
+        controller.dismiss(animated: true)
+        removeDocumentCameraTemporaryFiles()
+    }
+
+    public func documentCameraViewController(_ controller: VNDocumentCameraViewController, didFailWithError error: Error) {
+        controller.dismiss(animated: true)
+        removeDocumentCameraTemporaryFiles()
+    }
+}
+
+// VNDocumentCameraViewController runs in our process and keeps the scanned pages (full-size images of the
+// documents) in our own Library/Caches/com.apple.DocumentCamera, where nothing ever removes them.
+private func removeDocumentCameraTemporaryFiles() {
+    guard let cachesDirectory = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else {
+        return
+    }
+    let _ = try? FileManager.default.removeItem(at: cachesDirectory.appendingPathComponent("com.apple.DocumentCamera", isDirectory: true))
 }

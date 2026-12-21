@@ -8,9 +8,63 @@ with `Make.py test --target <label>` (root `CLAUDE.md`, "Running tests").
 `//submodules/Postbox:PostboxTests` covers `SqliteValueBox` and individual Postbox tables directly against an in-memory
 value box, using `@testable import Postbox`; add new Postbox regression tests under `submodules/Postbox/Tests/`.
 
+`//submodules/TelegramUI/Components/ButtonComponent:ButtonComponentTests` pins how a button title shrinks to fit
+(`ButtonTextContentComponent`'s `minimumFontSize`, #376): one line at the largest half-point size down to the minimum that
+fits the button, two lines at the minimum when none does. Russian "Купить рекламу" does not fit the Monetization tab's
+half-width Stars balance button at 17 pt. It also lays the fitted title out as the balance buttons do (alone, after an
+icon in an `HStack`, over a cooldown countdown in a `VStack`): a `Text` there is measured as two lines and drawn as one.
+
 `//submodules/ListSectionHeaderNode:ListSectionHeaderNodeTests` pins the list section header's width split (#281): the
 action (chat search's scope switch, "Show More", "Clear") keeps its full width at the trailing edge and the title is
 cut with an ellipsis 8 pt before it; without an action the title keeps its old width.
+
+`//submodules/TelegramUI/Components/Form/FormScreen:FormScreenTests` pins the ComponentFlow form screen
+(`submodules/TelegramUI/Components/Form/CLAUDE.md`). `FormBlockComponentTests`: a row's card corners and separator by
+its place in the card, the separator's inset after an icon, header and footer text inset 16 in ItemList's widths (the
+card less 20 and less 30), the title and value split (the value takes what the title leaves less 10, at the same right
+edge, and is dropped when nothing fits), the rows' and texts' VoiceOver elements, the press and focus highlight
+colours, a title badge after the title (a long title truncates before it), the info card's layout (badge, title,
+text, close, the title stopping short of the close) and a footer link with an empty target that is still a link. `FormListItemsTests`: entries grouped into sections, one CoreList item per header, row and footer, which items
+change with a neighbour or theme, lookup by tag, side insets, a repeated row id reported and left out, a footer
+link's action reaching its section, and a section's equality seeing whether it has one. `FormListViewTests`, on a windowless CoreList list whose
+passes run synchronously with `.immediate`: focus scrolls a row out of view to the bottom of the band (at once with the
+first content), waits for a row that arrives later and flashes once, leaves a visible row in place; a highlight hides
+the separators next to it; a context menu dims the value, or a switch row's subtitle or switch; scroll to top; an
+animated pass fades inserted rows in, slides the rows below and never animates a text's size, rows removed
+mid-animation leave no ghosts once they fade (the whole view tree counted), a row that changes kind under its id drops
+the arrow, and a tap runs the latest content's closures. A footer link runs the latest section's action with its target (an
+empty one too), a footer without an action is no link, and an info card's close runs the latest content's close and
+goes with it; the card reads as one text, then its close (a text area under the close button in the view stack, the
+texts hidden), and takes no tap. Switches: an asking row's tap and VoiceOver's activation ask
+with the opposite value, a locked row's run its locked action, a disabled asking one does nothing, a switch that starts
+asking stops taking touches, a regular row with an action runs it on a tap and flips on VoiceOver, and a
+non-interactive switch without a row action still reads as dimmed. A row's tap is run by performing its button's
+targets: the test process has no `UIApplication`, so `sendActions(for:)` delivers nothing.
+`FormRowRenderingTests`: each row kind's component (actions' colours and traits, value rows, checkboxes; the switch's
+modes as `ListActionItemComponent` toggles and row actions, its accent subtitle line, and a toggle's equality, which
+ignores closures but not the mode or whether a closure is there; an action's icon as its left icon, a disabled
+action's icon tinted once and reused, an action's equality seeing its icon, an info row's equality seeing its
+close but not the close's action, a switch's icon and unlimited secondary detail, a disabled switch with a tap action
+(a row action, no highlight; its title and subtitle grey and its icon faded once) and a disabled disclosure (grey
+title, its arrow, no highlight)). `FormListViewTests` also
+runs a disabled switch's taps (reported while disabled, nothing without the action) and a disabled disclosure's
+(ignored until enabled).
+`FormBarButtonsTests`: Close, Done, text and spinner items, one item kept per side while its look stays, an item the
+content replaced or dropped runs nothing. `FormKeyShortcutsTests`: Escape goes back but
+not on a tab's root. `FormTransitionTests`: which content changes animate.
+
+`//submodules/TelegramUI/Components/Form/FormScreen:FormSliderTests` pins the form's slider row and runs in a bare test
+host app (`FormScreen/TestHost`, uninstalled before each run, as `ProfileScreen`'s hosted tests). **An iOS 26 native
+`UISlider` cannot be put in a view in a hostless test process**: UIKit leaves a commit handler (`_UIAppCACommitFuture`)
+that force-unwraps the process's nil `displayConfiguration` on the next run loop turn and traps, killing whichever later
+test waits on the run loop. The tests: the slider row is `ListItemSliderSelectorComponent` with a native slider, a stop
+past the end shows the last stop, the title is laid out between the end labels and never cut, the native slider's
+ticks follow a stop count that changes under a kept view (Auto-Download's Custom stop), a disabled slider turns
+its slider off in place and reads as dimmed, the native slider never stores accessibility traits (stored traits replace
+the adjustable trait UIKit's accessibility bundle adds once an assistive technology connects), equality, and in a list
+the slider keeps its view and reports to the latest content, and survives a run loop turn. The adjustable trait itself
+is not in the test process (the bundle loads only with an assistive technology), so it is checked with axe on a
+simulator.
 
 `//submodules/TelegramCallsUI:TelegramCallsUITests` drives `SharedCallAudioContext` through a fake
 `ManagedAudioSession` (implementable from outside through `ManagedAudioSessionControl`'s public closure initializer).
@@ -36,6 +90,12 @@ change reasons it names.
 `//submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode:ChatTextInputPanelNodeTests` covers the legacy
 composer's Text Size metrics (`ChatTextInputFontMetrics.swift`) against a real `ChatInputTextView` measurement. The
 panel links into a test bundle only because `LegacyComponents` declares `MediaPlayer`.
+
+`//submodules/TelegramUI/Components/Chat/ChatInputMessageAccessoryPanel:ChatInputMessageAccessoryPanelTests` pins which
+thumbnail the reply, edit and forward panel above the input shows (`chatInputMessageAccessoryThumbnail`, #35): a photo
+its largest representation; a video, round video or GIF its own dimensions even without a preview (its stripped
+thumbnail is drawn, or its first frame once the file is local, as the reply header in the bubble does); another file
+its preview; a sticker or custom emoji none.
 
 `//submodules/TelegramUI/Components/Chat/ChatMessageTextBubbleContentNode:ChatMessageTextBubbleContentNodeTests`
 covers where a sent text's node starts its flight from the input field (`sendTransitionTextOffsetY`): past one line
@@ -204,6 +264,38 @@ and `//Telegram:WidgetExtensionTests` render each extension's placeholder and re
 (`AvatarPlaceholderColorsTestSupport`). A placeholder cached by its letters is keyed by its gradient too
 (`avatarPlaceholderCacheKey`).
 
+`//submodules/TelegramIntents:TelegramIntentsTests` pins how the app is offered in the Contacts app (#347). The contact
+card is expected to list an app under Message only for the contacts its outgoing `INSendMessageIntent` donations tie to
+a card, which a `tg<peerId>` handle alone does not (Apple's documentation; not yet seen on a device). So the donated
+recipient (`sendMessageIntentRecipient`) of a contact carries `contactIdentifier`, the device contact contact sync
+imported the user from, as the call donation does, and no phone number; handle and `customIdentifier` stay `tg<peerId>`.
+A person handed back (a call or message from the contact card, Siri, the call history) names its user by device contact,
+`tg<peerId>`, a bare peer id handle or a phone number (`intentPersonPeerReferences`); `AppDelegate` takes the first that
+resolves, the peer first for a message, whose lookups wait for the account (the Message button may have just launched
+the app). The donation finds a contact's device contact in an index the account keeps
+(`DeviceContactLocalIdentifierIndex`), built by one scan of contact sync's import records and rebuilt only after this
+process writes them (only the app's contact sync does; an extension's index can miss a sync the app runs meanwhile), so
+a send does not scan them; the call donation reads it too. It names the smallest of a user's cards: a number saved on
+several cards keeps a different subset of them from one launch to the next (contact sync collects them while walking a
+dictionary), but always the smallest. `//Telegram:IntentsExtensionTests` (`DeviceContactLocalIdentifierIndexTests`)
+pins that it follows every write and the clear, that reads leave the records' version alone, and that it names the
+same card whichever subset a sync kept.
+
+A card deleted and saved again gets a new identifier, which the donations made before do not name, so the donations
+follow it: the app keeps the card each message (sent or shared) and call donation named (`ContactIntentDonationLedger`,
+the app's user defaults, at most 256; the main app only, so the share extension's donations are not followed), and
+after each contact sync that changes a user's cards (`localContactIdentifierUpdates`, from `ContactSyncManager`; nothing
+is read before the launch's first sync), settled for 2s, donates again those whose user now has cards, none of them the
+named one (`contactIntentDonationsToRefresh`; a user with no card between the deletion and the new card waits for it;
+a record naming any card still listed stays). One donation every 0.25 s from one repeating timer (one that fell behind
+while the app was suspended fires once, not once per step owed); none starts after the account logs out (the logout
+clears its records), though a message donation already started still records when it completes; a donation that does
+not happen keeps its record and is tried again on the next such sync, and a user who is
+no longer a contact loses the message records. `ContactIntentDonationsTests` pins the selection and the ledger,
+`DeviceContactLocalIdentifierIndexTests` every card of a user and that the updates follow a card saved again. Not
+pinned by a test: the main-app gate on the ledger, the pacing, the refresh's wiring in the app, and that contact
+sync keeps a number's smallest card (`DeviceContactDataManager`), which the stable naming rests on.
+
 `//submodules/TelegramUI/Components/Chat/EditableTokenListNode:EditableTokenListNodeTests` covers
 `EditableTokenListPeerAlias`, the one decision a chat picker's token (e.g. Add Chats for a folder) uses for both its
 title and its avatar, so a Saved Messages token draws the Saved Messages icon rather than the account's photo.
@@ -228,7 +320,9 @@ chat's bar never changes the sheet's. Translating text being written (the compos
 Translation / restyle sheet's text areas (`TextProcessingTextAreaLayout`): the title (with its language disclosure
 arrow) is truncated before it reaches the Emojify toggle on the row's trailing side, and the copy button, anchored to the
 text's bottom edge, keeps its top 2pt below the row: an empty result's container is raised that far rather than letting
-the button cover the toggle, while one line of text already clears the row and keeps its height.
+the button cover the toggle, while one line of text already clears the row and keeps its height. It also pins how the
+sheet opens its own screens (`textProcessingSubscreenRoute`): pushed onto its navigation stack when it has one, presented
+in its window when it was itself presented there, as over a media editor's caption (#319).
 
 `//submodules/TelegramUI/Components/ChatTitleView:ChatTitleViewTests` covers `chatTitleLeadingIconsLayout`, the
 placement of the icons before a chat header's title: a secret chat's lock next to the name, and a third-party
@@ -238,6 +332,24 @@ verification icon to the left of the lock, never on top of it.
 sticker comes from (`chatEmptyNodeGreetingSticker`, #308): the prefetch manager's preloaded sticker, or a random
 greeting sticker when that is nil (it is until the first one is prepared, which a chat opened at launch from a t.me link
 precedes), shown as soon as the greeting stickers are stored.
+
+`//submodules/TelegramUI/Components/Chat/ChatMessageInteractiveInstantVideoNode:ChatMessageInteractiveInstantVideoNodeTests`
+covers the date and status beside an incoming round video and its transcribe button (#353,
+`incomingInstantVideoTranscribeLayout`) at 320-402pt widths and up to the largest text sizes: the button keeps the
+circle frame's corner and never overlaps the circle, and the status follows it where it fits before the row's edge and
+otherwise goes below the circle, never over it. Their widest (`instantVideoFreeDateAndStatusMaxWidth`) is measured from
+the circle as drawn where the status follows the button (the enlarged frame the circle scales down from cut
+"349 16:35" to "349…:35" on a 375pt screen), and is unchanged elsewhere, where a wider status would slide further over
+the circle.
+
+`//submodules/TelegramUI/Components/Chat/ChatMessageInteractiveFileNode:ChatMessageInteractiveFileNodeTests` covers how
+wide a file's size line may be while it shows a download's or upload's progress (#381,
+`chatMessageFileProgressTextMaxWidth`): up to the date where the date trails the content on the size line's rows (a
+name on two lines or a large text size puts it there, trailing the preview), where the compact "5,2 MB" then shows
+instead of "5,2 MB / 5,8 MB"; no limit where the date is below the size line, on its own line (even where its frame's
+padding overlaps the line's, at the largest sizes) or after reactions. The limit never cuts the compact form or the
+countdown (`chatMessageFileProgressTextWidths`). The bubble's layout is not changed for it, loading or not. The tests
+pin the rule with hand-placed frames, not a laid-out bubble.
 
 `//submodules/TelegramUI/Components/Chat/ChatHistoryListViewBackend:ChatHistoryListViewBackendTests` drives the real
 CoreList chat backend (`CoreListChatHistoryBackend`, through `chatHistoryTransaction`) with rows whose nodes are bare
@@ -249,14 +361,20 @@ messages included) or the fast send.
 `//submodules/TelegramUI/Components/InteractiveTextComponent:InteractiveTextComponentTests` covers
 `InteractiveTextNode`'s layout of a truncated line (a story caption's "Show more", a collapsed quote): custom emoji
 past the cut are not laid out, the last one before it keeps its own place, and a link's highlight across the cut starts
-at the link. CoreText reports offset 0 for all of them, which put an emoji over the line's first word.
+at the link. CoreText reports offset 0 for all of them, which put an emoji over the line's first word. It also pins the
+room a quote or code block keeps for its icon (issue #384): the block's first line, or its title, ends 3pt before the
+quote mark or "</>", one-line, wrapped, truncated or titled, where an untitled code block's icon covered its last
+characters.
 
 `//submodules/TelegramUI/Components/VideoMessageCameraScreen:VideoMessageCameraScreenTests` covers the round video
 message camera's placement helpers (`VideoMessageCameraLayout.swift`): on iPhone Duo the preview kept above the chat's
-input panel (also when its layout reports no corner blocks) and the trailing buttons clear of the status corner, on its
-unfolded landscape the flip and flash buttons in the chat's pane beside the chat list, while an iPad keeps them at the
-window's edge (c/68104, #276), and on every phone the touches that reach the panel above a bot keyboard, which the
-window does not report as input.
+input panel (also when its layout reports no corner blocks) and the trailing buttons clear of the status corner, on a
+regular-width layout (its unfolded landscape, an iPad) the circle centred on the chat's pane beside the chat list and
+kept above the input panel over the keyboard (#379), on its unfolded landscape the flip and flash buttons in that pane
+and in the band, also beside a circle crossing their rows, while an iPad keeps them at the window's edge (c/68104,
+#276), in unfolded portrait at the window's edge clear of the circle, the flash button on every Duo screen and never on
+an iPad, and on every phone the touches that reach the panel above a bot keyboard, which the window does not report as
+input.
 
 `//submodules/PeerAvatarGalleryUI:PeerAvatarGalleryUITests` covers `avatarGalleryUserEntries`, the one builder both
 user-gallery paths use. Slot 0 is the peer record's current photo, but `photos.getUserPhotos` keeps its order when an

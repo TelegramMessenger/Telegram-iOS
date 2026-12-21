@@ -75,7 +75,7 @@ theorem next_core_isSome {w w' : World} {c : Choice} (h : w.next c = some w') (h
     World.extKilled, Proofs.chFeed_fold_core, Proofs.perform_core]
 
 /-- Every M3 step but a first launch's write leaves whether the store has a state (M8a): a commit writes a state only
-over one (`commit_isSome`), the account reset's write keeps it (`resetTo_isSome`), nothing else writes it. -/
+over one (`commit_isSome`), the account reset's write keeps it (`accountResetWrite_isSome`), nothing else writes it. -/
 theorem next_state_isSome {w w' : World} (inv : Proofs.Inv w) {c : Choice} (h : w.next c = some w')
     (hf : ∀ i, c ≠ .commitFirstLaunch i) : w'.store.state.isSome = w.store.state.isSome := by
   cases c with
@@ -85,6 +85,8 @@ theorem next_state_isSome {w w' : World} (inv : Proofs.Inv w) {c : Choice} (h : 
     | extFire i | chDuplicatePush _ | chDropPush _ | chFail _ | chFire _ =>
     simp only [World.next, Option.map_eq_some_iff] at h; obtain ⟨_, _, rfl⟩ := h; rfl
   | dropOther i => simp only [World.next, Option.some.injEq] at h; subst h; rfl
+  | recordPage _ => obtain ⟨rfl, -⟩ := Proofs.next_recordPage h; rfl
+  | observe _ => obtain ⟨p, -, -, -, rfl⟩ := Proofs.next_observe h; rw [Proofs.chFeed_store]
   | deliverPush i | deliver i =>
     simp only [World.next] at h
     split at h
@@ -139,7 +141,7 @@ theorem next_state_isSome {w w' : World} (inv : Proofs.Inv w) {c : Choice} (h : 
     obtain ⟨x, _, rfl⟩ := h
     split
     · exact Proofs.fold_ite_keeps (fun v : World => v.store.state.isSome = w.store.state.isSome) (fun _ _ h => h)
-        _ _ _ (Proofs.resetTo_isSome w.store x.2.2 x.2.1)
+        _ _ _ (Proofs.accountResetWrite_isSome w.store x.2.2 x.2.1)
     · rfl
   | extLaunch =>
     simp only [World.next] at h

@@ -62,7 +62,7 @@ enum TruthStep: CustomStringConvertible {
     case holdNextFill(TruthPeer)
     case holdNextConfirmation(TruthPeer)
     case releaseHeld
-    /// The notification extension wakes: a manager of its own on the same Postbox polls the difference until done
+    /// The notification extension wakes: a manager and a Postbox of its own poll the difference until done
     /// (`standalonePollDifference`), a second writer of the stored state. It runs on the target's path, or, in a session
     /// that flips implementations, on the other one when `otherPath` (`TruthFlipTests`).
     case extensionPoll(otherPath: Bool)
@@ -1221,7 +1221,9 @@ private func withTruthOutboxSteps(_ steps: [TruthStep], seed: UInt64, shape: Tru
         return steps
     }
     let accountChats: [TruthPeer] = shape.users.prefix(3).map { TruthPeer.user($0) } + shape.basicGroups.prefix(1).map { TruthPeer.chat($0) }
-    let chats: [TruthPeer] = accountChats + (shape.broadcastChannels.prefix(1) + shape.megagroups.prefix(1)).map { TruthPeer.channel($0) }
+    // The dormant channel too (`TruthShape.quietChannel`, phase C4h), when the shape has it; a shape without it draws as
+    // it always did.
+    let chats: [TruthPeer] = accountChats + (shape.broadcastChannels.prefix(1) + shape.megagroups.prefix(1)).map { TruthPeer.channel($0) } + (shape.quietChannel.map { [$0] } ?? [])
     var random = TruthRandom(seed: seed ^ 0x0b0c5)
     func draw(_ count: Int) -> Int {
         return Int(random.next() % UInt64(count))
@@ -1762,6 +1764,11 @@ final class TruthSessionDriver {
     /// Each launch after the first builds the manager on the other path than the launch before (the Lean sync core
     /// spec's flip between launches, `TruthFlipTests`); the first follows the target (`LEAN_SYNC_CORE`).
     let flipsImplementation: Bool
+    /// When set, each launch builds its manager on the next of these paths, in turn (`TruthFlipTests`' three paths over
+    /// one Postbox); the session flips paths (`flipsImplementation`).
+    let flipVariants: [LeanSyncCoreVariant]?
+    /// The path the last launch built its manager on.
+    private(set) var launchVariant: LeanSyncCoreVariant = StateSyncFixture.variant
     /// The launches so far, `converge()`'s relaunch included.
     var launchCount = 0
     /// The notification extension's polls so far, and those that moved the stored state.
@@ -1800,6 +1807,11 @@ final class TruthSessionDriver {
     private var foldersUntold = false
     private var foldersRefusedSinceAnswer = false
     private var nextLocalFolderId: Int32 = 200
+    /// A test's hook into a local folder change, run just before the change is written: another writer of the folders
+    /// (the sync's store at its answer) landing there.
+    var beforeLocalFolderWrite: (() -> Void)?
+    /// Called with a request's name as it arrives, before the world answers it (differential test 2's other writer).
+    var beforeAnswering: ((String) -> Void)?
     /// Monoforums (decision 8): the draws of their steps' targets, a stream of their own.
     private var monoforumRandom: TruthRandom
     /// Stickers and custom emoji (decision 6): the draws of their steps' targets, a stream of their own; every change made
@@ -1876,15 +1888,18 @@ final class TruthSessionDriver {
     /// (`TruthWorld.arrangeChatList`; by default as `truthChatListOn`, never in a session that flips paths).
     /// `latency` (the timeline's) delivers every answer and push that many seconds late, the same for each.
     /// `freshLogin` (the timeline's) seeds nothing and does not launch: the store is empty, as before authorization.
-    init(world: TruthWorld, limits: TruthLimits = TruthLimits(), ptsTotalLimit: Int32?, seed: UInt64, jitter: Bool = false, flipsImplementation: Bool = false, chatList: Bool? = nil, latency: Double? = nil, freshLogin: Bool = false, judgesHiddenGaps: Bool = truthHiddenGapOn) throws {
+    init(world: TruthWorld, limits: TruthLimits = TruthLimits(), ptsTotalLimit: Int32?, seed: UInt64, jitter: Bool = false, flipsImplementation: Bool = false, flipVariants: [LeanSyncCoreVariant]? = nil, chatList: Bool? = nil, latency: Double? = nil, freshLogin: Bool = false, judgesHiddenGaps: Bool = truthHiddenGapOn) throws {
         self.seed = seed
         self.judgesHiddenGaps = judgesHiddenGaps
+        StateSyncFixture.counterLog.clear()
+        let flipsImplementation = flipsImplementation || flipVariants != nil
         if chatList ?? (truthChatListOn && !flipsImplementation) {
             world.arrangeChatList(seed: seed)
         }
         self.world = world
         self.limits = limits
         self.flipsImplementation = flipsImplementation
+        self.flipVariants = flipVariants
         self.random = TruthRandom(seed: seed ^ 0xd41fe7)
         self.topicRandom = TruthRandom(seed: seed ^ 0x70b1c)
         self.readRandom = TruthRandom(seed: seed ^ 0x2eadc)
@@ -1960,6 +1975,7 @@ final class TruthSessionDriver {
             guard let self else {
                 return onWorker ? .error(code: 400, text: "TRUTH_SESSION_CLOSED") : .hold
             }
+            self.beforeAnswering?(name)
             let decoded = decodeTruthRequest(name: name, payload: request.payload)
             return self.withWorld { () -> ScriptedAnswer in
                 if var queued = self.failures[name], !queued.isEmpty {
@@ -2019,10 +2035,14 @@ final class TruthSessionDriver {
                     }
                 }
                 if case .getDifference = decoded, let carried = self.world.carriedPinnedOrder {
-                    // A difference carrying the pinned order as it is now tells it (the owner's Q5 answer).
+                    // A difference carrying the pinned order as it is now tells it (the owner's Q5 answer); one carrying an
+                    // older order (made elsewhere before the app's own reorder, which logs no event) makes it untold
+                    // again, as a stale push does.
                     self.world.carriedPinnedOrder = nil
                     if carried == self.world.pinned {
                         self.pinnedUntold = false
+                    } else {
+                        self.pinnedUntold = true
                     }
                 }
                 if case .getDialogFilters = decoded {
@@ -2516,8 +2536,14 @@ final class TruthSessionDriver {
         case .releaseHeld:
             self.releaseHeld()
         case let .extensionPoll(otherPath):
-            let onCore = self.flipsImplementation && otherPath ? !StateSyncFixture.useLeanSyncCore : StateSyncFixture.useLeanSyncCore
-            self.extensionPoll(onCore: onCore)
+            let variant: LeanSyncCoreVariant
+            if let flipVariants = self.flipVariants, let index = flipVariants.firstIndex(of: self.launchVariant) {
+                variant = otherPath ? flipVariants[(index + 1) % flipVariants.count] : self.launchVariant
+            } else {
+                let onCore = self.flipsImplementation && otherPath ? !StateSyncFixture.useLeanSyncCore : StateSyncFixture.useLeanSyncCore
+                variant = onCore ? StateSyncFixture.coreVariant : .old
+            }
+            self.extensionPoll(variant: variant)
         case let .watchChannel(channelId):
             if self.isRunning, let stateManager = self.fixture.stateManager, stateManager.usesLeanSyncCore, !self.watchedChannels.contains(channelId) {
                 self.watchedChannels.insert(channelId)
@@ -3038,6 +3064,21 @@ final class TruthSessionDriver {
         }) ?? false
     }
 
+    /// Whether no chat has a deletion of its messages queued (`OperationLogTags.CloudChatRemoveMessages`).
+    private func deletionsDrained() -> Bool {
+        let chats = self.world.chats().map { $0.peerId }
+        return (self.fixture.transaction { transaction -> Bool in
+            var empty = true
+            for peerId in chats {
+                transaction.operationLogEnumerateEntries(peerId: peerId, tag: OperationLogTags.CloudChatRemoveMessages, { _ in
+                    empty = false
+                    return false
+                })
+            }
+            return empty
+        }) ?? false
+    }
+
     // MARK: - Stickers and custom emoji (decision 6)
 
     static func stickerNamespace(_ kind: TruthStickerKind) -> ItemCollectionId.Namespace {
@@ -3510,7 +3551,52 @@ final class TruthSessionDriver {
     /// pinned or unpinned, a folder deleted, the last folder moved first. Nothing when there is no folder to change.
     private func chatFolderLocally(_ change: TruthChatFolderChange) {
         let shape = self.world.shape
-        var filters = (self.fixture.transaction { transaction in _internal_currentChatListFilters(transaction: transaction) }) ?? []
+        self.beforeLocalFolderWrite?()
+        // The change is made in its write's own transaction, onto the folders as they are then, as the app's folder edits
+        // are (`updateChatListFiltersInteractively` hands them the current folders). Made from a read of its own and
+        // written over whatever was there, it undid a folder the sync's answer stored in between (seed 70 under load: a
+        // folder made elsewhere then read by the next sync as deleted here, and deleted on the server). The app's folders
+        // and the stored base are read in the same transaction: the folders' sync answers on the server's queue, and a
+        // read of its own could come after the sync applied the server's copy (a folder deleted elsewhere gone again),
+        // logging and recording that instead of the change made here.
+        var touched: Int32?
+        var applied = false
+        let (app, base) = (self.fixture.transaction { transaction -> ([TruthChatFolder], [TruthChatFolder]) in
+            _internal_updateChatListFiltersInteractively(transaction: transaction, { current in
+                guard let made = self.localFolderChange(change, of: current, shape: shape) else {
+                    return current
+                }
+                applied = true
+                touched = made.touched
+                return made.filters
+            })
+            let app = _internal_currentChatListFilters(transaction: transaction).compactMap(TruthSessionDriver.truthChatFolder)
+            let base = (_internal_currentChatListFiltersState(transaction: transaction).remoteFilters ?? []).compactMap(TruthSessionDriver.truthChatFolder)
+            return (app, base)
+        }) ?? ([], [])
+        guard applied else {
+            return
+        }
+        let clock = self.withWorld { () -> Int in
+            self.folderClock += 1
+            return self.folderClock
+        }
+        self.withWorld {
+            if let touched {
+                self.folderEdits.append(TruthChatFolderEdit(kind: .folder(id: touched, app.first(where: { $0.id == touched })), clock: clock, local: true, baseCopy: .some(base.first(where: { $0.id == touched }))))
+            } else {
+                self.folderEdits.append(TruthChatFolderEdit(kind: .order(app.map { $0.id }), clock: clock, local: true))
+            }
+        }
+        self.log.append("app chat folders \(app) at \(clock)")
+        self.settle(after: "chat folder locally")
+    }
+
+    /// The app's change `change` to its folders as they are (`filters`): a folder made (`L<id>`), a chat added or taken
+    /// out (never its last), a pinnable chat pinned or unpinned, a folder deleted, the last folder moved first; the
+    /// folders after it and the folder it touched (nil for a reorder), or nil when it changes nothing.
+    private func localFolderChange(_ change: TruthChatFolderChange, of current: [ChatListFilter], shape: TruthShape) -> (filters: [ChatListFilter], touched: Int32?)? {
+        var filters = current
         let folderIndices = filters.indices.filter { if case .filter = filters[$0] { return true } else { return false } }
         var touched: Int32?
         switch change {
@@ -3521,11 +3607,11 @@ final class TruthSessionDriver {
             touched = id
         case .edit, .changed, .pin:
             guard !folderIndices.isEmpty else {
-                return
+                return nil
             }
             let index = folderIndices[self.drawFolder(folderIndices.count)]
             guard case let .filter(id, title, emoticon, data) = filters[index] else {
-                return
+                return nil
             }
             var updated = data
             if change == .pin {
@@ -3547,46 +3633,24 @@ final class TruthSessionDriver {
                 }
             }
             if updated == data {
-                return
+                return nil
             }
             filters[index] = .filter(id: id, title: title, emoticon: emoticon, data: updated)
             touched = id
         case .delete:
             guard !folderIndices.isEmpty else {
-                return
+                return nil
             }
             let index = folderIndices[self.drawFolder(folderIndices.count)]
             touched = filters[index].id
             filters.remove(at: index)
         case .reorder:
             guard filters.count >= 2 else {
-                return
+                return nil
             }
             filters.insert(filters.removeLast(), at: 0)
         }
-        let clock = self.withWorld { () -> Int in
-            self.folderClock += 1
-            return self.folderClock
-        }
-        let result = filters
-        // The app's folders and the stored base are read in the write's own transaction: the folders' sync answers on
-        // the server's queue, and a read of its own could come after the sync applied the server's copy (a folder
-        // deleted elsewhere gone again), logging and recording that instead of the change made here.
-        let (app, base) = (self.fixture.transaction { transaction -> ([TruthChatFolder], [TruthChatFolder]) in
-            _internal_updateChatListFiltersInteractively(transaction: transaction, { _ in result })
-            let app = _internal_currentChatListFilters(transaction: transaction).compactMap(TruthSessionDriver.truthChatFolder)
-            let base = (_internal_currentChatListFiltersState(transaction: transaction).remoteFilters ?? []).compactMap(TruthSessionDriver.truthChatFolder)
-            return (app, base)
-        }) ?? ([], [])
-        self.withWorld {
-            if let touched {
-                self.folderEdits.append(TruthChatFolderEdit(kind: .folder(id: touched, app.first(where: { $0.id == touched })), clock: clock, local: true, baseCopy: .some(base.first(where: { $0.id == touched }))))
-            } else {
-                self.folderEdits.append(TruthChatFolderEdit(kind: .order(app.map { $0.id }), clock: clock, local: true))
-            }
-        }
-        self.log.append("app chat folders \(app) at \(clock)")
-        self.settle(after: "chat folder locally")
+        return (filters, touched)
     }
 
     /// Another device changes the folders (decision 4): a folder made, a chat added or taken out (never its last) or it
@@ -4245,45 +4309,50 @@ final class TruthSessionDriver {
         self.openedPinned.insert(chat)
     }
 
-    /// The notification extension wakes for a push (`NotificationService`): a manager of its own on the same Postbox
-    /// and server, never `reset()` (no update sink, no queue), polls the difference again until it answers done, within
+    /// The notification extension wakes for a push (`NotificationService`): a manager of its own, on a Postbox of its own
+    /// over the app's database (another process: its records of recent deletions and edits are not the app's) and the
+    /// same server, never `reset()` (no update sink, no queue), polls the difference again until it answers done, within
     /// a 10 s budget, then goes away. The app is not told: it finds the state moved at its next commit (rejected, then
     /// a poll) or read.
-    private func extensionPoll(onCore: Bool) {
+    private func extensionPoll(variant: LeanSyncCoreVariant) {
+        let onCore = variant != .old
         self.extensionPolls += 1
         let before = self.fixture.accountState()?.state
-        let manager = AccountStateManager(
-            accountPeerId: StateSyncFixture.accountPeerId,
-            accountManager: self.fixture.accountManager,
-            postbox: self.fixture.postbox,
-            network: self.network,
-            callSessionManager: nil,
-            shouldKeepOnlinePresence: .single(false),
-            peerInputActivityManager: nil,
-            auxiliaryMethods: StateSyncFixture.makeAuxiliaryMethods(),
-            ignoresShortSentMessages: true,
-            gapWaitTimeout: StateSyncFixture.gapWaitTimeout,
-            useLeanSyncCore: onCore
-        )
-        enum ControlError {
-            case restart
+        var ended = false
+        self.fixture.withAnotherProcessesPostbox { postbox in
+            let manager = AccountStateManager(
+                accountPeerId: StateSyncFixture.accountPeerId,
+                accountManager: self.fixture.accountManager,
+                postbox: postbox,
+                network: self.network,
+                callSessionManager: nil,
+                shouldKeepOnlinePresence: .single(false),
+                peerInputActivityManager: nil,
+                auxiliaryMethods: StateSyncFixture.makeAuxiliaryMethods(),
+                ignoresShortSentMessages: true,
+                gapWaitTimeout: StateSyncFixture.gapWaitTimeout,
+                syncCoreVariant: variant
+            )
+            enum ControlError {
+                case restart
+            }
+            let mark = self.stallMark()
+            let done = DispatchSemaphore(value: 0)
+            let poll = (manager.standalonePollDifference()
+            |> castError(ControlError.self)
+            |> mapToSignal { result -> Signal<Never, ControlError> in
+                return result ? .complete() : .fail(.restart)
+            }
+            |> restartIfError).start(completed: {
+                done.signal()
+            })
+            ended = done.wait(timeout: .now() + 10.0) == .success
+            if !ended {
+                self.noteStall("extension poll", since: mark)
+            }
+            self.noteWait("extension", since: mark)
+            poll.dispose()
         }
-        let mark = self.stallMark()
-        let done = DispatchSemaphore(value: 0)
-        let poll = (manager.standalonePollDifference()
-        |> castError(ControlError.self)
-        |> mapToSignal { result -> Signal<Never, ControlError> in
-            return result ? .complete() : .fail(.restart)
-        }
-        |> restartIfError).start(completed: {
-            done.signal()
-        })
-        let ended = done.wait(timeout: .now() + 10.0) == .success
-        if !ended {
-            self.noteStall("extension poll", since: mark)
-        }
-        self.noteWait("extension", since: mark)
-        poll.dispose()
         let after = self.fixture.accountState()?.state
         if after != before {
             self.extensionWrites += 1
@@ -4672,9 +4741,17 @@ final class TruthSessionDriver {
     /// The app starts: a new manager, `reset()` (the launch getDifference), to rest; then the chat list on screen fills
     /// its first hole.
     private func launch() {
-        let flipped = self.flipsImplementation && self.launchCount % 2 == 1
+        let variant: LeanSyncCoreVariant
+        if let flipVariants = self.flipVariants {
+            variant = flipVariants[self.launchCount % flipVariants.count]
+        } else {
+            let flipped = self.flipsImplementation && self.launchCount % 2 == 1
+            let onCore = flipped ? !StateSyncFixture.useLeanSyncCore : StateSyncFixture.useLeanSyncCore
+            variant = onCore ? StateSyncFixture.coreVariant : .old
+        }
         self.launchCount += 1
-        let stateManager = self.fixture.makeStateManager(network: self.network, useLeanSyncCore: flipped ? !StateSyncFixture.useLeanSyncCore : StateSyncFixture.useLeanSyncCore)
+        self.launchVariant = variant
+        let stateManager = self.fixture.makeStateManager(network: self.network, variant: variant)
         // A new core: no entry is paused.
         self.pinnedFillEnded = [:]
         if self.world.shape.refresh && stateManager.usesLeanSyncCore {
@@ -5086,9 +5163,14 @@ final class TruthSessionDriver {
         // The reference follow-ups (M7b, A10): once none is left, and before any fill, every stored message's reply target
         // the server holds is stored. On the core path's target outside a session that flips paths (the old path keeps
         // a history fill's follow-up in memory, D7, which the owner left to the core path).
+        // The app's own queued deletions are waited for too: a target the user deleted while offline is gone from the
+        // app at once and from the server only when its delete arrives (seed 54 of 1-250).
         if StateSyncFixture.useLeanSyncCore && !self.flipsImplementation {
             if !self.waitUntil({ self.server.flush(); return self.followUpsDrained() }) {
                 self.problems.append(TruthDiscrepancy(kind: .noConvergence, chat: nil, ids: [], note: "follow-ups still stored after \(self.fillTimeout) s"))
+            }
+            if !self.waitUntil({ self.server.flush(); return self.deletionsDrained() }) {
+                self.problems.append(TruthDiscrepancy(kind: .noConvergence, chat: nil, ids: [], note: "deletions still queued after \(self.fillTimeout) s"))
             }
             self.settle(after: "follow-ups")
             self.problems.append(contentsOf: self.compareReferences())
@@ -5400,7 +5482,7 @@ final class TruthSessionDriver {
 
     /// Every chat of the app against the world: missing, ghost (or validation-pending), stale. A cleared chat's
     /// tops (`TruthWorld.historyClearIds`, the history-cleared service messages the chat list shows) are not judged:
-    /// whether the server also has them in history is not known (K1 showed one in the chat list only).
+    /// whether the server also has them in history is not known (Simulator A showed one in the chat list only).
     private func followUpsDrained() -> Bool {
         return (self.fixture.transaction { transaction -> Bool in
             return transaction.getPreferencesEntry(key: PreferencesKeys.pendingSyncReferences)?.get(PendingSyncReferences.self)?.items.isEmpty ?? true
@@ -5408,9 +5490,12 @@ final class TruthSessionDriver {
     }
 
     /// Every stored message whose reply target the server holds has its target stored (A10). A forum message's reply to
-    /// its own topic's root is not a reply target (`pendingReplyTargets`).
+    /// its own topic's root is not a reply target (`pendingReplyTargets`). A target the app deleted, or cleared, with a
+    /// definite answer refusing it is not judged, as in `compare`'s missing messages (M6b): the app keeps its own delete,
+    /// and a fetch of the target declines it as a recent deletion (truth seeds 315 and 747 of 251-1000, the core path).
     func compareReferences() -> [TruthDiscrepancy] {
         var found: [TruthDiscrepancy] = []
+        let refusedDeletions = self.withWorld { self.outboxRefusedDeletions() }
         for chat in self.world.chats() {
             let peerId = chat.peerId
             let replies = self.fixture.transaction { transaction -> [(Int32, Int32)] in
@@ -5432,7 +5517,8 @@ final class TruthSessionDriver {
                 return result
             } ?? []
             for (source, target) in replies {
-                let held = self.withWorld { self.world.message(chat, target) != nil && self.world.message(chat, source) != nil && !(self.refusedReferences[chat]?.contains(source) ?? false) }
+                let refused = refusedDeletions[chat].map { $0.ids.contains(target) || target <= $0.upTo } ?? false
+                let held = !refused && self.withWorld { self.world.message(chat, target) != nil && self.world.message(chat, source) != nil && !(self.refusedReferences[chat]?.contains(source) ?? false) }
                 if held {
                     let storedIds = self.fixture.transaction { transaction -> [Int32] in
                         var ids: [Int32] = []
@@ -5783,7 +5869,13 @@ final class TruthSessionDriver {
             let what = "\(item.key.kind == .mention ? "mentions" : (item.key.kind == .reaction ? "reactions" : "poll votes"))\(item.topic.map { " of topic \($0)" } ?? "")"
             if let stats = self.counterStats(item.key) {
                 if !stats.confirmed {
-                    found.append(TruthDiscrepancy(kind: .counterUnconfirmed, chat: item.chat, ids: [stats.count, server], note: what))
+                    // Why it was left unconfirmed: its holes and members, and the last counter lines logged for its chat
+                    // (its forgets, the confirmations' definite errors), through the logger's tap.
+                    let (holes, members) = self.fixture.transaction { transaction -> ([ClosedRange<Int32>], [Int32]) in
+                        return (transaction.getMessageCounterHoles(item.key), transaction.getMessageCounterMembers(item.key, from: Int32.min, limit: 0))
+                    } ?? ([], [])
+                    let logged = StateSyncFixture.counterLog.lines(containing: "\(item.key.peerId)", limit: 6)
+                    found.append(TruthDiscrepancy(kind: .counterUnconfirmed, chat: item.chat, ids: [stats.count, server], note: "\(what): app \(members) holes \(holes.map { "\($0.lowerBound)-\($0.upperBound)" }); logged \(logged)"))
                 } else if stats.count != server {
                     found.append(TruthDiscrepancy(kind: .counterWrong, chat: item.chat, ids: [stats.count, server], note: what))
                 }

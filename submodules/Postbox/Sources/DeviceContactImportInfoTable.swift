@@ -5,6 +5,11 @@ final class DeviceContactImportInfoTable: Table {
         return ValueBoxTable(id: id, keyType: .binary, compactValuesOnCreation: true)
     }
     
+    /// Moves on every write, so that an index built from the records (by peer) knows when to rebuild.
+    /// Other processes' commits do not move it: only the app's contact sync writes the records, so
+    /// following them (the notification extension's) would only rebuild the app's index needlessly.
+    private(set) var version: Int = 0
+    
     func get(_ identifier: ValueBoxKey) -> PostboxCoding? {
         if let value = self.valueBox.get(self.table, key: identifier), let object = PostboxDecoder(buffer: value).decodeRootObject() {
             return object
@@ -14,6 +19,7 @@ final class DeviceContactImportInfoTable: Table {
     }
     
     func set(_ identifier: ValueBoxKey, value: PostboxCoding?) {
+        self.version += 1
         if let value = value {
             let encoder = PostboxEncoder()
             encoder.encodeRootObject(value)

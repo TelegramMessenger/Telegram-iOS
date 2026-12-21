@@ -63,8 +63,7 @@ theorem pIn_main {w : HistoryWorld} (hi : HInv w) (h : AnchorOk w) {c : HChat} (
     (hiS : i ∈ c.server) (hs : i ∉ (w.store c.peer).stored) (hh : ¬ (w.store c.peer).holeIn Space.main i) :
     (w.store c.peer).provenIn w.spacesOf Space.main < i := by
   rw [holeIn_main] at hh
-  have hg := (hAgrees_of hi h.unverified (fun c hc b hb hbs => (h.chat c hc).owed b hb hbs)
-    (fun c hc hr i hs hns => ((h.chat c hc).confGhosts hr i hs hns).1) c hc).1 i hiS
+  have hg := hAgrees_server_of hi h.unverified (fun c hc b hb hbs => (h.chat c hc).owed b hb hbs) c hc i hiS
   refine (provenIn_lt_iff (hi.pos c hc i hiS)).mpr ⟨fun j hj _ => ?_, ?_, ?_⟩
   · rcases hg with hg | hg | hg
     · exact absurd hg hs
@@ -85,25 +84,50 @@ theorem PIn.of_other {w : HistoryWorld} (hi : HInv w) (h : AnchorOk w) {c : HCha
 
 /-! ### A message's spaces -/
 
-/-- A message lies in the main history, a tag's space, or its thread's own space. -/
+/-- A message lies in the main history, a tag's space, its thread's own space or one of its thread's tag spaces (a
+topic's media tab: D18 of the proved-store design). -/
 def SpacesShape (m : Nat → List Space) : Prop :=
-  ∀ i sp, sp ∈ m i → sp = Space.main ∨ sp ∈ tagSpaces ∨ ∃ th, sp = (some th, 0)
+  ∀ i sp, sp ∈ m i → sp = Space.main ∨ sp ∈ tagSpaces ∨ (∃ th, sp = (some th, 0)) ∨ ∃ th, sp ∈ HStore.threadTagSpaces th
 
 theorem spacesShape (w : HistoryWorld) : SpacesShape w.spacesOf := by
   intro i sp h
   simp only [HistoryWorld.spacesOf, MsgSpaces.spaces, List.mem_cons, List.mem_append, List.mem_map,
-    Option.mem_toList, List.mem_filter] at h
-  rcases h with h | ⟨th, _, h⟩ | ⟨t, ⟨ht, hc⟩, h⟩
+    List.mem_flatMap, Option.mem_toList, List.mem_filter] at h
+  rcases h with h | ⟨th, _, h | ⟨t, ⟨_, hc⟩, h⟩⟩ | ⟨t, ⟨_, hc⟩, h⟩
   · exact Or.inl h
-  · exact Or.inr (Or.inr ⟨th, h.symm⟩)
+  · exact Or.inr (Or.inr (Or.inl ⟨th, h⟩))
+  · refine Or.inr (Or.inr (Or.inr ⟨th, ?_⟩))
+    subst h
+    simp only [HStore.threadTagSpaces, List.mem_map]
+    exact ⟨t, by simpa using hc, rfl⟩
   · refine Or.inr (Or.inl ?_)
     subst h
     simp only [tagSpaces, List.mem_map]
     exact ⟨t, by simpa using hc, rfl⟩
 
+/-- A message in one of a thread's tag spaces lies in the thread's own space too. -/
+def ThreadTagSub (m : Nat → List Space) : Prop :=
+  ∀ i th sp, sp ∈ HStore.threadTagSpaces th → sp ∈ m i → ((some th, 0) : Space) ∈ m i
+
+theorem threadTagSub (w : HistoryWorld) : ThreadTagSub w.spacesOf := by
+  intro i th sp hth h
+  simp only [HStore.threadTagSpaces, List.mem_map] at hth
+  obtain ⟨b, hb, rfl⟩ := hth
+  have hb0 := hTags_ne_zero b hb
+  simp only [HistoryWorld.spacesOf, MsgSpaces.spaces, List.mem_cons, List.mem_append, List.mem_map,
+    List.mem_flatMap, Option.mem_toList, List.mem_filter] at h ⊢
+  rcases h with h | ⟨th', hth', h | ⟨t, _, h⟩⟩ | ⟨t, _, h⟩
+  · simp [Space.main] at h
+  · simp only [Prod.mk.injEq, Option.some.injEq] at h; exact absurd h.2 hb0
+  · simp only [Prod.mk.injEq, Option.some.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    exact Or.inr (Or.inl ⟨th', hth', Or.inl rfl⟩)
+  · simp at h
+
 theorem tagSpaces_fst {sp : Space} (h : sp ∈ tagSpaces) : sp.1 = none := by
-  simp only [tagSpaces, hTags, List.map_cons, List.map_nil, List.mem_cons, List.not_mem_nil, or_false] at h
-  rcases h with rfl | rfl <;> rfl
+  simp only [tagSpaces, List.mem_map] at h
+  obtain ⟨t, _, rfl⟩ := h
+  rfl
 
 theorem markIn_tag (s : HStore) {sp : Space} (h : sp ∈ tagSpaces) : s.markIn sp = 0 := by
   obtain ⟨a, b⟩ := sp
@@ -111,6 +135,22 @@ theorem markIn_tag (s : HStore) {sp : Space} (h : sp ∈ tagSpaces) : s.markIn s
   subst this; rfl
 
 theorem markIn_thread (s : HStore) (th : Nat) : s.markIn ((some th, 0) : Space) = s.markOf th := rfl
+
+/-- A thread's tag space has no fill mark (the mark is the thread's own space's). -/
+theorem markIn_threadTag (s : HStore) {sp : Space} {th : Nat} (h : sp ∈ HStore.threadTagSpaces th) : s.markIn sp = 0 := by
+  simp only [HStore.threadTagSpaces, List.mem_map] at h
+  obtain ⟨b, hb, rfl⟩ := h
+  cases b with
+  | zero => exact absurd rfl (hTags_ne_zero 0 hb)
+  | succ k => rfl
+
+/-- A thread's own space is none of any thread's tag spaces. -/
+theorem own_not_threadTag (th th' : Nat) : ((some th, 0) : Space) ∉ HStore.threadTagSpaces th' := by
+  intro h
+  simp only [HStore.threadTagSpaces, List.mem_map] at h
+  obtain ⟨b, hb, he⟩ := h
+  simp only [Prod.mk.injEq] at he
+  exact hTags_ne_zero b hb he.2
 
 /-! ### A space's holes through the store operations -/
 
@@ -185,28 +225,235 @@ theorem holeIn_removeTags (s : HStore) (lo hi : Nat) (sp : Space) (i : Nat) :
     · rintro ⟨h, h1⟩
       exact ⟨⟨h, fun ⟨he, hr⟩ => h1 ⟨Or.inl he.symm, hr⟩⟩, fun ⟨hm, hr⟩ => h1 ⟨Or.inr hm, hr⟩⟩
 
+/-- `removeAllIn` takes `[lo, hi]` out of each of `sps`. -/
+theorem holeIn_removeAllIn (s : HStore) (sps : List Space) (lo hi : Nat) (sp : Space) (i : Nat) :
+    (s.removeAllIn sps lo hi).holeIn sp i ↔ s.holeIn sp i ∧ ¬ (sp ∈ sps ∧ lo ≤ i ∧ i ≤ hi) := by
+  unfold HStore.removeAllIn
+  induction sps generalizing s with
+  | nil => simp
+  | cons x rest ih =>
+    simp only [List.foldl_cons]
+    rw [ih, holeIn_removeIn]
+    simp only [List.mem_cons]
+    constructor
+    · rintro ⟨⟨h, h1⟩, h2⟩
+      refine ⟨h, ?_⟩
+      rintro ⟨rfl | hm, hr⟩
+      · exact h1 ⟨rfl, hr⟩
+      · exact h2 ⟨hm, hr⟩
+    · rintro ⟨h, h1⟩
+      exact ⟨⟨h, fun ⟨he, hr⟩ => h1 ⟨Or.inl he.symm, hr⟩⟩, fun ⟨hm, hr⟩ => h1 ⟨Or.inr hm, hr⟩⟩
+
+/-! ### Lazy seeding: a fan-out reaches a thread's tag space only once it is seeded -/
+
+theorem reaches_withHolesIn (s : HStore) {x : Space} (sp : Space) (l : List (Nat × Nat)) (hx : s.reaches x = true) :
+    (s.withHolesIn x l).reaches sp = s.reaches sp := by
+  by_cases hm : x = Space.main
+  · subst hm; simp [HStore.withHolesIn, HStore.reaches, HStore.seeded]
+  · by_cases he : sp = x
+    · subst he
+      have hl : (s.withHolesIn sp l).spaceHoles.lookup sp = some l := by
+        simp [HStore.withHolesIn, hm, List.lookup]
+      rw [hx]; unfold HStore.reaches HStore.seeded; rw [hl]; simp
+    · have hl : (s.withHolesIn x l).spaceHoles.lookup sp = s.spaceHoles.lookup sp := by
+        simp [HStore.withHolesIn, hm, List.lookup, show (sp == x) = false by simpa using he,
+          lookup_filter_ne s.spaceHoles he]
+      unfold HStore.reaches HStore.seeded; rw [hl]
+
+theorem reaches_withHolesIn_other (s : HStore) {x sp : Space} (l : List (Nat × Nat)) (he : sp ≠ x) :
+    (s.withHolesIn x l).reaches sp = s.reaches sp := by
+  by_cases hm : x = Space.main
+  · subst hm; simp [HStore.withHolesIn, HStore.reaches, HStore.seeded]
+  · have hl : (s.withHolesIn x l).spaceHoles.lookup sp = s.spaceHoles.lookup sp := by
+      simp [HStore.withHolesIn, hm, List.lookup, show (sp == x) = false by simpa using he,
+        lookup_filter_ne s.spaceHoles he]
+    unfold HStore.reaches HStore.seeded; rw [hl]
+
+theorem reaches_addFanIn (s : HStore) (x sp : Space) (lo hi : Nat) : (s.addFanIn x lo hi).reaches sp = s.reaches sp := by
+  unfold HStore.addFanIn; split
+  · rename_i hx; unfold HStore.addIn; exact reaches_withHolesIn s sp _ hx
+  · rfl
+
+theorem reaches_removeFanIn (s : HStore) (x sp : Space) (lo hi : Nat) :
+    (s.removeFanIn x lo hi).reaches sp = s.reaches sp := by
+  unfold HStore.removeFanIn; split
+  · rename_i hx; unfold HStore.removeIn; exact reaches_withHolesIn s sp _ hx
+  · rfl
+
+theorem reaches_addFanAllIn (s : HStore) (sps : List Space) (lo hi : Nat) (sp : Space) :
+    (s.addFanAllIn sps lo hi).reaches sp = s.reaches sp := by
+  unfold HStore.addFanAllIn
+  exact foldl_field (fun t => t.reaches sp) _ (fun t x => reaches_addFanIn t x sp lo hi) sps s
+
+theorem reaches_removeFanAllIn (s : HStore) (sps : List Space) (lo hi : Nat) (sp : Space) :
+    (s.removeFanAllIn sps lo hi).reaches sp = s.reaches sp := by
+  unfold HStore.removeFanAllIn
+  exact foldl_field (fun t => t.reaches sp) _ (fun t x => reaches_removeFanIn t x sp lo hi) sps s
+
+theorem holeIn_addFanIn (s : HStore) (sp' sp : Space) (lo hi i : Nat) :
+    (s.addFanIn sp' lo hi).holeIn sp i ↔ s.holeIn sp i ∨ (sp' = sp ∧ s.reaches sp' = true ∧ lo ≤ i ∧ i ≤ hi) := by
+  unfold HStore.addFanIn
+  split
+  · rename_i hr
+    rw [holeIn_addIn]
+    constructor
+    · rintro (h | ⟨he, h1, h2⟩)
+      · exact Or.inl h
+      · exact Or.inr ⟨he, hr, h1, h2⟩
+    · rintro (h | ⟨he, _, h1, h2⟩)
+      · exact Or.inl h
+      · exact Or.inr ⟨he, h1, h2⟩
+  · rename_i hr
+    constructor
+    · exact Or.inl
+    · rintro (h | ⟨_, hr', _⟩)
+      · exact h
+      · exact absurd hr' hr
+
+theorem holeIn_removeFanIn (s : HStore) (sp' sp : Space) (lo hi i : Nat) :
+    (s.removeFanIn sp' lo hi).holeIn sp i ↔ s.holeIn sp i ∧ ¬ (sp' = sp ∧ s.reaches sp' = true ∧ lo ≤ i ∧ i ≤ hi) := by
+  unfold HStore.removeFanIn
+  split
+  · rename_i hr
+    rw [holeIn_removeIn]
+    constructor
+    · rintro ⟨h, hn⟩; exact ⟨h, fun ⟨he, _, h1, h2⟩ => hn ⟨he, h1, h2⟩⟩
+    · rintro ⟨h, hn⟩; exact ⟨h, fun ⟨he, h1, h2⟩ => hn ⟨he, hr, h1, h2⟩⟩
+  · rename_i hr
+    constructor
+    · intro h; exact ⟨h, fun ⟨_, hr', _⟩ => hr hr'⟩
+    · exact fun h => h.1
+
+/-- A fan-out's addition: `[lo, hi]` in each of `sps` it reaches. -/
+theorem holeIn_addFanAllIn (s : HStore) (sps : List Space) (lo hi : Nat) (sp : Space) (i : Nat) :
+    (s.addFanAllIn sps lo hi).holeIn sp i ↔ s.holeIn sp i ∨ (sp ∈ sps ∧ s.reaches sp = true ∧ lo ≤ i ∧ i ≤ hi) := by
+  unfold HStore.addFanAllIn
+  induction sps generalizing s with
+  | nil => simp
+  | cons x rest ih =>
+    simp only [List.foldl_cons]
+    rw [ih, holeIn_addFanIn, reaches_addFanIn]
+    simp only [List.mem_cons]
+    constructor
+    · rintro ((h | ⟨rfl, hr, h⟩) | ⟨h1, hr, h2⟩)
+      · exact Or.inl h
+      · exact Or.inr ⟨Or.inl rfl, hr, h⟩
+      · exact Or.inr ⟨Or.inr h1, hr, h2⟩
+    · rintro (h | ⟨rfl | h1, hr, h2⟩)
+      · exact Or.inl (Or.inl h)
+      · exact Or.inl (Or.inr ⟨rfl, hr, h2⟩)
+      · exact Or.inr ⟨h1, hr, h2⟩
+
+/-- A fan-out's removal: `[lo, hi]` out of each of `sps` it reaches. -/
+theorem holeIn_removeFanAllIn (s : HStore) (sps : List Space) (lo hi : Nat) (sp : Space) (i : Nat) :
+    (s.removeFanAllIn sps lo hi).holeIn sp i ↔
+      s.holeIn sp i ∧ ¬ (sp ∈ sps ∧ s.reaches sp = true ∧ lo ≤ i ∧ i ≤ hi) := by
+  unfold HStore.removeFanAllIn
+  induction sps generalizing s with
+  | nil => simp
+  | cons x rest ih =>
+    simp only [List.foldl_cons]
+    rw [ih, holeIn_removeFanIn, reaches_removeFanIn]
+    simp only [List.mem_cons]
+    constructor
+    · rintro ⟨⟨h, h1⟩, h2⟩
+      refine ⟨h, ?_⟩
+      rintro ⟨rfl | hm, hr⟩
+      · exact h1 ⟨rfl, hr⟩
+      · exact h2 ⟨hm, hr⟩
+    · rintro ⟨h, h1⟩
+      refine ⟨⟨h, fun ⟨he, hr⟩ => h1 ⟨Or.inl he.symm, ?_⟩⟩, fun ⟨hm, hr⟩ => h1 ⟨Or.inr hm, hr⟩⟩
+      subst he; exact hr
+
+theorem holeIn_addFanAllIn_of {s : HStore} (sps : List Space) (lo hi : Nat) {sp : Space} {i : Nat} (h : s.holeIn sp i) :
+    (s.addFanAllIn sps lo hi).holeIn sp i :=
+  (holeIn_addFanAllIn _ _ _ _ _ _).mpr (Or.inl h)
+
+theorem holeIn_removeFanAllIn_sub {s : HStore} {sps : List Space} {lo hi : Nat} {sp : Space} {i : Nat}
+    (h : (s.removeFanAllIn sps lo hi).holeIn sp i) : s.holeIn sp i :=
+  ((holeIn_removeFanAllIn _ _ _ _ _ _).mp h).1
+
+/-- A thread's own close into its tag spaces takes `parts` out of each seeded tag space of the thread `spf` names, nothing
+else. -/
+theorem holeIn_closeThreadTags (s : HStore) (spf : Space) (parts : List (Nat × Nat)) (sp : Space) (i : Nat) :
+    (s.closeThreadTags spf parts).holeIn sp i ↔ s.holeIn sp i ∧
+      ¬ ((∃ th, spf = ((some th, 0) : Space) ∧ th < customBase ∧ sp ∈ HStore.threadTagSpaces th) ∧ s.reaches sp = true ∧
+        ∃ p ∈ parts, p.1 ≤ i ∧ i ≤ p.2) := by
+  unfold HStore.closeThreadTags
+  obtain ⟨o, n⟩ := spf
+  cases o with
+  | none => simp
+  | some th =>
+    dsimp only
+    split
+    · rename_i hn
+      obtain ⟨rfl, hc⟩ := hn
+      induction parts generalizing s with
+      | nil => simp
+      | cons p rest ih =>
+        rw [List.foldl_cons, ih, holeIn_removeFanAllIn, reaches_removeFanAllIn]
+        constructor
+        · rintro ⟨⟨h, h1⟩, h2⟩
+          refine ⟨h, fun ⟨⟨th', he, _, hm⟩, hr, q, hq, hq1, hq2⟩ => ?_⟩
+          simp only [Prod.mk.injEq, Option.some.injEq] at he
+          obtain ⟨rfl, -⟩ := he
+          rcases List.mem_cons.mp hq with rfl | hq
+          · exact h1 ⟨hm, hr, hq1, hq2⟩
+          · exact h2 ⟨⟨_, rfl, hc, hm⟩, hr, q, hq, hq1, hq2⟩
+        · rintro ⟨h, h1⟩
+          exact ⟨⟨h, fun ⟨hm, hr, hq1, hq2⟩ => h1 ⟨⟨th, rfl, hc, hm⟩, hr, p, List.mem_cons_self, hq1, hq2⟩⟩,
+            fun ⟨hm, hr, q, hq, hq1, hq2⟩ => h1 ⟨hm, hr, q, List.mem_cons_of_mem _ hq, hq1, hq2⟩⟩
+    · rename_i hn
+      constructor
+      · intro h
+        refine ⟨h, fun ⟨⟨th', he, hc, _⟩, _⟩ => hn ?_⟩
+        simp only [Prod.mk.injEq, Option.some.injEq] at he
+        obtain ⟨rfl, rfl⟩ := he
+        exact ⟨rfl, hc⟩
+      · exact fun h => h.1
+
 /-- `addOthersEvery` only adds holes. -/
 theorem holeIn_addOthersEvery_of (s : HStore) (lo hi : Nat) {sp : Space} {i : Nat} (h : s.holeIn sp i) :
     (s.addOthersEvery lo hi).holeIn sp i := by
   unfold HStore.addOthersEvery
-  dsimp only
-  generalize ((s.spaceHoles.map (·.1)).filter fun sp => sp.1.isSome && sp.2 == 0) = ths
+  generalize s.writtenThreads = ths
   have h0 : (s.addAllIn tagSpaces lo hi).holeIn sp i := (holeIn_addAllIn _ _ _ _ _ _).mpr (Or.inl h)
   generalize s.addAllIn tagSpaces lo hi = t at h0
   induction ths generalizing t with
   | nil => exact h0
   | cons x rest ih =>
     simp only [List.foldl_cons]
-    apply ih
-    split
-    · exact (holeIn_addIn _ _ _ _ _ _).mpr (Or.inl h0)
-    · exact h0
+    exact ih _ (holeIn_addFanAllIn_of _ _ _ ((holeIn_addIn _ _ _ _ _ _).mpr (Or.inl h0)))
 
 /-- A space no hole was ever written for is one hole: every real id is under it. -/
 theorem holeIn_unwritten {s : HStore} {sp : Space} (hsp : sp ≠ Space.main) (hl : s.spaceHoles.lookup sp = none)
     {i : Nat} (h1 : 1 ≤ i) (h2 : i ≤ topId) : s.holeIn sp i := by
   simp only [HStore.holeIn, HStore.holesIn, hsp, ite_false, hl, Option.getD_none, List.mem_singleton]
   exact ⟨_, rfl, h1, h2⟩
+
+/-- A space a fan-out does not reach (a thread's tag space not seeded) is one hole over every real id. -/
+theorem holeIn_of_not_reaches {s : HStore} {sp : Space} (h : ¬ s.reaches sp = true) {i : Nat} (h1 : 1 ≤ i)
+    (h2 : i ≤ topId) : s.holeIn sp i := by
+  have hne := ne_main_of_not_reaches h
+  have hl : s.spaceHoles.lookup sp = none := by
+    cases hl : s.spaceHoles.lookup sp with
+    | none => rfl
+    | some v => exact absurd (by unfold HStore.reaches HStore.seeded; rw [hl]; simp) h
+  exact holeIn_unwritten hne hl h1 h2
+
+/-- Over the real ids a fan-out's addition is `addAllIn`'s: a space it does not reach is one hole over them already. -/
+theorem holeIn_addFanAllIn_b (s : HStore) (sps : List Space) (lo hi : Nat) (sp : Space) {i : Nat} (h1 : 1 ≤ i)
+    (h2 : i ≤ topId) : (s.addFanAllIn sps lo hi).holeIn sp i ↔ s.holeIn sp i ∨ (sp ∈ sps ∧ lo ≤ i ∧ i ≤ hi) := by
+  rw [holeIn_addFanAllIn]
+  constructor
+  · rintro (h | ⟨hm, _, hr⟩)
+    · exact Or.inl h
+    · exact Or.inr ⟨hm, hr⟩
+  · rintro (h | ⟨hm, hr⟩)
+    · exact Or.inl h
+    · by_cases hre : s.reaches sp = true
+      · exact Or.inr ⟨hm, hre, hr⟩
+      · exact Or.inl (holeIn_of_not_reaches hre h1 h2)
 
 
 theorem lookup_keys {l : List (Space × List (Nat × Nat))} {k : Space} {v : List (Nat × Nat)} (h : l.lookup k = some v) :
@@ -222,60 +469,71 @@ theorem lookup_keys {l : List (Space × List (Nat × Nat))} {k : Space} {v : Lis
       subst this; simp
     · exact List.mem_cons_of_mem _ (ih h)
 
-/-- `addOthersEvery` holes every tag over its range, and every thread above the thread's mark. -/
+/-- A thread with any space written down is among those `addOthersEvery` holes. -/
+theorem mem_writtenThreads {s : HStore} {th n : Nat} (h : s.spaceHoles.lookup ((some th, n) : Space) ≠ none) :
+    th ∈ s.writtenThreads := by
+  cases hl : s.spaceHoles.lookup ((some th, n) : Space) with
+  | none => exact absurd hl h
+  | some v =>
+    unfold HStore.writtenThreads
+    exact List.mem_filterMap.mpr ⟨(some th, n), lookup_keys hl, rfl⟩
+
+/-- A fold of steps each keeping a hole of `sp` over `i` keeps it. -/
+theorem foldl_holeIn_keep {α : Type} (f : HStore → α → HStore) {sp : Space} {i : Nat}
+    (hkeep : ∀ t y, t.holeIn sp i → (f t y).holeIn sp i) : ∀ (l : List α) (t : HStore), t.holeIn sp i →
+      (l.foldl f t).holeIn sp i
+  | [], _, h => h
+  | y :: rest, t, h => foldl_holeIn_keep f hkeep rest _ (hkeep t y h)
+
+/-- A fold whose step at `x ∈ l` holes `sp` over `i` (given `P`, which every step keeps), the others keeping it. -/
+theorem foldl_holeIn_of_mem {α : Type} (f : HStore → α → HStore) (P : HStore → Prop) {sp : Space} {i : Nat}
+    (hkeep : ∀ t y, t.holeIn sp i → (f t y).holeIn sp i) (hP : ∀ t y, P t → P (f t y)) {x : α}
+    (hstep : ∀ t, P t → (f t x).holeIn sp i) : ∀ (l : List α), x ∈ l → ∀ t, P t → (l.foldl f t).holeIn sp i
+  | [], hx, _, _ => absurd hx List.not_mem_nil
+  | y :: rest, hx, t, ht => by
+    rw [List.foldl_cons]
+    by_cases hyx : y = x
+    · subst hyx; exact foldl_holeIn_keep f hkeep rest _ (hstep t ht)
+    · exact foldl_holeIn_of_mem f P hkeep hP hstep rest ((List.mem_cons.mp hx).resolve_left (fun h => hyx h.symm)) _
+        (hP t y ht)
+
+/-- `addOthersEvery` holes every tag over its range, every thread's own space written down above the thread's mark,
+and every tag space of a thread written down over its range (a topic's media tab: the mark proves the thread's own space
+only). -/
 theorem holeIn_addOthersEvery_cover (s : HStore) {lo hi : Nat} {sp : Space} {i : Nat}
-    (hsp : sp ∈ tagSpaces ∨ ∃ th, sp = (some th, 0) ∧ s.markOf th < i)
+    (hsp : sp ∈ tagSpaces ∨ (∃ th, sp = (some th, 0) ∧ s.markOf th < i) ∨ ∃ th, sp ∈ HStore.threadTagSpaces th)
     (h1 : lo ≤ i) (h2 : i ≤ hi) (hpos : 1 ≤ i) (htop : i ≤ topId) : (s.addOthersEvery lo hi).holeIn sp i := by
   by_cases h0 : s.holeIn sp i
   · exact holeIn_addOthersEvery_of s lo hi h0
   unfold HStore.addOthersEvery
-  dsimp only
-  rcases hsp with ht | ⟨th, rfl, hmk⟩
-  · have hT : (s.addAllIn tagSpaces lo hi).holeIn sp i := (holeIn_addAllIn _ _ _ _ _ _).mpr (Or.inr ⟨ht, h1, h2⟩)
-    generalize ((s.spaceHoles.map (·.1)).filter fun sp => sp.1.isSome && sp.2 == 0) = ths
-    generalize s.addAllIn tagSpaces lo hi = t at hT
-    induction ths generalizing t with
-    | nil => exact hT
-    | cons x rest ih =>
-      simp only [List.foldl_cons]
-      apply ih
-      split
-      · exact (holeIn_addIn _ _ _ _ _ _).mpr (Or.inl hT)
-      · exact hT
-  · -- the thread was written down: it is among the threads the fold holes
-    have hne : ((some th, 0) : Space) ≠ Space.main := by simp [Space.main]
-    have hw : ((some th, 0) : Space) ∈ (s.spaceHoles.map (·.1)).filter fun sp => sp.1.isSome && sp.2 == 0 := by
-      cases hl : s.spaceHoles.lookup (some th, 0) with
+  have hkeep : ∀ (t : HStore) (y : Nat), t.holeIn sp i →
+      ((t.addIn ((some y, 0) : Space) (max lo (t.markOf y + 1)) hi).addFanAllIn (HStore.threadTagSpaces y) lo hi).holeIn
+        sp i :=
+    fun t y h => holeIn_addFanAllIn_of _ _ _ ((holeIn_addIn _ _ _ _ _ _).mpr (Or.inl h))
+  rcases hsp with ht | ⟨th, rfl, hmk⟩ | ⟨th, hth⟩
+  · exact foldl_holeIn_keep _ hkeep _ _ ((holeIn_addAllIn _ _ _ _ _ _).mpr (Or.inr ⟨ht, h1, h2⟩))
+  · have hne : ((some th, 0) : Space) ≠ Space.main := by simp [Space.main]
+    have hw : th ∈ s.writtenThreads := by
+      cases hl : s.spaceHoles.lookup ((some th, 0) : Space) with
       | none => exact absurd (holeIn_unwritten hne hl hpos htop) h0
-      | some v => exact List.mem_filter.mpr ⟨lookup_keys hl, rfl⟩
-    have hmk' : ∀ t : HStore, t.marks = s.marks → t.markOf th < i := fun t ht => by
-      unfold HStore.markOf; rw [ht]; exact hmk
-    generalize ((s.spaceHoles.map (·.1)).filter fun sp => sp.1.isSome && sp.2 == 0) = ths at hw
-    have hm0 : (s.addAllIn tagSpaces lo hi).marks = s.marks := addAllIn_marks _ _ _ _
-    generalize s.addAllIn tagSpaces lo hi = t at hm0
-    induction ths generalizing t with
-    | nil => cases hw
-    | cons x rest ih =>
-      simp only [List.foldl_cons]
-      rcases List.mem_cons.mp hw with rfl | hr
-      · -- the step at the thread holes it; the rest only adds
-        have hstep : (t.addIn ((some th, 0) : Space) (max lo (t.markOf th + 1)) hi).holeIn ((some th, 0) : Space) i :=
-          (holeIn_addIn _ _ _ _ _ _).mpr (Or.inr ⟨rfl, by have := hmk' t hm0; omega, h2⟩)
-        show (rest.foldl _ (t.addIn ((some th, 0) : Space) (max lo (t.markOf th + 1)) hi)).holeIn _ i
-        generalize t.addIn ((some th, 0) : Space) (max lo (t.markOf th + 1)) hi = u at hstep
-        clear ih hw hm0
-        induction rest generalizing u with
-        | nil => exact hstep
-        | cons y rest' ih' =>
-          simp only [List.foldl_cons]
-          apply ih'
-          split
-          · exact (holeIn_addIn _ _ _ _ _ _).mpr (Or.inl hstep)
-          · exact hstep
-      · refine ih hr _ ?_
-        split
-        · rw [addIn_marks]; exact hm0
-        · exact hm0
+      | some v => exact mem_writtenThreads (by rw [hl]; simp)
+    refine foldl_holeIn_of_mem _ (fun t : HStore => t.marks = s.marks) hkeep
+      (fun t y ht => by rw [addFanAllIn_marks, addIn_marks, ht]) (fun t ht => ?_) _ hw _ (addAllIn_marks _ _ _ _)
+    have hm : t.markOf th < i := by unfold HStore.markOf; rw [ht]; exact hmk
+    exact holeIn_addFanAllIn_of _ _ _
+      ((holeIn_addIn _ _ _ _ _ _).mpr (Or.inr ⟨rfl, Nat.max_le.mpr ⟨h1, hm⟩, h2⟩))
+  · have hne : sp ≠ Space.main := threadTagSpaces_ne th sp hth
+    have hsp1 : ∃ n, sp = ((some th, n) : Space) := by
+      simp only [HStore.threadTagSpaces, List.mem_map] at hth
+      obtain ⟨b, _, rfl⟩ := hth
+      exact ⟨b, rfl⟩
+    obtain ⟨n, hn⟩ := hsp1
+    have hw : th ∈ s.writtenThreads := by
+      cases hl : s.spaceHoles.lookup sp with
+      | none => exact absurd (holeIn_unwritten hne hl hpos htop) h0
+      | some v => rw [hn] at hl; exact mem_writtenThreads (n := n) (by rw [hl]; simp)
+    exact foldl_holeIn_of_mem _ (fun _ => True) hkeep (fun _ _ _ => trivial)
+      (fun t _ => (holeIn_addFanAllIn_b _ _ _ _ _ hpos htop).mpr (Or.inr ⟨hth, h1, h2⟩)) _ hw _ trivial
 
 theorem holeIn_raised (s : HStore) (sp : Space) (i : Nat) : s.raised.holeIn sp i ↔ s.holeIn sp i := by
   simp only [HStore.holeIn, HStore.holesIn, raised_holes, raised_spaceHoles]
@@ -283,8 +541,6 @@ theorem holeIn_raised (s : HStore) (sp : Space) (i : Nat) : s.raised.holeIn sp i
 theorem markIn_of_marks {s t : HStore} (h : t.marks = s.marks) (sp : Space) : t.markIn sp = s.markIn sp := by
   obtain ⟨a, b⟩ := sp
   cases a <;> cases b <;> simp [HStore.markIn, HStore.markOf, h]
-
-/-! ### The anchor's rise -/
 
 /-- The derived anchor passes no main hole above the anchor it rose from. -/
 theorem raised_noHole (s : HStore) {i : Nat} (ha : s.anchor < i) (hle : i ≤ s.raised.anchor) : ¬ s.hole i := by
@@ -404,14 +660,53 @@ theorem holeIn_foldl_addAllIn (l : List Nat) (f : Nat → List Space) (lo : Nat)
         · exact Or.inl (Or.inr h)
         · exact Or.inr ⟨id, hid, h⟩
 
+/-- A fold of fan-out additions (R2 below each new id in its spaces): each of `l`'s ranges in its spaces the fan-out
+reaches (whether it reaches a space no fan-out changes). -/
+theorem holeIn_foldl_addFanAllIn (l : List Nat) (f : Nat → List Space) (lo : Nat) (g : Nat → Nat) (s : HStore)
+    (sp : Space) (i : Nat) :
+    (l.foldl (fun t id => t.addFanAllIn (f id) lo (g id)) s).holeIn sp i ↔
+      s.holeIn sp i ∨ (s.reaches sp = true ∧ ∃ id ∈ l, sp ∈ f id ∧ lo ≤ i ∧ i ≤ g id) := by
+  induction l generalizing s with
+  | nil => simp
+  | cons x rest ih =>
+    simp only [List.foldl_cons]
+    rw [ih, holeIn_addFanAllIn, reaches_addFanAllIn]
+    constructor
+    · rintro ((h | ⟨hm, hr, h⟩) | ⟨hr, id, hid, h⟩)
+      · exact Or.inl h
+      · exact Or.inr ⟨hr, x, by simp, hm, h⟩
+      · exact Or.inr ⟨hr, id, by simp [hid], h⟩
+    · rintro (h | ⟨hr, id, hid, hm, h⟩)
+      · exact Or.inl (Or.inl h)
+      · rcases List.mem_cons.mp hid with rfl | hid
+        · exact Or.inl (Or.inr ⟨hm, hr, h⟩)
+        · exact Or.inr ⟨hr, id, hid, hm, h⟩
+
+/-- Over the real ids, `holeIn_foldl_addAllIn`'s: a space the fan-outs do not reach is one hole over them already. -/
+theorem holeIn_foldl_addFanAllIn_b (l : List Nat) (f : Nat → List Space) (lo : Nat) (g : Nat → Nat) (s : HStore)
+    (sp : Space) {i : Nat} (h1 : 1 ≤ i) (h2 : i ≤ topId) :
+    (l.foldl (fun t id => t.addFanAllIn (f id) lo (g id)) s).holeIn sp i ↔
+      s.holeIn sp i ∨ ∃ id ∈ l, sp ∈ f id ∧ lo ≤ i ∧ i ≤ g id := by
+  rw [holeIn_foldl_addFanAllIn]
+  constructor
+  · rintro (h | ⟨_, h⟩)
+    · exact Or.inl h
+    · exact Or.inr h
+  · rintro (h | h)
+    · exact Or.inl h
+    · by_cases hre : s.reaches sp = true
+      · exact Or.inr ⟨hre, h⟩
+      · exact Or.inl (holeIn_of_not_reaches hre h1 h2)
+
 /-! ### Ids stored with R2's hole below them -/
 
 /-- P's parts after a step that stores new ids each with R2's hole below it in its spaces, from just above the anchor
 (a message stored out of order; a revalidation), and keeps the other holes, the marks and the anchor. -/
 theorem parts_r2 {m : Nat → List Space} {S S' : List Nat} {s X : HStore} (h : POther m S s)
-    (hpos : ∀ i ∈ S', 0 < i) (hS : ∀ i ∈ S', i ∈ S) (hst : ∀ i ∈ S', i ∉ X.stored → i ∉ s.stored)
+    (hpos : ∀ i ∈ S', 0 < i) (htop : ∀ i ∈ S', i ≤ topId) (hS : ∀ i ∈ S', i ∈ S)
+    (hst : ∀ i ∈ S', i ∉ X.stored → i ∉ s.stored)
     (hnew : ∀ j ∈ X.stored, j ∉ s.stored → ∀ sp, sp ≠ Space.main → sp ∈ m j → ∀ i, s.anchor < i → i < j →
-      X.holeIn sp i)
+      i ≤ topId → X.holeIn sp i)
     (hmono : ∀ sp, sp ≠ Space.main → ∀ i, s.holeIn sp i → X.holeIn sp i) (hmk : X.marks = s.marks)
     (ha : X.anchor = s.anchor) :
     ∀ sp, sp ≠ Space.main → ∀ i ∈ S', sp ∈ m i → i ∉ X.stored → ¬ X.holeIn sp i →
@@ -422,34 +717,73 @@ theorem parts_r2 {m : Nat → List Space} {S S' : List Nat} {s X : HStore} (h : 
   refine ⟨fun j hj hjs => ?_, ha ▸ hp.2.1, by rw [markIn_of_marks hmk sp]; exact hp.2.2⟩
   by_cases hjo : j ∈ s.stored
   · exact hp.1 j hjo hjs
-  · refine Nat.lt_of_le_of_ne (Nat.le_of_not_lt fun hij => hh (hnew j hj hjo sp hsp hjs i hp.2.1 hij)) ?_
+  · refine Nat.lt_of_le_of_ne (Nat.le_of_not_lt fun hij => hh (hnew j hj hjo sp hsp hjs i hp.2.1 hij (htop i hiS))) ?_
     rintro rfl; exact hs hj
 
-/-- A message stored out of order (`foreignWrite`: `storeOutAll`, R2 in each of its spaces). -/
-theorem POther.storeOutAll {m : Nat → List Space} {S : List Nat} {s : HStore} (h : POther m S s)
-    (hpos : ∀ i ∈ S, 0 < i) (id : Nat)
-    (hr1 : ∀ i ∈ S, i ≤ (s.storeOutAll m id).raised.anchor →
-      i ∈ (s.storeOutAll m id).raised.stored ∨ (s.storeOutAll m id).raised.hole i) :
-    POther m S (s.storeOutAll m id).raised := by
-  have hme := storeOutAll_mainEq s m id
-  have hstX : ∀ j, j ∈ (s.storeOutAll m id).stored ↔ j ∈ s.stored ∨ j = id := fun j => by
-    rw [hme.stored]; simp [HStore.storeOut]
-  refine POther.raisedOf hpos hr1 (parts_r2 h hpos (fun i hi => hi)
-    (fun i _ hs h' => hs ((hstX i).mpr (Or.inl h'))) ?_ ?_ (storeOutAll_marks s m id) (by rw [hme.anchor]; rfl))
-  · intro j hj hjo sp hsp hspj i hai hij
+/-- A message stored out of order (`foreignWrite`: `storeOutAllFresh`, R2 in each of its spaces). -/
+theorem POther.storeOutAllFresh {m : Nat → List Space} {S : List Nat} {s : HStore} (h : POther m S s)
+    (hpos : ∀ i ∈ S, 0 < i) (htop : ∀ i ∈ S, i ≤ topId) (id : Nat)
+    (hr1 : ∀ i ∈ S, i ≤ (s.storeOutAllFresh m id).raised.anchor →
+      i ∈ (s.storeOutAllFresh m id).raised.stored ∨ (s.storeOutAllFresh m id).raised.hole i) :
+    POther m S (s.storeOutAllFresh m id).raised := by
+  have hme := storeOutAllFresh_mainEq s m id
+  have hstX : ∀ j, j ∈ (s.storeOutAllFresh m id).stored ↔ j ∈ s.stored ∨ j = id := fun j => by
+    rw [hme.stored]; simp [HStore.storeOutFresh]
+  refine POther.raisedOf hpos hr1 (parts_r2 h hpos htop (fun i hi => hi)
+    (fun i _ hs h' => hs ((hstX i).mpr (Or.inl h'))) ?_ ?_ (storeOutAllFresh_marks s m id) (by rw [hme.anchor]; rfl))
+  · intro j hj hjo sp hsp hspj i hai hij hit
     have hjid : j = id := ((hstX j).mp hj).resolve_left hjo
     subst hjid
-    unfold HStore.storeOutAll
-    exact (holeIn_addAllIn _ _ _ _ _ _).mpr
+    unfold HStore.storeOutAllFresh
+    exact (holeIn_addFanAllIn_b _ _ _ _ _ (by omega) hit).mpr
       (Or.inr ⟨List.mem_filter.mpr ⟨hspj, by simpa using hsp⟩, by omega, by omega⟩)
   · intro sp hsp i h'
-    unfold HStore.storeOutAll
-    exact (holeIn_addAllIn _ _ _ _ _ _).mpr
-      (Or.inl ((holeIn_of_spaceHoles (t := s.storeOut id) (s := s) hsp rfl i).mpr h'))
+    unfold HStore.storeOutAllFresh
+    exact holeIn_addFanAllIn_of _ _ _ ((holeIn_of_spaceHoles (t := s.storeOutFresh id) (s := s) hsp rfl i).mpr h')
+
+/-- What a space proves reads its stored ids' spaces only. -/
+theorem provenIn_congr {s : HStore} {m m' : Nat → List Space} (h : ∀ j ∈ s.stored, m' j = m j) (sp : Space) :
+    s.provenIn m' sp = s.provenIn m sp := by
+  have hf : s.stored.filter (fun i => (m' i).contains sp) = s.stored.filter (fun i => (m i).contains sp) :=
+    List.filter_congr fun j hj => by rw [h j hj]
+  unfold HStore.provenIn HStore.newestIn; rw [hf]
+
+/-- A retag (`joinSpaces`): stored message `id` takes the spaces `m'` gives it, every other id keeps `m`'s; R2's hole
+below it in each space it joins (P5 of the C4a.2 plan). -/
+theorem POther.retag {m m' : Nat → List Space} {S : List Nat} {s : HStore} (h : POther m S s)
+    (hpos : ∀ i ∈ S, 0 < i) (htop : ∀ i ∈ S, i ≤ topId) {id : Nat} (hid : id ∈ s.stored)
+    (hm : ∀ i, i ≠ id → m' i = m i) {joined : List Space} (hjoin : ∀ sp ∈ m' id, sp ∉ m id → sp ∈ joined)
+    (hme : MainEq (s.joinSpaces id joined) s)
+    (hr1 : ∀ i ∈ S, i ≤ (s.joinSpaces id joined).raised.anchor →
+      i ∈ (s.joinSpaces id joined).raised.stored ∨ (s.joinSpaces id joined).raised.hole i) :
+    POther m' S (s.joinSpaces id joined).raised := by
+  refine POther.raisedOf hpos hr1 fun sp hsp i hiS hspi hs hh => ?_
+  have hs0 : i ∉ s.stored := by rwa [hme.stored] at hs
+  have hne : i ≠ id := fun he => hs0 (he ▸ hid)
+  have hspi0 : sp ∈ m i := hm i hne ▸ hspi
+  have hh0 : ¬ s.holeIn sp i := fun h' => hh (by unfold HStore.joinSpaces; exact holeIn_addFanAllIn_of _ _ _ h')
+  have hp := (provenIn_lt_iff (hpos i hiS)).mp (h sp hsp i hiS hspi0 hs0 hh0)
+  refine ⟨fun j hj hjs => ?_, by rw [hme.anchor]; exact hp.2.1,
+    by rw [markIn_of_marks (s := s) (t := s.joinSpaces id joined) (by simp [HStore.joinSpaces]) sp]; exact hp.2.2⟩
+  rw [hme.stored] at hj
+  by_cases hjid : j = id
+  · subst hjid
+    by_cases hold : sp ∈ m j
+    · exact hp.1 j hj hold
+    · rcases Nat.lt_or_ge j i with hlt | hge
+      · exact hlt
+      · exfalso
+        have hij : i < j := Nat.lt_of_le_of_ne hge (fun he => hs0 (he ▸ hj))
+        have h1 : 1 ≤ i := hpos i hiS
+        apply hh
+        unfold HStore.joinSpaces
+        exact (holeIn_addFanAllIn_b _ _ _ _ _ h1 (htop i hiS)).mpr
+          (Or.inr ⟨hjoin sp hjs hold, by have := hp.2.1; omega, by omega⟩)
+  · exact hp.1 j hj (hm j hjid ▸ hjs)
 
 /-- A revalidation's store (`validateStoreAll`: its page's new ids with R2 in their spaces, its gone deleted). -/
 theorem POther.validate {m : Nat → List Space} {S : List Nat} {s : HStore} (h : POther m S s)
-    (hpos : ∀ i ∈ S, 0 < i) (page gone found : List Nat) (hgone : ∀ i ∈ S, i ∉ gone)
+    (hpos : ∀ i ∈ S, 0 < i) (htop : ∀ i ∈ S, i ≤ topId) (page gone found : List Nat) (hgone : ∀ i ∈ S, i ∉ gone)
     (hr1 : ∀ i ∈ S, i ≤ (validateStoreAll m s page gone found).raised.anchor →
       i ∈ (validateStoreAll m s page gone found).raised.stored ∨ (validateStoreAll m s page gone found).raised.hole i) :
     POther m S (validateStoreAll m s page gone found).raised := by
@@ -457,18 +791,18 @@ theorem POther.validate {m : Nat → List Space} {S : List Nat} {s : HStore} (h 
   have hstX : ∀ j, j ∈ (validateStoreAll m s page gone found).stored ↔
       (j ∈ s.stored ∧ j ∉ gone) ∨ (j ∈ page ∧ j ∉ s.stored) := fun j => by
     rw [hme.stored]; simp [validateStore]
-  refine POther.raisedOf hpos hr1 (parts_r2 h hpos (fun i hi => hi)
+  refine POther.raisedOf hpos hr1 (parts_r2 h hpos htop (fun i hi => hi)
     (fun i hi hs h' => hs ((hstX i).mpr (Or.inl ⟨h', hgone i hi⟩))) ?_ ?_ (validateStoreAll_marks m s page gone found)
     (by rw [hme.anchor]; rfl))
-  · intro j hj hjo sp hsp hspj i hai hij
+  · intro j hj hjo sp hsp hspj i hai hij hit
     have hjp : j ∈ page ∧ j ∉ s.stored := ((hstX j).mp hj).resolve_left fun h' => hjo h'.1
     unfold validateStoreAll
-    exact (holeIn_foldl_addAllIn _ _ _ _ _ _ _).mpr
+    exact (holeIn_foldl_addFanAllIn_b _ _ _ _ _ _ (by omega) hit).mpr
       (Or.inr ⟨j, List.mem_filter.mpr ⟨hjp.1, by simpa using hjp.2⟩, List.mem_filter.mpr ⟨hspj, by simpa using hsp⟩,
         by omega, by omega⟩)
   · intro sp hsp i h'
     unfold validateStoreAll
-    exact (holeIn_foldl_addAllIn _ _ _ _ _ _ _).mpr
+    exact (holeIn_foldl_addFanAllIn _ _ _ _ _ _ _).mpr
       (Or.inl ((holeIn_of_spaceHoles (t := validateStore s page gone found) (s := s) hsp rfl i).mpr h'))
 
 /-! ### A gap -/
@@ -481,13 +815,14 @@ theorem gapped_spaceHoles (s : HStore) (lo hi next : Nat) : (s.gapped lo hi next
 /-- A gap's anchor: raised over its hole, which every space shares from just above the old anchor, so an id above the
 old anchor that `sp` does not hold after it is above the new one. -/
 theorem gappedAll_anchor_lt {t : HStore} {lo hi next i : Nat} {sp : Space} (hpos : 1 ≤ i) (htop : i ≤ topId)
-    (hsp : sp ∈ tagSpaces ∨ ∃ th, sp = (some th, 0) ∧ t.markOf th < i) (ha : t.anchor < i)
+    (hsp : sp ∈ tagSpaces ∨ (∃ th, sp = (some th, 0) ∧ t.markOf th < i) ∨ ∃ th, sp ∈ HStore.threadTagSpaces th) (ha : t.anchor < i)
     (hh : ¬ (t.gappedAll lo hi next).holeIn sp i) : (t.gappedAll lo hi next).anchor < i := by
   rw [(gappedAll_mainEq t lo hi next).anchor]
-  have hsp' : sp ∈ tagSpaces ∨ ∃ th, sp = (some th, 0) ∧ (t.gapped lo hi next).markOf th < i := by
-    rcases hsp with h | ⟨th, rfl, h⟩
+  have hsp' : sp ∈ tagSpaces ∨ (∃ th, sp = (some th, 0) ∧ (t.gapped lo hi next).markOf th < i) ∨ ∃ th, sp ∈ HStore.threadTagSpaces th := by
+    rcases hsp with h | ⟨th, rfl, h⟩ | h
     · exact Or.inl h
-    · exact Or.inr ⟨th, rfl, by unfold HStore.markOf; rw [gapped_marks]; exact h⟩
+    · exact Or.inr (Or.inl ⟨th, rfl, by unfold HStore.markOf; rw [gapped_marks]; exact h⟩)
+    · exact Or.inr (Or.inr h)
   unfold HStore.gappedAll at hh
   dsimp only at hh
   unfold HStore.gapped at hh hsp' ⊢
@@ -534,15 +869,80 @@ theorem POther.gap {m : Nat → List Space} {S S' : List Nat} {s : HStore} (hsha
   have hp := (provenIn_lt_iff (hpos i hiS)).mp (h sp hsp i (hS i hiS) hspi hs hhs)
   refine ⟨fun j hj hjs => hp.1 j (hstX ▸ hj) hjs, ?_, by rw [markIn_of_marks hmkX sp]; exact hp.2.2⟩
   refine gappedAll_anchor_lt (hpos i hiS) (htop i hiS) ?_ hp.2.1 hh
-  rcases hshape i sp hspi with h0 | h0 | ⟨th, rfl⟩
+  rcases hshape i sp hspi with h0 | h0 | ⟨th, rfl⟩ | ⟨th, hth⟩
   · exact absurd h0 hsp
   · exact Or.inl h0
-  · exact Or.inr ⟨th, rfl, by have := hp.2.2; rw [markIn_thread] at this; exact this⟩
+  · exact Or.inr (Or.inl ⟨th, rfl, by have := hp.2.2; rw [markIn_thread] at this; exact this⟩)
 
+  · exact Or.inr (Or.inr ⟨th, hth⟩)
 /-! ### A too-long answer -/
 
-theorem tooLongStore_spaceHoles (s : HStore) (server : List Nat) : (tooLongStore s server).spaceHoles = s.spaceHoles :=
-  rfl
+theorem lookup_of_not_reaches {s : HStore} {sp : Space} (h : ¬ s.reaches sp = true) : s.spaceHoles.lookup sp = none := by
+  cases hl : s.spaceHoles.lookup sp with
+  | none => rfl
+  | some v => exact absurd (by unfold HStore.reaches HStore.seeded; rw [hl]; simp) h
+
+/-- A read seeding a thread's tag space writes the one hole over every id it was already: every space's holes stay. -/
+theorem holesIn_seedIn (s : HStore) (sp sp' : Space) : (s.seedIn sp).holesIn sp' = s.holesIn sp' := by
+  unfold HStore.seedIn; split
+  · rfl
+  · rename_i h
+    by_cases he : sp' = sp
+    · subst he
+      rw [holesIn_withHolesIn_same]
+      simp [HStore.holesIn, ne_main_of_not_reaches h, lookup_of_not_reaches h]
+    · exact holesIn_withHolesIn_other s _ he
+
+theorem holeIn_seedIn (s : HStore) (sp sp' : Space) (i : Nat) : (s.seedIn sp).holeIn sp' i ↔ s.holeIn sp' i := by
+  simp only [HStore.holeIn, holesIn_seedIn]
+
+/-- What a store proves outside the main history carries to one alike in the main history, with its marks and at least
+its holes. -/
+theorem parts_of_more_holes {m : Nat → List Space} {S : List Nat} {X T : HStore} (hme : MainEq X T)
+    (hmk : X.marks = T.marks) (hh : ∀ sp i, T.holeIn sp i → X.holeIn sp i)
+    (hp : ∀ sp, sp ≠ Space.main → ∀ i ∈ S, sp ∈ m i → i ∉ T.stored → ¬ T.holeIn sp i →
+      (∀ j ∈ T.stored, sp ∈ m j → j < i) ∧ T.anchor < i ∧ T.markIn sp < i) :
+    ∀ sp, sp ≠ Space.main → ∀ i ∈ S, sp ∈ m i → i ∉ X.stored → ¬ X.holeIn sp i →
+      (∀ j ∈ X.stored, sp ∈ m j → j < i) ∧ X.anchor < i ∧ X.markIn sp < i := by
+  intro sp hsp i hi hspi hs hh'
+  rw [hme.stored] at hs ⊢
+  have hA : X.anchor = T.anchor := by unfold HStore.anchor; rw [hme.synced]
+  have hM : X.markIn sp = T.markIn sp := by unfold HStore.markIn HStore.markOf; rw [hmk]
+  rw [hA, hM]
+  exact hp sp hsp i hi hspi hs fun h => hh' (hh sp i h)
+
+/-- Seeding each of `l` and adding `[lo, hi]` there keeps every hole. -/
+theorem holeIn_foldl_seedIn_addIn {sp : Space} {i : Nat} (l : List Space) (lo hi : Nat) :
+    ∀ (u : HStore), u.holeIn sp i → (l.foldl (fun u sp' => (u.seedIn sp').addIn sp' lo hi) u).holeIn sp i := by
+  induction l with
+  | nil => intro u h; exact h
+  | cons x rest ih =>
+    intro u h
+    simp only [List.foldl_cons]
+    exact ih _ ((holeIn_addIn _ _ _ _ _ _).mpr (Or.inl ((holeIn_seedIn _ _ _ _).mpr h)))
+
+/-- A forum's topic list reset (C4b.2a) keeps every hole: it adds holes, and a seed writes the one hole over every id
+an unseeded space was already. -/
+theorem holeIn_topicListReset_of {s : HStore} {m : Nat → List Space} {topics : List Nat} {sp : Space} {i : Nat}
+    (h : s.holeIn sp i) : (s.topicListReset m topics).holeIn sp i := by
+  unfold HStore.topicListReset
+  induction topics generalizing s with
+  | nil => exact h
+  | cons th rest ih =>
+    simp only [List.foldl_cons]
+    exact ih (holeIn_foldl_seedIn_addIn _ _ _ _ ((holeIn_addIn _ _ _ _ _ _).mpr (Or.inl h)))
+
+theorem tooLongStore_spaceHoles (s : HStore) (server : List Nat) : (tooLongStore s server).spaceHoles = s.spaceHoles := by
+  rw [tooLongStore_spaceHoles']; rfl
+
+/-- A tag's clear from `x` up keeps every hole below `x`. -/
+theorem holeIn_clearTagsAboveIf_of {s : HStore} {c : Bool} {x : Nat} {sp : Space} {i : Nat} (h : s.holeIn sp i)
+    (hi : i < x) : (s.clearTagsAboveIf c x).holeIn sp i := by
+  unfold HStore.clearTagsAboveIf; split
+  · unfold HStore.clearTagsAbove; split
+    · exact (holeIn_removeTags _ _ _ _ _).mpr ⟨h, fun ⟨_, h1, _⟩ => by omega⟩
+    · exact h
+  · exact h
 
 /-- A too-long answer (`tooLongStoreAll`): every server id above the old anchor is stored or under its hole in every
 space, and below it P held already; so no id of a space is left neither stored nor held there. -/
@@ -553,13 +953,28 @@ theorem cover_tooLong {m : Nat → List Space} {S : List Nat} {s : HStore} (hsha
   intro sp hsp i hiS hspi hs
   have hme := tooLongStoreAll_mainEq m s S
   have hstX : ∀ j, j ∈ (tooLongStoreAll m s S).stored ↔ j ∈ s.stored ∨ (j ∈ S.reverse.take hCount ∧ j ∉ s.stored) :=
-    fun j => by rw [hme.stored]; simp [tooLongStore]
+    fun j => by rw [hme.stored]; simp [tooLongBase]
+  -- the answer stores its top, so an id it leaves unstored lies below it, under the tags' clear (H1)
+  have hlt : ∀ t, listMax S = some t → i < t := fun t ht => by
+    refine Nat.lt_of_le_of_ne (listMax_ge ht i hiS) fun he => hs ((hstX i).mpr ?_)
+    subst he
+    by_cases hts : i ∈ s.stored
+    · exact Or.inl hts
+    · exact Or.inr ⟨listMax_mem_reverse_take hsorted ht (by decide), hts⟩
   have hmono : s.holeIn sp i → (tooLongStoreAll m s S).holeIn sp i := fun h' => by
     have h0 := (holeIn_of_spaceHoles (t := tooLongStore s S) (s := s) hsp (tooLongStore_spaceHoles s S) i).mpr h'
+    have hf := (holeIn_foldl_addFanAllIn ((S.reverse.take hCount).filter fun i => !s.stored.contains i)
+      (fun id => (m id).filter (· != Space.main)) (s.anchor + 1) (fun id => id - 1) (tooLongStore s S) sp i).mpr
+      (Or.inl h0)
     unfold tooLongStoreAll; dsimp only
     split
-    · exact holeIn_addOthersEvery_of _ _ _ ((holeIn_foldl_addAllIn _ _ _ _ _ _ _).mpr (Or.inl h0))
-    · exact (holeIn_foldl_addAllIn _ _ _ _ _ _ _).mpr (Or.inl h0)
+    · refine (holeIn_addIn _ _ _ _ _ _).mpr (Or.inl (holeIn_addOthersEvery_of _ _ _ ?_))
+      split
+      · rename_i top htop; exact holeIn_clearTagsAboveIf_of hf (hlt top htop)
+      · exact hf
+    · split
+      · rename_i top htop; exact holeIn_clearTagsAboveIf_of hf (hlt top htop)
+      · exact hf
   by_cases h0 : s.holeIn sp i
   · exact hmono h0
   have hs0 : i ∉ s.stored := fun h' => hs ((hstX i).mpr (Or.inl h'))
@@ -573,19 +988,21 @@ theorem cover_tooLong {m : Nat → List Space} {S : List Nat} {s : HStore} (hsha
       rw [ht] at hhr
       simp only [Option.toList_some, List.mem_singleton] at hhr
       subst hhr
-      refine holeIn_addOthersEvery_cover _ ?_ h1 h2 (hpos i hiS) (htop i hiS)
-      rcases hshape i sp hspi with h0' | h0' | ⟨th, rfl⟩
+      refine (holeIn_addIn _ _ _ _ _ _).mpr (Or.inl (holeIn_addOthersEvery_cover _ ?_ h1 h2 (hpos i hiS) (htop i hiS)))
+      rcases hshape i sp hspi with h0' | h0' | ⟨th, rfl⟩ | ⟨th, hth⟩
       · exact absurd h0' hsp
       · exact Or.inl h0'
-      · refine Or.inr ⟨th, rfl, ?_⟩
+      · refine Or.inr (Or.inl ⟨th, rfl, ?_⟩)
         have := hp.2.2; rw [markIn_thread] at this
         have hm := foldl_field (·.marks)
-          (fun t id => t.addAllIn ((m id).filter (· != Space.main)) (s.anchor + 1) (id - 1))
-          (fun t _ => addAllIn_marks t _ _ _) ((S.reverse.take hCount).filter (fun i => !s.stored.contains i))
+          (fun t id => t.addFanAllIn ((m id).filter (· != Space.main)) (s.anchor + 1) (id - 1))
+          (fun t _ => addFanAllIn_marks t _ _ _) ((S.reverse.take hCount).filter (fun i => !s.stored.contains i))
           (tooLongStore s S)
-        unfold HStore.markOf; rw [hm]; exact this
+        unfold HStore.markOf
+        split <;> (try rw [clearTagsAboveIf_marks]) <;> rw [hm, tooLongStore_marks] <;> exact this
 
 
+      · exact Or.inr (Or.inr ⟨th, hth⟩)
 /-- A confirming chat's account reset (`accountResetStoreAll`): every space holed from 1 (a thread's above its mark,
 which P puts below every id it does not hold), the top stored, and only tags' holes from the top up gone; so every
 server id of a space the store lacks is held there. -/
@@ -612,20 +1029,21 @@ theorem cover_accountReset {m : Nat → List Space} {S0 S : List Nat} {s : HStor
     · exact holeIn_addOthersEvery_of _ _ _ ((holeIn_of_spaceHoles (s := s) hsp (by rfl) i).mpr h0)
     · have hp := (provenIn_lt_iff (hpos i hiS)).mp (h sp hsp i (hsub i hiS) hspi hs0 h0)
       refine holeIn_addOthersEvery_cover _ ?_ (hpos i hiS) (htop i hiS) (hpos i hiS) (htop i hiS)
-      rcases hshape i sp hspi with h0' | h0' | ⟨th, rfl⟩
+      rcases hshape i sp hspi with h0' | h0' | ⟨th, rfl⟩ | ⟨th, hth⟩
       · exact absurd h0' hsp
       · exact Or.inl h0'
-      · refine Or.inr ⟨th, rfl, ?_⟩
+      · refine Or.inr (Or.inl ⟨th, rfl, ?_⟩)
         have := hp.2.2; rw [markIn_thread] at this
         exact this
+      · exact Or.inr (Or.inr ⟨th, hth⟩)
   split
   · rename_i t ht
-    generalize hA1 : (if A0.stored.contains t = true then A0 else A0.storeOutAll m t) = A1
+    generalize hA1 : (if A0.stored.contains t = true then A0 else A0.storeOutAllFresh m t) = A1
     have h1 : A1.holeIn sp i := by
       rw [← hA1]; split
       · exact hcov0
-      · unfold HStore.storeOutAll
-        exact (holeIn_addAllIn _ _ _ _ _ _).mpr (Or.inl ((holeIn_of_spaceHoles (t := A0.storeOut t) (s := A0) hsp rfl i).mpr hcov0))
+      · unfold HStore.storeOutAllFresh
+        exact holeIn_addFanAllIn_of _ _ _ ((holeIn_of_spaceHoles (t := A0.storeOutFresh t) (s := A0) hsp rfl i).mpr hcov0)
     rw [holeIn_removeTags]
     refine ⟨(holeIn_of_spaceHoles (s := A1) hsp (by rfl) i).mpr h1, fun ⟨_, h2, _⟩ => ?_⟩
     have := hlt t ht
@@ -650,18 +1068,19 @@ theorem accountResetPast_holeIn {m : Nat → List Space} (hshape : SpacesShape m
     · exact holeIn_addOthersEvery_of _ _ _ ((holeIn_of_spaceHoles (s := s) hsp (by rfl) i).mpr h0)
     · have hp := (provenIn_lt_iff (hpos i hiS)).mp (h sp hsp i hiS hspi hs0 h0)
       refine holeIn_addOthersEvery_cover _ ?_ (hpos i hiS) (htop i hiS) (hpos i hiS) (htop i hiS)
-      rcases hshape i sp hspi with h0' | h0' | ⟨th, rfl⟩
+      rcases hshape i sp hspi with h0' | h0' | ⟨th, rfl⟩ | ⟨th, hth⟩
       · exact absurd h0' hsp
       · exact Or.inl h0'
-      · refine Or.inr ⟨th, rfl, ?_⟩
+      · refine Or.inr (Or.inl ⟨th, rfl, ?_⟩)
         have := hp.2.2; rw [markIn_thread] at this
         exact this
-  generalize hA1 : (if A0.stored.contains top = true then A0 else A0.storeOutAll m top) = A1
+      · exact Or.inr (Or.inr ⟨th, hth⟩)
+  generalize hA1 : (if A0.stored.contains top = true then A0 else A0.storeOutAllFresh m top) = A1
   have h1 : A1.holeIn sp i := by
     rw [← hA1]; split
     · exact hcov0
-    · unfold HStore.storeOutAll
-      exact (holeIn_addAllIn _ _ _ _ _ _).mpr (Or.inl ((holeIn_of_spaceHoles (t := A0.storeOut top) (s := A0) hsp rfl i).mpr hcov0))
+    · unfold HStore.storeOutAllFresh
+      exact holeIn_addFanAllIn_of _ _ _ ((holeIn_of_spaceHoles (t := A0.storeOutFresh top) (s := A0) hsp rfl i).mpr hcov0)
   exact (holeIn_of_spaceHoles (s := A1) hsp rfl i).mpr h1
 
 /-- The no-top stale-answer reset's write (`accountResetPastNoTopAll`) outside the main history: every space is holed
@@ -681,12 +1100,13 @@ theorem accountResetPastNoTop_holeIn {m : Nat → List Space} (hshape : SpacesSh
     · exact holeIn_addOthersEvery_of _ _ _ ((holeIn_of_spaceHoles (s := s) hsp (by rfl) i).mpr h0)
     · have hp := (provenIn_lt_iff (hpos i hiS)).mp (h sp hsp i hiS hspi hs0 h0)
       refine holeIn_addOthersEvery_cover _ ?_ (hpos i hiS) (htop i hiS) (hpos i hiS) (htop i hiS)
-      rcases hshape i sp hspi with h0' | h0' | ⟨th, rfl⟩
+      rcases hshape i sp hspi with h0' | h0' | ⟨th, rfl⟩ | ⟨th, hth⟩
       · exact absurd h0' hsp
       · exact Or.inl h0'
-      · refine Or.inr ⟨th, rfl, ?_⟩
+      · refine Or.inr (Or.inl ⟨th, rfl, ?_⟩)
         have := hp.2.2; rw [markIn_thread] at this
         exact this
+      · exact Or.inr (Or.inr ⟨th, hth⟩)
   exact (holeIn_of_spaceHoles (s := A0) hsp rfl i).mpr hcov0
 
 /-- A channel's account reset's hole (`channelResetHoles`) outside the main history: every space is holed from 1 (a
@@ -701,13 +1121,14 @@ theorem channelResetHoles_holeIn {m : Nat → List Space} (hshape : SpacesShape 
   · exact holeIn_addOthersEvery_of _ _ _ ((holeIn_of_spaceHoles (s := s) hsp (by rfl) i).mpr h0)
   · have hp := (provenIn_lt_iff (hpos i hiS)).mp (h sp hsp i hiS hspi hs0 h0)
     refine holeIn_addOthersEvery_cover _ ?_ (hpos i hiS) (htop i hiS) (hpos i hiS) (htop i hiS)
-    rcases hshape i sp hspi with h0' | h0' | ⟨th, rfl⟩
+    rcases hshape i sp hspi with h0' | h0' | ⟨th, rfl⟩ | ⟨th, hth⟩
     · exact absurd h0' hsp
     · exact Or.inl h0'
-    · refine Or.inr ⟨th, rfl, ?_⟩
+    · refine Or.inr (Or.inl ⟨th, rfl, ?_⟩)
       have := hp.2.2; rw [markIn_thread] at this
       exact this
 
+    · exact Or.inr (Or.inr ⟨th, hth⟩)
 /-- The answer's top stored onto a store and the holes from it up cleared when `c` (`chTopClear`), outside the main
 history: a hole of a space stays, but a tag's from the top up when the clear ran and nothing is stored above the top. -/
 theorem chTopClear_holeIn (m : Nat → List Space) (s0 : HStore) (c : Bool) (top : Nat) {sp : Space}
@@ -719,12 +1140,12 @@ theorem chTopClear_holeIn (m : Nat → List Space) (s0 : HStore) (c : Bool) (top
   have h1 : A1.holeIn sp i := by
     rw [← hA1]; unfold channelResetTop; split
     · exact h0
-    · unfold HStore.storeOutAll
-      exact (holeIn_addAllIn _ _ _ _ _ _).mpr (Or.inl ((holeIn_of_spaceHoles (t := s0.storeOut top) (s := s0) hsp rfl i).mpr h0))
+    · unfold HStore.storeOutAllFresh
+      exact holeIn_addFanAllIn_of _ _ _ ((holeIn_of_spaceHoles (t := s0.storeOutFresh top) (s := s0) hsp rfl i).mpr h0)
   have hA1s : ∀ j ∈ s0.stored, j ∈ A1.stored := fun j hj => by
     rw [← hA1]; unfold channelResetTop; split
     · exact hj
-    · rw [(storeOutAll_mainEq _ _ _).stored]; simp [HStore.storeOut, hj]
+    · rw [(storeOutAllFresh_mainEq _ _ _).stored]; simp [HStore.storeOutFresh, hj]
   obtain ⟨hh, hce⟩ := clearAboveIf_eq A1 c top
   rw [hce]
   have h1' : ({ A1 with holes := hh } : HStore).holeIn sp i :=
@@ -784,6 +1205,80 @@ theorem chTopClear_parts {m : Nat → List Space} (hshape : SpacesShape m) {S : 
     · obtain ⟨t, _, rfl⟩ := List.mem_map.mp hspt
       simp only [HStore.markIn]
       exact hpos i hiS
+
+/-- `chTopClear`'s write, a top's store and the clear above it over the reset's holes, holes every unstored id of a
+space that is not owed, when every server id above the top is stored or owed (the reset's condition): below the top or
+where no clear ran its hole stays, and above it the id is stored or owed (phase C4i). -/
+theorem chTopClear_conf {m : Nat → List Space} (hshape : SpacesShape m) {S : List Nat} {s : HStore}
+    (h : POther m S s) (hpos : ∀ i ∈ S, 0 < i) (htop : ∀ i ∈ S, i ≤ topId) (c : Bool) (top : Nat) {X : HStore}
+    (hXs : X.stored = (chTopClear m (channelResetHoles s) c top).stored)
+    (hXh : X.spaceHoles = (chTopClear m (channelResetHoles s) c top).spaceHoles)
+    (hXb : ∀ b ∈ s.behind, top < b → b ∈ X.behind)
+    (hcond : ∀ i ∈ S, top < i → i ∈ s.stored ∨ i ∈ s.behind) :
+    ∀ sp, sp ≠ Space.main → ∀ i ∈ S, sp ∈ m i → i ∉ X.stored → i ∉ X.behind → X.holeIn sp i := by
+  intro sp hsp i hiS hspi hs hb
+  refine Classical.byContradiction fun hh => ?_
+  obtain ⟨h0s, _, _, _, _⟩ := channelResetHoles_facts s
+  obtain ⟨bs, _, _, _, _⟩ := chTopClear_facts m (channelResetHoles s) c top
+  rw [h0s] at bs
+  rw [hXs] at hs
+  have hs0 : i ∉ s.stored := fun h' => hs ((bs i).mpr (Or.inl h'))
+  have hit : i ≠ top := fun e => hs ((bs i).mpr (Or.inr e))
+  have hhB : ¬ (chTopClear m (channelResetHoles s) c top).holeIn sp i := fun h' =>
+    hh ((holeIn_of_spaceHoles (t := X) (s := chTopClear m (channelResetHoles s) c top) hsp hXh i).mpr h')
+  have hcov0 := channelResetHoles_holeIn hshape h hpos htop sp hsp i hiS hspi hs0
+  by_cases hk : i < top ∨ (∃ j ∈ (channelResetHoles s).stored, top < j) ∨ sp ∉ tagSpaces ∨ c = false
+  · exact hhB (chTopClear_holeIn m _ c top hsp hcov0 hk)
+  · have hgt : top < i := Nat.lt_of_le_of_ne (Nat.le_of_not_lt fun h' => hk (Or.inl h')) (Ne.symm hit)
+    rcases hcond i hiS hgt with h' | h'
+    · exact hs0 h'
+    · exact hb (hXb i h' hgt)
+
+/-- A channel's account reset holes every unstored server id of a space that it leaves not owed (phase C4i: a
+channel's `ConfOk`). -/
+theorem channelReset_conf {m : Nat → List Space} (hshape : SpacesShape m) {S : List Nat} {s : HStore}
+    (h : POther m S s) (hpos : ∀ i ∈ S, 0 < i) (htop : ∀ i ∈ S, i ≤ topId) (how : ChannelResetHow)
+    (hcond : ChannelResetCond S s how) :
+    ∀ sp, sp ≠ Space.main → ∀ i ∈ S, sp ∈ m i → i ∉ (channelResetStoreAll m s how).stored →
+      i ∉ (channelResetStoreAll m s how).behind → (channelResetStoreAll m s how).holeIn sp i := by
+  obtain ⟨h0s, _, h0b, _, _⟩ := channelResetHoles_facts s
+  have hcov := channelResetHoles_holeIn hshape h hpos htop
+  cases how with
+  | unlisted =>
+    intro sp hsp i hiS hspi hs _
+    rw [channelResetStoreAll_unlisted] at hs ⊢
+    exact hcov sp hsp i hiS hspi (by rw [h0s] at hs; exact hs)
+  | dropAnchor =>
+    intro sp hsp i hiS hspi hs _
+    rw [channelResetStoreAll_dropAnchor] at hs ⊢
+    exact (holeIn_of_spaceHoles (s := channelResetHoles s) hsp rfl i).mpr
+      (hcov sp hsp i hiS hspi (by change i ∉ (channelResetHoles s).stored at hs; rw [h0s] at hs; exact hs))
+  | past top =>
+    obtain ⟨_, _, cb, _, _⟩ :=
+      chTopClear_facts m (channelResetHoles s) ((channelResetHoles s).clearsAbove top) top
+    rw [channelResetStoreAll_past]
+    exact chTopClear_conf hshape h hpos htop _ top rfl rfl (fun b hb _ => by rw [cb, h0b]; exact hb) hcond.2
+  | atAnswer top =>
+    obtain ⟨_, _, cb, _, _⟩ := chTopClear_facts m (channelResetHoles s) true top
+    rw [channelResetStoreAll_atAnswer]
+    split
+    · exact chTopClear_conf hshape h hpos htop true top rfl rfl
+        (fun b hb _ => by show b ∈ (chTopClear m (channelResetHoles s) true top).behind; rw [cb, h0b]; exact hb)
+        (fun i hi hlt => Or.inr (hcond.2 i hi hlt))
+    · exact chTopClear_conf hshape h hpos htop true top rfl rfl (fun b hb _ => by rw [cb, h0b]; exact hb)
+        (fun i hi hlt => Or.inr (hcond.2 i hi hlt))
+  | ahead top =>
+    obtain ⟨_, _, cb, _, _⟩ := chTopClear_facts m (channelResetHoles s) true top
+    rw [channelResetStoreAll_ahead]
+    exact chTopClear_conf hshape h hpos htop true top rfl rfl
+      (fun b hb hlt => List.mem_filter.mpr ⟨by rw [cb, h0b]; exact hb, decide_eq_true hlt⟩)
+      (fun i hi hlt => Or.inr (hcond.2 i hi hlt))
+  | fresh top =>
+    obtain ⟨_, _, cb, _, _⟩ := chTopClear_facts m (channelResetHoles s) true top
+    rw [channelResetStoreAll_fresh]
+    exact chTopClear_conf hshape h hpos htop true top rfl rfl
+      (fun b hb hlt => List.mem_filter.mpr ⟨by rw [cb, h0b]; exact hb, decide_eq_true hlt⟩)
+      (fun i hi hlt => Or.inr (hcond.2 i hi hlt))
 
 /-- A channel's account reset (`channelResetStoreAll`) outside the main history: an unstored server id of a space is
 under a hole of it, but a tag's above the answer's top where the clear ran, which lies above everything stored, the
@@ -879,13 +1374,13 @@ theorem holeIn_deliverOthers_le {main : HStore} {m : Nat → List Space} {xs : L
   split
   · have h0 : (main.removeTags (a + 1) hi).holeIn sp i :=
       (holeIn_removeTags _ _ _ _ _).mpr ⟨h, fun ⟨_, h1, _⟩ => by omega⟩
-    generalize ((xs.flatMap m).filter fun (sp : Space) => sp.1.isSome) = ths
+    generalize ((xs.flatMap m).filterMap (·.1)) = ths
     generalize main.removeTags (a + 1) hi = t at h0
     induction ths generalizing t with
     | nil => exact h0
     | cons x rest ih =>
       simp only [List.foldl_cons]
-      exact ih _ ((holeIn_removeIn _ _ _ _ _ _).mpr ⟨h0, fun ⟨_, h1, _⟩ => by omega⟩)
+      exact ih _ ((holeIn_removeFanAllIn _ _ _ _ _ _).mpr ⟨h0, fun ⟨_, _, h1, _⟩ => by omega⟩)
   · exact h
 
 /-- In-order delivery (a new message while the channel owes nothing; the channel's difference delivering what it owed):
@@ -950,12 +1445,13 @@ theorem cover_deliverAllOwing {m : Nat → List Space} {S R : List Nat} {s s₀ 
       · exact holeIn_addOthersEvery_of _ _ _ (hD.mpr h0)
       · have hp := (provenIn_lt_iff (hpos i hiS)).mp (h sp hsp i hiS hspi hs0 h0)
         refine holeIn_addOthersEvery_cover _ ?_ (hpos i hiS) (by omega) (hpos i hiS) (htop i hiS)
-        rcases hshape i sp hspi with h1 | h1 | ⟨th, rfl⟩
+        rcases hshape i sp hspi with h1 | h1 | ⟨th, rfl⟩ | ⟨th, hth⟩
         · exact absurd h1 hsp
         · exact Or.inl h1
-        · refine Or.inr ⟨th, rfl, ?_⟩
+        · refine Or.inr (Or.inl ⟨th, rfl, ?_⟩)
           have := hp.2.2; rw [markIn_thread] at this
           unfold HStore.markOf; rw [deliverInOrder_marks, hmk0]; exact this
+        · exact Or.inr (Or.inr ⟨th, hth⟩)
     unfold HStore.clearTagsAboveIf HStore.clearTagsAbove
     split
     · split
@@ -986,13 +1482,13 @@ theorem holeIn_deliverOthers_gt {main : HStore} {m : Nat → List Space} {xs : L
     split
     · have h0 : (main.removeTags (a + 1) hi).holeIn sp i :=
         (holeIn_removeTags _ _ _ _ _).mpr ⟨h, fun ⟨_, _, h2⟩ => by omega⟩
-      generalize ((xs.flatMap m).filter fun (sp : Space) => sp.1.isSome) = ths
+      generalize ((xs.flatMap m).filterMap (·.1)) = ths
       generalize main.removeTags (a + 1) hi = t at h0
       induction ths generalizing t with
       | nil => exact h0
       | cons x rest ih =>
         simp only [List.foldl_cons]
-        exact ih _ ((holeIn_removeIn _ _ _ _ _ _).mpr ⟨h0, fun ⟨_, _, h2⟩ => by omega⟩)
+        exact ih _ ((holeIn_removeFanAllIn _ _ _ _ _ _).mpr ⟨h0, fun ⟨_, _, _, h2⟩ => by omega⟩)
     · exact h
   · exact holeIn_addOthersEvery_of _ _ _ h
 
@@ -1036,11 +1532,19 @@ theorem foldl_removeTags_mainEq (l : List (Nat × Nat)) (s : HStore) :
 theorem holeIn_fillOthers (s : HStore) (m : Nat → List Space) (spf : Space) (fresh : List Nat) (a : Nat)
     (closed : Nat × Nat) (sp : Space) (i : Nat) :
     (s.fillOthers m spf fresh a closed).holeIn sp i ↔ s.holeIn sp i ∨
-      ∃ j ∈ fresh.filter (a + 1 < ·), sp ∈ (m j).filter (· != spf) ∧ a + 1 ≤ i ∧
-        i ≤ (if spf = Space.main then closed.1 - 1 else j - 1) := by
+      (s.reaches sp = true ∧ ∃ j ∈ fresh.filter (a + 1 < ·), sp ∈ (m j).filter (· != spf) ∧ a + 1 ≤ i ∧
+        i ≤ (if spf = Space.main then closed.1 - 1 else j - 1)) := by
   unfold HStore.fillOthers
-  exact holeIn_foldl_addAllIn _ (fun j => (m j).filter (· != spf)) (a + 1)
+  exact holeIn_foldl_addFanAllIn _ (fun j => (m j).filter (· != spf)) (a + 1)
     (fun j => if spf = Space.main then closed.1 - 1 else j - 1) s sp i
+
+theorem reaches_of_spaceHoles {s t : HStore} (h : t.spaceHoles = s.spaceHoles) (sp : Space) :
+    t.reaches sp = s.reaches sp := by
+  simp [HStore.reaches, HStore.seeded, h]
+
+theorem reaches_storePage (s : HStore) (page : List Nat) (closed : Nat × Nat) (sp : Space) :
+    (s.storePage page closed).reaches sp = s.reaches sp :=
+  reaches_of_spaceHoles (by unfold HStore.storePage; rw [raised_spaceHoles]) sp
 
 theorem holeIn_foldl_addOthersEvery_of (l : List (Nat × Nat)) (s : HStore) {sp : Space} {i : Nat}
     (h : s.holeIn sp i) : (l.foldl (fun t h => t.addOthersEvery h.1 h.2) s).holeIn sp i := by
@@ -1054,17 +1558,18 @@ theorem holeIn_copyMainHoles_of (s : HStore) (lo hi : Nat) {sp : Space} {i : Nat
 /-- A fill to the top's copy holes every other space wherever the main history has a hole in its range (a thread above its
 mark). -/
 theorem holeIn_copyMainHoles_cover (s : HStore) {lo hi : Nat} {sp : Space} {i : Nat}
-    (hsp : sp ∈ tagSpaces ∨ ∃ th, sp = (some th, 0) ∧ s.markOf th < i) (hh : s.hole i) (h1 : lo ≤ i) (h2 : i ≤ hi)
+    (hsp : sp ∈ tagSpaces ∨ (∃ th, sp = (some th, 0) ∧ s.markOf th < i) ∨ ∃ th, sp ∈ HStore.threadTagSpaces th) (hh : s.hole i) (h1 : lo ≤ i) (h2 : i ≤ hi)
     (hpos : 1 ≤ i) (htop : i ≤ topId) : (s.copyMainHoles lo hi).holeIn sp i := by
   unfold HStore.copyMainHoles
   obtain ⟨x, hx, hx1, hx2⟩ := hh
   have hmem : (max x.1 lo, min x.2 hi) ∈ clipTo s.holes (some (lo, hi)) := by
     simp only [clipTo, List.mem_filterMap]; exact ⟨x, hx, by rw [if_pos (by omega)]⟩
   have hmk : ∀ t : HStore, t.marks = s.marks →
-      (sp ∈ tagSpaces ∨ ∃ th, sp = (some th, 0) ∧ t.markOf th < i) := fun t ht => by
-    rcases hsp with h | ⟨th, rfl, h⟩
+      (sp ∈ tagSpaces ∨ (∃ th, sp = (some th, 0) ∧ t.markOf th < i) ∨ ∃ th, sp ∈ HStore.threadTagSpaces th) := fun t ht => by
+    rcases hsp with h | ⟨th, rfl, h⟩ | h
     · exact Or.inl h
-    · exact Or.inr ⟨th, rfl, by unfold HStore.markOf; rw [ht]; exact h⟩
+    · exact Or.inr (Or.inl ⟨th, rfl, by unfold HStore.markOf; rw [ht]; exact h⟩)
+    · exact Or.inr (Or.inr h)
   suffices key : ∀ (l : List (Nat × Nat)) (t : HStore), t.marks = s.marks → (max x.1 lo, min x.2 hi) ∈ l →
       (l.foldl (fun t h => t.addOthersEvery h.1 h.2) t).holeIn sp i from key _ s rfl hmem
   intro l
@@ -1127,9 +1632,9 @@ theorem commitMain_shape (m : Nat → List Space) (ch : Bool) (s : HStore) (page
     (closed : Nat × Nat) (n₀ : Nat) : ∃ s2 : HStore,
     (∀ j, j ∈ s2.stored ↔ (j ∈ s.stored ∨ j ∈ page) ∧ j ∉ gone) ∧ s2.marks = s.marks ∧
     s2.anchor = (s.storePage page closed).anchor ∧ (∀ i, s2.hole i ↔ (s.storePage page closed).hole i) ∧
-    (∀ sp, sp ≠ Space.main → ∀ i, s2.holeIn sp i ↔ s.holeIn sp i ∨
+    (∀ sp, sp ≠ Space.main → ∀ i, s2.holeIn sp i ↔ s.holeIn sp i ∨ (s.reaches sp = true ∧
       ∃ j ∈ (page.filter (fun i => !s.stored.contains i)).filter (s.anchor + 1 < ·), sp ∈ (m j).filter (· != Space.main) ∧ s.anchor + 1 ≤ i ∧
-        i ≤ closed.1 - 1) ∧
+        i ≤ closed.1 - 1)) ∧
     commitStoreIn m Space.main ch s page gone answer closed n₀ =
       (uncovered (clipTo s2.holes (keptBelowNewer s2 answer closed n₀)) closed.1 closed.2).foldl
         (fun t p => t.removeTags p.1 p.2) (s2.closeFill answer closed n₀) := by
@@ -1160,7 +1665,7 @@ theorem commitMain_shape (m : Nat → List Space) (ch : Bool) (s : HStore) (page
   · show (∃ h ∈ s1.holes, _) ↔ _
     rw [hme.holes]; rfl
   · show s1.holeIn sp i ↔ _
-    rw [holeIn_fillOthers, holeIn_storePage s page closed hsp]
+    rw [holeIn_fillOthers, holeIn_storePage s page closed hsp, reaches_storePage]
     simp only [ite_true]
   · unfold commitStoreIn HStore.storePageIn HStore.closeFillIn
     simp only [ite_true, markAfter_main]
@@ -1203,9 +1708,9 @@ theorem POther.commitMain {m : Nat → List Space} {S : List Nat} {s X4 X5 : HSt
     (hsh : ∃ s2 : HStore,
       (∀ j, j ∈ s2.stored ↔ (j ∈ s.stored ∨ j ∈ page) ∧ j ∉ gone) ∧ s2.marks = s.marks ∧
       s2.anchor = (s.storePage page closed).anchor ∧ (∀ i, s2.hole i ↔ (s.storePage page closed).hole i) ∧
-      (∀ sp, sp ≠ Space.main → ∀ i, s2.holeIn sp i ↔ s.holeIn sp i ∨
+      (∀ sp, sp ≠ Space.main → ∀ i, s2.holeIn sp i ↔ s.holeIn sp i ∨ (s.reaches sp = true ∧
         ∃ j ∈ (page.filter (fun i => !s.stored.contains i)).filter (s.anchor + 1 < ·), sp ∈ (m j).filter (· != Space.main) ∧ s.anchor + 1 ≤ i ∧
-          i ≤ closed.1 - 1) ∧
+          i ≤ closed.1 - 1)) ∧
       X4 = (uncovered (clipTo s2.holes (keptBelowNewer s2 answer closed n₀)) closed.1 closed.2).foldl
           (fun t p => t.removeTags p.1 p.2) (s2.closeFill answer closed n₀))
     (hX5 : X5 = X4 ∨ ∃ n, listMax page = some n ∧ X5 = (X4.copyMainHoles (X4.anchor + 1) n).raiseTo page)
@@ -1224,8 +1729,8 @@ theorem POther.commitMain {m : Nat → List Space} {S : List Nat} {s X4 X5 : HSt
       (closeFill_marks _ _ _ _)
   have hX4hole : ∀ i, X4.hole i ↔ (s2.closeFill answer closed n₀).hole i := fun i => MainEq.hole hme4 i
   have hX4in : ∀ sp, sp ≠ Space.main → ∀ i, X4.holeIn sp i ↔
-      (s.holeIn sp i ∨ ∃ j ∈ (page.filter (fun i => !s.stored.contains i)).filter (s.anchor + 1 < ·), sp ∈ (m j).filter (· != Space.main) ∧
-        s.anchor + 1 ≤ i ∧ i ≤ closed.1 - 1) ∧
+      (s.holeIn sp i ∨ (s.reaches sp = true ∧ ∃ j ∈ (page.filter (fun i => !s.stored.contains i)).filter (s.anchor + 1 < ·),
+        sp ∈ (m j).filter (· != Space.main) ∧ s.anchor + 1 ≤ i ∧ i ≤ closed.1 - 1)) ∧
       ¬ (sp ∈ tagSpaces ∧ closed.1 ≤ i ∧ i ≤ closed.2 ∧ ¬ X4.hole i) := fun sp hsp i => by
     rw [hX4, holeIn_foldl_removeTags, holeIn_closeFill _ _ _ _ hsp, hs2in sp hsp, mem_closeParts,
       ← hX4, hX4hole]
@@ -1271,8 +1776,10 @@ theorem POther.commitMain {m : Nat → List Space} {S : List Nat} {s X4 X5 : HSt
     have hin := (not_congr (hX4in sp hsp i)).mp hh4
     have hs1 : ¬ s.holeIn sp i ∧ ¬ ∃ j ∈ (page.filter (fun i => !s.stored.contains i)).filter (s.anchor + 1 < ·),
         sp ∈ (m j).filter (· != Space.main) ∧ s.anchor + 1 ≤ i ∧ i ≤ closed.1 - 1 := by
-      refine ⟨fun h' => hin ⟨Or.inl h', fun ⟨_, _, _, h4⟩ => h4 hmain⟩,
-        fun h' => hin ⟨Or.inr h', fun ⟨_, _, _, h4⟩ => h4 hmain⟩⟩
+      refine ⟨fun h' => hin ⟨Or.inl h', fun ⟨_, _, _, h4⟩ => h4 hmain⟩, fun h' => ?_⟩
+      by_cases hre : s.reaches sp = true
+      · exact hin ⟨Or.inr ⟨hre, h'⟩, fun ⟨_, _, _, h4⟩ => h4 hmain⟩
+      · exact hin ⟨Or.inl (holeIn_of_not_reaches hre (hpos i hiS) (htop i hiS)), fun ⟨_, _, _, h4⟩ => h4 hmain⟩
     have hp := (provenIn_lt_iff (hpos i hiS)).mp (h sp hsp i hiS hspi hs0 hs1.1)
     refine ⟨fun j hj hjs => ?_, ?_, by rw [hFmk]; exact hp.2.2⟩
     · rw [hFst, hX4st] at hj
@@ -1295,12 +1802,13 @@ theorem POther.commitMain {m : Nat → List Space} {S : List Nat} {s X4 X5 : HSt
           refine hh ?_
           rw [holeIn_raiseTo]
           refine holeIn_copyMainHoles_cover _ ?_ hmain (by omega) hle (hpos i hiS) (htop i hiS)
-          rcases hshape i sp hspi with h0 | h0 | ⟨th, rfl⟩
+          rcases hshape i sp hspi with h0 | h0 | ⟨th, rfl⟩ | ⟨th, hth⟩
           · exact absurd h0 hsp
           · exact Or.inl h0
-          · refine Or.inr ⟨th, rfl, ?_⟩
+          · refine Or.inr (Or.inl ⟨th, rfl, ?_⟩)
             have := hp.2.2; rw [markIn_thread] at this
             unfold HStore.markOf; rw [hX4mk]; exact this
+          · exact Or.inr (Or.inr ⟨th, hth⟩)
       exact Nat.lt_of_not_le fun hle => raised_noHole X5 h5 hle ((hX5hole i).mpr hmain)
   · -- no main hole: the main history's G and R1 after the commit, and a thread's mark from before
     have hFh : ¬ X5.raised.hole i := by rw [hole_raised, hX5hole]; exact hmain
@@ -1310,7 +1818,7 @@ theorem POther.commitMain {m : Nat → List Space} {S : List Nat} {s X4 X5 : HSt
       · exact hFs h'
       · exact hFh h'
     · rw [hFmk]
-      rcases hshape i sp hspi with h0 | h0 | ⟨th, rfl⟩
+      rcases hshape i sp hspi with h0 | h0 | ⟨th, rfl⟩ | ⟨th, hth⟩
       · exact absurd h0 hsp
       · rw [markIn_tag s h0]; exact hpos i hiS
       · have hs1 : ¬ s.holeIn (some th, 0) i := fun h' =>
@@ -1318,6 +1826,7 @@ theorem POther.commitMain {m : Nat → List Space} {S : List Nat} {s X4 X5 : HSt
         exact ((provenIn_lt_iff (hpos i hiS)).mp (h _ hsp i hiS hspi hs0 hs1)).2.2
 
 
+      · rw [markIn_threadTag s hth]; exact hpos i hiS
 /-! ### A thread's or a tag's fill -/
 
 /-- Every thread's fill mark is 0, stored, or not a server id (a fill raises it to its answer's newest id, which it
@@ -1344,10 +1853,10 @@ theorem anchor_le_raised (s : HStore) : s.anchor ≤ s.raised.anchor := by
   foldl_field (·.synced) _ (fun t sp => addIn_sy t sp lo hi) sps s
 @[simp] theorem fillOthers_st (s : HStore) (m : Nat → List Space) (sp : Space) (fresh : List Nat) (a : Nat)
     (closed : Nat × Nat) : (s.fillOthers m sp fresh a closed).stored = s.stored :=
-  foldl_field (·.stored) _ (fun t _ => addAllIn_st t _ _ _) _ s
+  fillOthers_stored s m sp fresh a closed
 @[simp] theorem fillOthers_sy (s : HStore) (m : Nat → List Space) (sp : Space) (fresh : List Nat) (a : Nat)
     (closed : Nat × Nat) : (s.fillOthers m sp fresh a closed).synced = s.synced :=
-  foldl_field (·.synced) _ (fun t _ => addAllIn_sy t _ _ _) _ s
+  fillOthers_synced s m sp fresh a closed
 
 theorem markAfter_shape (s' s : HStore) (m : Nat → List Space) (sp : Space) (ch : Bool) (answer : List Nat)
     (closed : Nat × Nat) (n₀ : Nat) : ∃ mk, s'.markAfter s m sp ch answer closed n₀ = { s' with marks := mk } := by
@@ -1449,13 +1958,14 @@ theorem commitOther_shape (m : Nat → List Space) {spf : Space} (hspf : spf ≠
     (page gone answer : List Nat) (closed : Nat × Nat) (n₀ : Nat) : ∃ s2 : HStore,
     (∀ j, j ∈ s2.stored ↔ (j ∈ s.stored ∨ j ∈ page) ∧ j ∉ gone) ∧ s2.marks = s.marks ∧
     (∀ i, s.anchor < i → i ≤ s2.anchor → ¬ s2.hole i) ∧ s.anchor ≤ s2.anchor ∧
-    (∀ sp, sp ≠ Space.main → sp ≠ spf → ∀ i, s2.holeIn sp i ↔ s.holeIn sp i ∨
+    (∀ sp, sp ≠ Space.main → sp ≠ spf → ∀ i, s2.holeIn sp i ↔ s.holeIn sp i ∨ (s.reaches sp = true ∧
       ∃ j ∈ (page.filter (fun i => !s.stored.contains i)).filter (s.anchor + 1 < ·), sp ∈ (m j).filter (· != spf) ∧ s.anchor + 1 ≤ i ∧
-        i ≤ j - 1) ∧
+        i ≤ j - 1)) ∧
     (∀ i, s2.holeIn spf i ↔ s.holeIn spf i ∨
       ∃ h, listMax page = some h ∧ s.fillFloor m spf + 1 ≤ i ∧ i ≤ provenFrom page closed h - 1) ∧
     commitStoreIn m spf ch s page gone answer closed n₀ =
-      (s2.withHolesIn spf (closeSkipping (s2.holesIn spf) closed (keptBelowNewerIn s2 m spf answer closed n₀))).markAfter
+      ((s2.withHolesIn spf (closeSkipping (s2.holesIn spf) closed (keptBelowNewerIn s2 m spf answer closed n₀))).closeThreadTags
+        spf (uncovered (clipTo (s2.holesIn spf) (keptBelowNewerIn s2 m spf answer closed n₀)) closed.1 closed.2)).markAfter
         s2 m spf ch answer closed n₀ := by
   let fresh := page.filter fun i => !s.stored.contains i
   let B := ({ s with stored := s.stored ++ fresh } : HStore).fillOthers m spf fresh s.anchor closed
@@ -1470,7 +1980,7 @@ theorem commitOther_shape (m : Nat → List Space) {spf : Space} (hspf : spf ≠
   have hBf : ∀ i, B.holeIn spf i ↔ s.holeIn spf i := fun i => by
     rw [holeIn_fillOthers]
     constructor
-    · rintro (h | ⟨j, _, hj, _⟩)
+    · rintro (h | ⟨_, j, _, hj, _⟩)
       · exact h
       · simp at hj
     · exact Or.inl
@@ -1544,45 +2054,57 @@ theorem markOf_raised (s : HStore) (th : Nat) : s.raised.markOf th = s.markOf th
 /-- A thread's or a tag's fill commit (a fresh one): P outside the main history after it. Its own space: an id under
 no hole of it after the close is one the close left alone (the kept window, or outside the range: held before, and the
 page's hole below it), or one made after the answer and owed, at or above all its space proves (I-2). -/
-theorem POther.commitOther {m : Nat → List Space} {S : List Nat} {s X : HStore} (hshape : SpacesShape m)
-    (h : POther m S s) (hmk : MarkOk S s) (hpos : ∀ i ∈ S, 0 < i)
+theorem POther.commitOther {m : Nat → List Space} {S : List Nat} {s X : HStore} {B : Nat → Prop} (hshape : SpacesShape m)
+    (htag : ThreadTagSub m)
+    (h : POther m S s) (hmk : MarkOk S s) (hpos : ∀ i ∈ S, 0 < i) (htop : ∀ i ∈ S, i ≤ topId)
     {spf : Space} (hspf : spf ≠ Space.main) {ch : Bool} {page gone answer : List Nat} {closed : Nat × Nat}
     {n₀ next : Nat}
     (hsh : ∃ s2 : HStore,
       (∀ j, j ∈ s2.stored ↔ (j ∈ s.stored ∨ j ∈ page) ∧ j ∉ gone) ∧ s2.marks = s.marks ∧
       (∀ i, s.anchor < i → i ≤ s2.anchor → ¬ s2.hole i) ∧ s.anchor ≤ s2.anchor ∧
-      (∀ sp, sp ≠ Space.main → sp ≠ spf → ∀ i, s2.holeIn sp i ↔ s.holeIn sp i ∨
+      (∀ sp, sp ≠ Space.main → sp ≠ spf → ∀ i, s2.holeIn sp i ↔ s.holeIn sp i ∨ (s.reaches sp = true ∧
         ∃ j ∈ (page.filter (fun i => !s.stored.contains i)).filter (s.anchor + 1 < ·), sp ∈ (m j).filter (· != spf) ∧ s.anchor + 1 ≤ i ∧
-          i ≤ j - 1) ∧
+          i ≤ j - 1)) ∧
       (∀ i, s2.holeIn spf i ↔ s.holeIn spf i ∨
         ∃ h, listMax page = some h ∧ s.fillFloor m spf + 1 ≤ i ∧ i ≤ provenFrom page closed h - 1) ∧
-      X = (s2.withHolesIn spf (closeSkipping (s2.holesIn spf) closed
-        (keptBelowNewerIn s2 m spf answer closed n₀))).markAfter s2 m spf ch answer closed n₀)
+      X = ((s2.withHolesIn spf (closeSkipping (s2.holesIn spf) closed
+        (keptBelowNewerIn s2 m spf answer closed n₀))).closeThreadTags spf
+          (uncovered (clipTo (s2.holesIn spf) (keptBelowNewerIn s2 m spf answer closed n₀)) closed.1 closed.2)).markAfter
+            s2 m spf ch answer closed n₀)
     (hgone : ∀ i ∈ S, i ∉ gone) (hsub : ∀ j ∈ page, j ∈ answer)
     {J : Nat × Nat} (hJc : J.1 ≤ closed.1) (hpJ : ∀ j ∈ page, J.1 ≤ j)
     (hpage : ∀ i ∈ S, spf ∈ m i → i ∉ s.stored → ∀ j ∈ page, J.1 ≤ i → i < j → i ∈ page)
     (hclosed : ∀ i ∈ S, spf ∈ m i → i ∉ s.stored → closed.1 ≤ i → i ≤ closed.2 →
-      i ∈ page ∨ (next ≤ i ∧ i ∈ s.behind))
+      i ∈ page ∨ (next ≤ i ∧ B i))
     (hans : ∀ j ∈ answer, j < next) (hn0 : n₀ < next)
-    (hatop : ∀ a, s.synced = some a → a ∈ S → a ∈ s.behind → a ∈ s.stored)
+    (hatop : ∀ a, s.synced = some a → a ∈ S → B a → a ∈ s.stored)
     (hr1 : ∀ i ∈ S, i ≤ X.raised.anchor → i ∈ X.raised.stored ∨ X.raised.hole i) : POther m S X.raised := by
   obtain ⟨s2, hs2st, hs2mk, hs2nh, hs2le, hs2o, hs2f, hX⟩ := hsh
-  obtain ⟨mk, hmkX⟩ := markAfter_shape
-    (s2.withHolesIn spf (closeSkipping (s2.holesIn spf) closed (keptBelowNewerIn s2 m spf answer closed n₀))) s2 m spf
-    ch answer closed n₀
-  have hXe : X = { s2.withHolesIn spf (closeSkipping (s2.holesIn spf) closed
-      (keptBelowNewerIn s2 m spf answer closed n₀)) with marks := mk } := by rw [hX, hmkX]
-  have hXst : ∀ j, j ∈ X.stored ↔ j ∈ s2.stored := fun j => by rw [hXe]; simp
+  obtain ⟨mk, hmkX⟩ := markAfter_shape ((s2.withHolesIn spf (closeSkipping (s2.holesIn spf) closed (keptBelowNewerIn s2 m spf answer closed n₀))).closeThreadTags spf (uncovered (clipTo (s2.holesIn spf) (keptBelowNewerIn s2 m spf answer closed n₀)) closed.1 closed.2)) s2 m spf ch answer closed n₀
+  have hXe : X = { ((s2.withHolesIn spf (closeSkipping (s2.holesIn spf) closed (keptBelowNewerIn s2 m spf answer closed n₀))).closeThreadTags spf (uncovered (clipTo (s2.holesIn spf) (keptBelowNewerIn s2 m spf answer closed n₀)) closed.1 closed.2)) with marks := mk } := by rw [hX, hmkX]
+  have hme := closeThreadTags_mainEq (s2.withHolesIn spf (closeSkipping (s2.holesIn spf) closed (keptBelowNewerIn s2 m spf answer closed n₀))) spf (uncovered (clipTo (s2.holesIn spf) (keptBelowNewerIn s2 m spf answer closed n₀)) closed.1 closed.2)
+  have hXst : ∀ j, j ∈ X.stored ↔ j ∈ s2.stored := fun j => by
+    rw [hXe]; show j ∈ (HStore.closeThreadTags _ _ _).stored ↔ _; rw [hme.stored]; simp
   have hXhole : ∀ i, X.hole i ↔ s2.hole i := fun i => by
-    rw [hXe]; simp [HStore.hole, HStore.withHolesIn, hspf]
-  have hXa : X.anchor = s2.anchor := by rw [hXe]; simp [HStore.anchor]
-  have hXin : ∀ sp, sp ≠ spf → ∀ i, X.holeIn sp i ↔ s2.holeIn sp i := fun sp hne i => by
-    rw [hXe]; exact holeIn_withHolesIn_other s2 _ hne i
+    rw [hXe]; show (HStore.closeThreadTags _ _ _).hole i ↔ _
+    unfold HStore.hole; rw [hme.holes]; simp [HStore.withHolesIn, hspf]
+  have hXa : X.anchor = s2.anchor := by
+    rw [hXe]; show (HStore.closeThreadTags _ _ _).anchor = _; rw [hme.anchor]; simp [HStore.anchor]
+  have hXin : ∀ sp, sp ≠ spf → ∀ i, X.holeIn sp i ↔ s2.holeIn sp i ∧
+      ¬ ((∃ th, spf = ((some th, 0) : Space) ∧ th < customBase ∧ sp ∈ HStore.threadTagSpaces th) ∧ s2.reaches sp = true ∧
+        ∃ q ∈ (uncovered (clipTo (s2.holesIn spf) (keptBelowNewerIn s2 m spf answer closed n₀)) closed.1 closed.2), q.1 ≤ i ∧ i ≤ q.2) :=
+    fun sp hne i => by
+      rw [hXe]; show (HStore.closeThreadTags _ _ _).holeIn sp i ↔ _
+      rw [holeIn_closeThreadTags, holeIn_withHolesIn_other s2 _ hne i, reaches_withHolesIn_other s2 _ hne]
   have hXinf : ∀ i, X.holeIn spf i ↔ s2.holeIn spf i ∧ (¬ (closed.1 ≤ i ∧ i ≤ closed.2) ∨
       ∃ lo hi, keptBelowNewerIn s2 m spf answer closed n₀ = some (lo, hi) ∧ lo ≤ i ∧ i ≤ hi) := fun i => by
     rw [hXe]
-    show (s2.withHolesIn spf _).holeIn spf i ↔ _
-    rw [holeIn_withHolesIn_same]
+    show (HStore.closeThreadTags _ _ _).holeIn spf i ↔ _
+    have hns : ¬ ((∃ th, spf = ((some th, 0) : Space) ∧ th < customBase ∧ spf ∈ HStore.threadTagSpaces th) ∧
+        (s2.withHolesIn spf (closeSkipping (s2.holesIn spf) closed (keptBelowNewerIn s2 m spf answer closed n₀))).reaches spf = true ∧
+        ∃ q ∈ (uncovered (clipTo (s2.holesIn spf) (keptBelowNewerIn s2 m spf answer closed n₀)) closed.1 closed.2), q.1 ≤ i ∧ i ≤ q.2) := fun ⟨⟨th, he, _, hm⟩, _⟩ => by
+      rw [he] at hm; exact own_not_threadTag th th hm
+    rw [holeIn_closeThreadTags, and_iff_left hns, holeIn_withHolesIn_same]
     exact inHole_closeSkipping _ _ _
       (fun lo hi hk => let w := keptBelowNewerIn_window hk; ⟨w.1, w.2.1, w.2.2.1⟩) i
   have hanc : ∀ i ∈ S, i ∉ X.raised.stored → s.anchor < i → X.raised.anchor < i := fun i hiS hs ha => by
@@ -1599,41 +2121,37 @@ theorem POther.commitOther {m : Nat → List Space} {S : List Nat} {s X : HStore
       X.raised.markOf th = t ∧ ∀ i, max (s.markOf th) s2.anchor < i → i ≤ t →
         (∃ p ∈ uncovered (clipTo (s2.holesIn spf) (keptBelowNewerIn s2 m spf answer closed n₀)) closed.1 closed.2,
           p.1 ≤ i ∧ i ≤ p.2) ∨ X.holeIn spf i) := fun th => by
-    have hm3 : (s2.withHolesIn spf (closeSkipping (s2.holesIn spf) closed
-        (keptBelowNewerIn s2 m spf answer closed n₀))).markOf th = s.markOf th := by
-      unfold HStore.markOf; rw [withHolesIn_marks, hs2mk]
-    have ha3 : (s2.withHolesIn spf (closeSkipping (s2.holesIn spf) closed
-        (keptBelowNewerIn s2 m spf answer closed n₀))).anchor = s2.anchor := by simp [HStore.anchor]
+    have hm3 : ((s2.withHolesIn spf (closeSkipping (s2.holesIn spf) closed (keptBelowNewerIn s2 m spf answer closed n₀))).closeThreadTags spf (uncovered (clipTo (s2.holesIn spf) (keptBelowNewerIn s2 m spf answer closed n₀)) closed.1 closed.2)).markOf th = s.markOf th := by
+      unfold HStore.markOf; rw [closeThreadTags_marks, withHolesIn_marks, hs2mk]
+    have ha3 : ((s2.withHolesIn spf (closeSkipping (s2.holesIn spf) closed (keptBelowNewerIn s2 m spf answer closed n₀))).closeThreadTags spf (uncovered (clipTo (s2.holesIn spf) (keptBelowNewerIn s2 m spf answer closed n₀)) closed.1 closed.2)).anchor = s2.anchor := by rw [hme.anchor]; simp [HStore.anchor]
     rw [markOf_raised, hX]
-    rcases markAfter_markOf (s2.withHolesIn spf (closeSkipping (s2.holesIn spf) closed
-        (keptBelowNewerIn s2 m spf answer closed n₀))) s2 m spf ch answer closed n₀ th with h' | ⟨he, t, ht, h1, h2⟩
+    rcases markAfter_markOf ((s2.withHolesIn spf (closeSkipping (s2.holesIn spf) closed (keptBelowNewerIn s2 m spf answer closed n₀))).closeThreadTags spf (uncovered (clipTo (s2.holesIn spf) (keptBelowNewerIn s2 m spf answer closed n₀)) closed.1 closed.2)) s2 m spf ch answer closed n₀ th with h' | ⟨he, t, ht, h1, h2⟩
     · exact Or.inl (h'.trans hm3)
     · refine Or.inr ⟨he, t, ht, h1, fun i hi1 hi2 => ?_⟩
       rw [hm3, ha3] at h2
       rcases h2 i hi1 hi2 with h3 | h3
       · exact Or.inl h3
       · right; rw [← hX, hXe]; exact h3
-  intro sp hsp i hiS hspi hs hh
-  have hs0 : i ∉ s.stored := fun h' => hs ((hFst i).mpr ⟨Or.inl h', hgone i hiS⟩)
-  have hip : i ∉ page := fun h' => hs ((hFst i).mpr ⟨Or.inr h', hgone i hiS⟩)
-  rw [holeIn_raised] at hh
-  have hFm : ∀ th, sp = (some th, 0) → X.raised.markIn sp = X.raised.markOf th := fun th he => by
-    rw [he, markIn_thread]
-  refine (provenIn_lt_iff (hpos i hiS)).mpr ?_
-  by_cases hsf : sp = spf
-  · subst hsf
+  have hspfP : ∀ i ∈ S, spf ∈ m i → i ∉ X.raised.stored → ¬ X.raised.holeIn spf i →
+      ((∀ j ∈ X.raised.stored, spf ∈ m j → j < i) ∧ X.raised.anchor < i ∧ X.raised.markIn spf < i) := by
+    intro i hiS hspi hs hh
+    have hs0 : i ∉ s.stored := fun h' => hs ((hFst i).mpr ⟨Or.inl h', hgone i hiS⟩)
+    have hip : i ∉ page := fun h' => hs ((hFst i).mpr ⟨Or.inr h', hgone i hiS⟩)
+    rw [holeIn_raised] at hh
+    have hFm : ∀ th, spf = (some th, 0) → X.raised.markIn spf = X.raised.markOf th := fun th he => by
+      rw [he, markIn_thread]
     by_cases hB : (closed.1 ≤ i ∧ i ≤ closed.2) ∧
-        ¬ ∃ lo hi, keptBelowNewerIn s2 m sp answer closed n₀ = some (lo, hi) ∧ lo ≤ i ∧ i ≤ hi
-    · -- in the closed range, outside the kept window: made after the answer, owed, at or above all `sp` proves
+        ¬ ∃ lo hi, keptBelowNewerIn s2 m spf answer closed n₀ = some (lo, hi) ∧ lo ≤ i ∧ i ≤ hi
+    · -- in the closed range, outside the kept window: made after the answer, owed, at or above all `spf` proves
       obtain ⟨hn, hbeh⟩ := (hclosed i hiS hspi hs0 hB.1.1 hB.1.2).resolve_left hip
       have ht : (listMax answer).getD (closed.1 - 1) < i := by
         cases hla : listMax answer with
         | none => simp only [Option.getD_none]; have := hpos i hiS; omega
         | some t => simp only [Option.getD_some]; exact Nat.lt_of_lt_of_le (hans t (listMax_mem hla)) hn
-      have hprov := keptBelowNewerIn_spec s2 m sp answer closed n₀ hB.1.2 hB.1.1 ht (by omega) hB.2
+      have hprov := keptBelowNewerIn_spec s2 m spf answer closed n₀ hB.1.2 hB.1.1 ht (by omega) hB.2
       unfold HStore.provenIn at hprov
-      have hnew : s2.newestIn m sp ≤ i := by omega
-      have hmk2 : s2.markIn sp ≤ i := by omega
+      have hnew : s2.newestIn m spf ≤ i := by omega
+      have hmk2 : s2.markIn spf ≤ i := by omega
       have ha2 : s2.anchor ≤ i := by omega
       have hsa : s.anchor < i := by
         refine Nat.lt_of_le_of_ne (Nat.le_trans hs2le ha2) fun he => hs0 ?_
@@ -1646,7 +2164,7 @@ theorem POther.commitOther {m : Nat → List Space} {S : List Nat} {s X : HStore
       · rw [raised_stored, hXst] at hj
         exact Nat.lt_of_le_of_ne (Nat.le_trans (le_newestIn hj hjs) hnew) fun he => hs (by
           rw [raised_stored, hXst]; exact he ▸ hj)
-      · rcases hshape i sp hspi with h0 | h0 | ⟨th, rfl⟩
+      · rcases hshape i spf hspi with h0 | h0 | ⟨th, rfl⟩ | ⟨th, hth⟩
         · exact absurd h0 hspf
         · rw [markIn_tag _ h0]; exact hpos i hiS
         · rw [hFm th rfl]
@@ -1661,21 +2179,22 @@ theorem POther.commitOther {m : Nat → List Space} {S : List Nat} {s X : HStore
             · exact hs0 (he ▸ h3)
             · exact h3 (he ▸ hiS)
           · rw [h1]; exact Nat.lt_of_lt_of_le (hans t (listMax_mem hlt)) hn
-    · -- the close left `i` alone: no hole of `sp` held it before either, nor the page's hole below it
-      have hA : ¬ s2.holeIn sp i := fun h' => hh ((hXinf i).mpr ⟨h', by
+        · rw [markIn_threadTag _ hth]; exact hpos i hiS
+    · -- the close left `i` alone: no hole of `spf` held it before either, nor the page's hole below it
+      have hA : ¬ s2.holeIn spf i := fun h' => hh ((hXinf i).mpr ⟨h', by
         by_cases hc : closed.1 ≤ i ∧ i ≤ closed.2
         · exact Or.inr (Classical.byContradiction fun hk => hB ⟨hc, hk⟩)
         · exact Or.inl hc⟩)
       rw [hs2f] at hA
-      have hs1 : ¬ s.holeIn sp i := fun h' => hA (Or.inl h')
-      have hp := (provenIn_lt_iff (hpos i hiS)).mp (h sp hspf i hiS hspi hs0 hs1)
-      have hfl : s.fillFloor m sp < i := by
+      have hs1 : ¬ s.holeIn spf i := fun h' => hA (Or.inl h')
+      have hp := (provenIn_lt_iff (hpos i hiS)).mp (h spf hspf i hiS hspi hs0 hs1)
+      have hfl : s.fillFloor m spf < i := by
         unfold HStore.fillFloor
         have := (newestIn_lt_iff (hpos i hiS)).mpr hp.1
         exact Nat.max_lt.mpr ⟨Nat.max_lt.mpr ⟨hp.2.1, this⟩, hp.2.2⟩
       -- inside the closed range the kept window holds it, above the answer's newest
       have hkept : closed.1 ≤ i → i ≤ closed.2 → ∀ t, listMax answer = some t → t < i := fun h1 h2 t ht => by
-        have hk : ∃ lo hi, keptBelowNewerIn s2 m sp answer closed n₀ = some (lo, hi) ∧ lo ≤ i ∧ i ≤ hi :=
+        have hk : ∃ lo hi, keptBelowNewerIn s2 m spf answer closed n₀ = some (lo, hi) ∧ lo ≤ i ∧ i ≤ hi :=
           Classical.byContradiction fun hk => hB ⟨⟨h1, h2⟩, hk⟩
         obtain ⟨lo, hi, hk, hl, _⟩ := hk
         have := (keptBelowNewerIn_window hk).2.2.2
@@ -1702,7 +2221,7 @@ theorem POther.commitOther {m : Nat → List Space} {S : List Nat} {s X : HStore
               | none => exact hpJ hm (listMax_mem hlm)
               | some lo => exact hpJ lo (listMin_mem hl)
           exact hA (Or.inr ⟨hm, hlm, by omega, by omega⟩)
-      · rcases hshape i sp hspi with h0 | h0 | ⟨th, rfl⟩
+      · rcases hshape i spf hspi with h0 | h0 | ⟨th, rfl⟩ | ⟨th, hth⟩
         · exact absurd h0 hspf
         · rw [markIn_tag _ h0]; exact hpos i hiS
         · rw [hFm th rfl]
@@ -1719,8 +2238,31 @@ theorem POther.commitOther {m : Nat → List Space} {S : List Nat} {s X : HStore
             · rw [inHole_uncovered] at h3
               exact absurd (hkept h3.1.1 h3.1.2 t hlt) (by omega)
             · exact hh h3
+        · rw [markIn_threadTag _ hth]; exact hpos i hiS
+  intro sp hsp i hiS hspi hs hh
+  by_cases hsf : sp = spf
+  · subst hsf; exact (provenIn_lt_iff (hpos i hiS)).mpr (hspfP i hiS hspi hs hh)
+  have hs0 : i ∉ s.stored := fun h' => hs ((hFst i).mpr ⟨Or.inl h', hgone i hiS⟩)
+  have hip : i ∉ page := fun h' => hs ((hFst i).mpr ⟨Or.inr h', hgone i hiS⟩)
+  rw [holeIn_raised] at hh
+  have hFm : ∀ th, sp = (some th, 0) → X.raised.markIn sp = X.raised.markOf th := fun th he => by
+    rw [he, markIn_thread]
+  refine (provenIn_lt_iff (hpos i hiS)).mpr ?_
+  by_cases htg : (∃ th, spf = ((some th, 0) : Space) ∧ th < customBase ∧ sp ∈ HStore.threadTagSpaces th) ∧ ∃ q ∈ (uncovered (clipTo (s2.holesIn spf) (keptBelowNewerIn s2 m spf answer closed n₀)) closed.1 closed.2), q.1 ≤ i ∧ i ≤ q.2
+  · -- a thread's own fill took `i` from one of its tag spaces: `i` lies in the thread's own space, closed there too
+    obtain ⟨⟨th, hth, _, hmem⟩, q, hq, hq1, hq2⟩ := htg
+    have hspi' : spf ∈ m i := by rw [hth]; exact htag i th sp hmem hspi
+    have hiq := (inHole_uncovered _ _ _ i).mp ⟨q, hq, hq1, hq2⟩
+    have hnf : ¬ X.raised.holeIn spf i := by
+      rw [holeIn_raised, hXinf]
+      rintro ⟨h2, hc | ⟨lo, hi, hk, hl1, hl2⟩⟩
+      · exact hc hiq.1
+      · exact hiq.2 ((inHole_clipTo _ _ _ i).mpr ⟨h2, hl1, hl2⟩ |> fun h => by rw [hk]; exact h)
+    obtain ⟨hj, ha, _⟩ := hspfP i hiS hspi' hs hnf
+    refine ⟨fun j hj' hjs => hj j hj' (by rw [hth]; exact htag j th sp hmem hjs), ha, ?_⟩
+    rw [markIn_threadTag _ hmem]; exact hpos i hiS
   · -- another space: holes only added, its new ids' from just above the anchor
-    have hs1 : ¬ s2.holeIn sp i := fun h' => hh ((hXin sp hsf i).mpr h')
+    have hs1 : ¬ s2.holeIn sp i := fun h' => hh ((hXin sp hsf i).mpr ⟨h', fun ⟨a, _, b⟩ => htg ⟨a, b⟩⟩)
     rw [hs2o sp hsp hsf] at hs1
     have hp := (provenIn_lt_iff (hpos i hiS)).mp (h sp hsp i hiS hspi hs0 fun h' => hs1 (Or.inl h'))
     refine ⟨fun j hj hjs => ?_, hanc i hiS hs hp.2.1, ?_⟩
@@ -1728,11 +2270,14 @@ theorem POther.commitOther {m : Nat → List Space} {S : List Nat} {s X : HStore
       by_cases hjo : j ∈ s.stored
       · exact hp.1 j hjo hjs
       have hjp : j ∈ page := hj.1.resolve_left hjo
-      refine Nat.lt_of_le_of_ne (Nat.le_of_not_lt fun hij => hs1 (Or.inr ⟨j,
-        List.mem_filter.mpr ⟨List.mem_filter.mpr ⟨hjp, by simpa using hjo⟩, decide_eq_true (by have := hp.2.1; omega)⟩,
-        List.mem_filter.mpr ⟨hjs, by simpa using hsf⟩,
-        by have := hp.2.1; omega, by omega⟩)) (fun he => hip (he ▸ hjp))
-    · rcases hshape i sp hspi with h0 | h0 | ⟨th, rfl⟩
+      refine Nat.lt_of_le_of_ne (Nat.le_of_not_lt fun hij => ?_) (fun he => hip (he ▸ hjp))
+      by_cases hre : s.reaches sp = true
+      · exact hs1 (Or.inr ⟨hre, j,
+          List.mem_filter.mpr ⟨List.mem_filter.mpr ⟨hjp, by simpa using hjo⟩, decide_eq_true (by have := hp.2.1; omega)⟩,
+          List.mem_filter.mpr ⟨hjs, by simpa using hsf⟩,
+          by have := hp.2.1; omega, by omega⟩)
+      · exact hs1 (Or.inl (holeIn_of_not_reaches hre (hpos i hiS) (htop i hiS)))
+    · rcases hshape i sp hspi with h0 | h0 | ⟨th, rfl⟩ | ⟨th, hth⟩
       · exact absurd h0 hsp
       · rw [markIn_tag _ h0]; exact hpos i hiS
       · rw [hFm th rfl]
@@ -1740,7 +2285,7 @@ theorem POther.commitOther {m : Nat → List Space} {S : List Nat} {s X : HStore
         rcases hmark th with h' | ⟨he, _⟩
         · rw [h']; exact hmi
         · exact absurd he.symm hsf
-
+      · rw [markIn_threadTag _ hth]; exact hpos i hiS
 
 /-! ### A stale page's commit: the fresh commit's stages, its ids unverified instead of its gone deleted -/
 
@@ -1748,9 +2293,9 @@ theorem staleMain_shape (m : Nat → List Space) (ch : Bool) (s : HStore) (page 
     (closed : Nat × Nat) (n₀ : Nat) : ∃ s2 : HStore,
     (∀ j, j ∈ s2.stored ↔ (j ∈ s.stored ∨ j ∈ page) ∧ j ∉ ([] : List Nat)) ∧ s2.marks = s.marks ∧
     s2.anchor = (s.storePage page closed).anchor ∧ (∀ i, s2.hole i ↔ (s.storePage page closed).hole i) ∧
-    (∀ sp, sp ≠ Space.main → ∀ i, s2.holeIn sp i ↔ s.holeIn sp i ∨
+    (∀ sp, sp ≠ Space.main → ∀ i, s2.holeIn sp i ↔ s.holeIn sp i ∨ (s.reaches sp = true ∧
       ∃ j ∈ (page.filter (fun i => !s.stored.contains i)).filter (s.anchor + 1 < ·), sp ∈ (m j).filter (· != Space.main) ∧ s.anchor + 1 ≤ i ∧
-        i ≤ closed.1 - 1) ∧
+        i ≤ closed.1 - 1)) ∧
     staleStoreIn m Space.main ch s page ids answer closed n₀ =
       (uncovered (clipTo s2.holes (keptBelowNewer s2 answer closed n₀)) closed.1 closed.2).foldl
         (fun t p => t.removeTags p.1 p.2) (s2.closeFill answer closed n₀) := by
@@ -1779,7 +2324,7 @@ theorem staleMain_shape (m : Nat → List Space) (ch : Bool) (s : HStore) (page 
   · show (∃ h ∈ s1.holes, _) ↔ _
     rw [hme.holes]; rfl
   · show s1.holeIn sp i ↔ _
-    rw [holeIn_fillOthers, holeIn_storePage s page closed hsp]
+    rw [holeIn_fillOthers, holeIn_storePage s page closed hsp, reaches_storePage]
     simp only [ite_true]
   · unfold staleStoreIn HStore.storePageIn HStore.closeFillIn
     simp only [ite_true, markAfter_main]
@@ -1789,13 +2334,14 @@ theorem staleOther_shape (m : Nat → List Space) {spf : Space} (hspf : spf ≠ 
     (page ids answer : List Nat) (closed : Nat × Nat) (n₀ : Nat) : ∃ s2 : HStore,
     (∀ j, j ∈ s2.stored ↔ (j ∈ s.stored ∨ j ∈ page) ∧ j ∉ ([] : List Nat)) ∧ s2.marks = s.marks ∧
     (∀ i, s.anchor < i → i ≤ s2.anchor → ¬ s2.hole i) ∧ s.anchor ≤ s2.anchor ∧
-    (∀ sp, sp ≠ Space.main → sp ≠ spf → ∀ i, s2.holeIn sp i ↔ s.holeIn sp i ∨
+    (∀ sp, sp ≠ Space.main → sp ≠ spf → ∀ i, s2.holeIn sp i ↔ s.holeIn sp i ∨ (s.reaches sp = true ∧
       ∃ j ∈ (page.filter (fun i => !s.stored.contains i)).filter (s.anchor + 1 < ·), sp ∈ (m j).filter (· != spf) ∧ s.anchor + 1 ≤ i ∧
-        i ≤ j - 1) ∧
+        i ≤ j - 1)) ∧
     (∀ i, s2.holeIn spf i ↔ s.holeIn spf i ∨
       ∃ h, listMax page = some h ∧ s.fillFloor m spf + 1 ≤ i ∧ i ≤ provenFrom page closed h - 1) ∧
     staleStoreIn m spf ch s page ids answer closed n₀ =
-      (s2.withHolesIn spf (closeSkipping (s2.holesIn spf) closed (keptBelowNewerIn s2 m spf answer closed n₀))).markAfter
+      ((s2.withHolesIn spf (closeSkipping (s2.holesIn spf) closed (keptBelowNewerIn s2 m spf answer closed n₀))).closeThreadTags
+        spf (uncovered (clipTo (s2.holesIn spf) (keptBelowNewerIn s2 m spf answer closed n₀)) closed.1 closed.2)).markAfter
         s2 m spf ch answer closed n₀ := by
   let fresh := page.filter fun i => !s.stored.contains i
   let B := ({ s with stored := s.stored ++ fresh } : HStore).fillOthers m spf fresh s.anchor closed
@@ -1809,7 +2355,7 @@ theorem staleOther_shape (m : Nat → List Space) {spf : Space} (hspf : spf ≠ 
   have hBf : ∀ i, B.holeIn spf i ↔ s.holeIn spf i := fun i => by
     rw [holeIn_fillOthers]
     constructor
-    · rintro (h | ⟨j, _, hj, _⟩)
+    · rintro (h | ⟨_, j, _, hj, _⟩)
       · exact h
       · simp at hj
     · exact Or.inl
@@ -1870,13 +2416,14 @@ theorem staleOther_shape (m : Nat → List Space) {spf : Space} (hspf : spf ≠ 
 
 /-! ### The invariant in every world -/
 
-/-- A confirming chat without an anchor holds every server id it lacks under a hole in every space (a fill of such a
-chat may close a range above its page and store the page with no hole below it). -/
+/-- A chat without an anchor holds every server id it lacks and is not owed under a hole in every space (a fill of such
+a chat may close a range above its page and store the page with no hole below it). Phase C4i made it every chat's, not
+only a confirming one's: exactness per space (`Proofs/History/Exact.lean`) reads it of channels too. -/
 def ConfOk (m : Nat → List Space) (c : HChat) (s : HStore) : Prop :=
-  c.reconciles = true → s.synced = none → ∀ sp, sp ≠ Space.main → ∀ i ∈ c.server, sp ∈ m i → i ∉ s.stored →
+  s.synced = none → ∀ sp, sp ≠ Space.main → ∀ i ∈ c.server, sp ∈ m i → i ∉ s.stored →
     i ∉ s.behind → s.holeIn sp i
 
-/-- What every chat keeps outside the main history: P, its marks, and a confirming chat's holes before its anchor. -/
+/-- What every chat keeps outside the main history: P, its marks, and its holes before an anchor. -/
 structure ChatSpaces (m : Nat → List Space) (c : HChat) (s : HStore) : Prop where
   p : POther m c.server s
   marks : MarkOk c.server s
@@ -1937,8 +2484,8 @@ theorem ConfOk.step {m : Nat → List Space} {c c' : HChat} {s X : HStore} (h : 
     (hS : ∀ i ∈ c'.server, i ∈ c.server) (hst : ∀ i ∈ c'.server, i ∉ X.stored → i ∉ s.stored)
     (hmono : ∀ sp, sp ≠ Space.main → ∀ i ∈ c'.server, i ∉ X.stored → s.holeIn sp i → X.holeIn sp i)
     (hbeh : X.synced = none → ∀ i ∈ c'.server, i ∉ X.behind → i ∉ s.behind := by intro _ _ _ h; exact h) :
-    ConfOk m c' X := fun hr hn sp hsp i hiS hspi hs hb =>
-  hmono sp hsp i hiS hs (h (hrec ▸ hr) (hsy hn) sp hsp i (hS i hiS) hspi (hst i hiS hs) (hbeh hn i hiS hb))
+    ConfOk m c' X := fun hn sp hsp i hiS hspi hs hb =>
+  hmono sp hsp i hiS hs (h (hsy hn) sp hsp i (hS i hiS) hspi (hst i hiS hs) (hbeh hn i hiS hb))
 
 /-- The main history's R1 and G of a world, at one chat. -/
 theorem main_facts {w : HistoryWorld} (hi : HInv w) (h : AnchorOk w) {c : HChat} (hc : c ∈ w.chats) :
@@ -1946,8 +2493,7 @@ theorem main_facts {w : HistoryWorld} (hi : HInv w) (h : AnchorOk w) {c : HChat}
     (∀ i ∈ c.server, i ∉ (w.store c.peer).stored → ¬ (w.store c.peer).hole i →
       ∀ j ∈ (w.store c.peer).stored, j < i) := by
   refine ⟨(h.chat c hc).r1, fun i hiS hs hh j hj => ?_⟩
-  have hg := (hAgrees_of hi h.unverified (fun c hc b hb hbs => (h.chat c hc).owed b hb hbs)
-    (fun c hc hr i hs hns => ((h.chat c hc).confGhosts hr i hs hns).1) c hc).1 i hiS
+  have hg := hAgrees_server_of hi h.unverified (fun c hc b hb hbs => (h.chat c hc).owed b hb hbs) c hc i hiS
   rcases hg with hg | hg | hg
   · exact absurd hg hs
   · exact absurd hg hh
@@ -1962,7 +2508,7 @@ theorem spacesOk_initial (chats : List HChat) (nextId : Nat) (spaces : List (Nat
     holeIn_unwritten hsp rfl (hc c hcm i hi).1 (hc c hcm i hi).2
   rw [hst]
   exact ⟨fun sp hsp i hi _ _ hh => absurd (hhole sp hsp i hi) hh,
-    fun th => Or.inl (by simp [HStore.markOf]), fun _ _ sp hsp i hi _ _ _ => hhole sp hsp i hi⟩
+    fun th => Or.inl (by simp [HStore.markOf]), fun _ sp hsp i hi _ _ _ => hhole sp hsp i hi⟩
 
 
 /-! ### The moves that write a store -/
@@ -2003,13 +2549,13 @@ theorem SpacesOk.missed {w w' : HistoryWorld} (hi : HInv w) (ha : AnchorOk w) (h
     have hcs := h d hd
     rw [hdp] at hcs
     refine ⟨POther.owe hcs.p (fun sp => provenIn_lt hi ha peer (ha.marks peer) _ sp) _,
-      MarkOk.step hcs.marks rfl (fun i _ h' => h') (fun i hi' => ?_), fun hr => ?_⟩
+      MarkOk.step hcs.marks rfl (fun i _ h' => h') (fun i hi' => ?_), fun hn => ?_⟩
     · rcases List.mem_append.mp hi' with h' | h'
       · exact Or.inl h'
       · rw [List.mem_singleton.mp h']; exact Or.inr fun th => markOf_lt hi.nextPos (ha.marks peer) th
-    · intro hn sp hsp i hiS hspi hs hb
+    · intro sp hsp i hiS hspi hs hb
       rcases List.mem_append.mp hiS with h' | h'
-      · exact hcs.conf hr hn sp hsp i h' hspi hs (fun hb' => hb (List.mem_append_left _ hb'))
+      · exact hcs.conf hn sp hsp i h' hspi hs (fun hb' => hb (List.mem_append_left _ hb'))
       · rw [List.mem_singleton.mp h'] at hb
         exact absurd (List.mem_append_right _ (List.mem_singleton_self _)) hb
   · cases hn
@@ -2043,32 +2589,87 @@ theorem SpacesOk.delete {w w' : HistoryWorld} (hi : HInv w) (ha' : AnchorOk w') 
         (fun _ i _ h' => by rw [raised_behind] at h'; exact h')⟩
   · cases hn
 
+/-- A chat's facts outside the main history read only its server's and stored ids' spaces. -/
+theorem ChatSpaces.congr {m m' : Nat → List Space} {c : HChat} {s : HStore} (h : ChatSpaces m c s)
+    (hm : ∀ i, i ∈ c.server ∨ i ∈ s.stored → m' i = m i) : ChatSpaces m' c s :=
+  ⟨fun sp hsp i hiS hspi hs hh => by
+      rw [provenIn_congr (fun j hj => hm j (Or.inr hj))]
+      exact h.p sp hsp i hiS (hm i (Or.inl hiS) ▸ hspi) hs hh,
+   h.marks,
+   fun hn sp hsp i hiS hspi hs hb => h.conf hn sp hsp i hiS (hm i (Or.inl hiS) ▸ hspi) hs hb⟩
+
+/-- A retag (`retag`): its chat's spaces by `POther.retag`, every other chat's as they were (the message lies in no other
+chat's server or store). -/
+theorem SpacesOk.retag {w w' : HistoryWorld} (hi : HInv w) (ha' : AnchorOk w') (h : SpacesOk w)
+    {peer id : Nat} {e : MsgSpaces} (hn : w.next (.retag peer id e) = some w') : SpacesOk w' := by
+  simp only [HistoryWorld.next] at hn
+  split at hn
+  · rename_i hcond
+    cases hn
+    have hf := retagOk_facts hcond
+    have hme := joinSpaces_mainEq w (w.store peer) id e
+    have hst : ∀ q, ({ w.writeStore peer ((w.store peer).joinSpaces id (w.joinedBy id e)) with
+        spaces := (id, e) :: w.spaces } : HistoryWorld).store q =
+        if q = peer then ((w.store peer).joinSpaces id (w.joinedBy id e)).raised else w.store q :=
+      fun q => store_setStore _ _ _ _
+    intro c' hc'
+    have hcm : c' ∈ w.chats := hc'
+    have hcs := h c' hcm
+    by_cases hp : c'.peer = peer
+    · rw [hp] at hcs
+      have hFr1 := post_r1 ha' hc' hp ((hst peer).trans (if_pos rfl))
+      rw [(hst c'.peer).trans (if_pos hp)]
+      refine ⟨POther.retag hcs.p (fun i h' => hi.pos c' hcm i h') (fun i h' => (ha'.chat _ hc').top i h') hf.stored
+          (fun i hne => spacesOf_retag_ne w e hne _ rfl) (fun sp hsp hnot => ?_) hme hFr1,
+        MarkOk.step hcs.marks (by simp [HStore.joinSpaces]) (fun i _ h'' => by rw [raised_stored, hme.stored]; exact h'')
+          (fun i h' => Or.inl h'),
+        fun hsy sp hsp i hiS hspi hs hb => ?_⟩
+      · rw [spacesOf_retag_eq w id e _ rfl] at hsp
+        exact List.mem_filter.mpr ⟨hsp, by simpa using hnot⟩
+      · rw [raised_stored, hme.stored] at hs
+        have hne : i ≠ id := fun he => hs (he ▸ hf.stored)
+        rw [spacesOf_retag_ne w e hne _ rfl] at hspi
+        have hsy0 : (w.store peer).synced = none := by
+          have := raised_synced_none hsy; rw [hme.synced] at this; exact this
+        rw [raised_behind, hme.behind] at hb
+        rw [holeIn_raised]; unfold HStore.joinSpaces
+        exact holeIn_addFanAllIn_of _ _ _ (hcs.conf hsy0 sp hsp i hiS hspi hs hb)
+    · rw [(hst c'.peer).trans (if_neg hp)]
+      refine hcs.congr fun i hi' => ?_
+      by_cases hid : i = id
+      · subst hid
+        rcases hi' with h' | h'
+        · exact absurd h' (hf.otherChats c' hcm hp)
+        · exact absurd h' (hf.otherStored c'.peer hp)
+      · exact spacesOf_retag_ne w e hid _ rfl
+  · cases hn
+
 theorem SpacesOk.foreignWrite {w w' : HistoryWorld} (ha' : AnchorOk w') (hi' : HInv w') (h : SpacesOk w)
     {peer id : Nat} (hn : w.next (.foreignWrite peer id) = some w') : SpacesOk w' := by
   simp only [HistoryWorld.next] at hn
   split at hn
   · cases hn
-    have hst : ∀ q, (w.writeStore peer ((w.store peer).storeOutAll w.spacesOf id)).store q =
-        if q = peer then ((w.store peer).storeOutAll w.spacesOf id).raised else w.store q :=
+    have hst : ∀ q, (w.writeStore peer ((w.store peer).storeOutAllFresh w.spacesOf id)).store q =
+        if q = peer then ((w.store peer).storeOutAllFresh w.spacesOf id).raised else w.store q :=
       fun q => store_setStore _ _ _ _
     refine SpacesOk.write h rfl hst (fun c' hc' _ => hc') (fun c' hc' hp => ?_)
     have hcs := h c' hc'
     rw [hp] at hcs
     have hFr1 := post_r1 ha' hc' hp ((hst peer).trans (if_pos rfl))
-    have hme := storeOutAll_mainEq (w.store peer) w.spacesOf id
-    have hXst : ∀ j, j ∈ (((w.store peer).storeOutAll w.spacesOf id).raised).stored ↔
+    have hme := storeOutAllFresh_mainEq (w.store peer) w.spacesOf id
+    have hXst : ∀ j, j ∈ (((w.store peer).storeOutAllFresh w.spacesOf id).raised).stored ↔
         j ∈ (w.store peer).stored ∨ j = id := fun j => by
-      rw [raised_stored, hme.stored]; simp [HStore.storeOut]
-    refine ⟨POther.storeOutAll hcs.p (fun i h' => hi'.pos _ hc' i h') id hFr1,
+      rw [raised_stored, hme.stored]; simp [HStore.storeOutFresh]
+    refine ⟨POther.storeOutAllFresh hcs.p (fun i h' => hi'.pos _ hc' i h') (fun i h' => (ha'.chat _ hc').top i h') id hFr1,
       MarkOk.step hcs.marks (by simp) (fun i _ h'' => (hXst i).mpr (Or.inl h'')) (fun i h' => Or.inl h'),
       ConfOk.step hcs.conf rfl (fun hn => by
         have := raised_synced_none hn; rw [hme.synced] at this; exact this) (fun i h' => h')
         (fun i _ hs h'' => hs ((hXst i).mpr (Or.inl h''))) (fun sp hsp i _ _ h'' => ?_)
         (fun _ i _ h' => by rw [raised_behind, hme.behind] at h'; exact h')⟩
     rw [holeIn_raised]
-    unfold HStore.storeOutAll
-    exact (holeIn_addAllIn _ _ _ _ _ _).mpr
-      (Or.inl ((holeIn_of_spaceHoles (t := (w.store peer).storeOut id) (s := w.store peer) hsp rfl i).mpr h''))
+    unfold HStore.storeOutAllFresh
+    exact holeIn_addFanAllIn_of _ _ _
+      ((holeIn_of_spaceHoles (t := (w.store peer).storeOutFresh id) (s := w.store peer) hsp rfl i).mpr h'')
   · cases hn
 
 theorem SpacesOk.gap {w w' : HistoryWorld} (hi : HInv w) (ha' : AnchorOk w') (hi' : HInv w') (h : SpacesOk w)
@@ -2097,7 +2698,7 @@ theorem SpacesOk.gap {w w' : HistoryWorld} (hi : HInv w) (ha' : AnchorOk w') (hi
         have hf' := hf
         simp only [Bool.and_eq_true, Option.isNone_iff_eq_none] at hf'
         simp only [hf, ↓reduceIte]
-        intro hr hn sp hsp i hiS hspi hs hb
+        intro hn sp hsp i hiS hspi hs hb
         have hiS0 := hS i hiS
         have hpos := hi'.pos _ hc' i hiS
         have htop := (ha'.chat _ hc').top i hiS
@@ -2109,7 +2710,7 @@ theorem SpacesOk.gap {w w' : HistoryWorld} (hi : HInv w) (ha' : AnchorOk w') (hi
           rw [holeIn_of_spaceHoles hsp (gapped_spaceHoles _ _ _ _)]
           exact hold
         · have hb0 : i ∈ (w.store peer).behind := Classical.byContradiction fun hb0 =>
-            hold (hcs.conf hf'.1 hf'.2 sp hsp i hiS0 hspi hs hb0)
+            hold (hcs.conf hf'.2 sp hsp i hiS0 hspi hs hb0)
           have hle : i ≤ hi'' := by
             refine Nat.le_of_not_lt fun hgt => hb ?_
             rw [raised_behind, (gappedAll_mainEq _ _ _ _).behind]
@@ -2120,12 +2721,13 @@ theorem SpacesOk.gap {w w' : HistoryWorld} (hi : HInv w) (ha' : AnchorOk w') (hi
           unfold HStore.gappedAll; dsimp only
           simp only [hf'.2]
           refine holeIn_addOthersEvery_cover _ ?_ hpos hle hpos htop
-          rcases spacesShape w i sp hspi with h0 | h0 | ⟨th, rfl⟩
+          rcases spacesShape w i sp hspi with h0 | h0 | ⟨th, rfl⟩ | ⟨th, hth⟩
           · exact absurd h0 hsp
           · exact Or.inl h0
-          · refine Or.inr ⟨th, rfl, ?_⟩
+          · refine Or.inr (Or.inl ⟨th, rfl, ?_⟩)
             have := hp.2.2; rw [markIn_thread] at this
             unfold HStore.markOf; rw [gapped_marks]; exact this
+          · exact Or.inr (Or.inr ⟨th, hth⟩)
       · simp only [hf, Bool.false_eq_true, ↓reduceIte]
         refine ConfOk.step hcs.conf rfl (fun hn => ?_) hS (fun i _ hs h'' => hs ?_) (fun sp hsp i _ _ h'' => ?_)
           (fun hn i _ hb => ?_)
@@ -2155,12 +2757,22 @@ theorem SpacesOk.tooLong {w w' : HistoryWorld} (hi : HInv w) (ha' : AnchorOk w')
   split at hn
   · rename_i hrec
     cases hn
-    let X := tooLongStoreAll w.spacesOf (w.store peer) (c.server.filter (!drop.contains ·))
+    let T := tooLongStoreAll w.spacesOf (w.store peer) (c.server.filter (!drop.contains ·))
+    let X := tooLongWrite w.spacesOf (w.store peer) (c.server.filter (!drop.contains ·)) c.forum w.topics
     have hst : ∀ q, (({ w.writeStore peer X with
         chats := w.chats.map (fun d => if d.peer == peer then
           { d with server := d.server.filter (!drop.contains ·) } else d),
         gaps := w.gaps + 1 } : HistoryWorld)).store q = if q = peer then X.raised else w.store q :=
       fun q => store_setStore _ _ _ _
+    have hXT : MainEq X T := by
+      simp only [X, T, tooLongWrite]; split
+      · exact topicListReset_mainEq _ _ _
+      · exact MainEq.refl _
+    have hXmk : X.marks = T.marks := by simp [X, T]
+    have hXh : ∀ sp i, T.holeIn sp i → X.holeIn sp i := by
+      intro sp i h'; simp only [X, T, tooLongWrite]; split
+      · exact holeIn_topicListReset_of h'
+      · exact h'
     refine SpacesOk.write h rfl hst (fun c' hc' hp => (mem_mapPeer (g := fun d => { d with server := d.server.filter (!drop.contains ·) }) (fun d => rfl) hc').1 hp) (fun c' hc' hp => ?_)
     obtain ⟨d, hd, hdp, rfl⟩ := (mem_mapPeer (g := fun d => { d with server := d.server.filter (!drop.contains ·) }) (fun d => rfl) hc').2 hp
     have hdc := chat_eq hi.nodup hc hd hdp
@@ -2169,14 +2781,20 @@ theorem SpacesOk.tooLong {w w' : HistoryWorld} (hi : HInv w) (ha' : AnchorOk w')
     rw [hdp] at hcs
     have hFr1 := post_r1 ha' hc' hp ((hst peer).trans (if_pos rfl))
     have hS : ∀ i ∈ d.server.filter (!drop.contains ·), i ∈ d.server := fun i h' => (List.mem_filter.mp h').1
-    have hme := tooLongStoreAll_mainEq w.spacesOf (w.store peer) (d.server.filter (!drop.contains ·))
-    refine ⟨POther.raisedOf (fun i h' => hi'.pos _ hc' i h') hFr1 (parts_of_cover (cover_tooLong (spacesShape w)
-        (hcs.p.mono hS) (hi'.sorted _ hc') (fun i h' => hi'.pos _ hc' i h') (fun i h' => (ha'.chat _ hc').top i h'))),
+    have hme := tooLongWrite_mainEq w.spacesOf (w.store peer) (d.server.filter (!drop.contains ·)) d.forum w.topics
+    refine ⟨POther.raisedOf (fun i h' => hi'.pos _ hc' i h') hFr1 (parts_of_more_holes hXT hXmk hXh
+        (parts_of_cover (cover_tooLong (spacesShape w)
+        (hcs.p.mono hS) (hi'.sorted _ hc') (fun i h' => hi'.pos _ hc' i h') (fun i h' => (ha'.chat _ hc').top i h')))),
       MarkOk.step hcs.marks (by simp [X]) (fun i _ h'' => by
-        rw [raised_stored]; show i ∈ X.stored; rw [hme.stored]; simp [tooLongStore, h''])
-        (fun i h' => Or.inl (hS i h')), fun hr => ?_⟩
-    simp only [Bool.not_eq_true'] at hrec
-    exact absurd (hrec.symm.trans hr) (by decide)
+        rw [raised_stored]; show i ∈ X.stored; rw [hme.stored]; simp [tooLongBase, h''])
+        (fun i h' => Or.inl (hS i h')), fun hn sp _ i hiS => ?_⟩
+    -- the answer's top becomes the anchor: without one after it, the server has nothing
+    have h1 := raised_synced_none hn
+    have h2 : X.synced = (tooLongStore (w.store peer) (d.server.filter (!drop.contains ·))).synced := hme.synced
+    rw [h1, tooLongStore_synced] at h2
+    cases ht : listMax (d.server.filter (!drop.contains ·)) with
+    | none => rw [listMax_none ht] at hiS; cases hiS
+    | some t => simp only [tooLongBase] at h2; rw [ht] at h2; cases h2
   · -- a confirming chat's account reset
     cases hn
     let X := accountResetStoreAll w.spacesOf (w.store peer) (c.server.filter (!drop.contains ·))
@@ -2203,7 +2821,7 @@ theorem SpacesOk.tooLong {w w' : HistoryWorld} (hi : HInv w) (ha' : AnchorOk w')
     refine ⟨POther.raisedOf (fun i h' => hi'.pos _ hc' i h') hFr1 (parts_of_cover hcov),
       MarkOk.step hcs.marks (by simp [X]) (fun i hiS h'' => by rw [raised_stored]; exact hkeep i hiS h'')
         (fun i h' => Or.inl (hS i h')),
-      fun _ _ sp hsp i hiS hspi hs _ => by
+      fun _ sp hsp i hiS hspi hs _ => by
         rw [holeIn_raised]; exact hcov sp hsp i hiS hspi (by rw [raised_stored] at hs; exact hs)⟩
 
 
@@ -2261,7 +2879,7 @@ theorem SpacesOk.newMessage {w w' : HistoryWorld} (hi : HInv w) (ha : AnchorOk w
           hP' (fun i h' => hi'.pos _ hc' i h') (fun i h' => (ha'.chat _ hc').top i h') rfl rfl rfl rfl
           (listMin_single _) (listMax_single _) hbelow (r1_unraised hFr1))),
         MarkOk.step hcs.marks (by simp) (fun i _ h'' => by rw [raised_stored]; exact (hXst i).mpr (Or.inl h''))
-          (fun i h' => ?_), fun _ hn => ?_⟩
+          (fun i h' => ?_), fun hn => ?_⟩
       · rcases List.mem_append.mp h' with h' | h'
         · exact Or.inl h'
         · rw [List.mem_singleton.mp h']; exact Or.inr fun th => markOf_lt hi.nextPos (ha.marks peer) th
@@ -2280,13 +2898,13 @@ theorem SpacesOk.newMessage {w w' : HistoryWorld} (hi : HInv w) (ha : AnchorOk w
       have hcs := h d hd
       rw [hdp] at hcs
       refine ⟨POther.owe hcs.p (fun sp => provenIn_lt hi ha peer (ha.marks peer) _ sp) _,
-        MarkOk.step hcs.marks rfl (fun i _ h' => h') (fun i hi' => ?_), fun hr => ?_⟩
+        MarkOk.step hcs.marks rfl (fun i _ h' => h') (fun i hi' => ?_), fun hn => ?_⟩
       · rcases List.mem_append.mp hi' with h' | h'
         · exact Or.inl h'
         · rw [List.mem_singleton.mp h']; exact Or.inr fun th => markOf_lt hi.nextPos (ha.marks peer) th
-      · intro hn sp hsp i hiS hspi hs hb
+      · intro sp hsp i hiS hspi hs hb
         rcases List.mem_append.mp hiS with h' | h'
-        · exact hcs.conf hr hn sp hsp i h' hspi hs (fun hb' => hb (List.mem_append_left _ hb'))
+        · exact hcs.conf hn sp hsp i h' hspi hs (fun hb' => hb (List.mem_append_left _ hb'))
         · rw [List.mem_singleton.mp h'] at hb
           exact absurd (List.mem_append_right _ (List.mem_singleton_self _)) hb
   · cases hn
@@ -2328,14 +2946,14 @@ theorem SpacesOk.deliverOwed {w w' : HistoryWorld} (hi : HInv w) (ha : AnchorOk 
         rw [hxs] at this; cases this
       exact ⟨POther.keep hcs.p (fun i h' => hi'.pos _ hc' i h') (fun i h' => h') (fun i _ h' => h') (fun j h' => h')
           rfl rfl rfl hFr1, MarkOk.step hmk0 (by rw [raised_marks]) (fun i _ h' => by rw [raised_stored]; exact h')
-          (fun i h' => Or.inl h'), fun hr hn sp hsp i hiS hspi hs hR => by
+          (fun i h' => Or.inl h'), fun hn sp hsp i hiS hspi hs hR => by
             rw [holeIn_raised]
             rw [raised_stored] at hs
             have hb0 : i ∉ (w.store peer).behind := fun hb' => by
               rcases (hsb i).mp hb' with he | hr'
               · exact hbn i he hiS
               · exact hR (by rw [raised_behind]; exact hr')
-            exact hcs.conf hr (by have := raised_synced_none hn; exact this) sp hsp i hiS hspi hs hb0⟩
+            exact hcs.conf (by have := raised_synced_none hn; exact this) sp hsp i hiS hspi hs hb0⟩
     · let xs := P.filter c'.server.contains
       have hxsm : ∀ i, i ∈ xs ↔ i ∈ P ∧ i ∈ c'.server := fun i => by simp [xs]
       obtain ⟨lo, hlo⟩ : ∃ lo, listMin xs = some lo := by
@@ -2376,7 +2994,7 @@ theorem SpacesOk.deliverOwed {w w' : HistoryWorld} (hi : HInv w) (ha : AnchorOk 
       have hXmk : (t.deliverAll w.spacesOf xs).marks = (w.store peer).marks := by simp [t]
       refine ⟨POther.raisedOf (fun i h' => hi'.pos _ hc' i h') hFr1 (fun sp hsp i hiS hspi hs hh => ?_),
         MarkOk.step hmk0 (by simp [t]) (fun i _ h'' => by rw [raised_stored]; exact (hXst i).mpr (Or.inl h''))
-          (fun i h' => Or.inl h'), fun _ hn => by
+          (fun i h' => Or.inl h'), fun hn => by
             have h1 := raised_synced_none hn
             rw [hme.synced, deliverInOrder_synced hlo hhi] at h1
             cases h1⟩
@@ -2448,9 +3066,9 @@ theorem commitMain_post {m : Nat → List Space} {s X4 X5 : HStore} {page gone a
     (hsh : ∃ s2 : HStore,
       (∀ j, j ∈ s2.stored ↔ (j ∈ s.stored ∨ j ∈ page) ∧ j ∉ gone) ∧ s2.marks = s.marks ∧
       s2.anchor = (s.storePage page closed).anchor ∧ (∀ i, s2.hole i ↔ (s.storePage page closed).hole i) ∧
-      (∀ sp, sp ≠ Space.main → ∀ i, s2.holeIn sp i ↔ s.holeIn sp i ∨
+      (∀ sp, sp ≠ Space.main → ∀ i, s2.holeIn sp i ↔ s.holeIn sp i ∨ (s.reaches sp = true ∧
         ∃ j ∈ (page.filter (fun i => !s.stored.contains i)).filter (s.anchor + 1 < ·), sp ∈ (m j).filter (· != Space.main) ∧ s.anchor + 1 ≤ i ∧
-          i ≤ closed.1 - 1) ∧
+          i ≤ closed.1 - 1)) ∧
       X4 = (uncovered (clipTo s2.holes (keptBelowNewer s2 answer closed n₀)) closed.1 closed.2).foldl
           (fun t p => t.removeTags p.1 p.2) (s2.closeFill answer closed n₀))
     (hX5 : X5 = X4 ∨ ∃ n, listMax page = some n ∧ X5 = (X4.copyMainHoles (X4.anchor + 1) n).raiseTo page) :
@@ -2491,45 +3109,49 @@ theorem commitOther_post {m : Nat → List Space} {s X : HStore} {spf : Space} {
     (hsh : ∃ s2 : HStore,
       (∀ j, j ∈ s2.stored ↔ (j ∈ s.stored ∨ j ∈ page) ∧ j ∉ gone) ∧ s2.marks = s.marks ∧
       (∀ i, s.anchor < i → i ≤ s2.anchor → ¬ s2.hole i) ∧ s.anchor ≤ s2.anchor ∧
-      (∀ sp, sp ≠ Space.main → sp ≠ spf → ∀ i, s2.holeIn sp i ↔ s.holeIn sp i ∨
+      (∀ sp, sp ≠ Space.main → sp ≠ spf → ∀ i, s2.holeIn sp i ↔ s.holeIn sp i ∨ (s.reaches sp = true ∧
         ∃ j ∈ (page.filter (fun i => !s.stored.contains i)).filter (s.anchor + 1 < ·), sp ∈ (m j).filter (· != spf) ∧ s.anchor + 1 ≤ i ∧
-          i ≤ j - 1) ∧
+          i ≤ j - 1)) ∧
       (∀ i, s2.holeIn spf i ↔ s.holeIn spf i ∨
         ∃ h, listMax page = some h ∧ s.fillFloor m spf + 1 ≤ i ∧ i ≤ provenFrom page closed h - 1) ∧
-      X = (s2.withHolesIn spf (closeSkipping (s2.holesIn spf) closed
-        (keptBelowNewerIn s2 m spf answer closed n₀))).markAfter s2 m spf ch answer closed n₀) :
+      X = ((s2.withHolesIn spf (closeSkipping (s2.holesIn spf) closed
+        (keptBelowNewerIn s2 m spf answer closed n₀))).closeThreadTags spf
+          (uncovered (clipTo (s2.holesIn spf) (keptBelowNewerIn s2 m spf answer closed n₀)) closed.1 closed.2)).markAfter
+            s2 m spf ch answer closed n₀) :
     (∀ j, j ∈ X.raised.stored ↔ (j ∈ s.stored ∨ j ∈ page) ∧ j ∉ gone) ∧
     (∀ sp, sp ≠ Space.main → ∀ i, ¬ (closed.1 ≤ i ∧ i ≤ closed.2) → s.holeIn sp i → X.raised.holeIn sp i) ∧
     (∀ th, X.raised.markOf th = s.markOf th ∨ ∃ t, listMax answer = some t ∧ X.raised.markOf th = t) ∧
-    (∀ sp, sp ≠ Space.main → sp ≠ spf → ∀ i, s.holeIn sp i → X.raised.holeIn sp i) := by
+    (∀ sp, sp ≠ Space.main → sp ≠ spf → (¬ ∃ th, spf = ((some th, 0) : Space) ∧ sp ∈ HStore.threadTagSpaces th) →
+      ∀ i, s.holeIn sp i → X.raised.holeIn sp i) := by
   obtain ⟨s2, hs2st, hs2mk, _, _, hs2o, hs2f, hX⟩ := hsh
-  obtain ⟨mk, hmkX⟩ := markAfter_shape
-    (s2.withHolesIn spf (closeSkipping (s2.holesIn spf) closed (keptBelowNewerIn s2 m spf answer closed n₀))) s2 m spf
-    ch answer closed n₀
-  have hXe : X = { s2.withHolesIn spf (closeSkipping (s2.holesIn spf) closed
-      (keptBelowNewerIn s2 m spf answer closed n₀)) with marks := mk } := by rw [hX, hmkX]
-  refine ⟨fun j => by rw [raised_stored, hXe]; simp only [withHolesIn_stored]; exact hs2st j,
-    fun sp hsp i hcl h' => ?_, fun th => ?_, fun sp hsp hsf i h' => ?_⟩
+  obtain ⟨mk, hmkX⟩ := markAfter_shape ((s2.withHolesIn spf (closeSkipping (s2.holesIn spf) closed (keptBelowNewerIn s2 m spf answer closed n₀))).closeThreadTags spf (uncovered (clipTo (s2.holesIn spf) (keptBelowNewerIn s2 m spf answer closed n₀)) closed.1 closed.2)) s2 m spf ch answer closed n₀
+  have hXe : X = { ((s2.withHolesIn spf (closeSkipping (s2.holesIn spf) closed (keptBelowNewerIn s2 m spf answer closed n₀))).closeThreadTags spf (uncovered (clipTo (s2.holesIn spf) (keptBelowNewerIn s2 m spf answer closed n₀)) closed.1 closed.2)) with marks := mk } := by rw [hX, hmkX]
+  have hme := closeThreadTags_mainEq (s2.withHolesIn spf (closeSkipping (s2.holesIn spf) closed (keptBelowNewerIn s2 m spf answer closed n₀))) spf (uncovered (clipTo (s2.holesIn spf) (keptBelowNewerIn s2 m spf answer closed n₀)) closed.1 closed.2)
+  refine ⟨fun j => by
+      rw [raised_stored, hXe]; show j ∈ (HStore.closeThreadTags _ _ _).stored ↔ _
+      rw [hme.stored]; simp only [withHolesIn_stored]; exact hs2st j,
+    fun sp hsp i hcl h' => ?_, fun th => ?_, fun sp hsp hsf htag i h' => ?_⟩
   · rw [holeIn_raised, hXe]
+    show (HStore.closeThreadTags _ _ _).holeIn sp i
+    rw [holeIn_closeThreadTags]
+    refine ⟨?_, fun ⟨_, _, q, hq, hq1, hq2⟩ => hcl ((inHole_uncovered _ _ _ i).mp ⟨q, hq, hq1, hq2⟩).1⟩
     by_cases hsf : sp = spf
     · subst hsf
-      show (s2.withHolesIn sp _).holeIn sp i
       rw [holeIn_withHolesIn_same, inHole_closeSkipping _ _ _
         (fun lo hi hk => let w := keptBelowNewerIn_window hk; ⟨w.1, w.2.1, w.2.2.1⟩) i]
       exact ⟨(hs2f i).mpr (Or.inl h'), Or.inl hcl⟩
-    · show (s2.withHolesIn spf _).holeIn sp i
-      rw [holeIn_withHolesIn_other _ _ hsf]
+    · rw [holeIn_withHolesIn_other _ _ hsf]
       exact (hs2o sp hsp hsf i).mpr (Or.inl h')
-  · have hm3 : (s2.withHolesIn spf (closeSkipping (s2.holesIn spf) closed
-        (keptBelowNewerIn s2 m spf answer closed n₀))).markOf th = s.markOf th := by
-      unfold HStore.markOf; rw [withHolesIn_marks, hs2mk]
+  · have hm3 : ((s2.withHolesIn spf (closeSkipping (s2.holesIn spf) closed (keptBelowNewerIn s2 m spf answer closed n₀))).closeThreadTags spf (uncovered (clipTo (s2.holesIn spf) (keptBelowNewerIn s2 m spf answer closed n₀)) closed.1 closed.2)).markOf th = s.markOf th := by
+      unfold HStore.markOf; rw [closeThreadTags_marks, withHolesIn_marks, hs2mk]
     rw [markOf_raised, hX]
-    rcases markAfter_markOf (s2.withHolesIn spf (closeSkipping (s2.holesIn spf) closed
-        (keptBelowNewerIn s2 m spf answer closed n₀))) s2 m spf ch answer closed n₀ th with h' | ⟨_, t, ht, h1, _⟩
+    rcases markAfter_markOf ((s2.withHolesIn spf (closeSkipping (s2.holesIn spf) closed (keptBelowNewerIn s2 m spf answer closed n₀))).closeThreadTags spf (uncovered (clipTo (s2.holesIn spf) (keptBelowNewerIn s2 m spf answer closed n₀)) closed.1 closed.2)) s2 m spf ch answer closed n₀ th with h' | ⟨_, t, ht, h1, _⟩
     · exact Or.inl (h'.trans hm3)
     · exact Or.inr ⟨t, ht, h1⟩
   · rw [holeIn_raised, hXe]
-    show (s2.withHolesIn spf _).holeIn sp i
+    show (HStore.closeThreadTags _ _ _).holeIn sp i
+    rw [holeIn_closeThreadTags]
+    refine ⟨?_, fun ⟨⟨th, he, _, hm⟩, _⟩ => htag ⟨th, he, hm⟩⟩
     rw [holeIn_withHolesIn_other _ _ hsf]
     exact (hs2o sp hsp hsf i).mpr (Or.inl h')
 
@@ -2555,6 +3177,16 @@ theorem MarkOk.commit {S : List Nat} {s F : HStore} {page gone answer : List Nat
 theorem commitStore_synced_none {s : HStore} {page gone answer : List Nat} {closed : Nat × Nat} {n₀ : Nat}
     (h : (commitStore s page gone answer closed n₀).synced = none) : s.synced = none := by
   unfold commitStore HStore.closeFill at h
+  dsimp only at h
+  have h1 := raised_synced_none h
+  simp only at h1
+  unfold HStore.storePage at h1
+  have h2 := raised_synced_none h1
+  exact h2
+
+theorem staleStore_synced_none {s : HStore} {page ids answer : List Nat} {closed : Nat × Nat} {n₀ : Nat}
+    (h : (staleStore s page ids answer closed n₀).synced = none) : s.synced = none := by
+  unfold staleStore HStore.closeFill at h
   dsimp only at h
   have h1 := raised_synced_none h
   simp only at h1
@@ -2594,6 +3226,15 @@ theorem staleCloseOk_facts {w : HistoryWorld} {r : PageRec} {closed : Nat × Nat
   · rw [(commitStoreIn_other m hsp ch s page gone answer closed n₀).behind]
     simp [HStore.dropGone, (storePageIn_other s m hsp page closed).2.2.1]
 
+@[simp] theorem staleStoreIn_behind (m : Nat → List Space) (sp : Space) (ch : Bool) (s : HStore)
+    (page ids answer : List Nat) (closed : Nat × Nat) (n₀ : Nat) :
+    (staleStoreIn m sp ch s page ids answer closed n₀).behind = s.behind := by
+  by_cases hsp : sp = Space.main
+  · rw [(staleStoreIn_main' m hsp ch s page ids answer closed n₀).behind]
+    simp [staleStore]
+  · rw [(staleStoreIn_other m hsp ch s page ids answer closed n₀).behind]
+    simp [HStore.addUnverified, (storePageIn_other s m hsp page closed).2.2.1]
+
 theorem SpacesOk.writeFresh {w W' : HistoryWorld} (hi : HInv w) (ha : AnchorOk w) (h : SpacesOk w)
     (hi' : HInv W') (ha' : AnchorOk W') {r : PageRec} (hrm : r ∈ w.answered) (hg' : r.gaps = w.gaps)
     {closed : Nat × Nat} (hok : w.closeOk r closed = true) (hc : W'.chats = w.chats) (hsp : W'.spaces = w.spaces)
@@ -2609,7 +3250,7 @@ theorem SpacesOk.writeFresh {w W' : HistoryWorld} (hi : HInv w) (ha : AnchorOk w
   rw [hp] at hcs
   have hok' := ha.chat c' hc0
   rw [hp] at hok'
-  have okR := hi.records r hrm hg'
+  have okR := hi.records r hrm hg' (by rw [← hp, chat?_of_mem hi.nodup hc0]; rfl)
   have stR := hi.stale r hrm
   have hsrv : w.serverIds r.entry.key.peer = c'.server := by rw [← hp]; exact serverIds_of_mem hi.nodup hc0
   have hrec : w.reconciles r.entry.key.peer = c'.reconciles := by
@@ -2632,10 +3273,10 @@ theorem SpacesOk.writeFresh {w W' : HistoryWorld} (hi : HInv w) (ha : AnchorOk w
   have htop : ∀ i ∈ c'.server, i ≤ topId := fun i h' => (ha'.chat _ hc').top i h'
   have hFr := main_facts hi' ha' hc'
   rw [hp, hst, if_pos rfl] at hFr
-  -- a confirming chat without an anchor lacks no id of the fill's space in the closed range
-  have hnoClosed : c'.reconciles = true → (w.store r.entry.key.peer).synced = none → ∀ i ∈ c'.server,
+  -- a chat without an anchor lacks no id of the fill's space in the closed range
+  have hnoClosed : (w.store r.entry.key.peer).synced = none → ∀ i ∈ c'.server,
       r.entry.sp ∈ w.spacesOf i → i ∉ (w.store r.entry.key.peer).stored → i ∉ (w.store r.entry.key.peer).behind →
-        i ∉ r.ids → ¬ (closed.1 ≤ i ∧ i ≤ closed.2) := fun hr hn i hi1 hsp1 hs hb hid ⟨h1, h2⟩ => by
+        i ∉ r.ids → ¬ (closed.1 ≤ i ∧ i ≤ closed.2) := fun hn i hi1 hsp1 hs hb hid ⟨h1, h2⟩ => by
     by_cases hlt : i < r.next
     · exact hid (hwin i hi1 hsp1 hs hlt (by omega) (by omega))
     · rcases ha.after r hrm hg' i (by rw [hsrv]; exact hi1) (by omega) with h' | h'
@@ -2653,7 +3294,7 @@ theorem SpacesOk.writeFresh {w W' : HistoryWorld} (hi : HInv w) (ha : AnchorOk w
         hFr.2,
       MarkOk.commit hcs.marks post.1 hgone (fun t ht htS => hinpage t htS ht)
         (fun th => Or.inl (by unfold HStore.markOf; rw [post.2.1])),
-      fun hr hn sp hsp' i hi1 hspi hs hb => ?_⟩
+      fun hn sp hsp' i hi1 hspi hs hb => ?_⟩
     · have hjr := (List.mem_filter.mp hj).1
       exact hinpage i hi1 (hwin i hi1 (by rw [hspm]; exact spacesOf_main w i) hs
         (by have := stR.ids j hjr; omega) (by omega) (by have := (hinJ j hjr).2; omega))
@@ -2666,19 +3307,19 @@ theorem SpacesOk.writeFresh {w W' : HistoryWorld} (hi : HInv w) (ha : AnchorOk w
           exact commitStore_synced_none h1
         · rw [hx] at h1; unfold HStore.raiseTo at h1; rw [hn'] at h1; cases h1
       have hb0 : i ∉ (w.store r.entry.key.peer).behind := fun h' => hb (by simpa using h')
-      exact post.2.2 sp hsp' i (hnoClosed hr hn0 i hi1 (spacesOf_main w i) hs0 hb0 hid)
-        (hcs.conf hr hn0 sp hsp' i hi1 hspi hs0 hb0)
+      exact post.2.2 sp hsp' i (hnoClosed hn0 i hi1 (spacesOf_main w i) hs0 hb0 hid)
+        (hcs.conf hn0 sp hsp' i hi1 hspi hs0 hb0)
   · rw [fillToTop_other w hspm] at hFr ⊢
     have hsh := commitOther_shape w.spacesOf hspm (!w.reconciles r.entry.key.peer) (w.store r.entry.key.peer)
       (r.ids.filter fun i => !w.deleted.contains (r.entry.key.peer, i)) (r.gone.getD []) r.ids closed r.newest
     have post := commitOther_post hsh
-    refine ⟨POther.commitOther (spacesShape w) hcs.p hcs.marks hpos hspm hsh hgone
+    refine ⟨POther.commitOther (spacesShape w) (threadTagSub w) hcs.p hcs.marks hpos htop hspm hsh hgone
         (fun j hj => (List.mem_filter.mp hj).1) (J := r.justified) hJ1
         (fun j hj => (hinJ j (List.mem_filter.mp hj).1).1) (fun i hi1 hspi hs j hj h1 h2 => ?_)
         (fun i hi1 hspi hs h1 h2 => ?_)
         stR.ids (ha.recNewest r hrm) hok'.anchorTop hFr.1,
       MarkOk.commit hcs.marks post.1 hgone (fun t ht htS => hinpage t htS ht) post.2.2.1,
-      fun hr hn sp hsp' i hi1 hspi hs hb => ?_⟩
+      fun hn sp hsp' i hi1 hspi hs hb => ?_⟩
     · have hjr := (List.mem_filter.mp hj).1
       exact hinpage i hi1 (hwin i hi1 hspi hs (by have := stR.ids j hjr; omega) (by omega)
         (by have := (hinJ j hjr).2; omega))
@@ -2693,11 +3334,15 @@ theorem SpacesOk.writeFresh {w W' : HistoryWorld} (hi : HInv w) (ha : AnchorOk w
         rw [(commitStoreIn_other _ hspm _ _ _ _ _ _ _).synced] at h1
         exact storePageIn_other_synced _ _ hspm _ _ h1
       have hb0 : i ∉ (w.store r.entry.key.peer).behind := fun h' => hb (by simpa using h')
-      have hold := hcs.conf hr hn0 sp hsp' i hi1 hspi hs0 hb0
-      by_cases hsf : sp = r.entry.sp
-      · have hid : i ∉ r.ids := fun h' => hs ((post.1 i).mpr ⟨Or.inr (hinpage i hi1 h'), hgone i hi1⟩)
-        exact post.2.1 sp hsp' i (hnoClosed hr hn0 i hi1 (hsf ▸ hspi) hs0 hb0 hid) hold
-      · exact post.2.2.2 sp hsp' hsf i hold
+      have hold := hcs.conf hn0 sp hsp' i hi1 hspi hs0 hb0
+      by_cases hsf : sp = r.entry.sp ∨ ∃ th, r.entry.sp = ((some th, 0) : Space) ∧ sp ∈ HStore.threadTagSpaces th
+      · have hspi' : r.entry.sp ∈ w.spacesOf i := by
+          rcases hsf with hsf | ⟨th, he, hm⟩
+          · exact hsf ▸ hspi
+          · rw [he]; exact threadTagSub w i th sp hm hspi
+        have hid : i ∉ r.ids := fun h' => hs ((post.1 i).mpr ⟨Or.inr (hinpage i hi1 h'), hgone i hi1⟩)
+        exact post.2.1 sp hsp' i (hnoClosed hn0 i hi1 hspi' hs0 hb0 hid) hold
+      · exact post.2.2.2 sp hsp' (fun h => hsf (Or.inl h)) (fun h => hsf (Or.inr h)) i hold
 
 theorem SpacesOk.writeStale {w W' : HistoryWorld} (hi : HInv w) (ha : AnchorOk w) (h : SpacesOk w)
     (hi' : HInv W') (ha' : AnchorOk W') {r : PageRec} (hrm : r ∈ w.answered)
@@ -2735,8 +3380,10 @@ theorem SpacesOk.writeStale {w W' : HistoryWorld} (hi : HInv w) (ha : AnchorOk w
   have htop : ∀ i ∈ c'.server, i ≤ topId := fun i h' => (ha'.chat _ hc').top i h'
   have hFr := main_facts hi' ha' hc'
   rw [hp, hst, if_pos rfl] at hFr
-  have hconf : ∀ X : HStore, ConfOk w.spacesOf c' X := fun X hr => by
-    rw [hrec] at hrec0; rw [hrec0] at hr; cases hr
+  -- the closed range ends below the answer's next id, so the window puts every server id of it on the page
+  have hnoClosed : ∀ i ∈ c'.server, r.entry.sp ∈ w.spacesOf i → i ∉ (w.store r.entry.key.peer).stored →
+      i ∉ r.ids → ¬ (closed.1 ≤ i ∧ i ≤ closed.2) := fun i hi1 hsp1 hs hid ⟨h1, h2⟩ =>
+    hid (hwin i hi1 hsp1 hs (by omega) (by omega) (by omega))
   by_cases hspm : r.entry.sp = Space.main
   · have hX5 := fillToTop_cases w r (r.ids.filter fun i => !w.deleted.contains (r.entry.key.peer, i))
       (staleStoreIn w.spacesOf r.entry.sp (!w.reconciles r.entry.key.peer) (w.store r.entry.key.peer)
@@ -2750,25 +3397,52 @@ theorem SpacesOk.writeStale {w W' : HistoryWorld} (hi : HInv w) (ha : AnchorOk w
     refine ⟨POther.commitMain (spacesShape w) hcs.p hpos htop hsh hX5 hgone (fun i hi1 hs j hj h1 h2 => ?_) hFr.1
         hFr.2,
       MarkOk.commit hcs.marks post.1 hgone (fun t ht htS => hinpage t htS ht)
-        (fun th => Or.inl (by unfold HStore.markOf; rw [post.2.1])), hconf _⟩
-    have hjr := (List.mem_filter.mp hj).1
-    exact hinpage i hi1 (hwin i hi1 (by rw [hspm]; exact spacesOf_main w i) hs
-      (by have := stR.ids j hjr; omega) (by omega) (by have := (hinJ j hjr).2; omega))
+        (fun th => Or.inl (by unfold HStore.markOf; rw [post.2.1])), fun hn sp hsp' i hi1 hspi hs hb => ?_⟩
+    · have hjr := (List.mem_filter.mp hj).1
+      exact hinpage i hi1 (hwin i hi1 (by rw [hspm]; exact spacesOf_main w i) hs
+        (by have := stR.ids j hjr; omega) (by omega) (by have := (hinJ j hjr).2; omega))
+    · have hs0 : i ∉ (w.store r.entry.key.peer).stored := fun h' => hs ((post.1 i).mpr ⟨Or.inl h', hgone i hi1⟩)
+      have hid : i ∉ r.ids := fun h' => hs ((post.1 i).mpr ⟨Or.inr (hinpage i hi1 h'), hgone i hi1⟩)
+      have hn0 : (w.store r.entry.key.peer).synced = none := by
+        have h1 := raised_synced_none hn
+        rcases hX5 with hx | ⟨n, hn', hx⟩
+        · rw [hx, (staleStoreIn_main _ _ _ _ _ _ _ _).synced] at h1
+          exact staleStore_synced_none h1
+        · rw [hx] at h1; unfold HStore.raiseTo at h1; rw [hn'] at h1; cases h1
+      have hb0 : i ∉ (w.store r.entry.key.peer).behind := fun h' => hb (by simpa using h')
+      exact post.2.2 sp hsp' i (hnoClosed i hi1 (hspm ▸ spacesOf_main w i) hs0 hid)
+        (hcs.conf hn0 sp hsp' i hi1 hspi hs0 hb0)
   · rw [fillToTop_other w hspm] at hFr ⊢
     have hsh := staleOther_shape w.spacesOf hspm (!w.reconciles r.entry.key.peer) (w.store r.entry.key.peer)
       (r.ids.filter fun i => !w.deleted.contains (r.entry.key.peer, i))
       (r.ids.filter fun i => !w.deleted.contains (r.entry.key.peer, i)) r.ids closed r.newest
     have post := commitOther_post hsh
-    refine ⟨POther.commitOther (spacesShape w) hcs.p hcs.marks hpos hspm hsh hgone
+    refine ⟨POther.commitOther (spacesShape w) (threadTagSub w) hcs.p hcs.marks hpos htop hspm hsh hgone
         (fun j hj => (List.mem_filter.mp hj).1) (J := r.justified) hJ1
         (fun j hj => (hinJ j (List.mem_filter.mp hj).1).1) (fun i hi1 hspi hs j hj h1 h2 => ?_)
         (fun i hi1 hspi hs h1 h2 => ?_)
         stR.ids (ha.recNewest r hrm) hok'.anchorTop hFr.1,
-      MarkOk.commit hcs.marks post.1 hgone (fun t ht htS => hinpage t htS ht) post.2.2.1, hconf _⟩
+      MarkOk.commit hcs.marks post.1 hgone (fun t ht htS => hinpage t htS ht) post.2.2.1,
+      fun hn sp hsp' i hi1 hspi hs hb => ?_⟩
     · have hjr := (List.mem_filter.mp hj).1
       exact hinpage i hi1 (hwin i hi1 hspi hs (by have := stR.ids j hjr; omega) (by omega)
         (by have := (hinJ j hjr).2; omega))
     · exact Or.inl (hinpage i hi1 (hwin i hi1 hspi hs (by omega) (by omega) (by omega)))
+    · have hs0 : i ∉ (w.store r.entry.key.peer).stored := fun h' => hs ((post.1 i).mpr ⟨Or.inl h', hgone i hi1⟩)
+      have hn0 : (w.store r.entry.key.peer).synced = none := by
+        have h1 := raised_synced_none hn
+        rw [(staleStoreIn_other _ hspm _ _ _ _ _ _ _).synced] at h1
+        exact storePageIn_other_synced _ _ hspm _ _ h1
+      have hb0 : i ∉ (w.store r.entry.key.peer).behind := fun h' => hb (by simpa using h')
+      have hold := hcs.conf hn0 sp hsp' i hi1 hspi hs0 hb0
+      by_cases hsf : sp = r.entry.sp ∨ ∃ th, r.entry.sp = ((some th, 0) : Space) ∧ sp ∈ HStore.threadTagSpaces th
+      · have hspi' : r.entry.sp ∈ w.spacesOf i := by
+          rcases hsf with hsf | ⟨th, he, hm⟩
+          · exact hsf ▸ hspi
+          · rw [he]; exact threadTagSub w i th sp hm hspi
+        have hid : i ∉ r.ids := fun h' => hs ((post.1 i).mpr ⟨Or.inr (hinpage i hi1 h'), hgone i hi1⟩)
+        exact post.2.1 sp hsp' i (hnoClosed i hi1 hspi' hs0 hid) hold
+      · exact post.2.2.2 sp hsp' (fun h => hsf (Or.inl h)) (fun h => hsf (Or.inr h)) i hold
 
 theorem SpacesOk.writeValidate {w W' : HistoryWorld} (hi : HInv w) (h : SpacesOk w)
     (hi' : HInv W') (ha' : AnchorOk W') {r : PageRec} (hrm : r ∈ w.answered) (hg' : r.gaps = w.gaps)
@@ -2780,7 +3454,7 @@ theorem SpacesOk.writeValidate {w W' : HistoryWorld} (hi : HInv w) (h : SpacesOk
   have hc0 : c' ∈ w.chats := hc ▸ hc'
   have hcs := h c' hc0
   rw [hp] at hcs
-  have okR := hi.records r hrm hg'
+  have okR := hi.records r hrm hg' (by rw [← hp, chat?_of_mem hi.nodup hc0]; rfl)
   have hsrv : w.serverIds r.entry.key.peer = c'.server := by rw [← hp]; exact serverIds_of_mem hi.nodup hc0
   have hgone : ∀ i ∈ c'.server, i ∉ r.gone.getD [] := fun i hi1 hg => by
     cases hgo : r.gone with
@@ -2792,7 +3466,8 @@ theorem SpacesOk.writeValidate {w W' : HistoryWorld} (hi : HInv w) (h : SpacesOk
       (j ∈ (w.store r.entry.key.peer).stored ∧ j ∉ r.gone.getD []) ∨
         (j ∈ page ∧ j ∉ (w.store r.entry.key.peer).stored) := fun j => by
     rw [raised_stored, hme.stored]; simp [validateStore]
-  refine ⟨POther.validate hcs.p (fun i h' => hi'.pos _ hc' i h') page _ found hgone hFr1,
+  refine ⟨POther.validate hcs.p (fun i h' => hi'.pos _ hc' i h') (fun i h' => (ha'.chat _ hc').top i h') page _ found
+    hgone hFr1,
     MarkOk.step hcs.marks (by simp) (fun i hi1 h'' => (hXst i).mpr (Or.inl ⟨h'', hgone i hi1⟩))
       (fun i h' => Or.inl h'),
     ConfOk.step hcs.conf rfl (fun hn => ?_) (fun i h' => h')
@@ -2803,10 +3478,92 @@ theorem SpacesOk.writeValidate {w W' : HistoryWorld} (hi : HInv w) (h : SpacesOk
     exact h1
   · rw [holeIn_raised]
     unfold validateStoreAll
-    exact (holeIn_foldl_addAllIn _ _ _ _ _ _ _).mpr
+    exact (holeIn_foldl_addFanAllIn _ _ _ _ _ _ _).mpr
       (Or.inl ((holeIn_of_spaceHoles (t := validateStore (w.store r.entry.key.peer) page (r.gone.getD []) found)
         (s := w.store r.entry.key.peer) hsp rfl i).mpr h''))
 
+
+/-! ### A confirming fill's re-holes (P4a of the C4b.1 plan): more holes in a space claim less -/
+
+theorem addHoleOf_holeIn {s : HStore} (sp : Space) (lo hi : Nat) {x : Space} {i : Nat} (h : s.holeIn x i) :
+    (s.addHoleOf sp lo hi).holeIn x i := by
+  unfold HStore.addHoleOf
+  split
+  · exact (holeIn_addAllIn _ _ _ _ _ _).mpr (Or.inl h)
+  · split
+    · split
+      · exact holeIn_addFanAllIn_of _ _ _ h
+      · exact (holeIn_addIn _ _ _ _ _ _).mpr (Or.inl h)
+    · exact (holeIn_addIn _ _ _ _ _ _).mpr (Or.inl h)
+
+theorem reholeAfter_holeIn {s : HStore} (sp : Space) (ch : Bool) (filled closed : Nat × Nat) (ro : List Nat) {x : Space}
+    {i : Nat} (h : s.holeIn x i) : (s.reholeAfter sp ch filled closed ro).holeIn x i := by
+  unfold HStore.reholeAfter
+  have step : ∀ (l : List Nat) (t : HStore), t.holeIn x i → (l.foldl (fun t j => if closed.1 ≤ j ∧ j ≤ closed.2 ∧ 1 ≤ j ∧ j ≤ topId then
+      t.addHoleOf sp j j else t) t).holeIn x i := by
+    intro l
+    induction l with
+    | nil => intro t ht; exact ht
+    | cons j rest ih =>
+      intro t ht
+      simp only [List.foldl_cons]
+      refine ih _ ?_
+      split
+      · exact addHoleOf_holeIn sp j j ht
+      · exact ht
+  refine step ro _ ?_
+  cases ch
+  · simp only [Bool.false_eq_true, ↓reduceIte]
+    have hl : (if filled.1 < closed.1 then s.addHoleOf sp (max 1 filled.1) (min topId (closed.1 - 1)) else s).holeIn x i := by
+      split
+      · exact addHoleOf_holeIn sp _ _ h
+      · exact h
+    split
+    · exact addHoleOf_holeIn sp _ _ hl
+    · exact hl
+  · exact h
+
+/-- More holes in a store alike in every other fact keep what a chat keeps outside the main history. -/
+theorem ChatSpaces.wider {m : Nat → List Space} {c : HChat} {s t : HStore} (h : ChatSpaces m c t)
+    (hst : s.stored = t.stored) (hsy : s.synced = t.synced) (hbe : s.behind = t.behind) (hmk : s.marks = t.marks)
+    (hh : ∀ sp i, t.holeIn sp i → s.holeIn sp i) : ChatSpaces m c s := by
+  have hpr : ∀ sp, s.provenIn m sp = t.provenIn m sp := fun sp => by
+    simp only [HStore.provenIn, HStore.newestIn, HStore.anchor, hst, hsy, markIn_of_marks hmk]
+  have hmo : ∀ th, s.markOf th = t.markOf th := fun th => by simp [HStore.markOf, hmk]
+  refine ⟨fun sp hsp i hi hm hs hn => ?_, fun th => ?_, fun hn sp hsp i hi hm hs hb => ?_⟩
+  · rw [hpr]; exact h.p sp hsp i hi hm (hst ▸ hs) (fun h' => hn (hh sp i h'))
+  · rw [hmo, hst]; exact h.marks th
+  · exact hh sp i (h.conf (hsy ▸ hn) sp hsp i hi hm (hst ▸ hs) (hbe ▸ hb))
+
+/-- A world alike to one that keeps `SpacesOk` but for a store with more holes keeps it. -/
+theorem SpacesOk.widerAt {w W W' : HistoryWorld} {p : Nat} {s s' : HStore} (h : SpacesOk W)
+    (hW : W.stores = (w.setStore p s).stores) (hW' : W'.stores = (w.setStore p s').stores) (hc : W'.chats = W.chats)
+    (hsp : W'.spaces = W.spaces) (hst : s'.stored = s.stored) (hsy : s'.synced = s.synced) (hbe : s'.behind = s.behind)
+    (hmk : s'.marks = s.marks) (hh : ∀ sp i, s.holeIn sp i → s'.holeIn sp i) : SpacesOk W' := by
+  intro c hc'
+  have e1 : ∀ q, W.store q = if q = p then s else w.store q := fun q => by
+    have : W.store q = (w.setStore p s).store q := by simp [HistoryWorld.store, hW]
+    rw [this, store_setStore]
+  have e2 : ∀ q, W'.store q = if q = p then s' else w.store q := fun q => by
+    have : W'.store q = (w.setStore p s').store q := by simp [HistoryWorld.store, hW']
+    rw [this, store_setStore]
+  have h0 := h c (hc ▸ hc')
+  rw [show W'.spacesOf = W.spacesOf from funext (spacesOf_congr hsp), e2]
+  rw [e1] at h0
+  by_cases hq : c.peer = p
+  · simp only [hq, ite_true] at h0 ⊢; exact h0.wider hst hsy hbe hmk hh
+  · simp only [hq, ite_false] at h0 ⊢; exact h0
+
+/-- A commit's re-holes keep every hole of every space. -/
+theorem commit_rehole_holeIn (w : HistoryWorld) (r : PageRec) (page : List Nat) (C : HStore) (sp : Space)
+    (J cl : Nat × Nat) (x : Space) (i : Nat) (h : (w.fillToTop r page C).raised.holeIn x i) :
+    (w.fillToTop r page (C.reholeAfter sp (!w.reconciles r.entry.key.peer) J cl [])).raised.holeIn x i := by
+  rw [holeIn_raised] at h ⊢
+  cases hrc : w.reconciles r.entry.key.peer
+  · exact h
+  · have e : ∀ X, w.fillToTop r page X = X := fun X => by unfold HistoryWorld.fillToTop; simp [hrc]
+    rw [e] at h ⊢
+    exact reholeAfter_holeIn _ _ _ _ _ h
 
 theorem SpacesOk.commit {w : HistoryWorld} (hi : HInv w) (ha : AnchorOk w) (h : SpacesOk w) {t : Token}
     {plan : Plan Token} (hi' : HInv (w.commit t plan)) (ha' : AnchorOk (w.commit t plan)) :
@@ -2826,7 +3583,13 @@ theorem SpacesOk.commit {w : HistoryWorld} (hi : HInv w) (ha : AnchorOk w) (h : 
         · simp only [hok, Bool.false_eq_true, ↓reduceIte] at hi' ha' ⊢
           exact h.congr rfl rfl
         · simp only [hok, ↓reduceIte] at hi' ha' ⊢
-          exact SpacesOk.writeFresh hi ha h hi' ha' hrm hg' hok rfl rfl (fun q => store_setStore _ _ _ _)
+          -- The commit's re-holes (P4a of the C4b.1 plan) only add holes to the commit without them.
+          have hP := SpacesOk.writeFresh hi ha h (hi.commitApplied hrm hg' hok true r.justified [] [])
+            (AnchorOk.commitPlain hi ha hrm hg' hok []) hrm hg' hok rfl rfl (fun q => store_setStore _ _ _ _)
+          have hwd := commit_rehole_wider w r (r.ids.filter fun i => !w.deleted.contains (r.entry.key.peer, i))
+            w.spacesOf (w.store r.entry.key.peer) (r.gone.getD []) r.ids plan.closed r.newest
+          exact hP.widerAt rfl rfl rfl rfl hwd.stored hwd.synced hwd.behind (by simp)
+            (fun x i h' => commit_rehole_holeIn _ _ _ _ _ _ _ x i h')
       · simp only [hg, ↓reduceIte] at hi' ha' ⊢
         cases hok : w.staleCloseOk r plan.closed
         · simp only [hok, Bool.false_eq_true, ↓reduceIte] at hi' ha' ⊢
@@ -2841,31 +3604,35 @@ theorem SpacesOk.commit {w : HistoryWorld} (hi : HInv w) (ha : AnchorOk w) (h : 
       · simp only [hg, ↓reduceIte] at hi' ha' ⊢
         exact h.congr rfl rfl
 
-/-- A dialog top's other spaces: every hole kept below the top; the new top's R2 below it in its spaces; the first
-anchor's hole from 1 in every space (a thread's above its mark). -/
-theorem dialogTopAll_other (s : HStore) (m : Nat → List Space) (cf : Bool) (top : Nat) {sp : Space}
+/-- A dialog top's other spaces: every hole kept below the top; the new top's R2 below it in its spaces; an anchor it
+gives, the hole from above the anchor it had (from 1 without one) in every space (a thread's above its mark). -/
+theorem dialogTopAll_other (s : HStore) (m : Nat → List Space) (cf ns : Bool) (top : Nat) {sp : Space}
     (hsp : sp ≠ Space.main) :
-    (∀ i, i < top → s.holeIn sp i → (s.dialogTopAll m cf top).holeIn sp i) ∧
-    (top ∉ s.stored → sp ∈ m top → ∀ i, s.anchor + 1 ≤ i → i ≤ top - 1 → (s.dialogTopAll m cf top).holeIn sp i) ∧
-    (s.synced = none → (s.dialogTopAll m cf top).synced = some top → ∀ i, 1 ≤ i → i ≤ top - 1 → i ≤ topId →
-      (sp ∈ tagSpaces ∨ ∃ th, sp = (some th, 0) ∧ s.markOf th < i) → (s.dialogTopAll m cf top).holeIn sp i) := by
+    (∀ i, i < top → s.holeIn sp i → (s.dialogTopAll m cf ns top).holeIn sp i) ∧
+    (top ∉ s.stored → sp ∈ m top → ∀ i, s.anchor + 1 ≤ i → i ≤ top - 1 → i ≤ topId →
+      (s.dialogTopAll m cf ns top).holeIn sp i) ∧
+    ((s.dialogTopAll m cf ns top).synced = some top → s.synced ≠ some top → ∀ i, s.anchor + 1 ≤ i → i ≤ top - 1 →
+      i ≤ topId → 1 ≤ i →
+      (sp ∈ tagSpaces ∨ (∃ th, sp = (some th, 0) ∧ s.markOf th < i) ∨ ∃ th, sp ∈ HStore.threadTagSpaces th) →
+      (s.dialogTopAll m cf ns top).holeIn sp i) := by
   unfold HStore.dialogTopAll
   dsimp only
-  generalize hA1 : (if s.stored.contains top = true then s else s.storeOutAll m top) = A1
+  generalize hA1 : (if s.stored.contains top = true then s else s.storeOutAllFresh m top) = A1
   have a1h : ∀ i, s.holeIn sp i → A1.holeIn sp i := fun i h => by
     rw [← hA1]; split
     · exact h
-    · unfold HStore.storeOutAll
-      exact (holeIn_addAllIn _ _ _ _ _ _).mpr (Or.inl ((holeIn_of_spaceHoles (s := s) hsp (by rfl) i).mpr h))
-  have a1r : top ∉ s.stored → sp ∈ m top → ∀ i, s.anchor + 1 ≤ i → i ≤ top - 1 → A1.holeIn sp i :=
-    fun hn hm i h1 h2 => by
+    · unfold HStore.storeOutAllFresh
+      exact holeIn_addFanAllIn_of _ _ _ ((holeIn_of_spaceHoles (s := s) hsp (by rfl) i).mpr h)
+  have a1r : top ∉ s.stored → sp ∈ m top → ∀ i, s.anchor + 1 ≤ i → i ≤ top - 1 → i ≤ topId → A1.holeIn sp i :=
+    fun hn hm i h1 h2 h3 => by
       rw [← hA1, if_neg (by simpa using hn)]
-      unfold HStore.storeOutAll
-      exact (holeIn_addAllIn _ _ _ _ _ _).mpr (Or.inr ⟨List.mem_filter.mpr ⟨hm, by simpa using hsp⟩, h1, h2⟩)
+      unfold HStore.storeOutAllFresh
+      exact (holeIn_addFanAllIn_b _ _ _ _ _ (by omega) h3).mpr
+        (Or.inr ⟨List.mem_filter.mpr ⟨hm, by simpa using hsp⟩, h1, h2⟩)
   have a1y : A1.synced = s.synced := by
     rw [← hA1]; split
     · rfl
-    · rw [(storeOutAll_mainEq _ _ _).synced]; rfl
+    · rw [(storeOutAllFresh_mainEq _ _ _).synced]; rfl
   have a1mk : A1.marks = s.marks := by rw [← hA1]; split <;> simp
   generalize hA2 : (A1.clearAboveIf (s.clearsAbove top) top).clearTagsAboveIf (s.clearsAbove top) top = A2
   have a2h : ∀ i, i < top → A1.holeIn sp i → A2.holeIn sp i := fun i hlt h => by
@@ -2909,44 +3676,40 @@ theorem dialogTopAll_other (s : HStore) (m : Nat → List Space) (cf : Bool) (to
       · simp [a2mk]
       · exact a2mk
     · exact a2mk
-  refine ⟨fun i hlt h => ?_, fun hn hm i h1 h2 => ?_, fun hsn hX i h1 h2 h3 hspc => ?_⟩
+  have a3a : A3.anchor = s.anchor := by simp only [HStore.anchor, a3y]
+  refine ⟨fun i hlt h => ?_, fun hn hm i h1 h2 h2' => ?_, fun hX hne i h1 h2 h3 hpos hspc => ?_⟩
   · have hA := a3h i (a2h i hlt (a1h i h))
     split
+    · exact (holeIn_of_spaceHoles hsp (by rfl) i).mpr
+        (holeIn_addOthersEvery_of _ _ _ ((holeIn_of_spaceHoles (s := A3) hsp (by rfl) i).mpr hA))
     · exact hA
-    · split
-      · exact hA
-      · exact (holeIn_of_spaceHoles hsp (by rfl) i).mpr
-          (holeIn_addOthersEvery_of _ _ _ ((holeIn_of_spaceHoles (s := A3) hsp (by rfl) i).mpr hA))
-  · have hA := a3h i (a2h i (by omega) (a1r hn hm i h1 h2))
+  · have hA := a3h i (a2h i (by omega) (a1r hn hm i h1 h2 h2'))
     split
+    · exact (holeIn_of_spaceHoles hsp (by rfl) i).mpr
+        (holeIn_addOthersEvery_of _ _ _ ((holeIn_of_spaceHoles (s := A3) hsp (by rfl) i).mpr hA))
     · exact hA
-    · split
-      · exact hA
-      · exact (holeIn_of_spaceHoles hsp (by rfl) i).mpr
-          (holeIn_addOthersEvery_of _ _ _ ((holeIn_of_spaceHoles (s := A3) hsp (by rfl) i).mpr hA))
   · revert hX
     split
-    · rename_i x heq
-      intro _
-      rw [a3y, hsn] at heq; cases heq
-    · split
-      · intro hX'; rw [a3y, hsn] at hX'; cases hX'
-      · intro _
-        refine (holeIn_of_spaceHoles hsp (by rfl) i).mpr (holeIn_addOthersEvery_cover _ ?_ h1 h2 h1 h3)
-        rcases hspc with h0 | ⟨th, rfl, hth⟩
-        · exact Or.inl h0
-        · refine Or.inr ⟨th, rfl, ?_⟩
-          unfold HStore.markOf at hth ⊢
-          rw [show ({ A3 with holes := A3.holes ++ uncovered A3.holes 1 (top - 1) } : HStore).marks = s.marks from a3mk]
-          exact hth
+    · intro _
+      refine (holeIn_of_spaceHoles hsp (by rfl) i).mpr
+        (holeIn_addOthersEvery_cover _ ?_ (by rw [a3a]; exact h1) h2 hpos h3)
+      rcases hspc with h0 | ⟨th, rfl, hth⟩ | h0
+      · exact Or.inl h0
+      · refine Or.inr (Or.inl ⟨th, rfl, ?_⟩)
+        unfold HStore.markOf at hth ⊢
+        rw [show ({ A3 with holes := A3.holes ++ uncovered A3.holes (A3.anchor + 1) (top - 1) } : HStore).marks = s.marks
+          from a3mk]
+        exact hth
+      · exact Or.inr (Or.inr h0)
+    · intro hX'; rw [a3y] at hX'; exact absurd hX' hne
 
 /-- A dialog top keeps P in every space, the marks and a confirming chat's holes. -/
 theorem SpacesOk.dialogTop {w w' : HistoryWorld} (hi : HInv w) (ha' : AnchorOk w') (hi' : HInv w')
-    (h : SpacesOk w) {peer : Nat} (hn : w.next (.dialogTop peer) = some w') : SpacesOk w' := by
+    (h : SpacesOk w) {peer : Nat} {ns : Bool} (hn : w.next (.dialogTop peer ns) = some w') : SpacesOk w' := by
   simp only [HistoryWorld.next, Option.bind_eq_some_iff, Option.map_eq_some_iff] at hn
   obtain ⟨c, hc, top, htop, rfl⟩ := hn
-  have hst : ∀ q, (w.writeStore peer ((w.store peer).dialogTopAll w.spacesOf c.reconciles top)).store q =
-      if q = peer then ((w.store peer).dialogTopAll w.spacesOf c.reconciles top).raised else w.store q :=
+  have hst : ∀ q, (w.writeStore peer ((w.store peer).dialogTopAll w.spacesOf c.reconciles ns top)).store q =
+      if q = peer then ((w.store peer).dialogTopAll w.spacesOf c.reconciles ns top).raised else w.store q :=
     fun q => store_setStore _ _ _ _
   refine SpacesOk.write h rfl hst (fun c' hc' _ => hc') (fun c' hc' hp => ?_)
   have hdc := chat_eq hi.nodup hc hc' hp
@@ -2954,10 +3717,9 @@ theorem SpacesOk.dialogTop {w w' : HistoryWorld} (hi : HInv w) (ha' : AnchorOk w
   have hcs := h c' hc'
   rw [hp] at hcs
   have hFr1 := post_r1 ha' hc' hp ((hst peer).trans (if_pos rfl))
-  have hme := dialogTopAll_mainEq (w.store peer) w.spacesOf c'.reconciles top
-  obtain ⟨hXs, hXu, hXb, _, _⟩ := dialogTopMain_facts (w.store peer) c'.reconciles top
-  obtain ⟨hXy1, hXy2⟩ := dialogTopMain_synced (w.store peer) c'.reconciles top
-  have hYs : ∀ j, j ∈ ((w.store peer).dialogTopAll w.spacesOf c'.reconciles top).stored ↔
+  have hme := dialogTopAll_mainEq (w.store peer) w.spacesOf c'.reconciles ns top
+  obtain ⟨hXs, hXu, hXb, _, _⟩ := dialogTopMain_facts (w.store peer) c'.reconciles ns top
+  have hYs : ∀ j, j ∈ ((w.store peer).dialogTopAll w.spacesOf c'.reconciles ns top).stored ↔
       j ∈ (w.store peer).stored ∨ j = top := fun j => by rw [hme.stored]; exact hXs j
   have htm : top ∈ c'.server := listMax_mem htop
   have hge : ∀ i ∈ c'.server, i ≤ top := listMax_ge htop
@@ -2966,7 +3728,7 @@ theorem SpacesOk.dialogTop {w w' : HistoryWorld} (hi : HInv w) (ha' : AnchorOk w
   refine ⟨POther.raisedOf hpos hFr1 ?_, MarkOk.step hcs.marks (by simp)
       (fun i _ h'' => by rw [raised_stored]; exact (hYs i).mpr (Or.inl h'')) (fun i h' => Or.inl h'), ?_⟩
   · intro sp hsp i hiS hspi hs hh
-    obtain ⟨o1, o2, o3⟩ := dialogTopAll_other (w.store peer) w.spacesOf c'.reconciles top hsp
+    obtain ⟨o1, o2, o3⟩ := dialogTopAll_other (w.store peer) w.spacesOf c'.reconciles ns top hsp
     have hit : i ≠ top := fun e => hs ((hYs i).mpr (Or.inr e))
     have hlt : i < top := Nat.lt_of_le_of_ne (hge i hiS) hit
     have hs0 : i ∉ (w.store peer).stored := fun h' => hs ((hYs i).mpr (Or.inl h'))
@@ -2978,39 +3740,36 @@ theorem SpacesOk.dialogTop {w w' : HistoryWorld} (hi : HInv w) (ha' : AnchorOk w
       · subst hj
         by_cases htS : j ∈ (w.store peer).stored
         · exact hp.1 _ htS hjs
-        · exact absurd (o2 htS hjs i (by have := hp.2.1; omega) (by omega)) hh
+        · exact absurd (o2 htS hjs i (by have := hp.2.1; omega) (by omega) (htopI i hiS)) hh
     · rw [hme.anchor]
-      cases hsy : (w.store peer).synced with
-      | some a =>
-        have := hp.2.1
-        simp only [HStore.anchor, hsy, Option.getD_some] at this
-        simp only [HStore.anchor, hXy1 a hsy, Option.getD_some]; exact this
-      | none =>
-        rcases hXy2 hsy with hn' | ⟨hy, _⟩
-        · simp only [HStore.anchor, hn', Option.getD_none]; exact hpos i hiS
-        · exfalso
-          apply hh
-          refine o3 hsy (by rw [hme.synced]; exact hy) i (hpos i hiS) (by omega) (htopI i hiS) ?_
-          rcases spacesShape w i sp hspi with h0 | h0 | ⟨th, rfl⟩
-          · exact absurd h0 hsp
-          · exact Or.inl h0
-          · exact Or.inr ⟨th, rfl, by have := hp.2.2; rw [markIn_thread] at this; exact this⟩
-    · rw [markIn_of_marks (dialogTopAll_marks _ _ _ _) sp]; exact hp.2.2
-  · intro hr hn sp hsp i hiS hspi hs hb
-    obtain ⟨o1, _, _⟩ := dialogTopAll_other (w.store peer) w.spacesOf c'.reconciles top hsp
+      rcases dialogTopMain_synced_cases (w.store peer) c'.reconciles ns top with hy | ⟨hy, hne⟩
+      · have := hp.2.1
+        simp only [HStore.anchor, hy] at this ⊢; exact this
+      · exfalso
+        apply hh
+        refine o3 (by rw [hme.synced]; exact hy) hne i (by have := hp.2.1; omega) (by omega) (htopI i hiS)
+          (hpos i hiS) ?_
+        rcases spacesShape w i sp hspi with h0 | h0 | ⟨th, rfl⟩ | ⟨th, hth⟩
+        · exact absurd h0 hsp
+        · exact Or.inl h0
+        · exact Or.inr (Or.inl ⟨th, rfl, by have := hp.2.2; rw [markIn_thread] at this; exact this⟩)
+        · exact Or.inr (Or.inr ⟨th, hth⟩)
+    · rw [markIn_of_marks (dialogTopAll_marks _ _ _ _ _) sp]; exact hp.2.2
+  · intro hn sp hsp i hiS hspi hs hb
+    obtain ⟨o1, _, _⟩ := dialogTopAll_other (w.store peer) w.spacesOf c'.reconciles ns top hsp
     rw [holeIn_raised]
     rw [raised_stored] at hs
     rw [raised_behind, hme.behind, hXb] at hb
     have hsn : (w.store peer).synced = none := by
       have h1 := raised_synced_none hn
       rw [hme.synced] at h1
-      cases hs0 : (w.store peer).synced with
-      | none => rfl
-      | some a => rw [hXy1 a hs0] at h1; cases h1
+      rcases dialogTopMain_synced_cases (w.store peer) c'.reconciles ns top with hy | ⟨hy, _⟩
+      · rw [hy] at h1; exact h1
+      · rw [hy] at h1; cases h1
     have hit : i ≠ top := fun e => hs ((hYs i).mpr (Or.inr e))
     have hlt : i < top := Nat.lt_of_le_of_ne (hge i hiS) hit
     have hs0 : i ∉ (w.store peer).stored := fun h' => hs ((hYs i).mpr (Or.inl h'))
-    exact o1 i hlt (hcs.conf hr hsn sp hsp i hiS hspi hs0 hb)
+    exact o1 i hlt (hcs.conf hsn sp hsp i hiS hspi hs0 hb)
 
 theorem SpacesOk.feed {w : HistoryWorld} (h : SpacesOk w) (x : History.Input Token) : SpacesOk (w.feed x) := by
   unfold HistoryWorld.feed; split
@@ -3042,7 +3801,7 @@ theorem SpacesOk.resetPast {w w' : HistoryWorld} (hi : HInv w) (ha' : AnchorOk w
     have hcov := accountResetPast_holeIn (spacesShape w) hcs.p hpos htopI top
     refine ⟨POther.raisedOf hpos hFr1 ?_, MarkOk.step hcs.marks (by simp [X])
         (fun i _ h'' => by rw [raised_stored]; exact (xs i).mpr (Or.inl h'')) (fun i h' => Or.inl h'),
-      fun _ hsn => ?_⟩
+      fun hsn => ?_⟩
     · intro sp hsp i hiS hspi hs hh
       have hs0 : i ∉ (w.store peer).stored := fun h' => hs ((xs i).mpr (Or.inl h'))
       have hit : i ≠ top := fun e => hs ((xs i).mpr (Or.inr e))
@@ -3094,12 +3853,23 @@ theorem SpacesOk.resetPastNoTop {w w' : HistoryWorld} (hi : HInv w) (ha' : Ancho
     refine ⟨POther.raisedOf hpos hFr1 (parts_of_cover fun sp hsp i hiS hspi hs =>
         hcov sp hsp i hiS hspi (by rw [xs] at hs; exact hs)),
       MarkOk.step hcs.marks (by simp [X]) (fun i _ h'' => by rw [raised_stored, xs]; exact h'') (fun i h' => Or.inl h'),
-      fun _ _ sp hsp i hiS hspi hs _ => by
+      fun _ sp hsp i hiS hspi hs _ => by
         rw [holeIn_raised]; exact hcov sp hsp i hiS hspi (by rw [raised_stored, xs] at hs; exact hs)⟩
   · cases hn
 
+/-- A forum's topics holed from 1 (H4) keep every hole. -/
+theorem holeIn_holeThreadsFromOne_of {s : HStore} {sp : Space} {i : Nat} (h : s.holeIn sp i) :
+    s.holeThreadsFromOne.holeIn sp i := by
+  unfold HStore.holeThreadsFromOne
+  generalize (((s.spaceHoles.map (·.1)).filter fun sp => sp.1.isSome && sp.2 == 0).filterMap (·.1)) = l
+  induction l generalizing s with
+  | nil => exact h
+  | cons x rest ih =>
+    simp only [List.foldl_cons]
+    exact ih (holeIn_addFanAllIn_of _ _ _ h)
+
 /-- A channel's account reset (`.channelReset`) keeps P in every space (`channelReset_parts`) and the marks (it keeps
-every stored id); a channel keeps no holes before an anchor for `ConfOk`, which is a confirming chat's. -/
+every stored id); without an anchor it holes every unstored server id it leaves not owed (`channelReset_conf`). -/
 theorem SpacesOk.channelReset {w w' : HistoryWorld} (hi : HInv w) (ha' : AnchorOk w') (hi' : HInv w')
     (h : SpacesOk w) {peer : Nat} {how : ChannelResetHow} (hn : w.next (.channelReset peer how) = some w') :
     SpacesOk w' := by
@@ -3110,7 +3880,7 @@ theorem SpacesOk.channelReset {w w' : HistoryWorld} (hi : HInv w) (ha' : AnchorO
     cases hn
     obtain ⟨hrc, hen⟩ : c.reconciles = false ∧ channelResetEnabled c.server (w.store peer) how = true := by
       simpa using hcond
-    let X := channelResetStoreAll w.spacesOf (w.store peer) how
+    let X := channelResetWrite w.spacesOf (w.store peer) how c.forum
     have hst : ∀ q, ({ w.writeStore peer X with gaps := w.gaps + 1 } : HistoryWorld).store q =
         if q = peer then X.raised else w.store q := fun q => store_setStore _ _ _ _
     refine SpacesOk.write h rfl hst (fun c' hc' _ => hc') (fun c' hc' hp => ?_)
@@ -3123,9 +3893,364 @@ theorem SpacesOk.channelReset {w w' : HistoryWorld} (hi : HInv w) (ha' : AnchorO
     have htopI : ∀ i ∈ c'.server, i ≤ topId := fun i h' => (ha'.chat _ hc').top i h'
     obtain ⟨xk, _, _, _⟩ := channelResetStoreAll_keeps w.spacesOf (w.store peer) how c'.server
       (channelReset_cond hen) (fun i h' => ⟨hpos i h', htopI i h'⟩)
-    refine ⟨POther.raisedOf hpos hFr1 (channelReset_parts (spacesShape w) hcs.p hpos htopI how),
-      MarkOk.step hcs.marks (by simp [X]) (fun i _ h'' => by rw [raised_stored]; exact xk i h'') (fun i h' => Or.inl h'),
-      fun hr _ => absurd hr (by rw [hrc]; decide)⟩
+    have hXmk : X.marks = (channelResetStoreAll w.spacesOf (w.store peer) how).marks := by
+      simp only [X, channelResetWrite]; split <;> simp
+    have hXh : ∀ sp i, (channelResetStoreAll w.spacesOf (w.store peer) how).holeIn sp i → X.holeIn sp i := by
+      intro sp i h'; simp only [X, channelResetWrite]; split
+      · exact holeIn_holeThreadsFromOne_of h'
+      · exact h'
+    refine ⟨POther.raisedOf hpos hFr1 (parts_of_more_holes (channelResetWrite_mainEq _ _ _ _) hXmk hXh
+        (channelReset_parts (spacesShape w) hcs.p hpos htopI how)),
+      MarkOk.step hcs.marks (by rw [raised_marks, hXmk]; simp) (fun i _ h'' => by
+        rw [raised_stored, (channelResetWrite_mainEq _ _ _ _).stored]; exact xk i h'') (fun i h' => Or.inl h'),
+      fun _ sp hsp i hiS hspi hs hb => by
+        rw [holeIn_raised]
+        exact hXh sp i (channelReset_conf (spacesShape w) hcs.p hpos htopI how (channelReset_cond hen) sp hsp i hiS hspi
+          (by rw [raised_stored, (channelResetWrite_mainEq _ _ _ _).stored] at hs; exact hs)
+          (by rw [raised_behind, (channelResetWrite_mainEq _ _ _ _).behind] at hb; exact hb))⟩
+  · cases hn
+
+/-- A read seeding a thread's tag space keeps what a chat's spaces prove: the store is the same but for how a space that
+was one hole over every id is written down. -/
+theorem ChatSpaces.seedIn {m : Nat → List Space} {c : HChat} {s : HStore} (h : ChatSpaces m c s) (sp : Space) :
+    ChatSpaces m c (s.seedIn sp) := by
+  have hme := seedIn_mainEq s sp
+  have hmk := seedIn_marks s sp
+  have hpv : ∀ sp', (s.seedIn sp).provenIn m sp' = s.provenIn m sp' := fun sp' => by
+    simp only [HStore.provenIn, HStore.newestIn, HStore.anchor, hme.stored, hme.synced, markIn_of_marks hmk sp']
+  refine ⟨fun sp' hsp' i hi hspi hs hh => by
+      rw [hpv]
+      exact h.p sp' hsp' i hi hspi (by rwa [hme.stored] at hs) (fun h' => hh ((holeIn_seedIn s sp sp' i).mpr h')),
+    MarkOk.step h.marks hmk (fun i _ h' => by rw [hme.stored]; exact h') (fun i h' => Or.inl h'),
+    ConfOk.step h.conf rfl (fun hn => by rwa [hme.synced] at hn) (fun i h' => h')
+      (fun i _ h' => by rwa [hme.stored] at h') (fun sp' _ i _ _ h' => (holeIn_seedIn s sp sp' i).mpr h')
+      (fun _ i _ h' => by rwa [hme.behind] at h')⟩
+
+/-! ### The clears (P3 of the C4a.2 plan) outside the main history -/
+
+/-- `clearTo`'s spaces: each written one but a custom tag's without `[1, top]`, looked up. -/
+theorem lookup_clearTo_spaceHoles (l : List (Space × List (Nat × Nat))) (top : Nat) (k : Space) :
+    (l.map (fun e => (e.1, if e.1.isCustom then e.2 else subtractRange e.2 1 top))).lookup k =
+      (l.lookup k).map (fun v => if k.isCustom then v else subtractRange v 1 top) := by
+  induction l with
+  | nil => rfl
+  | cons e rest ih =>
+    obtain ⟨a, b⟩ := e
+    simp only [List.map_cons, List.lookup]
+    by_cases h : k = a
+    · subst h; simp
+    · have : (k == a) = false := by simpa using h
+      simp [this, ih]
+
+theorem holeIn_deleteIds (s : HStore) (ids : List Nat) (sp : Space) (i : Nat) :
+    (s.deleteIds ids).holeIn sp i ↔ s.holeIn sp i := by
+  simp only [HStore.holeIn, HStore.holesIn, deleteIds_holes, deleteIds_spaceHoles]
+
+theorem holeIn_clearTo (s : HStore) (top : Nat) (sp : Space) {i : Nat} (hi : top < i) :
+    (s.clearTo top).holeIn sp i ↔ s.holeIn sp i := by
+  have h1 : ∀ sp', (((s.deleteIds s.stored).removeIn Space.main 1 top).removeTags 1 top).holeIn sp' i ↔ s.holeIn sp' i := by
+    intro sp'
+    rw [holeIn_removeTags, holeIn_removeIn, holeIn_deleteIds]
+    constructor
+    · intro h; exact h.1.1
+    · intro h; exact ⟨⟨h, fun h' => by omega⟩, fun h' => by omega⟩
+  by_cases hm : sp = Space.main
+  · subst hm
+    have : (s.clearTo top).holeIn Space.main i ↔
+        (((s.deleteIds s.stored).removeIn Space.main 1 top).removeTags 1 top).holeIn Space.main i := by
+      simp only [HStore.holeIn, HStore.holesIn, if_true]; rfl
+    rw [this]; exact h1 _
+  · have e1 : (s.clearTo top).holesIn sp =
+        (((((s.deleteIds s.stored).removeIn Space.main 1 top).removeTags 1 top).spaceHoles.lookup sp).map
+          (fun v => if sp.isCustom then v else subtractRange v 1 top)).getD [(1, topId)] := by
+      simp only [HStore.holesIn, hm, if_false, HStore.clearTo]
+      rw [lookup_clearTo_spaceHoles]
+    have e2 : (((s.deleteIds s.stored).removeIn Space.main 1 top).removeTags 1 top).holesIn sp =
+        ((((s.deleteIds s.stored).removeIn Space.main 1 top).removeTags 1 top).spaceHoles.lookup sp).getD [(1, topId)] := by
+      simp only [HStore.holesIn, hm, if_false]
+    rw [← h1 sp]
+    simp only [HStore.holeIn, e1, e2]
+    cases (((s.deleteIds s.stored).removeIn Space.main 1 top).removeTags 1 top).spaceHoles.lookup sp with
+    | none => rfl
+    | some l =>
+      simp only [Option.map_some, Option.getD_some]
+      by_cases hc : sp.isCustom
+      · simp only [hc, ite_true]
+      · simp only [hc, Bool.false_eq_true, ite_false]
+        rw [inHole_subtract]
+        constructor
+        · intro h; exact h.1
+        · intro h; exact ⟨h, fun h' => by omega⟩
+
+theorem holeIn_foldl_addFanAllIn_of (m : Nat → List Space) (lo hi : Nat) {sp : Space} {i : Nat} :
+    ∀ (l : List Nat) (t : HStore), t.holeIn sp i → (l.foldl (fun t j => t.addFanAllIn (m j) lo hi) t).holeIn sp i
+  | [], _, h => h
+  | x :: xs, t, h => holeIn_foldl_addFanAllIn_of m lo hi xs _ (holeIn_addFanAllIn_of _ _ _ h)
+
+theorem holeIn_clearIn_of (s : HStore) (m : Nat → List Space) (th : Option Nat) {sp : Space} {i : Nat}
+    (h : s.holeIn sp i) : (s.clearIn m th).holeIn sp i := by
+  cases th with
+  | none =>
+    simp only [HStore.clearIn]
+    rw [clearChat_eq, holeIn_deleteIds]
+    apply holeIn_addOthersEvery_of
+    rw [holeIn_addIn]; exact Or.inl h
+  | some t =>
+    simp only [HStore.clearIn]
+    rcases clearThread_cases s m t with ⟨_, he⟩ | ⟨lo, hi, -, -, he⟩
+    · rw [he]; exact h
+    · rw [he, holeIn_deleteIds]; exact holeIn_foldl_addFanAllIn_of m lo hi _ _ h
+
+theorem lookup_filter_self_nat : ∀ (l : List (Nat × Nat)) (a : Nat), (l.filter (·.1 != a)).lookup a = none
+  | [], _ => rfl
+  | (k, v) :: rest, a => by
+    by_cases hk : k = a
+    · subst hk; simp [List.filter, lookup_filter_self_nat rest k]
+    · have h1 : (k != a) = true := by simpa using hk
+      have h2 : (a == k) = false := by simpa using Ne.symm hk
+      simp [List.filter, h1, List.lookup, h2, lookup_filter_self_nat rest a]
+
+theorem clearIn_markOf (s : HStore) (m : Nat → List Space) (th : Option Nat) (t : Nat) :
+    (s.clearIn m th).markOf t = 0 ∨ (s.clearIn m th).markOf t = s.markOf t := by
+  cases th with
+  | none => left; simp [HStore.clearIn, HStore.markOf, clearChat_marks]
+  | some x =>
+    simp only [HStore.clearIn, HStore.markOf, clearThread_marks]
+    by_cases h : t = x
+    · left; subst h; simp [lookup_filter_self_nat]
+    · right; rw [lookup_filter_ne_nat _ h]
+
+theorem clearIn_markIn_le (s : HStore) (m : Nat → List Space) (th : Option Nat) (sp : Space) :
+    (s.clearIn m th).markIn sp ≤ s.markIn sp := by
+  rcases sp with ⟨_ | t, _ | k⟩
+  · exact Nat.le_refl _
+  · exact Nat.le_refl _
+  · show (s.clearIn m th).markOf t ≤ s.markOf t
+    rcases clearIn_markOf s m th t with h | h <;> omega
+  · exact Nat.le_refl _
+
+
+/-- The interactive clear's store keeps its chat's facts outside the main history: every server id lies above the top,
+where its holes are as they were, and what the store proves is the anchor or the top. -/
+theorem ChatSpaces.clearTo {m : Nat → List Space} {c : HChat} {s : HStore} (h : ChatSpaces m c s) {top : Nat}
+    (hpos : ∀ i ∈ c.server, 0 < i) (hsrv : ∀ i ∈ c.server, top < i) (hst : ∀ j ∈ s.stored, j ≤ top)
+    (hr1 : ∀ i ∈ c.server, i ≤ (s.clearTo top).raised.anchor →
+      i ∈ (s.clearTo top).raised.stored ∨ (s.clearTo top).raised.hole i) :
+    ChatSpaces m c (s.clearTo top).raised := by
+  refine ⟨POther.raisedOf hpos hr1 (fun sp hsp i hiS hspi _ hh => ?_), fun th => Or.inl ?_, fun hn => ?_⟩
+  · have hhs : ¬ s.holeIn sp i := fun h' => hh ((holeIn_clearTo s top sp (hsrv i hiS)).mpr h')
+    have hs0 : i ∉ s.stored := fun h' => absurd (hst i h') (Nat.not_le.mpr (hsrv i hiS))
+    have hp := (provenIn_lt_iff (hpos i hiS)).mp (h.p sp hsp i hiS hspi hs0 hhs)
+    refine ⟨fun j hj _ => by rw [clearTo_stored] at hj; exact absurd hj List.not_mem_nil, ?_, ?_⟩
+    · rw [clearTo_anchor]; exact Nat.max_lt.mpr ⟨hp.2.1, hsrv i hiS⟩
+    · have : (s.clearTo top).markIn sp = 0 := by
+        unfold HStore.markIn; split
+        · simp [HStore.markOf, clearTo_marks]
+        · rfl
+      rw [this]; exact hpos i hiS
+  · simp [HStore.markOf, raised_marks, clearTo_marks]
+  · have := raised_synced_none hn; rw [clearTo_synced] at this; cases this
+
+/-- A claim-less clear's store keeps its chat's facts outside the main history: it deletes only ids the server does not
+have, its holes only grow, and what it proves only drops. -/
+theorem ChatSpaces.clearIn {m : Nat → List Space} {c : HChat} {s : HStore} (h : ChatSpaces m c s) {th : Option Nat}
+    (hpos : ∀ i ∈ c.server, 0 < i)
+    (hoff : ∀ i, i ∈ (match th with | none => s.stored | some t => s.threadIds m t) → i ∉ c.server)
+    (hr1 : ∀ i ∈ c.server, i ≤ (s.clearIn m th).raised.anchor →
+      i ∈ (s.clearIn m th).raised.stored ∨ (s.clearIn m th).raised.hole i) :
+    ChatSpaces m c (s.clearIn m th).raised := by
+  have hkeep : ∀ i ∈ c.server, i ∉ (s.clearIn m th).stored → i ∉ s.stored := fun i hi hs hs' =>
+    hs ((mem_clearIn_stored s m th i).mpr ⟨hs', fun hd => hoff i hd hi⟩)
+  have hy := clearIn_synced s m th
+  have hanc : (s.clearIn m th).anchor = s.anchor := by simp [HStore.anchor, hy]
+  refine ⟨POther.raisedOf hpos hr1 (fun sp hsp i hiS hspi hs hh => ?_), ?_, ?_⟩
+  · have hhs : ¬ s.holeIn sp i := fun h' => hh (holeIn_clearIn_of s m th h')
+    have hp := (provenIn_lt_iff (hpos i hiS)).mp (h.p sp hsp i hiS hspi (hkeep i hiS hs) hhs)
+    refine ⟨fun j hj hjs => hp.1 j ((mem_clearIn_stored s m th j).mp hj).1 hjs, by rw [hanc]; exact hp.2.1,
+      Nat.lt_of_le_of_lt (clearIn_markIn_le s m th sp) hp.2.2⟩
+  · intro t
+    have he : (s.clearIn m th).raised.markOf t = (s.clearIn m th).markOf t := by simp [HStore.markOf, raised_marks]
+    rw [he]
+    rcases clearIn_markOf s m th t with h0 | h0
+    · exact Or.inl h0
+    · rw [h0]
+      rcases h.marks t with h1 | h1 | h1
+      · exact Or.inl h1
+      · by_cases hsv : s.markOf t ∈ c.server
+        · exact Or.inr (Or.inl (by rw [raised_stored]; exact (mem_clearIn_stored s m th _).mpr ⟨h1, fun hd => hoff _ hd hsv⟩))
+        · exact Or.inr (Or.inr hsv)
+      · exact Or.inr (Or.inr h1)
+  · exact ConfOk.step h.conf rfl (fun hn => by have := raised_synced_none hn; rw [hy] at this; exact this)
+      (fun i hi => hi) (fun i hi hs => hkeep i hi (by rwa [raised_stored] at hs))
+      (fun sp _ i _ _ h' => (holeIn_raised _ _ _).mpr (holeIn_clearIn_of s m th h'))
+      (fun _ i _ h' => by rw [raised_behind, clearIn_behind] at h'; exact h')
+
+theorem SpacesOk.clearedTo {w w' : HistoryWorld} (hi : HInv w) (ha' : AnchorOk w') (h : SpacesOk w) {peer top : Nat}
+    (hn : w.next (.clearedTo peer top) = some w') : SpacesOk w' := by
+  simp only [HistoryWorld.next] at hn
+  split at hn
+  · rename_i hcond; cases hn
+    have hf := clearedToOk_facts hcond
+    have hst : ∀ q, (w.writeStore peer ((w.store peer).clearTo top)).store q =
+        if q = peer then ((w.store peer).clearTo top).raised else w.store q := fun q => store_setStore _ _ _ _
+    refine SpacesOk.write h rfl hst (fun c' hc' _ => hc') (fun c' hc' hp => ?_)
+    have hcs := h c' hc'
+    rw [hp] at hcs
+    have hcsv := serverIds_of_mem hi.nodup hc'
+    rw [hp] at hcsv
+    exact hcs.clearTo (fun i h' => hi.pos c' hc' i h') (fun i h' => (hf.server i (by rw [hcsv]; exact h')).1) hf.stored
+      (post_r1 ha' hc' hp ((hst peer).trans (if_pos rfl)))
+  · cases hn
+
+theorem SpacesOk.clear {w w' : HistoryWorld} (hi : HInv w) (ha' : AnchorOk w') (h : SpacesOk w) {peer : Nat}
+    {th : Option Nat} (hn : w.next (.clear peer th) = some w') : SpacesOk w' := by
+  simp only [HistoryWorld.next] at hn
+  split at hn
+  · rename_i hcond; cases hn
+    have hf := clearOk_facts hcond
+    have hst : ∀ q, (w.writeStore peer ((w.store peer).clearIn w.spacesOf th)).store q =
+        if q = peer then ((w.store peer).clearIn w.spacesOf th).raised else w.store q := fun q => store_setStore _ _ _ _
+    refine SpacesOk.write h rfl hst (fun c' hc' _ => hc') (fun c' hc' hp => ?_)
+    have hcs := h c' hc'
+    rw [hp] at hcs
+    have hcsv := serverIds_of_mem hi.nodup hc'
+    rw [hp] at hcsv
+    exact hcs.clearIn (fun i h' => hi.pos c' hc' i h')
+      (fun i hd hs => hf.off i (by rw [clearIds_eq]; exact hd) (by rw [hcsv]; exact hs))
+      (post_r1 ha' hc' hp ((hst peer).trans (if_pos rfl)))
+  · cases hn
+
+/-- A message lying in a space of thread `t` lies in `t`'s own space. -/
+theorem own_of_mem_spaces (e : MsgSpaces) {t x : Nat} (h : ((some t, x) : Space) ∈ e.spaces) :
+    ((some t, 0) : Space) ∈ e.spaces := by
+  simp only [MsgSpaces.spaces, List.mem_cons, List.mem_append, List.mem_flatMap, List.mem_map] at h ⊢
+  rcases h with h | h | h
+  · simp [Space.main] at h
+  · obtain ⟨th, hth, h⟩ := h
+    rcases h with h | ⟨b, _, hb⟩
+    · simp only [Prod.mk.injEq, Option.some.injEq] at h
+      exact Or.inr (Or.inl ⟨th, hth, Or.inl (by rw [h.1])⟩)
+    · simp only [Prod.mk.injEq, Option.some.injEq] at hb
+      exact Or.inr (Or.inl ⟨th, hth, Or.inl (by rw [hb.1])⟩)
+  · obtain ⟨b, _, hb⟩ := h
+    simp at hb
+
+/-- A space a history's start clears, holding message `i`, is the start's: `i` lies in the topic, or it is the chat's. -/
+theorem inStartSpace_of_mem (w : HistoryWorld) {s : HStore} {th : Option Nat} {sp : Space} {i : Nat}
+    (hsps : sp ∈ s.startSpaces th) (hspi : sp ∈ w.spacesOf i) : w.inStartSpace i th = true := by
+  cases th with
+  | none => rfl
+  | some t =>
+    simp only [HStore.startSpaces, HStore.threadSpaces, HStore.threadTagSpaces, List.mem_cons, List.mem_map] at hsps
+    simp only [HistoryWorld.inStartSpace, List.contains_eq_mem, decide_eq_true_eq]
+    have : ∃ x, sp = ((some t, x) : Space) := by
+      rcases hsps with h | ⟨b, _, h⟩
+      · exact ⟨0, h⟩
+      · exact ⟨b, h.symm⟩
+    obtain ⟨x, rfl⟩ := this
+    exact own_of_mem_spaces _ hspi
+
+theorem SpacesOk.historyStart {w w' : HistoryWorld} (hi : HInv w) (ha' : AnchorOk w') (h : SpacesOk w) {peer : Nat}
+    {th : Option Nat} {id : Nat} (hn : w.next (.historyStart peer th id) = some w') : SpacesOk w' := by
+  simp only [HistoryWorld.next] at hn
+  split at hn
+  · rename_i hcond; cases hn
+    have hf := historyStartOk_facts hcond
+    have hst : ∀ q, (w.writeStore peer ((w.store peer).startAt ((w.store peer).startSpaces th) id)).store q =
+        if q = peer then ((w.store peer).startAt ((w.store peer).startSpaces th) id).raised else w.store q :=
+      fun q => store_setStore _ _ _ _
+    refine SpacesOk.write h rfl hst (fun c' hc' _ => hc') (fun c' hc' hp => ?_)
+    have hcs := h c' hc'
+    rw [hp] at hcs
+    have hcsv := serverIds_of_mem hi.nodup hc'
+    rw [hp] at hcsv
+    have hsame : ∀ sp i, i ∈ c'.server → sp ∈ w.spacesOf i → (w.store peer).holeIn sp i →
+        ((w.store peer).startAt ((w.store peer).startSpaces th) id).holeIn sp i := by
+      intro sp i hiS hspi hh
+      unfold HStore.startAt
+      rw [holeIn_removeFanAllIn]
+      refine ⟨hh, fun ⟨hsps, _, _, h2⟩ => ?_⟩
+      have := hf.law i (by rw [hcsv]; exact hiS) (inStartSpace_of_mem w hsps hspi)
+      omega
+    refine ⟨POther.raisedOf (fun i h' => hi.pos c' hc' i h') (post_r1 ha' hc' hp ((hst peer).trans (if_pos rfl)))
+      (fun sp hsp i hiS hspi hs hh => ?_),
+      MarkOk.step hcs.marks (by rw [raised_marks, startAt_marks])
+        (fun i _ h' => by rw [raised_stored, startAt_stored]; exact h') (fun i h' => Or.inl h'), ?_⟩
+    · have hs0 : i ∉ (w.store peer).stored := by rwa [startAt_stored] at hs
+      have hhs : ¬ (w.store peer).holeIn sp i := fun h' => hh (hsame sp i hiS hspi h')
+      have hp' := (provenIn_lt_iff (hi.pos c' hc' i hiS)).mp (hcs.p sp hsp i hiS hspi hs0 hhs)
+      refine ⟨fun j hj hjs => hp'.1 j (by rwa [startAt_stored] at hj) hjs, ?_, ?_⟩
+      · simp only [HStore.anchor, startAt_synced]; exact hp'.2.1
+      · rw [markIn_of_marks (s := w.store peer) (startAt_marks _ _ _) sp]; exact hp'.2.2
+    · intro hn sp hsp i hiS hspi hs hb
+      rw [holeIn_raised]
+      have hn0 : (w.store peer).synced = none := by
+        have := raised_synced_none hn; rwa [startAt_synced] at this
+      exact hsame sp i hiS hspi (hcs.conf hn0 sp hsp i hiS hspi (by rwa [raised_stored, startAt_stored] at hs)
+        (by rwa [raised_behind, startAt_behind] at hb))
+  · cases hn
+
+/-- A sent message taking its id in place (P2 of the C4a.2 plan): stored with no hole of its own. The chat owes nothing
+and has an anchor or confirms, so every server id it lacks lies under a hole of each of its other spaces: with an anchor,
+every server id above it is stored (`ChatOk.above`), and P puts one at or below it, which every space proves, under the
+space's holes; without one, `ConfOk` does. The new id is stored, so P's premises never hold. -/
+theorem SpacesOk.sentInPlace {w w' : HistoryWorld} (hi : HInv w) (ha : AnchorOk w) (ha' : AnchorOk w')
+    (hi' : HInv w') (h : SpacesOk w) {peer : Nat} (hn : w.next (.sentInPlace peer) = some w') : SpacesOk w' := by
+  simp only [HistoryWorld.next, Option.bind_eq_some_iff] at hn
+  obtain ⟨c, hc, hn⟩ := hn
+  split at hn
+  · rename_i hcond
+    cases hn
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at hcond
+    obtain ⟨⟨_, hbe⟩, hrec⟩ := hcond
+    have hbe' : (w.store peer).behind = [] := by simpa using hbe
+    refine SpacesOk.write h rfl (fun q => store_setStore _ _ _ _)
+      (fun c' hc' hp => (mem_mapPeer (g := fun d => { d with server := c.server ++ [w.nextId] }) (fun d => rfl)
+        hc').1 hp) (fun c' hc' hp => ?_)
+    obtain ⟨d, hd, hdp, rfl⟩ := (mem_mapPeer (g := fun d => { d with server := c.server ++ [w.nextId] })
+      (fun d => rfl) hc').2 hp
+    have hdc := chat_eq hi.nodup hc hd hdp
+    subst hdc
+    have hcs := h d hd
+    rw [hdp] at hcs
+    have hok := ha.chat d hd
+    rw [hdp] at hok
+    have hXs : ∀ j, j ∈ ((w.store peer).storeSentInPlace w.nextId).stored ↔
+        j ∈ (w.store peer).stored ∨ j = w.nextId := fun j => by simp [HStore.storeSentInPlace]
+    have hFr1 := post_r1 ha' hc' hp (store_setStore_same _ _ _)
+    have hcov : ∀ sp, sp ≠ Space.main → ∀ i ∈ d.server ++ [w.nextId], sp ∈ w.spacesOf i →
+        i ∉ ((w.store peer).storeSentInPlace w.nextId).stored →
+        ((w.store peer).storeSentInPlace w.nextId).holeIn sp i := by
+      intro sp hsp i hiS hspi hs
+      have hs0 : i ∉ (w.store peer).stored := fun h' => hs ((hXs i).mpr (Or.inl h'))
+      rcases List.mem_append.mp hiS with hiS | hiS
+      · show (w.store peer).holeIn sp i
+        cases hsy : (w.store peer).synced with
+        | none =>
+          have hr : d.reconciles = true := by rw [hsy] at hrec; simpa using hrec
+          exact hcs.conf hsy sp hsp i hiS hspi hs0 (by rw [hbe']; simp)
+        | some a =>
+          refine Classical.byContradiction fun hh => ?_
+          have hlt := hcs.p sp hsp i hiS hspi hs0 hh
+          have hle : i ≤ a := Nat.le_of_not_lt fun hgt => by
+            rcases hok.above a hsy i hiS hgt with h' | h'
+            · exact hs0 h'
+            · rw [hbe'] at h'; cases h'
+          have hA : (w.store peer).anchor = a := by simp [HStore.anchor, hsy]
+          have h1 : (w.store peer).anchor ≤ (w.store peer).provenIn w.spacesOf sp := by
+            unfold HStore.provenIn; exact Nat.le_trans (Nat.le_max_right _ _) (Nat.le_max_left _ _)
+          omega
+      · exact absurd ((hXs i).mpr (Or.inr (List.mem_singleton.mp hiS))) hs
+    refine ⟨POther.raisedOf (fun i h' => hi'.pos _ hc' i h') hFr1 (parts_of_cover hcov),
+      MarkOk.step hcs.marks (by simp [HStore.storeSentInPlace])
+        (fun i _ h'' => by rw [raised_stored]; exact (hXs i).mpr (Or.inl h'')) (fun i h' => ?_),
+      fun _ sp hsp i hiS hspi hs _ => ?_⟩
+    · rcases List.mem_append.mp h' with h' | h'
+      · exact Or.inl h'
+      · rw [List.mem_singleton.mp h']; exact Or.inr fun th => markOf_lt hi.nextPos (ha.marks peer) th
+    · rw [holeIn_raised]
+      rw [raised_stored] at hs
+      exact hcov sp hsp i hiS hspi hs
   · cases hn
 
 /-- Every step keeps P in every space, its marks and a confirming chat's holes, given the main history's invariants
@@ -3157,14 +4282,14 @@ theorem SpacesOk.next {w w' : HistoryWorld} (hi : HInv w) (ha : AnchorOk w) (hi'
   | answer i =>
     simp only [HistoryWorld.next, Option.map_eq_some_iff] at hn
     obtain ⟨_, _, rfl⟩ := hn; exact h.congr rfl rfl
-  | fail i =>
+  | fail i | refuse i =>
     simp only [HistoryWorld.next, Option.map_eq_some_iff] at hn
     obtain ⟨_, _, rfl⟩ := hn; exact h.congr rfl rfl
   | confirmAnswer i =>
     simp only [HistoryWorld.next, Option.map_eq_some_iff] at hn
     obtain ⟨⟨token, content, peer, batch⟩, _, rfl⟩ := hn
     split <;> exact h.congr rfl rfl
-  | confirmFail i =>
+  | confirmFail i | refuseConfirm i =>
     simp only [HistoryWorld.next, Option.map_eq_some_iff] at hn
     obtain ⟨_, _, rfl⟩ := hn; exact h.congr rfl rfl
   | deliver i =>
@@ -3189,7 +4314,7 @@ theorem SpacesOk.next {w w' : HistoryWorld} (hi : HInv w) (ha : AnchorOk w) (hi'
   | unwant =>
     simp only [HistoryWorld.next, Option.map_eq_some_iff] at hn
     obtain ⟨_, _, rfl⟩ := hn; exact h.feed _
-  | validate peer =>
+  | validate peer sp =>
     simp only [HistoryWorld.next] at hn
     split at hn
     · simp only [Option.bind_eq_some_iff] at hn
@@ -3220,8 +4345,24 @@ theorem SpacesOk.next {w w' : HistoryWorld} (hi : HInv w) (ha : AnchorOk w) (hi'
   | resetPastNoTop peer => exact SpacesOk.resetPastNoTop hi ha' hi' h hn
   | resetPast peer top => exact SpacesOk.resetPast hi ha' hi' h hn
   | channelReset peer how => exact SpacesOk.channelReset hi ha' hi' h hn
-  | dialogTop peer => exact SpacesOk.dialogTop hi ha' hi' h hn
+  | dialogTop peer ns => exact SpacesOk.dialogTop hi ha' hi' h hn
+  | seed peer sp =>
+    simp only [HistoryWorld.next] at hn
+    split at hn
+    · cases hn
+    · cases hn
+      have hst : ∀ q, (w.setStore peer ((w.store peer).seedIn sp)).store q =
+          if q = peer then (w.store peer).seedIn sp else w.store q := fun q => store_setStore _ _ _ _
+      refine SpacesOk.write h rfl hst (fun c' hc' _ => hc') (fun c' hc' hp => ?_)
+      have hcs := h c' hc'
+      rw [hp] at hcs
+      exact hcs.seedIn sp
   | deliverOwed peer more => exact SpacesOk.deliverOwed hi ha ha' hi' h hn
+  | retag peer id e => exact SpacesOk.retag hi ha' h hn
+  | clearedTo peer top => exact SpacesOk.clearedTo hi ha' h hn
+  | clear peer th => exact SpacesOk.clear hi ha' h hn
+  | historyStart peer th id => exact SpacesOk.historyStart hi ha' h hn
+  | sentInPlace peer => exact SpacesOk.sentInPlace hi ha ha' hi' h hn
   | link peer sp id =>
     simp only [HistoryWorld.next] at hn
     split at hn

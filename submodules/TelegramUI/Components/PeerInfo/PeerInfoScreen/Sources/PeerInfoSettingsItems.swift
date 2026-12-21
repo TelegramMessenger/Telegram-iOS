@@ -337,6 +337,9 @@ func settingsItems(data: PeerInfoScreenData?, context: AccountContext, presentat
     }
     if let starsState = data.starsState {
         if !isPremiumDisabled || starsState.balance > StarsAmount.zero {
+            items[.payment]!.append(PeerInfoScreenDisclosureItem(id: 106, label: .text(""), additionalBadgeLabel: presentationData.strings.Settings_New, text: presentationData.strings.Settings_GiftMarket, icon: PresentationResourcesSettings.giftMarket, action: {
+                interaction.openSettings(.giftMarket)
+            }))
             items[.payment]!.append(PeerInfoScreenDisclosureItem(id: 105, label: .text(""), text: presentationData.strings.Settings_SendGift, icon: PresentationResourcesSettings.premiumGift, action: {
                 interaction.openSettings(.premiumGift)
             }))

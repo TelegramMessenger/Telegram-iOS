@@ -86,7 +86,7 @@ public extension MediaEditorScreenImpl {
         if cover, case let .file(file) = storyItem.media {
             videoPlaybackPosition = 0.0
             for attribute in file.attributes {
-                if case let .Video(_, _, _, _, coverTime, _) = attribute {
+                if case let .Video(_, _, _, _, coverTime, _, _) = attribute {
                     videoPlaybackPosition = coverTime
                     break
                 }
@@ -260,8 +260,8 @@ public extension MediaEditorScreenImpl {
                             if case let .file(file) = storyItem.media {
                                 var updatedAttributes: [TelegramMediaFileAttribute] = []
                                 for attribute in file.attributes {
-                                    if case let .Video(duration, size, flags, preloadSize, _, videoCodec) = attribute {
-                                        updatedAttributes.append(.Video(duration: duration, size: size, flags: flags, preloadSize: preloadSize, coverTime: min(duration, updatedCoverTimestamp), videoCodec: videoCodec))
+                                    if case let .Video(duration, size, flags, preloadSize, _, videoCodec, displayMetadata) = attribute {
+                                        updatedAttributes.append(.Video(duration: duration, size: size, flags: flags, preloadSize: preloadSize, coverTime: min(duration, updatedCoverTimestamp), videoCodec: videoCodec, displayMetadata: displayMetadata))
                                     } else {
                                         updatedAttributes.append(attribute)
                                     }

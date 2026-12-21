@@ -35,13 +35,13 @@ final class DifferentialCorpusLoadTests: XCTestCase {
         /// The exact `provenance.targetRuntime` every scenario in the family carries. It is NOT
         /// uniform across the corpus and that is a fact worth pinning rather than papering over
         /// with a prefix match: the 54 IME / autocorrection / inline-prediction scenarios say
-        /// `iOS 26.5 (23F73)`, while all 14 inline-formatting scenarios say `iOS 26.5 (23F73), K3`
-        /// — they were captured later, on the K3 simulator. Task 9d's baseline document records the
+        /// `iOS 26.5 (23F73)`, while all 14 inline-formatting scenarios say `iOS 26.5 (23F73), Simulator C`
+        /// — they were captured later, on the Simulator C. Task 9d's baseline document records the
         /// pinned `(device, OS)` pair, and this is the only place the corpus itself names a device.
         let targetRuntime: String
     }
 
-    /// Measured 2026-08-23 against `/Users/isaac/Documents/InputDec/TestFixtures/TextInputScenarios/`,
+    /// Measured 2026-08-23 against `InputDec/TestFixtures/TextInputScenarios/`,
     /// which is also where these four files were vendored from byte-for-byte.
     private static let expected: [Family] = [
         Family(fileName: "ime-ios26.5-v1", family: .IME,
@@ -49,7 +49,7 @@ final class DifferentialCorpusLoadTests: XCTestCase {
         Family(fileName: "autocorrection-ios26.5-v1", family: .autocorrection,
                scenarios: 21, transactions: 177, targetRuntime: "iOS 26.5 (23F73)"),
         Family(fileName: "inline-formatting-ios26.5-v1", family: .inlineFormatting,
-               scenarios: 14, transactions: 98, targetRuntime: "iOS 26.5 (23F73), K3"),
+               scenarios: 14, transactions: 98, targetRuntime: "iOS 26.5 (23F73), Simulator C"),
         Family(fileName: "inline-prediction-ios26.5-v1", family: .inlinePrediction,
                scenarios: 9, transactions: 81, targetRuntime: "iOS 26.5 (23F73)"),
     ]

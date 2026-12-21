@@ -617,6 +617,9 @@ enum ResetWriteForm {
     case firstLaunch
     /// What the account reset writes whatever the store held: the stored pts and the page's channels' pts.
     case accountReset
+    /// The account reset over a store the model was handed (`accountResetWriteOver`): the stored pts, and for each listed
+    /// chat its chat-list top, its holes to it and every id it stores, for each listed channel its pts and invalidated pts.
+    case accountResetOverStore
 }
 
 extension ServerModelCanonical {
@@ -659,6 +662,41 @@ extension ServerModelCanonical {
         return within.rangeView.map { "\($0.lowerBound)-\($0.upperBound - 1)" }.joined(separator: ",")
     }
 
+    /// `ids` within `1 ... n` as `ResetWrite.lean`'s `idRuns` prints them: runs `a-b` (`a` alone), comma-separated.
+    static func idRuns(_ ids: IndexSet, n: Int32) -> String {
+        guard n >= 1 else {
+            return ""
+        }
+        let within = ids.intersection(IndexSet(integersIn: 1 ... Int(n)))
+        return within.rangeView.map { $0.count == 1 ? "\($0.lowerBound)" : "\($0.lowerBound)-\($0.upperBound - 1)" }.joined(separator: ",")
+    }
+
+    /// The finer store's `history` lines (`RChat.historyLine`, phase C4b.3a) read from Postbox: for each of `chats`, its
+    /// stored ids, its history anchor and the ids its main history's holes cover, over `1 ... n`. Reading a chat's holes
+    /// seeds a chat never touched with a hole over its whole history, as the model's default history is. Without `full`,
+    /// the holes only (the account reset's form).
+    static func historyLines(transaction: Transaction, chats: [TruthPeer], n: Int32, full: Bool) -> [String] {
+        let namespace = Namespaces.Message.Cloud
+        return chats.map { chat -> String in
+            let peerId = chat.peerId
+            var stored = IndexSet()
+            for id in transaction.messageIdsInRange(peerId: peerId, namespace: namespace, range: 1 ... n, limit: Int(n)) {
+                stored.insert(Int(id.id))
+            }
+            let anchor: String
+            if case let .id(id)? = transaction.getMessageHistoryAnchor(peerId: peerId, namespace: namespace) {
+                anchor = "\(id)"
+            } else {
+                anchor = "-"
+            }
+            let holes = transaction.getHoles(peerId: peerId, namespace: namespace)
+            if !full {
+                return "history \(ServerModelCanonical.peerName(peerId)) main=\(idRuns(holes, n: n))"
+            }
+            return "history \(ServerModelCanonical.peerName(peerId)) stored=\(idRuns(stored, n: n)) anchor=\(anchor) main=\(idRuns(holes, n: n))"
+        }
+    }
+
     /// The store read back as the model prints the reset's write (`firstLaunchWrite`, `accountResetWrite`), one fact
     /// per line, compared as sets. `chats` are the world's (the first launch's form lists every message stored in them).
     /// The page's chats are the ones the root list includes: each one's `top` (its chat-list index's message and what is
@@ -681,7 +719,7 @@ extension ServerModelCanonical {
                     lines.append("channel \(ServerModelCanonical.peerName(chat.peerId)) \(channelState.pts) \(ServerModelCanonical.optional(channelState.invalidatedPts))")
                 }
             }
-        case .accountReset:
+        case .accountReset, .accountResetOverStore:
             lines.append("pts \(ServerModelCanonical.optional(state?.pts))")
         }
         for peerId in transaction.chatListGetAllPeerIds() {
@@ -695,9 +733,22 @@ extension ServerModelCanonical {
                 lines.append("channel \(name) \(channelState.pts)")
             }
             if let top = transaction.getPeerChatListIndex(peerId)?.1.messageIndex.id.id {
+                if form == .accountResetOverStore, let channelState = transaction.getPeerChatState(peerId) as? ChannelState {
+                    lines.append("channel \(name) \(channelState.pts) \(ServerModelCanonical.optional(channelState.invalidatedPts))")
+                }
                 let stored = transaction.getMessage(MessageId(peerId: peerId, namespace: Namespaces.Message.Cloud, id: top)).flatMap(ServerModelCanonical.storedMessage) ?? "-"
                 lines.append("top \(name) \(top) \(stored)")
                 lines.append("hole \(name) \(ServerModelCanonical.holesUpTo(transaction.getHoles(peerId: peerId, namespace: Namespaces.Message.Cloud), top: top))")
+                if form == .accountResetOverStore {
+                    var ids: [Int32] = []
+                    transaction.withAllMessages(peerId: peerId, namespace: Namespaces.Message.Cloud, { message in
+                        if ServerModelCanonical.storedMessage(message) != nil {
+                            ids.append(message.id.id)
+                        }
+                        return true
+                    })
+                    lines.append("stored \(name) \(ids.sorted().map { "\($0)" }.joined(separator: ","))")
+                }
             }
         }
         // The root list's pins, in order (M8b: the reset's page lists every pinned chat first).

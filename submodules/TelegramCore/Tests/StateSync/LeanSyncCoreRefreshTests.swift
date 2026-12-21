@@ -302,6 +302,37 @@ final class LeanSyncCoreRefreshTests: StateSyncTestCase {
         XCTAssertTrue(self.server.waitForRequest(LeanSyncCoreRefreshTests.reactions, count: before + 1, timeout: 3.0), "the timer waited its whole uptime length")
     }
 
+    /// M3 (the owner, 2026-12-01: "we need to fix it"): a wall clock set forward when a period started and back since
+    /// does not park it. Its wall-clock deadline lies ten days ahead at the foreground; the re-arm takes the earlier of
+    /// that and its uptime deadline, so the period (7.2 s here) still comes within its length.
+    func testAWallClockSetBackParksNoPeriod() throws {
+        try XCTSkipUnless(StateSyncFixture.useLeanSyncCore, "the refresh machine runs on the core path only")
+        let savedClock = SyncCoreHost.refreshClock
+        let savedCap = SyncCoreHost.priorityCapMillis
+        let savedScale = SyncCoreHost.refreshTimeScale
+        let real = CFAbsoluteTimeGetCurrent()
+        var now = real + 10 * 24 * 60 * 60
+        SyncCoreHost.refreshClock = { now }
+        SyncCoreHost.priorityCapMillis = 400
+        SyncCoreHost.refreshTimeScale = 0.002
+        self.addTeardownBlock {
+            SyncCoreHost.refreshClock = savedClock
+            SyncCoreHost.priorityCapMillis = savedCap
+            SyncCoreHost.refreshTimeScale = savedScale
+        }
+        self.launchRefreshed()
+        let before = self.count(LeanSyncCoreRefreshTests.reactions)
+
+        // The clock goes back to the real time while the app is away; the hourly timer (7.2 s) has its whole length left.
+        self.foreground.set(false)
+        self.managerQueueRoundTrip()
+        now = real
+        self.server.on(Name.getDifference, .result(StateSyncApi.differenceEmpty(date: self.baseDate + 2, seq: 10)))
+        self.foreground.set(true)
+
+        XCTAssertTrue(self.server.waitForRequest(LeanSyncCoreRefreshTests.reactions, count: before + 1, timeout: 12.0), "a wall clock set back parked the period")
+    }
+
     // MARK: - Part 4b: every pull sync
 
     /// A launch with `entries` refreshed (each of `methods` refused, an answer: the entry's period runs on), its catch-up
@@ -676,7 +707,8 @@ final class LeanSyncCoreRefreshTests: StateSyncTestCase {
             auxiliaryMethods: StateSyncFixture.makeAuxiliaryMethods(),
             ignoresShortSentMessages: false,
             gapWaitTimeout: StateSyncFixture.gapWaitTimeout,
-            useLeanSyncCore: true
+            useLeanSyncCore: true,
+            syncCoreVariant: StateSyncFixture.coreVariant
         )
         manager?.setRefreshEnvironment(SyncCoreRefreshEnvironment(appConfigurationConfirmed: nil, transcriptionModelsEnabled: false, entries: [.notificationSounds]))
         manager?.reset()

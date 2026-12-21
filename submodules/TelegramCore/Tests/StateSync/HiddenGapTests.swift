@@ -15,6 +15,25 @@ final class HiddenGapTests: StateSyncTestCase {
         } ?? nil
     }
 
+    /// The channel's poll (`getChannelDifference`) is answered too long, its dialog's top `top` at `pts`: the core path's
+    /// channel machine creates the state of a channel a dialogs answer listed without one so (phase C4h).
+    private func answerChannelPollTooLong(_ channelId: Int64, top: Int32, pts: Int32) {
+        self.server.always("updates.getChannelDifference", { _ in
+            return .result(StateSyncApi.channelDifferenceTooLong(dialog: StateSyncApi.dialog(peer: StateSyncApi.peerChannel(channelId), topMessage: top, pts: pts), messages: [StateSyncApi.channelPost(id: top, channelId: channelId, date: self.baseDate + top)], chats: [StateSyncApi.broadcastChannel(id: channelId)]))
+        })
+    }
+
+    /// Who created `channel`'s state: the pinned chats' or folders' sync itself (the old path: no channel poll), or the
+    /// channel machine's poll it handed the channel to (the core path, phase C4h: the sync writes no channel state).
+    private func assertChannelStateCreatedBy(_ channel: PeerId, pinnedOrFolderSync: Bool, file: StaticString = #filePath, line: UInt = #line) {
+        let polled = self.server.requestNames.contains("updates.getChannelDifference")
+        if pinnedOrFolderSync {
+            XCTAssertFalse(polled, "the old path's sync left the channel's state to a poll: \(self.server.requestNames)", file: file, line: line)
+        } else {
+            XCTAssertTrue(polled, "the core path's sync wrote the channel's state itself: \(self.server.requestNames)", file: file, line: line)
+        }
+    }
+
     private func bottomView(_ peerId: PeerId) -> SignalRecorder<MessageHistoryView> {
         return self.fixture.observe(self.fixture.postbox.aroundMessageHistoryViewForLocation(.peer(peerId: peerId, threadId: nil), anchor: .upperBound, ignoreMessagesInTimestampRange: nil, ignoreMessageIds: [], count: 20, fixedCombinedReadStates: nil, topTaggedMessageIdNamespaces: [], tag: nil, appendMessagesFromTheSameGroup: false, namespaces: .all, orderStatistics: [], keepingMessageIdsUnderHoles: []) |> map { $0.0 })
     }
@@ -67,6 +86,27 @@ final class HiddenGapTests: StateSyncTestCase {
 
         XCTAssertEqual(self.anchor(user), .id(6))
         XCTAssertTrue(self.fixture.holes(peerId: user).intersection(IndexSet(integersIn: 1 ... 6)).isEmpty)
+    }
+
+    /// A channel's post carried by the account's own feed (`updateNewMessage`, which the account's pts orders, not the
+    /// channel's; the server may never send one) is stored out of order (P6(a) of the C4a.2 plan): a hole below it down
+    /// to the anchor, and nothing claimed above it, where it is no dialog's top. The hole the channel kept above the post
+    /// stays.
+    func testAChannelMessageInTheAccountFeedHolesBelowItself() {
+        let channel = self.seedChannelUpTo5()
+        self.fixture.transaction { transaction -> Void in
+            transaction.addHole(peerId: channel, threadId: nil, namespace: Namespaces.Message.Cloud, space: .everywhere, range: 10 ... (Int32.max - 1))
+        }
+        self.launchIdle()
+        self.server.push(StateSyncApi.updates([StateSyncApi.updateNewMessage(StateSyncApi.channelPost(id: 8, channelId: 400, date: self.baseDate + 8), pts: 101)], chats: [StateSyncApi.broadcastChannel(id: 400)], date: self.baseDate + 8, seq: 0))
+        self.drainOperationQueue()
+
+        XCTAssertNotNil(self.fixture.transaction { $0.getMessage(MessageId(peerId: channel, namespace: Namespaces.Message.Cloud, id: 8)) } ?? nil)
+        XCTAssertEqual(self.anchor(channel), .id(5))
+        let holes = self.fixture.holes(peerId: channel)
+        XCTAssertTrue(holes.contains(integersIn: 6 ... 7), "the hole below the post: \(Array(holes.rangeView))")
+        XCTAssertFalse(holes.contains(8))
+        XCTAssertTrue(holes.contains(integersIn: 10 ... Int(Int32.max - 1)), "the hole above the post: \(Array(holes.rangeView))")
     }
 
     /// A post loaded by id (a link) above the anchor is stored under a hole down to the anchor: a view at the bottom
@@ -149,9 +189,9 @@ final class HiddenGapTests: StateSyncTestCase {
         }
         self.fixture.transaction { transaction -> Void in
             let _ = transaction.addMessages(messages, location: .Random)
-            transaction.removeHole(peerId: peerId, threadId: nil, namespace: Namespaces.Message.Cloud, space: .everywhere, range: 1 ... (Int32.max - 1))
+            transaction.closeHistoryRange(peerId: peerId, threadId: nil, namespace: Namespaces.Message.Cloud, space: .everywhere, range: 1 ... (Int32.max - 1))
             for threadId in Set(threads.values) {
-                transaction.removeHole(peerId: peerId, threadId: threadId, namespace: Namespaces.Message.Cloud, space: .everywhere, range: 1 ... (Int32.max - 1))
+                transaction.closeHistoryRange(peerId: peerId, threadId: threadId, namespace: Namespaces.Message.Cloud, space: .everywhere, range: 1 ... (Int32.max - 1))
             }
             setHistoryAnchor(transaction: transaction, peerId: peerId, anchor: anchor)
         }
@@ -229,7 +269,7 @@ final class HiddenGapTests: StateSyncTestCase {
         self.fixture.seedAccount(state: self.state(pts: 100))
         let user = self.seedUserChat(205)
         self.fixture.transaction { transaction -> Void in
-            transaction.removeHole(peerId: user, threadId: nil, namespace: Namespaces.Message.Cloud, space: .everywhere, range: 1 ... (Int32.max - 1))
+            transaction.closeHistoryRange(peerId: user, threadId: nil, namespace: Namespaces.Message.Cloud, space: .everywhere, range: 1 ... (Int32.max - 1))
             setHistoryAnchor(transaction: transaction, peerId: user, anchor: .none)
         }
         XCTAssertTrue(self.holes(user, .tag(.photoOrVideo)).isEmpty, "precondition: the photos tab is closed: \(self.holes(user, .tag(.photoOrVideo)))")
@@ -280,12 +320,16 @@ final class HiddenGapTests: StateSyncTestCase {
         XCTAssertEqual(self.anchor(channel), .id(5))
     }
 
-    /// The pinned chats' sync creates a pinned channel's state: its anchor is the dialog's top 9, with 1...8 holed in
-    /// every space below it, since 1...3 are stored with nothing known between them and 9.
+    /// The pinned chats' sync lists a pinned channel without a state. On the old path the sync creates the state; on the
+    /// core path it writes none (phase C4h: a channel's state is the channel machine's, as for a chat-list page, M4) and
+    /// hands the channel to the channel machine at the dialog's pts, whose poll's too-long answer creates it. Either way
+    /// its anchor is the dialog's top 9, with 1...8 holed in every space below it, since 1...3 are stored with nothing
+    /// known between them and 9.
     func testAPinnedChatsSyncCreatingAnAnchorHolesBelowItsTop() {
         self.launchIdle()
         let channel = self.seedChannel(303, pts: nil, storedMessageId: nil)
         self.seedHistory(channel, 1 ... 3, photo: 2, anchor: .none)
+        self.answerChannelPollTooLong(303, top: 9, pts: 20)
         self.server.always("messages.getPinnedDialogs", { _ in
             return .result(StateSyncApi.peerDialogs(dialogs: [StateSyncApi.dialog(peer: StateSyncApi.peerChannel(303), topMessage: 9, pts: 20, pinned: true)], messages: [StateSyncApi.channelPost(id: 9, channelId: 303, date: self.baseDate + 9)], chats: [StateSyncApi.broadcastChannel(id: 303)], state: StateSyncApi.state(pts: 100, date: self.baseDate, seq: 10)))
         })
@@ -299,14 +343,16 @@ final class HiddenGapTests: StateSyncTestCase {
         }
 
         self.fixture.eventually(timeout: 15.0) { self.fixture.channelState(channel) != nil }
+        self.assertChannelStateCreatedBy(channel, pinnedOrFolderSync: !StateSyncFixture.useLeanSyncCore)
         XCTAssertEqual(self.anchor(channel), .id(9))
         XCTAssertEqual(self.fixture.channelState(channel)?.synchronizedUntilMessageId, 9)
         XCTAssertTrue(self.holes(channel, .everywhere).isSuperset(of: IndexSet(integersIn: 1 ... 8)))
         XCTAssertTrue(self.holes(channel, .tag(.photoOrVideo)).isSuperset(of: IndexSet(integersIn: 1 ... 8)), "the photos tab is not holed below the new anchor: \(self.holes(channel, .tag(.photoOrVideo)))")
     }
 
-    /// A folder's pinned chat missing from the chat list is fetched (`messages.getPeerDialogs`) and its state created: its anchor
-    /// is the dialog's top 9, with 1...8 holed in every space.
+    /// A folder's pinned chat missing from the chat list is fetched (`messages.getPeerDialogs`) and its state created, by
+    /// the folders' sync on the old path and by the channel machine's poll on the core path (phase C4h, as the pinned
+    /// chats' sync above): its anchor is the dialog's top 9, with 1...8 holed in every space.
     func testAFoldersMissingChatGetsItsTopAsItsAnchor() {
         self.launchIdle()
         let channel = StateSyncFixture.channelPeerId(304)
@@ -321,13 +367,15 @@ final class HiddenGapTests: StateSyncTestCase {
         self.server.always("messages.getPeerDialogs", { _ in
             return .result(StateSyncApi.peerDialogs(dialogs: [StateSyncApi.dialog(peer: StateSyncApi.peerChannel(304), topMessage: 9, pts: 20)], messages: [StateSyncApi.channelPost(id: 9, channelId: 304, date: self.baseDate + 9)], chats: [StateSyncApi.broadcastChannel(id: 304)], state: StateSyncApi.state(pts: 100, date: self.baseDate, seq: 10)))
         })
-        let loop = managedChatListFilters(postbox: self.fixture.postbox, network: self.network, accountPeerId: StateSyncFixture.accountPeerId).start()
+        self.answerChannelPollTooLong(304, top: 9, pts: 20)
+        let loop = managedChatListFilters(postbox: self.fixture.postbox, network: self.network, accountPeerId: StateSyncFixture.accountPeerId, stateManager: self.stateManager).start()
         self.addTeardownBlock {
             loop.dispose()
         }
 
         self.fixture.eventually(timeout: 15.0) { self.fixture.message(self.messageId(channel, 9)) != nil && self.fixture.channelState(channel) != nil }
         XCTAssertTrue(self.server.requestNames.contains("messages.getPeerDialogs"), "the folder's missing chat was not fetched: \(self.server.requestNames)")
+        self.assertChannelStateCreatedBy(channel, pinnedOrFolderSync: !StateSyncFixture.useLeanSyncCore)
         XCTAssertEqual(self.anchor(channel), .id(9))
         XCTAssertTrue(self.holes(channel, .everywhere).isSuperset(of: IndexSet(integersIn: 1 ... 8)), "no hole below the new anchor: \(self.holes(channel, .everywhere))")
         XCTAssertTrue(self.holes(channel, .tag(.photoOrVideo)).isSuperset(of: IndexSet(integersIn: 1 ... 8)), "the photos tab is not holed below the new anchor: \(self.holes(channel, .tag(.photoOrVideo)))")
@@ -1346,7 +1394,7 @@ final class HiddenGapTests: StateSyncTestCase {
         let user = StateSyncFixture.userPeerId(217)
         self.fixture.seedPeers([StateSyncFixture.makeUser(id: user, accessHash: 1, firstName: "U217")])
         self.fixture.transaction { transaction -> Void in
-            transaction.removeHole(peerId: user, threadId: nil, namespace: Namespaces.Message.Cloud, space: .everywhere, range: 1 ... (Int32.max - 1))
+            transaction.closeHistoryRange(peerId: user, threadId: nil, namespace: Namespaces.Message.Cloud, space: .everywhere, range: 1 ... (Int32.max - 1))
             transaction.deleteMessagesWithGlobalIds([10], forEachMedia: nil)
         }
         let rowsBefore = self.fixture.transaction { $0.chatListGetAllPeerIds() } ?? []
@@ -1851,7 +1899,7 @@ final class HiddenGapTests: StateSyncTestCase {
         let group = self.seedMegagroupUpTo5(439)
         self.fixture.transaction { transaction -> Void in
             transaction.addHole(peerId: group, threadId: nil, namespace: Namespaces.Message.Cloud, space: .everywhere, range: 6 ... (Int32.max - 1))
-            transaction.removeHole(peerId: group, threadId: nil, namespace: Namespaces.Message.Cloud, space: .tag(.photoOrVideo), range: 6 ... (Int32.max - 1))
+            transaction.closeHistoryRange(peerId: group, threadId: nil, namespace: Namespaces.Message.Cloud, space: .tag(.photoOrVideo), range: 6 ... (Int32.max - 1))
         }
         XCTAssertFalse(self.holes(group, .tag(.photoOrVideo)).contains(6), "precondition: the photos tab has no hole from 6")
         self.fillMegagroupsTopOver6(group, 439)
@@ -2274,12 +2322,17 @@ final class HiddenGapTests: StateSyncTestCase {
         let unsent = self.fixture.transaction { $0.getAllUnsentAndFailedMessageIds() } ?? []
         XCTAssertFalse(unsent.contains(localId), "the delivered sending copy would be sent again")
 
-        // Killed with the gap's getDifference in flight (refused once the manager is gone, as the truth session's kills
-        // do), and launched again: the launch's difference delivers what the gap owed.
+        // Killed with the gap's getDifference in flight, and launched again: the launch's difference delivers what the gap
+        // owed. The request is refused once the manager is gone, as the truth session's kills do, unless the manager's
+        // teardown cancelled it first: the core paths dispose what is in flight, and whether that reaches the server
+        // before the refusal is timing. Either way it is never answered.
         self.server.dropUpdateSinks()
         self.fixture.releaseStateManager()
         self.stateManager = nil
-        XCTAssertTrue(self.server.release(Name.getDifference, with: .error(code: 400, text: "APP_KILLED")))
+        let gap = self.server.requests.filter { $0.name == Name.getDifference }[1].index
+        if !self.server.release(Name.getDifference, with: .error(code: 400, text: "APP_KILLED")) {
+            self.fixture.eventually(timeout: 5.0) { self.server.cancelled.contains(gap) }
+        }
         self.server.always(Name.getDifference, { _ in .result(StateSyncApi.difference(
             newMessages: [
                 StateSyncApi.privateMessage(id: 6, peerUserId: 201, fromUserId: 201, date: self.baseDate + 6),
@@ -2317,6 +2370,120 @@ final class HiddenGapTests: StateSyncTestCase {
 
         XCTAssertNil(self.fixture.message(localId))
         XCTAssertNotNil(self.fixture.message(self.messageId(channel, 8)), "the post in order did not take its id at once")
+    }
+
+    // MARK: - A sent message taking its id in place is a named move (P2 of the C4a.2 plan)
+
+    /// An answer giving the sending copy `randomId` the Cloud id `id` and nothing else: no send's pts (no send method's
+    /// answer is this today; Task 7 of the C4a.2 plan lists where one could be).
+    private func sentIdOnly(_ id: Int32, randomId: Int64) -> Api.Updates {
+        return StateSyncApi.updates([.updateMessageID(.init(id: id, randomId: randomId))], users: [StateSyncApi.user(id: 201, firstName: "U201")], date: self.baseDate + id, seq: 0)
+    }
+
+    /// User 201 at the account's pts 100 with 1...5 stored and anchor 5, then 7 stored out of order under R2's hole at 6
+    /// (6 deleted on the server: nothing is owed). The message answered as 8 at pts 101 is sequenced, with no hole between
+    /// 7 and it: it takes its id in place and holes nothing (an out-of-order store would hole 6...7, over 7), and the anchor
+    /// stays 5 below the hole at 6 (in-order delivery would have moved it to 8, clearing that hole).
+    func testSentMessageInPlaceWritesNoHoleAndKeepsTheAnchor() {
+        let user = self.seedUserChat(201)
+        self.seedHistory(user, 1 ... 5, anchor: .id(5))
+        self.fixture.storeMessage(peerId: user, id: 7, timestamp: self.baseDate + 7, authorId: user, text: "m7", location: .Random)
+        XCTAssertEqual(self.holes(user, .everywhere), IndexSet(integer: 6))
+        self.launchIdle()
+        let localId = self.storeSendingCopy(user, randomId: 7101, timestamp: self.baseDate + 8)
+
+        self.applySendResult(localId, StateSyncApi.updateShortSentMessage(id: 8, pts: 101, date: self.baseDate + 8))
+
+        XCTAssertNil(self.fixture.message(localId), "the sending copy kept its local id")
+        XCTAssertNotNil(self.fixture.message(self.messageId(user, 8)), "the sequenced message did not take its id in place")
+        XCTAssertEqual(self.holes(user, .everywhere), IndexSet(integer: 6))
+        XCTAssertEqual(self.anchor(user), .id(5))
+    }
+
+    /// User 201 at the account's pts 100 with 1...5 stored and anchor 5: the message answered as 6 at pts 101 takes its id
+    /// in place, and the anchor rises over it in the send's own transaction (the derived anchor, raised after every store
+    /// as the Lean history model raises it), not at the chat's next store.
+    func testSentMessageInPlaceRaisesTheDerivedAnchor() {
+        let user = self.seedUserChat(201)
+        self.seedHistory(user, 1 ... 5, anchor: .id(5))
+        self.launchIdle()
+        let localId = self.storeSendingCopy(user, randomId: 7102, timestamp: self.baseDate + 6)
+
+        self.applySendResult(localId, StateSyncApi.updateShortSentMessage(id: 6, pts: 101, date: self.baseDate + 6))
+
+        XCTAssertNotNil(self.fixture.message(self.messageId(user, 6)), "the sequenced message did not take its id in place")
+        XCTAssertTrue(self.holes(user, .everywhere).isEmpty, "a hole: \(self.holes(user, .everywhere))")
+        XCTAssertEqual(self.anchor(user), .id(6))
+    }
+
+    /// User 201 with 1...8 stored, a hole at 6 and anchor 5 below it. The message answered as 8 with only its id (no pts)
+    /// finds 8 stored: the copy merges into it (the guard's first branch) and nothing is written: an out-of-order store's
+    /// hole 6...7 would cover 7.
+    func testSentMessageWhoseCloudIdIsStoredWritesNothing() {
+        let user = self.seedUserChat(201)
+        self.seedHistory(user, 1 ... 8, anchor: .id(8))
+        self.fixture.transaction { transaction -> Void in
+            transaction.addHole(peerId: user, threadId: nil, namespace: Namespaces.Message.Cloud, space: .everywhere, range: 6 ... 6)
+            transaction.setMessageHistoryAnchor(peerId: user, namespace: Namespaces.Message.Cloud, anchor: .id(5))
+        }
+        XCTAssertEqual(self.holes(user, .everywhere), IndexSet(integer: 6))
+        XCTAssertEqual(self.anchor(user), .id(5))
+        self.launchIdle()
+        let localId = self.storeSendingCopy(user, randomId: 7103, timestamp: self.baseDate + 9)
+
+        self.applySendResult(localId, self.sentIdOnly(8, randomId: 7103))
+
+        XCTAssertNil(self.fixture.message(localId), "the sending copy stayed beside the stored message")
+        XCTAssertNotNil(self.fixture.message(self.messageId(user, 8)))
+        XCTAssertEqual(self.holes(user, .everywhere), IndexSet(integer: 6))
+        XCTAssertEqual(self.anchor(user), .id(5))
+    }
+
+    /// User 201 at the account's pts 100 with 1...5 stored and anchor 5: an album of two answered as 6 and 7 at pts 101 and
+    /// 102 takes both ids in place in one transaction, the lowest first, the second's guard seeing the first stored: no copy
+    /// is kept for its Cloud id, and nothing is holed (Review Focus 3 of the C4a.2 plan).
+    func testAlbumTakesItsIdsInPlace() {
+        let user = self.seedUserChat(201)
+        self.seedHistory(user, 1 ... 5, anchor: .id(5))
+        self.launchIdle()
+        let first = self.storeSendingCopy(user, randomId: 7104, timestamp: self.baseDate + 6)
+        let second = self.storeSendingCopy(user, randomId: 7105, timestamp: self.baseDate + 6)
+        let copies = self.fixture.transaction { transaction -> [Message] in
+            return [first, second].compactMap { transaction.getMessage($0) }
+        } ?? []
+        XCTAssertEqual(copies.count, 2)
+        let result = StateSyncApi.updates([
+            .updateMessageID(.init(id: 6, randomId: 7104)),
+            .updateMessageID(.init(id: 7, randomId: 7105)),
+            StateSyncApi.updateNewMessage(StateSyncApi.privateMessage(id: 6, peerUserId: 201, date: self.baseDate + 6, text: "sent", outgoing: true), pts: 101),
+            StateSyncApi.updateNewMessage(StateSyncApi.privateMessage(id: 7, peerUserId: 201, date: self.baseDate + 6, text: "sent", outgoing: true), pts: 102)
+        ], users: [StateSyncApi.user(id: 201, firstName: "U201")], date: self.baseDate + 6, seq: 0)
+
+        let _ = self.fixture.wait(applyUpdateGroupMessages(postbox: self.fixture.postbox, stateManager: self.stateManager, messages: copies, result: result, pendingMessageEvents: { _ in }))
+
+        XCTAssertNil(self.fixture.message(first), "the album's first copy kept its local id")
+        XCTAssertNil(self.fixture.message(second), "the album's second copy kept its local id")
+        XCTAssertNotNil(self.fixture.message(self.messageId(user, 6)))
+        XCTAssertNotNil(self.fixture.message(self.messageId(user, 7)))
+        let deferred = self.fixture.transaction { $0.getMessageIdsWithLocalTag(.DeferredCloudId) } ?? []
+        XCTAssertTrue(deferred.isEmpty, "copies kept for their Cloud ids: \(deferred)")
+        XCTAssertTrue(self.holes(user, .everywhere).intersection(IndexSet(integersIn: 1 ... 7)).isEmpty, "a hole: \(self.holes(user, .everywhere))")
+    }
+
+    /// User 201 at the account's pts 100 with 1...5 stored and anchor 5: the message answered as 8 with only its id (no
+    /// pts) has nothing sequencing it, so it is stored out of order: R2's hole 6...7 below it, the anchor kept.
+    func testSentMessageWithoutPtsStoresOutOfOrder() {
+        let user = self.seedUserChat(201)
+        self.seedHistory(user, 1 ... 5, anchor: .id(5))
+        self.launchIdle()
+        let localId = self.storeSendingCopy(user, randomId: 7106, timestamp: self.baseDate + 8)
+
+        self.applySendResult(localId, self.sentIdOnly(8, randomId: 7106))
+
+        XCTAssertNil(self.fixture.message(localId), "the sending copy kept its local id")
+        XCTAssertNotNil(self.fixture.message(self.messageId(user, 8)))
+        XCTAssertEqual(self.holes(user, .everywhere), IndexSet(integersIn: 6 ... 7))
+        XCTAssertEqual(self.anchor(user), .id(5))
     }
 
     /// Channel 400's post kept for Cloud id 8 (as above), deleted for everyone: the deletion names 8 to the server, the
@@ -2515,5 +2682,68 @@ final class HiddenGapTests: StateSyncTestCase {
         XCTAssertEqual(shown?.isLoading, false)
         XCTAssertTrue(self.fixture.holes(peerId: user).intersection(IndexSet(integersIn: 1 ... 9)).isEmpty)
         XCTAssertEqual(self.anchor(user), .id(9))
+    }
+
+    // MARK: - Imported history (old dates above newer ids)
+
+    /// `id` of `peerId` tagged `.photoOrVideo`, dated `timestamp`, stored out of order.
+    private func storePhoto(_ peerId: PeerId, _ id: Int32, timestamp: Int32) {
+        let message = StoreMessage(id: self.messageId(peerId, id), customStableId: nil, globallyUniqueId: nil, groupingKey: nil, threadId: nil, timestamp: timestamp, flags: [.Incoming], tags: [.photoOrVideo], globalTags: [], localTags: [], forwardInfo: nil, authorId: peerId, text: "m\(id)", attributes: [], media: [])
+        self.fixture.transaction { transaction -> Void in
+            let _ = transaction.addMessages([message], location: .Random)
+        }
+    }
+
+    /// User 227 with 1...10 stored (10 a photo), anchor 10, and every space holed from 11. A fill of the photo tag over
+    /// 11...40 goes out with the tag proving 10; while it is in flight photo 15 is stored, then photo 20, imported, dated
+    /// before 15. The fill answers empty (taken before either existed). The newest the tag proves is 20, by id: the close
+    /// keeps 11...19, of which the answer says nothing, under the tag's hole. Read by date the newest is 15, and the close
+    /// took the hole off 16...19 below the stored 20 (I-2 over imported history).
+    func testAFillOverImportedHistoryKeepsTheHoleBelowAnOldDatedMessageStoredMeanwhile() {
+        let user = self.seedUserChat(227)
+        self.seedHistory(user, 1 ... 10, photo: 10, anchor: .id(10))
+        let namespace = Namespaces.Message.Cloud
+        let newestAtSend = self.fixture.transaction { transaction -> MessageId.Id? in
+            transaction.addHoleInEverySpace(peerId: user, namespace: namespace, range: 11 ... (Int32.max - 1))
+            return historyFillSpaceProvenTop(transaction: transaction, peerId: user, threadId: nil, namespace: namespace, space: .tag(.photoOrVideo))
+        } ?? nil
+        XCTAssertEqual(newestAtSend, 10, "precondition: the tag proves 10 when the fill goes out")
+
+        self.storePhoto(user, 15, timestamp: self.baseDate + 15)
+        self.storePhoto(user, 20, timestamp: self.baseDate + 14)
+
+        self.fixture.transaction { transaction -> Void in
+            let closedRange: ClosedRange<Int32> = 11 ... 40
+            let kept = historyFillHolesKeptBelowNewerStore(transaction: transaction, peerId: user, threadId: nil, namespace: namespace, space: .tag(.photoOrVideo), answerIds: [], closedRange: closedRange, newestAtSend: newestAtSend)
+            for part in IndexSet(integersIn: 11 ... 40).subtracting(kept).rangeView {
+                transaction.closeHistoryRange(peerId: user, threadId: nil, namespace: namespace, space: .tag(.photoOrVideo), range: Int32(part.lowerBound) ... Int32(part.upperBound - 1))
+            }
+        }
+
+        XCTAssertTrue(self.holes(user, .tag(.photoOrVideo)).isSuperset(of: IndexSet(integersIn: 16 ... 19)), "the empty answer, taken before 15 and 20 were stored, says nothing of 16...19 below the stored 20 (dated before 15): \(self.holes(user, .tag(.photoOrVideo)))")
+    }
+
+    /// User 228 with 1...5 stored and anchor 5; photo 10 stored, then photo 20, imported, dated before 10, each holed
+    /// below by its store; the photo tag's holes removed below 41 (filled since). A fill of the tag over 30...40 stores
+    /// photo 35: the tag's floor is its newest id, 20, so its own hole below the page is 21...29. Read by date the floor
+    /// is 10, and the fill holed 11...29, over the stored 20 (Postbox's `holeFillSpaceBelowPage`).
+    func testAFillOfATagOverImportedHistoryHolesFromItsNewestId() {
+        let user = self.seedUserChat(228)
+        self.seedHistory(user, 1 ... 5, anchor: .id(5))
+        let namespace = Namespaces.Message.Cloud
+        self.storePhoto(user, 10, timestamp: self.baseDate + 10)
+        self.storePhoto(user, 20, timestamp: self.baseDate + 3)
+        self.fixture.transaction { transaction -> Void in
+            transaction.closeHistoryRange(peerId: user, threadId: nil, namespace: namespace, space: .tag(.photoOrVideo), range: 1 ... 40)
+        }
+        XCTAssertTrue(self.holes(user, .tag(.photoOrVideo)).intersection(IndexSet(integersIn: 1 ... 40)).isEmpty, "precondition: no photo hole below 41")
+
+        let page = StoreMessage(id: self.messageId(user, 35), customStableId: nil, globallyUniqueId: nil, groupingKey: nil, threadId: nil, timestamp: self.baseDate + 35, flags: [.Incoming], tags: [.photoOrVideo], globalTags: [], localTags: [], forwardInfo: nil, authorId: user, text: "m35", attributes: [], media: [])
+        self.fixture.transaction { transaction -> Void in
+            let _ = transaction.addMessages([page], location: .Fill(.tag(.photoOrVideo), threadId: nil, range: 30 ... 40))
+        }
+
+        let holes = self.holes(user, .tag(.photoOrVideo)).intersection(IndexSet(integersIn: 1 ... 40))
+        XCTAssertEqual(holes, IndexSet(integersIn: 21 ... 29), "the photo tag's own hole below the fill's page runs from just above its newest id, 20 (dated before 10)")
     }
 }

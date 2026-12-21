@@ -5,7 +5,7 @@ import ChatInputTextNode
 @testable import ComposerHarnessLib
 
 /// **What broke.** On the engine backend, pasting a long rich document costs time SUPERLINEAR in its
-/// length, all of it on the main thread inside `paste:`. Measured on K1 (debug build, CPU seconds of the
+/// length, all of it on the main thread inside `paste:`. Measured on Simulator A (debug build, CPU seconds of the
 /// app process for one markdown paste of N paragraphs, each `Some **bold** and *italic* text with
 /// `code` number i.`):
 ///
@@ -17,7 +17,7 @@ import ChatInputTextNode
 /// 12.4 s), so it is the application of a large document, not the markdown parser. 500 plain list items
 /// (no inline formatting) cost 1.3 s, so the per-block cost grows with formatted runs.
 ///
-/// **How it was seen.** K1, 2026-09-23, sixth roam, "very large markdown" area: `paste:` scheduled through
+/// **How it was seen.** Simulator A, 2026-09-23, sixth roam, "very large markdown" area: `paste:` scheduled through
 /// lldb, the process's CPU time read with `ps` (no debugger attached while it ran), and a `sample` of the
 /// main thread during the N=250 paste.
 ///
@@ -104,7 +104,7 @@ final class HarnessLargeRichPasteScalingTests: XCTestCase {
         let large = try fastest(800)
         let ratio = large / max(small, 0.001)
         print(String(format: "HARNESS large rich paste: 100 %.3f s, 800 %.3f s, ratio %.1f", small, large, ratio))
-        // Linear would be ~8x; measured on K1 before the fix ~22x for 4x the paragraphs.
+        // Linear would be ~8x; measured on Simulator A before the fix ~22x for 4x the paragraphs.
         XCTAssertLessThan(ratio, 16.0,
                           String(format: "8x the paragraphs cost %.1fx the time (100: %.2f s, 800: %.2f s)", ratio, small, large))
     }

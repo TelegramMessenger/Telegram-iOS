@@ -529,7 +529,7 @@ final class WidgetHarnessUITests: XCTestCase {
         XCTAssertEqual(self.copied(copied), ["copy these"], copied)
     }
 
-    /// Every long press on an empty part opens the menu (K3, 2026-10-22: none did). The bubble asks about the press
+    /// Every long press on an empty part opens the menu (Simulator C, 2026-10-22: none did). The bubble asks about the press
     /// again while it is held, and its press animation has moved the finger's point in the widget by then (1.3 pt in
     /// the harness): the question must still find the press it is about.
     ///

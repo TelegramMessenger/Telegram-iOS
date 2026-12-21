@@ -27,7 +27,7 @@ NS_ASSUME_NONNULL_BEGIN
 /// is laid out, so a host that places views in the engine's coordinate space from geometry inside a
 /// run — the table's structural chrome, anchored in the engine so its row grip does not ride the
 /// scroll — must re-place them from here. Without it the chrome stayed put while the cells scrolled
-/// under it (K3, 2026-09-11). Sent after `-[IDBlockTextView layoutSubviews]` has completed, so every
+/// under it (Simulator C, 2026-09-11). Sent after `-[IDBlockTextView layoutSubviews]` has completed, so every
 /// geometry answer is current.
 ///
 /// A sink MAY change the engine from here — the host puts a table's parked scroll offset back in
@@ -44,7 +44,7 @@ NS_ASSUME_NONNULL_BEGIN
 /// view by UIKit's text-interaction assistant, which calls `-becomeFirstResponder` on this object
 /// directly, and the wrapper's override is never entered: the host heard nothing about the one way
 /// users actually focus an editor. The article editor's sheet expands from that notification, so
-/// tapping into it left it in its small detent with its action bar under the keyboard (K3,
+/// tapping into it left it in its small detent with its action bar under the keyboard (Simulator C,
 /// 2026-09-11).
 - (void)engineDidBecomeFirstResponder;
 - (void)engineDidResignFirstResponder;
@@ -195,7 +195,7 @@ API_AVAILABLE(ios(18.4))
 /// document change: the host's own `document` set clamps it to the replaced span's end and lays the
 /// engine out while measuring, and only then does the command put the caret where it belongs. The
 /// flush is spent on the clamp, so the command's caret waits for the timer — one run-loop iteration,
-/// which is a painted frame with the cursor in the wrong BLOCK. On K3 that read as "when adding a
+/// which is a painted frame with the cursor in the wrong BLOCK. On Simulator C that read as "when adding a
 /// detail block the cursor momentarily blinks in its body, and then jumps into the title"
 /// (2026-09-15): the clamp lands in the body, the command wants the title.
 ///
@@ -262,7 +262,7 @@ API_AVAILABLE(ios(18.4))
 /// coordinates; return `NO` and the document does not scroll for that touch. The host answers `NO`
 /// over a table's resize knob: a knob drag is vertical as often as not, and a scroll view whose
 /// content fits still begins its pan on any vertical movement (it bounces), cancelling the knob's own
-/// pan under it — on device (K3, 2026-09-10) a horizontal knob drag extended the selection and a
+/// pan under it — on device (Simulator C, 2026-09-10) a horizontal knob drag extended the selection and a
 /// vertical one did nothing. Legacy's `GripYieldingScrollView` is the same yield. Everything else is
 /// `YES`, the hosted-media case included: a drag that starts on a photo must still scroll the editor.
 @property(nonatomic, copy, nullable) BOOL (^tgid_shouldBeginScrollPanHandler)(CGPoint locationInView);

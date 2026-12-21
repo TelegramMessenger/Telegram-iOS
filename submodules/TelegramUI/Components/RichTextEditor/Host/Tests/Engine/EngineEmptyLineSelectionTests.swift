@@ -5,7 +5,7 @@ import RichTextInputDecUpstream
 
 /// A selection that touches an empty line is still drawn.
 ///
-/// Reported from K3 as "the selection is not visible if at least one of the selected lines is
+/// Reported from Simulator C as "the selection is not visible if at least one of the selected lines is
 /// empty". The mechanism is not emptiness: it is that the selection's boundary lands on a
 /// PARAGRAPH BREAK. The engine offers every structural separator to both of its sides — the block
 /// before it is asked to extend its tail, the block after it to extend its head, under the one

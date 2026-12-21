@@ -13,7 +13,7 @@ static NSString *const IDTextInputBatchThreadKey =
 static NSString *const IDTextInputBatchAttemptThreadKey =
     @"com.inputdec.tests.text-input-batch.attempt";
 static NSString *const IDTextInputBatchUDID =
-    @"FA6F7462-AA97-42FE-9E57-8DA0593CE756";
+    @"00000000-0000-4000-8000-000000000011";
 static NSString *const IDTextInputBatchResetPolicy =
     @"erase-reset-learning-provision";
 

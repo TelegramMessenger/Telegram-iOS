@@ -19,6 +19,7 @@ private enum MetadataPrefix: Int8 {
     case PeerHistoryCustomTagWithTagInitialized = 16
     case PeerHistoryCustomTagWithTagReindexed = 17
     case PeerHistoryThreadFillMark = 18
+    case PeerHistoryThreadTagHoleIndexSeeded = 19
 }
 
 public struct ChatListTotalUnreadCounters: PostboxCoding, Equatable {
@@ -281,6 +282,33 @@ final class MessageHistoryMetadataTable: Table {
         self.valueBox.set(self.table, key: self.peerThreadHoleIndexInitializedKey(peerId: peerId, threadId: threadId), value: MemoryBuffer())
     }
 
+    private func threadTagHoleIndexSeededKey(peerId: PeerId, threadId: Int64) -> ValueBoxKey {
+        let key = ValueBoxKey(length: 8 + 1 + 8)
+        key.setInt64(0, value: peerId.toInt64())
+        key.setInt8(8, value: MetadataPrefix.PeerHistoryThreadTagHoleIndexSeeded.rawValue)
+        key.setInt64(8 + 1, value: threadId)
+        return key
+    }
+
+    /// The hole tags whose thread spaces are seeded (lazy seeding, D18 of the proved-store design: a thread's tag space is
+    /// seeded at its first read or by a write naming it, and is one hole over every id until then; empty for every
+    /// thread of a database from before 2026-12).
+    func threadTagHoleIndexSeededTags(peerId: PeerId, threadId: Int64) -> MessageTags {
+        guard let value = self.valueBox.get(self.table, key: self.threadTagHoleIndexSeededKey(peerId: peerId, threadId: threadId)) else {
+            return []
+        }
+        var rawValue: UInt32 = 0
+        value.read(&rawValue, offset: 0, length: 4)
+        return MessageTags(rawValue: rawValue)
+    }
+
+    func setThreadTagHoleIndexSeededTags(peerId: PeerId, threadId: Int64, tags: MessageTags) {
+        let buffer = WriteBuffer()
+        var rawValue = tags.rawValue
+        buffer.write(&rawValue, offset: 0, length: 4)
+        self.valueBox.set(self.table, key: self.threadTagHoleIndexSeededKey(peerId: peerId, threadId: threadId), value: buffer)
+    }
+
     private func threadFillMarkKey(peerId: PeerId, threadId: Int64, namespace: MessageId.Namespace) -> ValueBoxKey {
         let key = ValueBoxKey(length: 8 + 1 + 8 + 4)
         key.setInt64(0, value: peerId.toInt64())
@@ -305,6 +333,24 @@ final class MessageHistoryMetadataTable: Table {
         var id = id
         self.sharedBuffer.write(&id, offset: 0, length: 4)
         self.valueBox.set(self.table, key: self.threadFillMarkKey(peerId: peerId, threadId: threadId, namespace: namespace), value: self.sharedBuffer)
+    }
+
+    /// Every fill mark of `peerId` in `namespace`, by thread (the side-by-side check's snapshot: a mark can sit on a thread
+    /// with no stored message and no initialized hole index).
+    func threadFillMarks(peerId: PeerId, namespace: MessageId.Namespace) -> [Int64: MessageId.Id] {
+        let start = ValueBoxKey(length: 8 + 1)
+        start.setInt64(0, value: peerId.toInt64())
+        start.setInt8(8, value: MetadataPrefix.PeerHistoryThreadFillMark.rawValue)
+        var marks: [Int64: MessageId.Id] = [:]
+        self.valueBox.range(self.table, start: start, end: start.successor, values: { key, value in
+            if key.length == 8 + 1 + 8 + 4, key.getInt32(8 + 1 + 8) == namespace {
+                var id: Int32 = 0
+                value.read(&id, offset: 0, length: 4)
+                marks[key.getInt64(8 + 1)] = id
+            }
+            return true
+        }, limit: 0)
+        return marks
     }
 
     /// Drops the fill marks of `threadId` (every namespace), or of every thread of `peerId` when nil.
@@ -333,6 +379,40 @@ final class MessageHistoryMetadataTable: Table {
         return threadIds
     }
     
+    /// The custom tag spaces of `peerId` whose hole index is initialized (`MessageCustomTagHoleIndexTable`'s): each
+    /// one's thread (nil for the whole chat) and custom tag id.
+    func initializedCustomTagSpaces(peerId: PeerId) -> [(threadId: Int64?, tag: Int32)] {
+        let start = ValueBoxKey(length: 8 + 1)
+        start.setInt64(0, value: peerId.toInt64())
+        start.setInt8(8, value: MetadataPrefix.PeerHistoryCustomTagInitialized.rawValue)
+        var result: [(threadId: Int64?, tag: Int32)] = []
+        self.valueBox.range(self.table, start: start, end: start.successor, keys: { key in
+            if key.length == 8 + 1 + 8 + 4 {
+                let threadId = key.getInt64(8 + 1)
+                result.append((threadId == 0 ? nil : threadId, key.getInt32(8 + 1 + 8)))
+            }
+            return true
+        }, limit: 0)
+        return result
+    }
+
+    /// The custom tag spaces with a regular tag of `peerId` whose hole index is initialized
+    /// (`MessageCustomTagWithTagHoleIndexTable`'s): each one's thread (nil for the whole chat), custom tag id and tag.
+    func initializedCustomTagWithTagSpaces(peerId: PeerId) -> [(threadId: Int64?, tag: Int32, regularTag: UInt32)] {
+        let start = ValueBoxKey(length: 8 + 1)
+        start.setInt64(0, value: peerId.toInt64())
+        start.setInt8(8, value: MetadataPrefix.PeerHistoryCustomTagWithTagInitialized.rawValue)
+        var result: [(threadId: Int64?, tag: Int32, regularTag: UInt32)] = []
+        self.valueBox.range(self.table, start: start, end: start.successor, keys: { key in
+            if key.length == 8 + 1 + 8 + 4 + 4 {
+                let threadId = key.getInt64(8 + 1)
+                result.append((threadId == 0 ? nil : threadId, key.getInt32(8 + 1 + 8), key.getUInt32(8 + 1 + 8 + 4)))
+            }
+            return true
+        }, limit: 0)
+        return result
+    }
+
     func setPeerTagInitialized(peerId: PeerId, tag: MessageTags) {
         if self.initializedHistoryPeerIdTags[peerId] == nil {
             self.initializedHistoryPeerIdTags[peerId] = Set()

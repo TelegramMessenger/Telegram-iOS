@@ -155,9 +155,9 @@ private func loadOnlyPeerIdsFromUpdateGroups(_ groups: [UpdateGroup]) -> Set<Pee
 private func loadOnlyPeerIdsFromDifference(_ difference: Api.updates.Difference) -> Set<PeerId> {
     switch difference {
     case let .difference(differenceData):
-        return loadOnlyPeerIdsFromUpdates(differenceData.otherUpdates).union(differenceData.newMessages.compactMap(botInviteInviterId))
+        return loadOnlyPeerIdsFromUpdates(differenceData.otherUpdates).union(differenceData.newMessages.compactMap(botInviteInviterId)).union(channelTooLongCarriedMessagePeerIds(differenceData.otherUpdates))
     case let .differenceSlice(differenceSliceData):
-        return loadOnlyPeerIdsFromUpdates(differenceSliceData.otherUpdates).union(differenceSliceData.newMessages.compactMap(botInviteInviterId))
+        return loadOnlyPeerIdsFromUpdates(differenceSliceData.otherUpdates).union(differenceSliceData.newMessages.compactMap(botInviteInviterId)).union(channelTooLongCarriedMessagePeerIds(differenceSliceData.otherUpdates))
     case .differenceEmpty, .differenceTooLong:
         return Set()
     }
@@ -269,6 +269,22 @@ private func peerIdsFromDifference(_ difference: Api.updates.Difference) -> Set<
             break
     }
     
+    return peerIds
+}
+
+/// The peers the messages `updateChannelTooLong`s carry (layer 238's `last_message`) reference: the core path's app
+/// stores them with the difference (`ChannelTooLongTopPolicy.storeCarriedMessage`). Loaded, not required
+/// (`loadOnlyPeerIdsFromDifference`): one neither stored nor in the difference must not make the replay refuse it
+/// (`ReplayRejection.verify`), which polls again at once from the same pts, to the same refusal; the interpretation
+/// then leaves that message unstored (`applyChannelTooLong`), and its channel waits for its reset as one whose update
+/// carries none. Only the difference's: a pushed one is the channel machine's, which stores no carried message.
+private func channelTooLongCarriedMessagePeerIds(_ updates: [Api.Update]) -> Set<PeerId> {
+    var peerIds = Set<PeerId>()
+    for update in updates {
+        if case let .updateChannelTooLong(data) = update, let message = data.lastMessage {
+            peerIds.formUnion(apiMessagePeerIds(message))
+        }
+    }
     return peerIds
 }
 

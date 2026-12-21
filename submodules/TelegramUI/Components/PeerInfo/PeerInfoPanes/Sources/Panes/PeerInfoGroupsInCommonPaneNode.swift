@@ -220,8 +220,6 @@ public final class PeerInfoGroupsInCommonPaneNode: ASDisplayNode, PeerInfoPaneNo
         self.selectionRecognizer.onSelected = { [weak self] identity in
             self?.rowSelected(identity)
         }
-        // Today's rule: load more within 100 pt of the bottom.
-        self.listView.loadedEdgeMargin = 100.0
         self.listView.onLoadedEdgeReached = { [weak self] edge in
             guard edge == .bottom else {
                 return
@@ -324,6 +322,11 @@ public final class PeerInfoGroupsInCommonPaneNode: ASDisplayNode, PeerInfoPaneNo
         self.listBackgroundMirror.frame = CGRect(origin: CGPoint(), size: size)
         self.listMaskMirror.frame = CGRect(origin: CGPoint(), size: size)
         self.listView.applyChanges(newSize: size, newInsets: UIEdgeInsets(top: topInset, left: 0.0, bottom: bottomInset, right: 0.0), transition: CoreListTransition(transition))
+        // Today's rule: load more once less than 100 pt is left to scroll (`ListView.visibleBottomContentOffset`). The
+        // list counts its bottom reached when the content's end is `loadedEdgeMargin` above the viewport's bottom
+        // (positive loads later): 100 pt below the inset's edge is `bottomInset - 100`. A positive 100 was never reached
+        // over the home indicator's inset, and no page after the first loaded.
+        self.listView.loadedEdgeMargin = bottomInset - 100.0
         self.applyScrollLock(isLocked: isScrollingLockedAtTop)
 
         if self.animatesThemeChanges {

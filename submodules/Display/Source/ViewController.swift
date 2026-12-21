@@ -671,7 +671,12 @@ public protocol CustomViewControllerNavigationDataSummary: AnyObject {
             case .current:
                 self.presentationContext.present(controller, on: PresentationSurfaceLevel(rawValue: 0), completion: completion)
             case let .window(level):
-                self.window?.present(controller, on: level, blockInteraction: blockInteraction, completion: completion)
+                if let navigationController = self.navigationController as? NavigationController, windowPresentationRoute(level: level, presenterIsInCoveringNavigation: navigationController.presentedOverCoveringView) == .coveringNavigationOverlay {
+                    navigationController.presentOverlay(controller: controller, inGlobal: false, blockInteraction: blockInteraction)
+                    completion()
+                } else {
+                    self.window?.present(controller, on: level, blockInteraction: blockInteraction, completion: completion)
+                }
             }
         }
     }

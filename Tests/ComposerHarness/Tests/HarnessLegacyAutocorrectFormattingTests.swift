@@ -9,7 +9,7 @@ import ChatInputTextNode
 /// strikethrough, underline, spoiler) — the eighth wave's row L4, which could not be reduced because a
 /// programmatic `replace(_:withText:)` keeps bold.
 ///
-/// **Mechanism (K1, 2026-09-23, lldb breakpoints on the text-storage mutators during a real
+/// **Mechanism (Simulator A, 2026-09-23, lldb breakpoints on the text-storage mutators during a real
 /// software-keyboard correction of " teh " typed after bold "abc"):**
 ///
 ///     -[_UIKeyboardStateManager acceptAutocorrectionForWordTerminator:…]
@@ -32,7 +32,7 @@ import ChatInputTextNode
 /// **Tier 1**: `replaceRangeWithTextWithoutClosingTyping:replacementText:` is the private
 /// `UITextView` entry point the keyboard's correction uses (the public `replace(_:withText:)` is the
 /// control, and keeps bold); autocorrection itself needs the software keyboard, which the runner has
-/// not. The reduction must fail the way K1 does to count: it is asserted on the model, as K1 was read.
+/// not. The reduction must fail the way Simulator A does to count: it is asserted on the model, as Simulator A was read.
 final class HarnessLegacyAutocorrectFormattingTests: XCTestCase {
     private static let entryPoint = NSSelectorFromString("replaceRangeWithTextWithoutClosingTyping:replacementText:")
 

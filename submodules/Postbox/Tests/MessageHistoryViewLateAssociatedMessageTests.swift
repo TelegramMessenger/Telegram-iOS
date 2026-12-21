@@ -46,7 +46,7 @@ final class MessageHistoryViewLateAssociatedMessageTests: XCTestCase {
             transaction.updatePeersInternal([self.chat, self.otherChat], update: { _, updated in updated })
             // A chat starts with one hole over its whole history, and a view does not show messages
             // inside a hole. A fill removes the range it stored, so the chat is filled here.
-            transaction.removeHole(peerId: self.chat.id, threadId: nil, namespace: PostboxFixture.messageNamespace, space: .everywhere, range: 1 ... (Int32.max - 1))
+            transaction.closeHistoryRange(peerId: self.chat.id, threadId: nil, namespace: PostboxFixture.messageNamespace, space: .everywhere, range: 1 ... (Int32.max - 1))
         }
     }
 

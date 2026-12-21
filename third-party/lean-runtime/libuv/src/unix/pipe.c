@@ -29,15 +29,32 @@
 #include <unistd.h>
 #include <stdlib.h>
 
+union uv__sockaddr_un {
+  struct sockaddr sa;
+  struct uv__sockaddr_un_path {
+    char pad[offsetof(struct sockaddr_un, sun_path)];
+    /* FreeBSD advertises SOCK_MAXADDRLEN but nevertheless clamps the
+     * path length to sizeof(sun_path).
+     */
+#if defined(SOCK_MAXADDRLEN) && !defined(__FreeBSD__)
+    char path[SOCK_MAXADDRLEN - offsetof(struct sockaddr_un, sun_path)];
+#else
+    char path[sizeof(((struct sockaddr_un*)0)->sun_path)];
+#endif
+  } up;
+};
+
 
 /* Does the file path contain embedded nul bytes? */
-static int includes_nul(const char *s, size_t n) {
+static int includes_invalid_nul(const char *s, size_t n) {
   if (n == 0)
     return 0;
 #ifdef __linux__
-  /* Accept abstract socket namespace path ("\0/virtual/path"). */
-  s++;
-  n--;
+  /* Accept abstract socket namespace paths, throughout which nul bytes have
+   * no special significance ("\0foo\0bar").
+   */
+  if (s[0] == '\0')
+    return 0;
 #endif
   return NULL != memchr(s, '\0', n);
 }
@@ -62,7 +79,7 @@ int uv_pipe_bind2(uv_pipe_t* handle,
                   const char* name,
                   size_t namelen,
                   unsigned int flags) {
-  struct sockaddr_un saddr;
+  union uv__sockaddr_un saddr;
   char* pipe_fname;
   int sockfd;
   int err;
@@ -76,19 +93,24 @@ int uv_pipe_bind2(uv_pipe_t* handle,
   if (name == NULL)
     return UV_EINVAL;
 
+  /* namelen==0 on Linux means autobind the listen socket in the abstract
+   * socket namespace, see `man 7 unix` for details.
+   */
+#if !defined(__linux__)
   if (namelen == 0)
     return UV_EINVAL;
+#endif
 
-  if (includes_nul(name, namelen))
+  if (includes_invalid_nul(name, namelen))
     return UV_EINVAL;
 
   if (flags & UV_PIPE_NO_TRUNCATE)
-    if (namelen > sizeof(saddr.sun_path))
+    if (namelen > sizeof(saddr.up.path))
       return UV_EINVAL;
 
   /* Truncate long paths. Documented behavior. */
-  if (namelen > sizeof(saddr.sun_path))
-    namelen = sizeof(saddr.sun_path);
+  if (namelen > sizeof(saddr.up.path))
+    namelen = sizeof(saddr.up.path);
 
   /* Already bound? */
   if (uv__stream_fd(handle) >= 0)
@@ -118,10 +140,10 @@ int uv_pipe_bind2(uv_pipe_t* handle,
   sockfd = err;
 
   memset(&saddr, 0, sizeof saddr);
-  memcpy(&saddr.sun_path, name, namelen);
-  saddr.sun_family = AF_UNIX;
+  memcpy(saddr.up.path, name, namelen);
+  saddr.sa.sa_family = AF_UNIX;
 
-  if (bind(sockfd, (struct sockaddr*)&saddr, addrlen)) {
+  if (bind(sockfd, &saddr.sa, addrlen)) {
     err = UV__ERR(errno);
     /* Convert ENOENT to EACCES for compatibility with Windows. */
     if (err == UV_ENOENT)
@@ -163,9 +185,8 @@ int uv__pipe_listen(uv_pipe_t* handle, int backlog, uv_connection_cb cb) {
     return UV__ERR(errno);
 
   handle->connection_cb = cb;
-  handle->io_watcher.cb = uv__server_io;
-  uv__io_start(handle->loop, &handle->io_watcher, POLLIN);
-  return 0;
+  uv__io_cb_set(&handle->io_watcher, UV__SERVER_IO);
+  return uv__io_start(handle->loop, &handle->io_watcher, POLLIN);
 }
 
 
@@ -251,7 +272,7 @@ int uv_pipe_connect2(uv_connect_t* req,
                      size_t namelen,
                      unsigned int flags,
                      uv_connect_cb cb) {
-  struct sockaddr_un saddr;
+  union uv__sockaddr_un saddr;
   int new_sock;
   int err;
   int r;
@@ -266,16 +287,16 @@ int uv_pipe_connect2(uv_connect_t* req,
   if (namelen == 0)
     return UV_EINVAL;
 
-  if (includes_nul(name, namelen))
+  if (includes_invalid_nul(name, namelen))
     return UV_EINVAL;
 
   if (flags & UV_PIPE_NO_TRUNCATE)
-    if (namelen > sizeof(saddr.sun_path))
+    if (namelen > sizeof(saddr.up.path))
       return UV_EINVAL;
 
   /* Truncate long paths. Documented behavior. */
-  if (namelen > sizeof(saddr.sun_path))
-    namelen = sizeof(saddr.sun_path);
+  if (namelen > sizeof(saddr.up.path))
+    namelen = sizeof(saddr.up.path);
 
   new_sock = (uv__stream_fd(handle) == -1);
 
@@ -287,8 +308,8 @@ int uv_pipe_connect2(uv_connect_t* req,
   }
 
   memset(&saddr, 0, sizeof saddr);
-  memcpy(&saddr.sun_path, name, namelen);
-  saddr.sun_family = AF_UNIX;
+  memcpy(saddr.up.path, name, namelen);
+  saddr.sa.sa_family = AF_UNIX;
 
   if (*name == '\0')
     addrlen = offsetof(struct sockaddr_un, sun_path) + namelen;
@@ -344,9 +365,19 @@ static int uv__pipe_getsockpeername(const uv_pipe_t* handle,
                                     uv__peersockfunc func,
                                     char* buffer,
                                     size_t* size) {
-  struct sockaddr_un sa;
+#if defined(__linux__)
+  static const int is_linux = 1;
+#else
+  static const int is_linux = 0;
+#endif
+  union uv__sockaddr_un sa;
   socklen_t addrlen;
+  size_t slop;
+  char* p;
   int err;
+
+  if (buffer == NULL || size == NULL || *size == 0)
+    return UV_EINVAL;
 
   addrlen = sizeof(sa);
   memset(&sa, 0, addrlen);
@@ -359,21 +390,24 @@ static int uv__pipe_getsockpeername(const uv_pipe_t* handle,
     return err;
   }
 
-#if defined(__linux__)
-  if (sa.sun_path[0] == 0)
-    /* Linux abstract namespace */
+  slop = 1;
+  if (is_linux && sa.up.path[0] == '\0') {
+    /* Linux abstract namespace. Not zero-terminated. */
+    slop = 0;
     addrlen -= offsetof(struct sockaddr_un, sun_path);
-  else
-#endif
-    addrlen = strlen(sa.sun_path);
+  } else {
+    p = memchr(sa.up.path, '\0', sizeof(sa.up.path));
+    if (p == NULL)
+      p = ARRAY_END(sa.up.path);
+    addrlen = p - sa.up.path;
+  }
 
-
-  if ((size_t)addrlen >= *size) {
-    *size = addrlen + 1;
+  if ((size_t)addrlen + slop > *size) {
+    *size = addrlen + slop;
     return UV_ENOBUFS;
   }
 
-  memcpy(buffer, sa.sun_path, addrlen);
+  memcpy(buffer, sa.up.path, addrlen);
   *size = addrlen;
 
   /* only null-terminate if it's not an abstract socket */
@@ -427,13 +461,18 @@ uv_handle_type uv_pipe_pending_type(uv_pipe_t* handle) {
 
 
 int uv_pipe_chmod(uv_pipe_t* handle, int mode) {
-  unsigned desired_mode;
-  struct stat pipe_stat;
-  char* name_buffer;
+  char name_buffer[1 + UV__PATH_MAX];
+  int desired_mode;
   size_t name_len;
+  const char* name;
+  int fd;
   int r;
 
-  if (handle == NULL || uv__stream_fd(handle) == -1)
+  if (handle == NULL)
+    return UV_EBADF;
+
+  fd = uv__stream_fd(handle);
+  if (fd == -1)
     return UV_EBADF;
 
   if (mode != UV_READABLE &&
@@ -441,53 +480,45 @@ int uv_pipe_chmod(uv_pipe_t* handle, int mode) {
       mode != (UV_WRITABLE | UV_READABLE))
     return UV_EINVAL;
 
-  /* Unfortunately fchmod does not work on all platforms, we will use chmod. */
-  name_len = 0;
-  r = uv_pipe_getsockname(handle, NULL, &name_len);
-  if (r != UV_ENOBUFS)
-    return r;
-
-  name_buffer = uv__malloc(name_len);
-  if (name_buffer == NULL)
-    return UV_ENOMEM;
-
-  r = uv_pipe_getsockname(handle, name_buffer, &name_len);
-  if (r != 0) {
-    uv__free(name_buffer);
-    return r;
-  }
-
-  /* stat must be used as fstat has a bug on Darwin */
-  if (uv__stat(name_buffer, &pipe_stat) == -1) {
-    uv__free(name_buffer);
-    return -errno;
-  }
-
   desired_mode = 0;
   if (mode & UV_READABLE)
     desired_mode |= S_IRUSR | S_IRGRP | S_IROTH;
   if (mode & UV_WRITABLE)
     desired_mode |= S_IWUSR | S_IWGRP | S_IWOTH;
 
-  /* Exit early if pipe already has desired mode. */
-  if ((pipe_stat.st_mode & desired_mode) == desired_mode) {
-    uv__free(name_buffer);
-    return 0;
-  }
+  /* fchmod on macOS and (Free|Net|Open)BSD does not support UNIX sockets. */
+  if (fchmod(fd, desired_mode))
+    if (errno != EINVAL && errno != EOPNOTSUPP)
+      return UV__ERR(errno);
 
-  pipe_stat.st_mode |= desired_mode;
+  /* Fall back to chmod. */
+  name_len = sizeof(name_buffer);
+  r = uv_pipe_getsockname(handle, name_buffer, &name_len);
+  if (r != 0)
+    return r;
+  name = name_buffer;
 
-  r = chmod(name_buffer, pipe_stat.st_mode);
-  uv__free(name_buffer);
+  /* On some platforms, getsockname returns an empty string, and we try with pipe_fname. */
+  if (name_len == 0 && handle->pipe_fname != NULL)
+    name = handle->pipe_fname;
 
-  return r != -1 ? 0 : UV__ERR(errno);
+  if (chmod(name, desired_mode))
+    return UV__ERR(errno);
+
+  return 0;
 }
 
 
 int uv_pipe(uv_os_fd_t fds[2], int read_flags, int write_flags) {
   uv_os_fd_t temp[2];
   int err;
-#if defined(__FreeBSD__) || defined(__linux__)
+#if defined(__linux__) || \
+    defined(__FreeBSD__) || \
+    defined(__OpenBSD__) || \
+    defined(__DragonFly__) || \
+    defined(__NetBSD__) || \
+    defined(__illumos__) || \
+    (defined(UV__SOLARIS_11_4) && UV__SOLARIS_11_4)
   int flags = O_CLOEXEC;
 
   if ((read_flags & UV_NONBLOCK_PIPE) && (write_flags & UV_NONBLOCK_PIPE))

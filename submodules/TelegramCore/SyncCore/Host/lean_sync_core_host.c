@@ -6,8 +6,10 @@
 
 // Exported by the runtime but not declared in lean.h.
 extern void lean_initialize_runtime_module(void);
-// The generated export module imports every linked module, so its initializer initializes them all.
+// The generated export modules import every linked module, so their initializers initialize them all: the core's, and
+// the index's (Postbox's decisions, Bindings/IndexSpec.lean), which shares the core's runtime and start-up.
 extern lean_object *initialize_SyncCoreExport(uint8_t builtin);
+extern lean_object *initialize_SyncIndexExport(uint8_t builtin);
 
 static _Atomic(lean_sync_core_release_fn) g_release;
 static lean_external_class *g_handle_class;
@@ -34,6 +36,10 @@ static void initialize_once(void) {
     g_null_handle = lean_alloc_external(g_handle_class, NULL);
     lean_mark_persistent(g_null_handle);
     lean_object *res = initialize_SyncCoreExport(1);
+    if (lean_io_result_is_ok(res)) {
+        lean_dec_ref(res);
+        res = initialize_SyncIndexExport(1);
+    }
     if (lean_io_result_is_ok(res)) {
         g_result = 0;
     } else {

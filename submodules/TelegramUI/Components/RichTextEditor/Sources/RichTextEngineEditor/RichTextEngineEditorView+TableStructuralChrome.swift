@@ -210,7 +210,7 @@ internal final class TableStructuralChromeView: UIView {
     /// but over the BODY it must not exist for touches: the run's horizontal pan is hosted by the
     /// stack canvas BENEATH this view, which is not inside it, and the engine's text tap is cancelled
     /// by a recogniser here that receives the touch even if it does nothing with it. Measured on
-    /// device before this (K3, 2026-09-10): with the caret in a wide table, a swipe scrolled nothing
+    /// device before this (Simulator C, 2026-09-10): with the caret in a wide table, a swipe scrolled nothing
     /// and a tap on another cell moved no caret.
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
         // TRANSPARENT WHILE THE TABLE IS MOVING, so the touch reaches the run and CATCHES it.
@@ -219,7 +219,7 @@ internal final class TableStructuralChromeView: UIView {
         // controls still swallowed the touch, and because this chrome is parented to the ENGINE
         // rather than into the run, the run's pan — hosted on the canvas below — was never offered
         // it. Nothing caught the table and nothing else happened either ("we don't catch the table
-        // over handles, the touch just doesn't do anything", K3). Declining the hit hands the touch
+        // over handles, the touch just doesn't do anything", Simulator C). Declining the hit hands the touch
         // to the canvas, where a catch is the ordinary path; the control cannot fire because it
         // never receives it.
         guard !(runIsInFlight?() ?? false) else { return false }
@@ -227,7 +227,7 @@ internal final class TableStructuralChromeView: UIView {
         // table: the focused cell's four 44pt knob boxes cover **77%** of an 87x34 cell, and while
         // they were hit-testable every touch there died on a view with only a pan attached — no
         // caret, and no edit menu ("almost impossible to invoke the context menu by tapping in a
-        // cell when focused", K3). 44pt is the right DRAG target and the wrong tap target, so the
+        // cell when focused", Simulator C). 44pt is the right DRAG target and the wrong tap target, so the
         // knob's drag moved to a pan on the editor (`tableKnobPan`) which competes for the gesture
         // without taking the touch: the tap reaches the text interaction as it does in body text.
         // Grips keep their hit, because a grip IS a tap.

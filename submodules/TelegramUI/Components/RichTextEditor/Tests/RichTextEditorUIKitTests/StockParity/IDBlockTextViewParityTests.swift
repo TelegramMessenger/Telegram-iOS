@@ -6,7 +6,7 @@ import RichTextEditorDifferentialHarness
 import RichTextEditorStockParitySupport
 @testable import RichTextEditorUIKit
 
-/// **Ported from `/Users/isaac/Documents/InputDec/Tests/IDBlockTextViewParityTests.m`**
+/// **Ported from `InputDec/Tests/IDBlockTextViewParityTests.m`**
 /// (969 lines, 15 tests — counts derived with `wc -l` and `grep -c '^- (void)test'`).
 /// Task P1 could not reach this suite; Task P2 ports it through the substitution seam
 /// (`IDStockParity.makeArms`). See `PROVENANCE.md` for every deviation and every drop.

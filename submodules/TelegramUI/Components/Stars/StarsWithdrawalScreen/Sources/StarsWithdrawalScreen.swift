@@ -610,7 +610,7 @@ private final class SheetContent: CombinedComponent {
                                     // Deposit: the wallet's address to top it up.
                                     navigationController.pushViewController(component.context.sharedContext.makeWalletReceiveScreen(context: component.context, address: address), animated: true)
                                 } else {
-                                    navigationController.pushViewController(component.context.sharedContext.makeWalletScreen(context: component.context, opensCollectibles: false), animated: true)
+                                    navigationController.pushViewController(component.context.sharedContext.makeWalletScreen(context: component.context), animated: true)
                                 }
                             }
                         }

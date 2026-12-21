@@ -379,11 +379,15 @@ final class AccountTaskManager {
                 confirmed = { configuration in
                     // The Lean sync core's key, true and false, for a store of this account (or a login) that opens
                     // without a configuration (`LeanSyncCoreServerKeys`).
-                    let leanSyncCoreKey = updateLeanSyncCoreServerKey(accountManager: accountManager, accountId: accountId, enabled: leanSyncCoreKeyEnabled(appConfiguration: configuration))
+                    // The proved history index's killswitch, set or not, latched for the next launch's Postbox open
+                    // (`ProvedHistoryIndexKillswitch`); the proved history writes' likewise (`ProvedHistoryWritesSwitch.swift`).
+                    let serverKeys = updateLeanSyncCoreServerKey(accountManager: accountManager, accountId: accountId, variant: leanSyncCoreKeyVariant(appConfiguration: configuration))
+                    |> then(updateProvedHistoryIndexKillswitch(accountManager: accountManager, accountId: accountId, appConfiguration: configuration))
+                    |> then(updateProvedHistoryWritesKillswitch(accountManager: accountManager, accountId: accountId, appConfiguration: configuration))
                     guard let rustDisabled = networkEngineServerFlag(appConfiguration: configuration) else {
-                        return leanSyncCoreKey
+                        return serverKeys
                     }
-                    return leanSyncCoreKey
+                    return serverKeys
                     |> then(updateNetworkEngineServerFlag(accountManager: accountManager, accountId: accountId, rustDisabled: rustDisabled, appVersion: appVersion))
                 }
             }

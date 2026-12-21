@@ -362,6 +362,9 @@ private enum PreferencesKeyValues: Int32 {
     case pendingSyncReferences = 55
     case aiComposeChatStyle = 56
     case pendingEphemeralSendPeers = 57
+    case simBindState = 58
+    case simBindLineage = 59
+    case simBindDiagnostics = 60
 }
 
 public func applicationSpecificPreferencesKey(_ value: Int32) -> ValueBoxKey {
@@ -683,6 +686,25 @@ public struct PreferencesKeys {
         key.setInt32(0, value: PreferencesKeyValues.pendingEphemeralSendPeers.rawValue)
         return key
     }()
+    /// `SavedSimBindState`: the account's SIM binding (India) as the server last reported it, saved by
+    /// `SimBindStateContext`.
+    public static let simBindState: ValueBoxKey = {
+        let key = ValueBoxKey(length: 4)
+        key.setInt32(0, value: PreferencesKeyValues.simBindState.rawValue)
+        return key
+    }()
+    /// `SavedSimBindLineage`: the account's SIM-binding sequence and report schedule (Part 3).
+    public static let simBindLineage: ValueBoxKey = {
+        let key = ValueBoxKey(length: 4)
+        key.setInt32(0, value: PreferencesKeyValues.simBindLineage.rawValue)
+        return key
+    }()
+    /// `SimDiagnosticsQueue`: SIM binding's diagnostics waiting to be sent, and what they are read from (Part 4).
+    public static let simBindDiagnostics: ValueBoxKey = {
+        let key = ValueBoxKey(length: 4)
+        key.setInt32(0, value: PreferencesKeyValues.simBindDiagnostics.rawValue)
+        return key
+    }()
     /// `AiComposeChatStyle`: a chat's AI composer style, as the server last reported it (layer 234).
     public static func aiComposeChatStyle(peerId: PeerId) -> ValueBoxKey {
         let key = ValueBoxKey(length: 4 + 8)
@@ -707,6 +729,10 @@ private enum SharedDataKeyValues: Int32 {
     case networkEngineState = 13
     case leanSyncCoreSettings = 14
     case leanSyncCoreServerKeys = 15
+    case provedHistoryIndexSettings = 16
+    case provedHistoryIndexKillswitch = 17
+    case provedHistoryWritesSettings = 18
+    case provedHistoryWritesKillswitch = 19
 }
 
 public struct SharedDataKeys {
@@ -793,6 +819,36 @@ public struct SharedDataKeys {
     public static let leanSyncCoreServerKeys: ValueBoxKey = {
         let key = ValueBoxKey(length: 4)
         key.setInt32(0, value: SharedDataKeyValues.leanSyncCoreServerKeys.rawValue)
+        return key
+    }()
+
+    /// `ProvedHistoryIndexSettings`: Debug Settings' history index override (Postbox's Swift rules), the app's.
+    public static let provedHistoryIndexSettings: ValueBoxKey = {
+        let key = ValueBoxKey(length: 4)
+        key.setInt32(0, value: SharedDataKeyValues.provedHistoryIndexSettings.rawValue)
+        return key
+    }()
+
+    /// `ProvedHistoryIndexKillswitch`: `ios_killswitch_disable_proved_history_index` as each account last got it, latched
+    /// for the next launch's Postbox open.
+    public static let provedHistoryIndexKillswitch: ValueBoxKey = {
+        let key = ValueBoxKey(length: 4)
+        key.setInt32(0, value: SharedDataKeyValues.provedHistoryIndexKillswitch.rawValue)
+        return key
+    }()
+
+    /// `ProvedHistoryWritesSettings`: Debug Settings' history writes override (the Swift writers), the app's.
+    public static let provedHistoryWritesSettings: ValueBoxKey = {
+        let key = ValueBoxKey(length: 4)
+        key.setInt32(0, value: SharedDataKeyValues.provedHistoryWritesSettings.rawValue)
+        return key
+    }()
+
+    /// `ios_killswitch_disable_proved_history_writes` as each account last got it (`ProvedHistoryIndexKillswitch`'s
+    /// latch), for the next launch's writes.
+    public static let provedHistoryWritesKillswitch: ValueBoxKey = {
+        let key = ValueBoxKey(length: 4)
+        key.setInt32(0, value: SharedDataKeyValues.provedHistoryWritesKillswitch.rawValue)
         return key
     }()
 }

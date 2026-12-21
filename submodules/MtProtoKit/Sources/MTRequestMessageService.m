@@ -906,7 +906,9 @@
                     
                     if (rpcError != nil) {
                         if (rpcError.errorCode == 401) {
-                            if ([rpcError.errorDescription rangeOfString:@"SESSION_PASSWORD_NEEDED"].location != NSNotFound) {
+                            if ([rpcError.errorDescription isEqualToString:@"SIM_BIND_REQUIRED"]) {
+                                // The server's answer for a session frozen until its SIM binding is renewed: the authorization stands, so this must neither log out nor re-transfer it.
+                            } else if ([rpcError.errorDescription rangeOfString:@"SESSION_PASSWORD_NEEDED"].location != NSNotFound) {
                                 if (!request.passthroughPasswordEntryError)
                                 {
                                     [_context updatePasswordInputRequiredForDatacenterWithId:mtProto.datacenterId required:true];

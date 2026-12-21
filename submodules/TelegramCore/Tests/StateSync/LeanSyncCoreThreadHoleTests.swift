@@ -35,7 +35,7 @@ final class LeanSyncCoreThreadHoleTests: StateSyncTestCase {
         let group = self.seedChannel(self.groupId, pts: 20, storedMessageId: nil)
         self.storeHistoryFillMessages(peerId: group, ids: Array(30 ... 50), threadId: 5)
         self.fixture.transaction { transaction -> Void in
-            transaction.removeHole(peerId: group, threadId: 5, namespace: Namespaces.Message.Cloud, space: .everywhere, range: 1 ... (Int32.max - 1))
+            transaction.closeHistoryRange(peerId: group, threadId: 5, namespace: Namespaces.Message.Cloud, space: .everywhere, range: 1 ... (Int32.max - 1))
             transaction.addHole(peerId: group, threadId: 5, namespace: Namespaces.Message.Cloud, space: .everywhere, range: 51 ... (Int32.max - 1))
         }
         self.launchIdle()

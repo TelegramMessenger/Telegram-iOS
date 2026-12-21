@@ -118,7 +118,7 @@ final class Layer234WireTests: XCTestCase {
         serializeString("sale-nft", buffer: raw, boxed: false)
         serializeString("seller-wallet", buffer: raw, boxed: false)
         serializeString("1", buffer: raw, boxed: false)
-        raw.appendInt32(Int32(bitPattern: 0x87214192))
+        raw.appendInt32(Int32(bitPattern: 0xc6f3afb3)) // starGiftUnique#c6f3afb3
         raw.appendInt32(saleFlags)
         raw.appendInt64(1)
         raw.appendInt64(2)

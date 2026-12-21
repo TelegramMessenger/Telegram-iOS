@@ -39,6 +39,33 @@ final class FixtureMedia: Media {
     func isSemanticallyEqual(to other: Media) -> Bool { return self.isEqual(to: other) }
 }
 
+/// A message's custom tags (Saved Messages' reaction tags in the app): the fixture seed's `customTagsFromAttributes` reads
+/// them, each name as its tag's bytes.
+final class FixtureCustomTagsAttribute: MessageAttribute {
+    static let register: Void = {
+        declareEncodable(FixtureCustomTagsAttribute.self, f: { FixtureCustomTagsAttribute(decoder: $0) })
+    }()
+
+    let names: [String]
+
+    init(names: [String]) {
+        self.names = names
+    }
+
+    init(decoder: PostboxDecoder) {
+        self.names = decoder.decodeStringArrayForKey("t")
+    }
+
+    func encode(_ encoder: PostboxEncoder) {
+        encoder.encodeStringArray(self.names, forKey: "t")
+    }
+
+    /// Custom tag `name` as Postbox keys it.
+    static func tag(_ name: String) -> MemoryBuffer {
+        return MemoryBuffer(data: name.data(using: .utf8)!)
+    }
+}
+
 /// The message-history table and every table it writes through, on an in-memory
 /// value box. Table ids mirror `Postbox.init` so the layout matches production.
 final class MessageHistoryTableFixture {
@@ -122,10 +149,13 @@ final class MessageHistoryTableFixture {
     /// whose only message it is shows the legacy group's history instead.
     static let peerUpgradeMessageText = "[upgrade]"
 
-    /// `anchoredNamespaces`, `initialAnchor`: the history anchors' seed (`MessageHistoryAnchorTests`); none by default.
+    /// `anchoredNamespaces`, `initialAnchor`, `storedAnchor`: the history anchors' seed (`MessageHistoryAnchorTests`);
+    /// none by default, a stored anchor read as it is.
     /// `holeTags`: tag spaces every hole-tracking peer namespace keeps; `threadHoles`: threads keep holes;
     /// `holePeerNamespaces`: the peer namespaces whose messages keep holes (0 by default).
-    static func makeSeedConfiguration(anchoredNamespaces: [PeerId.Namespace: Set<MessageId.Namespace>] = [:], initialAnchor: @escaping (Transaction, PeerId, MessageId.Namespace) -> MessageHistoryAnchor = { _, _, _ in .none }, holeTags: Set<MessageTags> = [], threadHoles: Bool = false, holePeerNamespaces: [Int32] = [0]) -> SeedConfiguration {
+    /// `noThreadHoles`: threads the seed gives no holes even with `threadHoles` (TelegramCore's `Message.newTopicThreadId`).
+    static func makeSeedConfiguration(anchoredNamespaces: [PeerId.Namespace: Set<MessageId.Namespace>] = [:], initialAnchor: @escaping (Transaction, PeerId, MessageId.Namespace) -> MessageHistoryAnchor = { _, _, _ in .none }, storedAnchor: @escaping (Transaction, PeerId, MessageId.Namespace, MessageHistoryAnchor) -> MessageHistoryAnchor = { _, _, _, anchor in anchor }, holeTags: Set<MessageTags> = [], threadHoles: Bool = false, noThreadHoles: Set<Int64> = [], holePeerNamespaces: [Int32] = [0]) -> SeedConfiguration {
+        let _ = FixtureCustomTagsAttribute.register
         var messageHoles: [PeerId.Namespace: [MessageId.Namespace: Set<MessageTags>]] = [:]
         for peerNamespace in holePeerNamespaces {
             messageHoles[PeerId.Namespace._internalFromInt32Value(peerNamespace)] = [messageNamespace: holeTags]
@@ -137,7 +167,7 @@ final class MessageHistoryTableFixture {
             // tests use; the history-view state asserts this before it will track holes.
             messageHoles: messageHoles,
             upgradedMessageHoles: [:],
-            messageThreadHoles: { _, _ in threadHoles ? [messageNamespace] : nil },
+            messageThreadHoles: { _, threadId in threadHoles && !(threadId.flatMap { noThreadHoles.contains($0) } ?? false) ? [messageNamespace] : nil },
             existingMessageTags: [],
             messageTagsWithSummary: [],
             existingGlobalMessageTags: [],
@@ -150,13 +180,15 @@ final class MessageHistoryTableFixture {
             chatMessagesNamespaces: [messageNamespace],
             getGlobalNotificationSettings: { _ in nil },
             defaultGlobalNotificationSettings: PostboxGlobalNotificationSettings(defaultIncludePeer: { _ in true }),
-            mergeMessageAttributes: { _, _ in },
+            mergeMessageAttributes: { _, _, _, _ in },
             decodeMessageThreadInfo: { _ in nil },
             decodeAutoremoveTimeout: { _ in nil },
             decodeDisplayPeerAsRegularChat: { _ in false },
             isPeerUpgradeMessage: { $0.text == MessageHistoryTableFixture.peerUpgradeMessageText },
             automaticThreadIndexInfo: { _, _ in nil },
-            customTagsFromAttributes: { _ in [] },
+            customTagsFromAttributes: { attributes in
+                return attributes.compactMap { $0 as? FixtureCustomTagsAttribute }.flatMap { $0.names.map(FixtureCustomTagsAttribute.tag) }
+            },
             displaySavedMessagesAsTopicListPreferencesKey: ValueBoxKey(length: 0),
             messageCounterKinds: { _, _, media in
                 // A message is a counter member of each kind its `FixtureMedia` labels name.
@@ -198,7 +230,8 @@ final class MessageHistoryTableFixture {
                 return (attributes, seen)
             },
             messageHistoryAnchoredNamespaces: anchoredNamespaces,
-            initialMessageHistoryAnchor: initialAnchor
+            initialMessageHistoryAnchor: initialAnchor,
+            storedMessageHistoryAnchor: storedAnchor
         )
     }
 
@@ -237,8 +270,8 @@ final class MessageHistoryTableFixture {
         return MessageId(peerId: peerId(peer), namespace: messageNamespace, id: id)
     }
 
-    static func storeMessage(id: MessageId, timestamp: Int32, text: String = "", media: [Media] = [], flags: StoreMessageFlags = [], tags: MessageTags = [], globalTags: GlobalMessageTags = [], threadId: Int64? = nil) -> StoreMessage {
-        return StoreMessage(id: id, customStableId: nil, globallyUniqueId: nil, groupingKey: nil, threadId: threadId, timestamp: timestamp, flags: flags, tags: tags, globalTags: globalTags, localTags: [], forwardInfo: nil, authorId: nil, text: text, attributes: [], media: media)
+    static func storeMessage(id: MessageId, timestamp: Int32, text: String = "", media: [Media] = [], flags: StoreMessageFlags = [], tags: MessageTags = [], globalTags: GlobalMessageTags = [], threadId: Int64? = nil, customTags: [String] = []) -> StoreMessage {
+        return StoreMessage(id: id, customStableId: nil, globallyUniqueId: nil, groupingKey: nil, threadId: threadId, timestamp: timestamp, flags: flags, tags: tags, globalTags: globalTags, localTags: [], forwardInfo: nil, authorId: nil, text: text, attributes: customTags.isEmpty ? [] : [FixtureCustomTagsAttribute(names: customTags)], media: media)
     }
 
     /// Every by-product an add/update/remove call reports; tests inspect what they need.

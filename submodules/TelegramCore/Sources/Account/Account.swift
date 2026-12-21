@@ -177,7 +177,8 @@ public class UnauthorizedAccount {
                                         codeHash: codeHash,
                                         code: .phoneCode(""),
                                         termsOfService: termsOfService.flatMap(UnauthorizedAccountTermsOfService.init(apiTermsOfService:)),
-                                        syncContacts: syncContacts
+                                        syncContacts: syncContacts,
+                                        simCheckRequired: authorizationSignUpSimCheckRequired(flags: authorizationSignUpRequiredData.flags)
                                     )
                                 ).start()
                             }
@@ -308,42 +309,90 @@ public enum AccountResult {
     case authorized(Account)
 }
 
-public func accountWithId(accountManager: AccountManager<TelegramAccountManagerTypes>, networkArguments: NetworkInitializationArguments, id: AccountRecordId, encryptionParameters: ValueBoxEncryptionParameters, supplementary: Bool, isSupportUser: Bool, rootPath: String, beginWithTestingEnvironment: Bool, backupData: AccountBackupData?, auxiliaryMethods: AccountAuxiliaryMethods, shouldKeepAutoConnection: Bool = true) -> Signal<AccountResult, NoError> {
+/// What an account's open reads from the account manager before its Postbox opens.
+struct AccountPostboxOpenInputs {
+    let localizationSettings: LocalizationSettings?
+    let proxySettings: ProxySettings?
+    let networkEngine: NetworkEngineInputs
+    let leanSyncCore: LeanSyncCoreSwitchInputs
+    let indexRules: PostboxIndexRules
+    /// The history writes the switch read (`storedProvedHistoryWrites`), adopted by the process's first open.
+    let writes: ProvedHistoryWrites
+}
+
+/// Reads an account's inputs from the account manager, then hands out its Postbox's open (a signal: nothing opens until it
+/// is subscribed) under the history index rules just read, which are fixed before Postbox's first write
+/// (`storedProvedHistoryIndexRules`, P9 of the C4a.2 plan). The app's `accountWithId` and the notification extension's
+/// `standaloneStateManager` both open through it, so an account's Postbox runs the rules its switch resolved
+/// (`ProvedHistoryIndexSwitchTests.testAnAccountsPostboxOpensWithTheRulesItRead`). A supplementary open (an extension's)
+/// reads no localization, is not the main process, keeps no caches and never removes the database on an error (only the
+/// owner deletes: Postbox's guide). `defaultIndexRules`: tests pass the default the switch flips to.
+func accountPostboxOpening(accountManager: AccountManager<TelegramAccountManagerTypes>, path: String, encryptionParameters: ValueBoxEncryptionParameters, supplementary: Bool, defaultIndexRules: PostboxIndexRules = provedHistoryIndexDefaultRules) -> Signal<(AccountPostboxOpenInputs, Signal<PostboxResult, NoError>), NoError> {
+    return accountManager.transaction { transaction -> AccountPostboxOpenInputs in
+        var localizationSettings: LocalizationSettings?
+        if !supplementary {
+            localizationSettings = transaction.getSharedData(SharedDataKeys.localizationSettings)?.get(LocalizationSettings.self)
+        }
+        return AccountPostboxOpenInputs(
+            localizationSettings: localizationSettings,
+            proxySettings: transaction.getSharedData(SharedDataKeys.proxySettings)?.get(ProxySettings.self),
+            networkEngine: networkEngineInputs(transaction: transaction),
+            leanSyncCore: leanSyncCoreSwitchInputs(transaction: transaction),
+            indexRules: storedProvedHistoryIndexRules(transaction: transaction, defaultRules: defaultIndexRules),
+            writes: storedProvedHistoryWrites(transaction: transaction)
+        )
+    }
+    |> map { inputs -> (AccountPostboxOpenInputs, Signal<PostboxResult, NoError>) in
+        // The history writes, like the index's rules, are fixed before the first write; the process's first open decides.
+        adoptProvedHistoryWrites(read: inputs.writes)
+        let postbox = openPostbox(
+            basePath: path + "/postbox",
+            seedConfiguration: telegramPostboxSeedConfiguration,
+            encryptionParameters: encryptionParameters,
+            timestampForAbsoluteTimeBasedOperations: Int32(CFAbsoluteTimeGetCurrent() + NSTimeIntervalSince1970),
+            isMainProcess: !supplementary,
+            isTemporary: false,
+            isReadOnly: false,
+            useCopy: false,
+            useCaches: !supplementary,
+            removeDatabaseOnError: !supplementary,
+            indexRules: inputs.indexRules
+        )
+        return (inputs, postbox)
+    }
+}
+
+/// The main app's own account open encrypts the database: a plaintext one in place at its first open, a new one from its
+/// creation. Every other open (a supplementary one, or a caller that does not ask) keeps the parameters it was given.
+func accountPostboxEncryptionParameters(_ parameters: ValueBoxEncryptionParameters, encryptsDatabase: Bool, supplementary: Bool) -> ValueBoxEncryptionParameters {
+    if encryptsDatabase && !supplementary {
+        return parameters.withForceEncryptionIfNoSet(true)
+    }
+    return parameters
+}
+
+public func accountWithId(accountManager: AccountManager<TelegramAccountManagerTypes>, networkArguments: NetworkInitializationArguments, id: AccountRecordId, encryptionParameters: ValueBoxEncryptionParameters, supplementary: Bool, isSupportUser: Bool, rootPath: String, beginWithTestingEnvironment: Bool, backupData: AccountBackupData?, auxiliaryMethods: AccountAuxiliaryMethods, shouldKeepAutoConnection: Bool = true, encryptsDatabase: Bool = false) -> Signal<AccountResult, NoError> {
     let path = "\(rootPath)/\(accountRecordIdPathName(id))"
-    
-    let postbox = openPostbox(
-        basePath: path + "/postbox",
-        seedConfiguration: telegramPostboxSeedConfiguration,
-        encryptionParameters: encryptionParameters,
-        timestampForAbsoluteTimeBasedOperations: Int32(CFAbsoluteTimeGetCurrent() + NSTimeIntervalSince1970),
-        isMainProcess: !supplementary,
-        isTemporary: false,
-        isReadOnly: false,
-        useCopy: false,
-        useCaches: !supplementary,
-        removeDatabaseOnError: !supplementary
-    )
-    
-    return postbox
-    |> mapToSignal { result -> Signal<AccountResult, NoError> in
-        switch result {
-            case let .upgrading(progress):
-                return .single(.upgrading(progress))
-            case .error:
-                return .single(.upgrading(0.0))
-            case let .postbox(postbox):
-                if LaunchSyncTimeline.applies(supplementary: supplementary) {
-                    LaunchSyncTimeline.forAccount(id: id.int64).mark(.postboxOpened)
-                }
-                return accountManager.transaction { transaction -> (LocalizationSettings?, ProxySettings?, NetworkEngineInputs, LeanSyncCoreSwitchInputs) in
-                    var localizationSettings: LocalizationSettings?
-                    if !supplementary {
-                        localizationSettings = transaction.getSharedData(SharedDataKeys.localizationSettings)?.get(LocalizationSettings.self)
+
+    // The account manager's inputs come first: the rules that decide an anchored chat's history index are fixed before
+    // Postbox's first write (`accountPostboxOpening`).
+    return accountPostboxOpening(accountManager: accountManager, path: path, encryptionParameters: accountPostboxEncryptionParameters(encryptionParameters, encryptsDatabase: encryptsDatabase, supplementary: supplementary), supplementary: supplementary)
+    |> mapToSignal { inputs, postbox -> Signal<AccountResult, NoError> in
+        let (localizationSettings, proxySettings, networkEngine, leanSyncCoreInputs) = (inputs.localizationSettings, inputs.proxySettings, inputs.networkEngine, inputs.leanSyncCore)
+        Logger.shared.log("Account", "account \(id.int64): Postbox opens with the \(inputs.indexRules) history index rules, \(ProvedHistoryWrites.current) history writes")
+
+        return postbox
+        |> mapToSignal { result -> Signal<AccountResult, NoError> in
+            switch result {
+                case let .upgrading(progress):
+                    return .single(.upgrading(progress))
+                case .error:
+                    return .single(.upgrading(0.0))
+                case let .postbox(postbox):
+                    if LaunchSyncTimeline.applies(supplementary: supplementary) {
+                        LaunchSyncTimeline.forAccount(id: id.int64).mark(.postboxOpened)
                     }
-                    return (localizationSettings, transaction.getSharedData(SharedDataKeys.proxySettings)?.get(ProxySettings.self), networkEngineInputs(transaction: transaction), leanSyncCoreSwitchInputs(transaction: transaction))
-                }
-                |> mapToSignal { localizationSettings, proxySettings, networkEngine, leanSyncCoreInputs -> Signal<AccountResult, NoError> in
-                    return postbox.transaction { transaction -> (PostboxCoding?, LocalizationSettings?, ProxySettings?, NetworkSettings?, AppConfiguration, Bool) in
+                    return postbox.transaction { transaction -> (PostboxCoding?, LocalizationSettings?, ProxySettings?, NetworkSettings?, AppConfiguration, LeanSyncCoreVariant) in
                         var state = transaction.getState()
                         if state == nil, let backupData = backupData {
                             let backupState = AuthorizedAccountState(isTestingEnvironment: beginWithTestingEnvironment, masterDatacenterId: backupData.masterDatacenterId, peerId: PeerId(backupData.peerId), state: nil, invalidatedChannels: [])
@@ -369,11 +418,11 @@ public func accountWithId(accountManager: AccountManager<TelegramAccountManagerT
                         
                         let appConfig = transaction.getPreferencesEntry(key: PreferencesKeys.appConfiguration)?.get(AppConfiguration.self) ?? .defaultValue
                         
-                        let useLeanSyncCore = storedUseLeanSyncCore(transaction: transaction, inputs: leanSyncCoreInputs, accountId: id.int64)
+                        let syncCoreVariant = storedLeanSyncCoreVariant(transaction: transaction, inputs: leanSyncCoreInputs, accountId: id.int64)
                         
-                        return (state, localizationSettings, proxySettings, transaction.getPreferencesEntry(key: PreferencesKeys.networkSettings)?.get(NetworkSettings.self), appConfig, useLeanSyncCore)
+                        return (state, localizationSettings, proxySettings, transaction.getPreferencesEntry(key: PreferencesKeys.networkSettings)?.get(NetworkSettings.self), appConfig, syncCoreVariant)
                     }
-                    |> mapToSignal { (accountState, localizationSettings, proxySettings, networkSettings, appConfig, useLeanSyncCore) -> Signal<AccountResult, NoError> in
+                    |> mapToSignal { (accountState, localizationSettings, proxySettings, networkSettings, appConfig, syncCoreVariant) -> Signal<AccountResult, NoError> in
                         let keychain = makeExclusiveKeychain(id: id, postbox: postbox)
                         
                         var useRequestTimeoutTimers: Bool = true
@@ -397,7 +446,7 @@ public func accountWithId(accountManager: AccountManager<TelegramAccountManagerT
                                     |> mapToSignal { phoneNumber in
                                         return initializedNetwork(accountId: id, arguments: networkArguments, supplementary: supplementary, datacenterId: Int(authorizedState.masterDatacenterId), keychain: keychain, basePath: path, testingEnvironment: authorizedState.isTestingEnvironment, languageCode: localizationSettings?.primaryComponent.languageCode, proxySettings: proxySettings, networkSettings: networkSettings, networkEngine: networkEngine, phoneNumber: phoneNumber, useRequestTimeoutTimers: useRequestTimeoutTimers, appConfiguration: appConfig, awaitsLaunchLead: !supplementary)
                                         |> map { network -> AccountResult in
-                                            return .authorized(Account(accountManager: accountManager, id: id, basePath: path, testingEnvironment: authorizedState.isTestingEnvironment, postbox: postbox, network: network, networkArguments: networkArguments, peerId: authorizedState.peerId, auxiliaryMethods: auxiliaryMethods, supplementary: supplementary, isSupportUser: isSupportUser, useLeanSyncCore: useLeanSyncCore))
+                                            return .authorized(Account(accountManager: accountManager, id: id, basePath: path, testingEnvironment: authorizedState.isTestingEnvironment, postbox: postbox, network: network, networkArguments: networkArguments, peerId: authorizedState.peerId, auxiliaryMethods: auxiliaryMethods, supplementary: supplementary, isSupportUser: isSupportUser, syncCoreVariant: syncCoreVariant))
                                         }
                                     }
                                 case _:
@@ -416,7 +465,7 @@ public func accountWithId(accountManager: AccountManager<TelegramAccountManagerT
                             return .unauthorized(UnauthorizedAccount(accountManager: accountManager, networkArguments: networkArguments, id: id, rootPath: rootPath, basePath: path, testingEnvironment: beginWithTestingEnvironment, postbox: postbox, network: network, shouldKeepAutoConnection: shouldKeepAutoConnection))
                         }
                     }
-                }
+            }
         }
     }
 }
@@ -1280,6 +1329,7 @@ public class Account {
 #endif
     var storyViewRefreshContext: StoryViewRefreshContext { self.stateManager.storyViewRefreshContext }
     let storyReactionReconciliationContext = StoryReactionReconciliationContext()
+    let deviceContactLocalIdentifierIndex = DeviceContactLocalIdentifierIndex()
     var storyReactionContext: StoryReactionContext { self.stateManager.storyReactionContext }
     var storyRefreshContext: StoryRefreshContext { self.stateManager.storyRefreshContext }
     private(set) var pendingStoryManager: PendingStoryManager?
@@ -1308,7 +1358,7 @@ public class Account {
     public let shouldKeepOnlinePresence = Promise<Bool>()
     /// The app in the foreground, for every account it runs (`shouldKeepOnlinePresence` follows it for the primary
     /// account only): the core path reads the stored state when it turns true.
-    public let applicationInForeground = Promise<Bool>(false)
+    public let applicationInForeground = AccountApplicationInForeground()
     public let autolockReportDeadline = Promise<Int32?>()
     public let shouldExplicitelyKeepWorkerConnections = Promise<Bool>(false)
     public let shouldKeepBackgroundDownloadConnections = Promise<Bool>(false)
@@ -1334,6 +1384,8 @@ public class Account {
     }
     
     public let walletTransferTasksRunning = Promise<Bool>(false)
+    /// A SIM-binding report or flow is running (`SimBindStateContext`): the app keeps the account alive in the background.
+    let simBindReportRunning = Promise<Bool>(false)
     private let _importantTasksRunning = ValuePromise<AccountRunningImportantTasks>(AccountRunningImportantTasks(taskTypes: [], pendingMessageCount: 0, pendingStoryCount: 0), ignoreRepeated: true)
     public var importantTasksRunning: Signal<AccountRunningImportantTasks, NoError> {
         return self._importantTasksRunning.get()
@@ -1350,8 +1402,11 @@ public class Account {
     
     public let filteredStorySubscriptionsContext: StorySubscriptionsContext?
     public let hiddenStorySubscriptionsContext: StorySubscriptionsContext?
-    
-    public init(accountManager: AccountManager<TelegramAccountManagerTypes>, id: AccountRecordId, basePath: String, testingEnvironment: Bool, postbox: Postbox, network: Network, networkArguments: NetworkInitializationArguments, peerId: PeerId, auxiliaryMethods: AccountAuxiliaryMethods, supplementary: Bool, isSupportUser: Bool, useLeanSyncCore: Bool = false) {
+    /// SIM binding (India): the account's `account.simBindState`, read outside state sync, which releases the network
+    /// gate's hold on a frozen session. The main app's account only: an extension's network keeps its hold.
+    let simBindStateContext: SimBindStateContext?
+
+    public init(accountManager: AccountManager<TelegramAccountManagerTypes>, id: AccountRecordId, basePath: String, testingEnvironment: Bool, postbox: Postbox, network: Network, networkArguments: NetworkInitializationArguments, peerId: PeerId, auxiliaryMethods: AccountAuxiliaryMethods, supplementary: Bool, isSupportUser: Bool, syncCoreVariant: LeanSyncCoreVariant = .old) {
         self.accountManager = accountManager
         self.id = id
         self.basePath = basePath
@@ -1374,9 +1429,14 @@ public class Account {
         if !supplementary {
             self.filteredStorySubscriptionsContext = StorySubscriptionsContext(accountPeerId: peerId, postbox: postbox, network: network, isHidden: false)
             self.hiddenStorySubscriptionsContext = StorySubscriptionsContext(accountPeerId: peerId, postbox: postbox, network: network, isHidden: true)
+            let simBindReportRunning = self.simBindReportRunning
+            self.simBindStateContext = SimBindStateContext(network: network, postbox: postbox, accountPeerId: peerId, applicationInForeground: self.applicationInForeground.get() |> distinctUntilChanged, diagnosticsForeground: self.applicationInForeground.reported, networkType: self.networkTypeValue.get(), setReportRunning: { running in
+                simBindReportRunning.set(.single(running))
+            })
         } else {
             self.filteredStorySubscriptionsContext = nil
             self.hiddenStorySubscriptionsContext = nil
+            self.simBindStateContext = nil
         }
         
         self.callSessionManager = CallSessionManager(postbox: postbox, network: network, accountPeerId: peerId, maxLayer: networkArguments.voipMaxLayer, versions: networkArguments.voipVersions, addUpdates: { [weak self] updates in
@@ -1385,7 +1445,7 @@ public class Account {
         
         self.mediaReferenceRevalidationContext = MediaReferenceRevalidationContext()
         
-        self.stateManager = AccountStateManager(accountPeerId: self.peerId, accountManager: accountManager, postbox: self.postbox, network: self.network, callSessionManager: self.callSessionManager, shouldKeepOnlinePresence: self.shouldKeepOnlinePresence.get(), applicationInForeground: self.applicationInForeground.get(), peerInputActivityManager: self.peerInputActivityManager, auxiliaryMethods: auxiliaryMethods, ignoresShortSentMessages: supplementary, useLeanSyncCore: useLeanSyncCore)
+        self.stateManager = AccountStateManager(accountPeerId: self.peerId, accountManager: accountManager, postbox: self.postbox, network: self.network, callSessionManager: self.callSessionManager, shouldKeepOnlinePresence: self.shouldKeepOnlinePresence.get(), applicationInForeground: self.applicationInForeground.get(), peerInputActivityManager: self.peerInputActivityManager, auxiliaryMethods: auxiliaryMethods, ignoresShortSentMessages: supplementary, syncCoreVariant: syncCoreVariant)
         
         self.viewTracker = AccountViewTracker(account: self)
         // The core path's follow-ups draw their sources as loading from the first commit on (M7b).
@@ -1581,6 +1641,13 @@ public class Account {
                     pendingStoryCount: 0
                 )
             },
+            self.simBindReportRunning.get() |> map { running in
+                return AccountRunningImportantTasks(
+                    taskTypes: running ? .other : [],
+                    pendingMessageCount: 0,
+                    pendingStoryCount: 0
+                )
+            },
             managedSynchronizeChatInputStateOperations(postbox: self.postbox, network: self.network, messageMediaPreuploadManager: self.messageMediaPreuploadManager, auxiliaryMethods: self.auxiliaryMethods, stateManager: supplementary ? nil : self.stateManager) |> map { inputStates in
                 return AccountRunningImportantTasks(
                     taskTypes: inputStates ? .other : [],
@@ -1684,11 +1751,16 @@ public class Account {
             })
         }
         
+        // Creates and caches the account's notification key. The plaintext `notificationsKey` file beside the
+        // database is written only on macOS: nothing on iOS reads it, and it would hold the key outside the
+        // encrypted database.
         let _ = masterNotificationsKey(masterNotificationKeyValue: self.masterNotificationKey, postbox: self.postbox, ignoreDisabled: false, createIfNotExists: true).start(next: { key in
+            #if os(macOS)
             let encoder = JSONEncoder()
             if let data = try? encoder.encode(key) {
                 let _ = try? data.write(to: URL(fileURLWithPath: "\(basePath)/notificationsKey"))
             }
+            #endif
         })
         
         self.stateManager.updateConfigRequested = { [weak self] in
@@ -1859,8 +1931,9 @@ public func setupAccount(_ account: Account, fetchCachedResourceRepresentation: 
 }
 
 /// The notification extension's manager. Its `standalonePollDifference` runs on the Lean sync core
-/// (`.notificationExtension`) when `useLeanSyncCore` says so, or, when nil, when the stored switch does (the account's
-/// key, the app's override), as the app's manager reads it.
+/// (`.notificationExtension`) when `syncCoreVariant`, else `useLeanSyncCore`, says so, or, when both are nil, when the
+/// stored switch does (the account's key, the app's override), as the app's manager reads it; the one machine's path
+/// (`.oneMachine`) runs its extension core on the one machine too.
 public func standaloneStateManager(
     accountManager: AccountManager<TelegramAccountManagerTypes>,
     networkArguments: NetworkInitializationArguments,
@@ -1868,54 +1941,44 @@ public func standaloneStateManager(
     encryptionParameters: ValueBoxEncryptionParameters,
     rootPath: String,
     auxiliaryMethods: AccountAuxiliaryMethods,
-    useLeanSyncCore: Bool? = nil
+    useLeanSyncCore: Bool? = nil,
+    syncCoreVariant: LeanSyncCoreVariant? = nil
 ) -> Signal<AccountStateManager?, NoError> {
     let path = "\(rootPath)/\(accountRecordIdPathName(id))"
 
-    let postbox = openPostbox(
-        basePath: path + "/postbox",
-        seedConfiguration: telegramPostboxSeedConfiguration,
-        encryptionParameters: encryptionParameters,
-        timestampForAbsoluteTimeBasedOperations: Int32(CFAbsoluteTimeGetCurrent() + NSTimeIntervalSince1970),
-        isMainProcess: false,
-        isTemporary: false,
-        isReadOnly: false,
-        useCopy: false,
-        useCaches: false,
-        removeDatabaseOnError: false
-    )
-    
-    Logger.shared.log("StandaloneStateManager", "Prepare request postbox")
+    // The account manager's inputs come first: the rules that decide an anchored chat's history index are fixed before
+    // Postbox's first write (`accountPostboxOpening`), as the app's `accountWithId` reads them; an extension's open is
+    // supplementary (not the main process, no caches, no localization, never removes the database).
+    return accountPostboxOpening(accountManager: accountManager, path: path, encryptionParameters: encryptionParameters, supplementary: true)
+    |> mapToSignal { inputs, postbox -> Signal<AccountStateManager?, NoError> in
+        let (localizationSettings, proxySettings, networkEngine, leanSyncCoreInputs) = (inputs.localizationSettings, inputs.proxySettings, inputs.networkEngine, inputs.leanSyncCore)
+        Logger.shared.log("StandaloneStateManager", "Received settings; Postbox opens with the \(inputs.indexRules) history index rules, \(ProvedHistoryWrites.current) history writes")
 
-    return postbox
-    |> take(1)
-    |> mapToSignal { result -> Signal<AccountStateManager?, NoError> in
-        switch result {
-        case .upgrading:
-            Logger.shared.log("StandaloneStateManager", "Received postbox: upgrading")
-            
-            return .single(nil)
-        case .error:
-            Logger.shared.log("StandaloneStateManager", "Received postbox: error")
-            
-            return .single(nil)
-        case let .postbox(postbox):
-            Logger.shared.log("StandaloneStateManager", "Received postbox: valid")
-            
-            return accountManager.transaction { transaction -> (LocalizationSettings?, ProxySettings?, NetworkEngineInputs, LeanSyncCoreSwitchInputs) in
-                return (nil, transaction.getSharedData(SharedDataKeys.proxySettings)?.get(ProxySettings.self), networkEngineInputs(transaction: transaction), leanSyncCoreSwitchInputs(transaction: transaction))
-            }
-            |> mapToSignal { localizationSettings, proxySettings, networkEngine, leanSyncCoreInputs -> Signal<AccountStateManager?, NoError> in
-                Logger.shared.log("StandaloneStateManager", "Received settings")
+        Logger.shared.log("StandaloneStateManager", "Prepare request postbox")
+
+        return postbox
+        |> take(1)
+        |> mapToSignal { result -> Signal<AccountStateManager?, NoError> in
+            switch result {
+            case .upgrading:
+                Logger.shared.log("StandaloneStateManager", "Received postbox: upgrading")
                 
-                return postbox.transaction { transaction -> (PostboxCoding?, LocalizationSettings?, ProxySettings?, NetworkSettings?, Bool) in
+                return .single(nil)
+            case .error:
+                Logger.shared.log("StandaloneStateManager", "Received postbox: error")
+                
+                return .single(nil)
+            case let .postbox(postbox):
+                Logger.shared.log("StandaloneStateManager", "Received postbox: valid")
+                
+                return postbox.transaction { transaction -> (PostboxCoding?, LocalizationSettings?, ProxySettings?, NetworkSettings?, LeanSyncCoreVariant) in
                     Logger.shared.log("StandaloneStateManager", "Getting state")
                     
                     let state = transaction.getState()
 
-                    return (state, localizationSettings, proxySettings, transaction.getPreferencesEntry(key: PreferencesKeys.networkSettings)?.get(NetworkSettings.self), useLeanSyncCore ?? storedUseLeanSyncCore(transaction: transaction, inputs: leanSyncCoreInputs, accountId: id.int64))
+                    return (state, localizationSettings, proxySettings, transaction.getPreferencesEntry(key: PreferencesKeys.networkSettings)?.get(NetworkSettings.self), syncCoreVariant ?? useLeanSyncCore.map { $0 ? LeanSyncCoreVariant.core : .old } ?? storedLeanSyncCoreVariant(transaction: transaction, inputs: leanSyncCoreInputs, accountId: id.int64))
                 }
-                |> mapToSignal { accountState, localizationSettings, proxySettings, networkSettings, useLeanSyncCore -> Signal<AccountStateManager?, NoError> in
+                |> mapToSignal { accountState, localizationSettings, proxySettings, networkSettings, syncCoreVariant -> Signal<AccountStateManager?, NoError> in
                     Logger.shared.log("StandaloneStateManager", "Received state")
                     
                     let keychain = makeExclusiveKeychain(id: id, postbox: postbox)
@@ -1996,7 +2059,7 @@ public func standaloneStateManager(
                                         peerInputActivityManager: nil,
                                         auxiliaryMethods: auxiliaryMethods,
                                         ignoresShortSentMessages: true,
-                                        useLeanSyncCore: useLeanSyncCore
+                                        syncCoreVariant: syncCoreVariant
                                     )
                                 }
                             }

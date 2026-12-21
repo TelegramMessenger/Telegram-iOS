@@ -122,6 +122,7 @@ public final class GalleryFooterNode: ASDisplayNode {
             // block at the bottom.
             let bottomInsets = layout.bottomEdgeSideInsets()
             footerContentNode.screenSideInsets = (layout.safeInsets.left, layout.safeInsets.right)
+            footerContentNode.verticalOffset = verticalOffset
             let backgroundLayoutInfoValue = footerContentNode.updateLayout(size: layout.size, metrics: layout.metrics, leftInset: bottomInsets.left, rightInset: bottomInsets.right, bottomInset: cleanInsets.bottom, contentInset: effectiveThumbnailPanelHeight, transition: footerTransition)
             backgroundLayoutInfo = backgroundLayoutInfoValue
             

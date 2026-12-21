@@ -72,21 +72,35 @@ public final class SharedWakeupManager {
     
     private var inForeground: Bool = false
     private var hasActiveAudioSession: Bool = false
+    /// A CarPlay scene is connected: its chat list reads the primary account's store, and the
+    /// app keeps running behind it, so the account stays synced as it does in the foreground.
+    private var hasActiveCarPlayScene: Bool = false
     private var activeExplicitExtensionTimer: SwiftSignalKit.Timer?
     private var activeExplicitExtensionTask: UIBackgroundTaskIdentifier?
     private var allowBackgroundTimeExtensionDeadline: Double?
     private var allowBackgroundTimeExtensionDeadlineTimer: SwiftSignalKit.Timer?
     private var isInBackgroundExtension: Bool = false
+    /// Set when background time was given up with transactions stopped; until new time is granted, the extension
+    /// window does not let them begin again.
+    private var hasGivenUpBackgroundTime: Bool = false
+    /// Background tasks whose end waits for the databases to drain (`endBackgroundTaskAfterTransactions`). A task's
+    /// expiration handler ends it at once instead (`endExpiredBackgroundTask`); the queued end then does nothing.
+    private var backgroundTasksEndingAfterTransactions: Set<UIBackgroundTaskIdentifier> = Set()
     
     private var accountSettingsDisposable: Disposable?
     private var inForegroundDisposable: Disposable?
     private var hasActiveAudioSessionDisposable: Disposable?
+    private var hasActiveCarPlaySceneDisposable: Disposable?
     private var tasksDisposable: Disposable?
     private var pendingMediaUploadsDisposable: Disposable?
     private var pendingStoryUploadsDisposable: Disposable?
     private var currentTask: (UIBackgroundTaskIdentifier, Double, SwiftSignalKit.Timer)?
     private var currentExternalCompletion: (() -> Void, SwiftSignalKit.Timer)?
     private var currentExternalCompletionValidationTimer: SwiftSignalKit.Timer?
+    /// Completions of silent pushes answered at once, held for their extension window
+    /// (`allowBackgroundTimeExtension(timeout:holding:)`).
+    private var heldPushCompletions: [Int: (completion: () -> Void, timer: SwiftSignalKit.Timer)] = [:]
+    private var nextHeldPushCompletionId: Int = 0
     
     private var managedPausedInBackgroundPlayer: Disposable?
     private var keepIdleDisposable: Disposable?
@@ -111,7 +125,7 @@ public final class SharedWakeupManager {
     private var backgroundStoryProcessingTaskCancellationRequestedByApp: Bool = false
     private var pendingBackgroundStoryProcessingTaskTimer: SwiftSignalKit.Timer?
 
-    public init(beginBackgroundTask: @escaping (String, @escaping () -> Void) -> UIBackgroundTaskIdentifier?, endBackgroundTask: @escaping (UIBackgroundTaskIdentifier) -> Void, backgroundTimeRemaining: @escaping () -> Double, acquireIdleExtension: @escaping () -> Disposable?, activeAccounts: Signal<(primary: Account?, accounts: [(AccountRecordId, Account)]), NoError>, liveLocationPolling: Signal<AccountRecordId?, NoError>, watchTasks: Signal<AccountRecordId?, NoError>, inForeground: Signal<Bool, NoError>, hasActiveAudioSession: Signal<Bool, NoError>, notificationManager: SharedNotificationManager?, mediaManager: MediaManager, callManager: PresentationCallManager?, accountUserInterfaceInUse: @escaping (AccountRecordId) -> Signal<Bool, NoError>, presentationData: @escaping () -> PresentationData?) {
+    public init(beginBackgroundTask: @escaping (String, @escaping () -> Void) -> UIBackgroundTaskIdentifier?, endBackgroundTask: @escaping (UIBackgroundTaskIdentifier) -> Void, backgroundTimeRemaining: @escaping () -> Double, acquireIdleExtension: @escaping () -> Disposable?, activeAccounts: Signal<(primary: Account?, accounts: [(AccountRecordId, Account)]), NoError>, liveLocationPolling: Signal<AccountRecordId?, NoError>, watchTasks: Signal<AccountRecordId?, NoError>, inForeground: Signal<Bool, NoError>, hasActiveAudioSession: Signal<Bool, NoError>, hasActiveCarPlayScene: Signal<Bool, NoError> = .single(false), notificationManager: SharedNotificationManager?, mediaManager: MediaManager, callManager: PresentationCallManager?, accountUserInterfaceInUse: @escaping (AccountRecordId) -> Signal<Bool, NoError>, presentationData: @escaping () -> PresentationData?) {
         assert(Queue.mainQueue().isCurrent())
         
         self.beginBackgroundTask = beginBackgroundTask
@@ -177,8 +191,20 @@ public final class SharedWakeupManager {
             guard let strongSelf = self else {
                 return
             }
+            if strongSelf.hasActiveAudioSession != value {
+                Logger.shared.log("Wakeup", "hasActiveAudioSession: \(value)")
+            }
             strongSelf.hasActiveAudioSession = value
             strongSelf.checkTasks()
+        })
+        
+        self.hasActiveCarPlaySceneDisposable = (hasActiveCarPlayScene
+        |> deliverOnMainQueue).startStrict(next: { [weak self] value in
+            guard let self else {
+                return
+            }
+            self.hasActiveCarPlayScene = value
+            self.checkTasks()
         })
         
         // Wait a moment before dropping: when a playlist moves on to its next item, the finished item
@@ -372,6 +398,7 @@ public final class SharedWakeupManager {
         self.accountSettingsDisposable?.dispose()
         self.inForegroundDisposable?.dispose()
         self.hasActiveAudioSessionDisposable?.dispose()
+        self.hasActiveCarPlaySceneDisposable?.dispose()
         self.tasksDisposable?.dispose()
         self.pendingMediaUploadsDisposable?.dispose()
         self.pendingStoryUploadsDisposable?.dispose()
@@ -382,6 +409,10 @@ public final class SharedWakeupManager {
         if let (taskId, _, timer) = self.currentTask {
             timer.invalidate()
             self.endBackgroundTask(taskId)
+        }
+        for (_, held) in self.heldPushCompletions {
+            held.timer.invalidate()
+            held.completion()
         }
     }
     
@@ -907,8 +938,27 @@ public final class SharedWakeupManager {
     }
     #endif
     
+    /// A silent push the app answers at once (no payload, Firebase, verify) opens the extension window as any push
+    /// does, in which a background-wakeup task may begin for pending work. Its completion, the push's own background
+    /// time, is held for the window, in which transactions may begin, and given up after it once they have stopped.
+    func allowBackgroundTimeExtension(timeout: Double, holding completion: @escaping () -> Void) {
+        let id = self.nextHeldPushCompletionId
+        self.nextHeldPushCompletionId += 1
+        let timer = SwiftSignalKit.Timer(timeout: timeout, repeat: false, completion: { [weak self] in
+            guard let self, let held = self.heldPushCompletions.removeValue(forKey: id) else {
+                return
+            }
+            self.checkTasks(releaseAfterTransactionsComplete: [held.completion])
+        }, queue: .mainQueue())
+        self.heldPushCompletions[id] = (completion: completion, timer: timer)
+        timer.start()
+        
+        self.allowBackgroundTimeExtension(timeout: timeout)
+    }
+    
     func allowBackgroundTimeExtension(timeout: Double, extendNow: Bool = false) {
         let shouldCheckTasks = self.allowBackgroundTimeExtensionDeadline == nil
+        self.hasGivenUpBackgroundTime = false
         self.allowBackgroundTimeExtensionDeadline = CFAbsoluteTimeGetCurrent() + timeout
         
         self.allowBackgroundTimeExtensionDeadlineTimer?.invalidate()
@@ -930,29 +980,39 @@ public final class SharedWakeupManager {
                     }
                     strongSelf.activeExplicitExtensionTimer?.invalidate()
                     strongSelf.activeExplicitExtensionTimer = nil
+                    var releases: [() -> Void] = []
                     if let activeExplicitExtensionTask = strongSelf.activeExplicitExtensionTask {
                         strongSelf.activeExplicitExtensionTask = nil
-                        strongSelf.endBackgroundTask(activeExplicitExtensionTask)
+                        releases.append(strongSelf.endBackgroundTaskAfterTransactions(activeExplicitExtensionTask))
                     }
-                    strongSelf.checkTasks()
+                    strongSelf.checkTasks(releaseAfterTransactionsComplete: releases)
                 }, queue: .mainQueue())
                 self.activeExplicitExtensionTimer = activeExplicitExtensionTimer
                 activeExplicitExtensionTimer.start()
                 
-                self.activeExplicitExtensionTask = self.beginBackgroundTask("explicit-extension") { [weak self, weak activeExplicitExtensionTimer] in
-                    guard let self, let activeExplicitExtensionTimer else {
+                var extensionTaskId: UIBackgroundTaskIdentifier?
+                extensionTaskId = self.beginBackgroundTask("explicit-extension") {
+                    [weak self, weak activeExplicitExtensionTimer] in
+                    guard let self else {
                         return
                     }
-                    if self.activeExplicitExtensionTimer === activeExplicitExtensionTimer {
+                    if let activeExplicitExtensionTimer,
+                       self.activeExplicitExtensionTimer === activeExplicitExtensionTimer {
                         self.activeExplicitExtensionTimer?.invalidate()
                         self.activeExplicitExtensionTimer = nil
+                        var releases: [() -> Void] = []
                         if let activeExplicitExtensionTask = self.activeExplicitExtensionTask {
                             self.activeExplicitExtensionTask = nil
-                            self.endBackgroundTask(activeExplicitExtensionTask)
+                            releases.append(self.endBackgroundTaskAfterTransactions(activeExplicitExtensionTask))
                         }
-                        self.checkTasks()
+                        self.checkTasks(releaseAfterTransactionsComplete: releases)
+                    }
+                    // Also when the 20 s timer has queued the end and the drain has not run it yet.
+                    if let extensionTaskId {
+                        self.endExpiredBackgroundTask("explicit-extension", extensionTaskId)
                     }
                 }
+                self.activeExplicitExtensionTask = extensionTaskId
             }
         }
         if shouldCheckTasks || extendNow {
@@ -961,6 +1021,7 @@ public final class SharedWakeupManager {
     }
     
     func replaceCurrentExtensionWithExternalTime(completion: @escaping () -> Void, timeout: Double) {
+        self.hasGivenUpBackgroundTime = false
         if let (currentCompletion, timer) = self.currentExternalCompletion {
             currentCompletion()
             timer.invalidate()
@@ -972,12 +1033,13 @@ public final class SharedWakeupManager {
             }
             strongSelf.currentExternalCompletionValidationTimer?.invalidate()
             strongSelf.currentExternalCompletionValidationTimer = nil
+            var releases: [() -> Void] = []
             if let (completion, timer) = strongSelf.currentExternalCompletion {
                 strongSelf.currentExternalCompletion = nil
                 timer.invalidate()
-                completion()
+                releases.append(completion)
             }
-            strongSelf.checkTasks()
+            strongSelf.checkTasks(releaseAfterTransactionsComplete: releases)
         }, queue: Queue.mainQueue())
         self.currentExternalCompletion = (completion, timer)
         timer.start()
@@ -996,7 +1058,33 @@ public final class SharedWakeupManager {
         self.checkTasks()
     }
     
-    func checkTasks() {
+    /// A release for `releaseAfterTransactionsComplete` that ends a background task, once: it does nothing if the
+    /// task's expiration handler has ended it first.
+    private func endBackgroundTaskAfterTransactions(_ taskId: UIBackgroundTaskIdentifier) -> () -> Void {
+        self.backgroundTasksEndingAfterTransactions.insert(taskId)
+        return {
+            if self.backgroundTasksEndingAfterTransactions.remove(taskId) != nil {
+                self.endBackgroundTask(taskId)
+            }
+        }
+    }
+    
+    /// Called by a task's expiration handler after `checkTasks` has queued the task's end: the handler must end the
+    /// task before it returns (Apple's contract), so it cannot wait for the drain, which runs behind everything queued
+    /// on the Postbox queue. Transactions have been told to stop (unless a push's held completion keeps them going),
+    /// but one may still be running, as on master.
+    private func endExpiredBackgroundTask(_ name: String, _ taskId: UIBackgroundTaskIdentifier) {
+        if self.backgroundTasksEndingAfterTransactions.remove(taskId) != nil {
+            Logger.shared.log("Wakeup", "\(name) expired: ending task \(taskId.rawValue) before the drain")
+            self.endBackgroundTask(taskId)
+        }
+    }
+    
+    /// `releaseAfterTransactionsComplete` gives up background time the app holds (a background task, a silent push's
+    /// completion). In the background each one runs only once every account's database has stopped beginning
+    /// transactions and finished the running one: suspended inside a transaction, the app holds the database's lock and
+    /// RunningBoard kills it (0xdead10cc).
+    func checkTasks(releaseAfterTransactionsComplete releases: [() -> Void] = []) {
         var hasTasksForBackgroundExtension = false
         
         var hasActiveCalls = false
@@ -1008,19 +1096,19 @@ public final class SharedWakeupManager {
             pendingMessageCount += tasks.importantTasks.pendingMessageCount
         }
         
-        var endTaskAfterTransactionsComplete: UIBackgroundTaskIdentifier?
+        var releaseAfterTransactionsComplete = releases
         
-        if self.inForeground || self.hasActiveAudioSession || hasActiveCalls {
+        if self.inForeground || self.hasActiveAudioSession || self.hasActiveCarPlayScene || hasActiveCalls {
             if let (completion, timer) = self.currentExternalCompletion {
                 self.currentExternalCompletion = nil
-                completion()
+                releaseAfterTransactionsComplete.append(completion)
                 timer.invalidate()
             }
             
             if let (taskId, _, timer) = self.currentTask {
                 self.currentTask = nil
                 timer.invalidate()
-                self.endBackgroundTask(taskId)
+                releaseAfterTransactionsComplete.append(self.endBackgroundTaskAfterTransactions(taskId))
                 self.isInBackgroundExtension = false
             }
         } else {
@@ -1034,7 +1122,7 @@ public final class SharedWakeupManager {
             if !hasTasksForBackgroundExtension && self.currentExternalCompletionValidationTimer == nil {
                 if let (completion, timer) = self.currentExternalCompletion {
                     self.currentExternalCompletion = nil
-                    completion()
+                    releaseAfterTransactionsComplete.append(completion)
                     timer.invalidate()
                 }
             }
@@ -1064,22 +1152,36 @@ public final class SharedWakeupManager {
                                 return
                             }
                             
-                            if let actualTaskId {
-                                strongSelf.endBackgroundTask(actualTaskId)
+                            var releases: [() -> Void] = []
+                            if let taskIdToEnd = actualTaskId {
+                                // The timer and the system's expiration handler both land here; end the task once.
+                                actualTaskId = nil
+                                releases.append(strongSelf.endBackgroundTaskAfterTransactions(taskIdToEnd))
                                 
-                                if let (taskId, _, timer) = strongSelf.currentTask, taskId == actualTaskId {
+                                if let (taskId, _, timer) = strongSelf.currentTask, taskId == taskIdToEnd {
                                     timer.invalidate()
                                     strongSelf.currentTask = nil
                                 }
                             }
                             
-                            strongSelf.isInBackgroundExtension = false
-                            strongSelf.checkTasks()
+                            // A newer wakeup task begun after this one's end was queued still holds time: only the
+                            // last task's end leaves the extension.
+                            if strongSelf.currentTask == nil {
+                                strongSelf.isInBackgroundExtension = false
+                            }
+                            strongSelf.checkTasks(releaseAfterTransactionsComplete: releases)
                         }
-                        if let taskId = self.beginBackgroundTask("background-wakeup", {
+                        // `actualTaskId` is cleared by whichever lands first; the system's handler still ends the
+                        // task, also when the timer has queued its end and the drain has not run it yet.
+                        var expiringTaskId: UIBackgroundTaskIdentifier?
+                        if let taskId = self.beginBackgroundTask("background-wakeup", { [weak self] in
                             handleExpiration()
+                            if let self, let expiringTaskId {
+                                self.endExpiredBackgroundTask("background-wakeup", expiringTaskId)
+                            }
                         }) {
                             actualTaskId = taskId
+                            expiringTaskId = taskId
                             let timer = SwiftSignalKit.Timer(timeout: min(30.0, max(0.0, self.backgroundTimeRemaining() - 5.0)), repeat: false, completion: {
                                 handleExpiration()
                             }, queue: Queue.mainQueue())
@@ -1097,7 +1199,7 @@ public final class SharedWakeupManager {
                 
                 timer.invalidate()
                 
-                endTaskAfterTransactionsComplete = taskId
+                releaseAfterTransactionsComplete.append(self.endBackgroundTaskAfterTransactions(taskId))
                 
                 self.isInBackgroundExtension = false
             }
@@ -1114,7 +1216,7 @@ public final class SharedWakeupManager {
             }
         }
         
-        self.updateAccounts(hasTasks: hasTasksForBackgroundExtension, endTaskAfterTransactionsComplete: endTaskAfterTransactionsComplete)
+        self.updateAccounts(hasTasks: hasTasksForBackgroundExtension, releaseAfterTransactionsComplete: releaseAfterTransactionsComplete)
         
         /*if !self.inForeground && pendingMessageCount != 0 && !self.hasActiveAudioSession {
             if self.silenceAudioRenderer == nil {
@@ -1149,16 +1251,18 @@ public final class SharedWakeupManager {
         }*/
     }
     
-    private func updateAccounts(hasTasks: Bool, endTaskAfterTransactionsComplete: UIBackgroundTaskIdentifier?) {
+    private func updateAccounts(hasTasks: Bool, releaseAfterTransactionsComplete: [() -> Void]) {
         let hasBackgroundLocationTask = self.accountsAndTasks.contains(where: { $0.2.backgroundLocation })
         
-        if self.inForeground || self.hasActiveAudioSession || self.isInBackgroundExtension || self.backgroundProcessingTaskId != nil || self.backgroundStoryProcessingTaskId != nil || hasBackgroundLocationTask || (hasTasks && self.currentExternalCompletion != nil) || self.activeExplicitExtensionTimer != nil || self.silenceAudioRenderer != nil {
+        if self.inForeground || self.hasActiveAudioSession || self.hasActiveCarPlayScene || self.isInBackgroundExtension || self.backgroundProcessingTaskId != nil || self.backgroundStoryProcessingTaskId != nil || hasBackgroundLocationTask || (hasTasks && self.currentExternalCompletion != nil) || self.activeExplicitExtensionTimer != nil || self.silenceAudioRenderer != nil {
             Logger.shared.log("Wakeup", "enableBeginTransactions: true (active)")
+            
+            self.hasGivenUpBackgroundTime = false
             
             for (account, primary, tasks) in self.accountsAndTasks {
                 account.postbox.setCanBeginTransactions(true)
                 
-                if (self.inForeground && primary) || !tasks.isEmpty || (self.activeExplicitExtensionTimer != nil && primary) {
+                if ((self.inForeground || self.hasActiveCarPlayScene) && primary) || !tasks.isEmpty || (self.activeExplicitExtensionTimer != nil && primary) {
                     account.shouldBeServiceTaskMaster.set(.single(.always))
                 } else {
                     account.shouldBeServiceTaskMaster.set(.single(.never))
@@ -1169,12 +1273,19 @@ public final class SharedWakeupManager {
                 account.shouldKeepBackgroundDownloadConnections.set(.single(tasks.backgroundDownloads))
             }
             
-            if let endTaskAfterTransactionsComplete {
-                self.endBackgroundTask(endTaskAfterTransactionsComplete)
+            for release in releaseAfterTransactionsComplete {
+                release()
             }
         } else {
+            // Giving up background time may be the app's last: transactions stop even inside the extension window,
+            // and stay stopped until new time is granted. Not while a push's completion is still held: that is time
+            // the app keeps, and its own release, which passes here, stops them.
+            let holdsPushCompletion = self.currentExternalCompletion != nil || !self.heldPushCompletions.isEmpty
+            if !releaseAfterTransactionsComplete.isEmpty && !holdsPushCompletion {
+                self.hasGivenUpBackgroundTime = true
+            }
             var enableBeginTransactions = false
-            if self.allowBackgroundTimeExtensionDeadlineTimer != nil {
+            if self.allowBackgroundTimeExtensionDeadlineTimer != nil && !self.hasGivenUpBackgroundTime {
                 enableBeginTransactions = true
             }
             Logger.shared.log("Wakeup", "enableBeginTransactions: \(enableBeginTransactions)")
@@ -1200,8 +1311,11 @@ public final class SharedWakeupManager {
                             shouldComplete = true
                         }
                     }
-                    if shouldComplete, let endTaskAfterTransactionsComplete {
-                        self.endBackgroundTask(endTaskAfterTransactionsComplete)
+                    if shouldComplete && !releaseAfterTransactionsComplete.isEmpty {
+                        Logger.shared.log("Wakeup", "transactions complete, releasing \(releaseAfterTransactionsComplete.count)")
+                        for release in releaseAfterTransactionsComplete {
+                            release()
+                        }
                     }
                 }
             }

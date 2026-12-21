@@ -339,6 +339,10 @@ public final class PagerComponent<ChildEnvironmentType: Equatable, TopPanelEnvir
         }
         
         private var contentClippingView: UIView
+        // With `clipContentToTopPanel`, the contents' tint masks (in the host's external tint mask container, outside
+        // `contentClippingView`) are clipped the same way: a tinted shape scrolled up behind the top panel would show
+        // through it in the host's background.
+        private let tintMaskClippingView: UIView
         private var contentViews: [AnyHashable: ContentView] = [:]
         private var contentBackgroundView: ComponentHostView<Empty>?
         private let topPanelVisibilityFractionUpdated = ActionSlot<(CGFloat, ComponentTransition)>()
@@ -367,6 +371,9 @@ public final class PagerComponent<ChildEnvironmentType: Equatable, TopPanelEnvir
             self.contentClippingView = UIView()
             self.contentClippingView.clipsToBounds = true
             
+            self.tintMaskClippingView = UIView()
+            self.tintMaskClippingView.clipsToBounds = true
+            
             super.init(frame: frame)
             
             self.addSubview(self.contentClippingView)
@@ -381,6 +388,15 @@ public final class PagerComponent<ChildEnvironmentType: Equatable, TopPanelEnvir
         
         required init?(coder: NSCoder) {
             fatalError("init(coder:) has not been implemented")
+        }
+        
+        /// Clips the contents to `frame` (in this view's coordinates, which the contents keep), and their tint masks
+        /// the same way: both views' bounds have the frame's origin.
+        private func updateContentClipping(frame: CGRect, transition: ComponentTransition) {
+            transition.setFrame(view: self.contentClippingView, frame: frame)
+            transition.setBounds(view: self.contentClippingView, bounds: frame)
+            transition.setFrame(view: self.tintMaskClippingView, frame: frame)
+            transition.setBounds(view: self.tintMaskClippingView, bounds: frame)
         }
         
         public func matches(tag: Any) -> Bool {
@@ -708,8 +724,10 @@ public final class PagerComponent<ChildEnvironmentType: Equatable, TopPanelEnvir
                         panelStateTransition.setFrame(view: topPanelView.tintContentMask, frame: topPanelFrame)
                     }
                     
-                    panelStateTransition.setFrame(view: self.contentClippingView, frame: CGRect(origin: .zero, size: contentSize))
-                    panelStateTransition.setBounds(view: self.contentClippingView, bounds: CGRect(origin: .zero, size: contentSize))
+                    self.updateContentClipping(
+                        frame: CGRect(origin: .zero, size: contentSize),
+                        transition: panelStateTransition
+                    )
                 } else {
                     let topPanelFrame = CGRect(origin: CGPoint(x: 0.0, y: -topPanelOffset), size: topPanelSize)
                     panelStateTransition.setFrame(view: topPanelView, frame: topPanelFrame)
@@ -718,8 +736,10 @@ public final class PagerComponent<ChildEnvironmentType: Equatable, TopPanelEnvir
                     }
                     
                     let clippingOffset: CGFloat = component.clipContentToTopPanel ? topPanelSize.height - topPanelOffset : 0.0
-                    panelStateTransition.setFrame(view: self.contentClippingView, frame: CGRect(origin: CGPoint(x: 0.0, y: clippingOffset), size: contentSize))
-                    panelStateTransition.setBounds(view: self.contentClippingView, bounds: CGRect(origin: CGPoint(x: 0.0, y: clippingOffset), size: contentSize))
+                    self.updateContentClipping(
+                        frame: CGRect(origin: CGPoint(x: 0.0, y: clippingOffset), size: contentSize),
+                        transition: panelStateTransition
+                    )
                 }
                 
                 contentInsetTopPanelValue = topPanelSize.height
@@ -902,7 +922,16 @@ public final class PagerComponent<ChildEnvironmentType: Equatable, TopPanelEnvir
                                 self.contentClippingView.insertSubview(contentView.view, at: 0)
                             }
                             if let externalTintMaskContainer = component.externalTintMaskContainer {
-                                externalTintMaskContainer.addSubview(contentView.tintMaskContainer)
+                                // Read once per content, when it is added: hosts set `clipContentToTopPanel` before
+                                // the first layout and never change it.
+                                if component.clipContentToTopPanel {
+                                    if self.tintMaskClippingView.superview !== externalTintMaskContainer {
+                                        externalTintMaskContainer.addSubview(self.tintMaskClippingView)
+                                    }
+                                    self.tintMaskClippingView.addSubview(contentView.tintMaskContainer)
+                                } else {
+                                    externalTintMaskContainer.addSubview(contentView.tintMaskContainer)
+                                }
                             }
                         }
                         

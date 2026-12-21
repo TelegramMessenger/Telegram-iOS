@@ -1,4 +1,5 @@
 import Model.HistoryWorld
+import Model.HoleStoreRun
 import Model.Run
 
 /-! History's world (M5 Task 2): a view fills its chat page by page to the bottom; a confirming chat confirms what a
@@ -19,7 +20,7 @@ def start : HistoryWorld := ({ chats, nextId := 10, stores := [] } : HistoryWorl
 
 def quiescentChoice? (w : HistoryWorld) : Option HChoice :=
   let candidates := [HChoice.unwant, HChoice.unlink] ++ w.chats.map (HChoice.deliverOwed ·.peer 0) ++
-    w.viewing.map (fun v => HChoice.want v.1 v.2) ++ w.viewing.map (fun v => HChoice.validate v.1) ++
+    w.viewing.map (fun v => HChoice.want v.1 v.2) ++ w.viewing.map (fun v => HChoice.validate v.1 v.2) ++
     (List.range w.inbox.length).map .deliver ++
     (List.range w.effects.length).map .perform ++ (List.range w.requests.length).map .answer ++
     (List.range w.confirms.length).map .confirmAnswer ++ (List.range w.timers.length).map .fire
@@ -80,6 +81,28 @@ def afterWrongPlan := wrongPlanWorld.commit ⟨100⟩ wrongPlan
 #guard (afterWrongPlan.store 2).holes == [(1, topId)]
 #guard (afterWrongPlan.store 2).stored == [5]
 
+-- A confirming chat's partial close (P4a, `HStore.reholeAfter`): what the fill's range leaves outside the closed part is
+-- a hole of its space again, also where none was; a reopened id (written again while its confirmation was in flight)
+-- inside the closed range is holed alone, one outside it writes nothing; a channel re-holes nothing.
+def noHoles : HStore := { holes := [] }
+#guard (noHoles.reholeAfter Space.main false (2, 9) (4, 6) []).holes.mergeSort (·.1 ≤ ·.1) == [(2, 3), (7, 9)]
+#guard (noHoles.reholeAfter Space.main true (2, 9) (4, 6) []).holes == []
+#guard (noHoles.reholeAfter Space.main false (2, 9) (2, 9) [5]).holes == [(5, 5)]
+#guard (noHoles.reholeAfter Space.main false (2, 9) (4, 6) [8]).holes.mergeSort (·.1 ≤ ·.1) == [(2, 3), (7, 9)]
+#guard (noHoles.reholeAfter Space.main false (2, 9) (2, 9) [12]).holes == []
+-- In the world: the page [4, 6] justifies [4, topId]; the plan closes only [6, topId] (cut above the candidate 5, not
+-- yet confirmed), so [4, 5] is holed again though no hole covered it.
+def rec96 : PageRec := { rec99 with token := ⟨96⟩, cands := some [5] }
+def partialWorld : HistoryWorld := { wrongPlanWorld with stores := [(2, { stored := [5], holes := [(6, topId)] })], answered := [rec96] }
+def afterPartial := partialWorld.commit ⟨105⟩ { entry := e2, content := some ⟨96⟩, closed := (6, topId), gone := [] }
+#guard afterPartial.inbox == [.committed ⟨105⟩ .applied]
+#guard (afterPartial.store 2).holes == [(4, 5)]
+-- The whole range closed: nothing re-holed.
+def afterWhole := { partialWorld with answered := [{ rec96 with cands := some [] }] }.commit ⟨106⟩
+  { entry := e2, content := some ⟨96⟩, closed := (4, topId), gone := [] }
+#guard afterWhole.inbox == [.committed ⟨106⟩ .applied]
+#guard (afterWhole.store 2).holes == []
+
 -- A page sent before a gap on a chat that does not confirm (a channel): the page [2, 3] of the hole [1, 4] below the
 -- stored 5 was answered, then a gap dropped 2 unheard. Its range ends below the store's next id when it was answered,
 -- so it writes: 2 and 3 stored and unverified (the channel's `invalidatedPts`: 2 is a ghost, revalidated), [2, 4]
@@ -135,6 +158,25 @@ def revalidated := quiesce 600 channelGap
 def unverifiedWorld : HistoryWorld := { start with stores := [(1, { stored := [1, 3, 5, 8], holes := [(1, 1)], unverified := [1, 3, 5] })], viewing := [(1, Space.main)] }
 #guard (unverifiedWorld.validationEntry 1).map (·.direction) == some (.range 5 2)
 #guard ((unverifiedWorld.validationEntry 1).map (·.shape.validates)) == some true
+-- Per space (C4b.2c, C4j): the app's validated spaces (every tag but live locations), and a pinned and a thread view's batches of their own ids.
+#guard Space.main.validated && pinnedSpace.validated && Space.validated (some 7, 0) && Space.validated (some 7, 4)
+#guard Space.validated (none, 2) && Space.validated (some 7, 1) && !Space.validated (none, 64) && !Space.validated (some 7, 64)
+#guard !(Space.custom none 1 0).validated && !(Space.custom none 1 1024).validated
+def perSpaceStore : HStore :=
+  { stored := [1, 3, 5, 8], holes := [(1, 1)], unverified := [1, 3, 5],
+    spaceHoles := [(pinnedSpace, []), ((some 7, 0), [])] }
+def perSpaceWorld : HistoryWorld :=
+  { unverifiedWorld with
+    spaces := [(5, ({ tags := [1024] } : MsgSpaces)), (3, ({ thread := some 7 } : MsgSpaces))]
+    stores := [(1, perSpaceStore)]
+    viewing := [(1, pinnedSpace), (1, (some 7, 0))] }
+#guard (perSpaceWorld.store 1).toValidateIn perSpaceWorld.spacesOf Space.main == (perSpaceWorld.store 1).toValidate
+#guard (perSpaceWorld.store 1).toValidateIn perSpaceWorld.spacesOf pinnedSpace == [5]
+#guard (perSpaceWorld.store 1).toValidateIn perSpaceWorld.spacesOf ((some 7, 0) : Space) == [3]
+#guard (perSpaceWorld.validationEntryIn 1 pinnedSpace).map (fun e => (e.key.space, e.direction)) == some (1024, .range 5 4)
+#guard (perSpaceWorld.validationEntryIn 1 ((some 7, 0) : Space)).map (fun e => (e.key.thread, e.direction)) ==
+  some (some 7, .range 3 2)
+#guard (perSpaceWorld.validationEntryIn 1 Space.main) == perSpaceWorld.validationEntry 1
 -- A revalidation sent before a gap writes nothing and is asked again.
 def eV : Entry := { key := { peer := 1, thread := none, space := 0 }, direction := .range 5 2, count := hCount, shape := { reconciles := true, validates := true } }
 def recV : PageRec := { token := ⟨96⟩, gaps := 0, entry := eV, b := bounds eV.direction eV.count, ids := [3, 5], gone := some [], found := some [3, 5], next := 10 }
@@ -184,13 +226,13 @@ def freshChat (rc : Bool) : HistoryWorld :=
 -- The spec's incident exactly: 1, 2 and 3 in order, 4 and 5 owed (the channel's difference, or the account's), a
 -- chat-list page stores the top 5: 4 ends under a hole, on a channel and on a private chat.
 def incidentByDialog (rc : Bool) : HistoryWorld :=
-  go (freshChat rc) [.newMessage 1, .newMessage 1, .newMessage 1, .missed 1, .missed 1, .dialogTop 1]
+  go (freshChat rc) [.newMessage 1, .newMessage 1, .newMessage 1, .missed 1, .missed 1, .dialogTop 1 true]
 #guard [false, true].all fun rc =>
   ((incidentByDialog rc).store 1).inHole 4 && ((incidentByDialog rc).store 1).stored.contains 5 &&
     HistoryAgrees.b (incidentByDialog rc)
 -- A top that gives a chat its first anchor holds what lies below it under holes: 3 stored out of order, then the dialog's
 -- top 8 is the anchor, [1, 7] holed.
-def dialogFirstAnchor := go start [.foreignWrite 1 3, .dialogTop 1]
+def dialogFirstAnchor := go start [.foreignWrite 1 3, .dialogTop 1 true]
 #guard (dialogFirstAnchor.store 1).anchor == 8 && (dialogFirstAnchor.store 1).inHole 5 &&
   (dialogFirstAnchor.store 1).inHole 7 && HistoryAgrees.b dialogFirstAnchor
 -- The account reset (`.tooLong` on a confirming chat) deletes a stored id above the chat's top: 6, gone from the server
@@ -348,7 +390,7 @@ def unheld5 : HistoryWorld := { chanWorld with stores := [(1, { stored := [1, 2,
 -- 11 and 12; a dialog's top, 12, gives it its first anchor with [1, 11] holed; 12 is deleted. The reset's answer has
 -- top 8: nothing is stored above it, so the holes from it up go and the anchor comes down to 8. Another writer's store
 -- of 11 then holes [9, 10] below itself.
-def chAnchorAbove := go start [.missed 1, .missed 1, .missed 1, .dialogTop 1, .delete 1 12]
+def chAnchorAbove := go start [.missed 1, .missed 1, .missed 1, .dialogTop 1 true, .delete 1 12]
 #guard (chAnchorAbove.store 1).anchor == 12 && (chAnchorAbove.store 1).behind == [10, 11, 12] &&
   HistoryAgrees.b chAnchorAbove
 def chAnchorAboveReset := go chAnchorAbove [.channelReset 1 (.atAnswer 8)]
@@ -386,7 +428,7 @@ def chPastTooLongTop := go chPastTooLong [.channelReset 1 .unlisted, .foreignWri
 #guard (chPastTooLongTop.store 1).anchor == 9 && (chPastTooLongTop.store 1).inHole 6 && HistoryAgrees.b chPastTooLongTop
 -- On chat 2: an owed id (12) stored by a dialog top above the anchor (10, 11 owed below it), then deleted unheard in a
 -- gap, then a push in order (13): the deleted message stays under a hole, and the extras clause holds.
-def gapThenInOrder := go start [.newMessage 2, .missed 2, .missed 2, .dialogTop 2, .gap 2 12 12 [12], .newMessage 2]
+def gapThenInOrder := go start [.newMessage 2, .missed 2, .missed 2, .dialogTop 2 false, .gap 2 12 12 [12], .newMessage 2]
 #guard (gapThenInOrder.store 2).inHole 12 && (gapThenInOrder.store 2).stored.contains 12 &&
   (gapThenInOrder.store 2).stored.contains 13 && HistoryAgrees.b gapThenInOrder
 
@@ -420,7 +462,7 @@ def afterSecondFill : HStore := { stored := [1, 2, 3, 4, 5, 42, 43], holes := [(
 def secondPageDeleted : HStore := { afterSecondFill with stored := [1, 2, 3, 4, 5] }
 def firstClosesOverDeleted := (secondPageDeleted.storePage (List.range' 30 11) (6, topId)).closeFill (List.range' 30 11) (6, topId) 5
 #guard firstClosesOverDeleted.inHole 41
-#guard (firstClosesOverDeleted.storeOut 44).inHole 41
+#guard (firstClosesOverDeleted.storeOutFresh 44).inHole 41
 -- Owed ids delivered one at a time (a push each, Postbox's `testInOrderDeliveryBelowTheAnchorKeepsTheHoleOverTheNextOwedId`):
 -- owed 10...13, a fill of the top (12, 13) raises the anchor to 13 past 10 and 11 (still under the hole below its page),
 -- 12 and 13 are deleted, then 10 comes alone. It clears no hole at or below the anchor: 11 stays under its hole beside
@@ -436,7 +478,7 @@ def owedPassedByTopFill := go start [.missed 1, .missed 1, .missed 1, .missed 1,
 -- fill, keeps its hole when 10 comes alone (Postbox's `testInOrderDeliveryBelowTheAnchorKeepsTheHoleOverAStoredMessageAboveIt`).
 def storedAboveAnchor : HStore := { stored := [1, 2, 3, 4, 5, 6, 7, 8, 9, 14], holes := [(10, 11), (14, 14)], synced := some 13 }
 #guard (storedAboveAnchor.deliverInOrder [10]).inHole 14 && (storedAboveAnchor.deliverInOrder [10]).inHole 11
-#guard (storedAboveAnchor.dialogTopAll (fun _ => [Space.main]) false 10).inHole 14
+#guard (storedAboveAnchor.dialogTopAll (fun _ => [Space.main]) false false 10).inHole 14
 def owedPassedCaughtUp := go owedPassedByTopFill [.newMessage 1, .missed 1, .foreignWrite 1 15, .deliverOwed 1 0]
 #guard [10, 11, 15].all (owedPassedCaughtUp.store 1).stored.contains && HistoryAgrees.b owedPassedCaughtUp
 -- A fill below a message stored before it went out keeps nothing (the host's
@@ -555,6 +597,74 @@ def tooLongEverySpace := tooLongStoreAll mT synced4 [1, 2, 3, 4, 6, 9]
 #guard [5, 8].all (tooLongEverySpace.inHoleIn tag1) && [5, 8].all (tooLongEverySpace.inHoleIn th5)
 def tooLongMarked := tooLongStoreAll mT { synced4 with stored := [1, 2, 3, 4, 6], marks := [(5, 6)] } [1, 2, 3, 4, 6, 30, 31]
 #guard !tooLongMarked.inHoleIn th5 6 && tooLongMarked.inHoleIn th5 7
+-- C4b.2a, Q4(a): the pinned tag from 1, not from above the anchor.
+#guard tooLongEverySpace.inHoleIn pinnedSpace 1 && tooLongEverySpace.inHoleIn pinnedSpace 8 &&
+  !tooLongEverySpace.inHoleIn pinnedSpace 9
+-- Q4(c): the host stores every message the answer carries (`n`); the world's server answers the newest `hCount`.
+#guard [5, 6, 9].all (tooLongStoreAll mT synced4 [5, 6, 9] 3).stored.contains
+#guard [6, 9].all (tooLongStoreAll mT synced4 [5, 6, 9]).stored.contains && !(tooLongStoreAll mT synced4 [5, 6, 9]).stored.contains 5
+-- Q4(d): a dialogs reset with no top writes no hole and stores nothing.
+#guard dialogsResetStoreAll mT synced4 0 [] == synced4
+-- Q4(f): an account reset's chat listed with no top deletes everything it stored, its history holed from 1.
+#guard (accountResetNoTopAll mT synced4).stored == [] && [1, 4, 9].all ((accountResetNoTopAll mT synced4).inHoleIn Space.main)
+-- Q4(b): a topic's top valid range starts at its merged run of holes, or just above its newest stored message.
+#guard holeRunStart [(5, 9), (10, 20)] 10 == 5 && holeRunStart [(5, 9), (11, 20)] 11 == 11 && holeRunStart [] 1 == 1
+def topicHoled : HStore := { synced4 with stored := [1, 2, 3, 4, 6], spaceHoles := [(th5, [(7, 9), (10, topId)])] }
+#guard topicHoled.topicLower mT 5 == 7
+#guard ({ topicHoled with spaceHoles := [(th5, [])] } : HStore).topicLower mT 5 == 7
+-- The reset holes the topic's own space and seeds and holes each of its tag spaces from there up.
+def topicReset := ({ topicHoled with spaceHoles := [(th5, [(8, 9)])] } : HStore).topicListReset mT [5]
+#guard topicReset.inHoleIn th5 8 && topicReset.inHoleIn th5 100 && !topicReset.inHoleIn th5 7 && topicReset.seeded ((some 5, 1) : Space) &&
+  topicReset.inHoleIn ((some 5, 1) : Space) 1
+-- Phase C2 (H1, H2): the too-long answer as the host makes it, from its primitive writes (`HoleRunConfig.apply`, which
+-- differential test 5 ties to Postbox): the answer's messages, its top `.UpperHistoryBlock` (the holes from it up cleared
+-- when it lies above the anchor and nothing is stored above it), the hole from just above the anchor to below the top in
+-- every space, then the anchor raised to the top, never lowered (`raiseHistoryAnchor`: `setAnchor` at the higher one).
+def plainRun : HoleRunConfig := { channel := true, threads := #[], msgs := #[] }
+def tooLongAsHost (s : HStore) (server : List Nat) (ops : List HoleOp) : Bool :=
+  plainRun.canonical (tooLongStoreAll plainRun.spacesOf s server).raised 10 == plainRun.canonical (ops.foldl plainRun.apply s) 10
+-- Since C4b.2a the pinned tag is holed from 1 too (`addHolesFromPreviousState`).
+#guard tooLongAsHost plainRun.initial [1, 2, 3, 5] [.upper 5, .random 3, .holeEvery 1 4, .addHole 0 1024 0 1 4, .setAnchor true 5]
+-- A post kept above the top: nothing cleared.
+#guard tooLongAsHost { plainRun.initial with stored := [7] } [1, 2, 3, 5]
+  [.upper 5, .random 3, .holeEvery 1 4, .addHole 0 1024 0 1 4, .setAnchor true 5]
+-- The top below the anchor (7 and 8 gone from the server, 7 under a hole): nothing cleared, the anchor stays at 8.
+def anchor8 : HStore :=
+  { stored := [1, 2, 3, 4, 5, 6, 8], holes := [(7, 7)], synced := some 8, spaceHoles := [((none, 1), [(7, 7)]), ((none, 2), [(7, 7)])] }
+#guard tooLongAsHost anchor8 [1, 2, 3, 4, 5, 6] [.upper 6, .random 5, .setAnchor true 8]
+-- Phase C2 (H4): a forum's account reset holes each topic from 1, its fill mark set aside (`ResetState.swift`'s
+-- `addHole(threadId:, .everywhere, 1 ... max)` after `addHoleInEverySpace`, which holes a topic from above its mark); a
+-- plain channel's topic stays holed from above its mark (topic 5, filled to its mark 4).
+def forumRun : HoleRunConfig := { channel := true, threads := #[5], msgs := #[] }
+def forumMarked : HStore :=
+  { stored := [1, 2, 3, 4], holes := [], synced := some 4, spaceHoles := [(th5, []), (tag1, []), (((none, 2) : Space), [])],
+    marks := [(5, 4)] }
+def resetAsHost (forum : Bool) (ops : List HoleOp) : Bool :=
+  forumRun.canonical (channelResetWrite forumRun.spacesOf forumMarked .unlisted forum).raised 10 ==
+    forumRun.canonical (ops.foldl forumRun.apply forumMarked) 10
+#guard resetAsHost true [.holeEvery 1 topId, .addHole 5 0 0 1 topId]
+#guard resetAsHost false [.holeEvery 1 topId]
+-- Phase C2 (H3): a dialog's top writes no anchor a chat has, so the account reset's hole over what a channel stores
+-- above the top (posts the server may have deleted) stays through in-order delivery; the host's
+-- `setHistoryAnchorFromDialogTop` keeps an anchor above the top since the owner's fix of 2026-12-02
+-- (`HistoryAnchorLagTests.testAStatelessChannelsDialogTopKeepsTheHoleOverWhatItStoresAbove`).
+def ghostsHeld : HStore := { stored := [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], holes := [(1, topId)], synced := some 10 }
+def mainOnly (_ : Nat) : List Space := [Space.main]
+#guard [6, 7, 8, 9, 10].all ((ghostsHeld.dialogTopAll mainOnly false true 5).raised.deliverAll mainOnly [11]).raised.inHole
+-- A channel's dialog top (C4b.1's P5 and B, the app's rules): with its new state, an anchor below the top rises to it
+-- over `(anchor, top − 1]` holed in every space, the ids at or below the anchor not holed again; with a state it had, no
+-- anchor is written, neither a first one nor a raise.
+def chAnchored4 : HStore := { stored := [1, 2, 3, 4], holes := [], synced := some 4, spaceHoles := [(tag1, [])] }
+def chTop9New := (chAnchored4.dialogTopAll (fun i => if i == 7 then [Space.main, tag1] else [Space.main]) false true 9).raised
+#guard chTop9New.anchor == 9 && [5, 6, 7, 8].all chTop9New.inHole && [5, 8].all (chTop9New.inHoleIn tag1) &&
+  ![1, 4, 9].any chTop9New.inHole && !chTop9New.inHoleIn tag1 3
+def chTop9Kept := chAnchored4.dialogTopAll mainOnly false false 9
+#guard chTop9Kept.synced == some 4
+#guard (({ stored := [], holes := [(1, topId)] } : HStore).dialogTopAll mainOnly false false 9).synced == none
+#guard (({ stored := [], holes := [(1, topId)] } : HStore).dialogTopAll mainOnly false true 9).synced == some 9
+-- A confirming chat ignores `newState`: its first anchor from the top, none with a stored id above it.
+#guard (({ stored := [], holes := [(1, topId)] } : HStore).dialogTopAll mainOnly true false 9).synced == some 9
+#guard (({ stored := [12], holes := [(1, topId)] } : HStore).dialogTopAll mainOnly true true 9).synced == none
 -- In-order delivery clears what it proves in the delivered message's thread: (4, 6] in thread 5.
 def inOrderClearsItsThread := ({ synced4 with spaceHoles := [(th5, [(5, topId)])] } : HStore).deliverAll mT [6]
 #guard !inOrderClearsItsThread.inHoleIn th5 5 && !inOrderClearsItsThread.inHoleIn th5 6 && inOrderClearsItsThread.inHoleIn th5 7
@@ -602,6 +712,64 @@ def topRaised (sp : Space) (ms : MsgSpaces) : HistoryWorld :=
 #guard HistoryAgrees.b (go (topRaised (some 3, 0) { thread := some 3 }) [.missed 1, .foreignWrite 1 9])
 #guard ((topRaised (none, 1) { tags := [1] }).store 1).inHoleIn (none, 1) 6
 #guard HistoryAgrees.b (go (topRaised (none, 1) { tags := [1] }) [.missed 1, .foreignWrite 1 9])
+-- A retag (P5 of the C4a.2 plan): 8, stored out of order above the anchor 3 with 4–7 unheld, is pinned (tag 1, whose
+-- space held nothing and no hole). Tag 1's space holes 4–7 below it, so 5, pinned and unheld, is under a hole there
+-- and G holds; an unpin writes nothing; a message not stored, or another chat's, cannot be retagged.
+def pinWorld : HistoryWorld :=
+  { chats := [{ peer := 1, server := [1, 2, 3, 5, 8], reconciles := false }, { peer := 2, server := [4], reconciles := false }],
+    nextId := 10, stores := [(1, { stored := [1, 2, 3, 8], holes := [(4, 7)], synced := some 3, spaceHoles := [((none, 1), [])] })],
+    spaces := [(5, { tags := [1] })] }
+#guard HistoryAgrees.b pinWorld
+#guard HistoryAgrees.b (go pinWorld [.retag 1 8 { tags := [1] }])
+#guard ((go pinWorld [.retag 1 8 { tags := [1] }]).store 1).inHoleIn (none, 1) 5
+#guard ((go pinWorld [.retag 1 8 { tags := [1] }, .retag 1 8 {}]).store 1).holesIn (none, 1) ==
+  ((go pinWorld [.retag 1 8 { tags := [1] }]).store 1).holesIn (none, 1)
+#guard HistoryAgrees.b (go pinWorld [.retag 1 8 { tags := [1] }, .retag 1 8 {}])
+#guard (pinWorld.next (.retag 1 5 {})).isNone && (pinWorld.next (.retag 2 8 { tags := [1] })).isNone
+
+-- The clears (P3 of the C4a.2 plan). The interactive clear's store write waits for the server's deletions (the
+-- `deleteHistory` law): with them every space is clear up to the top 8 and the chat anchored there, G holding.
+def clearedPin : HistoryWorld := go pinWorld [.delete 1 1, .delete 1 2, .delete 1 3, .delete 1 5, .delete 1 8]
+#guard (pinWorld.next (.clearedTo 1 8)).isNone
+-- Not while the store holds an id above the top (8, still the server's too).
+#guard ((go pinWorld [.delete 1 1, .delete 1 2, .delete 1 3, .delete 1 5]).next (.clearedTo 1 7)).isNone
+#guard HistoryAgrees.b (go clearedPin [.clearedTo 1 8])
+#guard ((go clearedPin [.clearedTo 1 8]).store 1).anchor == 8 &&
+  ((go clearedPin [.clearedTo 1 8]).store 1).holes.all (fun h => 8 < h.1 || h.2 < h.1)
+-- A claim-less clear deletes only what the server no longer has: with 5 still the server's and unstored, the chat's
+-- clear holes up to the anchor and keeps it, G holding.
+#guard (pinWorld.next (.clear 1 none)).isNone
+#guard HistoryAgrees.b (go pinWorld [.delete 1 1, .delete 1 2, .delete 1 3, .delete 1 8, .clear 1 none])
+#guard ((go pinWorld [.delete 1 1, .delete 1 2, .delete 1 3, .delete 1 8, .clear 1 none]).store 1).anchor == 3
+#guard (pinWorld.next (.clear 1 (some 0))).isNone
+
+-- A history's start (Task 6): while its law holds of the server (no server id below the start), the holes below it go,
+-- G holding; with a server id below it, it is not enabled.
+def startWorld : HistoryWorld :=
+  { chats := [{ peer := 1, server := [4, 6], reconciles := false }], nextId := 7,
+    stores := [(1, { stored := [6], holes := [(1, 5)] })] }
+#guard HistoryAgrees.b startWorld
+#guard HistoryAgrees.b (go startWorld [.historyStart 1 none 4])
+#guard ((go startWorld [.historyStart 1 none 4]).store 1).holes == [(4, 5)]
+#guard (startWorld.next (.historyStart 1 none 5)).isNone
+
+-- A sent message taking its id in place (Task 7, P2): with nothing owed and an anchor (chat 1), or on a confirming chat
+-- without one (chat 3), the server makes the id and the store holds it, nothing else written, G holding. Not while the chat
+-- owes (that is `newMessage`'s R5: the copy waits), nor on a chat that does not confirm without an anchor (chat 2).
+def sentWorld : HistoryWorld :=
+  { chats := [{ peer := 1, server := [1, 2, 3], reconciles := false }, { peer := 2, server := [], reconciles := false },
+              { peer := 3, server := [], reconciles := true }], nextId := 4,
+    stores := [(1, { stored := [1, 2, 3], holes := [], synced := some 3 })] }
+#guard HistoryAgrees.b sentWorld
+#guard HistoryAgrees.b (go sentWorld [.sentInPlace 1])
+#guard ((go sentWorld [.sentInPlace 1]).store 1).stored == [1, 2, 3, 4]
+#guard ((go sentWorld [.sentInPlace 1]).store 1).holes == [] && ((go sentWorld [.sentInPlace 1]).store 1).anchor == 4
+#guard (go sentWorld [.sentInPlace 1]).serverIds 1 == [1, 2, 3, 4]
+#guard ((go sentWorld [.missed 1]).next (.sentInPlace 1)).isNone
+#guard (sentWorld.next (.sentInPlace 2)).isNone
+#guard HistoryAgrees.b (go sentWorld [.sentInPlace 3])
+#guard ((go sentWorld [.sentInPlace 3]).store 3).stored == [4] && ((go sentWorld [.sentInPlace 3]).store 3).holes == [(1, topId)]
+
 -- The fill mark counts in what a thread's fill proves (owner "Go with A", 2026-11-18; the host's
 -- `testAThreadsFillMarkOverADeletedPageLeavesNoCommentUnheld`): two fills of thread 5 in flight, on a chat without an
 -- anchor. The later one, answered [11, 12] and committed first, raises the mark to 12 over 10, left under the thread's
@@ -806,7 +974,9 @@ def randomChoice (w : HistoryWorld) (kind n peer lo : Nat) (sp : Space) : Option
   | 2 => some (if n % 2 == 0 then .newMessage peer else .newMessages peer n)
   | 3 => some (.delete peer ((w.serverIds peer).getD n 0))
   | 4 => some (.gap peer lo (lo + n + 1) ((w.serverIds peer).filter fun i => lo ≤ i && i ≤ lo + n + 1 && i % 2 == 0))
-  | 5 => some (if w.viewing.contains (peer, sp) then .viewOff peer sp else .viewOn peer sp)
+  -- A view opened or closed; one draw in four a read of a thread's tag space instead, which seeds it (lazy seeding).
+  | 5 => if n == 3 then some (.seed peer (some (if lo % 2 == 0 then 5 else 7), if lo % 3 == 0 then 2 else 1))
+    else some (if w.viewing.contains (peer, sp) then .viewOff peer sp else .viewOn peer sp)
   | 6 => some (.answer n)
   | 7 => some (.fail n)
   | 8 => some (.confirmAnswer n)
@@ -818,7 +988,7 @@ def randomChoice (w : HistoryWorld) (kind n peer lo : Nat) (sp : Space) : Option
   -- A gap at the chat's newest ids, where pages are in flight: it drops the newest.
   | 16 => (w.serverIds peer).getLast?.map fun top => .gap peer (top - min top n) top [top]
   | 17 => some .unwant
-  | 18 => some (.validate peer)
+  | 18 => some (.validate peer sp)
   | 19 => some .unvalidate
   | 20 => some (.missed peer)
   | 21 => some (.foreignWrite peer ((w.serverIds peer).getD ((w.serverIds peer).length - 1 - n) 0))
@@ -827,7 +997,7 @@ def randomChoice (w : HistoryWorld) (kind n peer lo : Nat) (sp : Space) : Option
   -- A link (a comment link, the thread opener) around one of the space's ids, and its want withdrawn.
   | 24 => some (.link peer sp ((w.serverIn peer sp).getD ((w.serverIn peer sp).length - 1 - n) 0))
   | 25 => some .unlink
-  | 29 => some (.dialogTop peer)
+  | 29 => some (.dialogTop peer (n % 2 == 0))
   -- The account reset. On confirming chat 2: its own write (`tooLong`), or with an answer older than the store, its top
   -- one of the newest server ids (applies only where every server id above it is stored or owed) or none. On channel 1:
   -- the channel's too-long answer, or each way the reset meets the channel, its top one of the newest server ids
@@ -946,11 +1116,13 @@ def filledStart : HistoryWorld :=
 
 #guard (filledStart.store 2).synced.isNone && !(filledStart.store 2).stored.isEmpty
 
-#guard (List.range 200).all fun seed => session (seed + 1) 60 false
+-- The seeds per guard were cut to about a third in phase C4a (thirteen tags and each thread's tag spaces made each step
+-- about three times as dear; the history theorems carry the guarantee, these runs check the model's sanity).
+#guard (List.range 60).all fun seed => session (seed + 1) 60 false
 -- Every space viewed from the start: the drains fill threads and tags, which the other moves then write over.
-#guard (List.range 100).all fun seed => session (seed + 1) 80 true
+#guard (List.range 30).all fun seed => session (seed + 1) 80 true
 -- From filled chats without an anchor: a confirming chat's gaps, owed ids, dialog tops and resets over stored messages.
-#guard (List.range 100).all fun seed => sessionFrom filledStart (seed + 1) 60 false
+#guard (List.range 30).all fun seed => sessionFrom filledStart (seed + 1) 60 false
 
 /-- A channel the server made nothing in before the session (Task 2): what it makes while behind is owed, so its account
 reset with no top (`dropAnchor`, every server id owed) applies until the channel's difference delivers it. -/
@@ -958,6 +1130,6 @@ def emptyChannelStart : HistoryWorld :=
   { ({ chats := [{ peer := 1, server := [], reconciles := false }, { peer := 2, server := [2, 4, 6], reconciles := true }],
        nextId := 10, stores := [] } : HistoryWorld).launched with spaces := sessionSpaces }
 
-#guard (List.range 200).all fun seed => sessionFrom emptyChannelStart (seed + 1) 60 false
+#guard (List.range 60).all fun seed => sessionFrom emptyChannelStart (seed + 1) 60 false
 
 end Model.Tests.HistoryWorldTests

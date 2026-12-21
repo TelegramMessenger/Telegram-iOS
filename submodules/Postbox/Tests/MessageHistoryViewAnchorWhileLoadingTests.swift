@@ -132,7 +132,7 @@ final class MessageHistoryViewAnchorWhileLoadingTests: XCTestCase {
         let recorder = self.observeAround(id: 5, includeAnchor: true)
         let _ = recorder.waitForValues(count: 1)
         self.fixture.transaction { transaction in
-            transaction.removeHole(peerId: self.chat.id, threadId: nil, namespace: MessageHistoryTableFixture.messageNamespace, space: .everywhere, range: 1 ... (Int32.max - 1))
+            transaction.closeHistoryRange(peerId: self.chat.id, threadId: nil, namespace: MessageHistoryTableFixture.messageNamespace, space: .everywhere, range: 1 ... (Int32.max - 1))
         }
         let view = recorder.waitForValues(count: 2).last!
         XCTAssertFalse(view.isLoading)
@@ -160,7 +160,7 @@ final class MessageHistoryViewAnchorWhileLoadingTests: XCTestCase {
             self.message(id: 7, timestamp: 70, text: "c")
         ])
         self.fixture.transaction { transaction in
-            transaction.removeHole(peerId: self.chat.id, threadId: nil, namespace: MessageHistoryTableFixture.messageNamespace, space: .everywhere, range: 5 ... (Int32.max - 1))
+            transaction.closeHistoryRange(peerId: self.chat.id, threadId: nil, namespace: MessageHistoryTableFixture.messageNamespace, space: .everywhere, range: 5 ... (Int32.max - 1))
         }
     }
 

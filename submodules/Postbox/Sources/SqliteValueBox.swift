@@ -533,7 +533,7 @@ public final class SqliteValueBox: ValueBox {
                                 openedWithPreviousKey = true
                                 if self.removeDatabaseOnError {
                                     postboxLog("Database opens with the previous encryption key, reencrypting it to the current key")
-                                    guard let reencryptedDatabase = self.reencryptOwnedDatabase(database, path: path, sourceHexKey: previousHexKey, encryptionParameters: encryptionParameters) else {
+                                    guard let reencryptedDatabase = self.reencryptOwnedDatabase(database, path: path, sourceHexKey: previousHexKey, encryptionParameters: encryptionParameters, upgradeProgress: upgradeProgress) else {
                                         return nil
                                     }
                                     database = reencryptedDatabase
@@ -628,7 +628,7 @@ public final class SqliteValueBox: ValueBox {
                 }
                 
                 postboxLog("Reencrypting database")
-                guard let reencryptedDatabase = self.reencryptOwnedDatabase(database, path: path, sourceHexKey: nil, encryptionParameters: encryptionParameters) else {
+                guard let reencryptedDatabase = self.reencryptOwnedDatabase(database, path: path, sourceHexKey: nil, encryptionParameters: encryptionParameters, upgradeProgress: upgradeProgress) else {
                     return nil
                 }
                 database = reencryptedDatabase
@@ -771,6 +771,14 @@ public final class SqliteValueBox: ValueBox {
         if !resultCode {
             self.reloadTables(database: self.database)
         }
+    }
+
+    /// Reads the database's tables again. `tables` is read at the opening and then follows this connection's own writes
+    /// only, and a read of a table it does not name answers nothing: call it when another process has committed, which
+    /// may have created one.
+    func reloadTables() {
+        precondition(self.queue.isCurrent())
+        self.reloadTables(database: self.database)
     }
 
     private func reloadTables(database: Database) {
@@ -2600,7 +2608,7 @@ public final class SqliteValueBox: ValueBox {
         assert(resultCode)
     }
     
-    private func reencryptOwnedDatabase(_ database: Database, path: String, sourceHexKey: String?, encryptionParameters: ValueBoxEncryptionParameters) -> Database? {
+    private func reencryptOwnedDatabase(_ database: Database, path: String, sourceHexKey: String?, encryptionParameters: ValueBoxEncryptionParameters, upgradeProgress: (Float) -> Void) -> Database? {
         if self.isReadOnly || !self.removeDatabaseOnError {
             postboxLogSync()
             preconditionFailure()
@@ -2618,6 +2626,8 @@ public final class SqliteValueBox: ValueBox {
 
         let reopenKeys: [String?]
         if SqliteValueBox.closeConnection(database) {
+            // The export below can take seconds on a large database: let the app show its upgrade screen.
+            upgradeProgress(0.0)
             switch SqliteValueBox.reencryptDatabaseFile(databasePath: path, sourceHexKey: sourceHexKey, target: encryptionParameters) {
             case .reencrypted:
                 reopenKeys = [targetHexKey, sourceHexKey]

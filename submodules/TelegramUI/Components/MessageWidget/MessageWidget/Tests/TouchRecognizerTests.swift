@@ -5,7 +5,7 @@ import XCTest
 
 /// A widget takes its touches through its own recognizer. In a chat a recognizer above the bubble (likely the
 /// history's keyboard-dismissing tap) recognizes every tap and so cancels the touched view's touches: a widget that read
-/// `touchesEnded` got `touchesCancelled` instead and never clicked (measured on K3, 2026-10-15).
+/// `touchesEnded` got `touchesCancelled` instead and never clicked (measured on Simulator C, 2026-10-15).
 final class TouchRecognizerTests: MessageWidgetTestCase {
     private func recognizer(press: MessageWidgetPress = .none) -> (MessageWidgetTouchRecognizer, () -> [MessageWidgetView.TouchPhase]) {
         let recognizer = MessageWidgetTouchRecognizer()
@@ -532,7 +532,7 @@ final class TouchRecognizerTests: MessageWidgetTestCase {
 
     /// While the touch is down, the bubble's questions are about it wherever they are asked from: its press animation
     /// scales the bubble during a long press, so the finger's point in the widget drifts (1.3 pt measured in the
-    /// harness) and a question matched by point found no press, which read as the widget's, so no menu opened (K3).
+    /// harness) and a question matched by point found no press, which read as the widget's, so no menu opened (Simulator C).
     func testAQuestionDuringTheTouchReadsItsPressWhereverItIsAsked() {
         let answer = MessageWidgetPress(claim: [], takesTaps: false)
         let (recognizer, _) = self.recognizer(press: answer)
@@ -544,7 +544,7 @@ final class TouchRecognizerTests: MessageWidgetTestCase {
     }
 
     /// UIKit tells a touch's recognizers about it in an order of its own: the bubble's context gesture can hear the touch
-    /// first and ask before anything started its press (2 of 8 launches in the harness; always on K3). Its question
+    /// first and ask before anything started its press (2 of 8 launches in the harness; always on Simulator C). Its question
     /// starts the press there, as the tap recognizer's does, and the touch adopts it: no menu was ever allowed, since a
     /// question that found no press answered as the widget's.
     func testAQuestionBeforeAnyPressStartsIt() {

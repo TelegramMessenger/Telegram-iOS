@@ -91,6 +91,9 @@ func nativeAudioSessionCategoryOptions(_ options: AudioSessionCategoryOptions) -
     if options.contains(.allowBluetoothA2DP) {
         result.insert(.allowBluetoothA2DP)
     }
+    if options.contains(.defaultToSpeaker) {
+        result.insert(.defaultToSpeaker)
+    }
     return result
 }
 
@@ -416,7 +419,16 @@ func applyAudioSessionOutputMode(_ outputMode: AudioSessionOutputMode, type: Man
         }
         switch updatedType {
             case .record(false, _, _):
-                try AVAudioSession.sharedInstance().overrideOutputAudioPort(.speaker)
+                if ManagedAudioSessionImpl.respectsSystemRecordingInput {
+                    // By #307's diagnosis the speaker port override also moves the input to the built-in
+                    // microphone; the session reaches the speaker through `.defaultToSpeaker` instead
+                    // (`audioSessionOptions`).
+                    managedAudioSessionLog("ManagedAudioSession skipping the speaker override for \(updatedType)")
+                    try AVAudioSession.sharedInstance().overrideOutputAudioPort(.none)
+                    let _ = try? AVAudioSession.sharedInstance().setPreferredInput(nil)
+                } else {
+                    try AVAudioSession.sharedInstance().overrideOutputAudioPort(.speaker)
+                }
             case .voiceCall, .playWithPossiblePortOverride, .record(true, _, _):
                 try AVAudioSession.sharedInstance().overrideOutputAudioPort(.none)
                 if ManagedAudioSessionImpl.respectsSystemRecordingInput, updatedType.isRecord {

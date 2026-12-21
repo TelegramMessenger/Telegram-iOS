@@ -116,6 +116,19 @@ final class NewsFreshBlockTests: XCTestCase {
         XCTAssertEqual(newsForYouFreshPostKeys(knownKeys: known, items: [.interests, .post(new), .post(old), .post(appended)]), [newsPostIdentity(new)])
     }
 
+    // The rows on screen as the messages a pull's replacement must keep: posts only, other rows (the interests block, an
+    // ad, the pinch hint) name none.
+    func testVisibleRowsNameTheirPostsMessages() {
+        let a = self.entry(10, date: 10)
+        let b = self.entry(11, date: 11)
+        let c = self.entry(1, date: 1)
+        let items: [EngineForYouItem] = [.post(a), .interests, .post(b), .post(c)]
+        // Rows that are no post (the interests block, the pinch hint: NewsScreen's identities) name no message.
+        XCTAssertEqual(newsForYouShownMessageIds(shown: [newsPostIdentity(b), AnyHashable("interests"), AnyHashable("pinch-hint")], items: items), Set(b.messageIds))
+        XCTAssertEqual(newsForYouShownMessageIds(shown: [newsPostIdentity(a), newsPostIdentity(c)], items: items), Set(a.messageIds + c.messageIds))
+        XCTAssertEqual(newsForYouShownMessageIds(shown: [], items: items), [])
+    }
+
     func testHeldItemsAreThePrePullFeedPlusAppendedPosts() {
         let a = self.entry(1, date: 100)
         let b = self.entry(2, date: 90)

@@ -15,6 +15,7 @@ import TopMessageReactions
 import GlassBackgroundComponent
 import ComponentFlow
 import ComponentDisplayAdapters
+import GlassControls
 
 private final class ChatMessageSelectionInputPanelNodeViewForOverlayContent: UIView, ChatInputPanelViewForOverlayContent {
     var reactionContextNode: ReactionContextNode?
@@ -63,133 +64,13 @@ private final class ChatMessageSelectionInputPanelNodeViewForOverlayContent: UIV
     }
 }
 
-private final class GlassButtonView: UIView {
-    private struct Params: Equatable {
-        let theme: PresentationTheme
-        let preferClearGlass: Bool
-        let size: CGSize
-        
-        init(theme: PresentationTheme, preferClearGlass: Bool, size: CGSize) {
-            self.theme = theme
-            self.preferClearGlass = preferClearGlass
-            self.size = size
-        }
-        
-        static func ==(lhs: Params, rhs: Params) -> Bool {
-            if lhs.theme !== rhs.theme {
-                return false
-            }
-            if lhs.preferClearGlass != rhs.preferClearGlass {
-                return false
-            }
-            if lhs.size != rhs.size {
-                return false
-            }
-            return true
-        }
-    }
-    
-    private let backgroundView: GlassBackgroundView
-    let button: HighlightTrackingButton
-    private let iconView: GlassBackgroundView.ContentImageView
-    
-    private var params: Params?
-    
-    var isImplicitlyDisabled: Bool = false {
-        didSet {
-            self.updateIsEnabled()
-        }
-    }
-    
-    var isEnabled: Bool = true {
-        didSet {
-            self.updateIsEnabled()
-        }
-    }
-    
-    var icon: String? {
-        didSet {
-            if self.icon == oldValue {
-                return
-            }
-            if let icon = self.icon {
-                self.iconView.image = UIImage(bundleImageName: icon)?.withRenderingMode(.alwaysTemplate)
-            } else {
-                self.iconView.image = nil
-            }
-            if let params = self.params {
-                self.updateImpl(params: params, transition: .immediate)
-            }
-        }
-    }
-    
-    /// The source for a context menu this button opens: its glass, which morphs into the menu.
-    var menuSourceView: UIView {
-        return self.backgroundView
-    }
-    
-    override init(frame: CGRect) {
-        self.backgroundView = GlassBackgroundView()
-        self.backgroundView.morphsIntoContextMenu = true
-        
-        self.iconView = GlassBackgroundView.ContentImageView()
-        self.backgroundView.contentView.addSubview(self.iconView)
-        
-        self.button = HighlightTrackingButton()
-        self.backgroundView.contentView.addSubview(self.button)
-        
-        super.init(frame: frame)
-        
-        self.addSubview(self.backgroundView)
-    }
-    
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-    
-    func update(theme: PresentationTheme, preferClearGlass: Bool, size: CGSize, transition: ComponentTransition) {
-        let params = Params(theme: theme, preferClearGlass: preferClearGlass, size: size)
-        if self.params != params {
-            self.iconView.tintColor = params.theme.chat.inputPanel.panelControlColor
-            self.params = params
-            self.updateImpl(params: params, transition: transition)
-        }
-    }
-    
-    private func updateImpl(params: Params, transition: ComponentTransition) {
-        let isEnabled = self.isEnabled && !self.isImplicitlyDisabled
-        
-        if let image = self.iconView.image {
-            let iconFrame = image.size.centered(in: CGRect(origin: CGPoint(), size: params.size))
-            transition.setFrame(view: self.iconView, frame: iconFrame)
-        }
-        
-        transition.setFrame(view: self.button, frame: CGRect(origin: CGPoint(), size: params.size))
-        
-        transition.setFrame(view: self.backgroundView, frame: CGRect(origin: CGPoint(), size: params.size))
-        self.backgroundView.update(size: params.size, cornerRadius: min(params.size.width, params.size.height) * 0.5, isDark: params.theme.overallDarkAppearance, tintColor: .init(kind: params.preferClearGlass ? .clear : .panel), isInteractive: true, transition: transition)
-        self.backgroundView.isUserInteractionEnabled = isEnabled
-        
-        self.iconView.alpha = isEnabled ? 1.0 : 0.5
-        self.iconView.tintMask.alpha = self.iconView.alpha
-        
-        self.button.isEnabled = isEnabled
-    }
-    
-    private func updateIsEnabled() {
-        if let params = self.params {
-            self.updateImpl(params: params, transition: .immediate)
-        }
-    }
-}
-
 public final class ChatMessageSelectionInputPanelNode: ChatInputPanelNode {
-    private let deleteButton: GlassButtonView
-    private let reportButton: GlassButtonView
-    private let forwardButton: GlassButtonView
-    private let shareButton: GlassButtonView
-    private let tagButton: GlassButtonView
-    private let tagEditButton: GlassButtonView
+    private let deleteButton: GlassIconButtonView
+    private let reportButton: GlassIconButtonView
+    private let forwardButton: GlassIconButtonView
+    private let shareButton: GlassIconButtonView
+    private let tagButton: GlassIconButtonView
+    private let tagEditButton: GlassIconButtonView
     
     private let reactionOverlayContainer: ChatMessageSelectionInputPanelNodeViewForOverlayContent
     
@@ -214,34 +95,34 @@ public final class ChatMessageSelectionInputPanelNode: ChatInputPanelNode {
         self.theme = theme
         self.peerMedia = peerMedia
         
-        self.deleteButton = GlassButtonView()
+        self.deleteButton = GlassIconButtonView()
         self.deleteButton.icon = "Chat/Input/Accessory Panels/MessageSelectionTrash"
         self.deleteButton.isEnabled = false
         self.deleteButton.isAccessibilityElement = true
         self.deleteButton.accessibilityLabel = strings.VoiceOver_MessageContextDelete
         
-        self.reportButton = GlassButtonView()
+        self.reportButton = GlassIconButtonView()
         self.reportButton.icon = "Chat/Input/Accessory Panels/MessageSelectionReport"
         self.reportButton.isEnabled = false
         self.reportButton.isAccessibilityElement = true
         self.reportButton.accessibilityLabel = strings.VoiceOver_MessageContextReport
         
-        self.forwardButton = GlassButtonView()
+        self.forwardButton = GlassIconButtonView()
         self.forwardButton.icon = "Chat/Input/Accessory Panels/MessageSelectionForward"
         self.forwardButton.isAccessibilityElement = true
         self.forwardButton.accessibilityLabel = strings.VoiceOver_MessageContextForward
         
-        self.shareButton = GlassButtonView()
+        self.shareButton = GlassIconButtonView()
         self.shareButton.icon = "Chat/Input/Accessory Panels/MessageSelectionAction"
         self.shareButton.isAccessibilityElement = true
         self.shareButton.accessibilityLabel = strings.VoiceOver_MessageContextShare
         
-        self.tagButton = GlassButtonView()
+        self.tagButton = GlassIconButtonView()
         self.tagButton.icon = "Chat/Input/Accessory Panels/TagIcon"
         self.tagButton.isAccessibilityElement = true
         self.tagButton.accessibilityLabel = strings.VoiceOver_MessageSelectionButtonTag
         
-        self.tagEditButton = GlassButtonView()
+        self.tagEditButton = GlassIconButtonView()
         self.tagEditButton.icon = "Chat/Input/Accessory Panels/TagEditIcon"
         self.tagEditButton.isAccessibilityElement = true
         self.tagEditButton.accessibilityLabel = strings.VoiceOver_MessageSelectionButtonTag
@@ -455,12 +336,9 @@ public final class ChatMessageSelectionInputPanelNode: ChatInputPanelNode {
     override public func updateLayout(width: CGFloat, leftInset: CGFloat, rightInset: CGFloat, bottomInset: CGFloat, additionalSideInsets: UIEdgeInsets, maxHeight: CGFloat, maxOverlayHeight: CGFloat, isSecondary: Bool, transition: ContainedViewLayoutTransition, interfaceState: ChatPresentationInterfaceState, metrics: LayoutMetrics, deviceMetrics: DeviceMetrics, isMediaInputExpanded: Bool) -> CGFloat {
         self.validLayout = (width, leftInset, rightInset, bottomInset, additionalSideInsets, maxHeight, maxOverlayHeight, metrics, isSecondary, isMediaInputExpanded, deviceMetrics)
         
-        var leftInset = leftInset + 8.0
-        var rightInset = rightInset + 8.0
-        
-        let compactBottomSideInset = self.compactBottomSideInset(bottomInset: bottomInset, deviceMetrics: deviceMetrics)
-        leftInset += compactBottomSideInset
-        rightInset += compactBottomSideInset
+        let rowSideInset = GlassIconButtonView.rowSideInset(bottomInset: bottomInset, deviceMetrics: deviceMetrics)
+        let leftInset = leftInset + rowSideInset
+        let rightInset = rightInset + rowSideInset
         
         let panelHeight = defaultHeight(metrics: metrics)
         
@@ -525,14 +403,14 @@ public final class ChatMessageSelectionInputPanelNode: ChatInputPanelNode {
             width -= additionalSideInsets.right
         }
         
-        var tagButton: GlassButtonView?
+        var tagButton: GlassIconButtonView?
         if !self.tagButton.isHidden {
             tagButton = self.tagButton
         } else if !self.tagEditButton.isHidden {
             tagButton = self.tagEditButton
         }
         
-        let buttons: [GlassButtonView]
+        let buttons: [GlassIconButtonView]
         if self.reportButton.isHidden {
             if let tagButton {
                 buttons = [
@@ -584,23 +462,10 @@ public final class ChatMessageSelectionInputPanelNode: ChatInputPanelNode {
             }
         }
         
-        let buttonSize = CGSize(width: 40.0, height: 40.0)
-        
-        let availableWidth = width - leftInset - rightInset
-        let spacing: CGFloat = floor((availableWidth - buttonSize.width * CGFloat(buttons.count)) / CGFloat(buttons.count - 1))
-        var offset: CGFloat = leftInset
-        for i in 0 ..< buttons.count {
-            let button = buttons[i]
-            let buttonFrame: CGRect
-            if i == buttons.count - 1 {
-                buttonFrame = CGRect(origin: CGPoint(x: width - rightInset - buttonSize.width, y: 0.0), size: buttonSize)
-            } else {
-                buttonFrame = CGRect(origin: CGPoint(x: offset, y: 0.0), size: buttonSize)
-            }
+        let buttonFrames = GlassIconButtonView.rowFrames(count: buttons.count, width: width, leftInset: leftInset, rightInset: rightInset)
+        for (button, buttonFrame) in zip(buttons, buttonFrames) {
             transition.updateFrame(view: button, frame: buttonFrame)
             button.update(theme: interfaceState.theme, preferClearGlass: interfaceState.preferredGlassType == .clear, size: buttonFrame.size, transition: ComponentTransition(transition))
-            
-            offset += buttonSize.width + spacing
         }
         
         if let reactionContextNode = self.reactionOverlayContainer.reactionContextNode, let tagButton {

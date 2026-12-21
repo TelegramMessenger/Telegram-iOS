@@ -244,6 +244,10 @@ final class OverlayMediaControllerNode: ASDisplayNode, ASGestureRecognizerDelega
         return !self.videoNodes.isEmpty
     }
     
+    var nodes: [OverlayMediaItemNode] {
+        return self.videoNodes.map { $0.node }
+    }
+    
     func addNode(_ node: OverlayMediaItemNode, customTransition: Bool) {
         var location = CGPoint(x: 1.0, y: 0.0)
         node.customTransition = customTransition

@@ -353,7 +353,8 @@ public enum TelegramMediaFileAttribute: PostboxCoding, Equatable {
     case Sticker(displayText: String, packReference: StickerPackReference?, maskData: StickerMaskCoords?)
     case ImageSize(size: PixelDimensions)
     case Animated
-    case Video(duration: Double, size: PixelDimensions, flags: TelegramMediaVideoFlags, preloadSize: Int32?, coverTime: Double?, videoCodec: String?)
+    /// `displayMetadata`: a round video message's layout (layer 239's `display_metadata`), never an empty list.
+    case Video(duration: Double, size: PixelDimensions, flags: TelegramMediaVideoFlags, preloadSize: Int32?, coverTime: Double?, videoCodec: String?, displayMetadata: TelegramMediaVideoDisplayMetadata? = nil)
     case Audio(isVoice: Bool, duration: Int, title: String?, performer: String?, waveform: Data?)
     case HasLinkedStickers
     case hintFileIsLarge
@@ -385,7 +386,7 @@ public enum TelegramMediaFileAttribute: PostboxCoding, Equatable {
                     coverTime = Double(Float32(coverTimeValue))
                 }
             
-                self = .Video(duration: Double(Float32(duration)), size: PixelDimensions(width: decoder.decodeInt32ForKey("w", orElse: 0), height: decoder.decodeInt32ForKey("h", orElse: 0)), flags: TelegramMediaVideoFlags(rawValue: decoder.decodeInt32ForKey("f", orElse: 0)), preloadSize: decoder.decodeOptionalInt32ForKey("prs"), coverTime: coverTime, videoCodec: decoder.decodeOptionalStringForKey("vc"))
+                self = .Video(duration: Double(Float32(duration)), size: PixelDimensions(width: decoder.decodeInt32ForKey("w", orElse: 0), height: decoder.decodeInt32ForKey("h", orElse: 0)), flags: TelegramMediaVideoFlags(rawValue: decoder.decodeInt32ForKey("f", orElse: 0)), preloadSize: decoder.decodeOptionalInt32ForKey("prs"), coverTime: coverTime, videoCodec: decoder.decodeOptionalStringForKey("vc"), displayMetadata: (decoder.decodeObjectForKey("dm", decoder: { TelegramMediaVideoDisplayMetadata(decoder: $0) }) as? TelegramMediaVideoDisplayMetadata).flatMap { $0.events.isEmpty ? nil : $0 })
             case typeAudio:
                 let waveformBuffer = decoder.decodeBytesForKeyNoCopy("wf")
                 var waveform: Data?
@@ -432,7 +433,7 @@ public enum TelegramMediaFileAttribute: PostboxCoding, Equatable {
                 encoder.encodeInt32(Int32(size.height), forKey: "h")
             case .Animated:
                 encoder.encodeInt32(typeAnimated, forKey: "t")
-            case let .Video(duration, size, flags, preloadSize, coverTime, videoCodec):
+            case let .Video(duration, size, flags, preloadSize, coverTime, videoCodec, displayMetadata):
                 encoder.encodeInt32(typeVideo, forKey: "t")
                 encoder.encodeDouble(duration, forKey: "dur")
                 encoder.encodeInt32(Int32(size.width), forKey: "w")
@@ -452,6 +453,11 @@ public enum TelegramMediaFileAttribute: PostboxCoding, Equatable {
                     encoder.encodeString(videoCodec, forKey: "vc")
                 } else {
                     encoder.encodeNil(forKey: "vc")
+                }
+                if let displayMetadata, !displayMetadata.events.isEmpty {
+                    encoder.encodeObject(displayMetadata, forKey: "dm")
+                } else {
+                    encoder.encodeNil(forKey: "dm")
                 }
             case let .Audio(isVoice, duration, title, performer, waveform):
                 encoder.encodeInt32(typeAudio, forKey: "t")
@@ -516,7 +522,7 @@ public enum TelegramMediaFileAttribute: PostboxCoding, Equatable {
             guard let value = flatBuffersObject.value(type: TelegramCore_TelegramMediaFileAttribute_Video.self) else {
                 throw FlatBuffersError.missingRequiredField()
             }
-            self = .Video(duration: Double(value.duration), size: PixelDimensions(width: value.width, height: value.height), flags: TelegramMediaVideoFlags(rawValue: value.flags), preloadSize: value.preloadSize == 0 ? nil : value.preloadSize, coverTime: value.coverTime == 0.0 ? nil : Double(value.coverTime), videoCodec: value.videoCodec)
+            self = .Video(duration: Double(value.duration), size: PixelDimensions(width: value.width, height: value.height), flags: TelegramMediaVideoFlags(rawValue: value.flags), preloadSize: value.preloadSize == 0 ? nil : value.preloadSize, coverTime: value.coverTime == 0.0 ? nil : Double(value.coverTime), videoCodec: value.videoCodec, displayMetadata: TelegramMediaVideoDisplayMetadata(flatBuffersEvents: value.displayMetadataCount, at: { value.displayMetadata(at: $0) }))
         case .telegrammediafileattributeAudio:
             guard let value = flatBuffersObject.value(type: TelegramCore_TelegramMediaFileAttribute_Audio.self) else {
                 throw FlatBuffersError.missingRequiredField()
@@ -585,9 +591,10 @@ public enum TelegramMediaFileAttribute: PostboxCoding, Equatable {
             valueType = .telegrammediafileattributeAnimated
             let start = TelegramCore_TelegramMediaFileAttribute_Animated.startTelegramMediaFileAttribute_Animated(&builder)
             offset = TelegramCore_TelegramMediaFileAttribute_Animated.endTelegramMediaFileAttribute_Animated(&builder, start: start)
-        case let .Video(duration, size, flags, preloadSize, coverTime, videoCodec):
+        case let .Video(duration, size, flags, preloadSize, coverTime, videoCodec, displayMetadata):
             valueType = .telegrammediafileattributeVideo
             let videoCodecOffset = videoCodec.flatMap { builder.create(string: $0) }
+            let displayMetadataOffset = displayMetadata.flatMap { $0.events.isEmpty ? nil : $0.encodeToFlatBuffers(builder: &builder) }
             let start = TelegramCore_TelegramMediaFileAttribute_Video.startTelegramMediaFileAttribute_Video(&builder)
             
             TelegramCore_TelegramMediaFileAttribute_Video.add(duration: Float32(duration), &builder)
@@ -598,6 +605,9 @@ public enum TelegramMediaFileAttribute: PostboxCoding, Equatable {
             TelegramCore_TelegramMediaFileAttribute_Video.add(coverTime: Float32(coverTime ?? 0.0), &builder)
             if let videoCodecOffset {
                 TelegramCore_TelegramMediaFileAttribute_Video.add(videoCodec: videoCodecOffset, &builder)}
+            if let displayMetadataOffset {
+                TelegramCore_TelegramMediaFileAttribute_Video.addVectorOf(displayMetadata: displayMetadataOffset, &builder)
+            }
             offset = TelegramCore_TelegramMediaFileAttribute_Video.endTelegramMediaFileAttribute_Video(&builder, start: start)
         case let .Audio(isVoice, duration, title, performer, waveform):
             valueType = .telegrammediafileattributeAudio
@@ -1055,7 +1065,7 @@ public final class TelegramMediaFile: Media, Equatable, Codable {
     
     public var isInstantVideo: Bool {
         for attribute in self.attributes {
-            if case .Video(_, _, let flags, _, _, _) = attribute {
+            if case .Video(_, _, let flags, _, _, _, _) = attribute {
                 return flags.contains(.instantRoundVideo)
             }
         }
@@ -1064,7 +1074,7 @@ public final class TelegramMediaFile: Media, Equatable, Codable {
         
     public var preloadSize: Int32? {
         for attribute in self.attributes {
-            if case .Video(_, _, _, let preloadSize, _, _) = attribute {
+            if case .Video(_, _, _, let preloadSize, _, _, _) = attribute {
                 return preloadSize
             }
         }

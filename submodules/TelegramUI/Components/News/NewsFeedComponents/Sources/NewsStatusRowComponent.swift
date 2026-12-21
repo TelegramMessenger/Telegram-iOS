@@ -5,23 +5,27 @@ import ComponentFlow
 import TelegramPresentationData
 import MultilineTextComponent
 import PlainButtonComponent
+import NewsFeedSupport
 
 /// An empty-state or error row: centered text and an optional action ("Retry").
 public final class NewsStatusRowComponent: Component {
     public let theme: PresentationTheme
+    /// The lists' text size.
+    public let typography: NewsFeedTypography
     public let text: String
     public let actionTitle: String?
     public let action: (() -> Void)?
 
-    public init(theme: PresentationTheme, text: String, actionTitle: String?, action: (() -> Void)?) {
+    public init(theme: PresentationTheme, typography: NewsFeedTypography, text: String, actionTitle: String?, action: (() -> Void)?) {
         self.theme = theme
+        self.typography = typography
         self.text = text
         self.actionTitle = actionTitle
         self.action = action
     }
 
     public static func ==(lhs: NewsStatusRowComponent, rhs: NewsStatusRowComponent) -> Bool {
-        return lhs.theme === rhs.theme && lhs.text == rhs.text && lhs.actionTitle == rhs.actionTitle
+        return lhs.theme === rhs.theme && lhs.typography == rhs.typography && lhs.text == rhs.text && lhs.actionTitle == rhs.actionTitle
     }
 
     public final class View: UIView {
@@ -34,7 +38,7 @@ public final class NewsStatusRowComponent: Component {
             let textSize = self.textView.update(
                 transition: .immediate,
                 component: AnyComponent(MultilineTextComponent(
-                    text: .plain(NSAttributedString(string: component.text, font: Font.regular(15.0), textColor: theme.list.itemSecondaryTextColor)),
+                    text: .plain(NSAttributedString(string: component.text, font: Font.regular(component.typography.fontSize(15.0)), textColor: theme.list.itemSecondaryTextColor)),
                     horizontalAlignment: .center,
                     maximumNumberOfLines: 0
                 )),
@@ -53,12 +57,12 @@ public final class NewsStatusRowComponent: Component {
                 let buttonSize = self.button.update(
                     transition: .immediate,
                     component: AnyComponent(PlainButtonComponent(
-                        content: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: actionTitle, font: Font.semibold(17.0), textColor: theme.list.itemAccentColor)))),
+                        content: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: actionTitle, font: Font.semibold(component.typography.fontSize(17.0)), textColor: theme.list.itemAccentColor)))),
                         effectAlignment: .center,
                         action: action
                     )),
                     environment: {},
-                    containerSize: CGSize(width: availableSize.width - sideInset * 2.0, height: 44.0)
+                    containerSize: CGSize(width: availableSize.width - sideInset * 2.0, height: component.typography.lineMeasure(44.0))
                 )
                 if let view = self.button.view {
                     if view.superview == nil {

@@ -28,17 +28,15 @@
 #                    full; see `IDIsUpstreamRunArtifactPath`.
 #                    (Separate from both bundles: the SwiftPM suite's `LegacyDifferentialTests` and
 #                    `IDUpstreamResponderModelTests` ARE environmental on iOS 27 — see the package
-#                    CLAUDE.md's "The K-sims moved to iOS 27" section.)
+#                    CLAUDE.md's "The simulators moved to iOS 27" section.)
 #   DEVICE=<udid> ./Scripts/hostapp.sh    use a different simulator
 #
-# DEVICE defaults to iPhone 18 Pro **K1** and NOT K3. K3 is the simulator the project's Telegram
-# install recipe targets and the one every InputDec matrix script pins; keeping this app off it means
-# a host-app session can never disturb a logged-in Telegram. Change it only deliberately.
+# Set DEVICE to a dedicated test simulator UDID.
 # ==============================================================================================
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-DEVICE="${DEVICE:-03A7DA9C-1832-49B8-9858-2F54F2FB5A04}"   # iPhone 18 Pro K1
+DEVICE="${DEVICE:?Set a simulator UDID}"   # iPhone 18 Pro
 BUNDLE_ID="com.inputdechost.InputDecHost"
 MODE="${1:-run}"
 

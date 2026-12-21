@@ -1091,7 +1091,7 @@ public class AttachmentTextInputPanelNode: ASDisplayNode, TGCaptionPanelView, AS
                     currentInputData: inputData,
                     updatedInputData: self.inputMediaNodeDataPromise.get(),
                     defaultToEmojiTab: true,
-                    opaqueTopPanelBackground: false,
+                    opaqueTopPanelBackground: true,
                     useOpaqueTheme: false,
                     interaction: self.inputMediaInteraction,
                     chatPeerId: nil,
@@ -1099,6 +1099,10 @@ public class AttachmentTextInputPanelNode: ASDisplayNode, TGCaptionPanelView, AS
                 )
                 inputMediaNode.clipsToBounds = true
                 inputMediaNode.externalTopPanelContainerImpl = nil
+                // The pack icon row is laid out inside the keyboard: it gets the panel's background and the content is
+                // clipped at its bottom, or the content scrolled up behind it (a pack's emoji, a locked pack's "Unlock"
+                // button) would show through it.
+                inputMediaNode.clipContentToTopPanel = true
                 inputMediaNode.useExternalSearchContainer = true
                 self.inputMediaNode = inputMediaNode
             }

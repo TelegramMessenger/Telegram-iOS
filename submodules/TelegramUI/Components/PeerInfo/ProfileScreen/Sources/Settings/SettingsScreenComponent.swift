@@ -81,8 +81,13 @@ final class SettingsScreenComponent: Component {
         private var headerColorLatch = ProfileHeaderColorLatch()
         private var appliedHeaderColorHasLeft = false
         private var shownHeaderColorHasLeft = false
+        /// The pocket's colour and band from the layout: the colours' switch tints it (`updatePocketTint`).
+        private var pocketContent: (color: UIColor, rect: CGRect)?
         /// Inside the look switch's layout (`runLookSwitch`): the bar's glass and the colours fade with it.
         private var isSwitchingLook = false
+        /// Inside edit mode's switch's layout (`beginEditing`, `endEditing`): the bar's glass fades to the look, the
+        /// standard one in edit mode, over the switch's dissolve.
+        var isSwitchingEditMode = false
 
         override init(frame: CGRect) {
             super.init(frame: frame)
@@ -242,6 +247,10 @@ final class SettingsScreenComponent: Component {
                 gradient = nil
             }
             let pageGradient: ProfileGradient? = pageLook == look ? gradient : nil
+            // Edit mode shows the standard look, as the profile's (the user, 2026-12-04): the bar (its glass, keys and the
+            // status bar) and the soft edge under it; the header's colours leave below. The header's titles, which leave at
+            // once in the switch, keep the page's look (Settings has no buttons, island or pills to fade out).
+            let barGradient: ProfileGradient? = self.isEditing ? nil : gradient
 
             // The cards' colours, as the profile's (`ProfileScreenComponent`): over a coloured look the gradient under
             // each card on screen, re-sampled per scroll by the core (`cardColorAtScreenY`); else the theme's.
@@ -328,14 +337,19 @@ final class SettingsScreenComponent: Component {
                     // profile's own colours in either look (once the header has turned standard they only scroll away).
                     let firstCardMinY = header.layout.leadingCardFrames.first?.minY ?? header.layout.contentBottom
                     let headerColorFade = ProfileHeaderColorFade(firstCardMinY: firstCardMinY)
+                    // None in edit mode (the profile's rule): the colours leave with its switch
+                    // (`animateEditSwitchHeaderColor`), and the look's latch is not read.
                     var ownGradient: ProfileGradient?
                     if case let .colorful(colors) = snapshot.look {
                         ownGradient = ProfileGradient(colors)
                     }
+                    // The pattern's icons keep taking their tint from the colours in edit mode too, as it fades out over
+                    // them: from white they turned light for its 0.2 s (the user, 2026-12-04).
                     core.headerColorGradient = ownGradient
-                    core.headerColorFade = ownGradient != nil ? headerColorFade : nil
-                    self.headerColorEdgeMiddleY = ownGradient != nil ? headerColorFade.middleY : nil
-                    self.updateHeaderColor(gradient: ownGradient, fade: headerColorFade, width: availableSize.width, transition: self.isSwitchingLook ? transition : .immediate)
+                    let laidOutGradient = self.isEditing ? nil : ownGradient
+                    core.headerColorFade = laidOutGradient != nil ? headerColorFade : nil
+                    self.headerColorEdgeMiddleY = laidOutGradient != nil ? headerColorFade.middleY : nil
+                    self.updateHeaderColor(gradient: laidOutGradient, fade: headerColorFade, width: availableSize.width, transition: self.isSwitchingLook ? transition : .immediate)
                     hasHeaderColorLayout = true
                     if let stackFrame = header.layout.leadingCardFrames.first, !self.isEditing {
                         self.sectionStackView.isHidden = false
@@ -369,21 +383,15 @@ final class SettingsScreenComponent: Component {
             }
 
             transition.setBackgroundColor(view: self, color: pageGradient.flatMap { UIColor($0.bottom) } ?? pageColor)
-            core.pocketHeight = rowCenterY + 58.0
-            // The pocket: the page's colour, and over it the header's top colour as much as the colours are left as the
-            // header collapses (the core's pass sets its alpha), so the bar's colour leaves with the scroll.
+            core.pocketHeight = rowCenterY + ProfileCollapseMetrics.pocketBottomOffset
+            // The pocket: the page's colour, untinted while the header keeps its colours (`pocketTintPresence`).
             let pocketRect = CGRect(origin: CGPoint(), size: CGSize(width: availableSize.width, height: core.pocketHeight))
-            let headerColorPocketColor: UIColor? = core.headerColorFade != nil ? core.headerColorGradient.map { UIColor($0.top) } : nil
-            core.pocketView.update(content: headerColorPocketColor != nil ? pageColor : (gradient.flatMap { UIColor($0.top) } ?? pageColor), blur: true, alpha: 0.85, rect: pocketRect, edge: .top, edgeSize: 72.0, transition: transition)
-            core.headerColorPocketColor = headerColorPocketColor
-            core.headerColorPocketView.frame = CGRect(origin: CGPoint(), size: pocketRect.size)
-            core.headerColorPocketView.isHidden = headerColorPocketColor == nil
-            if let headerColorPocketColor {
-                core.headerColorPocketView.update(content: headerColorPocketColor, blur: true, alpha: 1.0, rect: pocketRect, edge: .top, edgeSize: 72.0, transition: transition)
-            }
+            let keepsHeaderColors = core.headerColorFade != nil && core.headerColorGradient != nil
+            self.pocketContent = (keepsHeaderColors ? pageColor : (barGradient.flatMap { UIColor($0.top) } ?? pageColor), pocketRect)
+            self.updatePocketTint(transition: transition)
             transition.setFrame(view: core.backdropView, frame: CGRect(origin: CGPoint(), size: availableSize))
             core.backdropView.update(size: availableSize, look: pageLook, pageColor: pageColor, transition: self.isSwitchingLook ? transition : .immediate)
-            core.applyLookGlass(gradient: gradient)
+            core.applyLookGlass(gradient: barGradient)
             // The bottom edge over the tab bar (today's): the tab bar's band, in the page's bottom colour; none while
             // editing (the tab bar is hidden).
             let bottomEdgeHeight = self.controller?.currentlyAppliedLayout?.intrinsicInsets.bottom ?? 0.0
@@ -393,6 +401,8 @@ final class SettingsScreenComponent: Component {
             self.bottomEdgeEffectView.isHidden = self.isEditing || bottomEdgeHeight <= 0.0
             if self.isSwitchingLook && !transition.animation.isImmediate {
                 self.controller?.fadeAppearance(to: self.barGlass, duration: SettingsScreenComponent.View.lookSwitchDuration, readaptsGlass: true)
+            } else if self.isSwitchingEditMode && self.window != nil {
+                self.controller?.fadeAppearance(to: self.barGlass, duration: ProfilePageCore.editSwitchDuration, readaptsGlass: true)
             } else {
                 self.controller?.updateAppearance(glass: self.barGlass, animated: false, duration: 0.0)
             }
@@ -528,6 +538,7 @@ final class SettingsScreenComponent: Component {
             guard let gradient else {
                 core.isHeaderColorShown = false
                 core.headerColorView?.alpha = 0.0
+                core.applyHeaderColorPresence(transition: .immediate)
                 return
             }
             let view: ProfileHeaderColorView
@@ -548,6 +559,16 @@ final class SettingsScreenComponent: Component {
                 transition.setAlpha(view: view.fadeView, alpha: fadeAlpha)
             }
             view.frame = view.restFrame.offsetBy(dx: 0.0, dy: -core.pageContentView.bounds.minY)
+            // A new colour view takes the colours' state; a running switch's fade is left to run.
+            core.applyHeaderColorPresence(transition: .immediate)
+        }
+
+        /// The pocket's colour at 85 %, absent while the header keeps its colours (`pocketTintPresence`).
+        private func updatePocketTint(transition: ComponentTransition) {
+            guard let pocketContent = self.pocketContent else {
+                return
+            }
+            self.core.pocketView.update(content: pocketContent.color, blur: true, alpha: 0.85 * self.core.pocketTintPresence, rect: pocketContent.rect, edge: .top, edgeSize: 72.0, transition: transition)
         }
 
         /// Once less than half of the header's colours is left as it collapses (`profileHeaderColorPresence`), the header
@@ -557,7 +578,8 @@ final class SettingsScreenComponent: Component {
             let hasLeft: Bool
             if self.headerColorEdgeMiddleY != nil, !self.isEditing {
                 var latch = self.headerColorLatch
-                hasLeft = latch.update(presence: self.core.headerColorPresence(offset: self.core.pageScroller.offset))
+                // Where the content is on screen: during a flight the model offset holds the flight's start until it ends.
+                hasLeft = latch.update(presence: self.core.headerColorPresence(offset: self.core.pageScroller.presentedOffset))
                 self.headerColorLatch = latch
             } else {
                 hasLeft = false
@@ -568,7 +590,12 @@ final class SettingsScreenComponent: Component {
             }
             self.appliedHeaderColorHasLeft = hasLeft
             let animated = self.window != nil
-            // On the next main-queue turn: this runs inside the page's scroll.
+            // The colours at once, with the switch's fade (the profile's `updateHeaderColorLook`).
+            self.core.headerColorHasLeft = hasLeft
+            let colorTransition: ComponentTransition = animated ? ComponentTransition(animation: .curve(duration: SettingsScreenComponent.View.lookSwitchDuration, curve: .easeInOut)) : .immediate
+            self.core.applyHeaderColorPresence(transition: colorTransition)
+            self.updatePocketTint(transition: colorTransition)
+            // The look on the next main-queue turn: this runs inside the page's scroll.
             Queue.mainQueue().justDispatch { [weak self] in
                 guard let self, self.appliedHeaderColorHasLeft == hasLeft else {
                     return
@@ -615,6 +642,10 @@ final class SettingsScreenComponent: Component {
         func pageCoreOverPhotoChanged() {
             self.controller?.updateAppearance(glass: self.barGlass, animated: true, duration: 0.2)
             self.state?.updated(transition: .easeInOut(duration: 0.2))
+        }
+
+        func pageCoreFlightFrame() {
+            self.updateHeaderColorLook()
         }
 
         func pageCoreMotionLanded(arrivalVelocity: CGFloat?) {

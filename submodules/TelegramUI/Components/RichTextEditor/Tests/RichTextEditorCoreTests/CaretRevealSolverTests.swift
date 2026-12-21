@@ -3,7 +3,7 @@ import CoreGraphics
 @testable import RichTextEditorCore
 
 /// The reveal arithmetic, with no view in it. Every number here is the article editor's real
-/// geometry, read in-process on K3: a 402x810 editor, a 68pt navigation band, and a bottom band of
+/// geometry, read in-process on Simulator C: a 402x810 editor, a 68pt navigation band, and a bottom band of
 /// 92 (nothing up), 400 (system keyboard) or 407 (emoji panel).
 final class CaretRevealSolverTests: XCTestCase {
     /// A document taller than the viewport, with the caret wherever the case puts it.

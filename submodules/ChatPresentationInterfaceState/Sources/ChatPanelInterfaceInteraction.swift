@@ -26,6 +26,40 @@ public enum ChatFinishMediaRecordingAction {
     case dictate
 }
 
+/// Where `dismissMediaRecorder` sends a finishing action: to the dual round video's recording screen when it is up.
+public enum ChatDualRecorderRoute: Equatable {
+    /// Not the dual screen's: the chat's own handling.
+    case notDual
+    /// The screen's held recording is sent, with no preview.
+    case sendHeldRecording
+    /// The screen's held recording stops into its preview.
+    case stopHeldRecording
+    /// The screen's held recording is cancelled.
+    case cancelHeldRecording
+    /// The screen decides by itself (it previews itself): nothing to do.
+    case ignore
+}
+
+public extension ChatFinishMediaRecordingAction {
+    /// Only a press the screen holds is its: once it has released the chat the input panel is back and a voice message
+    /// may be recording (`hasAudioRecorder`), whose own end this is.
+    func dualRecorderRoute(hasAudioRecorder: Bool, hasDualScreen: Bool) -> ChatDualRecorderRoute {
+        guard !hasAudioRecorder && hasDualScreen else {
+            return .notDual
+        }
+        switch self {
+        case .send:
+            return .sendHeldRecording
+        case .preview:
+            return .stopHeldRecording
+        case .dismiss:
+            return .cancelHeldRecording
+        case .pause, .dictate:
+            return .ignore
+        }
+    }
+}
+
 public final class ChatPanelInterfaceInteractionStatuses {
     public let editingMessage: Signal<Float?, NoError>
     public let startingBot: Signal<Bool, NoError>
@@ -124,6 +158,8 @@ public final class ChatPanelInterfaceInteraction {
     public let stopMediaRecording: () -> Void
     public let stopIncomingStreamingMessage: () -> Void
     public let lockMediaRecording: () -> Void
+    /// The finger's translation since the press while recording, in points (negative: left, up).
+    public let updateMediaRecordingTranslation: (CGPoint) -> Void
     public let resumeMediaRecording: () -> Void
     public let deleteRecordedMedia: () -> Void
     public let sendRecordedMedia: (Bool, Bool) -> Void
@@ -347,8 +383,10 @@ public final class ChatPanelInterfaceInteraction {
         updateDisplayHistoryFilterAsList: @escaping (Bool) -> Void,
         requestLayout: @escaping (ContainedViewLayoutTransition) -> Void,
         chatController: @escaping () -> ViewController?,
-        statuses: ChatPanelInterfaceInteractionStatuses?
+        statuses: ChatPanelInterfaceInteractionStatuses?,
+        updateMediaRecordingTranslation: @escaping (CGPoint) -> Void = { _ in }
     ) {
+        self.updateMediaRecordingTranslation = updateMediaRecordingTranslation
         self.setupReplyMessage = setupReplyMessage
         self.setupEditMessage = setupEditMessage
         self.beginMessageSelection = beginMessageSelection

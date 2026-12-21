@@ -111,7 +111,7 @@ final class HarnessTextDragUITests: XCTestCase {
 
     /// Control: a long press on UNSELECTED text lifts nothing — no text moves and no range is selected.
     /// (The engine's long press on unselected text shows the edit menu and leaves the caret where it
-    /// was; measured on K1 with drag and drop compiled OUT, 2026-09-24, so that is its behaviour, not
+    /// was; measured on Simulator A with drag and drop compiled OUT, 2026-09-24, so that is its behaviour, not
     /// this change's. The legacy text view moves the caret. Neither is asserted.)
     func testControlALongPressOnUnselectedTextLiftsNothing() {
         self.assertALongPressOnUnselectedTextLiftsNothing(backend: "engine")

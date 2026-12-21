@@ -16,14 +16,14 @@ an **open editor defect** and is why one of the four family tests is RED.
 
 | | |
 | --- | --- |
-| Simulator device | **`iPhone 17 Pro K1`** — `CA0A2186-0F4A-425B-B3B1-9B61E5FF01A9` (the device `Scripts/iostest.sh` defaults to) |
+| Simulator device | **`iPhone 17 Pro`** — `00000000-0000-4000-8000-000000000007` (example UDID) |
 | Simulator runtime | **iOS 26.5, build `23F73`** |
-| Runtime identifier | `com.apple.CoreSimulator.SimRuntime.iOS-26-5` — **shared with the beta `23F5069b`, which is also installed on this host** |
+| Runtime identifier | `com.apple.CoreSimulator.SimRuntime.iOS-26-5` — **shared with the beta `23F5069b`** |
 | Engine | both — the suite was run on TK2 and on TK1 (`TK1=1`) and reports identically |
 
 **The identifier does not pin the build, and that is the whole problem.** `simctl list devices`
 groups both 26.5 runtimes under one bare `-- iOS 26.5 --` heading, and a device's `device.plist`
-records only the identifier (verified for K1). From outside the process there is no way to tell which
+records only the identifier (verified for Simulator A). From outside the process there is no way to tell which
 of the two a device will boot; the booted runtime root
 (`/Library/Developer/CoreSimulator/Volumes/iOS_23F73`) is visible only from the running process's own
 open file handles. A run on the beta would decode the corpus happily and report **stock UIKit's own**
@@ -57,7 +57,7 @@ to prevent, reached by an entirely reasonable-looking route.
 
 `provenance.targetRuntime` has **two spellings**, split exactly on the family boundary:
 
-* all **14** inline-formatting scenarios: `iOS 26.5 (23F73), K3`
+* all **14** inline-formatting scenarios: `iOS 26.5 (23F73), Simulator C`
 * the other **54** scenarios: `iOS 26.5 (23F73)`
 
 Both are pinned EXACTLY by the vendored decoder — not prefix-matched — and this is the only place the
@@ -301,15 +301,10 @@ them (see §8.4 — no ABI drift was found).
 
 | | |
 | --- | --- |
-| Leg 1 ("certified band") | `iPhone 17 Pro K3` — `FA6F7462-AA97-42FE-9E57-8DA0593CE756` — iOS 26.5, build **23F73** (the corpus's own capture build; matches the kernel's one certified OS) |
-| Leg 2 ("uncertified band") | `iPhone 17 Pro K2` — `A33A46AF-33DC-4D8E-8026-51473ED5D615` — iOS **27.0**, build 24A5408d |
+| Leg 1 ("certified band") | `iPhone 17 Pro` — `00000000-0000-4000-8000-000000000011` — iOS 26.5, build **23F73** (the corpus's own capture build; matches the kernel's one certified OS) |
+| Leg 2 ("uncertified band") | `iPhone 17 Pro` — `00000000-0000-4000-8000-000000000006` — iOS **27.0**, build 24A5408d |
 
-**Device substitution, recorded because it departs from the brief's literal text.** The brief named
-"K3, then K1 (iOS ≠ 26.5)" for the two legs. Measured directly on this host: **K1 and K3 are BOTH
-26.5/23F73** (`LegacyDifferentialTests.test_theRunningSimulatorIsTheCorpusCaptureBuild` passed
-unmodified on both UDIDs) — the only device on this host that is genuinely not 26.5 is **K2**, on iOS
-27.0. K1 was therefore not usable as an "iOS ≠ 26.5" leg at all; K2 is the substitute, and it is what
-the brief's own intent asked for (a real, uncertified OS band to check decision 2's floor against).
+Simulator A and Simulator C both ran iOS 26.5 (23F73). The second leg used Simulator B to test iOS 27.0.
 
 **Harness note.** No fifth `IDTextInputHostKind` was added (the brief's own suggestion) —
 `IDTextInputScenario.h` is vendored byte-for-byte (`Tests/DifferentialSupport/PROVENANCE.md`: "DO NOT
@@ -358,7 +353,7 @@ assumed, by running all four with and without the one-line fix (`ime` 256/192/64
 `autocorrection` 144/144/0, `inline-prediction` 76/54/22 on both sides).
 
 **Task D4d then closed both remaining non-`ime` families** (§8.8), with two fixes: the dropped
-marked-text-relative caret, and the backward-delete cluster-range axis. Measured on K1 (23F73):
+marked-text-relative caret, and the backward-delete cluster-range axis. Measured on Simulator A (23F73):
 
 | Family | before D4d | after D4d | Test result |
 | --- | --- | --- | --- |
@@ -373,7 +368,7 @@ marked-text-relative caret, and the backward-delete cluster-range axis. Measured
 
 **Task D4f closed `ime`, and with it the corpus** (§8.9), with two fixes: the renderable-position
 snap on `position(from:offset:)`, and the composition commit's missing undo registration. Measured on
-K1 (23F73), all four families in one invocation:
+Simulator A (23F73), all four families in one invocation:
 
 | Family | before D4f | after D4f | Test result |
 | --- | --- | --- | --- |
@@ -466,14 +461,14 @@ with and without this fix (`git stash`), confirming no regression and no relatio
 | ~~`selection` at the "offered" phase off by a UNIFORM +2~~ **ROOT-CAUSED AND FIXED — Task D4d, §8.8** | inline-prediction (all 9 scenarios) | ~~18~~ → **0** | `{location 33, length 0}` vs `{location 35, length 0}`, EVERY scenario, including `interior-*` ones with no paragraph boundary at all — so NOT the per-boundary axis class, as recorded here. Mechanism: `IDTextEditorBackendIntent.mutation(for: .markedText, …)` FABRICATED `selectedRangeInMarkedText` as `{text.utf16.count, 0}`, because the caller's `selectedRange` had no way to travel past the façade's raw `replaceCharactersInRange:withString:`. It now travels latched beside the intent. |
 | ~~`canonical` merge mismatch, "accept-then-delete" scenarios crossing a boundary~~ **ROOT-CAUSED AND FIXED — Task D4d, §8.8; and the paragraphs were never merged** | inline-prediction (`before-boundary-accept-then-delete`, `after-boundary-accept-then-delete`) | ~~4~~ → **0** | NOT downstream of the `+2` above (fixing that left all 4 standing), and NOT a merge: `blocks` — read from the real document — agreed with stock throughout, so only the façade MIRROR read `"...to Later..."`. Same root cause as the row above it: the backward-delete cluster range. |
 
-### 8.4 K2 (uncertified, iOS 27.0) vs K3 (certified, iOS 26.5/23F73) — no drift found
+### 8.4 Simulator B (uncertified, iOS 27.0) vs Simulator C (certified, iOS 26.5/23F73) — no drift found
 
-`IDTextEditorBackend.isSupported() == true` on K2 (confirmed via `IsSupportedTests
+`IDTextEditorBackend.isSupported() == true` on Simulator B (confirmed via `IsSupportedTests
 .test_theManifestIsRequired_butItsBuildDoesNotGateTheAnswer`, printing `isSupported() == true on
 27.0, certified on 26.5`) — decision 2's floor DOES select the ID backend on a major OS version the
 kernel was never certified against. All four families were re-run there in full. **Every count in
 §8.2 and every named cause in §8.3 is IDENTICAL between the two legs** — same explained/unexplained
-totals per family, same per-cause counts, 0 execution failures and 0 crashes on both. No K2-only
+totals per family, same per-cause counts, 0 execution failures and 0 crashes on both. No Simulator B-only
 divergence was found, so per the task's own stopping rule this is NOT a "stop": there is no evidence
 of a semantic ABI drift on this uncertified band. (This is a real, checked result, not an assumption —
 the brief's own "single most valuable signal" instrument was run to completion on both legs.)
@@ -496,8 +491,8 @@ subsequent run of this task (all four families, both simulators, and the origina
 run in isolation) — `runner.run(...)` on the original scenario went from a signal-11 crash to
 `RUNNER OK stock=4 reference=4 minimal=4`.
 
-**Crashes stayed at 0 for the remainder of this task**, verified across: all four families on K3, all
-four families on K2, and the isolated pre/post-fix reproduction of the originally-crashing scenario.
+**Crashes stayed at 0 for the remainder of this task**, verified across: all four families on Simulator C, all
+four families on Simulator B, and the isolated pre/post-fix reproduction of the originally-crashing scenario.
 
 ### 8.7 Task D4c — the delete-backward no-op, root-caused and fixed
 
@@ -683,7 +678,7 @@ PASS** — D4c's §8.7 residual was this same defect.
 
 #### Verification
 
-- All four families, one invocation, K1 (23F73): `ime` 256/192/64 (byte-identical to before),
+- All four families, one invocation, Simulator A (23F73): `ime` 256/192/64 (byte-identical to before),
   `autocorrection` 144/144/0 PASS, `inline-formatting` **20/20/0 PASS**, `inline-prediction`
   **54/54/0 PASS**. 3 of 4 families now pass; only `ime` is red.
 - Every other `.inputDec` suite (44 classes, 283 tests, one invocation, `IDBackendFamily7Tests`
@@ -821,7 +816,7 @@ range nor text, so it cannot ride the façade's crossing point the way every oth
 
 #### Verification
 
-- **All four families, one invocation, K1 (23F73): `ime` 192/192/**0** PASS**, `autocorrection`
+- **All four families, one invocation, Simulator A (23F73): `ime` 192/192/**0** PASS**, `autocorrection`
   144/144/0 PASS, `inline-formatting` 20/20/0 PASS, `inline-prediction` 54/54/0 PASS. **4/4.** The
   three already-green families are byte-identical to their D4d values.
 - **Every `.inputDec` suite** (51 classes, one invocation, `IDBackendFamily7Tests` excluded — it
@@ -852,7 +847,7 @@ that the OS drives on its own schedule.**
 
 What actually found them, in order of yield:
 
-1. **The upstream host source** (`~/Documents/InputDec`, the reference `IDBlockTextView` the kernel
+1. **The upstream host source** (`InputDec`, the reference `IDBlockTextView` the kernel
    was developed against, which the vendored carve dropped). It answered "what must a host do that we
    do not do" directly, where four rounds of inference had not.
 2. **A differential PROBE against Legacy in the test host** — not the corpus, just "build both arms,
@@ -870,13 +865,13 @@ RESOLVED — all three of which this port still diverges on, deliberately and on
 
 ```sh
 cd submodules/TelegramUI/Components/RichTextEditor
-DEVICE=FA6F7462-AA97-42FE-9E57-8DA0593CE756 Scripts/iostest.sh RichTextEditorUIKitTests/IDDifferentialTests   # K3, certified band
-DEVICE=A33A46AF-33DC-4D8E-8026-51473ED5D615 Scripts/iostest.sh RichTextEditorUIKitTests/IDDifferentialTests   # K2, uncertified band (iOS 27.0)
+DEVICE=00000000-0000-4000-8000-000000000011 Scripts/iostest.sh RichTextEditorUIKitTests/IDDifferentialTests   # Simulator C, certified band
+DEVICE=00000000-0000-4000-8000-000000000006 Scripts/iostest.sh RichTextEditorUIKitTests/IDDifferentialTests   # Simulator B, uncertified band (iOS 27.0)
 ```
 
 Expected today (after Task D4f — §8.9): **4 tests, 0 failures.** All four families pass.
 (As recorded at D4b this was 3 failures; D4c closed part of inline-formatting, D4d closed the rest of
-it plus all of inline-prediction, and D4f closed `ime`. The K2 leg has not been re-measured since
+it plus all of inline-prediction, and D4f closed `ime`. The Simulator B leg has not been re-measured since
 D4b, so the "no drift found" finding in §8.4 predates every fix from D4c onward.) This task ran each family
 as its own `-only-testing:` invocation (8 total: 4 families × 2 simulators) rather than the whole
 class in one call, to stay inside the 10-minute per-foreground-call budget while iterating on the

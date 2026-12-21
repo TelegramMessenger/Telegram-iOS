@@ -60,8 +60,16 @@ public enum ProfileCollapseMetrics {
     public static let barIconKeyWidth: CGFloat = 44.0
     public static let barTextKeyInset: CGFloat = 12.0
     public static let barKeySpacing: CGFloat = 12.0
-    /// The soft edge under the header fades in over 20 pt past the collapsed scroll.
+    /// The soft edge under the header fades in over 20 pt past the scroll at which the first content under the titles
+    /// (the pill row, else the buttons) reaches the edge's clear bottom (`pocketBottomOffset`).
     public static let pocketFade: CGFloat = 20.0
+    /// The soft edge's band below the bar's row centre: opaque to R − 14, half at R + 22, clear by R + 58 (F's 172 pt
+    /// band with its erfc edge at 108 pt, σ 18, rebased on the row centre).
+    public static let pocketBottomOffset: CGFloat = 58.0
+    /// With the tabs pinned the soft edge reaches over the tab strip and clears at the bar's bottom + 68, as today's
+    /// screen's edge does (`navigationHeight + 18`, moved down 50 pt as the tabs pin): 2 pt past the strip (10 + 40 +
+    /// 10 + 6), where the tab's first row starts.
+    public static let pocketPinnedBottomOffset: CGFloat = 68.0
     /// The level badge stops taking taps here.
     public static let levelTapLimit: CGFloat = 30.0
     /// Without a cutout, the stand-in pill's width (the prototype's fallback island, 126 pt).
@@ -103,10 +111,11 @@ public struct ProfileCollapseInput: Equatable {
     public var titleStatusWidth: CGFloat
     /// The one-line title's width: the bar's room, never wider than the chat pill's (`profileTitleMaxWidth`).
     public var titleMaxWidth: CGFloat
-    /// The bar's whole room between its keys (`profileTitleRoomWidth`): a one-line name whose window, scaled to the
-    /// title's size, fits it only scales.
+    /// The bar's whole room between its keys (`profileTitleRoomWidth`), the narrowest of its key sets': a one-line name
+    /// whose window, scaled to the title's size, fits it only scales, and the docked title is never wider.
     public var titleRoomWidth: CGFloat
-    /// Where that room lies when the keys on the two sides differ; nil: centred on the band.
+    /// Where the room lies beside the keys the bar shows now (the profile's follow the open tab's set as the tabs pin),
+    /// when the keys on the two sides differ; nil: centred on the band.
     public var titleRoomInsets: ProfileTitleRoomInsets?
 
     public init(scroll: CGFloat, rowCenterY: CGFloat, header: ProfileHeaderLayout, bandMinX: CGFloat, bandWidth: CGFloat, nameLineCount: Int, nameRestCenter: CGPoint, island: CGRect?, nameWidth: CGFloat, titleNameWidth: CGFloat, statusWidth: CGFloat, titleStatusWidth: CGFloat, titleMaxWidth: CGFloat, titleRoomWidth: CGFloat, titleRoomInsets: ProfileTitleRoomInsets? = nil, islandCornerRadius: CGFloat? = nil) {
@@ -262,7 +271,9 @@ public func profileCollapse(_ input: ProfileCollapseInput) -> ProfileCollapse {
     // The name block's marks sit beside the text; at rest they shift its centre off the band's by half their width.
     let dockedMarksWidth = 2.0 * abs(bandMidX - nameRest.x) * fontRatio
     let dockedNameWidth = usesTitleLine ? min(input.titleNameWidth, input.titleMaxWidth) : input.titleNameWidth + dockedMarksWidth
-    let dockedStatusWidth = min(input.titleStatusWidth, roomWidth)
+    // Its size keeps to the narrowest room of the bar's key sets (`titleRoomWidth`), its place to the room the keys shown
+    // leave: the keys swap as the tabs pin, and the title only moves (the user, 2026-12-04).
+    let dockedStatusWidth = min(input.titleStatusWidth, min(roomWidth, input.titleRoomWidth))
     let dockedHalf = max(dockedNameWidth, dockedStatusWidth) / 2.0
     let dockedCenterX = roomWidth >= dockedHalf * 2.0 ? min(max(bandMidX, roomMinX + dockedHalf), roomMaxX - dockedHalf) : (roomMinX + roomMaxX) / 2.0
     let titleShift = (dockedCenterX - bandMidX) * titleFraction
@@ -289,7 +300,14 @@ public func profileCollapse(_ input: ProfileCollapseInput) -> ProfileCollapse {
     let contentTop = header.statusCenterY + ProfileHeaderMetrics.buttonsBelowStatus + pillInset
     let collapsedScroll = max(collapse, contentTop - (rowCenterY + M.headerBottomOffset))
     let hiddenScroll = header.buttonFrames.isEmpty ? collapsedScroll : max(collapsedScroll, contentTop + ProfileHeaderMetrics.cardBelowButtonsTop - (rowCenterY + M.headerBottomOffset))
-    let pocketAlpha = C.smooth(C.ramp(scroll, collapsedScroll, collapsedScroll + M.pocketFade))
+    // The soft edge comes in as the first content under the titles (the music island and Balance pill's row when there
+    // is one, 40 above the buttons, else the buttons) reaches the edge's own clear bottom, so it is whole before the
+    // content reaches the collapsed header's bottom (the user, 2026-12-01: the row passed under the title with no edge,
+    // then "It should start even sooner"). The edge lies under the header's views: the docking title is not under it.
+    let pillRowTop = [header.musicIslandFrame, header.balancePillFrame].compactMap { $0?.minY }.min()
+    let firstContentTop = min(contentTop, pillRowTop ?? contentTop)
+    let pocketStart = max(0.0, firstContentTop - (rowCenterY + M.pocketBottomOffset))
+    let pocketAlpha = C.smooth(C.ramp(scroll, pocketStart, pocketStart + M.pocketFade))
 
     return ProfileCollapse(
         suction: suction,
@@ -437,4 +455,22 @@ public func profilePaneStatusFade(statusText: String, paneStatusText: String?, p
         return ProfilePaneStatusFade(statusAlpha: 0.0, paneStatusAlpha: 1.0, paneStatusOffset: 0.0)
     }
     return ProfilePaneStatusFade(statusAlpha: 1.0, paneStatusAlpha: 0.0, paneStatusOffset: 0.0)
+}
+
+/// How much taller the soft edge's band is for pinned tabs: from its rest band's clear bottom
+/// (`rowCenterY + pocketBottomOffset`) to the bar's bottom + `pocketPinnedBottomOffset`, under the tab strip. None without
+/// tabs, nor while a tab's own navigation content stands in for them (the Saved tab's search), whose first row starts
+/// right under the bar.
+public func profilePocketPinnedExtension(rowCenterY: CGFloat, navigationHeight: CGFloat, hasPinnableTabs: Bool) -> CGFloat {
+    guard hasPinnableTabs else {
+        return 0.0
+    }
+    return max(0.0, navigationHeight + ProfileCollapseMetrics.pocketPinnedBottomOffset - (rowCenterY + ProfileCollapseMetrics.pocketBottomOffset))
+}
+
+/// How far the extended band rides above the screen's top: all of the extension while the tabs are not pinned (its clear
+/// bottom where the rest band's is), none once they are, moving with the pinned fraction over its 32 pt as today's edge
+/// moves down.
+public func profilePocketLift(pinnedFraction: CGFloat, pinnedExtension: CGFloat) -> CGFloat {
+    return (1.0 - max(0.0, min(1.0, pinnedFraction))) * pinnedExtension
 }

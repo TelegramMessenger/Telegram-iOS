@@ -26,7 +26,9 @@ final class NewsRefreshDrop {
     /// `isRecording`: a vertex of a flight's recording (`NewsScreenNode.dropBake`), which keeps the glass on
     /// (`newsRefreshDropGlassIsOn`).
     func update(pose: NewsRefreshDropPose, islandSize: CGSize, theme: PresentationTheme, isRecording: Bool = false) {
-        if self.frames == nil, !self.isLoadingFrames {
+        // Rendered on the first pull, not at the tab's first layout: the tab is built at launch, and most launches
+        // never pull to refresh.
+        if pose.isVisible, self.frames == nil, !self.isLoadingFrames {
             self.isLoadingFrames = true
             NewsStickerFrames.load(completion: { [weak self] frames in
                 self?.frames = frames

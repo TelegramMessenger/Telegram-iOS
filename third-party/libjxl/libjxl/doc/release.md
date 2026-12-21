@@ -255,7 +255,7 @@ consists of two different concepts:
    it *also* contains release notes and optional binary files attached to the
    release.
 
-Releases from the older GitLab repository only have a git tag in GitHub, while
+Releases from the older upstream repository only have a git tag in GitHub, while
 newer releases have both a git tag and a release entry in GitHub.
 
 To publish a release open the [New Release
@@ -277,7 +277,7 @@ instructions:
 
  * Finally click "Publish release" and go celebrate with the team. 🎉
 
- * Make sure to manually push the commit of the release also to https://gitlab.com/wg1/jpeg-xl.
+ * Make sure to manually push the commit of the release also to the upstream mirror.
 
 ### How to build downstream projects
 

@@ -99,7 +99,7 @@ final class EngineTableScrollingTests: XCTestCase {
 
     /// The engine's cell frames ride the run's scroll, so a chrome anchored at the first cell's frame
     /// moved with the content — and then `viewRect(_:)` applied the offset a second time. On
-    /// K3 (2026-09-10) the outline sat one offset LEFT of its cell, the column grip with it, and the
+    /// Simulator C (2026-09-10) the outline sat one offset LEFT of its cell, the column grip with it, and the
     /// row grip had left the gutter with the content. The view is anchored at the table's UNSCROLLED
     /// origin, and the offset is applied once, per element.
     func test_theStructuralChromeIsAnchoredAtTheRunNotAtTheScrolledCells() {
@@ -111,7 +111,7 @@ final class EngineTableScrollingTests: XCTestCase {
         XCTAssertEqual(chrome.frame, resting)
     }
 
-    /// The defect as reported ("cell selection does not follow scrolling", K3 2026-09-11): the cells
+    /// The defect as reported ("cell selection does not follow scrolling", Simulator C 2026-09-11): the cells
     /// scrolled 34pt and the outline, knobs and column grip stayed. The chrome was re-placed only from
     /// the EDITOR's `layoutSubviews`, and a scroll never runs that — it dirties the engine alone.
     func test_theChromeFollowsAScrollThatLaidOutOnlyTheEngine() {
@@ -195,7 +195,7 @@ final class EngineTableScrollingTests: XCTestCase {
 
     // MARK: A table edit keeps the scroll
 
-    /// "Setting alignment on cells resets scrolling" (K3, 2026-09-11). The splice keeps the first
+    /// "Setting alignment on cells resets scrolling" (Simulator C, 2026-09-11). The splice keeps the first
     /// cell's identity — so the run's scroll view survives — but every other cell is a fresh block
     /// the host has not yet placed when the engine's change pass runs. For that one pass the run is a
     /// single cell wide, and the engine clamps the offset to that width's maximum: zero. The host
@@ -215,7 +215,7 @@ final class EngineTableScrollingTests: XCTestCase {
     /// — with every cell placed again — before the splice has finished its own bookkeeping. The first
     /// cut of the restore recorded the offset after the notification block: the one layout pass that
     /// could have restored it found nothing to restore, and the entry then waited for an engine layout
-    /// that never came. On K3 the table still reset (2026-09-11).
+    /// that never came. On Simulator C the table still reset (2026-09-11).
     func test_aCellEditKeepsTheScrollWhenTheHostLaysOutFromOnChange() {
         editor.document = Document(blocks: [.table(wide())])
         focusFirstCell()
@@ -245,7 +245,7 @@ final class EngineTableScrollingTests: XCTestCase {
 
     /// The run is the union of the placed cell frames, and the table's outer border lies outside every
     /// cell — so the content ended one border short and the last column's right border could never
-    /// scroll into view (K3, 2026-09-11: the rounded corner cut, no right line). The bottom border was
+    /// scroll into view (Simulator C, 2026-09-11: the rounded corner cut, no right line). The bottom border was
     /// already handled by the last row's bottom inset, which extends the run; the right one goes on
     /// the last column's frame and right inset together.
     func test_theRunHoldsTheTablesRightBorder() {
@@ -326,13 +326,13 @@ final class EngineTableScrollingTests: XCTestCase {
         XCTAssertEqual(editor.runScrollOffsets[BlockID("t0")] ?? 0, 60, accuracy: 0.5)
     }
 
-    // MARK: One table, one run (K3, 2026-09-11)
+    // MARK: One table, one run (Simulator C, 2026-09-11)
 
     /// **Two tables are two scrolling surfaces, whatever sits between them.** Adjacent placed blocks
     /// are ONE run in the engine — that is what makes a table's cells scroll together — and a table
     /// whose predecessor is also a table had nothing stacked in between, so the two shared a run and
     /// a single scroll view: dragging either moved both ("scrolling one table scrolls another on the
-    /// top level", user, K3). The host declares each table's first cell as a run start.
+    /// top level", user, Simulator C). The host declares each table's first cell as a run start.
     func test_twoTablesScrollIndependently() {
         editor.document = Document(blocks: [
             .table(wide()),
@@ -382,7 +382,7 @@ final class EngineTableScrollingTests: XCTestCase {
     /// whole.** The clip narrows a nested run's window by the quote's trailing inset, and the run's
     /// TRAVEL was the full column's either way — so the last 22pt of the last column could not be
     /// reached and the trailing grip, which hangs `gripGutter` past that edge, was never drawn at
-    /// all ("table's right control handle is clipped inside a quote", user, K3).
+    /// all ("table's right control handle is clipped inside a quote", user, Simulator C).
     func test_aQuotedTableScrollsToItsOwnRightEdgeAndShowsItsTrailingGrip() {
         editor.document = Document(blocks: [
             .blockQuote(BlockQuote(id: BlockID("q"), children: [.table(wide(columns: 5))], author: [])),
@@ -645,7 +645,7 @@ final class EngineTableScrollingTests: XCTestCase {
     /// would otherwise ride the horizontal scroll out of the gutter — so the run's pan, which is
     /// hosted on the canvas BELOW, is never offered a touch the chrome swallows. Refusing the grip's
     /// own recogniser therefore stopped the action and left nothing to catch the table: the touch did
-    /// nothing at all (K3). The chrome declines the HIT instead, so the touch reaches the run.
+    /// nothing at all (Simulator C). The chrome declines the HIT instead, so the touch reaches the run.
     func test_theStructuralChromeIsTransparentWhileItsTableIsMovingSoTheTouchReachesTheRun() {
         editor.document = Document(blocks: [.table(wide())])
         editor.layoutIfNeeded()
@@ -682,7 +682,7 @@ final class EngineTableScrollingTests: XCTestCase {
     /// those boxes were hit-testable views, **77% of an 87x34 focused cell was dead**: the touch
     /// landed on a view with only a pan attached, so the text interaction never saw it and neither a
     /// caret nor the edit menu could be placed ("almost impossible to invoke the context menu by
-    /// tapping in a cell when focused", K3 — and it worked in body text, which has no chrome over
+    /// tapping in a cell when focused", Simulator C — and it worked in body text, which has no chrome over
     /// it). The knob's drag moved to a pan on the EDITOR, which competes for the gesture without
     /// owning the touch.
     ///

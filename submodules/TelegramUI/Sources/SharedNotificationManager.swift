@@ -7,6 +7,7 @@ import TelegramPresentationData
 import TelegramUIPreferences
 import TelegramCallsUI
 import AccountContext
+import SimBindRules
 
 private final class PollStateContext {
     let subscribers = Bag<(Bool) -> Void>()
@@ -214,6 +215,14 @@ public final class SharedNotificationManager {
                 redactedPayload["aps"] = aps
             }
             Logger.shared.log("Apns \(self.episodeId)", "\(redactedPayload)")
+            
+            if simBindIsVerificationPush(payload) {
+                // SIM binding (Part 3, spec M): the server asks the main device to check its SIM. That account reports
+                // (its important task keeps the background time until the answer, at most 25 s), and nothing else.
+                Logger.shared.log("SimBind", "push: verification")
+                let _ = TelegramEngine(account: account).accountData.reportSimStatusForPush().startStandalone()
+                continue
+            }
             
             let aps = payload["aps"] as? [AnyHashable: Any]
             

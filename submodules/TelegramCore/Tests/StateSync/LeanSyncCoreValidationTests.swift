@@ -33,7 +33,7 @@ final class LeanSyncCoreValidationTests: StateSyncTestCase {
         self.fixture.removeAllHoles(peerId: channel)
         if let threadId {
             self.fixture.transaction { transaction -> Void in
-                transaction.removeHole(peerId: channel, threadId: threadId, namespace: Namespaces.Message.Cloud, space: .everywhere, range: 1 ... (Int32.max - 1))
+                transaction.closeHistoryRange(peerId: channel, threadId: threadId, namespace: Namespaces.Message.Cloud, space: .everywhere, range: 1 ... (Int32.max - 1))
             }
         }
         return channel

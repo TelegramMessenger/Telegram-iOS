@@ -13,7 +13,7 @@ func _internal_updateBotName(account: Account, peerId: PeerId, name: String) -> 
         if let peer = transaction.getPeer(peerId), let inputUser = apiInputUser(peer) {
             var flags: Int32 = 1 << 2
             flags |= (1 << 3)
-            return account.network.request(Api.functions.bots.setBotInfo(flags: flags, bot: inputUser, langCode: "", name: name, about: nil, description: nil))
+            return account.network.request(Api.functions.bots.setBotInfo(flags: flags, bot: inputUser, langCode: "", name: name, about: nil, description: nil, descriptionPhoto: nil, descriptionDocument: nil))
             |> mapError { _ -> UpdateBotInfoError in
                 return .generic
             }
@@ -53,7 +53,7 @@ func _internal_updateBotAbout(account: Account, peerId: PeerId, about: String) -
         if let peer = transaction.getPeer(peerId), let inputUser = apiInputUser(peer) {
             var flags: Int32 = 1 << 2
             flags |= (1 << 0)
-            return account.network.request(Api.functions.bots.setBotInfo(flags: flags, bot: inputUser, langCode: "", name: nil, about: about, description: nil))
+            return account.network.request(Api.functions.bots.setBotInfo(flags: flags, bot: inputUser, langCode: "", name: nil, about: about, description: nil, descriptionPhoto: nil, descriptionDocument: nil))
             |> mapError { _ -> UpdateBotInfoError in
                 return .generic
             }
@@ -88,7 +88,7 @@ func _internal_updateBotDescription(account: Account, peerId: PeerId, descriptio
         if let peer = transaction.getPeer(peerId), let inputUser = apiInputUser(peer) {
             var flags: Int32 = 1 << 2
             flags |= (1 << 1)
-            return account.network.request(Api.functions.bots.setBotInfo(flags: flags, bot: inputUser, langCode: "", name: nil, about: nil, description: description))
+            return account.network.request(Api.functions.bots.setBotInfo(flags: flags, bot: inputUser, langCode: "", name: nil, about: nil, description: description, descriptionPhoto: nil, descriptionDocument: nil))
             |> mapError { _ -> UpdateBotInfoError in
                 return .generic
             }

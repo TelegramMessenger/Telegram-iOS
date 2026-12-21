@@ -1,4 +1,4 @@
-// PORTED from /Users/isaac/Documents/InputDec/Tests/IDSpellingReadinessProbe.h
+// PORTED from InputDec/Tests/IDSpellingReadinessProbe.h
 // @ fdad9ca519f5f27a07362e00dc6cefdcb73ca369 (1212 lines across .h/.m upstream).
 //
 // Carried over VERBATIM except for the THREE declarations under the single `TELEGRAM ADDITION`

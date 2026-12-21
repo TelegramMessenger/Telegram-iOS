@@ -2,18 +2,57 @@ import Foundation
 import UIKit
 import AsyncDisplayKit
 import AppBundle
-import AsyncDisplayKit
 import Display
+import ComponentFlow
+import GlassBackgroundComponent
+
+// The menu is a glass capsule, as the app's glass context menus are: its items highlight as a pill inside it and are
+// divided by short separators in the glass menus' separator colour.
+enum ContextMenuGlassStyle {
+    // The frame keeps this much above and below the capsule, where the old menu drew its arrow, so the menu stands where
+    // it stood.
+    static let verticalInset: CGFloat = 9.0
+    static let highlightInset: CGFloat = 3.0
+    static let separatorInset: CGFloat = 9.0
+    
+    static func highlightColor(isDark: Bool) -> UIColor {
+        return isDark ? UIColor(white: 1.0, alpha: 0.1) : UIColor(white: 0.0, alpha: 0.1)
+    }
+    
+    // `PresentationThemeContextMenu.itemSeparatorColor` of the default dark and day themes.
+    static func separatorColor(isDark: Bool) -> UIColor {
+        return isDark ? UIColor(rgb: 0xffffff, alpha: 0.15) : UIColor(rgb: 0x3c3c43, alpha: 0.2)
+    }
+    
+    static func updateHighlight(view: UIView, isHighlighted: Bool) {
+        if isHighlighted {
+            view.layer.removeAnimation(forKey: "opacity")
+            view.alpha = 1.0
+        } else if view.alpha != 0.0 {
+            ComponentTransition.easeInOut(duration: 0.2).setAlpha(view: view, alpha: 0.0)
+        }
+    }
+    
+    static func highlightFrame(bounds: CGRect) -> CGRect {
+        return bounds.insetBy(dx: highlightInset, dy: highlightInset)
+    }
+}
 
 private final class ArrowNode: HighlightTrackingButtonNode {
     private let isLeft: Bool
     
+    private let highlightView: UIView
     private let iconView: UIImageView
     private let separatorLayer: SimpleLayer
     var action: (() -> Void)?
     
     init(isLeft: Bool, isDark: Bool) {
         self.isLeft = isLeft
+        
+        self.highlightView = UIView()
+        self.highlightView.isUserInteractionEnabled = false
+        self.highlightView.backgroundColor = ContextMenuGlassStyle.highlightColor(isDark: isDark)
+        self.highlightView.alpha = 0.0
         
         self.iconView = UIImageView()
         self.iconView.image = UIImage(bundleImageName: "Chat/Context Menu/Arrow")!.withRenderingMode(.alwaysTemplate)
@@ -25,6 +64,7 @@ private final class ArrowNode: HighlightTrackingButtonNode {
         
         super.init()
         
+        self.view.addSubview(self.highlightView)
         self.layer.addSublayer(self.separatorLayer)
         self.view.addSubview(self.iconView)
         
@@ -34,11 +74,7 @@ private final class ArrowNode: HighlightTrackingButtonNode {
             guard let self else {
                 return
             }
-            if isDark {
-                self.backgroundColor = highlighted ? UIColor(rgb: 0x8c8e8e) : nil
-            } else {
-                self.backgroundColor = highlighted ? UIColor(rgb: 0xDCE3DC) : nil
-            }
+            ContextMenuGlassStyle.updateHighlight(view: self.highlightView, isHighlighted: highlighted)
         }
     }
     
@@ -56,22 +92,78 @@ private final class ArrowNode: HighlightTrackingButtonNode {
             self.iconView.bounds = CGRect(origin: CGPoint(), size: iconFrame.size)
         }
         
+        let highlightFrame = ContextMenuGlassStyle.highlightFrame(bounds: CGRect(origin: CGPoint(), size: size))
+        self.highlightView.frame = highlightFrame
+        self.highlightView.layer.cornerRadius = min(highlightFrame.width, highlightFrame.height) * 0.5
+        
+        let separatorInset = min(ContextMenuGlassStyle.separatorInset, floor(size.height * 0.25))
         self.separatorLayer.backgroundColor = separatorColor.cgColor
-        self.separatorLayer.frame = CGRect(origin: CGPoint(x: self.isLeft ? (size.width - UIScreenPixel) : 0.0, y: 0.0), size: CGSize(width: UIScreenPixel, height: size.height))
+        self.separatorLayer.frame = CGRect(origin: CGPoint(x: self.isLeft ? (size.width - UIScreenPixel) : 0.0, y: separatorInset), size: CGSize(width: UIScreenPixel, height: size.height - separatorInset * 2.0))
         
         return size
     }
 }
 
+// The glass capsule the actions sit on. `containerNode` is the capsule's frame and clips its content to it.
+private final class ContextMenuGlassContainerNode: ASDisplayNode {
+    private let isDark: Bool
+    private let backgroundContainer: GlassBackgroundContainerView
+    private let backgroundView: GlassBackgroundView
+    let containerNode: ASDisplayNode
+    
+    init(isDark: Bool) {
+        self.isDark = isDark
+        
+        self.backgroundContainer = GlassBackgroundContainerView()
+        self.backgroundView = GlassBackgroundView()
+        self.containerNode = ASDisplayNode()
+        self.containerNode.clipsToBounds = true
+        
+        super.init()
+        
+        self.view.addSubview(self.backgroundContainer)
+        self.backgroundContainer.contentView.addSubview(self.backgroundView)
+        self.addSubnode(self.containerNode)
+    }
+    
+    // The capsule clips its items, but they keep taking taps above and below it, to the menu's full height, as the
+    // old menu's did.
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        let capsuleFrame = ContextMenuGlassContainerNode.capsuleFrame(size: self.bounds.size)
+        guard self.bounds.contains(point), capsuleFrame.height > 2.0 else {
+            return super.hitTest(point, with: event)
+        }
+        let clampedPoint = CGPoint(x: point.x, y: max(capsuleFrame.minY + 1.0, min(capsuleFrame.maxY - 1.0, point.y)))
+        return super.hitTest(clampedPoint, with: event)
+    }
+    
+    static func capsuleFrame(size: CGSize) -> CGRect {
+        return CGRect(origin: CGPoint(x: 0.0, y: ContextMenuGlassStyle.verticalInset), size: CGSize(width: size.width, height: max(0.0, size.height - ContextMenuGlassStyle.verticalInset * 2.0)))
+    }
+    
+    func update(size: CGSize, transition: ContainedViewLayoutTransition) {
+        let capsuleFrame = ContextMenuGlassContainerNode.capsuleFrame(size: size)
+        let cornerRadius = capsuleFrame.height * 0.5
+        let componentTransition = ComponentTransition(transition)
+        
+        componentTransition.setFrame(view: self.backgroundContainer, frame: CGRect(origin: CGPoint(), size: size))
+        self.backgroundContainer.update(size: size, isDark: self.isDark, transition: componentTransition)
+        componentTransition.setFrame(view: self.backgroundView, frame: capsuleFrame)
+        self.backgroundView.update(size: capsuleFrame.size, cornerRadius: cornerRadius, isDark: self.isDark, tintColor: GlassBackgroundView.TintColor(kind: .panel), transition: componentTransition)
+        
+        transition.updateFrame(node: self.containerNode, frame: capsuleFrame)
+        transition.updateCornerRadius(node: self.containerNode, cornerRadius: cornerRadius)
+    }
+}
+
 final class ContextMenuNode: ASDisplayNode {
-    private let blurred: Bool
     private let isDark: Bool
     
     private let actions: [ContextMenuAction]
     private let dismiss: () -> Void
     private let dismissOnTap: (UIView, CGPoint) -> Bool
     
-    private let containerNode: ContextMenuContainerNode
+    private let containerNode: ContextMenuGlassContainerNode
     private let contentNode: ASDisplayNode
     private var separatorNodes: [ASDisplayNode] = []
     private let actionNodes: [ContextMenuActionNode]
@@ -93,8 +185,7 @@ final class ContextMenuNode: ASDisplayNode {
     
     private let feedback: HapticFeedback?
     
-    init(actions: [ContextMenuAction], dismiss: @escaping () -> Void, dismissOnTap: @escaping (UIView, CGPoint) -> Bool, catchTapsOutside: Bool, hasHapticFeedback: Bool, blurred: Bool = false, isDark: Bool = true) {
-        self.blurred = blurred
+    init(actions: [ContextMenuAction], dismiss: @escaping () -> Void, dismissOnTap: @escaping (UIView, CGPoint) -> Bool, catchTapsOutside: Bool, hasHapticFeedback: Bool, isDark: Bool = true) {
         self.isDark = isDark
         
         self.actions = actions
@@ -102,12 +193,12 @@ final class ContextMenuNode: ASDisplayNode {
         self.dismissOnTap = dismissOnTap
         self.catchTapsOutside = catchTapsOutside
         
-        self.containerNode = ContextMenuContainerNode(isBlurred: blurred, isDark: isDark)
+        self.containerNode = ContextMenuGlassContainerNode(isDark: isDark)
         self.contentNode = ASDisplayNode()
         self.contentNode.clipsToBounds = true
         
         self.actionNodes = actions.map { action in
-            return ContextMenuActionNode(action: action, blurred: blurred, isDark: isDark)
+            return ContextMenuActionNode(action: action, isDark: isDark)
         }
         
         self.pageLeftNode = ArrowNode(isLeft: true, isDark: isDark)
@@ -173,9 +264,18 @@ final class ContextMenuNode: ASDisplayNode {
             var offsetX: CGFloat
         }
         
-        let separatorColor = self.isDark ? UIColor(rgb: 0x8c8e8e) : UIColor(rgb: 0xDCE3DC)
+        let separatorColor = ContextMenuGlassStyle.separatorColor(isDark: self.isDark)
         
+        let actionSizes = self.actionNodes.map { actionNode in
+            return actionNode.measure(CGSize(width: layout.size.width, height: 100.0))
+        }
         var height: CGFloat = 54.0
+        for actionSize in actionSizes {
+            height = max(height, actionSize.height)
+        }
+        // The items are laid out in the capsule, which is the menu's frame less its insets above and below.
+        let capsuleHeight = ContextMenuGlassContainerNode.capsuleFrame(size: CGSize(width: 0.0, height: height)).height
+        let separatorInset = min(ContextMenuGlassStyle.separatorInset, floor(capsuleHeight * 0.25))
         
         let handleWidth: CGFloat = 33.0
      
@@ -187,14 +287,16 @@ final class ContextMenuNode: ASDisplayNode {
             if i != 0 {
                 absoluteActionOffsetX += UIScreenPixel
             }
-            let actionSize = self.actionNodes[i].measure(CGSize(width: layout.size.width, height: 100.0))
-            height = max(height, actionSize.height)
+            let actionSize = actionSizes[i]
             if pages.isEmpty || (pages[pages.count - 1].width + actionSize.width) > maxPageWidth {
                 pages.append(Page(range: i ..< (i + 1), width: actionSize.width, offsetX: absoluteActionOffsetX))
             } else {
                 pages[pages.count - 1].width += actionSize.width
             }
-            let actionFrame = CGRect(origin: CGPoint(x: absoluteActionOffsetX, y: 0.0), size: actionSize)
+            // An item keeps the size it was measured at (a node given other bounds measures itself again, in them),
+            // centred on the capsule, which clips it; it highlights only the part the capsule shows.
+            let actionFrame = CGRect(origin: CGPoint(x: absoluteActionOffsetX, y: floorToScreenPixels((capsuleHeight - actionSize.height) * 0.5)), size: actionSize)
+            self.actionNodes[i].visibleHeight = capsuleHeight
             self.actionNodes[i].frame = actionFrame
             absoluteActionOffsetX += actionSize.width
             
@@ -208,12 +310,12 @@ final class ContextMenuNode: ASDisplayNode {
                 self.contentNode.insertSubnode(separatorNode, at: 0)
             }
             separatorNode.backgroundColor = separatorColor
-            separatorNode.frame = CGRect(origin: CGPoint(x: actionFrame.maxX, y: 0.0), size: CGSize(width: UIScreenPixel, height: height))
+            separatorNode.frame = CGRect(origin: CGPoint(x: actionFrame.maxX, y: separatorInset), size: CGSize(width: UIScreenPixel, height: capsuleHeight - separatorInset * 2.0))
             separatorNode.isHidden = i == self.actionNodes.count - 1
         }
         
-        let pageLeftSize = self.pageLeftNode.update(color: self.isDark ? .white : .black, separatorColor: separatorColor, height: height)
-        let pageRightSize = self.pageRightNode.update(color: self.isDark ? .white : .black, separatorColor: separatorColor, height: height)
+        let pageLeftSize = self.pageLeftNode.update(color: self.isDark ? .white : .black, separatorColor: separatorColor, height: capsuleHeight)
+        let pageRightSize = self.pageRightNode.update(color: self.isDark ? .white : .black, separatorColor: separatorColor, height: capsuleHeight)
         
         self.pageCount = pages.count
         
@@ -231,7 +333,7 @@ final class ContextMenuNode: ASDisplayNode {
             
             let contentWidth = leftInset + rightInset + pages[self.currentPageIndex].width
             
-            let contentNodeFrame = CGRect(origin: CGPoint(x: leftInset, y: 0.0), size: CGSize(width: pages[self.currentPageIndex].width, height: height))
+            let contentNodeFrame = CGRect(origin: CGPoint(x: leftInset, y: 0.0), size: CGSize(width: pages[self.currentPageIndex].width, height: capsuleHeight))
             transition.updatePosition(node: self.contentNode, position: CGPoint(x: contentNodeFrame.midX, y: contentNodeFrame.midY))
             transition.updateBounds(node: self.contentNode, bounds: CGRect(origin: CGPoint(x: -offsetX, y: 0.0), size: contentNodeFrame.size))
             
@@ -263,8 +365,7 @@ final class ContextMenuNode: ASDisplayNode {
             
             let containerFrame = CGRect(origin: CGPoint(x: horizontalOrigin, y: verticalOrigin), size: CGSize(width: contentWidth, height: height))
             transition.updateFrame(node: self.containerNode, frame: containerFrame)
-            self.containerNode.relativeArrowPosition = (sourceRect.midX - horizontalOrigin, arrowOnBottom)
-            self.containerNode.updateLayout(transition: transition)
+            self.containerNode.update(size: containerFrame.size, transition: transition)
         }
     }
     
@@ -275,15 +376,8 @@ final class ContextMenuNode: ASDisplayNode {
             self.containerNode.layer.animateSpring(from: NSValue(cgPoint: CGPoint(x: containerPosition.x, y: containerPosition.y + (self.arrowOnBottom ? 1.0 : -1.0) * self.containerNode.bounds.size.height / 2.0)), to: NSValue(cgPoint: containerPosition), keyPath: "position", duration: 0.4)
         }
         
-        if !(self.blurred && self.isDark) {
-            self.allowsGroupOpacity = true
-            self.layer.rasterizationScale = UIScreen.main.scale
-            self.layer.shouldRasterize = true
-        }
-        self.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.1, completion: { [weak self] _ in
-            self?.allowsGroupOpacity = false
-            self?.layer.shouldRasterize = false
-        })
+        // Not rasterized while it fades, as the old menu was: a rasterized layer draws glass without its material.
+        self.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.1)
         
         if let feedback = self.feedback {
             feedback.impact(.light)
@@ -291,14 +385,7 @@ final class ContextMenuNode: ASDisplayNode {
     }
     
     func animateOut(bounce: Bool, completion: @escaping () -> Void) {
-        if !(self.blurred && self.isDark) {
-            self.allowsGroupOpacity = true
-            self.layer.rasterizationScale = UIScreen.main.scale
-            self.layer.shouldRasterize = true
-        }
-        self.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.2, removeOnCompletion: false, completion: { [weak self] _ in
-            self?.allowsGroupOpacity = false
-            self?.layer.shouldRasterize = false
+        self.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.2, removeOnCompletion: false, completion: { _ in
             completion()
         })
     }

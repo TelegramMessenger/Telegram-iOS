@@ -849,7 +849,8 @@ public final class ChatListSearchContainerNode: SearchDisplayControllerContentNo
             filtersInsets.bottom = max(8.0, filtersInsets.bottom)
         }
         if self.stateValue.selectedMessageIds != nil {
-            filtersInsets.bottom += 48.0
+            // The bar stacks above the selection panel's buttons.
+            filtersInsets.bottom = ChatListSearchMessageSelectionPanelNode.stackedBottomInset(layout: layout, restingBottomInset: filtersInsets.bottom)
         }
         let height: CGFloat = 40.0
         let minY = layout.size.height - filtersInsets.bottom - height

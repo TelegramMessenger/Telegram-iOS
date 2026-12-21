@@ -44,7 +44,7 @@ final class EngineListMarkerTests: XCTestCase {
     }
     private func markerFrame(_ id: String) -> CGRect? { editor.listMarkerViews[BlockID(id)]?.frame }
 
-    // MARK: - Vertical alignment, against RENDERED INK (K3, 2026-09-11)
+    // MARK: - Vertical alignment, against RENDERED INK (Simulator C, 2026-09-11)
 
     /// The ink boxes of the marker gutter and of the text column, for the block at `index`.
     ///
@@ -89,7 +89,7 @@ final class EngineListMarkerTests: XCTestCase {
     /// The engine pins each line box to V2's pitch and TextKit bottom-aligns the line inside it, so a
     /// marker placed at the font's ascender from the box top floats `pitch - lineHeight` above the
     /// text: 1.7pt at body, 4.0pt at a heading. Reported from the device as "list bullet/item
-    /// alignment" (K3, 2026-09-11).
+    /// alignment" (Simulator C, 2026-09-11).
     func test_aMarkerSitsOnItsTextsBaseline() {
         for style in [ParagraphStyleName.body, .heading1, .heading2, .heading3, .caption] {
             editor.document = Document(blocks: [.paragraph(ParagraphBlock(
@@ -201,7 +201,7 @@ final class EngineListMarkerTests: XCTestCase {
     /// where the ENGINE's line puts the baseline — `pitch - lineHeight` below the block's top, since
     /// TextKit bottom-aligns a line inside the pinned box. It used to assert the marker's box started
     /// at the block's top, which is legacy's geometry read through legacy's baseline correction; the
-    /// engine has no such correction and the marker floated above its text (K3, 2026-09-11).
+    /// engine has no such correction and the marker floated above its text (Simulator C, 2026-09-11).
     func test_aMarkerHangsAtItsLevelIndentAndOnTheEnginesBaseline() {
         load([item("a", "one", .bullet), item("b", "nested", .bullet, level: 1)])
         guard let top = markerFrame("a"), let nested = markerFrame("b") else { return XCTFail("no markers") }
@@ -381,7 +381,7 @@ final class EngineListMarkerTests: XCTestCase {
         XCTAssertEqual(editor.listMarkerViews.count, 1)
     }
 
-    // MARK: - A two-digit ordinal needs more room (K3, 2026-09-11)
+    // MARK: - A two-digit ordinal needs more room (Simulator C, 2026-09-11)
 
     /// **The text hangs past the marker, however wide the marker is.** At ten the ordinal grows a
     /// character and the base indent — which reserves one — stopped clearing it: the device showed
@@ -420,7 +420,7 @@ final class EngineListMarkerTests: XCTestCase {
     /// canvas width whatever its insets — only the PLACED branch subtracted them — so an inset item's
     /// text wrapped at the column and was then drawn one digit in, running that far past the
     /// trailing edge every other block stops at. Invisible for the vertical-only insets every
-    /// container uses, and immediately visible here (measured on K3's own numbers: the canvas
+    /// container uses, and immediately visible here (measured on Simulator C's own numbers: the canvas
     /// started at 15.3 and was still 308.3 wide on a 310pt column).
     ///
     /// **Measured against a PLAIN PARAGRAPH, not against a sibling item.** Every item in a list now

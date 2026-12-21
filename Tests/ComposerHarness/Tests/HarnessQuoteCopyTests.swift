@@ -18,7 +18,7 @@ import ChatInputTextNode
 /// blocks when the second one is a plain paragraph, a code block or a pull quote — the block quote,
 /// the one container of paragraphs, is the odd one out.
 ///
-/// **How it was seen.** K1, 2026-09-22, three times on the engine (selection 6..<25 across the
+/// **How it was seen.** Simulator A, 2026-09-22, three times on the engine (selection 6..<25 across the
 /// boundary; 0..<34; `selectAll:`), `copy:` sent to the engine text view and `UIPasteboard` read
 /// back in-process. Legacy control (its own Format ▸ Quote, then the same Select All + Copy): both
 /// paragraphs.

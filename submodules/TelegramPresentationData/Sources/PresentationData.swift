@@ -144,7 +144,7 @@ public func dictFromLocalization(_ value: Localization) -> [String: String] {
                 dict[key] = value
             case let .pluralizedString(key, zero, one, two, few, many, other):
                 if let zero = zero {
-                    dict["\(key)_zero"] = zero
+                    dict["\(key)_0"] = zero
                 }
                 if let one = one {
                     dict["\(key)_1"] = one
@@ -162,6 +162,42 @@ public func dictFromLocalization(_ value: Localization) -> [String: String] {
         }
     }
     return dict
+}
+
+private final class PresentationStringsCache {
+    private let lock = NSLock()
+    private var localizationSettings: LocalizationSettings?
+    private var groupingSeparator: String?
+    private var strings: PresentationStrings?
+
+    func get(localizationSettings: LocalizationSettings, groupingSeparator: String) -> PresentationStrings {
+        self.lock.lock()
+        if let strings = self.strings, let current = self.localizationSettings, self.groupingSeparator == groupingSeparator, current === localizationSettings || current == localizationSettings {
+            self.lock.unlock()
+            return strings
+        }
+        self.lock.unlock()
+
+        let strings = PresentationStrings(primaryComponent: PresentationStrings.Component(languageCode: localizationSettings.primaryComponent.languageCode, localizedName: localizationSettings.primaryComponent.localizedName, pluralizationRulesCode: localizationSettings.primaryComponent.customPluralizationCode, dict: dictFromLocalization(localizationSettings.primaryComponent.localization)), secondaryComponent: localizationSettings.secondaryComponent.flatMap({ PresentationStrings.Component(languageCode: $0.languageCode, localizedName: $0.localizedName, pluralizationRulesCode: $0.customPluralizationCode, dict: dictFromLocalization($0.localization)) }), groupingSeparator: groupingSeparator)
+
+        self.lock.lock()
+        self.localizationSettings = localizationSettings
+        self.groupingSeparator = groupingSeparator
+        self.strings = strings
+        self.lock.unlock()
+        return strings
+    }
+}
+
+private let presentationStringsCache = PresentationStringsCache()
+
+/// The strings for a localization, built once per localization: every recompute of the presentation data (a theme
+/// change, a return to the foreground, the bubble-free mode) gets the same `PresentationStrings` while the localization
+/// and grouping separator stay. Each build is a dictionary of every string (about 14 thousand), and a new one per
+/// recompute kept a copy alive in every holder of an older `PresentationData`; the same instance also keeps
+/// `PresentationData.==`, which compares strings by identity, from reporting a change that is not one.
+private func presentationStrings(localizationSettings: LocalizationSettings, groupingSeparator: String) -> PresentationStrings {
+    return presentationStringsCache.get(localizationSettings: localizationSettings, groupingSeparator: groupingSeparator)
 }
 
 private func currentDateTimeFormat() -> PresentationDateTimeFormat {
@@ -434,7 +470,7 @@ public func currentPresentationDataAndSettings(accountManager: AccountManager<Te
         let dateTimeFormat = currentDateTimeFormat()
         let stringsValue: PresentationStrings
         if let localizationSettings = localizationSettings {
-            stringsValue = PresentationStrings(primaryComponent: PresentationStrings.Component(languageCode: localizationSettings.primaryComponent.languageCode, localizedName: localizationSettings.primaryComponent.localizedName, pluralizationRulesCode: localizationSettings.primaryComponent.customPluralizationCode, dict: dictFromLocalization(localizationSettings.primaryComponent.localization)), secondaryComponent: localizationSettings.secondaryComponent.flatMap({ PresentationStrings.Component(languageCode: $0.languageCode, localizedName: $0.localizedName, pluralizationRulesCode: $0.customPluralizationCode, dict: dictFromLocalization($0.localization)) }), groupingSeparator: dateTimeFormat.groupingSeparator)
+            stringsValue = presentationStrings(localizationSettings: localizationSettings, groupingSeparator: dateTimeFormat.groupingSeparator)
         } else {
             stringsValue = defaultPresentationStrings
         }
@@ -557,7 +593,7 @@ public func batteryPercentage(level: Float) -> Int? {
 
 // Automatic power saving turns on once the reported battery percentage is at or below the threshold. iOS reports the
 // level in 5% steps (a status bar 43% arrives as 0.45), so the setting picks the threshold in 5% steps too
-// (`EnergyUsageBatteryLevelItem`): "When Below 15%", the default, turns on at a reported 15%.
+// (`energyUsageBatteryLevelThreshold(sliderPosition:)`): "When Below 15%", the default, turns on at a reported 15%.
 public func automaticEnergyUsageShouldBeOn(activationThreshold: Int32, batteryLevel: Float) -> Bool {
     if activationThreshold <= 4 {
         return false
@@ -872,7 +908,7 @@ public func updatedPresentationData(accountManager: AccountManager<TelegramAccou
                         let dateTimeFormat = currentDateTimeFormat()
                         let stringsValue: PresentationStrings
                         if let localizationSettings = localizationSettings {
-                            stringsValue = PresentationStrings(primaryComponent: PresentationStrings.Component(languageCode: localizationSettings.primaryComponent.languageCode, localizedName: localizationSettings.primaryComponent.localizedName, pluralizationRulesCode: localizationSettings.primaryComponent.customPluralizationCode, dict: dictFromLocalization(localizationSettings.primaryComponent.localization)), secondaryComponent: localizationSettings.secondaryComponent.flatMap({ PresentationStrings.Component(languageCode: $0.languageCode, localizedName: $0.localizedName, pluralizationRulesCode: $0.customPluralizationCode, dict: dictFromLocalization($0.localization)) }), groupingSeparator: dateTimeFormat.groupingSeparator)
+                            stringsValue = presentationStrings(localizationSettings: localizationSettings, groupingSeparator: dateTimeFormat.groupingSeparator)
                         } else {
                             stringsValue = defaultPresentationStrings
                         }
@@ -901,7 +937,7 @@ private func bubblelessPresentationData(mediaBox: MediaBox, themeSettings: Prese
     let dateTimeFormat = currentDateTimeFormat()
     let stringsValue: PresentationStrings
     if let localizationSettings = localizationSettings {
-        stringsValue = PresentationStrings(primaryComponent: PresentationStrings.Component(languageCode: localizationSettings.primaryComponent.languageCode, localizedName: localizationSettings.primaryComponent.localizedName, pluralizationRulesCode: localizationSettings.primaryComponent.customPluralizationCode, dict: dictFromLocalization(localizationSettings.primaryComponent.localization)), secondaryComponent: localizationSettings.secondaryComponent.flatMap({ PresentationStrings.Component(languageCode: $0.languageCode, localizedName: $0.localizedName, pluralizationRulesCode: $0.customPluralizationCode, dict: dictFromLocalization($0.localization)) }), groupingSeparator: dateTimeFormat.groupingSeparator)
+        stringsValue = presentationStrings(localizationSettings: localizationSettings, groupingSeparator: dateTimeFormat.groupingSeparator)
     } else {
         stringsValue = defaultPresentationStrings
     }

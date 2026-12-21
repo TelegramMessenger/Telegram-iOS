@@ -142,7 +142,7 @@ extension RichTextEngineEditorView {
         if role.secondaryKind == .detailsTitle {
             // A language line's Return, exactly: one line always, and Return moves OUT of the field
             // rather than splitting it — into the body when the details is expanded, onto the block
-            // after it when it is folded (§6.1, amended by the K3 pass 2026-09-08). It used to UNFOLD
+            // after it when it is folded (§6.1, amended by the Simulator C pass 2026-09-08). It used to UNFOLD
             // a folded details and put the caret in the body it had just revealed, which is a
             // different request from the one the user made.
             if text == "\n" && range.length == 0 {
@@ -352,7 +352,7 @@ extension RichTextEngineEditorView {
         // The CANONICAL emptiness, which requires every unit to be an empty direct-child PARAGRAPH —
         // not merely "every role in it has zero length". A table of blank cells satisfies the second
         // and is content by any reading of the first: with it, a Return on the empty paragraph after
-        // a details' only table un-made the whole block (K3, 2026-09-08), the same shape as the empty
+        // a details' only table un-made the whole block (Simulator C, 2026-09-08), the same shape as the empty
         // code block that once counted as an empty child.
         let allEmpty = contents.isEmpty
         let lastOwned = span.upperBound
@@ -395,7 +395,7 @@ extension RichTextEngineEditorView {
                 // container owns. Declared a paragraph in place it would sit between the title and the
                 // rest of the body, and the regroup — which closes a container the moment a role is not
                 // within it — would close the details there and reopen it after: the block torn in two,
-                // its contents spilling into what follows (K3, 2026-09-08). It has to MOVE above the
+                // its contents spilling into what follows (Simulator C, 2026-09-08). It has to MOVE above the
                 // container's first role, which is an edit and not a declaration.
                 let containerStart = flatOffset(ofRoleAt: span.lowerBound)
                 let leadingStart = flatOffset(ofRoleAt: leading)
@@ -654,7 +654,7 @@ extension RichTextEngineEditorView {
             // A MISSING neighbour is no constraint, not a top-level one. Spelt `[]`, the document's
             // first or last role dragged the common ancestry to empty and the survivor came out at
             // top level — so deleting the only photo in a quote replaced it with a TOP-LEVEL
-            // paragraph and the quote, left with nothing of its own, collapsed too (device, K3
+            // paragraph and the quote, left with nothing of its own, collapsed too (device, Simulator C
             // 2026-09-08). The neutral element is the ancestry of whatever HELD the dropped unit:
             // the quote around a dropped child, the PARENT of a dropped quote — which is what keeps
             // select-all over a quote leaving one empty top-level paragraph.
@@ -780,7 +780,7 @@ extension RichTextEngineEditorView {
         // quote, a table. Such a child holds the quote's only primary text, so emptying it also
         // empties the quote by `containerIsCovered`'s test, and an ancestry-first walk judged the
         // QUOTE covered and dropped it along with the child: deleting the only photo in a quote took
-        // the quote with it (device, K3 2026-09-08). One level per action — the child goes, the
+        // the quote with it (device, Simulator C 2026-09-08). One level per action — the child goes, the
         // quote stays and keeps an empty paragraph, and a second press dissolves the quote.
         //
         // A quote is NOT asked first: a range that covers a quote's text really should drop the
@@ -829,7 +829,7 @@ extension RichTextEngineEditorView {
         // then found the enclosing quote and dropped it too.
         //
         // Restricted to `.details` deliberately. Quote-in-quote keeps outermost-first, where a range
-        // covering a nested quote's content drops the outer one as well — shipped and K3-verified, and
+        // covering a nested quote's content drops the outer one as well — shipped and Simulator C-verified, and
         // not this rung's to change.
         for ancestor in currentRoles[index].ancestry.reversed() where ancestor.details != nil {
             let span = span(of: ancestor.id, around: index)

@@ -28,14 +28,14 @@ enum HistoryFillApi {
         if mediaUnread {
             flags |= 1 << 5
         }
-        return .message(.init(flags: flags, flags2: 0, id: id, fromId: StateSyncApi.peerUser(fromUserId), fromBoostsApplied: nil, fromRank: nil, peerId: self.peerChat(chatId), savedPeerId: nil, fwdFrom: nil, viaBotId: nil, viaBusinessBotId: nil, guestchatViaFrom: nil, replyTo: nil, date: date, message: text, media: nil, replyMarkup: nil, entities: nil, views: nil, forwards: nil, replies: nil, editDate: nil, postAuthor: nil, groupedId: nil, reactions: nil, restrictionReason: nil, ttlPeriod: nil, quickReplyShortcutId: nil, effect: nil, factcheck: nil, reportDeliveryUntilDate: nil, paidMessageStars: nil, suggestedPost: nil, scheduleRepeatPeriod: nil, summaryFromLanguage: nil, richMessage: nil))
+        return .message(.init(flags: flags, flags2: 0, id: id, fromId: StateSyncApi.peerUser(fromUserId), fromBoostsApplied: nil, fromRank: nil, peerId: self.peerChat(chatId), savedPeerId: nil, fwdFrom: nil, viaBotId: nil, viaBusinessBotId: nil, guestchatViaFrom: nil, replyTo: nil, date: date, message: text, transcriptionTimestamps: nil, media: nil, replyMarkup: nil, entities: nil, views: nil, forwards: nil, replies: nil, editDate: nil, postAuthor: nil, groupedId: nil, reactions: nil, restrictionReason: nil, ttlPeriod: nil, quickReplyShortcutId: nil, effect: nil, factcheck: nil, reportDeliveryUntilDate: nil, paidMessageStars: nil, suggestedPost: nil, scheduleRepeatPeriod: nil, summaryFromLanguage: nil, richMessage: nil))
     }
 
     /// `message#7600b9d3` in the chat with user `userId`, from them (`from_id` flags.8), pinned (flags.24),
     /// so it parses with the `.pinned` tag.
     static func pinnedPrivateMessage(id: Int32, userId: Int64, date: Int32) -> Api.Message {
         let flags: Int32 = (1 << 8) | (1 << 24)
-        return .message(.init(flags: flags, flags2: 0, id: id, fromId: StateSyncApi.peerUser(userId), fromBoostsApplied: nil, fromRank: nil, peerId: StateSyncApi.peerUser(userId), savedPeerId: nil, fwdFrom: nil, viaBotId: nil, viaBusinessBotId: nil, guestchatViaFrom: nil, replyTo: nil, date: date, message: "pinned", media: nil, replyMarkup: nil, entities: nil, views: nil, forwards: nil, replies: nil, editDate: nil, postAuthor: nil, groupedId: nil, reactions: nil, restrictionReason: nil, ttlPeriod: nil, quickReplyShortcutId: nil, effect: nil, factcheck: nil, reportDeliveryUntilDate: nil, paidMessageStars: nil, suggestedPost: nil, scheduleRepeatPeriod: nil, summaryFromLanguage: nil, richMessage: nil))
+        return .message(.init(flags: flags, flags2: 0, id: id, fromId: StateSyncApi.peerUser(userId), fromBoostsApplied: nil, fromRank: nil, peerId: StateSyncApi.peerUser(userId), savedPeerId: nil, fwdFrom: nil, viaBotId: nil, viaBusinessBotId: nil, guestchatViaFrom: nil, replyTo: nil, date: date, message: "pinned", transcriptionTimestamps: nil, media: nil, replyMarkup: nil, entities: nil, views: nil, forwards: nil, replies: nil, editDate: nil, postAuthor: nil, groupedId: nil, reactions: nil, restrictionReason: nil, ttlPeriod: nil, quickReplyShortcutId: nil, effect: nil, factcheck: nil, reportDeliveryUntilDate: nil, paidMessageStars: nil, suggestedPost: nil, scheduleRepeatPeriod: nil, summaryFromLanguage: nil, richMessage: nil))
     }
 
     /// The exact bytes of `messages.getHistory` with these arguments (`offset_date` and `hash` are 0 in
@@ -230,7 +230,7 @@ final class HistoryFillReconciliationTests: StateSyncTestCase {
         self.storeHistoryFillMessages(peerId: peerId, ids: Array(1 ... 250))
         self.addHistoryFillHole(peerId)
         self.fixture.transaction { transaction -> Void in
-            transaction.removeHole(peerId: peerId, threadId: nil, namespace: Namespaces.Message.Cloud, space: .everywhere, range: 41 ... 60)
+            transaction.closeHistoryRange(peerId: peerId, threadId: nil, namespace: Namespaces.Message.Cloud, space: .everywhere, range: 41 ... 60)
         }
         XCTAssertEqual(self.fixture.holes(peerId: peerId), IndexSet(integersIn: 1 ... 40).union(IndexSet(integersIn: 61 ... Int(Int32.max - 1))))
         self.server.always(getHistory, { _ in .result(StateSyncApi.messages([])) })
@@ -474,9 +474,10 @@ final class HistoryFillReconciliationTests: StateSyncTestCase {
         XCTAssertEqual(result?.removedIndices, IndexSet(integersIn: 20 ... Int(Int32.max - 1)))
     }
 
-    /// Pin: a bot with forum topics (`isForumOrMonoForum`) keeps its fills as they are, its whole chat
-    /// too. Stored 10, left out of an empty answer, is neither confirmed nor touched.
-    func testBotForumFillIsUnchanged() {
+    /// A bot with forum topics is a private chat: its whole chat's fill confirms as any private chat's (C4b.1's P4c,
+    /// 2026-12-14; it kept its fills unconfirmed before). Stored 10, left out of an empty answer, is confirmed and,
+    /// gone, deleted.
+    func testBotForumFillReconciles() {
         self.fixture.seedAccount(state: self.state(pts: 100))
         let botId = StateSyncFixture.userPeerId(600)
         let bot = TelegramUser(
@@ -490,13 +491,13 @@ final class HistoryFillReconciliationTests: StateSyncTestCase {
         self.storeHistoryFillMessages(peerId: botId, ids: [10])
         self.addHistoryFillHole(botId)
         self.server.on(getHistory, .result(StateSyncApi.messages([])))
-        // Answered, so a leaked confirmation fails the request assertion instead of stalling the fill.
         self.server.on(getMessages, .result(StateSyncApi.messages([])))
 
         let _ = self.runHistoryFill(peerInput: .direct(peerId: botId, threadId: nil), direction: self.downwardFillDirection(botId))
 
-        XCTAssertEqual(self.server.requestNames, [getHistory])
-        XCTAssertNotNil(self.fixture.message(self.messageId(botId, 10)))
+        XCTAssertEqual(self.server.requestNames, [getHistory, getMessages])
+        XCTAssertEqual(self.server.requests.last?.payload, HistoryFillApi.getMessagesPayload(ids: [10]))
+        XCTAssertNil(self.fixture.message(self.messageId(botId, 10)))
     }
 
     /// An id answered as a message of another chat proves nothing about the candidate: it is neither
@@ -542,18 +543,24 @@ final class HistoryFillReconciliationTests: StateSyncTestCase {
         XCTAssertEqual(self.fixture.holes(peerId: channelId), IndexSet(integersIn: 1 ... 9))
     }
 
-    /// Pin: a Saved Messages sublist is a thread (`threadId` = the saved peer). An empty answer leaves
-    /// stored 20 out, and nothing is confirmed or touched.
-    func testSavedMessagesSublistFillIsUnchanged() {
+    /// A Saved Messages sublist's fill (`threadId` = the saved peer) confirms what it leaves out of its own sublist
+    /// (C4b.1's P4c, 2026-12-14: unconfirmed, a message deleted during an account reset's gap showed in its sublist):
+    /// stored 20, left out of an empty answer, is confirmed and, gone, deleted; 21, of another sublist, is no candidate.
+    func testSavedMessagesSublistFillReconciles() {
         self.fixture.seedAccount(state: self.state(pts: 100))
         let accountPeerId = StateSyncFixture.accountPeerId
         let savedPeerId = self.seedUserChat(700)
+        let otherSavedPeerId = self.seedUserChat(701)
         self.storeHistoryFillMessages(peerId: accountPeerId, ids: [20], authorId: accountPeerId, threadId: savedPeerId.toInt64())
+        self.storeHistoryFillMessages(peerId: accountPeerId, ids: [21], authorId: accountPeerId, threadId: otherSavedPeerId.toInt64())
         self.server.on(getSavedHistory, .result(StateSyncApi.messages([])))
+        self.server.on(getMessages, .result(StateSyncApi.messages([])))
 
         let _ = self.runHistoryFill(peerInput: .direct(peerId: accountPeerId, threadId: savedPeerId.toInt64()), direction: self.downwardFillDirection(accountPeerId))
 
-        XCTAssertEqual(self.server.requestNames, [getSavedHistory])
-        XCTAssertNotNil(self.fixture.message(self.messageId(accountPeerId, 20)))
+        XCTAssertEqual(self.server.requestNames, [getSavedHistory, getMessages])
+        XCTAssertEqual(self.server.requests.last?.payload, HistoryFillApi.getMessagesPayload(ids: [20]))
+        XCTAssertNil(self.fixture.message(self.messageId(accountPeerId, 20)))
+        XCTAssertNotNil(self.fixture.message(self.messageId(accountPeerId, 21)))
     }
 }

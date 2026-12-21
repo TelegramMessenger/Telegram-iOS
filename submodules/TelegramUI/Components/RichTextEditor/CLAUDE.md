@@ -40,8 +40,8 @@ applies to the whole package; each editor and each vendored tree has its own gui
 From this directory:
 - Core (macOS, fast): `swift test`. UIKit sources and tests are `#if canImport(UIKit)`, so this builds Core only.
 - UIKit + Core on a simulator: `Scripts/iostest.sh [Class/Test filter]` (`xcodebuild test -scheme
-  RichTextEditor-Package`). Defaults to iPhone 18 Pro **K1** by UDID; override with `DEVICE=<udid>` (a bare `name=` is
-  ambiguous across the K-sims).
+  RichTextEditor-Package`). Select a simulator with `DEVICE=<udid>` (a bare `name=` is
+  ambiguous across the simulators).
 - Host app (`Host/`, xcodegen): `Scripts/hostapp.sh` builds, installs and launches it; `Scripts/hostapp.sh test` runs
   the `InputDecHost` and `InputDecEngine` schemes. The engine's suites always run with `-parallel-testing-enabled NO`.
 - Demo app (visual check): `cd Demo && xcodegen generate && xcodebuild …`.
@@ -52,9 +52,8 @@ From this directory:
   Demo rely on it). Telegram services (highlighter, emoji views, formula renderer, `AccountContext`) come in through
   host seams.
 
-### The K-sims moved to iOS 27, and two suites are environmental
-The K-sims are iPhone 18 Pro on iOS 27.0: K1 `03A7DA9C-1832-49B8-9858-2F54F2FB5A04`, K2
-`E643A78E-DB62-4DA4-9F54-BD0836F434AF`, K3 `4483DD69-685A-4FE1-89BE-65F992C271F2`. Two SwiftPM suites fail on 27.0
+### Testing on iOS 27
+Two SwiftPM suites fail on 27.0
 because of the runtime, not the code:
 - **`LegacyDifferentialTests`:** the corpus was captured on iOS 26.5 / `23F73`, and
   `test_theRunningSimulatorIsTheCorpusCaptureBuild` fails ("DIFFERENTIAL RUN IS ON THE WRONG SIMULATOR RUNTIME") so the

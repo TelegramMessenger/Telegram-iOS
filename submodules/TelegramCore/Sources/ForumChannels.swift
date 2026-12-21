@@ -266,7 +266,8 @@ func _internal_createForumChannelTopic(postbox: Postbox, network: Network, state
             
             if let topicId {
                 return postbox.transaction { transaction -> Void in
-                    transaction.removeHole(peerId: peerId, threadId: topicId, namespace: Namespaces.Message.Cloud, space: .everywhere, range: 1 ... (Int32.max - 1))
+                    // A topic this client created is empty when its creation is answered (a history-start law, P24).
+                    transaction.markHistoryStart(peerId: peerId, namespace: Namespaces.Message.Cloud, threadId: topicId, id: Int32.max)
                 }
                 |> castError(CreateForumChannelTopicError.self)
                 |> mapToSignal { _ -> Signal<Int64, CreateForumChannelTopicError> in
@@ -651,7 +652,7 @@ func applyLoadMessageHistoryThreadsResultMerging(accountPeerId: PeerId, transact
                     for media in message.media {
                         if let action = media as? TelegramMediaAction {
                             if case .topicCreated = action.action {
-                                transaction.removeHole(peerId: messageId.peerId, threadId: item.threadId, namespace: Namespaces.Message.Cloud, space: .everywhere, range: 1 ... messageId.id)
+                                transaction.markHistoryStart(peerId: messageId.peerId, namespace: Namespaces.Message.Cloud, threadId: item.threadId, id: messageId.id)
                             }
                         }
                     }
@@ -1411,7 +1412,7 @@ func applyLoadMessageHistoryThreadsResults(accountPeerId: PeerId, transaction: T
                         for media in message.media {
                             if let action = media as? TelegramMediaAction {
                                 if case .topicCreated = action.action {
-                                    transaction.removeHole(peerId: messageId.peerId, threadId: item.threadId, namespace: Namespaces.Message.Cloud, space: .everywhere, range: 1 ... messageId.id)
+                                    transaction.markHistoryStart(peerId: messageId.peerId, namespace: Namespaces.Message.Cloud, threadId: item.threadId, id: messageId.id)
                                 }
                             }
                         }

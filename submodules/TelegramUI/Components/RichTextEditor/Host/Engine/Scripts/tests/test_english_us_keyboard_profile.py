@@ -9,7 +9,7 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 MODULE_PATH = ROOT / "Scripts" / "english_us_keyboard_profile.py"
-PINNED_UDID = "FA6F7462-AA97-42FE-9E57-8DA0593CE756"
+PINNED_UDID = "00000000-0000-4000-8000-000000000011"
 
 
 def load_module():

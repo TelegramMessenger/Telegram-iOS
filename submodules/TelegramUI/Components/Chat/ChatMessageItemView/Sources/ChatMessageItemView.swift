@@ -217,7 +217,7 @@ public final class ChatMessageAccessibilityData {
                                         text = item.presentationData.strings.VoiceOver_Chat_MusicTitle(title, performer).string
                                         text.append(item.presentationData.strings.VoiceOver_Chat_Duration(durationString).string)
                                     }
-                                case let .Video(duration, _, flags, _, _, _):
+                                case let .Video(duration, _, flags, _, _, _, _):
                                     isSpecialFile = true
                                     if isSelected == nil {
                                         hint = item.presentationData.strings.VoiceOver_Chat_PlayHint
@@ -715,6 +715,13 @@ open class ChatMessageItemView: ListViewItemNode, ChatMessageItemNodeProtocol {
         return nil
     }
 
+    /// The edge of the message that stays put on screen when an update of the chat's history brings `item` (this
+    /// message, changed) and changes its height; nil leaves the list's own placement. A voice message or a round video
+    /// keeps its top while the text of its open transcription changes (`TranscriptionResize`).
+    open func resizeAnchor(updatingTo item: ChatMessageItem) -> ListViewItemResizeAnchor? {
+        return nil
+    }
+
     /// While a streamed message's text is still arriving or being revealed: the chat list then lets it grow below the
     /// screen rather than pushing what is on screen up (`CoreListItemView.growsTowardTopEdge`).
     open var isStreamingContent: Bool {
@@ -875,6 +882,11 @@ open class ChatMessageItemView: ListViewItemNode, ChatMessageItemNodeProtocol {
     }
     
     open func updateStickerSettings(forceStopAnimations: Bool) {
+    }
+
+    /// A video message recorder covers the chat (or no longer does): its round videos' muted autoplay holds still
+    /// meanwhile.
+    open func updateRoundVideoAutoplaySuspended(_ isSuspended: Bool) {
     }
     
     open func playMediaWithSound() -> ((Double?) -> Void, Bool, Bool, Bool, ASDisplayNode?)? {

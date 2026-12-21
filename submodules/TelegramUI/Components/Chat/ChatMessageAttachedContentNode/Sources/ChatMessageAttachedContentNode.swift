@@ -1271,6 +1271,17 @@ public final class ChatMessageAttachedContentNode: ASDisplayNode {
                                     titleBadgeLabel.bounds = CGRect(origin: CGPoint(), size: titleBadgeFrame.size)
                                     animation.animator.updatePosition(layer: titleBadgeLabel.layer, position: titleBadgeFrame.origin, completion: nil)
                                 }
+                            } else {
+                                // A chat's ad keeps one node while the ad in it changes, and the next ad may offer no
+                                // "what's this?" (issue #378).
+                                if let titleBadgeLabel = self.titleBadgeLabel {
+                                    self.titleBadgeLabel = nil
+                                    titleBadgeLabel.removeFromSupernode()
+                                }
+                                if let titleBadgeButton = self.titleBadgeButton {
+                                    self.titleBadgeButton = nil
+                                    titleBadgeButton.removeFromSupernode()
+                                }
                             }
                             
                             if let _ = message.media.first(where: { $0 is TelegramMediaPoll }) {

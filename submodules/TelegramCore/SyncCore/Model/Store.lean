@@ -131,6 +131,20 @@ def Store.resetTo (store : Store) (tops : List ResetTop) (pts : Nat) : Store :=
   { written with holes := written.holes ++ tops.map (ResetTop.hole store),
                  state := store.state.map fun s => { s with pts } }
 
+/-- The account reset's write when the store's pts is past the answer's (the core path keeps the higher pts,
+`keepsHigherStoredPts`: another writer moved the account past the answer while the reset ran): the stored pts kept, each
+listed chat's top stored with nothing above it deleted (that writer may have stored newer messages, or deleted the top
+since: its next fill confirms it), and every chat, listed or not, under a hole over every id up to the higher of its top
+and its newest stored id (Postbox's whole hole, which in-order delivery from the kept pts clears only above the chat's
+anchor at its newest stored message). -/
+def Store.resetPastTo (store : Store) (tops : List ResetTop) : Store :=
+  let written := tops.foldl (fun s t => if t.listed then s.putTop t else s) store
+  { written with holes := written.holes ++ tops.map fun t => (t.peer, some (max (t.top.getD 0) (store.maxStoredId t.peer) + 1)) }
+
+/-- The account reset's write of the account's part: past the answer's pts (`resetPastTo`) or not (`resetTo`). -/
+def Store.accountResetWrite (store : Store) (tops : List ResetTop) (pts : Nat) : Store :=
+  if pts < store.pts then store.resetPastTo tops else store.resetTo tops pts
+
 /-- A first launch's write (M8a: `_internal_resetAccountState(…, installing:)`): the reset's, installing the whole
 `state` (getState's answer) into a store without one. -/
 def Store.firstLaunchTo (store : Store) (tops : List ResetTop) (state : AccountState) : Store :=
@@ -206,31 +220,44 @@ def commit (cs : ChannelStore) (plan : Channels.WritePlan H) : ChannelStore × C
   if cs.state plan.channel.id == plan.guard then (cs.apply plan, .applied)
   else (cs, .rejected (cs.state plan.channel.id))
 
-/-- The account reset's write of a channel (`_internal_resetAccountState`'s `channelStates`): a channel whose pts moved
-gets its top and a hole below it, the dialog's pts, and `invalidatedPts` raised to it (never lowered); one without a
-state gets the pts; one whose pts did not move is left alone. -/
-def resetChannel (cs : ChannelStore) (ch pts : Nat) (top : Option Nat) (message : Option StoredMessage) : ChannelStore :=
-  match cs.state ch with
-  | some current =>
-    if current.pts == pts then cs
-    else
-      let holed := cs.writeHole ch top
-      let topped := match top, message with
-        | some id, some m => { holed with messages := ((ch, id), m) :: (holed.erase ch id).messages }
-        | _, _ => holed
-      topped.setState ch { pts, invalidated := some (max (current.invalidated.getD pts) pts) }
-  | none =>
-    -- A channel the store has no state for (a first launch, M8a): its top and a hole below it, as Postbox's seeded hole
-    -- over a new channel's history is cut above the top, and the dialog's pts.
-    let holed := cs.writeHole ch top
-    let topped := match top, message with
-      | some id, some m => { holed with messages := ((ch, id), m) :: (holed.erase ch id).messages }
-      | _, _ => holed
-    topped.setState ch { pts, invalidated := none }
-
 /-- The highest id the store holds in channel `ch`, 0 without one. -/
 def maxStoredId (cs : ChannelStore) (ch : Nat) : Nat :=
   cs.messages.foldl (fun acc m => if m.1.1 == ch then max acc m.1.2 else acc) 0
+
+/-- The channel's top (`message`, when the answer carries it) stored over whatever the store held under its id. -/
+def putTopIn (cs : ChannelStore) (ch : Nat) (top : Option Nat) (message : Option StoredMessage) : ChannelStore :=
+  match top, message with
+  | some id, some m => { cs with messages := ((ch, id), m) :: (cs.erase ch id).messages }
+  | _, _ => cs
+
+/-- The account reset's write of a channel (`_internal_resetAccountState`'s `channelStates`, the core path): one whose
+stored pts is past the answer's (another writer committed past the page's pts while the reset ran) keeps its state and
+everything it stores, its top stored, under a hole over every id up to the higher of its top and its newest stored id
+(the reset's whole hole, cut above the top when nothing is stored above it, as the top's `.UpperHistoryBlock` store cuts
+it: posts above the top may be that writer's newer ones); one at the answer's pts gets its top and a
+hole below it, its state unchanged; one behind gets its top and a hole below it, the dialog's pts, and `invalidatedPts`
+raised to it (never lowered); one without a state (a first launch's every channel, M8a) its top, a hole below it and the
+dialog's pts, `invalidatedPts` the dialog's pts only when it stored posts before. Past the answer, a top the store took a
+newer write of since the answer (`touched lo hi id`: deleted or edited at a pts in `(lo, hi]`, the answer's pts and the
+stored one) is left as the store holds it, as the host's records of recent deletions and edits leave it. A post kept above the top by the host
+at or behind the answer is deleted here: this store is coarser than the host's (owner, 2026-12-01, phase C2: C3's finer
+store keeps it). -/
+def resetChannel (cs : ChannelStore) (ch pts : Nat) (top : Option Nat) (message : Option StoredMessage)
+    (touched : Nat → Nat → Nat → Bool) : ChannelStore :=
+  match cs.state ch with
+  | some current =>
+    if pts < current.pts then
+      let newest := cs.maxStoredId ch
+      let bound := if newest ≤ top.getD 0 then top.getD 0 else newest + 1
+      let holed := { cs with holes := cs.holes ++ [(ch, some bound)] }
+      if top.any (touched pts current.pts ·) then holed else holed.putTopIn ch top message
+    else
+      let topped := (cs.writeHole ch top).putTopIn ch top message
+      if current.pts == pts then topped
+      else topped.setState ch { pts, invalidated := some (max (current.invalidated.getD pts) pts) }
+  | none =>
+    let stored := cs.messages.any (·.1.1 == ch)
+    ((cs.writeHole ch top).putTopIn ch top message).setState ch { pts, invalidated := if stored then some pts else none }
 
 /-- The account reset's write of a channel its page leaves out: its state kept, a hole over every id up to the higher of
 its top as of the answer and its newest stored id (as `ResetTop.hole`). -/

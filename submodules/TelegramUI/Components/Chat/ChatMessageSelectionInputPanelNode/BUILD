@@ -22,6 +22,7 @@ swift_library(
         "//submodules/TelegramUI/Components/Chat/TopMessageReactions",
         "//submodules/ReactionSelectionNode",
         "//submodules/TelegramUI/Components/GlassBackgroundComponent",
+        "//submodules/TelegramUI/Components/GlassControls",
         "//submodules/ComponentFlow",
         "//submodules/Components/ComponentDisplayAdapters",
     ],

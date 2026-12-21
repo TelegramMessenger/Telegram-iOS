@@ -88,21 +88,21 @@ final class VideoChatParticipantsSideInsetsTests: XCTestCase {
 final class VideoChatSingleColumnLayoutTests: XCTestCase {
     func testFoldedPortraitTakesEachSidesInset() {
         // iPhone Duo, folded portrait: max(0, 16) on the left, the 84pt strip on the right.
-        let layout = VideoChatScreenComponent.singleColumnLayout(availableWidth: 466.0, maxSingleColumnWidth: 620.0, leftInset: 16.0, rightInset: 84.0)
+        let layout = VideoChatScreenComponent.singleColumnLayout(availableWidth: 466.0, isWideLayout: false, leftInset: 16.0, rightInset: 84.0)
         XCTAssertEqual(layout.width, 466.0)
         XCTAssertEqual(layout.sideInsets.left, 16.0)
         XCTAssertEqual(layout.sideInsets.right, 84.0)
     }
 
     func testPhonePortraitIsUnchanged() {
-        let layout = VideoChatScreenComponent.singleColumnLayout(availableWidth: 402.0, maxSingleColumnWidth: 620.0, leftInset: 16.0, rightInset: 16.0)
+        let layout = VideoChatScreenComponent.singleColumnLayout(availableWidth: 402.0, isWideLayout: false, leftInset: 16.0, rightInset: 16.0)
         XCTAssertEqual(layout.width, 402.0)
         XCTAssertEqual(layout.sideInsets.left, 16.0)
         XCTAssertEqual(layout.sideInsets.right, 16.0)
     }
 
     func testWideScreenKeepsTheFixedWidthColumn() {
-        let layout = VideoChatScreenComponent.singleColumnLayout(availableWidth: 874.0, maxSingleColumnWidth: 620.0, leftInset: 64.0, rightInset: 104.0)
+        let layout = VideoChatScreenComponent.singleColumnLayout(availableWidth: 874.0, isWideLayout: true, leftInset: 64.0, rightInset: 104.0)
         XCTAssertEqual(layout.width, 420.0)
         XCTAssertEqual(layout.sideInsets.left, 0.0)
         XCTAssertEqual(layout.sideInsets.right, 0.0)

@@ -163,6 +163,8 @@ extension ChatListV2Screen {
                             self.shared.currentPageData.interactionHost.interaction?.openPhotoSetup()
                         case .accountFreeze:
                             self.shared.currentPageData.interactionHost.interaction?.openAccountFreezeInfo()
+                        case .simBinding:
+                            self.push(self.context.sharedContext.makeSimVerificationScreen(context: self.context, startsMainAction: false))
                         case let .link(_, url, _, _):
                             self.shared.currentPageData.interactionHost.interaction?.openUrl(url)
                         }
@@ -404,6 +406,8 @@ extension ChatListV2Screen {
                 return state
             }
         }
+        // An unassigned callback is a row or notice tap that does nothing (#328: the mini app's OPEN button).
+        assert(chatListV2UnassignedCallbacks(of: host, exempt: ChatListV2PageInteractionHost.callbacksUnsetOnTheChatList).isEmpty, "chat list v2 leaves interaction callbacks unassigned: \(chatListV2UnassignedCallbacks(of: host, exempt: ChatListV2PageInteractionHost.callbacksUnsetOnTheChatList))")
     }
 
     /// A chat was selected by a long press or a swipe's Select (CLC:2293-2310): edit mode comes on, and the tabs leave

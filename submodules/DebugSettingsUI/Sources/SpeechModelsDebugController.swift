@@ -4,7 +4,7 @@ import Display
 import SwiftSignalKit
 import TelegramCore
 import TelegramPresentationData
-import ItemListUI
+import FormScreen
 import PresentationDataUtils
 import AccountContext
 import ChatInputDictation
@@ -28,14 +28,14 @@ private enum SpeechModelsDebugSection: Int32 {
     case actions
 }
 
-private enum SpeechModelsDebugEntry: ItemListNodeEntry {
+private enum SpeechModelsDebugEntry: Comparable {
     case header(String)
     case record(index: Int, title: String, label: String)
     case empty
     case deleteDownloaded
     case refreshList
 
-    var section: ItemListSectionId {
+    var section: Int32 {
         switch self {
         case .header, .record, .empty:
             return SpeechModelsDebugSection.records.rawValue
@@ -63,23 +63,22 @@ private enum SpeechModelsDebugEntry: ItemListNodeEntry {
         return lhs.stableId < rhs.stableId
     }
 
-    func item(presentationData: ItemListPresentationData, arguments: Any) -> ListViewItem {
-        let arguments = arguments as! SpeechModelsDebugControllerArguments
+    func formElement(arguments: SpeechModelsDebugControllerArguments) -> FormElement {
         switch self {
         case let .header(text):
-            return ItemListSectionHeaderItem(presentationData: presentationData, text: text, sectionId: self.section)
+            return .header(text)
         case let .record(_, title, label):
-            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: title, label: label, sectionId: self.section, style: .blocks, disclosureStyle: .none, action: nil)
+            return .row(FormRow(id: AnyHashable(self.stableId), tag: nil, kind: .disclosure(FormDisclosure(title: title, value: label, icon: nil, titleIcon: nil, action: nil))))
         case .empty:
-            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: "No records", label: "", sectionId: self.section, style: .blocks, disclosureStyle: .none, action: nil)
+            return .row(FormRow(id: AnyHashable(self.stableId), tag: nil, kind: .disclosure(FormDisclosure(title: "No records", value: "", icon: nil, titleIcon: nil, action: nil))))
         case .deleteDownloaded:
-            return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: "Delete Downloaded", kind: .destructive, alignment: .natural, sectionId: self.section, style: .blocks, action: {
+            return .row(FormRow(id: AnyHashable(self.stableId), tag: nil, kind: .action(FormAction(title: "Delete Downloaded", style: .destructive, action: {
                 arguments.deleteDownloaded()
-            })
+            }))))
         case .refreshList:
-            return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: "Refresh List", kind: .generic, alignment: .natural, sectionId: self.section, style: .blocks, action: {
+            return .row(FormRow(id: AnyHashable(self.stableId), tag: nil, kind: .action(FormAction(title: "Refresh List", style: .generic, action: {
                 arguments.refreshList()
-            })
+            }))))
         }
     }
 }
@@ -118,10 +117,17 @@ public func speechModelsDebugController(context: AccountContext) -> ViewControll
     let ticks: Signal<Void, NoError> = (.single(Void()) |> then(.complete() |> delay(1.0, queue: Queue.mainQueue()))) |> restart
     let signal = combineLatest(context.sharedContext.presentationData, context.engine.messages.cachedTranscriptionModels(), ticks)
     |> deliverOnMainQueue
-    |> map { presentationData, _, _ -> (ItemListControllerState, (ItemListNodeState, Any)) in
-        let controllerState = ItemListControllerState(presentationData: ItemListPresentationData(presentationData), title: .text("Speech Models"), leftNavigationButton: nil, rightNavigationButton: nil, backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back))
-        let listState = ItemListNodeState(presentationData: ItemListPresentationData(presentationData), entries: speechModelsDebugEntries(catalog: ChatInputDictationModels.catalog, library: library), style: .blocks)
-        return (controllerState, (listState, arguments))
+    |> map { presentationData, _, _ -> FormScreenContent in
+        let entries = speechModelsDebugEntries(catalog: ChatInputDictationModels.catalog, library: library)
+        return FormScreenContent(
+            presentationData: presentationData,
+            title: "Speech Models",
+            backTitle: presentationData.strings.Common_Back,
+            rightButton: nil,
+            // ItemList's default for this screen.
+            animateChanges: true,
+            sections: formSections(entries, section: { AnyHashable($0.section) }, element: { $0.formElement(arguments: arguments) })
+        )
     }
-    return ItemListController(context: context, state: signal)
+    return FormScreen(context: context, content: signal)
 }

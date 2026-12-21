@@ -6,7 +6,7 @@ import RichTextEditorDifferentialHarness
 import RichTextEditorStockParitySupport
 @testable import RichTextEditorUIKit
 
-/// **Ported from `/Users/isaac/Documents/InputDec/Tests/IDAutocorrectionDecisionContractTests.m`**
+/// **Ported from `InputDec/Tests/IDAutocorrectionDecisionContractTests.m`**
 /// (`grep -c '^- (void)test'` = **17** tests, not the 13 recorded in Task P1's `PROVENANCE.md` —
 /// corrected here after re-deriving it from upstream rather than carrying the number forward).
 /// **3 of 17 ported. Task P1 ported none.**

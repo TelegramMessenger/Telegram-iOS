@@ -5,7 +5,7 @@ import SwiftSignalKit
 import TelegramCore
 import TelegramPresentationData
 import TelegramUIPreferences
-import ItemListUI
+import FormScreen
 import PresentationDataUtils
 import AccountContext
 import UndoUI
@@ -103,19 +103,11 @@ private enum EnergeSavingSettingsScreenSection: Int32 {
     case items
 }
 
-public enum EnergySavingEntryTag: ItemListItemTag, Equatable {
+public enum EnergySavingEntryTag: Hashable {
     case item(EnergySavingItemType)
-    
-    public func isEqual(to other: ItemListItemTag) -> Bool {
-        if let other = other as? EnergySavingEntryTag, self == other {
-            return true
-        } else {
-            return false
-        }
-    }
 }
 
-private enum EnergeSavingSettingsScreenEntry: ItemListNodeEntry {
+private enum EnergeSavingSettingsScreenEntry: Comparable {
     enum StableId: Hashable {
         case allHeader
         case all
@@ -130,7 +122,7 @@ private enum EnergeSavingSettingsScreenEntry: ItemListNodeEntry {
     case item(index: Int, type: EnergySavingItemType, value: Bool, enabled: Bool)
     case itemsHeader
     
-    var section: ItemListSectionId {
+    var section: Int32 {
         switch self {
         case .allHeader, .all, .allFooter:
             return EnergeSavingSettingsScreenSection.all.rawValue
@@ -173,8 +165,7 @@ private enum EnergeSavingSettingsScreenEntry: ItemListNodeEntry {
         return lhs.sortIndex < rhs.sortIndex
     }
     
-    func item(presentationData: ItemListPresentationData, arguments: Any) -> ListViewItem {
-        let arguments = arguments as! EnergeSavingSettingsScreenArguments
+    func formElement(presentationData: PresentationData, arguments: EnergeSavingSettingsScreenArguments) -> FormElement {
         switch self {
         case let .allHeader(value):
             let text: String
@@ -187,31 +178,59 @@ private enum EnergeSavingSettingsScreenEntry: ItemListNodeEntry {
             } else {
                 text = presentationData.strings.PowerSavingScreen_ToggleHeaderEmpty
             }
-            return ItemListSectionHeaderItem(presentationData: presentationData, text: text, sectionId: self.section)
+            return .header(text)
         case let .all(value):
-            return EnergyUsageBatteryLevelItem(
-                systemStyle: .glass,
-                theme: presentationData.theme,
-                strings: presentationData.strings,
-                value: value,
-                sectionId: self.section,
+            // The ends' labels only: with a title the slider shows the first and last label.
+            let labels = [presentationData.strings.PowerSaving_BatteryLevelLimit_Off] + Array(repeating: "", count: energyUsageBatteryLevelSliderPositionCount - 2) + [presentationData.strings.PowerSaving_BatteryLevelLimit_On]
+            let title: String
+            if value <= 4 {
+                title = presentationData.strings.PowerSaving_BatteryLevelLimit_AlwaysOff
+            } else if value >= 96 {
+                title = presentationData.strings.PowerSaving_BatteryLevelLimit_AlwaysOn
+            } else {
+                title = presentationData.strings.PowerSaving_BatteryLevelLimit_WhenBelow("\(value)").string
+            }
+            return .row(FormRow(id: AnyHashable(self.stableId), tag: nil, kind: .slider(FormSlider(
+                content: .stops(labels: labels, selectedIndex: energyUsageBatteryLevelSliderPosition(threshold: value), markPositions: false),
+                title: title,
+                accessibilityLabel: presentationData.strings.Settings_PowerSaving,
                 updated: { value in
-                    arguments.updateThreshold(value)
+                    if case let .stop(index) = value {
+                        arguments.updateThreshold(energyUsageBatteryLevelThreshold(sliderPosition: index))
+                    }
                 }
-            )
+            ))))
         case let .allFooter(text):
-            return ItemListTextItem(presentationData: presentationData, text: .plain(text), sectionId: self.section)
+            return .footer(.plain(text))
         case .itemsHeader:
-            return ItemListSectionHeaderItem(presentationData: presentationData, text: presentationData.strings.PowerSavingScreen_OptionsHeader, sectionId: self.section)
+            return .header(presentationData.strings.PowerSavingScreen_OptionsHeader)
         case let .item(_, type, value, enabled):
             let (icon, title, text) = type.title(strings: presentationData.strings)
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, icon: icon, title: title, text: text, value: value, enableInteractiveChanges: true, enabled: enabled, sectionId: self.section, style: .blocks, updated: { value in
+            return .row(FormRow(id: AnyHashable(self.stableId), tag: EnergySavingEntryTag.item(type), kind: .toggle(FormToggle(title: title, isOn: value, isEnabled: enabled, icon: icon, detail: text, updated: { _ in
                 arguments.toggleItem(type)
             }, activatedWhileDisabled: {
                 arguments.displayDisabledTooltip()
-            }, tag: EnergySavingEntryTag.item(type))
+            }))))
         }
     }
+}
+
+#if DEBUG
+/// DEBUG only: `TG_DEBUG_POWER_SAVING_THRESHOLD` (a percentage) stands in for the stored threshold on this screen, so
+/// that its disabled options can be checked on a simulator, whose battery never runs low. Nothing is written.
+private let energySavingDebugThreshold: Int32? = ProcessInfo.processInfo.environment["TG_DEBUG_POWER_SAVING_THRESHOLD"].flatMap { Int32($0) }
+#endif
+
+/// The settings this screen shows: the stored ones, or in a DEBUG build the stored ones under
+/// `TG_DEBUG_POWER_SAVING_THRESHOLD`'s threshold.
+private func energySavingDisplayedSettings(_ settings: MediaAutoDownloadSettings) -> MediaAutoDownloadSettings {
+    var settings = settings
+    #if DEBUG
+    if let threshold = energySavingDebugThreshold {
+        settings.energyUsageSettings.activationThreshold = threshold
+    }
+    #endif
+    return settings
 }
 
 private func energeSavingSettingsScreenEntries(
@@ -261,9 +280,6 @@ private func energeSavingSettingsScreenEntries(
 }
 
 public func energySavingSettingsScreen(context: AccountContext, focusOnItemTag: EnergySavingEntryTag? = nil) -> ViewController {
-    var pushControllerImpl: ((ViewController) -> Void)?
-    let _ = pushControllerImpl
-    
     var displayTooltipImpl: ((UndoOverlayContent) -> Void)?
     
     let arguments = EnergeSavingSettingsScreenArguments(
@@ -275,6 +291,8 @@ public func energySavingSettingsScreen(context: AccountContext, focusOnItemTag: 
             }).start()
         },
         toggleItem: { type in
+            // Flips the stored flag rather than taking the switch's value, as the screen always has (an enabled switch
+            // shows the stored flag, so the two agree but for a change arriving between the tap and the write).
             let _ = updateMediaDownloadSettingsInteractively(accountManager: context.sharedContext.accountManager, { settings in
                 var settings = settings
                 settings.energyUsageSettings[keyPath: type.settingsKeyPath] = !settings.energyUsageSettings[keyPath: type.settingsKeyPath]
@@ -283,7 +301,7 @@ public func energySavingSettingsScreen(context: AccountContext, focusOnItemTag: 
         },
         displayDisabledTooltip: {
             let text: String
-            if context.sharedContext.currentAutomaticMediaDownloadSettings.energyUsageSettings.activationThreshold >= 96 {
+            if energySavingDisplayedSettings(context.sharedContext.currentAutomaticMediaDownloadSettings).energyUsageSettings.activationThreshold >= 96 {
                 text = (context.sharedContext.currentPresentationData.with { $0 }).strings.PowerSavingScreen_OptionChangeAlertAlways
             } else {
                 text = (context.sharedContext.currentPresentationData.with { $0 }).strings.PowerSavingScreen_OptionChangeAlertConditional
@@ -296,51 +314,31 @@ public func energySavingSettingsScreen(context: AccountContext, focusOnItemTag: 
         context.sharedContext.presentationData,
         context.sharedContext.accountManager.sharedData(keys: [ApplicationSpecificSharedDataKeys.automaticMediaDownloadSettings]))
         |> deliverOnMainQueue
-        |> map { presentationData, sharedData -> (ItemListControllerState, (ItemListNodeState, Any)) in
+        |> map { presentationData, sharedData -> FormScreenContent in
             var automaticMediaDownloadSettings: MediaAutoDownloadSettings
             if let value = sharedData.entries[ApplicationSpecificSharedDataKeys.automaticMediaDownloadSettings]?.get(MediaAutoDownloadSettings.self) {
                 automaticMediaDownloadSettings = value
             } else {
                 automaticMediaDownloadSettings = MediaAutoDownloadSettings.defaultSettings
             }
+            automaticMediaDownloadSettings = energySavingDisplayedSettings(automaticMediaDownloadSettings)
             
-            let controllerState = ItemListControllerState(
-                presentationData: ItemListPresentationData(presentationData),
-                title: .text(presentationData.strings.PowerSavingScreen_Title),
-                leftNavigationButton: nil,
-                rightNavigationButton: nil,
-                backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back),
-                animateChanges: false
+            let entries = energeSavingSettingsScreenEntries(presentationData: presentationData, settings: automaticMediaDownloadSettings)
+            return FormScreenContent(
+                presentationData: presentationData,
+                title: presentationData.strings.PowerSavingScreen_Title,
+                backTitle: presentationData.strings.Common_Back,
+                rightButton: nil,
+                animateChanges: true,
+                sections: formSections(entries, section: { AnyHashable($0.section) }, element: { $0.formElement(presentationData: presentationData, arguments: arguments) })
             )
-            let listState = ItemListNodeState(presentationData: ItemListPresentationData(presentationData), entries: energeSavingSettingsScreenEntries(presentationData: presentationData, settings: automaticMediaDownloadSettings), style: .blocks, ensureVisibleItemTag: focusOnItemTag, emptyStateItem: nil, animateChanges: true)
-            
-            return (controllerState, (listState, arguments))
     }
     
-    let controller = ItemListController(context: context, state: signal)
-    pushControllerImpl = { [weak controller] c in
-        if let controller = controller {
-            (controller.navigationController as? NavigationController)?.pushViewController(c)
-        }
-    }
+    let controller = FormScreen(context: context, content: signal, focusTag: focusOnItemTag)
     displayTooltipImpl = { [weak controller] c in
         if let controller = controller {
             let presentationData = context.sharedContext.currentPresentationData.with({ $0 })
             controller.present(UndoOverlayController(presentationData: presentationData, content: c, elevatedLayout: false, action: { _ in return false }), in: .current)
-        }
-    }
-    
-    if let focusOnItemTag {
-        var didFocusOnItem = false
-        controller.afterTransactionCompleted = { [weak controller] in
-            if !didFocusOnItem, let controller {
-                controller.forEachItemNode { itemNode in
-                    if let itemNode = itemNode as? ItemListItemNode, let tag = itemNode.tag, tag.isEqual(to: focusOnItemTag) {
-                        didFocusOnItem = true
-                        itemNode.displayHighlight()
-                    }
-                }
-            }
         }
     }
     

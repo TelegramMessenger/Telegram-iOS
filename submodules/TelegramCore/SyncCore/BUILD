@@ -4,6 +4,7 @@ load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
 load("@rules_cc//cc:cc_library.bzl", "cc_library")
 load("@rules_cc//cc:cc_test.bzl", "cc_test")
 load("@rules_cc//cc:objc_library.bzl", "objc_library")
+load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
 load("//build-system/lean:lean.bzl", "LEAN_C_COPTS", "lean_bindings", "lean_library", "lean_proof_check", "lean_shaker")
 
@@ -61,6 +62,28 @@ lean_library(
         "SyncCore/Counters/Step.lean",
         "SyncCore/Counters/Host.lean",
         "SyncCore/Sync.lean",
+        "SyncCore/One/Boundary.lean",
+        "SyncCore/One/Start.lean",
+        "SyncCore/One/Coordinator.lean",
+        "SyncCore/One/Hold.lean",
+        "SyncCore/One/Launch.lean",
+        "SyncCore/One/Timers.lean",
+        "SyncCore/One/Step.lean",
+        "SyncCore/One/Host.lean",
+        "SyncCore/Sched/Policy.lean",
+        "SyncCore/Sched/Step.lean",
+        "SyncCore/Index/Types.lean",
+        "SyncCore/Index/Store.lean",
+        "SyncCore/Index/Anchor.lean",
+        "SyncCore/Index/Holes.lean",
+        "SyncCore/Index/Clear.lean",
+        "SyncCore/Index/Host.lean",
+        "SyncCore/Writes/Types.lean",
+        "SyncCore/Writes/Top.lean",
+        "SyncCore/Writes/Fill.lean",
+        "SyncCore/Writes/Reset.lean",
+        "SyncCore/Writes/Prev.lean",
+        "SyncCore/Writes/Host.lean",
     ],
     allowed_imports = LINKED_IMPORTS,
     stdlib_modules = "//build-system/lean:lean_stdlib_modules_txt",
@@ -85,6 +108,9 @@ lean_library(
         "Model/ChatListWorld.lean",
         "Model/TopicListWorld.lean",
         "Model/HistoryWorld.lean",
+        "Model/RStore.lean",
+        "Model/OneHistory.lean",
+        "Model/HoleStoreRun.lean",
         "Model/ReadStateWorld.lean",
         "Model/OutboxWorld.lean",
         "Model/PriorityWorld.lean",
@@ -94,6 +120,10 @@ lean_library(
         "Model/ResetWrite.lean",
         "Model/CounterIndex.lean",
         "Model/CounterWorld.lean",
+        "Model/SyncWorld.lean",
+        "Model/IndexModel.lean",
+        "Model/IndexAbs.lean",
+        "Model/WriteModel.lean",
     ],
     allowed_imports = LINKED_IMPORTS + ["Model"],
     visibility = ["//visibility:private"],
@@ -111,6 +141,7 @@ lean_library(
         "Model/Tests/ChatListWorldTests.lean",
         "Model/Tests/TopicListWorldTests.lean",
         "Model/Tests/HistoryWorldTests.lean",
+        "Model/Tests/HoleStoreRunTests.lean",
         "Model/Tests/ReadStateWorldTests.lean",
         "Model/Tests/OutboxWorldTests.lean",
         "Model/Tests/PriorityWorldTests.lean",
@@ -119,6 +150,8 @@ lean_library(
         "Model/Tests/LaunchGateTests.lean",
         "Model/Tests/CounterIndexTests.lean",
         "Model/Tests/CounterWorldTests.lean",
+        "Model/Tests/SyncWorldTests.lean",
+        "Model/Tests/RStoreTests.lean",
     ],
     emit_c = False,
     deps = [":SyncModelLean"],
@@ -147,14 +180,42 @@ lean_library(
         "SyncCore/Tests/RefsTests.lean",
         "SyncCore/Tests/CountersTests.lean",
         "SyncCore/Tests/RefreshTests.lean",
+        "SyncCore/Tests/SchedTests.lean",
+        "SyncCore/Tests/OneTests.lean",
+        "SyncCore/Tests/IndexTests.lean",
+        "SyncCore/Tests/WritesTests.lean",
     ],
+    emit_c = False,
+    deps = [":SyncCoreLean"],
+)
+
+# The scheduler against today's queue machines (the one machine's phase A): its modules import each other, so they are a
+# library of their own with a top-level name apart from `SyncCore` (`SchedEquiv.*`, root `SyncCore/Tests`): Lean finds a
+# top-level name in the first LEAN_PATH root that has its directory, and the dependency's root has `SyncCore/`.
+lean_library(
+    name = "SchedEquivLean",
+    srcs = [
+        "SyncCore/Tests/SchedEquiv/Harness.lean",
+        "SyncCore/Tests/SchedEquiv/Refs.lean",
+        "SyncCore/Tests/SchedEquiv/ReadState.lean",
+        "SyncCore/Tests/SchedEquiv/ChatList.lean",
+        "SyncCore/Tests/SchedEquiv/TopicList.lean",
+        "SyncCore/Tests/SchedEquiv/Outbox.lean",
+        "SyncCore/Tests/SchedEquiv/Refresh.lean",
+        "SyncCore/Tests/SchedEquiv/History.lean",
+        "SyncCore/Tests/SchedEquiv/Counters.lean",
+    ],
+    root = "SyncCore/Tests",
     emit_c = False,
     deps = [":SyncCoreLean"],
 )
 
 build_test(
     name = "SyncCoreLeanTests",
-    targets = [":SyncCoreLeanTestsLean"],
+    targets = [
+        ":SyncCoreLeanTestsLean",
+        ":SchedEquivLean",
+    ],
 )
 
 # `Proofs/Account/Step.lean` (and Extension.lean) are listed here and in `ModelProofsCheck` on purpose: a proof check
@@ -172,6 +233,22 @@ lean_proof_check(
         "Proofs/Refs/Machine.lean",
         "Proofs/Refresh/Machine.lean",
         "Proofs/Counters/Machine.lean",
+        "Proofs/Sched/Safety.lean",
+        "Proofs/Sched/Queue.lean",
+        "Proofs/Sched/Ready.lean",
+        "Proofs/Sched/Tokens.lean",
+        "Proofs/Sched/Fresh.lean",
+        "Proofs/Sched/Slots.lean",
+        "Proofs/Sched/Keeps.lean",
+        "Proofs/Sched/Hold.lean",
+        "Proofs/Sched/Lease.lean",
+        "Proofs/Sched/Progress.lean",
+        "Proofs/Sched/Bounded.lean",
+        "Proofs/One/Machine.lean",
+        "Proofs/One/Hold.lean",
+        "Proofs/One/Silent.lean",
+        "Proofs/One/Status.lean",
+        "Proofs/One/Released.lean",
     ],
     checker = "Tools/AxiomCheck.lean",
     trailing = "Proofs/Trailing.txt",
@@ -249,6 +326,9 @@ lean_proof_check(
         "Proofs/History/Liveness.lean",
         "Proofs/History/Revalidation.lean",
         "Proofs/History/Views.lean",
+        "Proofs/History/Ghosts.lean",
+        "Proofs/History/GhostsKept.lean",
+        "Proofs/History/Exact.lean",
         "Proofs/ReadState/Machine.lean",
         "Proofs/ReadState/Safety.lean",
         "Proofs/ReadState/Live.lean",
@@ -282,6 +362,90 @@ lean_proof_check(
         "Proofs/Counters/Agree.lean",
         "Proofs/Counters/Exact.lean",
         "Proofs/Counters/Theorems.lean",
+        # The one step's first world (phase B, Task 10): the one step's theorems again (as Proofs/Account/Step.lean
+        # above), then the world's.
+        "Proofs/One/Machine.lean",
+        "Proofs/One/Hold.lean",
+        "Proofs/One/Silent.lean",
+        "Proofs/One/Status.lean",
+        "Proofs/One/Released.lean",
+        "Proofs/One/Observe.lean",
+        "Proofs/One/World.lean",
+        "Proofs/One/Kept.lean",
+        "Proofs/One/Domains.lean",
+        "Proofs/One/RStore.lean",
+        "Proofs/One/Stored.lean",
+        "Proofs/One/Chat.lean",
+        "Proofs/One/ChatLog.lean",
+        "Proofs/One/ChatServer.lean",
+        "Proofs/One/ChatAccount.lean",
+        "Proofs/One/PageRecord.lean",
+        "Proofs/One/RecordAccount.lean",
+        "Proofs/One/ChatReset.lean",
+        "Proofs/One/ChatChannel.lean",
+        "Proofs/One/RecordChannel.lean",
+        "Proofs/One/ChatFloor.lean",
+        "Proofs/One/GKept.lean",
+        "Proofs/One/Records.lean",
+        "Proofs/One/ChatCommit.lean",
+        "Proofs/One/HistEntries.lean",
+        "Proofs/One/HistTokens.lean",
+        "Proofs/One/HistProject.lean",
+        "Proofs/One/HistCommit.lean",
+        "Proofs/One/CoreAlive.lean",
+        "Proofs/One/HistInv.lean",
+        "Proofs/One/HistAdopt.lean",
+        "Proofs/One/HistStep.lean",
+        "Proofs/One/HistCtx.lean",
+        "Proofs/One/HistMach.lean",
+        "Proofs/One/HistRecords.lean",
+        "Proofs/One/HistTop.lean",
+        "Proofs/One/HistWrite.lean",
+        "Proofs/One/HistWell.lean",
+        "Proofs/One/HistWellStore.lean",
+        "Proofs/One/HistMarks.lean",
+        "Proofs/One/HistRetag.lean",
+        "Proofs/One/HistM3.lean",
+        "Proofs/One/Agrees.lean",
+        "Proofs/One/SwPri.lean",
+        "Proofs/One/SwHold.lean",
+        "Proofs/One/SwRelease.lean",
+        "Proofs/One/SwDomains.lean",
+        "Proofs/One/HistWellStep.lean",
+        "Proofs/One/HistGaps.lean",
+        "Proofs/One/HistGood.lean",
+        "Proofs/One/HistSame.lean",
+        "Proofs/One/HistChats.lean",
+        "Proofs/One/HistAlive.lean",
+        "Proofs/One/HistTrip.lean",
+        "Proofs/One/HistReval.lean",
+        "Proofs/One/SpStore.lean",
+        "Proofs/One/SpChat.lean",
+        "Proofs/One/SpAccount.lean",
+        "Proofs/One/SpChan.lean",
+        "Proofs/One/SpKept.lean",
+        "Proofs/One/SpCommit.lean",
+        "Proofs/One/SpHist.lean",
+        "Proofs/One/SpAgrees.lean",
+        "Proofs/One/SpGhost.lean",
+        "Proofs/One/SpGhostM3.lean",
+        "Proofs/One/SpGhostStore.lean",
+        "Proofs/One/SpGhostHist.lean",
+        "Proofs/One/SpExact.lean",
+        "Proofs/Index/Random.lean",
+        "Proofs/Index/InOrder.lean",
+        "Proofs/Index/Same.lean",
+        "Proofs/Index/Upper.lean",
+        "Proofs/Index/Fill.lean",
+        "Proofs/Index/Anchor.lean",
+        "Proofs/Index/Holes.lean",
+        "Proofs/Index/Clear.lean",
+        "Proofs/Writes/Top.lean",
+        "Proofs/Writes/Fill.lean",
+        "Proofs/Writes/Expand.lean",
+        "Proofs/Writes/Runs.lean",
+        "Proofs/Writes/Reset.lean",
+        "Proofs/Writes/Prev.lean",
     ],
     checker = "Tools/AxiomCheck.lean",
     trailing = "Proofs/Trailing.txt",
@@ -446,6 +610,57 @@ filegroup(
     visibility = ["//submodules/TelegramCore:__pkg__"],
 )
 
+# Postbox's bindings to the index's decisions (Bindings/IndexSpec.lean, phase C4a of the proved store): their export
+# module joins the core's in SyncCoreC, their header LeanSyncCoreC, so one runtime, one shaker pass and one budget serve
+# both. Gated like the core's: no build succeeds with a failing proof.
+lean_library(
+    name = "IndexBindingsLean",
+    srcs = ["Bindings/IndexSpec.lean"],
+    root = "Bindings",
+    emit_c = False,
+    uses_compiler = True,
+    deps = [":BindingsLean"],
+)
+
+lean_bindings(
+    name = "SyncIndexBindings",
+    lib = ":IndexBindingsLean",
+    main = "Bindings/Main.lean",
+    spec_module = "IndexSpec",
+    spec = "Bindings.indexSpec",
+    export_module = "SyncIndexExport",
+    c_name = "SyncIndexBindings",
+    gates = [
+        ":SyncCoreProofsCheck",
+        ":ModelProofsCheck",
+    ],
+)
+
+filegroup(
+    name = "SyncIndexExportSource",
+    srcs = [":SyncIndexBindings"],
+    output_group = "lean",
+)
+
+filegroup(
+    name = "SyncIndexBindingsCSource",
+    srcs = [":SyncIndexBindings"],
+    output_group = "c",
+)
+
+filegroup(
+    name = "SyncIndexBindingsHeader",
+    srcs = [":SyncIndexBindings"],
+    output_group = "header",
+)
+
+filegroup(
+    name = "SyncIndexBindingsSwift",
+    srcs = [":SyncIndexBindings"],
+    output_group = "swift",
+    visibility = ["//submodules/Postbox:__pkg__"],
+)
+
 # The model server's bindings, for TelegramCoreTests only (Bindings/ModelSpec.lean).
 # Module `ModelSpec` (root Bindings/): Lean finds a top-level module name in the first LEAN_PATH root that has its
 # directory, so a second library cannot add modules under `Bindings`.
@@ -499,7 +714,10 @@ filegroup(
     testonly = True,
     srcs = [":SyncModelBindings"],
     output_group = "swift",
-    visibility = ["//submodules/TelegramCore:__pkg__"],
+    visibility = [
+        "//submodules/Postbox:__pkg__",
+        "//submodules/TelegramCore:__pkg__",
+    ],
 )
 
 lean_library(
@@ -546,7 +764,10 @@ objc_library(
         "SyncModelBindings",
     ],
     deps = [":SyncModelC"],
-    visibility = ["//submodules/TelegramCore:__pkg__"],
+    visibility = [
+        "//submodules/Postbox:__pkg__",
+        "//submodules/TelegramCore:__pkg__",
+    ],
 )
 
 lean_library(
@@ -558,9 +779,19 @@ lean_library(
     deps = [":SyncCoreLean"],
 )
 
+# The index's export module (above the core's, which it does not import: the dependency puts both in the shaker's pass).
+lean_library(
+    name = "SyncIndexExportLean",
+    srcs = [":SyncIndexExportSource"],
+    root = "SyncIndexBindings",
+    allowed_imports = LINKED_IMPORTS,
+    stdlib_modules = "//build-system/lean:lean_stdlib_modules_txt",
+    deps = [":SyncCoreExportLean"],
+)
+
 lean_shaker(
     name = "SyncCoreShaken",
-    lib = ":SyncCoreExportLean",
+    lib = ":SyncIndexExportLean",
     runtime_exports = "//third-party/lean-runtime:runtime_lean_exports.txt",
     shaker = "Tools/Shaker.lean",
     stdlib_roots = LEAN_STDLIB_ROOTS,
@@ -578,22 +809,30 @@ filegroup(
     output_group = "eager_globals",
 )
 
+# Postbox (the index's decisions) and TelegramCore (the core) both link it; the app links both, and so this, into
+# TelegramCoreFramework (Postbox has no framework of its own), whose export list lets the linker strip what neither uses.
+# Never `alwayslink`, and never Postbox in a framework apart from TelegramCore: a framework that holds this library
+# without TelegramCore's code would export all of it (measured: +10.9 MB of executables, the Lean code unstripped).
 cc_library(
     name = "SyncCoreC",
     srcs = [
         ":SyncCoreLean",
         ":SyncCoreExportLean",
         ":SyncCoreBindingsCSource",
+        ":SyncIndexExportLean",
+        ":SyncIndexBindingsCSource",
         ":SyncCoreShakenInit",
         "Host/lean_sync_core_host.c",
     ],
     hdrs = [
         ":SyncCoreBindingsHeader",
+        ":SyncIndexBindingsHeader",
         "Host/lean_sync_core_host.h",
     ],
     includes = [
         "Host",
         "SyncCoreBindings",
+        "SyncIndexBindings",
     ],
     copts = LEAN_C_COPTS,
     deps = [
@@ -603,23 +842,28 @@ cc_library(
     visibility = ["//visibility:public"],
 )
 
-# The module TelegramCore imports (`internal import LeanSyncCoreC`): the generated C API and the host API. It lists
-# the budget gate's header, so building it runs the budget and linker check.
+# The module TelegramCore and Postbox import (`internal import LeanSyncCoreC`): the generated C APIs (the core's and the
+# index's) and the host API. It lists the budget gate's header, so building it runs the budget and linker check.
 objc_library(
     name = "LeanSyncCoreC",
     module_name = "LeanSyncCoreC",
     enable_modules = True,
     hdrs = [
         ":SyncCoreBindingsHeader",
+        ":SyncIndexBindingsHeader",
         ":SyncCoreBudgetGate",
         "Host/lean_sync_core_host.h",
     ],
     includes = [
         "Host",
         "SyncCoreBindings",
+        "SyncIndexBindings",
     ],
     deps = [":SyncCoreC"],
-    visibility = ["//submodules/TelegramCore:__pkg__"],
+    visibility = [
+        "//submodules/Postbox:__pkg__",
+        "//submodules/TelegramCore:__pkg__",
+    ],
 )
 
 sh_test(
@@ -684,6 +928,14 @@ cc_test(
     deps = [":SyncCoreC"],
 )
 
+# Postbox starts the runtime first without a release function, TelegramCore later with one: a handle made after both is
+# released once, through TelegramCore's (the start-up keeps the first non-NULL one, the finalizer reads it when it runs).
+cc_test(
+    name = "SyncCoreStartupOrderTests",
+    srcs = ["Host/tests/startup_order_test.c"],
+    deps = [":SyncCoreC"],
+)
+
 sh_test(
     name = "SyncCoreBudgetTest",
     srcs = ["//build-system/lean:run_python.sh"],
@@ -697,10 +949,13 @@ sh_test(
         "$(rootpath :SyncCoreShakenEager)",
         "--header",
         "$(rootpath :SyncCoreBindingsHeader)",
+        "--header",
+        "$(rootpath :SyncIndexBindingsHeader)",
     ],
     data = [
         "Budget/check_budget.py",
         ":SyncCoreBindingsHeader",
+        ":SyncIndexBindingsHeader",
         ":SyncCoreShakenEager",
         ":baseline",
         ":probe",
@@ -730,6 +985,7 @@ genrule(
         "Budget/check_budget.py",
         ":SyncCoreBindingsHeader",
         ":SyncCoreShakenEager",
+        ":SyncIndexBindingsHeader",
     ],
     outs = ["sync_core_budget_gate.h"],
     tools = [
@@ -738,5 +994,35 @@ genrule(
     ],
     cmd = "python3 $(location Budget/check_budget.py) --probe $(execpath :probe) --baseline $(execpath :baseline) " +
           "--eager $(location :SyncCoreShakenEager) --header $(location :SyncCoreBindingsHeader) " +
+          "--header $(location :SyncIndexBindingsHeader) " +
           "--deterministic --out $@",
+)
+
+# Lean's tools on the pinned release, for working outside Bazel's actions (build-system/lean/lean_tool.sh): editing,
+# `bazel run //submodules/TelegramCore/SyncCore:lake -- build <target>`, and the SwiftPM copy,
+# `bazel run //submodules/TelegramCore/SyncCore:generate_swiftpm`. Both run in this directory of the source tree.
+sh_binary(
+    name = "lake",
+    srcs = ["//build-system/lean:lean_tool.sh"],
+    args = [
+        "$(rlocationpath @lean_toolchain//:bin/lean)",
+        "submodules/TelegramCore/SyncCore",
+        "lake",
+    ],
+    data = [
+        "@lean_toolchain//:bin/lake",
+        "@lean_toolchain//:bin/lean",
+    ],
+)
+
+sh_binary(
+    name = "generate_swiftpm",
+    srcs = ["//build-system/lean:lean_tool.sh"],
+    args = [
+        "$(rlocationpath @lean_toolchain//:bin/lean)",
+        "submodules/TelegramCore/SyncCore",
+        "bash",
+        "generate-swiftpm.sh",
+    ],
+    data = ["@lean_toolchain//:bin/lean"],
 )

@@ -1248,7 +1248,7 @@ final class NavigationBarNodeTests: XCTestCase {
 
     // A screen that changes the backdrop under the bar by hand (the profile's look switch) has the glass adapt at once,
     // while a capsule still animates in place: the bar's own re-adaptation waits for it to settle, and the profile's Edit,
-    // appearing as its tabs unpinned, showed light over the cover for 0.35 s, then stepped (measured on K2).
+    // appearing as its tabs unpinned, showed light over the cover for 0.35 s, then stepped (measured on Simulator B).
     func test_readaptGlassToBackdrop_readaptsAtOnce_whileACapsuleAnimatesInPlace() {
         let item = UINavigationItem(title: "Profile")
         item.rightBarButtonItem = UIBarButtonItem(title: "Edit", style: .plain, target: nil, action: nil)

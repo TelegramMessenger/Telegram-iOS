@@ -106,6 +106,10 @@ public final class ChatInputDictationSession {
     /// The recording this session hears, for Debug Settings ▸ "Record Dictation Audio": the live card's sessions of one
     /// recording share it (a language change, a resume after a pause), so they keep one slot.
     public var archiveTake: String = UUID().uuidString
+    /// The encoder of the full-context pass at the stop (`DictationFilePass`): the GPU's where
+    /// `ChatInputDictationModels.fileEncoder` says so for the chat's account; the live recognizer never uses it. Main
+    /// queue.
+    public var fileEncoder: FilePassEncoder = .own(reason: "not asked")
     /// What this session hears and does while "Record Dictation Audio" is on (from `start()`); kept at its first end.
     private var recording: ChatInputDictationAudioRecording?
     /// The text as last shown, for a recording that ends without a finished transcript.
@@ -355,8 +359,9 @@ public final class ChatInputDictationSession {
             }
             let cancelled = Cancelled()
             let preferredCodes = self?.preferredPackCodes ?? [:]
+            let fileEncoder = self?.fileEncoder ?? .own(reason: "the session went")
             DispatchQueue.global(qos: .userInitiated).async {
-                let transcript = DictationFilePass.run(pack: pack, languages: languages, samples: samples, store: store, beam: DictationDeviceCapability.beamWidth, preferredCodes: preferredCodes, isCancelled: {
+                let transcript = DictationFilePass.run(pack: pack, languages: languages, samples: samples, store: store, beam: DictationDeviceCapability.beamWidth, preferredCodes: preferredCodes, encoder: fileEncoder, isCancelled: {
                     cancelled.lock.lock()
                     defer {
                         cancelled.lock.unlock()
@@ -612,6 +617,8 @@ public final class ChatInputDictationSession {
 public func dictationLog(_ text: @autoclosure () -> String) {
     #if DEBUG
     NSLog("[Dictation] %@", text())
+    #else
+    ChatInputDictationModels.releaseTimingLog("[Dictation] \(text())")
     #endif
 }
 

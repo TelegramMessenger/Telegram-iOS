@@ -568,7 +568,7 @@ public final class RichTextEditorChatInputNode: ASDisplayNode, ChatRichTextInput
     /// The host's copy of the selection is a LAGGING MIRROR. The editor reports a selection change
     /// asynchronously (coalesced to the next run-loop turn, `scheduleSelectionDrivenOnChange`), and
     /// the chat interface state then takes its own turns to settle, so any layout pass in that window
-    /// re-applies a selection older than the one the editor holds. Measured on K3 against the shipped
+    /// re-applies a selection older than the one the editor holds. Measured on Simulator C against the shipped
     /// build, breakpointing `-[IDBlockTextView setSelectedTextRange:]` and printing the caller —
     /// three taps, each placing the caret and each overwritten ~100ms later by the echo:
     ///

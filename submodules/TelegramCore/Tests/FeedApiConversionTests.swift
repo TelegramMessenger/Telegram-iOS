@@ -16,7 +16,7 @@ final class FeedApiConversionTests: XCTestCase {
     func testFeedMessagesCarryTheirPositions() {
         let read = EngineFeedPosition(date: 10, peerId: self.channel, id: 1)
         let max = EngineFeedPosition(date: 20, peerId: self.channel, id: 2)
-        let result = Api.feed.FeedMessages.feedMessages(.init(flags: (1 << 0) | (1 << 2), maxPosition: max.apiPosition, minPosition: nil, readMaxPosition: read.apiPosition, messages: [], chats: [], users: []))
+        let result = Api.feed.FeedMessages.feedMessages(.init(flags: (1 << 0) | (1 << 2), settings: self.plainSettings, maxPosition: max.apiPosition, minPosition: nil, readMaxPosition: read.apiPosition, messages: [], chats: [], users: []))
         guard case let .page(page) = parseFeedMessages(result) else {
             XCTFail("expected a page")
             return
@@ -26,11 +26,34 @@ final class FeedApiConversionTests: XCTestCase {
         XCTAssertEqual(page.readMaxPosition, read)
     }
 
+    private var plainSettings: Api.FeedSettings {
+        return .feedSettings(.init(flags: 0, filterIds: [], forYouTranslateToLang: nil, forYouDoNotTranslateLangs: nil))
+    }
+
     func testFeedNotModified() {
-        guard case .notModified = parseFeedMessages(.feedMessagesNotModified) else {
+        guard case let .notModified(settings) = parseFeedMessages(.feedMessagesNotModified(.init(settings: self.plainSettings))) else {
             XCTFail("expected notModified")
             return
         }
+        XCTAssertEqual(settings, .default)
+    }
+
+    // Layer 237: both answers carry the whole settings, absent fields being the defaults (For you, the archive in,
+    // every channel, no translation, no exclusions).
+    func testFeedSettingsAbsentFieldsAreTheDefaults() {
+        XCTAssertEqual(EngineFeedSettings(apiSettings: self.plainSettings), .default)
+        let emptyLanguage = Api.FeedSettings.feedSettings(.init(flags: 1 << 2, filterIds: [], forYouTranslateToLang: "", forYouDoNotTranslateLangs: nil))
+        XCTAssertNil(EngineFeedSettings(apiSettings: emptyLanguage).forYouTranslateToLanguage, "an empty language is translation off")
+    }
+
+    func testFeedMessagesCarryTheirSettings() {
+        let settings = Api.FeedSettings.feedSettings(.init(flags: (1 << 0) | (1 << 1) | (1 << 2) | (1 << 3), filterIds: [2, 5], forYouTranslateToLang: "en", forYouDoNotTranslateLangs: ["en", "ru"]))
+        let result = Api.feed.FeedMessages.feedMessages(.init(flags: 0, settings: settings, maxPosition: nil, minPosition: nil, readMaxPosition: nil, messages: [], chats: [], users: []))
+        guard case let .page(page) = parseFeedMessages(result) else {
+            XCTFail("expected a page")
+            return
+        }
+        XCTAssertEqual(page.settings, EngineFeedSettings(excludeArchive: true, filterIds: [2, 5], openAdded: true, forYouTranslateToLanguage: "en", forYouDoNotTranslateLanguages: ["en", "ru"]))
     }
 
     func testForYouKeepsItemOrder() {
@@ -149,4 +172,30 @@ final class FeedApiConversionTests: XCTestCase {
         XCTAssertNil(parseInterestCategories(.interestCategoriesNotModified))
     }
 #endif
+
+    // A sources save always says the archive's flag (absent is "include"); the folders only when given, an empty list
+    // clearing them.
+    func testSourcesSettingsFlags() {
+        XCTAssertEqual(feedSourcesSettingsFlags(EngineFeedSourcesSettings(excludeArchive: true, filterIds: nil)), 1 << 0)
+        XCTAssertEqual(feedSourcesSettingsFlags(EngineFeedSourcesSettings(excludeArchive: false, filterIds: [])), 1 << 1)
+        XCTAssertEqual(feedSourcesSettingsFlags(EngineFeedSourcesSettings(excludeArchive: true, filterIds: [3])), (1 << 0) | (1 << 1))
+        XCTAssertEqual(feedSourcesSettingsFlags(EngineFeedSourcesSettings(excludeArchive: false, filterIds: nil)), 0)
+    }
+
+    // `feed.setForYouSettings` turns translation off without bit 0, so a language is always sent while it is on.
+    func testForYouSettingsFlags() {
+        XCTAssertEqual(forYouSettingsFlags(translateToLanguage: nil, doNotTranslateLanguages: nil), 0)
+        XCTAssertEqual(forYouSettingsFlags(translateToLanguage: "en", doNotTranslateLanguages: nil), 1 << 0)
+        XCTAssertEqual(forYouSettingsFlags(translateToLanguage: "en", doNotTranslateLanguages: []), (1 << 0) | (1 << 1))
+        XCTAssertEqual(forYouSettingsFlags(translateToLanguage: "", doNotTranslateLanguages: ["ru"]), 1 << 1, "an empty language is off")
+    }
+
+    // `feed.translatePosts` takes at most 20 posts and 32,000 characters at once.
+    func testTranslationBatchesKeepToTheServersLimits() {
+        let counts = feedTranslationBatches(Array(repeating: 10, count: 45), length: { $0 }).map(\.count)
+        XCTAssertEqual(counts, [20, 20, 5])
+        let byLength = feedTranslationBatches([20000, 15000, 5000, 40000, 1], length: { $0 })
+        XCTAssertEqual(byLength, [[20000], [15000, 5000], [40000], [1]], "a post over the limit goes alone")
+        XCTAssertEqual(feedTranslationBatches([Int](), length: { $0 }).count, 0)
+    }
 }

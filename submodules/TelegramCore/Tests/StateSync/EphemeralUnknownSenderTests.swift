@@ -19,7 +19,7 @@ final class EphemeralUnknownSenderTests: StateSyncTestCase {
         if anchorMsgId != nil {
             flags |= 1 << 11
         }
-        return .ephemeralMessage(.init(flags: flags, id: id, fromId: StateSyncApi.peerUser(fromUserId), peerId: StateSyncApi.peerChannel(channelId), receiverId: StateSyncFixture.accountPeerId.id._internalGetInt64Value(), topMsgId: nil, date: self.baseDate + 2, message: "the post is now unlocked", entities: nil, media: nil, replyMarkup: nil, replyTo: nil, richMessage: nil, chatInstance: nil, anchorMsgId: anchorMsgId))
+        return .ephemeralMessage(.init(flags: flags, id: id, fromId: StateSyncApi.peerUser(fromUserId), peerId: StateSyncApi.peerChannel(channelId), receiverId: StateSyncFixture.accountPeerId.id._internalGetInt64Value(), topMsgId: nil, date: self.baseDate + 2, message: "the post is now unlocked", transcriptionTimestamps: nil, entities: nil, media: nil, replyMarkup: nil, replyTo: nil, richMessage: nil, chatInstance: nil, anchorMsgId: anchorMsgId))
     }
 
     private func pushEphemeralMessage(_ message: Api.EphemeralMessage) {

@@ -160,15 +160,18 @@ private final class RecentSessionSheetContent: CombinedComponent {
     
     let context: AccountContext
     let subject: RecentSessionScreen.Subject
+    let simBindRestricted: Bool
     let cancel: (Bool) -> Void
     
     init(
         context: AccountContext,
         subject: RecentSessionScreen.Subject,
+        simBindRestricted: Bool,
         cancel: @escaping  (Bool) -> Void
     ) {
         self.context = context
         self.subject = subject
+        self.simBindRestricted = simBindRestricted
         self.cancel = cancel
     }
     
@@ -198,7 +201,7 @@ private final class RecentSessionSheetContent: CombinedComponent {
         
         weak var controller: RecentSessionScreen?
         
-        init(context: AccountContext, subject: RecentSessionScreen.Subject) {
+        init(context: AccountContext, subject: RecentSessionScreen.Subject, simBindRestricted: Bool) {
             self.context = context
             self.subject = subject
             
@@ -206,7 +209,9 @@ private final class RecentSessionSheetContent: CombinedComponent {
             
             switch subject {
             case let .session(session):
-                if !session.flags.contains(.passwordPending) && session.apiId != 22 {
+                // A frozen session (SIM binding) cannot change them: account.changeAuthorizationSettings would wait
+                // until the freeze lifts.
+                if !simBindRestricted && !session.flags.contains(.passwordPending) && session.apiId != 22 {
                     self.allowIncomingCalls = session.flags.contains(.acceptsIncomingCalls)
                     
                     if ![2040, 2496].contains(session.apiId) {
@@ -375,7 +380,7 @@ private final class RecentSessionSheetContent: CombinedComponent {
     }
     
     func makeState() -> State {
-        return State(context: self.context, subject: self.subject)
+        return State(context: self.context, subject: self.subject, simBindRestricted: self.simBindRestricted)
     }
     
     static var body: Body {
@@ -512,12 +517,18 @@ private final class RecentSessionSheetContent: CombinedComponent {
             switch component.subject {
             case let .session(session):
                 titleString = session.deviceModel
+                let subtitleString = NSMutableAttributedString()
                 if session.isCurrent {
-                    subtitleText = .plain(NSAttributedString(string: strings.Presence_online, font: Font.regular(15.0), textColor: theme.actionSheet.controlAccentColor))
+                    subtitleString.append(NSAttributedString(string: strings.Presence_online, font: Font.regular(15.0), textColor: theme.actionSheet.controlAccentColor))
                 } else {
                     let timestamp = Int32(CFAbsoluteTimeGetCurrent() + NSTimeIntervalSince1970)
-                    subtitleText = .plain(NSAttributedString(string: stringForRelativeActivityTimestamp(strings: strings, dateTimeFormat: presentationData.dateTimeFormat, relativeTimestamp: session.activityDate, relativeTo: timestamp), font: Font.regular(15.0), textColor: theme.actionSheet.secondaryTextColor))
+                    subtitleString.append(NSAttributedString(string: stringForRelativeActivityTimestamp(strings: strings, dateTimeFormat: presentationData.dateTimeFormat, relativeTimestamp: session.activityDate, relativeTo: timestamp), font: Font.regular(15.0), textColor: theme.actionSheet.secondaryTextColor))
                 }
+                if session.flags.contains(.simBindPrimary) {
+                    // SIM binding (India): the account's main device for SIM checks.
+                    subtitleString.append(NSAttributedString(string: "\n" + strings.SimBinding_SessionMark, font: Font.regular(15.0), textColor: theme.actionSheet.controlAccentColor))
+                }
+                subtitleText = .plain(subtitleString)
                 subtitleHighlightAction = nil
                 subtitleTapAction = nil
                 var appVersion = session.appVersion
@@ -1143,13 +1154,16 @@ private final class RecentSessionSheetComponent: CombinedComponent {
     
     let context: AccountContext
     let subject: RecentSessionScreen.Subject
+    let simBindRestricted: Bool
     
     init(
         context: AccountContext,
-        subject: RecentSessionScreen.Subject
+        subject: RecentSessionScreen.Subject,
+        simBindRestricted: Bool
     ) {
         self.context = context
         self.subject = subject
+        self.simBindRestricted = simBindRestricted
     }
     
     static func ==(lhs: RecentSessionSheetComponent, rhs: RecentSessionSheetComponent) -> Bool {
@@ -1194,6 +1208,7 @@ private final class RecentSessionSheetComponent: CombinedComponent {
                     content: AnyComponent<EnvironmentType>(RecentSessionSheetContent(
                         context: context.component.context,
                         subject: context.component.subject,
+                        simBindRestricted: context.component.simBindRestricted,
                         cancel: { animate in
                             dismiss(animate)
                         }
@@ -1287,9 +1302,12 @@ public class RecentSessionScreen: ViewControllerComponentContainer {
     fileprivate let updateAcceptIncomingCalls: (Bool) -> Void
     fileprivate let remove: (@escaping () -> Void) -> Void
     
+    /// `simBindRestricted`: shown from the SIM-binding block, whose frozen session cannot change a session's settings, so
+    /// the switches are hidden.
     public init(
         context: AccountContext,
         subject: RecentSessionScreen.Subject,
+        simBindRestricted: Bool = false,
         updateAcceptSecretChats: @escaping (Bool) -> Void,
         updateAcceptIncomingCalls: @escaping (Bool) -> Void,
         remove: @escaping (@escaping () -> Void) -> Void
@@ -1304,7 +1322,8 @@ public class RecentSessionScreen: ViewControllerComponentContainer {
             context: context,
             component: RecentSessionSheetComponent(
                 context: context,
-                subject: subject
+                subject: subject,
+                simBindRestricted: simBindRestricted
             ),
             navigationBarAppearance: .none,
             statusBarStyle: .ignore,

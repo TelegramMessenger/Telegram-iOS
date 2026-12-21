@@ -16,7 +16,7 @@ import ChatInputTextNode
 ///       engine: "Fi" | [m] "rst pa" | [i] "ra" | …   (italic gone from the monospace run)
 ///     legacy, same steps (its own format commands, then Format ▸ Quote on paragraph 2): [i,m] kept
 ///
-/// **How it was seen.** K1, 2026-09-23, fifth roam, during the format/undo stress pass: a Quote on
+/// **How it was seen.** Simulator A, 2026-09-23, fifth roam, during the format/undo stress pass: a Quote on
 /// the second paragraph turned `[b,i,m]` into `[b,m]` in the first. Then reduced: Format ▸ Quote on
 /// paragraph 2 ×2, typing "X" at the end of paragraph 2 ×1 and of paragraph 1 ×1, Return ×1 — all
 /// drop the italic; Format ▸ Bold on paragraph 2 does not. Edits sent to the engine text view through

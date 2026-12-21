@@ -146,7 +146,8 @@ InstanceV2ReferenceImpl".
   - A new AV1 source file joins both BUILD lists and that `exclude:` list.
 - **Group calls** (tgcalls `CLAUDE.md`, "AV1 in group calls"): both group engines build their decoder factory with
   `makeVideoDecoderFactoryWithAv1()` under the define. The in-app screen share sends AV1 on both of its layers
-  (Every, the default), on its top layer, or as one AV1 layer; two layers go through tgcalls'
+  (Every, the descriptor's default), on its top layer beside an H264 one (Top, what the app asks for:
+  `av1ScreencastLayers:` on `GroupCallThreadLocalContext`), or as one AV1 layer; two layers go through tgcalls'
   `CustomSimulcastEncoderAdapter`, which
   `tgcalls_core` lists explicitly (the glob excludes `platform/darwin/**`; the adapter is plain C++) so the CLI runs the
   same adapter and stream hook as iOS.
@@ -160,14 +161,17 @@ InstanceV2ReferenceImpl".
 ## The call screen's video debug controls
 
 Debug Settings ▸ "Call video debug controls" (`ExperimentalUISettings.callVideoDebugControls`) puts a panel on the 1:1
-call screen (`CallVideoDebugOverlayView`, laid out by `CallControllerNodeV2`): the camera sender's codec and bitrate
-overrides and the engine's latest `video stats` line, polled every second. A tap opens action sheets that set the codec
-(auto, AV1, H265, H264, VP9, VP8) or the bitrate cap (default 1200, 150–5000 kbps) through
+call screen (`CallVideoDebugOverlayView`, laid out by `CallControllerNodeV2`): the camera sender's codec, bitrate and
+resolution overrides and the engine's latest `video stats` line, polled every second. A tap opens action sheets that
+set the codec (auto, AV1, H265, H264, VP9, VP8), the bitrate cap (default 1200, 150–5000 kbps) or the resolution limit
+(the camera's own, 1080p to 180p: scaled down to fit in 1280×720 for 720p, either orientation, never up) through
 `PresentationCallImpl.setVideoSendOverrides` → `OngoingCallContext.setVideoSendOverrides` (kept and replayed when the
 native context is created, as the AV1 power value is) → `Instance::setVideoSendCodecOverride` /
-`setVideoSendMaxBitrateKbps`. They act on this phone's camera only, at once and without a renegotiation, and only on
-call versions 10.0.0 and 11.0.0; the engine side is in `tgcalls/CLAUDE.md`, "AV1 in InstanceV2ReferenceImpl". The
-setting is read when the call screen is created, and works in release builds.
+`setVideoSendMaxBitrateKbps` / `setVideoSendMaxResolution`. They act on this phone's camera only, at once and without
+a renegotiation, and only on call versions 10.0.0 and 11.0.0; the engine side is in `tgcalls/CLAUDE.md`, "AV1 in
+InstanceV2ReferenceImpl". The resolution limit is how the receiving phone's upscaler is tried at 360p or 540p from a
+camera that sends 720p (`submodules/TelegramCallsUI/CLAUDE.md`, "Call video sharpening and upscaling"). The setting is
+read when the call screen is created, and works in release builds.
 
 ## SCTP Signaling
 
@@ -955,6 +959,103 @@ corrupt frames rather than refusing. Judge by the level *value* — a real 440 H
 steady ~0.126–0.133, garbage swings 0.157–1.000 — and by the wrong-key negative control, which
 must drive the run to 0/2.
 
+### Per-participant volume (fixed 2026-12-09)
+
+`setVolume(ssrc, volume)` (the app's per-participant volume slider, `Double(volume) / 10000`, about 0–2) did nothing
+on this engine until 2026-12-09: every participant played at full volume whatever the user set. It now keeps the
+value per SSRC (`_volumeBySsrc`, de-duplicated as CustomImpl's) and applies it through the SSRC's receiver:
+`AudioTrackInterface::GetSource()->SetVolume`, which `AudioRtpReceiver` caches and hands to its receive stream as
+output gain, also when the stream is created later from the answer's SSRC (`cached_volume_`). The app sets volumes
+from the participant list, usually before this engine has discovered the SSRC from its packets, so a stored volume is
+applied in `renegotiate()` right after the SSRC's recvonly transceiver is added, before the SDP cycle that gives it a
+stream; the SSRC plays nothing before that, so no audio is ever played at the wrong volume. It runs on the media
+thread, the PeerConnection's signaling thread, where the source and its receiver live. WebRTC applies the gain after
+the raw sink, so `GRAudioLevelSink`'s levels and the captions' audio are as received (as in CustomImpl). CLI:
+`--peer-volume` (tgcalls `CLAUDE.md`), whose playout check read ratio 1.00 for every volume before the fix. The volume
+survives later renegotiations: `--participants 0 --reference-participants 2 --video --video-rerequest --peer-volume
+1:0.5 --duration 8` sets it before discovery, renegotiates about a dozen times (video requests, five drop/re-request
+rounds) and still reads 0.50 after them.
+
+### A video channel's minimum playout delay (2026-12-09)
+
+`VideoChannelDescription::minPlayoutDelayMs` (0 by default) is the least time a requested channel's frames wait
+between arriving and being shown: WebRTC's base minimum playout delay, under which its jitter buffer's target never
+drops (`VCMTiming::TargetDelay`), clamped by WebRTC to 0–10 s. The app asks 300 for a screen share's channel with its
+debug smooth screen share (telegram-ios `submodules/TelegramCallsUI/CLAUDE.md`); cameras keep 0. Both group engines
+apply it when a channel is added and whenever a later request changes it, and only then (0 on a new channel does
+nothing), so a call without the setting runs exactly as before:
+
+- **Custom**: `IncomingVideoChannel::setMinPlayoutDelayMs`, `SetBaseMinimumPlayoutDelayMs` on the receive stream of the
+  channel's main SSRC (every layer arrives on it: the SFU rewrites them), on the worker thread. M159 creates a receive
+  stream once and reconfigures codecs on it in place, so the value holds for the channel's life. Logs
+  `IncomingVideoChannel: minimum playout delay N ms for endpoint E` (`, not applied (no receive stream)` should never
+  follow).
+- **Reference**: `applyVideoMinPlayoutDelay`, `RtpReceiverInterface::SetJitterBufferMinimumDelay` on the endpoint's
+  recvonly receiver right after `AddTransceiver`, before the SDP cycle: `VideoRtpReceiver` keeps the value and applies
+  it to the stream the answer's SSRCs give it (`SetupMediaChannel`); the proxy marshals the call to its thread. Logs
+  `GroupRef: minimum playout delay N ms for endpoint E`.
+
+Neither engine ties a participant's video to its audio for lip sync (each receive stream has its own stream id, or
+none), so the delay holds back that video alone: no audio and no other video waits with it. A dropped and re-requested
+endpoint gets a new channel, and the delay with it. CLI: `--video-min-playout-delay` (tgcalls `CLAUDE.md`); a share at
+300 reads 271–301 ms from capture to sink on the host (5–47 without), cameras 3–55.
+
+### Each incoming video's frame timing (2026-12-11)
+
+Both engines' per-endpoint sinks (`GRVideoSinkProxy`, `VideoSinkImpl`) log every 5 s where a hitch in that video comes
+from: `GroupRef: video timing for <endpoint>: …` / `VideoSinkImpl: video timing for <endpoint>: …`, the frames' RTP
+intervals as multiples of their median (gaps: the sender's skips, a still screen, and the frames WebRTC's render queue
+drops as `Frame scheduled out of order`, since the sink sits after it), their spread (the sender's stamp jitter) and
+the arrival offset jitter (WebRTC's delivery). `group/VideoFrameTimingStats.h`, header-only because the custom engine is built from explicit
+source lists on other platforms; host test `:video_frame_timing_stats_test`. The app's counterpart at the drawn frame
+and how to read the two: telegram-ios `submodules/TelegramCallsUI/CLAUDE.md`, "Where a share's hitches come from". In
+the CLI's group mode the lines go to stdout (it has no `--log-file` there).
+
+### Steady video timing (2026-12-11)
+
+`GroupInstanceDescriptor::videoJitterTiming` (`GroupVideoJitterTiming`, `WebRtc` by default) replaces WebRTC's frame
+timing model for every incoming video of a `GroupInstanceReferenceImpl` call, through
+`PeerConnectionFactoryDependencies::video_jitter_timing_factory`: M159's `Call` asks it for one model per video
+receive stream (`MaybeCreateVideoJitterTiming`; without a factory it makes `DefaultVideoJitterTiming`). The factory
+cannot tell a share from a camera (`Create(env)` is given neither the stream nor its playout delay), so the switch
+covers cameras too. Only builds that define `TGCALLS_ENABLE_STEADY_VIDEO_TIMING` have it (the Bazel targets, on M159's
+factory); the custom engine logs that it does nothing there.
+
+- **Why.** WebRTC maps a frame's RTP timestamp to local time by extrapolating arrivals (`TimestampExtrapolator`), and
+  a frame's render time is that plus the delay. A lasting change in delay (a queue, a stall, a receiver starved of
+  CPU) moves the mapping and every render time with it: forward is a hold, and backward makes a frame's render time
+  earlier than the last one's, which `VideoRenderFrames` drops (`Frame scheduled out of order`, never reset). A minimum
+  playout delay cannot absorb it, being added after the mapping, and neither can the extrapolator's field trials
+  (`WebRTC-TimestampExtrapolatorConfig`, the test's control).
+- **The steady model** (`group/SteadyVideoJitterTiming.h`, header-only for the custom engine's source lists): the
+  mapping follows the fastest arrival path (the least arrival minus media time over the last 3 s of arrivals) and holds
+  still while frames arrive within its slack (300 − 40 ms). A frame later than that raises it at once, by at most
+  250 ms a second and to at most 250 ms above the fastest path; it ramps down at 5% of media time (50% in the first
+  second) when the path gets faster. The mapping therefore never moves a render time backward, and frames delayed
+  past 300 + 250 ms are skipped as WebRTC skips late frames (fast-forwarded, silently; too old). The 250 ms is counted
+  from the fastest path at the time of the raise: when a faster frame comes later, the mapping sits above the new path
+  and comes down at 5%, so after a spike it can stay 400–850 ms above it for several seconds (seen in both modes'
+  reports at load ~1000). It re-anchors on a jump of more than 5 s, unwraps RTP, ignores retransmitted frames and
+  leaves the jitter delay to WebRTC, whose own delay term can still step back a few ms (a late frame resets
+  `current_delay` to a lower target: 3 drops of 1–5 ms in a run). Calls into it come on the receive stream's worker
+  sequence only (`VCMTiming`'s `RTC_DCHECK_RUN_ON`), so it holds no lock. It assumes the app's 300 ms minimum playout
+  delay (`Config::minPlayoutDelayMs`).
+- **Measure** keeps WebRTC's model (the wrapper returns its mapping) and runs the steady one beside it. Both modes log
+  every incoming video every 5 s: `SteadyVideoTiming #N (steady|measuring, 300 ms): 5.0 s, 299 frames; excess over the
+  fastest path p50 …, p95 …, max …, N beyond the buffer; steady mapping N jumps (… ms), … ms above the fastest path, N
+  re-anchors; WebRTC's mapping moved … ms`. "Beyond the buffer" counts frames later than the slack; "WebRTC's mapping
+  moved" is how far WebRTC's mapping wandered in the window, which becomes holds and out-of-order drops. The engine
+  logs its mode once: `GroupRef: video timing steady|WebRTC's, measured for every incoming video …`.
+- **Tests**: host `:steady_video_jitter_timing_test` replays arrival patterns (clean, stalls of 80–2000 ms, queues of
+  150–600 ms, steps, clock drift of ±300 ppm, RTP wrap and jumps, a still screen then motion) through both models
+  against a copy of WebRTC's release rules (fast-forward, too old, out of order). WebRTC's model drops up to 155 frames
+  with up to 750 ms of render offset spread. The steady model drops none up to 500 ms of delay, keeps the latency
+  within 300 + 250 ms after stalls (637 ms for a 600 ms queue built over 3 s: the fastest path of those 3 s rises
+  with it), and its mapping never schedules out of order. CLI: `--video-jitter-timing` (tgcalls `CLAUDE.md`, with the
+  2026-12-11 runs on a host at load ~1000). There, run side by side, the steady model delivered as many share frames
+  as WebRTC's timing with fewer gaps and no render-queue drops, but frames arrived 300–980 ms beyond the fastest path,
+  more than the buffer holds: the smoothness verdict needs a receiver that is not starved (a phone).
+
 ### Outgoing Video: SDP Munging for Simulcast
 
 PeerConnection's API doesn't support SSRC-based simulcast directly (only RID-based, which doesn't put SSRCs in the SDP). The workaround:
@@ -1004,6 +1105,14 @@ The iOS in-app capture's share connection runs on this engine when the call's ma
   `GroupRef: in-app screen capture, periodic bandwidth probing on …`. Why, and what it costs:
   `submodules/TelegramCallsUI/CLAUDE.md`, "Periodic bandwidth probes"; pinned against WebRTC's `ProbeController` by
   `//submodules/TgVoipWebrtc:screencast_probing_test` (a misspelled trial is otherwise ignored silently).
+- **Pacing**: the same field trials answer `WebRTC-Video-Pacing` with `factor:2.5,max_delay:150ms`, which
+  `VideoSendStreamImpl` reads through `PacingConfig` (M159's default is 1.1 times with a 2 s queue limit; the share is
+  `kRealtimeVideo`, so the screenshare ALR settings, 1.0 times and 2875 ms, do not apply). Why:
+  `submodules/TelegramCallsUI/CLAUDE.md`, "Pacing"; pinned by `group_reference_field_trials_test`.
+- **Congestion window**: they answer `WebRTC-CongestionWindow` with `QueueSize:350,MinBitrate:30000,DropFrame:false`,
+  which goog_cc reads through `RateControlSettings`: an over-full window lowers the target bitrate instead of
+  dropping frames (M159's default, `DropFrame:true`). Why: `submodules/TelegramCallsUI/CLAUDE.md`, "Congestion
+  window"; pinned by `group_reference_field_trials_test`.
 
 ### Receiver video constraints must be CustomImpl's, byte for byte in shape (2026-09-22)
 
@@ -1134,6 +1243,58 @@ the device. A wrapper around a child must leave the child's transport list on `R
 before it is destroyed (webrtc's `ADMWrapper` never unregisters itself, and the shared device keeps pulling);
 `BroadcastAudioChildModule` (`Sources/BroadcastAudioChildModule.h`) does. The core and its rules:
 `BroadcastAudio/CLAUDE.md`.
+
+## Live captions: the audio tap
+
+Group calls' live captions (telegram-ios `docs/superpowers/specs/2026-12-07-group-call-captions-tinyasr-design.md`; the
+engine and the app: the guides of `ChatInputDictationEngine` and `TelegramCallsUI`) read every speaker's audio from
+`tgcalls_captions::CaptionAudioTap` (`CallCaptions/CaptionAudioTap.{h,cpp}`, compiled into the app and the host library
+`:caption_audio_tap`; tgcalls never includes it). Its rules, because it runs on WebRTC's real-time threads:
+
+- **Off, one atomic load** per frame. Enabling it (the app, when a captions session starts) allocates a ring of the
+  latest 8 s of 16 kHz mono floats for each of 16 slots, slot 0 kept for key 0. Disabling frees them and forgets every
+  key.
+- **Only sound takes a ring** (the review of 2026-12-08, C1). The reference engine never removes a receiver, and
+  WebRTC calls its sink every 10 ms even for muted (zero) frames, so every SSRC heard in the call writes for the rest
+  of it; when any frame took a ring, a call that had seen 16 speakers recycled the rings round-robin and nobody's
+  audio stayed long enough to caption. Now a frame whose loudest sample is under `kAudiblePeak` (64, about −54 dBFS)
+  takes no ring; a key that has one writes its silence too (the captions hear their speakers' pauses). A ring is taken
+  back only from a key silent for `kReclaimMilliseconds` (8 s, by then its session has closed), the quietest first;
+  with none free, a new speaker's frames are dropped and counted (`framesDroppedForWantOfARing`).
+- **`write` never blocks, allocates or logs**: it only tries the lock and drops the frame when it is taken
+  (`droppedFrames`, with frames that carry no rate). Frames are mixed to mono. A multiple of 16 kHz is box-filtered by
+  its factor (48 kHz: means of 3), the partial sum kept across writes; any other rate (a Bluetooth headset's 24 or
+  8 kHz microphone, 44.1 kHz) is interpolated linearly, through a one-pole low-pass near 7 kHz when it is higher
+  (until 2026-12-08 those frames were dropped, so the user's own speech on such a headset was never captioned).
+- **`statistics()`**: the rings claimed and both drop counts, which the captions log every 10 s and at their stop
+  (`captionAudioStatistics`).
+- **`drain`** (the captions worker, every 60 ms) copies each key's samples since the last drain out under the lock and
+  hands them over after releasing it, so a slow consumer never holds up an audio thread.
+- **Key 0 is the user's microphone**, skipped while muted (`setMicrophoneMuted`, from the context's `setIsMuted`: the
+  shared device keeps recording while muted). Skipped frames are not counted as dropped.
+
+Where frames come from (`GroupCallThreadLocalContext`, `Sources/OngoingCallThreadLocalContext.mm`):
+
+- **Remote speakers, both engines**: the context sets `GroupInstanceDescriptor::onAudioFrame` (16-bit frames only;
+  never for a screen share context, which has no tap). The custom engine already handed it every incoming audio
+  channel's frames. The reference engine's per-receiver `GRAudioLevelSink` (tgcalls `group/GroupReferenceAudioSink.h`)
+  now knows its SSRC from `wireRemoteAudioLevelSinks()` and passes each frame to `onAudioFrame` before measuring its
+  level, on the playout thread; the level is unchanged. `SetRawAudioSink` is still set once per receiver.
+- **The microphone**: the shared audio device's `WrappedAudioDeviceModuleIOS::RecordedDataIsAvailable`, the raw
+  capture before any engine (`writeCaptionMicrophone`, under a mutex of the device's own that it only tries). The
+  group context sets its tap there when it is made (`setCaptionAudioTap`; a later group context's replaces it) and
+  clears it at dealloc only if it is still its own (`clearCaptionAudioTap`). Without the shared device
+  (`ios_killswitch_group_shared_audio`) the user's own speech is not captioned.
+- **API**: `setCaptionAudioEnabled:`, `takeCaptionAudio` (SSRC → `NSData` of floats) and `captionAudioStatistics`;
+  Swift `OngoingGroupCallContext.setCaptionAudioEnabled(_:)` / `takeCaptionAudio() -> [UInt32: [Float]]` /
+  `captionAudioStatistics()` (`submodules/TelegramVoip/Sources/GroupCallContext.swift`, under `#if os(iOS)`:
+  Telegram-Mac builds that file with its own context, which has a caption sink instead).
+- **Tests** (host, no iOS): `//submodules/TgVoipWebrtc:caption_audio_tap_test` (the rates, any rate's pitch, the 8 s
+  bound, drain order, a muted key 0, nothing written while off, silent receivers leaving the rings to speakers, a ring
+  taken back after 8 s of silence, a writer that never waits for a held lock or a blocked consumer) and
+  `:group_reference_audio_sink_test` (frames reach `onAudioFrame` with their SSRC, the level unchanged, frames that
+  are not 16-bit not forwarded). The tgcalls change is commit `e9aecc1` on its local branch
+  `tinyasr-call-captions-tap`.
 
 ## Field trials: the process-wide string, and who reads it
 

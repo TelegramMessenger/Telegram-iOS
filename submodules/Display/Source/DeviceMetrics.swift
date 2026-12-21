@@ -70,10 +70,12 @@ public enum DeviceMetrics: CaseIterable, Equatable {
 
     /// The app's window moves between displays whose sensor housings and system bars differ (iPhone
     /// Duo: the outer and the inner display), so no per-model table can describe its insets and they
-    /// are taken from the system instead. Keyed on the model identifier rather than on the resolved
-    /// profile, because the profile is matched by screen size and depends on which display was
-    /// active at launch.
-    static let hasMultipleDisplays: Bool = DeviceMetrics.currentModelIdentifier == "iPhone19,4"
+    /// are taken from the system instead. Keyed on the model identifier, because a profile matched by
+    /// screen size (`init(screenSize:…)`) depends on which display was active at launch; the window's
+    /// profile (`init(windowScreenSize:…)`) is keyed on it too.
+    static let hasMultipleDisplays: Bool = DeviceMetrics.currentModelIdentifier == DeviceMetrics.iPhoneDuoModelIdentifier
+
+    private static let iPhoneDuoModelIdentifier = "iPhone19,4"
 
     public static var allCases: [DeviceMetrics] {
         return [
@@ -114,6 +116,23 @@ public enum DeviceMetrics: CaseIterable, Equatable {
     
     public init(screenSize: CGSize, scale: CGFloat, statusBarHeight: CGFloat, onScreenNavigationHeight: CGFloat?) {
         self.init(screenSize: screenSize, scale: scale, statusBarHeight: statusBarHeight, onScreenNavigationHeight: onScreenNavigationHeight, modelIdentifier: DeviceMetrics.currentModelIdentifier)
+    }
+
+    /// The profile of the device the app's window is on, `windowScreenSize` being `UIScreen.main`'s: as
+    /// `init(screenSize:…)`, but iPhone Duo is recognized by its model alone, on either of its screens. Its profile is
+    /// matched by the cover screen's size. On the simulator `UIScreen.main` stays the cover screen; on a device
+    /// launched unfolded it is inferred (c/68104's photos, not measured) to be the inner screen, where a size match
+    /// finds no Duo profile and every `case .iPhoneDuo = layout.deviceMetrics` rule falls back to a generic phone's.
+    public init(windowScreenSize: CGSize, scale: CGFloat, statusBarHeight: CGFloat, onScreenNavigationHeight: CGFloat?) {
+        self.init(windowScreenSize: windowScreenSize, scale: scale, statusBarHeight: statusBarHeight, onScreenNavigationHeight: onScreenNavigationHeight, modelIdentifier: DeviceMetrics.currentModelIdentifier)
+    }
+
+    init(windowScreenSize: CGSize, scale: CGFloat, statusBarHeight: CGFloat, onScreenNavigationHeight: CGFloat?, modelIdentifier: String?) {
+        if modelIdentifier == DeviceMetrics.iPhoneDuoModelIdentifier {
+            self = .iPhoneDuo
+            return
+        }
+        self.init(screenSize: windowScreenSize, scale: scale, statusBarHeight: statusBarHeight, onScreenNavigationHeight: onScreenNavigationHeight, modelIdentifier: modelIdentifier)
     }
 
     init(screenSize: CGSize, scale: CGFloat, statusBarHeight: CGFloat, onScreenNavigationHeight: CGFloat?, modelIdentifier: String?) {

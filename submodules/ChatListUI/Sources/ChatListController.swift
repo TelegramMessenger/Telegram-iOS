@@ -1516,70 +1516,14 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
             guard let self else {
                 return
             }
-            if let rootController = self.navigationController as? TelegramRootControllerInterface {
-                rootController.openPhotoSetup(completedWithUploadingImage: { [weak self] image, uploadStatus in
-                    guard let self else {
-                        return nil
-                    }
-                    
-                    let toastScreen = AvatarUploadToastScreen(
-                        context: self.context,
-                        image: image,
-                        uploadStatus: uploadStatus,
-                        arrowTarget: { [weak self] in
-                            guard let self else {
-                                return nil
-                            }
-                            guard let tabController = self.parent as? TabBarController else {
-                                return nil
-                            }
-                            guard let settingsController = tabController.controllers.first(where: { $0 is PeerInfoScreen }) as? PeerInfoScreen else {
-                                return nil
-                            }
-                            guard let tabFrame = tabController.frameForControllerTab(controller: settingsController) else {
-                                return nil
-                            }
-                            return (tabController.view, tabFrame)
-                        },
-                        viewUploadedAvatar: { [weak self] in
-                            guard let self else {
-                                return
-                            }
-                            if let rootController = self.navigationController as? TelegramRootControllerInterface {
-                                rootController.openAvatars()
-                            }
-                        }
-                    )
-                    
-                    if let navigationController = self.navigationController as? NavigationController {
-                        var viewControllers = navigationController.viewControllers
-                        if let index = viewControllers.firstIndex(where: { $0 is TabBarController }) {
-                            viewControllers.insert(toastScreen, at: index + 1)
-                        } else {
-                            viewControllers.append(toastScreen)
-                        }
-                        navigationController.setViewControllers(viewControllers, animated: true)
-                    } else {
-                        self.push(toastScreen)
-                    }
-                    
-                    return toastScreen.targetAvatarView
-                })
-            }
+            chatListOpenPhotoSetup(context: self.context, controller: self)
         }
-        
         
         self.chatListDisplayNode.mainContainerNode.openPremiumManagement = { [weak self] in
             guard let self else {
                 return
             }
-            let context = self.context
-            let premiumConfiguration = PremiumConfiguration.with(appConfiguration: context.currentAppConfiguration.with { $0 })
-            let url = premiumConfiguration.subscriptionManagementUrl
-            guard !url.isEmpty else {
-                return
-            }
-            context.sharedContext.openExternalUrl(context: context, urlContext: .generic, url: url, forceExternal: !url.hasPrefix("tg://") && !url.contains("?start="), presentationData: context.sharedContext.currentPresentationData.with({$0}), navigationController: self.navigationController as? NavigationController, dismissInput: {})
+            chatListOpenPremiumManagement(context: self.context, controller: self)
         }
         
         self.chatListDisplayNode.requestOpenMessageFromSearch = { [weak self] peer, threadId, messageId, deactivateOnAction in
@@ -2565,11 +2509,20 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
                     return
                 }
 
+                // At sign-up the SIM sheet goes first (SIM binding, India): its entry is cleared once the sheet closes or
+                // will not show.
+                let engine = self.context.engine
+                let accountPeerId = self.context.account.peerId
                 let _ = (
-                    self.context.engine.data.get(
-                        TelegramEngine.EngineData.Item.Peer.Peer(id: self.context.account.peerId),
-                        TelegramEngine.EngineData.Item.Notices.Notice(key: ApplicationSpecificNotice.forcedPasswordSetupKey())
-                    )
+                    (engine.data.subscribe(TelegramEngine.EngineData.Item.Notices.Notice(key: ApplicationSpecificNotice.simBindingSignUpKey()))
+                    |> filter { $0 == nil }
+                    |> take(1)
+                    |> mapToSignal { _ in
+                        return engine.data.get(
+                            TelegramEngine.EngineData.Item.Peer.Peer(id: accountPeerId),
+                            TelegramEngine.EngineData.Item.Notices.Notice(key: ApplicationSpecificNotice.forcedPasswordSetupKey())
+                        )
+                    })
                     |> map { peer, entry -> (phoneNumber: String?, nortice: Int32?) in
                         var phoneNumber: String?
                         if case let .user(user) = peer {
@@ -3639,6 +3592,10 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
             completion()
         }
         return true
+    }
+    
+    public func clearRowHighlight() {
+        self.chatListDisplayNode.clearHighlightAnimated(true)
     }
     
     public func resetForumStackIfOpen() {
@@ -6300,14 +6257,15 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
             }
         }
         
-        self.forEachController({ controller in
+        let undoHost = chatListRemovalUndoHost(chatListController: self, context: self.context)
+        undoHost.forEachController({ controller in
             if let controller = controller as? UndoOverlayController {
                 controller.dismissWithCommitActionAndReplacementAnimation()
             }
             return true
         })
         
-        self.present(UndoOverlayController(presentationData: self.context.sharedContext.currentPresentationData.with { $0 }, content: .removedChat(context: self.context, title: NSAttributedString(string: statusText), text: nil), elevatedLayout: false, animateInAsReplacement: true, action: { [weak self] value in
+        undoHost.present(UndoOverlayController(presentationData: self.context.sharedContext.currentPresentationData.with { $0 }, content: .removedChat(context: self.context, title: NSAttributedString(string: statusText), text: nil), elevatedLayout: false, animateInAsReplacement: true, action: { [weak self] value in
             guard let strongSelf = self else {
                 return false
             }
@@ -6428,50 +6386,11 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
     }
     
     func openBirthdaySetup() {
-        let context = self.context
-        let _ = context.engine.notices.dismissServerProvidedSuggestion(suggestion: ServerProvidedSuggestion.setupBirthday.id).startStandalone()
-                
-        let settingsPromise: Promise<AccountPrivacySettings?>
-        if let rootController = self.context.sharedContext.mainWindow?.viewController as? TelegramRootControllerInterface, let current = rootController.getPrivacySettings() {
-            settingsPromise = current
-        } else {
-            settingsPromise = Promise()
-            settingsPromise.set(.single(nil) |> then(context.engine.privacy.requestAccountPrivacySettings() |> map(Optional.init)))
-        }
-        
-        let controller = context.sharedContext.makeBirthdayPickerScreen(
-            context: context,
-            settings: settingsPromise,
-            openSettings: { [weak self] in
-                guard let self else {
-                    return
-                }
-                self.context.sharedContext.makeBirthdayPrivacyController(context: self.context, settings: settingsPromise, openedFromBirthdayScreen: true, present: { [weak self] c in
-                    self?.push(c)
-                })
-            },
-            completion: { [weak self] value in
-                guard let self else {
-                    return
-                }
-                
-                let _ = context.engine.accountData.updateBirthday(birthday: value).startStandalone()
-                
-                let presentationData = self.context.sharedContext.currentPresentationData.with { $0 }
-                self.present(UndoOverlayController(presentationData: presentationData, content: .actionSucceeded(title: nil, text: self.presentationData.strings.Birthday_Added, cancel: nil, destructive: false), elevatedLayout: false, action: { _ in
-                    return true
-                }), in: .current)
-            }
-        )
-        self.push(controller)
+        chatListOpenBirthdaySetup(context: self.context, controller: self)
     }
     
     func openStarsTopup(amount: Int64?) {
-        guard let starsContext = self.context.starsContext else {
-            return
-        }
-        let controller = self.context.sharedContext.makeStarsPurchaseScreen(context: self.context, starsContext: starsContext, options: [], purpose: amount.flatMap({ .topUp(requiredStars: $0, purpose: "subs") }) ?? .generic, targetPeerId: nil, customTheme: nil, completion: { _ in })
-        self.push(controller)
+        chatListOpenStarsTopup(context: self.context, controller: self, amount: amount)
     }
     
     func openAdInfo(node: ASDisplayNode, adPeer: AdPeer) {
@@ -8125,21 +8044,90 @@ public struct ChatListNavigationTarget {
     public let popToController: ViewController?
 }
 
-public func resolveChatListNavigationTarget(navigationController: NavigationController, excluding excludedController: ViewController? = nil) -> ChatListNavigationTarget? {
-    for case let controller as ViewController in navigationController.viewControllers.reversed() {
+/// Where `resolveChatListNavigationTarget` finds its chat list: in the stack, popped back to, or among the root tab bar's
+/// tabs, the stack then popping to its root.
+enum ChatListNavigationTargetSource: Equatable {
+    case stack(index: Int)
+    case tab(index: Int)
+}
+
+/// The nearest chat list in the stack above the root (a folder, the Archive), else the root tab bar's chat list: the
+/// selected tab if it is one, otherwise the chat list's tab, which another selected tab leaves out of sight. A channel
+/// opened from News is left from its info with News selected, and found no chat list to hand the removal to (#357).
+func chatListNavigationTargetSource<Controller: AnyObject>(stack: [Controller], excluding excludedController: Controller?, tabs: [Controller], currentTab: Controller?, isChatList: (Controller) -> Bool) -> ChatListNavigationTargetSource? {
+    for index in stack.indices.reversed() {
+        let controller = stack[index]
         if let excludedController, controller === excludedController {
             continue
         }
-        if let chatListController = controller as? ChatListController, !chatListController.previewing {
-            return ChatListNavigationTarget(chatListController: chatListController, popToController: controller)
+        if isChatList(controller) {
+            return .stack(index: index)
         }
     }
-    
-    if let controller = navigationController.viewControllers.first as? TabBarController, let chatListController = controller.currentController as? ChatListController {
-        return ChatListNavigationTarget(chatListController: chatListController, popToController: nil)
+
+    if let currentTab, isChatList(currentTab), let index = tabs.firstIndex(where: { $0 === currentTab }) {
+        return .tab(index: index)
     }
-    
+    if let index = tabs.firstIndex(where: isChatList) {
+        return .tab(index: index)
+    }
+
     return nil
+}
+
+public func resolveChatListNavigationTarget(navigationController: NavigationController, excluding excludedController: ViewController? = nil) -> ChatListNavigationTarget? {
+    let stack = navigationController.viewControllers.compactMap { $0 as? ViewController }
+    let tabBarController = navigationController.viewControllers.first as? TabBarController
+    let tabs = tabBarController?.controllers ?? []
+    let source = chatListNavigationTargetSource(stack: stack, excluding: excludedController, tabs: tabs, currentTab: tabBarController?.currentController, isChatList: { controller in
+        if let chatListController = controller as? ChatListController {
+            return !chatListController.previewing
+        }
+        return false
+    })
+
+    switch source {
+    case let .stack(index):
+        if let chatListController = stack[index] as? ChatListController {
+            return ChatListNavigationTarget(chatListController: chatListController, popToController: chatListController)
+        }
+    case let .tab(index):
+        if let chatListController = tabs[index] as? ChatListController {
+            return ChatListNavigationTarget(chatListController: chatListController, popToController: nil)
+        }
+    case .none:
+        break
+    }
+    return nil
+}
+
+/// The controller a chat list shows its removal's undo on: its own, unless it is a tab of the root tab bar while another
+/// tab is selected (a channel left from its info opened from News), where its undo would show on no screen and the
+/// removal would commit unseen; the selected tab shows it then (#357).
+func chatListRemovalUndoHost<Controller: AnyObject>(chatList: Controller, tabs: [Controller], currentTab: Controller?) -> Controller {
+    if let currentTab, currentTab !== chatList, tabs.contains(where: { $0 === chatList }) {
+        return currentTab
+    }
+    return chatList
+}
+
+public extension ChatListController {
+    /// The navigation controller a removal's own flows (an owner's leave confirmation, the ownership transfer) show on:
+    /// the list's own, or the root's while the list is a tab another tab has replaced, which leaves it no parent and so no
+    /// navigation controller (a channel left from its info opened from News, #357).
+    var removalNavigationController: NavigationController? {
+        if let navigationController = self.navigationController as? NavigationController {
+            return navigationController
+        }
+        return self.context.sharedContext.mainWindow?.viewController as? NavigationController
+    }
+}
+
+public func chatListRemovalUndoHost(chatListController: ViewController, context: AccountContext) -> ViewController {
+    guard let tabBarController = (context.sharedContext.mainWindow?.viewController as? NavigationController)?.viewControllers.first as? TabBarController else {
+        return chatListController
+    }
+    return chatListRemovalUndoHost(chatList: chatListController, tabs: tabBarController.controllers, currentTab: tabBarController.currentController)
 }
 
 /// The chat side list header's avatar button.

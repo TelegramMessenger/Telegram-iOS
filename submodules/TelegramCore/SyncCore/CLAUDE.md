@@ -17,10 +17,19 @@ queue and puts it across the bindings at `H := Handle` (`SyncCore/Account/Host.l
 | `SyncCore/*.lean` | the core's modules (`SyncCore.Sequence`, the span rule; `.Core`, the `Handle` to a Swift object; `.Smoke`, the budget probe's strings canary; `.Types`, the account domain's vocabulary: typed ids, states, records, update groups) | yes |
 | `SyncCore/Account/` | the account machine: `Boundary` (requests, answers, write plans, inputs, effects), `Sequencing` (a pushed batch's sequencing), `Step` (the queue and `State.step`), `Host` (`initial` and `step` at `H := Handle`, what the bindings export) | yes |
 | `SyncCore/Channels/`, `SyncCore/Sync.lean` | the channel machine (M3): `Boundary` (per-channel requests, answers, guarded plans, inputs, effects), `Step` (per channel: one request or commit at a time, held pushes, polls, resets, view polls, exclusion); `Host` (`channelInitial`, `channelStep`, the bindings' entry; the Swift host holds this machine beside the account's and routes as `Sync` does); `Sync` routes inputs to the account or the channel machine and tags effects (the proofs' combined step) | yes |
-| `SyncCore/Tests/` | `#guard` tests of the linked modules (`SequencingTests`, `AccountTests`, `ChannelTests`, `ChatListTests`, `HistoryTests`, `TopicListTests`, `ReadStateTests`, `OutboxTests`, `PriorityTests`, `RefsTests`, `CountersTests`), built by `SyncCoreLeanTests` | no |
+| `SyncCore/Tests/` | `#guard` tests of the linked modules (`SequencingTests`, `AccountTests`, `ChannelTests`, `ChatListTests`, `HistoryTests`, `TopicListTests`, `ReadStateTests`, `OutboxTests`, `PriorityTests`, `RefsTests`, `CountersTests`, `SchedTests`, `IndexTests`, `WritesTests`), built by `SyncCoreLeanTests` | no |
+| `SyncCore/Sched/` | the one two-way sync machine's generic scheduler (phase A, [design](../../../docs/superpowers/specs/2026-11-27-two-way-sync-machine-design.md) §5.1, [plan](../../../docs/superpowers/plans/2026-11-27-one-machine-phase-a-scheduler.md)), used by no domain yet: `Policy` (spec §5.1's policy as data, with the exceptions the owner allowed at the gate: `idleOnly` for the outbox's background tags, `cooldown` for history's 20 s pause), `Step` (one job table over any key and want: a want per key, merged, `covers`, `keepWants`, `wantsPersist`, `sameSlot`, `sameWait`, `batch`; inputs `want` / `unwant` / `answered t stage outcome` / `timerFired` / `hold` / `timer` (a domain timer, back as `fired`) / `withdraw` / `dropSlot` / `clearCooldown`; every step applies its input and starts once, `stepAll` several inputs and one start; tokens from one counter, a lease reusing its send's) | yes |
+| `SyncCore/Tests/SchedEquiv/` | (a library of its own, `SchedEquivLean`, root `SyncCore/Tests`, modules `SchedEquiv.*`: its modules import each other, and a top-level `SyncCore` name would be looked up in the dependency's root) the scheduler against each of today's eight queue machines (`Refs`, `ReadState`, `ChatList`, `TopicList`, `Outbox`, `Refresh`, `History`, `Counters`): an adapter that keeps only domain data and allocates no token, stepped beside the old machine on seeds 1–100 of 40 inputs, effects compared position by position up to a token bijection, stale and never-issued tokens drawn, every input and effect kind counted (`Harness`); refresh's inputs that the owner's normalisation changes (an entry due or sent while its retry waits) are left out and counted (`excluded`) | no |
+| `Proofs/Sched/` | the scheduler's layer S theorems, over any spec: `Safety` (`sched_held_sends_nothing`), `Queue` (`Reaches`, `queueOk_reaches`), `Ready` (`sched_none_left_ready`, `none_ready_reaches`), `Tokens` (`sched_unknown_answer`, `sched_unknown_timer`), `Fresh` (`sched_tokens_fresh`), `Slots` (`sched_slots`, given `GroupLimits`), `Keeps` (`sched_job_kept`, `sched_committing_untouched`, `sched_no_give_up`), `Hold` (`sched_hold_keeps_wants`, `sched_per_key`, given `PerKeyByKey`), `Lease` (`sched_lease_keeps`, `sched_lease_starts`), `Progress` (`sched_no_deadlock`), `Bounded` (`sched_bounded`: with no new wants, a run of answers and timer fires with `F` budgeted moves (a transient failure, `again`, a definite answer that pauses or retries) has at most `phi + F·(budget + 1)` moves, for specs whose wants do not persist, stages that only go forward within `S` and batches within `M` (`JobsOk`); `sched_bounded_quiet`: with no move left nothing runs, waits on a timer or is queued) | no |
+| `SyncCore/One/` | the one two-way sync machine (phase B, [design](../../../docs/superpowers/specs/2026-11-27-two-way-sync-machine-design.md) §5.2–§5.3, [plan](../../../docs/superpowers/plans/2026-11-27-one-machine-phase-b-one-step.md)): today's eleven machines (`Sync.State`) behind one step, the host's glue as Lean state. `Boundary` (inputs `post x tag` / `host` / `run`; the inbox: `pending`, `beforeStart`, `paced`, read by `Head`; the glue; `Clock`: wall, uptime, connected time; `Timer`s), `Start` (nothing but the account and priority machines before the first state: a channel push dropped, every other input kept and given once it is), `Coordinator` (the account and channel machines meet inside the step: a chain's end, the resets settling, a page's channel positions observed before its commit, `observe`), `Hold` (the hold's buffers: a preload's history want, a validation, an outbox pull or a tag held whole, a reset's read off the first page; the release offers each again), `Launch` (a catch-up's chain, the first page ranked with the channels it named, the status; the priority machine judges the glue's page as it is when its input runs, `asRun`), `Timers` (every machine's timer the step's own, on the clock it counts: the cap and the refresh leases on connected time; one wake, `Effect.wake`; the account's starts still reported among its effects, which the host performs nothing for and its recorder records, so a recording replays), `Step` (`State.step`: the input, then what is due fires; the foreground re-arms a timer by its wall-clock deadline, never later than its uptime one, so a wall clock set back parks nothing), `Host` (at `H := Handle`, the bindings' entry; `SyncCoreHost2` runs it when the switch is `2`) | yes |
+| `Proofs/One/` | the one step's theorems (phase B, Task 9): `Machine` (each machine moves only by its own step on what the step feeds it, `one_<m>_steps`), `Hold` (what the hold keeps it delivers, `hold_delivered`), `Silent` (before the first state only the account and priority machines act), `Status` (`one_status_sound`: `chatListCurrent` is reported only when the chain committed, the page was read with no hole above it and none of its channels has work in the channel machine; its channels are `rankedFirstPage`'s, which leaves out a named channel whose top the commit stored, layer 238's `ChannelTop.stored`), `Released` (`one_hold_released`: a hold has its cap's timer due within `capMillis` of connected time from the hold's start, or its release queued); and the first world's (Task 10, over `Model/SyncWorld.lean`): `Observe` (`sw_inv`: every reachable world's M3 part keeps `Inv`, `ChInv`, `CL` and `CM`; `sw_observe_keeps_pts`, `sw_observe_behind`), `World` (`stepNow` is the world's glue after a machine's step; the M3 safety theorems over the world's moves; `sw_silent_before_state`; `sw_status_sound`: a move that makes the priority machine say `chatListCurrent` leaves the page current by the real channels), `Kept` (`sw_kept_held`, `sw_kept_waits`: a kept reset's read is listed and its channel still runs it, so no request of the reset has gone out; `sw_page_hands_back`); and the one world's (phase C3, [plan](../../../docs/superpowers/plans/2026-12-03-phase-c3-one-world.md)): `Domains` (each queue domain's world a projection of the one world: `sw_moves`, `sw_cStep` … `sw_uStep`, so `sw_cReachable` … `sw_uReachable`, and 29 of their safety theorems carried, `sw_` and the theorem's name; `sw_domain_eq`, `sw_domain_frame`: a domain's move changes nothing else), `RStore` (`sw_refines_always`: the finer store refines M3's store at every write, `RStore.Refines`' R1–R3, each write a pointwise update of both stores matched with M3's own lemmas, `refines_next`; `sw_rstore_state`), `Stored` (phase C4b.3a: `sw_stored_always`, every id the finer store dates lies in its chat's history, `RStore.StoredOk`, one lemma per write of `RStore.afterMain`, `storedOk_afterMain`), and G of the finer store (phase C4b.3b): `Chat` (`ChatOk`, the seven clauses of one chat's history, kept by each history write), `ChatLog` (`ChatG`: them over a server log at stored pts; a batch, a reset, the log growing), `ChatServer` (the server's logs' order, its history-clear tops), `ChatAccount` (`AcctG`, every account chat's, with what the chats owe above the world's floor, `Owed`; `acctG_commit`), `ChatReset` (`acctG_resets`: the account reset and a first launch), `ChatChannel` (`ChanG`, every channel's; `chanG_commit`, `chanG_resetChannels`, `chanG_grow`), `ChatFloor` (`InFlight`: every answer in flight at or above the floor; at a reset's write, at its own reply pts), `GKept` (`gInv_next`, every M3 move keeps `GInv`), and history's machine in the one world (C4b.3b-2): `PageRecord`, `RecordAccount`, `RecordChannel`, `Records` (`RecordsOk`, a page record's clauses, kept by every M3 move, `recordsOk_next`), `ChatCommit` (a fill's commit, stale close, fill to the top and revalidation keep `ChatG`), `HistEntries`, `HistTokens`, `HistProject`, `HistCommit`, `CoreAlive`, `HistInv` (`HeardOk`, `MachOk`), `HistAdopt`, `HistStep`, `HistCtx`, `HistMach`, `HistRecords`, `HistWrite` (`oneInv_hs`: history's own moves keep all four), `HistM3` (`heardOk_next`, `machOk_next`), `Agrees` (`sw_oneInv_always`; `sw_history_agrees_always`, G as the runs check it, under `Fits`); the joint liveness (C4c): `SwPri` (the glue's inbox grows only by priority inputs), `SwHold` (`sw_hold_always`), `SwRelease` (`sw_released`, `sw_lift`, `sw_m3_synced_reachable`), `SwDomains` (`sw_m3_domains_synced`, `tl_all_synced_reachable`); history's liveness in it (C4d): `HistWell`, `HistWellStore`, `HistWellStep` (holes and stores well formed on every reachable world), `HistGaps`, `HistGood` (`sw_hGood_synced`: history's projection is `HGood` at a terminal one world; `sw_hGood_live`: so is it without the left channels' chats, `projLive`, C4f), `HistSame` (`HSame`: worlds alike but the stores, moving alike; what a move leaves of a store it does not write), `HistChats` (C4f: `HChats`, a world but for its chats, each it has the other's and confirming alike; `next_chats`, a quiescent move but a refusal moves it as it moves the other), `HistAlive` (`sw_hist_alive`: with M3's core and a stored state, history's core runs; `Fits` and `chan.left` along quiescent runs), `HistTrip` (`hs_runP`, a history run replayed for any end the stores' listing does not change; `hs_run`, `sw_synced_reachable_left`, `sw_synced_reachable`); the reset's holes filled (C4g): `HistReval` (`hs_runK`, `sw_revalidated_reachable_left`; `exact_of_revalidatedK`; `sw_exact_reachable_left`, `sw_exact_reachable`: every viewed main history of a live chat stores exactly its server's ids); a chat-list page's dialog top in it (C4e): `HistTop` (it keeps `ChatG`, settles nothing and marks nothing unverified: `ChatOk.dialogTopAll`, `commitShape_dialogTop`, `dialogTop_unverified`); threads and tags in it (C4k): `HistRetag` (a retag keeps all four, `oneInv_hs`), `HistMarks` (`MarksOk`: every fill mark below its chat's next id), P outside the main history (`SpStore`, `SpChat`, `SpAccount`, `SpChan`, `SpKept`, `SpCommit`, `SpHist`: `SpInv`, every account chat's and channel's `SpOk`, kept by M3's moves, `spInv_next`, and history's, `spInv_hs`), `SpAgrees` (`sw_spInv_always`; `sw_history_agrees_in_always`: G in every space of every account chat and channel), an account chat's holes before an anchor and its ghosts outside the main history (`SpGhost`, `SpGhostM3`, `SpGhostStore`, `SpGhostHist`: `XOk`, `AcctX`, `acctX_next`, `acctX_hs`), `SpExact` (`sw_acctX_always`; `exactIn_sw`; `sw_exact_in_reachable_left`, `sw_exact_in_reachable`: every validated view of a live chat exact in its space) | no |
+| `SyncCore/Index/` | the history index's decisions (phase C4a of the proved store, [design](../../../docs/superpowers/specs/2026-12-03-proved-store-design.md) §4, L1), one per rule Postbox runs (`PostboxIndexRule`): `Types` (what Postbox reads of an anchored chat's index before a rule, each field's comment naming its query: a store's `StoreView` (the anchor as its seed left it, the newest stored id before the batch's rows, the main history's lowest hole above the anchor and above the batch, the threads with their fill marks (read without an anchor), the batch's `Item`s (id, stored before, thread, hole tags, custom tags)), a fill's `FillView` (its space's floor: the anchor, the space's newest stored id by id, a thread's mark), the anchor's `AnchorView`, a fill mark's `MarkView`, a history start's `StartView`, a clear's `ClearView`; the writes a decision asks of the index, `Prim`; a thread, tag or custom tag of 0 is none, a custom tag Postbox's id + 1, the model's pseudo-thread above `customBase`), `Store` (the four stores: `decideRandom`, `.Random`: the derived anchor's raise, R2 below each message the chat did not hold, the raise after; `decideInOrder`, `.InOrder`: R3's removal over the batch in the main history, its tags and each delivered thread, or R1's hole in every space without an anchor, the anchor's move, the holes above where nothing is stored above; `decideUpper`, a dialog's top; `decideFill`, a fill's page: its own space holed from its floor, the other spaces below the page), `Anchor` (`decideRaise`, the derived anchor's raise; `decideAnchor`, a write and its raise; `decideMark`, a thread's fill mark), `Holes` (`decideAddHole`, `decideAddHoleEverywhere`, `decideCloseRange`, the interim close; `decideHistoryStart`; `decideRetag`, R2 in each space a message joins; `decideSentInPlace`), `Clear` (`decideClearTo`, the interactive clear; `decideClear`, a whole chat's or a thread's clear, claiming nothing), `Host` (one export per rule, the bindings' entries). Postbox runs them under `PostboxIndexRules.lean` and checks its Swift against them under `.checked` (`submodules/Postbox/CLAUDE.md`) | yes |
+| `Proofs/Index/` | the index's theorems (phase C4a): one refinement per decision, that the primitives it emits for a store's view (`HStore.storeView` and its kin), applied to that store (`Prim.apply`), are the model's own write: `Random` (`decideRandom_refines`, `HStore.storeRandom`; `decideRandom_frame`: it reads neither in-order fact, so Postbox's `.Random` view leaves them out), `InOrder` (`decideInOrder_refines`: in-order delivery's primitives are `HStore.deliverAll` between the derived anchor's raises), `Upper` (`decideUpper_refines`, `storeUpper`), `Fill` (`decideFill_refines`, `storePageIn` after the raise; `decideFill_frame`: the space's newest stored id matters only through the floor), `Anchor` (`decideRaise_refines`, `decideAnchor_refines`, `decideMark_refines`), `Holes` (`decideAddHole_refines`, `decideAddHoleEverywhere_refines`, `decideCloseRange_refines`, `decideHistoryStart_refines`, `decideRetag_refines`, `decideSentInPlace_refines`), `Clear` (`decideClearTo_refines`, `decideClear_chat_refines`, `decideClear_thread_refines`), `Same` (the covered-ids bridge: `HStore.Same`, what two stores say alike of a chat's history, up to Postbox's merging of ranges and its order of threads; the history invariants read a store only through it, `hInv_store_same`, `spacesOk_store_same`, so the refinements' `=` carries to the store test 5 compares Postbox with). The refinements assume what Postbox gives: no thread 0 (`NoThreadZero`, `ThreadsNonZero`), threads below `customBase` (`ThreadsBelowBase`) and one set of spaces per id (a batch's repeated id: `submodules/Postbox/CLAUDE.md`) | no |
+| `SyncCore/Writes/` | the proved writes (phases C4b.1, C4b.2a and C4b.2b of the proved store, [design](../../../docs/superpowers/specs/2026-12-03-proved-store-design.md) §4, L2), over the index's decisions: `Types` (`L1Call`, one call of Postbox's index: a hole in one space or every space, an anchor's write, a range closed, a fill mark's raise, ids marked unverified; `WriteStep`, a step of a write: an `L1Call`, the page's store, the confirmation's deletions, and the close and the raise as macros the host expands at application time over what it reads then), `Top` (`writeDialogTop`, a dialog's top and its first anchor, `TopView`/`TopArgs`), `Fill` (`writeFill`: a fill's commit and its guard over `FillCommitView`, `applied` with its steps (`appliedSteps`, which the old path's fill writes with no guard), `stale` (a channel's page sent before a gap, `staleOk`, `staleSteps`) or `raced`; `writeThreadClose`, the comments opener's close of a thread's ranges with its fill mark; `expandClose`, the close's calls with I-2's kept window, over `CloseView`; `expandRaise`, the fill to the top's raise over `RaiseView`), `Reset` (`writeResetChat`: the account reset's write of one chat over `ResetView`, its calls by the reset's passes, `ResetCalls`: holes, tops, the ghost tail, the anchor, the close; `ResetArgs` names how the reset meets the chat), `Prev` (`writePreviousState`, a channel's previous-state write after a too-long answer or a dialogs reset, over `PrevView`; `topicReset`, one forum topic's), `Host` (the bindings' mirrors, `Call`/`Step`/`Outcome` with `IdRange` for pairs, and the exports `writesFillCommit`, `writesFillUnguarded`, `writesThreadClose`, `writesCloseSteps`, `writesRaiseSteps`, `writesDialogTop`, `writesResetChat`, `writesPreviousState`, `writesTopicReset`: Swift's `syncCoreWrites…`) | yes |
+| `Proofs/Writes/`, `Model/WriteModel.lean` | the writes' theorems (phases C4b.1, C4b.2a and C4b.2b): `WriteModel` (`L1Call.apply`, `WriteStep.apply`/`applyAll` on `HStore`, the views a write reads off the model's store, `HStore.topView`, `HistoryWorld.fillCommitView`), `Top` (`L1Call.prims_refines`: each call is the index's primitives; `writeDialogTop_refines`, `writeDialogTop_world`: a dialog's top writes `HStore.dialogTopAll`), `Fill` (`writeFill_commit`: on the world's records the guard is the model's `closeOk`/`staleCloseOk` and the steps write the model's commit), `Expand` (`expandClose_same`, `expandRaise_same`: the macros' calls, expanded over the views read when they apply, write the model's close and raise up to `HStore.Same`), `Runs` (`Runs`, the host's run of a write's steps, each macro expanded over the store it meets; `fillSteps_runs_same`, `writeFill_runs_same`: every such run of `appliedSteps` or `staleSteps`, the old path's fill's and `writeFill`'s, ends `Same` as `applyAll`; `writeThreadClose_same`: the opener's close of one range is a fill's close), `Reset` (`writeResetChat_refines`: the reset's calls for one chat write `HStore.resetChat`, a ghost top, one not stored, included), `Prev` (`writePreviousState_refines`: after the batch's stores, `[storeUpper top, storeRandom rest]`, the write is `Same` as `tooLongStoreAll`'s; `topicReset_step`: one topic's calls are one step of `topicListReset`'s fold) | no |
 | `SyncCoreExport` (generated) | the `@[export]` wrappers Swift calls through | yes |
 | `Proofs/*.lean` | the theorems; `Proofs/Trailing.txt` lists liveness theorems allowed to trail (empty since M2b; a new entry needs the owner's sign-off) | no |
-| `Proofs/History/` | history's theorems (M5): `Window` (a `getHistory` page holds every server id of what it closes: downward to 1, upward, and around an anchor with the server's counts), `Confirm` (no unconfirmed candidate inside a confirmation's cut), `Safety` (`history_agrees_always`: G on the main history), `Spaces` (`spacesOk_always`, `history_agrees_in_always`, `historyAgrees_b_always`: G in every space), `Machine` (the machine's rows: owners distinct, nothing ready left unstarted, the drain's weight), `Live` (`hmInv_always`: what is in flight carries every running fill, pause and backoff), `Liveness` (`history_synced_reachable`), `Revalidation` (`history_revalidated_reachable`), `Views` (`history_views_always`: what an open view shows, R6) | no |
+| `Proofs/History/` | history's theorems (M5): `Window` (a `getHistory` page holds every server id of what it closes: downward to 1, upward, and around an anchor with the server's counts), `Confirm` (no unconfirmed candidate inside a confirmation's cut), `Safety` (`history_agrees_always`: G on the main history), `Spaces` (`spacesOk_always`, `history_agrees_in_always`, `historyAgrees_b_always`: G in every space), `Machine` (the machine's rows: owners distinct, nothing ready left unstarted, the drain's weight), `Live` (`hmInv_always`: what is in flight carries every running fill, pause and backoff), `Liveness` (`history_synced_reachable`), `Revalidation` (`history_revalidated_reachable`), `Views` (`history_views_always`: what an open view shows, R6), `Ghosts` and `GhostsKept` (`ghostsOk_always`: every chat's stored ids real, and a confirming chat's ghosts under a hole of every space but the main history, C4i), `Exact` (`history_exact_reachable`: every validated view exact in its space, C4i) | no |
 | `Proofs/ChatList/` | the chat list's theorems (M4): `Order`, `Safety`; the liveness `Machine`, `Live`, `Link`, `Measure`, `Liveness` | no |
 | `Proofs/TopicList/` | the topic lists' theorems (M5c): `Machine` (a commit removes only what its confirmation answered; the tokens a step issues), `Order` (`TopicIndex.above`, `highestTopic`), `Safety` (`tlInv_always`, `removes_only_deleted`, `read_never_lowered`, …), `Coverage` (`tl_covered_always`: the account reset drops the answered pages, the host's reset epoch); the liveness `Live` (`lInv_always`), `Liveness` (`tl_synced_reachable`, `tl_clean_reachable`) | no |
 | `Proofs/ReadState/` | the read state's theorems (M6a): `Machine` (`step_noReject`: a `rejected` commit only from a definite answer), `Safety` (`rsInv_always`; `rs_step_main`, `rs_main_reachable`, `rs_local_never_lowered`, `rs_server_never_lowered`, `rs_commit_guarded`, `rs_commit_never_below_local`, `rs_owed_always`: a local mark ahead of the server's always has its push stored); the liveness `Live` (`start_live`, `step_live`, `rsLInv_always`), `Liveness` (`rs_synced_reachable`: M3's run, a drain, then one cycle per stored operation, lowering `rsPending`) | no |
@@ -30,7 +39,7 @@ queue and puts it across the bindings at `H := Handle` (`SyncCore/Account/Host.l
 | `Proofs/Refresh/` | the refresh machine's theorems (launch sync time, Part 4a): `Machine` (`rx_held_sends_nothing`: a step whose state is held sends nothing; `rx_slots_always`: at most `cap` in flight within their lease, one per entry, tokens distinct; `rx_step_noGiveUp`: a failure starts a retry timer), `Safety` (`rx_step_main`, `rx_main_reachable`, `ext_leaves_refresh`, `rx_held_sends_subset`, `rx_slots_reachable`), `Live`/`Liveness` (`rx_refreshed_reachable`: every trigger so far followed by a stored version at least the trigger's, through dropped pushes, owed resets, failures and the hold; `rx_not_starved`), `Stall` (Part 4e, `rx_due_sent_unanswered`: a due entry not in flight is sent by moves that answer no request, so requests that never end starve none) | no |
 | `Model/LaunchGate.lean`, `Proofs/LaunchGate/` | the launch gate (launch sync time, Part 3): a network session's send admission as the Rust session core has it (`mtproto-core`'s `Session`, the lead gate beside the bind gate), with every event that sends a query again; `Safety`'s `lg_no_interference` (a closed gate's packets carry only leads and binds, salts asked for only without a valid one), `lg_lead_first`, `lg_one_round_trip` (a lead goes out again only after a deviation: a bad salt, a time notice, a key change, an error the engine resolves by resending, a lost connection) and `lg_opens_only`; the Rust session is checked against the same Booleans on every packet (`rpc/launch_gate_tests.rs`). The Rust session's resends on the server's word (`msg_resend_req`, a `msgs_state_info` for a query a connection change left unknown) are deviations the model leaves out. Standalone: it composes with no other world | no |
 | `Proofs/Account/`, `Proofs/World/` | the machine's structural lemmas (`ReplyQ`: `ReplyBound` over any property of a reply pts); the world's theorems (`ServerLaws`, `Commit`, `Invariant`, `Safety`, `LivenessInvariant`, the liveness invariant `LivenessCover`/`LivenessCore`/`LivenessRows`/`LivenessStep`, the extension's `LivenessExt`, the measure `LivenessMeasure`, `Liveness`) | no |
-| `Bindings/` | the bindings generator (`Generator.lean`), what crosses (`Spec.lean` the core's, `ModelSpec.lean` the model's), its entry (`Main.lean`); `tests/` the generator's fixture | no |
+| `Bindings/` | the bindings generator (`Generator.lean`), what crosses (`Spec.lean` the core's, `ModelSpec.lean` the model's, `IndexSpec.lean` Postbox's history index: `SyncIndex…`, started by `PostboxLeanIndex`), its entry (`Main.lean`); `tests/` the generator's fixture | no |
 | `SyncCore/ChatList/` | the chat-list machine (M4): `Boundary` (holes and their index, pages, plans guarded by their hole, inputs, effects), `Step` (one page at a time, the highest wanted hole first, backoff that frees the slot, cancel), `Host` (`chatListInitial`, `chatListStep`) | yes |
 | `SyncCore/History/` | the history machine (M5): `Boundary` (keys, holes and their direction, `getHistory`'s bounds for every kind, what an answer closes, the confirmation's plan, guarded plans, inputs, effects), `Step` (one fill per key, the 20 s pause (a new opener want ends its own entry's, M5b's M-2), the preloader's three slots, sources' priority (opener, view, sparse list, thread, preload, validation; a revalidation batch is a confirming fill with `validates`), a want stopping a lower-ranked fill on its key unless it is committing, a cleared peer's pauses ending (`resetPeer`), backoff, cancel, the confirmation), `Host` (`historyInitial`, `historyStep`; closed ranges cross as `IdRange` in `HostEffect`/`HostPlan`, the bindings carrying pairs only as results) | yes |
 | `SyncCore/TopicList/` | the topic lists' machine (M5c): `Boundary` (holes: a peer and its boundary, `TopicIndex`; pages with the stored topics they leave out; the confirmation; plans guarded by the boundary, with the topics found deleted; inputs, effects), `Step` (one page per peer, at most `limit` (3) at once, the most recently wanted first; the confirmation before the commit; backoff that frees the slot; cancel; the state holds a confirming page, so it is generic as history's), `Host` (`topicListInitial`, `topicListStep`, in the bindings since M5c: types `SyncCoreTopicList…`) | yes |
@@ -41,8 +50,8 @@ queue and puts it across the bindings at `H := Handle` (`SyncCore/Account/Host.l
 | `SyncCore/Refresh/` | the refresh machine (launch sync time, Part 4): `Boundary` (`Entry`, one per pull sync; `Rule`: a period, whether a change push without a pts signals it, whether it sends the stored hash; inputs `launched held`, `due`, `sessionReset`, `held`, `answered token next`, `failed`, `timerFired`; effects `send`, `startTimer`), `Step` (the hold in the machine's own state: nothing is sent while held or before the launch; at most `cap` = 4 in flight within their lease, one per entry (a send starts its lease, `leaseMillis` = 30 s, under its own token; past it the request, still running, frees its slot: Part 4e); a due mark during a fetch fetches again; a failure backs off with `Account.retryDelay`), `Host` (`refreshInitial`, `refreshStep`). Parts 4a and 4b: fifty entries, every pull sync of the launch batch, released in `Entry.all`'s order; the host and executors: `docs/state-sync.md`, "The pull syncs are the refresh machine's" | yes |
 | `SyncCore/Counters/` | the unread counters' machine (unread counters plan 3): `Boundary` (a key per chat or thread and kind; requests `confirm` (one forum's topic keys, or chat keys of at most 100 peers), `fill` (a jump's hole), `readAll` (a stored read-all at its version); answers, plans, commit results `done again ended` (the keys to ask again: raced, or left unconfirmed by a pending local read) / `more`; inputs `visible` / `stats` / `jump` / `readAll` / `answered` / `committed` / `timerFired`; effects), `Step` (at most `limit` (3) requests at once, fills first, then read-alls, then confirmations, topics before chats; keys coming on screen asked together after a 300 ms quiet timer, at most 1 s after the first; a shown unconfirmed key asked again after 1, 2, 4, 8, 16, then 30 s, the step reset after 30 s confirmed; transient failures back off with the account's curve, freeing the slot; a definite answer commits `rejected` and ends a confirmation's keys until they leave the screen; the keys a commit names to ask again re-asked through that path, a raced fill and a read-all with more sent again at once; a key's newer read-all sent after its running one, never beside it (the host feeds what the log still holds at the commit again); a stale timer changes nothing; the host's executor halves a batch on a definite error, and asks a fill's key's lowest hole as it is at the send, not the jump's range, as the old path does), `Host` (`countersInitial`, `countersStep`) | yes |
 | `Proofs/Counters/` | the counters' theorems: `Machine` (`ct_step_noReject`: a `rejected` commit only from a definite answer; `ct_running_le_limit`; `ct_unknown_answer`, `ct_unknown_committed`, `ct_unknown_timer`), `Index` (each operation of the counter index the world applies keeps `CounterIndex.Inv`: `resetFrom_inv`, `setMember_inv`, `delete_inv`, `fill_inv`, `setConfirmed_inv`, `zeroed_inv`, `touch_inv`; `write_inv` from the other clauses, `Shape`), `Safety` (`ct_step_main`, `ct_main_reachable`: every M3 theorem holds of the combined world's M3 part; `ct_silent_before_state`; `counters_consistent_always`: every key's index keeps its invariants in every reachable world, `uInv_always`), `Base` (unread counters plan 4: `ctBase_always`, the layer the later safety layers read: the servers' ids once and within their top, every hole within its key's top, a pending local read no member unless excused, the ghost order (each id's latest event once, every event, push and recorded answer placed below the next), push truth (a push in flight is not newer than its id's latest event, and when it is that event the server counts the id as it says), recorded confirmations' tops within their key's; one lemma per move, `CtBase.next`, through `CtBase.changeChat` for a change of a key that keeps its server side and `CtBase.bump` for a server event, a read-all's answer or an acknowledgement), `Live` (the machine's liveness invariant, `State.Ok`: tokens distinct and fresh, timers fresh and apart by kind, nothing ended, an arrival with its quiet timer, asked keys shown, a backing-off confirmation of a shown key wanted or arriving, no ready want left unstarted with a slot free; `ct_step_live`: every input the world gives keeps it, each kept operation and timer still waiting for what it waited for, every new one with its effect, a step's effects distinct, a commit only from an answer, and a shown key a running confirmation holds still asked other than by it (`CCov`); one `Tr` per row, composed by `Tr.trans`), `LiveWorld` (`ctLInv_always`: while the machine runs, `CtFlight`: each operation's one item on its way (`opToks` distinct) and the answer record its commit will look up, fitting its request, every awaited timer on its way, the inbox as the world fills it; `CtScreen`: every shown key confirmed, fed by the host's stats view (`CounterWorld.noteStats`) or covered, and a confirmation's keys at its `committed` input asked again, confirmed, fed or asked other than by it; with no machine, nothing of one in flight), `Liveness` (`counters_visible_confirmed_run`: from every reachable world, quiescent steps reach M3's synced world with nothing of the counters' in flight or pending and every shown key confirmed; the run is M3's, the host's feeds (`ct_feeds`), a drain past every send (`ct_drain`), then macro steps between settled worlds: a timer started, fired or delivered, a stats feed, a stored read-all fed, or one operation's whole cycle with nothing else moving (`ct_cycle`, what its commit writes `cycle_commit_facts`), so no commit is raced; directed at the stored read-alls (`ct_readAll_phase`: nested measures, `ra_step`), then a potential every macro step lowers (`ct_quiet_phase`, `phi`: the machine's work `State.mCost`, the screen's unconfirmed keys and bits to feed, the timers' items; `gen_terminal`: no step left means quiet and every shown key confirmed); every shown key has a chat (`ct_vis_always`)), `ReadAlls` (`ctRA_always`: a stored read-all at most its key's index version, and the machine's read-alls (`RAM`: wanted or at their request at most the stored one, committing at most it, running at most the index version, one per key, a wanted one newer than a running one of its key); `ra_request_held`: a read-all request out has its key's read-all stored, so its answer, which clears the key's server, meets no live snapshot), `Rows` (`versions_move`: every index operation keeps the members, holes and count with its version or moves the version, a confirmation that drops the holes moving it; `CounterWorld.RowsOk`, D4, from `RowsInv`: every record's version at most its key's and, where its commit would write, `LiveOk`: the server's side on every id whose latest event the answer saw, the index's on every id it knows unless excused, read locally or under a push older than the answer, the snapshot the server's or the id exempt; `rows_step`: every move keeps it given agreement before it (`CounterWorld.AgreeOk`), each key's chat stepped by `ChatStep`: its version moved, a read-all stored after it, or what a live record reads kept), `Agree` (`counters_agree_always`: while no read-all is stored, every id a key's index knows and that is not exempt is a member exactly when the server counts it; `ct_rows_agree_always`, the rows and agreement by one induction (the rows' answer reads agreement, agreement's commits read the rows), giving `ctRows_always` and `ctAgree_always`; `AgreeInv`: every chat's index side (`MemOk`: a member not exempt is the server's), its server side (`SrvOk`) while no read-all is stored or once a read-all's answer cleared the server since the index zeroed (the ghost `cleared`), and each read-all record's clause (`ReadRec`: its key cleared, or every read-all stored since above its version), so a read-all's clearing commit finds the server side; a commit's write rests on its record's snapshot, `Snap`, carried across a confirmation's writes), `Exact` (`counters_confirmed_exact`: a confirmed key with nothing excused, in flight, read locally or stored as a read-all counts exactly the server's ids, and with an id excused a confirmed key can be wrong with nothing to re-sync it (the world row `wrongWhileConfirmed`; the target is a confirmed key always exact, one the client cannot keep exact unconfirmed and asked again: `docs/state-sync.md`, Open issues); `ctCount_always`, D5 (`CounterWorld.CountOk`): a confirmed key without a stored read-all counts its known members, a ghost `U` of candidates (unknown to the index or excused, never a member or read locally) and `e` ids counted twice, its errors (where `U` and the server disagree, not exempt), doubles and `U`'s known ids paid for by distinct excused ids; `count_exact_of_no_errors`, D5 and agreement with nothing exempt; the invariant `CountInv`: D5, each chat's `Shape` (excused ids once, a stored read-all's key unconfirmed and with no hole at the zero's version, at most one hole) and every record's claim on its key's lowest hole while its version stands (`FillsOk`: a fill's range, `fillRange`; a read-all's none), so a fill that commits covers the key's one hole whole (one hole is Swift's too: the world has no range delete, and Swift's, `Transaction.deleteMessagesInRange`, cut from id 1 and a cleared history cuts everything, so no cut splits a hole); one lemma per move, a page's and a reset's write through `wpF_step`/`rkF_step`, a confirmation's commit a fold carrying each row's snapshot and its known ids' agreement, `DisH`), `Theorems` (`counters_visible_confirmed`, the spec's liveness theorem: from every reachable world quiescent steps reach M3's synced world with nothing of the counters' in flight or pending, every shown key confirmed and, with nothing excused, counting exactly the server's ids; `counters_visible_confirmed_run` and `counters_confirmed_exact` joined). Their scope (plan 4's D2): the keys are independent, and a repeated read-all at one version is one request | no |
-| `Model/*.lean` | the truth server's model (`Wire`, `Server`, `Answers`), the core's view of it (`Translate`), the store (`Store`, with its channel part `ChannelStore`), the world (`World`: the account and channel machines, M3), the chat list's world composed beside it (`ChatListWorld`: `CWorld`, M4), the topic lists' world beside it likewise (`TopicListWorld`: `TWorld`, M5c), the read state's (`ReadStateWorld`: `RWorld`, M6a), the outbox's (`OutboxWorld`: `OWorld`, M6b), the follow-ups' world (`RefsWorld`: `FWorld`, M7b), the priority world (`PriorityWorld`: `PWorld`, the M3 world with the priority machine and the hold of off-page resets' starts, and the history, read-state and outbox worlds with their holds, M7a) and its seeded runs (`Run`); the reset's write as canonical lines, run by the world's own moves (`ResetWrite`, differential test 2, M8a); the unread counters' index of one key (`CounterIndex`, Postbox's `MessageCountersIndex` rule by rule, differential test 3) and their world (`CounterWorld`: `UWorld`, the M3 world with the counters machine, a server and a store per key, events delivered as pushes or lost (at once, or in flight: `lose`), local reads and read-alls, pages, a chat's own reset (`reset`), the screen, jumps (a fill answered over the key's hole as it was at the send, `fillRange`); the account reset and the first launch write the chat keys of the chats their page lists (`resetListed`, through each key's `chat`) and unconfirm every other key (`unconfirmKey`, as Swift's `unconfirmMessageCounters(except:)`); a launch feeds the machine the keys shown before it, as the host's kept inputs; keys are independent and a repeated read-all at one version is one request, the theorems' scope; what the theorems excuse is named in its ghost `excused`; each recorded answer keeps the server's ids when it answered, its ghost `seen`; a read-all's answer cleared the key's server since its index last zeroed, its ghost `cleared`; the safety invariant's clauses as Booleans, `ctInvB`, which the seeded sessions check after every step before the proofs read them: the servers' and holes' shape, the ghost order, push truth, pending reads, the answers' snapshots and the count clause `countOkB`, a confirmed count off only by errors its excused ids pay for; the read-alls held, `readAllsOkB`, and the records' snapshots as the proofs carry them, `recordsOkB`); `Model/Tests/` their `#guard` tests | no (the tests only) |
-| `Tools/` | `AxiomCheck.lean` (the proof check), `Shaker.lean`, `check_eager_agreement.py`, `WorldMain.lean` and `run-world-native.sh` (the world runs on the Mac) | no |
+| `Model/*.lean` | the truth server's model (`Wire`, `Server`, `Answers`), the core's view of it (`Translate`), the store (`Store`, with its channel part `ChannelStore`), the world (`World`: the account and channel machines, M3), the chat list's world composed beside it (`ChatListWorld`: `CWorld`, M4), the topic lists' world beside it likewise (`TopicListWorld`: `TWorld`, M5c), the read state's (`ReadStateWorld`: `RWorld`, M6a), the outbox's (`OutboxWorld`: `OWorld`, M6b), the follow-ups' world (`RefsWorld`: `FWorld`, M7b), the priority world (`PriorityWorld`: `PWorld`, the M3 world with the priority machine and the hold of off-page resets' starts, and the history, read-state and outbox worlds with their holds, M7a) and its seeded runs (`Run`); the reset's write as canonical lines, run by the world's own moves (`ResetWrite`, differential test 2, M8a); the unread counters' index of one key (`CounterIndex`, Postbox's `MessageCountersIndex` rule by rule, differential test 3); the history store's operations as data, run with their canonical text (`HoleStoreRun`: `HoleOp`, `holeStoreRun`, differential test 5); the index's writes to the history store (`IndexModel`, phase C4a: `Prim.apply`, the view a decision reads off a store, `HStore.storeView`, and the model's own run of an out-of-order store, `HStore.storeRandom`); the counters' world (`CounterWorld`: `UWorld`, the M3 world with the counters machine, a server and a store per key, events delivered as pushes or lost (at once, or in flight: `lose`), local reads and read-alls, pages, a chat's own reset (`reset`), the screen, jumps (a fill answered over the key's hole as it was at the send, `fillRange`); the account reset and the first launch write the chat keys of the chats their page lists (`resetListed`, through each key's `chat`) and unconfirm every other key (`unconfirmKey`, as Swift's `unconfirmMessageCounters(except:)`); a launch feeds the machine the keys shown before it, as the host's kept inputs; keys are independent and a repeated read-all at one version is one request, the theorems' scope; what the theorems excuse is named in its ghost `excused`; each recorded answer keeps the server's ids when it answered, its ghost `seen`; a read-all's answer cleared the key's server since its index last zeroed, its ghost `cleared`; the safety invariant's clauses as Booleans, `ctInvB`, which the seeded sessions check after every step before the proofs read them: the servers' and holes' shape, the ghost order, push truth, pending reads, the answers' snapshots and the count clause `countOkB`, a confirmed count off only by errors its excused ids pay for; the read-alls held, `readAllsOkB`, and the records' snapshots as the proofs carry them, `recordsOkB`); `Model/Tests/` their `#guard` tests ; the one step's first world (`SyncWorld`, phase B Task 10: the M3 world with the one step's glue beside it, stepped by `One`'s own functions, a kept channel effect not performable until handed back, a page's channel positions recorded and observed later, M3 moves since phase C3; since phase C3 the one world: the seven queue domains' worlds beside it, each a projection, and the finer store; `syncRun`, which checks the finer store's refinement after every step and counts its writes per row); history's machine in the one world (`OneHistory`, phase C4b.3b-2: its moves, `heard`, gaps, its clauses as Booleans); the finer store (`RStore`, phase C3: the host's history per chat beside M3's store, written by `RStore.afterMain` from the same M3 move, `RStore.Refines`, `refinesB`, `storedB`; G of its history against the server as a Boolean, `agreesB`, checked by `syncRun` after every step since C4b.3a, and its invariant's clauses, `invClauses`, since C4b.3b) | no (the tests only) |
+| `Tools/` | `AxiomCheck.lean` (the proof check), `Shaker.lean`, `check_eager_agreement.py`, `WorldMain.lean` and `run-world-native.sh` (the world runs on the Mac; shape words `account`, `oneChat`, `channels`, `priority`, `one`, `oneFresh`, `oneOvertake`, and a sixth argument `history` (the default) or `plain`; the runner defines the handle default `lean_sync_core_handle_null`, which the one step's boundary reaches through history's host types); the shape word `historySpaces` (phase C4i, `HistorySpacesRun.lean`, lake's `WorldRuns` library) runs the standalone history world's seeded sessions (`HistorySessions.lean`, a copy of `HistoryWorldTests`' without its `#guard`s, which take over 20 minutes to compile under lake: a change to the tests' sessions is made there too) to quiescence with every space viewed at once and each alone, and counts the viewed spaces not exact (a hole, an unverified id, a server id missing, a stored id the server lacks), validated views (`Space.validated`) apart from the others; mutants `noThreadValidation` and `dropTagId` | no |
 | `Host/` | `lean_sync_core_host.{h,c}`: start-up, handles, strings, reference counts; the C smoke test | yes |
 | `Budget/` | the size/start-up/linker check (`probe.c`, `baseline.c`, `check_budget.py`) | no |
 
@@ -50,7 +59,12 @@ Bazel generates, on every build (`bazel-bin/submodules/TelegramCore/SyncCore/`):
 module, `SyncCoreBindings.{h,c,swift}`), `SyncCoreShaken/` (`lean_sync_core_stdlib_init.c`, `eager_globals.txt`),
 `sync_core_budget_gate.h`; for the tests, `SyncModelBindings/` and the fixture's `BindingsFixture/`. Nothing generated is
 checked in. The rules are in `build-system/lean/lean.bzl`, the driver
-shared with SwiftPM is `build-system/lean/lean_build.py`, the runtime is vendored in `third-party/lean-runtime/`.
+shared with SwiftPM is `build-system/lean/lean_build.py`, the runtime is vendored in `third-party/lean-runtime/`. A
+library's `srcs` are compiled in their order, each module with only the earlier ones' `.olean`s as inputs, so a module
+lists after everything of its library it imports: the driver fails a compile that imports a module listed later
+(`--later-modules`, `later_imports`), which an incremental build would otherwise take from an older build's `.olean` left
+in the output tree, and only a clean tree or `generate-swiftpm.sh` would show (phase B's `SyncCore/One` before
+`SyncCore/Sync`).
 
 TelegramCore imports the C module `LeanSyncCoreC` (`internal import LeanSyncCoreC`) and compiles the generated
 `SyncCoreBindings.swift`; `LeanSyncCore.ensureInitialized()` (`Sources/State/Core/LeanSyncCore.swift`) starts the core
@@ -88,7 +102,7 @@ returns the same type (alone or first of a pair) replaces the ref's object in pl
 updated without a copy. Element types of arrays and options Swift reads need `Inhabited` (an array's reader uses
 `a[i]!`, an option's falls back to `default` on `none`).
 
-A second spec (the model's, the fixture's) is a `lean_bindings` with `spec_module` and `spec` (the module and the
+A second spec (the model's, the fixture's, Postbox's index) is a `lean_bindings` with `spec_module` and `spec` (the module and the
 `Bindings.BindingSpec` constant; without them `Bindings/Main.lean` generates the core's, as `generate-swiftpm.sh` runs
 it), its own `cPrefix`/`swiftPrefix`, its Swift `swiftImport` and `swiftInitializer`, and `handle := .anonymous` when no
 type is a handle. Its module needs a top-level name of its own (`ModelSpec`, not `Bindings.ModelSpec`): Lean looks a
@@ -135,8 +149,19 @@ lines (`ServerModelCanonical.store`), compared as sets: for a first launch over 
 state, every stored message, each listed chat's top and its holes up to it, every channel state, the root list's
 inclusions and holes); for an account reset, what it writes whatever the store held (the pts, the listed chats' and
 channels' tops and holes, the listed channels' pts, the root list). Seeds 1–100 per reset, over the small shape, the
-large one (the page leaves chats out) and exactly 50 chats (the page's size). A disagreement is fixed in the model, as
-with the server.
+large one (the page leaves chats out) and exactly 50 chats (the page's size). A third case (phase C2) writes an account
+reset over the host's own store as it is just before the write (`accountResetWriteOver`, `StoreItem`: the account's and
+channels' states and stored messages, taken at the reset's first getDialogs by the truth driver's `beforeAnswering`,
+which also moves the account or a channel past the answer as another writer would) and compares each listed chat's
+top, holes and stored ids and each listed channel's pts and invalidated pts (`.accountResetOverStore`); it reaches the
+account past its answer and channels past, at and behind theirs. A post the host keeps above a channel's top at or
+behind its answer is projected out: the model deletes it (owner, 2026-12-01: this store stays coarser than the host's;
+C3's finer store keeps it). Since C4b.3a the first two cases also print the finer store's history (`RStore`, written by
+`RStore.afterMain` from the same moves) for every chat of the answer and every channel it names, read back on the host
+from Postbox's hole index and anchor (`ServerModelCanonical.historyLines`): `history` lines over ids 1 to one above the
+world's newest, as runs; the first launch's with the stored ids, the anchor and the main holes, the account reset's (over
+a store holding only a state, where the host's keeps what it stored before) with the holes only. The third case does not:
+its items carry no holes or anchors. A disagreement is fixed in the model, as with the server.
 
 Differential test 3 (`CounterIndexDifferentialTests`, unread counters plan 3) keeps the Lean counter index
 (`Model/CounterIndex.lean`) Postbox's: seeded random operations on two keys, each one Postbox transaction through the
@@ -146,6 +171,71 @@ key's canonical text (count, known members, lowest, confirmed, members, holes, v
 compared after each with `counterIndexRun`'s. Seeds 1–200, 40 operations each. Not compared: recorded non-members, a stored
 message's update (`wasMember`) and `removeRange` (pinned by `CounterIndexTests` and Postbox's own tests). A
 disagreement is fixed in the Lean index unless it is Postbox's defect.
+
+Differential test 5 (`HistoryIndexDifferentialTests`, phase C1 of the one two-way sync machine) keeps the history
+model's store (`HStore`, `Model/HistoryWorld.lean`, on which G rests) Postbox's hole index and anchor: seeded random
+operations on one chat (`Model/HoleStoreRun.lean`'s `HoleOp`: a store out of order, of one message or a batch, in
+order (a batch may hold an id stored before), as a dialog's top (stored already or not); a hole in every space; a hole
+added or closed in one space; a deletion, of an id or a range; an anchor set; a fill to the top; a dialog's first
+anchor; a fill's commit in one space; a read of a thread's or a custom tag's tag space, which seeds it; a retag; the
+interactive clear and a whole chat's and a thread's claim-less clears; a chat's or a topic's history start; the
+account's sent message in place, sequenced or not), each one Postbox transaction through the `Transaction` move or the
+TelegramCore helper the host uses (`raiseHistoryAnchorOverMainHoles`, `setHistoryAnchorFromDialogTop`; a fill's writes
+as `historyFillStore` makes them for a direct fill: the `.Fill` store, the confirmation's deletions,
+`historyFillHolesKeptBelowNewerStore` from the space's proven top at the send, drawn, the close,
+`raiseHistoryThreadFillMark`), the chat's canonical text compared after each with `holeStoreRun`'s: its stored ids, its
+anchor, the ids under a hole of the main history, of each of Postbox's thirteen tags (`MessageTags.all`, each named by
+its bit, phase C4a), of three threads' own spaces (two topics and a Saved Messages sublist, its id beyond `Int32`) and of
+each thread × tag space (a topic's media tab; an unseeded one, which a read would seed, as one hole over every id), in a
+private chat of each of two custom tags' spaces (Saved Messages' reaction tags, in the whole chat and each thread, with
+and without each tag), and the threads' fill marks, over ids 1…200. Messages are dated by id but one id in three,
+imported: dated below an older id's (the model has no dates); half the fills start just above a stored id of their
+space, where reading a space's newest by date would differ. A channel for even seeds (its thread fills raise marks), a
+private chat for odd (its fills delete what a confirmation found gone). The reads that write (a chat's and a thread's
+first hole read, the first anchor read) run once before the operations. The anchors compare as they are: Postbox raises
+the derived anchor at every write, as the model does (since phase C2; before, only around a store and a main hole's
+removal, and 12 of the 200 seeds diverged in the window between an anchor write and Postbox's next raise). Every seed
+runs under each rule set (`PostboxIndexRules`, named explicitly whatever the target's rules;
+`submodules/Postbox/CLAUDE.md`): Postbox's Swift rules (`.checked` on the targets that open it, so every rule is also
+checked against the Lean decision), and the proved Lean index deciding every rule; and once more with the two
+alternating at random per operation over one database, the Postbox reopened at each change
+(`testRuleSetsAlternateOverOneDatabase`: the app and the notification extension may open it under different rules).
+Not compared: `unverified` and `behind`; an id stored again after its deletion (Postbox takes it as the same message,
+the model as a new one: no operation draws it; an out-of-order store, an in-order batch, a dialog's top and a fill's
+page may hold stored ids, which both take as stored); a confirming chat's partial close and reopened ids, and a fill's
+answer filtered of recent deletions and edits (§4.9's L2 rows: test 6 compares them, through the host's own fill); a whole chat's clear by dates (no
+decision). Seeds 1–200 under each rule set, 60 operations each, a few minutes (53–468 s across C4a.2's gates, with the
+machine's load). It found Postbox's tag fills taking the tag's oldest stored message as their floor
+(`MessageHistoryTagsTable.latestIndex` read oldest-first; fixed 2026-12-01; the custom tag tables' likewise, fixed in
+C4a.2), the anchor's lag above (fixed in C2, `HistoryAnchorLagTests`) and, with messages dated, every space but the
+main history reading its newest stored id by date, so its fill floor lower (C4a.2 Task 8: Postbox reads it by id,
+`submodules/Postbox/CLAUDE.md`; its I-2 read is pinned in `HiddenGapTests`). A disagreement is fixed in `HStore` unless
+it is Postbox's defect.
+
+Differential test 6 (`testHostWritesMatchTheModel` and `testProvedWritesMatchTheModel` in test 5's class, phases C4b.1
+to C4b.2c) runs test 5's seeds with more operations, `HoleOp.hostFill` and `hostTop`, which call the host's own writers: a
+fill's commit through `historyFillStore` (the `.Fill` store, the confirmation's deletions, the close with I-2's kept
+holes, the thread's mark, the anchor's raise for a fill to the top) and a chat-list page through
+`writeFetchedChatListPage` (a dialog's top, its first anchor, a channel's new state). Each operation is drawn after the
+previous one ran, since the page reads Postbox's record of recent deletions; the model runs the seed once after. The
+first runs the Swift writes (`ProvedHistoryWrites.swift`), the second the proved Lean's (`.lean`: `writeFill` and
+`writeDialogTop`, `SyncCore/Writes/`, applied by `ProvedHistoryWrites.swift`'s `provedFillApply` and
+`provedDialogTopsApply`). Since C4b.2a it also draws the account reset (`_internal_writeAccountResetForTesting`: each
+way it meets a private chat, a basic group and a channel; `ProvedResetChats` under `.lean`) and a channel's
+previous-state write after a too-long answer (`writePreviousState`, `provedPreviousStateApply`), each chat's whole
+`HStore` lines compared. Since C4b.2b every other fill is the old path's (`historyFillStore` with no guard;
+`writesFillUnguarded` under `.lean`), a too-long answer comes in either order (the server's is newest first) and at
+times holds the anchor + 1, every fourth channel seed resets as a forum (its topics' holes, `HStore.holeThreadsIn`), and
+a reset's top is at times a ghost (deleted in flight, never stored: `accountResetGhostAll`, `channelResetGhostAll`).
+Since C4b.2c a channel seed also draws a revalidation (`HoleOp.hostValidate`) in a space the app revalidates, through the
+core path's write (`syncCoreHistoryValidationWrite`: the answer's posts stored, the confirmation's absent ones deleted,
+found ones stamped, on a tag view one returned without the tag untagged), against the model's `validateStoreAll`.
+The comments opener's close (`writeThreadClose`, `provedThreadCloseApply`) is compared with the Swift's apart, on 100
+channel seeds (`testTheOpenersCloseIsTheProvedOne`). Test 2 compares the reset's history as `HStore` lines too (since
+C4b.3a, beside M3's `Store` lines). Seeds 1–200, 60 operations each, about a minute and a half; 3,004 fills and 346 revalidations. Beside them,
+`testTheLinkedGuardAgreesOnRacedPages` compares the core path's Swift guard on a fill's commit with `writeFill`'s on
+every combination of its inputs over ranges within 1–8 (27,648): they agree but where the Swift refuses before its
+transaction a page a gap also raced (guarded against raced; neither writes).
 
 ## The account machine (`SyncCore/Account/`)
 
@@ -201,11 +291,25 @@ delivered later. A kill drops the core and everything in flight; a launch starts
 the store (`readPollInputs`, answered with the store's state and the world's `pts_total_limit`, drawn for one run in
 three). Pushes made while the app's core is down wait in the network and are delivered after the launch, where the app
 loses them before its update sink is registered; both converge through the launch's poll (M1b's deferred minor 4).
-The world delivers events (`dispatched`) and answers every chain's end as not taken (no channel-reset coordinator).
+The world delivers events (`dispatched`) and, since M3, answers a chain's end taken while a channel reset the chain's
+slices started still runs (`contextPending`; `resetsSettled` → `channelResetsEnded`).
 
 Since M2b: a poll past the limit meets `differenceTooLong`, and the account reset is two moves, the server's dialogs
-answer (every chat's top) and the host's write later (`Store.resetTo`: the ghost tail deleted, the tops stored, a hole
-below each, the reply pts), so the store has holes. The notification extension is a second core on the same store and
+answer (every chat's top) and the host's write later, as the core path makes it (phase C2,
+`Store.accountResetWrite`): with the stored pts at or below the reply's, `Store.resetTo` (the ghost tail deleted, the
+tops stored, a hole below each, the reply pts); past it (another writer, the extension, moved the account while the
+reset ran: `keepsHigherStoredPts`), `Store.resetPastTo` (the stored pts kept, each listed chat's top stored, nothing
+deleted, every chat holed up to the higher of its top and its newest stored id). Its channels' part
+(`ChannelStore.resetDialogs`, `resetChannel`): a channel past its answer keeps its state and every post, holed up to its
+top (to its newest + 1 with posts above it), its top stored unless a log entry in (answer pts, stored pts] touched it
+(`Server.touchedBetween`, standing for the host's records of recent deletions and edits); at its answer it gets its top
+and a hole below it, its state unchanged; behind it the top, the hole and the dialog's pts with `invalidatedPts`;
+without a state the top, the hole and the pts, `invalidatedPts` only when it stored posts. A post above a channel's top at
+or behind its answer is deleted, as the channel machine's too-long answer and reset (`tooLongPlan`, `resetPlan`)
+delete theirs: the host keeps them under `invalidatedPts`, and this store stays coarser (owner, 2026-12-01). The holes
+a channel's reset writes below its top at its answer, and up to its newest stored post past it, never shrink in this
+store, so `ChannelAgrees` and `ChannelSynced` excuse those ids from then on (accepted by the owner, 2026-12-02: C3's
+finer store supersedes this one). So the store has holes. The notification extension is a second core on the same store and
 server (`World.ext`, `Policy.notificationExtension`, one poll per launch), so the app's projection can fall behind the
 store and its commits can be rejected. The app's foreground feeds `storeChanged`; custom operations, the barrier and
 prebuilt replays are environment moves. `Agrees`, outside the store's holes: a message id no log entry above the
@@ -239,14 +343,122 @@ read state, outbox, follow-ups) start at the first stored state: a launch starts
 the first launch's commit starts them (`channelsStarted`, each domain's `afterMain`). The host does the same
 (`SyncCoreHost.othersStarted`, `docs/state-sync.md` "The other machines start at the first state").
 
+Phase C3 ([plan](../../../docs/superpowers/plans/2026-12-03-phase-c3-one-world.md)) makes `SyncWorld` the one world
+the others are projections of. A page's position and its observation are M3 moves (O1: `World.pages`,
+`Choice.recordPage`, `Choice.observe`, which the one world reaches through `answerPage` and `observe` and M3's random
+runner never draws), so a reachable one world's M3 part is M3-reachable (`sw_main_reachable`) and every M3 theorem,
+liveness included, holds of it. The seven queue domains' worlds join it whole and unheld (O2: `cl`, `tl`, `rs`, `ob`,
+`rf`, `rx`, `ct`; each moves by its own world's moves and, on every M3 move, as its world's `.main` step sets it,
+`domainsAfterMain`), so each is a projection with its safety theorems carried (`Proofs/One/Domains.lean`); history and
+the priority world's held domains are not among them. Beside M3's store sits the finer store (O3, `Model/RStore.lean`):
+the account's state, the channels' states and owed resets, and per chat Postbox's history (`HStore`) with each stored
+message's dates, written as the host writes from the same M3 move (in-order delivery, the too-long replay, the core
+path's account reset and first launch, M3's touched rule for a past channel top, O4). Where M3's write is coarser, the
+ghost `kept` names the posts the host keeps and M3 deleted; an account message follows M3's account-wide key. It refines
+M3's store at every write (`sw_refines_always`): the same state, channel states and owed resets, and the same messages
+but the kept posts. How the two stores' holes relate is not part of it: the host holes below a chat's first delivered
+message, which M3 never holes (the plan's R4, pinned false by `RStoreTests`). The history's own ids are proved (C4b.3a,
+`sw_stored_always`: every dated id lies in its chat's history). The finer store's too-long write is the proved
+composite's (`RChat.tooLong`, `tooLongStoreAll mainOnly`). G of its history against the one world's server (`agreesB`:
+G1, every server id stored, holed or above every stored id, against the current server; G2, every stored id no log
+entry above the stored pts touches holed, unverified, the server's or a history-clear top) is checked after every step
+of the runs and, since C4b.3b, proved (`sw_history_agrees_always`, `Proofs/One/Agrees.lean`). It does not follow from
+M3's `Agrees` and `Refines` (M3's store keeps deleted messages under holes the finer store has cleared), so it rests on
+the finer store's own invariant, whose clauses the runs check too (`RStore.gClauses`, `invClauses`, Booleans): a server id
+made by the stored pts is stored or holed; one made later is too, or lies above every stored id and the anchor; above
+the anchor everything made by the stored pts is stored, holes aside; a stored id is excused as G2 says, above the anchor
+without its hole; stored ids were made in the chat, and the anchor is at most an id the log made; and, for a reset in
+flight at reply pts `R`, every server id made in `(R, stored pts]` is stored. Its hypothesis, `Fits`: every id the
+server's logs made is at most `topId` (the holes end there, an Int32; the model's server numbers without a bound). The
+runs reach every write in three modes, `one`, `oneFresh` (from a fresh login: a first launch's write) and `oneOvertake`
+(the extension overtakes account resets: the past reset's). They found one model defect: a past reset anchored a chat
+its page left out at its newest stored id, so the next in-order delivery cleared the hole over messages never stored;
+the host holes the chat and leaves no anchor (`writeResetChat`'s `.unlisted`), and so does the model now
+(`RStoreTests`). Since C4b.3b-2 history's machine is in the one world too (`Model/OneHistory.lean`, the world's
+`hist`, its `.hs` moves: the machine's own, its host's and the views'): its fills, links and revalidations write the
+finer store's main histories, an id a confirmation finds gone is deleted and kept in the ghost `gone` while M3 still
+dates it (so `sw_stored_always` reads "in its chat's history, or in `gone`", decision H4), what the app's process heard
+deleted is kept in `heard`, and a reset, a too-long answer or the extension's account commit is a gap for the pages in
+flight of the chats it wrote. The runs check history's clauses after every step (`OneHistory.clauses`, 13) and on the
+quiesced world (`goodClauses`, 7); `world-main`'s sixth argument `plain` leaves history's moves out. G stays proved over
+the grown world: `sw_oneInv_always` (`Agrees`) carries G, what the app heard deleted (`HeardOk`), the page records
+(`RecordsOk`) and the machine's facts (`MachOk`) across every move (M3's: `gInv_next`, `heardOk_next`,
+`recordsOk_next`, `machOk_next`; history's: `oneInv_hs`). A channel's own reset may lower its pts below a deletion the
+app heard and store the id again, so `HeardOk`'s channel clause asks only of the ids a page asked or found since the
+channel's last gap. Liveness is joint for M3 and the seven domains (C4c): `sw_hold_always` (`SwHold`, with `SwPri`:
+the glue posts only priority inputs and never a refresh launch) lets a held world release by its own moves
+(`sw_released`: a tick past every timer queues the cap's fire, the runs reach it), so M3's quiescent runs lift
+(`sw_lift`, `SwRelease`) and `sw_m3_synced_reachable` reaches M3 synced and terminal with nothing held or kept; from
+there each domain's quiescent run is its own moves (`sw_<domain>_lift`, `SwDomains`), and `sw_m3_domains_synced`
+joins them, every viewed peer's topic list included (`tl_all_synced_reachable`). History joins it (C4d):
+`HistoryWorld` numbers each chat by its own next id (`HChat.next`), the one world's history projects to a
+`HistoryWorld` (`OneHistory.project`, whose cleared ids are the history-clear tops the world's ghosts excuse), and the
+projection is `HGood` once the one world is synced and terminal (`sw_hGood_synced`). History's quiescent run then
+replays as `.hs` moves (`hs_run`, by `history_synced_good`'s run, restarted whenever a commit takes a heard id out of
+a store, on the heard ids not yet deleted), so `sw_synced_reachable_left` (C4f): from every reachable one world under
+`Fits`, quiescent steps reach M3 synced and terminal with nothing held or kept, every domain synced and no viewed space
+of history's projection with a hole but a left channel's (`HistorySynced.bK` over `projLive`, the projection without
+the left channels' chats); `sw_synced_reachable` is its corollary with no channel left. `HistoryWorld` refuses a request
+or a confirmation of a chat it does not know with the server's definite error (`refuse`, `refuseConfirm`; a
+confirmation by the chat its answer reads, its page's, `confirmChat`), as the one world refuses a left channel's
+(`OneHistory.refused`, by the same chat), so the run from `projLive` replays: a refusal as the one world's, any other
+move as the full projection's (`next_chats`). `history_synced_good` concludes `bK` (an unknown chat's views excused),
+`history_revalidated_good` takes `KnownViews`; `history_synced_reachable` and `history_revalidated_reachable` keep
+their statements (every view's chat is known on an `HReachable` world, `knownViews_always`). The runs' quiescence takes
+the domains' and history's moves too, and asks the quiesced world's read states, outbox, refs and refreshes synced
+(`domainsSynced`) and history's projection with a left channel's views excused (`historySynced`, `HistorySynced.bL`;
+`WORLD one quiesced with a left channel` counts the seeds that end with one). `WORLD one history reached` counts the
+refusals too; a confirmation whose page's chat is not the chat it names never comes up on the runs (the core confirms
+with its fill's own entry), so `SyncWorldTests` builds one by hand. Filling the reset's
+holes is C4g's: the runs' quiescence then revalidates every viewed main history (`SyncWorld.revalidateQ`) and asks it
+exact (`historyExact`, `HistoryExact.bK` over the live projection: no hole, no unverified id, every server id stored,
+nothing stored the server lacks but a history-clear top; `WORLD one inexact quiesced worlds`), and
+`sw_exact_reachable_left` proves it: `hs_runK` replays revalidation's liveness (`history_revalidatedK_good`, the views of
+chats the world does not know excused, `RevalidatedK`, as `history_synced_good` excuses their holes) as the one world's
+moves, and at a synced world G's `made` and `ghost` with the log at the stored pts leave nothing else
+(`exact_of_revalidatedK`). A chat nobody views keeps the reset's holes, as Postbox does; the theorems hold for every set
+of views. `dialogTopAll`'s `newState` (O6) is the old path's alone: on the core path no dialogs answer gives a channel its
+state, the page since M4 and the pinned chats' sync and a folder's dialogs since C4h (the host hands such a channel to
+the channel machine, a too-long hint), so the one world never needs it. A chat-list page's dialog top is history's move since C4e
+(H7): `.hs (.dialogTop peer false)`, the page's answer and its write one move at the chat's server top then, never giving a
+channel its state; every theorem above holds with it (`oneInv_hs` through `HistTop`, the stores well formed through
+`HistWellStep`), and the runs draw it. The runs' `heard` clause (`OneHistory.clauses`) asks what `HeardOk` proves, of
+the ids a page asked since its chat's last gap: a dialog top may store again an id a stale reset took as its ghost tail,
+which a later reset keeps under its hole once the server deletes it (`oneOvertake`'s seed 14033). Threads and tags
+are in it since C4k: a ghost map of each message's spaces (`RStore.spaces`, keyed by id alone: the main history, a
+thread at most, its tags), which the projection carries; the machine wants, validates, views and links any valid space,
+seeds one, and retags a stored message into more spaces (`.hs (.retag …)`, guarded by `OneHistory.joinClear`: no page
+of the chat answered in a space the message joins justifies it, and no other chat's server has the id or stores it). G
+holds in every space of every account chat and channel (`sw_history_agrees_in_always`, from G on the main history and
+P outside it, `SpInv`), and from every reachable one world quiescent moves reach one where every validated view of a
+live chat is exact in its space (`sw_exact_in_reachable_left`, `HistoryExactIn` of the live projection;
+`sw_exact_in_reachable` with no channel left): revalidation's run (`hs_runK`), then, at its end, P, G's `anchored`, and
+an account chat's holes before an anchor and ghosts outside the main history (`XOk`, `AcctX`, `sw_acctX_always`: the
+standalone world's `ConfOk` and `GhostsOk` of a confirming chat at the stored pts); a channel needs neither, having
+nothing made without an anchor and every ghost unverified (`ChanOk.root`, `ChanOk.marked`). The runs check exactness and
+G in every space of the live projection after quiescence.
+
 Where each theorem is checked:
 
 - `SyncCoreProofsCheck` (every app build, an input of the bindings): `Proofs/Account/Step.lean`, the machine alone
   (`step_wellFormed`, `step_ignores_unknown_token`, `step_tokens_fresh`); `Proofs/Channels/Step.lean` and `Fresh.lean`,
-  the channel machine's (`answered_unknown`, `committed_unknown`, `timerFired_unknown`, `fresh_step`).
+  the channel machine's (`answered_unknown`, `committed_unknown`, `timerFired_unknown`, `fresh_step`); the scheduler's
+  (`Proofs/Sched/`) and the one step's (`Proofs/One/Machine`, `Hold`, `Silent`, `Status`, `Released`).
 - `ModelProofsCheck` (every app build since M8a: a gate of the bindings beside `SyncCoreProofsCheck`, so a change that
   breaks a theorem does not build; a changed proof set re-checks in about 3 minutes, an unchanged one is cached;
-  `ModelProofsTest` runs it in `Make.py test --suite sync` too). First launches (M8a, `Proofs/World/FirstLaunch.lean`):
+  `ModelProofsTest` runs it in `Make.py test --suite sync` too). The axiom check imports every listed module at once,
+  so a declaration's name must be unique across them all (a clash fails it with "environment already contains"), which
+  a `lake build` of one module does not show. The one step's first world (phase B, Task 10): `Proofs/One/Observe`,
+  `World`, `Kept`, over `Model/SyncWorld.lean` (the layout table), with the one step's own theorems listed again; the
+  one world's (phase C3): `Proofs/One/Domains`, `RStore`, `Stored` (C4b.3a), and `Chat`, `ChatLog`, `ChatServer`,
+  `ChatAccount`, `ChatReset`, `ChatChannel`, `ChatFloor`, `Agrees` (C4b.3b), and history's in it (C4b.3b-2):
+  `PageRecord`, `RecordAccount`, `RecordChannel`, `GKept`, `Records`, `ChatCommit`, `HistEntries`, `HistTokens`,
+  `HistProject`, `HistCommit`, `CoreAlive`, `HistInv`, `HistAdopt`, `HistStep`, `HistCtx`, `HistMach`, `HistRecords`,
+  `HistWrite`, `HistM3`, the joint liveness (C4c): `SwPri`, `SwHold`, `SwRelease`, `SwDomains`, and history's in it
+  (C4d): `HistWell`, `HistWellStore`, `HistWellStep`, `HistGaps`, `HistGood`, `HistSame`, `HistAlive`, `HistTrip`, the dialog top's (C4e): `HistTop`, the reset's holes filled (C4g): `HistReval`, and threads and tags (C4k):
+  `HistRetag`, `HistMarks`, `SpStore`, `SpChat`, `SpAccount`, `SpChan`, `SpKept`, `SpCommit`, `SpHist`, `SpAgrees`,
+  `SpGhost`, `SpGhostM3`, `SpGhostStore`, `SpGhostHist`, `SpExact`.
+  First launches (M8a, `Proofs/World/FirstLaunch.lean`):
   `first_launch_atomic` (a reachable store without a state holds nothing: no message, no hole, nothing of channels),
   `channel_silent_before_state`, `ext_never_installs_state`; each domain's `*_silent_before_state` (`cl_`, `tl_`, `rs_`,
   `ob_`, `rf_`: its machine has not started while the store has no state); `cl_first_launch_lists_page` (`Link`,
@@ -317,7 +529,9 @@ Where each theorem is checked:
   of the next owed id or of a message stored just above the anchor); a fill's other spaces are holed below its page for
   its new ids above `A + 1` (`fillOthers`, as `.Fill`); a push while the channel is behind is owed, not stored; a gap
   holes `[min lo (A + 1), hi]` and raises the anchor, a confirming chat's without an anchor from 1 (the account's gap);
-  the too-long answer (`tooLong`) holes from just above the anchor, at 1 without one, and on a confirming chat is the
+  the too-long answer (`tooLong`) holes from just above the anchor, at 1 without one, stores its top `.UpperHistoryBlock`
+  (the main history's and every tag's holes from the top up gone when it lies above the anchor and nothing is stored
+  above it: phase C2's H1) and raises the anchor to the top, never lowering it (H2), and on a confirming chat is the
   account reset's write (`accountResetStoreAll`, `ResetState.swift`: every space holed from 1, the anchor dropped and
   nothing owed, then the server's top stored, every stored id above it deleted, the holes from it up gone and the anchor
   at the top), or, with an answer older than the store (another writer moved the account past it and the core path
@@ -330,7 +544,9 @@ Where each theorem is checked:
   `channelResetStoreAll`, by `ChannelResetHow`: not in the answer, past, at or behind the answer's pts, without a stored
   state, or moved or stateless with no top) holes every space from 1, keeps the anchor and every stored id (none is
   deleted), stores the answer's top and clears the holes from it up where nothing is stored above it (past the answer
-  only above the anchor; at it whatever the anchor, an anchor above the top brought down to it), and on a pts jump makes
+  only above the anchor; at it whatever the anchor, an anchor above the top brought down to it), a forum's
+  (`HChat.forum`) topics each holed from 1, their fill marks set aside (`channelResetWrite`, `holeThreadsFromOne`: H4),
+  and on a pts jump makes
   the top the anchor, drops what is owed up to it and marks what is stored unverified (a stateless channel's only when
   it stored any before), with no top leaving no anchor; its condition is what the host's case says of the server: every
   server id above the top owed, for `past` stored or owed, with no top every one owed. The host's cases outside a
@@ -342,7 +558,12 @@ Where each theorem is checked:
   it, clears the holes above it when nothing is stored above and it lies above the anchor, on a confirming chat leaves
   the stored ids above it under a hole from the lowest of them up, and gives a chat without an anchor its first one with
   `[1, top − 1]` holed in every space (`setHistoryAnchorFromDialogTop`), but not a confirming chat that keeps stored ids
-  above it (`setFirstHistoryAnchorsFromDialogTops`); Postbox's derived anchor (`raised`) follows every store. A fill's
+  above it (`setFirstHistoryAnchorsFromDialogTops`); it writes no anchor a chat has. The host's
+  `setHistoryAnchorFromDialogTop` keeps an anchor above the top (phase C2's H3: lowered below posts under the account
+  reset's hole, it let in-order delivery clear that hole; fixed in the host on the owner's word, 2026-12-02,
+  `HistoryAnchorLagTests`, the `ghostsHeld` guard; test 5's `dialogAnchor` op keeps such an anchor too) and raises one
+  below the top over `[1, top − 1]` holed in every space, where this model, for a channel's owed ids, writes none.
+  Postbox's derived anchor (`raised`) follows every store. A fill's
   commit
   is guarded by its own page records (`closeOk`: the page justifies the range, by `window_down`/`window_up`/
   `window_around`; on a confirming chat every candidate it read inside the range was confirmed, on any other the range
@@ -382,14 +603,30 @@ Where each theorem is checked:
   off a chat's `behind`); a drain that fires no timer, then
   the fill of a viewed space's first hole lowers it: its commit stores a server id, raises the anchor, or, its space
   proving no more than at the send so that I-2 keeps nothing, takes the hole's top out of the space
-  (`commit_progress`). `history_revalidated_reachable` (M5b, `Proofs/History/Revalidation.lean`): the same runs also
-  leave no stored id unverified outside the holes of a chat viewed in its main history (`HStore.toValidate`,
-  `mainViews`: the model's revalidation is a main-history batch, fed for a main view; the host's batches of thread and
-  tag views, keyed by their space, are outside the model). Its measure is lexicographic: `mu`, then `vV`, the
-  main-viewed chats' ids to validate; a step that can add one (a stale page's commit, a close that uncovers tagged ids,
+  (`commit_progress`). `history_revalidated_reachable` (M5b, `Proofs/History/Revalidation.lean`; per
+  space since C4b.2c): the same runs also leave no stored id of a viewed space the app revalidates unverified outside
+  that space's holes (`Space.validated`, the app's set: the main history, a thread's own space, every tag's
+  but live locations' (`64`, no search filter; since C4j, before it only music and pinned), in the whole chat or a
+  thread, no custom tag's; `HStore.toValidateIn`, `validatedViews`; the
+  model's revalidation is a batch of one viewed space, `validationEntryIn`, fed for a view of it, as
+  `HistoryViewStateValidation.swift` cuts its batches; `Revalidated.main` is the main-history statement it had before).
+  It is the corollary of `history_revalidatedK_good` (C4g), which needs no view's chat known: a view of a chat the world does not know is excused (`validatedViewsK`, `RevalidatedK`). Its measure is lexicographic: `mu`, then `vV`, the validated views' ids to validate, of known chats; a step that can add one (a stale page's commit, a close that uncovers tagged ids,
   an owed delivery) lowers `mu`. It rests on two invariants of every reachable world: an unverified id is stored
   (`AnchorOk.unverified`: a deleted or gone message's tag goes with it, as in Postbox) and a space is viewed once
-  (`viewing_nodup`). What an open view shows (R6, `Proofs/History/Views.lean`): the view world (`HViewWorld`) runs the
+  (`viewing_nodup`). `history_exact_reachable` (phase C4i, `Proofs/History/Exact.lean`): the same runs, with every
+  owed id delivered too (`exact_settled`: an owed delivery lowers `mu`), reach a world where every validated view of a
+  known chat stores exactly its server's ids in its space (`HistoryExactIn`, `ExactIn`: no hole in it, no unverified
+  id of it, every server id of it stored, every stored id of it the server's or a history-clear top). At its end an
+  unstored server id outside the space's holes lies above the anchor (P, `provenIn`), where everything is stored or
+  owed (`ChatOk.above`), or, without an anchor, under a hole (`ConfOk`, which holds for every chat: generalized in
+  C4i, the confirming chats' clause with it); a stored id the server lacks is unverified on a channel (`HInv.ghosts`)
+  and on a confirming chat under a hole of every space but the main history (`GhostsOk`, `Proofs/History/Ghosts.lean`
+  and `GhostsKept.lean`: its fills confirm such an id gone in whatever space they fill, `closeOk_noGhostIn`; until
+  then it waits under the hole of the gap or reset that left it, in-order delivery clearing only above the anchor). A
+  thread's history start asks the stored ids of its space below it unverified (`historyStartOk`, C4i:
+  `HistoryStartFacts.ghostsIn`), and every page record's ids are real ones (`StaleOk.real`), so every chat's stored ids
+  are in `[1, topId]` (`GhostsIn`'s first clause) and revalidation's `toValidateIn` misses none. A live location's
+  and a custom tag's views, which the app does not revalidate, are outside it. What an open view shows (R6, `Proofs/History/Views.lean`): the view world (`HViewWorld`) runs the
   history world's moves, each followed by every open view's update (`updateViews`, `HStore.viewAfter`, Postbox's
   `MessageHistoryView`): opened at the bottom, a view shows its space's stored ids above the space's highest hole; then
   it keeps what it showed that is still stored and shows every other stored id of its space unless a hole id the store
@@ -405,8 +642,8 @@ Where each theorem is checked:
   message, an edit, a deletion) and `[.reset]`; differences whose other updates are edits, deletions and `.other`;
   transient failures only; two writers (the app's core and the extension's), so a commit can be rejected (Q6's restart
   arm) and `storeChanged` arrives; `differenceTooLong` and the reset; the legacy inputs; a store that holds its state
-  from the first launch's commit on (the batch and its commit); `launched` only to a new core; chain ends not
-  taken. What stays trusted there: that the host writes what the model's reset commits write (differential test 2, both
+  from the first launch's commit on (the batch and its commit); `launched` only to a new core; chain ends
+  taken while a reset the chain started still runs (M3). What stays trusted there: that the host writes what the model's reset commits write (differential test 2, both
   resets) and starts its other machines where the model does (`LeanSyncCoreHostTests`); the first launch's batch's
   three assumptions (M8b): S-1, the server runs a request sent under `invokeAfterMsg(m)` after `m` (the world computes
   the pages at `answerFirstPages`, after the state's `.answer`); E-1, each page the core gets was answered by a send
@@ -427,11 +664,11 @@ Where each theorem is checked:
   pins and archived chats on both servers (`mirrorArrangement`). The worlds' servers keep their pins and archive fixed:
   a pin, unpin or move to the archive after the reset is not reached. The rows for
   AUTH_KEY_DUPLICATED, flood waits and definite errors, `withQts`/`withSeq`/`withDate`/`updatePts` groups, web-page
-  records, `launched` to a running core, a taken chain end and `channelResetsEnded`, and the reset's
+  records, `launched` to a running core, and the reset's
   `dialogsNotModified` and stale-answer restart (a first launch's too) are checked only by the `#guard`s in
   `SyncCore/Tests/` and by the Swift suites on the core target. Holes are made by the
-  reset and never filled (fills are M5's), so `Synced` says nothing about a chat's history below its top after a
-  reset.
+  reset and never filled in M3's store (fills are M5's), so `Synced` says nothing about a chat's history below its top after a
+  reset; the finer store's are, for every viewed chat (`sw_exact_reachable_left`, C4g).
 - Liveness rests on the network failing transiently: an AUTH_KEY_DUPLICATED answer ends a poll cycle short of the
   server's pts (today's behaviour), and the model never gives one. `World.bound` (`Model/Bound.lean`) is
   `(delta + 1) (acctBound + 1) + chMeasure`; `World.acctBound` is `128 (work + 1) (gap + 2)`, the
@@ -508,7 +745,11 @@ Today it initializes two constants: `System.Platform.numBits` and the private `N
 
 Design section 11: under 0.5 MB and 1 ms; the size budget is 640 KiB from M3 Task 5 (owner, 2026-10-29: the channel
 machine through the bindings made the probe 532,736 bytes, and shaking had nothing left to remove), raised since under
-the owner's standing "ignore the size budget" (672 KiB at M5, 704 KiB at M5c, 768 KiB at M6a, 832 KiB at M6b; 896 KiB at M7b, the owner: "Raise to 896 KiB (Recommended)"; 1024 KiB at unread counters plan 3, the counters machine making the probe 978,368 bytes: `Budget/check_budget.py`). Measured at M0: in the app, the stripped (`strip -x`) release_sim_arm64
+the owner's standing "ignore the size budget" (672 KiB at M5, 704 KiB at M5c, 768 KiB at M6a, 832 KiB at M6b; 896 KiB at M7b, the owner: "Raise to 896 KiB (Recommended)"; 1024 KiB at unread counters plan 3, the counters machine making the probe 978,368 bytes; 1152 KiB at the one machine's
+phase B, its one step making it 1,050,032 bytes (the owner's O5: the next 128 KiB step with at least 32 KiB of
+headroom); 1280 KiB at its Task 8, the glue and the timers in the one step making it 1,205,008 bytes; 1408 KiB at
+C4a's rebase onto layer 238, the proved history index and the carried channel tops making it 1,340,176 bytes:
+`Budget/check_budget.py`). Measured at M0: in the app, the stripped (`strip -x`) release_sim_arm64
 `TelegramCoreFramework` is 255,264 bytes larger than the same tree's without the core (16,802,448 against
 16,547,184); on the host the probe adds 317 KB; start-up takes 0.12–0.29 ms.
 `SyncCoreBudgetGate` (size and linker, no timing) is a header of `LeanSyncCoreC`, so every app build enforces it; it
@@ -518,18 +759,24 @@ builds the probe for the exec platform, which on a clean build regenerates and c
 ## Building and testing
 
 - First build: Bazel downloads the Lean release (562 MB, `MODULE.bazel`, checksummed), then caches it; the standard
-  library's 789 modules become C once per toolchain.
+  library's modules the core imports (808 on 4.36.0) become C once per toolchain. Which ones is `@lean_stdlib_modules`
+  (`build-system/lean/lean_stdlib.bzl`: `closure.py` over the toolchain's sources), made again when any source it read
+  changes. Until 2026-12-10 it watched only `closure.py`, so an output base that made it before a toolchain bump kept
+  the old list: after the 4.36.0 bump, "Generating C for Lean's Init.GrindInstances.ToInt failed … no such file". On a
+  branch without the fix: `./build-input/bazel-9.2.0-darwin-arm64 fetch --force --repo=@lean_stdlib_modules`.
 - Every change here runs `Make.py test --suite sync` (root `CLAUDE.md`, "Running tests"): the host tests
   `//third-party/lean-runtime/...` and `//submodules/TelegramCore/SyncCore/...` (`SyncCoreBindingsSmokeTests`,
   `SyncCoreHandleThreadTests`, `EagerAgreementTest`, `ShakerPapFixtureTest`, `SyncCoreBudgetTest`,
   `BindingsFixtureTests`, `ModelLeanTests`, `SyncCoreLeanTests`, `ModelProofsTest`, and the runtime's
   `LeanRuntimeInitTests` and `RuntimeLeanExportsTest`) and the iOS tests, `TelegramCoreTests` (`LeanSequenceSpanTests`,
-  `LeanAccountCoreTests`, `SyncModelBindingsTests`, `ServerModelDifferentialTests`, `WorldRunTests`) and
-  `TelegramCoreTestsLeanSyncCore`; the build-rule tests beside it are `python3 -m unittest discover -s
+  `LeanAccountCoreTests`, `SyncModelBindingsTests`, `ServerModelDifferentialTests`, `WorldRunTests`),
+  `TelegramCoreTestsLeanSyncCore`, `TelegramCoreTestsOneMachine` and `TelegramCoreTestsSwiftIndex`; the build-rule tests beside it are `python3 -m unittest discover -s
   build-system/lean/tests`.
 - Long runs: natively on the Mac, `Tools/run-world-native.sh FIRST LAST account small` (the same loop, shapes and
   pass condition as `WorldRunTests`; 20,000 seeds in about a minute, no simulator); `channels` runs `Shape.small`
-  (a broadcast channel and a megagroup beside the account's chats). Pass the shape and limits as separate words: zsh
+  (a broadcast channel and a megagroup beside the account's chats), `one` the one step's first world over it
+  (`syncRun`: 20,000 seeds in about 3 minutes; a second line counts the finer store's writes per row and the kept
+  posts). Pass the shape and limits as separate words: zsh
   does not split an unquoted `$var`, and an unknown shape name silently runs `oneChat`. Through the simulator, as before:
   `bash docs/superpowers/plans/2026-10-26-lean-sync-core-m1b/run-world.sh FIRST LAST OUT`
   (`WORLD_SHAPE=account`, `WORLD_LIMITS=small`, `WORLD_STEPS=<n>`) and M1a's `run-model-diff.sh`; the per-chunk
@@ -539,10 +786,13 @@ builds the probe for the exec platform, which on a clean build regenerates and c
 - Lean-side tests are `#guard`s in modules a `build_test` builds (`ModelLeanTests`): a `lean_library` that emits no C
   builds its `.olean`s by default, so building it elaborates them, and a false `#guard` fails that compile. The test
   itself reads no output, so it reports "(cached)" even when the modules were just rebuilt.
-- Editing: `lake build` here (elan picks v4.34.1 from `lean-toolchain`). Anything that runs Lean must name that toolchain:
-  elan's default (`stable`, v4.35.0 on this machine) writes `.olean`s v4.34.1 rejects ("incompatible header").
-- SwiftPM (Telegram-Mac): `bash generate-swiftpm.sh` (about 10 minutes) writes `SwiftPMGenerated/` and
-  `../Sources/State/Core/SwiftPMGenerated/`, both gitignored, with the toolchain at `$LEAN_TOOLCHAIN` (default elan's
-  v4.34.1; any other version is refused). Xcode 27's SwiftPM builds macOS targets from 12.0; the sources also compile
+- Editing: `bazel run //submodules/TelegramCore/SyncCore:lake -- build <target>`, Lake on Bazel's pinned release
+  (MODULE.bazel's `lean_toolchain`; `build-system/lean/lean_tool.sh` runs it here, in the source tree). No elan is
+  needed; `lean-toolchain` names the same version for editors. Anything else that runs Lean must use that release: another
+  version's `.olean`s are refused ("incompatible header").
+- SwiftPM (Telegram-Mac): `bazel run //submodules/TelegramCore/SyncCore:generate_swiftpm` (about 2 minutes on a warm
+  machine) writes `SwiftPMGenerated/`, `../Sources/State/Core/SwiftPMGenerated/` and Postbox's
+  `Sources/SwiftPMGenerated/`, all gitignored. Run by hand, `generate-swiftpm.sh` needs `$LEAN_TOOLCHAIN` set to that
+  release and refuses any other version. Xcode 27's SwiftPM builds macOS targets from 12.0; the sources also compile
   for `x86_64-apple-macos10.15`.
 - The full M0 matrix: `bash docs/superpowers/plans/2026-10-26-lean-sync-core-m0/verify-matrix.sh`.

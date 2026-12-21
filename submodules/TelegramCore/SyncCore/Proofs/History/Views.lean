@@ -34,18 +34,20 @@ theorem hv_reachable {w : HViewWorld} (h : HVReachable w) : HReachable w.h := by
 /-! ### What a history step keeps -/
 
 /-- What a step of the history world keeps that a view relies on: a server id below the old next id was the server's
-before, a server id stored before is stored still while the server has it, and messages keep their spaces. -/
+before, a server id stored before is stored still while the server has it, and a server id not stored keeps its
+spaces (a retag changes a stored message's only). -/
 structure HKeeps (w w' : HistoryWorld) : Prop where
   server : ∀ p, ∀ i ∈ w'.serverIds p, i < w.nextId → i ∈ w.serverIds p
   stored : ∀ p, ∀ i ∈ w.serverIds p, i ∈ (w.store p).stored → i ∈ w'.serverIds p → i ∈ (w'.store p).stored
-  spaces : w'.spaces = w.spaces
+  spaces : ∀ p i, i ∈ w'.serverIds p → i ∉ (w'.store p).stored → w'.spacesOf i = w.spacesOf i
 
 theorem HKeeps.same {w w' : HistoryWorld} (hs : w'.stores = w.stores) (hc : w'.chats = w.chats)
     (hsp : w'.spaces = w.spaces) : HKeeps w w' := by
   have hst : ∀ p, w'.store p = w.store p := fun p => by simp [HistoryWorld.store, hs]
   have hsv : ∀ p, w'.serverIds p = w.serverIds p := fun p => by
     simp [HistoryWorld.serverIds, HistoryWorld.chat?, hc]
-  exact ⟨fun p i hi _ => by rw [hsv] at hi; exact hi, fun p i _ hs' _ => by rw [hst]; exact hs', hsp⟩
+  exact ⟨fun p i hi _ => by rw [hsv] at hi; exact hi, fun p i _ hs' _ => by rw [hst]; exact hs',
+    fun _ i _ _ => spacesOf_congr hsp i⟩
 
 /-- A step that writes one store and changes the servers only by dropping ids or making the next one. -/
 theorem HKeeps.write {w w' : HistoryWorld} {p : Nat} {X : HStore} (hs : w'.stores = (w.setStore p X).stores)
@@ -54,7 +56,7 @@ theorem HKeeps.write {w w' : HistoryWorld} {p : Nat} {X : HStore} (hs : w'.store
   have hst : ∀ q, w'.store q = if q = p then X else w.store q := fun q => by
     have : w'.store q = (w.setStore p X).store q := by simp only [HistoryWorld.store, hs]
     rw [this, store_setStore]
-  refine ⟨fun q i hi hlt => ?_, fun q i hi hs' hi' => ?_, hsp⟩
+  refine ⟨fun q i hi hlt => ?_, fun q i hi hs' hi' => ?_, fun _ i _ _ => spacesOf_congr hsp i⟩
   · rcases hsv q i hi with h | h
     · exact h
     · omega
@@ -76,7 +78,7 @@ theorem HKeeps.congrLeft {v w w' : HistoryWorld} (h : HKeeps v w') (hs : v.store
   have hst : ∀ p, v.store p = w.store p := fun p => by simp [HistoryWorld.store, hs]
   have hsv : ∀ p, v.serverIds p = w.serverIds p := fun p => by
     simp [HistoryWorld.serverIds, HistoryWorld.chat?, hc]
-  refine ⟨fun p i hi hlt => ?_, fun p i hi hs' hi' => ?_, by rw [h.spaces, hsp]⟩
+  refine ⟨fun p i hi hlt => ?_, fun p i hi hs' hi' => ?_, fun p i h1 h2 => (h.spaces p i h1 h2).trans (spacesOf_congr hsp i)⟩
   · rw [← hsv]; exact h.server p i hi (by rw [hn]; exact hlt)
   · exact h.stored p i (by rw [hsv]; exact hi) (by rw [hst]; exact hs') hi'
 
@@ -151,7 +153,10 @@ theorem hkeeps_perform {w : HistoryWorld} (hi : HInv w) (e : History.Effect Toke
       have hrm := (record?_mem hc).1
       have hgone : r.gaps = w.gaps → ∀ i ∈ w.serverIds r.entry.key.peer, i ∉ r.gone.getD [] :=
         fun hgap i hs hg' => by
-          have okR := hi.records r hrm hgap
+          cases hk : w.chat? r.entry.key.peer with
+          | none => rw [serverIds_unknown hk] at hs; cases hs
+          | some _ =>
+          have okR := hi.records r hrm hgap (by rw [hk]; rfl)
           cases hg : r.gone with
           | none => rw [hg] at hg'; cases hg'
           | some g => rw [hg] at hg'; exact (okR.gone g hg i hg').1 hs
@@ -174,7 +179,7 @@ theorem hkeeps_perform {w : HistoryWorld} (hi : HInv w) (e : History.Effect Toke
         have hgap' : r.gaps = w.gaps := by simpa using hgap
         split
         · refine HKeeps.writeSame rfl rfl rfl fun i hs hst => ?_
-          rw [raised_stored, fillToTop_stored]
+          rw [raised_stored, fillToTop_stored, reholeAfter_stored]
           exact commitStoreIn_keeps _ _ _ _ _ _ _ _ _ i hst (hgone hgap' i hs)
         · exact HKeeps.same rfl rfl rfl
 
@@ -217,7 +222,7 @@ theorem hkeeps_next {w w' : HistoryWorld} (hi : HInv w) {c : HChoice} (hn : w.ne
     simp only [HistoryWorld.next, Option.map_eq_some_iff] at hn
     obtain ⟨_, _, rfl⟩ := hn
     exact HKeeps.same rfl rfl rfl
-  | fail i =>
+  | fail i | refuse i =>
     simp only [HistoryWorld.next, Option.map_eq_some_iff] at hn
     obtain ⟨_, _, rfl⟩ := hn
     exact HKeeps.same rfl rfl rfl
@@ -228,7 +233,7 @@ theorem hkeeps_next {w w' : HistoryWorld} (hi : HInv w) {c : HChoice} (hn : w.ne
     cases content.bind w.record? with
     | none => exact HKeeps.same rfl rfl rfl
     | some r => exact HKeeps.same rfl rfl rfl
-  | confirmFail i =>
+  | confirmFail i | refuseConfirm i =>
     simp only [HistoryWorld.next, Option.map_eq_some_iff] at hn
     obtain ⟨_, _, rfl⟩ := hn
     exact HKeeps.same rfl rfl rfl
@@ -256,7 +261,7 @@ theorem hkeeps_next {w w' : HistoryWorld} (hi : HInv w) {c : HChoice} (hn : w.ne
     simp only [HistoryWorld.next, Option.map_eq_some_iff] at hn
     obtain ⟨_, _, rfl⟩ := hn
     exact hfeed _ _ rfl rfl rfl
-  | validate peer =>
+  | validate peer sp =>
     simp only [HistoryWorld.next] at hn
     split at hn
     · simp only [Option.bind_eq_some_iff] at hn
@@ -346,8 +351,8 @@ theorem hkeeps_next {w w' : HistoryWorld} (hi : HInv w) {c : HChoice} (hn : w.ne
     split at hn
     · cases hn
       refine HKeeps.writeSame rfl rfl rfl fun i _ hst => ?_
-      rw [raised_stored, (storeOutAll_mainEq _ _ _).stored]
-      simp only [HStore.storeOut, List.mem_append]
+      rw [raised_stored, (storeOutAllFresh_mainEq _ _ _).stored]
+      simp only [HStore.storeOutFresh, List.mem_append]
       exact Or.inl hst
     · cases hn
   | tooLong peer drop =>
@@ -356,8 +361,8 @@ theorem hkeeps_next {w w' : HistoryWorld} (hi : HInv w) {c : HChoice} (hn : w.ne
     split at hn
     · cases hn
       refine HKeeps.write rfl rfl (fun q i hs => Or.inl ((serverIds_gapChat rfl q i).mp hs).1) fun i _ hst _ => ?_
-      rw [raised_stored, (tooLongStoreAll_mainEq _ _ _).stored]
-      simp only [tooLongStore, List.mem_append]
+      rw [raised_stored, (tooLongWrite_mainEq _ _ _ _ _).stored]
+      simp only [tooLongStore_stored, tooLongBase, List.mem_append]
       exact Or.inl hst
     · cases hn
       -- a confirming chat's account reset keeps every stored id at or below the server's top
@@ -394,15 +399,80 @@ theorem hkeeps_next {w w' : HistoryWorld} (hi : HInv w) {c : HChoice} (hn : w.ne
     split at hn
     · cases hn
       refine HKeeps.writeSame rfl rfl rfl fun i _ hst => ?_
-      rw [raised_stored]
+      rw [raised_stored, (channelResetWrite_mainEq _ _ _ _).stored]
       exact channelResetStoreAll_stored_mem _ _ _ i hst
     · cases hn
-  | dialogTop peer =>
+  | dialogTop peer ns =>
     simp only [HistoryWorld.next, Option.bind_eq_some_iff, Option.map_eq_some_iff] at hn
     obtain ⟨c, hc, top, htop, rfl⟩ := hn
     refine HKeeps.writeSame rfl rfl rfl fun i _ hst => ?_
-    rw [raised_stored, (dialogTopAll_mainEq _ _ _ _).stored]
-    exact ((dialogTopMain_facts _ _ _).1 i).mpr (Or.inl hst)
+    rw [raised_stored, (dialogTopAll_mainEq _ _ _ _ _).stored]
+    exact ((dialogTopMain_facts _ _ _ _).1 i).mpr (Or.inl hst)
+  | seed peer sp =>
+    simp only [HistoryWorld.next] at hn
+    split at hn
+    · cases hn
+    · cases hn
+      refine ⟨fun p i hi _ => hi, fun p i _ hst _ => ?_, fun _ _ _ _ => rfl⟩
+      rw [store_setStore]; split
+      · rename_i hq; subst hq; rw [(seedIn_mainEq _ _).stored]; exact hst
+      · exact hst
+  | retag peer id e =>
+    simp only [HistoryWorld.next] at hn
+    split at hn
+    · rename_i hcond
+      cases hn
+      have hf := retagOk_facts hcond
+      have hme := joinSpaces_mainEq w (w.store peer) id e
+      have hst1 : ∀ q, ({ w.writeStore peer ((w.store peer).joinSpaces id (w.joinedBy id e)) with
+          spaces := (id, e) :: w.spaces } : HistoryWorld).store q =
+          if q = peer then ((w.store peer).joinSpaces id (w.joinedBy id e)).raised else w.store q :=
+        fun q => store_setStore _ _ _ _
+      refine ⟨fun p i hi _ => hi, fun p i _ hst _ => ?_, fun p i hi' hns => ?_⟩
+      · rw [hst1]; split
+        · rename_i hq; subst hq; rw [raised_stored, hme.stored]; exact hst
+        · exact hst
+      · by_cases hid : i = id
+        · subst hid
+          exfalso; apply hns
+          rw [hst1]; split
+          · rename_i hq; subst hq; rw [raised_stored, hme.stored]; exact hf.stored
+          · rename_i hq; exact absurd hi' (hf.otherServer p hq)
+        · exact spacesOf_retag_ne w e hid _ rfl
+    · cases hn
+  | clearedTo peer top =>
+    simp only [HistoryWorld.next] at hn
+    split at hn
+    · rename_i hcond; cases hn
+      have hf := clearedToOk_facts hcond
+      exact HKeeps.writeSame rfl rfl rfl (fun i hi' hs => absurd (hf.stored i hs) (Nat.not_le.mpr (hf.server i hi').1))
+    · cases hn
+  | clear peer th =>
+    simp only [HistoryWorld.next] at hn
+    split at hn
+    · rename_i hcond; cases hn
+      have hf := clearOk_facts hcond
+      exact HKeeps.writeSame rfl rfl rfl (fun i hi' hs => by
+        rw [raised_stored, mem_clearIn_stored]
+        exact ⟨hs, fun hd => hf.off i (by rw [clearIds_eq]; exact hd) hi'⟩)
+    · cases hn
+  | historyStart peer th id =>
+    simp only [HistoryWorld.next] at hn
+    split at hn
+    · cases hn
+      exact HKeeps.writeSame rfl rfl rfl (fun i _ hs => by rw [raised_stored, startAt_stored]; exact hs)
+    · cases hn
+  | sentInPlace peer =>
+    simp only [HistoryWorld.next, Option.bind_eq_some_iff] at hn
+    obtain ⟨c, hc, hn⟩ := hn
+    split at hn
+    · cases hn
+      refine HKeeps.write rfl rfl (fun q i hi' => ?_) fun i _ hst _ => ?_
+      · rcases (serverIds_newMsg hi hc rfl q i).mp hi' with h | ⟨_, h⟩
+        · exact Or.inl h
+        · exact Or.inr (Nat.le_of_eq h.symm)
+      · rw [raised_stored]; exact List.mem_append_left _ hst
+    · cases hn
   | deliverOwed peer =>
     simp only [HistoryWorld.next, Option.bind_eq_some_iff] at hn
     obtain ⟨c, hc, hn⟩ := hn
@@ -487,7 +557,6 @@ theorem viewAfter_ok {w w' : HistoryWorld} (hk : HKeeps w w') (hf : ∀ p, ∀ i
     (∀ i ∈ (w'.store p).viewAfter w'.spacesOf sp old, i ∈ (w'.store p).stored ∧ sp ∈ w'.spacesOf i) ∧
     ∀ a ∈ (w'.store p).viewAfter w'.spacesOf sp old, ∀ b ∈ (w'.store p).viewAfter w'.spacesOf sp old,
       ∀ i ∈ w'.serverIn p sp, a < i → i < b → i ∈ (w'.store p).viewAfter w'.spacesOf sp old := by
-  have hm : ∀ i, w'.spacesOf i = w.spacesOf i := spacesOf_congr hk.spaces
   generalize hs : w'.store p = s at hg ⊢
   have hg' : ∀ i ∈ w'.serverIn p sp, i ∈ s.stored ∨ s.holeIn sp i ∨ ∀ j ∈ s.stored, sp ∈ w'.spacesOf j → j < i := by
     intro i hi; rw [← hs]; exact hg p sp i hi
@@ -539,7 +608,8 @@ theorem viewAfter_ok {w w' : HistoryWorld} (hk : HKeeps w w') (hf : ∀ p, ∀ i
             have hhi_old := (List.mem_filter.mp (listMax_mem hhi)).1
             have hhin := hf p hi (hin hi hhi_old).1
             have hsrv : i ∈ w.serverIds p := hk.server p i (serverIn_sub hi') (by omega)
-            have hspw : sp ∈ w.spacesOf i := by rw [← hm]; exact hsp
+            have hspw : sp ∈ w.spacesOf i := by
+              rw [← hk.spaces p i (serverIn_sub hi') (by rw [hs]; exact hst)]; exact hsp
             have hiw : i ∈ w.serverIn p sp := List.mem_filter.mpr ⟨hsrv, by simpa using hspw⟩
             have hne1 : lo ≠ i := fun h => hst (h ▸ hlos)
             have hne2 : i ≠ hi := fun h => hst (h ▸ hhis)

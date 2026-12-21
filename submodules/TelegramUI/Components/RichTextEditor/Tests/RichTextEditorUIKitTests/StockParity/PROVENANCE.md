@@ -13,11 +13,11 @@ vendored-InputDec harness in this package. Read that one first if you have not.
 
 | | |
 | --- | --- |
-| Repo | `/Users/isaac/Documents/InputDec` (read-only; never edited, built, or written to by this task) |
+| Repo | `InputDec` (read-only; never edited, built, or written to by this task) |
 | Commit | `fdad9ca519f5f27a07362e00dc6cefdcb73ca369` |
 | Commit date | 2026-08-24 21:39:34 +0200 — *"feat(export): script the telegram-ios behavior-kernel snapshot"* |
 | Ported on | 2026-08-26 |
-| Simulator | iPhone 17 Pro K1 (`CA0A2186-0F4A-425B-B3B1-9B61E5FF01A9`), the `Scripts/iostest.sh` default |
+| Simulator | iPhone 17 Pro (`00000000-0000-4000-8000-000000000007`), the `Scripts/iostest.sh` default |
 
 ## Per-file origin
 
@@ -224,7 +224,7 @@ omission.
 
 ## Results at the time of writing (2026-08-26)
 
-Run: `Scripts/iostest.sh RichTextEditorUIKitTests/<Class>`, iPhone 17 Pro K1.
+Run: `Scripts/iostest.sh RichTextEditorUIKitTests/<Class>`, iPhone 17 Pro.
 
 | suite | tests | passing | failing | PORT-DEFECT | PRE-EXISTING |
 | --- | --- | --- | --- | --- | --- |
@@ -301,9 +301,9 @@ single gap this task leaves.
 
 # TASK P2 — the support layer, the substitution seam, and four more suites
 
-Same upstream repo and commit as above (`/Users/isaac/Documents/InputDec` @
-`fdad9ca519f5f27a07362e00dc6cefdcb73ca369`, 2026-08-24). Ported 2026-08-26 on iPhone 17 Pro K1
-(`CA0A2186-0F4A-425B-B3B1-9B61E5FF01A9`).
+Same upstream repo and commit as above (`InputDec` @
+`fdad9ca519f5f27a07362e00dc6cefdcb73ca369`, 2026-08-24). Ported 2026-08-26 on iPhone 17 Pro
+(`00000000-0000-4000-8000-000000000007`).
 
 Task P1 hand-adapted three suites and hit two walls: each suite needed bespoke adaptation, and
 1,815 upstream lines were never reached. Task P2 removes the first wall by porting the SUPPORT
@@ -607,7 +607,7 @@ Both read `IDCanonicalTextStorageAdapter` / `IDBlockDocument` (product source) a
 correctly rebased caret) — what a user would notice; dropped is the transaction count — what a
 profiler would.
 
-## Results at the time of writing (2026-08-26, iPhone 17 Pro K1)
+## Results at the time of writing (2026-08-26, iPhone 17 Pro)
 
 Every number below is read from an `Executed N tests` line and the per-test `passed`/`failed`/
 `skipped` output of a targeted `Scripts/iostest.sh` run.

@@ -14,6 +14,7 @@ import ChatControllerInteraction
 import ChatSendAudioMessageContextPreview
 import TelegramUIPreferences
 import ChatTextInputPanelNode
+import DualVideoMessageCamera
 
 extension ChatSendMessageEffect {
     convenience init(_ effect: ChatSendMessageActionSheetController.SendParameters.Effect) {
@@ -348,5 +349,127 @@ func chatMessageDisplaySendMessageOptions(selfController: ChatControllerImpl, no
                 selfController.presentInGlobalOverlay(controller, with: nil)
             }
         }
+    })
+}
+
+/// The dual video message recorder's Send held: the chat's send menu over the recorder, as the old recorder had it, with
+/// the message playing in it (`DualVideoMessageCameraScreen.makeSendMessageContextPreview`). The recorder sends what it
+/// chooses, as its Send does (`send(options:)`); an effect chosen is the chat's, as for any message.
+func chatMessageDisplayDualVideoSendMessageOptions(selfController: ChatControllerImpl, screen: DualVideoMessageCameraScreen, sourceSendButton: UIView) {
+    // (In the scheduled messages a message is scheduled anyway: no menu, as over the chat's own Send.)
+    guard let peerId = selfController.chatLocation.peerId, selfController.presentationInterfaceState.subject != .scheduledMessages else {
+        return
+    }
+    let context = selfController.context
+
+    let effectItems: Signal<[ReactionItem]?, NoError>
+    if peerId != context.account.peerId && peerId.namespace == Namespaces.Peer.CloudUser {
+        effectItems = effectMessageReactions(context: context)
+        |> map(Optional.init)
+    } else {
+        effectItems = .single(nil)
+    }
+    let availableMessageEffects = context.availableMessageEffects |> take(1)
+    let hasPremium = context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: context.account.peerId))
+    |> map { peer -> Bool in
+        guard case let .user(user) = peer else {
+            return false
+        }
+        return user.isPremium
+    }
+    var currentMessageEffect: ChatSendMessageActionSheetControllerSendParameters.Effect?
+    if let sendMessageEffect = selfController.presentationInterfaceState.interfaceState.sendMessageEffect {
+        currentMessageEffect = ChatSendMessageActionSheetControllerSendParameters.Effect(id: sendMessageEffect)
+    }
+
+    let _ = (combineLatest(
+        context.account.viewTracker.peerView(peerId) |> take(1),
+        effectItems,
+        availableMessageEffects,
+        hasPremium,
+        ChatSendMessageContextScreen.initialData(context: context, currentMessageEffectId: currentMessageEffect?.id)
+    )
+    |> deliverOnMainQueue).startStandalone(next: { [weak selfController, weak screen] peerView, effectItems, availableMessageEffects, hasPremium, initialData in
+        guard let selfController, let screen, selfController.dualVideoRecorderValue === screen, let peer = peerViewMainPeer(peerView) else {
+            return
+        }
+        // (The preview left while the menu's data came: no menu.)
+        guard let mediaPreview = screen.makeSendMessageContextPreview() else {
+            return
+        }
+
+        var sendWhenOnlineAvailable = false
+        if let presence = peerView.peerPresences[peer.id] as? TelegramUserPresence, case let .present(until) = presence.status {
+            let currentTime = Int32(CFAbsoluteTimeGetCurrent() + kCFAbsoluteTimeIntervalSince1970)
+            if currentTime > until {
+                sendWhenOnlineAvailable = true
+            }
+        }
+        if peer.id.namespace == Namespaces.Peer.CloudUser && peer.id.id._internalGetInt64Value() == 777000 {
+            sendWhenOnlineAvailable = false
+        }
+
+        let controller = makeChatSendMessageActionSheetController(
+            initialData: initialData,
+            context: context,
+            updatedPresentationData: selfController.updatedPresentationData,
+            peerId: peerId,
+            params: .sendMessage(SendMessageActionSheetControllerParams.SendMessage(
+                isScheduledMessages: false,
+                mediaPreview: mediaPreview,
+                mediaCaptionIsAbove: nil,
+                messageEffect: (currentMessageEffect, { [weak selfController] updatedEffect in
+                    guard let selfController else {
+                        return
+                    }
+                    selfController.updateChatPresentationInterfaceState(transition: .immediate, interactive: true, { presentationInterfaceState in
+                        return presentationInterfaceState.updatedInterfaceState { interfaceState in
+                            return interfaceState.withUpdatedSendMessageEffect(updatedEffect?.id)
+                        }
+                    })
+                }),
+                attachment: false,
+                canSendWhenOnline: sendWhenOnlineAvailable,
+                forwardMessageIds: [],
+                canMakePaidContent: false,
+                currentPrice: nil,
+                hasTimers: false,
+                sendPaidMessageStars: selfController.presentationInterfaceState.sendPaidMessageStars,
+                isMonoforum: selfController.presentationInterfaceState.renderedPeer?.peer?.isMonoForum ?? false
+            )),
+            hasEntityKeyboard: false,
+            gesture: nil,
+            sourceSendButton: sourceSendButton,
+            textInputSource: nil,
+            emojiViewProvider: nil,
+            wallpaperBackgroundNode: selfController.chatDisplayNode.backgroundNode,
+            completion: {
+            },
+            sendMessage: { [weak screen] mode, _ in
+                screen?.send(options: DualVideoMessageSendOptions(menuMode: mode))
+            },
+            schedule: { [weak selfController, weak screen] _ in
+                guard let selfController else {
+                    return
+                }
+                selfController.dismissKeyboardUnderDualVideoRecorder()
+                // (Over the recorder: `isVideoRecorderActive`.)
+                selfController.presentScheduleTimePicker(completion: { [weak screen] result in
+                    screen?.send(options: DualVideoMessageSendOptions(silentPosting: result.silentPosting, scheduleTime: result.time, repeatPeriod: result.repeatPeriod))
+                })
+            },
+            editPrice: { _ in
+            },
+            openPremiumPaywall: { [weak selfController, weak screen] c in
+                selfController?.dismissKeyboardUnderDualVideoRecorder()
+                // (Over the recorder, which a pushed screen would be under.)
+                screen?.presentPremiumScreen(c)
+            },
+            reactionItems: effectItems,
+            availableMessageEffects: availableMessageEffects,
+            isPremium: hasPremium
+        )
+        selfController.sendMessageActionsController = controller
+        selfController.present(controller, in: .window(.root))
     })
 }

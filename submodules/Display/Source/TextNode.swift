@@ -1068,6 +1068,20 @@ public final class TextNodeLayout: NSObject {
         }
         return nil
     }
+
+    /// Every laid-out line's rect, as `rangeRects` gives it for the line's whole range. Unlike `rangeRects` over the
+    /// whole text, this answers for a truncated layout too: there the text's last character is on no line, so
+    /// `rangeRects` has no end edge and answers nil.
+    public func lineRangeRects() -> [CGRect] {
+        var result: [CGRect] = []
+        for line in self.lines {
+            guard let range = line.range, range.length != 0, let rects = self.rangeRects(in: range)?.rects else {
+                continue
+            }
+            result.append(contentsOf: rects)
+        }
+        return result
+    }
 }
 
 private final class TextAccessibilityOverlayElement: UIAccessibilityElement {

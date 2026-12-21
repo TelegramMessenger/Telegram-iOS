@@ -288,7 +288,7 @@ public func chatListItemStrings(strings: PresentationStrings, nameDisplayOrder: 
                                         processed = true
                                         break inner
                                     }
-                                case let .Video(_, _, flags, _, _, _):
+                                case let .Video(_, _, flags, _, _, _, _):
                                     if flags.contains(.instantRoundVideo) {
                                         richTextPreview = nil
                                         messageText = strings.Message_VideoMessage

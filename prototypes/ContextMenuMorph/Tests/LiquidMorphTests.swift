@@ -84,7 +84,7 @@ import ContextMenuMorph
 
     /// The collapsing menu is hidden once it is wholly inside its source, instead of shrinking there to a dot. Past the
     /// source's outline the menu's glass is the merge into the button; inside it, it is a darker disc that shrinks to a
-    /// speck under the button's icon before it reaches the pivot's size (K2, 2026-11-19). It is followed a frame at a
+    /// speck under the button's icon before it reaches the pivot's size (Simulator B, 2026-11-19). It is followed a frame at a
     /// time, so it may show inside for the frame it got there.
     func testCollapsingMenuHidesOnceInsideItsSource() throws {
         try XCTSkipIf(UIAccessibility.isReduceMotionEnabled, "Under Reduce Motion the menu does not collapse into the pivot")
@@ -117,7 +117,7 @@ import ContextMenuMorph
 
     /// A menu closed while it still opens (a quick dismiss) leaves no droplet either. The close takes the opening's
     /// morph views over and retargets the menu's to the pivot, so the droplet is a view that existed before the close;
-    /// closed within a frame or two of the opening, it never grows larger than the pivot (K2: the spot stayed after a tap
+    /// closed within a frame or two of the opening, it never grows larger than the pivot (Simulator B: the spot stayed after a tap
     /// 0.3 s after the one that opened the menu).
     func testCloseDuringOpeningHidesItsCollapsedDroplet() throws {
         try XCTSkipIf(UIAccessibility.isReduceMotionEnabled, "Under Reduce Motion the menu does not collapse into the pivot")

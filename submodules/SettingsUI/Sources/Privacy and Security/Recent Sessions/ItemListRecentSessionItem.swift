@@ -181,6 +181,8 @@ class ItemListRecentSessionItemNode: ItemListRevealOptionsItemNode {
     private let titleNode: TextNode
     private let appNode: TextNode
     private let locationNode: TextNode
+    /// SIM binding (India): "Main device for SIM checks", on the session marked `simBindPrimary` only.
+    private let simBindMarkNode: TextNode
     
     private let containerNode: ASDisplayNode
     override var controlsContainer: ASDisplayNode {
@@ -235,6 +237,11 @@ class ItemListRecentSessionItemNode: ItemListRevealOptionsItemNode {
         self.locationNode.isUserInteractionEnabled = false
         self.locationNode.contentMode = .left
         self.locationNode.contentsScale = UIScreen.main.scale
+        
+        self.simBindMarkNode = TextNode()
+        self.simBindMarkNode.isUserInteractionEnabled = false
+        self.simBindMarkNode.contentMode = .left
+        self.simBindMarkNode.contentsScale = UIScreen.main.scale
     
         self.highlightedBackgroundNode = ASDisplayNode()
         self.highlightedBackgroundNode.isLayerBacked = true
@@ -248,6 +255,7 @@ class ItemListRecentSessionItemNode: ItemListRevealOptionsItemNode {
         self.containerNode.addSubnode(self.titleNode)
         self.containerNode.addSubnode(self.appNode)
         self.containerNode.addSubnode(self.locationNode)
+        self.containerNode.addSubnode(self.simBindMarkNode)
         
         self.addSubnode(self.activateArea)
     }
@@ -256,6 +264,7 @@ class ItemListRecentSessionItemNode: ItemListRevealOptionsItemNode {
         let makeTitleLayout = TextNode.asyncLayout(self.titleNode)
         let makeAppLayout = TextNode.asyncLayout(self.appNode)
         let makeLocationLayout = TextNode.asyncLayout(self.locationNode)
+        let makeSimBindMarkLayout = TextNode.asyncLayout(self.simBindMarkNode)
         let editableControlLayout = ItemListEditableControlNode.asyncLayout(self.editableControlNode)
         
         var currentDisabledOverlayNode = self.disabledOverlayNode
@@ -319,6 +328,13 @@ class ItemListRecentSessionItemNode: ItemListRevealOptionsItemNode {
             }
             
             locationAttributedString = NSAttributedString(string: "\(trimmedLocationName(item.session)) • \(label)", font: textFont, textColor: item.presentationData.theme.list.itemSecondaryTextColor)
+            
+            let simBindMarkAttributedString: NSAttributedString?
+            if item.session.flags.contains(.simBindPrimary) {
+                simBindMarkAttributedString = NSAttributedString(string: item.presentationData.strings.SimBinding_SessionMark, font: textFont, textColor: item.presentationData.theme.list.itemAccentColor)
+            } else {
+                simBindMarkAttributedString = nil
+            }
                         
             let leftInset: CGFloat = 59.0 + params.leftInset
             
@@ -337,8 +353,11 @@ class ItemListRecentSessionItemNode: ItemListRevealOptionsItemNode {
             let (appLayout, appApply) = makeAppLayout(TextNodeLayoutArguments(attributedString: appAttributedString, backgroundColor: nil, maximumNumberOfLines: 1, truncationType: .end, constrainedSize: CGSize(width: params.width - leftInset - 8.0 - editingOffset - rightInset, height: CGFloat.greatestFiniteMagnitude), alignment: .natural, cutout: nil, insets: UIEdgeInsets()))
             let (locationLayout, locationApply) = makeLocationLayout(TextNodeLayoutArguments(attributedString: locationAttributedString, backgroundColor: nil, maximumNumberOfLines: 1, truncationType: .end, constrainedSize: CGSize(width: params.width - leftInset - 8.0 - editingOffset - rightInset, height: CGFloat.greatestFiniteMagnitude), alignment: .natural, cutout: nil, insets: UIEdgeInsets()))
             
+            let (simBindMarkLayout, simBindMarkApply) = makeSimBindMarkLayout(TextNodeLayoutArguments(attributedString: simBindMarkAttributedString, backgroundColor: nil, maximumNumberOfLines: 1, truncationType: .end, constrainedSize: CGSize(width: params.width - leftInset - 8.0 - editingOffset - rightInset, height: CGFloat.greatestFiniteMagnitude), alignment: .natural, cutout: nil, insets: UIEdgeInsets()))
+            let simBindMarkHeight: CGFloat = simBindMarkAttributedString != nil ? textSpacing + simBindMarkLayout.size.height : 0.0
+            
             let insets = itemListNeighborsGroupedInsets(neighbors, params)
-            let contentSize = CGSize(width: params.width, height: verticalInset * 2.0 + titleLayout.size.height + titleSpacing + appLayout.size.height + textSpacing + locationLayout.size.height - 4.0)
+            let contentSize = CGSize(width: params.width, height: verticalInset * 2.0 + titleLayout.size.height + titleSpacing + appLayout.size.height + textSpacing + locationLayout.size.height + simBindMarkHeight - 4.0)
             let separatorHeight = UIScreenPixel
             let separatorRightInset: CGFloat = item.systemStyle == .glass ? 16.0 : 0.0
             
@@ -377,6 +396,10 @@ class ItemListRecentSessionItemNode: ItemListRevealOptionsItemNode {
                         if !value.isEmpty {
                             value += ", "
                         }
+                        value += string
+                    }
+                    if let string = simBindMarkAttributedString?.string {
+                        value += ", "
                         value += string
                     }
                     strongSelf.activateArea.accessibilityValue = value
@@ -462,6 +485,8 @@ class ItemListRecentSessionItemNode: ItemListRevealOptionsItemNode {
                     let _ = titleApply()
                     let _ = appApply()
                     let _ = locationApply()
+                    let _ = simBindMarkApply()
+                    strongSelf.simBindMarkNode.isHidden = simBindMarkAttributedString == nil
                     
                     if strongSelf.backgroundNode.supernode == nil {
                         strongSelf.insertSubnode(strongSelf.backgroundNode, at: 0)
@@ -515,6 +540,7 @@ class ItemListRecentSessionItemNode: ItemListRevealOptionsItemNode {
                     transition.updateFrame(node: strongSelf.titleNode, frame: CGRect(origin: CGPoint(x: leftInset + revealOffset + editingOffset, y: verticalInset - 2.0), size: titleLayout.size))
                     transition.updateFrame(node: strongSelf.appNode, frame: CGRect(origin: CGPoint(x: leftInset + revealOffset + editingOffset, y: strongSelf.titleNode.frame.maxY + titleSpacing), size: appLayout.size))
                     transition.updateFrame(node: strongSelf.locationNode, frame: CGRect(origin: CGPoint(x: leftInset + revealOffset + editingOffset, y: strongSelf.appNode.frame.maxY + textSpacing), size: locationLayout.size))
+                    transition.updateFrame(node: strongSelf.simBindMarkNode, frame: CGRect(origin: CGPoint(x: leftInset + revealOffset + editingOffset, y: strongSelf.locationNode.frame.maxY + textSpacing), size: simBindMarkLayout.size))
                     
                     strongSelf.updateRevealOptionsHighlightedBackgroundFrame(strongSelf.highlightedBackgroundNode, frame: CGRect(origin: CGPoint(x: 0.0, y: 0.0), size: CGSize(width: params.width, height: contentSize.height + min(insets.top, separatorHeight) + min(insets.bottom, separatorHeight))), transition: transition, aboveNodes: [strongSelf.bottomStripeNode, strongSelf.topStripeNode, strongSelf.backgroundNode])
                     
@@ -565,6 +591,7 @@ class ItemListRecentSessionItemNode: ItemListRevealOptionsItemNode {
         transition.updateFrame(node: self.titleNode, frame: CGRect(origin: CGPoint(x: leftInset + revealOffset + editingOffset, y: self.titleNode.frame.minY), size: self.titleNode.bounds.size))
         transition.updateFrame(node: self.appNode, frame: CGRect(origin: CGPoint(x: leftInset + revealOffset + editingOffset, y: self.appNode.frame.minY), size: self.appNode.bounds.size))
         transition.updateFrame(node: self.locationNode, frame: CGRect(origin: CGPoint(x: leftInset + revealOffset + editingOffset, y: self.locationNode.frame.minY), size: self.locationNode.bounds.size))
+        transition.updateFrame(node: self.simBindMarkNode, frame: CGRect(origin: CGPoint(x: leftInset + revealOffset + editingOffset, y: self.simBindMarkNode.frame.minY), size: self.simBindMarkNode.bounds.size))
     }
 
     override func revealOptionsActiveStateUpdated(isActive: Bool, transition: ContainedViewLayoutTransition) {

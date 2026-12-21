@@ -15,6 +15,17 @@ import ChatControllerInteraction
 
 public class ChatMessageFileBubbleContentNode: ChatMessageBubbleContentNode {
     public let interactiveFileNode: ChatMessageInteractiveFileNode
+    /// The edge the bubble keeps through the relayout its transcription asks for, set only while that request is made
+    /// (`requestRelayoutKeepingTop`).
+    private var transcriptionResizeAnchor: ListViewItemResizeAnchor?
+
+    override public var resizeAnchor: ListViewItemResizeAnchor? {
+        return self.transcriptionResizeAnchor
+    }
+
+    override public func resizeAnchor(updatingTo message: EngineRawMessage) -> ListViewItemResizeAnchor? {
+        return self.interactiveFileNode.transcriptionResizeAnchor(updatingTo: message)
+    }
     
     override public var visibility: ListViewItemNodeVisibility {
         didSet {
@@ -47,13 +58,28 @@ public class ChatMessageFileBubbleContentNode: ChatMessageBubbleContentNode {
         
         self.interactiveFileNode.activateLocalContent = { [weak self] in
             if let strongSelf = self, let item = strongSelf.item {
+                // Like a photo or video, a file that opens a preview ignores taps while media is being opened (an
+                // image file's gallery waits for its first item), or each of them opens another preview on top.
+                // Audio plays in place, so a tap on the next track always counts.
+                var playsInPlace = false
+                for media in item.message.media {
+                    if let file = media as? TelegramMediaFile {
+                        playsInPlace = file.isMusic || file.isVoice || file.isInstantVideo
+                    } else if let poll = media as? TelegramMediaPoll, let file = poll.attachedMedia as? TelegramMediaFile {
+                        playsInPlace = file.isMusic || file.isVoice || file.isInstantVideo
+                    }
+                }
+                if !playsInPlace && item.controllerInteraction.isOpeningMedia {
+                    return
+                }
                 let _ = item.controllerInteraction.openMessage(item.message, OpenMessageParams(mode: .default))
             }
         }
         
+        // Only the transcription asks (its tap, its progress, its end).
         self.interactiveFileNode.requestUpdateLayout = { [weak self] _ in
             if let strongSelf = self, let item = strongSelf.item {
-                let _ = item.controllerInteraction.requestMessageUpdate(item.message.id, false, nil)
+                strongSelf.requestRelayoutKeepingTop(item: item)
             }
         }
         
@@ -84,6 +110,29 @@ public class ChatMessageFileBubbleContentNode: ChatMessageBubbleContentNode {
         }
     }
         
+    /// Relayouts the message for its transcription (opened, closed, its first text or its progress shown), keeping the
+    /// bubble's top where it is on screen, as a message widget's top anchor does: the chat reads `resizeAnchor` while the
+    /// request is made (`ChatHistoryListNodeImpl.requestMessageUpdate`), and its CoreList backend grows the bubble
+    /// downward, or at the chat's bottom upward to the screen's top inset and then downward (`keepingEdge`). The text
+    /// arriving later keeps it too (`resizeAnchor(updatingTo:)`).
+    private func requestRelayoutKeepingTop(item: ChatMessageBubbleContentItem) {
+        self.transcriptionResizeAnchor = .top
+        let _ = item.controllerInteraction.requestMessageUpdate(item.message.id, false, nil)
+        self.transcriptionResizeAnchor = nil
+    }
+    
+    override public func updateSearchTextHighlightState(text: String?, messages: [EngineMessage.Index]?) {
+        guard let item = self.item else {
+            return
+        }
+        let currentResultId = item.controllerInteraction.searchCurrentResultId
+        self.interactiveFileNode.updateSearchTextHighlightState(
+            text: text,
+            isResult: messages?.contains(item.message.index) ?? false,
+            isCurrentResult: currentResultId == nil || currentResultId == item.message.id
+        )
+    }
+
     override public func accessibilityActivate() -> Bool {
         if let item = self.item {
             let _ = item.controllerInteraction.openMessage(item.message, OpenMessageParams(mode: .default))

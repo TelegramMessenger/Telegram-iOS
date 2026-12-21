@@ -31,7 +31,8 @@ final class LeanSyncCoreHostTests: StateSyncTestCase {
             auxiliaryMethods: StateSyncFixture.makeAuxiliaryMethods(),
             ignoresShortSentMessages: false,
             gapWaitTimeout: StateSyncFixture.gapWaitTimeout,
-            useLeanSyncCore: true
+            useLeanSyncCore: true,
+            syncCoreVariant: StateSyncFixture.coreVariant
         )
     }
 
@@ -738,7 +739,7 @@ final class LeanSyncCoreHostTests: StateSyncTestCase {
         XCTAssertEqual(self.fixture.accountState()?.state?.pts, 310)
     }
 
-    /// A transport restart sent the whole batch again, each page chained to the state's new send (K1 with MtProtoKit):
+    /// A transport restart sent the whole batch again, each page chained to the state's new send (Simulator A with MtProtoKit):
     /// the batch is written, without a second one.
     func testABatchSentAgainWholeIsWritten() {
         self.fixture.seedAccount(state: nil)
@@ -789,7 +790,7 @@ final class LeanSyncCoreHostTests: StateSyncTestCase {
         self.fixture.seedAccount(state: nil)
         let forum: Api.Chat = .channel(.init(flags: (1 << 8) | (1 << 13) | (1 << 30), flags2: 0, id: 420, accessHash: 1, title: "F420", username: nil, photo: .chatPhotoEmpty, date: 1, restrictionReason: nil, adminRights: nil, bannedRights: nil, defaultBannedRights: nil, participantsCount: nil, usernames: nil, storiesMaxId: nil, color: nil, profileColor: nil, emojiStatus: nil, level: nil, subscriptionUntilDate: nil, botVerificationIcon: nil, sendPaidMessagesStars: nil, linkedMonoforumId: nil, linkedCommunityId: nil, pinnedMsgId: nil))
         let header: Api.MessageReplyHeader = .messageReplyHeader(.init(flags: (1 << 3) | (1 << 4), replyToMsgId: 7, replyToPeerId: nil, replyFrom: nil, replyMedia: nil, replyToTopId: nil, quoteText: nil, quoteEntities: nil, quoteOffset: nil, todoItemId: nil, pollOption: nil, quoteRich: nil))
-        let message: Api.Message = .message(.init(flags: (1 << 3) | (1 << 8), flags2: 0, id: 40, fromId: StateSyncApi.peerUser(205), fromBoostsApplied: nil, fromRank: nil, peerId: StateSyncApi.peerChannel(420), savedPeerId: nil, fwdFrom: nil, viaBotId: nil, viaBusinessBotId: nil, guestchatViaFrom: nil, replyTo: header, date: self.baseDate, message: "in topic 7", media: nil, replyMarkup: nil, entities: nil, views: nil, forwards: nil, replies: nil, editDate: nil, postAuthor: nil, groupedId: nil, reactions: nil, restrictionReason: nil, ttlPeriod: nil, quickReplyShortcutId: nil, effect: nil, factcheck: nil, reportDeliveryUntilDate: nil, paidMessageStars: nil, suggestedPost: nil, scheduleRepeatPeriod: nil, summaryFromLanguage: nil, richMessage: nil))
+        let message: Api.Message = .message(.init(flags: (1 << 3) | (1 << 8), flags2: 0, id: 40, fromId: StateSyncApi.peerUser(205), fromBoostsApplied: nil, fromRank: nil, peerId: StateSyncApi.peerChannel(420), savedPeerId: nil, fwdFrom: nil, viaBotId: nil, viaBusinessBotId: nil, guestchatViaFrom: nil, replyTo: header, date: self.baseDate, message: "in topic 7", transcriptionTimestamps: nil, media: nil, replyMarkup: nil, entities: nil, views: nil, forwards: nil, replies: nil, editDate: nil, postAuthor: nil, groupedId: nil, reactions: nil, restrictionReason: nil, ttlPeriod: nil, quickReplyShortcutId: nil, effect: nil, factcheck: nil, reportDeliveryUntilDate: nil, paidMessageStars: nil, suggestedPost: nil, scheduleRepeatPeriod: nil, summaryFromLanguage: nil, richMessage: nil))
         let page = StateSyncApi.dialogs(dialogs: [StateSyncApi.dialog(peer: StateSyncApi.peerChannel(420), topMessage: 40, pts: 70)],
             messages: [message], chats: [forum], users: [StateSyncApi.user(id: 205)])
         self.scriptBatch(root: page)

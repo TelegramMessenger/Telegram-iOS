@@ -9,11 +9,14 @@ import UniversalMediaPlayer
 import TelegramUIPreferences
 import TelegramAudio
 import AccountContext
+import DualRoundVideoModel
+import InstantVideoRadialStatusNode
 
 final class OverlayInstantVideoNode: OverlayMediaItemNode {
     private let content: UniversalVideoContent
     private let videoNode: UniversalVideoNode
     private let decoration: OverlayInstantVideoDecoration
+    private let isDual: Bool
     
     private let close: () -> Void
     
@@ -39,11 +42,15 @@ final class OverlayInstantVideoNode: OverlayMediaItemNode {
     
     var playbackEnded: (() -> Void)?
     
-    init(context: AccountContext, audioSession: ManagedAudioSession, manager: UniversalVideoManager, content: UniversalVideoContent, close: @escaping () -> Void) {
+    /// `isDual`: a dual round video message, whose content draws its layers on the canvas around the circle; the node
+    /// is the whole canvas, so the overlay keeps all of it on screen. `statusOutline`: the shape its progress ring keeps
+    /// to (none under the playback killswitch, where it plays in its circle).
+    init(context: AccountContext, audioSession: ManagedAudioSession, manager: UniversalVideoManager, content: UniversalVideoContent, isDual: Bool = false, statusOutline: InstantVideoRadialStatusOutline? = nil, close: @escaping () -> Void) {
         self.close = close
         self.content = content
+        self.isDual = isDual
         var togglePlayPauseImpl: (() -> Void)?
-        let decoration = OverlayInstantVideoDecoration(tapped: {
+        let decoration = OverlayInstantVideoDecoration(isDual: isDual, statusOutline: statusOutline, tapped: {
             togglePlayPauseImpl?()
         })
         self.videoNode = UniversalVideoNode(context: context, postbox: context.account.postbox, audioSession: audioSession, manager: manager, decoration: decoration, content: content, priority: .secondaryOverlay, snapshotContentWhenGone: true)
@@ -82,11 +89,10 @@ final class OverlayInstantVideoNode: OverlayMediaItemNode {
     }
     
     override func preferredSizeForOverlayDisplay(boundingSize: CGSize) -> CGSize {
-        if min(boundingSize.width, boundingSize.height) > 320.0 {
-            return CGSize(width: 150.0, height: 150.0)
-        } else {
-            return CGSize(width: 120.0, height: 120.0)
-        }
+        let circleSide: CGFloat = min(boundingSize.width, boundingSize.height) > 320.0 ? 150.0 : 120.0
+        // A dual message's circle keeps its size; its canvas, where the shapes bulge past it, is the node.
+        let side = self.isDual ? floor(circleSide * DualRoundVideoLayout.canvasScale) : circleSide
+        return CGSize(width: side, height: side)
     }
     
     override func dismiss() {

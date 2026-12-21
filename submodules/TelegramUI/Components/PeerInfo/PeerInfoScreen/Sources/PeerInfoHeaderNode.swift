@@ -1,4 +1,5 @@
 import Foundation
+import TextFormat
 import UIKit
 import AsyncDisplayKit
 import Display
@@ -45,6 +46,7 @@ import BundleIconComponent
 import MarqueeComponent
 import EdgeEffect
 import PeerInfoData
+import ChatSecurityAlertOverlay
 
 final class PeerInfoHeaderRegularContentNode: SparseNode {
     /// VoiceOver: the action buttons' container spans the header from its top, so the frame sort would read the buttons
@@ -244,6 +246,12 @@ final class PeerInfoHeaderNode: ASDisplayNode {
     var requestOpenAvatarForEditing: ((Bool) -> Void)?
     var cancelUpload: (() -> Void)?
     var requestUpdateLayout: ((Bool) -> Void)?
+    /// Settings' phone number shown by a tap on its dust; hidden again whenever the guard starts.
+    private var isSettingsPhoneRevealed = false
+    /// Settings' phone number is under dust while a call is in progress or the screen is recorded or mirrored, as the
+    /// Telegram Notifications chat is (`chatSecurityAlertRequired`).
+    private var isSettingsPhoneGuardActive = false
+    private var settingsPhoneGuardDisposable: Disposable?
     var animateOverlaysFadeIn: (() -> Void)?
     var updateUnderHeaderContentsAlpha: ((CGFloat, ContainedViewLayoutTransition) -> Void)?
     
@@ -463,6 +471,7 @@ final class PeerInfoHeaderNode: ASDisplayNode {
     
     deinit {
         self.emojiStatusPackDisposable.dispose()
+        self.settingsPhoneGuardDisposable?.dispose()
     }
     
     /// VoiceOver: the avatar, name and status (with the buttons, in `PeerInfoHeaderRegularContentNode`), then the gifts
@@ -489,6 +498,29 @@ final class PeerInfoHeaderNode: ASDisplayNode {
         
         let phoneGestureRecognizer = UILongPressGestureRecognizer(target: self, action: #selector(self.handlePhoneLongPress(_:)))
         self.subtitleNodeRawContainer.view.addGestureRecognizer(phoneGestureRecognizer)
+
+        if self.isSettings {
+            self.subtitleNodeRawContainer.view.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(self.handlePhoneTap(_:))))
+
+            self.settingsPhoneGuardDisposable = (chatSecurityAlertRequired(appCallActive: self.context.sharedContext.hasOngoingCall.get())
+            |> deliverOnMainQueue).startStrict(next: { [weak self] isRequired in
+                guard let self, self.isSettingsPhoneGuardActive != isRequired else {
+                    return
+                }
+                self.isSettingsPhoneGuardActive = isRequired
+                // Each new call or recording hides the number again.
+                self.isSettingsPhoneRevealed = false
+                self.requestUpdateLayout?(false)
+            })
+        }
+    }
+
+    @objc private func handlePhoneTap(_ gestureRecognizer: UITapGestureRecognizer) {
+        guard gestureRecognizer.state == .ended, self.isSettingsPhoneGuardActive, !self.isSettingsPhoneRevealed else {
+            return
+        }
+        self.isSettingsPhoneRevealed = true
+        self.requestUpdateLayout?(false)
     }
     
     @objc private func handleUsernameLongPress(_ gestureRecognizer: UILongPressGestureRecognizer) {
@@ -693,7 +725,7 @@ final class PeerInfoHeaderNode: ASDisplayNode {
         
         let currentSavedMusic = self.profileMusic(peer: peer, screenData: screenData)
         let currentWalletBalance: Int64?
-        if !self.isSettings, let balance = (screenData?.cachedData as? CachedUserData)?.walletCard?.balance, balance >= 100_000_000 {
+        if !self.isSettings, let balance = (screenData?.cachedData as? CachedUserData)?.walletCard.map({ $0.balance + max(0, screenData?.walletStaked ?? $0.stakedBalance ?? 0) }), balance >= 100_000_000 {
             currentWalletBalance = balance
         } else {
             currentWalletBalance = nil
@@ -1314,12 +1346,20 @@ final class PeerInfoHeaderNode: ASDisplayNode {
             smallTitleAttributes = MultiScaleTextState.Attributes(font: Font.medium(28.0), color: .white, shadowColor: titleShadowColor)
             
             if self.isSettings, case let .user(user) = peer {
-                var subtitle = formatPhoneNumber(context: self.context, number: user.phone ?? "")
+                let phone = formatPhoneNumber(context: self.context, number: user.phone ?? "")
+                var subtitle = phone
+                let attributedSubtitle = NSMutableAttributedString(string: phone)
+                if !phone.isEmpty && self.isSettingsPhoneGuardActive && !self.isSettingsPhoneRevealed {
+                    // The number under dust until a tap shows it.
+                    attributedSubtitle.addAttribute(NSAttributedString.Key(rawValue: TelegramTextAttributes.Spoiler), value: true as NSNumber, range: NSRange(location: 0, length: attributedSubtitle.length))
+                }
                 
                 if let mainUsername = user.addressName, !mainUsername.isEmpty {
                     subtitle = "\(subtitle) • @\(mainUsername)"
+                    attributedSubtitle.append(NSAttributedString(string: " • @\(mainUsername)"))
                 }
                 subtitleStringText = subtitle
+                subtitleAttributedText = attributedSubtitle
                 subtitleAttributes = MultiScaleTextState.Attributes(font: Font.regular(17.0), color: .white)
                 smallSubtitleAttributes = MultiScaleTextState.Attributes(font: Font.regular(16.0), color: .white, shadowColor: titleShadowColor)
                 

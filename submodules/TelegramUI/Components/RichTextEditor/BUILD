@@ -90,7 +90,7 @@ objc_library(
     ],
 )
 
-# The InputDec text engine (78 files, 16,492 lines), brought across from ~/Documents/InputDec and
+# The InputDec text engine (78 files, 16,492 lines), brought across from InputDec and
 # OWNED HERE since 2026-09-15: that tree lost its .git and is an archive, so these files are edited
 # in this repo like any other source. The SHA-256 lists and Scripts/verify-ported-files.sh that used
 # to keep the two copies in step are deleted with the workflow they served. Where the code came

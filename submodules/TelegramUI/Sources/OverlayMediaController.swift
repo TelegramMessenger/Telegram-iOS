@@ -40,6 +40,16 @@ public final class OverlayMediaControllerImpl: ViewController, OverlayMediaContr
         return self.controllerNode.hasNodes
     }
     
+    /// Pauses every floating video (the SIM-binding block stops playback as it covers the app).
+    func pauseAllNodes() {
+        if !self.isNodeLoaded {
+            return
+        }
+        for node in self.controllerNode.nodes {
+            node.pausePlayback()
+        }
+    }
+    
     public func addNode(_ node: OverlayMediaItemNode, customTransition: Bool) {
         self.controllerNode.addNode(node, customTransition: customTransition)
     }

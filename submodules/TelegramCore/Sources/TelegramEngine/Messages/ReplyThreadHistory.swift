@@ -803,8 +803,13 @@ private func replyThreadTimeZero(transaction: Transaction, peer: Peer, messageId
 /// Closes a thread's holes over `indices`, the ids its opening fill filled. An `IndexSet`'s ranges are half-open: the
 /// last id is `upperBound - 1` (M5b's decision 0, T-1: closing to `upperBound` closed the next comment's hole unloaded).
 func replyThreadCloseFilledHoles(transaction: Transaction, peerId: PeerId, threadId: Int64, indices: IndexSet) {
+    if ProvedHistoryWrites.current == .lean {
+        // The proved write's close (C4b.2b, `writeThreadClose`), no mark.
+        provedThreadCloseApply(transaction: transaction, peerId: peerId, threadId: threadId, closed: indices, answerIds: [])
+        return
+    }
     for range in indices.rangeView {
-        transaction.removeHole(peerId: peerId, threadId: threadId, namespace: Namespaces.Message.Cloud, space: .everywhere, range: Int32(range.lowerBound) ... Int32(range.upperBound - 1))
+        transaction.closeHistoryRange(peerId: peerId, threadId: threadId, namespace: Namespaces.Message.Cloud, space: .everywhere, range: Int32(range.lowerBound) ... Int32(range.upperBound - 1))
     }
 }
 
@@ -1057,12 +1062,19 @@ func _internal_fetchChannelReplyThreadMessage(account: Account, messageId: Messa
                                     if !core {
                                         // A `.threadFromChannel` fill could not close the holes itself (the thread
                                         // was unknown); close what a `.direct` fill of the same answer closes.
-                                        for range in result.removedIndices.rangeView {
-                                            transaction.removeHole(peerId: commentsPeerId, threadId: threadId, namespace: Namespaces.Message.Cloud, space: .everywhere, range: Int32(range.lowerBound) ... Int32(range.upperBound - 1))
+                                        // As a `.direct` fill's store does, the thread's mark too: a too-long answer
+                                        // right after the open (the view's first poll of a group with no state) asks
+                                        // the thread nothing again.
+                                        let answerIds = result.ids.filter { $0.peerId == commentsPeerId }.map { $0.id }
+                                        if ProvedHistoryWrites.current == .lean {
+                                            // The proved write's close and mark (C4b.2b, `writeThreadClose`).
+                                            provedThreadCloseApply(transaction: transaction, peerId: commentsPeerId, threadId: threadId, closed: result.removedIndices, answerIds: answerIds)
+                                        } else {
+                                            for range in result.removedIndices.rangeView {
+                                                transaction.closeHistoryRange(peerId: commentsPeerId, threadId: threadId, namespace: Namespaces.Message.Cloud, space: .everywhere, range: Int32(range.lowerBound) ... Int32(range.upperBound - 1))
+                                            }
+                                            raiseHistoryThreadFillMark(transaction: transaction, peerId: commentsPeerId, threadId: threadId, closed: result.removedIndices, answerIds: answerIds)
                                         }
-                                        // As a `.direct` fill's store does: a too-long answer right after the open
-                                        // (the view's first poll of a group with no state) asks the thread nothing again.
-                                        raiseHistoryThreadFillMark(transaction: transaction, peerId: commentsPeerId, threadId: threadId, closed: result.removedIndices, answerIds: result.ids.filter { $0.peerId == commentsPeerId }.map { $0.id })
                                     }
                                     acceptedResult = result
                                 }

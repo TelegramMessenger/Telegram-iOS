@@ -869,7 +869,7 @@ extension RichTextEngineEditorView {
             // `range.location - 1` is the SEPARATOR before the line, and a caret there belongs to the
             // block ABOVE, not to the line being removed — the two offsets coincide whenever that
             // block is empty. Tested with `>=`, emptying the last child of a quote whose cells were
-            // also empty read as "the caret is in the author line" and threw it away (device, K3
+            // also empty read as "the caret is in the author line" and threw it away (device, Simulator C
             // 2026-09-08): a table's cells, the paragraph and the author line all sat one offset
             // apart, so deleting the last character moved the caret into the first cell.
             if caret >= range.location {

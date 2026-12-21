@@ -96,5 +96,11 @@ extension UpdateInterpreter {
     mutating func applyReadFeed(_ updateReadFeedData: Api.Update.Cons_updateReadFeed) {
         updatedState.updateReadFeed(filterId: updateReadFeedData.filterId, maxPosition: EngineFeedPosition(apiPosition: updateReadFeedData.maxPosition))
     }
+
+    /// The whole settings another session saved (`feed.setForYouSettings`): For you applies its translation to the posts
+    /// it has loaded without reloading.
+    mutating func applyForYouSettings(_ updateForYouSettingsData: Api.Update.Cons_updateForYouSettings) {
+        updatedState.updateFeedSettings(EngineFeedSettings(apiSettings: updateForYouSettingsData.settings))
+    }
 #endif
 }

@@ -78,7 +78,7 @@ python3 build-system/Make/Make.py \
 
 Occasionally, you might observe the following message in your build log:
 ```
-"/Users/xxx/Library/Developer/Xcode/DerivedData/Telegram-xxx/Build/Intermediates.noindex/XCBuildData/xxx.xcbuilddata/build-request.json" not updated yet, waiting...
+"~/Library/Developer/Xcode/DerivedData/Telegram-xxx/Build/Intermediates.noindex/XCBuildData/xxx.xcbuilddata/build-request.json" not updated yet, waiting...
 ```
 
 Should this occur, simply cancel the ongoing build and initiate a new one.

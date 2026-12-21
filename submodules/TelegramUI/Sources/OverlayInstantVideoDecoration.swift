@@ -7,12 +7,18 @@ import UniversalMediaPlayer
 import AccountContext
 import AppBundle
 import InstantVideoRadialStatusNode
+import DualRoundVideoModel
 
 private let backgroundImage = UIImage(bundleImageName: "Chat/Message/OverlayInstantVideoShadow")?.precomposed()
 
 final class OverlayInstantVideoDecoration: UniversalVideoDecoration {
     private let tapped: () -> Void
-    
+    /// A dual round video message: its layers draw their own shapes on a canvas `DualRoundVideoLayout.canvasScale`×
+    /// the circle, so the content is not cut to the circle and has no white plate (it would show in every gap of the
+    /// shape), and the circle's shadow is hidden. The size it is laid out at is the canvas (`OverlayInstantVideoNode`
+    /// asks the overlay for it, so the overlay keeps the whole canvas on screen); the circle is in its middle.
+    private let isDual: Bool
+
     let backgroundNode: ASDisplayNode?
     let contentContainerNode: ASDisplayNode
     let foregroundNode: ASDisplayNode?
@@ -26,19 +32,25 @@ final class OverlayInstantVideoDecoration: UniversalVideoDecoration {
     
     private var validLayout: (size: CGSize, actualSize: CGSize)?
     
-    init(tapped: @escaping () -> Void) {
+    /// `statusOutline`: a dual message's shape, which the progress ring keeps to over the whole canvas.
+    init(isDual: Bool, statusOutline: InstantVideoRadialStatusOutline? = nil, tapped: @escaping () -> Void) {
         self.tapped = tapped
-        
+        self.isDual = isDual
+
         self.shadowNode = ASImageNode()
         self.shadowNode.image = backgroundImage
+        self.shadowNode.isHidden = isDual
         self.backgroundNode = self.shadowNode
-        
+
         self.contentContainerNode = ASDisplayNode()
-        self.contentContainerNode.backgroundColor = .white
-        self.contentContainerNode.clipsToBounds = true
+        if !isDual {
+            self.contentContainerNode.backgroundColor = .white
+            self.contentContainerNode.clipsToBounds = true
+        }
         
         self.foregroundContainerNode = ASDisplayNode()
         self.progressNode = InstantVideoRadialStatusNode(color: UIColor(white: 1.0, alpha: 0.6), hasSeek: false)
+        self.progressNode.outline = isDual ? statusOutline : nil
         self.foregroundContainerNode.addSubnode(self.progressNode)
         self.foregroundNode = self.foregroundContainerNode
     }
@@ -59,8 +71,14 @@ final class OverlayInstantVideoDecoration: UniversalVideoDecoration {
                 if contentNode.supernode !== self.contentContainerNode {
                     self.contentContainerNode.addSubnode(contentNode)
                     if let validLayout = self.validLayout {
-                        contentNode.frame = CGRect(origin: CGPoint(), size: validLayout.size)
-                        contentNode.updateLayout(size: validLayout.size, actualSize: validLayout.actualSize, transition: .immediate)
+                        if self.isDual {
+                            self.layoutContentNode(contentNode, size: validLayout.size, actualSize: validLayout.actualSize, transition: .immediate)
+                        } else {
+                            // As before dual messages: a plain round video takes the size as it is at attach (the
+                            // half-point outset comes with the next layout).
+                            contentNode.frame = DualRoundVideoOverlayContentFrame.frame(size: validLayout.size, isDual: false, atAttach: true)
+                            contentNode.updateLayout(size: validLayout.size, actualSize: validLayout.actualSize, transition: .immediate)
+                        }
                     }
                 }
             }
@@ -84,26 +102,37 @@ final class OverlayInstantVideoDecoration: UniversalVideoDecoration {
     func updateLayout(size: CGSize, actualSize: CGSize, transition: ContainedViewLayoutTransition) {
         self.validLayout = (size, actualSize)
         
-        self.contentContainerNode.cornerRadius = size.width / 2.0
-        
+        if !self.isDual {
+            self.contentContainerNode.cornerRadius = size.width / 2.0
+        }
+
+        // The circle: the whole size, or the middle of a dual message's canvas.
+        let circleFrame = self.isDual ? DualRoundVideoLayout.square(in: CGRect(origin: CGPoint(), size: size)) : CGRect(origin: CGPoint(), size: size)
+
         let shadowInsets = UIEdgeInsets(top: 2.0, left: 3.0, bottom: 4.0, right: 3.0)
-        transition.updateFrame(node: self.shadowNode, frame: CGRect(origin: CGPoint(x: -shadowInsets.left, y: -shadowInsets.top), size: CGSize(width: size.width + shadowInsets.left + shadowInsets.right, height: size.height + shadowInsets.top + shadowInsets.bottom)))
-        
-        let foregroundFrame = CGRect(origin: CGPoint(), size: CGSize(width: size.width, height: size.height))
+        transition.updateFrame(node: self.shadowNode, frame: CGRect(origin: CGPoint(x: circleFrame.minX - shadowInsets.left, y: circleFrame.minY - shadowInsets.top), size: CGSize(width: circleFrame.width + shadowInsets.left + shadowInsets.right, height: circleFrame.height + shadowInsets.top + shadowInsets.bottom)))
+
+        // The progress ring: on the circle, or over a dual message's canvas when it keeps to the message's shape.
+        let foregroundFrame = self.progressNode.outline != nil ? CGRect(origin: CGPoint(), size: size) : circleFrame
         transition.updateFrame(node: self.foregroundContainerNode, frame: foregroundFrame)
-        transition.updateFrame(node: self.progressNode, frame: foregroundFrame.insetBy(dx: 0.0, dy: 0.0))
-        
+        transition.updateFrame(node: self.progressNode, frame: CGRect(origin: CGPoint(), size: foregroundFrame.size))
+
         transition.updateFrame(node: self.contentContainerNode, frame: CGRect(origin: CGPoint(), size: size))
         if let contentNode = self.contentNode {
-            transition.updateFrame(node: contentNode, frame: CGRect(origin: CGPoint(), size: size).insetBy(dx: -0.5, dy: -0.5))
-            contentNode.updateLayout(size: size, actualSize: actualSize, transition: transition)
+            self.layoutContentNode(contentNode, size: size, actualSize: actualSize, transition: transition)
         }
-        
+
         if let contentNodeSnapshot = self.contentNodeSnapshot {
             transition.updateFrame(layer: contentNodeSnapshot.layer, frame: CGRect(origin: CGPoint(), size: size))
         }
     }
     
+    private func layoutContentNode(_ contentNode: ASDisplayNode & UniversalVideoContentNode, size: CGSize, actualSize: CGSize, transition: ContainedViewLayoutTransition) {
+        // A dual content draws the whole canvas, as in the chat's bubble (`ChatBubbleInstantVideoDecoration`).
+        transition.updateFrame(node: contentNode, frame: DualRoundVideoOverlayContentFrame.frame(size: size, isDual: self.isDual, atAttach: false))
+        contentNode.updateLayout(size: size, actualSize: actualSize, transition: transition)
+    }
+
     func tap() {
         self.tapped()
     }

@@ -32,6 +32,8 @@ final class NewsAddedFeedBinding {
     }
 
     let feed: AddedFeedContext
+    /// The prompts about Added's sources at its top (layer 237).
+    let sources: NewsAddedSources
     /// Added's sponsored posts (`feed.getSponsoredMessages` without `for_you`), placed among the posts.
     private let ads: NewsFeedAdsModel
     /// The ads the last rows showed, by row identity (`NewsAdIdentity`).
@@ -76,6 +78,7 @@ final class NewsAddedFeedBinding {
     init(context: AccountContext) {
         // Held until News is first shown (`releaseRequests()`): loading News sends nothing.
         self.feed = context.engine.feed.addedFeedContext(filterId: 0, requestsHeld: true)
+        self.sources = NewsAddedSources(context: context)
         self.ads = NewsFeedAdsModel(engine: context.engine, feed: .added)
         let engine = context.engine
         let state = self.feed.state
@@ -127,10 +130,20 @@ final class NewsAddedFeedBinding {
         self.stateDisposable?.dispose()
     }
 
-    /// News is shown for the first time: the feed's held requests go out.
+    /// News is shown for the first time: the feed's held requests go out, and the sources' prompts start reading.
     func releaseRequests() {
         self.feed.releaseRequests()
         self.ads.releaseRequests()
+        self.sources.start()
+    }
+
+    /// The sources changed (a prompt's save): the feed loads its window anew from the server. Its rows stay until the
+    /// new window replaces them, with the prompt above them. A jump under way is dropped: its request goes with the
+    /// reload, and its skeleton would wait for it.
+    func reloadForSources() {
+        self.jump = nil
+        let _ = self.jumpGeneration.begin()
+        self.feed.reload()
     }
 
     /// A sponsored post reported (or hidden by the report's answer): it leaves the feed for the screen's lifetime.
@@ -237,7 +250,6 @@ final class NewsAddedFeedBinding {
 
     private func makeRows(environment: NewsFeedItemEnvironment) -> Rows {
         let presentationData = environment.presentationData
-        let theme = presentationData.theme
         // Nothing at all, not even the skeleton, until the stored window is read: stored posts appear without an
         // animation (the skeleton's fade and the rows' cascade are for a load from the network).
         guard let state = self.state, state.didLoadSnapshot else {
@@ -251,30 +263,33 @@ final class NewsAddedFeedBinding {
             return Rows(items: [], positions: [:], firstUnreadItemIndex: nil, isLoading: true)
         }
         let entries = newsResolvedEntries(state.entries, availableMessageIds: Set(self.messages.keys)).filter { !self.heldBack.contains(newsPostIdentity($0)) }
+        // The sources' prompt heads every list but the skeleton, the empty and error rows included (a folder picked there
+        // may leave Added without posts). Rows and positions are counted after it.
+        let promptItems = self.sources.item(environment: environment).map { [$0] } ?? []
         if entries.isEmpty, !state.entries.isEmpty, !self.isWindowResolved {
             // The window's messages are still loading: the list keeps what it shows. Blank before the stored window,
             // whose posts then appear still; the skeleton during a load from the network, which they then cascade out
             // of. Falling through would show the skeleton (the first load is still under way) over stored posts.
-            return Rows(items: [], positions: [:], firstUnreadItemIndex: nil, isLoading: self.lastRowsWereLoading)
+            return Rows(items: self.lastRowsWereLoading ? [] : promptItems, positions: [:], firstUnreadItemIndex: nil, isLoading: self.lastRowsWereLoading)
         }
         if entries.isEmpty {
             if state.isLoadingInitial {
                 return Rows(items: [], positions: [:], firstUnreadItemIndex: nil, isLoading: true)
             }
             if state.hasError {
-                return Rows(items: [newsStatusItem(theme: theme, text: presentationData.strings.News_Error_Text, actionTitle: presentationData.strings.News_Error_Retry, action: { [weak self] in
+                return Rows(items: promptItems + [newsStatusItem(presentationData: presentationData, text: presentationData.strings.News_Error_Text, actionTitle: presentationData.strings.News_Error_Retry, action: { [weak self] in
                     self?.feed.reload()
                 })], positions: [:], firstUnreadItemIndex: nil)
             }
-            return Rows(items: [newsStatusItem(theme: theme, text: presentationData.strings.News_Empty_Added, actionTitle: nil, action: nil)], positions: [:], firstUnreadItemIndex: nil)
+            return Rows(items: promptItems + [newsStatusItem(presentationData: presentationData, text: presentationData.strings.News_Empty_Added, actionTitle: nil, action: nil)], positions: [:], firstUnreadItemIndex: nil)
         }
 
         let firstUnreadEntryIndex = newsAddedFirstUnreadIndex(entries: entries, readMarkPosition: self.readMarkPosition)
-        var items: [CoreListComponentItem] = []
+        var items: [CoreListComponentItem] = promptItems
         var positions: [Int: EngineFeedPosition] = [:]
         var firstUnreadItemIndex: Int?
         // CoreList rejects a repeated identity with a precondition failure; never hand it one.
-        var usedIdentities = Set<AnyHashable>()
+        var usedIdentities = Set(promptItems.map(\.identity))
         let freshKeys = self.freshReveal?.keys ?? []
         let segments = newsFreshSegments(isFresh: entries.map { freshKeys.contains(newsPostIdentity($0)) }, revealTime: self.freshReveal?.time ?? 0.0)
         // The sponsored posts after their posts (`NewsFeedAdsModel`); they take no read position.
@@ -298,6 +313,6 @@ final class NewsAddedFeedBinding {
                 }
             }
         }
-        return Rows(items: items, positions: positions, firstUnreadItemIndex: firstUnreadItemIndex, hasPostRows: !items.isEmpty)
+        return Rows(items: items, positions: positions, firstUnreadItemIndex: firstUnreadItemIndex, hasPostRows: items.count > promptItems.count)
     }
 }

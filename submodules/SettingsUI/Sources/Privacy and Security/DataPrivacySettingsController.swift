@@ -5,7 +5,7 @@ import SwiftSignalKit
 import TelegramCore
 import TelegramPresentationData
 import TelegramUIPreferences
-import ItemListUI
+import FormScreen
 import PresentationDataUtils
 import AccountContext
 import AlertUI
@@ -47,24 +47,16 @@ private enum DataPrivacySection: Int32 {
     case bots
 }
 
-public enum DataPrivacyEntryTag: ItemListItemTag, Equatable {
+public enum DataPrivacyEntryTag: Hashable {
     case deleteSynced
     case syncContacts
     case suggestContacts
     case deleteCloudDrafts
     case clearPaymentInfo
     case linkPreviews
-    
-    public func isEqual(to other: ItemListItemTag) -> Bool {
-        if let other = other as? DataPrivacyEntryTag, self == other {
-            return true
-        } else {
-            return false
-        }
-    }
 }
 
-private enum DataPrivacyEntry: ItemListNodeEntry {
+private enum DataPrivacyEntry: Comparable {
     case contactsHeader(PresentationTheme, String)
     case deleteContacts(PresentationTheme, String, Bool)
     case syncContacts(PresentationTheme, String, Bool)
@@ -86,7 +78,7 @@ private enum DataPrivacyEntry: ItemListNodeEntry {
     
     case botList
     
-    var section: ItemListSectionId {
+    var section: Int32 {
         switch self {
         case .contactsHeader, .deleteContacts, .syncContacts, .syncContactsInfo:
             return DataPrivacySection.contacts.rawValue
@@ -242,61 +234,53 @@ private enum DataPrivacyEntry: ItemListNodeEntry {
         return lhs.stableId < rhs.stableId
     }
     
-    func item(presentationData: ItemListPresentationData, arguments: Any) -> ListViewItem {
-        let arguments = arguments as! DataPrivacyControllerArguments
+    func formElement(presentationData: PresentationData, arguments: DataPrivacyControllerArguments) -> FormElement {
         switch self {
         case let .contactsHeader(_, text):
-            return ItemListSectionHeaderItem(presentationData: presentationData, text: text, sectionId: self.section)
+            return .header(text)
         case let .deleteContacts(_, text, value):
-            return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: text, kind: value ? .generic : .disabled, alignment: .natural, sectionId: self.section, style: .blocks, action: {
+            return .row(FormRow(id: AnyHashable(self.stableId), tag: DataPrivacyEntryTag.deleteSynced, kind: .action(FormAction(title: text, style: value ? .generic : .disabled, action: {
                 arguments.deleteContacts()
-            }, tag: DataPrivacyEntryTag.deleteSynced)
+            }))))
         case let .syncContacts(_, text, value):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: text, value: value, sectionId: self.section, style: .blocks, updated: { updatedValue in
+            return .row(FormRow(id: AnyHashable(self.stableId), tag: DataPrivacyEntryTag.syncContacts, kind: .toggle(FormToggle(title: text, isOn: value, isEnabled: true, updated: { updatedValue in
                 arguments.updateSyncContacts(updatedValue)
-            }, tag: DataPrivacyEntryTag.syncContacts)
+            }))))
         case let .syncContactsInfo(_, text):
-            return ItemListTextItem(presentationData: presentationData, text: .plain(text), sectionId: self.section)
+            return .footer(.plain(text))
         case let .frequentContacts(_, text, value):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: text, value: value, enableInteractiveChanges: !value, sectionId: self.section, style: .blocks, updated: { updatedValue in
+            // Turning it off asks first (ItemList's `enableInteractiveChanges: !value`); turning it on does not.
+            return .row(FormRow(id: AnyHashable(self.stableId), tag: DataPrivacyEntryTag.suggestContacts, kind: .toggle(FormToggle(title: text, isOn: value, isEnabled: true, mode: value ? .asksFirst : .regular, updated: { updatedValue in
                 arguments.updateSuggestFrequentContacts(updatedValue)
-            }, tag: DataPrivacyEntryTag.suggestContacts)
+            }))))
         case let .frequentContactsInfo(_, text):
-            return ItemListTextItem(presentationData: presentationData, text: .plain(text), sectionId: self.section)
+            return .footer(.plain(text))
         case let .chatsHeader(_, text):
-            return ItemListSectionHeaderItem(presentationData: presentationData, text: text, sectionId: self.section)
+            return .header(text)
         case let .deleteCloudDrafts(_, text, value):
-            return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: text, kind: value ? .generic : .disabled, alignment: .natural, sectionId: self.section, style: .blocks, action: {
+            return .row(FormRow(id: AnyHashable(self.stableId), tag: DataPrivacyEntryTag.deleteCloudDrafts, kind: .action(FormAction(title: text, style: value ? .generic : .disabled, action: {
                 arguments.deleteCloudDrafts()
-            }, tag: DataPrivacyEntryTag.deleteCloudDrafts)
+            }))))
         case let .paymentHeader(_, text):
-            return ItemListSectionHeaderItem(presentationData: presentationData, text: text, sectionId: self.section)
+            return .header(text)
         case let .clearPaymentInfo(_, text, enabled):
-            return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: text, kind: enabled ? .generic : .disabled, alignment: .natural, sectionId: self.section, style: .blocks, action: {
+            return .row(FormRow(id: AnyHashable(self.stableId), tag: DataPrivacyEntryTag.clearPaymentInfo, kind: .action(FormAction(title: text, style: enabled ? .generic : .disabled, action: {
                 arguments.clearPaymentInfo()
-            }, tag: DataPrivacyEntryTag.clearPaymentInfo)
+            }))))
         case let .paymentInfo(_, text):
-            return ItemListTextItem(presentationData: presentationData, text: .plain(text), sectionId: self.section)
+            return .footer(.plain(text))
         case let .secretChatLinkPreviewsHeader(_, text):
-            return ItemListSectionHeaderItem(presentationData: presentationData, text: text, sectionId: self.section)
+            return .header(text)
         case let .secretChatLinkPreviews(_, text, value):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: text, value: value, sectionId: self.section, style: .blocks, updated: { updatedValue in
+            return .row(FormRow(id: AnyHashable(self.stableId), tag: DataPrivacyEntryTag.linkPreviews, kind: .toggle(FormToggle(title: text, isOn: value, isEnabled: true, updated: { updatedValue in
                 arguments.updateSecretChatLinkPreviews(updatedValue)
-            }, tag: DataPrivacyEntryTag.linkPreviews)
+            }))))
         case let .secretChatLinkPreviewsInfo(_, text):
-            return ItemListTextItem(presentationData: presentationData, text: .plain(text), sectionId: self.section)
+            return .footer(.plain(text))
         case .botList:
-            return ItemListDisclosureItem(
-                presentationData: presentationData,
-                systemStyle: .glass,
-                title: presentationData.strings.Settings_BotListSettings,
-                label: "",
-                sectionId: self.section,
-                style: .blocks,
-                action: {
-                    arguments.openBotListSettings()
-                }
-            )
+            return .row(FormRow(id: AnyHashable(self.stableId), tag: nil, kind: .disclosure(FormDisclosure(title: presentationData.strings.Settings_BotListSettings, value: "", icon: nil, titleIcon: nil, action: {
+                arguments.openBotListSettings()
+            }))))
         }
     }
 }
@@ -546,7 +530,7 @@ public func dataPrivacyController(context: AccountContext, focusOnItemTag: DataP
     |> distinctUntilChanged
     
     let signal = combineLatest(queue: .mainQueue(), context.sharedContext.presentationData, statePromise.get(), context.sharedContext.accountManager.noticeEntry(key: ApplicationSpecificNotice.secretChatLinkPreviewsKey()), context.sharedContext.accountManager.sharedData(keys: [ApplicationSpecificSharedDataKeys.contactSynchronizationSettings]), context.engine.data.subscribe(TelegramEngine.EngineData.Item.Configuration.ApplicationSpecificPreference(key: PreferencesKeys.contactsSettings)), context.engine.peers.recentPeers(), hasBotSettings)
-    |> map { presentationData, state, noticeView, sharedData, preferences, recentPeers, hasBotSettings -> (ItemListControllerState, (ItemListNodeState, Any)) in
+    |> map { presentationData, state, noticeView, sharedData, preferences, recentPeers, hasBotSettings -> FormScreenContent in
         let secretChatLinkPreviews = noticeView.value.flatMap({ ApplicationSpecificNotice.getSecretChatLinkPreviews($0) })
 
         let settings: ContactsSettings = preferences?.get(ContactsSettings.self) ?? ContactsSettings.defaultSettings
@@ -565,40 +549,26 @@ public func dataPrivacyController(context: AccountContext, focusOnItemTag: DataP
             }
         }
         
-        let rightNavigationButton: ItemListNavigationButton? = nil
-        
-        let controllerState = ItemListControllerState(presentationData: ItemListPresentationData(presentationData), title: .text(presentationData.strings.PrivateDataSettings_Title), leftNavigationButton: nil, rightNavigationButton: rightNavigationButton, backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back), animateChanges: false)
-        
-        let animateChanges = false
-        
-        let listState = ItemListNodeState(presentationData: ItemListPresentationData(presentationData), entries: dataPrivacyControllerEntries(presentationData: presentationData, state: state, secretChatLinkPreviews: secretChatLinkPreviews, synchronizeDeviceContacts: synchronizeDeviceContacts, frequentContacts: suggestRecentPeers, hasBotSettings: hasBotSettings), style: .blocks, ensureVisibleItemTag: focusOnItemTag, animateChanges: animateChanges)
-        
-        return (controllerState, (listState, arguments))
+        let entries = dataPrivacyControllerEntries(presentationData: presentationData, state: state, secretChatLinkPreviews: secretChatLinkPreviews, synchronizeDeviceContacts: synchronizeDeviceContacts, frequentContacts: suggestRecentPeers, hasBotSettings: hasBotSettings)
+        return FormScreenContent(
+            presentationData: presentationData,
+            title: presentationData.strings.PrivateDataSettings_Title,
+            backTitle: presentationData.strings.Common_Back,
+            rightButton: nil,
+            animateChanges: false,
+            sections: formSections(entries, section: { AnyHashable($0.section) }, element: { $0.formElement(presentationData: presentationData, arguments: arguments) })
+        )
     }
     |> afterDisposed {
         actionsDisposable.dispose()
     }
     
-    let controller = ItemListController(context: context, state: signal)
+    let controller = FormScreen(context: context, content: signal, focusTag: focusOnItemTag)
     presentControllerImpl = { [weak controller] c in
         controller?.present(c, in: .window(.root))
     }
     pushControllerImpl = { [weak controller] c in
         controller?.push(c)
-    }
-    
-    if let focusOnItemTag {
-        var didFocusOnItem = false
-        controller.afterTransactionCompleted = { [weak controller] in
-            if !didFocusOnItem, let controller {
-                controller.forEachItemNode { itemNode in
-                    if let itemNode = itemNode as? ItemListItemNode, let tag = itemNode.tag, tag.isEqual(to: focusOnItemTag) {
-                        didFocusOnItem = true
-                        itemNode.displayHighlight()
-                    }
-                }
-            }
-        }
     }
     
     return controller

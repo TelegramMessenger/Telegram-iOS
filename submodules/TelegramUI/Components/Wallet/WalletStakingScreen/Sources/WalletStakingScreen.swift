@@ -261,14 +261,16 @@ private final class WalletStakingSheetContent: CombinedComponent {
             switch component.mode {
             case .position:
                 contentSize.height += 28.0
-                let staked = state.info?.staked ?? 0
-                var stakedItems: [AnyComponentWithIdentity<Empty>] = [
-                    AnyComponentWithIdentity(id: "icon", component: gramIcon),
-                    AnyComponentWithIdentity(id: "amount", component: valueText(formatTonAmountText(staked, dateTimeFormat: dateTimeFormat, maxDecimalPositions: 2), font: Font.semibold(15.0)))
-                ]
-                if let rate = state.fiat.selectedRate, rate.unitsPerGram.isFinite, rate.unitsPerGram > 0.0 {
-                    let fiatText = formatTonFiatValue(staked, rate: rate.unitsPerGram, currencySymbol: state.fiat.selectedCurrency.symbol, dateTimeFormat: dateTimeFormat)
-                    stakedItems.append(AnyComponentWithIdentity(id: "fiat", component: valueText("≈ \(fiatText)", color: secondaryTextColor)))
+                func amountValue(_ amount: Int64, maxDecimalPositions: Int) -> AnyComponent<Empty> {
+                    var items: [AnyComponentWithIdentity<Empty>] = [
+                        AnyComponentWithIdentity(id: "icon", component: gramIcon),
+                        AnyComponentWithIdentity(id: "amount", component: valueText(formatTonAmountText(amount, dateTimeFormat: dateTimeFormat, maxDecimalPositions: maxDecimalPositions), font: Font.semibold(15.0)))
+                    ]
+                    if let rate = state.fiat.selectedRate, rate.unitsPerGram.isFinite, rate.unitsPerGram > 0.0 {
+                        let fiatText = formatTonFiatValue(amount, rate: rate.unitsPerGram, currencySymbol: state.fiat.selectedCurrency.symbol, dateTimeFormat: dateTimeFormat)
+                        items.append(AnyComponentWithIdentity(id: "fiat", component: valueText("≈ \(fiatText)", color: secondaryTextColor)))
+                    }
+                    return AnyComponent(HStack(items, spacing: 3.0))
                 }
                 let percent = walletStakingPercentText(apr: state.info?.apr ?? 0.0, dateTimeFormat: dateTimeFormat)
                 let rateString = strings.Wallet_Staking_RatePerYear(percent)
@@ -276,11 +278,34 @@ private final class WalletStakingSheetContent: CombinedComponent {
                 for range in rateString.ranges {
                     rateText.addAttribute(.font, value: Font.semibold(15.0), range: range.range)
                 }
+                var tableItems: [TableComponent.Item] = [
+                    TableComponent.Item(id: "staked", title: strings.Wallet_Staking_Staked, component: amountValue(state.info?.staked ?? 0, maxDecimalPositions: 2)),
+                    TableComponent.Item(id: "rate", title: strings.Wallet_Staking_Rate, component: AnyComponent(MultilineTextComponent(text: .plain(rateText), maximumNumberOfLines: 1)))
+                ]
+                // Income, in the history's colour for money coming in, without a fiat value: two decimals from a
+                // hundredth of a Gram up, four below.
+                func profitValue(_ amount: Int64) -> AnyComponent<Empty> {
+                    let maxDecimalPositions = amount.magnitude >= 10_000_000 ? 2 : 4
+                    return AnyComponent(HStack([
+                        AnyComponentWithIdentity(id: "icon", component: gramIcon),
+                        AnyComponentWithIdentity(id: "amount", component: valueText(formatTonAmountText(amount, dateTimeFormat: dateTimeFormat, showPlus: amount > 0, maxDecimalPositions: maxDecimalPositions), font: Font.semibold(15.0), color: amount > 0 ? theme.list.itemDisclosureActions.constructive.fillColor : nil))
+                    ], spacing: 3.0))
+                }
+                // A forecast under a thousandth of a Gram says nothing: its row is left out.
+                func addForecast(id: String, title: String, amount: Int64?) {
+                    if let amount, amount >= 1_000_000 {
+                        tableItems.append(TableComponent.Item(id: id, title: title, component: profitValue(amount)))
+                    }
+                }
+                addForecast(id: "daily", title: strings.Wallet_Staking_DailyProfit, amount: state.info?.dailyProfit)
+                addForecast(id: "monthly", title: strings.Wallet_Staking_MonthlyProfit, amount: state.info?.monthlyProfit)
+                // The server sends no yearly forecast: the stake at the current rate, as the banner's "per year".
+                addForecast(id: "yearly", title: strings.Wallet_Staking_YearlyProfit, amount: state.info.map { WalletContext.stakingYearlyReward(amount: $0.staked, apr: $0.apr) })
+                if let earnedTotal = state.info?.earnedTotal {
+                    tableItems.append(TableComponent.Item(id: "earned", title: strings.Wallet_Staking_LifetimeEarnings, component: profitValue(earnedTotal)))
+                }
                 let table = table.update(
-                    component: TableComponent(theme: theme, items: [
-                        TableComponent.Item(id: "staked", title: strings.Wallet_Staking_Staked, component: AnyComponent(HStack(stakedItems, spacing: 3.0))),
-                        TableComponent.Item(id: "rate", title: strings.Wallet_Staking_Rate, component: AnyComponent(MultilineTextComponent(text: .plain(rateText), maximumNumberOfLines: 1)))
-                    ]),
+                    component: TableComponent(theme: theme, items: tableItems),
                     availableSize: CGSize(width: tableWidth, height: .greatestFiniteMagnitude),
                     transition: .immediate
                 )

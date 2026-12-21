@@ -87,7 +87,7 @@ enum TelegramDifferentialExpectations {
     // MARK: - The table
 
 
-    /// Every entry is a difference this branch MEASURED (2026-08-24, iOS 26.5 / 23F73, K1) and then
+    /// Every entry is a difference this branch MEASURED (2026-08-24, iOS 26.5 / 23F73, Simulator A) and then
     /// located in source. None is a tolerance: each carries a predicate narrow enough that a
     /// DIFFERENT difference in the same field still fails the run. Where a narrowing was available
     /// it was taken — `caretRect` matches only when the caret's SIZE agrees and only its origin

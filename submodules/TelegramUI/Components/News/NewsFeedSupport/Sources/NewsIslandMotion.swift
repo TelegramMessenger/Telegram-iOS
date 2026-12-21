@@ -110,6 +110,17 @@ public struct NewsIslandDye: Equatable {
         let shineAlpha = CGFloat(pow(sin(Double.pi * min(1.0, t / 0.32)), 0.6))
         return NewsIslandDye(fill: fill, shine: -0.25 + 1.5 * sweep, shineAlpha: shineAlpha)
     }
+
+    /// Any change of the island's content involving paint: between paint and glass, `at(_:toPaint:)`; between two painted
+    /// contents (Add to News → Add to Chats, the owner, 2026-12-09), the same shine on the same clock over paint that
+    /// stays. A change between two glass contents does not glare (`NewsChannelIslandView`).
+    public static func at(_ t: Double, fromPaint: Bool, toPaint: Bool) -> NewsIslandDye {
+        var dye = at(t, toPaint: toPaint)
+        if fromPaint == toPaint {
+            dye.fill = toPaint ? 1.0 : 0.0
+        }
+        return dye
+    }
 }
 
 /// One glyph of the island's label during a roll.

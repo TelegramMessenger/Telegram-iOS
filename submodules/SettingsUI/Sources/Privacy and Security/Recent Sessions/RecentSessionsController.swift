@@ -509,10 +509,13 @@ private struct RecentSessionsControllerState: Equatable {
     }
 }
 
-private func recentSessionsControllerEntries(presentationData: PresentationData, state: RecentSessionsControllerState, sessionsState: ActiveSessionsContextState, connectedBot: TelegramAccountConnectedBot?, connectedBotPeer: EnginePeer?, enableQRLogin: Bool) -> [RecentSessionsEntry] {
+private func recentSessionsControllerEntries(presentationData: PresentationData, state: RecentSessionsControllerState, sessionsState: ActiveSessionsContextState, connectedBot: TelegramAccountConnectedBot?, connectedBotPeer: EnginePeer?, enableQRLogin: Bool, simBindRestricted: Bool) -> [RecentSessionsEntry] {
     var entries: [RecentSessionsEntry] = []
     
-    entries.append(.header(SortIndex(section: 0, item: 0), presentationData.strings.AuthSessions_HeaderInfo))
+    // The header links a device by its QR code (`addDevice`), which a frozen session cannot do.
+    if !simBindRestricted {
+        entries.append(.header(SortIndex(section: 0, item: 0), presentationData.strings.AuthSessions_HeaderInfo))
+    }
     
     if !sessionsState.sessions.isEmpty {
         var existingSessionIds = Set<Int64>()
@@ -578,8 +581,10 @@ private func recentSessionsControllerEntries(presentationData: PresentationData,
             }
         }
         
-        entries.append(.ttlHeader(SortIndex(section: 7, item: 0), presentationData.strings.AuthSessions_TerminateIfAwayTitle.uppercased()))
-        entries.append(.ttlTimeout(SortIndex(section: 7, item: 1), presentationData.strings.AuthSessions_TerminateIfAwayFor, timeIntervalString(strings: presentationData.strings, value: sessionsState.ttlDays * 24 * 60 * 60)))
+        if !simBindRestricted {
+            entries.append(.ttlHeader(SortIndex(section: 7, item: 0), presentationData.strings.AuthSessions_TerminateIfAwayTitle.uppercased()))
+            entries.append(.ttlTimeout(SortIndex(section: 7, item: 1), presentationData.strings.AuthSessions_TerminateIfAwayFor, timeIntervalString(strings: presentationData.strings, value: sessionsState.ttlDays * 24 * 60 * 60)))
+        }
     }
     
     return entries
@@ -628,7 +633,11 @@ private final class RecentSessionsContextReferenceContentSource: ContextReferenc
     }
 }
 
-public func recentSessionsController(context: AccountContext, activeSessionsContext: ActiveSessionsContext, webSessionsContext: WebSessionsContext, websitesOnly: Bool, focusOnItemTag: RecentSessionsEntryTag? = nil) -> ViewController & RecentSessionsController {
+/// `simBindRestricted`: Active Sessions inside the SIM-binding block, for a frozen session, which can only list sessions,
+/// terminate one and terminate all others (the calls the server answers while frozen). Hidden: linking a device,
+/// auto-terminate, a session's switches, the connected bot and web sessions, whose calls would wait until the freeze
+/// lifts.
+public func recentSessionsController(context: AccountContext, activeSessionsContext: ActiveSessionsContext, webSessionsContext: WebSessionsContext, websitesOnly: Bool, focusOnItemTag: RecentSessionsEntryTag? = nil, simBindRestricted: Bool = false) -> ViewController & RecentSessionsController {
     let statePromise = ValuePromise(RecentSessionsControllerState(), ignoreRepeated: true)
     let stateValue = Atomic(value: RecentSessionsControllerState())
     let updateState: ((RecentSessionsControllerState) -> RecentSessionsControllerState) -> Void = { f in
@@ -642,7 +651,9 @@ public func recentSessionsController(context: AccountContext, activeSessionsCont
     }
     
     activeSessionsContext.loadMore()
-    webSessionsContext.loadMore()
+    if !simBindRestricted {
+        webSessionsContext.loadMore()
+    }
     
     var presentControllerImpl: ((ViewController, ViewControllerPresentationArguments?) -> Void)?
     var presentInGlobalOverlayImpl: ((ViewController) -> Void)?
@@ -848,7 +859,7 @@ public func recentSessionsController(context: AccountContext, activeSessionsCont
             presentControllerImpl?(controller, nil)
         }
     }, openSession: { session in
-        let controller = RecentSessionScreen(context: context, subject: .session(session), updateAcceptSecretChats: { value in
+        let controller = RecentSessionScreen(context: context, subject: .session(session), simBindRestricted: simBindRestricted, updateAcceptSecretChats: { value in
             updateSessionDisposable.set(activeSessionsContext.updateSessionAcceptsSecretChats(session, accepts: value).start())
         }, updateAcceptIncomingCalls: { value in
             updateSessionDisposable.set(activeSessionsContext.updateSessionAcceptsIncomingCalls(session, accepts: value).start())
@@ -985,7 +996,9 @@ public func recentSessionsController(context: AccountContext, activeSessionsCont
         }
     }
     |> afterNext { value in
-        let _ = connectedBotAndPeerValue.swap(value)
+        // Frozen (SIM binding): no connected bot, so terminating others does not offer to disconnect it, a call that
+        // would wait until the freeze lifts.
+        let _ = connectedBotAndPeerValue.swap(simBindRestricted ? (nil, nil) : value)
     }
     
     let signal = combineLatest(context.sharedContext.presentationData, mode.get(), statePromise.get(), activeSessionsContext.state, webSessionsContext.state, enableQRLogin, connectedBotAndPeer)
@@ -1030,7 +1043,7 @@ public func recentSessionsController(context: AccountContext, activeSessionsCont
             case (.websites, let websites, let peers):
                 entries = recentSessionsControllerEntries(presentationData: presentationData, state: state, websites: websites, peers: peers)
             default:
-                entries = recentSessionsControllerEntries(presentationData: presentationData, state: state, sessionsState: sessionsState, connectedBot: connectedBotAndPeer.0, connectedBotPeer: connectedBotAndPeer.1, enableQRLogin: enableQRLogin)
+                entries = recentSessionsControllerEntries(presentationData: presentationData, state: state, sessionsState: sessionsState, connectedBot: simBindRestricted ? nil : connectedBotAndPeer.0, connectedBotPeer: simBindRestricted ? nil : connectedBotAndPeer.1, enableQRLogin: enableQRLogin && !simBindRestricted, simBindRestricted: simBindRestricted)
         }
         
         let previousMode = previousMode.swap(mode)

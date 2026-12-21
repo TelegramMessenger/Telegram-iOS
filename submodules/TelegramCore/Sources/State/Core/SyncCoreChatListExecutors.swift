@@ -86,7 +86,7 @@ func syncCoreChatListFailure(_ error: MTRpcError) -> SyncCoreChatListAnswer {
 
 extension AccountStateManager.Impl {
     /// `send`: the hole's page from its index (`fetchChatListHole`'s request), each request once.
-    func syncCoreChatListSend(_ host: SyncCoreHost, token: SyncCoreToken, entry: ChatListHolesEntry) {
+    func syncCoreChatListSend(_ host: any SyncCoreHosting, token: SyncCoreToken, entry: ChatListHolesEntry) {
         let queue = self.queue
         let location: FetchChatListLocation
         switch entry.groupId {
@@ -129,7 +129,7 @@ extension AccountStateManager.Impl {
     /// `dialogsNotModified` closes the hole under the same guards. The
     /// page's channel pts go to the channel machine (a too-long push carrying the pts: a poll unless the channel is
     /// past it), never into the store.
-    func syncCoreChatListCommit(_ host: SyncCoreHost, token: SyncCoreToken, plan: SyncCoreChatListPlan) {
+    func syncCoreChatListCommit(_ host: any SyncCoreHosting, token: SyncCoreToken, plan: SyncCoreChatListPlan) {
         let queue = self.queue
         let postbox = self.postbox
         let accountPeerId = self.accountPeerId
@@ -198,10 +198,16 @@ extension AccountStateManager.Impl {
                 guard let host else {
                     return
                 }
-                for (peerId, pts, stored, reachable) in hints {
-                    host.feedChannel(.pushed(group: .tooLong(channel: SyncCoreChannelId(peerId.id._internalGetInt64Value()), stored: stored, reachable: reachable, pts: syncCoreField(pts)), source: SyncCoreGroupsBox(groups: [])))
+                if host.observes {
+                    host.pageCommitted(.chatList(input: .committed(token: token, result: result)), positions: hints.map { peerId, pts, stored, reachable in
+                        SyncCoreOnePosition(channel: SyncCoreChannelId(peerId.id._internalGetInt64Value()), stored: stored, reachable: reachable, pts: syncCoreField(pts), source: SyncCoreGroupsBox(groups: []))
+                    })
+                } else {
+                    for (peerId, pts, stored, reachable) in hints {
+                        host.feedChannel(.pushed(group: .tooLong(channel: SyncCoreChannelId(peerId.id._internalGetInt64Value()), stored: stored, reachable: reachable, pts: syncCoreField(pts)), source: SyncCoreGroupsBox(groups: [])))
+                    }
+                    host.feedChatList(.committed(token: token, result: result))
                 }
-                host.feedChatList(.committed(token: token, result: result))
                 if case .applied = result, groupId == .root {
                     // A page of the root list moved its top: the first page is read again (M7).
                     self?.syncCorePriorityReadFirstPage(host)

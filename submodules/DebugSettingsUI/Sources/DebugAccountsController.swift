@@ -4,7 +4,7 @@ import Display
 import SwiftSignalKit
 import TelegramCore
 import TelegramPresentationData
-import ItemListUI
+import FormScreen
 import PresentationDataUtils
 import AccountContext
 
@@ -28,11 +28,11 @@ private enum DebugAccountsControllerSection: Int32 {
     case actions
 }
 
-private enum DebugAccountsControllerEntry: ItemListNodeEntry {
+private enum DebugAccountsControllerEntry: Comparable {
     case record(PresentationTheme, AccountRecord<TelegramAccountManagerTypes.Attribute>, Bool)
     case loginNewAccount(PresentationTheme)
     
-    var section: ItemListSectionId {
+    var section: Int32 {
         switch self {
             case .record:
                 return DebugAccountsControllerSection.accounts.rawValue
@@ -71,17 +71,17 @@ private enum DebugAccountsControllerEntry: ItemListNodeEntry {
         return lhs.stableId < rhs.stableId
     }
     
-    func item(presentationData: ItemListPresentationData, arguments: Any) -> ListViewItem {
-        let arguments = arguments as! DebugAccountsControllerArguments
+    func formElement(arguments: DebugAccountsControllerArguments) -> FormElement {
+        let id = AnyHashable(self.stableId)
         switch self {
             case let .record(_, record, current):
-                return ItemListCheckboxItem(presentationData: presentationData, systemStyle: .glass, title: "\(UInt64(bitPattern: record.id.int64))", style: .left, checked: current, zeroSeparatorInsets: false, sectionId: self.section, action: {
+                return .row(FormRow(id: id, tag: nil, kind: .checkbox(FormCheckbox(title: "\(UInt64(bitPattern: record.id.int64))", isChecked: current, action: {
                     arguments.switchAccount(record.id)
-                })
+                }))))
             case .loginNewAccount:
-                return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: "Login to another account", kind: .generic, alignment: .natural, sectionId: self.section, style: .blocks, action: {
+                return .row(FormRow(id: id, tag: nil, kind: .action(FormAction(title: "Login to another account", style: .generic, action: {
                     arguments.loginNewAccount()
-                })
+                }))))
         }
     }
 }
@@ -139,14 +139,19 @@ public func debugAccountsController(context: AccountContext, accountManager: Acc
     })
     
     let signal = combineLatest(context.sharedContext.presentationData, accountManager.accountRecords())
-        |> map { presentationData, view -> (ItemListControllerState, (ItemListNodeState, Any)) in
-            let controllerState = ItemListControllerState(presentationData: ItemListPresentationData(presentationData), title: .text("Accounts"), leftNavigationButton: nil, rightNavigationButton: nil, backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back))
-            let listState = ItemListNodeState(presentationData: ItemListPresentationData(presentationData), entries: debugAccountsControllerEntries(view: view, presentationData: presentationData), style: .blocks)
-            
-            return (controllerState, (listState, arguments))
+        |> map { presentationData, view -> FormScreenContent in
+            let entries = debugAccountsControllerEntries(view: view, presentationData: presentationData)
+            return FormScreenContent(
+                presentationData: presentationData,
+                title: "Accounts",
+                backTitle: presentationData.strings.Common_Back,
+                rightButton: nil,
+                animateChanges: true,
+                sections: formSections(entries, section: { AnyHashable($0.section) }, element: { $0.formElement(arguments: arguments) })
+            )
     }
     
-    let controller = ItemListController(context: context, state: signal)
+    let controller = FormScreen(context: context, content: signal)
     presentControllerImpl = { [weak controller] c, a in
         controller?.present(c, in: .window(.root), with: a)
     }

@@ -1,4 +1,5 @@
 import UIKit
+import CarPlay
 import SwiftSignalKit
 import Display
 import TelegramCore
@@ -12,6 +13,7 @@ import TelegramPresentationData
 import TelegramCallsUI
 import TelegramVoip
 import BuildConfig
+import DatabaseKey
 import BuildConfigExtra
 import DeviceCheck
 import AccountContext
@@ -58,6 +60,7 @@ import LiquidGlassShapes
 import MTProtoRustEngine
 import ChatControllerInteraction
 import ChatMediaSend
+import SimBindingCore
 
 #if DEBUG
 import AlertComponent
@@ -234,6 +237,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
     var mainWindow: Window1!
     private var statusBarHost: ApplicationStatusBarHost?
     private var dataImportSplash: LegacyDataImportSplash?
+    private var databaseEncryptionBackgroundTask: UIBackgroundTaskIdentifier = .invalid
     private var memoryUsageOverlayView: UILabel?
     
     private let crashReportPromptDisposable = MetaDisposable()
@@ -246,13 +250,24 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
     private var isActiveValue = false
     private let chatReadHold = ApplicationChatReadHold()
     let hasActiveAudioSession = Promise<Bool>(false)
+    /// A CarPlay scene is connected (`CarPlaySceneDelegate`): keeps the primary account syncing
+    /// while the app itself is in the background.
+    let hasActiveCarPlayScene = ValuePromise<Bool>(false, ignoreRepeated: true)
     
     private let sharedContextPromise = Promise<SharedApplicationContext>()
+
+    /// The shared context, once the app has created it, for the CarPlay scene.
+    var carPlaySharedContext: Signal<SharedAccountContextImpl, NoError> {
+        return self.sharedContextPromise.get()
+        |> map { $0.sharedContext }
+    }
 
     private var accountManager: AccountManager<TelegramAccountManagerTypes>?
     private var accountManagerState: AccountManagerState?
     
     private var contextValue: AuthorizedApplicationContext?
+    /// Replaced contexts whose SIM-binding block still covers their root, until the next root is shown.
+    private var outgoingSimBindingBlockContexts: [AuthorizedApplicationContext] = []
     private let context = Promise<AuthorizedApplicationContext?>()
     private let contextDisposable = MetaDisposable()
     
@@ -721,9 +736,6 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
             performAppGroupUpgrades(appGroupPath: appGroupUrl.path, rootPath: rootPath)
         }
         
-        let deviceSpecificEncryptionParameters = BuildConfig.deviceSpecificEncryptionParameters(rootPath, baseAppBundleId: baseAppBundleId)
-        let encryptionParameters = ValueBoxEncryptionParameters(forceEncryptionIfNoSet: false, key: ValueBoxEncryptionParameters.Key(data: deviceSpecificEncryptionParameters.key)!, salt: ValueBoxEncryptionParameters.Salt(data: deviceSpecificEncryptionParameters.salt)!)
-        
         TempBox.initializeShared(basePath: rootPath, processType: "app", launchSpecificId: Int64.random(in: Int64.min ... Int64.max))
         
         let writeAbilityTestFile = TempBox.shared.tempFile(fileName: "test.bin")
@@ -774,6 +786,21 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
         let logsPath = rootPath + "/logs/app-logs"
         let _ = try? FileManager.default.createDirectory(atPath: logsPath, withIntermediateDirectories: true, attributes: nil)
         Logger.setSharedLogger(Logger(rootPath: rootPath, basePath: logsPath))
+        
+        // Resolved here, not beside the root path above: nothing between uses the key, and the
+        // shared logger is what receives the resolution's lines.
+        let databaseKey: ResolvedDatabaseKey
+        switch resolveDatabaseKey(rootPath: rootPath, baseAppBundleId: baseAppBundleId, isMainApp: true, log: { line in
+            Logger.shared.log("DatabaseKey", line)
+        }) {
+        case let .key(resolvedKey):
+            databaseKey = resolvedKey
+        case let .unavailable(reason):
+            Logger.shared.log("DatabaseKey", "unavailable: \(reason)")
+            postboxLogSync()
+            preconditionFailure("The database key is unavailable: \(reason)")
+        }
+        let encryptionParameters = ValueBoxEncryptionParameters(forceEncryptionIfNoSet: false, key: ValueBoxEncryptionParameters.Key(data: databaseKey.key)!, salt: ValueBoxEncryptionParameters.Salt(data: databaseKey.salt)!)
 
         setManagedAudioSessionLogger({ s in
             Logger.shared.log("ManagedAudioSession", s)
@@ -836,6 +863,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
                 MediaManagerImpl.globalAudioSession.isActive()
             )
             |> map { hasActiveCalls, isActive -> Bool in
+                Logger.shared.log("Wakeup", "audio session inputs: CallKit calls \(hasActiveCalls), session active \(isActive)")
                 return hasActiveCalls || isActive
             }
             |> distinctUntilChanged
@@ -1056,9 +1084,11 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
             }
         }, chatReadsHeld: self.chatReadHold.isHeld)
         
+        // The login keys outside the databases are sealed with the database key once the key is in the keychain.
+        let loginKeySealer = LoginKeySealer(key: databaseKey.key, salt: databaseKey.salt)
         let accountManager: AccountManager<TelegramAccountManagerTypes> = setupAccountManager(basePath: rootPath + "/accounts-metadata", isTemporary: false, isReadOnly: false, useCaches: true, removeDatabaseOnError: true, resetLocalSecrets: {
             try resetWalletLocalSecrets()
-        })
+        }, loginKeyCipher: LoginKeyCipher(seal: { loginKeySealer.seal($0) }, open: { loginKeySealer.open($0) }), sealsLoginKeys: databaseKey.source == .keychain || databaseKey.source == .created)
         self.accountManager = accountManager
 
         telegramUIDeclareEncodables()
@@ -1100,8 +1130,14 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
         }
 
         let pushRegistry = PKPushRegistry(queue: .main)
-        if #available(iOS 9.0, *) {
+        // PushKit terminates the app for every VoIP push it does not report to CallKit, so without
+        // CallKit (the simulator, the cn region) the app must not take VoIP pushes at all. An empty
+        // set also unregisters a token an earlier launch registered; calls then arrive as regular pushes.
+        if CallKitIntegration.isAvailable {
             pushRegistry.desiredPushTypes = Set([.voIP])
+        } else {
+            Logger.shared.log("App \(self.episodeId) PushRegistry", "CallKit is not available, not registering for VoIP pushes")
+            pushRegistry.desiredPushTypes = Set()
         }
         self.pushRegistry = pushRegistry
         pushRegistry.delegate = self
@@ -1140,7 +1176,19 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
             }, navigateToChat: { accountId, peerId, messageId, alwaysKeepMessageId in
                 self.openChatWhenReady(accountId: accountId, peerId: peerId, threadId: nil, messageId: messageId, storyId: nil, alwaysKeepMessageId: alwaysKeepMessageId)
             }, displayUpgradeProgress: { progress in
+                // Runs on the main queue (`SharedAccountContextImpl` delivers it there), as UIApplication requires.
                 if let progress = progress {
+                    if self.databaseEncryptionBackgroundTask == .invalid {
+                        self.databaseEncryptionBackgroundTask = UIApplication.shared.beginBackgroundTask(withName: "DatabaseEncryption", expirationHandler: { [weak self] in
+                            guard let self else {
+                                return
+                            }
+                            if self.databaseEncryptionBackgroundTask != .invalid {
+                                UIApplication.shared.endBackgroundTask(self.databaseEncryptionBackgroundTask)
+                                self.databaseEncryptionBackgroundTask = .invalid
+                            }
+                        })
+                    }
                     if self.dataImportSplash == nil {
                         self.dataImportSplash = makeLegacyDataImportSplash(theme: initialPresentationDataAndSettings.presentationData.theme, strings: initialPresentationDataAndSettings.presentationData.strings)
                         self.dataImportSplash?.serviceAction = {
@@ -1149,10 +1197,16 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
                         self.mainWindow.coveringView = self.dataImportSplash
                     }
                     self.dataImportSplash?.progress = (.generic, progress)
-                } else if let dataImportSplash = self.dataImportSplash {
-                    self.dataImportSplash = nil
-                    if self.mainWindow.coveringView === dataImportSplash {
-                        self.mainWindow.coveringView = nil
+                } else {
+                    if self.databaseEncryptionBackgroundTask != .invalid {
+                        UIApplication.shared.endBackgroundTask(self.databaseEncryptionBackgroundTask)
+                        self.databaseEncryptionBackgroundTask = .invalid
+                    }
+                    if let dataImportSplash = self.dataImportSplash {
+                        self.dataImportSplash = nil
+                        if self.mainWindow.coveringView === dataImportSplash {
+                            self.mainWindow.coveringView = nil
+                        }
                     }
                 }
             }, appDelegate: self, testingEnvironment: isUITest)
@@ -1308,7 +1362,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
                 application.endBackgroundTask(id)
             }, backgroundTimeRemaining: { application.backgroundTimeRemaining }, acquireIdleExtension: {
                 return applicationBindings.pushIdleTimerExtension()
-            }, activeAccounts: earlyValuesUntilPublished(early: launchPrimaryWakeupAccounts, published: publishedWakeupAccounts), liveLocationPolling: liveLocationPolling, watchTasks: .single(nil), inForeground: applicationBindings.applicationInForeground, hasActiveAudioSession: self.hasActiveAudioSession.get(), notificationManager: notificationManager, mediaManager: sharedContext.mediaManager, callManager: sharedContext.callManager, accountUserInterfaceInUse: { id in
+            }, activeAccounts: earlyValuesUntilPublished(early: launchPrimaryWakeupAccounts, published: publishedWakeupAccounts), liveLocationPolling: liveLocationPolling, watchTasks: .single(nil), inForeground: applicationBindings.applicationInForeground, hasActiveAudioSession: self.hasActiveAudioSession.get(), hasActiveCarPlayScene: self.hasActiveCarPlayScene.get(), notificationManager: notificationManager, mediaManager: sharedContext.mediaManager, callManager: sharedContext.callManager, accountUserInterfaceInUse: { id in
                 return sharedContext.accountUserInterfaceInUse(id)
             }, presentationData: {
                 return sharedContext.currentPresentationData.with({ $0 })
@@ -1316,6 +1370,37 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
             let sharedApplicationContext = SharedApplicationContext(sharedContext: sharedContext, notificationManager: notificationManager, wakeupManager: wakeupManager)
             // The dictation's speech models follow the accounts' stored lists (messages.getTranscriptionModels).
             ChatInputDictationModels.bind(sharedContext: sharedContext)
+            // SIM binding (India): iOS's check of the account's number for TelegramCore, in the main app only (the
+            // extensions set none, so they never check). In DEBUG builds its simulation asks through a stand-in alert
+            // over the frozen block.
+            setSimStatusChecker(SimStatusChecker(presentDebugPermissionAlert: { [weak sharedContext] completion in
+                #if DEBUG
+                guard let sharedContext, let mainWindow = sharedContext.mainWindow else {
+                    completion(false)
+                    return
+                }
+                let presentationData = sharedContext.currentPresentationData.with { $0 }
+                let alert = AlertScreen(
+                    configuration: AlertScreen.Configuration(actionAlignment: .default, dismissOnOutsideTap: false),
+                    title: "Allow Telegram to check your SIM? (Debug)",
+                    text: "A stand-in for iOS's prompt: Allow makes the simulated check answer authorized.",
+                    actions: [
+                        AlertScreen.Action(title: "Don't Allow", action: {
+                            completion(false)
+                        }),
+                        AlertScreen.Action(title: "Allow", type: .default, action: {
+                            completion(true)
+                        })
+                    ],
+                    updatedPresentationData: (initial: presentationData, signal: sharedContext.presentationData)
+                )
+                alert.presentedOverCoveringView = true
+                mainWindow.present(alert, on: .simBinding)
+                #else
+                let _ = sharedContext
+                completion(false)
+                #endif
+            }))
             #if DEBUG
             ChatInputDictationModels.runBenchmarkIfAsked()
             #endif
@@ -1494,6 +1579,8 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
             
             let firstTime = self.contextValue == nil
             if let contextValue = self.contextValue {
+                // Its SIM-binding block stays over its root until the next root is shown (or none is).
+                self.outgoingSimBindingBlockContexts.append(contextValue)
                 contextValue.passcodeController?.dismiss()
                 contextValue.context.account.shouldExplicitelyKeepWorkerConnections.set(.single(false))
                 contextValue.context.account.shouldKeepBackgroundDownloadConnections.set(.single(false))
@@ -1515,6 +1602,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
 
                     self.mainWindow.debugAction = nil
                     self.mainWindow.viewController = context.rootController
+                    self.removeOutgoingSimBindingBlocks()
                     
                     #if DEBUG
                     if firstTime {
@@ -1550,6 +1638,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
                 self.mainWindow.viewController = nil
                 self.mainWindow.topLevelOverlayControllers = []
                 contextReadyDisposable.set(nil)
+                self.removeOutgoingSimBindingBlocks()
             }
         }))
         
@@ -1643,6 +1732,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
                 var updated = current
                 for peerId in loggedOutAccountPeerIds {
                     deleteAllStoryDrafts(peerId: peerId)
+                    ContactIntentDonationLedger.shared.removeAll(accountPeerId: peerId)
                     if peerId == updated.account {
                         deleteAllSendMessageIntents()
                         updated = updated.withUpdatedAccount(nil)
@@ -1874,6 +1964,11 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
     }
     
     func application(_ application: UIApplication, configurationForConnecting connectingSceneSession: UISceneSession, options: UIScene.ConnectionOptions) -> UISceneConfiguration {
+        if connectingSceneSession.role == .carTemplateApplication {
+            let configuration = UISceneConfiguration(name: "CarPlay Configuration", sessionRole: connectingSceneSession.role)
+            configuration.delegateClass = CarPlaySceneDelegate.self
+            return configuration
+        }
         let configuration = UISceneConfiguration(name: "Default Configuration", sessionRole: connectingSceneSession.role)
         // Only the application-role scene owns the app's window and drives app-wide life-cycle
         // state. Other roles (e.g. an external display) get no delegate at all, so they cannot
@@ -2286,12 +2381,6 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
     }
     
     func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable : Any], fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void) {
-        let _ = (self.sharedContextPromise.get()
-        |> take(1)
-        |> deliverOnMainQueue).start(next: { sharedApplicationContext in
-            sharedApplicationContext.wakeupManager.allowBackgroundTimeExtension(timeout: 2.0)
-        })
-        
         var redactedPayload = userInfo
         if var aps = redactedPayload["aps"] as? [AnyHashable: Any] {
             if Logger.shared.redactSensitiveData {
@@ -2309,11 +2398,11 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
         
         if let firebaseAuth = redactedPayload["com.google.firebase.auth"] as? String {
             guard let firebaseAuthData = firebaseAuth.data(using: .utf8), let firebaseJson = try? JSONSerialization.jsonObject(with: firebaseAuthData) else {
-                completionHandler(.newData)
+                self.completeRemoteNotificationAfterExtensionWindow(.newData, completionHandler: completionHandler)
                 return
             }
             guard let firebaseDict = firebaseJson as? [String: Any] else {
-                completionHandler(.newData)
+                self.completeRemoteNotificationAfterExtensionWindow(.newData, completionHandler: completionHandler)
                 return
             }
             
@@ -2323,7 +2412,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
                 self.firebaseSecrets = firebaseSecrets
             }
             
-            completionHandler(.newData)
+            self.completeRemoteNotificationAfterExtensionWindow(.newData, completionHandler: completionHandler)
             return
         }
         
@@ -2332,22 +2421,40 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
             firebaseRequestVerificationSecrets[nonce] = secret
             self.firebaseRequestVerificationSecrets = firebaseRequestVerificationSecrets
             
-            completionHandler(.newData)
+            self.completeRemoteNotificationAfterExtensionWindow(.newData, completionHandler: completionHandler)
             return
         }
 
         if userInfo["p"] == nil {
-            completionHandler(.noData)
+            self.completeRemoteNotificationAfterExtensionWindow(.noData, completionHandler: completionHandler)
             return
         }
         
         let _ = (self.sharedContextPromise.get()
         |> take(1)
         |> deliverOnMainQueue).start(next: { sharedApplicationContext in
+            // Its completion is held while there is work, up to 24 s; the pushes answered above hold theirs only for
+            // the window.
+            sharedApplicationContext.wakeupManager.allowBackgroundTimeExtension(timeout: 2.0)
             sharedApplicationContext.wakeupManager.replaceCurrentExtensionWithExternalTime(completion: {
                 completionHandler(.newData)
             }, timeout: 29.0)
             sharedApplicationContext.notificationManager.addNotification(userInfo)
+        })
+    }
+    
+    /// A silent push answered at once still opens the 2 s extension window, as every push does: the wakeup manager
+    /// holds its completion for the window and calls it once transactions have stopped (0xdead10cc).
+    private func completeRemoteNotificationAfterExtensionWindow(
+        _ result: UIBackgroundFetchResult,
+        completionHandler: @escaping (UIBackgroundFetchResult) -> Void
+    ) {
+        let _ = (self.sharedContextPromise.get()
+        |> take(1)
+        |> deliverOnMainQueue).start(next: { sharedApplicationContext in
+            sharedApplicationContext.wakeupManager.allowBackgroundTimeExtension(timeout: 2.0, holding: {
+                completionHandler(result)
+            })
         })
     }
 
@@ -2383,6 +2490,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
         } else {
             guard var encryptedPayload = payload.dictionaryPayload["p"] as? String else {
                 Logger.shared.log("App \(self.episodeId) PushRegistry", "encryptedPayload is nil")
+                self.reportFailedIncomingCallKitCall()
                 completion()
                 return
             }
@@ -2393,16 +2501,19 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
             }
             guard let payloadData = Data(base64Encoded: encryptedPayload) else {
                 Logger.shared.log("App \(self.episodeId) PushRegistry", "Couldn't decode encryptedPayload")
+                self.reportFailedIncomingCallKitCall()
                 completion()
                 return
             }
             guard let keyId = notificationPayloadKeyId(data: payloadData) else {
                 Logger.shared.log("App \(self.episodeId) PushRegistry", "Couldn't parse payload key id")
+                self.reportFailedIncomingCallKitCall()
                 completion()
                 return
             }
             guard let accountManagerState = self.accountManagerState else {
                 Logger.shared.log("App \(self.episodeId) PushRegistry", "accountManagerState is nil")
+                self.reportFailedIncomingCallKitCall()
                 completion()
                 return
             }
@@ -2420,16 +2531,19 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
 
             guard let accountId = maybeAccountId, let notificationKey = maybeNotificationKey else {
                 Logger.shared.log("App \(self.episodeId) PushRegistry", "accountId or notificationKey is nil")
+                self.reportFailedIncomingCallKitCall()
                 completion()
                 return
             }
             guard let decryptedPayload = decryptedNotificationPayload(key: notificationKey, data: payloadData) else {
                 Logger.shared.log("App \(self.episodeId) PushRegistry", "Couldn't decrypt payload")
+                self.reportFailedIncomingCallKitCall()
                 completion()
                 return
             }
             guard let payloadJson = try? JSONSerialization.jsonObject(with: decryptedPayload, options: []) as? [AnyHashable: Any] else {
                 Logger.shared.log("App \(self.episodeId) PushRegistry", "Couldn't decode payload json")
+                self.reportFailedIncomingCallKitCall()
                 completion()
                 return
             }
@@ -2439,6 +2553,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
         
         guard let (payloadJson, accountId) = decryptedPayloadAndAccountId else {
             Logger.shared.log("App \(self.episodeId) PushRegistry", "decryptedPayloadAndAccountId is nil")
+            self.reportFailedIncomingCallKitCall()
             completion()
             return
         }
@@ -2753,7 +2868,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
                 return settings
             })).start()
         }
-        let usesLeanSyncCore = context.account.stateManager.usesLeanSyncCore
+        let syncPath = context.account.stateManager.syncCoreVariant.pathName
         let _ = (updateLeanSyncCoreSettings(accountManager: context.sharedContext.accountManager, { settings in
             var settings = settings
             switch leanSyncCore {
@@ -2766,7 +2881,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
             default:
                 break
             }
-            Logger.shared.log("StateSyncDebug", "this launch runs on the Lean sync core: \(usesLeanSyncCore); override (every account) now \(String(describing: settings.useLeanSyncCore))")
+            Logger.shared.log("StateSyncDebug", "this launch's sync path: \(syncPath); override (every account) now \(String(describing: settings.useLeanSyncCore))")
             return settings
         })).start()
         let _ = (updateStateSyncDebugSettings(engine: context.engine, { settings in
@@ -2882,6 +2997,56 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
         })
     }
     
+    /// The user an `INPerson` handed to the app names (a call or message intent from the Contacts
+    /// app, Siri, the call history or a share suggestion): the first of `references` that resolves
+    /// to a peer. A device contact goes through contact sync's import records, a phone number
+    /// through the account's contacts, both in `context`; without one only a peer resolves.
+    private func resolveIntentPerson(context: AccountContext?, references: [IntentPersonPeerReference], completion: @escaping (PeerId) -> Void) {
+        guard let reference = references.first else {
+            return
+        }
+        let remainingReferences = Array(references.dropFirst())
+        switch reference {
+        case let .peer(peerId):
+            completion(peerId)
+        case let .localContact(identifier):
+            guard let context else {
+                self.resolveIntentPerson(context: context, references: remainingReferences, completion: completion)
+                return
+            }
+            let _ = (context.engine.contacts.findPeerByLocalContactIdentifier(identifier: identifier)
+            |> deliverOnMainQueue).start(next: { [weak self] peer in
+                if let peer {
+                    completion(peer.id)
+                } else {
+                    self?.resolveIntentPerson(context: context, references: remainingReferences, completion: completion)
+                }
+            })
+        case let .phoneNumber(phoneNumber):
+            guard let context else {
+                return
+            }
+            let _ = (context.engine.data.get(TelegramEngine.EngineData.Item.Contacts.List(includePresences: false))
+            |> map { contactList -> PeerId? in
+                for peer in contactList.peers {
+                    if case let .user(peer) = peer, let peerPhoneNumber = peer.phone {
+                        if intentPhoneNumbersMatch(phoneNumber, peerPhoneNumber) {
+                            return peer.id
+                        }
+                    }
+                }
+                return nil
+            }
+            |> deliverOnMainQueue).start(next: { [weak self] peerId in
+                if let peerId {
+                    completion(peerId)
+                } else {
+                    self?.resolveIntentPerson(context: context, references: remainingReferences, completion: completion)
+                }
+            })
+        }
+    }
+    
     @discardableResult func handleUserActivity(_ userActivity: NSUserActivity) -> Bool {
         if #available(iOS 10.0, *) {
             var startCallContacts: [INPerson]?
@@ -2892,101 +3057,25 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
             }
             
             if let startCallContacts = startCallContacts {
-                let startCall: (PeerId) -> Void = { peerId in
-                    self.startCallWhenReady(accountId: nil, peerId: peerId, isVideo: isVideo)
-                }
-                
-                func cleanPhoneNumber(_ text: String) -> String {
-                    var result = ""
-                    for c in text {
-                        if c == "+" {
-                            if result.isEmpty {
-                                result += String(c)
-                            }
-                        } else if c >= "0" && c <= "9" {
-                            result += String(c)
-                        }
-                    }
-                    return result
-                }
-                
-                func matchPhoneNumbers(_ lhs: String, _ rhs: String) -> Bool {
-                    if lhs.count < 10 && lhs.count == rhs.count {
-                        return lhs == rhs
-                    } else if lhs.count >= 10 && rhs.count >= 10 && lhs.suffix(10) == rhs.suffix(10) {
-                        return true
-                    } else {
-                        return false
-                    }
-                }
-                
                 if let contact = startCallContacts.first {
-                    let contactByIdentifier: Signal<EnginePeer?, NoError>
-                    if let context = self.contextValue?.context, let contactIdentifier = contact.contactIdentifier {
-                        contactByIdentifier = context.engine.contacts.findPeerByLocalContactIdentifier(identifier: contactIdentifier)
-                    } else {
-                        contactByIdentifier = .single(nil)
-                    }
-                    
-                    let _ = (contactByIdentifier |> deliverOnMainQueue).start(next: { peerByContact in
-                        var processed = false
-                        if let peerByContact = peerByContact {
-                            startCall(peerByContact.id)
-                            processed = true
-                        } else if let handle = contact.customIdentifier, handle.hasPrefix("tg") {
-                            let string = handle.suffix(from: handle.index(handle.startIndex, offsetBy: 2))
-                            if let value = Int64(string) {
-                                startCall(PeerId(value))
-                                processed = true
-                            }
-                        }
-                        if !processed, let handle = contact.personHandle, let value = handle.value {
-                            switch handle.type {
-                                case .unknown:
-                                    if let value = Int64(value) {
-                                        startCall(PeerId(value))
-                                        processed = true
-                                    }
-                                case .phoneNumber:
-                                    let phoneNumber = cleanPhoneNumber(value)
-                                    if !phoneNumber.isEmpty {
-                                        guard let context = self.contextValue?.context else {
-                                            return
-                                        }
-                                        let _ = (context.engine.data.get(TelegramEngine.EngineData.Item.Contacts.List(includePresences: false))
-                                        |> map { contactList -> PeerId? in
-                                            var result: PeerId?
-                                            for peer in contactList.peers {
-                                                if case let .user(peer) = peer, let peerPhoneNumber = peer.phone {
-                                                    if matchPhoneNumbers(phoneNumber, peerPhoneNumber) {
-                                                        result = peer.id
-                                                        break
-                                                    }
-                                                }
-                                            }
-                                            return result
-                                        }
-                                        |> deliverOnMainQueue).start(next: { peerId in
-                                            if let peerId = peerId {
-                                                startCall(peerId)
-                                            }
-                                        })
-                                        processed = true
-                                    }
-                                default:
-                                    break
-                            }
-                        }
+                    self.resolveIntentPerson(context: self.contextValue?.context, references: intentPersonPeerReferences(contact), completion: { peerId in
+                        self.startCallWhenReady(accountId: nil, peerId: peerId, isVideo: isVideo)
                     })
-                    
                     return true
                 }
             } else if let sendMessageIntent = userActivity.interaction?.intent as? INSendMessageIntent {
-                if let contact = sendMessageIntent.recipients?.first, let handle = contact.customIdentifier, handle.hasPrefix("tg") {
-                    let string = handle.suffix(from: handle.index(handle.startIndex, offsetBy: 2))
-                    if let value = Int64(string) {
-                        self.openChatWhenReady(accountId: nil, peerId: PeerId(value), threadId: nil, activateInput: true, storyId: nil)
-                    }
+                if let recipient = sendMessageIntent.recipients?.first {
+                    // A person this app donated names its chat exactly; one the Contacts app's
+                    // Message button builds may name only the device contact or a phone number,
+                    // which need the account, not loaded yet when the button launched the app.
+                    let references = intentPersonPeerReferences(recipient, preferringPeer: true)
+                    let _ = (self.authorizedContext()
+                    |> take(1)
+                    |> deliverOnMainQueue).start(next: { [weak self] context in
+                        self?.resolveIntentPerson(context: context.context, references: references, completion: { peerId in
+                            self?.openChatWhenReady(accountId: nil, peerId: peerId, threadId: nil, activateInput: true, storyId: nil)
+                        })
+                    })
                 }
             }
         }
@@ -3381,6 +3470,14 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
         })
     }
     
+    private func removeOutgoingSimBindingBlocks() {
+        let contexts = self.outgoingSimBindingBlockContexts
+        self.outgoingSimBindingBlockContexts = []
+        for context in contexts {
+            context.removeSimBindingBlock()
+        }
+    }
+    
     private func registerForNotifications(context: AccountContextImpl, authorize: Bool = true, completion: @escaping (Bool) -> Void = { _ in }) {
         let presentationData = context.sharedContext.currentPresentationData.with { $0 }
         let _ = (context.sharedContext.accountManager.transaction { transaction -> Bool in
@@ -3587,7 +3684,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
             if !settings.initiallyReset || settings.account == nil {
                 if #available(iOS 10.0, *) {
                     Queue.mainQueue().async {
-                        INInteraction.deleteAll()
+                        deleteAllSendMessageIntents()
                     }
                 }
                 transaction.updateSharedData(ApplicationSpecificSharedDataKeys.intentsSettings, { _ in

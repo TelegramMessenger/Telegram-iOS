@@ -6,15 +6,12 @@ were not kept; re-film to compare. Needs `ffmpeg`, Python 3 with Pillow, and the
 ## Filming
 
 Both simulators were iPhone 18 Pro on iOS 27 (402 x 874 pt; screenshots and video frames are 3x). The coordinates
-below are in points for that size. The simulator ids are from the original machine.
+below are in points for that size.
 
-- **Native:** the reference app in the parent directory (`build.sh <udid> <outdir>` builds and installs it). On the
-  original machine it is installed on simulator "iPhone 18 Pro K2" (`E643A78E-DB62-4DA4-9F54-BD0836F434AF`), shut down
-  on 2026-10-14: `xcrun simctl boot` it first.
-  Launch with `xcrun simctl launch <K2> org.telegram.NativeNavigationReference -systemDone 1`, so that tapping Edit
+- **Native:** the reference app in the parent directory (`build.sh <udid> <outdir>` builds and installs it).
+  Launch with `xcrun simctl launch <udid> org.telegram.NativeNavigationReference -systemDone 1`, so that tapping Edit
   shows the system Done checkmark circle. Its Edit button is at (362, 84) pt.
-- **Ours:** go to Settings > Notifications and Sounds > Private Chats in Telegram (on the original machine, simulator
-  "iPhone 18 Pro", `3A36B4F5-C2D0-41AA-8203-E46EA58CD43D`, logged in).
+- **Ours:** go to Settings > Notifications and Sounds > Private Chats in Telegram on a second simulator.
   Its Edit button is at (366, 85) pt. After a fresh launch, this AXe batch got there:
   `touch 341,819` (Settings tab), `swipe 200,680 -> 200,280 --duration 2.0`, `touch 173,741`, `touch 125,533`,
   with ~1.2-1.5 s sleeps between steps. Check with a screenshot: the scroll position can differ.
@@ -130,7 +127,7 @@ with each wrapper animation's parameters. `keyboard_run.sh` films one scenario a
 
 The simulator sometimes comes up in hardware-keyboard mode (keyboard frames of height 0 or 270 below the screen) and
 the software keyboard then never shows. Either run with `-customInputView 1` (a striped input view that goes through
-the same machinery and always shows), or press Cmd-K in K2's Simulator window (Toggle Software Keyboard; it writes that
+the same machinery and always shows), or press Cmd-K in the Simulator window (Toggle Software Keyboard; it writes that
 device's keyboard preference, so do not do it from code).
 
 ## Search bar on push and pop (2026-10-15)

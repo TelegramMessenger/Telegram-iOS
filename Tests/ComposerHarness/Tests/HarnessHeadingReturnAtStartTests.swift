@@ -17,7 +17,7 @@ import ChatInputTextNode
 /// the rule (`DocumentCanvasView.insertParagraphBreak` demotes the lower half unconditionally), so parity
 /// with it is not the oracle here; word processors keep the heading's text a heading.
 ///
-/// **How it was seen.** K1, 2026-09-23, sixth roam: headings made by markdown paste (`# Title`,
+/// **How it was seen.** Simulator A, 2026-09-23, sixth roam: headings made by markdown paste (`# Title`,
 /// `## Second`), `insertText:@"\n"` with the caret at the heading's start through lldb. Seen 3× (h1 at the
 /// document start, h2 after a paragraph ×2). One undo restores it.
 ///

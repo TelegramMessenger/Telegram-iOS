@@ -94,7 +94,7 @@ func syncCoreTopicListLeftOut(transaction: Transaction, entry: ForumTopicListHol
 extension AccountStateManager.Impl {
     /// `send`: the hole's page from its boundary, sent once, with the stored topics inside its span it leaves out (read
     /// right after the answer).
-    func syncCoreTopicListSend(_ host: SyncCoreHost, token: SyncCoreToken, entry: ForumTopicListHolesEntry) {
+    func syncCoreTopicListSend(_ host: any SyncCoreHosting, token: SyncCoreToken, entry: ForumTopicListHolesEntry) {
         let queue = self.queue
         let postbox = self.postbox
         let fetchStartedAt = FetchedAnswerAge.now()
@@ -132,7 +132,7 @@ extension AccountStateManager.Impl {
     /// `confirm`: the topics a page left out, asked once by id; the answer is those the server has deleted
     /// (`forumTopicDeleted`; a saved dialog the answer does not hold). A topic the request cannot name is not asked and
     /// stays.
-    func syncCoreTopicListConfirm(_ host: SyncCoreHost, token: SyncCoreToken, hole: SyncCoreTopicListHole, ids: [UInt64]) {
+    func syncCoreTopicListConfirm(_ host: any SyncCoreHosting, token: SyncCoreToken, hole: SyncCoreTopicListHole, ids: [UInt64]) {
         let queue = self.queue
         let network = self.network
         let accountPeerId = self.accountPeerId
@@ -218,7 +218,7 @@ extension AccountStateManager.Impl {
     /// in between wins) and by its age (an answer too old to store writes nothing: the hole is asked again). A forum
     /// page's pts goes to the channel machine (a too-long push carrying the pts: a poll unless the channel is past it),
     /// never into the store.
-    func syncCoreTopicListCommit(_ host: SyncCoreHost, token: SyncCoreToken, plan: SyncCoreTopicListPlan) {
+    func syncCoreTopicListCommit(_ host: any SyncCoreHosting, token: SyncCoreToken, plan: SyncCoreTopicListPlan) {
         let queue = self.queue
         let accountPeerId = self.accountPeerId
         guard let box = plan.content as? SyncCoreTopicListPageBox else {
@@ -264,10 +264,17 @@ extension AccountStateManager.Impl {
                 guard let host else {
                     return
                 }
-                if let (peerId, pts, stored, reachable) = hint {
-                    host.feedChannel(.pushed(group: .tooLong(channel: SyncCoreChannelId(peerId.id._internalGetInt64Value()), stored: stored, reachable: reachable, pts: syncCoreField(pts)), source: SyncCoreGroupsBox(groups: [])))
+                if host.observes {
+                    let positions = hint.map { peerId, pts, stored, reachable in
+                        [SyncCoreOnePosition(channel: SyncCoreChannelId(peerId.id._internalGetInt64Value()), stored: stored, reachable: reachable, pts: syncCoreField(pts), source: SyncCoreGroupsBox(groups: []))]
+                    } ?? []
+                    host.pageCommitted(.topicList(input: .committed(token: token, result: result)), positions: positions)
+                } else {
+                    if let (peerId, pts, stored, reachable) = hint {
+                        host.feedChannel(.pushed(group: .tooLong(channel: SyncCoreChannelId(peerId.id._internalGetInt64Value()), stored: stored, reachable: reachable, pts: syncCoreField(pts)), source: SyncCoreGroupsBox(groups: [])))
+                    }
+                    host.feedTopicList(.committed(token: token, result: result))
                 }
-                host.feedTopicList(.committed(token: token, result: result))
                 // An answer too old to store, or sent before an account reset, wrote nothing and the machine forgot its
                 // hole, which the view may still show: it is wanted again.
                 if askAgain {

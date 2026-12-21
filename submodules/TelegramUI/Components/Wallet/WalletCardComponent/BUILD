@@ -67,6 +67,7 @@ swift_library(
         "//submodules/TelegramPresentationData",
         "//submodules/TelegramStringFormatting",
         "//submodules/WalletContext",
+        "//submodules/AppBundle",
     ],
     visibility = [
         "//visibility:public",

@@ -1,7 +1,7 @@
 import XCTest
 @testable import NewsFeedSupport
 
-/// A bar request stays pending until the stored channel shows its result. Measured on K1: Add to News's answer came
+/// A bar request stays pending until the stored channel shows its result. Measured on Simulator A: Add to News's answer came
 /// back 100 ms before the channel with `in_news` was stored, and a layout in between showed "+ Add to News" again, so
 /// the island's transition played twice.
 final class NewsChannelBarRequestTests: XCTestCase {

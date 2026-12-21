@@ -30,6 +30,10 @@ protocol ProfilePageCoreHost: AnyObject {
     func pageCoreOverPhotoChanged()
     /// A flight ran to its rest, or the page's motion ended: the host's hand-off (a pinned tab's velocity).
     func pageCoreMotionLanded(arrivalVelocity: CGFloat?)
+    /// A display frame while the page flies on its own (a release's deceleration, a settle): the engine's model offset
+    /// holds the flight's start until it ends, so what follows the content on screen reads `presentedOffset` here (the
+    /// header colours' latch).
+    func pageCoreFlightFrame()
     // Gestures and the photo (Task 8).
     /// A search is active (the photo does not open under it).
     var pageCoreSearchIsActive: Bool { get }

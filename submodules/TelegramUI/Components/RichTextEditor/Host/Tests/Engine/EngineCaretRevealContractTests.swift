@@ -403,7 +403,7 @@ final class EngineCaretRevealContractTests: XCTestCase {
     /// **A pass that GROWS the field can still hide the caret, because it also re-wraps the text.**
     ///
     /// Reported from the device: pressing Return on a hardware keyboard dismisses the software
-    /// keyboard, and the caret ends up under the field's bottom edge. Measured on K3, caret at the
+    /// keyboard, and the caret ends up under the field's bottom edge. Measured on Simulator C, caret at the
     /// end of a scrolling draft:
     ///
     ///     keyboard up        field 274  offset 131  content 405  caret 377..399.67   visible 131..405

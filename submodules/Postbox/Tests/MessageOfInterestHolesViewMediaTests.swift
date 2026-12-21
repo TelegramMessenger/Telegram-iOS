@@ -98,7 +98,7 @@ final class MessageOfInterestHolesViewMediaTests: XCTestCase {
         self.fixture.transaction { transaction in
             transaction.updatePeersInternal([FixturePeer(id: self.peer, title: "Chat")], update: { _, updated in updated })
             let _ = transaction.addMessages(messages, location: .Random)
-            transaction.removeHole(peerId: self.peer, threadId: nil, namespace: self.namespace, space: .everywhere, range: 1 ... (Int32.max - 1))
+            transaction.closeHistoryRange(peerId: self.peer, threadId: nil, namespace: self.namespace, space: .everywhere, range: 1 ... (Int32.max - 1))
             transaction.resetIncomingReadStates([self.peer: [self.namespace: .idBased(maxIncomingReadId: maxReadId, maxOutgoingReadId: maxReadId, maxKnownId: 1000, count: unread, markedUnread: false)]])
         }
     }

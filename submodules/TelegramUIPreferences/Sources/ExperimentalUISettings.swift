@@ -70,15 +70,32 @@ public struct ExperimentalUISettings: Codable, Equatable {
     public var callVideoDebugControls: Bool
     /// A group call's in-app screen share goes out as the camera video of the main connection, on the reference engine.
     public var groupCallScreenShareAsCamera: Bool
-    /// A group call's in-app screen share may send its top simulcast layer in AV1 when the SFU lists AV1 (the custom
-    /// engine; GroupInstanceDescriptor::allowAv1ScreencastSending).
+    /// A group call's in-app screen share may send its top simulcast layer in AV1, beside a 240p layer in H264, when the
+    /// SFU lists AV1 (both engines; GroupInstanceDescriptor::allowAv1ScreencastSending, TelegramCallsUI
+    /// `GroupCallEngineSelection`).
     public var groupCallAv1ScreenSharing: Bool
+    /// Debug Settings ▸ "Group calls: smooth screen share (300 ms)": a screen share this user watches waits at least
+    /// 300 ms between arriving and being shown (WebRTC's minimum playout delay), for smoother motion at the cost of
+    /// latency; cameras keep WebRTC's own delay (TelegramCallsUI `GroupCallScreenSharePlayout`).
+    public var groupCallSmoothScreenShare: Bool
+    /// Debug Settings ▸ "Group calls: steady video timing": with the smooth screen share, incoming video is scheduled by
+    /// tgcalls' steady model (every video of the call, cameras included; the reference engine only); without it the
+    /// engine logs WebRTC's timing measured (TelegramCallsUI `GroupCallScreenSharePlayout`).
+    public var groupCallSteadyVideoTiming: Bool
     /// Debug Settings ▸ "Group calls: DRED loss": the Opus DRED loss figure group calls send with, replacing the
     /// server's `group_call_dred_loss` (0: no DRED); nil: the server's (TelegramCallsUI `GroupCallDredSettings`).
     public var groupCallDredLossOverride: Int32?
     /// Debug Settings ▸ "Calls: DRED": Opus DRED in 1:1 calls on (true) or off (false) whatever the server's
     /// `audio_dred` says; nil: the server's (TelegramCallsUI `CallDredSettings`).
     public var callDredOverride: Bool?
+    /// Debug Settings ▸ "Calls: video sharpening": 0 off, 1 fixed, 2 adaptive, in place of the server's
+    /// `ios_call_video_sharpening`; nil: the server's (TelegramCallsUI `callVideoFilterSettings`).
+    public var callVideoSharpeningOverride: Int32?
+    /// Debug Settings ▸ "Calls: sharpening strength": a multiplier on adaptive sharpening's amount (default 1).
+    public var callVideoSharpeningStrength: Float
+    /// Debug Settings ▸ "Calls: video upscaler": Apple's low-latency upscaler on or off for the main call video, in place
+    /// of the server's `ios_call_video_super_resolution`; nil: the server's.
+    public var callVideoSuperResolutionOverride: Bool?
     public var allowWebViewInspection: Bool
     public var disableReloginTokens: Bool
     public var dynamicStreaming: Bool
@@ -113,13 +130,21 @@ public struct ExperimentalUISettings: Codable, Equatable {
     public var inputDecTextBackend: Bool
     public var respectSystemMicrophone: Bool
     public var springSendAnimation: Bool
+    /// Debug Settings ▸ "Video Messages v2 (Dual)": the video message button records a dual round video (iOS 17, unless
+    /// the server's `ios_killswitch_disable_dual_video_messages` is set).
+    public var dualVideoMessages: Bool
     public var chatCompanion: Bool
     /// Debug Settings ▸ "Wallet: fake transfers", offered to dev accounts only (and only honoured for them): a send
     /// from the transfer form sends nothing and closes as a registered transfer would, against a fixed balance.
     public var fakeWalletTransfers: Bool
-    /// Debug Settings ▸ "Profile v2": profiles open on the v2 screen (`ProfileScreen`), off by default
-    /// (`ProfileV2Killswitch.opensProfileV2`). Read at every open.
-    public var profileV2: Bool
+    /// Debug Settings ▸ "Profile: legacy screen": this device opens profiles on today's screen (`PeerInfoScreenImpl`)
+    /// instead of Profile v2 (`ProfileScreen`), the default since 2026-12-09, except a bot whose profile is its widget
+    /// page, which lives in v2 (`ProfileV2Killswitch.opensProfileV2`). Read at every open; the server killswitch
+    /// `ios_killswitch_disable_profile_v2` brings today's screen back for everybody. Stored under its own key: the old
+    /// opt-in flag (`profileV2`, false on nearly every install) is no longer read.
+    public var profileLegacy: Bool
+    /// Debug Settings ▸ "Media panel pinch zoom: off": the kill switch of the chat media panel's pinch zoom (emoji, stickers, GIFs).
+    public var mediaPanelPinchZoomDisabled: Bool
     /// Debug Settings ▸ "Chat list: legacy screen [Restart App]": this device keeps the old chat list
     /// (`ChatListControllerImpl`) instead of `ChatListV2Screen`, the default since 2026-11-25. Read once per process at
     /// launch (`SharedAccountContextImpl.latchChatListV2`); the server killswitch `ios_killswitch_disable_chat_list_v2`
@@ -180,8 +205,13 @@ public struct ExperimentalUISettings: Codable, Equatable {
             callVideoDebugControls: false,
             groupCallScreenShareAsCamera: false,
             groupCallAv1ScreenSharing: false,
+            groupCallSmoothScreenShare: false,
+            groupCallSteadyVideoTiming: false,
             groupCallDredLossOverride: nil,
             callDredOverride: nil,
+            callVideoSharpeningOverride: nil,
+            callVideoSharpeningStrength: 1.0,
+            callVideoSuperResolutionOverride: nil,
             allowWebViewInspection: false,
             disableReloginTokens: false,
             dynamicStreaming: false,
@@ -212,9 +242,11 @@ public struct ExperimentalUISettings: Codable, Equatable {
             inputDecTextBackend: false,
             respectSystemMicrophone: false,
             springSendAnimation: false,
+            dualVideoMessages: true,
             chatCompanion: false,
             fakeWalletTransfers: false,
-            profileV2: false,
+            profileLegacy: false,
+            mediaPanelPinchZoomDisabled: false,
             chatListLegacy: false,
             settingsV2: false,
             useModernVideoMessagePipeline: nil,
@@ -257,8 +289,13 @@ public struct ExperimentalUISettings: Codable, Equatable {
         callVideoDebugControls: Bool,
         groupCallScreenShareAsCamera: Bool,
         groupCallAv1ScreenSharing: Bool,
+        groupCallSmoothScreenShare: Bool,
+        groupCallSteadyVideoTiming: Bool,
         groupCallDredLossOverride: Int32?,
         callDredOverride: Bool?,
+        callVideoSharpeningOverride: Int32?,
+        callVideoSharpeningStrength: Float,
+        callVideoSuperResolutionOverride: Bool?,
         allowWebViewInspection: Bool,
         disableReloginTokens: Bool,
         dynamicStreaming: Bool,
@@ -289,9 +326,11 @@ public struct ExperimentalUISettings: Codable, Equatable {
         inputDecTextBackend: Bool,
         respectSystemMicrophone: Bool,
         springSendAnimation: Bool,
+        dualVideoMessages: Bool = true,
         chatCompanion: Bool,
         fakeWalletTransfers: Bool,
-        profileV2: Bool,
+        profileLegacy: Bool,
+        mediaPanelPinchZoomDisabled: Bool = false,
         chatListLegacy: Bool,
         settingsV2: Bool = false,
         useModernVideoMessagePipeline: Bool? = nil,
@@ -334,8 +373,13 @@ public struct ExperimentalUISettings: Codable, Equatable {
         self.callVideoDebugControls = callVideoDebugControls
         self.groupCallScreenShareAsCamera = groupCallScreenShareAsCamera
         self.groupCallAv1ScreenSharing = groupCallAv1ScreenSharing
+        self.groupCallSmoothScreenShare = groupCallSmoothScreenShare
+        self.groupCallSteadyVideoTiming = groupCallSteadyVideoTiming
         self.groupCallDredLossOverride = groupCallDredLossOverride
         self.callDredOverride = callDredOverride
+        self.callVideoSharpeningOverride = callVideoSharpeningOverride
+        self.callVideoSharpeningStrength = callVideoSharpeningStrength
+        self.callVideoSuperResolutionOverride = callVideoSuperResolutionOverride
         self.allowWebViewInspection = allowWebViewInspection
         self.disableReloginTokens = disableReloginTokens
         self.dynamicStreaming = dynamicStreaming
@@ -366,9 +410,11 @@ public struct ExperimentalUISettings: Codable, Equatable {
         self.inputDecTextBackend = inputDecTextBackend
         self.respectSystemMicrophone = respectSystemMicrophone
         self.springSendAnimation = springSendAnimation
+        self.dualVideoMessages = dualVideoMessages
         self.chatCompanion = chatCompanion
         self.fakeWalletTransfers = fakeWalletTransfers
-        self.profileV2 = profileV2
+        self.profileLegacy = profileLegacy
+        self.mediaPanelPinchZoomDisabled = mediaPanelPinchZoomDisabled
         self.chatListLegacy = chatListLegacy
         self.settingsV2 = settingsV2
         self.showCrashReportAlerts = showCrashReportAlerts
@@ -415,8 +461,14 @@ public struct ExperimentalUISettings: Codable, Equatable {
         self.callVideoDebugControls = try container.decodeIfPresent(Bool.self, forKey: "callVideoDebugControls") ?? false
         self.groupCallScreenShareAsCamera = try container.decodeIfPresent(Bool.self, forKey: "groupCallScreenShareAsCamera") ?? false
         self.groupCallAv1ScreenSharing = try container.decodeIfPresent(Bool.self, forKey: "groupCallAv1ScreenSharing") ?? false
+        self.groupCallSmoothScreenShare = try container.decodeIfPresent(Bool.self, forKey: "groupCallSmoothScreenShare") ?? false
+        self.groupCallSteadyVideoTiming = try container.decodeIfPresent(Bool.self, forKey: "groupCallSteadyVideoTiming") ?? false
         self.groupCallDredLossOverride = try container.decodeIfPresent(Int32.self, forKey: "groupCallDredLossOverride")
         self.callDredOverride = try container.decodeIfPresent(Bool.self, forKey: "callDredOverride")
+        self.callVideoSharpeningOverride = try container.decodeIfPresent(Int32.self, forKey: "callVideoSharpeningOverride")
+        // A Double: Postbox's adapted coder has no Float and traps on one.
+        self.callVideoSharpeningStrength = (try container.decodeIfPresent(Double.self, forKey: "callVideoSharpeningStrength")).map { Float($0) } ?? 1.0
+        self.callVideoSuperResolutionOverride = try container.decodeIfPresent(Bool.self, forKey: "callVideoSuperResolutionOverride")
         self.allowWebViewInspection = try container.decodeIfPresent(Bool.self, forKey: "allowWebViewInspection") ?? false
         self.disableReloginTokens = try container.decodeIfPresent(Bool.self, forKey: "disableReloginTokens") ?? false
         self.dynamicStreaming = try container.decodeIfPresent(Bool.self, forKey: "dynamicStreaming_v2") ?? false
@@ -450,9 +502,11 @@ public struct ExperimentalUISettings: Codable, Equatable {
         self.inputDecTextBackend = try container.decodeIfPresent(Bool.self, forKey: "inputDecTextBackend") ?? false
         self.respectSystemMicrophone = try container.decodeIfPresent(Bool.self, forKey: "respectSystemMicrophone") ?? false
         self.springSendAnimation = try container.decodeIfPresent(Bool.self, forKey: "springSendAnimation") ?? false
+        self.dualVideoMessages = try container.decodeIfPresent(Bool.self, forKey: "dualVideoMessages") ?? true
         self.chatCompanion = try container.decodeIfPresent(Bool.self, forKey: "chatCompanion") ?? false
         self.fakeWalletTransfers = try container.decodeIfPresent(Bool.self, forKey: "fakeWalletTransfers") ?? false
-        self.profileV2 = try container.decodeIfPresent(Bool.self, forKey: "profileV2") ?? false
+        self.profileLegacy = try container.decodeIfPresent(Bool.self, forKey: "profileLegacy") ?? false
+        self.mediaPanelPinchZoomDisabled = try container.decodeIfPresent(Bool.self, forKey: "mediaPanelPinchZoomDisabled") ?? false
         self.chatListLegacy = try container.decodeIfPresent(Bool.self, forKey: "chatListLegacy") ?? false
         self.settingsV2 = try container.decodeIfPresent(Bool.self, forKey: "settingsV2") ?? false
         self.showCrashReportAlerts = try container.decodeIfPresent(Bool.self, forKey: "showCrashReportAlerts")
@@ -499,8 +553,13 @@ public struct ExperimentalUISettings: Codable, Equatable {
         try container.encode(self.callVideoDebugControls, forKey: "callVideoDebugControls")
         try container.encode(self.groupCallScreenShareAsCamera, forKey: "groupCallScreenShareAsCamera")
         try container.encode(self.groupCallAv1ScreenSharing, forKey: "groupCallAv1ScreenSharing")
+        try container.encode(self.groupCallSmoothScreenShare, forKey: "groupCallSmoothScreenShare")
+        try container.encode(self.groupCallSteadyVideoTiming, forKey: "groupCallSteadyVideoTiming")
         try container.encodeIfPresent(self.groupCallDredLossOverride, forKey: "groupCallDredLossOverride")
         try container.encodeIfPresent(self.callDredOverride, forKey: "callDredOverride")
+        try container.encodeIfPresent(self.callVideoSharpeningOverride, forKey: "callVideoSharpeningOverride")
+        try container.encode(Double(self.callVideoSharpeningStrength), forKey: "callVideoSharpeningStrength")
+        try container.encodeIfPresent(self.callVideoSuperResolutionOverride, forKey: "callVideoSuperResolutionOverride")
         try container.encode(self.allowWebViewInspection, forKey: "allowWebViewInspection")
         try container.encode(self.disableReloginTokens, forKey: "disableReloginTokens")
         try container.encode(self.dynamicStreaming, forKey: "dynamicStreaming")
@@ -531,9 +590,11 @@ public struct ExperimentalUISettings: Codable, Equatable {
         try container.encodeIfPresent(self.inputDecTextBackend, forKey: "inputDecTextBackend")
         try container.encodeIfPresent(self.respectSystemMicrophone, forKey: "respectSystemMicrophone")
         try container.encodeIfPresent(self.springSendAnimation, forKey: "springSendAnimation")
+        try container.encodeIfPresent(self.dualVideoMessages, forKey: "dualVideoMessages")
         try container.encodeIfPresent(self.chatCompanion, forKey: "chatCompanion")
         try container.encodeIfPresent(self.fakeWalletTransfers, forKey: "fakeWalletTransfers")
-        try container.encode(self.profileV2, forKey: "profileV2")
+        try container.encode(self.profileLegacy, forKey: "profileLegacy")
+        try container.encode(self.mediaPanelPinchZoomDisabled, forKey: "mediaPanelPinchZoomDisabled")
         try container.encode(self.chatListLegacy, forKey: "chatListLegacy")
         try container.encode(self.settingsV2, forKey: "settingsV2")
         try container.encodeIfPresent(self.showCrashReportAlerts, forKey: "showCrashReportAlerts")

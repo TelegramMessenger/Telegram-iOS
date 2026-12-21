@@ -13,6 +13,7 @@ swift_library(
         "//submodules/TelegramCore:TelegramCore",
         "//submodules/SSignalKit/SwiftSignalKit:SwiftSignalKit",
         "//submodules/TelegramPermissions:TelegramPermissions",
+        "//submodules/TelegramUI/Components/Gifts/GiftMarketModel",
     ],
     visibility = [
         "//visibility:public",

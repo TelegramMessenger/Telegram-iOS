@@ -720,7 +720,12 @@ public final class StoryPeerListComponent: Component {
         
         private func startAnimatorIfNeeded() {
             if self.animator == nil {
-                let animator = ConstantDisplayLinkAnimator(update: { [weak self] in
+                // The expand/collapse (and the title animations this animator also runs) moves beside the list's and
+                // the header's 120 Hz Core Animation animations, so it is stepped on every frame of a ProMotion screen.
+                // At the animator's default 60 fps it was stepped on every other frame at most, and fewer at the
+                // screen's in-between rates (#303); a screen recording probably runs the screen at 60 Hz, which would
+                // hide it.
+                let animator = ConstantDisplayLinkAnimator(framesPerSecond: .max, update: { [weak self] in
                     guard let self else {
                         return
                     }

@@ -211,7 +211,7 @@ public protocol RichTextEditor: UIView {
     /// For a host that nests the editor inside something with a drag of its own: Telegram's
     /// attachment sheet dismisses on a downward pan, and its recogniser recognises SIMULTANEOUSLY
     /// with every other pan, so a finger put down to catch a coasting table gave the sheet the drag
-    /// (K3, 2026-09-11). The host declines its own gesture while this is true.
+    /// (Simulator C, 2026-09-11). The host declines its own gesture while this is true.
     ///
     /// Defaulted to `false`: an editor whose tables scroll in views that receive touches has no such
     /// gap to report — UIKit catches those itself.

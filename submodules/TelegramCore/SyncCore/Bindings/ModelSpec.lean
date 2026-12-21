@@ -2,16 +2,23 @@ import Bindings.Generator
 import Model.Run
 import Model.ResetWrite
 import Model.CounterIndex
+import Model.HoleStoreRun
+import Model.IndexAbs
 
 /-! What crosses between Swift and the model server (`Model/`): `TelegramCoreTests` builds worlds, changes them and
 asks them requests (`ServerModelDifferentialTests`), runs the account core's world (`WorldRunTests`), and prints the
-model's reset writes (`ResetWriteDifferentialTests`). Its own prefix, C module and start-up; no handles. -/
+model's reset writes (`ResetWriteDifferentialTests`); PostboxTests compare Postbox's index with the model's store
+(`ProvedIndexTrustedRowsTests`, `Model/IndexAbs.lean`). Its own prefix, C module and start-up; no handles. -/
 
 namespace Bindings
 
 def modelSpec : BindingSpec := {
-  imports := #[`Model.Run, `Model.ResetWrite, `Model.CounterIndex]
-  toLean := #[``Model.Peer, ``Model.Shape, ``Model.Limits, ``Model.FolderPeer, ``Model.WireRequest, ``Model.IndexOp]
+  imports := #[`Model.Run, `Model.ResetWrite, `Model.CounterIndex, `Model.HoleStoreRun, `Model.IndexAbs]
+  toLean := #[``Model.Peer, ``Model.Shape, ``Model.Limits, ``Model.FolderPeer, ``Model.WireRequest, ``Model.IndexOp,
+    ``Model.HoleMsg, ``Model.HoleRunConfig, ``Model.HoleOp, ``Model.StoreItem, ``SyncCore.Index.IdRange,
+    ``SyncCore.Index.Space, ``SyncCore.Index.Item, ``SyncCore.Index.ThreadMark, ``SyncCore.Index.Prim,
+    ``SyncCore.Index.StoreView, ``SyncCore.Index.FillRead, ``SyncCore.Index.AnchorView, ``SyncCore.Index.MarkRead,
+    ``SyncCore.Index.StartView, ``SyncCore.Index.ClearView, ``Model.AbsSpace, ``Model.AbsMark, ``Model.AbsStore]
   toSwift := #[``Model.Peer, ``Model.Message, ``Model.LogEvent, ``Model.LogEntry, ``Model.WireMessage,
     ``Model.MessageEntry, ``Model.TopMessage, ``Model.Dialog, ``Model.WireUpdate, ``Model.WireState,
     ``Model.WireAnswer, ``Model.ChannelSummary, ``Model.Summary, ``Model.WorldRunSummary, ``Model.Topic,
@@ -50,8 +57,27 @@ def modelSpec : BindingSpec := {
     { name := ``Model.worldRun },
     { name := ``Model.firstLaunchWrite },
     { name := ``Model.accountResetWrite },
+    { name := ``Model.accountResetWriteOver },
     { name := ``Model.Server.arrange },
-    { name := ``Model.counterIndexRun }
+    { name := ``Model.counterIndexRun },
+    { name := ``Model.holeStoreRun },
+    { name := ``Model.absStoreText },
+    { name := ``Model.absApplyText },
+    { name := ``Model.storeViewText },
+    { name := ``Model.absStoreViewText },
+    { name := ``Model.fillReadText },
+    { name := ``Model.absFillViewText },
+    { name := ``Model.anchorViewText },
+    { name := ``Model.absRaiseViewText },
+    { name := ``Model.absAnchorViewText },
+    { name := ``Model.markReadText },
+    { name := ``Model.absMarkViewText },
+    { name := ``Model.startViewText },
+    { name := ``Model.absStartViewText },
+    { name := ``Model.clearViewText },
+    { name := ``Model.absClearViewText },
+    { name := ``Model.threadMarksText },
+    { name := ``Model.absThreadsText }
   ]
   exportModule := `SyncModelExport
   swiftPrefix := "SyncModel"

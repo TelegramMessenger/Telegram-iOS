@@ -128,7 +128,7 @@ foreach(I_SIMD RANGE ${WEBP_SIMD_FLAGS_RANGE})
         # variable at parent scope while check_cxx_source_compiles() continues
         # to set an internal cache variable, so we unset both to avoid the
         # failure / success state persisting between checks. See
-        # https://gitlab.kitware.com/cmake/cmake/-/issues/21207.
+        # CMake issue #21207.
         unset(HAS_COMPILE_FLAG)
         unset(HAS_COMPILE_FLAG CACHE)
         check_c_compiler_flag(${SIMD_COMPILE_FLAG} HAS_COMPILE_FLAG)

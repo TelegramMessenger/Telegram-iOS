@@ -352,6 +352,48 @@ private final class GiftViewLeftControlButtonComponent: CombinedComponent {
     }
 }
 
+/// The Value row's percentage for a lot: d = round((V - P) / V * 100), the discount (positive) or overpayment
+/// (negative) against the server's valuation V. V is `value_usd_amount` in the lot's currency: Grams at
+/// `ton_usd_rate`, rounded to 0.01; Stars at `stars_usd_sell_rate_x1000` (the buying rate, not the withdrawal one),
+/// rounded to a whole Star. P is the lot's price in that currency. Nil without a valuation or a rate.
+private func giftValuePercentage(context: AccountContext, valueUsdAmount: Int64?, price: CurrencyAmount) -> Int? {
+    guard let valueUsdAmount, valueUsdAmount > 0, price.amount.value > 0 else {
+        return nil
+    }
+    let valueUsd = Double(valueUsdAmount) / 100.0
+    let data = context.currentAppConfiguration.with { $0 }.data
+    let value: Double
+    let priceValue: Double
+    switch price.currency {
+    case .stars:
+        // Cents per 1000 Stars.
+        guard let rate = data?["stars_usd_sell_rate_x1000"] as? Double, rate > 0.0 else {
+            return nil
+        }
+        let usdPerStar = rate / 1000.0 / 100.0
+        value = (valueUsd / usdPerStar).rounded()
+        priceValue = Double(price.amount.value)
+    case .ton:
+        guard let rate = data?["ton_usd_rate"] as? Double, rate > 0.0 else {
+            return nil
+        }
+        value = (valueUsd / rate * 100.0).rounded() / 100.0
+        priceValue = Double(price.amount.value) / 1_000_000_000.0
+    }
+    guard value > 0.0 else {
+        return nil
+    }
+    return Int(((value - priceValue) / value * 100.0).rounded())
+}
+
+/// The valuation's change over the past week, in percent of the value a week ago. Nil without both values.
+private func giftValueWeekChangePercentage(valueUsdAmount: Int64?, valueWeekAgoUsdAmount: Int64?) -> Int? {
+    guard let valueUsdAmount, let valueWeekAgoUsdAmount, valueWeekAgoUsdAmount > 0 else {
+        return nil
+    }
+    return Int((Double(valueUsdAmount - valueWeekAgoUsdAmount) / Double(valueWeekAgoUsdAmount) * 100.0).rounded())
+}
+
 private final class GiftViewSheetContent: CombinedComponent {
     typealias EnvironmentType = ViewControllerComponentContainer.Environment
 
@@ -365,6 +407,8 @@ private final class GiftViewSheetContent: CombinedComponent {
         fileprivate var buttonTransition: ComponentTransition = .immediate
         fileprivate var upgradeNextButton: PlainButtonComponent?
         fileprivate var upgradePriceButton: PlainButtonComponent?
+        /// Under the main button: "Send as a Gift" in the Gift Market.
+        fileprivate var secondaryButton: ButtonComponent?
     }
     
     let context: AccountContext
@@ -793,6 +837,19 @@ private final class GiftViewSheetContent: CombinedComponent {
             }
         }
                
+        /// Closes the sheet and pushes the Gift Market preselected by `parameters` (`tg://gifts`'s).
+        func openMarket(parameters: [String: String]) {
+            guard let controller = self.getController() as? GiftViewScreen, let navigationController = controller.navigationController as? NavigationController else {
+                return
+            }
+            controller.dismissAllTooltips()
+            let context = self.context
+            self.dismiss(animated: true)
+            Queue.mainQueue().after(0.4, { [weak navigationController] in
+                navigationController?.pushViewController(context.sharedContext.makeGiftMarketController(context: context, linkParameters: parameters))
+            })
+        }
+        
         func openAddress(_ address: String) {
             guard let controller = self.getController() as? GiftViewScreen, let navigationController = controller.navigationController as? NavigationController else  {
                 return
@@ -1761,6 +1818,18 @@ private final class GiftViewSheetContent: CombinedComponent {
             controller.present(alertController, in: .window(.root))
         }
         
+        /// Whether the gift offers Craft: a gift the server lets craft (`can_craft_at`), or one held in the user's own
+        /// wallet, which the craft screen moves to the profile before crafting it.
+        func canCraft(gift: StarGift, canCraftDate: Int32?) -> Bool {
+            if canCraftDate != nil {
+                return true
+            }
+            if case let .unique(gift) = gift, self.isMyWalletGift(gift) {
+                return true
+            }
+            return false
+        }
+        
         func craftGift() {
             guard let arguments = self.subject.arguments, let controller = self.getController() as? GiftViewScreen, case let .unique(gift) = arguments.gift else {
                 return
@@ -1768,7 +1837,10 @@ private final class GiftViewSheetContent: CombinedComponent {
             
             controller.dismissAllTooltips()
             
-            guard gift.hostPeerId == nil else {
+            // A listed on-chain lot sits in its sale contract: it is unlisted first. Any other gift of the user's wallet
+            // is crafted from there, the craft screen moving it to the profile first, also while it is shown on one.
+            let isWalletGift = !self.isMyListedOnchainSale(gift) && self.isMyWalletGift(gift)
+            guard gift.hostPeerId == nil || isWalletGift else {
                 self.presentActionLockedForHostedGift(gift: gift)
                 return
             }
@@ -1782,7 +1854,7 @@ private final class GiftViewSheetContent: CombinedComponent {
             let presentationData = self.context.sharedContext.currentPresentationData.with { $0 }
             
             let currentTime = Int32(CFAbsoluteTimeGetCurrent() + kCFAbsoluteTimeIntervalSince1970)
-            if let canCraftDate = arguments.canCraftDate, currentTime < canCraftDate {
+            if !isWalletGift, let canCraftDate = arguments.canCraftDate, currentTime < canCraftDate {
                 let dateString = stringForFullDate(timestamp: canCraftDate, strings: presentationData.strings, dateTimeFormat: presentationData.dateTimeFormat)
                 let alertController = textAlertController(
                     context: self.context,
@@ -2587,7 +2659,7 @@ private final class GiftViewSheetContent: CombinedComponent {
                     })))
                 }
                           
-                if let _ = arguments.canCraftDate {
+                if self.canCraft(gift: arguments.gift, canCraftDate: arguments.canCraftDate) {
                     items.append(.action(ContextMenuActionItem(text: presentationData.strings.Gift_View_Context_Craft, icon: { theme in
                         return generateTintedImage(image: UIImage(bundleImageName: "Premium/Craft/Craft"), color: theme.contextMenu.primaryColor)
                     }, action: { [weak self] c, _ in
@@ -2815,7 +2887,9 @@ private final class GiftViewSheetContent: CombinedComponent {
             }
         }
         
-        func commitBuy(acceptedPrice: CurrencyAmount? = nil, skipConfirmation: Bool = false) {
+        /// `recipient` sends the gift to someone else ("Send as a Gift" in the Gift Market), through the message
+        /// screen, which `presentingController` (the recipient picker) shows.
+        func commitBuy(acceptedPrice: CurrencyAmount? = nil, skipConfirmation: Bool = false, recipient: EnginePeer.Id? = nil, presentingController: ViewController? = nil) {
             guard case let .unique(uniqueGift) = self.subject.arguments?.gift, let controller = self.getController() as? GiftViewScreen else {
                 return
             }
@@ -2824,6 +2898,8 @@ private final class GiftViewSheetContent: CombinedComponent {
             let presentationData = self.context.sharedContext.currentPresentationData.with { $0 }
             let giftTitle = "\(uniqueGift.title) #\(formatCollectibleNumber(uniqueGift.number, dateTimeFormat: presentationData.dateTimeFormat))"
             
+            // The recipient picker is over this sheet while sending to someone else.
+            let alertHost: ViewController = presentingController ?? controller
             if let resellTooEarlyTimestamp = self.resellTooEarlyTimestamp {
                 let dateString = stringForFullDate(timestamp: resellTooEarlyTimestamp, strings: presentationData.strings, dateTimeFormat: presentationData.dateTimeFormat)
                 let alertController = textAlertController(
@@ -2835,7 +2911,7 @@ private final class GiftViewSheetContent: CombinedComponent {
                     ],
                     parseMarkdown: true
                 )
-                controller.present(alertController, in: .window(.root))
+                alertHost.present(alertController, in: .window(.root))
                 return
             }
             
@@ -2847,21 +2923,33 @@ private final class GiftViewSheetContent: CombinedComponent {
                     actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})],
                     parseMarkdown: true
                 )
-                controller.present(alertController, in: .window(.root))
+                alertHost.present(alertController, in: .window(.root))
                 return
             }
             
-            let recipientPeerId = self.recipientPeerId ?? self.context.account.peerId
+            let recipientPeerId = recipient ?? self.recipientPeerId ?? self.context.account.peerId
+            let getController: () -> ViewController?
+            if let presentingController {
+                getController = { [weak presentingController] in
+                    return presentingController
+                }
+            } else {
+                getController = self.getController
+            }
             buyStarGiftImpl(
                 context: self.context,
                 recipientPeerId: recipientPeerId,
                 uniqueGift: uniqueGift,
-                showAttributes: false,
+                // Sent to someone else, the confirmation is over the message screen, not this sheet: it lists the
+                // attributes itself.
+                showAttributes: recipient != nil,
                 acceptedPrice: acceptedPrice,
                 skipConfirmation: skipConfirmation,
+                // The Gift Market buys for the user at once, with no message (a gift with one is "Send as a Gift").
+                skipMessage: controller.isMarket && recipient == nil,
                 starsTopUpOptions: self.starsTopUpOptionsPromise.get(),
                 buyGift: controller.buyGift,
-                getController: self.getController,
+                getController: getController,
                 updateProgress: { [weak self] progress in
                     guard let self else {
                         return
@@ -2961,6 +3049,21 @@ private final class GiftViewSheetContent: CombinedComponent {
                     }
                 }
             )
+        }
+        
+        /// "Send as a Gift" in the Gift Market: pick a user, then the message screen, then the confirmation.
+        func sendAsGift() {
+            guard let controller = self.getController() as? GiftViewScreen, let navigationController = controller.navigationController as? NavigationController else {
+                return
+            }
+            let peerController = self.context.sharedContext.makePeerSelectionController(PeerSelectionControllerParams(context: self.context, filter: [.excludeRecent, .doNotSearchMessages], requestPeerType: [.user(.init(isBot: false, isPremium: nil))], hasContactSelector: false, hasCreation: false))
+            peerController.peerSelected = { [weak self, weak peerController] peer, _ in
+                guard let self, let peerController else {
+                    return
+                }
+                self.commitBuy(recipient: peer.id, presentingController: peerController)
+            }
+            navigationController.pushViewController(peerController)
         }
         
         func skipAnimation() {
@@ -5633,6 +5736,39 @@ private final class GiftViewSheetContent: CombinedComponent {
                             
                             var itemAlignment: HStackAlignment = .left
                             var itemSpacing: CGFloat = 4.0
+                            
+                            // Model, symbol and backdrop open the Gift Market on the gift's collection with that
+                            // attribute, through the `tg://gifts` parameters (the collection matches by name).
+                            var marketParameters: [String: String]?
+                            if otherValuesAndPercentages.isEmpty {
+                                switch attribute {
+                                case let .model(_, file, _, _):
+                                    marketParameters = ["collection": uniqueGift.title, "model": "\(file.fileId.id)"]
+                                case let .backdrop(_, backdropId, _, _, _, _, _):
+                                    marketParameters = ["collection": uniqueGift.title, "backdrop": "\(backdropId)"]
+                                case let .pattern(_, file, _):
+                                    marketParameters = ["collection": uniqueGift.title, "symbol": "\(file.fileId.id)"]
+                                default:
+                                    break
+                                }
+                            }
+                            if let marketParameters {
+                                items.insert(AnyComponentWithIdentity(
+                                    id: AnyHashable(2),
+                                    // The icon is taller than the row's text: it must not make the row taller.
+                                    component: AnyComponent(HeightNeutralComponent(
+                                        content: AnyComponent(Button(
+                                            content: AnyComponent(BundleIconComponent(name: "Components/Search Bar/Loupe", tintColor: tableLinkColor, maxSize: CGSize(width: 22.0, height: 22.0))),
+                                            action: { [weak state] in
+                                                state?.openMarket(parameters: marketParameters)
+                                            }
+                                        )),
+                                        height: 16.0
+                                    ))
+                                ), at: 1)
+                                itemAlignment = .alternatingLeftRight
+                            }
+                            
                             if id == "originalInfo", let _ = subject.arguments?.dropOriginalDetailsStars {
                                 items.append(AnyComponentWithIdentity(
                                     id: AnyHashable(1),
@@ -5702,6 +5838,31 @@ private final class GiftViewSheetContent: CombinedComponent {
                     ), at: hasOriginalInfo ? tableItems.count - 1 : tableItems.count)
                     
                     if let valueAmount = uniqueGift.valueAmount, let valueCurrency = uniqueGift.valueCurrency, !isDismantled {
+                        // The valuation's change over the week, on sale or not. Without the week-ago value: on sale, the
+                        // price against the valuation (a discount, green, or an overpayment, red); otherwise the valuation.
+                        let valueString: NSAttributedString
+                        func percentageString(_ percentage: Int, format: (String) -> String) -> NSAttributedString {
+                            let percentageColor: UIColor
+                            let percentageText: String
+                            if percentage > 0 {
+                                percentageColor = UIColor(rgb: 0x22b447)
+                                percentageText = "+\(percentage)%"
+                            } else if percentage < 0 {
+                                percentageColor = theme.list.itemDestructiveColor
+                                percentageText = "\u{2212}\(-percentage)%"
+                            } else {
+                                percentageColor = tableTextColor
+                                percentageText = "0%"
+                            }
+                            return NSAttributedString(string: format(percentageText), font: tableFont, textColor: percentageColor)
+                        }
+                        if let percentage = giftValueWeekChangePercentage(valueUsdAmount: uniqueGift.valueUsdAmount, valueWeekAgoUsdAmount: uniqueGift.valueWeekAgoUsdAmount) {
+                            valueString = percentageString(percentage, format: { strings.Gift_Unique_ValueThisWeek($0).string })
+                        } else if let resellAmount, let percentage = giftValuePercentage(context: component.context, valueUsdAmount: uniqueGift.valueUsdAmount, price: resellAmount) {
+                            valueString = percentageString(percentage, format: { $0 })
+                        } else {
+                            valueString = NSAttributedString(string: "~\(formatCurrencyAmount(valueAmount, currency: valueCurrency))", font: tableFont, textColor: tableTextColor)
+                        }
                         tableItems.insert(.init(
                             id: "fiatValue",
                             title: strings.Gift_Unique_Value,
@@ -5709,7 +5870,7 @@ private final class GiftViewSheetContent: CombinedComponent {
                                 HStack([
                                     AnyComponentWithIdentity(
                                         id: AnyHashable(0),
-                                        component: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: "~\(formatCurrencyAmount(valueAmount, currency: valueCurrency))", font: tableFont, textColor: tableTextColor))))
+                                        component: AnyComponent(MultilineTextComponent(text: .plain(valueString)))
                                     ),
                                     AnyComponentWithIdentity(
                                         id: AnyHashable(1),
@@ -6034,6 +6195,7 @@ private final class GiftViewSheetContent: CombinedComponent {
             )
                         
             let buttonComponent: ButtonComponent
+            var secondaryButtonComponent: ButtonComponent?
             var buttonTransition = context.transition
             if let controller = controller() as? GiftViewScreen, let customAction = controller.customAction {
                 buttonComponent = ButtonComponent(
@@ -6501,6 +6663,58 @@ private final class GiftViewSheetContent: CombinedComponent {
                         action: { [weak state] in
                             state?.commitBuy()
                         })
+                if let controller = controller() as? GiftViewScreen, controller.isMarket {
+                    secondaryButtonComponent = ButtonComponent(
+                        background: ButtonComponent.Background(
+                            style: .glass,
+                            color: theme.list.itemPrimaryTextColor.withMultipliedAlpha(0.1),
+                            foreground: theme.list.itemPrimaryTextColor,
+                            pressedColor: theme.list.itemPrimaryTextColor.withMultipliedAlpha(0.16)
+                        ),
+                        content: AnyComponentWithIdentity(
+                            id: AnyHashable("sendAsGift"),
+                            component: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: strings.Gift_View_SendAsGift, font: Font.semibold(17.0), textColor: theme.list.itemPrimaryTextColor, paragraphAlignment: .center))))
+                        ),
+                        isEnabled: !state.inProgress,
+                        action: { [weak state] in
+                            state?.sendAsGift()
+                        }
+                    )
+                }
+            } else if !incoming, resellAmount == nil, let uniqueGift, !isMyOwnedUniqueGift, !isMyWalletGift, let controller = controller() as? GiftViewScreen, controller.isMarket, case let .peerId(ownerPeerId) = uniqueGift.owner, ownerPeerId != component.context.account.peerId, uniqueGift.minOfferStars != nil {
+                // A gift off the market, opened from the market's "Not for Sale" list: its owner takes offers.
+                buttonComponent = ButtonComponent(
+                    background: buttonBackground,
+                    content: AnyComponentWithIdentity(
+                        id: AnyHashable("offer"),
+                        component: AnyComponent(HStack([
+                            AnyComponentWithIdentity(id: AnyHashable("icon"), component: AnyComponent(BundleIconComponent(name: "Premium/OfferToBuy", tintColor: theme.list.itemCheckColors.foregroundColor))),
+                            AnyComponentWithIdentity(id: AnyHashable("label"), component: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: strings.Gift_View_OfferToBuy, font: Font.semibold(17.0), textColor: theme.list.itemCheckColors.foregroundColor, paragraphAlignment: .center)))))
+                        ], spacing: 8.0))
+                    ),
+                    isEnabled: true,
+                    displaysProgress: state.inProgress,
+                    action: { [weak state] in
+                        state?.openGiftBuyOffer()
+                    }
+                )
+            } else if !incoming, resellAmount == nil, let uniqueGift, let controller = controller() as? GiftViewScreen, controller.isMarket, canMakeStarGiftOnchainOffer(context: component.context, gift: uniqueGift) {
+                // The same for a gift held in a wallet: a direct on-chain offer to its owner.
+                buttonComponent = ButtonComponent(
+                    background: buttonBackground,
+                    content: AnyComponentWithIdentity(
+                        id: AnyHashable("offer"),
+                        component: AnyComponent(HStack([
+                            AnyComponentWithIdentity(id: AnyHashable("icon"), component: AnyComponent(BundleIconComponent(name: "Premium/OfferToBuy", tintColor: theme.list.itemCheckColors.foregroundColor))),
+                            AnyComponentWithIdentity(id: AnyHashable("label"), component: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: strings.Gift_View_OfferToBuy, font: Font.semibold(17.0), textColor: theme.list.itemCheckColors.foregroundColor, paragraphAlignment: .center)))))
+                        ], spacing: 8.0))
+                    ),
+                    isEnabled: true,
+                    displaysProgress: state.inProgress,
+                    action: { [weak state] in
+                        state?.openGiftOnchainBuyOffer()
+                    }
+                )
             } else {
                 buttonComponent = ButtonComponent(
                         background: buttonBackground,
@@ -6568,6 +6782,7 @@ private final class GiftViewSheetContent: CombinedComponent {
             component.externalState.buttonTransition = buttonTransition
             component.externalState.upgradeNextButton = upgradeNextButtonComponent
             component.externalState.upgradePriceButton = upgradePriceButtonComponent
+            component.externalState.secondaryButton = secondaryButtonComponent
                         
             var isBackButton = false
             if state.inWearPreview || state.inUpgradePreview {
@@ -6597,7 +6812,7 @@ private final class GiftViewSheetContent: CombinedComponent {
             
             var rightControlItems: [GlassControlGroupComponent.Item] = []
             if uniqueGift != nil && !showWearPreview && !isDismantled {
-                if let _ = component.subject.arguments?.canCraftDate {
+                if let arguments = component.subject.arguments, state.canCraft(gift: arguments.gift, canCraftDate: arguments.canCraftDate) {
                     rightControlItems.append(GlassControlGroupComponent.Item(
                         id: AnyHashable("craft"),
                         content: .icon("Premium/Craft"),
@@ -6726,6 +6941,7 @@ private final class GiftViewSheetContentContainer: Component {
         private let button = ComponentView<Empty>()
         private let upgradeNextButton = ComponentView<Empty>()
         private let upgradePriceButton = ComponentView<Empty>()
+        private let secondaryButton = ComponentView<Empty>()
         private let contentExternalState = GiftViewSheetContent.ExternalState()
 
         override init(frame: CGRect) {
@@ -6853,6 +7069,18 @@ private final class GiftViewSheetContentContainer: Component {
             }
 
             var footerContentHeight = buttonSize.height + 7.0
+            let secondaryButtonSpacing: CGFloat = 8.0
+            var secondaryButtonSize: CGSize?
+            if let secondaryButtonComponent = self.contentExternalState.secondaryButton {
+                let size = self.secondaryButton.update(
+                    transition: self.contentExternalState.buttonTransition,
+                    component: AnyComponent(secondaryButtonComponent),
+                    environment: {},
+                    containerSize: buttonAvailableSize
+                )
+                secondaryButtonSize = size
+                footerContentHeight += secondaryButtonSpacing + size.height
+            }
             var upgradePriceButtonSize: CGSize?
             if let upgradePriceButtonComponent = self.contentExternalState.upgradePriceButton {
                 footerContentHeight += 20.0
@@ -6914,6 +7142,21 @@ private final class GiftViewSheetContentContainer: Component {
                 }
                 transition.setFrame(view: buttonView, frame: buttonFrame)
                 transition.setAlpha(view: buttonView, alpha: self.contentExternalState.upgradeNextButton == nil ? 1.0 : 0.0)
+            }
+
+            if let secondaryButtonSize {
+                let secondaryButtonFrame = CGRect(origin: CGPoint(x: buttonInsets.left, y: buttonFrame.maxY + secondaryButtonSpacing), size: secondaryButtonSize)
+                self.layoutOptionalButton(
+                    componentView: self.secondaryButton,
+                    frame: secondaryButtonFrame,
+                    transition: transition
+                )
+            } else {
+                self.layoutOptionalButton(
+                    componentView: self.secondaryButton,
+                    frame: nil,
+                    transition: transition
+                )
             }
 
             if let upgradeNextButtonComponent = self.contentExternalState.upgradeNextButton {
@@ -7430,6 +7673,8 @@ public class GiftViewScreen: ViewControllerComponentContainer {
     /// An on-chain lot was bought from this page (the wallet has sent the transaction): the screen that listed it
     /// takes it off its list, as `buyGift` does for a resale purchase.
     public var onchainPurchaseSent: ((StarGift.UniqueGift) -> Void)?
+    /// Opened from the Gift Market: "Buy" confirms at once, for the user, and "Send as a Gift" buys for someone else.
+    public var isMarket: Bool = false
     
     public init(
         context: AccountContext,
@@ -7779,7 +8024,7 @@ public class GiftViewScreen: ViewControllerComponentContainer {
                                 return
                             }
                             if isOnchainSale {
-                                navigationController.pushViewController(context.sharedContext.makeWalletScreen(context: context, opensCollectibles: false))
+                                navigationController.pushViewController(context.sharedContext.makeWalletScreen(context: context))
                                 self.dismissAnimated()
                                 return
                             }
@@ -8189,7 +8434,7 @@ private final class HeaderButtonComponent: Component {
     }
 }
 
-private struct GiftViewConfiguration {
+struct GiftViewConfiguration {
     public static var defaultValue: GiftViewConfiguration {
         return GiftViewConfiguration(explorerUrl: "https://tonviewer.com", craftMintedFirstSource: false)
     }

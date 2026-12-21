@@ -19,7 +19,7 @@ import ChatInputTextNode
 /// type, Italic, Return, Spoiler, Strike, Quote, type, Underline, Backspace, Monospace) undo-all
 /// on legacy reverts only the last command.
 ///
-/// **How it was seen.** K1, 2026-09-23, eighth roam: `formatAttributesQuote:` /
+/// **How it was seen.** Simulator A, 2026-09-23, eighth roam: `formatAttributesQuote:` /
 /// `formatAttributesCodeBlock:` / `formatAttributesBold:` on the panel, `insertText:` and the text
 /// view's `undoManager` through lldb. Seen 2× Quote (isolated + inside an 11-step sequence), 1×
 /// Code, Bold control 1×.

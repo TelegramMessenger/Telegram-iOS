@@ -1,0 +1,644 @@
+0004: stage timers for measuring a pass on a phone (temporary): off unless TINYASR_PROFILE is set (read once; a hook is one relaxed load), TINYASR_TIMELINE adds a timeline of a file's steps; tinyasr_prof_reset / tinyasr_prof_report. The same words either way.
+
+diff -ruN a/include/tinyasr.h b/include/tinyasr.h
+--- a/include/tinyasr.h
++++ b/include/tinyasr.h
+@@ -149,6 +149,14 @@
+  * returning te; 0 on NULL, fewer than 16 frames, a language the pack lacks or too little room. */
+ size_t tinyasr_encode_own(const tinyasr_models *m, const float *feats, size_t frames, uint32_t lang, float *out, size_t cap);
+ 
++/* Stage timers, for measuring where a pass's time goes (temporary). Off unless the process environment has
++ * TINYASR_PROFILE (any value) when tinyasr first runs (read once); with TINYASR_TIMELINE as well, also a timeline of a
++ * file's steps. reset zeroes them; report writes every stage since (total ms, calls, an extra count), then the
++ * timeline, into buf: UTF-8, NUL-terminated, cut to len - 1 bytes (nothing for NULL or 0). Process-wide; the stages
++ * nest and add up over threads. */
++void tinyasr_prof_reset(void);
++void tinyasr_prof_report(char *buf, size_t len);
++
+ #ifdef __cplusplus
+ }
+ #endif
+diff -ruN a/src/ffi.rs b/src/ffi.rs
+--- a/src/ffi.rs
++++ b/src/ffi.rs
+@@ -450,3 +450,25 @@
+     unsafe { core::slice::from_raw_parts_mut(out, n) }.copy_from_slice(&enc[..n]);
+     te
+ }
++
++/// Zeroes the stage timers and empties the timeline (`prof.rs`; nothing is measured without `TINYASR_PROFILE`).
++#[unsafe(no_mangle)]
++pub extern "C" fn tinyasr_prof_reset() {
++    crate::prof::reset();
++}
++
++/// The stage timers' report since the last reset (and the timeline, with `TINYASR_TIMELINE`) into `buf`, UTF-8,
++/// NUL-terminated, cut to `len` - 1 bytes; nothing for a null `buf` or `len` 0.
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn tinyasr_prof_report(buf: *mut c_char, len: usize) {
++    if buf.is_null() || len == 0 {
++        return;
++    }
++    let s = crate::prof::report();
++    let n = s.len().min(len - 1);
++    // SAFETY: buf points to len bytes (tinyasr.h); n < len.
++    unsafe {
++        core::ptr::copy_nonoverlapping(s.as_ptr() as *const c_char, buf, n);
++        *buf.add(n) = 0;
++    }
++}
+diff -ruN a/src/file.rs b/src/file.rs
+--- a/src/file.rs
++++ b/src/file.rs
+@@ -84,6 +84,8 @@
+     /// `audio`: 16 kHz. `langs`: as for [`crate::Session::new`] (with several, the recognizer picks for each piece).
+     /// `beam`: beam width of the decoding ([`crate::DEFAULT_BEAM`]; 1: greedy, fastest).
+     pub fn new(m: &'m Models, audio: &[f32], langs: &[&str], beam: usize) -> Transcription<'m> {
++        let vad = crate::prof::start();
++        crate::prof::event(|| format!("vad ({:.1} s of audio)", audio.len() as f64 / SR as f64));
+         let mut a = audio.to_vec();
+         a.resize(a.len().div_ceil(FR as usize) * FR as usize, 0.0);
+         // speech flags per 40 ms frame, from p > vad_on until p <= vad_off (as live): every chunk's probability at once,
+@@ -102,6 +104,9 @@
+             }
+             vf.push(on);
+         }
++        crate::prof::stop(crate::prof::VAD, vad);
++        crate::prof::aux(crate::prof::VAD, a.len() / 16);
++        crate::prof::event(|| "vad done".into());
+         let langs = allowed(m, langs);
+         let legacy = legacy();
+         Transcription {
+@@ -192,13 +197,15 @@
+     /// The next piece's words, with this file's host encoder (if any) answering its full-context encodes.
+     fn next_piece(&mut self) -> Option<Vec<Word>> {
+         let m = self.m;
+-        #[cfg(feature = "std")]
+-        {
+-            let host = self.host;
+-            crate::host::with(host, || m.with_threads(|| self.next_here()))
+-        }
+-        #[cfg(not(feature = "std"))]
+-        m.with_threads(|| self.next_here())
++        crate::prof::time(crate::prof::NEXT, || {
++            #[cfg(feature = "std")]
++            {
++                let host = self.host;
++                crate::host::with(host, || m.with_threads(|| self.next_here()))
++            }
++            #[cfg(not(feature = "std"))]
++            m.with_threads(|| self.next_here())
++        })
+     }
+ }
+ 
+@@ -248,6 +255,13 @@
+ 
+     /// From `open0` (with `ctx` frames of left context) to the end of the next sentence; None at the end of the audio.
+     fn scan_piece(&self) -> Option<Piece> {
++        let st = crate::prof::start();
++        let r = self.scan_piece_();
++        crate::prof::stop(crate::prof::SCAN, st);
++        r
++    }
++
++    fn scan_piece_(&self) -> Option<Piece> {
+         let n = self.vf.len();
+         // one language: when the end-of-turn head ends the sentence, the piece is decoded from the encoder output the
+         // head has just read: one encoder pass, not two. That audio ends 0.24 s into the pause, with no silence added
+@@ -256,6 +270,7 @@
+         // silence added, no last words lost)
+         let share = self.langs.len() == 1 && self.m.asr.has_head();
+         let first = (self.open0..n).find(|&i| self.vf[i])?;
++        crate::prof::event(|| format!("scan from {:.2} s", self.open0 as f64 * 0.04));
+         // the piece: up to 3 s of silence, at most the cap of audio from its first speech
+         let cap_end = first + self.cap;
+         let (mut b, mut quiet, mut eou) = (first, 0, false);
+@@ -267,12 +282,16 @@
+             // 0.24 s into a pause: has the speaker finished? (the turn so far, <= 30 s; ended at 0.48 s of silence;
+             // after a cut at the cap only past it: a pause in the overlap was asked already, for the longer turn)
+             if quiet == 6 && b > self.check_from && self.m.asr.has_head() && self.vf[b..(b + 6).min(n)].iter().all(|v| !v) {
+-                let p = if share && self.ctx == 0 {
++                let shared = share && self.ctx == 0;
++                let p = if shared {
+                     // the turn as a decoding hears it (long silences cut), up to this point of the pause
+                     let (mut x, map) = compress(&self.audio[self.open0 * FR as usize..b * FR as usize], &self.vf[self.open0..b], self.open0 as i64);
+                     x.truncate(map.len() * FR as usize);
++                    let es = crate::prof::start();
+                     let e = self.m.asr.encode_audio(&x, self.lang);
+                     let p = e.as_ref().and_then(|(enc, te)| self.m.asr.head_on(enc, *te, self.lang).1);
++                    crate::prof::stop(crate::prof::EOU_SHARED, es);
++                    crate::prof::aux(crate::prof::EOU_SHARED, x.len() / 16);
+                     if p.is_some_and(|p| p > 0.5) {
+                         pre = e.map(|e| (map, e));
+                         heard = Some((b as i64 * FR) as f64 / SR as f64);
+@@ -280,8 +299,10 @@
+                     p
+                 } else {
+                     let from = self.open0.max(b.saturating_sub(750));
+-                    self.m.eou(&self.audio[from * FR as usize..b * FR as usize], self.lang)
++                    crate::prof::aux(crate::prof::EOU_FRESH, (b - from) * 40);
++                    crate::prof::time(crate::prof::EOU_FRESH, || self.m.eou(&self.audio[from * FR as usize..b * FR as usize], self.lang))
+                 };
++                crate::prof::event(|| format!("eou at {:.2} s: p {:?} ({})", b as f64 * 0.04, p, if shared { "shared" } else { "fresh" }));
+                 if p.is_some_and(|p| p > 0.5) {
+                     b = (b + 6).min(n);
+                     eou = true;
+@@ -292,6 +313,7 @@
+         let end = eou || quiet >= LONG; // the sentence is over: a dot if the model wrote none
+         let full = !end && b >= cap_end && b < n; // cut short: more speech may follow
+         let last = !end && b >= n; // the audio ends inside the sentence
++        crate::prof::event(|| format!("scan done: {:.2}-{:.2} s{}", self.open0 as f64 * 0.04, b as f64 * 0.04, if end { " end" } else if full { " FULL" } else if last { " LAST" } else { "" }));
+         Some(Piece { a: self.open0.saturating_sub(self.ctx), b, open0: self.open0, quiet, end, full, last, heard, pre, closing: None })
+     }
+ 
+@@ -300,14 +322,21 @@
+     #[allow(clippy::too_many_arguments)]
+     fn decode(m: &Models, audio: &[f32], vf: &[bool], langs: &[usize], lang: usize, beam: usize, bonus: f32, a: usize,
+               b: usize, pre: Option<(Vec<i64>, (Vec<f32>, usize))>) -> Decoded {
+-        match pre {
+-            Some((map, (enc, te))) => (m.asr.search(&enc, te, lang, beam, false, bonus), Some(lang), map),
++        crate::prof::event(|| format!("decode {:.2}-{:.2} s{}", a as f64 * 0.04, b as f64 * 0.04, if pre.is_some() { " (search only)" } else { "" }));
++        let d = match pre {
++            Some((map, (enc, te))) => {
++                crate::prof::aux(crate::prof::SEARCH_SHARED, te);
++                (crate::prof::time(crate::prof::SEARCH_SHARED, || m.asr.search(&enc, te, lang, beam, false, bonus)), Some(lang), map)
++            }
+             None => {
+                 let (x, map) = compress(&audio[a * FR as usize..b * FR as usize], &vf[a..b], a as i64);
+-                let (tk, picked) = m.full(&x, langs, beam, false, bonus);
++                crate::prof::aux(crate::prof::FULL, x.len() / 16);
++                let (tk, picked) = crate::prof::time(crate::prof::FULL, || m.full(&x, langs, beam, false, bonus));
+                 (tk, picked, map)
+             }
+-        }
++        };
++        crate::prof::event(|| format!("decode {:.2}-{:.2} s done ({} tokens)", a as f64 * 0.04, b as f64 * 0.04, d.0.len()));
++        d
+     }
+ 
+     /// A piece decoded here, alone.
+@@ -322,7 +351,11 @@
+         let from = open0.max(b.saturating_sub(750));
+         let mut turn = audio[from * FR as usize..b * FR as usize].to_vec();
+         turn.resize(turn.len() + (PAD as usize - quiet.min(PAD as usize)) * FR as usize, 0.0);
+-        m.eou(&turn, lang)
++        crate::prof::event(|| "closing check".into());
++        crate::prof::aux(crate::prof::CLOSING, turn.len() / 16);
++        let p = crate::prof::time(crate::prof::CLOSING, || m.eou(&turn, lang));
++        crate::prof::event(|| format!("closing check done (p {p:?})"));
++        p
+     }
+ 
+     /// The audio's last piece, decoded with its closing end-of-turn check beside it (`closing` set; one language).
+@@ -331,13 +364,17 @@
+         let pre = pc.pre.take();
+         let (m, audio, vf, langs, lang, beam, bonus, host) = (self.m, &self.audio, &self.vf, &self.langs, self.lang, self.beam, self.bonus, self.host);
+         let (a, b, open0, quiet) = (pc.a, pc.b, pc.open0, pc.quiet);
++        crate::prof::event(|| format!("last piece {:.2}-{:.2} s decoded here, its closing check on a thread", a as f64 * 0.04, b as f64 * 0.04));
+         let (d, p) = std::thread::scope(|s| {
+             let h = s.spawn(move || {
+                 match_priority();
+                 crate::host::with(host, || Self::closing_p(m, audio, lang, open0, b, quiet))
+             });
+             let d = Self::decode(m, audio, vf, langs, lang, beam, bonus, a, b, pre);
+-            (d, h.join().unwrap())
++            let w = crate::prof::start();
++            let p = h.join().unwrap();
++            crate::prof::stop(crate::prof::WAIT_CLOSING, w);
++            (d, p)
+         });
+         pc.closing = Some(p);
+         d
+@@ -367,6 +404,7 @@
+         let (m, langs, lang, beam, bonus, a, b, host) = (self.m, &self.langs, self.lang, self.beam, self.bonus, pc.a, pc.b, self.host);
+         let (audio, vf) = (&self.audio, &self.vf);
+         let this = &*self;
++        crate::prof::event(|| format!("piece {:.2}-{:.2} s to the decode thread, the next scanned here", a as f64 * 0.04, b as f64 * 0.04));
+         let (d, next) = std::thread::scope(|s| {
+             let h = s.spawn(move || {
+                 match_priority();
+@@ -384,7 +422,11 @@
+                     (nx, None)
+                 }
+             });
+-            (h.join().unwrap(), next)
++            let w = crate::prof::start();
++            let d = h.join().unwrap();
++            crate::prof::stop(crate::prof::WAIT_DECODE, w);
++            crate::prof::event(|| "decode thread joined".into());
++            (d, next)
+         });
+         self.pending = next;
+         d
+@@ -411,6 +453,9 @@
+             // cut at the cap: the next piece starts o before the cut, whatever the words; this piece's words before
+             // the seam are kept, the next one's from it
+             let s = seam(&ws, pc.b, o, &self.m.asr.langs[self.lang]);
++            let from = pc.b.saturating_sub(o).max(pc.open0 + 1);
++            crate::prof::count(crate::prof::CUTS, pc.b.saturating_sub(from) * 40);
++            crate::prof::event(|| format!("cut at the cap at {:.2} s: seam {:.2} s, the next piece from {:.2} s", pc.b as f64 * 0.04, s as f64 * 0.04, from as f64 * 0.04));
+             let st = (s as i64 * FR) as f64 / SR as f64;
+             self.floor = s;
+             self.check_from = pc.b;
+@@ -463,7 +508,10 @@
+             } else {
+                 self.decode_here(&mut pc)
+             };
++            let fs = crate::prof::start();
+             let (mut ws, next, ctx) = self.finish(&pc, tk, picked, map);
++            crate::prof::stop(crate::prof::FINISH, fs);
++            crate::prof::aux(crate::prof::FINISH, ws.len());
+             self.open0 = next;
+             self.ctx = ctx;
+             if ws.is_empty() {
+@@ -473,7 +521,11 @@
+             if self.ended {
+                 ws[0].w = cap(&ws[0].w);
+             }
++            let wo = crate::prof::start();
+             let out = self.out(&balance_quotes(ws));
++            crate::prof::stop(crate::prof::WORDS_OUT, wo);
++            crate::prof::aux(crate::prof::WORDS_OUT, out.len());
++            crate::prof::event(|| format!("words out ({})", out.len()));
+             self.ended = ended;
+             return Some(out);
+         }
+diff -ruN a/src/lib.rs b/src/lib.rs
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -48,6 +48,7 @@
+ mod onnx;
+ mod par;
+ mod pool;
++mod prof;
+ mod session;
+ mod text;
+ mod tinypar;
+diff -ruN a/src/model.rs b/src/model.rs
+--- a/src/model.rs
++++ b/src/model.rs
+@@ -1662,7 +1662,12 @@
+         #[cfg(feature = "std")]
+         if self.zap.is_none() {
+             if let Some(h) = crate::host::current() {
+-                if let Some(r) = h.encode(feats, t, lang, self.encoder_dim()) {
++                let pt = crate::prof::start();
++                let r = h.encode(feats, t, lang, self.encoder_dim());
++                let k = if r.is_some() { crate::prof::HOST } else { crate::prof::HOST_DECLINED };
++                crate::prof::stop(k, pt);
++                crate::prof::aux(k, t);
++                if let Some(r) = r {
+                     return r;
+                 }
+             }
+@@ -1684,22 +1689,24 @@
+     /// tinyasr's own full-context encoder (`encode_full` without a host's).
+     pub(crate) fn encode_own(&self, feats: &[f32], t: usize, lang: usize) -> (Vec<f32>, usize) {
+         if let Some(z) = &self.zap {
+-            return z.encode(feats, t, &self.lang_vec[lang], 0, 0);
++            crate::prof::aux(crate::prof::STACKS, t);
++            return crate::prof::time(crate::prof::STACKS, || z.encode(feats, t, &self.lang_vec[lang], 0, 0));
+         }
+         let Some(emb) = &self.embed else {
+             return (Vec::new(), 0);
+         };
+         // the front end's buffers (each t x 19 x 128) go as soon as they are used, before the encoder runs
+-        let (mut e, tc) = {
++        let (mut e, tc) = crate::prof::time(crate::prof::EMBED, || {
+             // with ConvNeXt's 3 rows of zero context on each side
+             let (rows, tc) = emb.convs(feats, t, 3);
+             let x = emb.convnext(&rows, tc + 6);
+             drop(rows);
+             (emb.finish(&x, tc), tc)
+-        };
++        });
+         let lv = &self.lang_vec[lang];
+         e.chunks_exact_mut(lv.len()).for_each(|r| add(r, lv));
+-        self.encode(e, tc, None, &[])
++        crate::prof::aux(crate::prof::STACKS, tc);
++        crate::prof::time(crate::prof::STACKS, || self.encode(e, tc, None, &[]))
+     }
+ 
+     fn decoder_out(&self, ctx: &[u32], h: &[f32], lang: usize) -> Vec<f32> {
+@@ -1974,7 +1981,8 @@
+     /// the log-probabilities themselves are unchanged), so a path that jumps over speech with blanks cannot undercut
+     /// the one that writes it: a file's passes 0.2, a live session's 0 (the search as it was).
+     fn beam_tdt(&self, dur: &Linear, enc: &[f32], t: usize, lang: usize, beam: usize, bonus: f32) -> Vec<Token> {
+-        let ep = self.joiner.enc.apply(enc, t);
++        crate::prof::aux(crate::prof::TDT_ENC, t);
++        let ep = crate::prof::time(crate::prof::TDT_ENC, || self.joiner.enc.apply(enc, t));
+         let mut ihc = IhCache::default();
+         let (out, ids) = &self.joiner.out[lang];
+         let lsm = |v: &[f32]| {
+@@ -2021,7 +2029,8 @@
+                     }
+                     let pend: Vec<u32> = cur.iter().filter(|h| h.pending).map(|h| h.toks.last().unwrap().id).collect();
+                     let mut decs: Vec<&mut Decoding> = cur.iter_mut().filter(|h| h.pending).map(|h| alloc::sync::Arc::make_mut(&mut h.dec)).collect();
+-                    self.advance_batch(&mut decs, &pend, &mut ihc);
++                    crate::prof::aux(crate::prof::TDT_DEC, decs.len());
++                    crate::prof::time(crate::prof::TDT_DEC, || self.advance_batch(&mut decs, &pend, &mut ihc));
+                     for h in cur.iter_mut().filter(|h| h.pending) {
+                         h.pending = false;
+                         memo.push((i, h.toks.iter().map(|t| t.id).collect(), h.dec.clone()));
+@@ -2029,9 +2038,11 @@
+                 }
+                 let mut stay: Vec<TdtHyp> = Vec::new(); // zero-duration tokens: same frame, next round
+                 let nh = cur.len();
+-                let hrows = self.joint_rows(&ep, i, &cur.iter().map(|h| &*h.dec).collect::<Vec<_>>());
+-                let lgall = out.apply(&hrows, nh);
+-                let ldall = dur.apply(&hrows, nh);
++                let hrows = crate::prof::time(crate::prof::TDT_JOINT, || self.joint_rows(&ep, i, &cur.iter().map(|h| &*h.dec).collect::<Vec<_>>()));
++                crate::prof::aux(crate::prof::TDT_OUT, nh);
++                let lgall = crate::prof::time(crate::prof::TDT_OUT, || out.apply(&hrows, nh));
++                let ldall = crate::prof::time(crate::prof::TDT_DUR, || dur.apply(&hrows, nh));
++                let choice = crate::prof::start();
+                 let (vn, dn) = (lgall.len() / nh, ldall.len() / nh);
+                 for (hi, hy) in cur.iter().enumerate() {
+                     let lt = lsm(&lgall[hi * vn..(hi + 1) * vn]);
+@@ -2084,12 +2095,14 @@
+                         }
+                     }
+                 }
++                crate::prof::stop(crate::prof::TDT_CHOICE, choice);
+                 cur = stay;
+             }
+             for mut hy in cur {  // still on this frame after TDT_MAX_SYM zero-duration rounds: forced on by one frame
+                 if hy.pending {
+                     let id = hy.toks.last().map(|x| x.id).unwrap_or(0);
+-                    self.advance(alloc::sync::Arc::make_mut(&mut hy.dec), id);
++                    crate::prof::aux(crate::prof::TDT_FORCED, 1);
++                    crate::prof::time(crate::prof::TDT_FORCED, || self.advance(alloc::sync::Arc::make_mut(&mut hy.dec), id));
+                     hy.pending = false;
+                 }
+                 if i + 1 >= t { push(&mut done, hy) } else { push(&mut buckets[i + 1], hy) }
+@@ -2165,7 +2178,8 @@
+         if t < 16 {
+             return None;
+         }
+-        let feats = Fbank::new().frames(audio, 0, t);
++        crate::prof::aux(crate::prof::FBANK, t);
++        let feats = crate::prof::time(crate::prof::FBANK, || Fbank::new().frames(audio, 0, t));
+         Some(self.encode_full(&feats, t, lang))
+     }
+ 
+@@ -2185,7 +2199,8 @@
+             let mut dec = Decoding::new(self, lang);
+             self.greedy(enc, te, lang, &mut dec, 0)
+         };
+-        if serial_dec { crate::par::serial(search) } else { search() }
++        crate::prof::aux(crate::prof::SEARCH, te);
++        crate::prof::time(crate::prof::SEARCH, || if serial_dec { crate::par::serial(search) } else { search() })
+     }
+ 
+     /// Second pass + P(the speaker has finished) from the end-of-turn head (None if the file has no head): the last
+@@ -2200,6 +2215,11 @@
+     /// `full_head` on an encoder output (`te` frames): greedy tokens, P(the speaker has finished). The output can then
+     /// be decoded with `search` too (`file.rs`).
+     pub fn head_on(&self, enc: &[f32], te: usize, lang: usize) -> (Vec<Token>, Option<f32>) {
++        crate::prof::aux(crate::prof::HEAD_ON, te);
++        crate::prof::time(crate::prof::HEAD_ON, || self.head_on_(enc, te, lang))
++    }
++
++    fn head_on_(&self, enc: &[f32], te: usize, lang: usize) -> (Vec<Token>, Option<f32>) {
+         if te == 0 {
+             return (Vec::new(), None);
+         }
+diff -ruN a/src/prof.rs b/src/prof.rs
+--- a/src/prof.rs
++++ b/src/prof.rs
+@@ -0,0 +1,234 @@
++//! Stage timers for measuring where a pass's time goes on a phone (patch 0004, temporary): off unless the process
++//! environment has `TINYASR_PROFILE` (any value), read once, at the first hook; off, a hook is one relaxed atomic load.
++//! `TINYASR_TIMELINE` as well: a timeline of a file's steps (VAD, scans, decodes and their threads, the closing check,
++//! words out). `tinyasr_prof_reset` / `tinyasr_prof_report` (`ffi.rs`).
++//!
++//! The stages nest (a file's `next()` holds its scans and decodes, a `full()` its fbank, encoder and search), add up
++//! over threads (the decode thread's beside the caller's) and are process-wide: a live session's full-context passes
++//! count too. Changes no result.
++#![cfg_attr(not(feature = "std"), allow(dead_code))]
++
++use alloc::string::String;
++use core::sync::atomic::{AtomicU8, AtomicU64, Ordering::Relaxed};
++
++/// A stage: its line in the report and what its extra count counts ("": none).
++struct Stage {
++    name: &'static str,
++    aux: &'static str,
++}
++
++pub(crate) const N: usize = 27;
++
++pub(crate) const VAD: usize = 0;
++pub(crate) const NEXT: usize = 1;
++pub(crate) const SCAN: usize = 2;
++pub(crate) const EOU_SHARED: usize = 3;
++pub(crate) const EOU_FRESH: usize = 4;
++pub(crate) const SEARCH_SHARED: usize = 5;
++pub(crate) const FULL: usize = 6;
++pub(crate) const CLOSING: usize = 7;
++pub(crate) const WAIT_DECODE: usize = 8;
++pub(crate) const WAIT_CLOSING: usize = 9;
++pub(crate) const FINISH: usize = 10;
++pub(crate) const CUTS: usize = 11;
++pub(crate) const WORDS_OUT: usize = 12;
++pub(crate) const FBANK: usize = 13;
++pub(crate) const HOST: usize = 14;
++pub(crate) const HOST_DECLINED: usize = 15;
++pub(crate) const EMBED: usize = 16;
++pub(crate) const STACKS: usize = 17;
++pub(crate) const SEARCH: usize = 18;
++pub(crate) const HEAD_ON: usize = 19;
++pub(crate) const TDT_ENC: usize = 20;
++pub(crate) const TDT_DEC: usize = 21;
++pub(crate) const TDT_JOINT: usize = 22;
++pub(crate) const TDT_OUT: usize = 23;
++pub(crate) const TDT_DUR: usize = 24;
++pub(crate) const TDT_CHOICE: usize = 25;
++pub(crate) const TDT_FORCED: usize = 26;
++
++const STAGES: [Stage; N] = [
++    Stage { name: "file: vad (whole file)", aux: "ms of audio" },
++    Stage { name: "file: next() total", aux: "" },
++    Stage { name: "file: scan (with its eou checks)", aux: "" },
++    Stage { name: "file: eou on shared enc", aux: "ms of audio" },
++    Stage { name: "file: eou fresh encode", aux: "ms of audio" },
++    Stage { name: "file: final search on shared enc", aux: "enc frames" },
++    Stage { name: "file: final full()", aux: "ms of audio" },
++    Stage { name: "file: closing eou", aux: "ms of audio" },
++    Stage { name: "file: wait for the decode thread", aux: "" },
++    Stage { name: "file: wait for the closing check", aux: "" },
++    Stage { name: "file: finish (words, seam)", aux: "words kept" },
++    Stage { name: "file: cuts at the cap", aux: "ms of overlap decoded again" },
++    Stage { name: "file: words out (spans)", aux: "words" },
++    Stage { name: "fbank", aux: "frames" },
++    Stage { name: "host encoder (answered)", aux: "fbank frames" },
++    Stage { name: "host encoder (declined)", aux: "fbank frames" },
++    Stage { name: "embed (conv front end)", aux: "" },
++    Stage { name: "encoder stacks", aux: "frames" },
++    Stage { name: "beam/greedy search", aux: "enc frames" },
++    Stage { name: "head_on (greedy + P)", aux: "enc frames" },
++    Stage { name: "tdt: encoder projection", aux: "enc frames" },
++    Stage { name: "tdt: decoder advance", aux: "hyps" },
++    Stage { name: "tdt: joint rows", aux: "" },
++    Stage { name: "tdt: output rows", aux: "hyps" },
++    Stage { name: "tdt: duration rows", aux: "" },
++    Stage { name: "tdt: softmax + choice", aux: "" },
++    Stage { name: "tdt: forced advance", aux: "hyps" },
++];
++
++static NS: [AtomicU64; N] = [const { AtomicU64::new(0) }; N];
++static CNT: [AtomicU64; N] = [const { AtomicU64::new(0) }; N];
++static AUX: [AtomicU64; N] = [const { AtomicU64::new(0) }; N];
++
++const UNREAD: u8 = 0;
++const OFF: u8 = 1;
++const ON: u8 = 2; // stages
++const TIMELINE: u8 = 3; // stages and the timeline
++
++static STATE: AtomicU8 = AtomicU8::new(UNREAD);
++
++/// The profiler's state; the environment is read the first time only.
++#[inline(always)]
++fn state() -> u8 {
++    let s = STATE.load(Relaxed);
++    if s != UNREAD { s } else { read_env() }
++}
++
++#[cold]
++#[inline(never)]
++fn read_env() -> u8 {
++    #[cfg(feature = "std")]
++    let s = if std::env::var_os("TINYASR_PROFILE").is_none() {
++        OFF
++    } else if std::env::var_os("TINYASR_TIMELINE").is_some() {
++        TIMELINE
++    } else {
++        ON
++    };
++    #[cfg(not(feature = "std"))]
++    let s = OFF;
++    match STATE.compare_exchange(UNREAD, s, Relaxed, Relaxed) {
++        Ok(_) => s,
++        Err(was) => was,
++    }
++}
++
++/// When a timed span began (None: the profiler is off).
++#[cfg(feature = "std")]
++pub(crate) type Mark = Option<std::time::Instant>;
++#[cfg(not(feature = "std"))]
++pub(crate) type Mark = Option<()>;
++
++#[inline(always)]
++pub(crate) fn start() -> Mark {
++    #[cfg(feature = "std")]
++    if state() != OFF {
++        return Some(std::time::Instant::now());
++    }
++    None
++}
++
++/// Ends a span `start` began: its time to stage `k`, one call more.
++#[inline(always)]
++pub(crate) fn stop(k: usize, m: Mark) {
++    #[cfg(feature = "std")]
++    if let Some(t) = m {
++        NS[k].fetch_add(t.elapsed().as_nanos() as u64, Relaxed);
++        CNT[k].fetch_add(1, Relaxed);
++    }
++    #[cfg(not(feature = "std"))]
++    let _ = (k, m);
++}
++
++/// `f`, timed as stage `k`.
++#[inline(always)]
++pub(crate) fn time<R>(k: usize, f: impl FnOnce() -> R) -> R {
++    let m = start();
++    let r = f();
++    stop(k, m);
++    r
++}
++
++/// Adds `v` to stage `k`'s extra count.
++#[inline(always)]
++pub(crate) fn aux(k: usize, v: usize) {
++    if state() != OFF {
++        AUX[k].fetch_add(v as u64, Relaxed);
++    }
++}
++
++/// One more of stage `k`, untimed, with `v` for its extra count.
++#[inline(always)]
++pub(crate) fn count(k: usize, v: usize) {
++    if state() != OFF {
++        CNT[k].fetch_add(1, Relaxed);
++        AUX[k].fetch_add(v as u64, Relaxed);
++    }
++}
++
++/// The timeline (`TINYASR_TIMELINE`): when, which thread, what.
++#[cfg(feature = "std")]
++static EVENTS: std::sync::Mutex<alloc::vec::Vec<(std::time::Instant, String)>> = std::sync::Mutex::new(alloc::vec::Vec::new());
++
++/// A step of the timeline; `f` runs only when it is kept.
++#[inline(always)]
++pub(crate) fn event(f: impl FnOnce() -> String) {
++    #[cfg(feature = "std")]
++    if state() == TIMELINE {
++        let t = std::time::Instant::now();
++        let s = std::format!("{:?} {}", std::thread::current().id(), f());
++        EVENTS.lock().unwrap_or_else(|e| e.into_inner()).push((t, s));
++    }
++    #[cfg(not(feature = "std"))]
++    let _ = f;
++}
++
++/// Zeroes every stage and empties the timeline.
++#[cfg_attr(not(feature = "c-api"), allow(dead_code))]
++pub(crate) fn reset() {
++    for k in 0..N {
++        NS[k].store(0, Relaxed);
++        CNT[k].store(0, Relaxed);
++        AUX[k].store(0, Relaxed);
++    }
++    #[cfg(feature = "std")]
++    if state() == TIMELINE {
++        EVENTS.lock().unwrap_or_else(|e| e.into_inner()).clear();
++    }
++}
++
++/// Every stage that ran since the last reset (total ms, calls, its extra count), then the timeline.
++#[cfg_attr(not(feature = "c-api"), allow(dead_code))]
++pub(crate) fn report() -> String {
++    let s = state();
++    if s == OFF {
++        return "tinyasr profile: off (TINYASR_PROFILE not set)\n".into();
++    }
++    let mut o = String::from(
++        "tinyasr profile (stages nest, add up over threads, process-wide; ms total, calls, extra count):\n",
++    );
++    for (k, st) in STAGES.iter().enumerate() {
++        let c = CNT[k].load(Relaxed);
++        if c == 0 {
++            continue;
++        }
++        let ms = NS[k].load(Relaxed) as f64 / 1e6;
++        o += &alloc::format!("  {:36} {:9.1} ms  x{:5}", st.name, ms, c);
++        if !st.aux.is_empty() {
++            o += &alloc::format!("  {} {}", AUX[k].load(Relaxed), st.aux);
++        }
++        o.push('\n');
++    }
++    #[cfg(feature = "std")]
++    if s == TIMELINE {
++        let ev = EVENTS.lock().unwrap_or_else(|e| e.into_inner());
++        if let Some(t0) = ev.first().map(|e| e.0) {
++            o += "timeline (ms from the first step):\n";
++            for (t, e) in ev.iter() {
++                o += &alloc::format!("  {:9.1}  {}\n", t.duration_since(t0).as_secs_f64() * 1e3, e);
++            }
++        }
++    }
++    o
++}

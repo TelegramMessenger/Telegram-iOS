@@ -30,20 +30,12 @@
 #   LEGACY_N=4 CONTROL_N=2 ./Scripts/ph4b-isolation-sweep.sh    a quick shakedown
 #   LOG=/path/to/rows.txt ./Scripts/ph4b-isolation-sweep.sh     keep the raw rows somewhere else
 #
-# DEVICE defaults to iPhone 18 Pro **K1**, never K3 — K3 is reserved for certification runs that
-# erase it, and for the project's logged-in Telegram install.
-#
-# WHY THESE SAMPLE SIZES: under "legacy has a real ~50% intermittent defect", the chance that n
-# isolated runs all clear is 2^-n — 1/64 at PH4's n=6, which is why 6 settled nothing, and about
-# 1 in a million at n=20. The controls are not being estimated (they had zero variance across PH4's
-# 6 runs); they are being re-confirmed under isolation, and they are what proves a null legacy
-# result is a measurement rather than a blind harness. Full reasoning in
-# `Host/Tests/IDHostedIsolatedUnderlineArmTests.swift`.
+# Set DEVICE to a dedicated test simulator UDID.
 # ==============================================================================================
 set -uo pipefail
 cd "$(dirname "$0")/.."
 
-DEVICE="${DEVICE:-03A7DA9C-1832-49B8-9858-2F54F2FB5A04}"   # iPhone 18 Pro K1
+DEVICE="${DEVICE:?Set a simulator UDID}"   # iPhone 18 Pro
 DERIVED="Host/build"
 SUITE="InputDecHostTests/IDHostedIsolatedUnderlineArmTests"
 LEGACY_N="${LEGACY_N:-20}"

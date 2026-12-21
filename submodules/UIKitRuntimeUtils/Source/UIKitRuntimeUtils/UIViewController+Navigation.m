@@ -973,6 +973,23 @@ static NSMutableDictionary<NSString *, TrustedWebRecord *> *trustedWebRecords() 
 @end
 
 void applyKeyboardAutocorrection(UITextView * _Nonnull textView) {
+    // An inline prediction (iOS 17+) is the keyboard's marked suffix after the caret, and the keyboard keeps the
+    // prompt in its own state. Committing it and then moving the caret made the keyboard present the whole word again
+    // at the moved caret, and once more after the field was cleared (#309: "especi|ally" was sent as
+    // "especespeciallyially"). So commit it, tell the keyboard the text changed, which ends its prompt, and only then
+    // put the caret after the word: the word is sent once, as iOS Messages sends it. (A composition whose caret was
+    // moved to its start takes this path too: committed the same, the caret then after it.)
+    UITextRange *markedTextRange = textView.markedTextRange;
+    UITextRange *selectedTextRange = textView.selectedTextRange;
+    if (markedTextRange != nil && !markedTextRange.isEmpty && selectedTextRange != nil && selectedTextRange.isEmpty && [textView comparePosition:selectedTextRange.start toPosition:markedTextRange.start] == NSOrderedSame) {
+        NSInteger predictionEnd = [textView offsetFromPosition:textView.beginningOfDocument toPosition:markedTextRange.end];
+        [textView unmarkText];
+        [textView.inputDelegate textWillChange:textView];
+        [textView.inputDelegate textDidChange:textView];
+        [textView setSelectedRange:NSMakeRange(MIN(predictionEnd, (NSInteger)textView.textStorage.length), 0)];
+        return;
+    }
+
     NSRange rangeCopy = textView.selectedRange;
     NSRange fakeRange = rangeCopy;
     if (fakeRange.location != 0) {

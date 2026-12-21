@@ -22,7 +22,16 @@ final class LaunchSyncTimelineLaunchTests: StateSyncTestCase {
         XCTAssertLessThanOrEqual(record.polls[0].queued, record.polls[0].answered!)
         XCTAssertEqual(record.chatListUpdating, [true, false])
         XCTAssertLessThanOrEqual(record.polls[0].answered!, record.marks[.idle]!)
-        XCTAssertTrue(record.summaryLine().contains(StateSyncFixture.useLeanSyncCore ? "path=core " : "path=old "))
+        let path: String
+        switch StateSyncFixture.variant {
+        case .old:
+            path = "path=old "
+        case .core:
+            path = "path=core "
+        case .oneMachine:
+            path = "path=one "
+        }
+        XCTAssertTrue(record.summaryLine().contains(path))
     }
 
     func testACoreLaunchLogsItsChainStartAsLaunch() throws {

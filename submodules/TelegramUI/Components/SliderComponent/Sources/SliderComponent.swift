@@ -181,7 +181,24 @@ public final class SliderComponent: Component {
             }
         }
 
-        
+        /// VoiceOver: whether the slider reads as dimmed. Added to UIKit's traits on each read and never stored: UIKit
+        /// gives a slider its adjustable trait from its accessibility bundle, which loads when an assistive technology
+        /// starts, and traits stored before then would replace it for good (a slider VoiceOver cannot adjust).
+        var isAccessibilityDimmed = false
+
+        override var accessibilityTraits: UIAccessibilityTraits {
+            get {
+                var traits = super.accessibilityTraits
+                if self.isAccessibilityDimmed {
+                    traits.insert(.notEnabled)
+                } else {
+                    traits.remove(.notEnabled)
+                }
+                return traits
+            } set(value) {
+                super.accessibilityTraits = value
+            }
+        }
     }
     
     /// VoiceOver: `TGPhotoEditorSliderView` (the iOS 15–25 path) is a plain UIControl with no accessibility of its own,
@@ -229,6 +246,8 @@ public final class SliderComponent: Component {
     
     public final class View: UIView {
         private var nativeSliderView: SliderView?
+        /// The stop count the native slider's ticks were made for.
+        private var nativeTickCount: Int?
         private var nativeTapGestureRecognizer: UITapGestureRecognizer?
         
         // A host that turns touches off (`isUserInteractionEnabled = false`, a disabled row) also makes the slider
@@ -242,15 +261,16 @@ public final class SliderComponent: Component {
         }
         
         private func updateAccessibilityEnabled() {
-            guard let slider: UIView = (self.nativeSliderView as UIView?) ?? (self.sliderView as UIView?) else {
-                return
-            }
-            // The native UISlider reports its own `isEnabled`; the legacy control is turned off via its touches.
-            let isEnabled = self.isUserInteractionEnabled && (self.sliderView == nil || (self.component?.isEnabled ?? true))
-            if isEnabled {
-                slider.accessibilityTraits.remove(.notEnabled)
-            } else {
-                slider.accessibilityTraits.insert(.notEnabled)
+            let isEnabled = self.isUserInteractionEnabled && (self.component?.isEnabled ?? true)
+            if let nativeSliderView = self.nativeSliderView {
+                nativeSliderView.isAccessibilityDimmed = !isEnabled
+            } else if let sliderView = self.sliderView {
+                // The legacy control stores its traits itself (`.adjustable`, set when it is made).
+                if isEnabled {
+                    sliderView.accessibilityTraits.remove(.notEnabled)
+                } else {
+                    sliderView.accessibilityTraits.insert(.notEnabled)
+                }
             }
         }
         private let nativeTrackBackgroundView = UIView()
@@ -301,6 +321,15 @@ public final class SliderComponent: Component {
                     sliderView.removeFromSuperview()
                 }
 
+                // UIKit draws a native slider's ticks once: a new track configuration changes where it snaps, not the
+                // ticks it shows (iOS 26). A stop count that changes under a kept view (Auto-Download's data usage gains
+                // its Custom stop) therefore takes a new slider; the same count keeps it, so a drag survives updates.
+                if let current = self.nativeSliderView, case let .discrete(discrete) = component.content, self.nativeTickCount != discrete.valueCount {
+                    self.nativeSliderView = nil
+                    self.nativeTickCount = nil
+                    current.removeFromSuperview()
+                }
+
                 let sliderView: SliderView
                 if let current = self.nativeSliderView {
                     sliderView = current
@@ -331,7 +360,10 @@ public final class SliderComponent: Component {
                         sliderView.minimumValue = 0.0
                         sliderView.maximumValue = Float(discrete.valueCount - 1)
                         sliderView.trackConfiguration = .init(numberOfTicks: discrete.valueCount)
+                        self.nativeTickCount = discrete.valueCount
                     }
+                    // In place at once: a slider made during an animated update does not grow from nothing.
+                    sliderView.frame = CGRect(origin: CGPoint(), size: CGSize(width: availableSize.width, height: 44.0))
                 }
                 switch component.content {
                 case let .continuous(continuous):
@@ -395,6 +427,7 @@ public final class SliderComponent: Component {
                 self.nativeTrackForegroundView.frame = CGRect()
                 if let nativeSliderView = self.nativeSliderView {
                     self.nativeSliderView = nil
+                    self.nativeTickCount = nil
                     nativeSliderView.removeFromSuperview()
                 }
 

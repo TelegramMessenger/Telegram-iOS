@@ -60,7 +60,7 @@ inductive Running (H : Type) where
 /-- The channel-reset coordinator's context, as far as the poll cycle's end is concerned. -/
 inductive ChannelResets (H : Type) where
   | none
-  /-- A context took a chain's events: `catchingUp` until it ends. -/
+  /-- A context took a chain's end (its events already delivered): `catchingUp` until it ends. -/
   | awaiting
   /-- The context ended while the coordinator was answering the chain's end, with these events. -/
   | endedEarly (events : Option H)
@@ -427,15 +427,19 @@ def State.onCommitted (s : State H) (result : CommitResult H) : Stepped H :=
   | { running := some (.commit _ after), .. } :: _, .discarded => s.onNotWritten after s.stored
   | _, _ => Stepped.none s
 
-/-- The coordinator's answer to the chain's end: not taken → the cycle ends; taken → it ends with the context's
-events, now if the context already ended, else when it does (`catchingUp` meanwhile, the queue going on). -/
+/-- The coordinator's answer to the chain's end: not taken → the cycle ends; taken → the chain's events go in now and
+the cycle ends with the context's, now if the context already ended, else when it does (`catchingUp` meanwhile, the
+queue going on). The core path's context carries no events of the chain (each reset delivers its own as it commits),
+so a taken end that left the chain's to the context lost them: a catch-up naming a channel too long notified none of
+its new messages (layer 238, 2026-12-08). -/
 def State.onChainEnded (s : State H) (taken : Bool) : Stepped H :=
   match s.queue with
   | { running := some (.endChain _ events), .. } :: _ =>
     if taken then
       match s.channelResets with
-      | .endedEarly ended => ({ s.pop with channelResets := .none }.finish ended.toArray).andThen State.start
-      | _ => { s.pop with channelResets := .awaiting }.start
+      | .endedEarly ended =>
+        ({ s.pop with channelResets := .none }.finish (events ++ ended.toArray)).andThen State.start
+      | _ => ({ s.pop with channelResets := .awaiting }.insertEvents events).start
     else (s.pop.finish events).andThen State.start
   | _ => Stepped.none s
 

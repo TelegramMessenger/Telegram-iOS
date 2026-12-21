@@ -1,6 +1,6 @@
 import XCTest
 
-/// **Exploratory, not yet a regression.** The multi-tap selection gestures could not be driven on K1
+/// **Exploratory, not yet a regression.** The multi-tap selection gestures could not be driven on Simulator A
 /// by hand (`axe` double/triple taps are not recognised by UIKit's text interaction), so this pass
 /// could not observe them at all. These cases state the expected behaviour on BOTH backends; legacy
 /// is the control. If an engine case fails while its legacy twin passes, that is a finding — record

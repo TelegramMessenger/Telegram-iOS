@@ -18,17 +18,20 @@ public struct NewsChannelBarPending: Equatable {
     public var isRemovingFromNews: Bool
     /// A Notify / Do Not Notify the stored setting does not show yet.
     public var muted: Bool?
+    /// Add to News was tapped less than `NewsChannelBarAddToChatsOffer.duration` ago: the bar offers Add to Chats.
+    public var offersAddToChats: Bool
 
-    public init(isAddingToNews: Bool = false, isJoining: Bool = false, isRemovingFromChats: Bool = false, isRemovingFromNews: Bool = false, muted: Bool? = nil) {
+    public init(isAddingToNews: Bool = false, isJoining: Bool = false, isRemovingFromChats: Bool = false, isRemovingFromNews: Bool = false, muted: Bool? = nil, offersAddToChats: Bool = false) {
         self.isAddingToNews = isAddingToNews
         self.isJoining = isJoining
         self.isRemovingFromChats = isRemovingFromChats
         self.isRemovingFromNews = isRemovingFromNews
         self.muted = muted
+        self.offersAddToChats = offersAddToChats
     }
 
     /// A tap that would start a second request while one runs is ignored. A deferred removal is not a request until it
-    /// commits: a tap on "+ Add to News" commits it and then adds.
+    /// commits: a tap on "+ Add to News" commits it and then adds; "+ Add to Chats" takes it back (its Undo).
     public var acceptsTap: Bool {
         return !self.isAddingToNews && !self.isJoining
     }
@@ -37,7 +40,7 @@ public struct NewsChannelBarPending: Equatable {
 /// One of the bar's own requests, from its tap until the stored channel shows its result. A join's answer arrives
 /// before the channel it changed is stored (`joinChannel` hands its updates to the state manager, which applies them
 /// later), so ending the request on its answer let a layout in between show the state it was leaving, and the island
-/// restarted its transition from there (measured on K1: Add to News's answer came 100 ms before `in_news`).
+/// restarted its transition from there (measured on Simulator A: Add to News's answer came 100 ms before `in_news`).
 public struct NewsChannelBarRequest: Equatable {
     public enum Kind: Equatable {
         case addToNews
@@ -82,8 +85,27 @@ public struct NewsChannelBarRequest: Equatable {
     }
 }
 
+/// The offer that follows an Add to News tap (the owner, 2026-12-09: "After pressing Add to news, we should show the Add
+/// to chats button for 3 seconds"): from the tap, the bar shows "+ Add to Chats" where it would show "Added to News",
+/// then settles there. A tap on it joins the channel, as the "Added to News" menu's Add to Chats does.
+public struct NewsChannelBarAddToChatsOffer: Equatable {
+    public static let duration: Double = 3.0
+
+    public let startedAt: Double
+
+    public init(startedAt: Double) {
+        self.startedAt = startedAt
+    }
+
+    public func isActive(now: Double) -> Bool {
+        return now >= self.startedAt && now - self.startedAt < NewsChannelBarAddToChatsOffer.duration
+    }
+}
+
 public enum NewsChannelBarAction: Equatable {
     case addToNews
+    /// A channel neither joined nor in News, opened from anywhere but News' For you: joining is the bar's offer.
+    case addToChats
     case addedToNews
     case addedToChats(muted: Bool)
     /// Not a News state: the bar keeps its existing behaviour (Join, Mute/Unmute, …).
@@ -96,27 +118,33 @@ public enum NewsChannelBarAction: Equatable {
 /// light join (`in_news` without membership) is "Added to News". The bar's own requests win over the stored state: a
 /// pending removal (from Chats or News), then a join, then an Add to News; a pending Notify / Do Not Notify wins over
 /// the stored mute setting.
-public func newsChannelBarAction(isBroadcast: Bool, isInNews: Bool, participation: NewsChannelParticipation, isMuted: Bool, featureEnabled: Bool, pending: NewsChannelBarPending) -> NewsChannelBarAction {
+/// A channel neither joined nor in News offers Add to Chats, and Add to News only where it was opened from News' For
+/// you (`opensFromForYou`, the user, 2026-12-03); a pending removal shows that same offer.
+/// For `NewsChannelBarAddToChatsOffer.duration` after an Add to News tap, Add to Chats stands in for "Added to News"
+/// (`pending.offersAddToChats`), and only there: a removal or a join shows as before it.
+public func newsChannelBarAction(isBroadcast: Bool, isInNews: Bool, participation: NewsChannelParticipation, isMuted: Bool, featureEnabled: Bool, opensFromForYou: Bool, pending: NewsChannelBarPending) -> NewsChannelBarAction {
     guard isBroadcast, participation != .kicked else {
         return .existing
     }
+    let offer: NewsChannelBarAction = opensFromForYou ? .addToNews : .addToChats
+    let addedToNews: NewsChannelBarAction = pending.offersAddToChats ? .addToChats : .addedToNews
     if pending.isRemovingFromChats || pending.isRemovingFromNews {
-        return featureEnabled ? .addToNews : .existing
+        return featureEnabled ? offer : .existing
     }
     if pending.isJoining {
         return featureEnabled ? .addedToChats(muted: pending.muted ?? true) : .existing
     }
     if pending.isAddingToNews {
-        return featureEnabled ? .addedToNews : .existing
+        return featureEnabled ? addedToNews : .existing
     }
     switch participation {
     case .member:
         return featureEnabled ? .addedToChats(muted: pending.muted ?? isMuted) : .existing
     case .left:
         if isInNews {
-            return featureEnabled ? .addedToNews : .existing
+            return featureEnabled ? addedToNews : .existing
         }
-        return featureEnabled ? .addToNews : .existing
+        return featureEnabled ? offer : .existing
     case .kicked:
         return .existing
     }
@@ -168,7 +196,7 @@ public func newsChannelMenuItems(for action: NewsChannelBarAction, isArchived: B
         return [.addToChats, .removeFromNews]
     case let .addedToChats(muted):
         return [muted ? .notify : .doNotNotify, isArchived ? .unarchive : .archive, .removeFromChats]
-    case .addToNews, .existing:
+    case .addToNews, .addToChats, .existing:
         return []
     }
 }

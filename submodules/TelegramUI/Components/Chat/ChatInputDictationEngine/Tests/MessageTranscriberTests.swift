@@ -60,6 +60,27 @@ final class MessageTranscriberTests: XCTestCase {
         }
     }
 
+    // MARK: - Video captions: the route once, then pieces (the guide of 2026-11-24, §8.5)
+
+    /// Without a verdict there is no route, unlike a message's starting one; an unsure or a sure verdict gives `decide`'s.
+    func testIdentificationTakesNoRouteWithoutAVerdict() {
+        let routing = MessageTranscriber.routing(packs: TestResources.allPacks, downloaded: Set(TestResources.allPacks))
+        XCTAssertEqual(MessageTranscriber.identification(scores: nil, speechSeconds: 0.2, routing: routing, sureBar: 0.6), .noVerdict)
+        XCTAssertEqual(MessageTranscriber.identification(scores: ["nospeech": 0.9], speechSeconds: 20.0, routing: routing, sureBar: 0.6), .noVerdict)
+        XCTAssertNotNil(MessageTranscriber.decide(scores: nil, speechSeconds: 0.2, routing: routing, sureBar: 0.6).route)
+        if case let .route(.pack(_, languages)) = MessageTranscriber.identification(scores: ["ru": 0.95, "en": 0.05], speechSeconds: 20.0, routing: routing, sureBar: 0.6) {
+            XCTAssertEqual(languages, ["ru"])
+        } else {
+            XCTFail("no route for sure Russian")
+        }
+        XCTAssertEqual(MessageTranscriber.identification(scores: ["other": 0.95], speechSeconds: 20.0, routing: routing, sureBar: 0.6), .server(.otherLanguage("other")))
+    }
+
+    func testWholeWordsJoinPieces() {
+        let words = [TinyASRWord(text: "a", start: 0.0, end: 0.1), TinyASRWord(text: "b", start: 0.1, end: 0.3, joinsPrevious: true), TinyASRWord(text: " ", start: 0.3, end: 0.4), TinyASRWord(text: "c", start: 0.5, end: 0.4)]
+        XCTAssertEqual(TinyASRWord.wholeWords(words), [TinyASRWord(text: "ab", start: 0.0, end: 0.3), TinyASRWord(text: "c", start: 0.5, end: 0.5)])
+    }
+
     private static func share(_ text: String, _ range: ClosedRange<UInt32>) -> Double {
         let letters = text.unicodeScalars.filter { CharacterSet.letters.contains($0) }
         return Double(letters.filter { range.contains($0.value) }.count) / Double(max(1, letters.count))
@@ -131,6 +152,190 @@ final class MessageTranscriberTests: XCTestCase {
         XCTAssertLessThan(samples.capacity, samples.count + 32000, "capacity \(samples.capacity) for \(samples.count)")
     }
 
+    /// A voice message's Opus as FFmpeg decodes it (48 kHz mono 16-bit), resampled in memory: the samples the file
+    /// decoder makes of the same audio, without `convertOpusToAAC`'s AAC file between (~300 ms of a 95 s message's 400 on
+    /// the Duo, 2026-12-03).
+    func testDecoderReadsPCMFromMemoryAsFromAFile() throws {
+        let rate = 48000
+        var pcm = [Int16](repeating: 0, count: rate)
+        for i in 0 ..< rate {
+            pcm[i] = Int16((0.5 * sin(2.0 * Double.pi * 440.0 * Double(i) / Double(rate)) * 32767.0).rounded())
+        }
+        let data = pcm.withUnsafeBufferPointer { Data(buffer: $0) }
+        let url = MessageTranscriberTests.temporaryURL("pcm.wav")
+        defer { try? FileManager.default.removeItem(at: url) }
+        do {
+            let format = try XCTUnwrap(AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: Double(rate), channels: 1, interleaved: false))
+            let file = try AVAudioFile(forWriting: url, settings: [AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: Double(rate), AVNumberOfChannelsKey: 1, AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false], commonFormat: .pcmFormatInt16, interleaved: false)
+            let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(rate)))
+            buffer.frameLength = AVAudioFrameCount(rate)
+            let channel = try XCTUnwrap(buffer.int16ChannelData?[0])
+            for i in 0 ..< rate {
+                channel[i] = pcm[i]
+            }
+            try file.write(from: buffer)
+        }
+        let fromFile = try XCTUnwrap(MessageAudioDecoder.decode(url: url))
+        let fromMemory = try XCTUnwrap(MessageAudioDecoder.decode(pcm16: data, sampleRate: Double(rate)))
+        XCTAssertEqual(Double(fromMemory.count), 16000.0, accuracy: 160.0)
+        XCTAssertEqual(TestResources.rmsDecibels(fromMemory), -9.03, accuracy: 1.0)
+        XCTAssertEqual(fromMemory.count, fromFile.count)
+        let largest = zip(fromMemory, fromFile).map { abs($0 - $1) }.max() ?? 1.0
+        XCTAssertLessThan(largest, 0.001)
+    }
+
+    /// At the tap, before the audio is decoded: the starting route's pack loads (the verdict waited for it before, then
+    /// loaded it: ~110 ms of a cold run on the iPhone Duo, 2026-12-03).
+    func testLoadAheadLoadsTheStartingPackBeforeTheAudio() throws {
+        let store = DictationModelStore(locations: DictationModelStoreTests.embeddedLocations())
+        let routing = SpeechRouting(packs: TestResources.allPacks, downloaded: Set(TestResources.allPacks), candidates: [], systemLanguages: [], siblingRule: false)
+        guard case let .pack(pack, _)? = routing.startingRoute() else {
+            return XCTFail("no starting pack")
+        }
+        let transcriber = MessageTranscriber(store: store, routing: { routing }, prepare: { _, _ in true })
+        XCTAssertTrue(store.loadedPacks.isEmpty)
+        transcriber.loadAhead()
+        // tinylid's queue is serial: this answers after its load; `loadedPacks` waits for the pack queue's.
+        let drained = self.expectation(description: "drained")
+        store.languageIdentifier { _ in
+            drained.fulfill()
+        }
+        self.wait(for: [drained], timeout: 60.0)
+        XCTAssertEqual(store.loadedPacks, [pack])
+    }
+
+    // MARK: - tinylid's host classifier (the GPU)
+
+    /// Probabilities with `top` and `second` placed among 60 classes (any order), the rest spread over the others.
+    private static func verdict(top: Float, second: Float) -> [Float] {
+        var probabilities = [Float](repeating: max(0.0, (1.0 - top - second) / 58.0), count: 60)
+        probabilities[7] = top
+        probabilities[3] = second
+        return probabilities
+    }
+
+    /// Only a clear-cut answer comes from the GPU: its top class at least `sureBar` + 0.02 and leading the second by at
+    /// least 0.04; anything else is classified again on the CPU, so the route never depends on the GPU.
+    func testTheGuardTakesOnlyClearCutVerdicts() {
+        XCTAssertTrue(MessageTranscriber.acceptsHostVerdict(MessageTranscriberTests.verdict(top: 0.62, second: 0.20), sureBar: 0.60))
+        XCTAssertTrue(MessageTranscriber.acceptsHostVerdict(MessageTranscriberTests.verdict(top: 0.90, second: 0.05), sureBar: 0.60))
+        XCTAssertFalse(MessageTranscriber.acceptsHostVerdict(MessageTranscriberTests.verdict(top: 0.61, second: 0.10), sureBar: 0.60))
+        XCTAssertFalse(MessageTranscriber.acceptsHostVerdict(MessageTranscriberTests.verdict(top: 0.62, second: 0.59), sureBar: 0.60))
+        XCTAssertFalse(MessageTranscriber.acceptsHostVerdict(MessageTranscriberTests.verdict(top: 0.40, second: 0.30), sureBar: 0.60))
+    }
+
+    func testAMessagesVerdictComesFromTheHostWhenClearCut() throws {
+        let store = DictationModelStore(locations: DictationModelStoreTests.embeddedLocations())
+        let maker = CountingClassifierMaker(answer: CountingClassifier.answer("ru", share: 0.95))
+        store.languageClassifierMaker = maker.make
+        let run = self.transcribe(TestResources.clip("ru.wav"), store: store, configure: { $0.languageClassifier = .host })
+        guard case let .transcribed(language, _, _)? = run.outcome else {
+            return XCTFail("\(String(describing: run.outcome)) \(run.logs)")
+        }
+        XCTAssertEqual(language, "ru")
+        XCTAssertEqual(maker.made.count, 1)
+        XCTAssertEqual(maker.made.first?.calls, 1)
+        XCTAssertTrue(run.logs.contains(where: { $0.hasPrefix("tinylid: ") && $0.hasSuffix(", gpu") }), "\(run.logs)")
+        XCTAssertTrue(run.logs.contains(where: { $0.contains("route en-ru-uk [ru]") }), "\(run.logs)")
+    }
+
+    func testAHostThatRefusesLeavesTheSameWords() throws {
+        let plain = self.transcribe(TestResources.clip("ru.wav"))
+        let store = DictationModelStore(locations: DictationModelStoreTests.embeddedLocations())
+        let maker = CountingClassifierMaker(answer: { _ in nil })
+        store.languageClassifierMaker = maker.make
+        let refused = self.transcribe(TestResources.clip("ru.wav"), store: store, configure: { $0.languageClassifier = .host })
+        guard case let .transcribed(_, plainText, _)? = plain.outcome, case let .transcribed(_, refusedText, _)? = refused.outcome else {
+            return XCTFail("\(String(describing: plain.outcome)) \(String(describing: refused.outcome))")
+        }
+        XCTAssertEqual(refusedText, plainText)
+        XCTAssertEqual(maker.made.first?.calls, 1)
+        XCTAssertTrue(refused.logs.contains(where: { $0.hasPrefix("tinylid: ") && $0.contains(", cpu (") }), "\(refused.logs)")
+    }
+
+    /// At the tap, with the GPU asked for: the classifier is made with tinylid, while the audio still decodes.
+    func testLoadAheadMakesTheLanguageClassifier() throws {
+        let store = DictationModelStore(locations: DictationModelStoreTests.embeddedLocations())
+        let maker = CountingClassifierMaker(answer: { _ in nil })
+        store.languageClassifierMaker = maker.make
+        var configuration = MessageTranscriber.Configuration()
+        configuration.languageClassifier = .host
+        let routing = SpeechRouting(packs: TestResources.allPacks, downloaded: Set(TestResources.allPacks), candidates: [], systemLanguages: [], siblingRule: false)
+        let transcriber = MessageTranscriber(store: store, routing: { routing }, prepare: { _, _ in true }, configuration: configuration)
+        transcriber.loadAhead()
+        let drained = self.expectation(description: "drained")
+        store.languageIdentifier { _ in
+            drained.fulfill()
+        }
+        self.wait(for: [drained], timeout: 60.0)
+        XCTAssertEqual(maker.made.count, 1)
+    }
+
+    /// The GPU's classifier and the starting pack's encoder are made as `loadAhead` returns, so they build beside the
+    /// models' loads (a shader-cache miss compiles the pipelines for ~250 ms on an A18 Pro).
+    func testLoadAheadStartsTheHostBuildsAtOnce() throws {
+        let store = DictationModelStore(locations: DictationModelStoreTests.embeddedLocations())
+        let classifiers = CountingClassifierMaker(answer: { _ in nil })
+        let encoders = CountingEncoderMaker()
+        store.languageClassifierMaker = classifiers.make
+        store.hostEncoderMaker = encoders.make
+        var configuration = MessageTranscriber.Configuration()
+        configuration.languageClassifier = .host
+        configuration.encoder = .host
+        let routing = SpeechRouting(packs: TestResources.allPacks, downloaded: Set(TestResources.allPacks), candidates: [], systemLanguages: [], siblingRule: false)
+        let transcriber = MessageTranscriber(store: store, routing: { routing }, prepare: { _, _ in true }, configuration: configuration)
+        transcriber.loadAhead()
+        XCTAssertEqual(classifiers.made.count, 1)
+        XCTAssertEqual(encoders.made.count, 1)
+    }
+
+    /// A message's speech flags (the VAD) are made beside tinylid (`Configuration.speechAhead`, the default), not at the
+    /// pass's start: the same words and times either way.
+    func testTheSpeechFlagsMadeBesideTinylidWriteTheSameText() {
+        let clip = TestResources.clip("ru-talk.wav")
+        let ahead = self.transcribe(clip)
+        let after = self.transcribe(clip, configure: { $0.speechAhead = false })
+        guard case let .transcribed(language, text, words)? = ahead.outcome else {
+            return XCTFail("\(String(describing: ahead.outcome)) \(ahead.logs)")
+        }
+        XCTAssertEqual(language, "ru")
+        XCTAssertEqual(after.outcome, .transcribed(language: language, text: text, words: words))
+        XCTAssertTrue(ahead.logs.contains(where: { $0.hasPrefix("speech flags: ") && $0.contains("beside tinylid") }), "\(ahead.logs)")
+        XCTAssertFalse(after.logs.contains(where: { $0.hasPrefix("speech flags: ") }), "\(after.logs)")
+    }
+
+    /// A message's pass begins on the starting pack's encoder (made at the tap) as its audio arrives, so the encoder
+    /// prepares its scratch while tinylid runs; that early pass ends with the transcription, the file's own inside it.
+    func testThePassBeginsOnTheStartingEncoderAsTheAudioArrives() throws {
+        let store = DictationModelStore(locations: DictationModelStoreTests.embeddedLocations())
+        let encoders = CountingEncoderMaker()
+        store.hostEncoderMaker = encoders.make
+        var configuration = MessageTranscriber.Configuration()
+        configuration.encoder = .host
+        configuration.beam = 4
+        let routing = SpeechRouting(packs: TestResources.allPacks, downloaded: Set(TestResources.allPacks), candidates: [], systemLanguages: [], siblingRule: false)
+        let transcriber = MessageTranscriber(store: store, routing: { routing }, prepare: { _, _ in true }, configuration: configuration)
+        transcriber.loadAhead()
+        let encoder = try XCTUnwrap(encoders.made.first)
+        let done = self.expectation(description: "done")
+        var outcome: MessageTranscriber.Outcome?
+        transcriber.transcribe(TestResources.clip("ru.wav"), callbackQueue: DispatchQueue(label: "test"), downloadProgress: { _ in }, update: { _ in }, completion: {
+            outcome = $0
+            done.fulfill()
+        })
+        self.wait(for: [done], timeout: 60.0)
+        guard case .transcribed? = outcome else {
+            return XCTFail("\(String(describing: outcome))")
+        }
+        XCTAssertEqual(encoders.made.count, 1, "the encoder made at the tap")
+        XCTAssertEqual(encoder.passes, 2, "the early pass and the file's")
+        XCTAssertEqual(encoder.ends, 2, "both ended")
+    }
+
+    func testDecoderFailsOnPCMThatIsEmpty() {
+        XCTAssertNil(MessageAudioDecoder.decode(pcm16: Data(), sampleRate: 48000.0))
+    }
+
     func testDecoderFailsOnAFileThatIsNotAudio() throws {
         let url = MessageTranscriberTests.temporaryURL("text.m4a")
         defer { try? FileManager.default.removeItem(at: url) }
@@ -153,6 +358,60 @@ final class MessageTranscriberTests: XCTestCase {
         XCTAssertEqual(words.count, text.split(separator: " ").count)
         XCTAssertEqual(words.map(\.start), words.map(\.start).sorted())
         XCTAssertNotNil(TranscriptionWordTimings(words: words).ranges(in: text))
+    }
+
+    /// Two messages on one pack: one encoder, made for the loaded file at the first pass, serves both; each pass logs
+    /// its line.
+    func testAFilePassUsesThePacksEncoder() throws {
+        let maker = CountingEncoderMaker()
+        let store = DictationModelStore(locations: DictationModelStoreTests.embeddedLocations())
+        store.hostEncoderMaker = maker.make
+        var plain: MessageTranscriber.Outcome?
+        for i in 0 ..< 2 {
+            let run = self.transcribe(TestResources.clip("ru.wav"), store: store, configure: { $0.encoder = .host })
+            guard case .transcribed? = run.outcome else {
+                return XCTFail("\(String(describing: run.outcome)) \(run.logs)")
+            }
+            XCTAssertTrue(run.logs.contains(where: { $0.hasPrefix("counting encoder:") }), "\(i): \(run.logs)")
+            plain = run.outcome
+        }
+        XCTAssertEqual(maker.made.count, 1)
+        // each file's pass, and the second transcription's early one (the encoder was made by then: it begins as the
+        // audio arrives), every one ended
+        XCTAssertEqual(maker.made.first?.passes, 3)
+        XCTAssertEqual(maker.made.first?.ends, 3)
+        XCTAssertGreaterThan(maker.made.first?.calls ?? 0, 0)
+        // an encoder that declines every call leaves the words as tinyasr's own
+        XCTAssertEqual(self.transcribe(TestResources.clip("ru.wav"), store: store).outcome, plain)
+        XCTAssertEqual(maker.made.first?.passes, 3, "not asked for without the host encoder")
+    }
+
+    /// Asked for an encoder with no maker: the words as today, and the pass says why it ran on tinyasr's own.
+    func testWithoutAMakerTheWordsAreAsToday() {
+        let asked = self.transcribe(TestResources.clip("en.wav"), configure: { $0.encoder = .host })
+        let plain = self.transcribe(TestResources.clip("en.wav"))
+        XCTAssertNotNil(asked.outcome)
+        XCTAssertEqual(asked.outcome, plain.outcome)
+        XCTAssertTrue(asked.logs.contains("file pass: tinyasr's encoder (no host encoder for en-ru-uk)"), "\(asked.logs)")
+    }
+
+    /// Every pass says which encoder it ran on (the design's logging): tinyasr's own, with the app's reason.
+    func testAPassOnTinyASRsOwnEncoderSaysWhy() {
+        let run = self.transcribe(TestResources.clip("ru.wav"), configure: { $0.encoder = .own(reason: "the killswitch") })
+        guard case .transcribed? = run.outcome else {
+            return XCTFail("\(String(describing: run.outcome)) \(run.logs)")
+        }
+        XCTAssertTrue(run.logs.contains("file pass: tinyasr's encoder (the killswitch)"), "\(run.logs)")
+    }
+
+    /// A message cancelled mid-pass still logs its encoder's line (the pass ends as the file goes).
+    func testACancelledPassLogsItsEncoderLine() {
+        let maker = CountingEncoderMaker()
+        let store = DictationModelStore(locations: DictationModelStoreTests.embeddedLocations())
+        store.hostEncoderMaker = maker.make
+        let run = self.transcribe(TestResources.clip("ru-talk.wav"), store: store, cancelAfterFirstUpdate: true, configure: { $0.encoder = .host; $0.updateInterval = 0 })
+        XCTAssertEqual(run.outcome, .cancelled)
+        XCTAssertTrue(run.logs.contains(where: { $0.hasPrefix("counting encoder:") }), "\(run.logs)")
     }
 
     func testEnglishIsTranscribedLocally() {

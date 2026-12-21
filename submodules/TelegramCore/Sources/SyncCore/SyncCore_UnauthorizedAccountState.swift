@@ -181,7 +181,9 @@ public indirect enum UnauthorizedAccountStateContents: PostboxCoding, Equatable 
     case passwordEntry(hint: String, number: String?, code: AuthorizationCode?, suggestReset: Bool, syncContacts: Bool)
     case passwordRecovery(hint: String, number: String?, code: AuthorizationCode?, emailPattern: String, syncContacts: Bool)
     case awaitingAccountReset(protectedUntil: Int32, number: String?, syncContacts: Bool)
-    case signUp(number: String, codeHash: String, firstName: String, lastName: String, termsOfService: UnauthorizedAccountTermsOfService?, syncContacts: Bool)
+    /// `simCheckRequired`: the server's `sim_check_required` (SIM binding, India): the app asks for the SIM check once the
+    /// account exists.
+    case signUp(number: String, codeHash: String, firstName: String, lastName: String, termsOfService: UnauthorizedAccountTermsOfService?, syncContacts: Bool, simCheckRequired: Bool)
     case payment(number: String, codeHash: String, storeProduct: String, premiumDays: Int32, supportEmailAddress: String, supportEmailSubject: String, syncContacts: Bool)
     
     public init(decoder: PostboxDecoder) {
@@ -215,7 +217,7 @@ public indirect enum UnauthorizedAccountStateContents: PostboxCoding, Equatable 
             case UnauthorizedAccountStateContentsValue.awaitingAccountReset.rawValue:
                 self = .awaitingAccountReset(protectedUntil: decoder.decodeInt32ForKey("protectedUntil", orElse: 0), number: decoder.decodeOptionalStringForKey("number"), syncContacts: decoder.decodeInt32ForKey("syncContacts", orElse: 1) != 0)
             case UnauthorizedAccountStateContentsValue.signUp.rawValue:
-                self = .signUp(number: decoder.decodeStringForKey("n", orElse: ""), codeHash: decoder.decodeStringForKey("h", orElse: ""), firstName: decoder.decodeStringForKey("f", orElse: ""), lastName: decoder.decodeStringForKey("l", orElse: ""), termsOfService: decoder.decodeObjectForKey("tos", decoder: { UnauthorizedAccountTermsOfService(decoder: $0) }) as? UnauthorizedAccountTermsOfService, syncContacts: decoder.decodeInt32ForKey("syncContacts", orElse: 1) != 0)
+                self = .signUp(number: decoder.decodeStringForKey("n", orElse: ""), codeHash: decoder.decodeStringForKey("h", orElse: ""), firstName: decoder.decodeStringForKey("f", orElse: ""), lastName: decoder.decodeStringForKey("l", orElse: ""), termsOfService: decoder.decodeObjectForKey("tos", decoder: { UnauthorizedAccountTermsOfService(decoder: $0) }) as? UnauthorizedAccountTermsOfService, syncContacts: decoder.decodeInt32ForKey("syncContacts", orElse: 1) != 0, simCheckRequired: decoder.decodeInt32ForKey("simCheck", orElse: 0) != 0)
             case UnauthorizedAccountStateContentsValue.payment.rawValue:
                 self = .payment(number: decoder.decodeStringForKey("n", orElse: ""), codeHash: decoder.decodeStringForKey("h", orElse: ""), storeProduct: decoder.decodeStringForKey("storeProduct", orElse: ""), premiumDays: decoder.decodeInt32ForKey("premiumDays", orElse: 7), supportEmailAddress: decoder.decodeStringForKey("supportEmailAddress", orElse: ""), supportEmailSubject: decoder.decodeStringForKey("supportEmailSubject", orElse: ""), syncContacts: decoder.decodeInt32ForKey("syncContacts", orElse: 1) != 0)
             default:
@@ -295,7 +297,7 @@ public indirect enum UnauthorizedAccountStateContents: PostboxCoding, Equatable 
                     encoder.encodeNil(forKey: "number")
                 }
                 encoder.encodeInt32(syncContacts ? 1 : 0, forKey: "syncContacts")
-            case let .signUp(number, codeHash, firstName, lastName, termsOfService, syncContacts):
+            case let .signUp(number, codeHash, firstName, lastName, termsOfService, syncContacts, simCheckRequired):
                 encoder.encodeInt32(UnauthorizedAccountStateContentsValue.signUp.rawValue, forKey: "v")
                 encoder.encodeString(number, forKey: "n")
                 encoder.encodeString(codeHash, forKey: "h")
@@ -307,6 +309,10 @@ public indirect enum UnauthorizedAccountStateContents: PostboxCoding, Equatable 
                     encoder.encodeNil(forKey: "tos")
                 }
                 encoder.encodeInt32(syncContacts ? 1 : 0, forKey: "syncContacts")
+                // Only when set: an older build reads the state as it did.
+                if simCheckRequired {
+                    encoder.encodeInt32(1, forKey: "simCheck")
+                }
             case let .payment(number, codeHash, storeProduct, premiumDays, supportEmailAddress, supportEmailSubject, syncContacts):
                 encoder.encodeInt32(UnauthorizedAccountStateContentsValue.payment.rawValue, forKey: "v")
                 encoder.encodeString(number, forKey: "n")
@@ -381,8 +387,8 @@ public indirect enum UnauthorizedAccountStateContents: PostboxCoding, Equatable 
                 } else {
                     return false
                 }
-            case let .signUp(number, codeHash, firstName, lastName, termsOfService, syncContacts):
-                if case .signUp(number, codeHash, firstName, lastName, termsOfService, syncContacts) = rhs {
+            case let .signUp(number, codeHash, firstName, lastName, termsOfService, syncContacts, simCheckRequired):
+                if case .signUp(number, codeHash, firstName, lastName, termsOfService, syncContacts, simCheckRequired) = rhs {
                     return true
                 } else {
                     return false

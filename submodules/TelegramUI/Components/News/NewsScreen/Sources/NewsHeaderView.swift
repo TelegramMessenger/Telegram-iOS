@@ -30,7 +30,7 @@ private final class NewsHeaderRowContentView: UIView {
 /// - the mockup's static header gradient;
 /// - page overlays, a page's content drawn above the edges (Added's New posts pill);
 /// - the tab-switch shutter, over the edges too: they only blend towards its colour, so it looks the same there;
-/// - the top row (the tabs island and the Compact / Expanded switch), which never moves.
+/// - the top row (the settings key, the tabs island and the Compact / Expanded switch), which never moves.
 ///
 /// The view covers the screen and takes only its children's touches. In a navigation transition the top row is the
 /// bar: it is lifted above both screens, its switch's capsule drawn by the transition's glass and its island taking
@@ -47,6 +47,8 @@ final class NewsHeaderView: UIView, NavigationBarComponentTransitionSource {
         /// iPhone Duo: where the Compact / Expanded switch goes in the side strip (`sideColumnRegion`, above the
         /// vertical tab bar), as Chats' buttons do; nil lays it out in the top row.
         let sideColumn: SideColumnRegion?
+        /// The settings key at the row's leading end (the News Settings sheet, layer 237).
+        let showsSettings: Bool
     }
 
     /// The mockup's header gradient (FeedScreen.swift:260-269): list background 0.92 → 0.6 at 55 % → clear, from the
@@ -59,7 +61,7 @@ final class NewsHeaderView: UIView, NavigationBarComponentTransitionSource {
     ]
     /// The system soft scroll edge the mockup's gradient lies over: blur plus whitening, absent at rest and shown
     /// once content scrolls under the header (`newsHeaderSoftEdgeAlpha`). With the static gradient over it, these
-    /// stops give the combined whitening measured on K1 with content scrolled under the mockup's header (the
+    /// stops give the combined whitening measured on Simulator A with content scrolled under the mockup's header (the
     /// darkest content pixel at each height over 12 scroll positions: y 48: 246, 72: 238, 96: 196, 108: 154,
     /// 120: 105, 132: 45, 144: 8), less what the blur adds. Measured over the mockup's 150 pt edge; the edge now ends at
     /// the folded header's bottom, so the stops spread over that height.
@@ -119,6 +121,8 @@ final class NewsHeaderView: UIView, NavigationBarComponentTransitionSource {
     var reloadFeed: (() -> Void)?
     var markAllAsRead: (() -> Void)?
     var selectSegment: ((Int) -> Void)?
+    /// The settings key was tapped: the News Settings sheet.
+    var openSettings: (() -> Void)?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -246,8 +250,12 @@ final class NewsHeaderView: UIView, NavigationBarComponentTransitionSource {
         let buttonsSize = self.updateButtons(params: params, transition: transition)
         self.updateSideColumn(params: params, transition: transition)
         // What the island keeps clear of at the row's end: the switch, or the band's edge once it is in the column (the
-        // switch takes the "…" button's cell, so the geometry kept its terms).
-        let moreButtonMinX = newsHeaderRowTrailingObstacleX(width: width, safeRightInset: layout.safeInsets.right, trailingButtonsInset: layout.navigationBarTrailingButtonsInset, moreButtonInSideColumn: params.sideColumn != nil)
+        // switch takes the "…" button's cell, so the geometry kept its terms). Neither button overflows, so a column too
+        // short for both leaves both in the row (`navigationBarButtonPlacement`).
+        let buttonsInSideColumn = params.sideColumn.flatMap { region in
+            sideColumnItemsLayout(regionLength: region.frame.height, hasBack: false, priorities: params.showsSettings ? [nil, nil] : [nil])
+        } != nil
+        let moreButtonMinX = newsHeaderRowTrailingObstacleX(width: width, safeRightInset: layout.safeInsets.right, trailingButtonsInset: layout.navigationBarTrailingButtonsInset, moreButtonInSideColumn: buttonsInSideColumn)
 
         let geometry = newsHeaderGeometry(
             width: width,
@@ -328,12 +336,23 @@ final class NewsHeaderView: UIView, NavigationBarComponentTransitionSource {
         return geometry
     }
 
-    /// The top row's button, the Compact / Expanded switch (in place of the "…" menu, which the tab bar item's long
-    /// press keeps), laid out by the chat list's header component as the "…" button was: where it sits, its glass,
-    /// iPhone Duo's side column. The bar owns its taps and highlight; a tap switches the feed's mode at once.
+    /// The top row's buttons, laid out by the chat list's header component (where they sit, their glass, iPhone Duo's
+    /// side column), which owns their taps and highlight: the Compact / Expanded switch at the trailing end (in place of
+    /// the "…" menu, which the tab bar item's long press keeps), where a tap switches the feed's mode at once, and the
+    /// settings key at the leading end, a circle of the switch's size so the centred island keeps clear of both
+    /// (`newsHeaderGeometry`). On iPhone Duo both go into the side column, the key first.
     private func updateButtons(params: Params, transition: ComponentTransition) -> CGSize {
         let layout = params.layout
         let displayMode = self.displayMode
+        let settingsButton: NavigationBarComponent.Button? = params.showsSettings ? NavigationBarComponent.Button(
+            id: "settings",
+            content: .icon(imageName: "Camera/Settings"),
+            overflow: NavigationBarComponent.OverflowInfo(title: params.strings.News_Settings_Title, iconName: nil, priority: nil),
+            action: { [weak self] _ in
+                self?.openSettings?()
+            },
+            accessibilityLabel: params.strings.News_Settings_Title
+        ) : nil
         return self.buttons.update(
             transition: transition,
             component: AnyComponent(ChatListHeaderComponent(
@@ -344,7 +363,7 @@ final class NewsHeaderView: UIView, NavigationBarComponentTransitionSource {
                     title: "",
                     titleComponent: nil,
                     chatListTitle: nil,
-                    leftButton: nil,
+                    leftButton: settingsButton,
                     rightButtons: [
                         NavigationBarComponent.Button(
                             id: "displayMode",

@@ -81,13 +81,22 @@ final class SettingsModelTests: XCTestCase {
         XCTAssertEqual(self.rows(f, in: .advanced), [.notifications(warning: true), .privacy, .dataAndStorage, .appearance, .powerSaving(isOn: true), .language])
     }
 
+    func testGiftMarketRowOnlyWithStarsState() {
+        var f = self.facts()
+        f.starsValue = 0
+        XCTAssertTrue(self.rows(f, in: .payment).contains(.giftMarket))
+        // Shown with "Send a Gift": not without a stars state.
+        f.starsValue = nil
+        XCTAssertFalse(self.rows(f, in: .payment).contains(.giftMarket))
+    }
+
     func testPaymentRowsFollowPremiumDisabledAndBalances() {
         var f = self.facts()
         // Premium enabled, no stars or TON state: Premium and Business.
         XCTAssertEqual(self.rows(f, in: .payment), [.premium, .business])
         f.starsValue = 0
         f.starsIsPositive = false
-        XCTAssertEqual(self.rows(f, in: .payment), [.premium, .stars(showsBalance: false), .business, .sendGift])
+        XCTAssertEqual(self.rows(f, in: .payment), [.premium, .stars(showsBalance: false), .business, .giftMarket, .sendGift])
         // Premium disabled: only what a balance or the account's own Premium keeps.
         f.premiumDisabled = true
         XCTAssertTrue(self.rows(f, in: .payment).isEmpty)
@@ -95,7 +104,7 @@ final class SettingsModelTests: XCTestCase {
         f.starsValue = 5
         f.starsIsPositive = true
         f.tonValue = 1
-        XCTAssertEqual(self.rows(f, in: .payment), [.premium, .stars(showsBalance: true), .ton, .business, .sendGift])
+        XCTAssertEqual(self.rows(f, in: .payment), [.premium, .stars(showsBalance: true), .ton, .business, .giftMarket, .sendGift])
         f.tonValue = 0
         XCTAssertFalse(self.rows(f, in: .payment).contains(.ton))
     }

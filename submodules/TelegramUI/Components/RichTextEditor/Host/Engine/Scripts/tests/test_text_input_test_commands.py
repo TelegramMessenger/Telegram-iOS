@@ -39,7 +39,7 @@ INLINE_PREDICTION_BATCHES = (
     / "Fixtures"
     / "text-input-inline-prediction-batches-ios26.5-v1.json"
 )
-PINNED_UDID = "FA6F7462-AA97-42FE-9E57-8DA0593CE756"
+PINNED_UDID = "00000000-0000-4000-8000-000000000011"
 
 
 class TextInputTestCommandTests(unittest.TestCase):
@@ -826,7 +826,7 @@ class TextInputTestCommandTests(unittest.TestCase):
             "done\n"
             "mkdir -p \"$output/tree/Library/Keyboard\"\n"
             "print -r -- '{\"schema\":1,\"identity\":{\"schema\":1,"
-            "\"udid\":\"FA6F7462-AA97-42FE-9E57-8DA0593CE756\","
+            "\"udid\":\"00000000-0000-4000-8000-000000000011\","
             "\"runtime\":{\"osVersion\":\"26.5\",\"osBuild\":\"23F73\"},"
             "\"locale\":\"en_US\",\"inputModes\":["
             "\"en_US@sw=QWERTY;hw=Automatic\"],\"manifestFormat\":1},"

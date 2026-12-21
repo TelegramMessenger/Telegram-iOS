@@ -119,7 +119,6 @@ static const CGFloat outerCircleMinScale = innerCircleRadius / outerCircleRadius
     bool _processCurrentTouch;
     // Bumped by -cancelInteraction, so that the lock a cancelled touch commits later does not land after it.
     NSInteger _interactionId;
-    CFAbsoluteTime _lastTouchTime;
     bool _acceptTouchDownAsTouchUp;
     
     UIImageView *_innerCircleView;
@@ -145,6 +144,7 @@ static const CGFloat outerCircleMinScale = innerCircleRadius / outerCircleRadius
     CFAbsoluteTime _animationStartTime;
     
     CADisplayLink *_displayLink;
+    bool _displayLinkRunning;
     CGFloat _currentLevel;
     CGFloat _inputLevel;
     bool _animatedIn;
@@ -232,6 +232,27 @@ static const CGFloat outerCircleMinScale = innerCircleRadius / outerCircleRadius
 - (void)dealloc {
     _displayLink.paused = true;
     [_displayLink removeFromRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
+}
+
+- (void)setVisualsSuppressed:(bool)visualsSuppressed {
+    _visualsSuppressed = visualsSuppressed;
+    if (_animatedIn) {
+        [self runDisplayLink:!visualsSuppressed];
+    }
+}
+
+// Runs or pauses the display link, keeping what it was asked (a test process makes no display link).
+- (void)runDisplayLink:(bool)running {
+    _displayLinkRunning = running;
+    if (running) {
+        [self displayLink].paused = false;
+    } else {
+        _displayLink.paused = true;
+    }
+}
+
+- (bool)isDisplayLinkRunning {
+    return _displayLinkRunning;
 }
 
 - (CADisplayLink *)displayLink {
@@ -613,7 +634,8 @@ static const CGFloat outerCircleMinScale = innerCircleRadius / outerCircleRadius
             _lockPanelWrapperView.alpha = 1.0f;
         }];
     }
-    [self displayLink].paused = false;
+    // (Another screen drawing the recording: these views are not on screen, and the link only moves them.)
+    [self runDisplayLink:!_visualsSuppressed];
     
     if (_locked) {
         _skipCancelUpdate = true;
@@ -631,7 +653,7 @@ static const CGFloat outerCircleMinScale = innerCircleRadius / outerCircleRadius
 - (void)animateOut:(BOOL)toSmallSize {
     _locked = false;
     _animatedIn = false;
-    _displayLink.paused = true;
+    [self runDisplayLink:false];
     _currentLevel = 0.0f;
     _currentTranslation = 0.0f;
     _targetTranslation = 0.0f;
@@ -833,7 +855,8 @@ static const CGFloat outerCircleMinScale = innerCircleRadius / outerCircleRadius
         {
             _lastVelocity = CGPointZero;
             
-            if (ABS(CFAbsoluteTimeGetCurrent() - _lastTouchTime) < 0.4)
+            id<TGModernConversationInputMicButtonDelegate> delegate = _delegate;
+            if ([delegate respondsToSelector:@selector(micButtonInteractionShouldBegin)] && ![delegate micButtonInteractionShouldBegin])
             {
                 _processCurrentTouch = false;
                 return false;
@@ -841,10 +864,8 @@ static const CGFloat outerCircleMinScale = innerCircleRadius / outerCircleRadius
             else
             {
                 _processCurrentTouch = true;
-                _lastTouchTime = CFAbsoluteTimeGetCurrent();
                 _dragDirection = 0;
                 
-                id<TGModernConversationInputMicButtonDelegate> delegate = _delegate;
                 if ([delegate respondsToSelector:@selector(micButtonInteractionBegan)])
                     [delegate micButtonInteractionBegan];
                 

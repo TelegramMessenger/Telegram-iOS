@@ -51,7 +51,7 @@ extension RichTextEngineEditorView {
         // The splice moves the selection twice — the replacement itself, then the caret park — and
         // the selection funnel clears the structural selection on any move it was not told about.
         // The selection is the edit's SUBJECT, not a casualty of it: alignment and the header toggle
-        // act on it and leave it for the next pick (K3, 2026-09-11: choosing an alignment dropped
+        // act on it and leave it for the next pick (Simulator C, 2026-09-11: choosing an alignment dropped
         // the column selection). A structural action clears it itself afterwards, as legacy does.
         let wasParking = isParkingCaretForStructuralSelection
         isParkingCaretForStructuralSelection = true

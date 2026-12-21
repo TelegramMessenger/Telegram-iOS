@@ -21,7 +21,7 @@ import ChatInputTextNode
 /// Controls: the same fragment pasted mid-word into a plain paragraph splices inline
 /// (`"FirFirstst paragraph."`), and a plain-text paste into the quote stays inside it.
 ///
-/// **How it was seen.** K1, 2026-09-23, eighth roam: `copy:` / `paste:` sent to the engine text view
+/// **How it was seen.** Simulator A, 2026-09-23, eighth roam: `copy:` / `paste:` sent to the engine text view
 /// through lldb, the model read from the harness readout. Seen 3× for the empty quote paragraph, 2×
 /// mid-quote (twice in one document: two pastes gave five blocks), 1× in a code block.
 ///

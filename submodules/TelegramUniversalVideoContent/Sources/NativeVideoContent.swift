@@ -26,6 +26,15 @@ public enum NativeVideoContentId: Hashable {
     case profileVideo(Int64, String?)
 }
 
+/// A content that draws its video itself: the player decodes into `frameOutput` (its node then shows nothing), and
+/// `view`, laid over the content node's bounds, draws the frames (the dual round video message's layers). The content
+/// node shows no thumbnail of its own: the view shows its preview.
+public protocol NativeVideoContentCustomPresentation: AnyObject {
+    var frameOutput: MediaPlayerFrameOutput { get }
+    var view: UIView { get }
+    func updateLayout(size: CGSize)
+}
+
 public final class NativeVideoContent: UniversalVideoContent {
     public let id: AnyHashable
     public let nativeId: NativeVideoContentId
@@ -55,6 +64,7 @@ public final class NativeVideoContent: UniversalVideoContent {
     let isAudioVideoMessage: Bool
     let captureProtected: Bool
     let hintDimensions: CGSize?
+    let customPresentation: (() -> NativeVideoContentCustomPresentation)?
     let storeAfterDownload: (() -> Void)?
     let displayImage: Bool
     let hasSentFramesToDisplay: (() -> Void)?
@@ -80,7 +90,7 @@ public final class NativeVideoContent: UniversalVideoContent {
         return false
     }
     
-    public init(id: NativeVideoContentId, userLocation: MediaResourceUserLocation, fileReference: FileMediaReference, previewSourceFileReference: FileMediaReference? = nil, limitedFileRange: Range<Int64>? = nil, imageReference: ImageMediaReference? = nil, streamVideo: MediaPlayerStreaming = .none, loopVideo: Bool = false, enableSound: Bool = true, soundMuted: Bool = false, beginWithAmbientSound: Bool = false, mixWithOthers: Bool = false, baseRate: Double = 1.0, fetchAutomatically: Bool = true, onlyFullSizeThumbnail: Bool = false, useLargeThumbnail: Bool = false, autoFetchFullSizeThumbnail: Bool = false, startTimestamp: Double? = nil, endTimestamp: Double? = nil, continuePlayingWithoutSoundOnLostAudioSession: Bool = false, placeholderColor: UIColor = .white, tempFilePath: String? = nil, isAudioVideoMessage: Bool = false, captureProtected: Bool = false, hintDimensions: CGSize? = nil, storeAfterDownload: (() -> Void)?, displayImage: Bool = true, hasSentFramesToDisplay: (() -> Void)? = nil) {
+    public init(id: NativeVideoContentId, userLocation: MediaResourceUserLocation, fileReference: FileMediaReference, previewSourceFileReference: FileMediaReference? = nil, limitedFileRange: Range<Int64>? = nil, imageReference: ImageMediaReference? = nil, streamVideo: MediaPlayerStreaming = .none, loopVideo: Bool = false, enableSound: Bool = true, soundMuted: Bool = false, beginWithAmbientSound: Bool = false, mixWithOthers: Bool = false, baseRate: Double = 1.0, fetchAutomatically: Bool = true, onlyFullSizeThumbnail: Bool = false, useLargeThumbnail: Bool = false, autoFetchFullSizeThumbnail: Bool = false, startTimestamp: Double? = nil, endTimestamp: Double? = nil, continuePlayingWithoutSoundOnLostAudioSession: Bool = false, placeholderColor: UIColor = .white, tempFilePath: String? = nil, isAudioVideoMessage: Bool = false, captureProtected: Bool = false, hintDimensions: CGSize? = nil, customPresentation: (() -> NativeVideoContentCustomPresentation)? = nil, storeAfterDownload: (() -> Void)?, displayImage: Bool = true, hasSentFramesToDisplay: (() -> Void)? = nil) {
         self.id = id
         self.nativeId = id
         self.userLocation = userLocation
@@ -121,13 +131,14 @@ public final class NativeVideoContent: UniversalVideoContent {
         self.captureProtected = captureProtected
         self.isAudioVideoMessage = isAudioVideoMessage
         self.hintDimensions = hintDimensions
+        self.customPresentation = customPresentation
         self.storeAfterDownload = storeAfterDownload
         self.displayImage = displayImage
         self.hasSentFramesToDisplay = hasSentFramesToDisplay
     }
     
     public func makeContentNode(context: AccountContext, postbox: Postbox, audioSession: ManagedAudioSession) -> UniversalVideoContentNode & ASDisplayNode {
-        return NativeVideoContentNode(context: context, postbox: postbox, audioSessionManager: audioSession, userLocation: self.userLocation, fileReference: self.fileReference, previewSourceFileReference: self.previewSourceFileReference, limitedFileRange: self.limitedFileRange, imageReference: self.imageReference, streamVideo: self.streamVideo, loopVideo: self.loopVideo, enableSound: self.enableSound, soundMuted: self.soundMuted, beginWithAmbientSound: self.beginWithAmbientSound, mixWithOthers: self.mixWithOthers, baseRate: self.baseRate, fetchAutomatically: self.fetchAutomatically, onlyFullSizeThumbnail: self.onlyFullSizeThumbnail, useLargeThumbnail: self.useLargeThumbnail, autoFetchFullSizeThumbnail: self.autoFetchFullSizeThumbnail, startTimestamp: self.startTimestamp, endTimestamp: self.endTimestamp, continuePlayingWithoutSoundOnLostAudioSession: self.continuePlayingWithoutSoundOnLostAudioSession, placeholderColor: self.placeholderColor, tempFilePath: self.tempFilePath, isAudioVideoMessage: self.isAudioVideoMessage, captureProtected: self.captureProtected, hintDimensions: self.hintDimensions, storeAfterDownload: self.storeAfterDownload, displayImage: self.displayImage, hasSentFramesToDisplay: self.hasSentFramesToDisplay)
+        return NativeVideoContentNode(context: context, postbox: postbox, audioSessionManager: audioSession, userLocation: self.userLocation, fileReference: self.fileReference, previewSourceFileReference: self.previewSourceFileReference, limitedFileRange: self.limitedFileRange, imageReference: self.imageReference, streamVideo: self.streamVideo, loopVideo: self.loopVideo, enableSound: self.enableSound, soundMuted: self.soundMuted, beginWithAmbientSound: self.beginWithAmbientSound, mixWithOthers: self.mixWithOthers, baseRate: self.baseRate, fetchAutomatically: self.fetchAutomatically, onlyFullSizeThumbnail: self.onlyFullSizeThumbnail, useLargeThumbnail: self.useLargeThumbnail, autoFetchFullSizeThumbnail: self.autoFetchFullSizeThumbnail, startTimestamp: self.startTimestamp, endTimestamp: self.endTimestamp, continuePlayingWithoutSoundOnLostAudioSession: self.continuePlayingWithoutSoundOnLostAudioSession, placeholderColor: self.placeholderColor, tempFilePath: self.tempFilePath, isAudioVideoMessage: self.isAudioVideoMessage, captureProtected: self.captureProtected, hintDimensions: self.hintDimensions, customPresentation: self.customPresentation?(), storeAfterDownload: self.storeAfterDownload, displayImage: self.displayImage, hasSentFramesToDisplay: self.hasSentFramesToDisplay)
     }
     
     public func isEqual(to other: UniversalVideoContent) -> Bool {
@@ -141,137 +152,6 @@ public final class NativeVideoContent: UniversalVideoContent {
             }
         }
         return false
-    }
-}
-
-private enum PlayerImpl {
-    case legacy(MediaPlayer)
-    case chunked(ChunkMediaPlayerV2)
-    
-    var actionAtEnd: MediaPlayerActionAtEnd {
-        get {
-            switch self {
-            case let .legacy(player):
-                return player.actionAtEnd
-            case let .chunked(player):
-                return player.actionAtEnd
-            }
-        } set(value) {
-            switch self {
-            case let .legacy(player):
-                player.actionAtEnd = value
-            case let .chunked(player):
-                player.actionAtEnd = value
-            }
-        }
-    }
-    
-    var status: Signal<MediaPlayerStatus, NoError> {
-        switch self {
-        case let .legacy(player):
-            return player.status
-        case let .chunked(player):
-            return player.status
-        }
-    }
-    
-    func play() {
-        switch self {
-        case let .legacy(player):
-            player.play()
-        case let .chunked(player):
-            player.play()
-        }
-    }
-    
-    func pause() {
-        switch self {
-        case let .legacy(player):
-            player.pause()
-        case let .chunked(player):
-            player.pause()
-        }
-    }
-    
-    func togglePlayPause(faded: Bool = false) {
-        switch self {
-        case let .legacy(player):
-            player.togglePlayPause(faded: faded)
-        case let .chunked(player):
-            player.togglePlayPause(faded: faded)
-        }
-    }
-    
-    func playOnceWithSound(playAndRecord: Bool, seek: MediaPlayerSeek = .start) {
-        switch self {
-        case let .legacy(player):
-            player.playOnceWithSound(playAndRecord: playAndRecord, seek: seek)
-        case let .chunked(player):
-            player.playOnceWithSound(playAndRecord: playAndRecord, seek: seek)
-        }
-    }
-    
-    func continueWithOverridingAmbientMode(isAmbient: Bool) {
-        switch self {
-        case let .legacy(player):
-            player.continueWithOverridingAmbientMode(isAmbient: isAmbient)
-        case let .chunked(player):
-            player.continueWithOverridingAmbientMode(isAmbient: isAmbient)
-        }
-    }
-    
-    func continuePlayingWithoutSound(seek: MediaPlayerSeek = .start) {
-        switch self {
-        case let .legacy(player):
-            player.continuePlayingWithoutSound(seek: seek)
-        case let .chunked(player):
-            player.continuePlayingWithoutSound(seek: seek)
-        }
-    }
-    
-    func seek(timestamp: Double, play: Bool? = nil) {
-        switch self {
-        case let .legacy(player):
-            player.seek(timestamp: timestamp, play: play)
-        case let .chunked(player):
-            player.seek(timestamp: timestamp, play: play)
-        }
-    }
-    
-    func setForceAudioToSpeaker(_ value: Bool) {
-        switch self {
-        case let .legacy(player):
-            player.setForceAudioToSpeaker(value)
-        case let .chunked(player):
-            player.setForceAudioToSpeaker(value)
-        }
-    }
-    
-    func setSoundMuted(soundMuted: Bool) {
-        switch self {
-        case let .legacy(player):
-            player.setSoundMuted(soundMuted: soundMuted)
-        case let .chunked(player):
-            player.setSoundMuted(soundMuted: soundMuted)
-        }
-    }
-    
-    func setBaseRate(_ baseRate: Double) {
-        switch self {
-        case let .legacy(player):
-            player.setBaseRate(baseRate)
-        case let .chunked(player):
-            player.setBaseRate(baseRate)
-        }
-    }
-    
-    func setContinuePlayingWithoutSoundOnLostAudioSession(_ value: Bool) {
-        switch self {
-        case let .legacy(player):
-            player.setContinuePlayingWithoutSoundOnLostAudioSession(value)
-        case let .chunked(player):
-            player.setContinuePlayingWithoutSoundOnLostAudioSession(value)
-        }
     }
 }
 
@@ -304,8 +184,10 @@ private final class NativeVideoContentNode: ASDisplayNode, UniversalVideoContent
     private let captureProtected: Bool
     private let continuePlayingWithoutSoundOnLostAudioSession: Bool
     private let displayImage: Bool
+    private let customPresentation: NativeVideoContentCustomPresentation?
+    private let customPresentationNode: ASDisplayNode?
     
-    private var player: PlayerImpl?
+    private var player: ChunkMediaPlayerV2?
     private var thumbnailPlayer: MediaPlayer?
     private let imageNode: TransformImageNode
     private let playerNode: MediaPlayerNode
@@ -369,7 +251,7 @@ private final class NativeVideoContentNode: ASDisplayNode, UniversalVideoContent
     
     private let hasSentFramesToDisplay: (() -> Void)?
     
-    init(context: AccountContext, postbox: Postbox, audioSessionManager: ManagedAudioSession, userLocation: MediaResourceUserLocation, fileReference: FileMediaReference, previewSourceFileReference: FileMediaReference?, limitedFileRange: Range<Int64>?, imageReference: ImageMediaReference?, streamVideo: MediaPlayerStreaming, loopVideo: Bool, enableSound: Bool, soundMuted: Bool, beginWithAmbientSound: Bool, mixWithOthers: Bool, baseRate: Double, fetchAutomatically: Bool, onlyFullSizeThumbnail: Bool, useLargeThumbnail: Bool, autoFetchFullSizeThumbnail: Bool, startTimestamp: Double?, endTimestamp: Double?, continuePlayingWithoutSoundOnLostAudioSession: Bool = false, placeholderColor: UIColor, tempFilePath: String?, isAudioVideoMessage: Bool, captureProtected: Bool, hintDimensions: CGSize?, storeAfterDownload: (() -> Void)? = nil, displayImage: Bool, hasSentFramesToDisplay: (() -> Void)?) {
+    init(context: AccountContext, postbox: Postbox, audioSessionManager: ManagedAudioSession, userLocation: MediaResourceUserLocation, fileReference: FileMediaReference, previewSourceFileReference: FileMediaReference?, limitedFileRange: Range<Int64>?, imageReference: ImageMediaReference?, streamVideo: MediaPlayerStreaming, loopVideo: Bool, enableSound: Bool, soundMuted: Bool, beginWithAmbientSound: Bool, mixWithOthers: Bool, baseRate: Double, fetchAutomatically: Bool, onlyFullSizeThumbnail: Bool, useLargeThumbnail: Bool, autoFetchFullSizeThumbnail: Bool, startTimestamp: Double?, endTimestamp: Double?, continuePlayingWithoutSoundOnLostAudioSession: Bool = false, placeholderColor: UIColor, tempFilePath: String?, isAudioVideoMessage: Bool, captureProtected: Bool, hintDimensions: CGSize?, customPresentation: NativeVideoContentCustomPresentation? = nil, storeAfterDownload: (() -> Void)? = nil, displayImage: Bool, hasSentFramesToDisplay: (() -> Void)?) {
         self.postbox = postbox
         self.userLocation = userLocation
         self.fileReference = fileReference
@@ -387,8 +269,17 @@ private final class NativeVideoContentNode: ASDisplayNode, UniversalVideoContent
         self.isAudioVideoMessage = isAudioVideoMessage
         self.captureProtected = captureProtected
         self.continuePlayingWithoutSoundOnLostAudioSession = continuePlayingWithoutSoundOnLostAudioSession
-        self.displayImage = displayImage
+        // A custom presentation shows its own preview.
+        self.displayImage = displayImage && customPresentation == nil
         self.hasSentFramesToDisplay = hasSentFramesToDisplay
+        self.customPresentation = customPresentation
+        if let customPresentation {
+            self.customPresentationNode = ASDisplayNode(viewBlock: {
+                return customPresentation.view
+            })
+        } else {
+            self.customPresentationNode = nil
+        }
         
         self.imageNode = TransformImageNode()
         
@@ -402,7 +293,7 @@ private final class NativeVideoContentNode: ASDisplayNode, UniversalVideoContent
         
         let selectedFile = fileReference.media
         
-        self.playerNode = MediaPlayerNode(backgroundThread: false, captureProtected: captureProtected)
+        self.playerNode = MediaPlayerNode(backgroundThread: false, captureProtected: captureProtected, frameOutput: customPresentation?.frameOutput)
         
         self.dimensions = fileReference.media.dimensions?.cgSize
         if let dimensions = self.dimensions {
@@ -427,7 +318,7 @@ private final class NativeVideoContentNode: ASDisplayNode, UniversalVideoContent
             self.dimensionsPromise.set(dimensions)
         }
         
-        if displayImage {
+        if self.displayImage {
             if captureProtected {
                 setLayerDisableScreenshots(self.imageNode.layer, captureProtected)
             }
@@ -451,6 +342,9 @@ private final class NativeVideoContentNode: ASDisplayNode, UniversalVideoContent
         }
         
         self.addSubnode(self.playerNode)
+        if let customPresentationNode = self.customPresentationNode {
+            self.addSubnode(customPresentationNode)
+        }
         
         self.fetchStatusDisposable.set((postbox.mediaBox.resourceStatus(selectedFile.resource)
         |> deliverOnMainQueue).start(next: { [weak self] status in
@@ -461,7 +355,8 @@ private final class NativeVideoContentNode: ASDisplayNode, UniversalVideoContent
             case .Local:
                 break
             default:
-                if strongSelf.thumbnailPlayer == nil {
+                // A custom presentation draws only the file's own frames.
+                if strongSelf.thumbnailPlayer == nil && strongSelf.customPresentation == nil {
                     strongSelf.createThumbnailPlayer()
                 }
             }
@@ -487,69 +382,30 @@ private final class NativeVideoContentNode: ASDisplayNode, UniversalVideoContent
             self.seek(startTimestamp)
         }
         
-        var useLegacyImplementation = false
-        for attribute in fileReference.media.attributes {
-            if case let .Video(_, _, _, _, _, videoCodec) = attribute {
-                if videoCodec == "av1" || videoCodec == "av01" {
-                    useLegacyImplementation = false
-                }
-            }
-        }
-        if let data = context.currentAppConfiguration.with({ $0 }).data, let value = data["ios_video_legacyplayer_v2"] as? Double {
-            useLegacyImplementation = value != 0.0
-        }
-        
-        if useLegacyImplementation {
-            let mediaPlayer = MediaPlayer(
-                audioSessionManager: audioSessionManager,
+        let mediaPlayer = ChunkMediaPlayerV2(
+            params: ChunkMediaPlayerV2.MediaDataReaderParams(context: context),
+            audioSessionManager: audioSessionManager,
+            source: .directFetch(ChunkMediaPlayerV2.SourceDescription.ResourceDescription(
                 postbox: postbox,
+                size: selectedFile.size ?? 0,
+                reference: fileReference.resourceReference(selectedFile.resource),
                 userLocation: userLocation,
                 userContentType: userContentType,
-                resourceReference: fileReference.resourceReference(selectedFile.resource),
-                tempFilePath: tempFilePath,
-                limitedFileRange: limitedFileRange,
-                streamable: streamVideo,
-                video: true,
-                preferSoftwareDecoding: false,
-                playAutomatically: false,
-                enableSound: enableSound,
-                baseRate: baseRate,
-                fetchAutomatically: fetchAutomatically,
-                soundMuted: soundMuted,
-                ambient: beginWithAmbientSound,
-                mixWithOthers: mixWithOthers,
-                continuePlayingWithoutSoundOnLostAudioSession: continuePlayingWithoutSoundOnLostAudioSession,
-                storeAfterDownload: storeAfterDownload,
-                isAudioVideoMessage: isAudioVideoMessage
-            )
-            mediaPlayer.attachPlayerNode(self.playerNode)
-            self.initializePlayer(player: .legacy(mediaPlayer))
-        } else {
-            let mediaPlayer = ChunkMediaPlayerV2(
-                params: ChunkMediaPlayerV2.MediaDataReaderParams(context: context),
-                audioSessionManager: audioSessionManager,
-                source: .directFetch(ChunkMediaPlayerV2.SourceDescription.ResourceDescription(
-                    postbox: postbox,
-                    size: selectedFile.size ?? 0,
-                    reference: fileReference.resourceReference(selectedFile.resource),
-                    userLocation: userLocation,
-                    userContentType: userContentType,
-                    statsCategory: statsCategoryForFileWithAttributes(fileReference.media.attributes),
-                    fetchAutomatically: fetchAutomatically
-                )),
-                video: true,
-                playAutomatically: false,
-                enableSound: enableSound,
-                baseRate: baseRate,
-                soundMuted: soundMuted,
-                ambient: beginWithAmbientSound,
-                mixWithOthers: mixWithOthers,
-                continuePlayingWithoutSoundOnLostAudioSession: continuePlayingWithoutSoundOnLostAudioSession,
-                isAudioVideoMessage: isAudioVideoMessage,
-                playerNode: self.playerNode
-            )
-            self.initializePlayer(player: .chunked(mediaPlayer))
-        }
+                statsCategory: statsCategoryForFileWithAttributes(fileReference.media.attributes),
+                fetchAutomatically: fetchAutomatically
+            )),
+            video: true,
+            playAutomatically: false,
+            enableSound: enableSound,
+            baseRate: baseRate,
+            soundMuted: soundMuted,
+            ambient: beginWithAmbientSound,
+            mixWithOthers: mixWithOthers,
+            continuePlayingWithoutSoundOnLostAudioSession: continuePlayingWithoutSoundOnLostAudioSession,
+            isAudioVideoMessage: isAudioVideoMessage,
+            playerNode: self.playerNode
+        )
+        self.initializePlayer(player: mediaPlayer)
     }
     
     deinit {
@@ -560,8 +416,7 @@ private final class NativeVideoContentNode: ASDisplayNode, UniversalVideoContent
         self.fetchStatusDisposable.dispose()
     }
     
-    private func initializePlayer(player: PlayerImpl) {
-        var player = player
+    private func initializePlayer(player: ChunkMediaPlayerV2) {
         self.player = player
         
         var actionAtEndImpl: (() -> Void)?
@@ -729,6 +584,10 @@ private final class NativeVideoContentNode: ASDisplayNode, UniversalVideoContent
         if let thumbnailNode = self.thumbnailNode {
             transition.updateFrame(node: thumbnailNode, frame: CGRect(origin: CGPoint(), size: size).insetBy(dx: -1.0, dy: -1.0))
         }
+        if let customPresentation = self.customPresentation, let customPresentationNode = self.customPresentationNode {
+            transition.updateFrame(node: customPresentationNode, frame: CGRect(origin: CGPoint(), size: size))
+            customPresentation.updateLayout(size: size)
+        }
     }
     
     func play() {
@@ -747,7 +606,7 @@ private final class NativeVideoContentNode: ASDisplayNode, UniversalVideoContent
     
     func togglePlayPause() {
         assert(Queue.mainQueue().isCurrent())
-        self.player?.togglePlayPause()
+        self.player?.togglePlayPause(faded: false)
         self.shouldPlay = !self.shouldPlay
         self.thumbnailPlayer?.togglePlayPause()
     }
@@ -768,7 +627,7 @@ private final class NativeVideoContentNode: ASDisplayNode, UniversalVideoContent
     func seek(_ timestamp: Double) {
         assert(Queue.mainQueue().isCurrent())
         if let player = self.player {
-            player.seek(timestamp: timestamp)
+            player.seek(timestamp: timestamp, play: nil)
         } else {
             self.pendingSeek = timestamp
         }
@@ -777,7 +636,7 @@ private final class NativeVideoContentNode: ASDisplayNode, UniversalVideoContent
     func playOnceWithSound(playAndRecord: Bool, seek: MediaPlayerSeek, actionAtEnd: MediaPlayerPlayOnceWithSoundActionAtEnd) {
         assert(Queue.mainQueue().isCurrent())
         
-        guard var player = self.player else {
+        guard let player = self.player else {
             self.pendingPlayOnceWithSound = (playAndRecord, seek, actionAtEnd)
             return
         }
@@ -798,12 +657,12 @@ private final class NativeVideoContentNode: ASDisplayNode, UniversalVideoContent
                 let _ = (player.status
                 |> deliverOnMainQueue
                 |> take(1)).start(next: { [weak self] status in
-                    guard let strongSelf = self, var player = strongSelf.player else {
+                    guard let strongSelf = self, let player = strongSelf.player else {
                         return
                     }
                     if status.timestamp > status.duration * 0.1 {
                         player.actionAtEnd = .loop({ [weak self] in
-                            guard let strongSelf = self, var player = strongSelf.player else {
+                            guard let strongSelf = self, let player = strongSelf.player else {
                                 return
                             }
                             player.actionAtEnd = .loopDisablingSound(action)
@@ -864,7 +723,7 @@ private final class NativeVideoContentNode: ASDisplayNode, UniversalVideoContent
     func continuePlayingWithoutSound(actionAtEnd: MediaPlayerPlayOnceWithSoundActionAtEnd) {
         assert(Queue.mainQueue().isCurrent())
         
-        guard var player = self.player else {
+        guard let player = self.player else {
             self.pendingContinuePlayingWithoutSound = actionAtEnd
             return
         }
@@ -882,7 +741,7 @@ private final class NativeVideoContentNode: ASDisplayNode, UniversalVideoContent
         case .stop:
             player.actionAtEnd = .action(action)
         }
-        player.continuePlayingWithoutSound()
+        player.continuePlayingWithoutSound(seek: .start)
     }
     
     func setContinuePlayingWithoutSoundOnLostAudioSession(_ value: Bool) {

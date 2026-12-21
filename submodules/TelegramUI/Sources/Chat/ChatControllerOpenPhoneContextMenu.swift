@@ -48,139 +48,7 @@ extension ChatControllerImpl: MFMessageComposeViewControllerDelegate {
             }
             params.progress?.set(.single(false))
             
-            var firstName = ""
-            var lastName = ""
-            let phoneNumber: String
-            if let peer, case let .user(user) = peer, let phone = user.phone {
-                phoneNumber = "+\(phone)"
-            } else {
-                phoneNumber = number
-            }
-            
-            if case let .user(user) = peer {
-                firstName = user.firstName ?? ""
-                lastName = user.lastName ?? ""
-            }
-            
-            var items: [ContextMenuItem] = []
-            items.append(
-                .action(ContextMenuActionItem(text: self.presentationData.strings.Chat_Context_Phone_AddToContacts, icon: { theme in return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/AddUser"), color: theme.contextMenu.primaryColor) }, action: { [weak self] c, _ in
-                    guard let self, let c else {
-                        return
-                    }
-                    let basicData = DeviceContactBasicData(firstName: firstName, lastName: lastName, phoneNumbers: [
-                        DeviceContactPhoneNumberData(label: "", value: phoneNumber)
-                    ])
-                    let contactData = DeviceContactExtendedData(basicData: basicData, middleName: "", prefix: "", suffix: "", organization: "", jobTitle: "", department: "", emailAddresses: [], urls: [], addresses: [], birthdayDate: nil, socialProfiles: [], instantMessagingProfiles: [], note: "")
-                    
-                    pushContactContextOptionsController(context: self.context, contextController: c, presentationData: self.presentationData, peer: peer, contactData: contactData, parentController: self, push: { [weak self] c in
-                        self?.push(c)
-                    })
-                }))
-            )
-            items.append(.separator)
-            if let peer {
-                if peer.id == self.context.account.peerId {
-                    
-                } else {
-                    items.append(
-                        .action(ContextMenuActionItem(text: self.presentationData.strings.Chat_Context_Phone_SendMessage, icon: { theme in return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/MessageBubble"), color: theme.contextMenu.primaryColor) }, action: { [weak self]  _, f in
-                            f(.default)
-                            guard let self else {
-                                return
-                            }
-                            self.openPeer(peer: peer, navigation: .chat(textInputState: nil, subject: nil, peekData: nil), fromMessage: nil)
-                        }))
-                    )
-                    items.append(
-                        .action(ContextMenuActionItem(text: self.presentationData.strings.Chat_Context_Phone_TelegramVoiceCall, icon: { theme in return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Call"), color: theme.contextMenu.primaryColor) }, action: { [weak self]  _, f in
-                            f(.default)
-                            
-                            guard let self else {
-                                return
-                            }
-                            self.controllerInteraction?.callPeer(peer.id, false)
-                        }))
-                    )
-                    items.append(
-                        .action(ContextMenuActionItem(text: self.presentationData.strings.Chat_Context_Phone_TelegramVideoCall, icon: { theme in return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/VideoCall"), color: theme.contextMenu.primaryColor) }, action: { [weak self]  _, f in
-                            f(.default)
-                            
-                            guard let self else {
-                                return
-                            }
-                            self.controllerInteraction?.callPeer(peer.id, true)
-                        }))
-                    )
-                }
-            } else {
-                items.append(
-                    .action(ContextMenuActionItem(text: self.presentationData.strings.Chat_Context_Phone_InviteToTelegram, icon: { theme in return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Telegram"), color: theme.contextMenu.primaryColor) }, action: { [weak self]  _, f in
-                        f(.default)
-                        
-                        guard let self else {
-                            return
-                        }
-                        self.inviteToTelegram(numbers: [number])
-                    }))
-                )
-            }
-            if number.hasPrefix("+888") {
-                
-            } else {
-                items.append(
-                    .action(ContextMenuActionItem(text: self.presentationData.strings.Chat_Context_Phone_CallViaCarrier, icon: { theme in return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/PhoneCall"), color: theme.contextMenu.primaryColor) }, action: { [weak self]  _, f in
-                        f(.default)
-                        
-                        guard let self else {
-                            return
-                        }
-                        self.openUrl("tel:\(phoneNumber)", concealed: false)
-                    }))
-                )
-            }
-            
-            items.append(
-                .action(ContextMenuActionItem(text: self.presentationData.strings.Chat_Context_Phone_CopyNumber, icon: { theme in return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Copy"), color: theme.contextMenu.primaryColor) }, action: { [weak self]  _, f in
-                    f(.default)
-
-                    guard let self else {
-                        return
-                    }
-                    
-                    UIPasteboard.general.string = number
-
-                    self.present(UndoOverlayController(presentationData: self.presentationData, content: .copy(text: presentationData.strings.Conversation_PhoneCopied), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .current)
-                }))
-            )
-            
-            items.append(.separator)
-            if let peer {
-                let avatarSize = CGSize(width: 28.0, height: 28.0)
-                let avatarSignal = peerAvatarCompleteImage(account: self.context.account, peer: peer, size: avatarSize)
-                
-                let subtitle = NSMutableAttributedString(string: self.presentationData.strings.Chat_Context_Phone_ViewProfile + " >")
-                if let range = subtitle.string.range(of: ">"), let arrowImage = UIImage(bundleImageName: "Item List/InlineTextRightArrow") {
-                    subtitle.addAttribute(.attachment, value: arrowImage, range: NSRange(range, in: subtitle.string))
-                    subtitle.addAttribute(.baselineOffset, value: 1.0, range: NSRange(range, in: subtitle.string))
-                }
-                
-                items.append(
-                    .action(ContextMenuActionItem(text: peer.displayTitle(strings: self.presentationData.strings, displayOrder: self.presentationData.nameDisplayOrder), textLayout: .secondLineWithAttributedValue(subtitle), icon: { theme in return nil }, iconSource: ContextMenuActionItemIconSource(size: avatarSize, signal: avatarSignal), iconPosition: .left, action: { [weak self]  _, f in
-                        f(.default)
-                        
-                        guard let self else {
-                            return
-                        }
-                        self.openPeer(peer: peer, navigation: .info(ChatControllerInteractionNavigateToPeer.InfoParams(ignoreInSavedMessages: true)), fromMessage: nil)
-                    }))
-                )
-            } else {
-                let emptyAction: ((ContextMenuActionItem.Action) -> Void)? = nil
-                items.append(
-                    .action(ContextMenuActionItem(text: self.presentationData.strings.Chat_Context_Phone_NotOnTelegram, textLayout: .multiline, textFont: .small, icon: { _ in return nil }, action: emptyAction))
-                )
-            }
+            let items = chatPhoneContextMenuItems(host: self.entityContextMenuHost(), number: number, peer: peer)
             
             self.canReadHistory.set(false)
             
@@ -191,6 +59,38 @@ extension ChatControllerImpl: MFMessageComposeViewControllerDelegate {
             
             self.window?.presentInGlobalOverlay(controller)
         })
+    }
+    
+    /// The chat as the host of its mention, hashtag and phone number menus (`ChatEntityContextMenus.swift`).
+    func entityContextMenuHost() -> ChatEntityContextMenuHost {
+        return ChatEntityContextMenuHost(
+            context: self.context,
+            presentationData: self.presentationData,
+            openPeer: { [weak self] peer, navigation in
+                self?.openPeer(peer: peer, navigation: navigation, fromMessage: nil)
+            },
+            callPeer: { [weak self] peerId, isVideo in
+                self?.controllerInteraction?.callPeer(peerId, isVideo)
+            },
+            openUrl: { [weak self] url in
+                self?.openUrl(url, concealed: false)
+            },
+            openHashtag: { [weak self] hashtag in
+                self?.controllerInteraction?.openHashtag(nil, hashtag)
+            },
+            inviteToTelegram: { [weak self] numbers in
+                self?.inviteToTelegram(numbers: numbers)
+            },
+            present: { [weak self] c, presentationContext in
+                self?.present(c, in: presentationContext)
+            },
+            parentController: { [weak self] in
+                return self
+            },
+            push: { [weak self] c in
+                self?.push(c)
+            }
+        )
     }
     
     private func inviteToTelegram(numbers: [String]) {
@@ -221,31 +121,42 @@ final class ChatMessageLinkContextExtractedContentSource: ContextExtractedConten
     let blurBackground: Bool = true
     let adjustContentHorizontally = true
     
-    private weak var chatNode: ChatControllerNode?
+    /// The window area the content shows in, nil once its screen is gone.
+    private let contentAreaInScreenSpace: () -> CGRect?
     private let contentNode: ContextExtractedContentContainingNode
     
     var shouldBeDismissed: Signal<Bool, NoError> {
         return .single(false)
     }
     
-    init(chatNode: ChatControllerNode, contentNode: ContextExtractedContentContainingNode) {
-        self.chatNode = chatNode
+    convenience init(chatNode: ChatControllerNode, contentNode: ContextExtractedContentContainingNode) {
+        self.init(contentNode: contentNode, contentAreaInScreenSpace: { [weak chatNode] in
+            guard let chatNode else {
+                return nil
+            }
+            return chatNode.convert(chatNode.frameForVisibleArea(), to: nil)
+        })
+    }
+    
+    /// A link lifted out of a bubble outside a chat (a feed row's: `openChatMessageFeedLongTap`).
+    init(contentNode: ContextExtractedContentContainingNode, contentAreaInScreenSpace: @escaping () -> CGRect?) {
         self.contentNode = contentNode
+        self.contentAreaInScreenSpace = contentAreaInScreenSpace
     }
     
     func takeView() -> ContextControllerTakeViewInfo? {
-        guard let chatNode = self.chatNode else {
+        guard let contentAreaInScreenSpace = self.contentAreaInScreenSpace() else {
             return nil
         }
         
         let transition = ContainedViewLayoutTransition.animated(duration: 0.2, curve: .easeInOut)
         transition.updateAlpha(node: self.contentNode.contentNode, alpha: 1.0)
         
-        return ContextControllerTakeViewInfo(containingItem: .node(self.contentNode), contentAreaInScreenSpace: chatNode.convert(chatNode.frameForVisibleArea(), to: nil))
+        return ContextControllerTakeViewInfo(containingItem: .node(self.contentNode), contentAreaInScreenSpace: contentAreaInScreenSpace)
     }
     
     func putBack() -> ContextControllerPutBackViewInfo? {
-        guard let chatNode = self.chatNode else {
+        guard let contentAreaInScreenSpace = self.contentAreaInScreenSpace() else {
             return nil
         }
         
@@ -254,6 +165,6 @@ final class ChatMessageLinkContextExtractedContentSource: ContextExtractedConten
             self.contentNode.removeFromSupernode()
         })
         
-        return ContextControllerPutBackViewInfo(contentAreaInScreenSpace: chatNode.convert(chatNode.frameForVisibleArea(), to: nil))
+        return ContextControllerPutBackViewInfo(contentAreaInScreenSpace: contentAreaInScreenSpace)
     }
 }

@@ -2,6 +2,7 @@ import Foundation
 import UIKit
 import CoreText
 import Display
+import ChatInputDictationEngine
 
 /// A color painted over part of the composer text without changing the text itself.
 public struct ChatInputDictationTextColorRun: Equatable {
@@ -19,6 +20,9 @@ public struct ChatInputDictationTextColorRun: Equatable {
 ///   its letters from left to right while it comes into focus; then the word in the field takes over, glowing in
 ///   the accent color and cooling down to the text color;
 /// - the word the recognizer may still revise stays dimmed until it is finalized;
+/// - a revision changes only the words it changed (`DictationWordAlignment`): the old word blurs out where it was while
+///   the new one comes in over it, a word whose marks changed crossfades, and the words that stay glide to where the
+///   text now lays them out (given `willChangeText` before the text changes);
 /// - a sheen of light runs over the text when dictation ends, and sheens keep running through it while an AI style
 ///   is applied: the letters light up where the light that crosses the field goes through them, in its colors, and
 ///   cool down after it has passed (`ChatInputDictationSheen`, which the glass draws too);
@@ -37,7 +41,7 @@ public final class ChatInputDictationTextEffect {
 
     private final class WordOverlay {
         /// In the dictated text.
-        let range: NSRange
+        var range: NSRange
         let birth: Double
         let layer: CALayer
         var origin: CGPoint
@@ -48,6 +52,46 @@ public final class ChatInputDictationTextEffect {
             self.layer = layer
             self.origin = origin
         }
+    }
+
+    /// A copy of a word drawn over the text while the word moves to where the text now lays it out: its own glyphs
+    /// stay hidden under it until it lands. Without a copy (`layer` nil) the glyphs fade in instead, as a copy of the
+    /// word as it was leaves.
+    private final class WordMotion {
+        /// In the dictated text.
+        let range: NSRange
+        let layer: CALayer?
+        let start: Double
+        let end: Double
+
+        init(range: NSRange, layer: CALayer?, start: Double, end: Double) {
+            self.range = range
+            self.layer = layer
+            self.start = start
+            self.end = end
+        }
+    }
+
+    /// A word of the text shown, noted before the text changes (`willChangeText`).
+    private struct WordSnapshot {
+        /// Its glyphs' bounds in the text view.
+        var bounds: CGRect
+        /// It as drawn now, and where (nil for a word still coming in: its overlay moves instead).
+        var copy: (image: CGImage, frame: CGRect)?
+        /// Its copy on its way from an earlier change, which moves on from where it is.
+        var layer: CALayer?
+    }
+
+    /// A change of the text, with how its words looked before it.
+    private struct TextChange {
+        var previous: NSString
+        var updated: NSString
+        var location: Int
+        var alignment: DictationWordAlignment
+        /// What happened to each new word.
+        var changes: [DictationWordAlignment.Change]
+        /// The old words that may move or go, by their index.
+        var words: [Int: WordSnapshot]
     }
 
     /// Receives the runs to paint (empty clears them). Called once per frame while something moves.
@@ -94,6 +138,15 @@ public final class ChatInputDictationTextEffect {
     /// Words waiting for the field to lay them out before they can be drawn, in order: when they come in, and when
     /// they were first due.
     private var pendingWords: [(range: NSRange, birth: Double, due: Double)] = []
+
+    /// Noted by `willChangeText` for the `setText` that follows.
+    private var preparedChange: TextChange?
+    /// A change waiting for the field to lay its text out, and since when.
+    private var pendingChange: (change: TextChange, due: Double)?
+    private var motions: [WordMotion] = []
+    /// How long the words that stay take to get to their new places (`chatInputDictationLayoutTransition`'s curve).
+    private static let glideDuration: Double = 0.4
+    private static let glideTimingFunction = CAMediaTimingFunction(controlPoints: 0.25, 0.2, 0.15, 1.0)
 
     private var displayLink: SharedDisplayLinkDriver.Link?
     private var lastFrameTime: Double = 0.0
@@ -142,7 +195,49 @@ public final class ChatInputDictationTextEffect {
         self.sheenWakeColor = sheen.wake
     }
 
-    /// The dictated text changed. Words past the common prefix with the previous text come in.
+    /// The dictated text is about to change to `text` (at `location`), before the owner lays it out: notes where the
+    /// words that may move or go are, and how they look, so that `setText` moves them on from there. Without it the
+    /// words that stay stand where the new text lays them out, and the words that go just go.
+    public func willChangeText(to text: String, location: Int) {
+        self.preparedChange = nil
+        let updated = text as NSString
+        let previous = self.text
+        guard !self.isQuick, location == self.location, previous.length > 0, !previous.isEqual(to: text), let textView = self.textView, textView.window != nil else {
+            return
+        }
+        let storage = textView.textStorage
+        let fieldRange = NSRange(location: location, length: previous.length)
+        guard NSMaxRange(fieldRange) <= storage.length, (storage.string as NSString).substring(with: fieldRange) == previous as String else {
+            return
+        }
+        let now = CACurrentMediaTime()
+        let alignment = DictationWordAlignment(old: previous, new: updated)
+        // The words before the first change lay out as they did.
+        var first = 0
+        while first < alignment.words.count, alignment.words[first].change == .kept, alignment.words[first].old == first {
+            first += 1
+        }
+        let visible = textView.bounds.insetBy(dx: 0.0, dy: -textView.bounds.height * 0.5)
+        var words: [Int: WordSnapshot] = [:]
+        for index in first ..< alignment.oldWords.count {
+            let range = alignment.oldWords[index]
+            let wordFieldRange = NSRange(location: location + range.location, length: range.length)
+            guard let bounds = ChatInputDictationTextEffect.wordBounds(textView: textView, range: wordFieldRange), bounds.intersects(visible) else {
+                continue
+            }
+            if let motion = self.motions.first(where: { $0.range == range }), let layer = motion.layer {
+                words[index] = WordSnapshot(bounds: bounds, copy: nil, layer: layer)
+            } else if self.isComingIn(range, now: now) {
+                words[index] = WordSnapshot(bounds: bounds, copy: nil, layer: nil)
+            } else if let copy = ChatInputDictationTextEffect.renderShownWord(textView: textView, range: wordFieldRange, bounds: bounds) {
+                words[index] = WordSnapshot(bounds: bounds, copy: copy, layer: nil)
+            }
+        }
+        self.preparedChange = TextChange(previous: previous, updated: updated, location: location, alignment: alignment, changes: alignment.words.map { $0.change }, words: words)
+    }
+
+    /// The dictated text changed. Only the words that changed come in (`DictationWordAlignment`); the rest keep how
+    /// they are coming in or glowing, and move (given `willChangeText`) to where they now are.
     public func setText(_ text: String, volatileLength: Int, location: Int) {
         let updated = text as NSString
         let now = CACurrentMediaTime()
@@ -152,75 +247,417 @@ public final class ChatInputDictationTextEffect {
         }
 
         let previous = self.text
-        var prefix = 0
-        let limit = min(previous.length, updated.length)
-        while prefix < limit && previous.character(at: prefix) == updated.character(at: prefix) {
-            prefix += 1
+        var prepared: TextChange?
+        if let change = self.preparedChange, change.location == location, change.previous.isEqual(to: previous as String), change.updated.isEqual(to: text) {
+            prepared = change
         }
-        // A word that changed (or grew) comes in again as a whole.
-        if prefix < updated.length && !ChatInputDictationTextEffect.isSeparator(updated.character(at: prefix)) {
-            while prefix > 0 && !ChatInputDictationTextEffect.isSeparator(updated.character(at: prefix - 1)) {
-                prefix -= 1
+        self.preparedChange = nil
+        let alignment = prepared?.alignment ?? DictationWordAlignment(old: previous, new: updated)
+
+        let changes = alignment.words.map { $0.change }
+        var newIndexByOld: [Int: Int] = [:]
+        for (index, word) in alignment.words.enumerated() {
+            if let old = word.old {
+                newIndexByOld[old] = index
             }
+        }
+        /// The new word an old one stays as (the same word, or with other marks).
+        func keptIndex(ofOldRange range: NSRange) -> Int? {
+            guard let old = alignment.oldWords.firstIndex(of: range), let index = newIndexByOld[old], changes[index] == .kept || changes[index] == .restyled else {
+                return nil
+            }
+            return index
         }
 
-        var births = Array(self.births.prefix(prefix))
-        var volatility = Array(self.volatility.prefix(prefix))
-        let added = updated.length - prefix
-        if added > 0 {
-            let words = ChatInputDictationTextEffect.words(in: updated, from: prefix)
-            // A burst (what was said before the recognizer caught up, or while the stop button was on its way) comes
-            // in word after word, quicker than anyone speaks, all of it within three quarters of a second.
-            var stagger = words.count > 1 ? min(0.06, 0.75 / Double(words.count)) : 0.0
-            if let burstDuration = self.burstDuration {
-                stagger = burstDuration / Double(max(1, words.count))
+        var births = Array(repeating: -Double.infinity, count: updated.length)
+        var volatility = Array(repeating: CGFloat(0.0), count: updated.length)
+        var isComing = Array(repeating: false, count: updated.length)
+        var coming: [NSRange] = []
+        for (index, word) in alignment.words.enumerated() {
+            switch changes[index] {
+            case .kept, .restyled:
+                // As it was, letter for letter. A restyled word's marks go with its last letter: still coming in
+                // ("поедем." as "на" follows it), it goes on coming in, and its new marks show as it hands over.
+                if let old = word.old {
+                    let oldRange = alignment.oldWords[old]
+                    for k in 0 ..< word.range.length {
+                        let oldIndex = oldRange.location + min(k, oldRange.length - 1)
+                        if oldIndex < self.births.count {
+                            births[word.range.location + k] = self.births[oldIndex]
+                        }
+                        if oldIndex < self.volatility.count {
+                            volatility[word.range.location + k] = self.volatility[oldIndex]
+                        }
+                    }
+                }
+            case .replaced, .inserted:
+                coming.append(word.range)
             }
-            var wordIndex = 0
-            var currentBirth = now
-            for i in prefix ..< updated.length {
-                while wordIndex < words.count && i >= NSMaxRange(words[wordIndex]) {
-                    wordIndex += 1
-                }
-                if wordIndex < words.count && i >= words[wordIndex].location {
-                    currentBirth = now + Double(wordIndex) * stagger
-                }
-                births.append(currentBirth)
-                volatility.append(0.0)
-            }
-            self.overlays.removeAll(where: { overlay in
-                if NSMaxRange(overlay.range) > prefix {
-                    overlay.layer.removeFromSuperlayer()
-                    return true
-                }
-                return false
-            })
-            self.pendingWords.removeAll(where: { NSMaxRange($0.range) > prefix })
-            for (index, word) in words.enumerated() {
-                let birth = now + Double(index) * stagger
-                self.pendingWords.append((word, birth, birth))
-            }
-        } else {
-            self.overlays.removeAll(where: { overlay in
-                if NSMaxRange(overlay.range) > updated.length {
-                    overlay.layer.removeFromSuperlayer()
-                    return true
-                }
-                return false
-            })
-            self.pendingWords.removeAll(where: { NSMaxRange($0.range) > updated.length })
         }
+        // A burst (what was said before the recognizer caught up, or while the stop button was on its way) comes in
+        // word after word, quicker than anyone speaks, all of it within three quarters of a second.
+        var stagger = coming.count > 1 ? min(0.06, 0.75 / Double(coming.count)) : 0.0
+        if let burstDuration = self.burstDuration {
+            stagger = burstDuration / Double(max(1, coming.count))
+        }
+        var pending: [(range: NSRange, birth: Double, due: Double)] = []
+        for word in self.pendingWords {
+            if let index = keptIndex(ofOldRange: word.range) {
+                pending.append((alignment.words[index].range, word.birth, word.due))
+            }
+        }
+        for (index, range) in coming.enumerated() {
+            let birth = now + Double(index) * stagger
+            for i in range.location ..< NSMaxRange(range) {
+                births[i] = birth
+                isComing[i] = true
+            }
+            pending.append((range, birth, birth))
+        }
+        pending.sort(by: { $0.range.location < $1.range.location })
+        self.pendingWords = pending
+
+        // Words still coming in that stay go on coming in; those that changed or went leave.
+        var overlays: [WordOverlay] = []
+        for overlay in self.overlays {
+            if let index = keptIndex(ofOldRange: overlay.range) {
+                overlay.range = alignment.words[index].range
+                overlays.append(overlay)
+            } else {
+                ChatInputDictationTextEffect.fadeOutOverlay(overlay.layer)
+            }
+        }
+        self.overlays = overlays
+
+        // Copies on their way from an earlier change: the ones this change moves on go on from where they are, the
+        // rest land.
+        var takenOver = Set<ObjectIdentifier>()
+        if let prepared {
+            for (_, word) in prepared.words {
+                if let layer = word.layer {
+                    takenOver.insert(ObjectIdentifier(layer))
+                }
+            }
+        }
+        for motion in self.motions {
+            if let layer = motion.layer, !takenOver.contains(ObjectIdentifier(layer)) {
+                layer.removeFromSuperlayer()
+            }
+        }
+        self.motions = []
+        self.dropPendingChange()
+        if var prepared {
+            prepared.changes = changes
+            self.pendingChange = (prepared, now)
+        }
+
         self.text = updated
         self.births = births
         self.volatility = volatility
         self.lastAppliedRuns = nil
         self.volatileStart = max(0, updated.length - max(0, volatileLength))
-        for i in self.volatileStart ..< updated.length {
-            // Words that arrive volatile start dimmed; ones that turn volatile again dim smoothly.
-            if i >= prefix {
-                self.volatility[i] = 1.0
-            }
+        for i in self.volatileStart ..< updated.length where isComing[i] {
+            // Words that arrive volatile start dimmed; ones that stay and turn volatile again dim smoothly.
+            self.volatility[i] = 1.0
         }
         self.startIfNeeded()
+    }
+
+    /// Whether the word at `range` of the text shown is still coming in (waiting, drawn over the text, or handing
+    /// over to its glyphs).
+    private func isComingIn(_ range: NSRange, now: Double) -> Bool {
+        if self.overlays.contains(where: { $0.range == range }) || self.pendingWords.contains(where: { $0.range == range }) {
+            return true
+        }
+        guard range.location < self.births.count else {
+            return false
+        }
+        let birth = self.births[range.location]
+        return birth.isFinite && now < birth + self.focusDuration + ChatInputDictationTextEffect.handOverDuration
+    }
+
+    /// Where a word on one line is drawn in the text view (its glyphs' bounds); nil when it is not laid out or breaks
+    /// across lines.
+    private static func wordBounds(textView: UITextView, range: NSRange) -> CGRect? {
+        let layoutManager = textView.layoutManager
+        guard NSMaxRange(range) <= textView.textStorage.length else {
+            return nil
+        }
+        layoutManager.ensureLayout(forCharacterRange: range)
+        let glyphRange = layoutManager.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+        guard glyphRange.length > 0 else {
+            return nil
+        }
+        var lineRange = NSRange()
+        _ = layoutManager.lineFragmentRect(forGlyphAt: glyphRange.location, effectiveRange: &lineRange)
+        guard NSMaxRange(glyphRange) <= NSMaxRange(lineRange) else {
+            return nil
+        }
+        let inset = textView.textContainerInset
+        let bounds = layoutManager.boundingRect(forGlyphRange: glyphRange, in: textView.textContainer).offsetBy(dx: inset.left, dy: inset.top)
+        guard bounds.width > 0.5, bounds.height > 0.5, bounds.width < 2000.0 else {
+            return nil
+        }
+        return bounds
+    }
+
+    /// The word as the text view draws it now (its colors included), with room for what overhangs its glyphs.
+    private static func renderShownWord(textView: UITextView, range: NSRange, bounds: CGRect) -> (image: CGImage, frame: CGRect)? {
+        let layoutManager = textView.layoutManager
+        let glyphRange = layoutManager.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+        guard glyphRange.length > 0 else {
+            return nil
+        }
+        let frame = bounds.insetBy(dx: -4.0, dy: -2.0).integral
+        let inset = textView.textContainerInset
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = UIScreenScale
+        format.opaque = false
+        let image = UIGraphicsImageRenderer(size: frame.size, format: format).image { _ in
+            layoutManager.drawGlyphs(forGlyphRange: glyphRange, at: CGPoint(x: inset.left - frame.minX, y: inset.top - frame.minY))
+        }
+        guard let cgImage = image.cgImage else {
+            return nil
+        }
+        return (cgImage, frame)
+    }
+
+    /// A word drawn over the text, coming in, that changed or went: it fades from where it is.
+    private static func fadeOutOverlay(_ layer: CALayer) {
+        let presentation = layer.presentation() ?? layer
+        let opacity = presentation.opacity
+        let contents = presentation.contents
+        let transform = presentation.transform
+        layer.removeAllAnimations()
+        layer.filters = nil
+        layer.sublayers?.forEach { $0.removeFromSuperlayer() }
+        layer.contents = contents
+        layer.transform = transform
+        layer.opacity = 0.0
+        layer.animateAlpha(from: CGFloat(opacity), to: 0.0, duration: 0.14, removeOnCompletion: false, completion: { [weak layer] _ in
+            layer?.removeFromSuperlayer()
+        })
+    }
+
+    /// A copy of a word, put where `frame` is.
+    private func makeCopy(_ image: CGImage, frame: CGRect, in container: CALayer) -> CALayer {
+        let layer = SimpleLayer()
+        layer.contentsScale = UIScreenScale
+        layer.contents = image
+        layer.frame = frame
+        container.addSublayer(layer)
+        return layer
+    }
+
+    /// Stops a copy on its way where it is now.
+    private static func freeze(_ layer: CALayer) {
+        let presentation = layer.presentation() ?? layer
+        let position = presentation.position
+        let opacity = presentation.opacity
+        layer.removeAllAnimations()
+        layer.position = position
+        layer.opacity = opacity
+    }
+
+    /// The old word (its copy) gives way: it goes out of focus and fades where it is, rising a little when nothing
+    /// takes its place.
+    private static func dissolveCopy(_ layer: CALayer, rises: Bool) {
+        let opacity = CGFloat(layer.opacity)
+        layer.opacity = 0.0
+        layer.animateAlpha(from: opacity, to: 0.0, duration: 0.22, removeOnCompletion: false, completion: { [weak layer] _ in
+            layer?.removeFromSuperlayer()
+        })
+        layer.animateScale(from: 1.0, to: rises ? 0.8 : 0.9, duration: 0.24, removeOnCompletion: false)
+        if rises {
+            layer.animatePosition(from: CGPoint(), to: CGPoint(x: 0.0, y: -6.0), duration: 0.24, removeOnCompletion: false, additive: true)
+        }
+        if let blur = CALayer.blur() {
+            blur.setValue(0.0 as NSNumber, forKey: "inputRadius")
+            layer.filters = [blur]
+            let focus = CABasicAnimation(keyPath: "filters.gaussianBlur.inputRadius")
+            focus.fromValue = 0.0 as NSNumber
+            focus.toValue = 5.0 as NSNumber
+            focus.duration = 0.22
+            focus.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            focus.fillMode = .forwards
+            focus.isRemovedOnCompletion = false
+            layer.add(focus, forKey: "focus")
+        }
+    }
+
+    /// The copies of a change that never got laid out go.
+    private func dropPendingChange() {
+        guard let (change, _) = self.pendingChange else {
+            return
+        }
+        self.pendingChange = nil
+        for (_, word) in change.words {
+            word.layer?.removeFromSuperlayer()
+        }
+    }
+
+    /// Once the field shows the changed text: the words that went or changed leave from where they were, and the
+    /// words that stay move from there to where they are now.
+    private func resolvePendingChange(now: Double) {
+        guard let (change, due) = self.pendingChange else {
+            return
+        }
+        guard let textView = self.textView, textView.window != nil else {
+            self.dropPendingChange()
+            return
+        }
+        let storage = textView.textStorage
+        let fieldRange = NSRange(location: change.location, length: change.updated.length)
+        guard NSMaxRange(fieldRange) <= storage.length, (storage.string as NSString).substring(with: fieldRange) == change.updated as String else {
+            if now - due > 1.0 {
+                self.dropPendingChange()
+            }
+            return
+        }
+        self.pendingChange = nil
+        let alignment = change.alignment
+        var newIndexByOld: [Int: Int] = [:]
+        for (index, word) in alignment.words.enumerated() {
+            if let old = word.old {
+                newIndexByOld[old] = index
+            }
+        }
+        let container = self.ensureOverlayContainer(in: textView)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for (old, snapshot) in change.words.sorted(by: { $0.key < $1.key }) {
+            // Where the word was in the old layout (a copy on its way was heading there), and the copy, from where it is.
+            var copy = snapshot.layer
+            var rest = CGPoint()
+            if let layer = copy {
+                rest = layer.position
+                ChatInputDictationTextEffect.freeze(layer)
+            } else if let image = snapshot.copy {
+                let layer = self.makeCopy(image.image, frame: image.frame, in: container)
+                rest = layer.position
+                copy = layer
+            }
+            guard let index = newIndexByOld[old], change.changes[index] == .kept || change.changes[index] == .restyled else {
+                // Gone, or another word in its place (which comes in over it).
+                if let copy {
+                    ChatInputDictationTextEffect.dissolveCopy(copy, rises: newIndexByOld[old] == nil)
+                }
+                continue
+            }
+            let range = alignment.words[index].range
+            let fieldRange = NSRange(location: change.location + range.location, length: range.length)
+            guard let bounds = ChatInputDictationTextEffect.wordBounds(textView: textView, range: fieldRange) else {
+                copy?.removeFromSuperlayer()
+                continue
+            }
+            let offset = CGPoint(x: bounds.minX - snapshot.bounds.minX, y: bounds.minY - snapshot.bounds.minY)
+            let moved = abs(offset.x) > 0.5 || abs(offset.y) > 0.5
+            let changesLine = abs(offset.y) > snapshot.bounds.height * 0.5
+
+            if let overlayIndex = self.overlays.firstIndex(where: { $0.range == range }) {
+                copy?.removeFromSuperlayer()
+                guard moved else {
+                    continue
+                }
+                // Still coming in: it comes into focus on its way there and lands on the word as a word that stays
+                // does. Its glyphs, which the field already shows there, wait for it (they would come in under it
+                // halfway, and the word would show twice).
+                let overlay = self.overlays.remove(at: overlayIndex)
+                let layer = overlay.layer
+                let presentation = layer.presentation() ?? layer
+                let opacity = CGFloat(presentation.opacity)
+                let position = presentation.position
+                let blurRadius = (presentation.value(forKeyPath: "filters.gaussianBlur.inputRadius") as? NSNumber)?.doubleValue ?? 0.0
+                let target = CGPoint(x: layer.position.x + offset.x, y: layer.position.y + offset.y)
+                layer.removeAllAnimations()
+                layer.position = target
+                layer.opacity = 1.0
+                layer.animatePosition(from: position, to: target, duration: ChatInputDictationTextEffect.glideDuration, mediaTimingFunction: ChatInputDictationTextEffect.glideTimingFunction)
+                if opacity < 1.0 {
+                    layer.animateAlpha(from: opacity, to: 1.0, duration: 0.15)
+                }
+                if blurRadius > 0.01, layer.filters != nil {
+                    let focus = CABasicAnimation(keyPath: "filters.gaussianBlur.inputRadius")
+                    focus.fromValue = blurRadius as NSNumber
+                    focus.toValue = 0.0 as NSNumber
+                    focus.duration = 0.2
+                    focus.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                    layer.add(focus, forKey: "focus")
+                }
+                let birth = range.location < self.births.count ? self.births[range.location] : now
+                let end = max(now + ChatInputDictationTextEffect.glideDuration, birth + self.focusDuration + ChatInputDictationTextEffect.handOverDuration)
+                self.motions.append(WordMotion(range: range, layer: layer, start: now, end: end))
+                continue
+            }
+            guard let copy else {
+                continue
+            }
+            if change.changes[index] == .kept && !changesLine {
+                guard moved || snapshot.layer != nil else {
+                    copy.removeFromSuperlayer()
+                    continue
+                }
+                // Along its line (or with all of it): the copy glides there and lands on the word.
+                let from = copy.position
+                let to = CGPoint(x: rest.x + offset.x, y: rest.y + offset.y)
+                copy.position = to
+                if copy.opacity < 1.0 {
+                    let opacity = CGFloat(copy.opacity)
+                    copy.opacity = 1.0
+                    copy.animateAlpha(from: opacity, to: 1.0, duration: 0.15)
+                }
+                copy.animatePosition(from: from, to: to, duration: ChatInputDictationTextEffect.glideDuration, mediaTimingFunction: ChatInputDictationTextEffect.glideTimingFunction)
+                self.motions.append(WordMotion(range: range, layer: copy, start: now, end: now + ChatInputDictationTextEffect.glideDuration))
+                continue
+            }
+            // Its marks changed, or it went to another line: the word as it was leaves (along with it on its line, or
+            // the way the words flow off this one) while the word as it is now fades in where it is.
+            let opacity = CGFloat(copy.opacity)
+            copy.opacity = 0.0
+            copy.animateAlpha(from: opacity, to: 0.0, duration: 0.24, removeOnCompletion: false, completion: { [weak copy] _ in
+                copy?.removeFromSuperlayer()
+            })
+            if changesLine {
+                let direction: CGFloat = offset.x > 0.0 ? 1.0 : -1.0
+                copy.animatePosition(from: CGPoint(), to: CGPoint(x: -direction * 26.0, y: 0.0), duration: 0.3, removeOnCompletion: false, additive: true)
+            } else if moved || snapshot.layer != nil {
+                let from = copy.position
+                let to = CGPoint(x: rest.x + offset.x, y: rest.y + offset.y)
+                copy.position = to
+                copy.animatePosition(from: from, to: to, duration: ChatInputDictationTextEffect.glideDuration, mediaTimingFunction: ChatInputDictationTextEffect.glideTimingFunction)
+            }
+            if moved {
+                self.motions.append(WordMotion(range: range, layer: nil, start: now, end: now + 0.26))
+            }
+        }
+        CATransaction.commit()
+        self.lastAppliedRuns = nil
+    }
+
+    /// Lets the words moving land: the text shows them again, and their copies go.
+    private func updateMotions(now: Double) {
+        self.motions.removeAll(where: { motion in
+            guard now >= motion.end else {
+                return false
+            }
+            if let layer = motion.layer {
+                // Over the word, in the very place: it fades off it.
+                layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.08, removeOnCompletion: false, completion: { [weak layer] _ in
+                    layer?.removeFromSuperlayer()
+                })
+                layer.opacity = 0.0
+            }
+            return true
+        })
+    }
+
+    private func removeMotions() {
+        for motion in self.motions {
+            motion.layer?.removeFromSuperlayer()
+        }
+        self.motions = []
+        self.preparedChange = nil
+        self.dropPendingChange()
     }
 
     /// A sheen of light runs over the whole dictated text, once (dictation finished).
@@ -476,7 +913,7 @@ public final class ChatInputDictationTextEffect {
         let inserted = insertedRanges.sorted(by: { $0.location < $1.location })
         var words: [NSRange] = []
         for range in inserted {
-            words.append(contentsOf: ChatInputDictationTextEffect.words(in: updated, from: range.location).filter { NSMaxRange($0) <= NSMaxRange(range) })
+            words.append(contentsOf: DictationWordAlignment.words(in: updated, from: range.location).filter { NSMaxRange($0) <= NSMaxRange(range) })
         }
         // Typed back in quickly.
         let stagger = words.count > 1 ? min(0.035, 0.25 / Double(words.count)) : 0.0
@@ -541,33 +978,6 @@ public final class ChatInputDictationTextEffect {
         }
     }
 
-    private static func isSeparator(_ character: unichar) -> Bool {
-        guard let scalar = UnicodeScalar(character) else {
-            return false
-        }
-        return CharacterSet.whitespacesAndNewlines.contains(scalar)
-    }
-
-    /// The words (runs between whitespace) of `text` from `start` on.
-    private static func words(in text: NSString, from start: Int) -> [NSRange] {
-        var result: [NSRange] = []
-        var wordStart: Int?
-        for i in start ..< text.length {
-            if ChatInputDictationTextEffect.isSeparator(text.character(at: i)) {
-                if let current = wordStart {
-                    result.append(NSRange(location: current, length: i - current))
-                    wordStart = nil
-                }
-            } else if wordStart == nil {
-                wordStart = i
-            }
-        }
-        if let current = wordStart {
-            result.append(NSRange(location: current, length: text.length - current))
-        }
-        return result
-    }
-
     private func startIfNeeded() {
         if self.displayLink == nil {
             self.lastFrameTime = CACurrentMediaTime()
@@ -586,6 +996,7 @@ public final class ChatInputDictationTextEffect {
         }
         self.overlays = []
         self.pendingWords = []
+        self.removeMotions()
     }
 
     private func ensureOverlayContainer(in textView: UITextView) -> CALayer {
@@ -917,6 +1328,7 @@ public final class ChatInputDictationTextEffect {
         let dt = max(0.0, min(0.1, now - self.lastFrameTime))
         self.lastFrameTime = now
 
+        self.resolvePendingChange(now: now)
         self.processPendingWords(now: now)
         if self.isQuick {
             if self.pendingWords.isEmpty {
@@ -926,9 +1338,18 @@ public final class ChatInputDictationTextEffect {
             return
         }
         self.updateOverlays(now: now)
+        self.updateMotions(now: now)
 
         let length = self.text.length
-        var isAnimating = !self.pendingWords.isEmpty || !self.overlays.isEmpty
+        var isAnimating = !self.pendingWords.isEmpty || !self.overlays.isEmpty || !self.motions.isEmpty || self.pendingChange != nil
+        // Words moving are drawn by their copies until they land, or fade in as the old ones leave.
+        var motionAlpha: [Int: CGFloat] = [:]
+        for motion in self.motions {
+            let progress = motion.layer == nil ? CGFloat(max(0.0, min(1.0, (now - motion.start) / max(0.01, motion.end - motion.start)))) : 0.0
+            for i in motion.range.location ..< min(length, NSMaxRange(motion.range)) {
+                motionAlpha[i] = progress * progress * (3.0 - 2.0 * progress)
+            }
+        }
         self.updateLight(now: now, dt: dt, length: length)
         if self.light != nil {
             isAnimating = true
@@ -979,6 +1400,9 @@ public final class ChatInputDictationTextEffect {
             }
             self.volatility[i] = v
             alpha *= 1.0 - 0.45 * v
+            if let factor = motionAlpha[i] {
+                alpha *= factor
+            }
 
             // The light crossing the field, in the color of where in the sheen it lit the letter.
             let lit = i < self.lightGlow.count ? min(1.0, self.lightGlow[i]) : 0.0

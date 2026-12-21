@@ -2,6 +2,44 @@ import Foundation
 import SwiftSignalKit
 import Postbox
 
+/// The stored translation an update of a message keeps (the server never sends one): while the text, its entities and a
+/// rich message's page's blocks are unchanged as stored, a translation of the text that is not empty, or a rich message's
+/// translation, which is its page (a poll's options are not kept). An update carrying a translation of its own replaces
+/// it. Without it every server copy of a translated message (a history fill, a feed page) showed the original again until
+/// the translation was asked for again (a For you post opened in its channel, 2026-12-17; a rich one, 2026-12-18).
+/// `mergedServerMessageUpdate` keeps the translation of edits and feed pages by its own rule, with the same blocks check
+/// (`richPageBlocksAreUnchanged`), before they reach Postbox, so they arrive carrying it.
+func keptTranslation(previous: [MessageAttribute], previousText: String, updated: [MessageAttribute], updatedText: String) -> TranslationMessageAttribute? {
+    guard previousText == updatedText, !updated.contains(where: { $0 is TranslationMessageAttribute }) else {
+        return nil
+    }
+    guard let translation = previous.first(where: { $0 is TranslationMessageAttribute }) as? TranslationMessageAttribute, translation.additional.isEmpty, translation.pollSolution == nil else {
+        return nil
+    }
+    // An empty translation (the server can answer one) would stand for the translation for good: the bubble shows none
+    // and the history does not ask again for its language. The copy is the chat's chance to ask for it again. A rich
+    // message's translation is its page, stored with no text (`translateRichMessage`), whatever text the message has:
+    // kept on a copy that has a page (one edited to plain text shows no page) and when it has blocks. A text's is kept
+    // when it is not empty; one that is the text itself too: the history asks for every incoming text whatever its
+    // language, so a text already in the target (a link, an emoji) comes back as itself, and dropped it shimmered and was
+    // asked for on every fill.
+    if let page = translation.instantPage {
+        guard !page.blocks.isEmpty, updated.contains(where: { $0 is RichTextMessageAttribute }) else {
+            return nil
+        }
+    } else {
+        guard !updatedText.isEmpty, !translation.text.isEmpty else {
+            return nil
+        }
+    }
+    let previousEntities = (previous.first(where: { $0 is TextEntitiesMessageAttribute }) as? TextEntitiesMessageAttribute)?.entities ?? []
+    let updatedEntities = (updated.first(where: { $0 is TextEntitiesMessageAttribute }) as? TextEntitiesMessageAttribute)?.entities ?? []
+    guard previousEntities == updatedEntities, richPageBlocksAreUnchanged(previous: previous, updated: updated) else {
+        return nil
+    }
+    return translation
+}
+
 public let telegramPostboxSeedConfiguration: SeedConfiguration = {
     var messageHoles: [PeerId.Namespace: [MessageId.Namespace: Set<MessageTags>]] = [:]
     for peerNamespace in peerIdNamespacesWithInitialCloudMessageHoles {
@@ -118,9 +156,12 @@ public let telegramPostboxSeedConfiguration: SeedConfiguration = {
         defaultGlobalNotificationSettings: PostboxGlobalNotificationSettings(defaultIncludePeer: { peer in
             return GlobalNotificationSettings.defaultSettings.defaultIncludePeer(peer: peer)
         }),
-        mergeMessageAttributes: { previous, updated in
+        mergeMessageAttributes: { previous, previousText, updated, updatedText in
             if previous.isEmpty {
                 return
+            }
+            if let translation = keptTranslation(previous: previous, previousText: previousText, updated: updated, updatedText: updatedText) {
+                updated.append(translation)
             }
             var audioTranscription: AudioTranscriptionMessageAttribute?
             for attribute in previous {

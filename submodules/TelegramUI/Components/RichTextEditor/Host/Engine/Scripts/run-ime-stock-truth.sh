@@ -5,7 +5,7 @@ set -euo pipefail
 readonly root="${0:A:h:h}"
 cd "$root"
 
-readonly pinned_udid="FA6F7462-AA97-42FE-9E57-8DA0593CE756"
+readonly pinned_udid="00000000-0000-4000-8000-000000000011"
 readonly expected_os_version="26.5"
 readonly expected_os_build="23F73"
 readonly keyboard_readiness_diagnostic='Failed to determine hittability of "(k|n)" Key: Activation point invalid and no suggested hit points based on element frame'
@@ -104,7 +104,7 @@ if [[ "$host" != "stock" &&
   exit 64
 fi
 if [[ "$simulator_udid" != "$pinned_udid" ]]; then
-  print -u2 -- "Refusing non-K3 simulator: $simulator_udid"
+  print -u2 -- "Refusing unconfigured simulator: $simulator_udid"
   exit 64
 fi
 if [[ "$language" != "japanese-romaji" &&

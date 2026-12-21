@@ -46,6 +46,8 @@ public final class EmojiKeyboardItemLayer: MultiAnimationRenderTarget {
     private let placeholderColor: UIColor
     let pixelSize: CGSize
     let pointSize: CGSize
+    /// The cell's size relative to the stock grid's (`EntityKeyboardGridMetrics.contentScale`); 1 outside a zoomed grid.
+    let contentScale: CGFloat
     private let size: CGSize
     private var disposable: Disposable?
     private var fetchDisposable: Disposable?
@@ -159,6 +161,20 @@ public final class EmojiKeyboardItemLayer: MultiAnimationRenderTarget {
         super.removeAnimation(forKey: forKey)
     }
     
+    /// A static emoji's glyph is a fixed 32 pt font drawn into an image of the cell's size: it scales with the cell so it
+    /// keeps its stock proportion instead of clipping in a smaller cell. `floor(32 * scaleFactor)` at `contentScale` 1.
+    static func staticEmojiFontSize(scaleFactor: CGFloat, contentScale: CGFloat) -> CGFloat {
+        if contentScale == 1.0 {
+            return floor(32.0 * scaleFactor)
+        }
+        return 32.0 * scaleFactor * contentScale
+    }
+    
+    /// The stars effect's frame in the item's coordinates: (-3, -3, 42, 42) at the stock level, scaled with the cell.
+    static func starsEffectFrame(contentScale: CGFloat) -> CGRect {
+        return CGRect(x: -3.0 * contentScale, y: -3.0 * contentScale, width: 42.0 * contentScale, height: 42.0 * contentScale)
+    }
+    
     public var onContentsUpdate: () -> Void = {}
     public var onLoop: () -> Void = {}
 
@@ -173,6 +189,8 @@ public final class EmojiKeyboardItemLayer: MultiAnimationRenderTarget {
         blurredBadgeColor: UIColor,
         accentIconColor: UIColor,
         pointSize: CGSize,
+        contentScale: CGFloat = 1.0,
+        attachToLiveAnimation: Bool = false,
         onUpdateDisplayPlaceholder: @escaping (Bool, Double) -> Void
     ) {
         self.item = item
@@ -185,6 +203,7 @@ public final class EmojiKeyboardItemLayer: MultiAnimationRenderTarget {
         let pixelSize = CGSize(width: pointSize.width * scale, height: pointSize.height * scale)
         self.pixelSize = pixelSize
         self.pointSize = pointSize
+        self.contentScale = contentScale
         self.size = CGSize(width: pixelSize.width / scale, height: pixelSize.height / scale)
         
         super.init()
@@ -203,7 +222,22 @@ public final class EmojiKeyboardItemLayer: MultiAnimationRenderTarget {
                 strongSelf.disposable = renderer.add(target: strongSelf, cache: cache, itemId: animationDataResource.resource.id.stringRepresentation, unique: false, size: pixelSize, fetch: animationCacheFetchFile(context: context, userLocation: .other, userContentType: .sticker, resource: animationDataResource, type: animationData.type.animationCacheAnimationType, keyframeOnly: pixelSize.width >= 120.0, customColor: animationData.isTemplate ? .white : nil))
             }
             
-            if attemptSynchronousLoad {
+            // A pinch zoom's twin of a layer already playing this item at this size: joining the renderer's running
+            // animation hands over its current frame at once (`updateAddedTarget`), with no cache read or decode.
+            // When that animation has no frame yet, the first frame loads asynchronously as below.
+            var attachedToLiveAnimation = false
+            if attachToLiveAnimation {
+                loadAnimation()
+                if self.contents != nil {
+                    attachedToLiveAnimation = true
+                } else {
+                    self.disposable?.dispose()
+                    self.disposable = nil
+                }
+            }
+            
+            if attachedToLiveAnimation {
+            } else if attemptSynchronousLoad {
                 if !renderer.loadFirstFrameSynchronously(target: self, cache: cache, itemId: animationDataResource.resource.id.stringRepresentation, size: pixelSize) {
                     self.updateDisplayPlaceholder(displayPlaceholder: true)
                     
@@ -270,8 +304,9 @@ public final class EmojiKeyboardItemLayer: MultiAnimationRenderTarget {
                 self.underlyingContentLayer = underlyingContentLayer
                 
                 let starsLayer = StarsEffectLayer()
-                starsLayer.frame = CGRect(origin: CGPoint(x: -3.0, y: -3.0), size: CGSize(width: 42.0, height: 42.0))
-                starsLayer.update(color: particleColor, size: CGSize(width: 42.0, height: 42.0))
+                let starsFrame = EmojiKeyboardItemLayer.starsEffectFrame(contentScale: contentScale)
+                starsLayer.frame = starsFrame
+                starsLayer.update(color: particleColor, size: starsFrame.size)
                 underlyingContentLayer.addSublayer(starsLayer)
             }
         case let .staticEmoji(staticEmoji):
@@ -284,7 +319,7 @@ public final class EmojiKeyboardItemLayer: MultiAnimationRenderTarget {
                 
                 context.scaleBy(x: 1.0 / scaleFactor, y: 1.0 / scaleFactor)
                 
-                let string = NSAttributedString(string: staticEmoji, font: Font.regular(floor(32.0 * scaleFactor)), textColor: .black)
+                let string = NSAttributedString(string: staticEmoji, font: Font.regular(EmojiKeyboardItemLayer.staticEmojiFontSize(scaleFactor: scaleFactor, contentScale: contentScale)), textColor: .black)
                 let boundingRect = string.boundingRect(with: scaledSize, options: .usesLineFragmentOrigin, context: nil)
                 UIGraphicsPushContext(context)
                 string.draw(at: CGPoint(x: floorToScreenPixels((scaledSize.width - boundingRect.width) / 2.0 + boundingRect.minX), y: floorToScreenPixels((scaledSize.height - boundingRect.height) / 2.0 + boundingRect.minY)))
@@ -350,6 +385,7 @@ public final class EmojiKeyboardItemLayer: MultiAnimationRenderTarget {
         self.size = layer.size
         self.pixelSize = layer.pixelSize
         self.pointSize = layer.pointSize
+        self.contentScale = layer.contentScale
         
         self.onUpdateDisplayPlaceholder = { _, _ in }
         
@@ -509,6 +545,16 @@ public final class EmojiKeyboardItemLayer: MultiAnimationRenderTarget {
                     self.blurredRepresentationTarget = nil
                 }
             }
+        }
+    }
+    
+    /// For an owner that adds or removes the layer inside a transaction with actions disabled (a pinch zoom's
+    /// passes), where Core Animation sends no `kCAOnOrderIn`/`kCAOnOrderOut` and the layer would never play.
+    /// Where those events do arrive this repeats their value, and `shouldBeAnimating` ignores a repeated value.
+    func setIsInHierarchy(_ value: Bool) {
+        if self.isInHierarchyValue != value {
+            self.isInHierarchyValue = value
+            self.updatePlayback()
         }
     }
     

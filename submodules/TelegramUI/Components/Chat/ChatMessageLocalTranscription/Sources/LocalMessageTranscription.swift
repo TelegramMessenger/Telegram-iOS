@@ -4,12 +4,15 @@ import SwiftSignalKit
 import TelegramCore
 import AccountContext
 import ConvertOpusToAAC
+import UniversalMediaPlayer
 import ChatInputDictation
 import ChatInputDictationEngine
 
 func transcriptionLog(_ text: @autoclosure () -> String) {
     #if DEBUG
     NSLog("[Transcription] %@", text())
+    #else
+    ChatInputDictationModels.releaseTimingLog("[Transcription] \(text())")
     #endif
 }
 
@@ -77,9 +80,12 @@ public final class LocalMessageTranscription {
 
     /// Whether the message's transcription was made on the device (the guide of 2026-11-24, §8.3): it has one, and the
     /// mark the device's path leaves, which a server request clears (`forgetOnDevice`). A transcription made before the
-    /// mark (2026-11-25) counts by the keys only the device's path writes (its word times, its failure's reason).
+    /// mark (2026-11-25) counts by the keys only the device's path writes (its word times, its failure's reason). One
+    /// with a server's id is never the device's: until 2026-12-15 clearing the mark didn't stick when nothing else was
+    /// stored beside it, so databases have it next to servers' transcriptions.
     public static func isMadeOnDevice(_ message: EngineMessage) -> Bool {
-        guard message.attributes.contains(where: { $0 is AudioTranscriptionMessageAttribute }) else {
+        // A server's transcription has an id, the device's none (0).
+        guard message.attributes.contains(where: { ($0 as? AudioTranscriptionMessageAttribute)?.id == 0 }) else {
             return false
         }
         for attribute in message.attributes {
@@ -93,6 +99,11 @@ public final class LocalMessageTranscription {
         return false
     }
 
+    /// LATENCY PROBE (temporary): a line of the transcription log, from the bubble.
+    public static func log(_ line: String) {
+        transcriptionLog(line)
+    }
+
     /// The server is asked for the message's transcription: what the device kept of its own goes (the mark, the
     /// failure's reason, the word times), so none of it shows on the server's (a stale reason under its error, old times
     /// over its text: the review of phase 3).
@@ -103,11 +114,11 @@ public final class LocalMessageTranscription {
     }
 
     /// Whether opening the message's transcription transcribes it anew because it was made the other way than the switch
-    /// (or a secret chat) says now (`LocalTranscriptionWay.remakes`; the server's way needs `serverAllowed`).
-    /// Main queue (`failedRemakes`).
+    /// (or a secret chat) says now (`LocalTranscriptionWay.remakes`; the server's way needs `serverAllowed`), or at every
+    /// open on the device with Debug Settings ▸ "Speech: Re-transcribe Every Time". Main queue (`failedRemakes`).
     public static func makesAnew(_ message: EngineMessage, context: AccountContext, serverAllowed: @autoclosure () -> Bool) -> Bool {
         let switchSaysDevice = ChatInputDictationModels.speechSettings.transcribesLocally(isPremium: context.isPremium) || message.id.peerId.namespace == Namespaces.Peer.SecretChat
-        return LocalTranscriptionWay.remakes(madeOnDevice: LocalMessageTranscription.isMadeOnDevice(message), switchSaysDevice: switchSaysDevice, deviceRuns: LocalMessageTranscription.isEnabled(context: context, peerId: message.id.peerId), fitsOnDevice: LocalMessageTranscription.fitsOnDevice(message), failedOnDeviceBefore: LocalMessageTranscription.shared.failedRemakes.contains(message.id), serverAllowed: serverAllowed())
+        return LocalTranscriptionWay.remakes(madeOnDevice: LocalMessageTranscription.isMadeOnDevice(message), switchSaysDevice: switchSaysDevice, deviceRuns: LocalMessageTranscription.isEnabled(context: context, peerId: message.id.peerId), fitsOnDevice: LocalMessageTranscription.fitsOnDevice(message), failedOnDeviceBefore: LocalMessageTranscription.shared.failedRemakes.contains(message.id), forcedOnDevice: ChatInputDictationModels.retranscribesEveryTime, serverAllowed: serverAllowed())
     }
 
     /// Whether the message is short enough for the device (`LocalMessageTranscriptionGate.maximumDuration`; one of no
@@ -167,14 +178,15 @@ public final class LocalMessageTranscription {
         return nil
     }
 
-    /// The word times of the message's on-device transcription; nil for a server one, or none.
+    /// The word times of the message's transcription: the on-device one's, stored beside it, or a server one's, from the
+    /// positions the server sent with its text (none in one stored before layer 239). Nil without any.
     public static func wordTimings(_ message: EngineMessage) -> TranscriptionWordTimings? {
-        guard LocalMessageTranscription.isMadeOnDevice(message) else {
-            return nil
-        }
+        let isMadeOnDevice = LocalMessageTranscription.isMadeOnDevice(message)
         for attribute in message.attributes {
-            if let attribute = attribute as? DerivedDataMessageAttribute {
+            if isMadeOnDevice, let attribute = attribute as? DerivedDataMessageAttribute {
                 return attribute.data[LocalMessageTranscription.wordTimingsKey]?.get(TranscriptionWordTimings.self)
+            } else if !isMadeOnDevice, let attribute = attribute as? AudioTranscriptionMessageAttribute {
+                return TranscriptionWordTimings(text: attribute.text, positions: attribute.timestamps.map { (offset: Int($0.offset), milliseconds: $0.milliseconds) })
             }
         }
         return nil
@@ -184,8 +196,14 @@ public final class LocalMessageTranscription {
         let context: AccountContext
         let message: EngineMessage
         let file: TelegramMediaFile
+        /// Debug Settings ▸ "Speech: Re-transcribe Every Time" asked for it: its text shows as it comes, as a first
+        /// transcription's does (`LocalTranscriptionWay.partialReplaces`).
+        let showsAsNew: Bool
+        /// When Transcribe was tapped (this job's request), for the log's times to the first and the final text.
+        let requested = CFAbsoluteTimeGetCurrent()
         /// The message carries the mark that its transcription is the device's (`markKey`), from this job's first store.
         var isMarked = false
+        var hasStoredText = false
     }
 
     private var scheduler: MessageTranscriptionScheduler<EngineMessage.Id>?
@@ -207,11 +225,20 @@ public final class LocalMessageTranscription {
             guard let self, let job = self.jobs[id] else {
                 return
             }
+            // A remake over a finished text keeps it until its own is final (but a timed one).
+            if !isFinal && !LocalTranscriptionWay.partialReplaces(hasFinishedText: LocalMessageTranscription.hasFinishedText(job.message), showsAsNew: job.showsAsNew) {
+                return
+            }
+            if !job.hasStoredText {
+                self.jobs[id]?.hasStoredText = true
+                transcriptionLog("\(id.id): first text stored \(Int(((CFAbsoluteTimeGetCurrent() - job.requested) * 1000.0).rounded())) ms after the tap")
+            }
             if !job.isMarked {
                 self.jobs[id]?.isMarked = true
                 LocalMessageTranscription.storeMark(context: job.context, messageId: id)
             }
             if isFinal {
+                transcriptionLog("\(id.id): final text stored \(Int(((CFAbsoluteTimeGetCurrent() - job.requested) * 1000.0).rounded())) ms after the tap")
                 // The words' times, for highlighting while it plays (none on partial text); an earlier failure goes.
                 let timings = words.isEmpty ? nil : EngineCodableEntry(TranscriptionWordTimings(words: words))
                 let _ = job.context.engine.messages.storeLocallyDerivedData(messageId: id, key: LocalMessageTranscription.wordTimingsKey, value: timings).startStandalone()
@@ -259,7 +286,7 @@ public final class LocalMessageTranscription {
                 return EmptyDisposable
             }
             transcriptionLog("\(message.id.id): \(file.isInstantVideo ? "video" : "voice") message, \(LocalMessageTranscription.duration(file).map { String(format: "%.0f s", $0) } ?? "duration unknown"), on the device")
-            self.jobs[message.id] = Job(context: context, message: message, file: file)
+            self.jobs[message.id] = Job(context: context, message: message, file: file, showsAsNew: ChatInputDictationModels.retranscribesEveryTime)
             ChatInputDictationModels.holdModels()
             scheduler.request(message.id, outcome: { [weak self] outcome in
                 self?.ended(message.id)
@@ -334,6 +361,11 @@ public final class LocalMessageTranscription {
             transcriptionLog("\(id.id): \(line)")
         })
         let transcriber = messageTranscription.transcriber
+        // tinylid and the likely pack load while the audio is fetched and decoded (`MessageTranscriber.loadAhead`).
+        // LATENCY A/B (temporary): `-SpeechLatencyNoLoadAhead YES` loads them after the verdict, as before.
+        if !UserDefaults.standard.bool(forKey: "SpeechLatencyNoLoadAhead") {
+            transcriber.loadAhead()
+        }
 
         let file = job.file
         let fetch = job.context.engine.resources.fetch(reference: FileMediaReference.message(message: MessageReference(job.message._asMessage()), media: file).resourceReference(file.resource), userLocation: .peer(id.peerId), userContentType: MediaResourceUserContentType(file: file))
@@ -351,10 +383,16 @@ public final class LocalMessageTranscription {
             return data.path
         }
         |> timeout(120.0, queue: Queue.mainQueue(), alternate: .single(nil))
+        // LATENCY A/B (temporary): `-SpeechLatencyLegacyAudio YES` converts a voice message to AAC first, as before.
+        let legacyAudio = UserDefaults.standard.bool(forKey: "SpeechLatencyLegacyAudio")
         let audioPath: Signal<String?, NoError> = path
         |> mapToSignal { path -> Signal<String?, NoError> in
             guard let path else {
                 return .single(nil)
+            }
+            transcriptionLog("\(id.id): audio: file here at \(Int(((CFAbsoluteTimeGetCurrent() - start) * 1000.0).rounded())) ms")
+            if file.isVoice && !legacyAudio {
+                return .single(path)
             }
             if file.isVoice {
                 return convertOpusToAAC(sourcePath: path, allocateTempFile: {
@@ -375,7 +413,14 @@ public final class LocalMessageTranscription {
         let samples: Signal<[Float]?, NoError> = audioPath
         |> deliverOn(decodeQueue)
         |> map { path -> [Float]? in
-            return path.flatMap { MessageAudioDecoder.decode(url: URL(fileURLWithPath: $0)) }
+            guard let path else {
+                return nil
+            }
+            transcriptionLog("\(id.id): audio: decoding from \(Int(((CFAbsoluteTimeGetCurrent() - start) * 1000.0).rounded())) ms")
+            if file.isVoice && !legacyAudio {
+                return LocalMessageTranscription.decodeVoice(path: path)
+            }
+            return MessageAudioDecoder.decode(url: URL(fileURLWithPath: path))
         }
         run.disposables.append((samples
         |> deliverOnMainQueue).startStrict(next: { samples in
@@ -413,12 +458,32 @@ public final class LocalMessageTranscription {
         }
     }
 
+    /// A voice message's Opus decoded by FFmpeg (48 kHz mono 16-bit, as `convertOpusToAAC` reads it) and resampled to the
+    /// models' 16 kHz in memory (`MessageAudioDecoder.decode(pcm16:sampleRate:)`): no AAC file between, which was ~300 ms
+    /// of a 95 s message's 400 on the iPhone Duo (2026-12-03). Blocks: the decode queue.
+    private static func decodeVoice(path: String) -> [Float]? {
+        // libopus straight at 16 kHz (`VoiceMessageAudio`); FFmpeg below for anything that isn't Ogg Opus it decodes.
+        // LATENCY A/B (temporary): `-SpeechLatencyFFmpegAudio YES` decodes with FFmpeg, as before.
+        if !UserDefaults.standard.bool(forKey: "SpeechLatencyFFmpegAudio"), let data = try? Data(contentsOf: URL(fileURLWithPath: path), options: .mappedIfSafe), let samples = VoiceMessageAudio.decode(oggOpus: data) {
+            return samples
+        }
+        let source = SoftwareAudioSource(path: path)
+        guard source.hasStream else {
+            return nil
+        }
+        var pcm = Data()
+        while let frame = source.readFrame() {
+            pcm.append(frame)
+        }
+        return MessageAudioDecoder.decode(pcm16: pcm, sampleRate: 48000.0)
+    }
+
     private static func duration(_ file: TelegramMediaFile) -> Double? {
         for attribute in file.attributes {
             switch attribute {
             case let .Audio(_, duration, _, _, _):
                 return Double(duration)
-            case let .Video(duration, _, _, _, _, _):
+            case let .Video(duration, _, _, _, _, _, _):
                 return duration
             default:
                 break

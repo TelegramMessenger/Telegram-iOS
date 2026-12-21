@@ -48,6 +48,19 @@ final class ProfileHeaderLayoutTests: XCTestCase {
         XCTAssertEqual(profileHeaderLayout(withBand).contentBottom - profileHeaderLayout(without).contentBottom, 79.0, accuracy: 0.001)
     }
 
+    /// A topic's status is its group's pill: 11 pt lower than a line of text (today's button subtitle), so it clears the
+    /// name, and the buttons and the card move down with it.
+    func test_statusPill_sitsLowerWithEverythingBelow() {
+        let text = profileHeaderLayout(input(lines: 2, buttons: 3))
+        var pillInput = input(lines: 2, buttons: 3)
+        pillInput.statusIsPill = true
+        let pill = profileHeaderLayout(pillInput)
+        XCTAssertEqual(pill.nameCenterY, text.nameCenterY)
+        XCTAssertEqual(pill.statusCenterY - text.statusCenterY, 11.0, accuracy: 0.001)
+        XCTAssertEqual(pill.buttonFrames.first!.minY - text.buttonFrames.first!.minY, 11.0, accuracy: 0.001)
+        XCTAssertEqual(pill.cardFrame!.minY - text.cardFrame!.minY, 11.0, accuracy: 0.001)
+    }
+
     func test_levelFrame_sitsLeftOfStatusWithGap4() {
         // Status text 120 pt wide, shifted right by 14: it spans 201 + 14 - 60 = 155 … 275. The 24 pt badge ends 4 pt before it.
         let l = profileHeaderLayout(input(statusWidth: 120))

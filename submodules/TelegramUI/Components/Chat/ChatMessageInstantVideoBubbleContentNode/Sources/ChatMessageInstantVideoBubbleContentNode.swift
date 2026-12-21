@@ -41,6 +41,17 @@ public class ChatMessageInstantVideoBubbleContentNode: ChatMessageBubbleContentN
     private var isExpanded = false
     
     private var audioTranscriptionState: AudioTranscriptionButtonComponent.TranscriptionState = .collapsed
+    /// The edge the bubble keeps through the relayout its transcription asks for, set only while that request is made
+    /// (`requestRelayoutKeepingTop`).
+    private var transcriptionResizeAnchor: ListViewItemResizeAnchor?
+
+    override public var resizeAnchor: ListViewItemResizeAnchor? {
+        return self.transcriptionResizeAnchor
+    }
+
+    override public func resizeAnchor(updatingTo message: EngineRawMessage) -> ListViewItemResizeAnchor? {
+        return self.interactiveFileNode.transcriptionResizeAnchor(updatingTo: message)
+    }
     
     public var hasExpandedAudioTranscription: Bool {
         if case .expanded = self.audioTranscriptionState {
@@ -91,31 +102,31 @@ public class ChatMessageInstantVideoBubbleContentNode: ChatMessageBubbleContentN
             
         self.addSubnode(self.interactiveVideoNode)
                 
+        // Every relayout the video and the file node ask for is their transcription's (its tap, its text, its end):
+        // the bubble keeps its top, as a voice message's does. Opening and closing it no longer scroll to the message.
         self.interactiveVideoNode.requestUpdateLayout = { [weak self] _ in
             if let strongSelf = self, let item = strongSelf.item {
-                let _ = item.controllerInteraction.requestMessageUpdate(item.message.id, false, nil)
+                strongSelf.requestRelayoutKeepingTop(item: item)
             }
         }
         self.interactiveVideoNode.updateTranscriptionExpanded = { [weak self] state in
             if let strongSelf = self, let item = strongSelf.item {
-                let previous = strongSelf.audioTranscriptionState
                 strongSelf.audioTranscriptionState = state
                 strongSelf.interactiveFileNode.audioTranscriptionState = state
-                let _ = item.controllerInteraction.requestMessageUpdate(item.message.id, state != .inProgress && previous != state, nil)
+                strongSelf.requestRelayoutKeepingTop(item: item)
             }
         }
         self.interactiveVideoNode.updateTranscriptionText = { [weak self] text in
             if let strongSelf = self, let item = strongSelf.item {
                 strongSelf.interactiveFileNode.forcedAudioTranscriptionText = text
-                let _ = item.controllerInteraction.requestMessageUpdate(item.message.id, false, nil)
+                strongSelf.requestRelayoutKeepingTop(item: item)
             }
         }
         self.interactiveFileNode.updateTranscriptionExpanded = { [weak self] state in
             if let strongSelf = self, let item = strongSelf.item {
-                let previous = strongSelf.audioTranscriptionState
                 strongSelf.audioTranscriptionState = state
                 strongSelf.interactiveVideoNode.audioTranscriptionState = state
-                let _ = item.controllerInteraction.requestMessageUpdate(item.message.id, previous != state, nil)
+                strongSelf.requestRelayoutKeepingTop(item: item)
             }
         }
         
@@ -133,7 +144,7 @@ public class ChatMessageInstantVideoBubbleContentNode: ChatMessageBubbleContentN
         
         self.interactiveFileNode.requestUpdateLayout = { [weak self] _ in
             if let strongSelf = self, let item = strongSelf.item {
-                let _ = item.controllerInteraction.requestMessageUpdate(item.message.id, false, nil)
+                strongSelf.requestRelayoutKeepingTop(item: item)
             }
         }
         
@@ -162,6 +173,15 @@ public class ChatMessageInstantVideoBubbleContentNode: ChatMessageBubbleContentN
         self.interactiveFileNode.updateIsTextSelectionActive = { [weak self] value in
             self?.updateIsTextSelectionActive?(value)
         }
+    }
+    
+    /// Relayouts the message for its transcription, keeping the bubble's top where it is on screen
+    /// (`ChatMessageFileBubbleContentNode.requestRelayoutKeepingTop`: at the chat's bottom it grows upward to the screen's
+    /// top inset, then downward).
+    private func requestRelayoutKeepingTop(item: ChatMessageBubbleContentItem) {
+        self.transcriptionResizeAnchor = .top
+        let _ = item.controllerInteraction.requestMessageUpdate(item.message.id, false, nil)
+        self.transcriptionResizeAnchor = nil
     }
     
     override public func accessibilityActivate() -> Bool {
@@ -284,9 +304,18 @@ public class ChatMessageInstantVideoBubbleContentNode: ChatMessageBubbleContentN
             
             // The video sits a point inside a bubble's edge; without a bubble its frame is the block's edge.
             let videoInset: CGFloat = item.bubbleStyle == .bubbleless ? 0.0 : 1.0
-            let videoFrame = CGRect(origin: CGPoint(x: videoInset, y: videoInset), size: videoLayout.contentSize)
+            // A dual message's shapes reach past its circle above and below it (a hexagon stands on a corner): the block
+            // keeps that room, so they don't draw over the messages around it.
+            let shapeRoom = isExpanded ? (top: CGFloat(0.0), bottom: CGFloat(0.0)) : dualRoundVideoRoom(message: EngineMessage(item.message), diameter: displaySize.width)
+            let videoFrame = CGRect(origin: CGPoint(x: videoInset, y: videoInset + shapeRoom.top), size: videoLayout.contentSize)
             
-            let contentProperties = ChatMessageBubbleContentProperties(hidesSimpleAuthorHeader: false, headerSpacing: 0.0, hidesBackground: .never, forceFullCorners: false, forceAlignment: .none, shareButtonOffset: isExpanded ? nil : CGPoint(x: avatarInset + displaySize.width + 4.0, y: -25.0), hidesHeaders: !isExpanded, avatarOffset: !isExpanded && isPlaying ? -100.0 : 0.0)
+            // The share button is placed from the content's bottom: where the date and status go below the circle, it keeps
+            // its place beside the circle.
+            let statusBelowHeight = max(0.0, videoLayout.contentSize.height - displaySize.height)
+            
+            // A dual round video message draws its own shapes: the bubble's plate would show in every gap of them.
+            let hidesBackground: ChatMessageBubbleContentBackgroundHiding = isDualRoundVideoMessage(EngineMessage(item.message)) ? .always : .never
+            let contentProperties = ChatMessageBubbleContentProperties(hidesSimpleAuthorHeader: false, headerSpacing: 0.0, hidesBackground: hidesBackground, forceFullCorners: false, forceAlignment: .none, shareButtonOffset: isExpanded ? nil : CGPoint(x: avatarInset + displaySize.width + 4.0, y: -25.0 - statusBelowHeight - shapeRoom.bottom), hidesHeaders: !isExpanded, avatarOffset: !isExpanded && isPlaying ? -100.0 : 0.0)
             
             let videoFrameWidth = videoFrame.width + videoInset * 2.0
             
@@ -312,12 +341,12 @@ public class ChatMessageInstantVideoBubbleContentNode: ChatMessageBubbleContentN
                         if isExpanded {
                             finalSize = CGSize(width: fileSize.width + layoutConstants.file.bubbleInsets.left + layoutConstants.file.bubbleInsets.right, height: fileSize.height + layoutConstants.file.bubbleInsets.top + layoutConstants.file.bubbleInsets.bottom)
                         } else {
-                            finalSize = CGSize(width: boundingWidth, height: videoFrame.height + videoInset * 2.0)
+                            finalSize = CGSize(width: boundingWidth, height: videoFrame.height + videoInset * 2.0 + shapeRoom.top + shapeRoom.bottom)
                         }
                         finalFileSize = fileSize
                         finalFileApply = fileApply
                     } else {
-                        finalSize = CGSize(width: boundingWidth, height: videoFrame.height + videoInset * 2.0)
+                        finalSize = CGSize(width: boundingWidth, height: videoFrame.height + videoInset * 2.0 + shapeRoom.top + shapeRoom.bottom)
                     }
                     
                     return (finalSize, { [weak self] animation, synchronousLoads, applyInfo in

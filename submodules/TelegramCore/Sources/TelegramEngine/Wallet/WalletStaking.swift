@@ -28,8 +28,14 @@ public struct WalletStakingInfo: Codable, Equatable, Sendable {
     /// What the pool pays out when the round closes.
     public let pending: Int64
     public let roundClosesAt: Int32
+    /// The server's forecasts for the position at today's rate: a day's income and 30 days'.
+    public let dailyProfit: Int64?
+    public let monthlyProfit: Int64?
+    /// Everything earned so far, the current position, the pending payout and every past deposit and withdrawal counted;
+    /// nil while the server cannot tell (its history is syncing, or pool jettons were moved outside the wallet).
+    public let earnedTotal: Int64?
 
-    public init(isHalted: Bool, depositsClosed: Bool, apr: Double, staked: Int64, available: Int64, pending: Int64, roundClosesAt: Int32) {
+    public init(isHalted: Bool, depositsClosed: Bool, apr: Double, staked: Int64, available: Int64, pending: Int64, roundClosesAt: Int32, dailyProfit: Int64? = nil, monthlyProfit: Int64? = nil, earnedTotal: Int64? = nil) {
         self.isHalted = isHalted
         self.depositsClosed = depositsClosed
         self.apr = apr
@@ -37,6 +43,9 @@ public struct WalletStakingInfo: Codable, Equatable, Sendable {
         self.available = available
         self.pending = pending
         self.roundClosesAt = roundClosesAt
+        self.dailyProfit = dailyProfit
+        self.monthlyProfit = monthlyProfit
+        self.earnedTotal = earnedTotal
     }
 
     public var canStake: Bool {
@@ -143,7 +152,10 @@ func _internal_getWalletStakingInfo(account: Account) -> Signal<WalletStakingInf
                 staked: info.staked,
                 available: info.available,
                 pending: info.pendingTon,
-                roundClosesAt: info.roundClosesAt
+                roundClosesAt: info.roundClosesAt,
+                dailyProfit: info.dailyProfit,
+                monthlyProfit: info.monthlyProfit,
+                earnedTotal: info.earnedTotal
             )
         }
     }

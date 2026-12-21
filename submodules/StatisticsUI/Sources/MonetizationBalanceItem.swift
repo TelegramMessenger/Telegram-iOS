@@ -358,11 +358,24 @@ final class MonetizationBalanceItemNode: ListViewItemNode, ItemListItemNode {
                 actionTitle = item.presentationData.strings.Monetization_BalanceStarsWithdrawShort
             }
             
+            // A half-width button cannot fit every language's title at 17 pt ("Купить рекламу", #376): it shrinks to fit.
+            let titleColor = item.presentationData.theme.list.itemCheckColors.foregroundColor
+            func titleContent(_ title: String) -> AnyComponent<Empty> {
+                return AnyComponent(ButtonTextContentComponent(
+                    text: title,
+                    badge: 0,
+                    textColor: titleColor,
+                    badgeBackground: titleColor,
+                    badgeForeground: item.presentationData.theme.list.itemCheckColors.fillColor,
+                    minimumFontSize: 13.0
+                ))
+            }
+            
             let content: AnyComponentWithIdentity<Empty>
             if remainingCooldownSeconds > 0 {
                 content = AnyComponentWithIdentity(id: AnyHashable(1 as Int), component: AnyComponent(
                     VStack([
-                        AnyComponentWithIdentity(id: AnyHashable(1 as Int), component: AnyComponent(Text(text: actionTitle, font: Font.semibold(17.0), color: item.presentationData.theme.list.itemCheckColors.foregroundColor))),
+                        AnyComponentWithIdentity(id: AnyHashable(1 as Int), component: titleContent(actionTitle)),
                         AnyComponentWithIdentity(id: AnyHashable(0 as Int), component: AnyComponent(HStack([
                             AnyComponentWithIdentity(id: 1, component: AnyComponent(BundleIconComponent(name: "Chat List/StatusLockIcon", tintColor: item.presentationData.theme.list.itemCheckColors.fillColor.mixedWith(item.presentationData.theme.list.itemCheckColors.foregroundColor, alpha: 0.7)))),
                             AnyComponentWithIdentity(id: 0, component: AnyComponent(Text(text: stringForRemainingTime(remainingCooldownSeconds), font: Font.with(size: 11.0, weight: .medium, traits: [.monospacedNumbers]), color: item.presentationData.theme.list.itemCheckColors.fillColor.mixedWith(item.presentationData.theme.list.itemCheckColors.foregroundColor, alpha: 0.7))))
@@ -370,7 +383,7 @@ final class MonetizationBalanceItemNode: ListViewItemNode, ItemListItemNode {
                     ], spacing: 1.0)
                 ))
             } else {
-                content = AnyComponentWithIdentity(id: AnyHashable(0 as Int), component: AnyComponent(Text(text: actionTitle, font: Font.semibold(17.0), color: item.presentationData.theme.list.itemCheckColors.foregroundColor)))
+                content = AnyComponentWithIdentity(id: AnyHashable(0 as Int), component: titleContent(actionTitle))
             }
                         
             let buttonSize = self.button.update(
@@ -414,7 +427,7 @@ final class MonetizationBalanceItemNode: ListViewItemNode, ItemListItemNode {
                             foreground: item.presentationData.theme.list.itemCheckColors.foregroundColor,
                             pressedColor: item.presentationData.theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.8)
                         ),
-                        content: AnyComponentWithIdentity(id: AnyHashable(0 as Int), component: AnyComponent(Text(text: item.presentationData.strings.Monetization_BalanceStarsBuyAds, font: Font.semibold(17.0), color: item.presentationData.theme.list.itemCheckColors.foregroundColor))),
+                        content: AnyComponentWithIdentity(id: AnyHashable(0 as Int), component: titleContent(item.presentationData.strings.Monetization_BalanceStarsBuyAds)),
                         isEnabled: true,
                         allowActionWhenDisabled: false,
                         displaysProgress: false,

@@ -14,7 +14,7 @@ import RichTextEditorUIKit
 ///
 /// It stayed invisible because at the old body factor (0.9) the pitch was 22 and V2's item-plus-gap
 /// was 22 as well — the error and the rhythm happened to be equal. Raising body line spacing a point
-/// (0.9 → 0.95) split them and the drift showed up on K3 as "the spacing between body paragraphs is
+/// (0.9 → 0.95) split them and the drift showed up on Simulator C as "the spacing between body paragraphs is
 /// 1pt larger than it should be" (2026-09-15). It was 2: one from the change, one that had always
 /// been there.
 ///

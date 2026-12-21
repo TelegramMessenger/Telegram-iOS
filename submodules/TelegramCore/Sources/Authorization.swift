@@ -739,6 +739,22 @@ public struct AuthorizationSignUpData {
     let code: AuthorizationCode
     let termsOfService: UnauthorizedAccountTermsOfService?
     let syncContacts: Bool
+    /// The server's `sim_check_required` (SIM binding, India).
+    let simCheckRequired: Bool
+}
+
+/// `auth.authorizationSignUpRequired`'s `sim_check_required` (flag bit 1).
+func authorizationSignUpSimCheckRequired(flags: Int32) -> Bool {
+    return (flags & (1 << 1)) != 0
+}
+
+/// The sign-up's SIM check (SIM binding, India): when the server required it, the app's notice is set in the transaction
+/// that makes the account authorized, so the app asks for the check once the account's first screen is up.
+func setSignUpSimCheckNotice(transaction: Transaction, simCheckRequired: Bool, notice: () -> (NoticeEntryKey, CodableEntry)?) {
+    guard simCheckRequired, let value = notice() else {
+        return
+    }
+    transaction.setNoticeEntry(key: value.0, value: value.1)
 }
 
 public enum AuthorizeWithCodeResult {
@@ -1083,7 +1099,7 @@ public func authorizeWithCode(accountManager: AccountManager<TelegramAccountMana
                         return account.postbox.transaction { transaction -> Signal<AuthorizeWithCodeResult, NoError> in
                             switch result {
                                 case .signUp:
-                                    return .single(.signUp(AuthorizationSignUpData(number: number, codeHash: hash, code: code, termsOfService: termsOfService, syncContacts: syncContacts)))
+                                    return .single(.signUp(AuthorizationSignUpData(number: number, codeHash: hash, code: code, termsOfService: termsOfService, syncContacts: syncContacts, simCheckRequired: false)))
                                 case let .password(hint):
                                     transaction.setState(UnauthorizedAccountState(isTestingEnvironment: account.testingEnvironment, masterDatacenterId: account.masterDatacenterId, contents: .passwordEntry(hint: hint, number: number, code: code, suggestReset: false, syncContacts: syncContacts)))
                                     return .single(.loggedIn)
@@ -1112,7 +1128,7 @@ public func authorizeWithCode(accountManager: AccountManager<TelegramAccountMana
                                         }
                                     case let .authorizationSignUpRequired(authorizationSignUpRequiredData):
                                         let termsOfService = authorizationSignUpRequiredData.termsOfService
-                                        return .single(.signUp(AuthorizationSignUpData(number: number, codeHash: hash, code: code, termsOfService: termsOfService.flatMap(UnauthorizedAccountTermsOfService.init(apiTermsOfService:)), syncContacts: syncContacts)))
+                                        return .single(.signUp(AuthorizationSignUpData(number: number, codeHash: hash, code: code, termsOfService: termsOfService.flatMap(UnauthorizedAccountTermsOfService.init(apiTermsOfService:)), syncContacts: syncContacts, simCheckRequired: authorizationSignUpSimCheckRequired(flags: authorizationSignUpRequiredData.flags))))
                                     }
                             }
                         }
@@ -1134,7 +1150,7 @@ public func authorizeWithCode(accountManager: AccountManager<TelegramAccountMana
 
 public func beginSignUp(account: UnauthorizedAccount, data: AuthorizationSignUpData) -> Signal<Never, NoError> {
     return account.postbox.transaction { transaction -> Void in
-        transaction.setState(UnauthorizedAccountState(isTestingEnvironment: account.testingEnvironment, masterDatacenterId: account.masterDatacenterId, contents: .signUp(number: data.number, codeHash: data.codeHash, firstName: "", lastName: "", termsOfService: data.termsOfService, syncContacts: data.syncContacts)))
+        transaction.setState(UnauthorizedAccountState(isTestingEnvironment: account.testingEnvironment, masterDatacenterId: account.masterDatacenterId, contents: .signUp(number: data.number, codeHash: data.codeHash, firstName: "", lastName: "", termsOfService: data.termsOfService, syncContacts: data.syncContacts, simCheckRequired: data.simCheckRequired)))
     }
     |> ignoreValues
 }
@@ -1489,9 +1505,9 @@ public enum SignUpError {
     case invalidLastName
 }
 
-public func signUpWithName(accountManager: AccountManager<TelegramAccountManagerTypes>, account: UnauthorizedAccount, firstName: String, lastName: String, avatarData: Data?, avatarVideo: Signal<UploadedPeerPhotoData?, NoError>?, videoStartTimestamp: Double?, disableJoinNotifications: Bool = false, forcedPasswordSetupNotice: @escaping (Int32) -> (NoticeEntryKey, CodableEntry)?) -> Signal<Void, SignUpError> {
+public func signUpWithName(accountManager: AccountManager<TelegramAccountManagerTypes>, account: UnauthorizedAccount, firstName: String, lastName: String, avatarData: Data?, avatarVideo: Signal<UploadedPeerPhotoData?, NoError>?, videoStartTimestamp: Double?, disableJoinNotifications: Bool = false, forcedPasswordSetupNotice: @escaping (Int32) -> (NoticeEntryKey, CodableEntry)?, simCheckRequiredNotice: @escaping () -> (NoticeEntryKey, CodableEntry)?) -> Signal<Void, SignUpError> {
     return account.postbox.transaction { transaction -> Signal<Void, SignUpError> in
-        if let state = transaction.getState() as? UnauthorizedAccountState, case let .signUp(number, codeHash, _, _, _, syncContacts) = state.contents {
+        if let state = transaction.getState() as? UnauthorizedAccountState, case let .signUp(number, codeHash, _, _, _, syncContacts, simCheckRequired) = state.contents {
             var flags: Int32 = 0
             if disableJoinNotifications {
                 flags |= (1 << 0)
@@ -1533,6 +1549,7 @@ public func signUpWithName(accountManager: AccountManager<TelegramAccountManager
                         if let otherwiseReloginDays = otherwiseReloginDays, let value = forcedPasswordSetupNotice(otherwiseReloginDays) {
                             transaction.setNoticeEntry(key: value.0, value: value.1)
                         }
+                        setSignUpSimCheckNotice(transaction: transaction, simCheckRequired: simCheckRequired, notice: simCheckRequiredNotice)
                     }
                     |> castError(SignUpError.self)
 

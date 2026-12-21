@@ -17,7 +17,7 @@ import ChatInputTextNode
 /// or at the end of a quote) undid to the caret of the edit before it (11, 17), never to the place
 /// Return was pressed.
 ///
-/// **How it was seen.** K1, 2026-09-22, three times on the engine (plain paragraph ×2, Return in a
+/// **How it was seen.** Simulator A, 2026-09-22, three times on the engine (plain paragraph ×2, Return in a
 /// quote ×1), with `insertText:` / `undo` sent to the engine text view — the calls the keyboard and
 /// shake/⌘Z make. Legacy control, identical steps: selection 4..<4.
 ///

@@ -70,8 +70,10 @@ public final class VideoSourceOutput {
     public let followsDeviceOrientation: Bool
     public let mirrorDirection: MirrorDirection
     public let sourceId: Int
-    
-    public init(resolution: CGSize, textureLayout: TextureLayout, dataBuffer: DataBuffer, rotationAngle: Float, followsDeviceOrientation: Bool, mirrorDirection: MirrorDirection, sourceId: Int) {
+    /// The call frame's RTP timestamp (90 kHz, the sender's stamp); 0 when it has none.
+    public let rtpTimestamp: UInt32
+
+    public init(resolution: CGSize, textureLayout: TextureLayout, dataBuffer: DataBuffer, rotationAngle: Float, followsDeviceOrientation: Bool, mirrorDirection: MirrorDirection, sourceId: Int, rtpTimestamp: UInt32 = 0) {
         self.resolution = resolution
         self.textureLayout = textureLayout
         self.dataBuffer = dataBuffer
@@ -79,6 +81,7 @@ public final class VideoSourceOutput {
         self.followsDeviceOrientation = followsDeviceOrientation
         self.mirrorDirection = mirrorDirection
         self.sourceId = sourceId
+        self.rtpTimestamp = rtpTimestamp
     }
 }
 

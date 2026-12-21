@@ -2252,8 +2252,8 @@ final class IDTextEditorBackend: RichTextInputBackend {
     /// **This is not a reconstruction.** The upstream host does exactly this and has always done it:
     /// `IDBlockTextView.id_syncTextInputTraits` → `IDPrivateSynchronizeTextInputTraits(inputController,
     /// self)`, called once at construction and again from every single trait setter
-    /// (`~/Documents/InputDec/TextView/IDBlockTextView.m`,
-    /// `~/Documents/InputDec/PrivateUIKit/IDPrivateUIKit.m`). The carve that produced this repo's
+    /// (`InputDec/TextView/IDBlockTextView.m`,
+    /// `InputDec/PrivateUIKit/IDPrivateUIKit.m`). The carve that produced this repo's
     /// vendored snapshot kept the kernel and dropped the host, and this call went with it.
     ///
     /// **The measurement that makes it load-bearing** (recorded so nobody re-derives it): on an

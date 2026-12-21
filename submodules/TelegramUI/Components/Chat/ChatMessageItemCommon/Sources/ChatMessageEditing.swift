@@ -144,6 +144,24 @@ public func canEditMessage(accountPeerId: EnginePeer.Id, limitsConfiguration: En
     return false
 }
 
+/// Whether the media viewer's ⋯ menu offers Edit for `message`, which opens the message in its chat (a forum's in
+/// its topic) and starts editing it there. The chat's rule, for a message that chat shows: a scheduled message or quick
+/// reply is edited in a chat of its own, and the chat offers no Edit for a group's history from before it moved to a
+/// supergroup. Not for a link preview's photo or video, which the viewer shows too: that is not the message's own
+/// media, and Edit would edit the message's text.
+public func canEditMessageFromMediaGallery(accountPeerId: EnginePeer.Id, limitsConfiguration: EngineConfiguration.Limits, message: EngineRawMessage) -> Bool {
+    if message.id.namespace != Namespaces.Message.Cloud {
+        return false
+    }
+    if let group = message.peers[message.id.peerId] as? TelegramGroup, group.migrationReference != nil {
+        return false
+    }
+    if message.media.contains(where: { $0 is TelegramMediaWebpage }) {
+        return false
+    }
+    return canEditMessage(accountPeerId: accountPeerId, limitsConfiguration: limitsConfiguration, message: message)
+}
+
 private func canPerformEditingActions(limits: LimitsConfiguration, accountPeerId: EnginePeer.Id, message: EngineRawMessage, unlimitedInterval: Bool) -> Bool {
     if message.id.peerId == accountPeerId {
         return true

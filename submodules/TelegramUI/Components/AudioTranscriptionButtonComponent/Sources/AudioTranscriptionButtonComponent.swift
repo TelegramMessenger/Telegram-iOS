@@ -37,6 +37,20 @@ public final class AudioTranscriptionButtonComponent: Component {
         case freeform((UIColor, Bool), UIColor)
     }
     
+    /// The colours of the "voiceToText" and "textToVoice" animations, all `color`.
+    public static func iconColors(_ color: UIColor) -> [String: UIColor] {
+        return [
+            "icon.Group 3.Stroke 1": color,
+            "icon.Group 1.Stroke 1": color,
+            "icon.Group 4.Stroke 1": color,
+            "icon.Group 2.Stroke 1": color,
+            "Artboard Copy 2 Outlines.Group 5.Stroke 1": color,
+            "Artboard Copy 2 Outlines.Group 1.Stroke 1": color,
+            "Artboard Copy 2 Outlines.Group 4.Stroke 1": color,
+            "Artboard Copy Outlines.Group 1.Stroke 1": color
+        ]
+    }
+
     public enum TranscriptionState {
         case inProgress
         case expanded
@@ -214,16 +228,7 @@ public final class AudioTranscriptionButtonComponent: Component {
                                 name: animationName,
                                 mode: .animateTransitionFromPrevious
                             ),
-                            colors: [
-                                "icon.Group 3.Stroke 1": foregroundColor,
-                                "icon.Group 1.Stroke 1": foregroundColor,
-                                "icon.Group 4.Stroke 1": foregroundColor,
-                                "icon.Group 2.Stroke 1": foregroundColor,
-                                "Artboard Copy 2 Outlines.Group 5.Stroke 1": foregroundColor,
-                                "Artboard Copy 2 Outlines.Group 1.Stroke 1": foregroundColor,
-                                "Artboard Copy 2 Outlines.Group 4.Stroke 1": foregroundColor,
-                                "Artboard Copy Outlines.Group 1.Stroke 1": foregroundColor,
-                            ],
+                            colors: AudioTranscriptionButtonComponent.iconColors(foregroundColor),
                             size: CGSize(width: 30.0, height: 30.0)
                         )),
                         environment: {},

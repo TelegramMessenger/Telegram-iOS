@@ -1964,7 +1964,7 @@ public final class PresentationCallImpl: PresentationCall {
     
     // The call screen's video debug controls; on the main queue.
     public func setVideoSendOverrides(_ value: OngoingCallVideoSendOverrides) {
-        Logger.shared.log("PresentationCall", "video send overrides: codec \(value.codec ?? "auto"), max bitrate \(value.maxBitrateKbps) kbps")
+        Logger.shared.log("PresentationCall", "video send overrides: codec \(value.codec ?? "auto"), max bitrate \(value.maxBitrateKbps) kbps, max resolution \(value.maxResolution > 0 ? "\(value.maxResolution)p" : "camera")")
         self.videoSendOverrides = value
         self.ongoingContext?.setVideoSendOverrides(value)
     }

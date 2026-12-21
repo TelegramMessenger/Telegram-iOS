@@ -11,29 +11,45 @@ public enum NewsFeedDisplayMode: Int32, Codable, Equatable {
     case expanded = 1
 }
 
+/// The News tab's feed: the page it shows.
+public enum NewsFeedTab: Int32, Codable, Equatable {
+    case forYou = 0
+    case added = 1
+}
+
 public struct NewsFeedSettings: Codable, Equatable {
     public var displayMode: NewsFeedDisplayMode
+    /// The feed shown last: News opens on it.
+    public var selectedTab: NewsFeedTab
 
     public static var defaultSettings: NewsFeedSettings {
-        return NewsFeedSettings(displayMode: .compact)
+        return NewsFeedSettings(displayMode: .compact, selectedTab: .forYou)
     }
 
-    public init(displayMode: NewsFeedDisplayMode) {
+    public init(displayMode: NewsFeedDisplayMode, selectedTab: NewsFeedTab) {
         self.displayMode = displayMode
+        self.selectedTab = selectedTab
     }
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: StringCodingKey.self)
         self.displayMode = NewsFeedDisplayMode(rawValue: try container.decodeIfPresent(Int32.self, forKey: "displayMode") ?? 0) ?? .compact
+        // Settings stored before the tab was kept open on For you.
+        self.selectedTab = NewsFeedTab(rawValue: try container.decodeIfPresent(Int32.self, forKey: "selectedTab") ?? 0) ?? .forYou
     }
 
     public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: StringCodingKey.self)
         try container.encode(self.displayMode.rawValue, forKey: "displayMode")
+        try container.encode(self.selectedTab.rawValue, forKey: "selectedTab")
     }
 
     public func withUpdatedDisplayMode(_ displayMode: NewsFeedDisplayMode) -> NewsFeedSettings {
-        return NewsFeedSettings(displayMode: displayMode)
+        return NewsFeedSettings(displayMode: displayMode, selectedTab: self.selectedTab)
+    }
+
+    public func withUpdatedSelectedTab(_ selectedTab: NewsFeedTab) -> NewsFeedSettings {
+        return NewsFeedSettings(displayMode: self.displayMode, selectedTab: selectedTab)
     }
 }
 

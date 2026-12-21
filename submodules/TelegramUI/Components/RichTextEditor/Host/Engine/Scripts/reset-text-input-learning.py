@@ -6,7 +6,7 @@ import pathlib
 import sqlite3
 
 
-PINNED_UDID = "FA6F7462-AA97-42FE-9E57-8DA0593CE756"
+PINNED_UDID = "00000000-0000-4000-8000-000000000011"
 DATABASE_RELATIVE_PATH = pathlib.Path(
     "Library/Keyboard/AutocorrectionRejections.db"
 )
@@ -106,7 +106,7 @@ def _database_counts(database):
 
 def reset(udid, device_root, output):
     if udid != PINNED_UDID:
-        raise ResetError(f"refusing non-K3 simulator: {udid}")
+        raise ResetError(f"refusing unconfigured simulator: {udid}")
     device_root = pathlib.Path(device_root).expanduser().resolve()
     output = pathlib.Path(output)
     if output.exists():

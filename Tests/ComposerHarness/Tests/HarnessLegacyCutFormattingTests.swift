@@ -15,7 +15,7 @@ import ChatInputTextNode
 ///
 /// Also seen: Select All → Cut → Paste of a paragraph + bold + a quote comes back as two plain paragraphs.
 ///
-/// **How it was seen.** K1, 2026-09-23, seventh roam: `cut:` / `copy:` / `paste:` sent to the
+/// **How it was seen.** Simulator A, 2026-09-23, seventh roam: `cut:` / `copy:` / `paste:` sent to the
 /// `ChatInputTextView` through lldb, the pasteboard's `pasteboardTypes` read after each. Seen 3×
 /// (Select All with bold + quote, a bold word, an italic word).
 ///

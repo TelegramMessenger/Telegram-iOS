@@ -19,7 +19,7 @@ final class ProfilePhotoTests: XCTestCase {
     }
 
     // The suction shows only over the last quarter of the photo's growth, where the photo's circle is close to the
-    // avatar's and fits the suction's area (K2: a half-visible suction drew a second circle inside the larger photo).
+    // avatar's and fits the suction's area (Simulator B: a half-visible suction drew a second circle inside the larger photo).
     // On a page scrolling on, the close's undershoot is not drawn: the photo would shrink below the round avatar's
     // circle, inside the suction's (review of 71bdc6b122).
     func test_photo_closingOnAScrolledPage_noUndershoot() {

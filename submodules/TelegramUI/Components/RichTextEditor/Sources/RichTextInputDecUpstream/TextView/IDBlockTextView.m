@@ -377,7 +377,7 @@ IDBlockTextViewDefaultBehaviorCapabilities(void) {
         // whether the gesture is a scroll, and everything this view's content does with a touch is
         // then that late: the caret, and — measured on device — catching a placed run that is
         // moving. A coast lasts long enough to survive the delay, a rubber band (~300ms) often does
-        // not, so a bouncing table could not be caught while a coasting one could (K3, 2026-09-12).
+        // not, so a bouncing table could not be caught while a coasting one could (Simulator C, 2026-09-12).
         // The pan can still CANCEL a delivered touch once it decides the gesture is a scroll, which
         // is what `canCancelContentTouches` leaves in place.
         self.delaysContentTouches = NO;

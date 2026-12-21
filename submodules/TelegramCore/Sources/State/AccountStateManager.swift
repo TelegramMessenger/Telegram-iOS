@@ -200,6 +200,14 @@ public final class AccountStateManager {
         /// The channel commits on the core path that wrote a gap into a channel's history (too long, reset), counted
         /// per channel inside each commit's transaction: a history page sent before one writes nothing (H-d).
         let historyGapEpochs = Atomic<[PeerId: Int]>(value: [:])
+        /// The carried tops (layer 238's `last_message`) the core path's difference commits stored as new incoming
+        /// messages, by channel, written inside each commit's transaction. No read state comes with them, so the
+        /// difference's events leave them out (`ReplayPrepass`) and the channel's next difference, too-long or reset
+        /// commit notifies one it stores again at the top or in order, against the read state it brings, and drops one
+        /// it does not when it stores a newer message so or is the reset (`syncCoreTakeDeferredCarriedTopNotification`);
+        /// a channel the machine excludes drops its own. In memory only: a kill before that commit loses the
+        /// notification.
+        let deferredCarriedTopNotifications = Atomic<[PeerId: MessageId]>(value: [:])
 
         /// The getDifference chain being logged (DifferenceChainLog.swift); nil between poll cycles.
         var differenceChainLog: DifferenceChainLog?
@@ -216,7 +224,9 @@ public final class AccountStateManager {
         /// The Lean sync core's host when the manager was built with `useLeanSyncCore` (the core path,
         /// `docs/state-sync.md`); nil on the old path. Ingress then goes to it instead of the operation queue, which
         /// stays empty.
-        let core: SyncCoreHost?
+        let core: (any SyncCoreHosting)?
+        /// Which core `core` and `extensionCore` are: `SyncCoreHost` (`.core`) or the one machine's `SyncCoreHost2`.
+        let syncCoreVariant: LeanSyncCoreVariant
         /// What the refresh machine's executors need (`setRefreshEnvironment`); nil: the core runs no refresh.
         private(set) var refreshEnvironment: SyncCoreRefreshEnvironment?
         /// The transcription models' attempts on the refresh machine.
@@ -224,7 +234,7 @@ public final class AccountStateManager {
         private let transcriptionModelsRefreshDisposable = MetaDisposable()
         /// On the core path, the notification extension's core (`standalonePollDifference`, `.notificationExtension`),
         /// made by its first poll and replaced after a poll disposed before its end.
-        var extensionCore: SyncCoreHost?
+        var extensionCore: (any SyncCoreHosting)?
         /// The runs `extensionCore` serves now (`syncCoreExtensionRun`): it is torn down with the last of them only.
         private var extensionRuns = 0
         
@@ -441,12 +451,20 @@ public final class AccountStateManager {
             storyReactionContext: StoryReactionContext,
             storyRefreshContext: StoryRefreshContext,
             storyViewRefreshContext: StoryViewRefreshContext,
-            useLeanSyncCore: Bool,
+            syncCoreVariant: LeanSyncCoreVariant,
             refsSkeletons: SyncCoreRefsSkeletons
         ) {
             self.queue = queue
             self.gapWaitTimeout = gapWaitTimeout
-            self.core = useLeanSyncCore ? SyncCoreHost(queue: queue, gapWaitTimeout: gapWaitTimeout, refsSkeletons: refsSkeletons) : nil
+            self.syncCoreVariant = syncCoreVariant
+            switch syncCoreVariant {
+            case .old:
+                self.core = nil
+            case .core:
+                self.core = SyncCoreHost(queue: queue, gapWaitTimeout: gapWaitTimeout, refsSkeletons: refsSkeletons)
+            case .oneMachine:
+                self.core = SyncCoreHost2(queue: queue, gapWaitTimeout: gapWaitTimeout, refsSkeletons: refsSkeletons)
+            }
             self.accountPeerId = accountPeerId
             self.accountManager = accountManager
             self.postbox = postbox
@@ -968,13 +986,17 @@ public final class AccountStateManager {
         /// (a commit is one Postbox transaction: written whole or not at all) and the next run starts on a new core;
         /// unless another run still uses the core (each notification has its own budget; M2b's minor M5, the owner,
         /// 2026-11-03: "Then do the deferred core items"), which then runs on undisturbed and takes the core with it.
-        private func syncCoreExtensionRun<T>(value: T, _ start: @escaping (SyncCoreHost, @escaping () -> Void) -> Void) -> Signal<T, NoError> {
+        private func syncCoreExtensionRun<T>(value: T, _ start: @escaping (any SyncCoreHosting, @escaping () -> Void) -> Void) -> Signal<T, NoError> {
             let queue = self.queue
-            let host: SyncCoreHost
+            let host: any SyncCoreHosting
             if let current = self.extensionCore {
                 host = current
             } else {
-                host = SyncCoreHost(queue: queue, gapWaitTimeout: self.gapWaitTimeout, kind: .notificationExtension)
+                if self.syncCoreVariant == .oneMachine {
+                    host = SyncCoreHost2(queue: queue, gapWaitTimeout: self.gapWaitTimeout, kind: .notificationExtension)
+                } else {
+                    host = SyncCoreHost(queue: queue, gapWaitTimeout: self.gapWaitTimeout, kind: .notificationExtension)
+                }
                 host.impl = self
                 self.extensionCore = host
             }
@@ -1190,6 +1212,8 @@ public final class AccountStateManager {
     public let accountPeerId: PeerId
     /// The manager runs on the Lean sync core's path (`useLeanSyncCore`), fixed for its life.
     public let usesLeanSyncCore: Bool
+    /// Which path: the old one, the core path (`SyncCoreHost`) or the one machine's (`SyncCoreHost2`), fixed for its life.
+    public let syncCoreVariant: LeanSyncCoreVariant
     public let postbox: Postbox
     public let network: Network
     let auxiliaryMethods: AccountAuxiliaryMethods
@@ -1481,12 +1505,19 @@ public final class AccountStateManager {
         auxiliaryMethods: AccountAuxiliaryMethods,
         ignoresShortSentMessages: Bool,
         gapWaitTimeout: Double = AccountStateManager.defaultGapWaitTimeout,
-        useLeanSyncCore: Bool = false
+        useLeanSyncCore: Bool = false,
+        syncCoreVariant: LeanSyncCoreVariant? = nil
     ) {
         let queue = Queue(name: "AccountStateManager")
+        // `syncCoreVariant` names the path; without it `useLeanSyncCore` picks the core path or the old one.
+        let syncCoreVariant = syncCoreVariant ?? (useLeanSyncCore ? .core : .old)
         
         self.accountPeerId = accountPeerId
-        self.usesLeanSyncCore = useLeanSyncCore
+        self.usesLeanSyncCore = syncCoreVariant != .old
+        self.syncCoreVariant = syncCoreVariant
+        // Which path this manager syncs on, so a log tells the paths apart (values 1 and 2 log alike otherwise:
+        // SyncCoreHost2's lines keep SyncCoreHost's prefix).
+        Logger.shared.log("State", "AccountStateManager: sync path \(syncCoreVariant.pathName) (ios_lean_sync_core \(syncCoreVariant.rawValue))")
         self.postbox = postbox
         self.network = network
         self.auxiliaryMethods = auxiliaryMethods
@@ -1524,7 +1555,7 @@ public final class AccountStateManager {
                 storyReactionContext: storyReactionContext,
                 storyRefreshContext: storyRefreshContext,
                 storyViewRefreshContext: storyViewRefreshContext,
-                useLeanSyncCore: useLeanSyncCore,
+                syncCoreVariant: syncCoreVariant,
                 refsSkeletons: refsSkeletons
             )
         })
@@ -1543,7 +1574,7 @@ public final class AccountStateManager {
         })
 
         if let launchTimeline = network.launchTimeline {
-            launchTimeline.setPath(useLeanSyncCore ? "core" : "old")
+            launchTimeline.setPath(syncCoreVariant.pathName)
             self.launchTimelineDisposables.add(self.isUpdatingChatList.start(next: { isUpdating in
                 launchTimeline.noteChatListUpdating(isUpdating)
             }))
@@ -1591,6 +1622,21 @@ public final class AccountStateManager {
     func channelOpened(_ peerId: PeerId) {
         self.impl.with { impl in
             impl.core?.feedChannel(.opened(channel: SyncCoreChannelId(peerId.id._internalGetInt64Value())))
+        }
+    }
+
+    /// On the core path, channels a dialogs answer outside the chat-list machine (the pinned chats' sync, a folder's
+    /// missing chats) listed without a stored state, each at its dialog's pts, read in the answer's write after it
+    /// committed: the channel machine's, as a chat-list page's channels are (M4; phase C4h), handed to it as the page's
+    /// executor hands them, a too-long hint, so it polls the channel and its answer writes the state.
+    func channelsListedWithoutState(_ channels: [(peerId: PeerId, pts: Int32, reachable: Bool)]) {
+        if channels.isEmpty {
+            return
+        }
+        self.impl.with { impl in
+            for channel in channels {
+                impl.core?.feedChannel(.pushed(group: .tooLong(channel: SyncCoreChannelId(channel.peerId.id._internalGetInt64Value()), stored: nil, reachable: channel.reachable, pts: syncCoreField(channel.pts)), source: SyncCoreGroupsBox(groups: [])))
+            }
         }
     }
 
@@ -1996,6 +2042,20 @@ public final class AccountStateManager {
         }
         return self.impl.signalWith { impl, subscriber in
             return impl.standalonePollChannel(peerId: peerId).start(next: subscriber.putNext, error: subscriber.putError, completed: subscriber.putCompletion)
+        }
+    }
+
+    /// The class of the core's host (`SyncCoreHost`, `SyncCoreHost2`), nil on the old path (`Tests/StateSync`).
+    func syncCoreHostName() -> String? {
+        return self.impl.syncWith { impl -> String? in
+            return impl.core.map { String(describing: type(of: $0)) }
+        }
+    }
+
+    /// The same of the notification extension's core, once a poll made it.
+    func syncCoreExtensionHostName() -> String? {
+        return self.impl.syncWith { impl -> String? in
+            return impl.extensionCore.map { String(describing: type(of: $0)) }
         }
     }
 

@@ -19,6 +19,7 @@ import MessageInlineBlockBackgroundView
 import CheckNode
 import EmojiTextAttachmentView
 import ShimmerEffect
+import DualRoundVideoMessageData
 
 public enum ChatMessageReplyInfoType {
     case bubble(incoming: Bool)
@@ -771,7 +772,9 @@ public class ChatMessageReplyInfoNode: ASDisplayNode {
                 if let imageReference = updatedMediaReference.concrete(TelegramMediaImage.self) {
                     updateImageSignal = chatMessagePhotoThumbnail(account: arguments.context.account, userLocation: mediaUserLocation, photoReference: imageReference, blurred: hasSpoiler)
                 } else if let fileReference = updatedMediaReference.concrete(TelegramMediaFile.self) {
-                    if fileReference.media.isVideo {
+                    if let layout = dualRoundVideoMessageLayout(of: fileReference.media, in: arguments.message.flatMap(EngineMessage.init)) {
+                        updateImageSignal = dualRoundVideoThumbnail(engine: arguments.context.engine, fileReference: fileReference, userLocation: mediaUserLocation, layout: layout, blurred: hasSpoiler)
+                    } else if fileReference.media.isVideo {
                         updateImageSignal = chatMessageVideoThumbnail(account: arguments.context.account, userLocation: mediaUserLocation, fileReference: fileReference, blurred: hasSpoiler)
                     } else if let iconImageRepresentation = smallestImageRepresentation(fileReference.media.previewRepresentations) {
                         updateImageSignal = chatWebpageSnippetFile(account: arguments.context.account, userLocation: mediaUserLocation, mediaReference: fileReference.abstract, representation: iconImageRepresentation)

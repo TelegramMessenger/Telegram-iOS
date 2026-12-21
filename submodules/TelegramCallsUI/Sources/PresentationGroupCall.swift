@@ -597,12 +597,19 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
         var isPresentation: Bool
     }
     private var ssrcMapping: [UInt32: SsrcMapping] = [:]
+    /// Live captions' view of the engine's caption tap: attached when the engine is made, screen-share audio dropped.
+    let captionAudio = GroupCallCaptionAudio()
     /// The volume last sent to the engine for each ssrc, so that a change is logged once (participant updates re-apply
     /// every stored volume on each update).
     private var appliedParticipantVolumes: [UInt32: Double] = [:]
     
     private var requestedVideoChannels: [OngoingGroupCallContext.VideoChannel] = []
     private var suspendVideoChannelRequests: Bool = false
+    /// How screen shares this user watches are played (Debug Settings ▸ "Group calls: smooth screen share (300 ms)"),
+    /// decided when the call is created: every video request maps through it.
+    private let screenSharePlayout: GroupCallScreenSharePlayout
+    /// The Picture in Picture window's subject, requested even while the screen's list is suspended or was never set.
+    private var pictureInPictureVideoChannel: OngoingGroupCallContext.VideoChannel?
     private var pendingVideoSubscribers = Bag<(String, MetaDisposable, (OngoingGroupCallContext.VideoFrameData) -> Void)>()
     
     private var summaryInfoState = Promise<SummaryInfoState?>(nil)
@@ -911,6 +918,18 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
         self.account = accountContext.account
         self.accountContext = accountContext
         self.audioSession = audioSession
+        let smoothScreenShareOverride = GroupCallScreenSharePlayout.debugOverride(environment: ProcessInfo.processInfo.environment)
+        let steadyVideoTimingOverride = GroupCallScreenSharePlayout.steadyTimingOverride(environment: ProcessInfo.processInfo.environment)
+        let screenSharePlayout = GroupCallScreenSharePlayout.resolve(
+            debugSetting: accountContext.sharedContext.immediateExperimentalUISettings.groupCallSmoothScreenShare,
+            environmentOverride: smoothScreenShareOverride,
+            steadyTimingSetting: accountContext.sharedContext.immediateExperimentalUISettings.groupCallSteadyVideoTiming,
+            steadyTimingOverride: steadyVideoTimingOverride
+        )
+        self.screenSharePlayout = screenSharePlayout
+        if screenSharePlayout.presentationMinPlayoutDelayMs != 0 {
+            Logger.shared.log("GroupCall", "smooth screen share: screen shares play at least \(screenSharePlayout.presentationMinPlayoutDelayMs) ms behind, \(smoothScreenShareOverride != nil ? "launch environment" : "Debug Settings"); video timing \(screenSharePlayout.videoJitterTiming)\(steadyVideoTimingOverride != nil ? " (launch environment)" : "")")
+        }
         self.callKitIntegration = callKitIntegration
         self.getDeviceAccessData = getDeviceAccessData
         
@@ -1942,13 +1961,17 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
                         appConfigCustomEngine = GroupCallEngineSelection.appConfigSwitchIsOn(data["ios_calls_group_custom_impl"])
                     }
                     let experimentalSettings = self.accountContext.sharedContext.immediateExperimentalUISettings
+                    let av1ScreenSharingOverride = GroupCallEngineSelection.debugAv1ScreenSharingOverride(environment: ProcessInfo.processInfo.environment)
                     let engineSelection = GroupCallEngineSelection.resolve(
                         debugCustomEngine: experimentalSettings.groupCallCustomEngine,
                         appConfigCustomEngine: appConfigCustomEngine,
                         debugScreenAsCamera: experimentalSettings.groupCallScreenShareAsCamera,
-                        debugAv1ScreenSharing: experimentalSettings.groupCallAv1ScreenSharing,
+                        debugAv1ScreenSharing: av1ScreenSharingOverride ?? experimentalSettings.groupCallAv1ScreenSharing,
                         isStream: self.isStream
                     )
+                    if engineSelection.allowsAv1ScreenSharing {
+                        Logger.shared.log("GroupCall", "AV1 screen sharing on (\(engineSelection.av1ScreencastLayers)), \(av1ScreenSharingOverride != nil ? "launch environment" : "Debug Settings")")
+                    }
                     self.engineSelection = engineSelection
                     let useReferenceImpl = engineSelection.usesReferenceEngine
                     let mainVideoContentType: OngoingGroupCallContext.VideoContentType
@@ -1990,7 +2013,7 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
                             }
                             self.onMutedSpeechActivityDetected?(value)
                         }
-                    }, isConference: self.isConference, audioIsActiveByDefault: audioIsActiveByDefault, isStream: self.isStream, sharedAudioDevice: self.sharedAudioContext?.audioDevice, encryptionContext: encryptionContext, broadcastPlayer: true, dredFixedPacketLossPercent: dredSettings.fixedPacketLossPercent, dredReceiveEnabled: dredSettings.receiveEnabled, opusDnnWeights: self.dredWeights))
+                    }, isConference: self.isConference, audioIsActiveByDefault: audioIsActiveByDefault, isStream: self.isStream, sharedAudioDevice: self.sharedAudioContext?.audioDevice, encryptionContext: encryptionContext, videoJitterTiming: self.screenSharePlayout.videoJitterTiming, broadcastPlayer: true, dredFixedPacketLossPercent: dredSettings.fixedPacketLossPercent, dredReceiveEnabled: dredSettings.receiveEnabled, opusDnnWeights: self.dredWeights))
                     
                     let isEffectivelyMuted: Bool
                     switch self.isMutedValue {
@@ -2004,7 +2027,10 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
 
                 self.genericCallContext = genericCallContext
                 self.stateVersionValue += 1
-                
+                if case let .call(callContext) = genericCallContext {
+                    self.captionAudio.attach(callContext)
+                }
+
                 let isEffectivelyMuted: Bool
                 switch self.isMutedValue {
                 case let .muted(isPushToTalkActive):
@@ -2014,7 +2040,7 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
                 }
                 genericCallContext.setIsMuted(isEffectivelyMuted)
                 
-                genericCallContext.setRequestedVideoChannels(self.suspendVideoChannelRequests ? [] : self.requestedVideoChannels)
+                genericCallContext.setRequestedVideoChannels(self.effectiveRequestedVideoChannels)
                 self.connectPendingVideoSubscribers()
                 
                 if let videoCapturer = self.videoCapturer {
@@ -2189,14 +2215,17 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
 
                     self.ssrcMapping.removeAll()
                     self.appliedParticipantVolumes.removeAll()
+                    var presentationSsrcs = Set<UInt32>()
                     for participant in joinCallResult.state.participants {
                         if let ssrc = participant.ssrc, let participantPeer = participant.peer {
                             self.ssrcMapping[ssrc] = SsrcMapping(peerId: participantPeer.id, isPresentation: false)
                         }
                         if let presentationSsrc = participant.presentationDescription?.audioSsrc, let participantPeer = participant.peer {
                             self.ssrcMapping[presentationSsrc] = SsrcMapping(peerId: participantPeer.id, isPresentation: true)
+                            presentationSsrcs.insert(presentationSsrc)
                         }
                     }
+                    self.captionAudio.setIgnoredKeys(presentationSsrcs)
 
                     if let genericCallContext = self.genericCallContext {
                         let callInfo = joinCallResult.callInfo
@@ -2671,6 +2700,9 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
                         }
                         if let presentationSsrc = participant.presentationDescription?.audioSsrc {
                             if let participantPeer = participant.peer {
+                                if self.ssrcMapping[presentationSsrc]?.isPresentation != true {
+                                    self.captionAudio.ignoreKey(presentationSsrc)
+                                }
                                 self.ssrcMapping[presentationSsrc] = SsrcMapping(peerId: participantPeer.id, isPresentation: true)
                             }
                         }
@@ -3194,6 +3226,51 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
         }
     }
     
+    // MARK: - Live captions (spec 2026-12-07)
+
+    /// The engine's caption audio tap on or off, now or when the engine is made. Main queue.
+    func setCaptionAudioEnabled(_ enabled: Bool) {
+        self.captionAudio.setEnabled(enabled)
+    }
+
+    /// Every speaker's audio since the last call, by SSRC (0: the user's microphone), 16 kHz, screen-share audio left
+    /// out. Any queue but the call context's; empty while the call has no engine.
+    func captionAudioSource() -> () -> [UInt32: [Float]] {
+        let captionAudio = self.captionAudio
+        return {
+            return captionAudio.drain()
+        }
+    }
+
+    /// The tap's counts (rings claimed, frames dropped) for the captions' log. Any queue but the call context's.
+    func captionAudioStatisticsSource() -> () -> String? {
+        let captionAudio = self.captionAudio
+        return {
+            return captionAudio.statistics()
+        }
+    }
+
+    /// Who a caption's key is: 0 the user (the peer they joined as), a participant's audio SSRC its peer, nil for a
+    /// screen share's audio or an SSRC the call doesn't know yet (asked for). Main queue.
+    func captionSpeaker(ssrc: UInt32) -> EnginePeer.Id? {
+        if ssrc == 0 {
+            return self.joinAsPeerId
+        }
+        guard let mapping = self.ssrcMapping[ssrc] else {
+            self.participantsContext?.ensureHaveParticipants(ssrcs: Set([ssrc]))
+            return nil
+        }
+        return mapping.isPresentation ? nil : mapping.peerId
+    }
+
+    /// A listener the server put in broadcast mode: no per-speaker audio reaches the tap.
+    var isCaptionsBroadcastMode: Bool {
+        if case .broadcast = self.currentConnectionMode {
+            return true
+        }
+        return false
+    }
+
     public func setIsMuted(action: PresentationGroupCallMuteAction) {
         self.muteDuringRecording.muteChangedByUser()
         self.applyMuteAction(action)
@@ -3682,49 +3759,85 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
         }
     }
     
-    public func setRequestedVideoList(items: [PresentationGroupCallRequestedVideo]) {
-        self.requestedVideoChannels = items.compactMap { item -> OngoingGroupCallContext.VideoChannel in
-            let mappedMinQuality: OngoingGroupCallContext.VideoChannel.Quality
-            let mappedMaxQuality: OngoingGroupCallContext.VideoChannel.Quality
-            switch item.minQuality {
-            case .thumbnail:
-                mappedMinQuality = .thumbnail
-            case .medium:
-                mappedMinQuality = .medium
-            case .full:
-                mappedMinQuality = .full
-            }
-            switch item.maxQuality {
-            case .thumbnail:
-                mappedMaxQuality = .thumbnail
-            case .medium:
-                mappedMaxQuality = .medium
-            case .full:
-                mappedMaxQuality = .full
-            }
-            return OngoingGroupCallContext.VideoChannel(
-                audioSsrc: item.audioSsrc,
-                peerId: item.peerId,
-                endpointId: item.endpointId,
-                ssrcGroups: item.ssrcGroups.map { group in
-                    return OngoingGroupCallContext.VideoChannel.SsrcGroup(semantics: group.semantics, ssrcs: group.ssrcs)
-                },
-                minQuality: mappedMinQuality,
-                maxQuality: mappedMaxQuality
-            )
+    private static func mapRequestedVideo(_ item: PresentationGroupCallRequestedVideo, screenSharePlayout: GroupCallScreenSharePlayout) -> OngoingGroupCallContext.VideoChannel {
+        let mappedMinQuality: OngoingGroupCallContext.VideoChannel.Quality
+        let mappedMaxQuality: OngoingGroupCallContext.VideoChannel.Quality
+        switch item.minQuality {
+        case .thumbnail:
+            mappedMinQuality = .thumbnail
+        case .medium:
+            mappedMinQuality = .medium
+        case .full:
+            mappedMinQuality = .full
         }
-        if let genericCallContext = self.genericCallContext, !self.suspendVideoChannelRequests {
-            genericCallContext.setRequestedVideoChannels(self.requestedVideoChannels)
+        switch item.maxQuality {
+        case .thumbnail:
+            mappedMaxQuality = .thumbnail
+        case .medium:
+            mappedMaxQuality = .medium
+        case .full:
+            mappedMaxQuality = .full
+        }
+        return OngoingGroupCallContext.VideoChannel(
+            audioSsrc: item.audioSsrc,
+            peerId: item.peerId,
+            endpointId: item.endpointId,
+            ssrcGroups: item.ssrcGroups.map { group in
+                return OngoingGroupCallContext.VideoChannel.SsrcGroup(semantics: group.semantics, ssrcs: group.ssrcs)
+            },
+            minQuality: mappedMinQuality,
+            maxQuality: mappedMaxQuality,
+            minPlayoutDelayMs: screenSharePlayout.minPlayoutDelayMs(isPresentation: item.isPresentation)
+        )
+    }
+
+    /// The video channels the engine is asked for: the call screen's list (nothing while the screen suspends it, as it
+    /// does when hidden), plus the Picture in Picture window's subject, which must keep coming while the screen is
+    /// closed or never mounted. For an endpoint in both, the screen's own quality wins.
+    static func effectiveRequestedVideoChannels(requested: [OngoingGroupCallContext.VideoChannel], isSuspended: Bool, pictureInPicture: OngoingGroupCallContext.VideoChannel?) -> [OngoingGroupCallContext.VideoChannel] {
+        var result = isSuspended ? [] : requested
+        if let pictureInPicture, !result.contains(where: { $0.endpointId == pictureInPicture.endpointId }) {
+            result.append(pictureInPicture)
+        }
+        return result
+    }
+
+    private var effectiveRequestedVideoChannels: [OngoingGroupCallContext.VideoChannel] {
+        return PresentationGroupCallImpl.effectiveRequestedVideoChannels(requested: self.requestedVideoChannels, isSuspended: self.suspendVideoChannelRequests, pictureInPicture: self.pictureInPictureVideoChannel)
+    }
+
+    public func setRequestedVideoList(items: [PresentationGroupCallRequestedVideo]) {
+        let screenSharePlayout = self.screenSharePlayout
+        self.requestedVideoChannels = items.map { PresentationGroupCallImpl.mapRequestedVideo($0, screenSharePlayout: screenSharePlayout) }
+        if let genericCallContext = self.genericCallContext {
+            genericCallContext.setRequestedVideoChannels(self.effectiveRequestedVideoChannels)
         }
     }
-    
+
     public func setSuspendVideoChannelRequests(_ value: Bool) {
         if self.suspendVideoChannelRequests != value {
             self.suspendVideoChannelRequests = value
-            
+
             if let genericCallContext = self.genericCallContext {
-                genericCallContext.setRequestedVideoChannels(self.suspendVideoChannelRequests ? [] : self.requestedVideoChannels)
+                genericCallContext.setRequestedVideoChannels(self.effectiveRequestedVideoChannels)
             }
+        }
+    }
+
+    public func setPictureInPictureVideoRequest(_ item: PresentationGroupCallRequestedVideo?) {
+        let screenSharePlayout = self.screenSharePlayout
+        let channel = item.map { PresentationGroupCallImpl.mapRequestedVideo($0, screenSharePlayout: screenSharePlayout) }
+        if self.pictureInPictureVideoChannel == channel {
+            return
+        }
+        self.pictureInPictureVideoChannel = channel
+        if let channel {
+            Logger.shared.log("CallPiP", "group call requests \(channel.endpointId) (\(channel.minQuality)-\(channel.maxQuality)) for the window")
+        } else {
+            Logger.shared.log("CallPiP", "group call drops the window's video request")
+        }
+        if let genericCallContext = self.genericCallContext {
+            genericCallContext.setRequestedVideoChannels(self.effectiveRequestedVideoChannels)
         }
     }
     

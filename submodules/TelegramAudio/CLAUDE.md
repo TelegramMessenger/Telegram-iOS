@@ -34,6 +34,15 @@ None of the following shows up as a build error:
   legacy bridge) completes inside `start()`. Bookkeep the deactivation *before* starting the signal;
   the stack used to store its disposable afterwards, by index, and wedged (pinned by
   `SynchronousDeactivationTests`).
+- **A value the session reports can overtake an earlier one.** Its work runs on its own queue, or on the caller's
+  thread through `queue.sync` (a call without CallKit sets up with `setup(synchronous: true)` from the main thread),
+  and SwiftSignalKit delivers inline when already on the target queue. So a main-queue subscriber gets a value sent
+  during a synchronous setup at once, ahead of one sent just before from the session's queue. `isActive()` feeds the
+  wakeup manager (`AppDelegate`'s `hasActiveAudioSession`), which keeps the account online in the background during
+  a call only while it is true. A redundant first `false` landing after the call's `true` took the account offline
+  for a whole group call. Report only changes (`lastReportedIsActive` starts `false`); pinned by
+  `testACallsSynchronousSetupOnTheMainThreadIsNotOvertakenByAStaleInactive`. A real change in each direction within
+  one main-thread turn can still reorder.
 - **CallKit deactivates its session at every call's end, and that stops all audio in the app.** Clients that pass
   `restartsAudioOnActivation` are not deactivated then: the concurrent session hands the session back and re-runs
   their `manualActivate`, so their activation must be safe to re-run and must restart audio the system stopped.

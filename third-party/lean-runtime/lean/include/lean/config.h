@@ -8,5 +8,4 @@ Author: Leonardo de Moura
 #include <lean/version.h>
 
 #define LEAN_MIMALLOC
-
 #define LEAN_IS_STAGE0 0

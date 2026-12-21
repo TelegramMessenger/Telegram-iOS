@@ -910,7 +910,7 @@ main:
 .LASF37:
 	.string	"GNU C 3.4.2 [FreeBSD] 20040728"
 .LASF39:
-	.string	"/home/pete/project/yasm3/yasm"
+	.string	"/home/user/project/yasm3/yasm"
 .LASF21:
 	.string	"_cookie"
 .LASF28:

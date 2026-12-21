@@ -51,15 +51,14 @@ $BZL test $CACHE //Tests/WidgetHarness:WidgetHarnessUITests    # Tier 2, XCUITes
 
 Both runners uninstall `org.telegram.WidgetHarness`, and the UI tests' runner app, from the booted Bazel test simulators
 first (`Tools/uninstall_widget_harness_from_test_sims.sh`): installd keeps either across builds, and a run then executes
-an earlier build's code. Drive it by hand on **K1**, never K3 (the user's logged-in
-Telegram):
+an earlier build's code. Use a dedicated test simulator without personal data.
 
 ```bash
-K1=$(xcrun simctl list devices available | grep " K1 " | grep -oE '[0-9A-F-]{36}')
+UDID="${UDID:?Set a dedicated simulator UDID}"
 STAGE=$(mktemp -d); unzip -q -o bazel-bin/Tests/WidgetHarness/WidgetHarness.ipa -d "$STAGE"
-xcrun simctl uninstall "$K1" org.telegram.WidgetHarness 2>/dev/null
-xcrun simctl install "$K1" "$STAGE/Payload/WidgetHarness.app"; rm -rf "$STAGE"
-xcrun simctl launch "$K1" org.telegram.WidgetHarness -widget-post 17-size-hint
+xcrun simctl uninstall "$UDID" org.telegram.WidgetHarness 2>/dev/null
+xcrun simctl install "$UDID" "$STAGE/Payload/WidgetHarness.app"; rm -rf "$STAGE"
+xcrun simctl launch "$UDID" org.telegram.WidgetHarness -widget-post 17-size-hint
 ```
 
 ## The arrange channel
@@ -251,12 +250,15 @@ its path to the log. `measure` runs under the compat policy (nothing stops) with
 ms per 1000 ms window; the 500 ms slice stays, as the kit's reference keeps it), `production` under strict and the
 product's CPU limits (a level past a cap stops, as in the app). The run file's `config.applied` names the CPU limits
 each pass ran under (`cpuLimitMs`, `cpuQuotaMs`, `cpuQuotaWindowMs`, `cpuKillAfterMs`, `mainThreadQuotaMs`). On the
-simulator a pass takes about 35 minutes; drive it on K1:
+simulator a pass takes about 35 minutes; drive it on Simulator A:
 
 ```bash
-xcrun simctl launch "$K1" org.telegram.WidgetHarness -widget-stress measure
-# the file: "$(xcrun simctl get_app_container "$K1" org.telegram.WidgetHarness data)/Documents/stress-measure-*.json"
+xcrun simctl launch "$UDID" org.telegram.WidgetHarness -widget-stress measure
+# the file: "$(xcrun simctl get_app_container "$UDID" org.telegram.WidgetHarness data)/Documents/stress-measure-*.json"
 ```
+
+`-widget-stress-loads shadow-static,dom-tick` runs only those loads, and `-widget-stress-loads text-volume/49152` only that
+level, for a quick check or a profile; the run file the maintainers get has all of them.
 
 The maintainers want device runs (CLIENTS.md: no debugger, low power mode off, a cool device); DEBUG builds of the app
 run the same kit from Debug Settings ▸ "Run widget stress kit (measure)" or "(production)". `WidgetHarnessStressTests`

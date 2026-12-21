@@ -159,6 +159,8 @@ public enum ParsedInternalUrl {
     case textStyle(slug: String)
     case botInvite(username: String)
     case sendGrams(queryItems: [URLQueryItem])
+    /// `t.me/sendgrams/stake`: the wallet with its staking sheet.
+    case walletStaking
     case externalUrl(url: String)
 }
 
@@ -189,6 +191,9 @@ func parseInternalUrl(context: AccountContext?, query: String) -> ParsedInternal
         }
         if components.path.lowercased() == "/sendgrams" || components.path.lowercased() == "/sendgrams/" {
             return .sendGrams(queryItems: components.queryItems ?? [])
+        }
+        if components.path.lowercased() == "/sendgrams/stake" || components.path.lowercased() == "/sendgrams/stake/" {
+            return .walletStaking
         }
     }
     if query.hasSuffix("/") {
@@ -918,6 +923,8 @@ private func resolveInternalUrl(context: AccountContext, url: ParsedInternalUrl)
     switch url {
         case let .premiumOffer(reference):
             return .single(.result(.premiumOffer(reference: reference)))
+        case .walletStaking:
+            return .single(.result(.walletStaking))
         case let .sendGrams(queryItems):
             var walletUrl = URLComponents(string: "https://t.me/sendgrams")!
             walletUrl.queryItems = queryItems

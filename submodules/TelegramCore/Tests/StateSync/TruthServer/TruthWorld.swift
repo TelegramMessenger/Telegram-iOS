@@ -256,6 +256,14 @@ struct TruthShape {
     /// from streams of their own (`TruthWorld.startChatFolders`, `withTruthChatFolderSteps`), so a shape without them is
     /// the one it always was.
     var folders: Bool = false
+    /// A dormant channel (phase C4h; `TRUTH_DORMANT=1`): broadcast channel 307, whose few messages are the world's oldest,
+    /// so beyond the first dialogs page of the large world. The outbox's pin steps and the folders draw it too
+    /// (`quietChannel`). Meant to have the pinned chats' or the folders' sync list a channel without a state, it does not
+    /// on the core path: the channel machine resets the channel within the first second of a session (it is owed a reset),
+    /// so it has a state by the time either lists it; `HiddenGapTests` pin that path instead. It reshapes the large world's
+    /// sessions (one more chat, every date moved), and seed 26 of it found a core-path reactions counter drift, which is
+    /// why it stays. A shape without it is the one it always was.
+    var dormantChannel: Bool = false
     /// Stickers and custom emoji (the truth-server plan's decision 6; owner, 2026-11-03: "All of them", "Approve as
     /// written (Recommended)"): the server keeps the account's installed sticker and custom-emoji sets, in order
     /// (`TruthWorld.installedStickerSets`), which change by the app's requests and elsewhere, and about one message in four
@@ -328,6 +336,17 @@ struct TruthShape {
         return shape
     }
 
+    static let dormantChannelId: Int64 = 307
+
+    /// The shape with the dormant channel (phase C4h), its oldest chat; its other chats start as the shape's do.
+    var withDormantChannel: TruthShape {
+        var shape = self
+        shape.dormantChannel = true
+        shape.broadcastChannels.append(TruthShape.dormantChannelId)
+        shape.quietChats.append(.channel(TruthShape.dormantChannelId))
+        return shape
+    }
+
     /// The shape with chat folders (decision 4). Its chats start as the shape's do.
     var withFolders: TruthShape {
         var shape = self
@@ -386,9 +405,15 @@ struct TruthShape {
     }
 
     /// The chats folders hold (decision 4): the account's first three private chats, its first basic group, broadcast
-    /// channel and megagroup; a folder pins only the private chats and the basic group (`folderPinnableChats`).
+    /// channel and megagroup, and the dormant channel when the shape has it (`quietChannel`); a folder pins only the
+    /// private chats and the basic group (`folderPinnableChats`).
     var folderChats: [TruthPeer] {
-        return self.folderPinnableChats + (self.broadcastChannels.prefix(1) + self.megagroups.prefix(1)).map { TruthPeer.channel($0) }
+        return self.folderPinnableChats + (self.broadcastChannels.prefix(1) + self.megagroups.prefix(1)).map { TruthPeer.channel($0) } + (self.quietChannel.map { [$0] } ?? [])
+    }
+
+    /// The dormant channel (`withDormantChannel`), none without it.
+    var quietChannel: TruthPeer? {
+        return self.dormantChannel ? .channel(TruthShape.dormantChannelId) : nil
     }
 
     var folderPinnableChats: [TruthPeer] {
@@ -520,7 +545,7 @@ final class TruthWorld {
     private(set) var accountLog: [TruthLogEntry] = []
     private(set) var channelLogs: [Int64: [TruthLogEntry]] = [:]
     /// A cleared private chat or basic group keeps its old top message in the chat list as a
-    /// `messageActionHistoryClear` service message with the old id and date (K1, 2026-10-24); it is no message of the
+    /// `messageActionHistoryClear` service message with the old id and date (Simulator A, 2026-10-24); it is no message of the
     /// history. Dropped when the chat gets a new message.
     private(set) var clearedTop: [TruthPeer: (id: Int32, date: Int32)] = [:]
     /// Every id that was a cleared chat's top, current or not. The app may keep the service message the chat list
@@ -549,8 +574,16 @@ final class TruthWorld {
         }
         // Before any message, which may be one of them (decision 5); a stream of its own.
         self.startStories(seed: seed)
+        if shape.dormantChannel {
+            // The dormant channel's messages before every other's (the world's oldest), from a stream of their own.
+            var dormantRandom = TruthRandom(seed: seed ^ 0xd0c3a7)
+            let count = shape.quietMessages.lowerBound + Int(dormantRandom.next() % UInt64(shape.quietMessages.count))
+            for _ in 0 ..< count {
+                self.receive(in: .channel(TruthShape.dormantChannelId), from: nil, text: "initial")
+            }
+        }
         var random = TruthRandom(seed: seed ^ 0x5eed)
-        for chat in shape.quietChats {
+        for chat in shape.quietChats where !(shape.dormantChannel && chat == .channel(TruthShape.dormantChannelId)) {
             let count = shape.quietMessages.lowerBound + Int(random.next() % UInt64(shape.quietMessages.count))
             for _ in 0 ..< count {
                 self.receive(in: chat, from: nil, text: "initial")
@@ -974,10 +1007,11 @@ final class TruthWorld {
     }
 
     /// `messages.reorderPinnedDialogs` of the root list with `force`: its pinned chats become `order`'s chats the world
-    /// has, in order, each once.
+    /// has, in order, each once. An archived chat is not in the root list and is left out (archiving one unpins it, and
+    /// no chat is pinned and archived at once), as when an order queued before another device archived it arrives.
     func reorderPinned(_ order: [TruthPeer]) {
         var result: [TruthPeer] = []
-        for chat in order where self.allChats.contains(chat) && !result.contains(chat) {
+        for chat in order where self.allChats.contains(chat) && !self.archived.contains(chat) && !result.contains(chat) {
             result.append(chat)
         }
         self.pinned = result

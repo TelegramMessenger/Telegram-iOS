@@ -242,6 +242,9 @@ typedef NS_ENUM(int32_t, OngoingCallDataSavingWebrtc) {
 @property (nonatomic, readonly) OngoingCallVideoOrientationWebrtc deviceRelativeOrientation;
 @property (nonatomic, readonly) bool mirrorHorizontally;
 @property (nonatomic, readonly) bool mirrorVertically;
+/// The frame's RTP timestamp (90 kHz, the sender's stamp); 0 for a frame that never crossed the network (a local
+/// preview).
+@property (nonatomic, readonly) uint32_t rtpTimestamp;
 
 @end
 
@@ -338,9 +341,12 @@ typedef NS_ENUM(int32_t, OngoingCallDataSavingWebrtc) {
 - (void)setVideoSendAv1AllowedByPower:(bool)allowed;
 // Debug controls (the call screen's video debug overlay; call versions 10.0.0 and 11.0.0, other engines ignore them):
 // the camera sender's codec forced to `codecName` among the negotiated ones (nil or empty: the engine's own choice),
-// its bitrate cap in kbps (0: the default), and the engine's latest "video stats" line (nil before the first one).
+// its bitrate cap in kbps (0: the default), its resolution limit in lines (720 for 720p: scaled down to fit in
+// 1280x720, either orientation; 0: the camera's own size), and the engine's latest "video stats" line (nil before the
+// first one).
 - (void)setVideoSendCodecOverride:(NSString * _Nullable)codecName;
 - (void)setVideoSendMaxBitrateKbps:(int32_t)kbps;
+- (void)setVideoSendMaxResolution:(int32_t)lines;
 - (NSString * _Nullable)videoStatsLine;
 - (void)setNetworkType:(OngoingCallNetworkTypeWebrtc)networkType;
 - (GroupCallDisposable * _Nonnull)addVideoOutputWithIsIncoming:(bool)isIncoming sink:(void (^_Nonnull)(CallVideoFrameData * _Nonnull))sink;
@@ -402,6 +408,23 @@ typedef NS_ENUM(int32_t, OngoingGroupCallVideoContentType) {
     OngoingGroupCallVideoContentTypeGenericInAppScreenCapture,
 };
 
+// tgcalls' GroupAv1ScreencastLayers: how an in-app screen share allowed to send AV1 sends it. Single: one AV1 layer.
+// Top: the 240p layer in H264, the top layer in AV1. Every: both layers in AV1.
+typedef NS_ENUM(int32_t, OngoingGroupCallAv1ScreencastLayers) {
+    OngoingGroupCallAv1ScreencastLayersSingle,
+    OngoingGroupCallAv1ScreencastLayersTop,
+    OngoingGroupCallAv1ScreencastLayersEvery,
+};
+
+// tgcalls' GroupVideoJitterTiming (the debug smooth screen share): how incoming video is scheduled. WebRtc: WebRTC's own
+// timing. Measure: WebRTC's, with the steady model's report in the call log every 5 s. Steady: the steady model, for
+// every incoming video. The reference engine only.
+typedef NS_ENUM(int32_t, OngoingGroupCallVideoJitterTiming) {
+    OngoingGroupCallVideoJitterTimingWebRtc,
+    OngoingGroupCallVideoJitterTimingMeasure,
+    OngoingGroupCallVideoJitterTimingSteady,
+};
+
 typedef NS_ENUM(int32_t, OngoingGroupCallRequestedVideoQuality) {
     OngoingGroupCallRequestedVideoQualityThumbnail,
     OngoingGroupCallRequestedVideoQualityMedium,
@@ -426,6 +449,10 @@ typedef NS_ENUM(int32_t, OngoingGroupCallRequestedVideoQuality) {
 
 @property (nonatomic, readonly) OngoingGroupCallRequestedVideoQuality minQuality;
 @property (nonatomic, readonly) OngoingGroupCallRequestedVideoQuality maxQuality;
+
+/// The least time this channel's frames wait between arriving and being shown, in ms (tgcalls
+/// VideoChannelDescription::minPlayoutDelayMs, WebRTC's minimum playout delay); 0, the default: WebRTC's own delay.
+@property (nonatomic) int32_t minPlayoutDelayMs;
 
 - (instancetype _Nonnull)initWithAudioSsrc:(uint32_t)audioSsrc userId:(int64_t)userId endpointId:(NSString * _Nonnull)endpointId ssrcGroups:(NSArray<OngoingGroupCallSsrcGroup *> * _Nonnull)ssrcGroups minQuality:(OngoingGroupCallRequestedVideoQuality)minQuality maxQuality:(OngoingGroupCallRequestedVideoQuality)maxQuality;
 
@@ -481,7 +508,9 @@ isConference:(bool)isConference
 isActiveByDefault:(bool)isActiveByDefault
 encryptDecrypt:(NSData * _Nullable (^ _Nullable)(NSData * _Nonnull, int64_t, bool, int32_t))encryptDecrypt
 useReferenceImpl:(bool)useReferenceImpl
-allowAv1ScreencastSending:(bool)allowAv1ScreencastSending;
+allowAv1ScreencastSending:(bool)allowAv1ScreencastSending
+av1ScreencastLayers:(OngoingGroupCallAv1ScreencastLayers)av1ScreencastLayers
+videoJitterTiming:(OngoingGroupCallVideoJitterTiming)videoJitterTiming;
 
 - (void)stop:(void (^ _Nullable)())completion;
 
@@ -496,6 +525,14 @@ allowAv1ScreencastSending:(bool)allowAv1ScreencastSending;
 - (void)removeSsrcs:(NSArray<NSNumber *> * _Nonnull)ssrcs;
 - (void)removeIncomingVideoSource:(uint32_t)ssrc;
 - (void)setIsMuted:(bool)isMuted;
+
+/// Live captions: turns the call's caption audio tap on or off (off: no work on the audio threads). No tap in a
+/// screen share context.
+- (void)setCaptionAudioEnabled:(bool)enabled;
+/// Every speaker's audio since the last call, by SSRC (0: the user's microphone), as 16 kHz mono float32 samples.
+- (NSDictionary<NSNumber *, NSData *> * _Nonnull)takeCaptionAudio;
+/// The tap's counts for the captions' log (rings claimed, frames dropped); nil without a tap.
+- (NSString * _Nullable)captionAudioStatistics;
 - (void)setIsNoiseSuppressionEnabled:(bool)isNoiseSuppressionEnabled;
 - (void)requestVideo:(OngoingCallThreadLocalContextVideoCapturer * _Nullable)videoCapturer completion:(void (^ _Nonnull)(NSString * _Nonnull, uint32_t))completion;
 - (void)disableVideo:(void (^ _Nonnull)(NSString * _Nonnull, uint32_t))completion;

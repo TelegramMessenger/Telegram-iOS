@@ -1,0 +1,56 @@
+# Who may claim that a chat's history is complete: `<move> <path> <count>` per line, sorted by move, then path.
+# build-system/Make/ClaimCallersCheck.py (run by Make.py before every build and test) counts each move's calls per
+# file in TelegramCore and the app (not Postbox, not tests) and fails on any count that differs from its line here.
+# A file calling a move more often than listed is a new claim: its caller must make the move's precondition true
+# (TelegramCore's Sources/State/CLAUDE.md, "The census"), so raise a count only deliberately, in review. A count that
+# falls must come down here too: the list only shrinks. `python3 build-system/Make/ClaimCallersCheck.py --census`
+# prints what the tree calls, in this format.
+
+.Fill( submodules/TelegramCore/Sources/State/Holes.swift 1
+.Fill( submodules/TelegramCore/Sources/State/ProvedHistoryWrites.swift 1
+.InOrder submodules/TelegramCore/Sources/Account/AccountIntermediateState.swift 1
+.InOrder submodules/TelegramCore/Sources/State/Core/SyncCoreChannelExecutors.swift 1
+.InOrder submodules/TelegramCore/Sources/State/HistoryAnchors.swift 1
+.InOrder submodules/TelegramCore/Sources/State/Sync/ChannelPolling.swift 1
+.InOrder submodules/TelegramCore/Sources/State/Sync/StateReplay+Messages.swift 2
+.InOrder submodules/TelegramCore/Sources/State/Sync/StateReplayPrepass.swift 2
+.InOrder submodules/TelegramCore/Sources/State/Sync/UpdateInterpreter+Channels.swift 1
+.UpperHistoryBlock submodules/TelegramCore/Sources/Account/AccountIntermediateState.swift 1
+.UpperHistoryBlock submodules/TelegramCore/Sources/State/Core/SyncCoreChannelExecutors.swift 1
+.UpperHistoryBlock submodules/TelegramCore/Sources/State/Holes.swift 1
+.UpperHistoryBlock submodules/TelegramCore/Sources/State/ManagedSynchronizePinnedChatsOperations.swift 1
+.UpperHistoryBlock submodules/TelegramCore/Sources/State/ResetState.swift 1
+.UpperHistoryBlock submodules/TelegramCore/Sources/State/Sync/ChannelPolling.swift 2
+.UpperHistoryBlock submodules/TelegramCore/Sources/State/Sync/StateReplay+Messages.swift 1
+.UpperHistoryBlock submodules/TelegramCore/Sources/State/Sync/StateReplayPrepass.swift 2
+.UpperHistoryBlock submodules/TelegramCore/Sources/State/Sync/SyncChannelRecovery.swift 2
+.UpperHistoryBlock submodules/TelegramCore/Sources/State/Sync/SyncResolve.swift 1
+.UpperHistoryBlock submodules/TelegramCore/Sources/State/Sync/UpdateInterpreter+Messages.swift 1
+.UpperHistoryBlock submodules/TelegramCore/Sources/TelegramEngine/Peers/ChatListFiltering.swift 1
+clearHistoryToTop submodules/TelegramCore/Sources/TelegramEngine/Messages/DeleteMessages.swift 1
+closeHistoryRange submodules/TelegramCore/Sources/State/Holes.swift 1
+closeHistoryRange submodules/TelegramCore/Sources/State/ProvedHistoryWrites.swift 1
+closeHistoryRange submodules/TelegramCore/Sources/State/ResetState.swift 1
+closeHistoryRange submodules/TelegramCore/Sources/TelegramEngine/Messages/ReplyThreadHistory.swift 2
+markHistoryStart submodules/TelegramCore/Sources/ForumChannels.swift 3
+markHistoryStart submodules/TelegramCore/Sources/State/Sync/StateReplay+Messages.swift 2
+raiseHistoryAnchor submodules/TelegramCore/Sources/State/HistoryAnchors.swift 1
+raiseHistoryAnchor submodules/TelegramCore/Sources/State/Holes.swift 1
+raiseHistoryAnchor submodules/TelegramCore/Sources/State/Sync/StateReplay+Finalize.swift 1
+raiseHistoryThreadFillMark submodules/TelegramCore/Sources/State/Holes.swift 1
+raiseHistoryThreadFillMark submodules/TelegramCore/Sources/State/ProvedHistoryWrites.swift 1
+raiseHistoryThreadFillMark submodules/TelegramCore/Sources/TelegramEngine/Messages/ReplyThreadHistory.swift 1
+raiseMessageHistoryThreadFillMark submodules/TelegramCore/Sources/State/HistoryAnchors.swift 1
+setHistoryAnchor submodules/TelegramCore/Sources/State/HistoryAnchors.swift 6
+setHistoryAnchor submodules/TelegramCore/Sources/State/Holes.swift 3
+setHistoryAnchor submodules/TelegramCore/Sources/State/ManagedSynchronizePinnedChatsOperations.swift 1
+setHistoryAnchor submodules/TelegramCore/Sources/State/ProvedHistoryWrites.swift 2
+setHistoryAnchor submodules/TelegramCore/Sources/State/ResetState.swift 7
+setHistoryAnchor submodules/TelegramCore/Sources/TelegramEngine/Peers/ChatListFiltering.swift 1
+setMessageHistoryAnchor submodules/TelegramCore/Sources/State/HistoryAnchors.swift 1
+storeSentMessageInPlace submodules/TelegramCore/Sources/State/ApplyUpdateMessage.swift 2
+storeSentMessageInPlace submodules/TelegramCore/Sources/State/DeferredCloudIds.swift 1
+synchronizedUntilMessageId: submodules/TelegramCore/Sources/State/HistoryAnchors.swift 2
+synchronizedUntilMessageId: submodules/TelegramCore/Sources/State/ResetState.swift 1
+synchronizedUntilMessageId: submodules/TelegramCore/Sources/SyncCore/SyncCore_ChannelState.swift 1
+withUpdatedSynchronizedUntilMessageId submodules/TelegramCore/Sources/State/HistoryAnchors.swift 1

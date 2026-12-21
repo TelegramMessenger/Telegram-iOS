@@ -61,8 +61,9 @@ private func resolveAccessChallenge(_ current: PostboxAccessChallengeData?, allo
     }
 }
 
+/// `loginKeyCipher` opens the sealed copies of the login keys; `sealsLoginKeys` writes them sealed (see `AccountManager`).
 @available(macOS 10.15, *)
-public func setupAccountManager<Types: AccountManagerTypes>(basePath: String, isTemporary: Bool, isReadOnly: Bool, useCaches: Bool, removeDatabaseOnError: Bool, resetLocalSecrets: (() throws -> Void)? = nil) -> AccountManager<Types> {
+public func setupAccountManager<Types: AccountManagerTypes>(basePath: String, isTemporary: Bool, isReadOnly: Bool, useCaches: Bool, removeDatabaseOnError: Bool, resetLocalSecrets: (() throws -> Void)? = nil, loginKeyCipher: LoginKeyCipher? = nil, sealsLoginKeys: Bool = false) -> AccountManager<Types> {
     let isMainProcess = PasscodeEnvironment.shared.isMainApp
     let canReset = isMainProcess && !isTemporary && !isReadOnly
     precondition(!canReset || resetLocalSecrets != nil)
@@ -89,6 +90,8 @@ public func setupAccountManager<Types: AccountManagerTypes>(basePath: String, is
                     try PasscodeCredentialStore.shared.resumeCleanup()
                 }
             }
-        )
+        ),
+        loginKeyCipher: loginKeyCipher,
+        sealsLoginKeys: sealsLoginKeys
     )
 }

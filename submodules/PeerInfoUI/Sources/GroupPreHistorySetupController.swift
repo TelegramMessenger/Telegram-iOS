@@ -4,10 +4,10 @@ import Display
 import SwiftSignalKit
 import TelegramCore
 import TelegramPresentationData
-import ItemListUI
 import PresentationDataUtils
 import AccountContext
 import OldChannelsController
+import FormScreen
 
 private final class GroupPreHistorySetupArguments {
     let toggle: (Bool) -> Void
@@ -21,13 +21,13 @@ private enum GroupPreHistorySetupSection: Int32 {
     case info
 }
 
-private enum GroupPreHistorySetupEntry: ItemListNodeEntry {
+private enum GroupPreHistorySetupEntry: Comparable {
     case header(PresentationTheme, String)
     case visible(PresentationTheme, String, Bool)
     case hidden(PresentationTheme, String, Bool)
     case info(PresentationTheme, String)
     
-    var section: ItemListSectionId {
+    var section: Int32 {
         return GroupPreHistorySetupSection.info.rawValue
     }
     
@@ -77,21 +77,20 @@ private enum GroupPreHistorySetupEntry: ItemListNodeEntry {
         return lhs.stableId < rhs.stableId
     }
     
-    func item(presentationData: ItemListPresentationData, arguments: Any) -> ListViewItem {
-        let arguments = arguments as! GroupPreHistorySetupArguments
+    func formElement(arguments: GroupPreHistorySetupArguments) -> FormElement {
         switch self {
             case let .header(_, text):
-                return ItemListSectionHeaderItem(presentationData: presentationData, text: text, sectionId: self.section)
+                return .header(text)
             case let .visible(_, text, value):
-                return ItemListCheckboxItem(presentationData: presentationData, systemStyle: .glass, title: text, style: .left, checked: value, zeroSeparatorInsets: false, sectionId: self.section, action: {
+                return .row(FormRow(id: AnyHashable(self.stableId), tag: nil, kind: .checkbox(FormCheckbox(title: text, isChecked: value, action: {
                     arguments.toggle(true)
-                })
+                }))))
             case let .hidden(_, text, value):
-                return ItemListCheckboxItem(presentationData: presentationData, systemStyle: .glass, title: text, style: .left, checked: value, zeroSeparatorInsets: false, sectionId: self.section, action: {
+                return .row(FormRow(id: AnyHashable(self.stableId), tag: nil, kind: .checkbox(FormCheckbox(title: text, isChecked: value, action: {
                     arguments.toggle(false)
-                })
+                }))))
             case let .info(_, text):
-                return ItemListTextItem(presentationData: presentationData, text: .markdown(text), sectionId: self.section)
+                return .footer(.markdown(text))
         }
     }
 }
@@ -142,16 +141,16 @@ public func groupPreHistorySetupController(context: AccountContext, updatedPrese
     let presentationData = updatedPresentationData?.signal ?? context.sharedContext.presentationData
     let signal = combineLatest(presentationData, statePromise.get(), context.account.viewTracker.peerView(peerId))
     |> deliverOnMainQueue
-    |> map { presentationData, state, view -> (ItemListControllerState, (ItemListNodeState, Any)) in
+    |> map { presentationData, state, view -> FormScreenContent in
         let defaultValue: Bool = (view.cachedData as? CachedChannelData)?.flags.contains(.preHistoryEnabled) ?? false
-        let leftNavigationButton = ItemListNavigationButton(content: .icon(.close), style: .regular, enabled: true, action: {
+        let leftNavigationButton = FormBarButton(content: .close, style: .regular, action: {
             dismissImpl?()
         })
-        var rightNavigationButton: ItemListNavigationButton?
+        var rightNavigationButton: FormBarButton?
         if state.applyingSetting {
-            rightNavigationButton = ItemListNavigationButton(content: .none, style: .activity, enabled: true, action: {})
+            rightNavigationButton = .activity
         } else {
-            rightNavigationButton = ItemListNavigationButton(content: .icon(.done), style: .bold, enabled: true, action: {
+            rightNavigationButton = FormBarButton(content: .done, style: .bold, action: {
                 var value: Bool?
                 updateState { state in
                     var state = state
@@ -201,16 +200,22 @@ public func groupPreHistorySetupController(context: AccountContext, updatedPrese
             })
         }
         
-        let controllerState = ItemListControllerState(presentationData: ItemListPresentationData(presentationData), title: .text(presentationData.strings.Group_Setup_HistoryTitle), leftNavigationButton: leftNavigationButton, rightNavigationButton: rightNavigationButton, backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back))
-        let listState = ItemListNodeState(presentationData: ItemListPresentationData(presentationData), entries: groupPreHistorySetupEntries(isSupergroup: peerId.namespace == Namespaces.Peer.CloudChannel, presentationData: presentationData, defaultValue: defaultValue, state: state), style: .blocks)
-        
-        return (controllerState, (listState, arguments))
+        let entries = groupPreHistorySetupEntries(isSupergroup: peerId.namespace == Namespaces.Peer.CloudChannel, presentationData: presentationData, defaultValue: defaultValue, state: state)
+        return FormScreenContent(
+            presentationData: presentationData,
+            title: presentationData.strings.Group_Setup_HistoryTitle,
+            backTitle: presentationData.strings.Common_Back,
+            leftButton: leftNavigationButton,
+            rightButton: rightNavigationButton,
+            animateChanges: true,
+            sections: formSections(entries, section: { AnyHashable($0.section) }, element: { $0.formElement(arguments: arguments) })
+        )
     }
     |> afterDisposed {
         actionsDisposable.dispose()
     }
     
-    let controller = ItemListController(context: context, state: signal)
+    let controller = FormScreen(context: context, content: signal)
     dismissImpl = { [weak controller] in
         controller?.view.endEditing(true)
         controller?.dismiss()

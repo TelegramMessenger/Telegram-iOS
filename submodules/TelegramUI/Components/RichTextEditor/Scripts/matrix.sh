@@ -97,30 +97,15 @@ echo "=== matrix over $COUNT suites"
 if [ "${MATRIX_MIN_SUITES:-104}" -gt "$COUNT" ]; then
   echo "matrix.sh discovered only $COUNT suites, expected >= ${MATRIX_MIN_SUITES}"; exit 2
 fi
-# Device split. Every ID suite runs on K3; everything else on K1 (the repo's designated testing sim).
-#
-# CORRECTED BY TASK D4b: K1 and K3 are BOTH iOS 26.5 on this host (only K2 is 27.0), so this split is
-# a LOAD-BALANCING/convention choice, NOT an OS-band comparison. Task D1's original comment here
-# claimed a K1 run of an ID suite would show "how far the certified ABI travels" — false: K1 *is* the
-# certified band. The real cross-band answer came from D4b running the 612-transaction corpus on K2
-# (iOS 27.0): identical per-family counts, no crashes. If you want an uncertified-OS leg, use K2.
-# The split is derived from the discovered suite NAME — no second list to keep in sync, and a new
-# ID suite lands on the right device for free.
-#
-# DECISION 2 (2026-08-17) changed what a K1 run of an ID suite MEANS. The gate is now a 17.0
-# floor, not an exact build match, so on K1 `isSupported()` may well answer YES and the ID suites
-# will really execute rather than XCTSkip. That is not a bug — it is the first evidence of how far
-# the certified ABI travels, and Task D5 requires it to be recorded. Do NOT "fix" this by pinning
-# ID suites away from K1; if anything, an uncertified-OS run is now the more informative leg.
-K1=CA0A2186-0F4A-425B-B3B1-9B61E5FF01A9
-K3=FA6F7462-AA97-42FE-9E57-8DA0593CE756
+LEGACY_UDID="${LEGACY_UDID:?Set the simulator UDID}"
+INPUTDEC_UDID="${INPUTDEC_UDID:?Set the simulator UDID}"
 # TASK D1 pasteboard-stall exclusion. `IDBackendEditPolicyTests` and `IDBackendFamily7Tests` each
 # contain `test_allowsPasteFalse_makesCanPerformPasteFalse`, which stalls ~175s-12min on a real
 # system "Allow Paste" permission dialog once it reaches the live kernel — found by Task R1,
 # re-confirmed by R2, left deliberately failing (not fixable in this environment) by R12; see
 # `Sources/RichTextEditorUIKit/InputBackend/InputDec/DIVERGENCES.md`, R12's "Cluster 11" writeup
 # (`task-R12-report.md`, "Cluster 11 — paste `canPerformCommand`, the pasteboard-dialog hazard").
-# Both suite names match `ID*`, so without this exclusion BOTH would route to K3 and run TWICE
+# Both suite names match `ID*`, so without this exclusion BOTH would route to INPUTDEC_UDID and run TWICE
 # each (tk2 + tk1) — four stalls, ~12+ minutes of pure hang on top of an already-long matrix.
 # Excluded HERE by TEST NAME, not by suite (each suite has other tests that must still run), the
 # same mitigation R1/R2/R12 already used via `-skip-testing`. An undocumented exclusion in a
@@ -138,8 +123,8 @@ for engine in ${ENGINES:-tk2 tk1}; do
   if [ "$engine" = "tk1" ]; then export TK1=1; else unset TK1; fi
   for s in $SUITES; do
     case "$s" in
-      RichTextEditorUIKitTests/ID*) leg=inputDec; DEVICE=$K3 ;;
-      *)                            leg=legacy;   DEVICE=$K1 ;;
+      RichTextEditorUIKitTests/ID*) leg=inputDec; DEVICE=$INPUTDEC_UDID ;;
+      *)                            leg=legacy;   DEVICE=$LEGACY_UDID ;;
     esac
     export DEVICE
     case "$s" in

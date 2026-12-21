@@ -12,6 +12,7 @@ swift_library(
         "//submodules/Postbox:Postbox",
         "//submodules/TelegramCore:TelegramCore",
         "//submodules/BuildConfig:BuildConfig",
+        "//submodules/DatabaseKey:DatabaseKey",
         "//submodules/MtProtoKit:MtProtoKit",
         "//submodules/SSignalKit/SwiftSignalKit:SwiftSignalKit",
         "//submodules/EncryptionProvider:EncryptionProvider",
@@ -27,6 +28,7 @@ swift_library(
         "//submodules/Media/ConvertOpusToAAC",
         "//submodules/PasscodeCore",
         "//submodules/AvatarPlaceholderColors",
+        "//submodules/SimBindRules",
     ],
     visibility = [
         "//visibility:public",
@@ -46,6 +48,7 @@ swift_library(
         "//submodules/AccountContext:AccountContext",
         "//submodules/AvatarNode:AvatarNode",
         "//submodules/AvatarPlaceholderColors",
+        "//submodules/SimBindRules",
     ],
 )
 

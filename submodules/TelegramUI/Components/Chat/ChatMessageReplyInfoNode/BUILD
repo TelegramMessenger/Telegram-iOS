@@ -29,6 +29,7 @@ swift_library(
         "//submodules/TelegramUI/Components/Chat/MessageInlineBlockBackgroundView",
         "//submodules/TelegramUI/Components/EmojiTextAttachmentView",
         "//submodules/ShimmerEffect",
+        "//submodules/TelegramUI/Components/DualVideoMessage/DualRoundVideoMessageData",
     ],
     visibility = [
         "//visibility:public",

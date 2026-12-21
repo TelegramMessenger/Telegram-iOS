@@ -78,12 +78,20 @@ def chainEnded1 := final1done.state.step (.chainEnded (t 6) false)
 def dispatched1 := chainEnded1.state.step (.dispatched (t 7) none)
 #guard dispatched1.effects == #[] && dispatched1.state.queue == []
 
--- takenChainWaitsForChannelResets: a pending reset context keeps `catchingUp`; the queue goes on meanwhile.
+-- takenChainWaitsForChannelResets: a pending reset context keeps `catchingUp`; the chain's events go out at once (the
+-- core path's context carries none of them, layer 238), the context's when it ends; the queue goes on meanwhile.
 def taken := final1done.state.step (.chainEnded (t 6) true)
-#guard taken.effects == #[] && taken.state.status == .catchingUp && taken.state.queue == []
-#guard (taken.state.step (.channelResetsEnded (some 9))).effects == #[.status .idle, .dispatch (t 7) #[9]]
-def takenPush := taken.state.step (.pushed #[.withPts #[u 41] 50] 60)
-#guard takenPush.effects == #[.startTimer (t 7) 0] && takenPush.state.status == .catchingUp
+#guard taken.effects == #[.dispatch (t 7) #[7, 8]] && taken.state.status == .catchingUp
+#guard ops taken.state == [.dispatchEvents #[7, 8]]
+def takenDispatched := taken.state.step (.dispatched (t 7) none)
+#guard takenDispatched.effects == #[] && takenDispatched.state.queue == [] && takenDispatched.state.status == .catchingUp
+#guard (takenDispatched.state.step (.channelResetsEnded (some 9))).effects == #[.status .idle, .dispatch (t 8) #[9]]
+-- The context ending while the chain's events are still being delivered: the cycle ends, its events queued behind.
+def takenEndedDelivering := taken.state.step (.channelResetsEnded (some 9))
+#guard takenEndedDelivering.effects == #[.status .idle]
+#guard ops takenEndedDelivering.state == [.dispatchEvents #[7, 8], .dispatchEvents #[9]]
+def takenPush := takenDispatched.state.step (.pushed #[.withPts #[u 41] 50] 60)
+#guard takenPush.effects == #[.startTimer (t 8) 0] && takenPush.state.status == .catchingUp
 
 -- channelResetsEndedDuringEndChain (Review Focus 3): the coordinator ends a context with nothing pending inside
 -- `endDifferenceChain`, before it answers; the events still go in front of the batch queued behind the poll.
@@ -92,8 +100,8 @@ def endingWithPush := final1done.state.step (.pushed #[.withPts #[u 41] 50] 60)
 def early := endingWithPush.state.step (.channelResetsEnded (some 9))
 #guard early.effects == #[]
 def earlyEnded := early.state.step (.chainEnded (t 6) true)
-#guard earlyEnded.effects == #[.status .idle, .dispatch (t 7) #[9]]
-#guard ops earlyEnded.state == [.dispatchEvents #[9], .batchUpdates #[.withPts #[u 41] 50] #[60]]
+#guard earlyEnded.effects == #[.status .idle, .dispatch (t 7) #[7, 8, 9]]
+#guard ops earlyEnded.state == [.dispatchEvents #[7, 8, 9], .batchUpdates #[.withPts #[u 41] 50] #[60]]
 
 -- tooLongResetsThenPollsAgain (testDifferenceTooLongRunsTheResetThenPollsFromItsPts): the poll keeps the head
 -- while the reset runs (invariant 11).

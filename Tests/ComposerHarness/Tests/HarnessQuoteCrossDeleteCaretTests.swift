@@ -18,7 +18,7 @@ import ChatInputTextNode
 /// the caret at 5 (controls below). The text itself is right since the cross-delete fix
 /// (`HarnessQuoteCrossDeleteTests`); only the caret is wrong.
 ///
-/// **How it was seen.** K1, 2026-09-23, fifth roam (regression sweep of the cross-delete fix): the
+/// **How it was seen.** Simulator A, 2026-09-23, fifth roam (regression sweep of the cross-delete fix): the
 /// quote made with Format ▸ Quote, the selection and the edit sent to the engine text view's
 /// `UITextInput`/`UIKeyInput` through lldb. Seen for 5..<25 Backspace ×2, 5..<17 Backspace ×1,
 /// 5..<25 typing ×1 (then a second keystroke appended at the end). A screenshot shows the caret

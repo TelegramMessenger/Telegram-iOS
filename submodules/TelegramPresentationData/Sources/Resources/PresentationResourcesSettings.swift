@@ -265,50 +265,53 @@ public struct PresentationResourcesSettings {
         context.restoreGState()
     })
     
-    public static let premiumGift = generateImage(CGSize(width: 30.0, height: 30.0), contextGenerator: { size, context in
-        let bounds = CGRect(origin: CGPoint(), size: size)
-        context.clear(bounds)
+    /// The gift glyph on a gradient running from `start` to `end` (unit points, origin top left).
+    private static func renderGiftIcon(colors: [UIColor], locations: [CGFloat], start: CGPoint, end: CGPoint) -> UIImage? {
+        return generateImage(CGSize(width: 30.0, height: 30.0), contextGenerator: { size, context in
+            let bounds = CGRect(origin: CGPoint(), size: size)
+            context.clear(bounds)
         
-        let colorsArray: [CGColor] = [
-            UIColor(rgb: 0x3ba1f2).cgColor,
-            UIColor(rgb: 0x3ba1f2).cgColor,
-            UIColor(rgb: 0x39b3b4).cgColor,
-            UIColor(rgb: 0x34c27d).cgColor,
-            UIColor(rgb: 0x34c27d).cgColor
-        ]
-        var locations: [CGFloat] = [0.0, 0.15, 0.5, 0.85, 1.0]
-        let gradient = CGGradient(colorsSpace: deviceColorSpace, colors: colorsArray as CFArray, locations: &locations)!
-        context.drawLinearGradient(gradient, start: CGPoint(x: 0.0, y: 0.0), end: CGPoint(x: size.width, y: size.height), options: CGGradientDrawingOptions())
+            let colorsArray: [CGColor] = colors.map(\.cgColor)
+            var locations = locations
+            let gradient = CGGradient(colorsSpace: deviceColorSpace, colors: colorsArray as CFArray, locations: &locations)!
+            context.drawLinearGradient(gradient, start: CGPoint(x: start.x * size.width, y: start.y * size.height), end: CGPoint(x: end.x * size.width, y: end.y * size.height), options: CGGradientDrawingOptions())
         
-        if let gradientImage, let cgImage = gradientImage.cgImage {
-            context.setBlendMode(.plusLighter)
-            context.draw(cgImage, in: CGRect(origin: .zero, size: size))
-        }
+            if let gradientImage, let cgImage = gradientImage.cgImage {
+                context.setBlendMode(.plusLighter)
+                context.draw(cgImage, in: CGRect(origin: .zero, size: size))
+            }
         
-        if let backdropImage, let cgImage = backdropImage.cgImage {
-            context.setBlendMode(.overlay)
-            context.draw(cgImage, in: CGRect(origin: CGPoint(x: 0.0, y: 0.0), size: size))
-        }
+            if let backdropImage, let cgImage = backdropImage.cgImage {
+                context.setBlendMode(.overlay)
+                context.draw(cgImage, in: CGRect(origin: CGPoint(x: 0.0, y: 0.0), size: size))
+            }
         
-        context.setBlendMode(.normal)
+            context.setBlendMode(.normal)
         
-        if let image = generateTintedImage(image: UIImage(bundleImageName: "Item List/Icons/Gift"), color: UIColor(rgb: 0xffffff)), let cgImage = image.cgImage {
-            context.draw(cgImage, in: CGRect(origin: CGPoint(x: floorToScreenPixels((bounds.width - image.size.width) / 2.0), y: floorToScreenPixels((bounds.height - image.size.height) / 2.0)), size: image.size))
-        }
+            if let image = generateTintedImage(image: UIImage(bundleImageName: "Item List/Icons/Gift"), color: UIColor(rgb: 0xffffff)), let cgImage = image.cgImage {
+                context.draw(cgImage, in: CGRect(origin: CGPoint(x: floorToScreenPixels((bounds.width - image.size.width) / 2.0), y: floorToScreenPixels((bounds.height - image.size.height) / 2.0)), size: image.size))
+            }
         
-        let outerPath = UIBezierPath(rect: CGRect(origin: .zero, size: size))
-        let innerPath = UIBezierPath(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: 8.0)
-        outerPath.append(innerPath)
+            let outerPath = UIBezierPath(rect: CGRect(origin: .zero, size: size))
+            let innerPath = UIBezierPath(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: 8.0)
+            outerPath.append(innerPath)
 
-        context.saveGState()
-        outerPath.usesEvenOddFillRule = true
-        context.addPath(outerPath.cgPath)
-        context.clip(using: .evenOdd)
+            context.saveGState()
+            outerPath.usesEvenOddFillRule = true
+            context.addPath(outerPath.cgPath)
+            context.clip(using: .evenOdd)
 
-        context.setBlendMode(.clear)
-        context.fill(CGRect(origin: .zero, size: size))
-        context.restoreGState()
-    })
+            context.setBlendMode(.clear)
+            context.fill(CGRect(origin: .zero, size: size))
+            context.restoreGState()
+        })
+    }
+
+    /// Send a Gift: orange, lighter at the top right (mockup 1).
+    public static let premiumGift = renderGiftIcon(colors: [UIColor(rgb: 0xFF780A), UIColor(rgb: 0xFF4400)], locations: [0.0, 1.0], start: CGPoint(x: 1.0, y: 0.0), end: CGPoint(x: 0.0, y: 1.0))
+
+    /// Gift Market: the blue-to-green gradient Send a Gift had before.
+    public static let giftMarket = renderGiftIcon(colors: [UIColor(rgb: 0x3ba1f2), UIColor(rgb: 0x3ba1f2), UIColor(rgb: 0x39b3b4), UIColor(rgb: 0x34c27d), UIColor(rgb: 0x34c27d)], locations: [0.0, 0.15, 0.5, 0.85, 1.0], start: CGPoint(x: 0.0, y: 0.0), end: CGPoint(x: 1.0, y: 1.0))
     
     public static let bot = renderSettingsIcon(name: "Item List/Icons/Bot", backgroundColors: [colorBlue])
 

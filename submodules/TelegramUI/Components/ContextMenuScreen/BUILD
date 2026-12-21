@@ -17,6 +17,7 @@ swift_library(
         "//submodules/Components/ViewControllerComponent",
         "//submodules/AccountContext",
         "//submodules/AppBundle",
+        "//submodules/TelegramUI/Components/GlassBackgroundComponent",
     ],
     visibility = [
         "//visibility:public",

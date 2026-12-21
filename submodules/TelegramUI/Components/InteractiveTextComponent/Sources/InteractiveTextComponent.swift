@@ -20,6 +20,29 @@ private let codeIcon: UIImage = {
     return generateTintedImage(image: UIImage(bundleImageName: "Chat/Message/TextCodeIcon"), color: .white)!
 }()
 
+/// The block icons' sizes in points: the quote mark (`ReplyQuoteIcon`) and "</>" (`TextCodeIcon`). Layout reserves room
+/// for them by these sizes, without loading the images, which a test process has no app bundle for.
+private let quoteIconSize = CGSize(width: 9.0, height: 7.0)
+private let codeIconSize = CGSize(width: 14.0, height: 10.0)
+
+/// The gap between a block icon and the block's right and top edges.
+private let blockQuoteIconEdgeInset: CGFloat = 4.0
+
+private func blockQuoteIconSize(kind: TextNodeBlockQuoteData.Kind) -> CGSize {
+    switch kind {
+    case .quote:
+        return quoteIconSize
+    case .code:
+        return codeIconSize
+    }
+}
+
+/// Where a quote or code block draws its icon: in the top-right corner of `blockFrame`.
+private func blockQuoteIconRect(kind: TextNodeBlockQuoteData.Kind, blockFrame: CGRect) -> CGRect {
+    let size = blockQuoteIconSize(kind: kind)
+    return CGRect(origin: CGPoint(x: blockFrame.maxX - blockQuoteIconEdgeInset - size.width, y: blockFrame.minY + blockQuoteIconEdgeInset), size: size)
+}
+
 private let expandArrowIcon: UIImage = {
     return generateTintedImage(image: UIImage(bundleImageName: "Item List/ExpandingItemVerticalRegularArrow"), color: .white)!
 }()
@@ -221,7 +244,15 @@ public final class InteractiveTextNodeSegment {
     public var blockQuoteFrame: CGRect? {
         return self.blockQuote?.frame
     }
-    
+
+    /// The frame of this segment's quote mark or "</>" icon, in the same coordinates as `blockQuoteFrame`.
+    public var blockQuoteIconFrame: CGRect? {
+        guard let blockQuote = self.blockQuote else {
+            return nil
+        }
+        return blockQuoteIconRect(kind: blockQuote.data.kind, blockFrame: blockQuote.frame)
+    }
+
     fileprivate init(
         lines: [InteractiveTextNodeLine],
         visibleLineCount: Int,
@@ -1556,8 +1587,8 @@ open class InteractiveTextNode: ASDisplayNode, TextNodeProtocol, UIGestureRecogn
     ) -> InteractiveTextNodeLayout {
         let blockQuoteLeftInset: CGFloat = 9.0
         let blockQuoteRightInset: CGFloat = 0.0
-        let blockQuoteIconInset: CGFloat = 7.0
-        
+        let blockQuoteIconSpacing: CGFloat = 3.0
+
         struct StringSegment {
             let title: NSAttributedString?
             let substring: NSAttributedString
@@ -1701,16 +1732,14 @@ open class InteractiveTextNode: ASDisplayNode, TextNodeProtocol, UIGestureRecogn
                 calculatedSegment.additionalWidth += blockQuoteLeftInset + blockQuoteRightInset
             }
             
+            // The block's icon sits in the band of its first line (its title, when it has one): that line ends
+            // `blockQuoteIconSpacing` before the icon. The trailing padding the line's frame gets below (2pt less on a
+            // title) counts toward it.
             var additionalSegmentRightInset: CGFloat = 0.0
             if let blockQuote = segment.blockQuote {
-                switch blockQuote.kind {
-                case .quote:
-                    additionalSegmentRightInset = blockQuoteIconInset
-                case .code:
-                    if segment.title != nil {
-                        additionalSegmentRightInset = blockQuoteIconInset
-                    }
-                }
+                let iconWidth = blockQuoteIconSize(kind: blockQuote.kind).width
+                let trailingPadding = segment.title != nil ? max(0.0, calculatedSegment.additionalWidth - 2.0) : calculatedSegment.additionalWidth
+                additionalSegmentRightInset = max(0.0, blockQuoteIconEdgeInset + iconWidth + blockQuoteIconSpacing - trailingPadding)
             }
             
             if let title = segment.title {
@@ -1878,11 +1907,13 @@ open class InteractiveTextNode: ASDisplayNode, TextNodeProtocol, UIGestureRecogn
                     var lineDescent: CGFloat = 0.0
                     var lineWidth = CTLineGetTypographicBounds(updatedLine, &lineAscent, &lineDescent, nil)
                     lineWidth = min(lineWidth, lastLine.constrainedWidth)
+                    // A block's first line keeps the room it reserves for the block's icon.
+                    let iconRightInset = max(0.0, lastLine.frame.width - lastLine.intrinsicWidth)
                     
                     lastSegment.lines[lastSegment.lines.count - 1] = InteractiveTextNodeLine(
                         line: updatedLine,
                         constrainedWidth: lastLine.constrainedWidth,
-                        frame: CGRect(origin: lastLine.frame.origin, size: CGSize(width: lineWidth, height: lineAscent + lineDescent)),
+                        frame: CGRect(origin: lastLine.frame.origin, size: CGSize(width: lineWidth + iconRightInset, height: lineAscent + lineDescent)),
                         intrinsicWidth: lineWidth,
                         ascent: lineAscent,
                         descent: lineDescent,
@@ -3304,7 +3335,9 @@ final class TextContentItemLayer: SimpleLayer {
                 if quoteTypeIconNode.image !== quoteTypeIcon {
                     quoteTypeIconNode.image = quoteTypeIcon
                 }
-                let quoteTypeIconFrame = CGRect(origin: CGPoint(x: blockBackgroundFrame.maxX - 4.0 - quoteTypeIcon.size.width, y: blockBackgroundFrame.minY + 4.0), size: quoteTypeIcon.size)
+                let quoteTypeIconFrame = blockQuoteIconRect(kind: blockQuote.data.kind, blockFrame: blockBackgroundFrame)
+                // Layout reserves the icon's room by the size constants: they must match the asset.
+                assert(abs(quoteTypeIcon.size.width - quoteTypeIconFrame.width) < 0.5, "quoteIconSize/codeIconSize differ from the icon asset")
                 quoteTypeIconNode.layer.layerTintColor = blockQuote.tintColor.cgColor
                 animation.animator.updateFrame(layer: quoteTypeIconNode.layer, frame: quoteTypeIconFrame, completion: nil)
             } else if let quoteTypeIconNode = self.quoteTypeIconNode {

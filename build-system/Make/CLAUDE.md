@@ -2,14 +2,6 @@
 
 ## CI builds in tart VMs (and why every download needs a checksum)
 
-GitLab CI (`.gitlab-ci.yml`) builds, uploads to TestFlight and verifies in tart VMs on the runner host:
-`Make.py vm-build` / `vm-deploy-testflight` / `vm-ipa-diff` (`build-system/Make/TartBuild.py`), each in an ephemeral
-clone of `macos-<macos>-xcode-<xcode>` from `versions.json` (uploads use `deploy_xcode`). One VM runs per host
-(an flock at `~/.telegram-build/vm-build.lock`); CI passes `--waitForLock` so a second job queues instead of failing.
-gitlab-runner runs as a launchd service whose PATH has no Homebrew, so `tart` is resolved via `TART_PATH`, PATH, then
-the Homebrew locations. The bazel cache is bazel-remote on the runner host (`TELEGRAM_BAZEL_CACHE_HOST`); the guest
-reaches it through tart's NAT at the host's LAN address or the gateway (`grpc://@auto:9092`).
-
 **Every external download must carry a checksum.** Make.py points both `--remote_cache` and
 `--experimental_remote_downloader` at bazel-remote, so bazel asks bazel-remote to fetch each archive and waits for the
 whole download under the 60s `--remote_timeout`. bazel-remote serves an archive from its store only when the request

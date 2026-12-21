@@ -42,7 +42,7 @@ final class ScreencastFrameSchedulerTests: XCTestCase {
             let inFlight = event.time < busyUntil
             switch event {
             case let .frame(time):
-                if scheduler.frameArrived(at: time, isPreviousFrameInFlight: inFlight) {
+                if scheduler.frameArrived(at: time, isPreviousFrameInFlight: inFlight) == .send {
                     sends.append(time)
                     busyUntil = time + conversionTime
                 }
@@ -78,8 +78,8 @@ final class ScreencastFrameSchedulerTests: XCTestCase {
 
     func testHeldBackFinalFrameGoesOutOnceTheStreamIsQuiet() {
         var scheduler = ScreencastFrameScheduler()
-        XCTAssertTrue(scheduler.frameArrived(at: 0.0, isPreviousFrameInFlight: false))
-        XCTAssertFalse(scheduler.frameArrived(at: 0.005, isPreviousFrameInFlight: false))
+        XCTAssertEqual(scheduler.frameArrived(at: 0.0, isPreviousFrameInFlight: false), .send)
+        XCTAssertEqual(scheduler.frameArrived(at: 0.005, isPreviousFrameInFlight: false), .heldBackTooSoon)
         XCTAssertEqual(scheduler.tick(at: 0.03, isPreviousFrameInFlight: false), .none)
         XCTAssertEqual(scheduler.tick(at: 0.06, isPreviousFrameInFlight: false), .sendLatest)
         XCTAssertEqual(scheduler.tick(at: 0.2, isPreviousFrameInFlight: false), .none)
@@ -88,10 +88,18 @@ final class ScreencastFrameSchedulerTests: XCTestCase {
 
     func testFrameHeldBackByABusyCapturerWaitsForIt() {
         var scheduler = ScreencastFrameScheduler()
-        XCTAssertTrue(scheduler.frameArrived(at: 0.0, isPreviousFrameInFlight: false))
-        XCTAssertFalse(scheduler.frameArrived(at: 0.02, isPreviousFrameInFlight: true))
+        XCTAssertEqual(scheduler.frameArrived(at: 0.0, isPreviousFrameInFlight: false), .send)
+        XCTAssertEqual(scheduler.frameArrived(at: 0.02, isPreviousFrameInFlight: true), .heldBackInFlight)
         XCTAssertEqual(scheduler.tick(at: 0.1, isPreviousFrameInFlight: true), .none)
         XCTAssertEqual(scheduler.tick(at: 0.2, isPreviousFrameInFlight: false), .sendLatest)
+    }
+
+    func testABusyCapturerIsTheReasonEvenWhenTheFrameIsAlsoTooSoon() {
+        var scheduler = ScreencastFrameScheduler()
+        XCTAssertEqual(scheduler.frameArrived(at: 0.0, isPreviousFrameInFlight: false), .send)
+        XCTAssertEqual(scheduler.frameArrived(at: 0.004, isPreviousFrameInFlight: true), .heldBackInFlight)
+        XCTAssertEqual(scheduler.frameArrived(at: 0.008, isPreviousFrameInFlight: false), .heldBackTooSoon)
+        XCTAssertEqual(scheduler.frameArrived(at: 0.0125, isPreviousFrameInFlight: false), .send)
     }
 
     func testNothingBeforeTheFirstFrame() {

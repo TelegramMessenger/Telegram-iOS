@@ -7,6 +7,7 @@ import TelegramPresentationData
 import BundleIconComponent
 import MetalEngine
 import CallScreen
+import CallVideoFilter
 import TelegramCore
 import AccountContext
 import SwiftSignalKit
@@ -51,7 +52,7 @@ final class VideoChatParticipantVideoComponent: Component {
     let contentInsets: UIEdgeInsets
     let controlInsets: UIEdgeInsets
     let interfaceOrientation: UIInterfaceOrientation
-    let enableVideoSharpening: Bool
+    let videoFilter: CallVideoFilterSettings
     let action: (() -> Void)?
     let contextAction: ((EnginePeer, ContextExtractedContentContainingView, ContextGesture) -> Void)?
     let activatePinch: ((PinchSourceContainerNode) -> Void)?
@@ -71,7 +72,7 @@ final class VideoChatParticipantVideoComponent: Component {
         contentInsets: UIEdgeInsets,
         controlInsets: UIEdgeInsets,
         interfaceOrientation: UIInterfaceOrientation,
-        enableVideoSharpening: Bool,
+        videoFilter: CallVideoFilterSettings,
         action: (() -> Void)?,
         contextAction: ((EnginePeer, ContextExtractedContentContainingView, ContextGesture) -> Void)?,
         activatePinch: ((PinchSourceContainerNode) -> Void)?,
@@ -90,7 +91,7 @@ final class VideoChatParticipantVideoComponent: Component {
         self.contentInsets = contentInsets
         self.controlInsets = controlInsets
         self.interfaceOrientation = interfaceOrientation
-        self.enableVideoSharpening = enableVideoSharpening
+        self.videoFilter = videoFilter
         self.action = action
         self.contextAction = contextAction
         self.activatePinch = activatePinch
@@ -131,7 +132,7 @@ final class VideoChatParticipantVideoComponent: Component {
         if lhs.interfaceOrientation != rhs.interfaceOrientation {
             return false
         }
-        if lhs.enableVideoSharpening != rhs.enableVideoSharpening {
+        if lhs.videoFilter != rhs.videoFilter {
             return false
         }
         if (lhs.action == nil) != (rhs.action == nil) {
@@ -533,7 +534,7 @@ final class VideoChatParticipantVideoComponent: Component {
                         resetVideoSource = true
                     }
                 } else {
-                    videoLayer = PrivateCallVideoLayer(enableSharpening: component.enableVideoSharpening)
+                    videoLayer = PrivateCallVideoLayer()
                     self.videoLayer = videoLayer
                     videoLayer.opacity = 0.0
                     self.pinchContainerNode.contentNode.view.layer.insertSublayer(videoLayer.blurredLayer, above: videoBackgroundLayer)
@@ -613,7 +614,15 @@ final class VideoChatParticipantVideoComponent: Component {
                     transition.setPosition(layer: videoLayer, position: rotatedVideoFrame.center)
                     transition.setBounds(layer: videoLayer, bounds: CGRect(origin: CGPoint(), size: rotatedVideoBoundsSize))
                     transition.setTransform(layer: videoLayer, transform: CATransform3DMakeRotation(CGFloat(rotationAngle), 0.0, 0.0, 1.0))
-                    videoLayer.renderSpec = RenderLayerSpec(size: RenderSize(width: Int(rotatedVideoResolution.width), height: Int(rotatedVideoResolution.height)), edgeInset: 2)
+                    videoLayer.filterSettings = component.videoFilter
+                    videoLayer.isMainVideo = component.isExpanded
+                    videoLayer.isScreenShare = component.isPresentation
+                    // Both in the layer's own space: the legacy size is the one this tile always had (in screen space
+                    // for a rotated video, which Off and Fixed keep), the display size is the layer's bounds.
+                    videoLayer.setRenderSizes(
+                        legacy: rotatedVideoResolution,
+                        display: CGSize(width: rotatedVideoBoundsSize.width * UIScreenScale, height: rotatedVideoBoundsSize.height * UIScreenScale)
+                    )
                     
                     transition.setPosition(layer: videoLayer.blurredLayer, position: rotatedBlurredVideoFrame.center)
                     transition.setBounds(layer: videoLayer.blurredLayer, bounds: CGRect(origin: CGPoint(), size: rotatedBlurredVideoBoundsSize))

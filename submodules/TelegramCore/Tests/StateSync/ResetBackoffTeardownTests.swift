@@ -46,7 +46,7 @@ final class ResetBackoffTeardownTests: StateSyncTestCase {
             auxiliaryMethods: StateSyncFixture.makeAuxiliaryMethods(),
             ignoresShortSentMessages: false,
             gapWaitTimeout: StateSyncFixture.gapWaitTimeout,
-            useLeanSyncCore: StateSyncFixture.useLeanSyncCore
+            syncCoreVariant: StateSyncFixture.variant
         )
         manager?.reset()
 

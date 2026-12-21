@@ -107,6 +107,25 @@ final class NewsIslandMotionTests: XCTestCase {
         XCTAssertEqual(NewsIslandDye.at(0.064, toPaint: true).shineAlpha, 0.727, accuracy: 0.001)
     }
 
+    // Add to News → Add to Chats glares as Add to Chats → Added to News does, over paint that stays.
+    func testAChangeBetweenPaintedContentsGlaresOverThePaint() {
+        for t in stride(from: 0.0, through: NewsIslandDye.duration, by: 0.02) {
+            let glare = NewsIslandDye.at(t, fromPaint: true, toPaint: true)
+            let dye = NewsIslandDye.at(t, toPaint: false)
+            XCTAssertEqual(glare.fill, 1.0, accuracy: 1e-6)
+            XCTAssertEqual(glare.shine, dye.shine, accuracy: 1e-6)
+            XCTAssertEqual(glare.shineAlpha, dye.shineAlpha, accuracy: 1e-6)
+        }
+        XCTAssertEqual(NewsIslandDye.at(0.16, fromPaint: true, toPaint: true).shineAlpha, 1.0, accuracy: 1e-6)
+    }
+
+    func testAChangeBetweenPaintAndGlassIsTheDye() {
+        for t in stride(from: 0.0, through: NewsIslandDye.duration, by: 0.02) {
+            XCTAssertEqual(NewsIslandDye.at(t, fromPaint: false, toPaint: true), NewsIslandDye.at(t, toPaint: true))
+            XCTAssertEqual(NewsIslandDye.at(t, fromPaint: true, toPaint: false), NewsIslandDye.at(t, toPaint: false))
+        }
+    }
+
     func testShineBandsAreTheMockups() {
         XCTAssertEqual(NewsIslandDye.bands.map { $0.halfWidth }, [0.36, 0.14])
         XCTAssertEqual(NewsIslandDye.bands.map { $0.peak }, [0.35, 0.95])

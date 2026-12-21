@@ -5,7 +5,6 @@ import SwiftSignalKit
 import TelegramCore
 import LegacyComponents
 import TelegramPresentationData
-import ItemListUI
 import PresentationDataUtils
 import OverlayStatusController
 import AccountContext
@@ -17,6 +16,7 @@ import PremiumUI
 import StorageUsageScreen
 import TelegramStringFormatting
 import WalletContext
+import FormScreen
 
 private struct LogoutOptionsItemArguments {
     let addAccount: () -> Void
@@ -32,7 +32,7 @@ private enum LogoutOptionsSection: Int32 {
     case logOut
 }
 
-private enum LogoutOptionsEntry: ItemListNodeEntry, Equatable {
+private enum LogoutOptionsEntry: Comparable {
     case alternativeHeader(PresentationTheme, String)
     case addAccount(PresentationTheme, String, String)
     case setPasscode(PresentationTheme, String, String)
@@ -42,7 +42,7 @@ private enum LogoutOptionsEntry: ItemListNodeEntry, Equatable {
     case logout(PresentationTheme, String)
     case logoutInfo(PresentationTheme, String)
     
-    var section: ItemListSectionId {
+    var section: Int32 {
         switch self {
             case .alternativeHeader, .addAccount, .setPasscode, .clearCache, .changePhoneNumber, .contactSupport:
                 return LogoutOptionsSection.options.rawValue
@@ -76,37 +76,36 @@ private enum LogoutOptionsEntry: ItemListNodeEntry, Equatable {
         return lhs.stableId < rhs.stableId
     }
     
-    func item(presentationData: ItemListPresentationData, arguments: Any) -> ListViewItem {
-        let arguments = arguments as! LogoutOptionsItemArguments
+    func formElement(arguments: LogoutOptionsItemArguments) -> FormElement {
         switch self {
             case let .alternativeHeader(_, title):
-                return ItemListSectionHeaderItem(presentationData: presentationData, text: title, sectionId: self.section)
+                return .header(title)
             case let .addAccount(_, title, text):
-                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, icon: PresentationResourcesSettings.deleteAddAccount, title: title, label: text, labelStyle: .multilineDetailText, sectionId: self.section, style: .blocks, disclosureStyle: .arrow, action: {
+                return .row(FormRow(id: AnyHashable(self.stableId), tag: nil, kind: .disclosure(FormDisclosure(title: title, value: "", detail: text, icon: PresentationResourcesSettings.deleteAddAccount, titleIcon: nil, action: {
                     arguments.addAccount()
-                })
+                }))))
             case let .setPasscode(_, title, text):
-                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, icon: PresentationResourcesSettings.permissions, title: title, label: text, labelStyle: .multilineDetailText, sectionId: self.section, style: .blocks, disclosureStyle: .arrow, action: {
+                return .row(FormRow(id: AnyHashable(self.stableId), tag: nil, kind: .disclosure(FormDisclosure(title: title, value: "", detail: text, icon: PresentationResourcesSettings.permissions, titleIcon: nil, action: {
                     arguments.setPasscode()
-                })
+                }))))
             case let .clearCache(_, title, text):
-                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, icon: PresentationResourcesSettings.dataAndStorage, title: title, label: text, labelStyle: .multilineDetailText, sectionId: self.section, style: .blocks, disclosureStyle: .arrow, action: {
+                return .row(FormRow(id: AnyHashable(self.stableId), tag: nil, kind: .disclosure(FormDisclosure(title: title, value: "", detail: text, icon: PresentationResourcesSettings.dataAndStorage, titleIcon: nil, action: {
                     arguments.clearCache()
-                })
+                }))))
             case let .changePhoneNumber(_, title, text):
-                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, icon: PresentationResourcesSettings.changePhoneNumber, title: title, label: text, labelStyle: .multilineDetailText, sectionId: self.section, style: .blocks, disclosureStyle: .arrow, action: {
+                return .row(FormRow(id: AnyHashable(self.stableId), tag: nil, kind: .disclosure(FormDisclosure(title: title, value: "", detail: text, icon: PresentationResourcesSettings.changePhoneNumber, titleIcon: nil, action: {
                     arguments.changePhoneNumber()
-                })
+                }))))
             case let .contactSupport(_, title, text):
-                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, icon: PresentationResourcesSettings.support, title: title, label: text, labelStyle: .multilineDetailText, sectionId: self.section, style: .blocks, disclosureStyle: .arrow, action: {
+                return .row(FormRow(id: AnyHashable(self.stableId), tag: nil, kind: .disclosure(FormDisclosure(title: title, value: "", detail: text, icon: PresentationResourcesSettings.support, titleIcon: nil, action: {
                     arguments.contactSupport()
-                })
+                }))))
             case let .logout(_, title):
-                return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: title, kind: .destructive, alignment: .natural, sectionId: self.section, style: .blocks, action: {
+                return .row(FormRow(id: AnyHashable(self.stableId), tag: nil, kind: .action(FormAction(title: title, style: .destructive, action: {
                     arguments.logout()
-                })
+                }))))
             case let .logoutInfo(_, title):
-                return ItemListTextItem(presentationData: presentationData, text: .plain(title), sectionId: self.section)
+                return .footer(.plain(title))
         }
     }
 }
@@ -280,7 +279,7 @@ public func logoutOptionsController(context: AccountContext, navigationControlle
         context.sharedContext.presentationData,
         context.sharedContext.accountManager.accessChallengeData()
     )
-    |> map { presentationData, accessChallengeData -> (ItemListControllerState, (ItemListNodeState, Any)) in
+    |> map { presentationData, accessChallengeData -> FormScreenContent in
         var hasPasscode = false
         switch accessChallengeData.data {
             case .numericalPassword, .plaintextPassword, .secured:
@@ -289,16 +288,21 @@ public func logoutOptionsController(context: AccountContext, navigationControlle
                 break
         }
         
-        let controllerState = ItemListControllerState(presentationData: ItemListPresentationData(presentationData), title: .text(presentationData.strings.LogoutOptions_Title), leftNavigationButton: nil, rightNavigationButton: nil, backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back))
-        let listState = ItemListNodeState(presentationData: ItemListPresentationData(presentationData), entries: logoutOptionsEntries(presentationData: presentationData, canAddAccounts: canAddAccounts, hasPasscode: hasPasscode), style: .blocks)
-        
-        return (controllerState, (listState, arguments))
+        let entries = logoutOptionsEntries(presentationData: presentationData, canAddAccounts: canAddAccounts, hasPasscode: hasPasscode)
+        return FormScreenContent(
+            presentationData: presentationData,
+            title: presentationData.strings.LogoutOptions_Title,
+            backTitle: presentationData.strings.Common_Back,
+            rightButton: nil,
+            animateChanges: true,
+            sections: formSections(entries, section: { AnyHashable($0.section) }, element: { $0.formElement(arguments: arguments) })
+        )
     }
     |> afterDisposed {
         logoutConfirmationDisposable.dispose()
     }
     
-    let controller = ItemListController(context: context, state: signal, tabBarItem: nil)
+    let controller = FormScreen(context: context, content: signal)
     controller.navigationPresentation = .modal
     controller.didDisappear = { _ in
         logoutConfirmationDisposable.set(nil)

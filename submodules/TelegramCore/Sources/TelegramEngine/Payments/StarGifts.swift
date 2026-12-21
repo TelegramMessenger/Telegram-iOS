@@ -45,6 +45,8 @@ public enum StarGift: Equatable, Codable, PostboxCoding {
             public static let requiresPremium = Flags(rawValue: 1 << 1)
             public static let peerColorAvailable = Flags(rawValue: 1 << 2)
             public static let isAuction = Flags(rawValue: 1 << 3)
+            /// `starGift.new`: the Gift Market marks the collection NEW.
+            public static let isNew = Flags(rawValue: 1 << 4)
         }
         
         enum CodingKeys: String, CodingKey {
@@ -419,6 +421,7 @@ public enum StarGift: Equatable, Codable, PostboxCoding {
             case feeBps
             case resaleFeeBasisPoints
             case craftChancePermille
+            case valueWeekAgoUsdAmount
         }
         
         public struct Flags: OptionSet {
@@ -845,8 +848,10 @@ public enum StarGift: Equatable, Codable, PostboxCoding {
             return self.isListedOnchain && (self.flags.contains(.isFixedSale) || (self.isMySale && !self.flags.contains(.isOnchainSale)))
         }
         public let craftChancePermille: Int32?
+        /// The gift's value in USD cents a week ago: the value row shows the week's change from it.
+        public let valueWeekAgoUsdAmount: Int64?
         
-        public init(id: Int64, giftId: Int64, title: String, number: Int32, slug: String, owner: Owner?, attributes: [Attribute], availability: Availability, giftAddress: String?, resellAmounts: [CurrencyAmount]?, resellForTonOnly: Bool, releasedBy: EnginePeer.Id?, valueAmount: Int64?, valueCurrency: String?, valueUsdAmount: Int64?, flags: Flags, themePeerId: EnginePeer.Id?, peerColor: PeerCollectibleColor?, hostPeerId: EnginePeer.Id?, minOfferStars: Int64?, minOfferNanotons: Int64? = nil, feeBps: Int32? = nil, craftChancePermille: Int32?) {
+        public init(id: Int64, giftId: Int64, title: String, number: Int32, slug: String, owner: Owner?, attributes: [Attribute], availability: Availability, giftAddress: String?, resellAmounts: [CurrencyAmount]?, resellForTonOnly: Bool, releasedBy: EnginePeer.Id?, valueAmount: Int64?, valueCurrency: String?, valueUsdAmount: Int64?, flags: Flags, themePeerId: EnginePeer.Id?, peerColor: PeerCollectibleColor?, hostPeerId: EnginePeer.Id?, minOfferStars: Int64?, minOfferNanotons: Int64? = nil, feeBps: Int32? = nil, craftChancePermille: Int32?, valueWeekAgoUsdAmount: Int64? = nil) {
             self.id = id
             self.giftId = giftId
             self.title = title
@@ -870,6 +875,7 @@ public enum StarGift: Equatable, Codable, PostboxCoding {
             self.minOfferNanotons = minOfferNanotons
             self.feeBps = feeBps
             self.craftChancePermille = craftChancePermille
+            self.valueWeekAgoUsdAmount = valueWeekAgoUsdAmount
         }
         
         public init(from decoder: Decoder) throws {
@@ -912,6 +918,7 @@ public enum StarGift: Equatable, Codable, PostboxCoding {
             self.feeBps = try container.decodeIfPresent(Int32.self, forKey: .feeBps)
                 ?? container.decodeIfPresent(Int32.self, forKey: .resaleFeeBasisPoints)
             self.craftChancePermille = try container.decodeIfPresent(Int32.self, forKey: .craftChancePermille)
+            self.valueWeekAgoUsdAmount = try container.decodeIfPresent(Int64.self, forKey: .valueWeekAgoUsdAmount)
         }
         
         public init(decoder: PostboxDecoder) {
@@ -953,6 +960,7 @@ public enum StarGift: Equatable, Codable, PostboxCoding {
             self.feeBps = decoder.decodeOptionalInt32ForKey(CodingKeys.feeBps.rawValue)
                 ?? decoder.decodeOptionalInt32ForKey(CodingKeys.resaleFeeBasisPoints.rawValue)
             self.craftChancePermille = decoder.decodeOptionalInt32ForKey(CodingKeys.craftChancePermille.rawValue)
+            self.valueWeekAgoUsdAmount = decoder.decodeOptionalInt64ForKey(CodingKeys.valueWeekAgoUsdAmount.rawValue)
         }
         
         public func encode(to encoder: Encoder) throws {
@@ -989,6 +997,7 @@ public enum StarGift: Equatable, Codable, PostboxCoding {
             try container.encodeIfPresent(self.minOfferNanotons, forKey: .minOfferNanotons)
             try container.encodeIfPresent(self.feeBps, forKey: .feeBps)
             try container.encodeIfPresent(self.craftChancePermille, forKey: .craftChancePermille)
+            try container.encodeIfPresent(self.valueWeekAgoUsdAmount, forKey: .valueWeekAgoUsdAmount)
         }
         
         public func encode(_ encoder: PostboxEncoder) {
@@ -1073,6 +1082,11 @@ public enum StarGift: Equatable, Codable, PostboxCoding {
             } else {
                 encoder.encodeNil(forKey: CodingKeys.craftChancePermille.rawValue)
             }
+            if let valueWeekAgoUsdAmount = self.valueWeekAgoUsdAmount {
+                encoder.encodeInt64(valueWeekAgoUsdAmount, forKey: CodingKeys.valueWeekAgoUsdAmount.rawValue)
+            } else {
+                encoder.encodeNil(forKey: CodingKeys.valueWeekAgoUsdAmount.rawValue)
+            }
         }
         
         public func withResellAmounts(_ resellAmounts: [CurrencyAmount]?) -> UniqueGift {
@@ -1099,7 +1113,8 @@ public enum StarGift: Equatable, Codable, PostboxCoding {
                 minOfferStars: self.minOfferStars,
                 minOfferNanotons: self.minOfferNanotons,
                 feeBps: self.feeBps,
-                craftChancePermille: self.craftChancePermille
+                craftChancePermille: self.craftChancePermille,
+                valueWeekAgoUsdAmount: self.valueWeekAgoUsdAmount
             )
         }
         
@@ -1127,7 +1142,8 @@ public enum StarGift: Equatable, Codable, PostboxCoding {
                 minOfferStars: self.minOfferStars,
                 minOfferNanotons: self.minOfferNanotons,
                 feeBps: self.feeBps,
-                craftChancePermille: self.craftChancePermille
+                craftChancePermille: self.craftChancePermille,
+                valueWeekAgoUsdAmount: self.valueWeekAgoUsdAmount
             )
         }
         
@@ -1155,7 +1171,8 @@ public enum StarGift: Equatable, Codable, PostboxCoding {
                 minOfferStars: self.minOfferStars,
                 minOfferNanotons: self.minOfferNanotons,
                 feeBps: self.feeBps,
-                craftChancePermille: self.craftChancePermille
+                craftChancePermille: self.craftChancePermille,
+                valueWeekAgoUsdAmount: self.valueWeekAgoUsdAmount
             )
         }
         
@@ -1183,7 +1200,8 @@ public enum StarGift: Equatable, Codable, PostboxCoding {
                 minOfferStars: self.minOfferStars,
                 minOfferNanotons: self.minOfferNanotons,
                 feeBps: self.feeBps,
-                craftChancePermille: self.craftChancePermille
+                craftChancePermille: self.craftChancePermille,
+                valueWeekAgoUsdAmount: self.valueWeekAgoUsdAmount
             )
         }
         
@@ -1211,7 +1229,8 @@ public enum StarGift: Equatable, Codable, PostboxCoding {
                 minOfferStars: self.minOfferStars,
                 minOfferNanotons: self.minOfferNanotons,
                 feeBps: self.feeBps,
-                craftChancePermille: self.craftChancePermille
+                craftChancePermille: self.craftChancePermille,
+                valueWeekAgoUsdAmount: self.valueWeekAgoUsdAmount
             )
         }
         
@@ -1239,7 +1258,8 @@ public enum StarGift: Equatable, Codable, PostboxCoding {
                 minOfferStars: self.minOfferStars,
                 minOfferNanotons: self.minOfferNanotons,
                 feeBps: self.feeBps,
-                craftChancePermille: self.craftChancePermille
+                craftChancePermille: self.craftChancePermille,
+                valueWeekAgoUsdAmount: self.valueWeekAgoUsdAmount
             )
         }
         
@@ -1267,7 +1287,37 @@ public enum StarGift: Equatable, Codable, PostboxCoding {
                 minOfferStars: self.minOfferStars,
                 minOfferNanotons: self.minOfferNanotons,
                 feeBps: self.feeBps,
-                craftChancePermille: self.craftChancePermille
+                craftChancePermille: self.craftChancePermille,
+                valueWeekAgoUsdAmount: self.valueWeekAgoUsdAmount
+            )
+        }
+        
+        public func withCraftChancePermille(_ craftChancePermille: Int32?) -> UniqueGift {
+            return UniqueGift(
+                id: self.id,
+                giftId: self.giftId,
+                title: self.title,
+                number: self.number,
+                slug: self.slug,
+                owner: self.owner,
+                attributes: self.attributes,
+                availability: self.availability,
+                giftAddress: self.giftAddress,
+                resellAmounts: self.resellAmounts,
+                resellForTonOnly: self.resellForTonOnly,
+                releasedBy: self.releasedBy,
+                valueAmount: self.valueAmount,
+                valueCurrency: self.valueCurrency,
+                valueUsdAmount: self.valueUsdAmount,
+                flags: self.flags,
+                themePeerId: self.themePeerId,
+                peerColor: self.peerColor,
+                hostPeerId: self.hostPeerId,
+                minOfferStars: self.minOfferStars,
+                minOfferNanotons: self.minOfferNanotons,
+                feeBps: self.feeBps,
+                craftChancePermille: craftChancePermille,
+                valueWeekAgoUsdAmount: self.valueWeekAgoUsdAmount
             )
         }
     }
@@ -1380,7 +1430,10 @@ extension StarGift {
             if (apiFlags & (1 << 11)) != 0 {
                 flags.insert(.isAuction)
             }
-            
+            if (apiFlags & (1 << 14)) != 0 {
+                flags.insert(.isNew)
+            }
+
             var availability: StarGift.Gift.Availability?
             if let availabilityRemains, let availabilityTotal {
                 availability = StarGift.Gift.Availability(
@@ -1500,7 +1553,8 @@ extension StarGift {
                 minOfferStars: minOfferStars.flatMap { Int64($0) },
                 minOfferNanotons: starGiftUniqueData.offerMinAmount,
                 feeBps: starGiftUniqueData.feeBps,
-                craftChancePermille: craftChancePermille
+                craftChancePermille: craftChancePermille,
+                valueWeekAgoUsdAmount: starGiftUniqueData.valueWeekAgoUsdAmount
             ))
         }
     }
@@ -4083,6 +4137,61 @@ func _internal_cachedUniqueStarGift(account: Account, slug: String) -> Signal<St
     }
 }
 
+/// One page of the gifts under the market's filters that are not on sale.
+public struct UnlistedStarGiftsPage: Equatable {
+    public let gifts: [StarGift.UniqueGift]
+    public let count: Int32
+    /// Empty or nil: the last page.
+    public let nextOffset: String?
+}
+
+/// `offerable` picks the gifts the user can make an offer on; without it, the ones they cannot.
+func _internal_getUnlistedStarGifts(account: Account, giftIds: [Int64], attributes: [ResaleGiftsContext.Attribute], offerable: Bool, offset: String, limit: Int32) -> Signal<UnlistedStarGiftsPage?, NoError> {
+    var flags: Int32 = 0
+    if offerable {
+        flags |= (1 << 0)
+    }
+    var apiAttributes: [Api.StarGiftAttributeId]?
+    if !attributes.isEmpty {
+        flags |= (1 << 1)
+        apiAttributes = attributes.map {
+            switch $0 {
+            case let .model(id):
+                return .starGiftAttributeIdModel(.init(documentId: id))
+            case let .pattern(id):
+                return .starGiftAttributeIdPattern(.init(documentId: id))
+            case let .backdrop(id):
+                return .starGiftAttributeIdBackdrop(.init(backdropId: id))
+            }
+        }
+    }
+    return account.network.request(Api.functions.payments.getUnlistedStarGifts(flags: flags, giftIds: giftIds, attributes: apiAttributes, giftNum: nil, offset: offset, limit: limit))
+    |> map(Optional.init)
+    |> `catch` { error -> Signal<Api.payments.UnlistedStarGifts?, NoError> in
+        Logger.shared.log("UnlistedStarGifts", "giftIds=\(giftIds.count) offerable=\(offerable) -> error=\(error.errorDescription ?? "")")
+        return .single(nil)
+    }
+    |> mapToSignal { result -> Signal<UnlistedStarGiftsPage?, NoError> in
+        guard let result else {
+            return .single(nil)
+        }
+        switch result {
+        case let .unlistedStarGifts(data):
+            return account.postbox.transaction { transaction -> UnlistedStarGiftsPage? in
+                let parsedPeers = AccumulatedPeers(transaction: transaction, chats: data.chats, users: data.users)
+                updatePeers(transaction: transaction, accountPeerId: account.peerId, peers: parsedPeers)
+                let gifts: [StarGift.UniqueGift] = data.gifts.compactMap { gift in
+                    if case let .unique(uniqueGift) = StarGift(apiStarGift: gift) {
+                        return uniqueGift
+                    }
+                    return nil
+                }
+                return UnlistedStarGiftsPage(gifts: gifts, count: data.count, nextOffset: data.nextOffset)
+            }
+        }
+    }
+}
+
 func _internal_getUniqueStarGift(account: Account, slug: String) -> Signal<StarGift.UniqueGift, GetUniqueStarGiftError> {
     return account.network.request(Api.functions.payments.getUniqueStarGift(slug: slug))
     |> mapError { error -> GetUniqueStarGiftError in
@@ -4563,15 +4672,18 @@ public extension StarGift.UniqueGift {
 private final class ResaleGiftsContextImpl {
     private let queue: Queue
     private let account: Account
-    private let giftId: Int64
+    private let source: ResaleGiftsContext.Source
     private let forCrafting: Bool
     private let onchainFixedSalesOnly: Bool
     private let ownListingsExcluded: Bool
-    
+
     private let disposable = MetaDisposable()
-    
-    private var sorting: ResaleGiftsContext.Sorting = .value
+
+    private var sorting: ResaleGiftsContext.Sorting
     private var filterAttributes: [ResaleGiftsContext.Attribute] = []
+    /// The market's collections (empty: every collection) and text query. Unused for a single collection.
+    private var giftIds: [Int64] = []
+    private var query: String?
     private var currencyFilter: ResaleGiftsContext.CurrencyFilter = []
     
     private var gifts: [StarGift] = []
@@ -4584,6 +4696,8 @@ private final class ResaleGiftsContextImpl {
     /// network confirms the purchase, so a reload (a changed filter or sorting, the next page) would bring it back.
     private var removedSlugs = Set<String>()
     private var count: Int32?
+    /// How many gifts under the same filters are off the market; the server sends it on the last page only.
+    private var unlistedCount: Int32?
     private var dataState: ResaleGiftsContext.State.DataState = .ready(canLoadMore: true, nextOffset: nil)
         
     var _state: ResaleGiftsContext.State?
@@ -4595,19 +4709,26 @@ private final class ResaleGiftsContextImpl {
     init(
         queue: Queue,
         account: Account,
-        giftId: Int64,
+        source: ResaleGiftsContext.Source,
         forCrafting: Bool,
+        initialSorting: ResaleGiftsContext.Sorting,
         currencyFilter: ResaleGiftsContext.CurrencyFilter,
         onchainFixedSalesOnly: Bool,
         ownListingsExcluded: Bool
     ) {
         self.queue = queue
         self.account = account
-        self.giftId = giftId
+        self.source = source
         self.forCrafting = forCrafting
+        if case .collection = source, initialSorting == .valueDescending {
+            assertionFailure("getResaleStarGifts has no descending sort")
+            self.sorting = .value
+        } else {
+            self.sorting = initialSorting
+        }
         self.onchainFixedSalesOnly = onchainFixedSalesOnly
         self.ownListingsExcluded = ownListingsExcluded
-        self.currencyFilter = currencyFilter.intersection(ResaleGiftsContext.CurrencyFilter.supported(forCrafting: forCrafting, onchainFixedSalesOnly: onchainFixedSalesOnly))
+        self.currencyFilter = currencyFilter.intersection(ResaleGiftsContext.CurrencyFilter.supported(source: source, forCrafting: forCrafting, onchainFixedSalesOnly: onchainFixedSalesOnly))
         
         self.loadMore()
     }
@@ -4623,7 +4744,9 @@ private final class ResaleGiftsContextImpl {
     }
 
     func loadMore(skipLoadingUpdate: Bool = false) {
-        let giftId = self.giftId
+        let source = self.source
+        let giftIds = self.giftIds
+        let query = self.query
         let accountPeerId = self.account.peerId
         let network = self.account.network
         let postbox = self.account.postbox
@@ -4658,11 +4781,21 @@ private final class ResaleGiftsContextImpl {
                 break
             case .value:
                 flags |= (1 << 1)
+            case .valueDescending:
+                flags |= (1 << 1)
+                if case .market = source {
+                    flags |= (1 << 4)
+                }
             case .number:
                 flags |= (1 << 2)
             }
             
-            flags |= currencyFilter.requestFlags(forCrafting: forCrafting)
+            switch source {
+            case .collection:
+                flags |= currencyFilter.requestFlags(forCrafting: forCrafting)
+            case .market:
+                flags |= currencyFilter.intersection([.stars, .ton]).rawValue
+            }
           
             var apiAttributes: [Api.StarGiftAttributeId]?
             if !filterAttributes.isEmpty {
@@ -4682,16 +4815,48 @@ private final class ResaleGiftsContextImpl {
             let attributesHash = currentAttributesHash ?? 0
             flags |= (1 << 0)
             
-            let signal = network.request(Api.functions.payments.getResaleStarGifts(flags: flags, attributesHash: attributesHash, giftId: giftId, attributes: apiAttributes, offset: initialNextOffset ?? "", limit: 36))
+            let request: Signal<Api.payments.ResaleStarGifts, MTRpcError>
+            switch source {
+            case let .collection(giftId):
+                request = network.request(Api.functions.payments.getResaleStarGifts(flags: flags, attributesHash: attributesHash, giftId: giftId, attributes: apiAttributes, offset: initialNextOffset ?? "", limit: 36))
+            case .market where giftIds.count == 1 && query == nil && sorting != .valueDescending:
+                // One collection goes through the old method: the server sends `unlisted_count` there. It has no
+                // `sort_desc`, and its flags are the merged method's otherwise (currency in 5 and 6, no `for_craft`).
+                let giftId = giftIds[0]
+                let offset = initialNextOffset ?? ""
+                request = network.request(Api.functions.payments.getResaleStarGifts(flags: flags & ~(1 << 4), attributesHash: attributesHash, giftId: giftId, attributes: apiAttributes, offset: offset, limit: 36))
+                |> afterNext { result in
+                    if case let .resaleStarGifts(data) = result {
+                        Logger.shared.log("ResaleGiftsContext", "market collection offset=\(offset.isEmpty ? "-" : "next") sorting=\(sorting) -> count=\(data.count) gifts=\(data.gifts.count) unlisted=\(data.unlistedCount.flatMap { "\($0)" } ?? "-")")
+                    }
+                }
+            case .market:
+                // `for_craft` (flag 4 of the old method) is not sent here: flag 4 is `sort_desc`.
+                if query != nil {
+                    flags |= (1 << 7)
+                }
+                let offset = initialNextOffset ?? ""
+                request = network.request(Api.functions.payments.getResaleStarGiftsMerged(flags: flags, attributesHash: attributesHash, giftIds: giftIds, attributes: apiAttributes, query: query, offset: offset, limit: 36))
+                |> afterNext { result in
+                    if case let .resaleStarGifts(data) = result {
+                        Logger.shared.log("ResaleGiftsContext", "market giftIds=\(giftIds.count) query=\(query != nil) offset=\(offset.isEmpty ? "-" : "next") sorting=\(sorting) -> count=\(data.count) gifts=\(data.gifts.count) unlisted=\(data.unlistedCount.flatMap { "\($0)" } ?? "-")")
+                    }
+                }
+                |> `catch` { error -> Signal<Api.payments.ResaleStarGifts, MTRpcError> in
+                    Logger.shared.log("ResaleGiftsContext", "market giftIds=\(giftIds.count) query=\(query != nil) -> error=\(error.errorDescription ?? "")")
+                    return .fail(error)
+                }
+            }
+            let signal = request
             |> map(Optional.init)
             |> `catch` { _ -> Signal<Api.payments.ResaleStarGifts?, NoError> in
                 return .single(nil)
             }
-            |> mapToSignal { result -> Signal<([StarGift], [StarGift.UniqueGift.Attribute]?, [ResaleGiftsContext.Attribute: Int32]?, Int64?, Int32, String?), NoError> in
+            |> mapToSignal { result -> Signal<([StarGift], [StarGift.UniqueGift.Attribute]?, [ResaleGiftsContext.Attribute: Int32]?, Int64?, Int32, String?, Int32?), NoError> in
                 guard let result else {
-                    return .single(([], nil, nil, nil, 0, nil))
+                    return .single(([], nil, nil, nil, 0, nil, nil))
                 }
-                return postbox.transaction { transaction -> ([StarGift], [StarGift.UniqueGift.Attribute]?, [ResaleGiftsContext.Attribute: Int32]?, Int64?, Int32, String?) in
+                return postbox.transaction { transaction -> ([StarGift], [StarGift.UniqueGift.Attribute]?, [ResaleGiftsContext.Attribute: Int32]?, Int64?, Int32, String?, Int32?) in
                     switch result {
                     case let .resaleStarGifts(resaleStarGiftsData):
                         let (_, count, gifts, nextOffset, attributes, attributesHash, chats, counters, users) = (resaleStarGiftsData.flags, resaleStarGiftsData.count, resaleStarGiftsData.gifts, resaleStarGiftsData.nextOffset, resaleStarGiftsData.attributes, resaleStarGiftsData.attributesHash, resaleStarGiftsData.chats, resaleStarGiftsData.counters, resaleStarGiftsData.users)
@@ -4764,13 +4929,13 @@ private final class ResaleGiftsContextImpl {
                             mappedGifts.append(mappedGift)
                         }
 
-                        return (mappedGifts, resultAttributes, attributeCount, attributesHash, count, nextOffset)
+                        return (mappedGifts, resultAttributes, attributeCount, attributesHash, count, nextOffset, resaleStarGiftsData.unlistedCount)
                     }
                 }
             }
         
             self.disposable.set((signal
-            |> deliverOn(self.queue)).start(next: { [weak self] (gifts, attributes, attributeCount, attributesHash, count, nextOffset) in
+            |> deliverOn(self.queue)).start(next: { [weak self] (gifts, attributes, attributeCount, attributesHash, count, nextOffset, unlistedCount) in
                 guard let self else {
                     return 
                 }
@@ -4785,8 +4950,12 @@ private final class ResaleGiftsContextImpl {
                 }
                 if initialNextOffset == nil {
                     self.gifts = gifts
+                    self.unlistedCount = unlistedCount
                 } else {
                     self.gifts.append(contentsOf: gifts)
+                    if let unlistedCount {
+                        self.unlistedCount = unlistedCount
+                    }
                 }
                 let updatedCount = max(Int32(self.gifts.count), count)
                 self.count = updatedCount
@@ -4795,6 +4964,11 @@ private final class ResaleGiftsContextImpl {
                     self.attributes = attributes
                     self.attributeCount = attributeCount
                     self.attributesHash = attributesHash
+                    if case .market = self.source, self.reconcileFilterAttributes() {
+                        // A reload under the reconciled filters is in flight: this answer's paging and empty
+                        // state are stale, and writing them would show "no results" or page past its first page.
+                        return
+                    }
                 }
                 
                 let canLoadMore = count > self.gifts.count && nextOffset.map { !$0.isEmpty && !self.consumedOffsets.contains($0) } == true
@@ -4807,6 +4981,34 @@ private final class ResaleGiftsContextImpl {
                 }
             }))
         }
+    }
+    
+    /// After the market's collections change, drops the filters the server no longer offers, and reloads if any
+    /// were dropped. The attribute set for several collections is not documented, so it is read from the answer.
+    /// Returns whether it reloaded.
+    private func reconcileFilterAttributes() -> Bool {
+        var available = Set<ResaleGiftsContext.Attribute>()
+        for attribute in self.attributes {
+            switch attribute {
+            case let .model(_, file, _, _):
+                available.insert(.model(file.fileId.id))
+            case let .pattern(_, file, _):
+                available.insert(.pattern(file.fileId.id))
+            case let .backdrop(_, id, _, _, _, _, _):
+                available.insert(.backdrop(id))
+            default:
+                break
+            }
+        }
+        let reconciled = self.filterAttributes.filter { available.contains($0) }
+        if reconciled != self.filterAttributes {
+            self.filterAttributes = reconciled
+            self.dataState = .ready(canLoadMore: true, nextOffset: nil)
+            self.gifts = []
+            self.loadMore(skipLoadingUpdate: true)
+            return true
+        }
+        return false
     }
     
     func updateFilterAttributes(_ filterAttributes: [ResaleGiftsContext.Attribute]) {
@@ -4852,7 +5054,7 @@ private final class ResaleGiftsContextImpl {
     }
     
     func updateCurrencyFilter(_ filter: ResaleGiftsContext.CurrencyFilter) {
-        let filter = filter.intersection(ResaleGiftsContext.CurrencyFilter.supported(forCrafting: self.forCrafting, onchainFixedSalesOnly: self.onchainFixedSalesOnly))
+        let filter = filter.intersection(ResaleGiftsContext.CurrencyFilter.supported(source: self.source, forCrafting: self.forCrafting, onchainFixedSalesOnly: self.onchainFixedSalesOnly))
         guard self.currencyFilter != filter else {
             return
         }
@@ -4862,6 +5064,38 @@ private final class ResaleGiftsContextImpl {
         self.gifts = []
         self.count = nil
         self.dataState = .ready(canLoadMore: true, nextOffset: nil)
+        self.loadMore()
+    }
+    
+    func updateGiftIds(_ giftIds: [Int64]) {
+        guard case .market = self.source, self.giftIds != giftIds else {
+            return
+        }
+        self.giftIds = giftIds
+        if giftIds.count != 1 {
+            // A model belongs to one collection: the server ignores model filters across several.
+            self.filterAttributes.removeAll(where: { if case .model = $0 { return true } else { return false } })
+        }
+        self.resetForMarketRequestChange()
+    }
+    
+    func updateQuery(_ query: String?) {
+        let query = query.flatMap { $0.isEmpty ? nil : $0 }
+        guard case .market = self.source, self.query != query else {
+            return
+        }
+        self.query = query
+        self.resetForMarketRequestChange()
+    }
+    
+    private func resetForMarketRequestChange() {
+        self.attributesHash = nil
+        self.attributes = []
+        self.attributeCount = [:]
+        self.gifts = []
+        self.count = nil
+        self.dataState = .ready(canLoadMore: true, nextOffset: nil)
+        self.pushState()
         self.loadMore()
     }
     
@@ -4948,7 +5182,10 @@ private final class ResaleGiftsContextImpl {
             attributes: self.attributes,
             attributeCount: self.attributeCount,
             count: self.count,
-            dataState: self.dataState
+            unlistedCount: self.unlistedCount,
+            dataState: self.dataState,
+            giftIds: self.giftIds,
+            query: self.query
         )
         self._state = state
         self.stateValue.set(.single(state))
@@ -4971,14 +5208,33 @@ public final class ResaleGiftsContext {
             return forCrafting || onchainFixedSalesOnly ? [.stars, .ton] : [.stars, .ton, .fragment]
         }
 
+        /// The market's merged method has no `fragment_only`.
+        static func supported(source: Source, forCrafting: Bool, onchainFixedSalesOnly: Bool) -> CurrencyFilter {
+            switch source {
+            case .collection:
+                return self.supported(forCrafting: forCrafting, onchainFixedSalesOnly: onchainFixedSalesOnly)
+            case .market:
+                return [.stars, .ton]
+            }
+        }
+
         func requestFlags(forCrafting: Bool) -> Int32 {
             return self.intersection(CurrencyFilter.supported(forCrafting: forCrafting)).rawValue
         }
     }
 
+    /// Where the lots come from: one collection (`payments.getResaleStarGifts`), or the Gift Market across
+    /// collections (`payments.getResaleStarGiftsMerged`, with `updateGiftIds` and `updateQuery`).
+    public enum Source: Equatable {
+        case collection(giftId: Int64)
+        case market
+    }
+
     public enum Sorting: Equatable {
         case date
         case value
+        /// Price, high to low: the market only (`sort_desc`).
+        case valueDescending
         case number
     }
     
@@ -5004,7 +5260,11 @@ public final class ResaleGiftsContext {
         public var attributes: [StarGift.UniqueGift.Attribute]
         public var attributeCount: [Attribute: Int32]
         public var count: Int32?
+        /// How many gifts under the same filters are off the market, once the last page has loaded.
+        public var unlistedCount: Int32?
         public var dataState: ResaleGiftsContext.State.DataState
+        public var giftIds: [Int64]
+        public var query: String?
     }
     
     private let queue: Queue = .mainQueue()
@@ -5025,24 +5285,28 @@ public final class ResaleGiftsContext {
     }
     
     public let forCrafting: Bool
+    public let source: Source
     
+    /// `initialSorting` is the order the first page loads with (`.valueDescending` only for `.market`).
     /// `currencyFilter` is the filter the first page loads with. `onchainFixedSalesOnly` leaves out the on-chain lots
     /// that are not fixed sales (Fragment listings), which can only be bought into the user's own wallet: a catalog
     /// of gifts for someone else sets it. `ownListingsExcluded` leaves out the user's own lots, which they cannot buy:
     /// that catalog sets it too, while the user's own catalog keeps them to be unlisted from there.
     public init(
         account: Account,
-        giftId: Int64,
+        source: Source,
         forCrafting: Bool,
+        initialSorting: Sorting = .value,
         currencyFilter: ResaleGiftsContext.CurrencyFilter = [],
         onchainFixedSalesOnly: Bool = false,
         ownListingsExcluded: Bool = false
     ) {
         self.forCrafting = forCrafting
+        self.source = source
         
         let queue = self.queue
         self.impl = QueueLocalObject(queue: queue, generate: {
-            return ResaleGiftsContextImpl(queue: queue, account: account, giftId: giftId, forCrafting: forCrafting, currencyFilter: currencyFilter, onchainFixedSalesOnly: onchainFixedSalesOnly, ownListingsExcluded: ownListingsExcluded)
+            return ResaleGiftsContextImpl(queue: queue, account: account, source: source, forCrafting: forCrafting, initialSorting: initialSorting, currencyFilter: currencyFilter, onchainFixedSalesOnly: onchainFixedSalesOnly, ownListingsExcluded: ownListingsExcluded)
         })
     }
     
@@ -5067,6 +5331,20 @@ public final class ResaleGiftsContext {
     public func updateCurrencyFilter(_ filter: CurrencyFilter) {
         self.impl.with { impl in
             impl.updateCurrencyFilter(filter)
+        }
+    }
+
+    /// The market's collections; empty is every collection. Model filters stay only for exactly one.
+    public func updateGiftIds(_ giftIds: [Int64]) {
+        self.impl.with { impl in
+            impl.updateGiftIds(giftIds)
+        }
+    }
+
+    /// The market's text query (collection and attribute names); nil or empty is none.
+    public func updateQuery(_ query: String?) {
+        self.impl.with { impl in
+            impl.updateQuery(query)
         }
     }
 

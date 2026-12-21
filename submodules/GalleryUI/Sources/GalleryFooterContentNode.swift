@@ -45,6 +45,9 @@ open class GalleryFooterContentNode: ASDisplayNode {
     /// block (an expanded caption) keeps to these. nil: use `leftInset`/`rightInset`.
     public var screenSideInsets: (left: CGFloat, right: CGFloat)?
     
+    /// How far below its place at the screen's bottom the footer is (hidden controls slide it down).
+    var verticalOffset: CGFloat = 0.0
+    
     var visibilityAlpha: CGFloat = 1.0
     open func setVisibilityAlpha(_ alpha: CGFloat, animated: Bool) {
         self.visibilityAlpha = alpha

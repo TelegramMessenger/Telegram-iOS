@@ -7,7 +7,7 @@ import TelegramCore
 import TelegramPresentationData
 import TelegramUIPreferences
 import DeviceAccess
-import ItemListUI
+import FormScreen
 import PresentationDataUtils
 import AccountContext
 import AlertUI
@@ -54,23 +54,15 @@ private enum ReactionNotificationSettingsSection: Int32 {
     case options
 }
 
-public enum ReactionNotificationSettingsEntryTag: ItemListItemTag {
+public enum ReactionNotificationSettingsEntryTag: Hashable {
     case messages
     case stories
     case showSender
     case sound
-    
-    public func isEqual(to other: ItemListItemTag) -> Bool {
-        if let other = other as? ReactionNotificationSettingsEntryTag, self == other {
-            return true
-        } else {
-            return false
-        }
-    }
 }
 
 
-private enum ReactionNotificationSettingsEntry: ItemListNodeEntry {
+private enum ReactionNotificationSettingsEntry: Comparable {
     enum StableId: Hashable {
         case categoriesHeader
         case messages
@@ -88,7 +80,7 @@ private enum ReactionNotificationSettingsEntry: ItemListNodeEntry {
     case previews(String, Bool)
     case sound(String, String, PeerMessageSound)
     
-    var section: ItemListSectionId {
+    var section: Int32 {
         switch self {
         case .categoriesHeader, .messages, .stories:
             return ReactionNotificationSettingsSection.categories.rawValue
@@ -176,33 +168,33 @@ private enum ReactionNotificationSettingsEntry: ItemListNodeEntry {
         return lhs.sortIndex < rhs.sortIndex
     }
     
-    func item(presentationData: ItemListPresentationData, arguments: Any) -> ListViewItem {
-        let arguments = arguments as! ReactionNotificationSettingsControllerArguments
+    func formElement(arguments: ReactionNotificationSettingsControllerArguments) -> FormElement {
         switch self {
         case let .categoriesHeader(text):
-            return ItemListSectionHeaderItem(presentationData: presentationData, text: text, sectionId: self.section)
+            return .header(text)
         case let .messages(title, text, value):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: title, text: text, textColor: .accent, value: value, sectionId: self.section, style: .blocks, updated: { value in
+            // A tap on the row opens the audience menu, anchored on the subtitle (or the switch while it is off).
+            return .row(FormRow(id: AnyHashable(self.stableId), tag: ReactionNotificationSettingsEntryTag.messages, kind: .toggle(FormToggle(title: title, isOn: value, isEnabled: true, subtitle: text, updated: { value in
                 arguments.toggleMessages(value)
             }, action: {
                 arguments.openMessages()
-            }, tag: ReactionNotificationSettingsEntryTag.messages)
+            }))))
         case let .stories(title, text, value):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: title, text: text, textColor: .accent, value: value, sectionId: self.section, style: .blocks, updated: { value in
+            return .row(FormRow(id: AnyHashable(self.stableId), tag: ReactionNotificationSettingsEntryTag.stories, kind: .toggle(FormToggle(title: title, isOn: value, isEnabled: true, subtitle: text, updated: { value in
                 arguments.toggleStories(value)
             }, action: {
                 arguments.openStories()
-            }, tag: ReactionNotificationSettingsEntryTag.stories)
+            }))))
         case let .optionsHeader(text):
-            return ItemListSectionHeaderItem(presentationData: presentationData, text: text, sectionId: self.section)
+            return .header(text)
         case let .previews(text, value):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: text, value: value, sectionId: self.section, style: .blocks, updated: { value in
+            return .row(FormRow(id: AnyHashable(self.stableId), tag: ReactionNotificationSettingsEntryTag.showSender, kind: .toggle(FormToggle(title: text, isOn: value, isEnabled: true, updated: { value in
                 arguments.updatePreviews(value)
-            }, tag: ReactionNotificationSettingsEntryTag.showSender)
+            }))))
         case let .sound(text, value, sound):
-            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: text, label: value, labelStyle: .text, sectionId: self.section, style: .blocks, disclosureStyle: .arrow, action: {
+            return .row(FormRow(id: AnyHashable(self.stableId), tag: ReactionNotificationSettingsEntryTag.sound, kind: .disclosure(FormDisclosure(title: text, value: value, icon: nil, titleIcon: nil, action: {
                 arguments.openSound(sound)
-            }, tag: ReactionNotificationSettingsEntryTag.sound)
+            }))))
         }
     }
 }
@@ -289,7 +281,8 @@ public func reactionNotificationSettingsController(
 ) -> ViewController {
     var presentInGlobalOverlayImpl: ((ViewController) -> Void)?
     var pushControllerImpl: ((ViewController) -> Void)?
-    var findCategoryReferenceNode: ((ReactionNotificationSettingsEntryTag) -> ItemListSwitchItemNode?)?
+    var findCategoryReferenceView: ((ReactionNotificationSettingsEntryTag) -> UIView?)?
+    var setCategoryHasContextMenu: ((ReactionNotificationSettingsEntryTag, Bool) -> Void)?
     var currentReactionSettings = PeerReactionNotificationSettings.default
     
     let stateValue = Atomic<ReactionNotificationSettingsState>(value: ReactionNotificationSettingsState())
@@ -333,18 +326,18 @@ public func reactionNotificationSettingsController(
         }
 
         let sourceTag: ReactionNotificationSettingsEntryTag = isMessages ? .messages : .stories
-        guard let sourceNode = findCategoryReferenceNode?(sourceTag) else {
+        guard let sourceView = findCategoryReferenceView?(sourceTag) else {
             return
         }
         let contextController = makeContextController(
             presentationData: presentationData,
-            source: .reference(ReactionNotificationSettingsContextReferenceContentSource(sourceView: sourceNode.contextSourceView)),
+            source: .reference(ReactionNotificationSettingsContextReferenceContentSource(sourceView: sourceView)),
             items: .single(ContextController.Items(content: .list(items))),
             gesture: nil
         )
-        sourceNode.updateHasContextMenu(hasContextMenu: true)
-        contextController.dismissed = { [weak sourceNode] in
-            sourceNode?.updateHasContextMenu(hasContextMenu: false)
+        setCategoryHasContextMenu?(sourceTag, true)
+        contextController.dismissed = {
+            setCategoryHasContextMenu?(sourceTag, false)
         }
         presentInGlobalOverlayImpl?(contextController)
     }
@@ -406,7 +399,7 @@ public func reactionNotificationSettingsController(
         preferences,
         statePromise.get()
     )
-    |> map { presentationData, notificationSoundList, preferencesView, state -> (ItemListControllerState, (ItemListNodeState, Any)) in
+    |> map { presentationData, notificationSoundList, preferencesView, state -> FormScreenContent in
         let viewSettings: GlobalNotificationSettingsSet
         if let settings = preferencesView?.get(GlobalNotificationSettings.self) {
             viewSettings = settings.effective
@@ -422,43 +415,30 @@ public func reactionNotificationSettingsController(
             notificationSoundList: notificationSoundList
         )
         
-        let leftNavigationButton: ItemListNavigationButton?
-        let rightNavigationButton: ItemListNavigationButton?
-        
-        leftNavigationButton = nil
-        rightNavigationButton = nil
-        
         let title: String = presentationData.strings.Notifications_Reactions_Title
         
-        let controllerState = ItemListControllerState(presentationData: ItemListPresentationData(presentationData), title: .text(title), leftNavigationButton: leftNavigationButton, rightNavigationButton: rightNavigationButton, backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back), animateChanges: true)
-        let listState = ItemListNodeState(presentationData: ItemListPresentationData(presentationData), entries: entries, style: .blocks, ensureVisibleItemTag: focusOnItemTag)
-        
-        return (controllerState, (listState, arguments))
+        return FormScreenContent(
+            presentationData: presentationData,
+            title: title,
+            backTitle: presentationData.strings.Common_Back,
+            rightButton: nil,
+            animateChanges: true,
+            sections: formSections(entries, section: { AnyHashable($0.section) }, element: { $0.formElement(arguments: arguments) })
+        )
     }
     
-    let controller = ItemListController(context: context, state: signal)
+    let controller = FormScreen(context: context, content: signal, focusTag: focusOnItemTag)
     presentInGlobalOverlayImpl = { [weak controller] c in
         controller?.presentInGlobalOverlay(c, with: nil)
     }
     pushControllerImpl = { [weak controller] c in
         (controller?.navigationController as? NavigationController)?.pushViewController(c)
     }
-    findCategoryReferenceNode = { [weak controller] tag in
-        return controller?.itemNode(forTag: tag) as? ItemListSwitchItemNode
+    findCategoryReferenceView = { [weak controller] tag in
+        return controller?.rowValueView(tag: tag)
     }
-    
-    if let focusOnItemTag {
-        var didFocusOnItem = false
-        controller.afterTransactionCompleted = { [weak controller] in
-            if !didFocusOnItem, let controller {
-                controller.forEachItemNode { itemNode in
-                    if let itemNode = itemNode as? ItemListItemNode, let tag = itemNode.tag, tag.isEqual(to: focusOnItemTag) {
-                        didFocusOnItem = true
-                        itemNode.displayHighlight()
-                    }
-                }
-            }
-        }
+    setCategoryHasContextMenu = { [weak controller] tag, hasContextMenu in
+        controller?.setRowHasContextMenu(tag: tag, hasContextMenu)
     }
     
     return controller

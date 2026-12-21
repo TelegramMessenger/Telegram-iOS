@@ -226,7 +226,7 @@ final class EngineTableStructuralChromeTests: XCTestCase {
     /// The view spans the whole table so its grips can hang outside the grid, but over the BODY it
     /// must not exist for touches: the run's horizontal pan is hosted by the stack canvas beneath —
     /// which this view is not inside — and the engine's text tap is cancelled by this view's own.
-    /// Measured on K3 (2026-09-10): with the caret in a wide table, a swipe scrolled nothing and a tap
+    /// Measured on Simulator C (2026-09-10): with the caret in a wide table, a swipe scrolled nothing and a tap
     /// on another cell moved no caret.
     func test_theChromeClaimsOnlyItsGrips() {
         editor.document = Document(blocks: [table()])
@@ -281,7 +281,7 @@ final class EngineTableStructuralChromeTests: XCTestCase {
     // MARK: The document's scroll yields to a knob drag
 
     /// A knob drag is vertical as often as not, and the engine — a scroll view whose content fits —
-    /// still begins its own pan on any vertical movement, cancelling the knob's under it. On K3
+    /// still begins its own pan on any vertical movement, cancelling the knob's under it. On Simulator C
     /// (2026-09-10) a horizontal knob drag extended the selection and a vertical one did nothing.
     /// Legacy's `GripYieldingScrollView` is the same yield: the scroll pan declines a touch on a knob,
     /// and only a knob — a grip is a tap target, and a drag from it is still the document's scroll.
@@ -302,7 +302,7 @@ final class EngineTableStructuralChromeTests: XCTestCase {
 
     /// A knob sits ON the outline, and the outline sits on the table's outer border, so a knob on the
     /// top or right edge hangs outside the grid. The view must hold the whole circle: `draw` cannot
-    /// paint outside its own bounds, and on K3 (2026-09-11) the knobs on the top and right borders
+    /// paint outside its own bounds, and on Simulator C (2026-09-11) the knobs on the top and right borders
     /// were cut in half. The 2×2 table fills the editor's width, so its right border is the run's edge.
     func test_everyKnobIsDrawnWholeInsideTheChrome() {
         editor.document = Document(blocks: [table()])
@@ -322,7 +322,7 @@ final class EngineTableStructuralChromeTests: XCTestCase {
 
     /// The knobs' 44pt boxes — legacy's size — reach 22pt into the neighbouring cells, and on a row
     /// ~43pt tall that is the CENTRE of the cell above and below the focused one. A tap there hit a
-    /// knob and placed nothing, which read as "it is very difficult to place a cursor in a cell" (K3,
+    /// knob and placed nothing, which read as "it is very difficult to place a cursor in a cell" (Simulator C,
     /// 2026-09-11). A tap is never a knob's: only a drag is. The engine's text tap is allowed over a
     /// knob, the chrome's own tap recogniser declines the touch so it cannot cancel the text tap, and
     /// the chrome's pan takes only touches that begin on a knob.
@@ -347,7 +347,7 @@ final class EngineTableStructuralChromeTests: XCTestCase {
         // knob took its own touches; the two cannot both hold, since the veto is only consulted for
         // a touch the text view actually receives. The veto said "a tap on a knob places the caret"
         // while the knob's view quietly swallowed it — passing test, broken behaviour, 77% of a
-        // focused cell dead (K3: "almost impossible to invoke the context menu by tapping in a cell").
+        // focused cell dead (Simulator C: "almost impossible to invoke the context menu by tapping in a cell").
         let controls = chrome.controlViews.filter { !$0.isHidden }
         XCTAssertFalse(controls.isEmpty)
         for control in controls {

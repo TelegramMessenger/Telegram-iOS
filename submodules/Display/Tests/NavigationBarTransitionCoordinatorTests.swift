@@ -389,7 +389,7 @@ final class NavigationBarTransitionCoordinatorTests: XCTestCase {
     }
 
 
-    private func makeCoordinator(_ transition: NavigationTransition, bottom: FakeSource?, top: FakeSource?, screenCornerRadius: CGFloat = 0.0, isInteractive: Bool = true) -> (NavigationTransitionCoordinator, NavigationContainer) {
+    private func makeCoordinator(_ transition: NavigationTransition, bottom: FakeSource?, top: FakeSource?, screenCornerRadius: CGFloat = 0.0, screenCornerRadii: CornerRadii? = nil, isInteractive: Bool = true) -> (NavigationTransitionCoordinator, NavigationContainer) {
         let container = NavigationContainer(isFlat: false, controllerRemoved: { _ in })
         container.frame = CGRect(x: 0.0, y: 0.0, width: 390.0, height: 844.0)
         let bottomNode = ASDisplayNode()
@@ -403,8 +403,35 @@ final class NavigationBarTransitionCoordinatorTests: XCTestCase {
             topNode.view.addSubview(top.containingView)
         }
         container.addSubnode(bottomNode)
-        let coordinator = NavigationTransitionCoordinator(transition: transition, isInteractive: isInteractive, isFlat: false, container: container, topNode: topNode, topNavigationBar: nil, topTransitionSource: top, bottomNode: bottomNode, bottomNavigationBar: nil, bottomTransitionSource: bottom, screenCornerRadii: CornerRadii(uniform: screenCornerRadius))
+        let coordinator = NavigationTransitionCoordinator(transition: transition, isInteractive: isInteractive, isFlat: false, container: container, topNode: topNode, topNavigationBar: nil, topTransitionSource: top, bottomNode: bottomNode, bottomNavigationBar: nil, bottomTransitionSource: bottom, screenCornerRadii: screenCornerRadii ?? CornerRadii(uniform: screenCornerRadius))
         return (coordinator, container)
+    }
+
+    /// Whether the bottom bar shows at a point of the container: inside its clip and its clip's mask.
+    private func bottomBarShows(_ bottom: FakeSource, in container: NavigationContainer, at point: CGPoint) -> Bool {
+        guard let bottomClip = bottom.contentView.superview else {
+            return false
+        }
+        let local = bottomClip.convert(point, from: container.view)
+        guard bottomClip.bounds.contains(local) else {
+            return false
+        }
+        guard let mask = bottomClip.layer.mask else {
+            return true
+        }
+        guard let shape = mask as? CAShapeLayer, let path = shape.path else {
+            return false
+        }
+        let maskPoint = CGPoint(x: local.x - mask.frame.minX, y: local.y - mask.frame.minY)
+        return path.contains(maskPoint, using: shape.fillRule == .evenOdd ? .evenOdd : .winding)
+    }
+
+    /// The top card's frame in the container, as its bar's clip holds it.
+    private func topCardFrame(_ top: FakeSource, in container: NavigationContainer) -> CGRect? {
+        guard let topClip = top.contentView.superview else {
+            return nil
+        }
+        return topClip.convert(topClip.bounds, to: container.view)
     }
 
     func test_push_liftsBothContentsAboveTheScreens() {
@@ -529,6 +556,464 @@ final class NavigationBarTransitionCoordinatorTests: XCTestCase {
             let bottomClipFrame = bottomClip.convert(bottomClip.bounds, to: container.view)
             XCTAssertEqual(bottomClipFrame.minX, -58.5, accuracy: 0.5)
             XCTAssertEqual(bottomClipFrame.maxX, 195.0, accuracy: 0.5)
+        }
+    }
+
+    // With rounded cards the bottom bar is cut by the top card's shape, not by its straight edge: under the card's
+    // rounded corner the bottom screen shows, so its bar must too. Cut straight, the corner showed that screen dimmed and
+    // without its bar's backdrop, a darker patch at the incoming chat's top-left corner (Simulator C, 2026-12-17). The top bar is
+    // held to the card's corners as well.
+    func test_roundedCards_liftedContentsTakeTheTopCardsShape() {
+        let bottom = FakeSource()
+        let top = FakeSource()
+        let (coordinator, container) = self.makeCoordinator(.Push, bottom: bottom, top: top, screenCornerRadius: 55.0)
+        withExtendedLifetime(coordinator) {
+            coordinator.updateProgress(0.5, transition: .immediate, completion: {})
+            guard let topClip = top.contentView.superview else {
+                XCTFail("not lifted")
+                return
+            }
+            func bottomBarShows(_ point: CGPoint) -> Bool {
+                return self.bottomBarShows(bottom, in: container, at: point)
+            }
+            XCTAssertTrue(bottomBarShows(CGPoint(x: 190.0, y: 10.0)), "left of the card")
+            XCTAssertTrue(bottomBarShows(CGPoint(x: 197.0, y: 2.0)), "in the card's top-left corner")
+            XCTAssertFalse(bottomBarShows(CGPoint(x: 197.0, y: 300.0)), "inside the card's straight edge")
+            XCTAssertFalse(bottomBarShows(CGPoint(x: 260.0, y: 30.0)), "inside the card")
+            XCTAssertTrue(topClip.clipsToBounds)
+            XCTAssertEqual(topClip.layer.cornerRadius, 55.0, accuracy: 0.001)
+            XCTAssertEqual(topClip.layer.cornerCurve, .continuous)
+        }
+    }
+
+    // Square cards keep the straight cut, with nothing on the clips.
+    func test_squareCards_keepTheStraightCut() {
+        let bottom = FakeSource()
+        let top = FakeSource()
+        let (coordinator, _) = self.makeCoordinator(.Push, bottom: bottom, top: top)
+        withExtendedLifetime(coordinator) {
+            coordinator.updateProgress(0.5, transition: .immediate, completion: {})
+            XCTAssertNil(bottom.contentView.superview?.layer.mask)
+            XCTAssertEqual(top.contentView.superview?.layer.cornerRadius ?? -1.0, 0.0)
+        }
+    }
+
+    // On keyframes as well: the bottom bar's clip keeps its size and its place against the top card at every sample, so
+    // its fixed cut-out stays on the card through the whole push.
+    func test_roundedCards_tapPush_bottomClipRidesTheTopCard() {
+        let bottom = FakeSource()
+        let top = FakeSource()
+        let (coordinator, _) = self.makeCoordinator(.Push, bottom: bottom, top: top, screenCornerRadius: 55.0, isInteractive: false)
+        withExtendedLifetime(coordinator) {
+            coordinator.animateCompletion(0.0, completion: {})
+            let prefix = navigationBarTransitionKeyframeKeyPrefix
+            guard let topClip = top.contentView.superview, let bottomClip = bottom.contentView.superview,
+                  let topPositions = (topClip.layer.animation(forKey: prefix + "position") as? CAKeyframeAnimation)?.values as? [NSValue],
+                  let bottomPositions = (bottomClip.layer.animation(forKey: prefix + "position") as? CAKeyframeAnimation)?.values as? [NSValue] else {
+                XCTFail("no clip keyframes")
+                return
+            }
+            XCTAssertGreaterThan(topPositions.count, 2)
+            XCTAssertEqual(topPositions.count, bottomPositions.count)
+            // A fixed size has nothing to animate (equal keyframes are not added): the model's holds throughout.
+            XCTAssertNil(bottomClip.layer.animation(forKey: prefix + "bounds"), "a fixed size")
+            let bottomWidth = bottomClip.layer.bounds.width
+            let offsets = zip(topPositions, bottomPositions).map { topPosition, bottomPosition in
+                let topMinX = topPosition.cgPointValue.x - 195.0
+                let bottomMinX = bottomPosition.cgPointValue.x - bottomWidth / 2.0
+                return topMinX - bottomMinX
+            }
+            for offset in offsets {
+                XCTAssertEqual(offset, offsets[0], accuracy: 0.01)
+            }
+        }
+    }
+
+    // The cut-out is the card's own corner: radius 55 and continuous, as the card's layer draws it (`.continuous`). On its
+    // diagonal a corner of radius 55 bends 16 pt in from each edge (circular or continuous alike), so the bar shows 12 pt
+    // in and not 28 pt in: a radius under about 41 or over about 96 fails. One point below the top edge a continuous
+    // corner starts 49.1 pt in (Apple's curve, PaintCode's reverse-engineered constants) and a circular one 44.6 pt in,
+    // so 47 pt in shows the bar only with the continuous curve.
+    func test_roundedCards_theCutOutIsTheCardsContinuousCorner() {
+        let bottom = FakeSource()
+        let top = FakeSource()
+        let (coordinator, container) = self.makeCoordinator(.Push, bottom: bottom, top: top, screenCornerRadius: 55.0)
+        withExtendedLifetime(coordinator) {
+            coordinator.updateProgress(0.5, transition: .immediate, completion: {})
+            guard let card = self.topCardFrame(top, in: container) else {
+                XCTFail("not lifted")
+                return
+            }
+            XCTAssertEqual(card.minX, 195.0, accuracy: 0.001)
+            XCTAssertTrue(self.bottomBarShows(bottom, in: container, at: CGPoint(x: card.minX + 12.0, y: 12.0)), "outside the arc")
+            XCTAssertFalse(self.bottomBarShows(bottom, in: container, at: CGPoint(x: card.minX + 28.0, y: 28.0)), "inside the arc")
+            XCTAssertTrue(self.bottomBarShows(bottom, in: container, at: CGPoint(x: card.minX + 47.0, y: 1.0)), "outside a continuous corner")
+            XCTAssertFalse(self.bottomBarShows(bottom, in: container, at: CGPoint(x: card.minX + 60.0, y: 1.0)), "past where the corner starts")
+        }
+    }
+
+    // Per-corner radii (iPhone Duo's cover screen in portrait: 8 on the hinge side, 59 on the outer one): the top bar's clip
+    // takes the card's radii, and the cut-out the top-left one, under the bars.
+    func test_unevenCorners_theBarsTakeTheCardsLeadingRadius() throws {
+        try XCTSkipUnless(CALayer.cornerRadiiSupported, "per-corner radii need the layer's private key")
+        let radii = CornerRadii(topLeft: 8.0, topRight: 59.0, bottomLeft: 8.0, bottomRight: 59.0)
+        let bottom = FakeSource()
+        let top = FakeSource()
+        let (coordinator, container) = self.makeCoordinator(.Push, bottom: bottom, top: top, screenCornerRadii: radii)
+        withExtendedLifetime(coordinator) {
+            coordinator.updateProgress(0.5, transition: .immediate, completion: {})
+            guard let card = self.topCardFrame(top, in: container) else {
+                XCTFail("not lifted")
+                return
+            }
+            XCTAssertEqual(top.contentView.superview?.layer.cornerRadii, radii)
+            XCTAssertTrue(self.bottomBarShows(bottom, in: container, at: CGPoint(x: card.minX + 1.0, y: 1.0)), "outside an 8 pt arc")
+            XCTAssertFalse(self.bottomBarShows(bottom, in: container, at: CGPoint(x: card.minX + 6.0, y: 6.0)), "inside an 8 pt arc")
+        }
+    }
+
+    // A pop shows the same cut-out: the leaving card's corner shows the bar of the screen it uncovers.
+    func test_roundedCards_pop_theCutOutRidesTheLeavingCard() {
+        let bottom = FakeSource()
+        let top = FakeSource()
+        let (coordinator, container) = self.makeCoordinator(.Pop, bottom: bottom, top: top, screenCornerRadius: 55.0)
+        withExtendedLifetime(coordinator) {
+            coordinator.updateProgress(0.4, transition: .immediate, completion: {})
+            guard let card = self.topCardFrame(top, in: container) else {
+                XCTFail("not lifted")
+                return
+            }
+            XCTAssertGreaterThan(card.minX, 0.0)
+            XCTAssertTrue(self.bottomBarShows(bottom, in: container, at: CGPoint(x: card.minX - 5.0, y: 10.0)), "left of the card")
+            XCTAssertTrue(self.bottomBarShows(bottom, in: container, at: CGPoint(x: card.minX + 12.0, y: 12.0)), "in its corner")
+            XCTAssertFalse(self.bottomBarShows(bottom, in: container, at: CGPoint(x: card.minX + 28.0, y: 28.0)), "on the card")
+        }
+    }
+
+    // A swipe moves the card every frame; the cut-out moves with it (the clip rides the card at a fixed size).
+    func test_roundedCards_swipe_theCutOutStaysOnTheCard() {
+        let bottom = FakeSource()
+        let top = FakeSource()
+        let (coordinator, container) = self.makeCoordinator(.Pop, bottom: bottom, top: top, screenCornerRadius: 55.0)
+        withExtendedLifetime(coordinator) {
+            coordinator.trackInteractiveProgress(0.6)
+            guard let driver = coordinator.progressDriverForTesting else {
+                XCTFail("no driver")
+                return
+            }
+            var cardEdges: [CGFloat] = []
+            for _ in 0 ..< 6 {
+                driver.tick(dt: 0.016)
+                guard let card = self.topCardFrame(top, in: container) else {
+                    XCTFail("not lifted")
+                    return
+                }
+                cardEdges.append(card.minX)
+                XCTAssertTrue(self.bottomBarShows(bottom, in: container, at: CGPoint(x: card.minX + 12.0, y: 12.0)), "in its corner at \(card.minX)")
+                XCTAssertFalse(self.bottomBarShows(bottom, in: container, at: CGPoint(x: card.minX + 28.0, y: 28.0)), "on the card at \(card.minX)")
+            }
+            XCTAssertGreaterThan(Set(cardEdges).count, 3, "the card moved")
+        }
+    }
+
+    // A rotation or a fold mid-swipe: the bars' layer takes the container's new size, and its clips the new height (they
+    // read the layer's bounds), before the finger moves again.
+    func test_containerResize_midSwipe_resizesTheBarsLayer() {
+        let bottom = FakeSource()
+        let top = FakeSource()
+        let (coordinator, container) = self.makeCoordinator(.Push, bottom: bottom, top: top)
+        withExtendedLifetime(coordinator) {
+            coordinator.updateProgress(0.5, transition: .immediate, completion: {})
+            container.frame = CGRect(x: 0.0, y: 0.0, width: 844.0, height: 390.0)
+            coordinator.containerSizeUpdated()
+            guard let bottomClip = bottom.contentView.superview, let layerView = bottomClip.superview else {
+                XCTFail("not lifted")
+                return
+            }
+            XCTAssertEqual(layerView.frame, container.bounds)
+            XCTAssertEqual(bottomClip.bounds.height, 390.0, accuracy: 0.001)
+        }
+    }
+
+    // On keyframes too: the push baked again for the new size runs in a layer of that size.
+    func test_containerResize_midPush_resizesTheBarsLayer() {
+        let bottom = FakeSource()
+        let top = FakeSource()
+        let (coordinator, container) = self.makeCoordinator(.Push, bottom: bottom, top: top, isInteractive: false)
+        withExtendedLifetime(coordinator) {
+            coordinator.animateCompletion(0.0, completion: {})
+            self.time.advance(by: 0.1)
+            container.frame = CGRect(x: 0.0, y: 0.0, width: 844.0, height: 390.0)
+            coordinator.containerSizeUpdated()
+            guard let bottomClip = bottom.contentView.superview, let layerView = bottomClip.superview else {
+                XCTFail("not lifted")
+                return
+            }
+            XCTAssertEqual(layerView.frame, container.bounds)
+            XCTAssertEqual(bottomClip.layer.bounds.height, 390.0, accuracy: 0.001)
+        }
+    }
+
+    // A rotation mid-swipe lays the screens and the bars out for the new size where the finger holds them, at once:
+    // the top screen at the same share of the new width, the top bar's clip on it. Before, the bars were laid out
+    // against the screens' old frames until the finger's next frame.
+    func test_containerResize_midSwipe_laysTheScreensOutAtTheNewSize() {
+        let bottom = FakeSource()
+        let top = FakeSource()
+        let (coordinator, container) = self.makeCoordinator(.Push, bottom: bottom, top: top, screenCornerRadius: 55.0)
+        withExtendedLifetime(coordinator) {
+            coordinator.updateProgress(0.5, transition: .immediate, completion: {})
+            XCTAssertEqual(coordinator.topNode.frame.minX, 195.0, accuracy: 0.5)
+            container.frame = CGRect(x: 0.0, y: 0.0, width: 844.0, height: 390.0)
+            coordinator.containerSizeUpdated()
+            XCTAssertEqual(coordinator.topNode.frame, CGRect(x: 422.0, y: 0.0, width: 844.0, height: 390.0))
+            guard let card = self.topCardFrame(top, in: container) else {
+                XCTFail("not lifted")
+                return
+            }
+            XCTAssertEqual(card.minX, 422.0, accuracy: 0.5)
+            XCTAssertEqual(card.height, 390.0, accuracy: 0.001)
+            XCTAssertTrue(self.bottomBarShows(bottom, in: container, at: CGPoint(x: card.minX - 5.0, y: 10.0)), "left of the card")
+            XCTAssertFalse(self.bottomBarShows(bottom, in: container, at: CGPoint(x: card.minX + 28.0, y: 28.0)), "on the card")
+            XCTAssertEqual(coordinator.shadowNodeForTesting.frame, coordinator.topNode.frame)
+        }
+    }
+
+    // A rotation in the frames a caught push's keyframes still play (`catchBySwipe`'s swap) changes nothing: those
+    // keyframes hold the screens until the cut, and the finger's spring lays them out at the new size on its first frame
+    // after it (a ruling, 2026-12-18: one or two frames at the old size, against cutting the swap short).
+    func test_containerResize_inACatchsSwap_waitsForTheFingersSpring() {
+        let (coordinator, container) = self.makeCoordinator(.Push, bottom: FakeSource(), top: FakeSource(), isInteractive: false)
+        withExtendedLifetime(coordinator) {
+            coordinator.frameTiming = { (lastTargetTimestamp: nil, frameDuration: 1.0 / 120.0) }
+            coordinator.animateCompletion(0.0, completion: {})
+            self.time.advance(by: 0.05)
+            coordinator.catchBySwipe(popTarget: 0.0)
+            let caught = coordinator.topNode.frame
+            container.frame = CGRect(x: 0.0, y: 0.0, width: 844.0, height: 390.0)
+            coordinator.containerSizeUpdated()
+            XCTAssertEqual(coordinator.topNode.frame, caught, "held until the cut")
+            guard let driver = coordinator.progressDriverForTesting else {
+                XCTFail("no driver")
+                return
+            }
+            self.time.advance(by: 2.0 / 120.0)
+            driver.displayLinkFrame(at: self.time.now)
+            driver.displayLinkFrame(at: self.time.now + 1.0 / 120.0)
+            XCTAssertEqual(coordinator.topNode.frame.size, container.bounds.size)
+        }
+    }
+
+    // A rotation mid-push with rounded cards: the cut-out is the card's shape at the new size, both corners (here its
+    // bottom-left one, at the new height).
+    func test_roundedCards_containerResize_midPush_cutsTheNewCard() {
+        let bottom = FakeSource()
+        let top = FakeSource()
+        let (coordinator, container) = self.makeCoordinator(.Push, bottom: bottom, top: top, screenCornerRadius: 55.0, isInteractive: false)
+        withExtendedLifetime(coordinator) {
+            coordinator.animateCompletion(0.0, completion: {})
+            self.time.advance(by: 0.1)
+            container.frame = CGRect(x: 0.0, y: 0.0, width: 844.0, height: 390.0)
+            coordinator.containerSizeUpdated()
+            guard let bottomClip = bottom.contentView.superview, let card = self.topCardFrame(top, in: container) else {
+                XCTFail("not lifted")
+                return
+            }
+            XCTAssertEqual(card.size, CGSize(width: 844.0, height: 390.0))
+            XCTAssertEqual(bottomClip.layer.mask?.frame.size, bottomClip.bounds.size)
+            XCTAssertTrue(self.bottomBarShows(bottom, in: container, at: CGPoint(x: card.minX + 12.0, y: 12.0)), "outside the top-left arc")
+            XCTAssertFalse(self.bottomBarShows(bottom, in: container, at: CGPoint(x: card.minX + 28.0, y: 28.0)), "inside the top-left arc")
+            XCTAssertTrue(self.bottomBarShows(bottom, in: container, at: CGPoint(x: card.minX + 12.0, y: 378.0)), "outside the bottom-left arc")
+            XCTAssertFalse(self.bottomBarShows(bottom, in: container, at: CGPoint(x: card.minX + 28.0, y: 362.0)), "inside the bottom-left arc")
+        }
+    }
+
+    // iPhone Duo's cover screen in landscape has 8 and 59 pt on its leading corners, one each way: the cut-out takes the
+    // top-left one, under the bars, whichever it is.
+    func test_landscapeCorners_theCutOutTakesTheTopLeftRadius() throws {
+        try XCTSkipUnless(CALayer.cornerRadiiSupported, "per-corner radii need the layer's private key")
+        for (radii, shows) in [
+            (CornerRadii(topLeft: 8.0, topRight: 8.0, bottomLeft: 59.0, bottomRight: 59.0), false),
+            (CornerRadii(topLeft: 59.0, topRight: 59.0, bottomLeft: 8.0, bottomRight: 8.0), true)
+        ] {
+            let bottom = FakeSource()
+            let top = FakeSource()
+            let (coordinator, container) = self.makeCoordinator(.Push, bottom: bottom, top: top, screenCornerRadii: radii)
+            withExtendedLifetime(coordinator) {
+                coordinator.updateProgress(0.5, transition: .immediate, completion: {})
+                guard let card = self.topCardFrame(top, in: container) else {
+                    XCTFail("not lifted")
+                    return
+                }
+                XCTAssertEqual(top.contentView.superview?.layer.cornerRadii, radii)
+                XCTAssertEqual(self.bottomBarShows(bottom, in: container, at: CGPoint(x: card.minX + 5.0, y: 3.0)), shows, "top-left \(radii.topLeft)")
+            }
+        }
+    }
+
+    // The screen's corners change mid-swipe (iPhone Duo's cover screen turned over, a fold): both cards, the shadow and
+    // the bars take the new corners at once, and the cards' own corners come back at the end.
+    func test_cornersUpdated_midSwipe_reroundTheCardsAndTheBars() {
+        let bottom = FakeSource()
+        let top = FakeSource()
+        let (coordinator, container) = self.makeCoordinator(.Push, bottom: bottom, top: top, screenCornerRadius: 55.0)
+        withExtendedLifetime(coordinator) {
+            coordinator.updateProgress(0.5, transition: .immediate, completion: {})
+            coordinator.screenCornerRadiiUpdated(CornerRadii(uniform: 30.0))
+            XCTAssertEqual(coordinator.topNode.cornerRadius, 30.0, accuracy: 0.001)
+            XCTAssertEqual(coordinator.bottomNode.cornerRadius, 30.0, accuracy: 0.001)
+            XCTAssertEqual(top.contentView.superview?.layer.cornerRadius ?? 0.0, 30.0, accuracy: 0.001)
+            XCTAssertEqual(coordinator.shadowNodeForTesting.layer.shadowPath?.contains(CGPoint(x: 12.0, y: 12.0)), true, "a 30 pt corner")
+            guard let card = self.topCardFrame(top, in: container) else {
+                XCTFail("not lifted")
+                return
+            }
+            XCTAssertTrue(self.bottomBarShows(bottom, in: container, at: CGPoint(x: card.minX + 5.0, y: 5.0)), "outside a 30 pt arc")
+            XCTAssertFalse(self.bottomBarShows(bottom, in: container, at: CGPoint(x: card.minX + 12.0, y: 12.0)), "inside a 30 pt arc")
+
+            coordinator.complete()
+            XCTAssertEqual(coordinator.topNode.cornerRadius, 0.0)
+            XCTAssertFalse(coordinator.topNode.clipsToBounds)
+        }
+    }
+
+    // On keyframes too: the bars' clips reach as far as the new corners need, baked again on the phase.
+    func test_cornersUpdated_midPush_rebakesTheBars() {
+        let bottom = FakeSource()
+        let top = FakeSource()
+        let (coordinator, container) = self.makeCoordinator(.Push, bottom: bottom, top: top, screenCornerRadius: 55.0, isInteractive: false)
+        withExtendedLifetime(coordinator) {
+            coordinator.animateCompletion(0.0, completion: {})
+            self.time.advance(by: 0.1)
+            coordinator.screenCornerRadiiUpdated(CornerRadii(uniform: 8.0))
+            guard let bottomClip = bottom.contentView.superview, let card = self.topCardFrame(top, in: container),
+                  let positions = (bottomClip.layer.animation(forKey: navigationBarTransitionKeyframeKeyPrefix + "position") as? CAKeyframeAnimation)?.values as? [NSValue] else {
+                XCTFail("no clip keyframes")
+                return
+            }
+            // Two screens' widths and the 8 pt corner's reach (16).
+            XCTAssertEqual(bottomClip.bounds.width, 390.0 + 390.0 + 16.0, accuracy: 0.001)
+            XCTAssertEqual(positions.last?.cgPointValue.x ?? 0.0, bottomClip.layer.position.x, accuracy: 0.001)
+            XCTAssertFalse(self.bottomBarShows(bottom, in: container, at: CGPoint(x: card.minX + 12.0, y: 12.0)), "inside an 8 pt card")
+            XCTAssertEqual(coordinator.topNode.cornerRadius, 8.0, accuracy: 0.001)
+        }
+    }
+
+    // Per corner, both ways: the cards take the cover screen's corners mid-swipe and give them back at the end.
+    func test_cornersUpdated_toPerCornerRadii_areRestoredAtTheEnd() throws {
+        try XCTSkipUnless(CALayer.cornerRadiiSupported, "per-corner radii need the layer's private key")
+        let radii = CornerRadii(topLeft: 8.0, topRight: 59.0, bottomLeft: 8.0, bottomRight: 59.0)
+        let (coordinator, _) = self.makeCoordinator(.Push, bottom: FakeSource(), top: FakeSource(), screenCornerRadius: 55.0)
+        withExtendedLifetime(coordinator) {
+            coordinator.updateProgress(0.5, transition: .immediate, completion: {})
+            coordinator.screenCornerRadiiUpdated(radii)
+            XCTAssertEqual(coordinator.topNode.layer.cornerRadii, radii)
+            XCTAssertEqual(coordinator.bottomNode.layer.cornerRadii, radii)
+            coordinator.complete()
+            XCTAssertEqual(coordinator.topNode.layer.cornerRadii?.isUniform, true)
+            XCTAssertEqual(coordinator.topNode.cornerRadius, 0.0)
+        }
+    }
+
+    // The cover screen turned over mid-swipe: its 8 and 59 pt corners swap sides, and the bars' cut-out takes the new
+    // top-left corner (59 pt: a point 5 pt in from the card's corner shows the bar below; at 8 pt the card covers it).
+    func test_cornersUpdated_perCornerToPerCorner_cutsTheNewCorners() throws {
+        try XCTSkipUnless(CALayer.cornerRadiiSupported, "per-corner radii need the layer's private key")
+        let hingeLeft = CornerRadii(topLeft: 8.0, topRight: 59.0, bottomLeft: 8.0, bottomRight: 59.0)
+        let hingeRight = CornerRadii(topLeft: 59.0, topRight: 8.0, bottomLeft: 59.0, bottomRight: 8.0)
+        let bottom = FakeSource()
+        let top = FakeSource()
+        let (coordinator, container) = self.makeCoordinator(.Push, bottom: bottom, top: top, screenCornerRadii: hingeLeft)
+        withExtendedLifetime(coordinator) {
+            coordinator.updateProgress(0.5, transition: .immediate, completion: {})
+            guard let before = self.topCardFrame(top, in: container) else {
+                XCTFail("not lifted")
+                return
+            }
+            XCTAssertFalse(self.bottomBarShows(bottom, in: container, at: CGPoint(x: before.minX + 5.0, y: 3.0)), "an 8 pt corner")
+
+            coordinator.screenCornerRadiiUpdated(hingeRight)
+            XCTAssertEqual(coordinator.topNode.layer.cornerRadii, hingeRight)
+            XCTAssertEqual(coordinator.bottomNode.layer.cornerRadii, hingeRight)
+            guard let after = self.topCardFrame(top, in: container) else {
+                XCTFail("not lifted")
+                return
+            }
+            XCTAssertTrue(self.bottomBarShows(bottom, in: container, at: CGPoint(x: after.minX + 5.0, y: 3.0)), "a 59 pt corner")
+
+            coordinator.complete()
+            XCTAssertEqual(coordinator.topNode.layer.cornerRadii?.isUniform, true)
+            XCTAssertEqual(coordinator.topNode.layer.cornerRadius, 0.0)
+        }
+    }
+
+    // Per corner to one radius mid-swipe (a fold from the cover screen): the layers, not only the nodes' cached radius,
+    // end with that radius on all four corners, and the end gives the screens their own back.
+    // (Core Animation draws a layer's per-corner radii once they are set, and setting `cornerRadius` does not clear them.)
+    func test_cornersUpdated_perCornerToUniform_leavesOneRadiusOnTheLayers() throws {
+        try XCTSkipUnless(CALayer.cornerRadiiSupported, "per-corner radii need the layer's private key")
+        let top = FakeSource()
+        let (coordinator, _) = self.makeCoordinator(.Push, bottom: FakeSource(), top: top, screenCornerRadii: CornerRadii(topLeft: 8.0, topRight: 59.0, bottomLeft: 8.0, bottomRight: 59.0))
+        withExtendedLifetime(coordinator) {
+            coordinator.updateProgress(0.5, transition: .immediate, completion: {})
+            coordinator.screenCornerRadiiUpdated(CornerRadii(uniform: 55.0))
+            for node in [coordinator.topNode, coordinator.bottomNode] {
+                XCTAssertEqual(node.layer.cornerRadii, CornerRadii(uniform: 55.0))
+                XCTAssertEqual(node.layer.cornerRadius, 55.0, accuracy: 0.001)
+            }
+            XCTAssertEqual(top.contentView.superview?.layer.cornerRadii, CornerRadii(uniform: 55.0), "the top bar's clip")
+            coordinator.complete()
+            XCTAssertEqual(coordinator.topNode.layer.cornerRadii, CornerRadii(uniform: 0.0))
+            XCTAssertEqual(coordinator.topNode.layer.cornerRadius, 0.0)
+        }
+    }
+
+    // Per corner to square mid-swipe (the container minimized under it): the cards and the top bar's clip lose their
+    // corners, the per-corner ones included.
+    func test_cornersUpdated_perCornerToSquare_leavesNoCorners() throws {
+        try XCTSkipUnless(CALayer.cornerRadiiSupported, "per-corner radii need the layer's private key")
+        let top = FakeSource()
+        let (coordinator, _) = self.makeCoordinator(.Push, bottom: FakeSource(), top: top, screenCornerRadius: 55.0)
+        withExtendedLifetime(coordinator) {
+            coordinator.updateProgress(0.5, transition: .immediate, completion: {})
+            coordinator.screenCornerRadiiUpdated(CornerRadii(topLeft: 8.0, topRight: 59.0, bottomLeft: 8.0, bottomRight: 59.0))
+            coordinator.screenCornerRadiiUpdated(CornerRadii(uniform: 0.0))
+            for node in [coordinator.topNode, coordinator.bottomNode] {
+                XCTAssertEqual(node.layer.cornerRadii, CornerRadii(uniform: 0.0))
+            }
+            XCTAssertEqual(top.contentView.superview?.layer.cornerRadii, CornerRadii(uniform: 0.0), "the top bar's clip")
+        }
+    }
+
+    // One radius, per corner, and the same radius again (the cover screen turned over and back): the nodes' cached radius
+    // does not change on the way back, and the layers must still lose their per-corner radii.
+    func test_cornersUpdated_backToTheSameRadius_leavesNoPerCornerRadii() throws {
+        try XCTSkipUnless(CALayer.cornerRadiiSupported, "per-corner radii need the layer's private key")
+        let (coordinator, _) = self.makeCoordinator(.Push, bottom: FakeSource(), top: FakeSource(), screenCornerRadius: 55.0)
+        withExtendedLifetime(coordinator) {
+            coordinator.updateProgress(0.5, transition: .immediate, completion: {})
+            coordinator.screenCornerRadiiUpdated(CornerRadii(topLeft: 8.0, topRight: 59.0, bottomLeft: 8.0, bottomRight: 59.0))
+            coordinator.screenCornerRadiiUpdated(CornerRadii(uniform: 55.0))
+            for node in [coordinator.topNode, coordinator.bottomNode] {
+                XCTAssertEqual(node.layer.cornerRadii, CornerRadii(uniform: 55.0))
+                XCTAssertEqual(node.layer.cornerRadius, 55.0, accuracy: 0.001)
+            }
+        }
+    }
+
+    // A transition whose screens are square (a sheet's, a minimized container's: no corners from the screen) stays square
+    // when the screen's corners change under it.
+    func test_cornersUpdated_squareScreens_staySquare() {
+        let bottom = FakeSource()
+        let top = FakeSource()
+        let (coordinator, _) = self.makeCoordinator(.Push, bottom: bottom, top: top, screenCornerRadius: 0.0)
+        withExtendedLifetime(coordinator) {
+            coordinator.updateProgress(0.5, transition: .immediate, completion: {})
+            coordinator.screenCornerRadiiUpdated(CornerRadii(uniform: 55.0))
+            XCTAssertEqual(coordinator.topNode.layer.cornerRadius, 0.0)
+            XCTAssertEqual(coordinator.bottomNode.layer.cornerRadius, 0.0)
+            XCTAssertNil(top.contentView.superview?.layer.mask, "no card to cut")
+            XCTAssertEqual(top.contentView.superview?.layer.cornerRadius ?? 0.0, 0.0)
         }
     }
 

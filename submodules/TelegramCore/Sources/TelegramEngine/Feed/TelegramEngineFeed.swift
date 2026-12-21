@@ -119,8 +119,57 @@ public extension TelegramEngine {
             return _internal_refreshFeedInterestCategories(account: self.account)
         }
 
-        public func setInterestCategories(ids: [Int32]) -> Signal<Never, NoError> {
+        /// Fails when the server did not take the selection; the cache is the server's again by then.
+        public func setInterestCategories(ids: [Int32]) -> Signal<Never, EngineFeedSettingsError> {
             return _internal_setFeedInterestCategories(account: self.account, ids: ids)
+        }
+
+        /// News's saved settings as cached (every answer that carries them is stored, `updateForYouSettings` from other
+        /// sessions too); nil before the first. `refreshSettings()` fetches them (`feed.getSettings`).
+        public func settings() -> Signal<EngineFeedSettings?, NoError> {
+            return _internal_feedSettings(account: self.account)
+        }
+
+        public func refreshSettings() -> Signal<EngineFeedSettings, EngineFeedSettingsError> {
+            return _internal_refreshFeedSettings(account: self.account)
+        }
+
+        /// The tab the user picked (`feed.setSelectedTab`): only on the user's own tap.
+        public func setSelectedTab(openAdded: Bool) -> Signal<EngineFeedSettings, EngineFeedSettingsError> {
+            return _internal_setFeedSelectedTab(account: self.account, openAdded: openAdded)
+        }
+
+        /// For you's translation as a whole: `toLanguage` nil turns it off; `doNotTranslateLanguages` nil keeps the saved
+        /// list, an empty one clears it.
+        public func setForYouTranslation(toLanguage: String?, doNotTranslateLanguages: [String]?) -> Signal<EngineFeedSettings, EngineFeedSettingsError> {
+            return _internal_setForYouTranslation(account: self.account, translateToLanguage: toLanguage, doNotTranslateLanguages: doNotTranslateLanguages)
+        }
+
+        /// Saves Added's sources (through `feed.getFeed`, the only way). The Added feed does not follow: its caller loads
+        /// it anew (its cache holds the old sources' posts).
+        public func saveAddedSources(_ sources: EngineFeedSourcesSettings) -> Signal<EngineFeedSettings, EngineFeedSettingsError> {
+            return _internal_saveFeedSources(account: self.account, sources: sources)
+        }
+
+        /// The broadcast channels Added's sources would take, counted from the chats stored on this device: the archive's
+        /// and each folder's (`EngineFeedChannelCounts`), counted again when the folders change.
+        public func channelCounts() -> Signal<EngineFeedChannelCounts, NoError> {
+            return _internal_feedChannelCounts(account: self.account)
+        }
+
+        /// Translates stored For you posts into `toLanguage` (`feed.translatePosts`), each stored on its post.
+        public func translatePosts(ids: [EngineMessage.Id], toLanguage: String) -> Signal<Never, NoError> {
+            return _internal_translateFeedPosts(account: self.account, messageIds: ids, toLanguage: toLanguage)
+        }
+
+        /// One page of the channels hidden from For you; nil on a network error.
+        public func hiddenChannels(query: String?, offset: String, limit: Int32) -> Signal<EngineFeedHiddenChannelsPage?, NoError> {
+            return _internal_feedHiddenChannels(account: self.account, query: query, offset: offset, limit: limit)
+        }
+
+        /// Hides a channel from For you or shows it again (`feed.setChannelHidden`).
+        public func setChannelHidden(peerId: EnginePeer.Id, hidden: Bool) -> Signal<Never, EngineFeedSettingsError> {
+            return _internal_setFeedChannelHidden(account: self.account, peerId: peerId, hidden: hidden)
         }
 
         /// Server-side search over the For you feed (`feed.getForYou` with a query): one page of posts, nil on a
@@ -129,13 +178,13 @@ public extension TelegramEngine {
             return _internal_searchForYouPosts(account: self.account, query: query, limit: limit)
         }
 
-        /// `feed.likePost`. Completes when the server answered or the request failed.
-        public func likePost(id: EngineMessage.Id) -> Signal<Never, NoError> {
+        /// `feed.likePost`: true once the server answered, false when the request failed.
+        public func likePost(id: EngineMessage.Id) -> Signal<Bool, NoError> {
             return _internal_voteFeedPost(account: self.account, id: id, like: true)
         }
 
-        /// `feed.dislikePost`. Completes when the server answered or the request failed.
-        public func dislikePost(id: EngineMessage.Id) -> Signal<Never, NoError> {
+        /// `feed.dislikePost`: true once the server answered, false when the request failed.
+        public func dislikePost(id: EngineMessage.Id) -> Signal<Bool, NoError> {
             return _internal_voteFeedPost(account: self.account, id: id, like: false)
         }
     }

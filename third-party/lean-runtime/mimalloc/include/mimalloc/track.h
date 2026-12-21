@@ -43,7 +43,7 @@ defined, undefined, or not accessible at all:
 
 -------------------------------------------------------------------------------------------------------*/
 
-#if MI_TRACK_VALGRIND
+#if defined(MI_TRACK_VALGRIND) && MI_TRACK_VALGRIND
 // valgrind tool
 
 #define MI_TRACK_ENABLED      1
@@ -60,7 +60,7 @@ defined, undefined, or not accessible at all:
 #define mi_track_mem_undefined(p,size)            VALGRIND_MAKE_MEM_UNDEFINED(p,size)
 #define mi_track_mem_noaccess(p,size)             VALGRIND_MAKE_MEM_NOACCESS(p,size)
 
-#elif MI_TRACK_ASAN
+#elif defined(MI_TRACK_ASAN) && MI_TRACK_ASAN
 // address sanitizer
 
 #define MI_TRACK_ENABLED      1
@@ -75,7 +75,7 @@ defined, undefined, or not accessible at all:
 #define mi_track_mem_undefined(p,size)            ASAN_UNPOISON_MEMORY_REGION(p,size)
 #define mi_track_mem_noaccess(p,size)             ASAN_POISON_MEMORY_REGION(p,size)
 
-#elif MI_TRACK_ETW
+#elif defined(MI_TRACK_ETW) && MI_TRACK_ETW
 // windows event tracing
 
 #define MI_TRACK_ENABLED      1
@@ -88,6 +88,19 @@ defined, undefined, or not accessible at all:
 #define mi_track_done()                           EventUnregistermicrosoft_windows_mimalloc()
 #define mi_track_malloc_size(p,reqsize,size,zero) EventWriteETW_MI_ALLOC((UINT64)(p), size)
 #define mi_track_free_size(p,size)                EventWriteETW_MI_FREE((UINT64)(p), size)
+
+#elif MI_TRACK_CUSTOM
+// application-defined hooks
+
+#define MI_TRACK_ENABLED      0
+#define MI_TRACK_HEAP_DESTROY 0
+#define MI_TRACK_TOOL         "custom"
+
+void mi_track_malloc_hook(const void* p, size_t reqsize, size_t size, bool zero) mi_attr_noexcept;
+void mi_track_free_hook(const void* p, size_t size) mi_attr_noexcept;
+
+#define mi_track_malloc_size(p,reqsize,size,zero) mi_track_malloc_hook((p),(reqsize),(size),(zero))
+#define mi_track_free_size(p,size)                mi_track_free_hook((p),(size))
 
 #else
 // no tracking
@@ -133,7 +146,7 @@ defined, undefined, or not accessible at all:
 #endif
 
 
-#if MI_PADDING
+#if MI_PADDING_CHECK_BYTES && !MI_GUARDED
 #define mi_track_malloc(p,reqsize,zero) \
   do { if ((p)!=NULL) { \
     mi_assert_internal(mi_usable_size(p)==(reqsize)); \

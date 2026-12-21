@@ -508,6 +508,8 @@ theorem next_rd {w w' : World} {c : Choice} (h : w.next c = some w') :
     · simp only [Option.map_eq_some_iff] at h; obtain ⟨_, _, h⟩ := h
       split at h <;> (subst h; exact .inl rfl)
     · cases h
+  case recordPage c => obtain ⟨rfl, -⟩ := next_recordPage h; exact .inl rfl
+  case observe i => obtain ⟨p, -, -, -, rfl⟩ := next_observe h; exact .inl (chFeed_rd _ _)
   all_goals simp only [World.next] at h
   all_goals first
     | (simp only [Option.map_eq_some_iff] at h; obtain ⟨_, _, rfl⟩ := h)
@@ -614,6 +616,8 @@ theorem next_pages {w w' : World} {c : Choice} (h : w.next c = some w') :
       · rfl
       · simp only [channelsStarted_bp]
     · rfl
+  case recordPage c => obtain ⟨rfl, -⟩ := next_recordPage h; exact .inl rfl
+  case observe i => obtain ⟨p, -, -, -, rfl⟩ := next_observe h; exact .inl (chFeed_bp _ _)
   all_goals simp only [World.next] at h
   all_goals first
     | (simp only [Option.map_eq_some_iff] at h; obtain ⟨_, _, rfl⟩ := h)
@@ -626,6 +630,114 @@ theorem next_pages {w w' : World} {c : Choice} (h : w.next c = some w') :
     | (apply Or.inl; simp only [mutated_pages, chFeed_bp, launched_bp, chPerformEffect_bp, channelsStarted_bp,
         (feed_parts _ _).2.2.2, (extFeed_parts _ _).2.2.2, hext, chFeed_fold_bp]; done)
     | (cases h)
+
+/-! ### The recorded pages' positions (phase C3, O1) -/
+
+theorem feed_pg (w : World) (i : Account.Input Unit) : (w.feed i).pages = w.pages := by
+  unfold World.feed; split <;> rfl
+
+theorem extFeed_pg (w : World) (i : Account.Input Unit) : (w.extFeed i).pages = w.pages := by
+  unfold World.extFeed; split <;> rfl
+
+theorem chFeed_pg (w : World) (i : Channels.Input Unit) : (w.chFeed i).pages = w.pages := by
+  unfold World.chFeed; split <;> rfl
+
+theorem mutated_pg (w : World) (m : Mutation) : (w.mutated m).pages = w.pages := by
+  unfold World.mutated; dsimp only; split <;> (try split) <;> rfl
+
+theorem channelsStarted_pg (w : World) : w.channelsStarted.pages = w.pages := by
+  unfold World.channelsStarted; dsimp only; split
+  · rfl
+  · rw [chFeed_pg]
+
+theorem launched_pg (w : World) : w.launched.pages = w.pages := by
+  unfold World.launched; dsimp only; split
+  · rw [channelsStarted_pg, feed_pg]
+  · rw [feed_pg]
+
+theorem chFeedIte_fold_pg {α : Type} (l : List α) (p : α → Bool) (f : α → Channels.Input Unit) (w : World) :
+    (l.foldl (fun w d => if p d then w.chFeed (f d) else w) w).pages = w.pages := by
+  induction l generalizing w with
+  | nil => rfl
+  | cons d rest ih =>
+    simp only [List.foldl_cons]; rw [ih]
+    split
+    · rw [chFeed_pg]
+    · rfl
+
+theorem chFeed_fold_pg {α : Type} (l : List α) (f : α → Channels.Input Unit) (w : World) :
+    (l.foldl (fun w d => w.chFeed (f d)) w).pages = w.pages := by
+  induction l generalizing w with
+  | nil => rfl
+  | cons d rest ih => simp only [List.foldl_cons]; rw [ih, chFeed_pg]
+
+theorem chPerformEffect_pg (w : World) (e : Channels.Effect Unit) : (w.chPerformEffect e).pages = w.pages := by
+  cases e <;> simp only [World.chPerformEffect] <;> (try rw [feed_pg]) <;> rfl
+
+/-- What a step does to the recorded positions: none added but a page's (`recordPage`), each kept one there before. -/
+theorem next_pg {w w' : World} {c : Choice} (h : w.next c = some w') :
+    w'.pages = w.pages ∨ (∃ ch, w'.pages = w.pages ++ [w.positionOf ch]) ∨ (∀ x ∈ w'.pages, x ∈ w.pages) := by
+  have hext : ∀ (v : World) (e : Account.Effect Unit), (v.extPerformEffect e).pages = v.pages := by
+    intro v e; cases e <;> rfl
+  have hperf : ∀ (v : World) (e : Account.Effect Unit), (v.performEffect e).pages = v.pages := by
+    intro v e; cases e <;> simp only [World.performEffect] <;> (try split) <;> rfl
+  cases c
+  case kill =>
+    simp only [World.next] at h; split at h
+    · simp only [Option.some.injEq] at h; subst h
+      exact .inr (.inr fun x hx => by simp [World.killed] at hx)
+    · cases h
+  case commitAccountReset i =>
+    simp only [World.next, Option.map_eq_some_iff] at h; obtain ⟨x, _, rfl⟩ := h
+    refine .inl ?_
+    split
+    · simp only [chFeedIte_fold_pg]
+    · rfl
+  case commitFirstLaunch i =>
+    simp only [World.next, Option.map_eq_some_iff] at h; obtain ⟨x, _, rfl⟩ := h
+    refine .inl ?_
+    split
+    · simp only [chFeedIte_fold_pg]
+      split
+      · rfl
+      · simp only [channelsStarted_pg]
+    · rfl
+  case answer i =>
+    simp only [World.next] at h; split at h
+    · simp only [Option.map_eq_some_iff] at h; obtain ⟨_, _, h⟩ := h
+      split at h <;> (subst h; exact .inl rfl)
+    · cases h
+  case recordPage c => obtain ⟨rfl, -⟩ := next_recordPage h; exact .inr (.inl ⟨c, rfl⟩)
+  case observe i =>
+    obtain ⟨p, -, -, -, rfl⟩ := next_observe h
+    exact .inr (.inr fun x hx => by rw [chFeed_pg] at hx; exact List.mem_of_mem_eraseIdx hx)
+  all_goals simp only [World.next] at h
+  all_goals first
+    | (simp only [Option.map_eq_some_iff] at h; obtain ⟨_, _, rfl⟩ := h)
+    | (split at h <;> (try simp only [Option.map_eq_some_iff, Option.some.injEq] at h) <;>
+        (try obtain ⟨_, _, rfl⟩ := h) <;> (try subst h))
+    | (simp only [Option.some.injEq] at h; subst h)
+    | skip
+  all_goals first
+    | exact .inl rfl
+    | (apply Or.inl; simp only [mutated_pg, chFeed_pg, launched_pg, chPerformEffect_pg, channelsStarted_pg,
+        feed_pg, extFeed_pg, hext, hperf, chFeed_fold_pg]; done)
+    | (cases h)
+
+/-- Every recorded position is reachable (the store has the peer): `positionOf` records it so. -/
+theorem pages_reachable {w : World} (h : Reachable w) : ∀ p ∈ w.pages, p.reachable = true := by
+  induction h with
+  | initial => intro p hp; cases hp
+  | fresh => intro p hp; cases hp
+  | step _ s ih =>
+    obtain ⟨c, hn⟩ := s
+    rcases next_pg hn with he | ⟨ch, he⟩ | hs
+    · rw [he]; exact ih
+    · rw [he]; intro p hp
+      rcases List.mem_append.mp hp with hp | hp
+      · exact ih p hp
+      · simp only [List.mem_singleton] at hp; subst hp; rfl
+    · exact fun p hp => ih p (hs p hp)
 
 theorem resetChannelDialogs_keys (w : World) :
     w.resetChannelDialogs.map (·.1) =
@@ -766,57 +878,66 @@ theorem chMeasure_congr {w w' : World} (hp : PtsKeep w.server w'.server)
 
 /-! ### The account reset's write of the channels -/
 
-theorem resetChannel_other (cs : ChannelStore) (ch pts : Nat) (top : Option Nat) (m : Option StoredMessage) {x : Nat}
-    (hx : x ≠ ch) : (cs.resetChannel ch pts top m).state x = cs.state x := by
+theorem cs_putTopIn_state (cs : ChannelStore) (ch : Nat) (top : Option Nat) (m : Option StoredMessage) (x : Nat) :
+    (cs.putTopIn ch top m).state x = cs.state x := by
+  unfold ChannelStore.putTopIn; split <;> rfl
+
+theorem resetChannel_other (cs : ChannelStore) (ch pts : Nat) (top : Option Nat) (m : Option StoredMessage)
+    (touched : Nat → Nat → Nat → Bool) {x : Nat}
+    (hx : x ≠ ch) : (cs.resetChannel ch pts top m touched).state x = cs.state x := by
   have hset : ∀ (y : ChannelStore) (st : Channels.ChannelState), (y.setState ch st).state x = y.state x := by
     intro y st; rw [cs_setState_state]; simp [hx]
   unfold ChannelStore.resetChannel
   split
   · split
-    · rfl
-    · dsimp only
-      rw [hset]
-      split <;> rfl
+    · -- past its answer: a hole and maybe the top, the state kept
+      dsimp only; split
+      · rfl
+      · exact cs_putTopIn_state ..
+    · dsimp only; split
+      · exact cs_putTopIn_state ..
+      · rw [hset]; exact cs_putTopIn_state ..
   · dsimp only
-    rw [hset]
-    split <;> rfl
+    rw [hset]; exact cs_putTopIn_state ..
 
 def withChannels (V : World) (cs : ChannelStore) : World := { V with store := { V.store with channels := cs } }
 
 /-- One dialog of the reset's write: a listed channel's state, top and hole; one the page left out, a hole. -/
-def chResetStep (cs : ChannelStore) (d : Nat × Nat × ResetTop) : ChannelStore :=
-  if d.2.2.listed then cs.resetChannel d.1 d.2.1 d.2.2.top d.2.2.message else cs.resetUnlisted d.1 d.2.2.top
+def chResetStep (server : Server) (cs : ChannelStore) (d : Nat × Nat × ResetTop) : ChannelStore :=
+  if d.2.2.listed then cs.resetChannel d.1 d.2.1 d.2.2.top d.2.2.message (server.touchedBetween d.1)
+  else cs.resetUnlisted d.1 d.2.2.top
 
-def chResetFold (cs : ChannelStore) (dialogs : List (Nat × Nat × ResetTop)) : ChannelStore :=
-  dialogs.foldl chResetStep cs
+def chResetFold (server : Server) (cs : ChannelStore) (dialogs : List (Nat × Nat × ResetTop)) : ChannelStore :=
+  dialogs.foldl (chResetStep server) cs
 
-theorem chResetStep_other (cs : ChannelStore) (d : Nat × Nat × ResetTop) {x : Nat} (hx : x ≠ d.1) :
-    (chResetStep cs d).state x = cs.state x := by
+theorem chResetStep_other (server : Server) (cs : ChannelStore) (d : Nat × Nat × ResetTop) {x : Nat} (hx : x ≠ d.1) :
+    (chResetStep server cs d).state x = cs.state x := by
   unfold chResetStep; split
-  · exact resetChannel_other _ _ _ _ _ hx
+  · exact resetChannel_other _ _ _ _ _ _ hx
   · rfl
 
 /-- The reset's write of its dialogs' channels, one channel at a time. -/
 theorem resetFold_bound (dialogs : List (Nat × Nat × ResetTop)) :
     ∀ {V : World} {s : State Unit}, GoodChannels V.server → V.chan.core = some s → Live s →
-      (withChannels V (chResetFold V.store.channels dialogs)).chMeasure ≤
+      (withChannels V (chResetFold V.server V.store.channels dialogs)).chMeasure ≤
         V.chMeasure + (dialogs.map fun d => Kp * V.sPts ⟨d.1⟩ + (V.env ⟨d.1⟩).z + 2 * Lc).sum := by
   induction dialogs with
   | nil => intro V s _ _ _; simp [chResetFold, withChannels]
   | cons d rest ih =>
     intro V s hg hcs live
     simp only [List.map_cons, List.sum_cons]
-    have h1 := store_one (W := V) (W' := withChannels V (chResetStep V.store.channels d))
-      hg hcs live d.1 rfl rfl (fun x hx => chResetStep_other _ _ hx)
-    have h2 := ih (V := withChannels V (chResetStep V.store.channels d)) hg hcs live
-    have hs : ∀ n, (withChannels V (chResetStep V.store.channels d)).sPts n =
+    have h1 := store_one (W := V) (W' := withChannels V (chResetStep V.server V.store.channels d))
+      hg hcs live d.1 rfl rfl (fun x hx => chResetStep_other _ _ _ hx)
+    have h2 := ih (V := withChannels V (chResetStep V.server V.store.channels d)) hg hcs live
+    have hs : ∀ n, (withChannels V (chResetStep V.server V.store.channels d)).sPts n =
         V.sPts n := fun _ => rfl
-    have hz : ∀ n, ((withChannels V (chResetStep V.store.channels d)).env n).z =
+    have hz : ∀ n, ((withChannels V (chResetStep V.server V.store.channels d)).env n).z =
         (V.env n).z := fun _ => rfl
     simp only [hs, hz] at h2
-    have he : (withChannels (withChannels V (chResetStep V.store.channels d))
-        (chResetFold (withChannels V (chResetStep V.store.channels d)).store.channels
-          rest)).chMeasure = (withChannels V (chResetFold V.store.channels (d :: rest))).chMeasure := rfl
+    have he : (withChannels (withChannels V (chResetStep V.server V.store.channels d))
+        (chResetFold (withChannels V (chResetStep V.server V.store.channels d)).server
+          (withChannels V (chResetStep V.server V.store.channels d)).store.channels
+          rest)).chMeasure = (withChannels V (chResetFold V.server V.store.channels (d :: rest))).chMeasure := rfl
     rw [he] at h2
     exact Nat.le_trans h2 (by omega)
 
@@ -1138,7 +1259,7 @@ theorem commitReset_delta {w w' : World} (h : Reachable w) (hwat : w.chan.watche
       exact .inl (.inr (List.mem_filterMap.mpr ⟨y, hy, hk⟩))), watchers_zero M hcs hwat, hg⟩
   case hS => intro _; rfl
   refine Nat.le_trans (Nat.add_le_add_right (Nat.le_of_eq (chMeasure_congr
-    (w := withChannels w (chResetFold w.store.channels dialogs)) rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl)) _) ?_
+    (w := withChannels w (chResetFold w.server w.store.channels dialogs)) rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl)) _) ?_
   have hb := resetFold_bound dialogs hg hcs live
   -- what the dialogs cost, per distinct server channel
   have hz : ∀ y : ChannelId, (w.env y).z = Qc + Rc + Lc + Kp * w.sPts y := fun _ => rfl

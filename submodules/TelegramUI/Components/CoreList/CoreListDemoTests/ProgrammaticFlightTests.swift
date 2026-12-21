@@ -295,7 +295,7 @@ final class ProgrammaticFlightTests: XCTestCase {
         engine.tearDown()
     }
 
-    /// Plan 2 (found on K2: a tab tap did not pin the profile page): a release too slow to decelerate leaves the core's
+    /// Plan 2 (found on Simulator B: a tab tap did not pin the profile page): a release too slow to decelerate leaves the core's
     /// phase `.dragging`; `play` must still run once the drag has ended.
     func testPlayRunsAfterAReleaseThatDidNotDecelerate() {
         for mode in [PhysicsScrollEngine.DecelerationMode.keyframe, .stepped] {

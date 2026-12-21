@@ -369,7 +369,7 @@ static BOOL TGIDDirectionIsBackward(UITextDirection direction) {
 /// editor is the host that is not: it fills the screen and hands the navigation bar, the action bar,
 /// the home indicator and whichever of the system keyboard / emoji panel is up to `contentInset`.
 /// Floored at the frame, the scrollable range is then `contentInset.top + contentInset.bottom` for
-/// EVERY document however short. Measured on K3 with a ~470pt article in an 810pt editor: 160pt of
+/// EVERY document however short. Measured on Simulator C with a ~470pt article in an 810pt editor: 160pt of
 /// phantom scroll with nothing up, 468 with the keyboard, 475 with the emoji panel — the whole
 /// article could be dragged off the top of the screen, and each panel transition re-clamped the
 /// offset inside a range the transition itself had just resized (closing the emoji panel snapped the

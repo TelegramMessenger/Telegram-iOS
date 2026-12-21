@@ -311,7 +311,7 @@ final class StarsBalanceComponent: Component {
                 if remainingCooldownSeconds > 0 {
                     content = AnyComponentWithIdentity(id: AnyHashable(1 as Int), component: AnyComponent(
                         VStack([
-                            AnyComponentWithIdentity(id: AnyHashable(1 as Int), component: AnyComponent(Text(text: component.actionTitle, font: Font.semibold(17.0), color: component.theme.list.itemCheckColors.foregroundColor))),
+                            AnyComponentWithIdentity(id: AnyHashable(1 as Int), component: buttonTitle(component.actionTitle, theme: component.theme)),
                             AnyComponentWithIdentity(id: AnyHashable(0 as Int), component: AnyComponent(HStack([
                                 AnyComponentWithIdentity(id: 1, component: AnyComponent(BundleIconComponent(name: "Chat List/StatusLockIcon", tintColor: component.theme.list.itemCheckColors.fillColor.mixedWith(component.theme.list.itemCheckColors.foregroundColor, alpha: 0.7)))),
                                 AnyComponentWithIdentity(id: 0, component: AnyComponent(Text(text: stringForRemainingTime(remainingCooldownSeconds), font: Font.with(size: 11.0, weight: .medium, traits: [.monospacedNumbers]), color: component.theme.list.itemCheckColors.fillColor.mixedWith(component.theme.list.itemCheckColors.foregroundColor, alpha: 0.7))))
@@ -323,7 +323,7 @@ final class StarsBalanceComponent: Component {
                     if let icon = component.actionIcon {
                         items.append(AnyComponentWithIdentity(id: "icon", component: AnyComponent(Image(image: icon, tintColor: component.theme.list.itemCheckColors.foregroundColor, size: icon.size))))
                     }
-                    items.append(AnyComponentWithIdentity(id: "label", component: AnyComponent(Text(text: component.actionTitle, font: Font.semibold(17.0), color: component.theme.list.itemCheckColors.foregroundColor))))
+                    items.append(AnyComponentWithIdentity(id: "label", component: buttonTitle(component.actionTitle, theme: component.theme)))
                     content = AnyComponentWithIdentity(
                         id: AnyHashable(0 as Int),
                         component: AnyComponent(
@@ -372,7 +372,7 @@ final class StarsBalanceComponent: Component {
                     if remainingSecondaryCooldownSeconds > 0 {
                         items.append(AnyComponentWithIdentity(id: AnyHashable(1 as Int), component: AnyComponent(
                             VStack([
-                                AnyComponentWithIdentity(id: AnyHashable(1 as Int), component: AnyComponent(Text(text: secondaryActionTitle, font: Font.semibold(17.0), color: component.theme.list.itemCheckColors.foregroundColor))),
+                                AnyComponentWithIdentity(id: AnyHashable(1 as Int), component: buttonTitle(secondaryActionTitle, theme: component.theme)),
                                 AnyComponentWithIdentity(id: AnyHashable(0 as Int), component: AnyComponent(HStack([
                                     AnyComponentWithIdentity(id: 1, component: AnyComponent(BundleIconComponent(name: "Chat List/StatusLockIcon", tintColor: component.theme.list.itemCheckColors.fillColor.mixedWith(component.theme.list.itemCheckColors.foregroundColor, alpha: 0.7)))),
                                     AnyComponentWithIdentity(id: 0, component: AnyComponent(Text(text: stringForRemainingTime(remainingSecondaryCooldownSeconds), font: Font.with(size: 11.0, weight: .medium, traits: [.monospacedNumbers]), color: component.theme.list.itemCheckColors.fillColor.mixedWith(component.theme.list.itemCheckColors.foregroundColor, alpha: 0.7))))
@@ -380,7 +380,7 @@ final class StarsBalanceComponent: Component {
                             ], spacing: 1.0)
                         )))
                     } else {
-                        items.append(AnyComponentWithIdentity(id: "label", component: AnyComponent(Text(text: secondaryActionTitle, font: Font.semibold(17.0), color: component.theme.list.itemCheckColors.foregroundColor))))
+                        items.append(AnyComponentWithIdentity(id: "label", component: buttonTitle(secondaryActionTitle, theme: component.theme)))
                     }
                     content = AnyComponentWithIdentity(
                         id: AnyHashable(0 as Int),
@@ -460,6 +460,18 @@ final class StarsBalanceComponent: Component {
     func update(view: View, availableSize: CGSize, state: EmptyComponentState, environment: Environment<Empty>, transition: ComponentTransition) -> CGSize {
         return view.update(component: self, availableSize: availableSize, state: state, environment: environment, transition: transition)
     }
+}
+
+// A half-width button cannot fit every language's title at 17 pt ("Купить рекламу", #376): it shrinks to fit.
+private func buttonTitle(_ title: String, theme: PresentationTheme) -> AnyComponent<Empty> {
+    return AnyComponent(ButtonTextContentComponent(
+        text: title,
+        badge: 0,
+        textColor: theme.list.itemCheckColors.foregroundColor,
+        badgeBackground: theme.list.itemCheckColors.foregroundColor,
+        badgeForeground: theme.list.itemCheckColors.fillColor,
+        minimumFontSize: 13.0
+    ))
 }
 
 func stringForRemainingTime(_ duration: Int32) -> String {

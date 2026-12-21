@@ -150,5 +150,37 @@ public extension TelegramEngine {
                 }
             }
         }
+
+        /// Every device contact each user was imported from, the one `findLocalContactIdentifiers` names first, after
+        /// each contact sync that changed them (a device contact deleted and saved again gets a new identifier), so
+        /// that what the app donated to the system can follow the contact. Nothing before the first sync: contact sync
+        /// runs in the app only, after the account's catch-up.
+        public func localContactIdentifierUpdates() -> Signal<[EnginePeer.Id: [String]], NoError> {
+            return deviceContactLocalIdentifierUpdates(
+                postbox: self.account.postbox,
+                index: self.account.deviceContactLocalIdentifierIndex,
+                importRecordsUpdated: self.account.contactSyncManager.importRecordsUpdated.signal()
+            )
+        }
+
+        /// The device contact each peer was imported from by contact sync (its `CNContact`
+        /// identifier), for the peers that have one: the reverse of `findPeerByLocalContactIdentifier`.
+        /// Read from the account's index, which scans the import records only after they change.
+        public func findLocalContactIdentifiers(peerIds: [EnginePeer.Id]) -> Signal<[EnginePeer.Id: String], NoError> {
+            if peerIds.isEmpty {
+                return .single([:])
+            }
+            let index = self.account.deviceContactLocalIdentifierIndex
+            return self.account.postbox.transaction { transaction -> [EnginePeer.Id: String] in
+                let localIdentifiers = index.localIdentifiers(transaction: transaction)
+                var result: [EnginePeer.Id: String] = [:]
+                for peerId in peerIds {
+                    if let localIdentifier = localIdentifiers[peerId] {
+                        result[peerId] = localIdentifier
+                    }
+                }
+                return result
+            }
+        }
     }
 }

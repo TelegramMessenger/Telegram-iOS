@@ -3,6 +3,7 @@ import UIKit
 import Display
 import ComponentFlow
 import MetalEngine
+import CallVideoFilter
 import SwiftSignalKit
 
 private let shadowImage: UIImage? = {
@@ -241,7 +242,26 @@ final class VideoContainerView: HighlightTrackingButton {
     }
     
     let key: Key
-    let enableSharpening: Bool
+    /// How the video is filtered (PrivateCallScreen's state); live.
+    var videoFilter: CallVideoFilterSettings = .off {
+        didSet {
+            if self.videoFilter != oldValue {
+                self.videoLayer.filterSettings = self.videoFilter
+            }
+        }
+    }
+    /// The other party's video (not this phone's camera): full screen, it is the call's main video.
+    var isRemoteVideo: Bool = false
+    /// The call screen is closed to its Picture in Picture window in the app (the video is hidden).
+    var isPictureInPictureActive: Bool = false {
+        didSet {
+            self.videoLayer.isPictureInPictureActive = self.isPictureInPictureActive
+        }
+    }
+    /// The video layer's filter, for the debug overlay.
+    var videoDebugLine: String? {
+        return self.videoLayer.debugLine
+    }
     
     let videoContainerLayer: VideoContainerLayer
     var videoContainerLayerTaken: Bool = false
@@ -352,9 +372,8 @@ final class VideoContainerView: HighlightTrackingButton {
     
     var pressAction: (() -> Void)?
     
-    init(key: Key, enableSharpening: Bool) {
+    init(key: Key) {
         self.key = key
-        self.enableSharpening = enableSharpening
         
         self.videoContainerLayer = VideoContainerLayer()
         self.videoContainerLayer.backgroundColor = nil
@@ -365,7 +384,7 @@ final class VideoContainerView: HighlightTrackingButton {
             self.videoContainerLayer.contentsLayer.cornerCurve = .circular
         }
         
-        self.videoLayer = PrivateCallVideoLayer(enableSharpening: self.enableSharpening)
+        self.videoLayer = PrivateCallVideoLayer()
         self.videoLayer.masksToBounds = true
         self.videoLayer.isDoubleSided = false
         if #available(iOS 13.0, *) {
@@ -683,7 +702,8 @@ final class VideoContainerView: HighlightTrackingButton {
         let previousVideoLayer = self.videoLayer
         self.disappearingVideoLayer = DisappearingVideo(flipAnimationInfo: flipAnimationInfo, videoLayer: self.videoLayer, videoMetrics: videoMetrics)
         
-        self.videoLayer = PrivateCallVideoLayer(enableSharpening: self.enableSharpening)
+        self.videoLayer = PrivateCallVideoLayer()
+        self.videoLayer.filterSettings = self.videoFilter
         self.videoLayer.opacity = previousVideoLayer.opacity
         self.videoLayer.masksToBounds = true
         self.videoLayer.isDoubleSided = false
@@ -1032,7 +1052,11 @@ final class VideoContainerView: HighlightTrackingButton {
                 }
             })
             
-            self.videoLayer.renderSpec = RenderLayerSpec(size: RenderSize(width: Int(videoLayout.rotatedVideoResolution.width), height: Int(videoLayout.rotatedVideoResolution.height)), edgeInset: 2)
+            self.videoLayer.isMainVideo = false
+            self.videoLayer.setRenderSizes(
+                legacy: videoLayout.rotatedVideoResolution,
+                display: CGSize(width: videoLayout.rotatedVideoSize.width * UIScreenScale, height: videoLayout.rotatedVideoSize.height * UIScreenScale)
+            )
             
             self.updatePausedState(params: params, contentsSize: videoLayout.effectiveVideoFrame.size, cornerRadius: 18.0, transition: transition)
         } else {
@@ -1132,7 +1156,11 @@ final class VideoContainerView: HighlightTrackingButton {
             videoTransition.setTransform(layer: self.videoLayer.blurredLayer, transform: CATransform3DMakeRotation(CGFloat(resolvedRotationAngle), 0.0, 0.0, 1.0))
             
             if !params.isAnimatedOut {
-                self.videoLayer.renderSpec = RenderLayerSpec(size: RenderSize(width: Int(rotatedVideoResolution.width), height: Int(rotatedVideoResolution.height)), edgeInset: 2)
+                self.videoLayer.isMainVideo = self.isRemoteVideo
+                self.videoLayer.setRenderSizes(
+                    legacy: rotatedVideoResolution,
+                    display: CGSize(width: videoFrame.width * UIScreenScale, height: videoFrame.height * UIScreenScale)
+                )
             }
             
             self.updatePausedState(params: params, contentsSize: params.size, cornerRadius: 0.0, transition: transition)

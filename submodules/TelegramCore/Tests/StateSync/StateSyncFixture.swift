@@ -81,8 +81,44 @@ final class StateSyncFixture {
         let logger = Logger(rootPath: path, basePath: path)
         logger.logToFile = false
         logger.logToConsole = ProcessInfo.processInfo.environment["STATE_SYNC_LOG"] != nil
+        logger.tapTags = ["MessageCounterForget", "MessageCounterConfirmation"]
+        logger.tap = { tag, line in
+            StateSyncFixture.counterLog.append("[\(tag)] \(line)")
+        }
         return logger
     }()
+
+    /// The counter lines TelegramCore logged (`MessageCounterForget`, `MessageCounterConfirmation`), through the
+    /// logger's tap, so the truth server can say why a key was left unconfirmed without turning on the whole log (which
+    /// changed the timing enough to hide such a case). The truth driver clears it per session.
+    static let counterLog = TappedLog()
+
+    final class TappedLog {
+        private let lock = NSLock()
+        private var lines: [String] = []
+
+        func append(_ line: String) {
+            self.lock.lock()
+            self.lines.append(line)
+            if self.lines.count > 4000 {
+                self.lines.removeFirst(self.lines.count - 4000)
+            }
+            self.lock.unlock()
+        }
+
+        func clear() {
+            self.lock.lock()
+            self.lines.removeAll()
+            self.lock.unlock()
+        }
+
+        /// The last `limit` lines that contain `text`.
+        func lines(containing text: String, limit: Int) -> [String] {
+            self.lock.lock()
+            defer { self.lock.unlock() }
+            return Array(self.lines.filter { $0.contains(text) }.suffix(limit))
+        }
+    }
 
     /// The shape SiriIntents and `Authorization.swift:1637-1645` use for an account that fetches
     /// nothing.
@@ -104,13 +140,17 @@ final class StateSyncFixture {
     private(set) var stateManager: AccountStateManager?
     private var disposables: [Disposable] = []
 
-    init(name: String, profile: OpenProfile = .mainApp) throws {
+    /// `indexRules`: the rules of an anchored chat's out-of-order and in-order stores (default: the target's,
+    /// `StateSyncFixture.indexRules`).
+    init(name: String, profile: OpenProfile = .mainApp, indexRules: PostboxIndexRules = StateSyncFixture.indexRules) throws {
         Logger.setSharedLogger(StateSyncFixture.logger)
         // Declares AuthorizedAccountState, TelegramUser, TelegramChannel, ChannelState, the message
         // attributes and media (AccountManager.swift:88-257). Without it every read-back decodes to nil.
         // Idempotent: it touches the global `let declaredEncodables`, which runs once per process, so
         // declareEncodable's duplicate-hash assertion cannot fire for a second fixture.
         initializeAccountManagement()
+        // The history writes the target runs (`PROVED_HISTORY_WRITES`; the app's, `.swift`, without one).
+        ProvedHistoryWrites.set(ProvedHistoryWrites.fromEnvironment() ?? .swift)
 
         self.basePath = NSTemporaryDirectory() + "state-sync-\(name)-\(UUID().uuidString)"
         try FileManager.default.createDirectory(atPath: self.basePath, withIntermediateDirectories: true)
@@ -121,6 +161,15 @@ final class StateSyncFixture {
         }, finishInitialization: {
         }))
 
+        self.profile = profile
+        self.postbox = try StateSyncFixture.openFixturePostbox(basePath: self.basePath, profile: profile, indexRules: indexRules)
+    }
+
+    /// The profile the fixture opened its Postbox with, which `reopen` keeps.
+    private let profile: OpenProfile
+
+    /// Opens the Postbox in `basePath` as `profile` opens it, with `indexRules`.
+    private static func openFixturePostbox(basePath: String, profile: OpenProfile, indexRules: PostboxIndexRules) throws -> Postbox {
         let isMainProcess: Bool
         let useCaches: Bool
         let removeDatabaseOnError: Bool
@@ -146,7 +195,7 @@ final class StateSyncFixture {
         let opened = Atomic<Postbox?>(value: nil)
         let done = DispatchSemaphore(value: 0)
         let disposable = openPostbox(
-            basePath: self.basePath + "/postbox",
+            basePath: basePath + "/postbox",
             seedConfiguration: telegramPostboxSeedConfiguration,
             encryptionParameters: encryptionParameters,
             timestampForAbsoluteTimeBasedOperations: Int32(CFAbsoluteTimeGetCurrent() + NSTimeIntervalSince1970),
@@ -155,7 +204,8 @@ final class StateSyncFixture {
             isReadOnly: false,
             useCopy: false,
             useCaches: useCaches,
-            removeDatabaseOnError: removeDatabaseOnError
+            removeDatabaseOnError: removeDatabaseOnError,
+            indexRules: indexRules
         ).start(next: { result in
             switch result {
             case let .postbox(postbox):
@@ -174,7 +224,32 @@ final class StateSyncFixture {
         guard let postbox = opened.with({ $0 }) else {
             throw StateSyncFixtureError.postboxDidNotOpen
         }
-        self.postbox = postbox
+        return postbox
+    }
+
+    // MARK: - Another process
+
+    /// Runs `f` with the Postbox another process has on the account's database, the notification extension's: a second one
+    /// over the same files, opened as the extension opens it and released after, so what it keeps in memory (the records
+    /// of recent deletions and edits among them) is its own. The app's Postbox sees what it committed in its next
+    /// transaction. Nothing of `f` may outlive it.
+    func withAnotherProcessesPostbox(file: StaticString = #filePath, line: UInt = #line, _ f: (Postbox) -> Void) {
+        guard let postbox = try? StateSyncFixture.openFixturePostbox(basePath: self.basePath, profile: .notificationExtension, indexRules: StateSyncFixture.indexRules) else {
+            XCTFail("the other process's Postbox did not open", file: file, line: line)
+            return
+        }
+        f(postbox)
+        self.waitForStorage(postbox.mediaBox)
+    }
+
+    /// One transaction of another process (`withAnotherProcessesPostbox`).
+    func anotherProcess(_ f: @escaping (Transaction) -> Void, file: StaticString = #filePath, line: UInt = #line) {
+        self.withAnotherProcessesPostbox(file: file, line: line) { postbox in
+            let _ = self.wait(postbox.transaction { transaction -> Bool in
+                f(transaction)
+                return true
+            }, file: file, line: line)
+        }
     }
 
     // MARK: - Waiting
@@ -356,7 +431,7 @@ final class StateSyncFixture {
     /// Clears every cloud hole of `peerId` (all tag spaces too): a fully loaded history.
     func removeAllHoles(peerId: PeerId) {
         self.transaction { transaction -> Void in
-            transaction.removeHole(peerId: peerId, threadId: nil, namespace: Namespaces.Message.Cloud, space: .everywhere, range: 1 ... (Int32.max - 1))
+            transaction.closeHistoryRange(peerId: peerId, threadId: nil, namespace: Namespaces.Message.Cloud, space: .everywhere, range: 1 ... (Int32.max - 1))
         }
     }
 
@@ -414,8 +489,43 @@ final class StateSyncFixture {
 
     // MARK: - The manager
 
-    /// Whether managers take the Lean sync core's path: on `TelegramCoreTestsLeanSyncCore` (`LEAN_SYNC_CORE=1`).
-    static let useLeanSyncCore: Bool = ProcessInfo.processInfo.environment["LEAN_SYNC_CORE"] == "1"
+    /// The path managers take: the target's (`LEAN_SYNC_CORE=1`: the core path; with `LEAN_SYNC_ONE_MACHINE=1`, on
+    /// `TelegramCoreTestsOneMachine`, the one machine's).
+    static let variant: LeanSyncCoreVariant = {
+        let environment = ProcessInfo.processInfo.environment
+        if environment["LEAN_SYNC_CORE"] != "1" {
+            return .old
+        }
+        return environment["LEAN_SYNC_ONE_MACHINE"] == "1" ? .oneMachine : .core
+    }()
+
+    /// The rules Postbox opens with: the app's default (`provedHistoryIndexDefaultRules`, the proved Lean index's) on
+    /// `TelegramCoreTests`, where `POSTBOX_INDEX_RULES` is unset; Postbox's Swift, the killswitch's, on
+    /// `TelegramCoreTestsSwiftIndex` (`swift`); Postbox's Swift checked against the Lean index's decisions on
+    /// `TelegramCoreTestsLeanSyncCore` and `TelegramCoreTestsOneMachine` (`checked`: a difference is an `assertionFailure`).
+    /// Any other value stops the run, so a misspelt target cannot run the default unnoticed.
+    static let indexRules: PostboxIndexRules = {
+        switch ProcessInfo.processInfo.environment["POSTBOX_INDEX_RULES"] {
+        case nil:
+            return provedHistoryIndexDefaultRules
+        case "swift":
+            return .swift
+        case "lean":
+            return .lean
+        case "checked":
+            return .checked
+        case let value?:
+            preconditionFailure("POSTBOX_INDEX_RULES=\(value): swift, lean or checked")
+        }
+    }()
+
+    /// Whether managers take a Lean sync core's path: on `TelegramCoreTestsLeanSyncCore` and `TelegramCoreTestsOneMachine`.
+    static let useLeanSyncCore: Bool = StateSyncFixture.variant != .old
+
+    /// The core a test that asks for the core path gets: the one machine on its target, `SyncCoreHost` elsewhere.
+    static var coreVariant: LeanSyncCoreVariant {
+        return StateSyncFixture.variant == .oneMachine ? .oneMachine : .core
+    }
 
     /// Builds the real manager with what `standaloneStateManager` passes to `AccountStateManager(...)` (Account.swift)
     /// but the given network and, unless asked, `ignoresShortSentMessages: false`, as the app's own account has it
@@ -423,10 +533,10 @@ final class StateSyncFixture {
     /// `shouldKeepOnlinePresence: true` makes `reset()` send `messages.receivedQueue` acks
     /// (the applied-qts pipeline in `AccountStateManager.Impl`); the default keeps the request log free of them.
     /// Does not call `reset()`: updates added before it are dropped (Q8), which a test checks. `useLeanSyncCore` picks
-    /// the path (default: the target's, `StateSyncFixture.useLeanSyncCore`); the truth server's flip between launches
-    /// passes it.
+    /// the path (default: the target's, `StateSyncFixture.useLeanSyncCore`; true is the target's core,
+    /// `StateSyncFixture.coreVariant`), `variant` names it outright; the truth server's flip between launches passes them.
     @discardableResult
-    func makeStateManager(network: Network, shouldKeepOnlinePresence: Signal<Bool, NoError> = .single(false), applicationInForeground: Signal<Bool, NoError>? = nil, ignoresShortSentMessages: Bool = false, useLeanSyncCore: Bool = StateSyncFixture.useLeanSyncCore) -> AccountStateManager {
+    func makeStateManager(network: Network, shouldKeepOnlinePresence: Signal<Bool, NoError> = .single(false), applicationInForeground: Signal<Bool, NoError>? = nil, ignoresShortSentMessages: Bool = false, useLeanSyncCore: Bool = StateSyncFixture.useLeanSyncCore, variant: LeanSyncCoreVariant? = nil) -> AccountStateManager {
         precondition(self.stateManager == nil)
         let stateManager = AccountStateManager(
             accountPeerId: StateSyncFixture.accountPeerId,
@@ -440,7 +550,7 @@ final class StateSyncFixture {
             auxiliaryMethods: StateSyncFixture.makeAuxiliaryMethods(),
             ignoresShortSentMessages: ignoresShortSentMessages,
             gapWaitTimeout: StateSyncFixture.gapWaitTimeout,
-            useLeanSyncCore: useLeanSyncCore
+            syncCoreVariant: variant ?? (useLeanSyncCore ? StateSyncFixture.coreVariant : .old)
         )
         self.stateManager = stateManager
         return stateManager
@@ -465,6 +575,29 @@ final class StateSyncFixture {
     }
 
     // MARK: - Teardown
+
+    /// Closes the Postbox and opens it again over the same database with `indexRules`, as a launch does (the next
+    /// launch's latch read; the app and the notification extension may open one database under different rules).
+    /// Returns whether the Postbox was released within 5 s; the account manager and the directory stay.
+    @discardableResult
+    func reopen(indexRules: PostboxIndexRules) throws -> Bool {
+        precondition(self.stateManager == nil, "a manager still runs over the Postbox")
+        if let postbox = self.postbox {
+            self.waitForStorage(postbox.mediaBox)
+        }
+        weak var weakPostbox: Postbox? = self.postbox
+        self.postbox = nil
+        let deadline = Date().addingTimeInterval(5.0)
+        while weakPostbox != nil && Date() < deadline {
+            Thread.sleep(forTimeInterval: 0.005)
+        }
+        let released = weakPostbox == nil
+        // PostboxImpl and its value box are released on Postbox.sharedQueue; this drains it.
+        Postbox.sharedQueue.sync {
+        }
+        self.postbox = try StateSyncFixture.openFixturePostbox(basePath: self.basePath, profile: self.profile, indexRules: indexRules)
+        return released
+    }
 
     /// Releases everything and removes the directory. Returns whether the Postbox was released
     /// within 5 s. False has three ordinary causes this cannot tell apart: the test still holds the

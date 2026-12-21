@@ -17,7 +17,7 @@ public func isMediaStreamable(message: EngineMessage, media: TelegramMediaFile) 
         return false
     }
     for attribute in media.attributes {
-        if case let .Video(_, _, flags, _, _, _) = attribute {
+        if case let .Video(_, _, flags, _, _, _, _) = attribute {
             if flags.contains(.supportsStreaming) || !media.alternativeRepresentations.isEmpty {
                 return true
             }
@@ -40,7 +40,7 @@ public func isMediaStreamable(media: TelegramMediaFile) -> Bool {
         return false
     }
     for attribute in media.attributes {
-        if case let .Video(_, _, flags, _, _, _) = attribute {
+        if case let .Video(_, _, flags, _, _, _, _) = attribute {
             if flags.contains(.supportsStreaming) {
                 return true
             }

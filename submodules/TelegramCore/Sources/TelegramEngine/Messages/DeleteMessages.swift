@@ -281,7 +281,29 @@ func _internal_deleteReaction(account: Account, messageId: MessageId, authorId: 
     }
 }
 
-func _internal_clearHistory(transaction: Transaction, mediaBox: MediaBox, peerId: PeerId, threadId: Int64?, namespaces: MessageIdNamespaces) {
+/// What a history clear claims (P3 of the C4a.2 plan; D18 of the proved-store design). `.toTop(top)`: the interactive
+/// clear of a whole chat up to its newest stored cloud message, whose history for this account `deleteHistory` empties up
+/// to the top (a law): the cloud history goes with every space's holes up to the top, and the anchor rises to it. `.none`:
+/// every other clear (a deleted chat, a left group, a migrated group's old history, a thread, a secret chat, scheduled
+/// messages), which claims nothing: Postbox holes where it deletes, in each namespace with a hole index.
+enum HistoryClearClaim {
+    case none
+    case toTop(MessageId.Id)
+}
+
+/// `namespaces` without `namespace`.
+private func excluding(_ namespaces: MessageIdNamespaces, _ namespace: MessageId.Namespace) -> MessageIdNamespaces {
+    switch namespaces {
+    case .all:
+        return .not(Set([namespace]))
+    case let .just(set):
+        return .just(set.subtracting([namespace]))
+    case let .not(set):
+        return .not(set.union([namespace]))
+    }
+}
+
+func _internal_clearHistory(transaction: Transaction, mediaBox: MediaBox, peerId: PeerId, threadId: Int64?, namespaces: MessageIdNamespaces, claim: HistoryClearClaim) {
     if peerId.namespace == Namespaces.Peer.SecretChat {
         var resourceIds: [MediaResourceId] = []
         transaction.withAllMessages(peerId: peerId, { message in
@@ -292,8 +314,19 @@ func _internal_clearHistory(transaction: Transaction, mediaBox: MediaBox, peerId
             let _ = mediaBox.removeCachedResources(Array(Set(resourceIds)), force: true).start()
         }
     }
-    transaction.clearHistory(peerId, threadId: threadId, minTimestamp: nil, maxTimestamp: nil, namespaces: namespaces, forEachMedia: { _ in
-    })
+    switch claim {
+    case .none:
+        transaction.clearHistory(peerId, threadId: threadId, minTimestamp: nil, maxTimestamp: nil, namespaces: namespaces, forEachMedia: { _ in
+        })
+    case let .toTop(top):
+        assert(threadId == nil && namespaces.contains(Namespaces.Message.Cloud))
+        transaction.clearHistory(peerId, threadId: nil, minTimestamp: nil, maxTimestamp: nil, namespaces: excluding(namespaces, Namespaces.Message.Cloud), forEachMedia: { _ in
+        })
+        transaction.clearHistoryToTop(peerId, namespace: Namespaces.Message.Cloud, top: top, forEachMedia: { _ in
+        })
+        // A channel's anchor is mirrored into its state, which older builds read.
+        syncChannelAnchorMirror(transaction: transaction, peerId: peerId)
+    }
 }
 
 func _internal_clearHistoryInRange(transaction: Transaction, mediaBox: MediaBox, peerId: PeerId, threadId: Int64?, minTimestamp: Int32, maxTimestamp: Int32, namespaces: MessageIdNamespaces) {

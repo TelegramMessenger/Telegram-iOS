@@ -13,11 +13,42 @@ _TINYLID_FLAGS = [
     "-Cpanic=abort",
 ]
 
+# Our patches to tinylid (`patches/`, see its README), applied in this order to a copy of the submodule's sources: the
+# submodule stays at its pin, and each patch can go upstream as it is (as third-party/tinyasr does).
+_PATCHES = [
+    "patches/0001-host-classifier.patch",
+]
+
+_TINYLID_SRCS = glob(["tinylid/src/**/*.rs"])
+
+# The patched crate's Rust sources, as the genrule writes them.
+_PATCHED_RS = ["patched/" + f[len("tinylid/"):] for f in _TINYLID_SRCS]
+
+# A copy of the submodule's sources and header under `patched/`, with the patches applied (`patch -F0`: a patch whose
+# context no longer matches fails the build instead of landing somewhere else).
+genrule(
+    name = "tinylid_patched",
+    srcs = _TINYLID_SRCS + ["tinylid/include/tinylid.h"] + _PATCHES,
+    outs = _PATCHED_RS + ["patched/include/tinylid.h"],
+    cmd_bash = "\n".join([
+        "set -e",
+        "OUT=$(RULEDIR)/patched",
+        "rm -rf \"$$OUT\" && mkdir -p \"$$OUT/src\" \"$$OUT/include\"",
+        "for f in $(SRCS); do",
+        "  case \"$$f\" in",
+        "    *.patch) ;;",
+        "    */tinylid/src/*) r=\"$${f#*/tinylid/src/}\"; mkdir -p \"$$OUT/src/$$(dirname \"$$r\")\"; cp \"$$f\" \"$$OUT/src/$$r\" ;;",
+        "    */tinylid/include/*) cp \"$$f\" \"$$OUT/include/\" ;;",
+        "  esac",
+        "done",
+    ] + ["patch -p1 -s -F0 -d \"$$OUT\" < $(location {})".format(p) for p in _PATCHES]),
+)
+
 rust_static_library(
     name = "tinylid_archive",
     crate_name = "tinylid",
-    crate_root = "tinylid/src/lib.rs",
-    srcs = glob(["tinylid/src/**/*.rs"]),
+    crate_root = "patched/src/lib.rs",
+    srcs = _PATCHED_RS,
     crate_features = [
         "std",
         "c-api",
@@ -31,7 +62,7 @@ objc_library(
     name = "TinyLID",
     module_name = "TinyLID",
     enable_modules = True,
-    hdrs = ["tinylid/include/tinylid.h"],
+    hdrs = ["patched/include/tinylid.h"],
     deps = [":tinylid_archive"],
     visibility = ["//visibility:public"],
 )

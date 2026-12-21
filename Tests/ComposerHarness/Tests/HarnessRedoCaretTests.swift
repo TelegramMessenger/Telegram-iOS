@@ -16,7 +16,7 @@ import ChatInputTextNode
 /// the undo moment. Without any caret move (type, undo, redo) the engine is correct (45), and so is an
 /// undo/redo of a mid-text insertion made with no move between the edit and the undo.
 ///
-/// **How it was seen.** K1, 2026-09-23, fifth roam, regression sweep of the undo-caret fix: three
+/// **How it was seen.** Simulator A, 2026-09-23, fifth roam, regression sweep of the undo-caret fix: three
 /// times on the engine, sending `insertText:` / `setSelectedTextRange:` / `undoManager undo|redo` to
 /// the engine text view through lldb — the calls the keyboard, a tap and shake/⌘Z make. Legacy
 /// control, identical steps: 45..<45.

@@ -1,5 +1,5 @@
 # Original issue:
-# * https://gitlab.kitware.com/cmake/cmake/-/issues/23021#note_1098733
+# * CMake issue #23021
 #
 # For reference:
 # * https://gcc.gnu.org/wiki/Atomic/GCCMM

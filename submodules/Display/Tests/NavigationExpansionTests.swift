@@ -947,6 +947,9 @@ final class NavigationExpansionTests: XCTestCase {
         container.update(layout: makeExpansionLayout(), canBeClosed: false, controllers: [bottom], transition: .immediate)
         container.update(layout: makeExpansionLayout(), canBeClosed: false, controllers: [bottom, top], transition: .animated(duration: 0.5, curve: .spring))
         XCTAssertEqual(bottomBar.contentView.superview?.bounds.width, 390.0, "the lower bar is not cut by the still upper screen")
+        // The screens are no cards (the layout's corners are rounded): no cut-out, no rounded clip.
+        XCTAssertNil(bottomBar.contentView.superview?.layer.mask)
+        XCTAssertEqual(topBar.contentView.superview?.layer.cornerRadius ?? -1.0, 0.0)
         XCTAssertEqual(barRenderer?.exclusions?.titlePill, true)
         XCTAssertTrue(barRenderer?.exclusions?.nodes.first === node)
         // The bars take the chat's capsules at once and hold them as they are (they no longer draw them themselves);

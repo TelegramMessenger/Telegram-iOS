@@ -558,7 +558,7 @@ final class EmojiStatusPreviewScreenComponent: Component {
         private weak var state: EmptyComponentState?
         
         override init(frame: CGRect) {
-            self.backgroundView = BlurredBackgroundView(color: .clear, enableBlur: true)
+            self.backgroundView = BlurredBackgroundView(color: .clear, enableBlur: true, opaqueWithReducedTransparency: false)
             self.itemView = ComponentView<Empty>()
             self.actionsView = ComponentView<Empty>()
             self.timeSelectionView = ComponentView<Empty>()

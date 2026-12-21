@@ -53,6 +53,11 @@ open class OverlayMediaItemNode: ASDisplayNode {
     open func dismiss() {
     }
     
+    /// Pauses what this node plays, keeping it on screen (the SIM-binding block stops playback as it covers the app).
+    /// Nothing by default: a round video's playback is the shared media manager's.
+    open func pausePlayback() {
+    }
+    
     open func updateMinimizedEdge(_ edge: OverlayMediaItemMinimizationEdge?, adjusting: Bool) {
     }
     

@@ -108,22 +108,70 @@ final class MessageHistoryThreadHoleIndexTable: Table {
         return key.successor
     }
     
+    /// The hole tags of the thread's chat in `namespace`: each is a space of the thread too (a forum topic's media tab, its
+    /// pinned bar), seeded lazily and then holed as the main history's tags are (D18 of the proved-store design).
+    private func holeTags(peerId: PeerId, namespace: MessageId.Namespace) -> Set<MessageTags> {
+        return self.seedConfiguration.messageHoles[peerId.namespace]?[namespace] ?? []
+    }
+
+    private func threadHoleTags(peerId: PeerId, threadId: Int64) -> MessageTags {
+        var result: MessageTags = []
+        for namespace in self.seedConfiguration.messageThreadHoles(peerId.namespace, threadId) ?? [] {
+            for tag in self.holeTags(peerId: peerId, namespace: namespace) {
+                result.insert(tag)
+            }
+        }
+        return result
+    }
+
+    /// The hole tags of `namespace` whose thread spaces are seeded.
+    private func seededTags(peerId: PeerId, threadId: Int64, namespace: MessageId.Namespace) -> [MessageTags] {
+        let seeded = self.metadataTable.threadTagHoleIndexSeededTags(peerId: peerId, threadId: threadId)
+        if seeded.isEmpty {
+            return []
+        }
+        return self.holeTags(peerId: peerId, namespace: namespace).filter { seeded.contains($0) }
+    }
+
+    /// A thread's first touch seeds its own space with one hole over every id. Its tag spaces stay unseeded: each is
+    /// seeded by its own first read or by a write that names it (`ensureSeeded`), and is one hole over every id until
+    /// then (lazy seeding: a forum's topics never opened on a tab carry no rows for it, and no fan-out writes them).
     private func ensureInitialized(peerId: PeerId, threadId: Int64) {
         if !self.metadataTable.isThreadHoleIndexInitialized(peerId: peerId, threadId: threadId) {
             postboxLog("MessageHistoryThreadHoleIndexTable: Initializing \(peerId) \(threadId)")
             self.metadataTable.setIsThreadHoleIndexInitialized(peerId: peerId, threadId: threadId)
-            
+
             if let messageNamespaces = self.seedConfiguration.messageThreadHoles(peerId.namespace, threadId) {
                 for namespace in messageNamespaces {
                     var operations: [MessageHistoryIndexHoleOperationKey: [MessageHistoryIndexHoleOperation]] = [:]
-                    self.add(peerId: peerId, threadId: threadId, namespace: namespace, space: .everywhere, range: 1 ... (Int32.max - 1), operations: &operations)
+                    self.addInternal(peerId: peerId, threadId: threadId, namespace: namespace, space: .everywhere, range: 1 ... (Int32.max - 1), operations: &operations)
                 }
             }
         }
     }
+
+    /// The thread initialized and, for a tag space, the space seeded: one hole over every id in each of the thread's hole
+    /// namespaces that has the tag, once (the mask records it; a database from before D18 has none, so its tag spaces
+    /// seed at their first read as a new one's do). A read seeds (a view, `getHoles`, a fill's floor), and so does a
+    /// write naming the space (a fill's close, a hole added there): what names it read it.
+    private func ensureSeeded(peerId: PeerId, threadId: Int64, space: MessageHistoryHoleSpace) {
+        self.ensureInitialized(peerId: peerId, threadId: threadId)
+        guard case let .tag(tag) = space else {
+            return
+        }
+        let seeded = self.metadataTable.threadTagHoleIndexSeededTags(peerId: peerId, threadId: threadId)
+        if seeded.contains(tag) || !self.threadHoleTags(peerId: peerId, threadId: threadId).contains(tag) {
+            return
+        }
+        self.metadataTable.setThreadTagHoleIndexSeededTags(peerId: peerId, threadId: threadId, tags: seeded.union(tag))
+        for namespace in self.seedConfiguration.messageThreadHoles(peerId.namespace, threadId) ?? [] where self.holeTags(peerId: peerId, namespace: namespace).contains(tag) {
+            var operations: [MessageHistoryIndexHoleOperationKey: [MessageHistoryIndexHoleOperation]] = [:]
+            self.addInternal(peerId: peerId, threadId: threadId, namespace: namespace, space: .tag(tag), range: 1 ... (Int32.max - 1), operations: &operations)
+        }
+    }
     
     func existingNamespaces(peerId: PeerId, threadId: Int64, holeSpace: MessageHistoryHoleSpace) -> Set<MessageId.Namespace> {
-        self.ensureInitialized(peerId: peerId, threadId: threadId)
+        self.ensureSeeded(peerId: peerId, threadId: threadId, space: holeSpace)
         
         var result = Set<MessageId.Namespace>()
         var currentLowerBound = self.lowerBound(peerId: peerId, threadId: threadId)
@@ -192,7 +240,7 @@ final class MessageHistoryThreadHoleIndexTable: Table {
     }
     
     func latest(peerId: PeerId, threadId: Int64, namespace: MessageId.Namespace, space: MessageHistoryHoleSpace) -> ClosedRange<MessageId.Id>? {
-        self.ensureInitialized(peerId: peerId, threadId: threadId)
+        self.ensureSeeded(peerId: peerId, threadId: threadId, space: space)
         
         var result: ClosedRange<MessageId.Id>?
         self.valueBox.range(self.table, start: self.upperBound(peerId: peerId, threadId: threadId, namespace: namespace, space: space), end: self.lowerBound(peerId: peerId, threadId: threadId, namespace: namespace, space: space), values: { key, value in
@@ -212,7 +260,7 @@ final class MessageHistoryThreadHoleIndexTable: Table {
     }
     
     func closest(peerId: PeerId, threadId: Int64, namespace: MessageId.Namespace, space: MessageHistoryHoleSpace, range: ClosedRange<MessageId.Id>) -> IndexSet {
-        self.ensureInitialized(peerId: peerId, threadId: threadId)
+        self.ensureSeeded(peerId: peerId, threadId: threadId, space: space)
         
         var result = IndexSet()
         
@@ -266,21 +314,30 @@ final class MessageHistoryThreadHoleIndexTable: Table {
         return result
     }
     
-    func add(peerId: PeerId, threadId: Int64, namespace: MessageId.Namespace, space: MessageHistoryHoleSpace, range: ClosedRange<MessageId.Id>, operations: inout [MessageHistoryIndexHoleOperationKey: [MessageHistoryIndexHoleOperation]]) {
-        self.ensureInitialized(peerId: peerId, threadId: threadId)
+    /// `range` added in `space`, a thread's tag space seeded first (what names it read it). A hole of the thread's own space
+    /// reaches each of its seeded tag spaces, as `remove` does and as the main table's `.everywhere` does, but where the
+    /// caller holes only the thread's own space (`includeTags: false`: R2's hole below a message, which holes the message's
+    /// own tags itself; a fill's hole below its page).
+    func add(peerId: PeerId, threadId: Int64, namespace: MessageId.Namespace, space: MessageHistoryHoleSpace, range: ClosedRange<MessageId.Id>, includeTags: Bool = true, operations: inout [MessageHistoryIndexHoleOperationKey: [MessageHistoryIndexHoleOperation]]) {
+        self.ensureSeeded(peerId: peerId, threadId: threadId, space: space)
         
         self.addInternal(peerId: peerId, threadId: threadId, namespace: namespace, space: space, range: range, operations: &operations)
         
-        /*switch space {
-            case .everywhere:
-                if let namespaceHoleTags = self.seedConfiguration.messageHoles[peerId.namespace]?[namespace] {
-                    for tag in namespaceHoleTags {
-                        self.addInternal(peerId: peerId, threadId: threadId, namespace: namespace, space: .tag(tag), range: range, operations: &operations)
-                    }
-                }
-            case .tag:
-                break
-        }*/
+        if includeTags, case .everywhere = space {
+            for tag in self.seededTags(peerId: peerId, threadId: threadId, namespace: namespace) {
+                self.addInternal(peerId: peerId, threadId: threadId, namespace: namespace, space: .tag(tag), range: range, operations: &operations)
+            }
+        }
+    }
+
+    /// `range` added in the thread's space of `tag` if it is seeded: a fan-out (R2's holes of a message's tags, a gap in
+    /// every space) reaches no unseeded tag space, which is one hole over every id already.
+    func addIfSeeded(peerId: PeerId, threadId: Int64, namespace: MessageId.Namespace, tag: MessageTags, range: ClosedRange<MessageId.Id>, operations: inout [MessageHistoryIndexHoleOperationKey: [MessageHistoryIndexHoleOperation]]) {
+        self.ensureInitialized(peerId: peerId, threadId: threadId)
+        guard self.metadataTable.threadTagHoleIndexSeededTags(peerId: peerId, threadId: threadId).contains(tag) else {
+            return
+        }
+        self.addInternal(peerId: peerId, threadId: threadId, namespace: namespace, space: .tag(tag), range: range, operations: &operations)
     }
     
     private func addInternal(peerId: PeerId, threadId: Int64, namespace: MessageId.Namespace, space: MessageHistoryHoleSpace, range: ClosedRange<MessageId.Id>, operations: inout [MessageHistoryIndexHoleOperationKey: [MessageHistoryIndexHoleOperation]]) {
@@ -374,15 +431,17 @@ final class MessageHistoryThreadHoleIndexTable: Table {
         return result
     }
 
-    func remove(peerId: PeerId, threadId: Int64, namespace: MessageId.Namespace, space: MessageHistoryHoleSpace, range: ClosedRange<MessageId.Id>, operations: inout [MessageHistoryIndexHoleOperationKey: [MessageHistoryIndexHoleOperation]]) {
-        self.ensureInitialized(peerId: peerId, threadId: threadId)
+    /// `range` taken out of `space`, a thread's tag space seeded first (a fill's close: the fill read it). A removal from the
+    /// thread's own space reaches its seeded tag spaces only: an unseeded one keeps its one hole (claims less).
+    func remove(peerId: PeerId, threadId: Int64, namespace: MessageId.Namespace, space: MessageHistoryHoleSpace, range: ClosedRange<MessageId.Id>, includeTags: Bool = true, operations: inout [MessageHistoryIndexHoleOperationKey: [MessageHistoryIndexHoleOperation]]) {
+        self.ensureSeeded(peerId: peerId, threadId: threadId, space: space)
         
         self.removeInternal(peerId: peerId, threadId: threadId, namespace: namespace, space: space, range: range, operations: &operations)
         
         switch space {
             case .everywhere:
-                if let namespaceHoleTags = self.seedConfiguration.messageHoles[peerId.namespace]?[namespace] {
-                    for tag in namespaceHoleTags {
+                if includeTags {
+                    for tag in self.seededTags(peerId: peerId, threadId: threadId, namespace: namespace) {
                         self.removeInternal(peerId: peerId, threadId: threadId, namespace: namespace, space: .tag(tag), range: range, operations: &operations)
                     }
                 }

@@ -777,7 +777,7 @@ chat reads `abs(offset) <= 0.9` as "pinned to the newest message"
   host that lays the chat out on every frame of a flight made the two alternate. A profile's Saved or
   Polls tab is laid out on every step of the page's scroll, and a flick from the page into the chat is one
   flight whose chat half waits at the chat's top until the page reaches the pin: the go-down button
-  flickered before the pin and went and came back at it (2026-11-18, logged on K2: settled 48pt and
+  flickered before the pin and went and came back at it (2026-11-18, logged on Simulator B: settled 48pt and
   presented 0 every frame). `CoreListChatHistoryFlightOffsetTests`. The profile also stopped passing the
   chat an unchanged layout (`PeerInfoChatLayoutGate`).
 - **A third emission point: when the last animated pass in flight lands, `.presented`.** The chat
@@ -848,7 +848,7 @@ value is still negative `maybeUpdateOverscrollAction` keeps the control alive ov
 that is really zero. `ListViewImpl` needs no equivalent — `scroller.contentInset` re-reports through
 `scrollViewDidScroll` every frame of the ramp on its own.
 
-Measured on the K2 simulator, which is how this was finally pinned down rather than reasoned out. The
+Measured on the Simulator B, which is how this was finally pinned down rather than reasoned out. The
 last two emissions of a repro, and then silence:
 
 ```

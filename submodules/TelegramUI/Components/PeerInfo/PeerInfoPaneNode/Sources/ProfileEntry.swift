@@ -114,7 +114,7 @@ public func profileInitialPaneKey(entry: ProfileEntry, availablePanes: [PeerInfo
 
 /// Whether the chat's expansion lands on (or leaves from) the page. Opening keeps today's limit
 /// (`peerInfoExpansionAllowed`'s 8 pt), so an open that pinned its tabs first is a plain push; closing is allowed from any
-/// scroll position (slice 1a, recorded on K2). Never while the in-profile search is open: it owns the screen, as today.
+/// scroll position (slice 1a, recorded on Simulator B). Never while the in-profile search is open: it owns the screen, as today.
 public func profileExpansionAllowed(isOpenedFromChat: Bool, isPush: Bool, scrollOffset: CGFloat, isSearching: Bool) -> Bool {
     guard isOpenedFromChat, !isSearching else {
         return false

@@ -32,6 +32,9 @@ import WalletPeerSelectionScreen
 import WalletAuthorizationUI
 import PasscodeCore
 import GiftViewScreen
+import WalletUsernameCollectibleComponent
+import Markdown
+import WalletUsernameAddressScreen
 
 private func walletCollectibleRarityText(_ rarity: StarGift.UniqueGift.Attribute.Rarity?, strings: PresentationStrings) -> String {
     guard let rarity else {
@@ -557,6 +560,8 @@ private final class WalletCollectibleContentComponent: Component {
     let openTransfer: () -> Void
     let animateOut: ActionSlot<Action<Void>>
     let screenSize: CGSize
+    /// Someone's username opened from a profile: no wallet actions.
+    let isViewer: Bool
 
     init(
         context: AccountContext,
@@ -565,9 +570,11 @@ private final class WalletCollectibleContentComponent: Component {
         openExternalUrl: @escaping (String, PresentationTheme) -> Void,
         openTransfer: @escaping () -> Void,
         animateOut: ActionSlot<Action<Void>>,
-        screenSize: CGSize
+        screenSize: CGSize,
+        isViewer: Bool
     ) {
         self.context = context
+        self.isViewer = isViewer
         self.collectible = collectible
         self.stickerHost = stickerHost
         self.openExternalUrl = openExternalUrl
@@ -577,7 +584,7 @@ private final class WalletCollectibleContentComponent: Component {
     }
 
     static func ==(lhs: WalletCollectibleContentComponent, rhs: WalletCollectibleContentComponent) -> Bool {
-        return lhs.context === rhs.context && lhs.collectible == rhs.collectible && lhs.screenSize == rhs.screenSize
+        return lhs.context === rhs.context && lhs.collectible == rhs.collectible && lhs.screenSize == rhs.screenSize && lhs.isViewer == rhs.isViewer
     }
 
     final class View: UIView, UIGestureRecognizerDelegate {
@@ -622,6 +629,19 @@ private final class WalletCollectibleContentComponent: Component {
         private weak var tearOffHost: WalletCollectibleStickerHost?
         private var tearOffSheetGone = false
         private var tearOffFinished = false
+
+        private let usernameBackground = WalletUsernameBackgroundView()
+        private let usernameSparkles = WalletUsernameSparklesView()
+        private let usernameTitle = ComponentView<Empty>()
+        private let usernameSubtitle = ComponentView<Empty>()
+        private let usernameUseForButton = ComponentView<Empty>()
+        private let usernameFooter = ComponentView<Empty>()
+        private let usernameInfoDisposable = MetaDisposable()
+        private let usernameTargetDisposable = MetaDisposable()
+        private var usernameBackdropDisposable: Disposable?
+        private var usernameDisplaysPlaceholder: Bool?
+        private var usernameInfo: TelegramCollectibleItemInfo?
+        private var usernameTarget: WalletUsernameAddressTarget?
 
         override init(frame: CGRect) {
             super.init(frame: frame)
@@ -731,11 +751,95 @@ private final class WalletCollectibleContentComponent: Component {
             self.styleRestrictionDisposable.dispose()
             self.giftVariantsDisposable.dispose()
             self.peerDisposable.dispose()
+            self.usernameInfoDisposable.dispose()
+            self.usernameTargetDisposable.dispose()
+            self.usernameBackdropDisposable?.dispose()
+        }
+
+        /// "use for...": picks what the username is the address of.
+        private func openUsernameAddress() {
+            guard let component = self.component, component.collectible.kind == .username, let controller = self.environment?.controller() else {
+                return
+            }
+            openWalletUsernameAddressScreen(context: component.context, username: walletCollectibleUsername(name: component.collectible.name), from: controller)
+        }
+
+        private func copyUsernameLink() {
+            guard let component = self.component, let controller = self.environment?.controller() else {
+                return
+            }
+            UIPasteboard.general.string = "https://t.me/\(walletCollectibleUsername(name: component.collectible.name))"
+            let presentationData = component.context.sharedContext.currentPresentationData.with { $0 }
+            controller.present(UndoOverlayController(presentationData: presentationData, content: .linkCopied(title: nil, text: presentationData.strings.Conversation_LinkCopied), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .current)
+        }
+
+        private func usernameTableItems(component: WalletCollectibleContentComponent, theme: PresentationTheme, strings: PresentationStrings, dateTimeFormat: PresentationDateTimeFormat) -> [TableComponent.Item] {
+            var items = self.giftTableItems(component: component, theme: theme, strings: strings, dateTimeFormat: dateTimeFormat, displaysOwner: true).filter { $0.id == AnyHashable("owner") }
+            if component.isViewer && (self.usernameInfo?.ownerAddress ?? "").isEmpty {
+                items.removeAll()
+            }
+            if let info = self.usernameInfo {
+                items.append(TableComponent.Item(
+                    id: "purchased",
+                    title: strings.Wallet_Username_Purchased,
+                    component: AnyComponent(MultilineTextComponent(
+                        text: .plain(NSAttributedString(string: stringForMediumDate(timestamp: info.purchaseDate, strings: strings, dateTimeFormat: dateTimeFormat, withTime: false), font: Font.regular(15.0), textColor: theme.list.itemPrimaryTextColor)),
+                        maximumNumberOfLines: 1
+                    ))
+                ))
+                let cryptoText = formatTonAmountText(info.cryptoCurrencyAmount, dateTimeFormat: dateTimeFormat)
+                let currencyText = formatTonUsdValue(info.currencyAmount, divide: false, rate: 0.01, dateTimeFormat: dateTimeFormat)
+                items.append(TableComponent.Item(
+                    id: "boughtFor",
+                    title: strings.Wallet_Username_BoughtFor,
+                    component: AnyComponent(MultilineTextComponent(
+                        text: .plain(NSAttributedString(string: strings.Wallet_Username_BoughtForValue(cryptoText, currencyText).string, font: Font.regular(15.0), textColor: theme.list.itemPrimaryTextColor)),
+                        maximumNumberOfLines: 1
+                    ))
+                ))
+            }
+            return items
         }
 
         private func configure(component: WalletCollectibleContentComponent) {
             self.configuredAddress = component.collectible.address
             self.uniqueGift = nil
+            self.usernameInfo = nil
+            self.usernameTarget = nil
+            self.usernameInfoDisposable.set(nil)
+            self.usernameTargetDisposable.set(nil)
+            if component.collectible.kind == .username {
+                let username = walletCollectibleUsername(name: component.collectible.name)
+                WalletUsernameBackdrops.shared.load(context: component.context, usernames: [username])
+                if self.usernameBackdropDisposable == nil {
+                    self.usernameBackdropDisposable = (WalletUsernameBackdrops.shared.updated
+                    |> deliverOnMainQueue).start(next: { [weak self] _ in
+                        self?.componentState?.updated(transition: .immediate)
+                    })
+                }
+                // The info known already (this session, or the cache) lays out with the sheet; a fresh copy is
+                // fetched each time it opens.
+                let configuredAt = CACurrentMediaTime()
+                self.usernameInfo = WalletUsernameBackdrops.shared.info(username: username)
+                WalletUsernameBackdrops.shared.reload(context: component.context, username: username)
+                self.usernameInfoDisposable.set((WalletUsernameBackdrops.shared.infoSignal(username: username)
+                |> deliverOnMainQueue).start(next: { [weak self] info in
+                    guard let self, self.configuredAddress == component.collectible.address, self.usernameInfo != info else {
+                        return
+                    }
+                    self.usernameInfo = info
+                    self.componentState?.updated(transition: CACurrentMediaTime() - configuredAt < 0.3 ? .immediate : .easeInOut(duration: 0.25))
+                }))
+                self.usernameTargetDisposable.set((walletUsernameAddressTarget(context: component.context, username: username)
+                |> deliverOnMainQueue).start(next: { [weak self] target in
+                    guard let self, self.configuredAddress == component.collectible.address, self.usernameTarget != target else {
+                        return
+                    }
+                    self.usernameTarget = target
+                    // Resolved while the sheet opens (from what is known): no animation.
+                    self.componentState?.updated(transition: CACurrentMediaTime() - configuredAt < 0.3 ? .immediate : .easeInOut(duration: 0.25))
+                }))
+            }
             self.displayedOverride = nil
             self.currentPeer = nil
             self.giftDisposable.set(nil)
@@ -788,6 +892,34 @@ private final class WalletCollectibleContentComponent: Component {
                 }
                 (self.environment?.controller() as? WalletCollectibleScreen)?.giftUpdated?(listedGift)
                 self.close()
+            })
+        }
+
+        /// The gift Craft opens the craft screen with: the user's own gift, not on sale (a listed lot sits in its sale
+        /// contract). The craft screen moves it to the profile before crafting it.
+        private func craftableGift() -> StarGift.UniqueGift? {
+            guard let component = self.component, component.collectible.kind == .gift, !component.isViewer, self.listedGift() == nil else {
+                return nil
+            }
+            let nftGift = component.collectible.nft?.gift
+            guard let gift = self.uniqueGift ?? nftGift else {
+                return nil
+            }
+            // `payments.getUniqueStarGift` leaves the craft chance out for a wallet's gift, while the wallet's NFT list
+            // carries it: keep the chance from whichever of the two has it.
+            if gift.craftChancePermille == nil, let craftChancePermille = nftGift?.craftChancePermille {
+                return gift.withCraftChancePermille(craftChancePermille)
+            }
+            return gift
+        }
+        
+        private func craftGift() {
+            guard let component = self.component, let controller = self.environment?.controller() as? WalletCollectibleScreen, let gift = self.craftableGift() else {
+                return
+            }
+            controller.dismissAllTooltips()
+            openWalletGiftCraft(context: component.context, gift: gift, controller: controller, dismissSource: { [weak self] in
+                self?.close()
             })
         }
 
@@ -1101,6 +1233,53 @@ private final class WalletCollectibleContentComponent: Component {
                     }
                 )))
             }
+            if component.collectible.kind == .username {
+                let link = "https://t.me/\(walletCollectibleUsername(name: component.collectible.name))"
+                if !component.isViewer {
+                    items.append(.action(ContextMenuActionItem(
+                        text: environment.strings.Wallet_Username_UseAsAddress,
+                        icon: { theme in
+                            return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Mention"), color: theme.contextMenu.primaryColor)
+                        },
+                        action: { [weak self] _, dismiss in
+                            dismiss(.default)
+                            self?.openUsernameAddress()
+                        }
+                    )))
+                } else if let url = self.usernameInfo?.url, !url.isEmpty {
+                    // Someone else's username, opened from a profile: its Fragment page instead.
+                    items.append(.action(ContextMenuActionItem(
+                        text: environment.strings.CollectibleItemInfo_ButtonOpenInfo,
+                        icon: { theme in
+                            return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Info"), color: theme.contextMenu.primaryColor)
+                        },
+                        action: { _, dismiss in
+                            dismiss(.default)
+                            component.openExternalUrl(url, environment.theme)
+                        }
+                    )))
+                }
+                items.append(.action(ContextMenuActionItem(
+                    text: environment.strings.Gift_View_Context_CopyLink,
+                    icon: { theme in
+                        return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Link"), color: theme.contextMenu.primaryColor)
+                    },
+                    action: { [weak self] _, dismiss in
+                        dismiss(.default)
+                        self?.copyUsernameLink()
+                    }
+                )))
+                items.append(.action(ContextMenuActionItem(
+                    text: environment.strings.Gift_View_Context_Share,
+                    icon: { theme in
+                        return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Forward"), color: theme.contextMenu.primaryColor)
+                    },
+                    action: { [weak self] _, dismiss in
+                        dismiss(.default)
+                        self?.shareGift(link: link)
+                    }
+                )))
+            }
             if component.collectible.kind == .gift, let uniqueGift = self.uniqueGift {
                 let displayed = uniqueGift.hostPeerId != nil
                 items.append(.action(ContextMenuActionItem(
@@ -1111,6 +1290,18 @@ private final class WalletCollectibleContentComponent: Component {
                     action: { [weak self] _, dismiss in
                         dismiss(.default)
                         self?.updateDisplayedOnProfile(gift: uniqueGift, displayed: !displayed)
+                    }
+                )))
+            }
+            if self.craftableGift() != nil {
+                items.append(.action(ContextMenuActionItem(
+                    text: environment.strings.Gift_View_Context_Craft,
+                    icon: { theme in
+                        return generateTintedImage(image: UIImage(bundleImageName: "Premium/Craft/Craft"), color: theme.contextMenu.primaryColor)
+                    },
+                    action: { [weak self] _, dismiss in
+                        dismiss(.default)
+                        self?.craftGift()
                     }
                 )))
             }
@@ -1139,7 +1330,9 @@ private final class WalletCollectibleContentComponent: Component {
                     }
                 )))
             }
-            items.append(.action(item))
+            if !component.isViewer {
+                items.append(.action(item))
+            }
             let stickerItems = self.stickerContextItems()
             if !stickerItems.isEmpty {
                 items = stickerItems + [.separator] + items
@@ -1292,10 +1485,15 @@ private final class WalletCollectibleContentComponent: Component {
             displaysOwner: Bool
         ) -> [TableComponent.Item] {
             let ownerFont = Font.monospace(15.0)
-            let ownerAddress = component.context.walletContext?.stateValue.walletAddress ?? ""
+            let ownerAddress = component.isViewer ? (self.usernameInfo?.ownerAddress ?? "") : (component.context.walletContext?.stateValue.walletAddress ?? "")
             let ownerText = NSMutableAttributedString()
             var ownerIndex = ownerAddress.startIndex
             var ownerGroupIndex = 0
+            // `owner_address` may be one of the owner's domains (`.ton`, `.t.me`): shown as it is.
+            if ownerAddress.contains(".") {
+                ownerText.append(NSAttributedString(string: ownerAddress, font: Font.regular(15.0), textColor: theme.list.itemPrimaryTextColor))
+                ownerIndex = ownerAddress.endIndex
+            }
             while ownerIndex < ownerAddress.endIndex {
                 let row = ownerGroupIndex / 4
                 let column = ownerGroupIndex % 4
@@ -1421,6 +1619,18 @@ private final class WalletCollectibleContentComponent: Component {
             let theme = environment.theme
             let headerGift: StarGift.UniqueGift? = component.collectible.kind == .gift ? (component.collectible.nft?.gift ?? self.uniqueGift) : nil
             self.displaysGiftHeader = headerGift != nil
+            let headerUsername: String? = component.collectible.kind == .username ? walletCollectibleUsername(name: component.collectible.name) : nil
+            let usernameBackdrop = headerUsername.map { WalletUsernameBackdrops.shared.backdrop(username: $0, theme: theme) }
+            if let usernameBackdrop {
+                if self.usernameDisplaysPlaceholder == true && !usernameBackdrop.isPlaceholder {
+                    walletUsernameCrossfade([self.usernameBackground, self.usernameTitle.view, self.usernameSubtitle.view])
+                    self.usernameSparkles.alpha = 0.0
+                    UIView.animate(withDuration: 0.25, animations: {
+                        self.usernameSparkles.alpha = 1.0
+                    })
+                }
+                self.usernameDisplaysPlaceholder = usernameBackdrop.isPlaceholder
+            }
             let giftHeaderButtonHeight: CGFloat = 58.0
             let giftHeaderButtonsBottomInset: CGFloat = 16.0
             let giftHeaderHeight: CGFloat = 220.0 + giftHeaderButtonHeight + giftHeaderButtonsBottomInset
@@ -1463,6 +1673,32 @@ private final class WalletCollectibleContentComponent: Component {
                 self.composition.view?.alpha = 0.0
                 self.tearOffAnchor.removeFromSuperview()
             }
+            if let usernameBackdrop {
+                controlsBackground = .color(usernameBackdrop.controlColor)
+                headerButtonColor = usernameBackdrop.controlColor
+            }
+            var rightControlItems: [GlassControlGroupComponent.Item] = []
+            if self.craftableGift() != nil {
+                rightControlItems.append(GlassControlGroupComponent.Item(
+                    id: AnyHashable("craft"),
+                    content: .icon("Premium/Craft"),
+                    action: { [weak self] in
+                        self?.craftGift()
+                    }
+                ))
+            }
+            rightControlItems.append(GlassControlGroupComponent.Item(
+                id: AnyHashable("more"),
+                content: .animation("anim_morewide"),
+                action: { [weak self] in
+                    guard let self,
+                          let controlsView = self.controlButtons.view as? GlassControlPanelComponent.View,
+                          let rightItemView = controlsView.rightItemView, rightItemView.itemView(id: AnyHashable("more")) != nil else {
+                        return
+                    }
+                    self.openMenu(sourceView: rightItemView.menuSourceView)
+                }
+            ))
             let controlsComponent = AnyComponent(GlassControlPanelComponent(
                 theme: theme,
                 leftItem: GlassControlPanelComponent.Item(
@@ -1477,22 +1713,11 @@ private final class WalletCollectibleContentComponent: Component {
                 ),
                 centralItem: nil,
                 rightItem: GlassControlPanelComponent.Item(
-                    items: [GlassControlGroupComponent.Item(
-                        id: AnyHashable("more"),
-                        content: .animation("anim_morewide"),
-                        action: { [weak self] in
-                            guard let self,
-                                  let controlsView = self.controlButtons.view as? GlassControlPanelComponent.View,
-                                  let rightItemView = controlsView.rightItemView, rightItemView.itemView(id: AnyHashable("more")) != nil else {
-                                return
-                            }
-                            self.openMenu(sourceView: rightItemView.menuSourceView)
-                        }
-                    )],
+                    items: rightControlItems,
                     background: controlsBackground
                 ),
                 centerAlignmentIfPossible: true,
-                isDark: headerGift != nil ? true : theme.overallDarkAppearance
+                isDark: headerGift != nil || headerUsername != nil ? true : theme.overallDarkAppearance
             ))
             let controlsSize = self.controlButtons.update(
                 transition: transition,
@@ -1508,7 +1733,16 @@ private final class WalletCollectibleContentComponent: Component {
             }
 
             var contentHeight: CGFloat = 44.0
-            let sideInset: CGFloat = headerGift != nil ? 16.0 : 20.0
+            let sideInset: CGFloat = headerGift != nil || headerUsername != nil ? 16.0 : 20.0
+            if headerUsername == nil {
+                self.usernameBackground.isHidden = true
+                self.usernameSparkles.isHidden = true
+                self.usernameSparkles.setAnimating(false)
+                self.usernameTitle.view?.isHidden = true
+                self.usernameSubtitle.view?.isHidden = true
+                self.usernameUseForButton.view?.isHidden = true
+                self.usernameFooter.view?.isHidden = true
+            }
             if let headerGift {
                 if let headerView = self.header.view {
                     headerView.isHidden = true
@@ -1606,6 +1840,120 @@ private final class WalletCollectibleContentComponent: Component {
                     }
                 }
                 contentHeight = giftHeaderHeight - 4.0
+            } else if let headerUsername, let usernameBackdrop {
+                self.header.view?.isHidden = true
+                self.descriptionText.view?.alpha = 0.0
+                self.transferButton.view?.isHidden = true
+                self.wearButton.view?.isHidden = true
+                self.sellButton.view?.isHidden = true
+                self.giftTitle.view?.isHidden = true
+                self.giftSubtitle.view?.isHidden = true
+                self.giftAddToCardButton.view?.isHidden = true
+
+                let text = "@" + headerUsername
+                let titleFontSize = walletUsernameFittingFontSize(text: text, maximumSize: 56.0, minimumSize: 20.0, width: availableSize.width - 84.0)
+                let titleSize = self.usernameTitle.update(
+                    transition: .immediate,
+                    component: AnyComponent(MultilineTextComponent(
+                        text: .plain(NSAttributedString(string: text, font: walletUsernameFont(size: titleFontSize), textColor: usernameBackdrop.titleColor)),
+                        horizontalAlignment: .center,
+                        maximumNumberOfLines: 1
+                    )),
+                    environment: {},
+                    containerSize: CGSize(width: availableSize.width - 60.0, height: 100.0)
+                )
+                let titleFrame = CGRect(origin: CGPoint(x: floorToScreenPixels((availableSize.width - titleSize.width) / 2.0), y: floorToScreenPixels(122.0 - titleSize.height / 2.0)), size: titleSize)
+                let subtitleSize = self.usernameSubtitle.update(
+                    transition: .immediate,
+                    component: AnyComponent(MultilineTextComponent(
+                        text: .plain(NSAttributedString(string: environment.strings.Wallet_Username_CollectibleUsername, font: Font.regular(15.0), textColor: usernameBackdrop.subtitleColor)),
+                        horizontalAlignment: .center,
+                        maximumNumberOfLines: 1
+                    )),
+                    environment: {},
+                    containerSize: CGSize(width: availableSize.width - 60.0, height: 100.0)
+                )
+                let subtitleFrame = CGRect(origin: CGPoint(x: floorToScreenPixels((availableSize.width - subtitleSize.width) / 2.0), y: titleFrame.maxY + 2.0), size: subtitleSize)
+
+                let usernameHeaderHeight: CGFloat = component.isViewer ? 240.0 : giftHeaderHeight
+                let headerFrame = CGRect(x: 0.0, y: 0.0, width: availableSize.width, height: usernameHeaderHeight)
+                if self.usernameBackground.superview == nil {
+                    self.insertSubview(self.usernameBackground, at: 0)
+                    self.insertSubview(self.usernameSparkles, aboveSubview: self.usernameBackground)
+                }
+                self.usernameBackground.isHidden = false
+                self.usernameSparkles.isHidden = usernameBackdrop.isPlaceholder
+                self.usernameBackground.frame = headerFrame
+                self.usernameSparkles.frame = headerFrame
+                self.usernameBackground.update(
+                    size: headerFrame.size,
+                    backdrop: usernameBackdrop,
+                    gradientCenter: CGPoint(x: headerFrame.width / 2.0, y: titleFrame.midY + 10.0),
+                    clearRect: titleFrame.union(subtitleFrame).insetBy(dx: -6.0, dy: -2.0),
+                    placements: walletUsernameHeaderPatternPlacements(center: CGPoint(x: headerFrame.width / 2.0, y: titleFrame.midY), width: headerFrame.width)
+                )
+                self.usernameSparkles.update(textFrame: titleFrame)
+                self.usernameSparkles.setAnimating(!usernameBackdrop.isPlaceholder)
+
+                for (view, frame) in [(self.usernameTitle.view, titleFrame), (self.usernameSubtitle.view, subtitleFrame)] {
+                    guard let view else {
+                        continue
+                    }
+                    if view.superview == nil {
+                        view.isUserInteractionEnabled = false
+                        self.addSubview(view)
+                    }
+                    view.isHidden = false
+                    view.frame = frame
+                }
+                self.usernameTitle.view?.accessibilityTraits = .header
+
+                let headerSideInset: CGFloat = 16.0
+                let headerButtonSpacing: CGFloat = 10.0
+                let headerButtonY = giftHeaderHeight - giftHeaderButtonHeight - giftHeaderButtonsBottomInset
+                let headerButtons: [(ComponentView<Empty>, String, String, () -> Void)] = component.isViewer ? [] : [
+                    (self.giftTransferButton, environment.strings.Gift_View_Header_Transfer, "Premium/Collectible/Transfer", {
+                        component.openTransfer()
+                    }),
+                    (self.usernameUseForButton, environment.strings.Wallet_Username_UseFor, "Wallet/UsernameUseFor", { [weak self] in
+                        self?.openUsernameAddress()
+                    }),
+                    (self.giftSellButton, environment.strings.Gift_View_Sell, "Premium/Collectible/Sell", {
+                        guard let url = walletCollectibleFragmentUrl(collectible: component.collectible) else {
+                            return
+                        }
+                        component.openExternalUrl(url, theme)
+                    })
+                ]
+                let headerButtonCount = CGFloat(max(1, headerButtons.count))
+                let headerButtonWidth = floor((availableSize.width - headerSideInset * 2.0 - headerButtonSpacing * (headerButtonCount - 1.0)) / headerButtonCount)
+                for (index, item) in headerButtons.enumerated() {
+                    let size = item.0.update(
+                        transition: transition,
+                        component: AnyComponent(WalletCollectibleHeaderButtonComponent(
+                            title: item.1,
+                            iconName: item.2,
+                            buttonColor: headerButtonColor,
+                            isEnabled: true,
+                            action: item.3
+                        )),
+                        environment: {},
+                        containerSize: CGSize(width: headerButtonWidth, height: giftHeaderButtonHeight)
+                    )
+                    if let view = item.0.view {
+                        if view.superview == nil {
+                            self.addSubview(view)
+                        }
+                        view.isHidden = false
+                        transition.setFrame(view: view, frame: CGRect(x: headerSideInset + CGFloat(index) * (headerButtonWidth + headerButtonSpacing), y: headerButtonY, width: size.width, height: size.height))
+                    }
+                }
+                if component.isViewer {
+                    for button in [self.giftTransferButton, self.usernameUseForButton, self.giftSellButton] {
+                        button.view?.isHidden = true
+                    }
+                }
+                contentHeight = usernameHeaderHeight - 4.0
             } else {
                 self.header.view?.isHidden = false
                 self.giftTitle.view?.isHidden = true
@@ -1766,7 +2114,29 @@ private final class WalletCollectibleContentComponent: Component {
                 contentHeight += 58.0
             }
 
-            if component.collectible.kind == .gift {
+            if headerUsername != nil {
+                contentHeight += 20.0
+                let tableSize = self.table.update(
+                    transition: transition,
+                    component: AnyComponent(TableComponent(
+                        theme: theme,
+                        items: self.usernameTableItems(component: component, theme: theme, strings: environment.strings, dateTimeFormat: environment.dateTimeFormat)
+                    )),
+                    environment: {},
+                    containerSize: CGSize(width: availableSize.width - sideInset * 2.0, height: 1000.0)
+                )
+                if let tableView = self.table.view {
+                    if tableView.superview == nil {
+                        // Rows added later show as the table grows, not past its edge.
+                        tableView.clipsToBounds = true
+                        tableView.layer.cornerRadius = 14.0
+                        self.addSubview(tableView)
+                    }
+                    transition.setFrame(view: tableView, frame: CGRect(x: sideInset, y: contentHeight, width: tableSize.width, height: tableSize.height))
+                    transition.setAlpha(view: tableView, alpha: 1.0)
+                }
+                contentHeight += tableSize.height
+            } else if component.collectible.kind == .gift {
                 contentHeight += 20.0
                 var isDuo = false
                 if case .iPhoneDuo = environment.deviceMetrics {
@@ -1783,6 +2153,9 @@ private final class WalletCollectibleContentComponent: Component {
                 )
                 if let tableView = self.table.view {
                     if tableView.superview == nil {
+                        // Rows added later show as the table grows, not past its edge.
+                        tableView.clipsToBounds = true
+                        tableView.layer.cornerRadius = 14.0
                         self.addSubview(tableView)
                     }
                     transition.setFrame(view: tableView, frame: CGRect(
@@ -1867,8 +2240,56 @@ private final class WalletCollectibleContentComponent: Component {
                     }
                 }
                 contentHeight += visibilityTextSize.height + 16.0
+            } else if headerUsername != nil, !component.isViewer, let usernameTarget = self.usernameTarget {
+                self.visibilityText.view?.isHidden = true
+                let targetTitle: String
+                switch usernameTarget {
+                case .wallet:
+                    targetTitle = environment.strings.Wallet_Username_MyWallet
+                case let .peer(peer):
+                    targetTitle = peer.id == component.context.account.peerId ? environment.strings.Wallet_Username_MyProfile : peer.displayTitle(strings: environment.strings, displayOrder: component.context.sharedContext.currentPresentationData.with { $0 }.nameDisplayOrder)
+                }
+                let footerBaseString = parseMarkdownIntoAttributedString(
+                    environment.strings.Wallet_Username_CurrentlyUsedFor(targetTitle).string,
+                    attributes: MarkdownAttributes(
+                        body: MarkdownAttributeSet(font: Font.regular(15.0), textColor: theme.list.itemSecondaryTextColor),
+                        bold: MarkdownAttributeSet(font: Font.semibold(15.0), textColor: theme.list.itemSecondaryTextColor),
+                        link: MarkdownAttributeSet(font: Font.regular(15.0), textColor: theme.list.itemAccentColor),
+                        linkAttribute: { _ in return nil }
+                    )
+                )
+                // The arrow follows the name inline, however the line wraps.
+                let footerString = NSMutableAttributedString(attributedString: footerBaseString)
+                if let arrowImage = generateTintedImage(image: UIImage(bundleImageName: "Item List/InlineTextRightArrow"), color: theme.list.itemAccentColor) {
+                    footerString.append(NSAttributedString(string: "\u{00A0}"))
+                    footerString.append(NSAttributedString(string: ">", attributes: [.attachment: arrowImage, .foregroundColor: theme.list.itemAccentColor, .font: Font.regular(15.0)]))
+                }
+                contentHeight += 16.0
+                let footerSize = self.usernameFooter.update(
+                    transition: .immediate,
+                    component: AnyComponent(PlainButtonComponent(
+                        content: AnyComponent(MultilineTextComponent(text: .plain(footerString), horizontalAlignment: .center, maximumNumberOfLines: 3)),
+                        effectAlignment: .center,
+                        action: { [weak self] in
+                            self?.openUsernameAddress()
+                        },
+                        isEnabled: !component.isViewer,
+                        animateScale: false
+                    )),
+                    environment: {},
+                    containerSize: CGSize(width: availableSize.width - sideInset * 2.0, height: 100.0)
+                )
+                if let footerView = self.usernameFooter.view {
+                    if footerView.superview == nil {
+                        self.addSubview(footerView)
+                    }
+                    footerView.isHidden = false
+                    footerView.frame = CGRect(x: floorToScreenPixels((availableSize.width - footerSize.width) / 2.0), y: contentHeight, width: footerSize.width, height: footerSize.height)
+                }
+                contentHeight += footerSize.height + 16.0
             } else {
                 self.visibilityText.view?.isHidden = true
+                self.usernameFooter.view?.isHidden = true
                 contentHeight += 30.0
             }
             let actionSize = self.actionButton.update(
@@ -1884,6 +2305,10 @@ private final class WalletCollectibleContentComponent: Component {
                         text: environment.strings.Gift_View_Resale_Unlist_Unlist,
                         font: Font.semibold(17.0),
                         color: theme.list.itemCheckColors.foregroundColor
+                    ))) : headerUsername != nil ? AnyComponentWithIdentity(id: "copyLink", component: AnyComponent(Text(
+                        text: environment.strings.CollectibleItemInfo_ButtonCopyUsername,
+                        font: Font.semibold(17.0),
+                        color: theme.list.itemCheckColors.foregroundColor
                     ))) : AnyComponentWithIdentity(id: "OK", component: AnyComponent(Text(
                         text: environment.strings.Common_OK,
                         font: Font.semibold(17.0),
@@ -1896,6 +2321,8 @@ private final class WalletCollectibleContentComponent: Component {
                         }
                         if self.listedGift() != nil {
                             self.unlistGift()
+                        } else if headerUsername != nil {
+                            self.copyUsernameLink()
                         } else {
                             self.close()
                         }
@@ -1976,9 +2403,11 @@ private final class WalletCollectiblePagerComponent: Component {
     let openTransfer: (WalletContext.Collectible) -> Void
     let indexUpdated: (Int) -> Void
     let draggingBegan: (Int) -> Void
+    let isViewer: Bool
 
     init(
         context: AccountContext,
+        isViewer: Bool,
         collectibles: [WalletContext.Collectible],
         initialIndex: Int,
         itemSpacing: CGFloat,
@@ -1989,6 +2418,7 @@ private final class WalletCollectiblePagerComponent: Component {
         draggingBegan: @escaping (Int) -> Void
     ) {
         self.context = context
+        self.isViewer = isViewer
         self.collectibles = collectibles
         self.initialIndex = initialIndex
         self.itemSpacing = itemSpacing
@@ -2035,7 +2465,8 @@ private final class WalletCollectiblePagerComponent: Component {
                     openExternalUrl: self.openExternalUrl,
                     openTransfer: {
                         self.openTransfer(collectible)
-                    }
+                    },
+                    isViewer: self.isViewer
                 ))
             },
             indexUpdated: self.indexUpdated,
@@ -2052,15 +2483,18 @@ private final class WalletCollectibleSheetComponent: CombinedComponent {
     weak var stickerHost: WalletCollectibleStickerHost?
     let openExternalUrl: (String, PresentationTheme) -> Void
     let openTransfer: () -> Void
+    let isViewer: Bool
 
     init(
         context: AccountContext,
         collectible: WalletContext.Collectible,
         stickerHost: WalletCollectibleStickerHost?,
         openExternalUrl: @escaping (String, PresentationTheme) -> Void,
-        openTransfer: @escaping () -> Void
+        openTransfer: @escaping () -> Void,
+        isViewer: Bool
     ) {
         self.context = context
+        self.isViewer = isViewer
         self.collectible = collectible
         self.stickerHost = stickerHost
         self.openExternalUrl = openExternalUrl
@@ -2068,7 +2502,7 @@ private final class WalletCollectibleSheetComponent: CombinedComponent {
     }
 
     static func ==(lhs: WalletCollectibleSheetComponent, rhs: WalletCollectibleSheetComponent) -> Bool {
-        return lhs.context === rhs.context && lhs.collectible == rhs.collectible
+        return lhs.context === rhs.context && lhs.collectible == rhs.collectible && lhs.isViewer == rhs.isViewer
     }
 
     static var body: Body {
@@ -2088,10 +2522,11 @@ private final class WalletCollectibleSheetComponent: CombinedComponent {
                         openExternalUrl: context.component.openExternalUrl,
                         openTransfer: context.component.openTransfer,
                         animateOut: animateOut,
-                        screenSize: context.availableSize
+                        screenSize: context.availableSize,
+                        isViewer: context.component.isViewer
                     )),
                     style: .glass,
-                    backgroundColor: .color(context.component.collectible.kind == .gift ? environment.theme.list.modalPlainBackgroundColor : environment.theme.list.modalBlocksBackgroundColor),
+                    backgroundColor: .color(context.component.collectible.kind == .gift || context.component.collectible.kind == .username ? environment.theme.list.modalPlainBackgroundColor : environment.theme.list.modalBlocksBackgroundColor),
                     followContentSizeChanges: true,
                     clipsContent: true,
                     hasDimView: false,
@@ -2179,7 +2614,8 @@ private final class WalletCollectibleSheetComponent: CombinedComponent {
 
 public final class WalletCollectibleScreen: ViewControllerComponentContainer {
     private let accountContext: AccountContext
-    private let walletContext: WalletContext
+    /// Nil for someone's username opened from a profile (`init(context:username:)`): nothing to page through or send.
+    private let walletContext: WalletContext?
     private let openExternalUrl: (String, PresentationTheme) -> Void
     private let collectibleSent: (String) -> Void
     /// A gift's sale state changed here (listed on Fragment): the wallet shows it before the network confirms it.
@@ -2198,6 +2634,8 @@ public final class WalletCollectibleScreen: ViewControllerComponentContainer {
     private var signingAccessRestored = false
     private weak var recoveryPhraseImportController: ViewController?
     private var isScreenVisible = false
+    /// Opened from the wallet's "Transfer" menu item: the transfer starts as soon as the sheet is up.
+    private var openTransferOnAppear: Bool
 
     private var collectiblesState: WalletContext.CollectiblesState
     private var collectibles: [WalletContext.Collectible]
@@ -2205,20 +2643,33 @@ public final class WalletCollectibleScreen: ViewControllerComponentContainer {
     private var requestedPage: WalletContext.CollectiblesState.PageId?
     private var failedPage: WalletContext.CollectiblesState.PageId?
 
+    /// A collectible username as its wallet sheet shows it, without the wallet's actions: someone's, opened from a
+    /// profile.
+    public convenience init(context: AccountContext, username: String) {
+        self.init(
+            context: context,
+            walletContext: nil,
+            collectible: WalletContext.Collectible(address: "username:\(username.lowercased())", name: "\(username).t.me", kind: .username),
+            collectibleSent: { _ in }
+        )
+    }
+
     public init(
         context: AccountContext,
-        walletContext: WalletContext,
+        walletContext: WalletContext?,
         collectible: WalletContext.Collectible,
         stickerHost: WalletCollectibleStickerHost? = nil,
         collectibleSent: @escaping (String) -> Void,
         giftUpdated: ((StarGift.UniqueGift) -> Void)? = nil,
+        openTransferOnAppear: Bool = false,
         moveToGifts: ((WalletContext.Collectible, ViewController, @escaping () -> Void) -> Void)? = nil
     ) {
+        self.openTransferOnAppear = openTransferOnAppear
         let updatedPresentationData = presentationDataWithDefaultAccent((
             initial: context.sharedContext.currentPresentationData.with { $0 },
             signal: context.sharedContext.presentationData
         ))
-        let initialState = walletContext.stateValue.collectibles
+        let initialState = walletContext?.stateValue.collectibles ?? .empty
         var initialCollectibles = initialState.items
         if !initialCollectibles.contains(where: { $0.address == collectible.address }) {
             initialCollectibles.insert(collectible, at: 0)
@@ -2256,6 +2707,7 @@ public final class WalletCollectibleScreen: ViewControllerComponentContainer {
             context: context,
             component: WalletCollectiblePagerComponent(
                 context: context,
+                isViewer: walletContext == nil,
                 collectibles: initialCollectibles,
                 initialIndex: initialIndex,
                 itemSpacing: 10.0,
@@ -2289,6 +2741,7 @@ public final class WalletCollectibleScreen: ViewControllerComponentContainer {
         self.navigationPresentation = .flatModal
         self.automaticallyControlPresentationContextLayout = false
 
+        if let walletContext {
         self.stateDisposable.set((walletContext.state
         |> deliverOnMainQueue).start(next: { [weak self] state in
             guard let self else { return }
@@ -2302,6 +2755,7 @@ public final class WalletCollectibleScreen: ViewControllerComponentContainer {
             }
             self.collectiblesStateUpdated(state.collectibles)
         }))
+        }
         self.requestLoadMoreIfNeeded(index: initialIndex)
     }
 
@@ -2323,11 +2777,21 @@ public final class WalletCollectibleScreen: ViewControllerComponentContainer {
         self.view.disablesInteractiveModalDismiss = true
     }
 
+    public override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        if self.openTransferOnAppear {
+            self.openTransferOnAppear = false
+            if let collectible = self.collectibles.first(where: { $0.address == self.currentAddress }) {
+                self.openTransfer(collectible)
+            }
+        }
+    }
+
     public override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         self.isScreenVisible = true
         if self.screenUpdatesDisposable == nil {
-            self.screenUpdatesDisposable = self.walletContext.beginCollectiblesScreenUpdates()
+            self.screenUpdatesDisposable = self.walletContext?.beginCollectiblesScreenUpdates()
         }
     }
 
@@ -2392,6 +2856,7 @@ public final class WalletCollectibleScreen: ViewControllerComponentContainer {
         self.updateComponent(
             component: AnyComponent(WalletCollectiblePagerComponent(
                 context: self.accountContext,
+                isViewer: self.walletContext == nil,
                 collectibles: self.collectibles,
                 initialIndex: initialIndex,
                 itemSpacing: 10.0,
@@ -2414,8 +2879,8 @@ public final class WalletCollectibleScreen: ViewControllerComponentContainer {
     private func openTransfer(_ collectible: WalletContext.Collectible) {
         guard self.isScreenVisible, self.pendingSigningTransfer == nil,
               self.recoveryPhraseImportController == nil else { return }
-        guard case let .wallet(info) = self.walletContext.stateValue.phase else { return }
-        if let balance = self.walletContext.stateValue.balance.currentValue, balance < 100_000_000 {
+        guard let walletContext = self.walletContext, case let .wallet(info) = walletContext.stateValue.phase else { return }
+        if let balance = walletContext.stateValue.balance.currentValue, balance < 100_000_000 {
             let strings = self.walletPresentationData.initial.strings
             self.present(textAlertController(
                 context: self.accountContext,
@@ -2455,7 +2920,7 @@ public final class WalletCollectibleScreen: ViewControllerComponentContainer {
                     |> mapToSignal { [weak self] session in
                         guard let self, self.restorationGeneration == generation,
                               self.signingWalletMatches(info) else { return .fail(.authorizationCancelled) }
-                        return self.walletContext.recoveryPhrase(password: password, session: session)
+                        return self.transferWalletContext.recoveryPhrase(password: password, session: session)
                     }
                 },
                 next: { [weak self] _ in
@@ -2482,15 +2947,20 @@ public final class WalletCollectibleScreen: ViewControllerComponentContainer {
         }
     }
 
+    /// The transfer flow's wallet: a transfer starts only from `openTransfer`, which requires one.
+    private var transferWalletContext: WalletContext {
+        return self.walletContext!
+    }
+
     private func signingWalletMatches(_ expected: WalletContext.WalletInfo) -> Bool {
-        guard case let .wallet(info) = self.walletContext.stateValue.phase else { return false }
+        guard case let .wallet(info) = self.walletContext?.stateValue.phase else { return false }
         return info.address == expected.address && info.publicKey == expected.publicKey
     }
 
     private func restorationAuthorization() -> Signal<PasscodeSession, WalletContext.WalletError> {
         if let session = self.restorationSession, session.isValid { return .single(session) }
         let generation = self.restorationGeneration
-        return self.walletContext.beginWalletFlow(reason: "Restore wallet")
+        return self.transferWalletContext.beginWalletFlow(reason: "Restore wallet")
         |> deliverOnMainQueue
         |> mapToSignal { [weak self] session -> Signal<PasscodeSession, WalletContext.WalletError> in
             guard let self, self.restorationGeneration == generation else {
@@ -2508,14 +2978,14 @@ public final class WalletCollectibleScreen: ViewControllerComponentContainer {
         let generation = self.restorationGeneration
         // The restore that granted signing access may not have released the wallet yet: wait for it rather than drop
         // the transfer.
-        self.resumeTransferDisposable.set((self.walletContext.whenIdle { () -> Signal<Void, NoError> in
+        self.resumeTransferDisposable.set((self.transferWalletContext.whenIdle { () -> Signal<Void, NoError> in
             return .single(Void())
         }
         |> deliverOnMainQueue).start(next: { [weak self] _ in
             guard let self, self.restorationGeneration == generation, self.isScreenVisible,
                   let pending = self.pendingSigningTransfer,
                   self.signingWalletMatches(pending.wallet),
-                  case let .wallet(info) = self.walletContext.stateValue.phase,
+                  case let .wallet(info) = self.walletContext?.stateValue.phase,
                   info.canSign else { return }
             self.abandonRestoration()
             self.routeToTransfer(pending.collectible)
@@ -2575,7 +3045,7 @@ public final class WalletCollectibleScreen: ViewControllerComponentContainer {
         var moveToGiftsImpl: (() -> Void)?
         let peerSelectionScreen = WalletPeerSelectionScreen(
             context: self.accountContext,
-            walletContext: self.walletContext,
+            walletContext: self.transferWalletContext,
             mode: .collectible(collectible),
             dismissSourceScreen: { [weak self] in
                 guard let self else {
@@ -2637,14 +3107,15 @@ public final class WalletCollectibleScreen: ViewControllerComponentContainer {
               !self.collectiblesState.isRefreshing,
               !self.collectiblesState.isLoadingMore,
               self.collectiblesState.error == nil || self.failedPage == nil,
-              self.walletContext.stateValue.activeOperation == nil else {
+              let walletContext = self.walletContext,
+              walletContext.stateValue.activeOperation == nil else {
             return
         }
         guard self.requestedPage != page else {
             return
         }
         self.requestedPage = page
-        self.loadMoreDisposable.set((self.walletContext.loadMoreCollectibles()
+        self.loadMoreDisposable.set((walletContext.loadMoreCollectibles()
         |> deliverOnMainQueue).start(error: { [weak self] _ in
             guard let self, self.requestedPage == page else {
                 return

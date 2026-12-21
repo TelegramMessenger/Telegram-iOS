@@ -470,7 +470,7 @@ BOOL TGRichTextInputDecInstallCanvasCallbacks(
 //
 // THE MECHANISM THIS PORT WAS MISSING ENTIRELY, recovered from the upstream host rather than
 // reconstructed: `IDPrivateSynchronizeTextInputTraits` in
-// `~/Documents/InputDec/PrivateUIKit/IDPrivateUIKit.m`, called by `IDBlockTextView` at construction
+// `InputDec/PrivateUIKit/IDPrivateUIKit.m`, called by `IDBlockTextView` at construction
 // (`TextView/IDBlockTextView.m`, `[self id_syncTextInputTraits]`) and again from EVERY trait setter.
 //
 // Why it matters: with the InputDec backend installed, the object UIKit's keyboard configures itself

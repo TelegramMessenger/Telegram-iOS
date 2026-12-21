@@ -277,7 +277,7 @@ extension RichTextEngineEditorView {
     /// it and reopen one after. A caret in a CELL places the row after the whole table: that is the
     /// container rule in `planAtomUnitPlacement`, and it is what keeps a row out of a cell — where
     /// `EngineDocumentBridge.cellParagraph` would silently drop it — without making the button do
-    /// nothing, which is the defect this project already fixed for media on K3.
+    /// nothing, which is the defect this project already fixed for media on Simulator C.
     public func insertButtonRow() {
         guard !currentRoles.isEmpty else { return }
         let selection = engineSelectedRange

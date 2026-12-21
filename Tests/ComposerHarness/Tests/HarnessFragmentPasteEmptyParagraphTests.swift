@@ -21,7 +21,7 @@ import ChatInputTextNode
 /// correct — only a fragment into an empty host paragraph adds the block. A partial selection
 /// ("First") and a list fragment (three bullets) pasted into an empty paragraph do it too.
 ///
-/// **How it was seen.** K1, 2026-09-23, five times on the engine: cut/paste of 0..<16 (with and
+/// **How it was seen.** Simulator A, 2026-09-23, five times on the engine: cut/paste of 0..<16 (with and
 /// without a spoiler in it), paste into the empty composer, paste of "First" and of a bulleted-list
 /// fragment into an empty paragraph made by Return. `copy:`/`cut:`/`paste:` sent to the engine
 /// text view, the model read from the harness readout. Legacy control: copy of "First paragraph.",

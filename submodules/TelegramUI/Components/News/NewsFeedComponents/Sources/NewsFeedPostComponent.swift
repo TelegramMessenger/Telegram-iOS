@@ -22,6 +22,7 @@ import ItemListUI
 import CoreList
 import CoreListComponentHost
 import NewsFeedSupport
+import ShimmeringLinkNode
 
 private enum NewsPostThumbnail {
     case image(TelegramMediaImage)
@@ -58,7 +59,7 @@ private func newsPostThumbnail(_ messages: [EngineMessage]) -> (EngineMessage, N
 
 private func newsPostText(component: NewsFeedPostComponent, maxLength: Int) -> NSAttributedString {
     let theme = component.theme
-    let font = Font.regular(15.0)
+    let font = Font.regular(component.typography.fontSize(NewsPostRowMetrics.textFontSize))
     if let message = component.messages.first(where: { !$0.text.isEmpty }) {
         // The chat list's preview rule (which also keeps quotes and code blocks out, whose block layout breaks the
         // line limit), with italic drawn upright too.
@@ -155,8 +156,8 @@ public final class NewsFeedPostComponent: Component {
     /// The spoiler photos and videos revealed on the screen: a spoiler picture not in it is drawn concealed, and a tap
     /// on it reveals it. Nil (the skeleton's measuring row): pictures are drawn as they are.
     public let spoilerReveals: NewsSpoilerReveals?
-    /// A long press on the row (its context gesture): the post's context menu, lifting the row's content
-    /// (`contextContentView`). nil for rows without one.
+    /// A long press on the row (its context gesture): the post's context menu, a preview of the post that grows out of
+    /// the row. nil for rows without one.
     public let contextMenu: ((View, ContextGesture) -> Void)?
     /// The row above a block that is not a post (the interests block): an expanded row's separator then runs from the
     /// row's 16 pt inset, as a compact row's does, rather than under the content column (the design of 2026-11-27).
@@ -170,6 +171,17 @@ public final class NewsFeedPostComponent: Component {
     /// The query a search's result answers (the search list only): its matches are highlighted, as the chat list's
     /// search results highlight theirs.
     public let searchQuery: String?
+    /// For you's translation (layer 237): the post's `messages` carry the translated text, and the name line shows its
+    /// languages, "RU → EN", after the name.
+    public let translationBadge: NewsPostTranslationBadge?
+    /// For you's translation of the post is on its way, into this language (as saved, `TranslationMessageAttribute.toLang`):
+    /// its text shimmers meanwhile, as a chat's message does while it is translated. The compact text gets the chat's
+    /// `ShimmeringLinkNode` under its lines; the expanded bubble is the chat's, told the language
+    /// (`ChatMessageFeedItemActions.translateToLanguage`).
+    public let pendingTranslation: String?
+    /// The compact row's text sizes: the lists' text size (`NewsFeedTypography`). An expanded row's channel line takes
+    /// the chats' (`NewsFeedPostExpandedContent.typography`), as its text does.
+    public let typography: NewsFeedTypography
     public let action: () -> Void
 
     /// A sponsored post (the design of 2026-11-27): "Ad ⋮" where a post shows its badge and time, or its views, time
@@ -178,7 +190,7 @@ public final class NewsFeedPostComponent: Component {
         return self.messages.first?.adAttribute != nil
     }
 
-    public init(context: AccountContext, theme: PresentationTheme, strings: PresentationStrings, dateTimeFormat: PresentationDateTimeFormat, nameDisplayOrder: PresentationPersonNameOrder, peer: EnginePeer, messages: [EngineMessage], timestamp: Int32, loading: NewsFeedRowLoading, fresh: NewsFreshSegment? = nil, reduceMotion: Bool = false, fading: Bool = false, appearTime: Double? = nil, swipe: NewsPostSwipe? = nil, displayMode: NewsFeedDisplayMode = .compact, expanded: NewsFeedPostExpandedContent? = nil, spoilerReveals: NewsSpoilerReveals? = nil, contextMenu: ((View, ContextGesture) -> Void)? = nil, separatorFromEdge: Bool = false, adBadgeAction: ((UIView) -> Void)? = nil, isPreview: Bool = false, searchQuery: String? = nil, action: @escaping () -> Void) {
+    public init(context: AccountContext, theme: PresentationTheme, strings: PresentationStrings, dateTimeFormat: PresentationDateTimeFormat, nameDisplayOrder: PresentationPersonNameOrder, peer: EnginePeer, messages: [EngineMessage], timestamp: Int32, loading: NewsFeedRowLoading, fresh: NewsFreshSegment? = nil, reduceMotion: Bool = false, fading: Bool = false, appearTime: Double? = nil, swipe: NewsPostSwipe? = nil, displayMode: NewsFeedDisplayMode = .compact, expanded: NewsFeedPostExpandedContent? = nil, spoilerReveals: NewsSpoilerReveals? = nil, contextMenu: ((View, ContextGesture) -> Void)? = nil, separatorFromEdge: Bool = false, adBadgeAction: ((UIView) -> Void)? = nil, isPreview: Bool = false, searchQuery: String? = nil, translationBadge: NewsPostTranslationBadge? = nil, pendingTranslation: String? = nil, typography: NewsFeedTypography, action: @escaping () -> Void) {
         self.context = context
         self.theme = theme
         self.strings = strings
@@ -201,6 +213,9 @@ public final class NewsFeedPostComponent: Component {
         self.adBadgeAction = adBadgeAction
         self.isPreview = isPreview
         self.searchQuery = searchQuery
+        self.translationBadge = translationBadge
+        self.pendingTranslation = pendingTranslation
+        self.typography = typography
         self.action = action
     }
 
@@ -269,7 +284,16 @@ public final class NewsFeedPostComponent: Component {
         if lhs.isPreview != rhs.isPreview {
             return false
         }
+        if lhs.typography != rhs.typography {
+            return false
+        }
         if lhs.searchQuery != rhs.searchQuery {
+            return false
+        }
+        if lhs.translationBadge != rhs.translationBadge {
+            return false
+        }
+        if lhs.pendingTranslation != rhs.pendingTranslation {
             return false
         }
         return true
@@ -278,11 +302,18 @@ public final class NewsFeedPostComponent: Component {
     public final class View: UIView, UIGestureRecognizerDelegate, CoreListComponentAttachmentsReceiver {
         private let avatar = ComponentView<Empty>()
         private let title = ComponentView<Empty>()
+        /// The channel's third-party verification icon, left of the name.
+        private let verificationIcon = ComponentView<Empty>()
         private let credibilityIcon = ComponentView<Empty>()
         private let time = ComponentView<Empty>()
         /// A sponsored post's "Ad ⋮", where a post's time is.
         private let adBadge = NewsAdBadgeView()
+        /// A translated post's "RU → EN", after the name.
+        private let translationBadge = NewsTranslationBadgeView()
         private let text = ComponentView<Empty>()
+        /// The compact text's shimmer while its translation is on its way (`pendingTranslation`), in the text's own view
+        /// under its lines, so it rides the text's frame, alpha and hiding, the morph's flight and blur included.
+        private var translationShimmer: (container: ASDisplayNode, node: ShimmeringLinkNode, theme: PresentationTheme)?
         private let thumbnailView = TransformImageView()
         /// A concealed spoiler thumbnail's blur and dust, inside the thumbnail (so it rides its frame, alpha and
         /// hiding), over the clear picture; kept through its reveal (`isRevealing`) until the dust's reveal ends.
@@ -298,22 +329,16 @@ public final class NewsFeedPostComponent: Component {
         /// The long press: a context gesture (as the chat list's rows), which fails the row's tap and the swipe when
         /// it activates, so nothing opens under the menu.
         private let contextSourceView = ContextControllerSourceView()
-        /// What the context menu lifts: `contentView` inside it.
-        private let extractedContainerView = ContextExtractedContentContainingView()
-        /// Lifted into the context menu: the content gets the list's background with rounded corners, the row's
-        /// own avatar shows (the floating one stays with the list), and the swipe is closed.
-        private var isExtracted = false
+        /// What the press scales (its `sublayerTransform`, about the content's centre): `contentView` inside it.
+        private let pressScaleView = UIView()
         /// The row's own avatar stands in for the floating one, at the floating one's place (in `lensView`), from
-        /// the first frame of a press: the press scales it with the content, and the lift takes it along, with no
-        /// jump of either. nil while the floating one shows. A row the floating avatar is not over shows none.
+        /// the first frame of a press: the press scales it with the content, with no jump of either, and it stays while
+        /// the press's menu is open. nil while the floating one shows. A row the floating avatar is not over shows none.
         private var handedOffAvatarFrame: CGRect?
         /// Where the expanded layout puts the row's own avatar, to go back to after a hand-off.
         private var layoutAvatarFrame: CGRect?
-        /// The press became the menu: the hand-off stays until the put-back is over (`finishPutBack`).
+        /// The press became the menu: the hand-off stays until the menu is gone (`contextMenuEnded`).
         private var pressActivated = false
-        /// The put-back's scale to 1 is running: the row keeps the card and its own avatar until it has landed and the
-        /// menu has put the content back into the row, whichever comes last (`finishPutBack`).
-        private var isScalingBack = false
         /// A press is under way (from its `.begin` until its `.ended`, or its release).
         private var isPressing = false
         /// Its own swipe fades the separator, and so does the swipe of the row below (`setRowBelowSeparatorAlpha`).
@@ -353,6 +378,11 @@ public final class NewsFeedPostComponent: Component {
         private var floatingAvatarViews: [NewsFloatingAvatarView] = []
         /// The update in progress switches the mode: the layouts animate their shared views and `morph` runs.
         private var isMorphing = false
+        /// The update in progress is animated and changes the text the post shows (its translation landed, Show
+        /// Original / Show Translation) in the same mode: the text crossfades, as a chat's message takes its translation
+        /// (`ChatMessageTextBubbleContentNode`'s `crossfadeContents`: the old text fades out over 0.12 s as the new one
+        /// fades in over 0.1 s).
+        private var switchesText = false
         /// The own avatar's flight into the floating avatar in a morph from compact (`aimAvatarHandOff`).
         private var avatarHandOff: AvatarHandOff?
         /// Counts the own avatar's flights: only the last one's completion hands over (an aim replaces the animations
@@ -374,8 +404,8 @@ public final class NewsFeedPostComponent: Component {
             super.init(frame: frame)
             self.addSubview(self.revealView)
             self.revealView.contentView.addSubview(self.contextSourceView)
-            self.contextSourceView.addSubview(self.extractedContainerView)
-            self.extractedContainerView.contentView.addSubview(self.contentView)
+            self.contextSourceView.addSubview(self.pressScaleView)
+            self.pressScaleView.addSubview(self.contentView)
             self.contentView.addSubview(self.lensView)
             // The press scales the content as the chat list's rows do, with the avatar handed over first.
             self.contextSourceView.customActivationProgress = { [weak self] progress, update in
@@ -400,46 +430,6 @@ public final class NewsFeedPostComponent: Component {
                 }
                 self.pressActivated = true
                 contextMenu(self, gesture)
-            }
-            self.extractedContainerView.willUpdateIsExtractedToContextPreview = { [weak self] value, transition in
-                guard let self else {
-                    return
-                }
-                self.isExtracted = value
-                if value {
-                    self.isScalingBack = false
-                    self.closeSwipe(animated: false)
-                    self.highlightTimer?.invalidate()
-                    self.highlightTimer = nil
-                    self.setHighlighted(false, animated: false)
-                    // Lifted, the content is scaled down to leave 16 pt at each side: scaled, never laid out narrower.
-                    transition.updateTransformScale(layer: self.contentView.layer, scale: View.extractedScale(width: self.bounds.width))
-                    self.updateExtractedAppearance(transition: transition)
-                } else {
-                    // The menu carries the content back in 0.2 s, ease in-out, and fades its dim over the same 0.2 s
-                    // (`ContextControllerExtractedPresentationNode`'s put-back of a `.default` dismissal,
-                    // `ContextSourceContainer.animateOut`); the transition handed here is 0.35 s. The scale and the
-                    // corners follow the travel, so the content lands at full size and square as the dim clears, as
-                    // `BrowserAddressListItemComponent` and `BusinessLinkListItemComponent` time theirs. The card and
-                    // the row's own avatar stay until the content is back in the row (`finishPutBack`). The floating
-                    // avatar is the list's, under the dim: handed back here, it would show there, unscaled and offset.
-                    let putBack: ContainedViewLayoutTransition = .animated(duration: 0.2, curve: .easeInOut)
-                    self.isScalingBack = true
-                    putBack.updateTransformScale(layer: self.contentView.layer, scale: 1.0, completion: { [weak self] _ in
-                        guard let self, !self.isExtracted else {
-                            return
-                        }
-                        self.isScalingBack = false
-                        self.finishPutBack()
-                    })
-                    self.updateExtractedAppearance(transition: putBack)
-                }
-            }
-            // `false` arrives once the menu's travel has ended and the content is back in the row.
-            self.extractedContainerView.isExtractedToContextPreviewUpdated = { [weak self] value in
-                if !value {
-                    self?.finishPutBack()
-                }
             }
             self.revealView.opened = { [weak self] in
                 guard let self else {
@@ -565,15 +555,9 @@ public final class NewsFeedPostComponent: Component {
             return expandedContentView.ownsGesture(gesture, at: self.convert(point, to: expandedContentView))
         }
 
-        /// The row's content as the context menu takes it: lifted with the list's background behind it.
-        public var contextContentView: ContextExtractedContentContainingView {
-            return self.extractedContainerView
-        }
-
-        /// The press's menu showed a preview of its own rather than lifting this row's content (the design of
-        /// 2026-11-27), and is gone: no put-back comes to end the press's avatar hand-off, so it ends here.
+        /// The press's menu (a preview of the post, the design of 2026-11-27) is gone: the press's avatar hand-off ends.
         public func contextMenuEnded() {
-            guard self.pressActivated, !self.isExtracted, !self.extractedContainerView.isExtractedToContextPreview else {
+            guard self.pressActivated else {
                 return
             }
             self.pressActivated = false
@@ -587,79 +571,12 @@ public final class NewsFeedPostComponent: Component {
             self.contextSourceView.contextGesture?.cancel()
         }
 
-        /// The scale of the lifted content: 16 pt clear at each side of the row's width.
-        private static func extractedScale(width: CGFloat) -> CGFloat {
-            return width > 32.0 ? (width - 32.0) / width : 1.0
-        }
-
-        /// The card the content is lifted on: the list's background, opaque from the lift (in its own slot it is the
-        /// screen's own colour, so nothing changes there), with corners that round to 26 pt on screen with the lift and
-        /// square off with the put-back. A fresh row's tint lies under the content, so there the colour fades in and
-        /// out too. It clips until the put-back is over (`finishPutBack`).
-        private func updateExtractedAppearance(transition: ContainedViewLayoutTransition) {
-            defer {
-                self.updateFloatingAvatarVisibility()
-            }
-            guard let component = self.component else {
-                return
-            }
-            let layer = self.contentView.layer
-            let color = component.theme.list.plainBackgroundColor
-            let fadesColor = component.fresh != nil
-            if self.isExtracted {
-                self.contentView.clipsToBounds = true
-                layer.cornerCurve = .continuous
-                if fadesColor {
-                    if layer.backgroundColor == nil {
-                        // `updateBackgroundColor` does not animate from nil: start from the same colour, clear.
-                        layer.backgroundColor = color.withAlphaComponent(0.0).cgColor
-                    }
-                    transition.updateBackgroundColor(layer: layer, color: color)
-                } else {
-                    layer.removeAnimation(forKey: "backgroundColor")
-                    layer.backgroundColor = color.cgColor
-                }
-                // 26 pt on screen: the content is scaled.
-                transition.updateCornerRadius(layer: layer, cornerRadius: 26.0 / View.extractedScale(width: self.bounds.width))
-            } else {
-                if fadesColor {
-                    transition.updateBackgroundColor(layer: layer, color: color.withAlphaComponent(0.0))
-                }
-                transition.updateCornerRadius(layer: layer, cornerRadius: 0.0)
-            }
-        }
-
-        /// The put-back is over once the menu has put the content back into the row and its scale has landed, whichever
-        /// comes last. The card goes, the row takes the layout it left to the menu meanwhile, and the floating avatar
-        /// takes over from the row's own, which is exactly where it is: the floating avatar's place, at scale 1, in the
-        /// list. A press begun meanwhile keeps the hand-off.
-        private func finishPutBack() {
-            guard !self.isExtracted, !self.isScalingBack, !self.extractedContainerView.isExtractedToContextPreview else {
-                return
-            }
-            self.pressActivated = false
-            let layer = self.contentView.layer
-            layer.removeAnimation(forKey: "backgroundColor")
-            layer.removeAnimation(forKey: "cornerRadius")
-            layer.backgroundColor = nil
-            layer.cornerRadius = 0.0
-            self.contentView.clipsToBounds = false
-            // The same frames unless the row was laid out at another size while the content was away (`update`).
-            let rowBounds = self.extractedContainerView.bounds
-            self.extractedContainerView.contentView.frame = rowBounds
-            self.contentView.frame = rowBounds
-            self.lensView.frame = self.contentView.bounds
-            if !self.isPressing {
-                self.restoreAvatar()
-            }
-        }
-
         /// The press scale the chat list's rows get (`ContextControllerSourceView`'s default, about the content's
         /// centre), with the avatar handed over on its first frame so it scales along; released without a menu, it
         /// springs back and the floating avatar takes over again. An activation follows the `.ended` at once and
         /// keeps the hand-off (`pressActivated`).
         private func applyPressScale(progress: CGFloat, update: ContextGestureTransition) {
-            let layer = self.extractedContainerView.contentView.layer
+            let layer = self.pressScaleView.layer
             let side = max(1.0, layer.bounds.width)
             let minScale: CGFloat = max(0.7, (side - 15.0) / side)
             let scale = 1.0 * (1.0 - progress) + minScale * progress
@@ -683,7 +600,7 @@ public final class NewsFeedPostComponent: Component {
                     layer.animate(from: NSValue(caTransform3D: previous), to: NSValue(caTransform3D: transform), keyPath: "sublayerTransform", timingFunction: CAMediaTimingFunctionName.easeOut.rawValue, duration: 0.2)
                 }
                 DispatchQueue.main.async { [weak self] in
-                    guard let self, !self.pressActivated, !self.isExtracted, !self.isPressing else {
+                    guard let self, !self.pressActivated, !self.isPressing else {
                         return
                     }
                     self.restoreAvatar()
@@ -693,7 +610,7 @@ public final class NewsFeedPostComponent: Component {
 
         /// A press released before its gesture's first progress update gets no `.ended` (`ContextGesture` sends one
         /// only once there is progress), so the hand-off its `.begin` made would stay: undone on the next turn, as
-        /// after an `.ended`, unless a menu is still putting the content back, whose end restores it. A press that
+        /// after an `.ended`, unless the press opened a menu, whose end restores it (`contextMenuEnded`). A press that
         /// became the menu had its `.ended` at activation, before its touches were cancelled.
         private func endPressIfReleasedEarly() {
             guard self.isPressing else {
@@ -701,7 +618,7 @@ public final class NewsFeedPostComponent: Component {
             }
             self.isPressing = false
             DispatchQueue.main.async { [weak self] in
-                guard let self, !self.pressActivated, !self.isExtracted, !self.isPressing else {
+                guard let self, !self.pressActivated, !self.isPressing else {
                     return
                 }
                 self.restoreAvatar()
@@ -727,7 +644,7 @@ public final class NewsFeedPostComponent: Component {
                 return
             }
             self.handedOffAvatarFrame = nil
-            // In Compact the layout owns the avatar (a mode change while pressed or lifted); in Expanded it goes back
+            // In Compact the layout owns the avatar (a mode change while pressed or in a menu); in Expanded it goes back
             // to its hidden slot, where the floating one takes over.
             if self.component?.displayMode == .expanded, let avatarView = self.avatar.view, let frame = self.layoutAvatarFrame {
                 avatarView.frame = frame
@@ -736,8 +653,8 @@ public final class NewsFeedPostComponent: Component {
             self.updateFloatingAvatarVisibility()
         }
 
-        /// The floating avatar over this row is hidden while the row's own stands in for it: pressed or lifted into a
-        /// context menu (`handedOffAvatarFrame`), or flying into its place in a morph from compact. Only a new floating
+        /// The floating avatar over this row is hidden while the row's own stands in for it: pressed, or with the press's
+        /// context menu open (`handedOffAvatarFrame`), or flying into its place in a morph from compact. Only a new floating
         /// avatar, which nothing has drawn yet, is hidden; one already on screen stays and the own one slides under it.
         /// It shows in the frame the own one hides. One that another row's flight is landing on stays hidden for that
         /// row.
@@ -756,6 +673,19 @@ public final class NewsFeedPostComponent: Component {
                 return false
             }
             return expandedContentView.hasHorizontalScrolling(at: self.convert(point, to: expandedContentView))
+        }
+
+        /// What of this row is on screen (in its coordinates), nil when none: the expanded post's gallery plays its
+        /// videos only there. The list calls it on every frame it moves.
+        public func updateMediaVisibility(_ rect: CGRect?) {
+            guard let expandedContentView = self.expandedContentView else {
+                return
+            }
+            if let rect, expandedContentView.superview != nil {
+                expandedContentView.updateMediaVisibility(self.convert(rect, to: expandedContentView))
+            } else {
+                expandedContentView.updateMediaVisibility(nil)
+            }
         }
 
         public func attachedItemsUpdated(_ attachments: [UIView & CoreListAttachedItemView]) {
@@ -777,6 +707,11 @@ public final class NewsFeedPostComponent: Component {
             // The list places its attachments after the rows' updates: a morph from compact aims its avatar here.
             self.aimAvatarHandOff()
             self.updateFloatingAvatarVisibility()
+        }
+
+        /// The floating avatars of this row's runs: every row of a run shares its run's.
+        public var floatingAvatars: [NewsFloatingAvatarView] {
+            return self.floatingAvatarViews
         }
 
         /// The floating avatars over this row, in `view`'s coordinates.
@@ -898,6 +833,21 @@ public final class NewsFeedPostComponent: Component {
                 return nil
             }
             return contentView.textExpansionGrowth
+        }
+
+        /// Show more is being tapped through: `visibleBottom` is the list's bottom in this row, past which its pass holds
+        /// the growth back (`NewsExpandedPostContentView.heldGrowth`).
+        public func holdTextExpansion(visibleBottom: CGFloat) {
+            guard let contentView = self.expandedContentView, contentView.superview != nil, contentView.hasShowMore else {
+                return
+            }
+            contentView.holdTextExpansion(visibleBottom: self.convert(CGPoint(x: 0.0, y: visibleBottom), to: contentView).y)
+        }
+
+        /// Lays out at once what Show more's pass held back below the screen: a drag begins. Whether anything was
+        /// held (the row asked for its layout).
+        public func releaseHeldTextExpansion() -> Bool {
+            return self.expandedContentView?.releaseHeldGrowth() ?? false
         }
 
         // MARK: Swipe (spec §1, §5)
@@ -1086,7 +1036,7 @@ public final class NewsFeedPostComponent: Component {
 
         /// The compact row (Feed2's): the channel line, up to three lines of text and a thumbnail on the right.
         /// The "Ad ⋮" badge laid out for `component`; its size.
-        private func updateAdBadge(component: NewsFeedPostComponent) -> CGSize {
+        private func updateAdBadge(component: NewsFeedPostComponent, typography: NewsFeedTypography) -> CGSize {
             let action = component.adBadgeAction
             self.adBadge.action = { [weak self] in
                 guard let self else {
@@ -1094,7 +1044,7 @@ public final class NewsFeedPostComponent: Component {
                 }
                 action?(self.adBadge)
             }
-            return self.adBadge.update(title: component.strings.Chat_BotAd_Title, theme: component.theme)
+            return self.adBadge.update(title: component.strings.Chat_BotAd_Title, theme: component.theme, typography: typography)
         }
 
         /// The badge in the header line of a sponsored post; hidden on any other.
@@ -1112,10 +1062,178 @@ public final class NewsFeedPostComponent: Component {
             (appears ? ComponentTransition.immediate : transition).setFrame(view: self.adBadge, frame: frame)
         }
 
+        /// The channel's third-party verification icon (a bot-verification custom emoji) laid out for `component`, as
+        /// the chat list draws it left of a name: a template emoji takes `color`. Its size; none for a channel without one
+        /// or a sponsored post, which shows no verified check either.
+        private func updateVerificationIcon(component: NewsFeedPostComponent, color: UIColor) -> CGSize? {
+            guard let fileId = component.peer.verificationIconFileId, !component.isAd else {
+                return nil
+            }
+            let size = NewsPostRowMetrics.verificationIconSize
+            return self.verificationIcon.update(
+                transition: .immediate,
+                component: AnyComponent(EmojiStatusComponent(
+                    context: component.context,
+                    animationCache: component.context.animationCache,
+                    animationRenderer: component.context.animationRenderer,
+                    content: .animation(content: .customEmoji(fileId: fileId), size: CGSize(width: 32.0, height: 32.0), placeholderColor: component.theme.list.mediaPlaceholderColor, themeColor: color, loopMode: .count(0)),
+                    isVisibleForAnimations: false,
+                    action: nil
+                )),
+                environment: {},
+                containerSize: CGSize(width: size, height: size)
+            )
+        }
+
+        /// The verification icon in the name line; hidden for a channel without one. Placed where it first shows, then
+        /// moved with the row's transition (the morph's pass), as the name is.
+        private func placeVerificationIcon(frame: CGRect?, transition: ComponentTransition) {
+            guard let view = self.verificationIcon.view else {
+                return
+            }
+            guard let frame else {
+                view.isHidden = true
+                return
+            }
+            if view.superview == nil {
+                view.isUserInteractionEnabled = false
+                self.lensView.addSubview(view)
+                view.frame = frame
+            }
+            let appears = view.isHidden
+            view.isHidden = false
+            (appears ? ComponentTransition.immediate : transition).setFrame(view: view, frame: frame)
+        }
+
+        /// The translation's badge laid out for `component`; its size, none for a post not shown translated.
+        private func updateTranslationBadge(component: NewsFeedPostComponent, typography: NewsFeedTypography) -> CGSize? {
+            guard let badge = component.translationBadge else {
+                return nil
+            }
+            return self.translationBadge.update(badge: badge, theme: component.theme, typography: typography)
+        }
+
+        /// While the text switches (`switchesText`): what the header's name, verified mark and time show before the
+        /// pass, taken before their components update (a name narrowing for the translation's badge is cut anew).
+        private func takeHeaderSnapshots() -> [ObjectIdentifier: UIView] {
+            guard self.switchesText else {
+                return [:]
+            }
+            var result: [ObjectIdentifier: UIView] = [:]
+            for view in [self.title.view, self.credibilityIcon.view, self.time.view] {
+                if let view, view.superview != nil, !view.isHidden, view.alpha > 0.0, let snapshot = view.snapshotView(afterScreenUpdates: false) {
+                    snapshot.frame = view.frame
+                    snapshot.isUserInteractionEnabled = false
+                    result[ObjectIdentifier(view)] = snapshot
+                }
+            }
+            return result
+        }
+
+        /// Places a header piece. In a text switch one that moves takes its frame at once and fades in over its snapshot
+        /// (`takeHeaderSnapshots`) fading out in place, as the text does: the translation's badge appears and goes in one
+        /// step, and the time sliding over its place, or a name narrowing for it, would cross it.
+        private func placeHeaderPiece(_ view: UIView, frame: CGRect, snapshots: [ObjectIdentifier: UIView], transition: ComponentTransition) {
+            if let snapshot = snapshots[ObjectIdentifier(view)], view.frame != frame {
+                view.superview?.insertSubview(snapshot, aboveSubview: view)
+                snapshot.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.12, removeOnCompletion: false, completion: { [weak snapshot] _ in
+                    snapshot?.removeFromSuperview()
+                })
+                view.frame = frame
+                view.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.1)
+            } else {
+                transition.setFrame(view: view, frame: frame)
+            }
+        }
+
+        /// The translation's badge in the header line; hidden on a post not shown translated. Placed where it first
+        /// appears, then moved with the name.
+        /// While the text switches (`switchesText`) the badge fades in and out with it.
+        private func placeTranslationBadge(frame: CGRect?, transition: ComponentTransition) {
+            guard let frame else {
+                if self.switchesText, !self.translationBadge.isHidden, let snapshot = self.translationBadge.snapshotView(afterScreenUpdates: false) {
+                    snapshot.frame = self.translationBadge.frame
+                    snapshot.isUserInteractionEnabled = false
+                    self.lensView.insertSubview(snapshot, aboveSubview: self.translationBadge)
+                    snapshot.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.12, removeOnCompletion: false, completion: { [weak snapshot] _ in
+                        snapshot?.removeFromSuperview()
+                    })
+                }
+                self.translationBadge.isHidden = true
+                return
+            }
+            if self.translationBadge.superview == nil {
+                self.lensView.addSubview(self.translationBadge)
+                self.translationBadge.frame = frame
+            }
+            let appears = self.translationBadge.isHidden
+            self.translationBadge.isHidden = false
+            (appears ? ComponentTransition.immediate : transition).setFrame(view: self.translationBadge, frame: frame)
+            if appears && self.switchesText {
+                self.translationBadge.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.1)
+            }
+        }
+
+        /// The compact text's shimmer while its translation is on its way, as a chat draws its translating message's
+        /// (`ChatMessageTextBubbleContentNode.updateIsTranslating`): the chat's node under every line shown, grey
+        /// (`ShimmeringLinkNode.grayscaleColor`), fading in and out over 0.2 s (gone at once under a crossfade, whose
+        /// snapshot carries it out: `removesAtOnce`). Its lines are taken again on every layout: the text, its width and the row change under it.
+        /// The chat's node is an ASDK one: it starts its shine as it enters a window, which only a node hierarchy tells
+        /// it, so it sits in a view-backed container.
+        private func updateTranslationShimmer(component: NewsFeedPostComponent, removesAtOnce: Bool = false) {
+            var rects: [CGRect] = []
+            var textFrame = CGRect()
+            let textView = self.text.view as? MultilineTextWithEntitiesComponent.View
+            if component.pendingTranslation != nil, let textView {
+                let textNode = textView.textNode
+                textFrame = textNode.frame
+                // Line by line: the text is cut to three lines, and `rangeRects` over the whole of a cut text answers
+                // nil (a chat's message is never cut).
+                rects = textNode.cachedLayout?.lineRangeRects() ?? []
+            }
+            if let current = self.translationShimmer, rects.isEmpty || current.theme !== component.theme {
+                self.translationShimmer = nil
+                let container = current.container
+                if removesAtOnce {
+                    container.view.removeFromSuperview()
+                } else {
+                    container.alpha = 0.0
+                    container.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.2, completion: { [weak container] _ in
+                        container?.view.removeFromSuperview()
+                    })
+                }
+            }
+            guard !rects.isEmpty, let textView else {
+                return
+            }
+            let shimmer: ShimmeringLinkNode
+            let container: ASDisplayNode
+            if let current = self.translationShimmer {
+                shimmer = current.node
+                container = current.container
+            } else {
+                let theme = component.theme
+                let color = ShimmeringLinkNode.grayscaleColor(isDark: theme.overallDarkAppearance)
+                container = ASDisplayNode()
+                container.isUserInteractionEnabled = false
+                shimmer = ShimmeringLinkNode(color: color)
+                container.addSubnode(shimmer)
+                textView.insertSubview(container.view, at: 0)
+                self.translationShimmer = (container, shimmer, theme)
+                container.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.2)
+            }
+            container.frame = textFrame
+            shimmer.frame = CGRect(origin: CGPoint(), size: textFrame.size)
+            shimmer.updateRects(rects)
+            shimmer.updateLayout(textFrame.size)
+        }
+
         private func updateCompact(component: NewsFeedPostComponent, availableSize: CGSize, timeText: String, transition: ComponentTransition) -> (CGSize, CGRect, NSAttributedString) {
             let theme = component.theme
             if let expandedContentView = self.expandedContentView {
-                // Back to compact: the expanded content fades out as the compact text and thumbnail come back.
+                // Back to compact: the expanded content fades out as the compact text and thumbnail come back. A Show more
+                // growth it still held goes with it, asking for no layout of its own.
+                expandedContentView.dropHeldGrowth()
                 self.expandedContentView = nil
                 transition.setAlpha(view: expandedContentView, alpha: 0.0, completion: { [weak expandedContentView] _ in
                     expandedContentView?.removeFromSuperview()
@@ -1149,15 +1267,17 @@ public final class NewsFeedPostComponent: Component {
             let thumbnail = newsPostThumbnail(component.messages)
             let textWidth = newsPostTextWidth(width: availableSize.width, hasThumbnail: thumbnail != nil)
 
+            let headerSnapshots = self.takeHeaderSnapshots()
             // A sponsored post's badge takes the time's place in the header line.
             let isAd = component.isAd
             let timeSize: CGSize
+            let typography = component.typography
             if isAd {
-                timeSize = self.updateAdBadge(component: component)
+                timeSize = self.updateAdBadge(component: component, typography: typography)
             } else {
                 timeSize = self.time.update(
                     transition: .immediate,
-                    component: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: timeText, font: Font.regular(13.0), textColor: theme.list.itemSecondaryTextColor)))),
+                    component: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: timeText, font: Font.regular(typography.fontSize(NewsPostRowMetrics.timeFontSize)), textColor: theme.list.itemSecondaryTextColor)))),
                     environment: {},
                     containerSize: CGSize(width: 100.0, height: 100.0)
                 )
@@ -1180,20 +1300,30 @@ public final class NewsFeedPostComponent: Component {
                 )
             }
 
+            // The accent colour, as the chat list and the chat header tint a template icon.
+            let verificationIconSize = self.updateVerificationIcon(component: component, color: theme.list.itemAccentColor)
+            let translationBadgeSize = self.updateTranslationBadge(component: component, typography: typography)
             let titleSize = self.title.update(
                 transition: .immediate,
                 component: AnyComponent(MultilineTextComponent(
-                    text: .plain(NSAttributedString(string: component.peer.compactDisplayTitle, font: Font.semibold(15.0), textColor: theme.list.itemPrimaryTextColor)),
+                    text: .plain(NSAttributedString(string: component.peer.compactDisplayTitle, font: Font.semibold(typography.fontSize(NewsPostRowMetrics.titleFontSize)), textColor: theme.list.itemPrimaryTextColor)),
                     maximumNumberOfLines: 1
                 )),
                 environment: {},
-                containerSize: CGSize(width: newsPostTitleMaxWidth(textWidth: textWidth, credibilityWidth: credibilitySize.width, timeWidth: timeSize.width), height: 100.0)
+                containerSize: CGSize(width: newsPostTitleMaxWidth(textWidth: textWidth, verificationIconWidth: verificationIconSize?.width ?? 0.0, credibilityWidth: credibilitySize.width, translationBadgeWidth: translationBadgeSize?.width ?? 0.0, timeWidth: timeSize.width, typography: typography), height: 100.0)
             )
 
             // Three lines hold under one character per point of width (the narrowest glyphs are 3.5 pt wide); twice
             // the width leaves room for characters of several UTF-16 units.
             let postText = newsPostText(component: component, maxLength: Int(textWidth * 2.0))
             let postTextHasSpoiler = newsTextHasSpoiler(postText)
+            // The text switching (`switchesText`): what it shows now, to fade out over the new text.
+            var textSnapshot: UIView?
+            if self.switchesText, let textView = self.text.view, textView.superview != nil, textView.alpha > 0.0, let snapshot = textView.snapshotView(afterScreenUpdates: false) {
+                snapshot.frame = textView.frame
+                snapshot.isUserInteractionEnabled = false
+                textSnapshot = snapshot
+            }
             let textSize = self.text.update(
                 transition: .immediate,
                 component: AnyComponent(MultilineTextWithEntitiesComponent(
@@ -1203,7 +1333,8 @@ public final class NewsFeedPostComponent: Component {
                     placeholderColor: theme.list.mediaPlaceholderColor,
                     text: .plain(postText),
                     maximumNumberOfLines: 3,
-                    // 15 pt on 20 pt lines (17 + 3: `TextNode` floors the font's line height times this).
+                    // 15 pt on 20 pt lines (17 + 3: `TextNode` floors the font's line height times this), and in
+                    // proportion at other text sizes.
                     lineSpacing: 0.18,
                     spoilerColor: theme.list.itemSecondaryTextColor,
                     // Its dust and the revealed text's node only for a text with a spoiler: a second layout otherwise.
@@ -1216,7 +1347,7 @@ public final class NewsFeedPostComponent: Component {
             )
 
             // Feed2's geometry (FeedRow.swift:379-460) with our fonts.
-            let layout = newsPostRowLayout(width: availableSize.width, titleSize: titleSize, credibilitySize: credibilitySize.width > 0.0 ? credibilitySize : nil, timeSize: timeSize, textSize: textSize, hasThumbnail: thumbnail != nil, screenScale: UIScreenScale)
+            let layout = newsPostRowLayout(width: availableSize.width, titleSize: titleSize, verificationIconSize: verificationIconSize, credibilitySize: credibilitySize.width > 0.0 ? credibilitySize : nil, translationBadgeSize: translationBadgeSize, timeSize: timeSize, textSize: textSize, hasThumbnail: thumbnail != nil, screenScale: UIScreenScale, typography: typography)
 
             let _ = self.avatar.update(
                 transition: .immediate,
@@ -1238,15 +1369,16 @@ public final class NewsFeedPostComponent: Component {
                 if titleView.superview == nil {
                     self.lensView.addSubview(titleView)
                 }
-                transition.setFrame(view: titleView, frame: layout.title)
+                self.placeHeaderPiece(titleView, frame: layout.title, snapshots: headerSnapshots, transition: transition)
             }
+            self.placeVerificationIcon(frame: layout.verificationIcon, transition: transition)
             if let credibilityView = self.credibilityIcon.view {
                 if let credibilityFrame = layout.credibility {
                     if credibilityView.superview == nil {
                         self.lensView.addSubview(credibilityView)
                     }
                     credibilityView.isHidden = false
-                    transition.setFrame(view: credibilityView, frame: credibilityFrame)
+                    self.placeHeaderPiece(credibilityView, frame: credibilityFrame, snapshots: headerSnapshots, transition: transition)
                 } else {
                     credibilityView.isHidden = true
                 }
@@ -1256,9 +1388,10 @@ public final class NewsFeedPostComponent: Component {
                     self.lensView.addSubview(timeView)
                 }
                 timeView.isHidden = isAd
-                transition.setFrame(view: timeView, frame: layout.time)
+                self.placeHeaderPiece(timeView, frame: layout.time, snapshots: headerSnapshots, transition: transition)
             }
             self.placeAdBadge(isAd: isAd, frame: layout.time, transition: transition)
+            self.placeTranslationBadge(frame: layout.translationBadge, transition: transition)
             if let textView = self.text.view {
                 if textView.superview == nil {
                     // A tap on its spoiler's dust is the row's (`tapped`), under the row's rules: no reveal on an open
@@ -1266,8 +1399,20 @@ public final class NewsFeedPostComponent: Component {
                     textView.isUserInteractionEnabled = false
                     self.lensView.addSubview(textView)
                 }
-                transition.setFrame(view: textView, frame: layout.text)
+                if let textSnapshot {
+                    // A text view's size never animates: the new text takes its bounds at once and fades in over the
+                    // old one fading out in place, as a chat's message takes its translation.
+                    self.lensView.insertSubview(textSnapshot, aboveSubview: textView)
+                    textSnapshot.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.12, removeOnCompletion: false, completion: { [weak textSnapshot] _ in
+                        textSnapshot?.removeFromSuperview()
+                    })
+                    textView.frame = layout.text
+                    textView.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.1)
+                } else {
+                    transition.setFrame(view: textView, frame: layout.text)
+                }
             }
+            self.updateTranslationShimmer(component: component, removesAtOnce: textSnapshot != nil)
 
             if let (message, media) = thumbnail, let thumbnailFrame = layout.thumbnail {
                 // Coming back (hidden while expanded), or never laid out (a row made expanded has it at .zero), the
@@ -1367,10 +1512,10 @@ public final class NewsFeedPostComponent: Component {
                 self.lensView.insertSubview(contentView, at: 0)
                 self.expandedContentView = contentView
                 // A bubble whose size changes with what it asked for (a quote, a widget's height, a spoiler's reveal
-                // behind one of those): the list measures the row again, which lays the bubble out with it. Animated, so
-                // a pass in flight (a mode morph, Show more's spring) is taken up from where it is, not cut short.
-                contentView.requestRowLayout = { [weak self] in
-                    self?.state?.updated(transition: .spring(duration: 0.4))
+                // behind one of those), Show more's held growth: the list measures the row again, which lays the content
+                // out with it.
+                contentView.requestRowLayout = { [weak self] transition in
+                    self?.state?.updated(transition: transition)
                 }
                 contentView.galleryScrolled = { [weak self] in
                     guard let self else {
@@ -1389,18 +1534,21 @@ public final class NewsFeedPostComponent: Component {
             }
 
             let isAd = component.isAd
+            // The chats' text size, as the bubble's text below the line.
+            let typography = content.typography
+            let headerSnapshots = self.takeHeaderSnapshots()
             let timeSize = self.time.update(
                 transition: .immediate,
-                component: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: timeText, font: Font.medium(11.0), textColor: theme.list.itemSecondaryTextColor)))),
+                component: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: timeText, font: Font.medium(typography.fontSize(metrics.metaFontSize)), textColor: theme.list.itemSecondaryTextColor)))),
                 environment: {},
                 containerSize: CGSize(width: 100.0, height: 100.0)
             )
-            let adBadgeSize = isAd ? self.updateAdBadge(component: component) : CGSize()
+            let adBadgeSize = isAd ? self.updateAdBadge(component: component, typography: typography) : CGSize()
             // Show more's reveal crossfades the cut's last lines on the list's colour, which is what lies under the row
             // except on a fresh row's tint and under the highlight view: the swipe's surface, or a compact row's
             // highlight still fading after a switch to expanded (an expanded row is not highlighted).
             let revealBacking = component.fresh == nil && self.revealView.highlightView.superview == nil ? theme.list.plainBackgroundColor : nil
-            let layout = contentView.update(component: component, content: content, width: width, timeSize: timeSize, synchronousLoad: component.loading.isSynchronous, revealBacking: revealBacking, transition: transition)
+            let layout = contentView.update(component: component, content: content, width: width, timeSize: timeSize, synchronousLoad: component.loading.isSynchronous, revealBacking: revealBacking, switchesText: self.switchesText, transition: transition)
             contentFrameTransition.setFrame(view: contentView, frame: CGRect(origin: CGPoint(), size: CGSize(width: width, height: layout.height)))
 
             var credibilitySize = CGSize()
@@ -1426,19 +1574,27 @@ public final class NewsFeedPostComponent: Component {
             if isAd {
                 titleMaxWidth -= adBadgeSize.width + metrics.headerSpacing
             }
+            let translationBadgeSize = self.updateTranslationBadge(component: component, typography: typography)
+            if let translationBadgeSize {
+                titleMaxWidth -= translationBadgeSize.width + metrics.headerSpacing
+            }
             // A sponsored post's name is in the text colour: the sponsor has no channel colour of its own here.
             let titleColor = isAd ? theme.list.itemPrimaryTextColor : newsChannelNameColor(peer: component.peer, context: component.context, theme: theme)
+            // The name's colour, as a bubble's author line tints its sender's icon.
+            let verificationIconSize = self.updateVerificationIcon(component: component, color: titleColor)
+            let nameStart = newsNameLineStart(x: contentX, verificationIconWidth: verificationIconSize?.width)
+            titleMaxWidth -= nameStart.titleX - contentX
             let titleSize = self.title.update(
                 transition: .immediate,
                 component: AnyComponent(MultilineTextComponent(
-                    text: .plain(NSAttributedString(string: component.peer.compactDisplayTitle, font: Font.semibold(14.0), textColor: titleColor)),
+                    text: .plain(NSAttributedString(string: component.peer.compactDisplayTitle, font: Font.semibold(typography.fontSize(metrics.titleFontSize)), textColor: titleColor)),
                     maximumNumberOfLines: 1
                 )),
                 environment: {},
                 containerSize: CGSize(width: max(1.0, titleMaxWidth), height: 100.0)
             )
 
-            let lineMidY = metrics.headerTop + metrics.headerHeight * 0.5
+            let lineMidY = metrics.headerTop + metrics.headerHeight(typography) * 0.5
             func centred(x: CGFloat, size: CGSize) -> CGRect {
                 return CGRect(origin: CGPoint(x: x, y: floorToScreenPixels(lineMidY - size.height * 0.5)), size: size)
             }
@@ -1470,30 +1626,35 @@ public final class NewsFeedPostComponent: Component {
                     avatarView.frame = avatarFrame
                 }
             }
-            let titleFrame = centred(x: contentX, size: titleSize)
+            let titleFrame = centred(x: nameStart.titleX, size: titleSize)
             if let titleView = self.title.view {
                 if titleView.superview == nil {
                     self.lensView.addSubview(titleView)
                 }
-                transition.setFrame(view: titleView, frame: titleFrame)
+                self.placeHeaderPiece(titleView, frame: titleFrame, snapshots: headerSnapshots, transition: transition)
             }
+            self.placeVerificationIcon(frame: verificationIconSize.flatMap { size in nameStart.iconX.map { centred(x: $0, size: size) } }, transition: transition)
+            var nameLineEnd = titleFrame.maxX
             if let credibilityView = self.credibilityIcon.view {
                 if credibilitySize.width > 0.0 {
                     if credibilityView.superview == nil {
                         self.lensView.addSubview(credibilityView)
                     }
                     credibilityView.isHidden = false
-                    transition.setFrame(view: credibilityView, frame: centred(x: titleFrame.maxX + metrics.headerSpacing, size: credibilitySize))
+                    let credibilityFrame = centred(x: titleFrame.maxX + metrics.headerSpacing, size: credibilitySize)
+                    nameLineEnd = credibilityFrame.maxX
+                    self.placeHeaderPiece(credibilityView, frame: credibilityFrame, snapshots: headerSnapshots, transition: transition)
                 } else {
                     credibilityView.isHidden = true
                 }
             }
+            self.placeTranslationBadge(frame: translationBadgeSize.map { centred(x: nameLineEnd + metrics.headerSpacing, size: $0) }, transition: transition)
             if let timeView = self.time.view {
                 if timeView.superview == nil {
                     self.lensView.addSubview(timeView)
                 }
                 timeView.isHidden = isAd
-                transition.setFrame(view: timeView, frame: layout.timeFrame)
+                self.placeHeaderPiece(timeView, frame: layout.timeFrame, snapshots: headerSnapshots, transition: transition)
             }
             self.placeAdBadge(isAd: isAd, frame: centred(x: titleFrame.maxX + metrics.headerSpacing, size: adBadgeSize), transition: transition)
 
@@ -1690,8 +1851,7 @@ public final class NewsFeedPostComponent: Component {
         }
 
         /// The flight has landed: the floating avatar takes over in this frame (catching up if the list moved it since)
-        /// and the row's own hides. Pressed or lifted into a context menu meanwhile, the own one stays as the stand-in,
-        /// as a press's hand-off does.
+        /// and the row's own hides. Pressed meanwhile, the own one stays as the stand-in, as a press's hand-off does.
         private func finishAvatarHandOff() {
             guard let handOff = self.avatarHandOff, let avatarView = self.avatar.view else {
                 return
@@ -1705,7 +1865,7 @@ public final class NewsFeedPostComponent: Component {
                 return
             }
             avatarView.alpha = 1.0
-            if self.isExtracted || self.isPressing, floatingView != nil {
+            if self.isPressing, floatingView != nil {
                 self.handedOffAvatarFrame = avatarView.frame
             } else {
                 if let floatingView {
@@ -1733,13 +1893,14 @@ public final class NewsFeedPostComponent: Component {
         }
 
         /// The compact and expanded layouts morph into each other: the avatar, name, badge and time are shared
-        /// views whose frames animate; the compact text scales (15 pt to the bubble's size) and travels to where the
+        /// views whose frames animate; the compact text scales (15 pt at the default text size, to the bubble's size) and travels to where the
         /// bubble's text starts while the bubble fades in over it, and the thumbnail and the gallery's first photo
         /// travel as one picture. The reverse plays the same paths backwards. `origin` is the row as on screen before
         /// the new layout was applied: a morph interrupting another continues from where it is.
         private func morph(from origin: MorphOrigin, to displayMode: NewsFeedDisplayMode, transition: ComponentTransition) {
             let bubbleFontSize = self.component?.expanded?.presentationData.chatFontSize.baseDisplaySize ?? origin.bubbleFontSize ?? 17.0
-            let textScale = bubbleFontSize / 15.0
+            let compactFontSize = (self.component?.typography ?? .standard).fontSize(NewsPostRowMetrics.textFontSize)
+            let textScale = bubbleFontSize / compactFontSize
             let blurRadius: CGFloat = 8.0
             var duration = 0.4
             // The pass's own length: what must end with its spring (the thumbnail's dissolve) runs this long.
@@ -1963,8 +2124,12 @@ public final class NewsFeedPostComponent: Component {
             let morphs = !isFirstUpdate && self.component?.displayMode != component.displayMode && !transition.animation.isImmediate
             let origin = morphs ? self.morphOrigin() : nil
             self.isMorphing = morphs
+            if let previous = self.component, !morphs, !transition.animation.isImmediate {
+                self.switchesText = previous.messages.map(\.text) != component.messages.map(\.text)
+            }
             defer {
                 self.isMorphing = false
+                self.switchesText = false
             }
             self.component = component
             self.state = state
@@ -2003,18 +2168,15 @@ public final class NewsFeedPostComponent: Component {
             self.revealView.update(size: rowSize, leftOptions: leftOptions, rightOptions: rightOptions, highlightColor: theme.list.itemHighlightedBackgroundColor)
             let rowBounds = CGRect(origin: CGPoint(), size: rowSize)
             self.contextSourceView.frame = rowBounds
-            self.extractedContainerView.frame = rowBounds
-            // Where the lifted, scaled content is: the menu lays itself out around it.
-            let extractedScale = View.extractedScale(width: rowSize.width)
-            self.extractedContainerView.contentRect = rowBounds.insetBy(dx: floor(rowSize.width * (1.0 - extractedScale) / 2.0), dy: floor(rowSize.height * (1.0 - extractedScale) / 2.0))
-            // Lifted, or on its way back, the content is the menu's to place: `finishPutBack` lays it out once home.
-            if !self.isExtracted && !self.extractedContainerView.isExtractedToContextPreview {
-                self.extractedContainerView.contentView.frame = rowBounds
-                self.contentView.frame = rowBounds
-            }
+            self.pressScaleView.frame = rowBounds
+            self.contentView.frame = rowBounds
             self.lensView.frame = self.contentView.bounds
 
-            self.accessibilityLabel = component.peer.compactDisplayTitle
+            if let translationBadge = component.translationBadge {
+                self.accessibilityLabel = "\(component.peer.compactDisplayTitle), \(translationBadge.accessibilityLabel)"
+            } else {
+                self.accessibilityLabel = component.peer.compactDisplayTitle
+            }
             if component.isAd {
                 // "Ad" where a post reads its time; the badge's menu as an action (the row is one element).
                 let adTitle = component.strings.Chat_BotAd_Title

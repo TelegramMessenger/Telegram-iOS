@@ -67,6 +67,18 @@ public func profileShownLook(_ look: ProfileLook, tabsPinned: Bool, onChatTab: B
     return look
 }
 
+/// Whether the name over the open photo is white: in the dark theme always (the user, 2026-12-01); in the light theme by
+/// the photo under it (`nameOnDark`), a coloured profile's too, whose look turns standard as the photo opens: white was
+/// unreadable over a light photo's bottom (@durov, the user, 2026-12-01: "in this case the name should be black"). The
+/// status line under the name reads the same decision (the user, 2026-12-08: white like the name in the dark theme, where
+/// it had followed the photo), keeping its own alpha.
+public func profileNameIsWhiteOverPhoto(nameOnDark: Bool, isDarkTheme: Bool, look: ProfileLook) -> Bool {
+    if isDarkTheme {
+        return true
+    }
+    return nameOnDark
+}
+
 /// Whether pinning or unpinning the tabs on the open tab switches the page's look (`profileShownLook`,
 /// `profilePageIsPlain`): only then does the page's layout take the switch's colour animation. A coloured profile keeps
 /// its look off the chat tabs, and an animated layout would only ease its cards' fills from the colours they had while
@@ -91,7 +103,7 @@ public func profileTabChangeSwitchesLook(look: ProfileLook, tabsPinned: Bool, fr
 ///   appearing as the tabs pin on a chat tab, came in tinted over the cover and snapped to the light glass over the
 ///   wallpaper (the user, 2026-11-18).
 /// - Not on the way to the plain page otherwise: re-adapting there as Edit leaves flashed the back button light for two
-///   frames (measured on K2).
+///   frames (measured on Simulator B).
 public func profileLookSwitchReadaptsGlass(pageIsPlain: Bool, revealFrom: CGFloat, revealTo: CGFloat) -> Bool {
     return !pageIsPlain || abs(revealTo - revealFrom) > 0.001
 }
@@ -164,8 +176,9 @@ public struct ProfileHeaderColorFade: Equatable {
 
 /// How much of a header-only coloured profile's colours is left as its header collapses: all of them to 40 % of the
 /// collapse, none from 90 %, so they are gone by the time the name has become the bar's title (a collapsed header
-/// never keeps its colour). The colours under the bar and on the page fade by it with the scroll (`collapseProgress`:
-/// the page's offset over the collapsed header's, 0 at rest).
+/// never keeps its colour). The header's look switches by it (`ProfileHeaderColorLatch`), and the colours under the bar
+/// and on the page leave with that switch, not with the scroll (the user, 2026-12-01). `collapseProgress`: the page's
+/// offset over the collapsed header's, 0 at rest.
 public func profileHeaderColorPresence(collapseProgress: CGFloat) -> CGFloat {
     let t = max(0.0, min(1.0, (collapseProgress - 0.4) / 0.5))
     return 1.0 - t * t * (3.0 - 2.0 * t)

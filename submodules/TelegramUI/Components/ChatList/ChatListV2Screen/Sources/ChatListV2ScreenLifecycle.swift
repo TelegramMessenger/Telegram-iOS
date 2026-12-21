@@ -258,10 +258,19 @@ extension ChatListV2Screen {
             guard let self else {
                 return
             }
-            let _ = (self.context.engine.data.get(
-                TelegramEngine.EngineData.Item.Peer.Peer(id: self.context.account.peerId),
-                TelegramEngine.EngineData.Item.Notices.Notice(key: ApplicationSpecificNotice.forcedPasswordSetupKey())
-            )
+            // At sign-up the SIM sheet goes first (SIM binding, India): its entry is cleared once the sheet closes or will
+            // not show.
+            let engine = self.context.engine
+            let accountPeerId = self.context.account.peerId
+            let _ = ((engine.data.subscribe(TelegramEngine.EngineData.Item.Notices.Notice(key: ApplicationSpecificNotice.simBindingSignUpKey()))
+            |> filter { $0 == nil }
+            |> take(1)
+            |> mapToSignal { _ in
+                return engine.data.get(
+                    TelegramEngine.EngineData.Item.Peer.Peer(id: accountPeerId),
+                    TelegramEngine.EngineData.Item.Notices.Notice(key: ApplicationSpecificNotice.forcedPasswordSetupKey())
+                )
+            })
             |> map { peer, entry -> (phoneNumber: String?, notice: Int32?) in
                 var phoneNumber: String?
                 if case let .user(user) = peer {

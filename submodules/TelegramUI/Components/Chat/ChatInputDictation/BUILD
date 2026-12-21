@@ -53,6 +53,7 @@ swift_library(
     ],
     data = [
         ":ChatInputDictationMetalSourcesBundle",
+        "//submodules/TelegramUI/Components/Chat/ChatInputDictationGPU:ChatInputDictationGPUShaders",
     ],
     deps = [
         "//submodules/Display",
@@ -69,6 +70,8 @@ swift_library(
         "//submodules/TelegramUI/Components/GlassBackgroundComponent",
         "//submodules/TelegramUI/Components/EmojiStatusComponent",
         "//submodules/TelegramUI/Components/Chat/ChatInputDictationEngine",
+        "//submodules/TelegramUI/Components/Chat/ChatInputDictationGPU",
+        "//submodules/OpusBinding",
     ],
     visibility = [
         "//visibility:public",
@@ -88,6 +91,7 @@ swift_library(
         "//submodules/AccountContext",
         "//submodules/TelegramCore",
         "//submodules/TelegramUIPreferences",
+        "//submodules/OpusBinding",
     ],
 )
 

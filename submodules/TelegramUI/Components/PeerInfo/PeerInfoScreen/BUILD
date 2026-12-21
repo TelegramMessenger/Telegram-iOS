@@ -134,6 +134,7 @@ swift_library(
         "//submodules/TelegramUI/Components/Wallet/PeerWalletScreen",
         "//submodules/TelegramUI/Components/Wallet/WalletGiftStickerMediaComponent",
         "//submodules/TelegramUI/Components/MultiScaleTextNode",
+        "//submodules/TelegramUI/Components/Chat/ChatSecurityAlertOverlay",
         "//submodules/GridMessageSelectionNode",
         "//submodules/ChatMessageInteractiveMediaBadge",
         "//submodules/SoftwareVideo",

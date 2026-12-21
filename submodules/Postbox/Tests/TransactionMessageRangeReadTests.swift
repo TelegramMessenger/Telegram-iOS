@@ -3,9 +3,9 @@ import XCTest
 @testable import Postbox
 
 /// The bounded reads a sync step uses to find the stored messages of one chat inside an id range:
-/// `Transaction.messageIdsInRange` (the id index) and `Transaction.messageIndicesWithTag(…range:…)` (a tag's
-/// index, which is ordered by date). TelegramCore confirms the stored messages a history fill or a chat-list
-/// page leaves out with them.
+/// `Transaction.messageIdsInRange` (the id index), `Transaction.messageIndicesWithTag(…range:…)` (a tag's index,
+/// which is ordered by date) and `Transaction.messageIndicesInThread` (a thread's, or a thread's for a tag).
+/// TelegramCore confirms the stored messages a history fill or a chat-list page leaves out with them.
 final class TransactionMessageRangeReadTests: XCTestCase {
     private var fixture: PostboxFixture!
 
@@ -128,5 +128,50 @@ final class TransactionMessageRangeReadTests: XCTestCase {
 
         XCTAssertEqual(self.taggedIds(11 ... 12, limit: 0), [11, 12])
         XCTAssertEqual(self.taggedIds(11 ... 12, limit: 1, fromUpperBound: true), [12])
+    }
+
+    // MARK: - messageIndicesInThread
+
+    private func storeThreaded(_ messages: [(id: Int32, timestamp: Int32, thread: Int64?, tags: MessageTags)]) {
+        let storeMessages = messages.map { message -> StoreMessage in
+            return MessageHistoryTableFixture.storeMessage(id: MessageHistoryTableFixture.messageId(peer: self.peer, id: message.id), timestamp: message.timestamp, text: "m\(message.id)", tags: message.tags, threadId: message.thread)
+        }
+        self.fixture.transaction { transaction -> Void in
+            let _ = transaction.addMessages(storeMessages, location: .Random)
+        }
+    }
+
+    private func threadIds(_ range: ClosedRange<Int32>, thread: Int64, tag: MessageTags? = nil, limit: Int, fromUpperBound: Bool = false) -> [Int32] {
+        let peerId = self.peerId(self.peer)
+        return self.fixture.transaction { transaction -> [Int32] in
+            return transaction.messageIndicesInThread(peerId: peerId, threadId: thread, namespace: PostboxFixture.messageNamespace, tag: tag, range: range, limit: limit, fromUpperBound: fromUpperBound).map { $0.id.id }
+        } ?? []
+    }
+
+    /// A thread's stored messages inside an id range (a Saved Messages sublist's fill confirms them, C4b.1's P4c): only
+    /// the thread's, from either end, with a limit that counts what is returned; with a tag, only the thread's messages
+    /// carrying it.
+    func testThreadIndicesInRangeReadOnlyTheThread() {
+        // Ids 1...20: thread 7 for odd ids, thread 8 for even ones, none for 21; every third carries the tag.
+        let messages = (Int32(1) ... Int32(20)).map { id -> (id: Int32, timestamp: Int32, thread: Int64?, tags: MessageTags) in
+            return (id, 1000 + id, id % 2 == 1 ? 7 : 8, id % 3 == 0 ? self.tag : [])
+        }
+        self.storeThreaded(messages + [(21, 1021, nil, self.tag)])
+
+        XCTAssertEqual(self.threadIds(5 ... 15, thread: 7, limit: 0), [5, 7, 9, 11, 13, 15])
+        XCTAssertEqual(self.threadIds(5 ... 15, thread: 7, limit: 2), [5, 7])
+        XCTAssertEqual(self.threadIds(5 ... 15, thread: 7, limit: 2, fromUpperBound: true), [15, 13])
+        XCTAssertEqual(self.threadIds(5 ... 15, thread: 8, limit: 0), [6, 8, 10, 12, 14])
+        XCTAssertEqual(self.threadIds(1 ... 100, thread: 7, tag: self.tag, limit: 0), [3, 9, 15])
+        XCTAssertEqual(self.threadIds(1 ... 100, thread: 8, tag: self.tag, limit: 0, fromUpperBound: true), [18, 12, 6])
+        XCTAssertEqual(self.threadIds(1 ... 100, thread: 9, limit: 0), [])
+    }
+
+    /// Crossed neighbours (13, imported, dated before 10) read the thread's whole index, as a tag's read does.
+    func testThreadIndicesInRangeWithNeighboursOutOfOrder() {
+        self.storeThreaded([(10, 1010, nil, []), (11, 1011, 7, []), (12, 1012, 7, self.tag), (13, 500, nil, [])])
+
+        XCTAssertEqual(self.threadIds(11 ... 12, thread: 7, limit: 0), [11, 12])
+        XCTAssertEqual(self.threadIds(11 ... 12, thread: 7, tag: self.tag, limit: 0), [12])
     }
 }

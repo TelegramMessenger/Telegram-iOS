@@ -42,6 +42,7 @@ enum SettingsDestination {
     case language
     case premium
     case premiumGift
+    case giftMarket
     case stickers
     case passport
     case watch
@@ -214,6 +215,11 @@ extension SettingsScreen {
             self.trimPush(LocalizationListController(context: context))
         case .premium:
             self.push(context.sharedContext.makePremiumIntroController(context: context, source: .settings, forceDark: false, dismissed: nil))
+        case .giftMarket:
+            guard !self.presentAccountFrozenInfoIfNeeded() else {
+                return
+            }
+            self.push(context.sharedContext.makeGiftMarketController(context: context, linkParameters: nil))
         case .premiumGift:
             guard !self.presentAccountFrozenInfoIfNeeded() else {
                 return

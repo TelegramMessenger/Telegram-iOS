@@ -243,10 +243,11 @@ final class InstantImageGalleryItemNode: ZoomableContentGalleryItemNode {
             surfaceCopyView.frame = transformedSurfaceFrame
         }
         
+        // Opaque from the first frame, not faded in: it is above the viewer's background, which darkens from clear as the
+        // transition starts, while `surfaceCopyView` is below it. Fading it in meant that for the first frames the photo was
+        // mostly `surfaceCopyView` under the darkening background: a dimming flash before it came back to full brightness.
         self.view.insertSubview(copyView, belowSubview: self.scrollNode.view)
         copyView.frame = transformedSelfFrame
-        
-        copyView.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.2, removeOnCompletion: false)
         
         surfaceCopyView.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.25, removeOnCompletion: false)
         

@@ -21,7 +21,7 @@ import ChatInputTextNode
 /// Spoiler, strikethrough, underline and monospace survive (control below): they are carried by
 /// markers, not read back from the face.
 ///
-/// **How it was seen.** K1, 2026-09-23, seventh roam (stress after the engine's text-storage
+/// **How it was seen.** Simulator A, 2026-09-23, seventh roam (stress after the engine's text-storage
 /// change): Format ▸ Italic/Bold through the edit-menu provider, `insertText:` on the engine text
 /// view, markdown `paste:`, each through lldb; the model from the readout, the storage's attributes
 /// from `textStorage`. Seen 4× (Format ▸ Italic, typing into italic, typing into bold, markdown

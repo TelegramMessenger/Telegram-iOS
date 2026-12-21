@@ -96,10 +96,10 @@ private func convertLegacyMessageCounters(postbox: PostboxImpl, transaction: Tra
             }
         }
         for chat in postbox.messageHistoryHoleIndexTable.peerNamespaces(space: .tag(tag)) {
-            transaction.removeHole(peerId: chat.peerId, threadId: nil, namespace: chat.namespace, space: .tag(tag), range: 1 ... (Int32.max - 1))
+            postbox.removeHole(peerId: chat.peerId, threadId: nil, namespace: chat.namespace, space: .tag(tag), range: 1 ... (Int32.max - 1))
         }
         for thread in postbox.messageHistoryThreadHoleIndexTable.threads(space: .tag(tag)) {
-            transaction.removeHole(peerId: thread.peerId, threadId: thread.threadId, namespace: thread.namespace, space: .tag(tag), range: 1 ... (Int32.max - 1))
+            postbox.removeHole(peerId: thread.peerId, threadId: thread.threadId, namespace: thread.namespace, space: .tag(tag), range: 1 ... (Int32.max - 1))
         }
         postbox.removeInvalidatedMessageTagSummaries(tag: tag, namespaces: namespaces)
     }

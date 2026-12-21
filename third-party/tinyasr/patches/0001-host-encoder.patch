@@ -1,0 +1,268 @@
+0001: a host encoder per file (tinyasr_file_set_encoder) and tinyasr_encode_own, for the app's GPU encoder (docs/superpowers/specs/2026-12-02-tinyasr-gpu-encoder-integration-design.md). Never used by a live session.
+
+diff -ruN a/include/tinyasr.h b/include/tinyasr.h
+--- a/include/tinyasr.h
++++ b/include/tinyasr.h
+@@ -138,6 +138,17 @@
+ float tinyasr_file_progress(const tinyasr_file *f); /* 0..1; -1 for NULL */
+ void tinyasr_file_free(tinyasr_file *f);
+ 
++/* A host's encoder for a file's full-context passes. Given fbank features (frames x 80) for the pack's language lang,
++ * it writes te x D floats (D: the encoder's output width, 512 for every pack so far) into out (cap floats) and returns
++ * te, or returns 0 to let tinyasr encode them itself. It may be called on any thread, one call at a time per file. */
++typedef size_t (*tinyasr_host_encoder)(void *user, const float *feats, size_t frames, uint32_t lang, float *out, size_t cap);
++/* Every full-context encode of this file goes to enc (on whichever thread runs it) until the file is freed. Set it
++ * before the first tinyasr_file_next. NULL: tinyasr's own. A live session never uses it. */
++void tinyasr_file_set_encoder(tinyasr_file *f, tinyasr_host_encoder enc, void *user);
++/* tinyasr's own full-context encoder on the given features, for checking a host's: te x D floats into out (cap floats),
++ * returning te; 0 on NULL, fewer than 16 frames, a language the pack lacks or too little room. */
++size_t tinyasr_encode_own(const tinyasr_models *m, const float *feats, size_t frames, uint32_t lang, float *out, size_t cap);
++
+ #ifdef __cplusplus
+ }
+ #endif
+diff -ruN a/src/ffi.rs b/src/ffi.rs
+--- a/src/ffi.rs
++++ b/src/ffi.rs
+@@ -415,3 +415,38 @@
+         drop(unsafe { Box::from_raw(f) });
+     }
+ }
++
++/// Every full-context encode of this file goes to `enc` first (null: tinyasr's own), on whichever thread runs it, until
++/// the file is freed. A live session never calls it.
++#[cfg(feature = "std")]
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn tinyasr_file_set_encoder(f: *mut CFile, enc: Option<crate::host::HostFn>, user: *mut core::ffi::c_void) {
++    // SAFETY: f is null or came from tinyasr_file_new.
++    let Some(f) = (unsafe { f.as_mut() }) else {
++        return;
++    };
++    f.f.set_host(enc.map(|e| crate::host::Host::new(e, user)));
++}
++
++/// tinyasr's own full-context encoder on `frames` x 80 fbank features for the pack's language `lang`: te x D floats into
++/// `out` (`cap` floats), returning te; 0 when it can't (null, too few frames, an unknown language, too little room).
++#[cfg(feature = "std")]
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn tinyasr_encode_own(m: *const Models, feats: *const f32, frames: usize, lang: u32, out: *mut f32, cap: usize) -> usize {
++    // SAFETY: m is null or came from tinyasr_load; feats is null or points to frames x 80 floats; out is null or
++    // points to cap floats.
++    let Some(m) = (unsafe { m.as_ref() }) else {
++        return 0;
++    };
++    if feats.is_null() || out.is_null() || crate::host::max_frames(frames).is_none() || lang as usize >= m.asr.lang_count() {
++        return 0;
++    }
++    let x = unsafe { core::slice::from_raw_parts(feats, frames * 80) };
++    let (enc, te) = m.with_threads(|| crate::host::with(None, || m.asr.encode_own(x, frames, lang as usize)));
++    let n = te * m.asr.encoder_dim();
++    if te == 0 || n > cap || n > enc.len() {
++        return 0;
++    }
++    unsafe { core::slice::from_raw_parts_mut(out, n) }.copy_from_slice(&enc[..n]);
++    te
++}
+diff -ruN a/src/file.rs b/src/file.rs
+--- a/src/file.rs
++++ b/src/file.rs
+@@ -35,6 +35,8 @@
+     para: crate::tinypar::ParaState,
+     pending: alloc::collections::VecDeque<(Vec<Word>, usize)>, // multi-piece lookahead (~4 pieces) when tinypar is bound
+     eof: bool,
++    #[cfg(feature = "std")]
++    host: Option<crate::host::Host>, // the host's encoder for this file's full-context passes
+ }
+ 
+ impl<'m> Transcription<'m> {
+@@ -58,11 +60,31 @@
+         }
+         let langs = allowed(m, langs);
+         Transcription {
+-            m, audio: a, vf, lang: langs[0], langs, beam: beam.max(1), open0: 0, ctx: 0, ended: true, last_end: 0.0,
+-            para: crate::tinypar::ParaState::new(), pending: alloc::collections::VecDeque::new(), eof: false,
++            m,
++            audio: a,
++            vf,
++            lang: langs[0],
++            langs,
++            beam: beam.max(1),
++            open0: 0,
++            ctx: 0,
++            ended: true,
++            last_end: 0.0,
++            para: crate::tinypar::ParaState::new(),
++            pending: alloc::collections::VecDeque::new(),
++            eof: false,
++            #[cfg(feature = "std")]
++            host: None,
+         }
+     }
+ 
++    /// Every full-context encode of this file goes to `host` first (`tinyasr_file_set_encoder`); None: tinyasr's own.
++    #[cfg(feature = "std")]
++    #[cfg_attr(not(feature = "c-api"), allow(dead_code))]
++    pub(crate) fn set_host(&mut self, host: Option<crate::host::Host>) {
++        self.host = host;
++    }
++
+     /// The language's code (with several: of the last piece).
+     pub fn lang(&self) -> &str {
+         self.m.code(self.lang)
+@@ -98,7 +120,7 @@
+         if let Some(ref para) = m.para {
+             // Buffer up to 4 upcoming pieces (~10-16 sentences) so tinypar has rich bidirectional future context!
+             while !self.eof && self.pending.len() < 5 {
+-                match m.with_threads(|| self.next_here()) {
++                match self.next_piece() {
+                     Some(w) => self.pending.push_back((w, self.lang)),
+                     None => self.eof = true,
+                 }
+@@ -111,6 +133,20 @@
+             let la_sents = crate::tinypar::ParaState::split_texts(&la_words);
+             return Some(self.para.format_piece(para, cur_w, &la_sents, m.code(cur_lang)));
+         }
++        self.next_piece()
++    }
++}
++
++impl Transcription<'_> {
++    /// The next piece's words, with this file's host encoder (if any) answering its full-context encodes.
++    fn next_piece(&mut self) -> Option<Vec<Word>> {
++        let m = self.m;
++        #[cfg(feature = "std")]
++        {
++            let host = self.host;
++            crate::host::with(host, || m.with_threads(|| self.next_here()))
++        }
++        #[cfg(not(feature = "std"))]
+         m.with_threads(|| self.next_here())
+     }
+ }
+diff -ruN a/src/host.rs b/src/host.rs
+--- a/src/host.rs
++++ b/src/host.rs
+@@ -0,0 +1,72 @@
++//! A host's encoder for a file's full-context passes (`tinyasr_file_set_encoder`): while a file works on a thread, its
++//! encoder is that thread's current one, and `Model::encode_full` asks it first (0: tinyasr encodes itself). A live
++//! session never sets one, so its passes stay tinyasr's own.
++#![allow(unsafe_code)]
++
++use alloc::vec;
++use alloc::vec::Vec;
++use core::cell::Cell;
++use core::ffi::c_void;
++
++/// `f(user, feats, frames, lang, out, cap)`: fbank features (frames x 80) for the pack's language `lang` -> te x D
++/// encoder frames written into `out` (`cap` floats), returning te; 0 declines.
++pub(crate) type HostFn = unsafe extern "C" fn(*mut c_void, *const f32, usize, u32, *mut f32, usize) -> usize;
++
++/// A host encoder: its function and its `user` pointer (kept as an address, so a file's threads can share it).
++#[derive(Clone, Copy)]
++pub(crate) struct Host {
++    f: HostFn,
++    user: usize,
++}
++
++impl Host {
++    #[cfg_attr(not(feature = "c-api"), allow(dead_code))]
++    pub(crate) fn new(f: HostFn, user: *mut c_void) -> Host {
++        Host { f, user: user as usize }
++    }
++
++    /// The host's encoding of `t` feature frames (`d` floats an output frame), or None when it declines or answers
++    /// more frames than the features can give.
++    pub(crate) fn encode(&self, feats: &[f32], t: usize, lang: usize, d: usize) -> Option<(Vec<f32>, usize)> {
++        let te = max_frames(t)?;
++        let mut out = vec![0.0f32; te * d];
++        // SAFETY: the host's function, as `tinyasr_file_set_encoder` was given it, with `t` x 80 features and room for
++        // `te` x `d` floats; the host promises it may be called on any thread (tinyasr.h).
++        let got = unsafe { (self.f)(self.user as *mut c_void, feats.as_ptr(), t, lang as u32, out.as_mut_ptr(), out.len()) };
++        if got == 0 || got > te {
++            return None;
++        }
++        out.truncate(got * d);
++        Some((out, got))
++    }
++}
++
++/// The encoder frames `t` feature frames give (the front end's convolutions, then the output's 2x downsampling).
++pub(crate) fn max_frames(t: usize) -> Option<usize> {
++    if t < 16 {
++        return None;
++    }
++    let tc = ((t - 2) - 3) / 2 + 1 - 2;
++    Some(tc.div_ceil(2))
++}
++
++std::thread_local! {
++    static CURRENT: Cell<Option<Host>> = const { Cell::new(None) };
++}
++
++/// Runs `f` with `h` as this thread's encoder; the previous one comes back after (also on a panic).
++pub(crate) fn with<R>(h: Option<Host>, f: impl FnOnce() -> R) -> R {
++    struct Restore(Option<Host>);
++    impl Drop for Restore {
++        fn drop(&mut self) {
++            CURRENT.with(|c| c.set(self.0));
++        }
++    }
++    let _restore = Restore(CURRENT.with(|c| c.replace(h)));
++    f()
++}
++
++/// This thread's encoder, if a file set one.
++pub(crate) fn current() -> Option<Host> {
++    CURRENT.with(|c| c.get())
++}
+diff -ruN a/src/lib.rs b/src/lib.rs
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -35,6 +35,8 @@
+ 
+ mod compat;
+ mod fbank;
++#[cfg(feature = "std")]
++mod host;
+ mod kernels;
+ mod model;
+ #[cfg(feature = "c-api")]
+diff -ruN a/src/model.rs b/src/model.rs
+--- a/src/model.rs
++++ b/src/model.rs
+@@ -1645,8 +1645,34 @@
+         r
+     }
+ 
+-    /// Full-context encoder output (frames at 25 Hz x 512) for fbank features (t x 80).
++    /// Full-context encoder output (frames at 25 Hz x 512) for fbank features (t x 80): the host's encoder when a file
++    /// set one on this thread (`crate::host`) and it answers, else tinyasr's own.
+     pub fn encode_full(&self, feats: &[f32], t: usize, lang: usize) -> (Vec<f32>, usize) {
++        // a host's encoder is a Zipformer2's: a Zapformer model (`arch` 1) always encodes on its own
++        #[cfg(feature = "std")]
++        if self.zap.is_none() {
++            if let Some(h) = crate::host::current() {
++                if let Some(r) = h.encode(feats, t, lang, self.encoder_dim()) {
++                    return r;
++                }
++            }
++        }
++        self.encode_own(feats, t, lang)
++    }
++
++    /// The width of an encoder output frame (the widest stack's; a Zapformer's own).
++    pub(crate) fn encoder_dim(&self) -> usize {
++        self.zap.as_ref().map_or_else(|| self.stacks.iter().map(|s| s.dim).max().unwrap_or(0), |z| z.enc_dim)
++    }
++
++    /// The model's languages (each has its vector).
++    #[cfg_attr(not(feature = "c-api"), allow(dead_code))]
++    pub(crate) fn lang_count(&self) -> usize {
++        self.lang_vec.len()
++    }
++
++    /// tinyasr's own full-context encoder (`encode_full` without a host's).
++    pub(crate) fn encode_own(&self, feats: &[f32], t: usize, lang: usize) -> (Vec<f32>, usize) {
+         if let Some(z) = &self.zap {
+             return z.encode(feats, t, &self.lang_vec[lang], 0, 0);
+         }

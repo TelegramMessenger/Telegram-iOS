@@ -8756,7 +8756,7 @@ main:
 	.quad	0x0
 	.section	.debug_str,"MS",@progbits,1
 .LASF150:
-	.string	"/home/pete/yasm"
+	.string	"/home/user/yasm"
 .LASF139:
 	.string	"from_dec_data"
 .LASF31:

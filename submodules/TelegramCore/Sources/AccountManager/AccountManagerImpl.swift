@@ -60,6 +60,33 @@ public struct AccountManagerModifier<Types: AccountManagerTypes> {
     public let setStoredLoginTokens: ([Data]) -> Void
 }
 
+/// What `AccountManager.setLoginKeysSealed` rewrote.
+public struct LoginKeysRewrite: Equatable {
+    /// The records' backup copies rewritten into the requested form.
+    public let records: Int
+    /// The backup copies kept as they are because this manager cannot open them (sealed with a key it does not hold, or
+    /// unreadable bytes).
+    public let keptUnopened: Int
+    /// Whether `login-tokens` was rewritten.
+    public let loginTokens: Bool
+
+    public init(records: Int, keptUnopened: Int, loginTokens: Bool) {
+        self.records = records
+        self.keptUnopened = keptUnopened
+        self.loginTokens = loginTokens
+    }
+}
+
+/// The `login-tokens` file as it is on disk.
+private enum LoginTokensFile {
+    /// No file, or it cannot be read now.
+    case missing
+    case plain([Data])
+    case sealed([Data])
+    /// Bytes that neither open with the cipher nor parse: kept, never written over by a form change.
+    case unopened
+}
+
 final class AccountManagerImpl<Types: AccountManagerTypes> {
     private let queue: Queue
     private let basePath: String
@@ -70,6 +97,12 @@ final class AccountManagerImpl<Types: AccountManagerTypes> {
     private let valueBox: ValueBox
     private let canCleanPasscodeMetadata: Bool
     private let resolveAccessChallenge: (PostboxAccessChallengeData?, Bool) throws -> PostboxAccessChallengeData?
+    /// Opens (and seals) the copies of the login keys in `atomic-state` and `login-tokens`; nil reads a sealed copy as
+    /// absent and writes it back as it was.
+    private let loginKeyCipher: LoginKeyCipher?
+    /// The form of the copies this manager writes anew; `setLoginKeysSealed` changes it. Copies decoded from the file
+    /// are written back in their own form.
+    private var sealsLoginKeys: Bool
     
     private var tables: [Table] = []
     
@@ -111,6 +144,19 @@ final class AccountManagerImpl<Types: AccountManagerTypes> {
         }
     }
     
+    /// The coders of `atomic-state`: its records' backup copies are sealed or opened with the cipher.
+    private static func atomicStateEncoder(cipher: LoginKeyCipher?, seals: Bool) -> JSONEncoder {
+        let encoder = JSONEncoder()
+        encoder.userInfo[.loginKeyCoding] = LoginKeyCoding(cipher: cipher, seals: seals)
+        return encoder
+    }
+
+    private static func atomicStateDecoder(cipher: LoginKeyCipher?) -> JSONDecoder {
+        let decoder = JSONDecoder()
+        decoder.userInfo[.loginKeyCoding] = LoginKeyCoding(cipher: cipher, seals: false)
+        return decoder
+    }
+
     static func databaseOpenParameters(isTemporary: Bool, isReadOnly: Bool, removeDatabaseOnError: Bool, encryptionParameters: ValueBoxEncryptionParameters?) -> (database: ValueBoxEncryptionParameters?, guardDatabase: ValueBoxEncryptionParameters?, guardRemoveDatabaseOnError: Bool) {
         guard let encryptionParameters = encryptionParameters else {
             return (nil, nil, removeDatabaseOnError && !isReadOnly)
@@ -144,10 +190,12 @@ final class AccountManagerImpl<Types: AccountManagerTypes> {
         return stored
     }
 
-    fileprivate init?(queue: Queue, basePath: String, isTemporary: Bool, isReadOnly: Bool, useCaches: Bool, removeDatabaseOnError: Bool, temporarySessionId: Int64, accessChallenge: AccountManagerAccessChallenge, encryptionParameters: ValueBoxEncryptionParameters? = nil, failGracefully: Bool = false) {
+    fileprivate init?(queue: Queue, basePath: String, isTemporary: Bool, isReadOnly: Bool, useCaches: Bool, removeDatabaseOnError: Bool, temporarySessionId: Int64, accessChallenge: AccountManagerAccessChallenge, encryptionParameters: ValueBoxEncryptionParameters? = nil, failGracefully: Bool = false, loginKeyCipher: LoginKeyCipher? = nil, sealsLoginKeys: Bool = false) {
         let startTime = CFAbsoluteTimeGetCurrent()
         
         self.queue = queue
+        self.loginKeyCipher = loginKeyCipher
+        self.sealsLoginKeys = sealsLoginKeys
         self.basePath = basePath
         self.atomicStatePath = "\(basePath)/atomic-state"
         self.loginTokensPath = "\(basePath)/login-tokens"
@@ -205,7 +253,7 @@ final class AccountManagerImpl<Types: AccountManagerTypes> {
         do {
             let data = try Data(contentsOf: URL(fileURLWithPath: self.atomicStatePath))
             do {
-                let atomicState = try JSONDecoder().decode(AccountManagerAtomicState<Types>.self, from: data)
+                let atomicState = try AccountManagerImpl<Types>.atomicStateDecoder(cipher: loginKeyCipher).decode(AccountManagerAtomicState<Types>.self, from: data)
                 self.currentAtomicState = atomicState
             } catch let e {
                 postboxLog("decode atomic state error: \(e)")
@@ -424,7 +472,7 @@ final class AccountManagerImpl<Types: AccountManagerTypes> {
             currentAuthRecord: self.currentAtomicState.currentAuthRecord,
             accessChallengeData: legacy
         )
-        let atomicStateData = try JSONEncoder().encode(atomicState)
+        let atomicStateData = try AccountManagerImpl<Types>.atomicStateEncoder(cipher: self.loginKeyCipher, seals: self.sealsLoginKeys).encode(atomicState)
 
         self.valueBox.begin()
         var transactionOpen = true
@@ -472,7 +520,7 @@ final class AccountManagerImpl<Types: AccountManagerTypes> {
     }
 
     private func syncAtomicStateToFile() {
-        if let data = try? JSONEncoder().encode(self.currentAtomicState) {
+        if let data = try? AccountManagerImpl<Types>.atomicStateEncoder(cipher: self.loginKeyCipher, seals: self.sealsLoginKeys).encode(self.currentAtomicState) {
             if let _ = try? data.write(to: URL(fileURLWithPath: self.atomicStatePath), options: [.atomic]) {
             } else {
                 postboxLogSync()
@@ -484,18 +532,51 @@ final class AccountManagerImpl<Types: AccountManagerTypes> {
         }
     }
     
-    private func getLoginTokens() -> [Data] {
+    /// Sealed: the cipher's output over the JSON, as the whole file. Plain: the JSON, as older builds write it.
+    private func readLoginTokensFile() -> LoginTokensFile {
         guard let data = try? Data(contentsOf: URL(fileURLWithPath: self.loginTokensPath)) else {
+            return .missing
+        }
+        if let cipher = self.loginKeyCipher, let opened = cipher.open(data), let list = try? JSONDecoder().decode([Data].self, from: opened) {
+            return .sealed(list)
+        }
+        if let list = try? JSONDecoder().decode([Data].self, from: data) {
+            return .plain(list)
+        }
+        return .unopened
+    }
+
+    private func getLoginTokens() -> [Data] {
+        switch self.readLoginTokensFile() {
+        case let .plain(list), let .sealed(list):
+            return list
+        case .missing, .unopened:
             return []
         }
-        guard let list = try? JSONDecoder().decode([Data].self, from: data) else {
-            return []
+    }
+
+    /// The list's JSON, sealed when `sealed` and the cipher seals it so that it opens again; nil when it cannot be
+    /// encoded, or sealing was asked for and did not work.
+    private func loginTokensBytes(_ list: [Data], sealed: Bool) -> Data? {
+        guard let json = try? JSONEncoder().encode(list) else {
+            return nil
         }
-        return list
+        if !sealed {
+            return json
+        }
+        guard let cipher = self.loginKeyCipher, let sealedJson = cipher.seal(json), cipher.open(sealedJson) == json else {
+            return nil
+        }
+        return sealedJson
     }
     
     private func setLoginTokens(list: [Data]) {
-        if let data = try? JSONEncoder().encode(list) {
+        var data = self.loginTokensBytes(list, sealed: self.sealsLoginKeys)
+        if data == nil && self.sealsLoginKeys {
+            Logger.shared.log("LoginKeys", "sealing the login tokens failed, written in plaintext")
+            data = self.loginTokensBytes(list, sealed: false)
+        }
+        if let data = data {
             if let _ = try? data.write(to: URL(fileURLWithPath: self.loginTokensPath), options: [.atomic]) {
             }
         }
@@ -766,7 +847,7 @@ final class AccountManagerImpl<Types: AccountManagerTypes> {
     }
 }
 
-private let sharedQueue = Queue()
+private let accountManagerQueue = Queue()
 
 public final class AccountManager<Types: AccountManagerTypes> {
     public let basePath: String
@@ -774,14 +855,21 @@ public final class AccountManager<Types: AccountManagerTypes> {
     private let queue: Queue
     private let impl: QueueLocalObject<AccountManagerImpl<Types>>
     public let temporarySessionId: Int64
+
+    public static var sharedQueue: Queue {
+        return accountManagerQueue
+    }
     
     /// The app's account records, or nil when they cannot be read (see the implementation).
     public static func getCurrentRecords(basePath: String) -> (records: [AccountRecord<Types.Attribute>], currentId: AccountRecordId?)? {
         return AccountManagerImpl<Types>.getCurrentRecords(basePath: basePath)
     }
     
-    public init(basePath: String, isTemporary: Bool, isReadOnly: Bool, useCaches: Bool, removeDatabaseOnError: Bool, accessChallenge: AccountManagerAccessChallenge, encryptionParameters: ValueBoxEncryptionParameters? = nil) {
-        self.queue = sharedQueue
+    /// `loginKeyCipher` opens the sealed copies of the login keys in `atomic-state` and `login-tokens`; without it a sealed
+    /// copy reads as absent and is written back as it was. `sealsLoginKeys` seals the copies this manager writes anew
+    /// (`setLoginKeysSealed` changes it and rewrites the others).
+    public init(basePath: String, isTemporary: Bool, isReadOnly: Bool, useCaches: Bool, removeDatabaseOnError: Bool, accessChallenge: AccountManagerAccessChallenge, encryptionParameters: ValueBoxEncryptionParameters? = nil, loginKeyCipher: LoginKeyCipher? = nil, sealsLoginKeys: Bool = false) {
+        self.queue = accountManagerQueue
         self.basePath = basePath
         var temporarySessionId: Int64 = 0
         arc4random_buf(&temporarySessionId, 8)
@@ -791,7 +879,7 @@ public final class AccountManager<Types: AccountManagerTypes> {
         self.mediaBox = mediaBox
         let canCreateMediaKey = !isReadOnly && !isTemporary && encryptionParameters != nil
         self.impl = QueueLocalObject(queue: queue, generate: {
-            if let value = AccountManagerImpl<Types>(queue: queue, basePath: basePath, isTemporary: isTemporary, isReadOnly: isReadOnly, useCaches: useCaches, removeDatabaseOnError: removeDatabaseOnError, temporarySessionId: temporarySessionId, accessChallenge: accessChallenge, encryptionParameters: encryptionParameters) {
+            if let value = AccountManagerImpl<Types>(queue: queue, basePath: basePath, isTemporary: isTemporary, isReadOnly: isReadOnly, useCaches: useCaches, removeDatabaseOnError: removeDatabaseOnError, temporarySessionId: temporarySessionId, accessChallenge: accessChallenge, encryptionParameters: encryptionParameters, loginKeyCipher: loginKeyCipher, sealsLoginKeys: sealsLoginKeys) {
                 if let key = value.mediaEncryptionKey(canCreate: canCreateMediaKey) {
                     mediaBox.configureEncryption(key: key)
                 }
@@ -821,7 +909,7 @@ public final class AccountManager<Types: AccountManagerTypes> {
     }
     
     public static func openReadOnly(basePath: String, useCaches: Bool, removeDatabaseOnError: Bool, accessChallenge: AccountManagerAccessChallenge, encryptionParameters: ValueBoxEncryptionParameters? = nil) -> AccountManager<Types>? {
-        let queue = sharedQueue
+        let queue = accountManagerQueue
         var temporarySessionId: Int64 = 0
         arc4random_buf(&temporarySessionId, 8)
         var impl: AccountManagerImpl<Types>?
@@ -963,6 +1051,149 @@ public final class AccountManager<Types: AccountManagerTypes> {
                 }))
             }
             return disposable
+        }
+    }
+}
+
+/// What `setLoginKeysSealed` does with one backup copy.
+private enum LoginKeyCopyAction {
+    case keep
+    case keepUnopened
+    case rewrite(AccountBackupData)
+}
+
+extension AccountManagerImpl where Types.Attribute == TelegramAccountRecordAttribute {
+    /// Judged by the form the copy was decoded in (`stored`). A copy made in memory (`stored` nil) was written in whatever
+    /// form held then, so it is rewritten.
+    private func loginKeyCopyAction(_ backup: AccountBackupDataAttribute, sealed: Bool) -> LoginKeyCopyAction {
+        switch backup.stored {
+        case .none:
+            if let data = backup.data {
+                return .rewrite(data)
+            }
+            return .keep
+        case .plain:
+            if sealed, let data = backup.data {
+                return .rewrite(data)
+            }
+            return .keep
+        case .sealed:
+            guard let data = backup.data else {
+                return .keepUnopened
+            }
+            return sealed ? .keep : .rewrite(data)
+        case .unreadable:
+            return .keepUnopened
+        }
+    }
+
+    /// The copy in the requested form, carrying the bytes it is written as: encoded and decoded again with this
+    /// manager's cipher, and only if it opens to the same data in that form. nil when it does not (a failed seal, or
+    /// no cipher to seal with).
+    private func rewrittenLoginKeyCopy(_ data: AccountBackupData, sealed: Bool) -> AccountBackupDataAttribute? {
+        let encoder = AccountManagerImpl<Types>.atomicStateEncoder(cipher: self.loginKeyCipher, seals: sealed)
+        let decoder = AccountManagerImpl<Types>.atomicStateDecoder(cipher: self.loginKeyCipher)
+        guard let encoded = try? encoder.encode(AccountBackupDataAttribute(data: data)), let decoded = try? decoder.decode(AccountBackupDataAttribute.self, from: encoded) else {
+            return nil
+        }
+        guard decoded.data == data, decoded.stored != nil, decoded.isSealed == sealed else {
+            return nil
+        }
+        return decoded
+    }
+
+    fileprivate func setLoginKeysSealed(_ sealed: Bool) -> LoginKeysRewrite {
+        assert(self.queue.isCurrent())
+        self.sealsLoginKeys = sealed
+
+        let previousRecords = self.currentAtomicState.records
+        var rewrittenCopies = 0
+        var keptUnopened = 0
+        var failedCopies = 0
+        for (id, record) in self.currentAtomicState.records {
+            var attributes = record.attributes
+            var changed = false
+            for i in 0 ..< attributes.count {
+                guard case let .backupData(backup) = attributes[i] else {
+                    continue
+                }
+                switch self.loginKeyCopyAction(backup, sealed: sealed) {
+                case .keep:
+                    break
+                case .keepUnopened:
+                    keptUnopened += 1
+                case let .rewrite(data):
+                    if let rewritten = self.rewrittenLoginKeyCopy(data, sealed: sealed) {
+                        attributes[i] = .backupData(rewritten)
+                        changed = true
+                        rewrittenCopies += 1
+                    } else {
+                        failedCopies += 1
+                    }
+                }
+            }
+            if changed {
+                // In place: the records' equality cannot see a change of form, so this is not an `updateRecord`.
+                self.currentAtomicState.records[id] = AccountRecord(id: record.id, attributes: attributes, temporarySessionId: record.temporarySessionId)
+            }
+        }
+        if rewrittenCopies != 0 {
+            // Not `syncAtomicStateToFile`, which traps on a failed write: this rewrite is optional and runs at launch, so
+            // a full disk must not become a crash at every launch. The copies stay as they were, in memory as on disk.
+            let encoded = try? AccountManagerImpl<Types>.atomicStateEncoder(cipher: self.loginKeyCipher, seals: self.sealsLoginKeys).encode(self.currentAtomicState)
+            let written = encoded.flatMap { try? $0.write(to: URL(fileURLWithPath: self.atomicStatePath), options: [.atomic]) } != nil
+            if !written {
+                self.currentAtomicState.records = previousRecords
+                Logger.shared.log("LoginKeys", "\(sealed ? "sealed" : "plain"): \(encoded == nil ? "encoding" : "writing") atomic-state failed, \(rewrittenCopies) copies kept as they were")
+                rewrittenCopies = 0
+            }
+        }
+
+        var loginTokens = false
+        var tokensState: String
+        switch self.readLoginTokensFile() {
+        case .missing:
+            tokensState = "missing"
+        case .unopened:
+            tokensState = "kept unopened"
+        case let .plain(list):
+            tokensState = "plain"
+            if sealed {
+                if let data = self.loginTokensBytes(list, sealed: true) {
+                    loginTokens = (try? data.write(to: URL(fileURLWithPath: self.loginTokensPath), options: [.atomic])) != nil
+                    tokensState = loginTokens ? "sealed" : "plain, the write failed"
+                } else {
+                    tokensState = "plain, sealing failed"
+                }
+            }
+        case let .sealed(list):
+            tokensState = "sealed"
+            if !sealed {
+                if let data = self.loginTokensBytes(list, sealed: false) {
+                    loginTokens = (try? data.write(to: URL(fileURLWithPath: self.loginTokensPath), options: [.atomic])) != nil
+                    tokensState = loginTokens ? "unsealed" : "sealed, the write failed"
+                } else {
+                    tokensState = "sealed, encoding failed"
+                }
+            }
+        }
+
+        Logger.shared.log("LoginKeys", "\(sealed ? "sealed" : "plain"): \(rewrittenCopies) copies rewritten, \(keptUnopened) kept unopened, \(failedCopies) not rewritten (no cipher or a failed seal); login tokens \(tokensState)")
+        return LoginKeysRewrite(records: rewrittenCopies, keptUnopened: keptUnopened, loginTokens: loginTokens)
+    }
+}
+
+extension AccountManager where Types.Attribute == TelegramAccountRecordAttribute {
+    /// Sets the form for later writes and rewrites, in one atomic write each, every record copy and the login tokens not
+    /// already in it. A copy it cannot open is kept as it is, and so is a `login-tokens` file it cannot read. A write that
+    /// fails (a full disk) is logged, never a crash: that file and its copies stay as they were, and count as not rewritten.
+    public func setLoginKeysSealed(_ sealed: Bool) -> Signal<LoginKeysRewrite, NoError> {
+        return Signal { subscriber in
+            self.impl.with { impl in
+                subscriber.putNext(impl.setLoginKeysSealed(sealed))
+                subscriber.putCompletion()
+            }
+            return EmptyDisposable
         }
     }
 }

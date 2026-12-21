@@ -380,8 +380,8 @@ func networkUsageStats(basePath: String, reset: ResetNetworkUsageStats) -> Signa
                     wifi: NetworkUsageStatsDirectionsEntry(
                         incoming: dict[UsageCalculationTag(connection: .wifi, direction: .incoming, category: .voiceMessages).key]!,
                         outgoing: dict[UsageCalculationTag(connection: .wifi, direction: .outgoing, category: .voiceMessages).key]!)),
-                resetWifiTimestamp: Int32(dict[UsageCalculationResetKey.wifi.rawValue]!),
-                resetCellularTimestamp: Int32(dict[UsageCalculationResetKey.cellular.rawValue]!)
+                resetWifiTimestamp: Int32(exactly: dict[UsageCalculationResetKey.wifi.rawValue]!) ?? 0,
+                resetCellularTimestamp: Int32(exactly: dict[UsageCalculationResetKey.cellular.rawValue]!) ?? 0
             ))
         })!
         return ActionDisposable {
@@ -928,23 +928,48 @@ public enum NetworkRequestResult<T> {
     case progress(Float, Int32)
 }
 
-private final class NetworkSpeedLimitedEventState {
+/// Telegram Premium's speed limit toasts: one period for uploads and one for downloads (`notifyInterval`, the server's
+/// `upload_premium_speedup_notify_period`, an hour by default), so a toast of one direction leaves the other free. A
+/// period starts only when a screen claims an event to show its toast: an event nobody showed spends nothing. Kept in
+/// memory, so a launch starts with both free.
+final class NetworkSpeedLimitedEventState {
     var notifyInterval: Double = 60.0 * 60.0
-    var lastNotifyTimestamp: Double = 0.0
+    private var lastUploadClaimTimestamp: Double?
+    private var lastDownloadClaimTimestamp: Double?
     
-    func add(event: NetworkSpeedLimitedEvent) -> Bool {
-        let timestamp = CFAbsoluteTimeGetCurrent()
-        
-        if self.lastNotifyTimestamp + self.notifyInterval < timestamp {
-            return true
-        } else {
-            return false
+    /// Whether `event` may show a toast at `timestamp`: its direction's period is over, or never started.
+    func canNotify(_ event: NetworkSpeedLimitedEvent, at timestamp: Double) -> Bool {
+        let lastClaimTimestamp: Double?
+        switch event {
+        case .upload:
+            lastClaimTimestamp = self.lastUploadClaimTimestamp
+        case .download:
+            lastClaimTimestamp = self.lastDownloadClaimTimestamp
         }
+        guard let lastClaimTimestamp else {
+            return true
+        }
+        return lastClaimTimestamp + self.notifyInterval < timestamp
     }
     
-    func markNotifyTimestamp() {
-        let timestamp = CFAbsoluteTimeGetCurrent()
-        self.lastNotifyTimestamp = timestamp
+    /// Starts `event`'s direction's period at `timestamp` when it may show a toast (`canNotify`); false when not.
+    func claim(_ event: NetworkSpeedLimitedEvent, at timestamp: Double) -> Bool {
+        guard self.canNotify(event, at: timestamp) else {
+            return false
+        }
+        switch event {
+        case .upload:
+            self.lastUploadClaimTimestamp = timestamp
+        case .download:
+            self.lastDownloadClaimTimestamp = timestamp
+        }
+        return true
+    }
+    
+    /// Both directions free again.
+    func reset() {
+        self.lastUploadClaimTimestamp = nil
+        self.lastDownloadClaimTimestamp = nil
     }
 }
 
@@ -1597,23 +1622,36 @@ public final class Network: NSObject {
     
     func addNetworkSpeedLimitedEvent(event: NetworkSpeedLimitedEvent) {
         let notify = self.networkSpeedLimitedEventState.with { state in
-            return state.add(event: event)
+            return state.canNotify(event, at: CFAbsoluteTimeGetCurrent())
         }
         if notify {
             self.networkSpeedLimitedEventPipe.putNext(event)
         }
     }
     
-    public func markNetworkSpeedLimitDisplayed() {
-        self.networkSpeedLimitedEventState.with { state in
-            return state.markNotifyTimestamp()
+    /// Called by a screen about to show `event`'s toast: true when it may, which starts the period of `event`'s direction;
+    /// false while a toast of that direction showed within it, also when another screen claimed this event first.
+    public func claimNetworkSpeedLimitToast(for event: NetworkSpeedLimitedEvent) -> Bool {
+        return self.networkSpeedLimitedEventState.with { state in
+            return state.claim(event, at: CFAbsoluteTimeGetCurrent())
         }
     }
+    
+    #if DEBUG
+    /// Lets both toasts show again (Debug Settings ▸ "Simulate Speed Limit").
+    public func resetNetworkSpeedLimitToasts() {
+        self.networkSpeedLimitedEventState.with { state in
+            state.reset()
+        }
+    }
+    #endif
 }
 
 func networkRequestErrorPolicy(automaticFloodWait: Bool, onFloodWaitError: ((String) -> Void)?, failOnServerErrors: Bool) -> (NetworkEngineErrorContext) -> Bool {
     return { errorContext in
-        if let onFloodWaitError, errorContext.floodWaitSeconds > 0, let errorText = errorContext.floodWaitErrorText {
+        // A premium flood wait reports the speed limit whatever its seconds: the part was throttled also when the server
+        // answered FLOOD_PREMIUM_WAIT_0.
+        if let onFloodWaitError, let errorText = errorContext.floodWaitErrorText, errorContext.floodWaitSeconds > 0 || errorText.hasPrefix("FLOOD_PREMIUM_WAIT_") {
             onFloodWaitError(errorText)
         }
         if errorContext.floodWaitSeconds > 0 && !automaticFloodWait {

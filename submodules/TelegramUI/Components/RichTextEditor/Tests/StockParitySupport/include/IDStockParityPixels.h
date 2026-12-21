@@ -1,4 +1,4 @@
-// PORTED from /Users/isaac/Documents/InputDec/Tests/IDTextCanvasTestSupport.h
+// PORTED from InputDec/Tests/IDTextCanvasTestSupport.h
 // @ fdad9ca519f5f27a07362e00dc6cefdcb73ca369. See ../PROVENANCE.md (StockParity) for the
 // per-symbol origin and every deviation.
 //

@@ -1,5 +1,5 @@
 // PORTED VERBATIM (imports aside) from
-// /Users/isaac/Documents/InputDec/Tests/IDRichTextLayoutControllerContractProbe.{h,m}
+// InputDec/Tests/IDRichTextLayoutControllerContractProbe.{h,m}
 // @ fdad9ca519f5f27a07362e00dc6cefdcb73ca369.
 //
 // An `NSProxy` that records every selector forwarded through it and passes the invocation on to the

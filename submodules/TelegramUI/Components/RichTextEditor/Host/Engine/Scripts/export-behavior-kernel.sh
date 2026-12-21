@@ -209,7 +209,7 @@ DO NOT HAND-EDIT anything under Kernel/, include/Kernel/, Generated/, Vendor/, o
 Host/TGRichTextInputDecHostPreflight.* or Host/TGRichTextInputDecSelectionRect.*.
 Re-sync with: InputDec/Scripts/export-behavior-kernel.sh <abs path to this directory>
 
-- upstream repo: /Users/isaac/Documents/InputDec
+- upstream repo: InputDec
 - upstream commit: $REV
 - exported: $(date -u +%Y-%m-%dT%H:%M:%SZ)
 - certified OS band: $OSV (build $OSB) — the only combination this kernel has been run on
@@ -265,6 +265,6 @@ Host/TGRichTextInputDecSelectionRect.m, include/TGRichTextInputDecSelectionRect.
 
 ## Upstream green-run evidence
 xcodebuild test -project InputDec.xcodeproj -scheme InputDec \\
-  -destination id=FA6F7462-AA97-42FE-9E57-8DA0593CE756 -parallel-testing-enabled NO
+  -destination id=00000000-0000-4000-8000-000000000011 -parallel-testing-enabled NO
 EOF
 echo "exported kernel @ $REV -> $DEST"

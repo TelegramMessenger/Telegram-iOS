@@ -3,7 +3,7 @@ import Postbox
 
 /// The client's own Add to News / Remove from News, for `window` seconds after each: a channel object from the server
 /// keeps the `in_news` it set. Responses to requests sent before the change (the chat's full-channel fetch, the
-/// unjoined-channel poll) otherwise land after it and store the channel as it was: measured on K1, a full-channel
+/// unjoined-channel poll) otherwise land after it and store the channel as it was: measured on Simulator A, a full-channel
 /// fetch sent when the chat opened landed after Add to News, and the channel read as not in News for minutes, until
 /// something fetched it again. Keyed by account, so another account's copy of the channel is unaffected.
 final class ChannelInNewsLocalChanges {

@@ -30,7 +30,7 @@ extension PeerInfoScreenNode {
                     
                     self?.controller?.present(UndoOverlayController(presentationData: presentationData, content: .copy(text: presentationData.strings.Conversation_TextCopied), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .current)
                 })]
-                let contextMenuController = makeContextMenuController(actions: actions)
+                let contextMenuController = makeContextMenuController(actions: actions, isDark: self.presentationData.theme.overallDarkAppearance)
                 controller.present(contextMenuController, in: .window(.root), with: ContextMenuControllerPresentationArguments(sourceNodeAndRect: { [weak self, weak sourceNode] in
                     if let controller = self?.controller, let sourceNode = sourceNode {
                         var rect = sourceNode.bounds.insetBy(dx: 0.0, dy: 2.0)
@@ -54,6 +54,7 @@ extension PeerInfoScreenNode {
             }
             if let text = text, !text.isEmpty {
                 let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+                let isDark = self.presentationData.theme.overallDarkAppearance
                 let _ = (self.context.sharedContext.accountManager.sharedData(keys: [ApplicationSpecificSharedDataKeys.translationSettings])
                 |> take(1)
                 |> deliverOnMainQueue).startStandalone(next: { [weak self, sourceNode] sharedData in
@@ -92,7 +93,7 @@ extension PeerInfoScreenNode {
                         }))
                     }
                     
-                    let contextMenuController = makeContextMenuController(actions: actions)
+                    let contextMenuController = makeContextMenuController(actions: actions, isDark: isDark)
                     controller.present(contextMenuController, in: .window(.root), with: ContextMenuControllerPresentationArguments(sourceNodeAndRect: { [weak self, weak sourceNode] in
                         if let controller = self?.controller, let sourceNode = sourceNode {
                             var rect = sourceNode.bounds.insetBy(dx: 0.0, dy: 2.0)
@@ -112,7 +113,7 @@ extension PeerInfoScreenNode {
                 
                 let presentationData = context.sharedContext.currentPresentationData.with { $0 }
                 self?.controller?.present(UndoOverlayController(presentationData: presentationData, content: .copy(text: presentationData.strings.Conversation_PhoneCopied), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .current)
-            })])
+            })], isDark: self.presentationData.theme.overallDarkAppearance)
             controller.present(contextMenuController, in: .window(.root), with: ContextMenuControllerPresentationArguments(sourceNodeAndRect: { [weak self, weak sourceNode] in
                 if let controller = self?.controller, let sourceNode = sourceNode {
                     var rect = sourceNode.bounds.insetBy(dx: 0.0, dy: 2.0)
@@ -148,7 +149,7 @@ extension PeerInfoScreenNode {
                 
                 let presentationData = context.sharedContext.currentPresentationData.with { $0 }
                 self?.controller?.present(UndoOverlayController(presentationData: presentationData, content: content, elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .current)
-            })])
+            })], isDark: self.presentationData.theme.overallDarkAppearance)
             controller.present(contextMenuController, in: .window(.root), with: ContextMenuControllerPresentationArguments(sourceNodeAndRect: { [weak self, weak sourceNode] in
                 if let controller = self?.controller, let sourceNode = sourceNode {
                     var rect = sourceNode.bounds.insetBy(dx: 0.0, dy: 2.0)
@@ -169,7 +170,7 @@ extension PeerInfoScreenNode {
                 self?.controller?.present(UndoOverlayController(presentationData: presentationData, content: .copy(text: presentationData.strings.Conversation_TextCopied), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .current)
             })]
             
-            let contextMenuController = makeContextMenuController(actions: actions)
+            let contextMenuController = makeContextMenuController(actions: actions, isDark: self.presentationData.theme.overallDarkAppearance)
             controller.present(contextMenuController, in: .window(.root), with: ContextMenuControllerPresentationArguments(sourceNodeAndRect: { [weak self, weak sourceNode] in
                 if let controller = self?.controller, let sourceNode = sourceNode {
                     var rect = sourceNode.bounds.insetBy(dx: 0.0, dy: 2.0)

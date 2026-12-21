@@ -17,7 +17,6 @@ public final class ContextMenuControllerImpl: ViewController, KeyShortcutRespond
     private let actions: [ContextMenuAction]
     private let catchTapsOutside: Bool
     private let hasHapticFeedback: Bool
-    private let blurred: Bool
     private let skipCoordnateConversion: Bool
     private let isDark: Bool
     
@@ -32,7 +31,7 @@ public final class ContextMenuControllerImpl: ViewController, KeyShortcutRespond
         self.actions = arguments.actions
         self.catchTapsOutside = arguments.catchTapsOutside
         self.hasHapticFeedback = arguments.hasHapticFeedback
-        self.blurred = arguments.blurred
+        // `arguments.blurred` chose the old menu's blurred background; the glass menu has one look.
         self.skipCoordnateConversion = arguments.skipCoordnateConversion
         self.isDark = arguments.isDark
         
@@ -56,7 +55,7 @@ public final class ContextMenuControllerImpl: ViewController, KeyShortcutRespond
                 return false
             }
             return dismissOnTap(view, point)
-        }, catchTapsOutside: self.catchTapsOutside, hasHapticFeedback: self.hasHapticFeedback, blurred: self.blurred, isDark: self.isDark)
+        }, catchTapsOutside: self.catchTapsOutside, hasHapticFeedback: self.hasHapticFeedback, isDark: self.isDark)
         self.displayNodeDidLoad()
     }
     

@@ -37,8 +37,9 @@ import PromptUI
 import CollectionTabItemComponent
 import EdgeEffect
 import AlertComponent
+import CoreList
 
-public final class PeerInfoGiftsPaneNode: ASDisplayNode, PeerInfoPaneNode, PeerInfoIslandPane, UIScrollViewDelegate {
+public final class PeerInfoGiftsPaneNode: ASDisplayNode, PeerInfoPaneNode, PeerInfoIslandPane {
     public enum GiftCollection: Equatable {
         case all
         case collection(Int32)
@@ -96,7 +97,26 @@ public final class PeerInfoGiftsPaneNode: ASDisplayNode, PeerInfoPaneNode, PeerI
     /// new pane, today's screen included, whose only remaining use, Settings, has no tabs): the background then follows it
     /// through the layout's transition.
     private var receivesPageColor = false
-    private let scrollNode: ASScrollNode
+    /// The gifts scroll on CoreList's engine (`.keyframe`), as the profile's other tabs: v2's page links it
+    /// (`scrollEngine`), so a drag goes on from the page into the gifts and back, and a fling crosses the pin in one flight
+    /// (the user, 2026-12-01: "The gifts profile v2 tab doesn't have the same global scroll as other tabs"). The content
+    /// is in `engine.contentHost` (its bounds origin the offset at rest; a flight parks it at its destination): positions
+    /// are read from `engine.presentedOffset`.
+    private let engine: PhysicsScrollEngine
+    /// Clips the content host to the pane, as the scroll view did.
+    private let scrollContainerNode: ASDisplayNode
+    /// The running flight's destination: its items are laid out ahead (`bindingBounds`).
+    private var flightTargetOffset: CGFloat?
+    /// Where the gifts were last laid out while the content moved on its own (`onScroll`).
+    private var boundOffsetInMotion: CGFloat?
+    /// The lock (`isScrollingLockedAtTop`, the page below the pin) as last applied (`applyScrollLock`).
+    private var appliedLock = false
+    /// The content's height and the viewport's, for the edges and the load-more check.
+    private var contentHeight: CGFloat = 0.0
+
+    public var scrollEngine: PhysicsScrollEngine? {
+        return self.engine
+    }
     private var giftsListView: GiftsListView
     
     private let tabSelector = ComponentView<Empty>()
@@ -158,13 +178,16 @@ public final class PeerInfoGiftsPaneNode: ASDisplayNode, PeerInfoPaneNode, PeerI
         }
         
         self.backgroundNode = ASDisplayNode()
-        self.scrollNode = ASScrollNode()
+        self.engine = PhysicsScrollEngine()
+        self.engine.decelerationMode = .keyframe
+        self.scrollContainerNode = ASDisplayNode()
+        self.scrollContainerNode.clipsToBounds = true
         self.giftsListView = GiftsListView(context: context, peerId: peerId, profileGifts: profileGifts, giftsCollections: profileGiftsCollections, canSelect: false)
                 
         super.init()
                 
         self.addSubnode(self.backgroundNode)
-        self.addSubnode(self.scrollNode)
+        self.addSubnode(self.scrollContainerNode)
         
         self.statusPromise.set(self.giftsListView.status)
         self.ready.set(self.giftsListView.isReady)
@@ -231,19 +254,76 @@ public final class PeerInfoGiftsPaneNode: ASDisplayNode, PeerInfoPaneNode, PeerI
     
     deinit {
         self.collectionsDisposable?.dispose()
+        self.engine.tearDown()
+    }
+
+    /// Off screen nothing moves: a flight (the chain's as well, which stops with it).
+    public override func didExitHierarchy() {
+        super.didExitHierarchy()
+        if self.engine.isMoving {
+            self.engine.haltMotionInPlace()
+        }
     }
         
     public override func didLoad() {
         super.didLoad()
         
-        self.scrollNode.view.contentInsetAdjustmentBehavior = .never
-        self.scrollNode.view.delegate = self
-        self.scrollNode.view.scrollsToTop = false
+        self.scrollContainerNode.view.addSubview(self.engine.contentHost)
+        self.engine.onScroll = { [weak self] offset in
+            guard let self else {
+                return
+            }
+            // A flight reports every tick, and the list lays out every gift in its window on each pass: while the content
+            // moves on its own the window reaches a screen either side (`bindingBounds`), so a pass every quarter screen
+            // keeps ahead of it (every tick, the flights dropped to about 50 fps on the simulator).
+            if self.engine.isMoving, let boundOffset = self.boundOffsetInMotion, let params = self.currentParams, abs(offset - boundOffset) < params.size.height * 0.25 {
+                return
+            }
+            self.boundOffsetInMotion = self.engine.isMoving ? offset : nil
+            self.updateScrolling(interactive: true, transition: .immediate)
+        }
+        self.engine.onWillBeginDragging = { [weak self] in
+            guard let self else {
+                return
+            }
+            cancelContextGestures(view: self.engine.contentHost)
+        }
+        self.engine.onFlightChanged = { [weak self] flight in
+            guard let self else {
+                return
+            }
+            self.flightTargetOffset = flight?.timeline.finalState.first
+            self.boundOffsetInMotion = nil
+            // The destination's gifts now: the render server presents the content ahead of the main thread.
+            self.updateScrolling(transition: .immediate)
+        }
+        self.engine.onDidEndDecelerating = { [weak self] in
+            self?.boundOffsetInMotion = nil
+            self?.updateScrolling(transition: .immediate)
+        }
+        self.engine.onChainMembershipChanged = { [weak self] in
+            // The lock may have been applied before the page linked the tab.
+            guard let self, let params = self.currentParams else {
+                return
+            }
+            self.applyScrollLock(isLocked: params.isScrollingLockedAtTop)
+        }
+        // The gift tiles are buttons, tracking from touch-down: a drag that starts on one scrolls the gifts, as it did
+        // the scroll view the tab had until 2026-12-01 (and as profile v2's page lets its pan begin over controls).
+        // Without this, a drag on a tile scrolled nothing in today's profile screen once the tab was pinned.
+        self.engine.panBeginsOverControls = true
+        // Content that fits does not drag, as the scroll view without `alwaysBounceVertical`.
+        self.engine.panShouldBegin = { [weak self] _ in
+            guard let self, let params = self.currentParams else {
+                return true
+            }
+            return self.contentHeight > params.size.height + 0.5
+        }
         
         if let tabSelectorView = self.tabSelector.view {
-            self.scrollNode.view.insertSubview(self.giftsListView, aboveSubview: tabSelectorView)
+            self.engine.contentHost.insertSubview(self.giftsListView, aboveSubview: tabSelectorView)
         } else {
-            self.scrollNode.view.insertSubview(self.giftsListView, at: 0)
+            self.engine.contentHost.insertSubview(self.giftsListView, at: 0)
         }
     }
     
@@ -371,17 +451,50 @@ public final class PeerInfoGiftsPaneNode: ASDisplayNode, PeerInfoPaneNode, PeerI
     public func ensureMessageIsVisible(id: EngineMessage.Id) {
     }
     
+    /// False at the top, so the page's scroll to top goes on to unpin it (it returned true always, and the status bar's
+    /// tap never brought a pinned Gifts tab down).
     public func scrollToTop() -> Bool {
-        self.scrollNode.view.setContentOffset(.zero, animated: true)
+        let offset = self.engine.presentedOffset
+        if offset <= 0.5 && !self.engine.isMoving {
+            return false
+        }
+        if self.view.window == nil {
+            self.engine.haltMotionInPlace()
+            self.engine.setOffset(0.0)
+        } else {
+            self.engine.play(.scroll(target: 0.0))
+        }
         return true
     }
-    
-    public func scrollViewDidScroll(_ scrollView: UIScrollView) {
-        self.updateScrolling(interactive: true, transition: .immediate)
+
+    /// Where the gifts are laid out: the viewport on screen, a screen either side while the content moves, and a flight's
+    /// destination (`extra`).
+    private func bindingBounds(size: CGSize) -> (visible: CGRect, extra: CGRect?) {
+        let viewport = CGRect(origin: CGPoint(x: 0.0, y: self.engine.presentedOffset), size: size)
+        if self.engine.isMoving || self.flightTargetOffset != nil {
+            let extra = self.flightTargetOffset.flatMap { $0.isFinite ? CGRect(origin: CGPoint(x: 0.0, y: $0), size: size).insetBy(dx: 0.0, dy: -10.0) : nil }
+            return (viewport.insetBy(dx: 0.0, dy: -size.height), extra)
+        }
+        return (viewport.insetBy(dx: 0.0, dy: -10.0), nil)
     }
-    
-    public func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
-        cancelContextGestures(view: scrollView)
+
+    /// The pane container's lock by the chain's rule (`scrollChainLockDecision`, the other tabs'): unchained, the gifts
+    /// back at their top with their scrolling off; chained, the chain keeps them at their top below the pin, and the lock
+    /// returns gifts left scrolled only as it begins at rest.
+    private func applyScrollLock(isLocked: Bool) {
+        let lockBegan = isLocked && !self.appliedLock
+        self.appliedLock = isLocked
+        let isAtTop = self.engine.offset <= 0.5
+        let decision = scrollChainLockDecision(isLocked: isLocked, lockBegan: lockBegan, isChained: self.engine.isChainedTrailer, isMoving: self.engine.isMoving, isAtTop: isAtTop)
+        if decision.returnsToTop {
+            self.engine.haltMotionInPlace()
+            self.engine.setOffset(0.0)
+        }
+        let isEnabled = !decision.blocksScroll
+        // Written on a change only: writing `false` halts the engine's motion.
+        if self.engine.isScrollEnabled != isEnabled {
+            self.engine.isScrollEnabled = isEnabled
+        }
     }
     
     private func displayUnpinScreen(gift: ProfileGiftsContext.State.StarGift, completion: (() -> Void)? = nil) {
@@ -495,7 +608,7 @@ public final class PeerInfoGiftsPaneNode: ASDisplayNode, PeerInfoPaneNode, PeerI
         self.giftsListView.parentController = self.parentController
         self.giftsListView.frame = previousGiftsListView.frame
                                         
-        self.scrollNode.view.insertSubview(self.giftsListView, aboveSubview: previousGiftsListView)
+        self.engine.contentHost.insertSubview(self.giftsListView, aboveSubview: previousGiftsListView)
         
         let multiplier = animateRight ? 1.0 : -1.0
         
@@ -508,8 +621,8 @@ public final class PeerInfoGiftsPaneNode: ASDisplayNode, PeerInfoPaneNode, PeerI
         self.updateScrolling(transition: .spring(duration: 0.25))
         
         if let params = self.currentParams {
-            let visibleBounds = self.scrollNode.bounds.insetBy(dx: 0.0, dy: -10.0)
-            let _ = self.giftsListView.update(size: params.size, sideInset: params.sideInset, bottomInset: params.bottomInset, deviceMetrics: params.deviceMetrics, visibleHeight: params.visibleHeight - self.frame.minY, isScrollingLockedAtTop: params.isScrollingLockedAtTop, expandProgress: params.expandProgress, presentationData: params.presentationData, synchronous: true, visibleBounds: visibleBounds, transition: .immediate)
+            let binding = self.bindingBounds(size: params.size)
+            let _ = self.giftsListView.update(size: params.size, sideInset: params.sideInset, bottomInset: params.bottomInset, deviceMetrics: params.deviceMetrics, visibleHeight: params.visibleHeight - self.frame.minY, isScrollingLockedAtTop: params.isScrollingLockedAtTop, expandProgress: params.expandProgress, presentationData: params.presentationData, synchronous: true, visibleBounds: binding.visible, extraVisibleBounds: binding.extra, transition: .immediate)
         }
     }
     
@@ -603,7 +716,7 @@ public final class PeerInfoGiftsPaneNode: ASDisplayNode, PeerInfoPaneNode, PeerI
     
     func updateScrolling(interactive: Bool = false, transition: ComponentTransition) {
         if let params = self.currentParams {
-            let visibleBounds = self.scrollNode.bounds.insetBy(dx: 0.0, dy: -10.0)
+            let binding = self.bindingBounds(size: params.size)
                 
             var topInset: CGFloat = params.topInset
             
@@ -736,7 +849,7 @@ public final class PeerInfoGiftsPaneNode: ASDisplayNode, PeerInfoPaneNode, PeerI
                 if let tabSelectorView = self.tabSelector.view {
                     if tabSelectorView.superview == nil {
                         tabSelectorView.alpha = 1.0
-                        self.scrollNode.view.insertSubview(tabSelectorView, at: 0)
+                        self.engine.contentHost.insertSubview(tabSelectorView, at: 0)
                         
                         if !transition.animation.isImmediate {
                             tabSelectorView.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.25)
@@ -753,9 +866,8 @@ public final class PeerInfoGiftsPaneNode: ASDisplayNode, PeerInfoPaneNode, PeerI
                 })
             }
             
-            var contentHeight = self.giftsListView.updateScrolling(topInset: topInset, visibleBounds: visibleBounds, transition: transition)
+            var contentHeight = self.giftsListView.updateScrolling(topInset: topInset, visibleBounds: binding.visible, extraVisibleBounds: binding.extra, transition: transition)
             
-            var bottomScrollInset: CGFloat = 0.0
             let size = params.size
             let sideInset = params.sideInset
             let bottomInset = params.bottomInset
@@ -948,18 +1060,22 @@ public final class PeerInfoGiftsPaneNode: ASDisplayNode, PeerInfoPaneNode, PeerI
             ComponentTransition.spring(duration: 0.4).setSublayerTransform(view: panelContentContainer, transform: CATransform3DMakeTranslation(0.0, bottomPanelHeight * (1.0 - panelVisibility), 0.0))
             
             contentHeight += bottomPanelHeight
-            bottomScrollInset = bottomPanelHeight - 40.0
             contentHeight += params.bottomInset
             
-            self.scrollNode.view.scrollIndicatorInsets = UIEdgeInsets(top: 50.0, left: 0.0, bottom: bottomScrollInset, right: 0.0)
-            
-            let contentSize = CGSize(width: params.size.width, height: contentHeight)
-            if self.scrollNode.view.contentSize != contentSize {
-                self.scrollNode.view.contentSize = contentSize
+            if self.contentHeight != contentHeight {
+                self.contentHeight = contentHeight
+                let maxOffset = max(0.0, contentHeight - params.size.height)
+                self.engine.setEdges(min: 0.0, max: maxOffset)
+                // Content that shrank (a collection switch) brings a resting offset back inside it, as the scroll view did.
+                if !self.engine.isMoving && self.engine.offset > maxOffset + 0.5 {
+                    self.engine.setOffset(maxOffset)
+                }
             }
         }
         
-        let bottomContentOffset = max(0.0, self.scrollNode.view.contentSize.height - self.scrollNode.view.contentOffset.y - self.scrollNode.view.frame.height)
+        let viewportHeight = self.currentParams?.size.height ?? 0.0
+        let leadingOffset = max(self.engine.presentedOffset, self.flightTargetOffset ?? -CGFloat.greatestFiniteMagnitude)
+        let bottomContentOffset = max(0.0, self.contentHeight - leadingOffset - viewportHeight)
         if bottomContentOffset < 200.0 {
             Queue.mainQueue().justDispatch {
                 self.giftsListView.loadMore()
@@ -1522,17 +1638,19 @@ public final class PeerInfoGiftsPaneNode: ASDisplayNode, PeerInfoPaneNode, PeerI
             self.backgroundNode.backgroundColor = backgroundColor
         }
         transition.updateFrame(node: self.backgroundNode, frame: CGRect(origin: CGPoint(x: 0.0, y: topInset), size: CGSize(width: size.width, height: size.height - topInset)))
-        transition.updateFrame(node: self.scrollNode, frame: CGRect(origin: CGPoint(), size: size))
+        transition.updateFrame(node: self.scrollContainerNode, frame: CGRect(origin: CGPoint(), size: size))
+        // The content host spans the pane; its bounds origin is the engine's (the offset).
+        let hostFrame = CGRect(origin: CGPoint(), size: size)
+        if self.engine.contentHost.frame.size != hostFrame.size {
+            self.engine.contentHost.frame = hostFrame
+        }
         
-        let visibleBounds = self.scrollNode.bounds.insetBy(dx: 0.0, dy: -10.0)
+        let binding = self.bindingBounds(size: size)
         
-        let contentHeight = self.giftsListView.update(size: size, sideInset: sideInset, bottomInset: bottomInset, deviceMetrics: deviceMetrics, visibleHeight: visibleHeight - self.frame.minY, isScrollingLockedAtTop: isScrollingLockedAtTop, expandProgress: expandProgress, presentationData: presentationData, synchronous: synchronous, visibleBounds: visibleBounds, transition: transition)
+        let contentHeight = self.giftsListView.update(size: size, sideInset: sideInset, bottomInset: bottomInset, deviceMetrics: deviceMetrics, visibleHeight: visibleHeight - self.frame.minY, isScrollingLockedAtTop: isScrollingLockedAtTop, expandProgress: expandProgress, presentationData: presentationData, synchronous: synchronous, visibleBounds: binding.visible, extraVisibleBounds: binding.extra, transition: transition)
         transition.updateFrame(view: self.giftsListView, frame: CGRect(origin: CGPoint(), size: CGSize(width: size.width, height: max(size.height, contentHeight))))
         
-        if isScrollingLockedAtTop {
-            self.scrollNode.view.contentOffset = .zero
-        }
-        self.scrollNode.view.isScrollEnabled = !isScrollingLockedAtTop
+        self.applyScrollLock(isLocked: isScrollingLockedAtTop)
 
         self.updateScrolling(transition: ComponentTransition(transition))
 

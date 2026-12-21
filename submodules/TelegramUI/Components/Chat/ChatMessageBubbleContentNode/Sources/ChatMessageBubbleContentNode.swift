@@ -341,6 +341,13 @@ open class ChatMessageBubbleContentNode: ASDisplayNode {
         return nil
     }
 
+    /// The edge of the bubble that stays put on screen when an update of the chat's history brings `message` (this
+    /// content's message, changed) and changes its height (`ChatMessageItemView.resizeAnchor(updatingTo:)`), or nil for
+    /// the list's own placement.
+    open func resizeAnchor(updatingTo message: EngineRawMessage) -> ListViewItemResizeAnchor? {
+        return nil
+    }
+
     /// While this content's streamed text is still arriving or being revealed (`ChatMessageItemView.isStreamingContent`).
     open var isStreamingContent: Bool {
         return false

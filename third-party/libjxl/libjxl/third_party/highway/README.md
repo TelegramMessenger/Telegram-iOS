@@ -419,7 +419,7 @@ Highway offers several strategies for loop vectorization:
 
 ## Acknowledgments
 
-We have used [farm-sve](https://gitlab.inria.fr/bramas/farm-sve) by Berenger
+We have used farm-sve by Berenger
 Bramas; it has proved useful for checking the SVE port on an x86 development
 machine.
 

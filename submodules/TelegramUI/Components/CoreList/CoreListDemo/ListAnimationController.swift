@@ -1018,10 +1018,12 @@ final class ListAnimationController {
         }
         // The model deadline must never be LATER than the CA end. It is not: `startTime` stays at the
         // pass clock while the commit that starts the animation is at or after it (and a `.explicit`
-        // rebind origin is a resolved commit time, so likewise at or after it), so a CA-driven
-        // completion always lands past `isComplete(at:)` and `finalize`'s early branch — which
-        // re-inserts the pending and never re-arms — stays unreachable. Re-stamping `startTime`
-        // forward would invert this and strand every equal-endpoint exit-overlay tenant.
+        // rebind origin is a resolved commit time, so likewise at or after it), so a CA callback for
+        // an animation that ran to its end always lands past `isComplete(at:)`. Only an animation
+        // Core Animation stopped early (its view left the window, the app went to the background)
+        // reaches `finalize`'s early branch, which re-arms the completion on the model deadline.
+        // Re-stamping `startTime` forward would make every completion early, deferring each teardown
+        // by a timer.
         if track.deliversNoCoreAnimationCompletion {
             scheduleAnalyticCompletion(serial: serial,
                                        deadline: track.startTime + track.duration)
@@ -1048,12 +1050,13 @@ final class ListAnimationController {
     /// model-owned completion must not depend on whether Core Animation found the animation worth
     /// running. Scheduled only for the tracks that need it — arming a timer per animated property
     /// would cost dozens of timers per pass for no gain, since a track that moves does get its
-    /// callback. `finalize` removes the pending record first, so a later CA callback for the same
-    /// serial is an exact no-op and the two paths cannot double-fire.
+    /// callback, unless Core Animation stops it early, for which `finalize`'s early branch arms one.
+    /// `finalize` removes the pending record first, so a later CA callback for the same serial is an
+    /// exact no-op and the two paths cannot double-fire.
     private func scheduleAnalyticCompletion(serial: UInt64, deadline: TimeInterval) {
-        // One shot: `scheduleAfter` never fires early, so `now()` inside the block is at or past the
-        // deadline and `track.isComplete(at:)` therefore holds — the re-arm loop that
-        // `scheduleUnboundTrackReap` needs (it races an unbind, not a deadline) has no analogue here.
+        // `scheduleAfter` never fires early, so `now()` inside the block is at or past the deadline
+        // and `track.isComplete(at:)` holds. Were it ever short of it, `finalize`'s early branch would
+        // arm the rest of the delay again.
         scheduleAfter(max(0, deadline - now())) { [weak self] in
             guard let self, self.pendingCompletions[serial] != nil else { return }
             self.finalize(serial, at: self.now())
@@ -1070,9 +1073,16 @@ final class ListAnimationController {
                              property: pending.property,
                              generation: pending.generation,
                              at: time) else {
-            if model.track(for: pending.owner, property: pending.property)?.generation
-                == pending.generation {
+            // Core Animation stopped the animation before the model's deadline: UIKit drops a layer's
+            // animations when its view leaves the window (a screen pushed over the list) or the app
+            // goes to the background, and the stop is reported at once with `finished == false`. No
+            // other callback will come for this serial, so the deadline drives it from here, or the
+            // owner's teardown never runs and its carries and ghosts stay on screen over the live rows.
+            if let track = model.track(for: pending.owner, property: pending.property),
+               track.generation == pending.generation {
                 pendingCompletions[serial] = pending
+                scheduleAnalyticCompletion(serial: serial,
+                                           deadline: track.startTime + track.duration)
             }
             return
         }

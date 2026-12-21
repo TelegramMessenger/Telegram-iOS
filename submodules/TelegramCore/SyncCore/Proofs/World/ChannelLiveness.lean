@@ -182,6 +182,16 @@ theorem cl_same {w w' : World} (L : CL w) (hch : w'.chan = w.chan) (hcore : w'.c
   cl_congr L (by rw [hch]) hcore (fun x => by simp only [World.chItems, hch]) (fun h => by rw [hch] at h ⊢; exact L.idle h)
     hst
 
+/-- A page's observation (phase C3, O1): the channel machine takes a pushed too-long group of a reachable channel. -/
+theorem cl_observe {v : World} (L : CL v) (p : SyncCore.One.Position Unit) (hr : p.reachable = true) :
+    CL (v.chFeed (observeInput p)) := by
+  apply cl_feed L rfl rfl (observeInput p) (fun x hx => hx) (fun x hx _ => hx) L.idle
+  · intro cs _ y hy; cases hy
+  · intro g src h
+    simp only [observeInput, Channels.Input.pushed.injEq] at h
+    obtain ⟨rfl, _⟩ := h
+    exact hr
+
 /-- The channel core takes an input that carries no item. -/
 theorem cl_feedPlain {w W0 : World} (L : CL w) (hch : W0.chan.core = w.chan.core) (he : W0.chan.effects = w.chan.effects)
     (hr : W0.chan.requests = w.chan.requests) (hi : W0.chan.inbox = w.chan.inbox) (ht : W0.chan.timers = w.chan.timers)
@@ -326,7 +336,7 @@ theorem cl_step {w w' : World} (L : CL w) (inv : Inv w) (P : ∀ x ∈ w.chan.in
     obtain ⟨x, _, rfl⟩ := h
     split
     · refine cl_foldIte _ _ _ _ _ ?_
-      exact cl_congr L rfl rfl (fun x => Iff.rfl) (fun h' => L.idle h') (resetTo_isSome w.store x.2.2 x.2.1)
+      exact cl_congr L rfl rfl (fun x => Iff.rfl) (fun h' => L.idle h') (accountResetWrite_isSome w.store x.2.2 x.2.1)
     · exact cl_congr L rfl rfl (fun x => Iff.rfl) (fun h' => L.idle h')
   | commitFirstLaunch i =>
     simp only [World.next, Option.map_eq_some_iff] at h
@@ -478,6 +488,10 @@ theorem cl_step {w w' : World} (L : CL w) (inv : Inv w) (P : ∀ x ∈ w.chan.in
     · simp only [Option.some.injEq] at h; subst h
       first | exact extSame _ _ rfl rfl rfl | exact cl_same L rfl rfl
     · cases h
+  | recordPage _ => obtain ⟨rfl, -⟩ := next_recordPage h; exact cl_same L rfl rfl
+  | observe i =>
+    obtain ⟨p, -, hr, -, rfl⟩ := next_observe h
+    exact cl_observe (cl_same (w' := { w with pages := w.pages.eraseIdx i }) L rfl rfl) p hr
   | _ =>
     simp only [World.next] at h
     repeat

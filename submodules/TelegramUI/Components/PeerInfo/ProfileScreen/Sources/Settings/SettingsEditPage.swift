@@ -416,12 +416,16 @@ extension SettingsScreenComponent.View {
         }
         self.controller?.view.endEditing(true)
         (self.controller?.parent as? TabBarController)?.updateIsTabBarHidden(true, transition: .animated(duration: 0.3, curve: .linear))
+        // From the photo's collapse on, as the profile's: the bar fades from the glass over the photo.
+        self.isSwitchingEditMode = true
         if self.core.isPhotoExpanded || abs(self.core.motion.value(.expand)) > 0.0005 {
             self.core.collapsePhoto(animated: false)
         }
         self.core.pageScroller.haltMotion()
         let previousOffset = self.core.pageScroller.offset
         let previousPocketAlpha = self.core.pocketView.alpha
+        let previousPocketLift = self.core.shownPocketLift
+        let previousHeaderColorPresence = self.core.shownHeaderColorPresence
         let before = self.editSwitchSnapshots()
         self.core.pageScroller.setOffset(0.0)
         let cachedUserData = data.cachedData as? CachedUserData
@@ -439,8 +443,10 @@ extension SettingsScreenComponent.View {
         self.editSession = session
         self.isEditing = true
         self.state?.updated(transition: .immediate)
+        self.isSwitchingEditMode = false
         self.crossDissolve(before: before)
-        self.core.animateEditSwitchScroll(from: previousOffset, pocketAlpha: previousPocketAlpha)
+        self.core.animateEditSwitchScroll(from: previousOffset, pocketAlpha: previousPocketAlpha, pocketLift: previousPocketLift)
+        self.core.animateEditSwitchHeaderColor(from: previousHeaderColorPresence)
     }
 
     /// Cancel, or Done once saved: the drafts dropped, the rest layout at the top, the dissolve back, the tab bar back.
@@ -456,10 +462,15 @@ extension SettingsScreenComponent.View {
         self.core.pageScroller.haltMotion()
         let previousOffset = self.core.pageScroller.offset
         let previousPocketAlpha = self.core.pocketView.alpha
+        let previousPocketLift = self.core.shownPocketLift
+        let previousHeaderColorPresence = self.core.shownHeaderColorPresence
         self.core.pageScroller.setOffset(0.0)
+        self.isSwitchingEditMode = true
         self.state?.updated(transition: .immediate)
+        self.isSwitchingEditMode = false
         self.crossDissolve(before: before)
-        self.core.animateEditSwitchScroll(from: previousOffset, pocketAlpha: previousPocketAlpha)
+        self.core.animateEditSwitchScroll(from: previousOffset, pocketAlpha: previousPocketAlpha, pocketLift: previousPocketLift)
+        self.core.animateEditSwitchHeaderColor(from: previousHeaderColorPresence)
         (self.controller?.parent as? TabBarController)?.updateIsTabBarHidden(false, transition: .animated(duration: 0.3, curve: .linear))
     }
 

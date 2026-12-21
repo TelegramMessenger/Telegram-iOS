@@ -2,27 +2,29 @@ import Foundation
 import UIKit
 import Display
 import AsyncDisplayKit
-import Display
 import TelegramCore
 import SwiftSignalKit
 import TelegramPresentationData
 import AccountContext
-import AppBundle
+import ComponentFlow
+import GlassControls
 
+/// The search's message selection panel: the chat's message selection panel's row of glass buttons (Delete, Share,
+/// Forward), where the chat puts it.
 final class ChatListSearchMessageSelectionPanelNode: ASDisplayNode {
+    /// The gap between a stacked bottom row and the panel's buttons, as between the chat's bottom panels.
+    static let rowSpacing: CGFloat = 8.0
+    
     private let context: AccountContext
-    private var theme: PresentationTheme
     
     private let deleteMessages: () -> Void
     private let shareMessages: () -> Void
     private let forwardMessages: () -> Void
     private let displayCopyProtectionTip: (UIView, Bool) -> Void
     
-    private let separatorNode: ASDisplayNode
-    private let backgroundNode: NavigationBackgroundNode
-    private let deleteButton: HighlightableButtonNode
-    private let forwardButton: HighlightableButtonNode
-    private let shareButton: HighlightableButtonNode
+    private let deleteButton: GlassIconButtonView
+    private let forwardButton: GlassIconButtonView
+    private let shareButton: GlassIconButtonView
     
     private var actions: ChatAvailableMessageActions?
     
@@ -68,88 +70,70 @@ final class ChatListSearchMessageSelectionPanelNode: ASDisplayNode {
         self.displayCopyProtectionTip = displayCopyProtectionTip
         
         let presentationData = context.sharedContext.currentPresentationData.with { $0 }
-        self.theme = presentationData.theme
         
-        self.separatorNode = ASDisplayNode()
-        self.separatorNode.backgroundColor = presentationData.theme.chat.inputPanel.panelSeparatorColor
-        
-        self.backgroundNode = NavigationBackgroundNode(color: presentationData.theme.rootController.navigationBar.blurredBackgroundColor)
-        
-        self.deleteButton = HighlightableButtonNode(pointerStyle: .default)
+        self.deleteButton = GlassIconButtonView()
+        self.deleteButton.icon = "Chat/Input/Accessory Panels/MessageSelectionTrash"
         self.deleteButton.isAccessibilityElement = true
         self.deleteButton.accessibilityLabel = presentationData.strings.VoiceOver_MessageContextDelete
         
-        self.forwardButton = HighlightableButtonNode(pointerStyle: .default)
+        // Share and Forward take taps while dimmed, as before: a copy-protected selection explains itself.
+        self.forwardButton = GlassIconButtonView()
+        self.forwardButton.icon = "Chat/Input/Accessory Panels/MessageSelectionForward"
+        self.forwardButton.isImplicitlyDisabledInteractive = true
         self.forwardButton.isAccessibilityElement = true
         self.forwardButton.accessibilityLabel = presentationData.strings.VoiceOver_MessageContextForward
         
-        self.shareButton = HighlightableButtonNode(pointerStyle: .default)
+        self.shareButton = GlassIconButtonView()
+        self.shareButton.icon = "Chat/Input/Accessory Panels/MessageSelectionAction"
+        self.shareButton.isImplicitlyDisabledInteractive = true
         self.shareButton.isAccessibilityElement = true
         self.shareButton.accessibilityLabel = presentationData.strings.VoiceOver_MessageContextShare
-        
-        self.deleteButton.setImage(generateTintedImage(image: UIImage(bundleImageName: "Chat/Input/Accessory Panels/MessageSelectionTrash"), color: presentationData.theme.chat.inputPanel.panelControlAccentColor), for: [.normal])
-        self.deleteButton.setImage(generateTintedImage(image: UIImage(bundleImageName: "Chat/Input/Accessory Panels/MessageSelectionTrash"), color: presentationData.theme.chat.inputPanel.panelControlDisabledColor), for: [.disabled])
-        self.forwardButton.setImage(generateTintedImage(image: UIImage(bundleImageName: "Chat/Input/Accessory Panels/MessageSelectionForward"), color: presentationData.theme.chat.inputPanel.panelControlAccentColor), for: [.normal])
-        self.forwardButton.setImage(generateTintedImage(image: UIImage(bundleImageName: "Chat/Input/Accessory Panels/MessageSelectionForward"), color: presentationData.theme.chat.inputPanel.panelControlDisabledColor), for: [.disabled])
-        self.shareButton.setImage(generateTintedImage(image: UIImage(bundleImageName: "Chat/Input/Accessory Panels/MessageSelectionAction"), color: presentationData.theme.chat.inputPanel.panelControlAccentColor), for: [.normal])
-        self.shareButton.setImage(generateTintedImage(image: UIImage(bundleImageName: "Chat/Input/Accessory Panels/MessageSelectionAction"), color: presentationData.theme.chat.inputPanel.panelControlDisabledColor), for: [.disabled])
     
         super.init()
         
-        self.addSubnode(self.backgroundNode)
-        self.addSubnode(self.deleteButton)
-        self.addSubnode(self.forwardButton)
-        self.addSubnode(self.shareButton)
-        self.addSubnode(self.separatorNode)
+        self.view.addSubview(self.deleteButton)
+        self.view.addSubview(self.shareButton)
+        self.view.addSubview(self.forwardButton)
         
         self.deleteButton.isEnabled = false
         self.forwardButton.isImplicitlyDisabled = true
         self.shareButton.isImplicitlyDisabled = true
         
-        self.deleteButton.addTarget(self, action: #selector(self.deleteButtonPressed), forControlEvents: .touchUpInside)
-        self.forwardButton.addTarget(self, action: #selector(self.forwardButtonPressed), forControlEvents: .touchUpInside)
-        self.shareButton.addTarget(self, action: #selector(self.shareButtonPressed), forControlEvents: .touchUpInside)
+        self.deleteButton.button.addTarget(self, action: #selector(self.deleteButtonPressed), for: .touchUpInside)
+        self.forwardButton.button.addTarget(self, action: #selector(self.forwardButtonPressed), for: .touchUpInside)
+        self.shareButton.button.addTarget(self, action: #selector(self.shareButtonPressed), for: .touchUpInside)
     }
     
     deinit {
         self.canDeleteMessagesDisposable.dispose()
     }
     
-    func update(layout: ContainerViewLayout, presentationData: PresentationData, transition: ContainedViewLayoutTransition) -> CGFloat {
-        self.validLayout = layout
-        if presentationData.theme !== self.theme {
-            self.theme = presentationData.theme
-            
-            self.backgroundNode.updateColor(color: presentationData.theme.rootController.navigationBar.blurredBackgroundColor, transition: .immediate)
-            self.separatorNode.backgroundColor = presentationData.theme.rootController.navigationBar.separatorColor
-            
-            self.deleteButton.setImage(generateTintedImage(image: UIImage(bundleImageName: "Chat/Input/Accessory Panels/MessageSelectionTrash"), color: presentationData.theme.chat.inputPanel.panelControlAccentColor), for: [.normal])
-            self.deleteButton.setImage(generateTintedImage(image: UIImage(bundleImageName: "Chat/Input/Accessory Panels/MessageSelectionTrash"), color: presentationData.theme.chat.inputPanel.panelControlDisabledColor), for: [.disabled])
-            self.forwardButton.setImage(generateTintedImage(image: UIImage(bundleImageName: "Chat/Input/Accessory Panels/MessageSelectionForward"), color: presentationData.theme.chat.inputPanel.panelControlAccentColor), for: [.normal])
-            self.forwardButton.setImage(generateTintedImage(image: UIImage(bundleImageName: "Chat/Input/Accessory Panels/MessageSelectionForward"), color: presentationData.theme.chat.inputPanel.panelControlDisabledColor), for: [.disabled])
-            self.shareButton.setImage(generateTintedImage(image: UIImage(bundleImageName: "Chat/Input/Accessory Panels/MessageSelectionAction"), color: presentationData.theme.chat.inputPanel.panelControlAccentColor), for: [.normal])
-            self.shareButton.setImage(generateTintedImage(image: UIImage(bundleImageName: "Chat/Input/Accessory Panels/MessageSelectionAction"), color: presentationData.theme.chat.inputPanel.panelControlDisabledColor), for: [.disabled])
-        }
-       
-        let width = layout.size.width
-        let insets = layout.insets(options: [])
+    /// The panel's height, from the top of its buttons to the bottom edge: the row sits as the chat's bottom panels do,
+    /// 8pt above the bottom inset.
+    static func height(layout: ContainerViewLayout) -> CGFloat {
+        return GlassIconButtonView.rowButtonSize.height + ChatListSearchMessageSelectionPanelNode.rowSpacing + layout.intrinsicInsets.bottom
+    }
+    
+    /// The bottom inset of a bar stacked above the panel (the search's filter bar), which is `restingBottomInset` without
+    /// the panel: `rowSpacing` above the buttons, or where it rests when that is higher (above the keyboard).
+    static func stackedBottomInset(layout: ContainerViewLayout, restingBottomInset: CGFloat) -> CGFloat {
+        return max(restingBottomInset, ChatListSearchMessageSelectionPanelNode.height(layout: layout) + ChatListSearchMessageSelectionPanelNode.rowSpacing)
+    }
+    
+    /// The frames of the Delete, Share and Forward buttons in a panel laid out for `layout`.
+    static func buttonFrames(layout: ContainerViewLayout) -> (delete: CGRect, share: CGRect, forward: CGRect) {
         // The bottom selection panel spans iPhone Duo's side strip; it keeps clear only of a corner block at the bottom.
         let bottomInsets = layout.bottomEdgeSideInsets()
-        let leftInset = insets.left + bottomInsets.left
-        let rightInset = insets.right + bottomInsets.right
-       
-        let panelHeight: CGFloat
-        if case .regular = layout.metrics.widthClass, case .regular = layout.metrics.heightClass {
-            panelHeight = 49.0
-        } else {
-            panelHeight = 45.0
-        }
+        let rowSideInset = GlassIconButtonView.rowSideInset(bottomInset: layout.intrinsicInsets.bottom, deviceMetrics: layout.deviceMetrics)
+        let frames = GlassIconButtonView.rowFrames(count: 3, width: layout.size.width, leftInset: bottomInsets.left + rowSideInset, rightInset: bottomInsets.right + rowSideInset)
+        return (frames[0], frames[1], frames[2])
+    }
+    
+    func update(layout: ContainerViewLayout, presentationData: PresentationData, transition: ContainedViewLayoutTransition) -> CGFloat {
+        self.validLayout = layout
         
         if let actions = self.actions {
-            self.deleteButton.isEnabled = false
             self.forwardButton.isImplicitlyDisabled = !actions.options.contains(.forward)
-            
-
             self.deleteButton.isEnabled = !actions.options.intersection([.deleteLocally, .deleteGlobally]).isEmpty
             self.shareButton.isImplicitlyDisabled = actions.options.intersection([.forward]).isEmpty
         } else {
@@ -158,17 +142,13 @@ final class ChatListSearchMessageSelectionPanelNode: ASDisplayNode {
             self.shareButton.isImplicitlyDisabled = true
         }
         
-        self.deleteButton.frame = CGRect(origin: CGPoint(x: leftInset, y: 0.0), size: CGSize(width: 57.0, height: panelHeight))
-        self.forwardButton.frame = CGRect(origin: CGPoint(x: width - rightInset - 57.0, y: 0.0), size: CGSize(width: 57.0, height: panelHeight))
-        self.shareButton.frame = CGRect(origin: CGPoint(x: floor((width - rightInset - 57.0) / 2.0), y: 0.0), size: CGSize(width: 57.0, height: panelHeight))
-        
-        let panelHeightWithInset = panelHeight + layout.intrinsicInsets.bottom
-        
-        transition.updateFrame(node: self.backgroundNode, frame: CGRect(origin: CGPoint(), size: CGSize(width: layout.size.width, height: panelHeightWithInset)))
-        self.backgroundNode.update(size: self.backgroundNode.bounds.size, transition: transition)
-        transition.updateFrame(node: self.separatorNode, frame: CGRect(origin: CGPoint(x: 0.0, y: UIScreenPixel), size: CGSize(width: layout.size.width, height: UIScreenPixel)))
+        let buttonFrames = ChatListSearchMessageSelectionPanelNode.buttonFrames(layout: layout)
+        for (button, buttonFrame) in [(self.deleteButton, buttonFrames.delete), (self.shareButton, buttonFrames.share), (self.forwardButton, buttonFrames.forward)] {
+            transition.updateFrame(view: button, frame: buttonFrame)
+            button.update(theme: presentationData.theme, preferClearGlass: false, size: buttonFrame.size, transition: ComponentTransition(transition))
+        }
     
-        return panelHeightWithInset
+        return ChatListSearchMessageSelectionPanelNode.height(layout: layout)
     }
     
     @objc func deleteButtonPressed() {
@@ -177,7 +157,7 @@ final class ChatListSearchMessageSelectionPanelNode: ASDisplayNode {
     
     @objc func forwardButtonPressed() {
         if let actions = self.actions, actions.isCopyProtected {
-            self.displayCopyProtectionTip(self.forwardButton.view, false)
+            self.displayCopyProtectionTip(self.forwardButton, false)
         } else {
             self.forwardMessages()
         }
@@ -185,7 +165,7 @@ final class ChatListSearchMessageSelectionPanelNode: ASDisplayNode {
     
     @objc func shareButtonPressed() {
         if let actions = self.actions, actions.isCopyProtected {
-            self.displayCopyProtectionTip(self.shareButton.view, true)
+            self.displayCopyProtectionTip(self.shareButton, true)
         } else {
             self.shareMessages()
         }

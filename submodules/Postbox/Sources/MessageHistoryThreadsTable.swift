@@ -89,6 +89,10 @@ class MessageHistoryThreadsTable: Table {
         self.updatedIds.insert(ItemId(peerId: index.id.peerId, threadId: threadId))
     }
     
+    func entryExists(threadId: Int64, index: MessageIndex) -> Bool {
+        return self.valueBox.exists(self.table, key: self.key(threadId: threadId, index: index))
+    }
+
     func earlierIndices(threadId: Int64, peerId: PeerId, namespace: MessageId.Namespace, index: MessageIndex?, includeFrom: Bool, count: Int) -> [MessageIndex] {
         var indices: [MessageIndex] = []
         let key: ValueBoxKey
@@ -127,6 +131,19 @@ class MessageHistoryThreadsTable: Table {
         return indices
     }
     
+    /// The thread's indices whose id lies in `idRange`, read from the part of the thread's index strictly between `lower`
+    /// and `upper` (nil: that end of the thread's index), nearest `upper` first with `fromUpper`, else nearest `lower`; at
+    /// most `limit` (`limit <= 0`: all). Ordered by (date, id) as a tag's index is: `MessageHistoryTagsTable.indices`.
+    func indices(threadId: Int64, peerId: PeerId, namespace: MessageId.Namespace, idRange: ClosedRange<MessageId.Id>, after lower: MessageIndex?, before upper: MessageIndex?, fromUpper: Bool, limit: Int) -> [MessageIndex] {
+        var lowerKey = lower.map { self.key(threadId: threadId, index: $0) } ?? self.lowerBound(threadId: threadId, peerId: peerId, namespace: namespace)
+        var upperKey = upper.map { self.key(threadId: threadId, index: $0) } ?? self.upperBound(threadId: threadId, peerId: peerId, namespace: namespace)
+        if !(lowerKey < upperKey) {
+            lowerKey = self.lowerBound(threadId: threadId, peerId: peerId, namespace: namespace)
+            upperKey = self.upperBound(threadId: threadId, peerId: peerId, namespace: namespace)
+        }
+        return messageIndicesInIdRange(valueBox: self.valueBox, table: self.table, lowerKey: lowerKey, upperKey: upperKey, idRange: idRange, fromUpper: fromUpper, limit: limit, extract: self.extractKey)
+    }
+
     func getTop(peerId: PeerId, threadId: Int64, namespaces: Set<MessageId.Namespace>) -> MessageIndex? {
         var maxIndex: MessageIndex?
         for namespace in namespaces {
@@ -346,6 +363,18 @@ class MessageHistoryThreadTagsTable: Table {
         return indices
     }
     
+    /// The thread's indices carrying `tag` whose id lies in `idRange`: `MessageHistoryThreadsTable.indices` over the
+    /// thread's index for the tag.
+    func indices(tag: MessageTags, threadId: Int64, peerId: PeerId, namespace: MessageId.Namespace, idRange: ClosedRange<MessageId.Id>, after lower: MessageIndex?, before upper: MessageIndex?, fromUpper: Bool, limit: Int) -> [MessageIndex] {
+        var lowerKey = lower.map { self.key(tag: tag, threadId: threadId, index: $0) } ?? self.lowerBound(tag: tag, threadId: threadId, peerId: peerId, namespace: namespace)
+        var upperKey = upper.map { self.key(tag: tag, threadId: threadId, index: $0) } ?? self.upperBound(tag: tag, threadId: threadId, peerId: peerId, namespace: namespace)
+        if !(lowerKey < upperKey) {
+            lowerKey = self.lowerBound(tag: tag, threadId: threadId, peerId: peerId, namespace: namespace)
+            upperKey = self.upperBound(tag: tag, threadId: threadId, peerId: peerId, namespace: namespace)
+        }
+        return messageIndicesInIdRange(valueBox: self.valueBox, table: self.table, lowerKey: lowerKey, upperKey: upperKey, idRange: idRange, fromUpper: fromUpper, limit: limit, extract: self.extractKey)
+    }
+
     func getMessageCountInRange(tag: MessageTags, threadId: Int64, peerId: PeerId, namespace: MessageId.Namespace, lowerBound: MessageIndex, upperBound: MessageIndex) -> Int {
         precondition(lowerBound.id.namespace == namespace)
         precondition(upperBound.id.namespace == namespace)
@@ -360,9 +389,11 @@ class MessageHistoryThreadTagsTable: Table {
         return Int(self.valueBox.count(self.table, start: lowerBoundKey, end: upperBoundKey))
     }
     
+    /// The thread's newest message of `tag`, read from the upper bound down (read from the lower bound it was the oldest,
+    /// as `MessageHistoryTagsTable.latestIndex` was until 2026-12-01).
     func latestIndex(tag: MessageTags, threadId: Int64, peerId: PeerId, namespace: MessageId.Namespace) -> MessageIndex? {
         var result: MessageIndex?
-        self.valueBox.range(self.table, start: self.lowerBound(tag: tag, threadId: threadId, peerId: peerId, namespace: namespace), end: self.upperBound(tag: tag, threadId: threadId, peerId: peerId, namespace: namespace), keys: { key in
+        self.valueBox.range(self.table, start: self.upperBound(tag: tag, threadId: threadId, peerId: peerId, namespace: namespace), end: self.lowerBound(tag: tag, threadId: threadId, peerId: peerId, namespace: namespace), keys: { key in
             result = extractKey(key)
             return true
         }, limit: 1)
@@ -411,4 +442,21 @@ class MessageHistoryThreadTagsTable: Table {
         })
         return indices
     }
+}
+
+/// The indices between two keys of a (date, id)-ordered index (exclusive) whose id lies in `idRange`, nearest `upperKey`
+/// first with `fromUpper`; at most `limit` (`limit <= 0`: all). The limit counts matches, so the scan itself has none.
+func messageIndicesInIdRange(valueBox: ValueBox, table: ValueBoxTable, lowerKey: ValueBoxKey, upperKey: ValueBoxKey, idRange: ClosedRange<MessageId.Id>, fromUpper: Bool, limit: Int, extract: (ValueBoxKey) -> MessageIndex) -> [MessageIndex] {
+    var indices: [MessageIndex] = []
+    valueBox.range(table, start: fromUpper ? upperKey : lowerKey, end: fromUpper ? lowerKey : upperKey, keys: { key in
+        let index = extract(key)
+        if idRange.contains(index.id.id) {
+            indices.append(index)
+            if limit > 0 && indices.count >= limit {
+                return false
+            }
+        }
+        return true
+    }, limit: 0)
+    return indices
 }

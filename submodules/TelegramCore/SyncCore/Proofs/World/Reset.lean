@@ -730,6 +730,218 @@ theorem resetCore {shape : Shape} (hnd : shape.chats.Nodup) {sa s : Server}
       refine ⟨st.peer, by rw [hmore]; exact creationChat_append (topChat st hst id htop) more, ?_⟩
       rw [hvm]; show _ = m.chat.toPeerId; rw [(hcta st hst m hm).1]
 
+/-! ### The account reset's write past its answer (phase C2: `Store.resetPastTo`, the core path's) -/
+
+theorem topsFold_listed (L : List ResetTop) : ∀ X : Store,
+    L.foldl (fun st t => if t.listed then st.putTop t else st) X = (L.filter (·.listed)).foldl (fun st t => st.putTop t) X := by
+  induction L with
+  | nil => intro X; rfl
+  | cons t rest ih =>
+    intro X
+    cases h : t.listed with
+    | true => rw [List.filter_cons_of_pos (by simp [h])]; simp only [List.foldl_cons, h, ↓reduceIte]; exact ih _
+    | false => rw [List.filter_cons_of_neg (by simp [h])]; simp only [List.foldl_cons, h, Bool.false_eq_true, ↓reduceIte]; exact ih _
+
+theorem topsFold_state (L : List ResetTop) : ∀ X : Store, (L.foldl (fun st t => st.putTop t) X).state = X.state := by
+  induction L with
+  | nil => intro X; rfl
+  | cons t rest ih =>
+    intro X
+    simp only [List.foldl_cons]
+    rw [ih]
+    unfold Store.putTop; split <;> rfl
+
+theorem topsFold_holes (L : List ResetTop) : ∀ X : Store, (L.foldl (fun st t => st.putTop t) X).holes = X.holes := by
+  induction L with
+  | nil => intro X; rfl
+  | cons t rest ih =>
+    intro X
+    simp only [List.foldl_cons]
+    rw [ih]
+    unfold Store.putTop; split <;> rfl
+
+theorem topsFold_keys (L : List ResetTop) : ∀ X : Store, KeysNodup X → KeysNodup (L.foldl (fun st t => st.putTop t) X) := by
+  induction L with
+  | nil => intro X h; exact h
+  | cons t rest ih => intro X h; exact ih _ (keysNodup_putTop h t)
+
+/-- An id no top of `L` names keeps its message through the tops' stores. -/
+theorem topsFold_message_of_not_top (L : List ResetTop) (id : Nat) (hnot : ∀ t ∈ L, t.top ≠ some id) :
+    ∀ X : Store, (L.foldl (fun st t => st.putTop t) X).message id = X.message id := by
+  induction L with
+  | nil => intro X; rfl
+  | cons t rest ih =>
+    intro X
+    simp only [List.foldl_cons]
+    rw [ih (fun t' ht' => hnot t' (List.mem_cons_of_mem _ ht'))]
+    rw [message_putTop]
+    have ht := hnot t (List.mem_cons_self ..)
+    cases htop : t.top with
+    | none => rfl
+    | some k =>
+      have hk : k ≠ id := fun h => ht (by rw [htop, h])
+      cases t.message <;> simp [hk]
+
+theorem topsFold_value (L : List ResetTop) (id : Nat) : ∀ X : Store, ∀ v,
+    (L.foldl (fun st t => st.putTop t) X).message id = some v →
+      X.message id = some v ∨ ∃ t ∈ L, t.top = some id ∧ t.message = some v := by
+  induction L with
+  | nil => intro X v h; exact .inl h
+  | cons t rest ih =>
+    intro X v h
+    simp only [List.foldl_cons] at h
+    rcases ih (X.putTop t) v h with h1 | ⟨t', ht', htop', hm'⟩
+    · rw [message_putTop] at h1
+      cases htop : t.top with
+      | none => simp only [htop] at h1; exact .inl h1
+      | some k =>
+        cases hm : t.message with
+        | none =>
+          simp only [htop, hm] at h1
+          by_cases hk : k = id
+          · simp [hk] at h1
+          · simp only [hk, ↓reduceIte] at h1; exact .inl h1
+        | some m =>
+          simp only [htop, hm] at h1
+          by_cases hk : k = id
+          · simp only [hk, ↓reduceIte] at h1; exact .inr ⟨t, List.mem_cons_self .., by rw [htop, hk], by rw [hm, h1]⟩
+          · simp only [hk, ↓reduceIte] at h1; exact .inl h1
+    · exact .inr ⟨t', List.mem_cons_of_mem _ ht', htop', hm'⟩
+
+theorem inHole_append_holes {store : Store} {peer : PeerId} {id : Nat} (more : List (PeerId × Option Nat))
+    (h : store.inHole peer id = true) : ({ store with holes := store.holes ++ more } : Store).inHole peer id = true := by
+  unfold Store.inHole at *
+  rw [List.any_append]; simp [h]
+
+/-- A message the tops' stores remove was named by a top whose answer carries no message (a cleared chat's top). -/
+theorem topsFold_none (L : List ResetTop) (id : Nat) : ∀ X : Store, ∀ m, X.message id = some m →
+    (L.foldl (fun st t => st.putTop t) X).message id = none → ∃ t ∈ L, t.top = some id ∧ t.message = none := by
+  induction L with
+  | nil => intro X m hm h; simp at h; rw [hm] at h; cases h
+  | cons t rest ih =>
+    intro X m hm h
+    simp only [List.foldl_cons] at h
+    cases hx : (X.putTop t).message id with
+    | some m' =>
+      obtain ⟨t', ht', h1, h2⟩ := ih (X.putTop t) m' hx h
+      exact ⟨t', List.mem_cons_of_mem _ ht', h1, h2⟩
+    | none =>
+      rw [message_putTop] at hx
+      cases htop : t.top with
+      | none => simp only [htop] at hx; rw [hm] at hx; cases hx
+      | some k =>
+        by_cases hk : k = id
+        · cases hmsg : t.message with
+          | none => exact ⟨t, List.mem_cons_self .., by rw [htop, hk], hmsg⟩
+          | some v => simp [htop, hmsg, hk] at hx
+        · cases hmsg : t.message <;> simp [htop, hmsg, hk, hm] at hx
+
+theorem resetPastTo_pts (store : Store) (tops : List ResetTop) : (store.resetPastTo tops).pts = store.pts := by
+  show ((tops.foldl (fun st t => if t.listed then st.putTop t else st) store).state.map (·.pts)).getD 0 = _
+  rw [topsFold_listed, topsFold_state]; rfl
+
+/-- The write of an account reset whose answer is older than the store (`Store.resetPastTo`: another writer moved the
+account past the answer; the core path keeps the stored pts): each listed chat's top stored, nothing deleted, every chat
+of the page holed up to the higher of its top and its newest stored id, the stored pts kept. It agrees outside its holes
+with the current server wherever the store did: an id the write changes is a listed chat's top, under that chat's new
+hole; any other keeps its message, and the pts and the holes only grow. -/
+theorem resetPastH {shape : Shape} (hnd : shape.chats.Nodup) {sa s : Server}
+    (ha : ServerReachable shape sa) (h : ServerReachable shape s) {more : List LogEntry}
+    (hmore : s.accountLog = sa.accountLog ++ more) {store : Store} (hst : store.state.isSome)
+    (hag : AgreesH store s) (hp : PeersTrue store s) (hn : KeysNodup store) (listed : Peer → Bool) :
+    AgreesH (store.resetPastTo (pageTops sa listed)) s ∧
+    PeersTrue (store.resetPastTo (pageTops sa listed)) s ∧
+    KeysNodup (store.resetPastTo (pageTops sa listed)) ∧
+    (store.resetPastTo (pageTops sa listed)).pts = store.pts := by
+  have ga := good_of_reachable ha
+  have hnda : (sa.chats.map (·.peer)).Nodup := by rw [ga.peers]; exact Shape.accountChats_nodup hnd
+  have hsorta := sortedChats_of_reachable ha
+  have hcta := chatsTrue_of_reachable ha
+  have hcla := clearedTrue_of_reachable ha
+  generalize htopsDef : (pageTops sa listed).filter (·.listed) = tops
+  have hwritten : (pageTops sa listed).foldl (fun st t => if t.listed then st.putTop t else st) store =
+      tops.foldl (fun st t => st.putTop t) store := by rw [← htopsDef, topsFold_listed]
+  have hmsg : ∀ id, (store.resetPastTo (pageTops sa listed)).message id =
+      (tops.foldl (fun st t => st.putTop t) store).message id := by
+    intro id; unfold Store.resetPastTo; rw [hwritten]; rfl
+  have hstate : (store.resetPastTo (pageTops sa listed)).state = store.state := by
+    unfold Store.resetPastTo; rw [hwritten]; exact topsFold_state tops store
+  have hpts : (store.resetPastTo (pageTops sa listed)).pts = store.pts := by
+    unfold Store.pts; rw [hstate]
+  have hholes : (store.resetPastTo (pageTops sa listed)).holes = store.holes ++ (pageTops sa listed).map
+      (fun t => (t.peer, some (max (t.top.getD 0) (store.maxStoredId t.peer) + 1))) := by
+    show ((pageTops sa listed).foldl (fun st t => if t.listed then st.putTop t else st) store).holes ++ _ = _
+    rw [hwritten, topsFold_holes]
+  have topChat : ∀ st ∈ sa.chats, ∀ id, (sa.resetTop st.peer).top = some id →
+      creationChat sa.accountLog id = some st.peer := by
+    intro st hst id htop
+    unfold Server.resetTop at htop; simp only [Option.map_eq_some_iff] at htop
+    obtain ⟨T, hT, rfl⟩ := htop
+    rcases top_cases (chat?_of_mem ga.noChannels hnda hst) (hsorta st hst) hT with ⟨m, hm, _, hid, _⟩ | ⟨_, c, hcl, hid, _⟩
+    · rw [hid]; exact (hcta st hst m hm).2
+    · rw [hid]; exact hcla st hst c hcl
+  have topMsg : ∀ st ∈ sa.chats, ∀ v, (sa.resetTop st.peer).message = some v →
+      ∃ m ∈ st.messages, v = StoredMessage.ofMessage m := by
+    intro st hst v hv
+    unfold Server.resetTop at hv
+    simp only [Option.bind_eq_some_iff] at hv
+    obtain ⟨T, hT, hv⟩ := hv
+    rcases top_cases (chat?_of_mem ga.noChannels hnda hst) (hsorta st hst) hT with ⟨m, hm, hmsg, _, _⟩ | ⟨_, c, _, _, hmsg⟩
+    · rw [hmsg] at hv; simp only [Option.some.injEq] at hv
+      exact ⟨m, hm, by rw [← hv, ofRecord_wire]⟩
+    · rw [hmsg] at hv; cases hv
+  have tops_of : ∀ t ∈ tops, ∃ st ∈ sa.chats, listed st.peer = true ∧ t.peer = st.peer.toPeerId ∧
+      t.top = (sa.resetTop st.peer).top ∧ t.message = (sa.resetTop st.peer).message ∧ t ∈ pageTops sa listed := by
+    intro t ht
+    have htmem : t ∈ pageTops sa listed := by rw [← htopsDef] at ht; exact (List.mem_filter.mp ht).1
+    rw [← htopsDef] at ht
+    obtain ⟨st, hst, hl, rfl⟩ := mem_listedTops.mp ht
+    exact ⟨st, hst, hl, rfl, rfl, rfl, htmem⟩
+  have hidden_mono : ∀ id, hiddenB store s id = true → hiddenB (store.resetPastTo (pageTops sa listed)) s id = true := by
+    intro id hh
+    unfold hiddenB at *
+    cases hc : creationChat s.accountLog id with
+    | none => rw [hc] at hh; cases hh
+    | some c =>
+      rw [hc] at hh
+      show (store.resetPastTo (pageTops sa listed)).inHole c.toPeerId id = true
+      unfold Store.inHole at *; rw [hholes, List.any_append]; simp [hh]
+  refine ⟨⟨fun hnone => ?_, fun id => ?_⟩, ?_, ?_, hpts⟩
+  · rw [hstate] at hnone; rw [hnone] at hst; cases hst
+  · by_cases htop : ∃ t ∈ tops, t.top = some id
+    · obtain ⟨t, ht, htt⟩ := htop
+      obtain ⟨st, hst, _, hpeer, htop', _, htmem⟩ := tops_of t ht
+      left
+      have hcc : creationChat s.accountLog id = some st.peer := by
+        rw [hmore]; exact creationChat_append (topChat st hst id (by rw [← htop', htt])) more
+      unfold hiddenB; rw [hcc]
+      show (store.resetPastTo (pageTops sa listed)).inHole st.peer.toPeerId id = true
+      unfold Store.inHole; rw [hholes, List.any_append]
+      apply Bool.or_eq_true_iff.mpr; right
+      apply List.any_eq_true.mpr
+      refine ⟨(t.peer, some (max (t.top.getD 0) (store.maxStoredId t.peer) + 1)), List.mem_map.mpr ⟨t, htmem, rfl⟩, ?_⟩
+      simp only [hpeer, beq_self_eq_true, Bool.true_and, Option.all_some, htt, Option.getD_some]
+      exact decide_eq_true (by omega)
+    · have hnot : ∀ t ∈ tops, t.top ≠ some id := fun t ht h => htop ⟨t, ht, h⟩
+      rcases hag.2 id with hh | hcl
+      · exact .inl (hidden_mono id hh)
+      · right
+        unfold ClausesAt at *
+        rw [hpts, hmsg, topsFold_message_of_not_top tops id hnot]
+        exact hcl
+  · intro id v hv
+    rw [hmsg] at hv
+    rcases topsFold_value tops id store v hv with h1 | ⟨t, ht, htop, htm⟩
+    · exact hp id v h1
+    · obtain ⟨st, hst, _, _, htt, htmm, _⟩ := tops_of t ht
+      rw [htt] at htop; rw [htmm] at htm
+      obtain ⟨m, hm, hvm⟩ := topMsg st hst v htm
+      refine ⟨st.peer, by rw [hmore]; exact creationChat_append (topChat st hst id htop) more, ?_⟩
+      rw [hvm]; show _ = m.chat.toPeerId; rw [(hcta st hst m hm).1]
+  · show KeysNodup { (pageTops sa listed).foldl (fun st t => if t.listed then st.putTop t else st) store with holes := _ }
+    unfold KeysNodup; show (((pageTops sa listed).foldl (fun st t => if t.listed then st.putTop t else st) store).messages.map (·.1)).Nodup
+    rw [hwritten]; exact topsFold_keys tops store hn
+
 /-- The account reset's write (`resetCore` at its reply pts), with one entry per id. -/
 theorem resetH {shape : Shape} (hnd : shape.chats.Nodup) {sa s : Server}
     (ha : ServerReachable shape sa) (h : ServerReachable shape s) {more : List LogEntry}

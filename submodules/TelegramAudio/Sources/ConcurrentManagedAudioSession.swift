@@ -586,7 +586,11 @@ public final class ConcurrentManagedAudioSession: NSObject, ManagedAudioSession 
 
         let requesters = self.requesters
         let holders = requesters.map { (type: $0.type, outputMode: $0.outputMode) }
-        guard let configuration = mergedAudioSessionConfiguration(holders, headphones: self.isHeadsetPluggedInValue) else {
+        guard let configuration = mergedAudioSessionConfiguration(
+            holders,
+            headphones: self.isHeadsetPluggedInValue,
+            respectsSystemRecordingInput: ManagedAudioSessionImpl.respectsSystemRecordingInput
+        ) else {
             return self.isSessionActive
         }
         self.writeConfiguration(configuration, canBounce: requesters.count == 1)
@@ -609,7 +613,11 @@ public final class ConcurrentManagedAudioSession: NSObject, ManagedAudioSession 
             return
         }
         let requesters = self.requesters
-        guard let configuration = mergedAudioSessionConfiguration(requesters.map { (type: $0.type, outputMode: $0.outputMode) }, headphones: self.isHeadsetPluggedInValue) else {
+        guard let configuration = mergedAudioSessionConfiguration(
+            requesters.map { (type: $0.type, outputMode: $0.outputMode) },
+            headphones: self.isHeadsetPluggedInValue,
+            respectsSystemRecordingInput: ManagedAudioSessionImpl.respectsSystemRecordingInput
+        ) else {
             return
         }
         let configurationChanged = configuration != self.appliedConfiguration
@@ -765,12 +773,18 @@ public final class ConcurrentManagedAudioSession: NSObject, ManagedAudioSession 
         return self.appliedConfiguration != nil || self.callKitAudioSessionIsActive
     }
 
-    private var lastReportedIsActive: Bool?
+    /// What subscribers last heard; `false` from the start, which is what `isActive()` gives every new subscriber
+    /// before anything is admitted. Only a change is sent: a redundant `false` sent from this queue, followed by a
+    /// call's synchronous setup on the main thread (delivered to main-queue subscribers at once), landed after the
+    /// call's `true` and left the wakeup manager believing no session was active for the whole call, which took the
+    /// account offline in the background.
+    private var lastReportedIsActive: Bool = false
 
     private func notifyIsActive() {
         let value = self.isActiveValue
         if self.lastReportedIsActive != value {
             self.lastReportedIsActive = value
+            managedAudioSessionLog("ConcurrentManagedAudioSession isActive \(value) (configuration \(self.appliedConfiguration != nil), CallKit \(self.callKitAudioSessionIsActive))")
             for subscriber in self.isActiveSubscribers.copyItems() {
                 subscriber(value)
             }

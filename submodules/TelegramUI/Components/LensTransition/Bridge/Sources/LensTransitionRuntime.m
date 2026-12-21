@@ -67,7 +67,7 @@ static CGFloat LTFinalSize(UIView *view) {
 // is already collapsing (a close a frame into its opening finds the menu's view still at the pivot's size), so it is
 // hidden at once. Hidden, not alpha 0: UIKit sets a morph view's alpha back every frame, while it keeps its hidden state
 // (paused in lldb, either one removed the droplet). It cannot fade: an opacity animation on it showed in its
-// presentation layer, but on screen the disc kept its full darkness down to a nominal opacity of 0.09 (K2).
+// presentation layer, but on screen the disc kept its full darkness down to a nominal opacity of 0.09 (Simulator B).
 @interface LTCollapseWatcher : NSObject
 - (instancetype)initWithView:(UIView *)view destination:(CGRect)destination collapsing:(BOOL)collapsing;
 - (void)finish;

@@ -532,7 +532,7 @@ internal enum EngineBlockSpacing {
                         // And the column grip's band, INSIDE a container. At the top level the grip
                         // hangs into the document's own rhythm, as legacy's does; inside a quote the
                         // next line is the container's — the author line sits right under the table —
-                        // and the grip was drawn over it (K3, 2026-09-11).
+                        // and the grip was drawn over it (Simulator C, 2026-09-11).
                         if !roles[cell].ancestry.isEmpty {
                             insets[cell].bottom += EngineTableStructuralChrome.gripHeight
                         }

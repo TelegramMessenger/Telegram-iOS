@@ -246,7 +246,7 @@ theorem freshFrom_onChainEnded (s : State H) (taken : Bool) : FreshFrom s.nextTo
   · split
     · split
       · exact (freshFrom_finish_start _ _).of_eq rfl
-      · exact (freshFrom_start _).of_eq rfl
+      · exact (freshFrom_start _).of_eq (by rw [insertEvents_nextToken]; rfl)
     · exact (freshFrom_finish_start _ _).of_eq rfl
   · exact freshFrom_none s
 
@@ -719,7 +719,7 @@ theorem wf_onChainEnded (s : State H) (taken : Bool) (h : WF s) : WF (s.onChainE
   · split
     · split
       · exact wf_finish_start _ _ (wf_pop s h)
-      · exact wf_start _ (wf_pop s h)
+      · exact wf_start _ (wf_insertEvents _ _ (wf_pop s h))
     · exact wf_finish_start _ _ (wf_pop s h)
   · exact h
 

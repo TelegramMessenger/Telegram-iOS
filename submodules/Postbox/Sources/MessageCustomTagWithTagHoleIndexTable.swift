@@ -179,6 +179,17 @@ final class MessageCustomTagWithTagHoleIndexTable: Table {
         self.addInternal(peerId: peerId, threadId: threadId, tag: mappedTag, tagValue: tag, regularTag: regularTag, namespace: namespace, range: range, operations: &operations)
     }
     
+    /// `add` where the space is initialized: a fan-out's write (R2, a gap, a retag). An uninitialized space is one hole
+    /// over every id already and is seeded lazily, by a read, as a thread's tag space is (P4 of the C4a.2 plan: the Lean
+    /// history model's pseudo-thread tag spaces).
+    func addIfInitialized(peerId: PeerId, threadId: Int64?, tag: MemoryBuffer, regularTag: UInt32, namespace: MessageId.Namespace, range: ClosedRange<MessageId.Id>, operations: inout [MessageHistoryIndexHoleOperationKey: [MessageHistoryIndexHoleOperation]]) {
+        let mappedTag = self.tagIdTable.get(tag: tag)
+        guard self.metadataTable.isPeerCustomTagInitialized(peerId: peerId, threadId: threadId, tag: mappedTag, regularTag: regularTag) else {
+            return
+        }
+        self.addInternal(peerId: peerId, threadId: threadId, tag: mappedTag, tagValue: tag, regularTag: regularTag, namespace: namespace, range: range, operations: &operations)
+    }
+
     private func addInternal(peerId: PeerId, threadId: Int64?, tag: Int32, tagValue: MemoryBuffer, regularTag: UInt32, namespace: MessageId.Namespace, range: ClosedRange<MessageId.Id>, operations: inout [MessageHistoryIndexHoleOperationKey: [MessageHistoryIndexHoleOperation]]) {
         let clippedLowerBound = max(1, range.lowerBound)
         let clippedUpperBound = min(Int32.max - 1, range.upperBound)
@@ -260,6 +271,16 @@ final class MessageCustomTagWithTagHoleIndexTable: Table {
         self.removeInternal(peerId: peerId, threadId: threadId, tag: mappedTag, tagValue: tag, regularTag: regularTag, namespace: namespace, range: range, operations: &operations)
     }
     
+    /// `remove` where the space is initialized: a fan-out's clear (in-order delivery). An uninitialized space stays one
+    /// hole over every id, as the model's unseeded pseudo-thread tag space does (`remove` would seed it first).
+    func removeIfInitialized(peerId: PeerId, threadId: Int64?, tag: MemoryBuffer, regularTag: UInt32, namespace: MessageId.Namespace, range: ClosedRange<MessageId.Id>, operations: inout [MessageHistoryIndexHoleOperationKey: [MessageHistoryIndexHoleOperation]]) {
+        let mappedTag = self.tagIdTable.get(tag: tag)
+        guard self.metadataTable.isPeerCustomTagInitialized(peerId: peerId, threadId: threadId, tag: mappedTag, regularTag: regularTag) else {
+            return
+        }
+        self.removeInternal(peerId: peerId, threadId: threadId, tag: mappedTag, tagValue: tag, regularTag: regularTag, namespace: namespace, range: range, operations: &operations)
+    }
+
     private func removeInternal(peerId: PeerId, threadId: Int64?, tag: Int32, tagValue: MemoryBuffer, regularTag: UInt32, namespace: MessageId.Namespace, range: ClosedRange<MessageId.Id>, operations: inout [MessageHistoryIndexHoleOperationKey: [MessageHistoryIndexHoleOperation]]) {
         var removeKeys: [Int32] = []
         var insertRanges = IndexSet()

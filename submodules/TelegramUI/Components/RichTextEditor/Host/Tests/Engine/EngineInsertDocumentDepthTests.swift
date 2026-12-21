@@ -18,7 +18,7 @@ import RichTextEditorUIKit
 /// What a user saw: with the caret in a quote, the article editor's **AI ▸ generate** did nothing,
 /// and so did attaching a file and the style-paragraph insert. Silently — the guard returns before
 /// the framing, so there is not even an `onChange`. That is the same symptom the media guard
-/// produced on K3 ("to a user holding a quote the + button simply did nothing"), one command over.
+/// produced on Simulator C ("to a user holding a quote the + button simply did nothing"), one command over.
 @available(iOS 18.4, *)
 final class EngineInsertDocumentDepthTests: XCTestCase {
     private var window: UIWindow!

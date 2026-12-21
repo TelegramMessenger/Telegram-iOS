@@ -79,13 +79,13 @@ public final class HLSQualitySet {
                 }
             } else {
                 for attribute in alternativeFile.attributes {
-                    if case let .Video(_, size, _, _, _, videoCodec) = attribute {
+                    if case let .Video(_, size, _, _, _, videoCodec, _) = attribute {
                         if let videoCodec, NativeVideoContent.isVideoCodecSupported(videoCodec: videoCodec, isHardwareAv1Supported: codecConfiguration.isHardwareAv1Supported, isSoftwareAv1Supported: codecConfiguration.isSoftwareAv1Supported) {
                             let key = Int(min(size.width, size.height))
                             if let currentFile = qualityFiles[key] {
                                 var currentCodec: String?
                                 for attribute in currentFile.media.attributes {
-                                    if case let .Video(_, _, _, _, _, videoCodec) = attribute {
+                                    if case let .Video(_, _, _, _, _, videoCodec, _) = attribute {
                                         currentCodec = videoCodec
                                     }
                                 }

@@ -6,7 +6,6 @@ import SwiftSignalKit
 import TelegramCore
 import TelegramPresentationData
 import TelegramUIPreferences
-import ItemListUI
 import PresentationDataUtils
 import AccountContext
 import CrashReporting
@@ -16,16 +15,13 @@ import UndoUI
 import ContextUI
 import BuildConfig
 import AppBundle
+import FormScreen
 
 private let crashReportBot = "iOSCrashReportsBot"
 private let crashReportWorkQueue = DispatchQueue(label: "org.telegram.crash-report-ui", qos: .utility)
 
-private struct CrashReportItemTag: ItemListItemTag {
+private struct CrashReportItemTag: Hashable {
     let id: String
-
-    func isEqual(to other: ItemListItemTag) -> Bool {
-        return (other as? CrashReportItemTag)?.id == self.id
-    }
 }
 
 private final class CrashReportContextReferenceContentSource: ContextReferenceContentSource {
@@ -77,7 +73,10 @@ private final class CrashReportActions {
     var present: (ViewController) -> Void = { _ in }
     var push: (ViewController) -> Void = { _ in }
     var presentMenu: (ViewController) -> Void = { _ in }
-    var reportNode: (String) -> ItemListDisclosureItemNode? = { _ in nil }
+    /// The report's row, which its menu opens over.
+    var reportView: ((String) -> UIView?)?
+    /// Dims the report's value while its menu is open.
+    var setReportHasMenu: ((String, Bool) -> Void)?
     private let disposable = MetaDisposable()
     private var busy = false
     private var progress: ViewController?
@@ -151,7 +150,7 @@ private final class CrashReportActions {
     #endif
 
     func open(_ report: CrashReport) {
-        guard self.canPresent, let sourceNode = self.reportNode(report.id) else { return }
+        guard self.canPresent, let sourceView = self.reportView?(report.id) else { return }
         let data = self.sharedContext.currentPresentationData.with { $0 }
         let items: [ContextMenuItem] = [
             .action(ContextMenuActionItem(text: "Send to Telegram Team", icon: { theme in
@@ -196,13 +195,14 @@ private final class CrashReportActions {
         ]
         let controller = makeContextController(
             presentationData: data,
-            source: .reference(CrashReportContextReferenceContentSource(sourceView: sourceNode.view)),
+            source: .reference(CrashReportContextReferenceContentSource(sourceView: sourceView)),
             items: .single(ContextController.Items(content: .list(items))),
             gesture: nil
         )
-        sourceNode.updateHasContextMenu(hasContextMenu: true)
-        controller.dismissed = { [weak sourceNode] in
-            sourceNode?.updateHasContextMenu(hasContextMenu: false)
+        let setReportHasMenu = self.setReportHasMenu
+        setReportHasMenu?(report.id, true)
+        controller.dismissed = {
+            setReportHasMenu?(report.id, false)
         }
         self.presentedController = controller
         self.presentMenu(controller)
@@ -338,14 +338,14 @@ private final class CrashReportActions {
     }
 }
 
-private enum CrashReportEntry: ItemListNodeEntry {
+private enum CrashReportEntry: Comparable {
     case showAlerts(PresentationTheme, Bool)
     case alertsInfo(PresentationTheme)
     case reportsHeader(PresentationTheme)
     case report(Int, PresentationTheme, CrashReport)
     case information(PresentationTheme, String)
 
-    var section: ItemListSectionId {
+    var section: Int32 {
         switch self {
         case .showAlerts, .alertsInfo: return 0
         case .reportsHeader, .report, .information: return 1
@@ -370,29 +370,28 @@ private enum CrashReportEntry: ItemListNodeEntry {
         }
     }
     static func < (lhs: CrashReportEntry, rhs: CrashReportEntry) -> Bool { return lhs.index < rhs.index }
-    func item(presentationData: ItemListPresentationData, arguments: Any) -> ListViewItem {
+    func formElement(actions: CrashReportActions) -> FormElement {
         switch self {
         case let .showAlerts(_, value):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Ask to Send Crash Logs", value: value, sectionId: self.section, style: .blocks, updated: { value in
-                guard let actions = arguments as? CrashReportActions else { return }
+            return .row(FormRow(id: AnyHashable(self.stableId), tag: nil, kind: .toggle(FormToggle(title: "Ask to Send Crash Logs", isOn: value, isEnabled: true, updated: { value in
                 let _ = updateExperimentalUISettingsInteractively(accountManager: actions.sharedContext.accountManager, { settings in
                     var settings = settings
                     settings.showCrashReportAlerts = value
                     return settings
                 }).start()
-            })
+            }))))
         case .alertsInfo:
-            return ItemListTextItem(presentationData: presentationData, text: .plain("Show a prompt after the app crashes so you can send a log to help us fix the issue."), sectionId: self.section)
+            return .footer(.plain("Show a prompt after the app crashes so you can send a log to help us fix the issue."))
         case .reportsHeader:
-            return ItemListSectionHeaderItem(presentationData: presentationData, text: "RECENT CRASHES", sectionId: self.section)
+            return .header("RECENT CRASHES")
         case let .report(_, _, report):
             let date = DateFormatter.localizedString(from: report.receivedAt, dateStyle: .short, timeStyle: .short)
             let version = "\(report.metadata.applicationVersion) (\(report.metadata.buildVersion))"
-            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: date, label: version, sectionId: self.section, style: .blocks, action: {
-                (arguments as? CrashReportActions)?.open(report)
-            }, tag: CrashReportItemTag(id: report.id))
+            return .row(FormRow(id: AnyHashable(self.stableId), tag: AnyHashable(CrashReportItemTag(id: report.id)), kind: .disclosure(FormDisclosure(title: date, value: version, icon: nil, titleIcon: nil, action: {
+                actions.open(report)
+            }))))
         case let .information(_, text):
-            return ItemListTextItem(presentationData: presentationData, text: .plain(text), sectionId: self.section)
+            return .footer(.plain(text))
         }
     }
 }
@@ -401,7 +400,7 @@ public func crashReportsController(sharedContext: SharedAccountContext, context:
     let actions = CrashReportActions(sharedContext: sharedContext, context: context)
     let isInternalBuild = BuildConfig(baseAppBundleId: sharedContext.applicationBindings.appBundleId).isInternalBuild
     let signal = combineLatest(sharedContext.presentationData, crashReportsSignal(), sharedContext.accountManager.sharedData(keys: [ApplicationSpecificSharedDataKeys.experimentalUISettings]))
-    |> map { presentationData, result, sharedData -> (ItemListControllerState, (ItemListNodeState, Any)) in
+    |> map { presentationData, result, sharedData -> FormScreenContent in
         let settings = sharedData.entries[ApplicationSpecificSharedDataKeys.experimentalUISettings]?.get(ExperimentalUISettings.self) ?? .defaultSettings
         var entries: [CrashReportEntry] = [
             .showAlerts(presentationData.theme, crashReportAlertsEnabled(override: settings.showCrashReportAlerts, isInternalBuild: isInternalBuild)),
@@ -417,22 +416,31 @@ public func crashReportsController(sharedContext: SharedAccountContext, context:
         case .failure:
             entries.append(.information(presentationData.theme, "Unknown Error Occured."))
         }
-        let rightNavigationButton: ItemListNavigationButton?
+        let rightNavigationButton: FormBarButton?
         #if DEBUG
-        rightNavigationButton = ItemListNavigationButton(content: .text("Test"), style: .regular, enabled: true, action: {
+        rightNavigationButton = FormBarButton(content: .text("Test"), style: .regular, action: {
             actions.testCrash()
         })
         #else
         rightNavigationButton = nil
         #endif
-        let state = ItemListControllerState(presentationData: ItemListPresentationData(presentationData), title: .text("Crash Logs"), leftNavigationButton: nil, rightNavigationButton: rightNavigationButton, backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back))
-        return (state, (ItemListNodeState(presentationData: ItemListPresentationData(presentationData), entries: entries, style: .blocks), actions))
+        return FormScreenContent(
+            presentationData: presentationData,
+            title: "Crash Logs",
+            backTitle: presentationData.strings.Common_Back,
+            rightButton: rightNavigationButton,
+            animateChanges: true,
+            sections: formSections(entries, section: { AnyHashable($0.section) }, element: { $0.formElement(actions: actions) })
+        )
     }
-    let controller = ItemListController(sharedContext: sharedContext, state: signal)
+    let controller = FormScreen(sharedContext: sharedContext, content: signal)
     actions.present = { [weak controller] in controller?.present($0, in: .window(.root)) }
     actions.presentMenu = { [weak controller] in controller?.presentInGlobalOverlay($0, with: nil) }
-    actions.reportNode = { [weak controller] id in
-        return controller?.itemNode(forTag: CrashReportItemTag(id: id)) as? ItemListDisclosureItemNode
+    actions.reportView = { [weak controller] id in
+        return controller?.rowView(tag: AnyHashable(CrashReportItemTag(id: id)))
+    }
+    actions.setReportHasMenu = { [weak controller] id, hasMenu in
+        controller?.setRowHasContextMenu(tag: AnyHashable(CrashReportItemTag(id: id)), hasMenu)
     }
     actions.push = { [weak controller] in (controller?.navigationController as? NavigationController)?.pushViewController($0) }
     return controller

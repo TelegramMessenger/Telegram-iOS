@@ -19,6 +19,7 @@ import TelegramPresentationData
 import ComponentFlow
 import MultilineTextComponent
 import AVFoundation
+import SpeechToTextSettingsScreen
 
 private func resolvedEmojiKey(data: Data) -> [String] {
     let resolvedKey = stringForEmojiHashOfData(data, 4) ?? []
@@ -359,7 +360,7 @@ extension VideoChatScreenComponent.View {
         
         if let captionsController = self.captionsController {
             let isCaptionsEnabled = captionsController.isEnabled
-            items.append(.action(ContextMenuActionItem(text: "Captions", textColor: .primary, textLayout: .secondLineWithValue(isCaptionsEnabled ? "On" : "Off"), icon: { theme in
+            items.append(.action(ContextMenuActionItem(text: environment.strings.VoiceChat_LiveCaptions, textColor: .primary, textLayout: .secondLineWithValue(isCaptionsEnabled ? environment.strings.VoiceChat_LiveCaptionsOn : environment.strings.VoiceChat_LiveCaptionsOff), icon: { theme in
                 return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Caption"), color: theme.actionSheet.primaryTextColor)
             }, action: { [weak self] _, f in
                 f(.default)
@@ -369,16 +370,17 @@ extension VideoChatScreenComponent.View {
                 }
                 self.captionsController?.setEnabled(!isCaptionsEnabled)
             })))
+            // The speech settings (models, on-device or cloud), where the captions' languages come from.
+            items.append(.action(ContextMenuActionItem(text: environment.strings.VoiceChat_LiveCaptionsSettings, icon: { theme in
+                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Settings"), color: theme.actionSheet.primaryTextColor)
+            }, action: { [weak self] _, f in
+                f(.default)
 
-            let languageTitle = captionsController.localeIdentifier.flatMap { captionsController.languageTitle(for: $0) } ?? ""
-            items.append(.action(ContextMenuActionItem(text: "Captions language", textColor: .primary, textLayout: .secondLineWithValue(languageTitle), icon: { theme in
-                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Translate"), color: theme.actionSheet.primaryTextColor)
-            }, action: { [weak self] c, _ in
-                guard let self else {
-                    c?.dismiss(completion: nil)
+                guard let self, let environment = self.environment, let currentCall = self.currentCall else {
                     return
                 }
-                c?.pushItems(items: self.contextMenuCaptionsLanguageItems())
+                // As the invite list does: pushed over the call screen.
+                environment.controller()?.push(SpeechToTextSettingsScreen(context: currentCall.accountContext))
             })))
         }
 
@@ -730,57 +732,6 @@ extension VideoChatScreenComponent.View {
         return items
     }
     
-    /// The languages the captions' recogniser offers, loaded asynchronously; picking one switches captions to it
-    /// (downloading it first if needed).
-    private func contextMenuCaptionsLanguageItems() -> Signal<ContextController.Items, NoError> {
-        let backTitle = self.environment?.strings.Common_Back ?? "Back"
-        let captionsController = self.captionsController
-        let languages = Signal<[CaptionLanguageEntry], NoError> { subscriber in
-            guard let captionsController else {
-                subscriber.putNext([])
-                subscriber.putCompletion()
-                return EmptyDisposable
-            }
-            captionsController.listLanguages({ entries in
-                subscriber.putNext(entries)
-                subscriber.putCompletion()
-            })
-            return EmptyDisposable
-        }
-        return languages
-        |> deliverOnMainQueue
-        |> map { [weak self] entries -> ContextController.Items in
-            var items: [ContextMenuItem] = []
-            items.append(.action(ContextMenuActionItem(text: backTitle, icon: { theme in
-                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Back"), color: theme.actionSheet.primaryTextColor)
-            }, iconPosition: .left, action: { (c, _) in
-                c?.popItems()
-            })))
-            items.append(.separator)
-
-            let currentIdentifier = self?.captionsController?.localeIdentifier
-            for entry in entries {
-                let isSelected = entry.identifier == currentIdentifier
-                let title = entry.isInstalled ? entry.title : "\(entry.title) (download)"
-                items.append(.action(ContextMenuActionItem(text: title, icon: { _ in
-                    if isSelected {
-                        return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Check"), color: .white)
-                    } else {
-                        return UIImage()
-                    }
-                }, action: { [weak self] _, f in
-                    f(.default)
-
-                    guard let self else {
-                        return
-                    }
-                    self.captionsController?.setLocale(entry.identifier)
-                })))
-            }
-            return ContextController.Items(content: .list(items))
-        }
-    }
-
     private func contextMenuAudioItems() -> [ContextMenuItem] {
         guard let environment = self.environment else {
             return []

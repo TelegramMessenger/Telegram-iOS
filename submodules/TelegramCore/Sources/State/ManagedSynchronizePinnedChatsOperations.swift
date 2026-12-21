@@ -284,28 +284,60 @@ private func synchronizePinnedChats(transaction: Transaction, postbox: Postbox, 
                         allPeersWithMessages.insert(message.id.peerId)
                     }
                 }
+                // Under the proved writes each chat's dialog top is `writeDialogTop`'s, its view read before the tops are
+                // stored, as the chat-list page's (`provedDialogTopsRead`).
+                // On the core path a channel's state is the channel machine's, as a chat-list page's (M4; phase C4h): a
+                // pinned channel without one is handed to it after the write, which writes none.
+                let writesChannelStates = !stateManager.usesLeanSyncCore
+                var provedTops: [ProvedDialogTop]?
+                if ProvedHistoryWrites.current == .lean {
+                    var newStates = Set<PeerId>()
+                    for (peerId, _) in channelStates where writesChannelStates && channelTopMessages[peerId] != nil && !(transaction.getPeerChatState(peerId) is ChannelState) {
+                        newStates.insert(peerId)
+                    }
+                    provedTops = provedDialogTopsRead(transaction: transaction, tops: dialogTopMessages, newStates: newStates)
+                }
                 let _ = transaction.addMessages(storeMessages, location: .UpperHistoryBlock)
                 let _ = transaction.addMessages(additionalMessages, location: .Random)
+                if let provedTops {
+                    provedDialogTopsApply(transaction: transaction, tops: provedTops)
+                }
                 
                 // A local read the server has not got yet is kept, and pushed (R-3).
                 resetIncomingReadStatesKeepingLocalMarks(transaction: transaction, readStates, context: "pinned chats sync")
                 
+                var listedWithoutState: [(peerId: PeerId, pts: Int32, reachable: Bool)] = []
                 for (peerId, pts) in channelStates {
                     if let _ = transaction.getPeerChatState(peerId) as? ChannelState {
                         // skip changing state
+                    } else if !writesChannelStates {
+                        listedWithoutState.append((peerId, pts, transaction.getPeer(peerId).flatMap { apiInputChannel($0) } != nil))
                     } else {
                         // The dialog's top is the channel's anchor (F-1), its history below unknown (R1).
-                        transaction.setPeerChatState(peerId, state: ChannelState(pts: pts, invalidatedPts: nil, synchronizedUntilMessageId: channelTopMessages[peerId]))
                         if let top = channelTopMessages[peerId] {
-                            setHistoryAnchorFromDialogTop(transaction: transaction, peerId: peerId, topMessageId: top)
+                            if provedTops != nil {
+                                // The proved write moved the anchor already; the state mirrors it.
+                                setNewChannelStateMirroringAnchor(transaction: transaction, peerId: peerId, pts: pts)
+                            } else {
+                                setNewChannelStateFromDialogTop(transaction: transaction, peerId: peerId, pts: pts, topMessageId: top)
+                            }
+                        } else {
+                            transaction.setPeerChatState(peerId, state: ChannelState(pts: pts, invalidatedPts: nil, synchronizedUntilMessageId: nil))
                         }
                     }
                 }
-                // A private chat or basic group without an anchor takes its dialog's top (R1).
-                setFirstHistoryAnchorsFromDialogTops(transaction: transaction, tops: dialogTopMessages)
+                // A private chat or basic group without an anchor takes its dialog's top (R1); the proved write's did above.
+                if provedTops == nil {
+                    setFirstHistoryAnchorsFromDialogTops(transaction: transaction, tops: dialogTopMessages)
+                }
                 
+                let channelsHandedOver = Signal<Void, NoError> { subscriber in
+                    stateManager.channelsListedWithoutState(listedWithoutState)
+                    subscriber.putCompletion()
+                    return EmptyDisposable
+                }
                 if remoteItemIds == resultingItemIds {
-                    return .complete()
+                    return channelsHandedOver
                 } else {
                     var inputDialogPeers: [Api.InputDialogPeer] = []
                     for itemId in resultingItemIds {
@@ -317,7 +349,7 @@ private func synchronizePinnedChats(transaction: Transaction, postbox: Postbox, 
                         }
                     }
                     
-                    return requestRetryingTransientErrors(network.request(Api.functions.messages.reorderPinnedDialogs(flags: 1 << 0, folderId: groupId.rawValue, order: inputDialogPeers)), once: once, logTag: "SynchronizePinnedChats", describe: { "messages.reorderPinnedDialogs" })
+                    return channelsHandedOver |> then(requestRetryingTransientErrors(network.request(Api.functions.messages.reorderPinnedDialogs(flags: 1 << 0, folderId: groupId.rawValue, order: inputDialogPeers)), once: once, logTag: "SynchronizePinnedChats", describe: { "messages.reorderPinnedDialogs" })
                     |> `catch` { _ -> Signal<Api.Bool, NoError> in
                         return .single(Api.Bool.boolFalse)
                     }
@@ -329,7 +361,7 @@ private func synchronizePinnedChats(transaction: Transaction, postbox: Postbox, 
                                 transaction.notePinnedItemsServerWrite(groupId: groupId, itemIds: resultingItemIds)
                             }
                         }
-                    }
+                    })
                 }
             })
             |> switchToLatest

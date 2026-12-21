@@ -105,24 +105,32 @@ final class NewsFeedSupportTests: XCTestCase {
 
     // Cached posts must appear without the placeholders' fade and the rows' cascade: nothing shows until they are read.
     func testForYouShowsNothingUntilTheCachedFeedIsRead() {
-        XCTAssertEqual(newsForYouListStatus(hasPosts: false, didLoadSnapshot: false, isLoadingMore: false, isExhausted: false, hasError: false), .awaitingSnapshot)
-        XCTAssertEqual(newsForYouListStatus(hasPosts: false, didLoadSnapshot: false, isLoadingMore: true, isExhausted: false, hasError: false), .awaitingSnapshot)
+        XCTAssertEqual(newsForYouListStatus(hasPosts: false, didLoadSnapshot: false, isLoadingMore: false, awaitsLoadMore: false, isExhausted: false, hasError: false), .awaitingSnapshot)
+        XCTAssertEqual(newsForYouListStatus(hasPosts: false, didLoadSnapshot: false, isLoadingMore: true, awaitsLoadMore: false, isExhausted: false, hasError: false), .awaitingSnapshot)
     }
 
     func testForYouLoadingShowsPlaceholders() {
-        XCTAssertEqual(newsForYouListStatus(hasPosts: false, didLoadSnapshot: true, isLoadingMore: true, isExhausted: false, hasError: false), .placeholders)
-        XCTAssertEqual(newsForYouListStatus(hasPosts: false, didLoadSnapshot: true, isLoadingMore: false, isExhausted: false, hasError: true), .error)
+        XCTAssertEqual(newsForYouListStatus(hasPosts: false, didLoadSnapshot: true, isLoadingMore: true, awaitsLoadMore: false, isExhausted: false, hasError: false), .placeholders)
+        XCTAssertEqual(newsForYouListStatus(hasPosts: false, didLoadSnapshot: true, isLoadingMore: false, awaitsLoadMore: false, isExhausted: false, hasError: true), .error)
     }
 
     // An empty first batch used to leave the placeholders shimmering forever.
     func testForYouEmptyFirstBatchShowsTheEmptyState() {
-        XCTAssertEqual(newsForYouListStatus(hasPosts: false, didLoadSnapshot: true, isLoadingMore: false, isExhausted: true, hasError: false), .empty)
+        XCTAssertEqual(newsForYouListStatus(hasPosts: false, didLoadSnapshot: true, isLoadingMore: false, awaitsLoadMore: false, isExhausted: true, hasError: false), .empty)
     }
 
     func testForYouLoadMoreFailureWithPostsOffersRetry() {
-        XCTAssertEqual(newsForYouListStatus(hasPosts: true, didLoadSnapshot: true, isLoadingMore: false, isExhausted: false, hasError: true), .loadMoreFailed)
-        XCTAssertEqual(newsForYouListStatus(hasPosts: true, didLoadSnapshot: true, isLoadingMore: true, isExhausted: false, hasError: false), .loadingMore)
-        XCTAssertEqual(newsForYouListStatus(hasPosts: true, didLoadSnapshot: true, isLoadingMore: false, isExhausted: false, hasError: false), .none)
+        XCTAssertEqual(newsForYouListStatus(hasPosts: true, didLoadSnapshot: true, isLoadingMore: false, awaitsLoadMore: false, isExhausted: false, hasError: true), .loadMoreFailed)
+        XCTAssertEqual(newsForYouListStatus(hasPosts: true, didLoadSnapshot: true, isLoadingMore: true, awaitsLoadMore: false, isExhausted: false, hasError: false), .loadingMore)
+        XCTAssertEqual(newsForYouListStatus(hasPosts: true, didLoadSnapshot: true, isLoadingMore: false, awaitsLoadMore: false, isExhausted: false, hasError: false), .none)
+    }
+
+    // A load-more a dislike holds (`NewsHeldLoadMore`) shows as the load-more it will be: the loading row over the Retry
+    // row, the placeholders over the error, as `loadMore()` clears the error when it starts.
+    func testForYouAwaitedLoadMoreShowsAsLoading() {
+        XCTAssertEqual(newsForYouListStatus(hasPosts: true, didLoadSnapshot: true, isLoadingMore: false, awaitsLoadMore: true, isExhausted: false, hasError: true), .loadingMore)
+        XCTAssertEqual(newsForYouListStatus(hasPosts: true, didLoadSnapshot: true, isLoadingMore: false, awaitsLoadMore: true, isExhausted: false, hasError: false), .loadingMore)
+        XCTAssertEqual(newsForYouListStatus(hasPosts: false, didLoadSnapshot: true, isLoadingMore: false, awaitsLoadMore: true, isExhausted: false, hasError: true), .placeholders)
     }
 
     // MARK: read tracking

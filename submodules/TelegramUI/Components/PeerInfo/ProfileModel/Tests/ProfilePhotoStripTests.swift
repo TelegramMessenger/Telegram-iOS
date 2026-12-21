@@ -5,7 +5,7 @@ import CoreGraphics
 /// The expanded photo's page strip (the photos' position lines) sits under the status bar; on a Dynamic Island it sat
 /// 1.5 pt under the island's bottom, too close (the user, 2026-11-17): it keeps 6 pt from a cutout.
 final class ProfilePhotoStripTests: XCTestCase {
-    /// K2, an iPhone 18 Pro: the island ends at 50.67 (14 + 36.67), the status bar is 54 pt.
+    /// Simulator B, an iPhone 18 Pro: the island ends at 50.67 (14 + 36.67), the status bar is 54 pt.
     func test_aDynamicIslandLeavesSixPointsAboveTheStrip() {
         XCTAssertEqual(profilePhotoStripY(statusBarHeight: 54.0, cutoutBottom: 14.0 + 110.0 / 3.0), 14.0 + 110.0 / 3.0 + 6.0, accuracy: 0.001)
     }

@@ -154,7 +154,7 @@ install(DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/include/jxl
   DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
 
 if(BUILD_TESTING)
-  cmake_policy(SET CMP0057 NEW)  # https://gitlab.kitware.com/cmake/cmake/issues/18198
+  cmake_policy(SET CMP0057 NEW)  # CMake issue #18198
   include(GoogleTest)
 endif()
 

@@ -11,7 +11,7 @@ import RichTextInputDecUpstream
 /// relative to the text input view, with no second conversion. The two spaces have to be one.
 ///
 /// The engine's container was anchored to the editor's `bounds`, so a scrolled composer put them one
-/// content offset apart and the prompt came up that far below its word (K3, 2026-09-11: the word at
+/// content offset apart and the prompt came up that far below its word (Simulator C, 2026-09-11: the word at
 /// window y 269.3 against a prompt at 337.3, the editor's 68pt top inset). The container now starts
 /// where the block stack does.
 @available(iOS 18.4, *)

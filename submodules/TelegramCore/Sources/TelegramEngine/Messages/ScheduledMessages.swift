@@ -91,7 +91,7 @@ func managedApplyPendingScheduledMessagesActions(postbox: Postbox, network: Netw
                 let signal = withTakenAction(postbox: postbox, type: .sendScheduledMessageImmediately, id: entry.id, { transaction, entry -> Signal<Never, NoError> in
                     if let entry = entry {
                         if let _ = entry.action as? SendScheduledMessageImmediatelyAction {
-                            return sendScheduledMessageNow(postbox: postbox, network: network, stateManager: stateManager, messageId: entry.id)
+                            return requestSendScheduledMessages(postbox: postbox, network: network, stateManager: stateManager, peerId: entry.id.peerId, ids: [entry.id.id])
                             |> `catch` { _ -> Signal<Never, NoError> in
                                 return .complete()
                             }
@@ -130,26 +130,31 @@ func managedApplyPendingScheduledMessagesActions(postbox: Postbox, network: Netw
     }
 }
 
-private enum SendScheduledMessageNowError {
+public enum SendScheduledMessageNowError: Error {
     case generic
 }
 
-private func sendScheduledMessageNow(postbox: Postbox, network: Network, stateManager: AccountStateManager, messageId: MessageId) -> Signal<Never, SendScheduledMessageNowError> {
-    return postbox.transaction { transaction -> Peer? in
-        guard let peer = transaction.getPeer(messageId.peerId) else {
-            return nil
+public extension TelegramEngine.Messages {
+    func sendScheduledMessagesNow(messageIds: [MessageId]) -> Signal<Never, SendScheduledMessageNowError> {
+        guard let peerId = messageIds.first?.peerId,
+              messageIds.allSatisfy({ $0.peerId == peerId && $0.namespace == Namespaces.Message.ScheduledCloud }),
+              Set(messageIds).count == messageIds.count else {
+            return .fail(.generic)
         }
-        return peer
+        return requestSendScheduledMessages(postbox: self.account.postbox, network: self.account.network, stateManager: self.account.stateManager, peerId: peerId, ids: messageIds.map(\.id))
+    }
+}
+
+private func requestSendScheduledMessages(postbox: Postbox, network: Network, stateManager: AccountStateManager, peerId: PeerId, ids: [Int32]) -> Signal<Never, SendScheduledMessageNowError> {
+    return postbox.transaction { transaction -> Peer? in
+        return transaction.getPeer(peerId)
     }
     |> castError(SendScheduledMessageNowError.self)
     |> mapToSignal { peer -> Signal<Never, SendScheduledMessageNowError> in
-        guard let peer = peer else {
+        guard let peer = peer, let inputPeer = apiInputPeer(peer) else {
             return .fail(.generic)
         }
-        guard let inputPeer = apiInputPeer(peer) else {
-            return .fail(.generic)
-        }
-        return network.request(Api.functions.messages.sendScheduledMessages(peer: inputPeer, id: [messageId.id]))
+        return network.request(Api.functions.messages.sendScheduledMessages(peer: inputPeer, id: ids))
         |> mapError { _ -> SendScheduledMessageNowError in
             return .generic
         }

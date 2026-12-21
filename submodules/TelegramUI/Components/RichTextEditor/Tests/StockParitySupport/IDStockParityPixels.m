@@ -1,4 +1,4 @@
-// PORTED from /Users/isaac/Documents/InputDec/Tests/IDTextCanvasTestSupport.m
+// PORTED from InputDec/Tests/IDTextCanvasTestSupport.m
 // @ fdad9ca519f5f27a07362e00dc6cefdcb73ca369.
 //
 // Everything below the `IDTextCanvasFixture` class is carried over VERBATIM — the pixel predicate in

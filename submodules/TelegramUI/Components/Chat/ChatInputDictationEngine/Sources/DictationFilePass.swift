@@ -9,20 +9,36 @@ public typealias DictationFileTranscriber = (_ route: SpeechRoute, _ samples: [F
 public enum DictationFilePass {
     /// Blocks the caller (never the store's queue) until done. Nil when the pack doesn't load, tinyasr won't take the
     /// languages, or `isCancelled` turns true between pieces. `preferredCodes`: the pack's code for a label that has
-    /// several (`TinyASRLanguageCodes`: "uz": "uz-Cyrl", from the person's keyboard).
-    public static func run(pack: TinyASRPack, languages: [String], samples: [Float], store: DictationModelStore, beam: UInt32, preferredCodes: [String: String] = [:], isCancelled: () -> Bool) -> DictationTranscript? {
+    /// several (`TinyASRLanguageCodes`: "uz": "uz-Cyrl", from the person's keyboard). `encoder`: the store's host
+    /// encoder for the pack if it has one (the GPU's), or tinyasr's own and why; the pass logs which to the store's log
+    /// (the host encoder's line when the pass ends, cancelled too).
+    public static func run(pack: TinyASRPack, languages: [String], samples: [Float], store: DictationModelStore, beam: UInt32, preferredCodes: [String: String] = [:], encoder: FilePassEncoder = .own(reason: "not asked"), isCancelled: () -> Bool) -> DictationTranscript? {
         final class Box: @unchecked Sendable {
-            var value: TinyASRModels?
+            var models: TinyASRModels?
+            var encoder: TinyASRHostEncoder?
         }
         let box = Box()
         let semaphore = DispatchSemaphore(value: 0)
         store.recognizerModels(pack) { models in
-            box.value = models
+            box.models = models
+            box.encoder = encoder == .host ? store.hostEncoder(for: pack) : nil
             semaphore.signal()
         }
         semaphore.wait()
-        guard let models = box.value, let file = TinyASRFile(models: models, samples: samples, languages: languages, beam: beam, preferredCodes: preferredCodes) else {
+        guard let models = box.models, let file = TinyASRFile(models: models, samples: samples, languages: languages, beam: beam, preferredCodes: preferredCodes, encoder: box.encoder) else {
             return nil
+        }
+        if box.encoder != nil {
+            file.encoderPassEnd = { line in
+                store.log?(line)
+            }
+        } else {
+            switch encoder {
+            case let .own(reason):
+                store.log?(FilePassEncoder.ownLine(reason))
+            case .host:
+                store.log?(FilePassEncoder.ownLine("no host encoder for \(pack.name)"))
+            }
         }
         var words: [TinyASRWord] = []
         while let piece = file.next() {

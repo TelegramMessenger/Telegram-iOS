@@ -28,11 +28,15 @@ import AuthorizationUI
 import ChatListUI
 import StoryContainerScreen
 import ChatMessageNotificationItem
+import ChatMessageInteractiveInstantVideoNode
 import PhoneNumberFormat
 import AttachmentUI
 import MinimizedContainer
 import BrowserUI
 import NewsFeedSupport
+import SimBindingModel
+import SimBindingScreen
+import SimBindingCore
 
 final class UnauthorizedApplicationContext {
     let sharedContext: SharedAccountContextImpl
@@ -126,9 +130,28 @@ final class AuthorizedApplicationContext {
     
     var passcodeController: PasscodeEntryController?
     
+    /// The SIM-binding block (India) while the server keeps this account's session restricted; nil while it is not shown
+    /// (also while a lifted one slides down).
+    private(set) var simBindingBlockController: NavigationController?
+    private let simBindStateDisposable = MetaDisposable()
+    /// Whether the block has been decided on from the account's first state: the root is not shown before.
+    private var simBindingBlockDecided = false
+    private let simBindingBlockDecidedPromise = ValuePromise<Bool>(false, ignoreRepeated: true)
+    /// SIM binding Part 3 (`ApplicationContextSimBinding.swift`): Flow B's composer for this account, the prompt sheet,
+    /// the `limited` toast and the sign-up's SIM check.
+    var simBindingFlowPresenter: SimBindingFlowPresenter?
+    let simBindingPromptDisposable = MetaDisposable()
+    let simBindingLimitedDisposable = MetaDisposable()
+    let simBindingSignUpDisposable = MetaDisposable()
+    var simBindingPromptInputs: SimBindingPromptInputs?
+    var simBindingSignUp: SimBindingSignUpStage = .reading
+    weak var simBindingPromptSheet: ViewController?
+    var simBindingPromptTimer: SwiftSignalKit.Timer?
+    var simBindingLimitedToastShownAt: Double?
+    
     private var currentAppUpdateInfo: AppUpdateInfo?
     private var currentTermsOfServiceUpdate: TermsOfServiceUpdate?
-    private var currentPermissionsController: PermissionController?
+    private(set) var currentPermissionsController: PermissionController?
     private var currentPermissionsState: PermissionState?
     
     private let unlockedStatePromise = Promise<Bool>()
@@ -176,6 +199,8 @@ final class AuthorizedApplicationContext {
         let _ = context.sharedContextImpl.latchChatListV2(appConfiguration: context.currentAppConfiguration.with { $0 }, accountId: context.account.id)
         // Before the root controller too: its Settings tab follows this decision.
         let _ = context.sharedContextImpl.latchSettingsV2(appConfiguration: context.currentAppConfiguration.with { $0 }, accountId: context.account.id)
+        // Before any chat: whether stored dual round videos play dual is decided once, from this configuration.
+        DualRoundVideoPlaybackSwitch.latch(appConfiguration: context.currentAppConfiguration.with { $0 })
         
         self.notificationController = NotificationContainerController(context: context)
         
@@ -260,16 +285,35 @@ final class AuthorizedApplicationContext {
         if self.rootController.rootTabController == nil {
             self.rootController.addRootControllers(showCallsTab: self.showCallsTab, showNewsTab: self.showNewsTab)
         }
+        let rootReady: Signal<Bool, NoError>
         if let tabsController = self.rootController.viewControllers.first as? TabBarController, !tabsController.controllers.isEmpty, tabsController.selectedIndex >= 0 {
             let controller = tabsController.controllers[tabsController.selectedIndex]
-            let combinedReady = combineLatest(tabsController.ready.get(), controller.ready.get())
+            rootReady = combineLatest(tabsController.ready.get(), controller.ready.get())
             |> map { $0 && $1 }
             |> filter { $0 }
             |> take(1)
-            self.isReady.set(combinedReady)
         } else {
-            self.isReady.set(.single(true))
+            rootReady = .single(true)
         }
+        // The root is shown once the SIM-binding block is decided on as well: the account's saved state is read beside
+        // the root's own loading, not before the context is made (no extra hop on the launch path).
+        self.isReady.set(combineLatest(rootReady, self.simBindingBlockDecidedPromise.get())
+        |> map { $0 && $1 })
+        
+        // The SIM-binding block, from the saved state before the root is first shown, then on every state.
+        self.simBindStateDisposable.set((context.engine.accountData.simBindState()
+        |> deliverOnMainQueue).startStrict(next: { [weak self] state in
+            guard let self else {
+                return
+            }
+            let isInitial = !self.simBindingBlockDecided
+            self.updateSimBindingBlock(restricted: state?.restricted ?? false, isInitial: isInitial)
+            if isInitial {
+                self.simBindingBlockDecided = true
+                self.simBindingBlockDecidedPromise.set(true)
+            }
+        }))
+        self.setupSimBindingPrompts()
         
         let accountId = context.account.id
         self.loggedOutDisposable.set((context.account.loggedOut
@@ -857,6 +901,11 @@ final class AuthorizedApplicationContext {
     }
     
     deinit {
+        self.simBindStateDisposable.dispose()
+        self.simBindingPromptDisposable.dispose()
+        self.simBindingLimitedDisposable.dispose()
+        self.simBindingSignUpDisposable.dispose()
+        self.simBindingPromptTimer?.invalidate()
         self.context.account.postbox.clearCaches()
         self.showNewsTabDisposable?.dispose()
         self.context.account.shouldKeepOnlinePresence.set(.single(false))
@@ -875,6 +924,105 @@ final class AuthorizedApplicationContext {
         self.watchNavigateToMessageDisposable.dispose()
         self.permissionsDisposable.dispose()
         self.scheduledCallPeerDisposable.dispose()
+    }
+    
+    /// Shows or lifts the SIM-binding block (India) for `restricted`, the server's word on this account's session
+    /// (`simBindingBlockAction`). It slides up over everything the app shows, below the passcode lock; at the context's
+    /// start it is there before the root is first shown. Lifted, it slides down and the app is as it was.
+    private func updateSimBindingBlock(restricted: Bool, isInitial: Bool) {
+        switch simBindingBlockAction(isShown: self.simBindingBlockController != nil, restricted: restricted, isInitial: isInitial) {
+        case .none:
+            break
+        case let .present(animated):
+            Logger.shared.log("SimBind", "showing the frozen screen, animated: \(animated)")
+            if animated {
+                self.clearForSimBindingBlock()
+            }
+            let controller = makeSimBindingBlockController(context: self.context)
+            self.simBindingBlockController = controller
+            self.mainWindow.present(controller, on: .simBinding)
+            if animated {
+                let offset = self.mainWindow.hostView.containerView.bounds.height
+                controller.view.layer.animatePosition(from: CGPoint(x: 0.0, y: offset), to: CGPoint(), duration: 0.5, timingFunction: kCAMediaTimingFunctionSpring, additive: true)
+            }
+        case .dismiss:
+            guard let controller = self.simBindingBlockController else {
+                return
+            }
+            self.simBindingBlockController = nil
+            Logger.shared.log("SimBind", "lifting the frozen screen")
+            controller.view.endEditing(true)
+            let offset = self.mainWindow.hostView.containerView.bounds.height
+            controller.view.layer.animatePosition(from: CGPoint(), to: CGPoint(x: 0.0, y: offset), duration: 0.3, timingFunction: CAMediaTimingFunctionName.easeInEaseOut.rawValue, removeOnCompletion: false, additive: true, completion: { _ in
+                controller.dismiss(animated: false)
+            })
+        }
+    }
+    
+    /// Before the block slides up during use: what would stay above it or keep playing under it goes. The keyboard, a
+    /// context menu (the global overlay is above the block), every UIKit modal (a share sheet and Apple Pay too, which
+    /// the passcode lock keeps since they make the app inactive themselves: drawn above the block, they would get none
+    /// of its touches), playback (the media manager's players, a floating video, a video in the system's Picture in
+    /// Picture, closed without coming back), and this account's call or group call, whose screen would be under the
+    /// block.
+    private func clearForSimBindingBlock() {
+        self.mainWindow.hostView.containerView.endEditing(true)
+        for controller in self.rootController.globalOverlayControllers {
+            controller.dismiss()
+        }
+        // Flow B's SMS composer stays: a flow from the block's own Verify may be the reason the block came up.
+        if let rootViewController = self.mainWindow.hostView.containerView.window?.rootViewController, let presented = rootViewController.presentedViewController, !(self.simBindingFlowPresenter?.ownsPresentedController(presented) ?? false) {
+            rootViewController.dismiss(animated: false, completion: nil)
+        }
+        
+        let mediaManager = self.context.sharedContext.mediaManager
+        let playerTypes: [MediaManagerPlayerType] = [.voice, .music, .file]
+        for type in playerTypes {
+            mediaManager.setPlaylist(nil, type: type, control: .playback(.pause))
+        }
+        (self.sharedApplicationContext.overlayMediaController as? OverlayMediaControllerImpl)?.pauseAllNodes()
+        (mediaManager.currentPictureInPictureNode as? PictureInPictureClosable)?.closePictureInPicture()
+        
+        if let callManager = self.context.sharedContext.callManager {
+            let accountId = self.context.account.id
+            let _ = (callManager.currentCallSignal
+            |> take(1)
+            |> deliverOnMainQueue).startStandalone(next: { call in
+                if let call, call.context.account.id == accountId {
+                    Logger.shared.log("SimBind", "ending the call under the frozen screen")
+                    let _ = call.hangUp().startStandalone()
+                }
+            })
+            let _ = (callManager.currentGroupCallSignal
+            |> take(1)
+            |> deliverOnMainQueue).startStandalone(next: { call in
+                guard let call else {
+                    return
+                }
+                switch call {
+                case let .group(groupCall):
+                    if groupCall.account.id == accountId {
+                        Logger.shared.log("SimBind", "leaving the group call under the frozen screen")
+                        let _ = groupCall.leave(terminateIfPossible: false).startStandalone()
+                    }
+                case let .conferenceSource(call):
+                    if call.context.account.id == accountId {
+                        Logger.shared.log("SimBind", "ending the call under the frozen screen")
+                        let _ = call.hangUp().startStandalone()
+                    }
+                }
+            })
+        }
+    }
+    
+    /// The outgoing context's block goes with it: once the next context's root is shown (or none is), with no animation,
+    /// and this context stops following the state.
+    func removeSimBindingBlock() {
+        self.simBindStateDisposable.set(nil)
+        if let controller = self.simBindingBlockController {
+            self.simBindingBlockController = nil
+            controller.dismiss(animated: false)
+        }
     }
     
     func openNotificationSettings() {

@@ -38,7 +38,7 @@ import XCTest
 /// inside the first, so the mirror takes the same insert twice — the corpus's `canonical`
 /// divergence, on top of the `blocks` one.
 ///
-/// Every test here pins a CAPTURED value (measured on K1 / iOS 26.5 / 23F73) alongside the
+/// Every test here pins a CAPTURED value (measured on Simulator A / iOS 26.5 / 23F73) alongside the
 /// invariant, never a re-derived one.
 @available(iOS 17.0, *)
 @MainActor

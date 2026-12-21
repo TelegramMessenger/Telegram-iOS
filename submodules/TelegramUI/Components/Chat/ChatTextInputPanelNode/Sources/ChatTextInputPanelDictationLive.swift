@@ -619,6 +619,7 @@ extension ChatTextInputPanelDictation {
         // Debug builds: a launch-environment clip can stand in for the microphone.
         let audio = ChatInputDictationDebugOverrides.audio(live.source.fork())
         let session = ChatInputDictationSession(audio: audio, languages: languages)
+        session.fileEncoder = self.panel?.context.map { ChatInputDictationModels.fileEncoder(context: $0) } ?? .own(reason: "no account")
         // One recording, one slot in Debug Settings ▸ "Record Dictation Audio", however many times it is heard again.
         session.archiveTake = live.archiveTake
         session.languageConfirmed = { [weak self] language in
@@ -788,6 +789,8 @@ extension ChatTextInputPanelDictation {
         if let space = volatileTail.rangeOfCharacter(from: .whitespacesAndNewlines, options: .backwards) {
             volatileTail = String(volatileTail[space.upperBound...])
         }
+        // The words that stay move from where they are now to where the new text puts them.
+        live.textEffect.willChangeText(to: text, location: 0)
         live.text.setText(text)
         live.displayedSegments = kept
         live.displayedWordRanges = built.wordRanges
@@ -1651,6 +1654,9 @@ extension ChatTextInputPanelDictation {
 
         // Never started when the recognizer had already finished: it only carries the text to its end.
         let session = liveSession ?? ChatInputDictationSession(audio: live.source.fork(), languages: live.languages)
+        if liveSession == nil {
+            session.fileEncoder = panel.context.map { ChatInputDictationModels.fileEncoder(context: $0) } ?? .own(reason: "no account")
+        }
         let current = Session(session: session, recorder: live.recorder, composition: composition)
         current.showsListeningControls = false
         current.enhancesWhenFinished = enhancing
@@ -2018,7 +2024,10 @@ extension ChatTextInputPanelDictation {
         if sendSize.width < 20.0 || sendSize.height < 20.0 {
             sendSize = CGSize(width: 40.0, height: 34.0)
         }
-        let sendInset = max(0.0, floor((inputFieldFrame.height - sendSize.height) * 0.5))
+        // The field's row, not the field: over a reply (or an edit, a link preview) the field is taller by its panel,
+        // which the card neither takes the height of nor centers its send button in.
+        let rowHeight = min(inputFieldFrame.height, self.lastRowHeight ?? inputFieldFrame.height)
+        let sendInset = max(0.0, floor((rowHeight - sendSize.height) * 0.5))
         let sendColumnFrame = CGRect(x: inputFieldFrame.maxX - sendInset - sendSize.width, y: inputFieldFrame.maxY - sendInset - sendSize.height, width: sendSize.width, height: sendSize.height)
         // Its text is laid out at most as wide as the input field's over the voice draft, so that it reads there as it does
         // here. While the voice is heard the field is short of the blob, with its send button in its corner, so its lines
@@ -2028,7 +2037,7 @@ extension ChatTextInputPanelDictation {
             textWidth = fieldTextView.textContainer.size.width + panel.voiceDraftTextWidthDelta - fieldTextView.defaultTextContainerInset.right + live.text.textView.defaultTextContainerInset.right
         }
         let previousOccupiedHeight = live.card.occupiedHeight
-        live.card.update(theme: theme, texts: texts, inputFieldFrame: inputFieldFrame, fontSize: fontSize, sendColumnFrame: sendColumnFrame, sendIcon: panel.sendActionButtons.sendButton.imageNode.image, sendGlyphColor: chatInputDictationSendGlyphColor(theme: theme), textWidth: textWidth, transition: transition)
+        live.card.update(theme: theme, texts: texts, inputFieldFrame: inputFieldFrame, fontSize: fontSize, sendColumnFrame: sendColumnFrame, rowHeight: rowHeight, sendIcon: panel.sendActionButtons.sendButton.imageNode.image, sendGlyphColor: chatInputDictationSendGlyphColor(theme: theme), textWidth: textWidth, transition: transition)
         if releasesRecordingWidth, abs(live.card.occupiedHeight - previousOccupiedHeight) > 0.5 {
             // Wider over the draft, its lines may be fewer: what it covers of the chat changes (the chat's fade goes with
             // it), once this layout of the composer's is done.

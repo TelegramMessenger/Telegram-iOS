@@ -82,13 +82,26 @@ final class ListMessageDateHeader: ListViewItemHeader {
     }
     
     func updateNode(_ node: ListViewItemHeaderNode, previous: ListViewItemHeader?, next: ListViewItemHeader?) {
+        // The list keeps the month's node across item updates, and only ChatHistoryListNode pushes a new theme into it:
+        // the search lists rebuild their items on a theme or text size change, so the node takes the new values from
+        // the item here.
+        guard let node = node as? ListMessageDateHeaderNode else {
+            return
+        }
+        if node.theme !== self.theme || node.strings !== self.strings {
+            node.updateThemeAndStrings(theme: self.theme, strings: self.strings)
+        }
+        if node.fontSize != self.fontSize {
+            node.updateFontSize(self.fontSize)
+        }
     }
 }
 
 public final class ListMessageDateHeaderNode: ListViewItemHeaderNode {
     var theme: PresentationTheme
     var strings: PresentationStrings
-    let headerNode: ListSectionHeaderNode
+    var fontSize: PresentationFontSize
+    let headerNode: ListSectionHeaderPillNode
     
     let month: Int32
     let year: Int32
@@ -96,16 +109,19 @@ public final class ListMessageDateHeaderNode: ListViewItemHeaderNode {
     init(theme: PresentationTheme, strings: PresentationStrings, fontSize: PresentationFontSize, roundedTimestamp: Int32, month: Int32, year: Int32) {
         self.theme = theme
         self.strings = strings
+        self.fontSize = fontSize
         self.month = month
         self.year = year
         
-        self.headerNode = ListSectionHeaderNode(theme: theme)
+        // Drawn as the chat's date: the month stands on a glass pill, inline and pinned; pinned, it floats over the rows
+        // until the next month's pill pushes it off.
+        self.headerNode = ListSectionHeaderPillNode(theme: theme, baseFontSize: fontSize.baseDisplaySize)
         
         super.init()
         
         self.addSubnode(self.headerNode)
         
-        self.headerNode.title = stringForMonth(strings: strings, month: month, ofYear: year).uppercased()
+        self.headerNode.title = stringForMonth(strings: strings, month: month, ofYear: year)
     }
     
     public func updateThemeAndStrings(theme: PresentationTheme, strings: PresentationStrings) {
@@ -113,14 +129,17 @@ public final class ListMessageDateHeaderNode: ListViewItemHeaderNode {
         self.headerNode.updateTheme(theme: theme)
         
         self.strings = strings
-        self.headerNode.title = stringForMonth(strings: strings, month: self.month, ofYear: self.year).uppercased()
-        
-        self.setNeedsLayout()
+        self.headerNode.title = stringForMonth(strings: strings, month: self.month, ofYear: self.year)
+    }
+    
+    func updateFontSize(_ fontSize: PresentationFontSize) {
+        self.fontSize = fontSize
+        self.headerNode.updateBaseFontSize(fontSize.baseDisplaySize)
     }
     
     override public func updateLayout(size: CGSize, leftInset: CGFloat, rightInset: CGFloat, transition: ContainedViewLayoutTransition) {
-        let headerFrame = CGRect(origin: CGPoint(x: 0.0, y: -UIScreenPixel), size: CGSize(width: size.width, height: size.height + UIScreenPixel))
+        let headerFrame = CGRect(origin: CGPoint(), size: size)
         self.headerNode.frame = headerFrame
-            self.headerNode.updateLayout(size: headerFrame.size, leftInset: leftInset, rightInset: rightInset)
+        self.headerNode.updateLayout(size: headerFrame.size, leftInset: leftInset, rightInset: rightInset)
     }
 }

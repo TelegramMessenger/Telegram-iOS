@@ -27,6 +27,30 @@ table TelegramMediaFileAttribute_ImageSize {
 table TelegramMediaFileAttribute_Animated {
 }
 
+table VideoDisplayRect {
+    x:int32 (id: 0);
+    y:int32 (id: 1);
+    w:int32 (id: 2);
+    h:int32 (id: 3);
+}
+
+// One event of a round video message's display metadata (TelegramMediaVideoDisplayMetadata): `kind` 0 TrackMap
+// (primary, secondary), 1 Layout (swapped, pip), 2 Shape (shape), 3 PipMove (x, y), 4 PipCorner (isLeft, isBottom).
+table VideoDisplayEvent {
+    pts:int64 (id: 0);
+    isInstant:bool (id: 1);
+    kind:int32 (id: 2);
+    primary:VideoDisplayRect (id: 3);
+    secondary:VideoDisplayRect (id: 4);
+    swapped:bool (id: 5);
+    pip:bool (id: 6);
+    shape:int32 (id: 7);
+    x:int32 (id: 8);
+    y:int32 (id: 9);
+    isLeft:bool (id: 10);
+    isBottom:bool (id: 11);
+}
+
 table TelegramMediaFileAttribute_Video {
     duration:float32 (id: 0);
     width:int32 (id: 1);
@@ -35,6 +59,7 @@ table TelegramMediaFileAttribute_Video {
     preloadSize:int32 (id: 4);
     coverTime:float32 (id: 5);
     videoCodec:string (id: 6);
+    displayMetadata:[VideoDisplayEvent] (id: 7);
 }
 
 table TelegramMediaFileAttribute_Audio {

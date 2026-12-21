@@ -8,7 +8,9 @@ The app target, its extensions and the frameworks they link are declared in `Tel
 which drops their unused public code along with the symbol tables (~5 MB of the `.ipa`).
 - **`TelegramUIFramework`:** clients are the app binary and the Share, Notification Content, Broadcast Upload and
   Notification Service extensions.
-- **`TelegramCoreFramework`:** clients are TelegramUI, the app binary and all six extensions.
+- **`TelegramCoreFramework`:** clients are TelegramUI, the app binary and all six extensions. Postbox is linked into
+  it (there is no `PostboxFramework`): Postbox links the Lean sync core (`TelegramCore/SyncCore/`), which a framework of
+  its own would export whole, every symbol a dead-strip root (measured 2026-12-08: +10.9 MB of executables).
 - **`WidgetRuntimeFramework`** (the message widget runtime, under `TelegramUIFramework`): the client is TelegramUI. The
   runtime extension links it too, but its entry point targets iOS 26 and cannot be a client (clients compile for the
   app's iOS 15), so the two Swift modules it calls are exported whole by pattern
@@ -33,7 +35,7 @@ clients *compile* against module interfaces, so the order is client compile → 
 
 ## Embedded watch app (`Telegram/WatchApp`)
 
-A standalone watchOS Telegram client, developed in the separate `~/build/tgwatch` repo, is vendored at
+A standalone watchOS Telegram client, developed in the separate `tgwatch` repo, is vendored at
 `Telegram/WatchApp/` and can be embedded into the **device** IPA under `Telegram.app/Watch/`. `xcodebuild` builds it
 (not Bazel); the Bazel build codesigns it.
 

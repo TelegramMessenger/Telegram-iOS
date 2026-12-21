@@ -1,0 +1,144 @@
+0001: a host classifier per call (tinylid_predict_with, Model::predict_with, HostClassifier): the log-mel tinylid computes is offered to the host first (the app's GPU, docs/superpowers/specs/2026-12-03-tinylid-gpu-design.md); a refusal classifies it on the CPU. predict and tinylid_predict are unchanged.
+
+diff -ruN a/include/tinylid.h b/include/tinylid.h
+--- a/include/tinylid.h
++++ b/include/tinylid.h
+@@ -30,6 +30,16 @@
+ int32_t tinylid_predict(const TinylidModel *m, const float *audio, size_t n, uint32_t sample_rate,
+                         int32_t exact, float *probs_out);
+ 
++/* As tinylid_predict, but once the log-mel is computed, classify (when not NULL) is called with it first: mel is
++   frames x n_mels floats (row-major), valid the encoder frames pooling reads, probs_out n_langs floats to fill.
++   It returns 0 when it wrote the probabilities; anything else has tinylid classify the same log-mel on the CPU.
++   For a host classifier (the app's GPU). Returns 0, or -1 as tinylid_predict. */
++int32_t tinylid_predict_with(const TinylidModel *m, const float *audio, size_t n, uint32_t sample_rate,
++                             int32_t exact,
++                             int32_t (*classify)(void *ctx, const float *mel, size_t frames, size_t n_mels,
++                                                 size_t valid, float *probs_out, size_t n_langs),
++                             void *ctx, float *probs_out);
++
+ /* Limits probabilities from tinylid_predict to the languages the host can use: langs is a comma-separated
+    list of codes ("ru,en"; a subtag such as "uz-Cyrl" counts as its base "uz"). A language outside the list gives
+    its probability to its most likely listed close language (Ukrainian speech with only "ru" listed counts as
+diff -ruN a/src/ffi.rs b/src/ffi.rs
+--- a/src/ffi.rs
++++ b/src/ffi.rs
+@@ -79,6 +79,58 @@
+     0
+ }
+ 
++/// The host's classifier for `tinylid_predict_with`: 0 when it wrote the probabilities, else tinylid classifies.
++pub type HostClassify = unsafe extern "C" fn(
++    ctx: *mut core::ffi::c_void,
++    mel: *const f32,
++    frames: usize,
++    n_mels: usize,
++    valid: usize,
++    probs_out: *mut f32,
++    n_langs: usize,
++) -> i32;
++
++struct CHost {
++    classify: HostClassify,
++    ctx: *mut core::ffi::c_void,
++}
++
++impl crate::HostClassifier for CHost {
++    fn classify(&mut self, mel: &[f32], frames: usize, n_mels: usize, valid: usize, probs: &mut [f32]) -> bool {
++        unsafe { (self.classify)(self.ctx, mel.as_ptr(), frames, n_mels, valid, probs.as_mut_ptr(), probs.len()) == 0 }
++    }
++}
++
++/// As `tinylid_predict`, but once the log-mel is computed `classify` (when not NULL) is given it first, with `ctx`;
++/// a non-zero answer has tinylid classify the same log-mel on the CPU.
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn tinylid_predict_with(
++    h: *const Handle,
++    audio: *const f32,
++    n: usize,
++    sample_rate: u32,
++    exact: i32,
++    classify: Option<HostClassify>,
++    ctx: *mut core::ffi::c_void,
++    probs_out: *mut f32,
++) -> i32 {
++    let Some(h) = (unsafe { h.as_ref() }) else { return -1 };
++    if audio.is_null() || probs_out.is_null() || !(sample_rate == crate::SAMPLE_RATE || crate::RATES.contains(&sample_rate)) {
++        return -1;
++    }
++    let audio = unsafe { core::slice::from_raw_parts(audio, n) };
++    let mode = if exact != 0 { Mode::Exact } else { Mode::Fast };
++    let probs = match classify {
++        Some(classify) => {
++            let mut host = CHost { classify, ctx };
++            h.model.predict_resampled_with(audio, sample_rate, mode, Some(&mut host))
++        }
++        None => h.model.predict_resampled(audio, sample_rate, mode),
++    };
++    unsafe { core::slice::from_raw_parts_mut(probs_out, probs.len()) }.copy_from_slice(&probs);
++    0
++}
++
+ /// `probs` (num_languages values from tinylid_predict) limited to the comma-separated codes in `langs`, as
+ /// `Model::restrict`: a language outside the list gives its probability to its most likely listed close language
+ /// (else to `other`). `out` holds num_languages values; `out` may equal `probs`. NULL or empty `langs`: a copy.
+diff -ruN a/src/lib.rs b/src/lib.rs
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -55,6 +55,13 @@
+     Exact,
+ }
+ 
++/// A classifier on the host (the app's GPU) for `Model::predict_with`: given the log-mel (frames x n_mels, row-major),
++/// the frames, the mel bins and the encoder frames pooling reads (`valid`), it writes every class's probability into
++/// `probs` and answers true, or answers false for tinylid to classify on the CPU.
++pub trait HostClassifier {
++    fn classify(&mut self, mel: &[f32], frames: usize, n_mels: usize, valid: usize, probs: &mut [f32]) -> bool;
++}
++
+ struct Layer {
+     ln1: (Vec<f32>, Vec<f32>),
+     q: Packed,
+@@ -265,6 +272,13 @@
+ 
+     /// Language probabilities for mono 16 kHz audio in [-1, 1]. Only the first 30 s are used.
+     pub fn predict(&self, audio: &[f32], mode: Mode) -> Vec<f32> {
++        self.predict_with(audio, mode, None)
++    }
++
++    /// `predict`, with the classification offered to `host` first (the app's GPU): it gets this log-mel (frames x
++    /// n_mels, row-major), the frames, the mel bins and the encoder frames pooling reads; when it answers false,
++    /// tinylid classifies the same log-mel here.
++    pub fn predict_with(&self, audio: &[f32], mode: Mode, host: Option<&mut dyn HostClassifier>) -> Vec<f32> {
+         let n = audio.len().min(MAX_SAMPLES);
+         // Whole encoder frames (2 mel hops = 20 ms); at least one.
+         let padded = match mode {
+@@ -275,15 +289,26 @@
+         x[..n].copy_from_slice(&audio[..n]);
+         let mel = self.log_mel(&x);
+         let valid = (n / (2 * HOP)).clamp(1, padded / (2 * HOP));
++        if let Some(host) = host {
++            let mut probs = vec![0.0; self.langs.len()];
++            if host.classify(&mel, padded / HOP, self.n_mels, valid, &mut probs) {
++                return probs;
++            }
++        }
+         self.classify(&mel, padded / HOP, valid)
+     }
+ 
+     /// Like `predict` for audio at any sample rate in [`RATES`] (resampled to 16 kHz first); empty for another rate.
+     pub fn predict_resampled(&self, audio: &[f32], sample_rate: u32, mode: Mode) -> Vec<f32> {
++        self.predict_resampled_with(audio, sample_rate, mode, None)
++    }
++
++    /// `predict_resampled`, with the classification offered to `host` first (`predict_with`).
++    pub fn predict_resampled_with(&self, audio: &[f32], sample_rate: u32, mode: Mode, host: Option<&mut dyn HostClassifier>) -> Vec<f32> {
+         if sample_rate == SAMPLE_RATE {
+-            self.predict(audio, mode)
++            self.predict_with(audio, mode, host)
+         } else if RATES.contains(&sample_rate) {
+-            self.predict(&resample(first_30s(audio, sample_rate), sample_rate, SAMPLE_RATE), mode)
++            self.predict_with(&resample(first_30s(audio, sample_rate), sample_rate, SAMPLE_RATE), mode, host)
+         } else {
+             Vec::new()
+         }

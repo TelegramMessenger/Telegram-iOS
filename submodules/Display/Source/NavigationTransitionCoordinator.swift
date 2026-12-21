@@ -61,6 +61,11 @@ final class NavigationTransitionCoordinator {
     /// The top card's shadow, under the top screen and above the dim (the screen clips, so it cannot cast its own).
     private let shadowNode: ASDisplayNode
     private var cardCornerRadius: CGFloat = 0.0
+    /// The cards' corners as the screens take them (per corner only where layers support it), nil while they are square;
+    /// the lifted bars take the same shapes (`NavigationBarTransitionLayer`).
+    private var cardCornerRadii: CornerRadii?
+    /// The screen's corners as the container last gave them (`screenCornerRadiiUpdated`).
+    private var screenCornerRadii: CornerRadii
     var dimNodeForTesting: ASDisplayNode {
         return self.dimNode
     }
@@ -93,6 +98,8 @@ final class NavigationTransitionCoordinator {
     }
     /// The progress while it runs on the render server (animation time 0 at its bake).
     private var progressCurve: NavigationSpringCurve?
+    /// Media time a swipe's catch hands the transition from its keyframes to the finger's spring (`catchBySwipe`).
+    private var catchCutMediaTime: Double?
     /// Runs once the curve's deadline passes.
     private var curveCompletion: (() -> Void)?
 
@@ -141,6 +148,7 @@ final class NavigationTransitionCoordinator {
         self.isInteractive = isInteractive
         self.isFlat = isFlat
         self.container = container
+        self.screenCornerRadii = screenCornerRadii
         self.didUpdateProgress = didUpdateProgress
         self.didStartProgressAnimation = didStartProgressAnimation
         self.topNode = topNode
@@ -194,26 +202,17 @@ final class NavigationTransitionCoordinator {
             self.container.insertSubnode(self.dimNode, belowSubnode: topNode)
             self.container.insertSubnode(self.shadowNode, belowSubnode: topNode)
             
-            let maxScreenCornerRadius = max(max(screenCornerRadii.topLeft, screenCornerRadii.topRight), max(screenCornerRadii.bottomLeft, screenCornerRadii.bottomRight))
-            if maxScreenCornerRadius > 0.0 {
-                // Both screens become cards with the screen's corners, as UIKit's do. They differ per corner on iPhone
-                // Duo's folded screen (8pt on the hinge side, 59pt outside), so there they get all four; elsewhere
-                // they are uniform and the single radius applies.
-                let usesCornerRadii = !screenCornerRadii.isUniform && CALayer.cornerRadiiSupported
-                self.cardCornerRadius = maxScreenCornerRadius
-                self.topNodeInitialParameters = (topNode.clipsToBounds, topNode.cornerRadius, usesCornerRadii)
-                self.bottomNodeInitialParameters = (bottomNode.clipsToBounds, bottomNode.cornerRadius, usesCornerRadii)
+            if screenCornerRadii.maximum > 0.0 {
+                // Both screens become cards with the screen's corners, as UIKit's do (`roundCards`).
+                self.topNodeInitialParameters = (topNode.clipsToBounds, topNode.cornerRadius, false)
+                self.bottomNodeInitialParameters = (bottomNode.clipsToBounds, bottomNode.cornerRadius, false)
                 for node in [topNode, bottomNode] {
                     if #available(iOS 13.0, *) {
                         node.layer.cornerCurve = .continuous
                     }
                     node.clipsToBounds = true
-                    if usesCornerRadii {
-                        node.layer.setCornerRadii(screenCornerRadii)
-                    } else {
-                        node.cornerRadius = maxScreenCornerRadius
-                    }
                 }
+                self.roundCards(screenCornerRadii)
             }
         }
         
@@ -414,7 +413,7 @@ final class NavigationTransitionCoordinator {
         if let expansion = self.expansion {
             renderer.updateExclusions(bottom: expansion.barExclusions)
         }
-        let layer = NavigationBarTransitionLayer(renderer: renderer, bottom: (bottomSource, bottomInfo, self.bottomNode.view), top: (topSource, topInfo, self.topNode.view), clipsToScreens: self.expansion == nil)
+        let layer = NavigationBarTransitionLayer(renderer: renderer, bottom: (bottomSource, bottomInfo, self.bottomNode.view), top: (topSource, topInfo, self.topNode.view), clipsToScreens: self.expansion == nil, topCardCornerRadii: self.cardCornerRadii)
         layer.frame = self.container.bounds
         self.container.insertSubnode(layer, aboveSubnode: self.topNode)
         self.navigationBarTransitionLayer = layer
@@ -540,6 +539,7 @@ final class NavigationTransitionCoordinator {
             let frameTiming = self.frameTiming()
             let cutMediaTime = navigationTransitionCatchTime(now: self.clock.now(), lastTargetTimestamp: frameTiming.lastTargetTimestamp, frameDuration: frameTiming.frameDuration)
             let cut = self.clock.animationTime(at: cutMediaTime)
+            self.catchCutMediaTime = cutMediaTime
             let value = curve.value(at: cut)
             let velocity = curve.velocity(at: cut)
             self.clock.stop()
@@ -741,13 +741,77 @@ final class NavigationTransitionCoordinator {
         return CGPoint()
     }
 
-    /// The container's size changed mid-transition (a rotation, a fold): the running keyframes go on, on their phase,
-    /// for the new size.
+    /// The container's size changed mid-transition (a rotation, a fold): the screens, the dim, the shadow and the bars are
+    /// laid out again for the new size where the transition is (`relayoutInPlace`).
     func containerSizeUpdated() {
-        guard let curve = self.progressCurve, let timing = self.clock.reinstallTiming else {
+        // The bars' layer spans the container, and its clips' heights read its bounds: it takes the new size first, so the
+        // bars are laid out below in a layer of that size.
+        if let layer = self.navigationBarTransitionLayer, layer.frame != self.container.bounds {
+            layer.frame = self.container.bounds
+        }
+        self.relayoutInPlace()
+    }
+
+    /// The screen's corners changed mid-transition (iPhone Duo's cover screen turned over swaps its 8 and 59 pt corners;
+    /// a fold): both cards, the shadow and the bars take them at once. Cards stay cards and square screens stay square:
+    /// the cards' own corners, kept at the start, come back at the end either way.
+    func screenCornerRadiiUpdated(_ screenCornerRadii: CornerRadii) {
+        guard self.expansion == nil, self.topNodeInitialParameters != nil, screenCornerRadii != self.screenCornerRadii else {
             return
         }
-        self.installProgressKeyframes(curve: curve, timing: timing)
+        self.roundCards(screenCornerRadii)
+        self.navigationBarTransitionLayer?.updateTopCardCornerRadii(self.cardCornerRadii)
+        // Laid out again below for the new corners (it is kept per size).
+        self.shadowNode.layer.shadowPath = nil
+        self.relayoutInPlace()
+    }
+
+    /// Both screens' corners as cards: all four where they differ (iPhone Duo's folded screen: 8 pt on the hinge side, 59
+    /// pt outside) and layers support it, the largest radius otherwise.
+    private func roundCards(_ screenCornerRadii: CornerRadii) {
+        let radius = screenCornerRadii.maximum
+        let usesCornerRadii = !screenCornerRadii.isUniform && CALayer.cornerRadiiSupported
+        self.screenCornerRadii = screenCornerRadii
+        self.cardCornerRadius = radius
+        self.cardCornerRadii = radius > 0.0 ? (usesCornerRadii ? screenCornerRadii : CornerRadii(uniform: radius)) : nil
+        for (node, parameters) in [(self.topNode, self.topNodeInitialParameters), (self.bottomNode, self.bottomNodeInitialParameters)] {
+            if !node.layer.applyCornerRadiiIfNeeded(usesCornerRadii ? screenCornerRadii : nil) {
+                node.cornerRadius = radius
+                if parameters?.usesCornerRadii == true {
+                    // Per-corner radii this transition set stay on the layer, which draws them over `cornerRadius`
+                    // (setting it does not clear them): they take the single radius too. The end gives them back.
+                    node.layer.setCornerRadii(CornerRadii(uniform: radius))
+                }
+            }
+        }
+        if usesCornerRadii {
+            // The end gives each screen its own single radius back on all four corners too.
+            self.topNodeInitialParameters?.usesCornerRadii = true
+            self.bottomNodeInitialParameters?.usesCornerRadii = true
+        }
+    }
+
+    /// Lays the transition out again where it is, for a new size or new corners. On the render server its keyframes are
+    /// baked again on their phase; under a finger (or before it runs) it is laid out at once. Not in the frames a caught
+    /// transition's keyframes still play (`catchBySwipe`): they hold the screens until the cut, and the finger's spring
+    /// lays them out on its first frame after it (a ruling, 2026-12-18: one or two frames at the old size or corners,
+    /// against cutting the swap short).
+    private func relayoutInPlace() {
+        if let curve = self.progressCurve {
+            if let timing = self.clock.reinstallTiming {
+                self.installProgressKeyframes(curve: curve, timing: timing)
+            }
+        } else if !self.isInCatchSwap {
+            self.updateProgress(self._progress, transition: .immediate, completion: {})
+        }
+    }
+
+    /// Whether a caught transition's keyframes still play to their cut (`catchBySwipe`).
+    private var isInCatchSwap: Bool {
+        guard let cut = self.catchCutMediaTime else {
+            return false
+        }
+        return self.clock.now() < cut
     }
 
 
@@ -1125,6 +1189,13 @@ final class NavigationTransitionCoordinator {
         }
         self.topNodeInitialParameters = nil
         self.bottomNodeInitialParameters = nil
+    }
+}
+
+private extension CornerRadii {
+    /// The largest of the four.
+    var maximum: CGFloat {
+        return max(max(self.topLeft, self.topRight), max(self.bottomLeft, self.bottomRight))
     }
 }
 

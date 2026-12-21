@@ -170,6 +170,12 @@ extension ChatControllerImpl {
         private var buttonKeyboardMessageDisposable: Disposable?
         private var cachedDataDisposable: Disposable?
         private var premiumGiftSuggestionDisposable: Disposable?
+        /// The controller's mode: a preview becomes the chat in place when it is tapped (`updateMode`).
+        private(set) var mode: ChatControllerPresentationMode
+        /// Arms the next channel's offer for the chat's peer, in the default mode only (`updateMode` runs it again).
+        private var armNextChannelToRead: ((RenderedPeer?) -> Void)?
+        /// Subscribes to the gift suggestion, outside a preview (`updateMode` runs it again).
+        private var startPremiumGiftSuggestion: (() -> Void)?
         private var translationStateDisposable: Disposable?
         
         private let isPeerInfoReady = ValuePromise<Bool>(false, ignoreRepeated: true)
@@ -229,6 +235,7 @@ extension ChatControllerImpl {
             inviteRequestsContext: PeerInvitationImportersContext?
         ) {
             self.chatLocation = chatLocation
+            self.mode = mode
             self.presentationData = presentationData
             
             self.inviteRequestsContext = inviteRequestsContext
@@ -633,12 +640,8 @@ extension ChatControllerImpl {
                                 imageOverride = nil
                             }
                             
-                            let infoContextActionIsEnabled: Bool
-                            if case .standard(.previewing) = mode {
-                                infoContextActionIsEnabled = false
-                            } else {
-                                infoContextActionIsEnabled = peer.restrictionText(platform: "ios", contentSettings: context.currentContentSettings.with { $0 }) == nil
-                            }
+                            // The controller also turns it off while the chat is a preview (`updateInfoAvatarContextAction`).
+                            let infoContextActionIsEnabled = peer.restrictionText(platform: "ios", contentSettings: context.currentContentSettings.with { $0 }) == nil
                             
                             strongSelf.state.infoAvatar = .peer(
                                 peer: EnginePeer(peer),
@@ -731,6 +734,112 @@ extension ChatControllerImpl {
                     |> distinctUntilChanged
                 } else {
                     canStopIncomingStreamingMessage = .single(false)
+                }
+
+                // The next channel's offer: not in a preview, whose overscroll opens nothing, but once it is tapped open
+                // (`updateMode`).
+                self.armNextChannelToRead = { [weak self] renderedPeer in
+                    guard let strongSelf = self else {
+                        return
+                    }
+                    if case .standard(.default) = strongSelf.mode, let channel = renderedPeer?.chatMainPeer as? TelegramChannel, case .broadcast = channel.info {
+                        var isRegularChat = false
+                        if let subject = initialSubject {
+                            if case .message = subject {
+                                isRegularChat = true
+                            }
+                        } else {
+                            isRegularChat = true
+                        }
+                        if strongSelf.nextChannelToReadDisposable == nil, let peerId = chatLocation.peerId, let customChatNavigationStack {
+                            if let index = customChatNavigationStack.firstIndex(of: peerId), index != customChatNavigationStack.count - 1 {
+                                let nextPeerId = customChatNavigationStack[index + 1]
+                                strongSelf.nextChannelToReadDisposable = (combineLatest(queue: .mainQueue(),
+                                    context.engine.data.subscribe(
+                                        TelegramEngine.EngineData.Item.Peer.Peer(id: nextPeerId)
+                                    ),
+                                    ApplicationSpecificNotice.getNextChatSuggestionTip(accountManager: context.sharedContext.accountManager)
+                                )
+                                |> then(.complete() |> delay(1.0, queue: .mainQueue()))
+                                |> restart).startStrict(next: { [weak strongSelf] nextPeer, nextChatSuggestionTip in
+                                    guard let strongSelf else {
+                                        return
+                                    }
+                                    
+                                    let previousState = strongSelf.state
+
+                                    var isUpdated = false
+                                    
+                                    if !strongSelf.state.offerNextChannelToRead {
+                                        strongSelf.state.offerNextChannelToRead = true
+                                        isUpdated = true
+                                    }
+                                    let nextChannelToRead = nextPeer.flatMap { nextPeer -> NextChannelToRead in
+                                        return NextChannelToRead(peer: nextPeer, threadData: nil, unreadCount: 0, location: .same)
+                                    }
+                                    if strongSelf.state.nextChannelToRead != nextChannelToRead {
+                                        strongSelf.state.nextChannelToRead = nextChannelToRead
+                                        isUpdated = true
+                                    }
+                                    if strongSelf.state.nextChannelToReadDisplayName != (nextChatSuggestionTip >= 3) {
+                                        strongSelf.state.nextChannelToReadDisplayName = nextChatSuggestionTip >= 3
+                                        isUpdated = true
+                                    }
+
+                                    let nextPeerId = nextPeer?.id
+                                    
+                                    strongSelf.state.preloadNextChatPeerId = nextPeerId
+                                    
+                                    if isUpdated {
+                                        strongSelf.onUpdated?(previousState)
+                                    }
+                                })
+                            }
+                        } else if isRegularChat, strongSelf.nextChannelToReadDisposable == nil {
+                            //TODO:loc optimize
+                            let accountPeerId = context.account.peerId
+                            strongSelf.nextChannelToReadDisposable = (combineLatest(queue: .mainQueue(),
+                                context.engine.peers.getNextUnreadChannel(peerId: channel.id, chatListFilterId: currentChatListFilter, getFilterPredicate: { data in
+                                    return chatListFilterPredicate(filter: data, accountPeerId: accountPeerId)
+                                }),
+                                ApplicationSpecificNotice.getNextChatSuggestionTip(accountManager: context.sharedContext.accountManager)
+                            )
+                            |> then(.complete() |> delay(1.0, queue: .mainQueue()))
+                            |> restart).startStrict(next: { [weak strongSelf] nextPeer, nextChatSuggestionTip in
+                                guard let strongSelf else {
+                                    return
+                                }
+                                
+                                let previousState = strongSelf.state
+
+                                var isUpdated = false
+                                
+                                if !strongSelf.state.offerNextChannelToRead {
+                                    strongSelf.state.offerNextChannelToRead = true
+                                    isUpdated = true
+                                }
+                                let nextChannelToRead = nextPeer.flatMap { nextPeer -> NextChannelToRead in
+                                    return NextChannelToRead(peer: nextPeer.peer, threadData: nil, unreadCount: nextPeer.unreadCount, location: nextPeer.location)
+                                }
+                                if strongSelf.state.nextChannelToRead != nextChannelToRead {
+                                    strongSelf.state.nextChannelToRead = nextChannelToRead
+                                    isUpdated = true
+                                }
+                                if strongSelf.state.nextChannelToReadDisplayName != (nextChatSuggestionTip >= 3) {
+                                    strongSelf.state.nextChannelToReadDisplayName = nextChatSuggestionTip >= 3
+                                    isUpdated = true
+                                }
+
+                                let nextPeerId = nextPeer?.peer.id
+                                
+                                strongSelf.state.preloadNextChatPeerId = nextPeerId
+                                
+                                if isUpdated {
+                                    strongSelf.onUpdated?(previousState)
+                                }
+                            })
+                        }
+                    }
                 }
 
                 self.peerDisposable = combineLatest(
@@ -1109,105 +1218,8 @@ extension ChatControllerImpl {
                     strongSelf.state.renderedPeer = renderedPeer
                     strongSelf.state.adMessage = adMessage
 
-                    if case .standard(.default) = mode, let channel = renderedPeer?.chatMainPeer as? TelegramChannel, case .broadcast = channel.info {
-                        var isRegularChat = false
-                        if let subject = initialSubject {
-                            if case .message = subject {
-                                isRegularChat = true
-                            }
-                        } else {
-                            isRegularChat = true
-                        }
-                        if strongSelf.nextChannelToReadDisposable == nil, let peerId = chatLocation.peerId, let customChatNavigationStack {
-                            if let index = customChatNavigationStack.firstIndex(of: peerId), index != customChatNavigationStack.count - 1 {
-                                let nextPeerId = customChatNavigationStack[index + 1]
-                                strongSelf.nextChannelToReadDisposable = (combineLatest(queue: .mainQueue(),
-                                    context.engine.data.subscribe(
-                                        TelegramEngine.EngineData.Item.Peer.Peer(id: nextPeerId)
-                                    ),
-                                    ApplicationSpecificNotice.getNextChatSuggestionTip(accountManager: context.sharedContext.accountManager)
-                                )
-                                |> then(.complete() |> delay(1.0, queue: .mainQueue()))
-                                |> restart).startStrict(next: { [weak strongSelf] nextPeer, nextChatSuggestionTip in
-                                    guard let strongSelf else {
-                                        return
-                                    }
-                                    
-                                    let previousState = strongSelf.state
+                    strongSelf.armNextChannelToRead?(renderedPeer)
 
-                                    var isUpdated = false
-                                    
-                                    if !strongSelf.state.offerNextChannelToRead {
-                                        strongSelf.state.offerNextChannelToRead = true
-                                        isUpdated = true
-                                    }
-                                    let nextChannelToRead = nextPeer.flatMap { nextPeer -> NextChannelToRead in
-                                        return NextChannelToRead(peer: nextPeer, threadData: nil, unreadCount: 0, location: .same)
-                                    }
-                                    if strongSelf.state.nextChannelToRead != nextChannelToRead {
-                                        strongSelf.state.nextChannelToRead = nextChannelToRead
-                                        isUpdated = true
-                                    }
-                                    if strongSelf.state.nextChannelToReadDisplayName != (nextChatSuggestionTip >= 3) {
-                                        strongSelf.state.nextChannelToReadDisplayName = nextChatSuggestionTip >= 3
-                                        isUpdated = true
-                                    }
-
-                                    let nextPeerId = nextPeer?.id
-                                    
-                                    strongSelf.state.preloadNextChatPeerId = nextPeerId
-                                    
-                                    if isUpdated {
-                                        strongSelf.onUpdated?(previousState)
-                                    }
-                                })
-                            }
-                        } else if isRegularChat, strongSelf.nextChannelToReadDisposable == nil {
-                            //TODO:loc optimize
-                            let accountPeerId = context.account.peerId
-                            strongSelf.nextChannelToReadDisposable = (combineLatest(queue: .mainQueue(),
-                                context.engine.peers.getNextUnreadChannel(peerId: channel.id, chatListFilterId: currentChatListFilter, getFilterPredicate: { data in
-                                    return chatListFilterPredicate(filter: data, accountPeerId: accountPeerId)
-                                }),
-                                ApplicationSpecificNotice.getNextChatSuggestionTip(accountManager: context.sharedContext.accountManager)
-                            )
-                            |> then(.complete() |> delay(1.0, queue: .mainQueue()))
-                            |> restart).startStrict(next: { [weak strongSelf] nextPeer, nextChatSuggestionTip in
-                                guard let strongSelf else {
-                                    return
-                                }
-                                
-                                let previousState = strongSelf.state
-
-                                var isUpdated = false
-                                
-                                if !strongSelf.state.offerNextChannelToRead {
-                                    strongSelf.state.offerNextChannelToRead = true
-                                    isUpdated = true
-                                }
-                                let nextChannelToRead = nextPeer.flatMap { nextPeer -> NextChannelToRead in
-                                    return NextChannelToRead(peer: nextPeer.peer, threadData: nil, unreadCount: nextPeer.unreadCount, location: nextPeer.location)
-                                }
-                                if strongSelf.state.nextChannelToRead != nextChannelToRead {
-                                    strongSelf.state.nextChannelToRead = nextChannelToRead
-                                    isUpdated = true
-                                }
-                                if strongSelf.state.nextChannelToReadDisplayName != (nextChatSuggestionTip >= 3) {
-                                    strongSelf.state.nextChannelToReadDisplayName = nextChatSuggestionTip >= 3
-                                    isUpdated = true
-                                }
-
-                                let nextPeerId = nextPeer?.peer.id
-                                
-                                strongSelf.state.preloadNextChatPeerId = nextPeerId
-                                
-                                if isUpdated {
-                                    strongSelf.onUpdated?(previousState)
-                                }
-                            })
-                        }
-                    }
-                    
                     if let upgradedToPeerId {
                         strongSelf.state.performDismissAction = .upgraded(upgradedToPeerId)
                     } else if movedToForumTopics {
@@ -1581,12 +1593,7 @@ extension ChatControllerImpl {
                         }
                         
                         if let peer = savedMessagesPeer?.peer {
-                            var infoContextActionIsEnabled = false
-                            if case .standard(.previewing) = mode {
-                                infoContextActionIsEnabled = false
-                            } else {
-                                infoContextActionIsEnabled = true
-                            }
+                            let infoContextActionIsEnabled = true
                             strongSelf.state.infoAvatar = .peer(
                                 peer: peer,
                                 imageOverride: imageOverride,
@@ -1668,12 +1675,7 @@ extension ChatControllerImpl {
                                 avatarContent = .topic(title: String(threadInfo.title.prefix(1)), color: threadInfo.iconColor, size: CGSize(width: 32.0, height: 32.0))
                             }
                             
-                            var infoContextActionIsEnabled = false
-                            if case .standard(.previewing) = mode {
-                                infoContextActionIsEnabled = false
-                            } else {
-                                infoContextActionIsEnabled = true
-                            }
+                            let infoContextActionIsEnabled = true
                             strongSelf.state.infoAvatar = .emojiStatus(content: avatarContent, contextActionIsEnabled: infoContextActionIsEnabled)
                         } else if chatLocation.threadId == EngineMessage.newTopicThreadId {
                             strongSelf.state.chatTitleContent = .custom(title: [ChatTitleContent.TitleTextItem(id: AnyHashable(0), content: .text(strongSelf.presentationData.strings.Chat_MessageHeaderBotNewThread))], subtitle: nil, isEnabled: false)
@@ -2187,27 +2189,38 @@ extension ChatControllerImpl {
                     threadData = .single(nil)
                 }
 
-                if case .standard(.previewing) = mode {
-                } else if peerId.namespace != Namespaces.Peer.SecretChat && peerId != context.account.peerId && initialSubject != .scheduledMessages {
-                    self.premiumGiftSuggestionDisposable?.dispose()
-                    self.premiumGiftSuggestionDisposable = (ApplicationSpecificNotice.dismissedPremiumGiftSuggestion(accountManager: context.sharedContext.accountManager, peerId: peerId)
-                    |> deliverOnMainQueue).startStrict(next: { [weak self] timestamp in
-                        guard let strongSelf = self else {
+                if peerId.namespace != Namespaces.Peer.SecretChat && peerId != context.account.peerId && initialSubject != .scheduledMessages {
+                    // Not in a preview: one tapped open starts it (`updateMode`).
+                    self.startPremiumGiftSuggestion = { [weak self] in
+                        guard let self, self.premiumGiftSuggestionDisposable == nil else {
                             return
                         }
-                        
-                        let previousState = strongSelf.state
-                        
-                        let currentTime = Int32(Date().timeIntervalSince1970)
-                        var suggest = true
-                        if let timestamp, currentTime < timestamp + 60 * 60 * 24 {
-                            suggest = false
-                        }
-                        strongSelf.state.suggestPremiumGift = suggest
-                        
-                        strongSelf.onUpdated?(previousState)
-                    })
-                    
+                        self.premiumGiftSuggestionDisposable = (ApplicationSpecificNotice.dismissedPremiumGiftSuggestion(accountManager: context.sharedContext.accountManager, peerId: peerId)
+                        |> deliverOnMainQueue).startStrict(next: { [weak self] timestamp in
+                            guard let strongSelf = self else {
+                                return
+                            }
+
+                            let previousState = strongSelf.state
+
+                            let currentTime = Int32(Date().timeIntervalSince1970)
+                            var suggest = true
+                            if let timestamp, currentTime < timestamp + 60 * 60 * 24 {
+                                suggest = false
+                            }
+                            strongSelf.state.suggestPremiumGift = suggest
+
+                            strongSelf.onUpdated?(previousState)
+                        })
+                    }
+                    if case .standard(.previewing) = mode {
+                    } else {
+                        self.startPremiumGiftSuggestion?()
+                    }
+
+                    // A preview follows the translation state too: tapped, it becomes the chat in place
+                    // (`animateFromPreviewing`) and nothing would subscribe again, so the bar, which waits for the
+                    // tap (`ChatControllerNode`), never showed over the history the preview had translated.
                     var baseLanguageCode = self.presentationData.strings.baseLanguageCode
                     if baseLanguageCode.contains("-") {
                         baseLanguageCode = baseLanguageCode.components(separatedBy: "-").first ?? baseLanguageCode
@@ -2223,6 +2236,12 @@ extension ChatControllerImpl {
                     let hasAutoTranslate = context.engine.data.subscribe(TelegramEngine.EngineData.Item.Peer.AutoTranslateEnabled(id: peerId))
                     |> distinctUntilChanged
                     
+                    // The visit for this content's location: the history takes it for its own, which it switches to only
+                    // after this content is made (a thread opened in place).
+                    let translationVisit = historyNode.translationVisitSignal
+                    |> map { visit -> ChatTranslationVisit? in
+                        return chatTranslationVisit(visit, forPeerId: chatLocation.peerId, threadId: chatLocation.threadId)
+                    }
                     self.translationStateDisposable?.dispose()
                     self.translationStateDisposable = (combineLatest(
                         queue: .concurrentDefaultQueue(),
@@ -2236,10 +2255,12 @@ extension ChatControllerImpl {
                             maybeSuggestPremium = true
                         }
                         if (isPremium || maybeSuggestPremium || hasAutoTranslate) && !isHidden {
-                            return chatTranslationState(context: context, peerId: peerId, threadId: chatLocation.threadId)
-                            |> map { translationState -> ChatPresentationTranslationState? in
-                                if let translationState, !translationState.fromLang.isEmpty && (translationState.fromLang != baseLanguageCode || translationState.isEnabled) {
-                                    return ChatPresentationTranslationState(isEnabled: translationState.isEnabled, fromLang: translationState.fromLang, toLang: translationState.toLang ?? baseLanguageCode)
+                            // A translation visit shows in place of the stored state, as the history shows it.
+                            return chatTranslationStateWithVisit(state: chatTranslationState(context: context, peerId: peerId, threadId: chatLocation.threadId), visit: translationVisit)
+                            |> map { storedState, visit -> ChatPresentationTranslationState? in
+                                let translationState = chatTranslationStateShown(stored: storedState, visit: visit, isPremium: isPremium, baseLang: baseLanguageCode)
+                                if let translationState, chatTranslationBarShows(shown: translationState, hasVisit: visit != nil && isPremium, baseLanguageCode: baseLanguageCode) {
+                                    return ChatPresentationTranslationState(isEnabled: translationState.isEnabled, fromLang: translationState.fromLang, toLang: translationState.toLang ?? baseLanguageCode, messagesToLang: chatTranslationMessagesLanguage(shown: translationState, visit: visit, isPremium: isPremium, baseLang: baseLanguageCode))
                                 } else {
                                     return nil
                                 }
@@ -2561,6 +2582,20 @@ extension ChatControllerImpl {
             }
         }
         
+        /// The controller's mode changed: a preview tapped open is the chat now, and gets what the chat has that a preview
+        /// does not (the next channel's offer on overscroll, the gift suggestion), as a chat opened directly does.
+        func updateMode(_ mode: ChatControllerPresentationMode) {
+            guard self.mode != mode else {
+                return
+            }
+            self.mode = mode
+            if case .standard(.previewing) = mode {
+                return
+            }
+            self.armNextChannelToRead?(self.state.renderedPeer)
+            self.startPremiumGiftSuggestion?()
+        }
+
         deinit {
             self.peerDisposable?.dispose()
             self.titleDisposable?.dispose()

@@ -682,16 +682,30 @@ public final class SettingsScreen: ViewControllerComponentContainer, PeerInfoScr
             return
         }
         let presentationData = self.context.sharedContext.currentPresentationData.with { $0 }
-        let data: NavigationBarPresentationData
-        if let applied = self.appliedNavigationBarData, applied.glass == glass, applied.theme === presentationData.theme, applied.strings === presentationData.strings {
-            data = applied.data
-        } else {
-            let base = NavigationBarPresentationData(presentationData: presentationData)
-            data = NavigationBarPresentationData(theme: peerInfoNavigationBarTheme(glass: glass, base: base.theme), strings: base.strings)
-            self.appliedNavigationBarData = (glass, presentationData.theme, presentationData.strings, data)
-        }
+        let data = self.navigationBarData(glass: glass, presentationData: presentationData)
         navigationBar.updatePresentationData(data, transition: transition)
         self.barKeys?.updateButtonColor(data.theme.buttonColor, transition: transition)
+    }
+
+    /// The bar's presentation data for `glass` over `presentationData`, made once for each glass, theme and strings.
+    private func navigationBarData(glass: PeerInfoNavigationGlass, presentationData: PresentationData) -> NavigationBarPresentationData {
+        if let applied = self.appliedNavigationBarData, applied.glass == glass, applied.theme === presentationData.theme, applied.strings === presentationData.strings {
+            return applied.data
+        }
+        let base = NavigationBarPresentationData(presentationData: presentationData)
+        let data = NavigationBarPresentationData(theme: peerInfoNavigationBarTheme(glass: glass, base: base.theme), strings: base.strings)
+        self.appliedNavigationBarData = (glass, presentationData.theme, presentationData.strings, data)
+        return data
+    }
+
+    /// The container's update of the presentation data gives the bar this page's glass at once, as the profile's
+    /// (`ProfileScreen.navigationBarPresentationData`): the base glass until the page's next layout made the bar adapt
+    /// again to the page, which showed its keys light for a moment on every return to the app.
+    override public func navigationBarPresentationData(for presentationData: PresentationData, proposed: NavigationBarPresentationData) -> NavigationBarPresentationData {
+        if let fade = self.glassFade {
+            return fade.shownPresentationData(presentationData)
+        }
+        return self.navigationBarData(glass: self.navigationGlass, presentationData: presentationData)
     }
 }
 
@@ -817,13 +831,15 @@ extension SettingsScreen: ProfilePageCoreController {
             let presentationData = self.context.sharedContext.currentPresentationData.with { $0 }
             // Display's style (the container has its own type of that name).
             let style: Display.StatusBarStyle = self.statusBarIsOverLightPhoto ? .Black : (self.statusBarIsLight ? .White : presentationData.theme.rootController.statusBarStyle.style)
+            // Faded (0.3 s) while the screen shows, as the profile's.
+            let animated = self.isViewLoaded && self.view.window != nil
             if self.statusBar.statusBarStyle != style {
-                self.statusBar.statusBarStyle = style
+                self.statusBar.updateStatusBarStyle(style, animated: animated)
             }
             // A tab's style reaches the screen through its tab bar controller, which copies it only when the tab is
             // selected (`TabBarControllerImpl`); while this tab shows, the change follows.
             if let tabBarController = self.parent as? TabBarController, tabBarController.currentController === self, tabBarController.statusBar.statusBarStyle != style {
-                tabBarController.statusBar.statusBarStyle = style
+                tabBarController.statusBar.updateStatusBarStyle(style, animated: animated)
             }
         }
     }

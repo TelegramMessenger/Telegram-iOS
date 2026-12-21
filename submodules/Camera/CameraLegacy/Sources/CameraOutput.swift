@@ -74,20 +74,14 @@ final class CameraOutput: NSObject {
     
     func configure(for session: CameraSession, device: CameraDevice, input: CameraInput, previewView: LegacyCameraSimplePreviewView?, audio: Bool, photo: Bool, metadata: Bool, captureMode: CameraCaptureMode? = nil) {
         self.captureMode = captureMode
-        if session.session.canAddOutput(self.videoOutput) {
-            if session.hasMultiCam {
-                session.session.addOutputWithNoConnections(self.videoOutput)
-            } else {
-                session.session.addOutput(self.videoOutput)
-            }
+        if session.addOutput(self.videoOutput, withConnections: !session.hasMultiCam) {
             self.videoOutput.setSampleBufferDelegate(self, queue: self.videoQueue)
         } else {
             Logger.shared.log("Camera", "Can't add video output")
         }
         if audio {
             self.hasAudio = true
-            if session.session.canAddOutput(self.audioOutput) {
-                session.session.addOutput(self.audioOutput)
+            if session.addOutput(self.audioOutput, withConnections: true) {
                 self.audioOutput.setSampleBufferDelegate(self, queue: self.audioQueue)
             } else {
                 Logger.shared.log("Camera", "Can't add audio output")
@@ -98,18 +92,10 @@ final class CameraOutput: NSObject {
         } else if captureMode != nil {
             self.hasAudio = false
         }
-        if photo, session.session.canAddOutput(self.photoOutput) {
-            if session.hasMultiCam {
-                session.session.addOutputWithNoConnections(self.photoOutput)
-            } else {
-                session.session.addOutput(self.photoOutput)
-            }
-        } else {
+        if photo, !session.addOutput(self.photoOutput, withConnections: !session.hasMultiCam) {
             Logger.shared.log("Camera", "Can't add photo output")
         }
-        if metadata, session.session.canAddOutput(self.metadataOutput) {
-            session.session.addOutput(self.metadataOutput)
-            
+        if metadata, session.addOutput(self.metadataOutput, withConnections: true) {
             self.metadataOutput.setMetadataObjectsDelegate(self, queue: self.metadataQueue)
             if self.metadataOutput.availableMetadataObjectTypes.contains(.qr) {
                 self.metadataOutput.metadataObjectTypes = [.qr]
@@ -120,8 +106,7 @@ final class CameraOutput: NSObject {
             if let device = device.videoDevice, let ports = input.videoInput?.ports(for: AVMediaType.video, sourceDeviceType: device.deviceType, sourceDevicePosition: device.position), let firstPort = ports.first {
                 if let previewView {
                     let previewConnection = AVCaptureConnection(inputPort: firstPort, videoPreviewLayer: previewView.videoPreviewLayer)
-                    if session.session.canAddConnection(previewConnection) {
-                        session.session.addConnection(previewConnection)
+                    if session.addConnection(previewConnection) {
                         self.previewConnection = previewConnection
                     } else {
                         Logger.shared.log("Camera", "Can't add preview connection")
@@ -129,8 +114,7 @@ final class CameraOutput: NSObject {
                 }
                 
                 let videoConnection = AVCaptureConnection(inputPorts: ports, output: self.videoOutput)
-                if session.session.canAddConnection(videoConnection) {
-                    session.session.addConnection(videoConnection)
+                if session.addConnection(videoConnection) {
                     self.videoConnection = videoConnection
                 } else {
                     Logger.shared.log("Camera", "Can't add video connection")
@@ -138,8 +122,7 @@ final class CameraOutput: NSObject {
 
                 if photo {
                     let photoConnection = AVCaptureConnection(inputPorts: ports, output: self.photoOutput)
-                    if session.session.canAddConnection(photoConnection) {
-                        session.session.addConnection(photoConnection)
+                    if session.addConnection(photoConnection) {
                         self.photoConnection = photoConnection
                     }
                 }

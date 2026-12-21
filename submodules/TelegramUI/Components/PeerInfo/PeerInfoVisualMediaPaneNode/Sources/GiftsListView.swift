@@ -59,6 +59,9 @@ final class GiftsListView: UIView {
     
     private var currentParams: (size: CGSize, sideInset: CGFloat, bottomInset: CGFloat, deviceMetrics: DeviceMetrics, visibleHeight: CGFloat, isScrollingLockedAtTop: Bool, expandProgress: CGFloat, presentationData: PresentationData)?
     private var visibleBounds: CGRect?
+    /// A second region whose items are laid out too: the destination of a render-server flight, which shows the content
+    /// ahead of the main thread (the profile's Gifts tab on CoreList's engine). Nil elsewhere.
+    private var extraVisibleBounds: CGRect?
     private var topInset: CGFloat?
     
     private var theme: PresentationTheme?
@@ -491,7 +494,7 @@ final class GiftsListView: UIView {
         guard let topInset = self.topInset, let visibleBounds = self.visibleBounds else {
             return 0.0
         }
-        return self.updateScrolling(interactive: interactive, topInset: topInset, visibleBounds: visibleBounds, transition: transition)
+        return self.updateScrolling(interactive: interactive, topInset: topInset, visibleBounds: visibleBounds, extraVisibleBounds: self.extraVisibleBounds, transition: transition)
     }
     
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
@@ -501,9 +504,10 @@ final class GiftsListView: UIView {
         return super.point(inside: point, with: event)
     }
         
-    func updateScrolling(interactive: Bool = false, topInset: CGFloat, visibleBounds: CGRect, transition: ComponentTransition) -> CGFloat {
+    func updateScrolling(interactive: Bool = false, topInset: CGFloat, visibleBounds: CGRect, extraVisibleBounds: CGRect? = nil, transition: ComponentTransition) -> CGFloat {
         self.topInset = topInset
         self.visibleBounds = visibleBounds
+        self.extraVisibleBounds = extraVisibleBounds
         
         guard let starsProducts = self.starsProducts, let params = self.currentParams else {
             return 0.0
@@ -525,7 +529,7 @@ final class GiftsListView: UIView {
         var index: Int32 = 0
         for product in starsProducts {
             var isVisible = false
-            if visibleBounds.intersects(itemFrame) {
+            if visibleBounds.intersects(itemFrame) || extraVisibleBounds?.intersects(itemFrame) == true {
                 isVisible = true
             }
             
@@ -1144,11 +1148,11 @@ final class GiftsListView: UIView {
         return contentHeight
     }
         
-    func update(size: CGSize, sideInset: CGFloat, bottomInset: CGFloat, deviceMetrics: DeviceMetrics, visibleHeight: CGFloat, isScrollingLockedAtTop: Bool, expandProgress: CGFloat, presentationData: PresentationData, synchronous: Bool, visibleBounds: CGRect, transition: ContainedViewLayoutTransition) -> CGFloat {
+    func update(size: CGSize, sideInset: CGFloat, bottomInset: CGFloat, deviceMetrics: DeviceMetrics, visibleHeight: CGFloat, isScrollingLockedAtTop: Bool, expandProgress: CGFloat, presentationData: PresentationData, synchronous: Bool, visibleBounds: CGRect, extraVisibleBounds: CGRect? = nil, transition: ContainedViewLayoutTransition) -> CGFloat {
         self.currentParams = (size, sideInset, bottomInset, deviceMetrics, visibleHeight, isScrollingLockedAtTop, expandProgress, presentationData)
         self.presentationDataPromise.set(.single(presentationData))
         
-        return self.updateScrolling(topInset: self.topInset ?? 0.0, visibleBounds: visibleBounds, transition: ComponentTransition(transition))
+        return self.updateScrolling(topInset: self.topInset ?? 0.0, visibleBounds: visibleBounds, extraVisibleBounds: extraVisibleBounds, transition: ComponentTransition(transition))
     }
 }
 

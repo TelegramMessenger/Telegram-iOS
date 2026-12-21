@@ -65,16 +65,10 @@ private func newsFeedbackSymbol(_ name: String, size: CGFloat) -> UIImage? {
 /// The "Post hidden. Tell us more?" panel that takes a post's place after Not Interested (spec §4). Its choices are
 /// inert: the screen's flow only hides things locally.
 public final class NewsPostFeedbackPanelComponent: Component {
-    public enum Tab: Equatable {
-        case forYou
-        case added
-    }
-
     public let context: AccountContext
     public let theme: PresentationTheme
     public let strings: PresentationStrings
     public let peer: EnginePeer
-    public let tab: Tab
     public let phase: NewsPostFeedbackPhase
     /// Leaving (after Undo or after the confirmation): the card fades out in place.
     public let fading: Bool
@@ -82,19 +76,21 @@ public final class NewsPostFeedbackPanelComponent: Component {
     public let appearTime: Double?
     /// Under Reduce Motion the panel fades and unblurs without scaling.
     public let reduceMotion: Bool
+    /// The lists' text size.
+    public let typography: NewsFeedTypography
     public let undo: () -> Void
     public let choose: (NewsPostFeedbackChoice) -> Void
 
-    public init(context: AccountContext, theme: PresentationTheme, strings: PresentationStrings, peer: EnginePeer, tab: Tab, phase: NewsPostFeedbackPhase, fading: Bool, appearTime: Double?, reduceMotion: Bool, undo: @escaping () -> Void, choose: @escaping (NewsPostFeedbackChoice) -> Void) {
+    public init(context: AccountContext, theme: PresentationTheme, strings: PresentationStrings, peer: EnginePeer, phase: NewsPostFeedbackPhase, fading: Bool, appearTime: Double?, reduceMotion: Bool, typography: NewsFeedTypography, undo: @escaping () -> Void, choose: @escaping (NewsPostFeedbackChoice) -> Void) {
         self.context = context
         self.theme = theme
         self.strings = strings
         self.peer = peer
-        self.tab = tab
         self.phase = phase
         self.fading = fading
         self.appearTime = appearTime
         self.reduceMotion = reduceMotion
+        self.typography = typography
         self.undo = undo
         self.choose = choose
     }
@@ -112,9 +108,6 @@ public final class NewsPostFeedbackPanelComponent: Component {
         if lhs.peer != rhs.peer {
             return false
         }
-        if lhs.tab != rhs.tab {
-            return false
-        }
         if lhs.phase != rhs.phase {
             return false
         }
@@ -127,18 +120,14 @@ public final class NewsPostFeedbackPanelComponent: Component {
         if lhs.reduceMotion != rhs.reduceMotion {
             return false
         }
+        if lhs.typography != rhs.typography {
+            return false
+        }
         return true
     }
 
-    /// The choices the tab offers, top to bottom.
-    static func choices(tab: Tab) -> [NewsPostFeedbackChoice] {
-        switch tab {
-        case .forYou:
-            return [.hideChannel, .fewerLikeThis]
-        case .added:
-            return [.removeChannelFromNews]
-        }
-    }
+    /// The choices the panel offers, top to bottom (For you's: only For you's rows swipe to Not Interested).
+    static let choices: [NewsPostFeedbackChoice] = [.hideChannel, .fewerLikeThis]
 
     public final class View: UIView {
         /// The glass card. Placed by bounds and center: its layer scales on appear.
@@ -198,32 +187,34 @@ public final class NewsPostFeedbackPanelComponent: Component {
             let theme = component.theme
             let strings = component.strings
             let channelTitle = component.peer.compactDisplayTitle
-            let choices = NewsPostFeedbackPanelComponent.choices(tab: component.tab)
+            let choices = NewsPostFeedbackPanelComponent.choices
 
             // Feed3 `FeedbackPanel`: card inset 16/8, padding 12, header 4 pt in, choices 42 tall and 8 apart.
             let cardWidth = max(1.0, availableSize.width - 32.0)
             let padding: CGFloat = 12.0
             let headerInset: CGFloat = 4.0
             let spacing: CGFloat = 8.0
-            let choiceHeight: CGFloat = 42.0
+            // The choices' rows hold a line of text: they grow with the lists' text size.
+            let typography = component.typography
+            let choiceHeight: CGFloat = typography.lineMeasure(42.0)
 
             // Header: icon, title, Undo.
             self.headerIconView.tintColor = theme.list.itemSecondaryTextColor
             let iconSize = self.headerIconView.image?.size ?? CGSize(width: 18.0, height: 15.0)
             let undoSize = self.undoTitle.update(
                 transition: .immediate,
-                component: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: strings.Undo_Undo, font: Font.semibold(15.0), textColor: theme.list.itemAccentColor)))),
+                component: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: strings.Undo_Undo, font: Font.semibold(typography.fontSize(15.0)), textColor: theme.list.itemAccentColor)))),
                 environment: {},
                 containerSize: CGSize(width: cardWidth, height: 100.0)
             )
             let titleWidth = max(1.0, cardWidth - padding * 2.0 - headerInset * 2.0 - iconSize.width - spacing * 2.0 - undoSize.width)
             let titleSize = self.headerTitle.update(
                 transition: .immediate,
-                component: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: strings.News_Feedback_Hidden, font: Font.semibold(15.0), textColor: theme.list.itemPrimaryTextColor)), maximumNumberOfLines: 1)),
+                component: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: strings.News_Feedback_Hidden, font: Font.semibold(typography.fontSize(15.0)), textColor: theme.list.itemPrimaryTextColor)), maximumNumberOfLines: 1)),
                 environment: {},
                 containerSize: CGSize(width: titleWidth, height: 100.0)
             )
-            let headerHeight = max(20.0, titleSize.height, undoSize.height)
+            let headerHeight = max(typography.lineMeasure(20.0), titleSize.height, undoSize.height)
             let headerMinX = padding + headerInset
             self.headerIconView.frame = CGRect(x: headerMinX, y: padding + floor((headerHeight - iconSize.height) * 0.5), width: iconSize.width, height: iconSize.height)
             if let view = self.headerTitle.view {
@@ -267,20 +258,15 @@ public final class NewsPostFeedbackPanelComponent: Component {
                 let button = self.choiceButtons[index]
                 let iconView = self.choiceIconViews[index]
                 let title: String
-                var titleColor = theme.list.itemPrimaryTextColor
+                let titleColor = theme.list.itemPrimaryTextColor
                 var icon: UIImage?
-                var iconColor = theme.list.itemSecondaryTextColor
+                let iconColor = theme.list.itemSecondaryTextColor
                 switch choice {
                 case .hideChannel:
                     title = strings.News_Feedback_HideChannel(channelTitle).string
                 case .fewerLikeThis:
                     title = strings.News_Feedback_FewerLikeThis
                     icon = newsFeedbackSymbol("hand.thumbsdown", size: 17.0)
-                case .removeChannelFromNews:
-                    title = strings.News_Feedback_RemoveFromNews(channelTitle).string
-                    titleColor = theme.list.itemDestructiveColor
-                    icon = newsFeedbackSymbol("minus.circle", size: 17.0)
-                    iconColor = theme.list.itemDestructiveColor
                 }
                 let frame = CGRect(x: padding, y: y, width: cardWidth - padding * 2.0, height: choiceHeight)
                 button.bounds = CGRect(origin: CGPoint(), size: frame.size)
@@ -315,7 +301,7 @@ public final class NewsPostFeedbackPanelComponent: Component {
                 }
                 let titleSize = self.choiceTitles[index].update(
                     transition: .immediate,
-                    component: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: title, font: Font.regular(15.0), textColor: titleColor)), maximumNumberOfLines: 1)),
+                    component: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: title, font: Font.regular(typography.fontSize(15.0)), textColor: titleColor)), maximumNumberOfLines: 1)),
                     environment: {},
                     containerSize: CGSize(width: max(1.0, frame.width - 12.0 - 24.0 - 10.0 - 12.0), height: choiceHeight)
                 )
@@ -338,15 +324,13 @@ public final class NewsPostFeedbackPanelComponent: Component {
                     confirmation = strings.News_Feedback_Done_HideChannel(channelTitle).string
                 case .fewerLikeThis:
                     confirmation = strings.News_Feedback_Done_FewerLikeThis
-                case .removeChannelFromNews:
-                    confirmation = strings.News_Feedback_Done_RemoveFromNews(channelTitle).string
                 }
             }
             self.checkmarkView.tintColor = theme.list.itemDisclosureActions.constructive.fillColor
             let checkSize = self.checkmarkView.image?.size ?? CGSize(width: 26.0, height: 26.0)
             let confirmationSize = self.confirmationText.update(
                 transition: .immediate,
-                component: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: confirmation, font: Font.semibold(15.0), textColor: theme.list.itemPrimaryTextColor.withMultipliedAlpha(0.8))), horizontalAlignment: .center, maximumNumberOfLines: 2)),
+                component: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: confirmation, font: Font.semibold(typography.fontSize(15.0)), textColor: theme.list.itemPrimaryTextColor.withMultipliedAlpha(0.8))), horizontalAlignment: .center, maximumNumberOfLines: 2)),
                 environment: {},
                 containerSize: CGSize(width: max(1.0, cardWidth - 40.0), height: 100.0)
             )

@@ -5,7 +5,6 @@ import SwiftSignalKit
 import TelegramCore
 import LegacyComponents
 import TelegramPresentationData
-import ItemListUI
 import PresentationDataUtils
 import OverlayStatusController
 import AccountContext
@@ -17,6 +16,7 @@ import PremiumUI
 import PasswordSetupUI
 import StorageUsageScreen
 import AlertComponent
+import FormScreen
 
 private struct DeleteAccountOptionsArguments {
     let changePhoneNumber: () -> Void
@@ -39,7 +39,7 @@ private enum DeleteAccountOptionsSection: Int32 {
     case delete
 }
 
-private enum DeleteAccountOptionsEntry: ItemListNodeEntry, Equatable {
+private enum DeleteAccountOptionsEntry: Comparable {
     case changePhoneNumber(PresentationTheme, String, String)
     case addAccount(PresentationTheme, String, String)
 
@@ -55,7 +55,7 @@ private enum DeleteAccountOptionsEntry: ItemListNodeEntry, Equatable {
 
     case deleteAccount(PresentationTheme, String)
 
-    var section: ItemListSectionId {
+    var section: Int32 {
         switch self {
             case .changePhoneNumber, .addAccount:
                 return DeleteAccountOptionsSection.add.rawValue
@@ -99,49 +99,48 @@ private enum DeleteAccountOptionsEntry: ItemListNodeEntry, Equatable {
         return lhs.stableId < rhs.stableId
     }
 
-    func item(presentationData: ItemListPresentationData, arguments: Any) -> ListViewItem {
-        let arguments = arguments as! DeleteAccountOptionsArguments
+    func formElement(arguments: DeleteAccountOptionsArguments) -> FormElement {
         switch self {
             case let .changePhoneNumber(_, title, text):
-                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, icon: PresentationResourcesSettings.changePhoneNumber, title: title, label: text, labelStyle: .multilineDetailText, sectionId: self.section, style: .blocks, disclosureStyle: .arrow, action: {
+                return .row(FormRow(id: AnyHashable(self.stableId), tag: nil, kind: .disclosure(FormDisclosure(title: title, value: "", detail: text, icon: PresentationResourcesSettings.changePhoneNumber, titleIcon: nil, action: {
                     arguments.changePhoneNumber()
-                })
+                }))))
             case let .addAccount(_, title, text):
-                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, icon: PresentationResourcesSettings.deleteAddAccount, title: title, label: text, labelStyle: .multilineDetailText, sectionId: self.section, style: .blocks, disclosureStyle: .arrow, action: {
+                return .row(FormRow(id: AnyHashable(self.stableId), tag: nil, kind: .disclosure(FormDisclosure(title: title, value: "", detail: text, icon: PresentationResourcesSettings.deleteAddAccount, titleIcon: nil, action: {
                     arguments.addAccount()
-                })
+                }))))
             case let .changePrivacy(_, title, text):
-                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, icon: PresentationResourcesSettings.security, title: title, label: text, labelStyle: .multilineDetailText, sectionId: self.section, style: .blocks, disclosureStyle: .arrow, action: {
+                return .row(FormRow(id: AnyHashable(self.stableId), tag: nil, kind: .disclosure(FormDisclosure(title: title, value: "", detail: text, icon: PresentationResourcesSettings.security, titleIcon: nil, action: {
                     arguments.setupPrivacy()
-                })
+                }))))
             case let .setTwoStepAuth(_, title, text):
-                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, icon: PresentationResourcesSettings.deleteSetTwoStepAuth, title: title, label: text, labelStyle: .multilineDetailText, sectionId: self.section, style: .blocks, disclosureStyle: .arrow, action: {
+                return .row(FormRow(id: AnyHashable(self.stableId), tag: nil, kind: .disclosure(FormDisclosure(title: title, value: "", detail: text, icon: PresentationResourcesSettings.deleteSetTwoStepAuth, titleIcon: nil, action: {
                     arguments.setupTwoStepAuth()
-                })
+                }))))
             case let .setPasscode(_, title, text):
-                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, icon: PresentationResourcesSettings.faceId, title: title, label: text, labelStyle: .multilineDetailText, sectionId: self.section, style: .blocks, disclosureStyle: .arrow, action: {
+                return .row(FormRow(id: AnyHashable(self.stableId), tag: nil, kind: .disclosure(FormDisclosure(title: title, value: "", detail: text, icon: PresentationResourcesSettings.faceId, titleIcon: nil, action: {
                     arguments.setPasscode()
-                })
+                }))))
             case let .clearCache(_, title, text):
-                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, icon: PresentationResourcesSettings.dataAndStorage, title: title, label: text, labelStyle: .multilineDetailText, sectionId: self.section, style: .blocks, disclosureStyle: .arrow, action: {
+                return .row(FormRow(id: AnyHashable(self.stableId), tag: nil, kind: .disclosure(FormDisclosure(title: title, value: "", detail: text, icon: PresentationResourcesSettings.dataAndStorage, titleIcon: nil, action: {
                     arguments.clearCache()
-                })
+                }))))
             case let .clearSyncedContacts(_, title, text):
-                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, icon: PresentationResourcesSettings.clearSynced, title: title, label: text, labelStyle: .multilineDetailText, sectionId: self.section, style: .blocks, disclosureStyle: .arrow, action: {
+                return .row(FormRow(id: AnyHashable(self.stableId), tag: nil, kind: .disclosure(FormDisclosure(title: title, value: "", detail: text, icon: PresentationResourcesSettings.clearSynced, titleIcon: nil, action: {
                     arguments.clearSyncedContacts()
-                })
+                }))))
             case let .deleteChats(_, title, text):
-                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, icon: PresentationResourcesSettings.deleteChats, title: title, label: text, labelStyle: .multilineDetailText, sectionId: self.section, style: .blocks, disclosureStyle: .arrow, action: {
+                return .row(FormRow(id: AnyHashable(self.stableId), tag: nil, kind: .disclosure(FormDisclosure(title: title, value: "", detail: text, icon: PresentationResourcesSettings.deleteChats, titleIcon: nil, action: {
                     arguments.deleteChats()
-                })
+                }))))
             case let .contactSupport(_, title, text):
-                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, icon: PresentationResourcesSettings.support, title: title, label: text, labelStyle: .multilineDetailText, sectionId: self.section, style: .blocks, disclosureStyle: .arrow, action: {
+                return .row(FormRow(id: AnyHashable(self.stableId), tag: nil, kind: .disclosure(FormDisclosure(title: title, value: "", detail: text, icon: PresentationResourcesSettings.support, titleIcon: nil, action: {
                     arguments.contactSupport()
-                })
+                }))))
             case let .deleteAccount(_, title):
-                return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: title, kind: .destructive, alignment: .natural, sectionId: self.section, style: .blocks, action: {
+                return .row(FormRow(id: AnyHashable(self.stableId), tag: nil, kind: .action(FormAction(title: title, style: .destructive, action: {
                     arguments.deleteAccount()
-                })
+                }))))
         }
     }
 }
@@ -409,8 +408,8 @@ public func deleteAccountOptionsController(context: AccountContext, navigationCo
         context.sharedContext.accountManager.accessChallengeData(),
         activeAccountsAndPeers(context: context)
     )
-    |> map { presentationData, accessChallengeData, accountsAndPeers -> (ItemListControllerState, (ItemListNodeState, Any)) in
-        let leftNavigationButton = ItemListNavigationButton(content: .icon(.close), style: .regular, enabled: true, action: {
+    |> map { presentationData, accessChallengeData, accountsAndPeers -> FormScreenContent in
+        let leftNavigationButton = FormBarButton(content: .close, style: .regular, action: {
             dismissImpl?()
         })
 
@@ -424,13 +423,19 @@ public func deleteAccountOptionsController(context: AccountContext, navigationCo
         
         let canAddAccounts = accountsAndPeers.1.count + 1 < maximumNumberOfAccounts
 
-        let controllerState = ItemListControllerState(presentationData: ItemListPresentationData(presentationData), title: .text(presentationData.strings.DeleteAccount_AlternativeOptionsTitle), leftNavigationButton: leftNavigationButton, rightNavigationButton: nil, backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back))
-        let listState = ItemListNodeState(presentationData: ItemListPresentationData(presentationData), entries: deleteAccountOptionsEntries(presentationData: presentationData, canAddAccounts: canAddAccounts, hasTwoStepAuth: hasTwoStepAuth, hasPasscode: hasPasscode), style: .blocks)
-
-        return (controllerState, (listState, arguments))
+        let entries = deleteAccountOptionsEntries(presentationData: presentationData, canAddAccounts: canAddAccounts, hasTwoStepAuth: hasTwoStepAuth, hasPasscode: hasPasscode)
+        return FormScreenContent(
+            presentationData: presentationData,
+            title: presentationData.strings.DeleteAccount_AlternativeOptionsTitle,
+            backTitle: presentationData.strings.Common_Back,
+            leftButton: leftNavigationButton,
+            rightButton: nil,
+            animateChanges: true,
+            sections: formSections(entries, section: { AnyHashable($0.section) }, element: { $0.formElement(arguments: arguments) })
+        )
     }
 
-    let controller = ItemListController(context: context, state: signal, tabBarItem: nil)
+    let controller = FormScreen(context: context, content: signal)
     controller.navigationPresentation = .modal
     pushControllerImpl = { [weak navigationController] value in
         navigationController?.pushViewController(value, animated: false)

@@ -9,6 +9,7 @@ import AppBundle
 import AccountContext
 import TelegramAudio
 import TelegramVoip
+import TelegramIntents
 
 private let sharedProviderDelegate: CallKitProviderDelegate? = {
     return CallKitProviderDelegate()
@@ -62,9 +63,10 @@ public final class CallKitIntegration {
     /// the provider never performs the action, so no call is created and nothing else reports the
     /// failure — the caller must surface it.
     func startCall(context: AccountContext, peerId: EnginePeer.Id, phoneNumber: String?, localContactId: String?, isVideo: Bool, displayTitle: String, completion: ((Error?) -> Void)? = nil) {
-        sharedProviderDelegate?.startCall(context: context, peerId: peerId, phoneNumber: phoneNumber, isVideo: isVideo, displayTitle: displayTitle, completion: { [weak self] error in
+        let accountPeerId = context.account.peerId
+        sharedProviderDelegate?.startCall(context: context, peerId: peerId, phoneNumber: phoneNumber, isVideo: isVideo, displayTitle: displayTitle, completion: { error in
             if error == nil {
-                self?.donateIntent(peerId: peerId, displayTitle: displayTitle, localContactId: localContactId)
+                donateStartCallIntent(accountPeerId: accountPeerId, peerId: peerId, displayTitle: displayTitle, localContactIdentifier: localContactId)
             }
             completion?(error)
         })
@@ -93,18 +95,6 @@ public final class CallKitIntegration {
     
     func reportOutgoingCallConnected(uuid: UUID, at date: Date) {
         sharedProviderDelegate?.reportOutgoingCallConnected(uuid: uuid, at: date)
-    }
-    
-    private func donateIntent(peerId: EnginePeer.Id, displayTitle: String, localContactId: String?) {
-        let handle = INPersonHandle(value: "tg\(peerId.id._internalGetInt64Value())", type: .unknown)
-        let contact = INPerson(personHandle: handle, nameComponents: nil, displayName: displayTitle, image: nil, contactIdentifier: localContactId, customIdentifier: "tg\(peerId.id._internalGetInt64Value())")
-    
-        let intent = INStartCallIntent(callRecordFilter: nil, callRecordToCallBack: nil, audioRoute: .unknown, destinationType: .normal, contacts: [contact], callCapability: .audioCall)
-        
-        let interaction = INInteraction(intent: intent, response: nil)
-        interaction.direction = .outgoing
-        interaction.donate { _ in
-        }
     }
     
     public func applyVoiceChatOutputMode(outputMode: AudioSessionOutputMode) {

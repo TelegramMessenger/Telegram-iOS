@@ -26,4 +26,19 @@ final class TinyASRBenchmarkTests: XCTestCase {
         XCTAssertEqual(lines.filter { $0.hasPrefix("TinyASRBenchmark summary,") }.count, 3, "\(lines)")
         XCTAssertTrue(lines.contains(where: { $0.contains("2 threads capped: file") && $0.contains("push p50") }), "\(lines)")
     }
+
+    /// With a host encoder (the app's GPU encoder, from the store's maker) one more arm: the file pass on it, the
+    /// threads capped; its stream would be the capped one's (a live session never uses the encoder), so it has none.
+    func testAHostEncoderAddsAnArm() throws {
+        XCTAssertEqual(TinyASRBenchmark.setups(threads: 2, hostEncoder: true).map(\.description), ["1 thread", "2 threads capped", "2 threads uncapped", "2 threads capped + host encoder"])
+        let asr = try Data(contentsOf: TestResources.modelURL("en-ru-uk.tzf"))
+        let vad = try Data(contentsOf: TestResources.voiceActivityModelURL)
+        let encoder = CountingEncoder(url: TestResources.modelURL("en-ru-uk.tzf"))
+        var lines: [String] = []
+        TinyASRBenchmark.run(asr: asr, vad: vad, samples: TestResources.clip("ru.wav"), language: "ru", threads: 2, beam: 4, rounds: 1, streamSeconds: 3.0, paced: false, hostEncoder: encoder, log: { lines.append($0) })
+        XCTAssertEqual(lines.filter { $0.hasPrefix("TinyASRBenchmark round 1,") }.count, 4, "\(lines)")
+        XCTAssertTrue(lines.contains(where: { $0.contains("+ host encoder: file") && !$0.contains("push p50") && $0.contains("counting encoder:") }), "\(lines)")
+        XCTAssertEqual(encoder.passes, 1)
+        XCTAssertGreaterThan(encoder.calls, 0)
+    }
 }

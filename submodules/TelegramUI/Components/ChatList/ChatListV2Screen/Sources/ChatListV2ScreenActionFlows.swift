@@ -1460,14 +1460,15 @@ extension ChatListV2Screen {
             }
         }
         
-        self.forEachController({ controller in
+        let undoHost = chatListRemovalUndoHost(chatListController: self, context: self.context)
+        undoHost.forEachController({ controller in
             if let controller = controller as? UndoOverlayController {
                 controller.dismissWithCommitActionAndReplacementAnimation()
             }
             return true
         })
         
-        self.present(UndoOverlayController(presentationData: self.context.sharedContext.currentPresentationData.with { $0 }, content: .removedChat(context: self.context, title: NSAttributedString(string: statusText), text: nil), elevatedLayout: false, animateInAsReplacement: true, action: { [weak self] value in
+        undoHost.present(UndoOverlayController(presentationData: self.context.sharedContext.currentPresentationData.with { $0 }, content: .removedChat(context: self.context, title: NSAttributedString(string: statusText), text: nil), elevatedLayout: false, animateInAsReplacement: true, action: { [weak self] value in
             guard let strongSelf = self else {
                 return false
             }
@@ -1601,7 +1602,7 @@ extension ChatListV2Screen {
                     })
                 ]
             )
-            if let topController = self.navigationController?.topViewController as? ViewController {
+            if let topController = self.removalNavigationController?.topViewController as? ViewController {
                 topController.present(alertController, in: .window(.root))
             }
         }
@@ -1609,12 +1610,12 @@ extension ChatListV2Screen {
     
     func presentOwnershipTransfer(chatPeer: EnginePeer, leaveGroup: @escaping () -> Void) {
         let presentController: (ViewController) -> Void = { [weak self] c in
-            if let topController = self?.navigationController?.topViewController as? ViewController {
+            if let topController = self?.removalNavigationController?.topViewController as? ViewController {
                 topController.present(c, in: .window(.root))
             }
         }
         let pushController: (ViewController) -> Void = { [weak self] c in
-            if let topController = self?.navigationController?.topViewController as? ViewController {
+            if let topController = self?.removalNavigationController?.topViewController as? ViewController {
                 topController.push(c)
             }
         }

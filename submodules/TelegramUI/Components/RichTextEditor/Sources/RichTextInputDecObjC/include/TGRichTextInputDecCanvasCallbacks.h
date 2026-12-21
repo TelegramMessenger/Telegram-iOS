@@ -69,7 +69,7 @@ FOUNDATION_EXPORT void TGRichTextInputDecLatchIntent(
 /// reached the object the keyboard actually configures itself from.
 ///
 /// This mirrors the upstream host's `IDPrivateSynchronizeTextInputTraits`
-/// (`~/Documents/InputDec/PrivateUIKit/IDPrivateUIKit.m`), which `IDBlockTextView` calls at
+/// (`InputDec/PrivateUIKit/IDPrivateUIKit.m`), which `IDBlockTextView` calls at
 /// construction and from every trait setter. Two deliberate differences, both in the safe
 /// direction: upstream `@throw`s when a setter's ABI does not match, and asserts the traits object
 /// is non-nil — this function instead SKIPS any row the live object does not answer and returns

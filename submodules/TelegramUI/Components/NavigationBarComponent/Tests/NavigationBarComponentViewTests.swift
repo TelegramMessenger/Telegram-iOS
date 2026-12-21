@@ -893,7 +893,7 @@ final class NavigationBarComponentViewTests: XCTestCase {
 
     // A pill leaving alone (Edit as a profile's tabs pin) fades in a glass container of its own: UIKit's animated change of
     // a glass's visibility re-renders the other shapes of its container from light, which lit the back button for the
-    // fade over a coloured profile (K2 2026-11-17). The back capsule's glass stays in the bar's container.
+    // fade over a coloured profile (Simulator B 2026-11-17). The back capsule's glass stays in the bar's container.
     func test_inPlaceRemoval_ofALonePill_fadesInAContainerOfItsOwn() {
         let bar = ComponentView<Empty>()
         let before = self.updateBar(bar, back: .back, right: [self.fixedButton("edit")], transition: .immediate)
@@ -946,6 +946,28 @@ final class NavigationBarComponentViewTests: XCTestCase {
         self.settle(view)
         XCTAssertNil(more.superview)
         XCTAssertNil(fade.superview)
+    }
+
+    // Two pills taken away together while still appearing (a channel's Post Story and Edit as its tabs pin again before
+    // they had appeared, the user's report of 2026-12-05) both fade by hand, and the bar's glass adapts again once both
+    // have left it: it went on drawing both shapes faintly, two empty pills, until the removal ended.
+    func test_inPlaceRemoval_ofTwoPillsStillAppearing_readaptsTheBarsGlass() {
+        let bar = ComponentView<Empty>()
+        let before = self.updateBar(bar, back: .back, right: [], transition: .immediate)
+        before.glassMergesShapes = { true }
+        let appearing = self.updateBar(bar, back: .back, right: self.chatsButtons(), transition: .easeInOut(duration: 0.3))
+        appearing.inPlaceTickForTesting(dt: 0.05)
+        XCTAssertNotNil(appearing.inPlaceStateForTesting(slot: .right(0)), "non-vacuity: the pills are still appearing")
+        XCTAssertNotNil(appearing.inPlaceStateForTesting(slot: .right(1)))
+        var readaptations = 0
+        appearing.glassNeedsReadaptation = {
+            readaptations += 1
+        }
+        let view = self.updateBar(bar, back: .back, right: [], transition: .easeInOut(duration: 0.3))
+        XCTAssertNotNil(view.inPlaceFadeContainerForTesting(slot: .right(0)), "non-vacuity: each fades in a container of its own")
+        XCTAssertNotNil(view.inPlaceFadeContainerForTesting(slot: .right(1)))
+        XCTAssertEqual(readaptations, 1)
+        self.settle(view)
     }
 
     // A settled pill leaving alone keeps UIKit's dematerialization: no fade by hand.

@@ -309,6 +309,15 @@ private func convertForwardedMediaForSecretChat(_ media: Media) -> Media {
 }
 
 private func filterMessageAttributesForOutgoingMessage(_ attributes: [MessageAttribute]) -> [MessageAttribute] {
+    return filterMessageAttributeKindsForOutgoingMessage(attributes).compactMap { attribute in
+        if let attribute = attribute as? DerivedDataMessageAttribute {
+            return attribute.narrowedToSentEntries
+        }
+        return attribute
+    }
+}
+
+private func filterMessageAttributeKindsForOutgoingMessage(_ attributes: [MessageAttribute]) -> [MessageAttribute] {
     return attributes.filter { attribute in
         switch attribute {
         case _ as TextEntitiesMessageAttribute:
@@ -354,6 +363,11 @@ private func filterMessageAttributesForOutgoingMessage(_ attributes: [MessageAtt
         case _ as PaidStarsMessageAttribute:
             return true
         case _ as SuggestedPostMessageAttribute:
+            return true
+        case _ as DerivedDataMessageAttribute:
+            // Local only (no request reads it), and kept by every server update of the message
+            // (`mergeMessageAttributes`): a dual round video is stored with its layout metadata from the start.
+            // Only that entry is (`narrowedToSentEntries`, below).
             return true
         case _ as EphemeralOutgoingMessageAttribute:
             assertionFailure("EphemeralOutgoingMessageAttribute must be routed before normal outgoing enqueue")
@@ -409,11 +423,11 @@ func resentMessageRequestedAttribute(_ attribute: MessageAttribute, isSecretChat
 
 /// What a forward requests when the server cannot forward it and it is sent as a copy, a new message
 /// with the source's content: the source is not a cloud message, or the destination is a secret chat.
-/// The copy takes the source's content and the forward's own attributes, which say how and where it
-/// is sent. Nothing else the source stores is requested: its timer belongs to its chat and would
-/// become a media timer in a cloud chat or override a secret chat's own, and its paid stars, send-as
-/// peer and schedule are the source chat's. `hidesCaption` drops the formatting of a caption the
-/// forward hides.
+/// The copy takes the source's content (with a dual round video's layout, `forwardedDerivedData`) and
+/// the forward's own attributes, which say how and where it is sent. Nothing else the source stores is
+/// requested: its timer belongs to its chat and would become a media timer in a cloud chat or override
+/// a secret chat's own, and its paid stars, send-as peer and schedule are the source chat's.
+/// `hidesCaption` drops the formatting of a caption the forward hides.
 func forwardCopyRequestedAttributes(sourceAttributes: [MessageAttribute], forwardAttributes: [MessageAttribute], hidesCaption: Bool) -> [MessageAttribute] {
     let contentAttributes = sourceAttributes.filter { attribute in
         switch attribute {
@@ -443,7 +457,31 @@ func forwardCopyRequestedAttributes(sourceAttributes: [MessageAttribute], forwar
             return false
         }
     }
-    return contentAttributes + forwardAttributes
+    return contentAttributes + forwardedDerivedData(sourceAttributes) + forwardAttributes
+}
+
+extension DerivedDataMessageAttribute {
+    /// The entries a message sent (a forward, a resend, the send itself) keeps: a dual round video's layout, without
+    /// which it is not drawn as recorded. Everything else derived (a transcript, a summary) is the message's own, and
+    /// before dual round videos an outgoing message stored none of it.
+    static let forwardedKeys: Set<String> = ["dualRoundVideo"]
+
+    /// The attribute with only those entries; nil when it has none.
+    var narrowedToSentEntries: DerivedDataMessageAttribute? {
+        let data = self.data.filter { DerivedDataMessageAttribute.forwardedKeys.contains($0.key) }
+        return data.isEmpty ? nil : DerivedDataMessageAttribute(data: data)
+    }
+}
+
+/// What a forward stores of the source's derived data: an attribute with the entries forwards keep, when it has any.
+private func forwardedDerivedData(_ sourceAttributes: [MessageAttribute]) -> [MessageAttribute] {
+    for attribute in sourceAttributes {
+        guard let attribute = attribute as? DerivedDataMessageAttribute else {
+            continue
+        }
+        return attribute.narrowedToSentEntries.map { [$0] } ?? []
+    }
+    return []
 }
 
 /// The attributes a forwarded message stores from the forward's request and from its source: one of
@@ -453,7 +491,7 @@ func forwardCopyRequestedAttributes(sourceAttributes: [MessageAttribute], forwar
 func forwardedMessageAttributes(requestedAttributes: [MessageAttribute], sourceAttributes: [MessageAttribute], forwardedMessageIds: Set<MessageId>?) -> [MessageAttribute] {
     let requested = filterMessageAttributesForForwardedMessage(requestedAttributes)
     let requestedKinds = Set(requested.map { ObjectIdentifier(type(of: $0)) })
-    let source = filterMessageAttributesForForwardedMessage(sourceAttributes, forwardedMessageIds: forwardedMessageIds).filter { attribute in
+    let source = (filterMessageAttributesForForwardedMessage(sourceAttributes, forwardedMessageIds: forwardedMessageIds) + forwardedDerivedData(sourceAttributes)).filter { attribute in
         return !requestedKinds.contains(ObjectIdentifier(type(of: attribute)))
     }
     return requested + source

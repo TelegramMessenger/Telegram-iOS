@@ -35,31 +35,7 @@ extension ChatControllerImpl {
         
         let source: ContextContentSource = .extracted(ChatMessageLinkContextExtractedContentSource(chatNode: self.chatDisplayNode, contentNode: contentNode))
         
-        var items: [ContextMenuItem] = []
-
-        items.append(
-            .action(ContextMenuActionItem(text: self.presentationData.strings.Chat_Context_Hashtag_Search, icon: { theme in return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Search"), color: theme.contextMenu.primaryColor) }, action: { [weak self] _, f in
-                guard let self else {
-                    return
-                }
-                f(.default)
-                self.controllerInteraction?.openHashtag(nil, hashtag)
-            }))
-        )
-        
-        items.append(
-            .action(ContextMenuActionItem(text: self.presentationData.strings.Chat_Context_Hashtag_Copy, icon: { theme in return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Copy"), color: theme.contextMenu.primaryColor) }, action: { [weak self]  _, f in
-                f(.default)
-
-                guard let self else {
-                    return
-                }
-                
-                UIPasteboard.general.string = hashtag
-
-                self.present(UndoOverlayController(presentationData: self.presentationData, content: .copy(text: presentationData.strings.Conversation_HashtagCopied), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .current)
-            }))
-        )
+        let items = chatHashtagContextMenuItems(host: self.entityContextMenuHost(), hashtag: hashtag)
          
         self.canReadHistory.set(false)
         

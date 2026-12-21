@@ -17,6 +17,7 @@ import MultilineTextWithEntitiesComponent
 import PhoneNumberFormat
 import UndoUI
 import WalletContext
+import PasscodeCore
 
 private final class GiftMovePathAlertComponent: Component {
     typealias EnvironmentType = AlertComponentEnvironment
@@ -212,7 +213,7 @@ private final class GiftMovePeerAlertComponent: Component {
                 subtitleSize = self.subtitle.update(
                     transition: transition,
                     component: AnyComponent(MultilineTextComponent(
-                        text: .plain(NSAttributedString(string: subtitle, font: Font.regular(15.0), textColor: theme.actionSheet.secondaryTextColor)),
+                        text: .plain(NSAttributedString(string: subtitle, font: Font.regular(15.0), textColor: theme.overallDarkAppearance ? theme.list.itemPrimaryTextColor.withMultipliedAlpha(0.5) : theme.actionSheet.secondaryTextColor)),
                         maximumNumberOfLines: 1
                     )),
                     environment: {},
@@ -542,7 +543,9 @@ public func requestGiftMoveToWallet(
     })
 }
 
-public func depositStarGiftFromWallet(context: AccountContext, gift: StarGift.UniqueGift, peerId: EnginePeer.Id, submitted: (() -> Void)? = nil) -> Signal<Never, TransferStarGiftError> {
+/// `placeholderId`: a row from `WalletContext.showCollectibleDepositPlaceholder` that the transfer takes the place of.
+/// `session`: a flow session (`beginWalletFlow`) that signs the transfer without asking again.
+public func depositStarGiftFromWallet(context: AccountContext, gift: StarGift.UniqueGift, peerId: EnginePeer.Id, placeholderId: String? = nil, session: PasscodeSession? = nil, submitted: (() -> Void)? = nil) -> Signal<Never, TransferStarGiftError> {
     nonisolated(unsafe) let submitted = submitted
     guard let walletContext = context.walletContext else {
         return .fail(.generic)
@@ -560,10 +563,10 @@ public func depositStarGiftFromWallet(context: AccountContext, gift: StarGift.Un
         )
         // The alert's network fee estimate may still be running when Move is tapped.
         return walletContext.whenIdle {
-            return walletContext.prepareCollectibleDeposit(collectible: collectible, address: payload.nftAddress, payload: payload.payload, amount: payload.amount)
+            return walletContext.prepareCollectibleDeposit(collectible: collectible, address: payload.nftAddress, payload: payload.payload, amount: payload.amount, id: placeholderId, session: session)
         }
         |> mapToSignal { prepared in
-            return walletContext.submitTransfer(prepared, stageUpdated: { stage in
+            return walletContext.submitTransfer(prepared, session: session, stageUpdated: { stage in
                 if stage == .submitted {
                     submitted?()
                 }
@@ -577,7 +580,7 @@ public func depositStarGiftFromWallet(context: AccountContext, gift: StarGift.Un
 }
 
 /// "Move to Gifts" for a gift held in the built-in wallet: confirms with the network fee, then deposits the gift to the
-/// user's own profile. `completion` runs once the transfer is submitted.
+/// user's own profile. `completion` runs as soon as Move is tapped, before the transfer is signed.
 public func presentGiftMoveFromWalletToProfile(context: AccountContext, slug: String, controller: ViewController, completion: @escaping () -> Void) {
     let _ = (combineLatest(
         context.engine.payments.getUniqueStarGift(slug: slug)
@@ -593,22 +596,39 @@ public func presentGiftMoveFromWalletToProfile(context: AccountContext, slug: St
         guard let controller, let gift, let peer else {
             return
         }
-        let alertController = giftMoveToProfileAlertController(context: context, peer: peer, networkFee: giftDepositNetworkFee(context: context, gift: gift), commitWithProgress: { [weak controller] done in
+        // Move closes the alert and the gift's page at once and the wallet shows the move as a pending transaction
+        // right away: the deposit (the server's payload, the preview, signing) takes seconds, and the signed transfer
+        // takes the placeholder row's place. A failure removes the row and is reported on whatever screen is on top.
+        let alertController = giftMoveToProfileAlertController(context: context, peer: peer, networkFee: giftDepositNetworkFee(context: context, gift: gift), commit: { [weak controller] in
             let navigationController = controller?.navigationController as? NavigationController
-            var didFinish = false
-            let _ = (depositStarGiftFromWallet(context: context, gift: gift, peerId: context.account.peerId, submitted: {
-                guard !didFinish else {
-                    return
+            let walletContext = context.walletContext
+            var collectible = walletContext?.stateValue.collectibles.items.first(where: { $0.giftSlug == gift.slug })
+            if collectible == nil, let giftAddress = gift.giftAddress {
+                collectible = WalletContext.Collectible(address: giftAddress, name: "\(gift.title) #\(gift.number)", kind: .gift, giftSlug: gift.slug)
+            }
+            let placeholder: Signal<String?, NoError>
+            if let walletContext, let collectible {
+                placeholder = walletContext.showCollectibleDepositPlaceholder(collectible: collectible)
+                |> map(Optional.init)
+                |> `catch` { _ -> Signal<String?, NoError> in
+                    return .single(nil)
                 }
-                didFinish = true
-                completion()
-                done()
-            })
+            } else {
+                placeholder = .single(nil)
+            }
+            completion()
+            let _ = (placeholder
+            |> castError(TransferStarGiftError.self)
+            |> mapToSignal { placeholderId -> Signal<Never, TransferStarGiftError> in
+                return depositStarGiftFromWallet(context: context, gift: gift, peerId: context.account.peerId, placeholderId: placeholderId)
+                |> `catch` { error -> Signal<Never, TransferStarGiftError> in
+                    if let placeholderId, let walletContext {
+                        let _ = walletContext.discardCollectibleDepositPlaceholder(id: placeholderId).start()
+                    }
+                    return .fail(error)
+                }
+            }
             |> deliverOnMainQueue).start(error: { [weak navigationController] _ in
-                if !didFinish {
-                    didFinish = true
-                    done()
-                }
                 guard let lastController = navigationController?.viewControllers.last as? ViewController else {
                     return
                 }
@@ -654,7 +674,7 @@ public func presentGiftMovedToast(context: AccountContext, navigationController:
                 return true
             }
             if toWallet {
-                navigationController.pushViewController(context.sharedContext.makeWalletScreen(context: context, opensCollectibles: true), animated: true)
+                navigationController.pushViewController(context.sharedContext.makeWalletScreen(context: context, subject: .collectibles), animated: true)
             } else {
                 let _ = (context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: context.account.peerId))
                 |> deliverOnMainQueue).start(next: { [weak navigationController] peer in

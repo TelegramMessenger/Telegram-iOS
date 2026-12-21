@@ -390,6 +390,9 @@ final class ChatTextInputPanelDictation {
         return self.current != nil || self.sendWave != nil
     }
     var lastCornerRadius: CGFloat = 0.0
+    /// The height of the field's one row (its text line with the buttons beside it): the field is taller by its
+    /// accessory panel (a reply, an edit, a link preview) above that row.
+    var lastRowHeight: CGFloat?
     /// While a text is being typed in: the text field's height it had before, which it keeps until the text needs
     /// more.
     var textFieldHeightFloor: CGFloat?
@@ -778,6 +781,7 @@ final class ChatTextInputPanelDictation {
 
         // Debug builds: a launch-environment clip and candidate list can stand in for the microphone and the languages.
         let session = ChatInputDictationSession(audio: ChatInputDictationDebugOverrides.audio(recordingTap.tap), languages: ChatInputDictationDebugOverrides.languages(languages))
+        session.fileEncoder = panel.context.map { ChatInputDictationModels.fileEncoder(context: $0) } ?? .own(reason: "no account")
         session.languageConfirmed = { [weak panel] language in
             panel?.recordDictationLanguage(language)
         }
@@ -1302,6 +1306,7 @@ final class ChatTextInputPanelDictation {
         let previousFieldFrame = self.lastFieldFrame
         self.lastFieldFrame = fieldFrame
         self.lastCornerRadius = cornerRadius
+        self.lastRowHeight = accessoryFrame.height
         self.lastMicFrame = micFrame
 
         let theme = interfaceState.theme

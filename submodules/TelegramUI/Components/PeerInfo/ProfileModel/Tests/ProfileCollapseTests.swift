@@ -4,7 +4,7 @@ import XCTest
 
 /// The scroll-collapse (F §3.7, ProfileScroll.swift) on the prototype's 402 × 874 frame, row centre 86.
 final class ProfileCollapseTests: XCTestCase {
-    /// K2's island (`_exclusionArea` on the iPhone 18 Pro simulator; the prototype logs the same).
+    /// Simulator B's island (`_exclusionArea` on the iPhone 18 Pro simulator; the prototype logs the same).
     static let island = CGRect(x: 153.7, y: 14.0, width: 94.7, height: 36.7)
 
     private func header(lines: Int = 1, hasLevel: Bool = true, balance: Bool = false, buttons: Int = 4, bandMinX: CGFloat = 0.0, bandWidth: CGFloat = 402.0) -> ProfileHeaderLayout {
@@ -187,10 +187,33 @@ final class ProfileCollapseTests: XCTestCase {
         XCTAssertEqual(c.avatarFrame.width, 2.0 * c.avatarRadius, accuracy: 0.0001)
     }
 
+    // The soft edge comes in as the first content under the titles reaches the edge's own clear bottom (58 below the row
+    // centre, 144), so it is in before the content reaches the collapsed header's bottom (112): the buttons' top (278)
+    // gets there at 134, and the edge is whole at 154 (the user, 2026-12-01: "It should start even sooner").
     func test_collapse_pocket_fadesOverTwentyPoints() {
-        XCTAssertEqual(profileCollapse(input(scroll: 166.0)).pocketAlpha, 0.0)
-        XCTAssertEqual(profileCollapse(input(scroll: 176.0)).pocketAlpha, 0.5, accuracy: 0.0001)
-        XCTAssertEqual(profileCollapse(input(scroll: 186.0)).pocketAlpha, 1.0)
+        XCTAssertEqual(profileCollapse(input(scroll: 134.0)).pocketAlpha, 0.0)
+        XCTAssertEqual(profileCollapse(input(scroll: 144.0)).pocketAlpha, 0.5, accuracy: 0.0001)
+        XCTAssertEqual(profileCollapse(input(scroll: 154.0)).pocketAlpha, 1.0)
+    }
+
+    // With the music island and Balance pill's row (its top 278, 40 above the buttons' 318) the row is the first content:
+    // the same window, not the buttons' 174 (the user, 2026-12-01: the row passed under the title with no edge). The
+    // collapsed scroll, where the buttons reach the header, stays 206.
+    func test_collapse_pocket_startsAtThePillRow() {
+        XCTAssertEqual(profileCollapse(input(scroll: 0.0, balance: true)).collapsedScroll, 206.0, accuracy: 0.001)
+        XCTAssertEqual(profileCollapse(input(scroll: 134.0, balance: true)).pocketAlpha, 0.0)
+        XCTAssertEqual(profileCollapse(input(scroll: 144.0, balance: true)).pocketAlpha, 0.5, accuracy: 0.0001)
+        XCTAssertEqual(profileCollapse(input(scroll: 154.0, balance: true)).pocketAlpha, 1.0)
+    }
+
+    func test_collapse_pocket_isWholeBeforeTheContentReachesTheHeader() {
+        for balance in [false, true] {
+            let c = profileCollapse(input(scroll: 0.0, balance: balance))
+            let firstContentTopAtRest: CGFloat = 278.0
+            let reachesHeader = firstContentTopAtRest - (86.0 + ProfileCollapseMetrics.headerBottomOffset)
+            XCTAssertEqual(profileCollapse(input(scroll: reachesHeader, balance: balance)).pocketAlpha, 1.0)
+            XCTAssertEqual(c.pocketAlpha, 0.0)
+        }
     }
 
     func test_collapse_levelTapLimit() {
@@ -261,7 +284,7 @@ final class ProfileCollapseTests: XCTestCase {
     }
 
     func test_suctionArea_coversTheWholePath_fixedAndPixelAligned() {
-        // K2's island and the rest avatar: the union outset by the widest bridge (24 + 2), on whole pixels at 3×.
+        // Simulator B's island and the rest avatar: the union outset by the widest bridge (24 + 2), on whole pixels at 3×.
         let island = CGRect(x: 461.0 / 3.0, y: 14.0, width: 284.0 / 3.0, height: 110.0 / 3.0)
         let area = profileSuctionArea(island: island, restAvatarFrame: CGRect(x: 141.0, y: 76.0, width: 120.0, height: 120.0), screenScale: 3.0)
         XCTAssertEqual(area, CGRect(x: 115.0, y: -12.0, width: 172.0, height: 234.0))
@@ -316,7 +339,7 @@ final class ProfileCollapseTests: XCTestCase {
     }
 
     func test_collapse_dockedTitleShiftsIntoTheRoomBetweenTheKeys() {
-        // Settings on K2: QR on the left (the room from 68), Search and a 55 pt Edit on the right (to 267). The 162 pt
+        // Settings on Simulator B: QR on the left (the room from 68), Search and a 55 pt Edit on the right (to 267). The 162 pt
         // status line cannot centre on 201, so the docked title slides left to 186; the rest pose is untouched.
         let insets = ProfileTitleRoomInsets(left: 68.0, right: 135.0)
         let docked = profileCollapse(input(scroll: 166.0, titleNameWidth: 50.0, statusWidth: 250.0, titleStatusWidth: 162.0, titleRoomWidth: 199.0, titleRoomInsets: insets))
@@ -342,6 +365,21 @@ final class ProfileCollapseTests: XCTestCase {
         let docked = profileCollapse(input(scroll: 166.0, titleNameWidth: 50.0, statusWidth: 386.0, titleStatusWidth: 250.0, titleRoomWidth: 199.0, titleRoomInsets: insets))
         XCTAssertEqual(docked.statusCenter.x, 167.5, accuracy: 0.001)
         XCTAssertEqual(docked.statusScale, 199.0 / 386.0, accuracy: 0.0001)
+    }
+
+    func test_collapse_dockedTitle_placedInTheShownKeysRoom_sizedByTheNarrowest() {
+        // A channel's bar: back, then Post Story and Edit (the room 68…267, 199 wide); once its tabs pin, back alone
+        // (68…378). The docked title is placed in the room the keys shown leave: slid to 186 beside Post Story and Edit,
+        // centred on the band once they go. Its size keeps to the narrowest room, so a status wider than that shrinks the
+        // same whichever keys show (the user, 2026-12-04).
+        let shown = ProfileTitleRoomInsets(left: 68.0, right: 24.0)
+        let docked = profileCollapse(input(scroll: 166.0, titleNameWidth: 50.0, statusWidth: 250.0, titleStatusWidth: 162.0, titleRoomWidth: 199.0, titleRoomInsets: shown))
+        XCTAssertEqual(docked.titleShift, 0.0)
+        XCTAssertEqual(docked.statusCenter.x, 201.0, accuracy: 0.001)
+        XCTAssertEqual(docked.statusScale, 162.0 / 250.0, accuracy: 0.0001)
+        let wide = profileCollapse(input(scroll: 166.0, titleNameWidth: 50.0, statusWidth: 386.0, titleStatusWidth: 250.0, titleRoomWidth: 199.0, titleRoomInsets: shown))
+        XCTAssertEqual(wide.statusScale, 199.0 / 386.0, accuracy: 0.0001)
+        XCTAssertEqual(wide.statusCenter.x, 201.0, accuracy: 0.001)
     }
 
     func test_barTextKeyWidth_isTheTextAndItsInsets_atLeastAnIconKey() {
@@ -393,5 +431,30 @@ final class ProfileCollapseTests: XCTestCase {
 
     func test_paneStatus_searching_hidesBoth() {
         XCTAssertEqual(profilePaneStatusFade(statusText: "online", paneStatusText: "3 photos", pinnedFraction: 1.0, isSearching: true), ProfilePaneStatusFade(statusAlpha: 0.0, paneStatusAlpha: 0.0, paneStatusOffset: 0.0))
+    }
+
+    /// The soft edge over pinned tabs (as today's screen's): on Simulator B's bar (navigation height 114, row centre 86) the rest
+    /// band clears at 144 and the pinned one at 114 + 68 = 182, today's pinned edge, 2 pt past the 66 pt strip.
+    func test_pocketPinnedExtension_clearsWhereTodaysPinnedEdgeDoes() {
+        let pinnedExtension = profilePocketPinnedExtension(rowCenterY: 86.0, navigationHeight: 114.0, hasPinnableTabs: true)
+        XCTAssertEqual(pinnedExtension, 38.0, accuracy: 0.0001)
+        XCTAssertEqual(86.0 + ProfileCollapseMetrics.pocketBottomOffset + pinnedExtension, 114.0 + 68.0, accuracy: 0.0001)
+    }
+
+    func test_pocketPinnedExtension_noneWithoutTabsOrUnderATabsOwnBarContent() {
+        XCTAssertEqual(profilePocketPinnedExtension(rowCenterY: 86.0, navigationHeight: 114.0, hasPinnableTabs: false), 0.0)
+        // A bar so tall that the rest band already clears below the strip never shrinks it.
+        XCTAssertEqual(profilePocketPinnedExtension(rowCenterY: 200.0, navigationHeight: 114.0, hasPinnableTabs: true), 0.0)
+    }
+
+    /// The band rides above the screen by the whole extension until the tabs start to pin, so its clear bottom is the
+    /// rest band's; it comes down with the pinned fraction and sits at the screen's top once pinned.
+    func test_pocketLift_followsThePinnedFraction() {
+        XCTAssertEqual(profilePocketLift(pinnedFraction: 0.0, pinnedExtension: 38.0), 38.0)
+        XCTAssertEqual(profilePocketLift(pinnedFraction: 0.5, pinnedExtension: 38.0), 19.0, accuracy: 0.0001)
+        XCTAssertEqual(profilePocketLift(pinnedFraction: 1.0, pinnedExtension: 38.0), 0.0)
+        XCTAssertEqual(profilePocketLift(pinnedFraction: -0.2, pinnedExtension: 38.0), 38.0)
+        XCTAssertEqual(profilePocketLift(pinnedFraction: 1.3, pinnedExtension: 38.0), 0.0)
+        XCTAssertEqual(profilePocketLift(pinnedFraction: 0.4, pinnedExtension: 0.0), 0.0)
     }
 }

@@ -1211,7 +1211,7 @@ def commitResetW (w : World) (i : Nat) (x : Token × Nat × List ResetTop) (S : 
 /-- The reset's write: the head runs the reset on its poll's entry, which covers every entry above the reply pts the
 write installs. -/
 theorem linv_commitReset {w : World} (L : LInv w) {i : Nat} {x : Token × Nat × List ResetTop}
-    (hx : w.accountResetAnswers[i]? = some x) {S : Store} (hS : S.state = (w.store.resetTo x.2.2 x.2.1).state)
+    (hx : w.accountResetAnswers[i]? = some x) {S : Store} (hS : S.state = (w.store.accountResetWrite x.2.2 x.2.1).state)
     (hst : w.store.state.isSome = true)
     (cw : ChannelWorld) (inv' : Inv (commitResetW w i x S cw)) : LInv (commitResetW w i x S cw) := by
   have hmem : x ∈ w.accountResetAnswers := List.mem_of_getElem? hx
@@ -1231,14 +1231,18 @@ theorem linv_commitReset {w : World} (L : LInv w) {i : Nat} {x : Token × Nat ×
     · exact .inl ⟨P0, by rw [hrun, hP0, ← hρ.1]⟩
     · exact .inr ⟨b, st, f, by rw [hrun, hP0, ← hρ.1]⟩
   have hP : 1 ≤ x.2.1 := L.replyPos _ (.inr (.inr (.inr (.inr ⟨x.1, x.2.2, by simpa using hmem⟩))))
-  have hpts : S.pts = x.2.1 := by
-    have := resetTo_pts hst x.2.2 x.2.1
-    unfold Store.pts at this ⊢; rw [hS]; exact this
+  have hwrite := accountResetWrite_state hst x.2.2 x.2.1
+  have hpos : 1 ≤ S.pts := by
+    have hSpts : S.pts = (w.store.accountResetWrite x.2.2 x.2.1).pts := by unfold Store.pts; rw [hS]
+    rw [hSpts, hwrite.2]
+    split
+    · exact L.ptsPos hst
+    · exact hP
   have notCommit : ∀ t, (t, Cls.commit) ∉ w.items := by
     intro t h
     have := (item_cls lc hrun h).2
     rw [← hρ.2] at this; cases this
-  refine ⟨inv', fun _ => by show 1 ≤ S.pts; omega, ?_, ?_, ?_, ?_, ?_, L.dropLe, ?_⟩
+  refine ⟨inv', fun _ => by show 1 ≤ S.pts; exact hpos, ?_, ?_, ?_, ?_, ?_, L.dropLe, ?_⟩
   · intro c' h
     have h' : w.core = some c' := h
     rw [hcore] at h'; cases h'
@@ -1247,9 +1251,9 @@ theorem linv_commitReset {w : World} (L : LInv w) {i : Nat} {x : Token × Nat ×
       fun h => ?_⟩
     rotate_right
     · exfalso
-      obtain ⟨s0, hs0⟩ := Option.isSome_iff_exists.mp hst
       have h' : S.state = none := h
-      rw [hS] at h'; simp [Store.resetTo, hs0] at h'
+      have := hwrite.1
+      rw [hS] at h'; rw [h'] at this; cases this
     · intro p _ hn
       rcases hhead with ⟨P0, h0⟩ | ⟨b, st, f, h0⟩
       · exact absurd h0 (hn x.1 P0).2.1

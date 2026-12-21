@@ -95,6 +95,7 @@ private final class WalletStakingAmountScreenComponent: Component {
         private var isAll = false
         /// The field keeps what is typed in it while it has the focus: an amount set from outside is written explicitly.
         private var needsFieldAmount = false
+        private var latestState: (state: WalletContext.State, info: WalletStakingInfo?)?
         private var balance: Int64?
         private var info: WalletStakingInfo?
         private var fiatCurrency: WalletContext.FiatCurrency = .usd
@@ -339,11 +340,34 @@ private final class WalletStakingAmountScreenComponent: Component {
             }
         }
 
+        private func applyLatestState() {
+            guard let (state, info) = self.latestState else {
+                return
+            }
+            self.balance = state.balance.currentValue
+            self.info = info
+            self.fiatCurrency = state.fiat.selectedCurrency
+            if let rate = state.fiat.selectedRate, rate.unitsPerGram.isFinite, rate.unitsPerGram > 0.0 {
+                self.rate = rate.unitsPerGram
+            } else {
+                self.rate = nil
+                self.inputMode = .gram
+            }
+            if self.isAll, let component = self.component, let maximum = self.maximumAmount(mode: component.mode), maximum > 0, self.amount != maximum {
+                self.amount = maximum
+                self.needsFieldAmount = true
+            }
+        }
+
+        /// The form keeps the balance it was submitted with: the operation's own effect on it arrives before the form closes.
         private func setInProgress(_ value: Bool) {
             guard self.isInProgress != value else {
                 return
             }
             self.isInProgress = value
+            if !value {
+                self.applyLatestState()
+            }
             self.requestUpdate(transition: .easeInOut(duration: 0.2))
         }
 
@@ -462,19 +486,11 @@ private final class WalletStakingAmountScreenComponent: Component {
                     guard let self else {
                         return
                     }
-                    self.balance = state.balance.currentValue
-                    self.info = info
-                    self.fiatCurrency = state.fiat.selectedCurrency
-                    if let rate = state.fiat.selectedRate, rate.unitsPerGram.isFinite, rate.unitsPerGram > 0.0 {
-                        self.rate = rate.unitsPerGram
-                    } else {
-                        self.rate = nil
-                        self.inputMode = .gram
+                    self.latestState = (state, info)
+                    guard !self.isInProgress else {
+                        return
                     }
-                    if self.isAll, !self.isInProgress, let component = self.component, let maximum = self.maximumAmount(mode: component.mode), maximum > 0, self.amount != maximum {
-                        self.amount = maximum
-                        self.needsFieldAmount = true
-                    }
+                    self.applyLatestState()
                     self.requestUpdate(transition: .easeInOut(duration: 0.2))
                 }))
                 if case .unstake = component.mode {
@@ -592,18 +608,15 @@ private final class WalletStakingAmountScreenComponent: Component {
 
             // Banner
             let showBanner = !isLandscape
-            let bannerHeight: CGFloat = 66.0
-            let bannerFrame = CGRect(x: sideInset, y: headerOriginY + headerHeight + 14.0, width: contentWidth, height: bannerHeight)
-            transition.setFrame(view: self.bannerBackgroundView, frame: bannerFrame)
+            let bannerMinHeight: CGFloat = 66.0
             transition.setAlpha(view: self.bannerBackgroundView, alpha: showBanner ? 1.0 : 0.0)
             self.bannerBackgroundView.isUserInteractionEnabled = showBanner
-            self.bannerBackgroundView.layer.cornerRadius = bannerHeight * 0.5
+            self.bannerBackgroundView.layer.cornerRadius = bannerMinHeight * 0.5
             self.bannerBackgroundView.backgroundColor = theme.list.itemPrimaryTextColor.withMultipliedAlpha(0.045)
             if self.bannerIcon != component.mode {
                 self.bannerIcon = component.mode
                 self.bannerIconView.image = generateWalletStakingIcon(component.mode == .stake ? .earnings : .clock, size: CGSize(width: 35.0, height: 35.0))
             }
-            self.bannerIconView.frame = CGRect(x: 16.0, y: (bannerHeight - 35.0) * 0.5, width: 35.0, height: 35.0)
 
             let bannerContent = self.bannerContent(mode: component.mode, strings: strings, dateTimeFormat: dateTimeFormat)
             // Entering the first digit turns one text into another: they crossfade.
@@ -618,7 +631,6 @@ private final class WalletStakingAmountScreenComponent: Component {
                 crossfade.animateAlpha(view: self.bannerTextContainer, from: 0.0, to: 1.0)
             }
             self.bannerHasAmount = bannerHasAmount
-            self.bannerTextContainer.frame = CGRect(origin: .zero, size: bannerFrame.size)
 
             let bannerTextX: CGFloat = 63.0
             let helpSide: CGFloat = 44.0
@@ -640,11 +652,18 @@ private final class WalletStakingAmountScreenComponent: Component {
             }
             let lineTextOffset: CGFloat = bannerContent.numbered ? 20.0 : 0.0
             var lineSizes: [CGSize] = []
-            // One size for all lines: the largest at which the longest fits.
+            // One size for all lines: the largest at which the longest fits. A line that still does not fit at the
+            // smallest size (a long translation) wraps, and the banner grows to hold it.
             let lineWidth = max(1.0, bannerTextWidth - lineTextOffset)
+            func linesFit(_ fontSize: CGFloat) -> Bool {
+                return !bannerContent.lines.contains(where: { ceil(($0 as NSString).size(withAttributes: [.font: Font.regular(fontSize)]).width) > lineWidth })
+            }
             var lineFontSize: CGFloat = 15.0
-            while lineFontSize > 12.0, bannerContent.lines.contains(where: { ceil(($0 as NSString).size(withAttributes: [.font: Font.regular(lineFontSize)]).width) > lineWidth }) {
+            while lineFontSize > 12.0, !linesFit(lineFontSize) {
                 lineFontSize -= 0.5
+            }
+            if !linesFit(lineFontSize) {
+                lineFontSize = 15.0
             }
             for index in 0 ..< self.bannerLines.count {
                 guard index < bannerContent.lines.count else {
@@ -654,13 +673,18 @@ private final class WalletStakingAmountScreenComponent: Component {
                     transition: .immediate,
                     component: AnyComponent(MultilineTextComponent(
                         text: .plain(NSAttributedString(string: bannerContent.lines[index], font: Font.regular(lineFontSize), textColor: theme.list.itemSecondaryTextColor)),
-                        maximumNumberOfLines: 1
+                        maximumNumberOfLines: 3
                     )),
                     environment: {},
                     containerSize: CGSize(width: lineWidth, height: 100.0)
                 ))
             }
             let bannerContentHeight = bannerTitleSize.height + lineSizes.reduce(0.0, { $0 + $1.height })
+            let bannerHeight = max(bannerMinHeight, ceil(bannerContentHeight) + 20.0)
+            let bannerFrame = CGRect(x: sideInset, y: headerOriginY + headerHeight + 14.0, width: contentWidth, height: bannerHeight)
+            transition.setFrame(view: self.bannerBackgroundView, frame: bannerFrame)
+            self.bannerIconView.frame = CGRect(x: 16.0, y: floorToScreenPixels((bannerHeight - 35.0) * 0.5), width: 35.0, height: 35.0)
+            self.bannerTextContainer.frame = CGRect(origin: .zero, size: bannerFrame.size)
             var bannerY = floorToScreenPixels((bannerHeight - bannerContentHeight) * 0.5)
             if let bannerTitleView = self.bannerTitle.view {
                 if bannerTitleView.superview == nil {

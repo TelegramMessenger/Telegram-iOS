@@ -588,7 +588,8 @@ open class ItemListController: ViewController, KeyShortcutResponder, Presentable
                         strongSelf.statusBar.updateStatusBarStyle(strongSelf.presentationData.theme.rootController.statusBarStyle.style, animated: true)
                         
                         strongSelf.segmentedTitleView?.theme = controllerState.presentationData.theme
-                        
+                        strongSelf.tabsNavigationContentNode?.theme = controllerState.presentationData.theme
+
                         if let titleView = strongSelf.navigationItem.titleView as? ItemListTextWithSubtitleTitleView {
                             titleView.updateTheme(theme: controllerState.presentationData.theme)
                         }

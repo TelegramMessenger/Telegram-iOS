@@ -1,6 +1,7 @@
 import Model.Store
 import SyncCore.Account.Step
 import SyncCore.Channels.Step
+import SyncCore.One.Boundary
 
 /-!
 The world (design section 7): the model server, the network (pushes and requests in flight, answers on their way),
@@ -152,6 +153,10 @@ structure World where
   /-- The server's account pts at the latest drop of a push (0 after a kill; a ghost): every entry a drop can have lost
   is at or below it. -/
   dropMark : Nat := 0
+  /-- Positions of channels a page answered and that are not observed yet (phase C3, O1: the one step's `One.observe`
+  as an M3 move): the server's pts and the store's state when the page was written. A kill drops them with the
+  process. -/
+  pages : List (SyncCore.One.Position Unit) := []
   deriving Repr, Inhabited
 
 /-- The server made from the shape, a store holding its state and no message (its snapshot), the core not launched. -/
@@ -370,7 +375,7 @@ def World.killed (w : World) : World :=
   { w with core := none, effects := [], requests := [], inbox := [], timers := [], pushes := [], owedResets := 0,
            accountResets := [], accountResetAnswers := [], firstLaunches := [], batchPages := [],
            firstLaunchAnswers := [],
-           chan := { left := w.chan.left }, dropToken := 0, dropMark := 0 }
+           chan := { left := w.chan.left }, dropToken := 0, dropMark := 0, pages := [] }
 
 /-- The app's core's next token, 0 without a core: what a drop records as `dropToken`. -/
 def World.coreToken (w : World) : Nat := (w.core.map (·.nextToken)).getD 0
@@ -400,10 +405,27 @@ yet or sent after it, as the host covers any poll still pending in the engine at
 def World.coveredResetReady (w : World) : Bool :=
   (w.pollUnanswered || w.pollAfterDrop) && 0 < w.owedResets
 
-/-- The reset's write of the channels its answer names: a listed one's state, top and hole (`resetChannel`), one the
-page leaves out under its hole, its state kept (`resetUnlisted`). -/
-def ChannelStore.resetDialogs (cs : ChannelStore) (dialogs : List (Nat × Nat × ResetTop)) : ChannelStore :=
-  dialogs.foldl (fun cs d => if d.2.2.listed then cs.resetChannel d.1 d.2.1 d.2.2.top d.2.2.message
+/-- The ids an entry creates, edits or deletes. -/
+def LogEntry.ids (e : LogEntry) : List Nat :=
+  match e.event with
+  | .newMessage m | .edit m => [m.id]
+  | .delete _ ids => ids.toList
+
+def LogEntry.touches (e : LogEntry) (id : Nat) : Bool := e.ids.contains id
+
+def Server.channelLog (server : Server) (c : Nat) : List LogEntry := ((server.channel? c).map (·.log)).getD []
+
+/-- Whether a log entry of channel `c` with pts in `(lo, hi]` touches `id`: a write the store took after an answer at
+`lo`, up to its own pts `hi` (the host's records of recent deletions and edits, as this model knows them). -/
+def Server.touchedBetween (server : Server) (c lo hi id : Nat) : Bool :=
+  (server.channelLog c).any fun e => decide (lo < e.pts) && decide (e.pts ≤ hi) && e.touches id
+
+/-- The reset's write of the channels its answer names: a listed one's state, top and hole (`resetChannel`, a top the
+store took a newer write of since the answer read from the server's log), one the page leaves out under its hole, its
+state kept (`resetUnlisted`). -/
+def ChannelStore.resetDialogs (cs : ChannelStore) (server : Server) (dialogs : List (Nat × Nat × ResetTop)) :
+    ChannelStore :=
+  dialogs.foldl (fun cs d => if d.2.2.listed then cs.resetChannel d.1 d.2.1 d.2.2.top d.2.2.message (server.touchedBetween d.1)
     else cs.resetUnlisted d.1 d.2.2.top) cs
 
 /-- The app starts both machines; the channel machine resets the channels the store still owes. Its polls ask for
@@ -504,8 +526,15 @@ inductive Choice where
   /-- A push of a kind this world does not model is lost (a refresh push, launch sync time Part 4: the refresh world's
   `i`-th): as `chDropPush`, it owes a session reset; no push of this world's goes. -/
   | dropOther (i : Nat)
+  /-- A chat-list page answers channel `channel`: its position is recorded (phase C3, O1). -/
+  | recordPage (channel : Nat)
+  /-- The `i`-th recorded position is observed, as a page's commit observes it: the channel machine takes it as a pushed
+  too-long group (`One.observe`). -/
+  | observe (i : Nat)
   deriving DecidableEq, Repr, Inhabited
 
+/-- The kinds the world's random runs draw: every kind but the page's two (43, 44), which only the one world's runs
+take (phase C3, O1: M3's runs stay as they were). -/
 def Choice.kinds : Nat := 43
 
 def Choice.kind : Choice → Nat
@@ -552,6 +581,8 @@ def Choice.kind : Choice → Nat
   | .commitFirstLaunch _ => 40
   | .deliverCoveredReset => 41
   | .dropOther _ => 42
+  | .recordPage _ => 43
+  | .observe _ => 44
 
 /-- What a quiescent world still does: no mutation, no fault, the app launched. -/
 def Choice.quiescent : Choice → Bool
@@ -565,6 +596,17 @@ def Choice.quiescent : Choice → Bool
   -- or membership change.
   | .chDeliverPush _ | .chPerform _ | .chAnswer _ | .chDeliver _ | .chFire _ | .unwatch _ | .openChannel _ => true
   | .chDuplicatePush _ | .chDropPush _ | .chFail _ | .watch _ | .leave _ | .rejoin _ => false
+  -- A page is the environment's; its observation is priced by no measure of this world (the one world counts it).
+  | .recordPage _ | .observe _ => false
+
+/-- A page's position of channel `ch`: the server's pts now, the store's state now, reachable (the store has the peer). -/
+def World.positionOf (w : World) (ch : Nat) : SyncCore.One.Position Unit :=
+  { channel := ⟨ch⟩, stored := w.store.channels.state ch, reachable := true, pts := w.server.channelPts? ch,
+    source := () }
+
+/-- The channel machine's input for a page's position (`One.observe`'s). -/
+def observeInput (p : SyncCore.One.Position Unit) : Channels.Input Unit :=
+  .pushed (.tooLong p.channel p.stored p.reachable p.pts) p.source
 
 def World.next (w : World) : Choice → Option World
   | .mutate m => some (w.mutated m)
@@ -615,8 +657,8 @@ def World.next (w : World) : Choice → Option World
   | .commitAccountReset i => w.accountResetAnswers[i]?.map fun answer =>
     let dialogs := ((w.chan.resetDialogs.find? (·.1 == answer.1)).map (·.2)).getD []
     if w.store.state.isSome then
-      let channels := w.store.channels.resetDialogs dialogs
-      let store := { w.store.resetTo answer.2.2 answer.2.1 with channels }
+      let channels := w.store.channels.resetDialogs w.server dialogs
+      let store := { w.store.accountResetWrite answer.2.2 answer.2.1 with channels }
       -- The host tells the channel machine about every channel it wrote (decision 4's second writer).
       let reset := { w with store, accountResetAnswers := w.accountResetAnswers.eraseIdx i,
                             inbox := w.inbox ++ [.resetDone answer.1 store.state],
@@ -640,7 +682,7 @@ def World.next (w : World) : Choice → Option World
     let rest := { w with firstLaunchAnswers := w.firstLaunchAnswers.eraseIdx i,
                          chan := { w.chan with resetDialogs := w.chan.resetDialogs.filter (·.1 != answer.1) } }
     if w.store.state.isNone then
-      let channels := w.store.channels.resetDialogs dialogs
+      let channels := w.store.channels.resetDialogs w.server dialogs
       let store := { w.store.firstLaunchTo answer.2.2 answer.2.1 with channels }
       let written := { rest with store, inbox := w.inbox ++ [.resetDone answer.1 store.state] }
       -- The first state: the channel machine starts, then hears about every channel the write set.
@@ -715,6 +757,18 @@ def World.next (w : World) : Choice → Option World
     if w.chan.left.contains c then
       some ({ w with chan := { w.chan with left := w.chan.left.filter (· != c) } }.chFeed (.sighted ⟨c⟩))
     else none
+  | .recordPage c =>
+    if w.chan.core.isSome && w.server.shape.channels.contains c && !w.chan.left.contains c then
+      some { w with pages := w.pages ++ [w.positionOf c] }
+    else none
+  | .observe i =>
+    -- Every recorded position is reachable (`positionOf`); the move takes only such a one, so the channel machine's
+    -- invariants need no fact about the list.
+    if w.chan.core.isSome then
+      match w.pages[i]? with
+      | some p => if p.reachable then some ({ w with pages := w.pages.eraseIdx i }.chFeed (observeInput p)) else none
+      | none => none
+    else none
 
 inductive Step : World → World → Prop
   | next (c : Choice) : w.next c = some w' → Step w w'
@@ -751,14 +805,6 @@ inductive Reachable : World → Prop
 
 /-! ### Agreement and sync -/
 
-/-- The ids an entry creates, edits or deletes. -/
-def LogEntry.ids (e : LogEntry) : List Nat :=
-  match e.event with
-  | .newMessage m | .edit m => [m.id]
-  | .delete _ ids => ids.toList
-
-def LogEntry.touches (e : LogEntry) (id : Nat) : Bool := e.ids.contains id
-
 def LogEntry.creates (e : LogEntry) (id : Nat) : Bool :=
   match e.event with
   | .newMessage m => m.id == id
@@ -792,8 +838,6 @@ def Synced (w : World) : Prop :=
 /-- The server's message `id` of channel `c` as the store would hold it. -/
 def Server.channelRecord (server : Server) (c id : Nat) : Option StoredMessage :=
   (server.message? (.channel c) id).map StoredMessage.ofMessage
-
-def Server.channelLog (server : Server) (c : Nat) : List LogEntry := ((server.channel? c).map (·.log)).getD []
 
 /-- Agrees for channel `c` outside its holes, as `Agrees` for the account: (C1) an id no entry above the stored pts
 touches is stored as the server has it; (C2) a message created at or below the stored pts is stored. A channel the

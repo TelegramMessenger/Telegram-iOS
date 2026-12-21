@@ -280,6 +280,16 @@ final class ProfileHeaderView: UIView {
         return [self.statusBadgeView as UIView?].compactMap { $0 }
     }
 
+    /// The docked title's place moved by `dx` (`ProfileCollapse.titleShift`, a new room beside the bar's keys): what rides
+    /// it (the name and the status, their marks, the level and the pill) slides there from where it was, over `duration`.
+    /// Additive, so it adds to whatever the page's pass writes or plays meanwhile.
+    func animateTitleShift(by dx: CGFloat, duration: Double) {
+        let views: [UIView] = [self.nameContainer, self.statusContainer] + self.nameFollowers + self.levelViews + self.pillViews
+        for view in views {
+            view.layer.animate(from: NSValue(cgPoint: CGPoint(x: -dx, y: 0.0)), to: NSValue(cgPoint: CGPoint()), keyPath: "position", timingFunction: CAMediaTimingFunctionName.easeInEaseOut.rawValue, duration: duration, additive: true)
+        }
+    }
+
     override init(frame: CGRect) {
         super.init(frame: frame)
         self.addSubview(self.avatarContainer)
@@ -431,13 +441,17 @@ final class ProfileHeaderView: UIView {
         return ProfileNameLines.make(title: snapshot.title, maxWidth: maxWidth, badgeRoom: badgeRoom, measure: { ProfileHeaderView.measure($0, attributes: attributes) })
     }
 
-    func update(context: AccountContext, peer: EnginePeer?, snapshot: ProfileSnapshot, nameLines: ProfileNameLines, layout: ProfileHeaderLayout, bandMinX: CGFloat, bandWidth: CGFloat, titleMaxWidth: CGFloat, colors: Colors, pills: Pills, theme: PresentationTheme, strings: PresentationStrings, transition: ComponentTransition) {
+    func update(context: AccountContext, peer: EnginePeer?, snapshot: ProfileSnapshot, nameLines: ProfileNameLines, layout: ProfileHeaderLayout, bandMinX: CGFloat, bandWidth: CGFloat, titleMaxWidth: CGFloat, colors: Colors, pills: Pills, theme: PresentationTheme, strings: PresentationStrings, motionIsBaked: Bool, transition: ComponentTransition) {
         // The views the scroll moves are laid out at rest here, through bounds and centre with identity transforms; the
         // page's per-scroll pass (`applyCollapse`) runs right after. A layout animates them only while they stand at
         // rest, so an animation never runs from a scrolled, stretched or shifted pose to the rest one. Content (the
         // level's colours over the photo) takes the caller's transition.
+        // Nor while the page's motion is baked (`motionIsBaked`): the bake parks every model at the motion's end, where
+        // nothing shows yet, and an animation from that model, added over the bake's keyframes, played instead of them.
+        // As the photo opened on a coloured profile, whose look switch lays the page out animated, the name flew from
+        // its open place towards the rest and snapped back when a later layout removed that animation (2026-12-03).
         let contentTransition = transition
-        let transition = self.isAtRest ? transition : .immediate
+        let transition = self.isAtRest && !motionIsBaked ? transition : .immediate
         // An animated theme update (a coloured profile's look switch as its tabs pin) runs every colour as a property,
         // with no cross-fade and no snapshot (the user, 2026-11-14): the text's multiply colour (`ProfileTintText`), the
         // marks' tint (their custom emoji, the Premium star), the level's contents. The colours take the update's own
@@ -999,9 +1013,10 @@ final class ProfileHeaderView: UIView {
                 islandCornerRadius: self.restGeometry?.islandCornerRadius,
                 avatarCenter: CGPoint(x: suctionCenter.x - area.minX, y: suctionCenter.y - area.minY),
                 avatarRadius: suctionRadius,
-                // A forum's rounded square darkens as a square into the island, as today's `ForumAvatarMask`.
+                // A forum's rounded square darkens as a square into the island, as today's `ForumAvatarMask`, with a
+                // neck of its own that meets the square's outline (its table fitted for this corner, a quarter side).
                 avatarCornerRadius: suctionRadius * 2.0 * self.avatarCornerFraction,
-                neck: profileSuctionNeck(suction: collapse.suction),
+                neck: profileSuctionNeck(suction: collapse.suction, avatar: self.avatarCornerFraction < 0.5 ? .roundedSquare : .circle),
                 screenScale: UIScreenScale
             )
             self.suctionView.apply(size: area.size, paths: paths, darkening: collapse.darkening, islandShade: collapse.islandShade, islandBottom: localIsland.maxY, writer: writer)

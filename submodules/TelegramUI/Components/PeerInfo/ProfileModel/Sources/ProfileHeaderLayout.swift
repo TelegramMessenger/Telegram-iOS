@@ -26,6 +26,8 @@ public struct ProfileHeaderLayoutInput: Equatable {
     public var reservesButtonsBand: Bool = true
     /// The music island's measured width (slice 8b, F §2.7); 0 for none.
     public var musicIslandWidth: CGFloat = 0.0
+    /// The status is a pill (a topic's group, which opens it): it sits `statusPillOffset` lower, with all below it.
+    public var statusIsPill: Bool = false
 
     public init(width: CGFloat, rowCenterY: CGFloat, sideInsetLeft: CGFloat, sideInsetRight: CGFloat, nameLineCount: Int, hasLevel: Bool, buttonCount: Int, cardRowHeights: [CGFloat], statusWidth: CGFloat = 0.0) {
         self.width = width
@@ -112,6 +114,10 @@ public enum ProfileHeaderMetrics {
     public static let contentBottomSpacing: CGFloat = 24.0
     /// Between two cards.
     public static let cardSpacing: CGFloat = 16.0
+    /// A status drawn as a pill (a topic's group) sits this much lower, clear of the name, and everything below it with
+    /// it (today's `subtitleFrame.origin.y += 11.0` for a button subtitle, PeerInfoHeaderNode). The collapse mixes the
+    /// gap to the docked one as the title docks (`profileCollapse`'s `statusGap`), as today's fades its 11 pt.
+    public static let statusPillOffset: CGFloat = 11.0
     /// Between the status and the "when?" pill (today's `(badge.width + 7)` centring).
     public static let statusBadgeGap: CGFloat = 7.0
     /// Between the music island and the Balance pill in their row.
@@ -144,7 +150,7 @@ public func profileHeaderLayout(_ input: ProfileHeaderLayoutInput) -> ProfileHea
     let nameCenterY = row + M.nameCenterOffset + below / 2.0
     let nameMaxWidth = max(0.0, bandWidth - M.nameHorizontalInset)
 
-    let statusCenterY = row + M.statusCenterOffset + below
+    let statusCenterY = row + M.statusCenterOffset + below + (input.statusIsPill ? M.statusPillOffset : 0.0)
     // The level, the status and the "when?" pill centre as one group in the band.
     let hasStatusBadge = input.statusBadgeSize.width > 0.0
     var statusShiftX: CGFloat = input.hasLevel ? M.levelShift : 0.0

@@ -5,7 +5,7 @@ import Foundation
 /// **The host's selection is a lagging mirror; while the editor has focus the editor owns the caret.**
 ///
 /// Reported from the device: "I opened a chat, tapped the input field somewhere (with hardware
-/// keyboard on), the cursor blinked there briefly, and moved." Measured on K3 against the shipped
+/// keyboard on), the cursor blinked there briefly, and moved." Measured on Simulator C against the shipped
 /// build by breakpointing `-[IDBlockTextView setSelectedTextRange:]` at its entry and printing the
 /// caller — every tap placed the caret and every one was overwritten about 100ms later:
 ///

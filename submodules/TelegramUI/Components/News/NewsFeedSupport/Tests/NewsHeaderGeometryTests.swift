@@ -44,6 +44,19 @@ final class NewsHeaderGeometryTests: XCTestCase {
         XCTAssertLessThanOrEqual(island.maxX, 332.0)
     }
 
+    /// The settings key at the row's leading end (layer 237) is the switch's size, as far in from its edge: the island,
+    /// centred on the band and kept 10 pt from the switch, is as far from the key, at least, with a status island's
+    /// trailing inset or beside a side strip too.
+    func testIslandClearsTheLeadingSettingsKey() {
+        let field = CGRect(x: 16.0, y: 8.0, width: 370.0, height: 44.0)
+        for (width, leftInset, rightInset, trailingButtonsInset) in [(402.0, 0.0, 0.0, 0.0), (402.0, 0.0, 0.0, 30.0), (486.0, 84.0, 0.0, 0.0), (486.0, 0.0, 84.0, 0.0)] as [(CGFloat, CGFloat, CGFloat, CGFloat)] {
+            let obstacle = newsHeaderRowTrailingObstacleX(width: width, safeRightInset: rightInset, trailingButtonsInset: trailingButtonsInset, moreButtonInSideColumn: false)
+            let island = newsHeaderGeometry(width: width, statusBarHeight: 54.0, leftInset: leftInset, rightInset: rightInset, islandFittingWidth: 1000.0, moreButtonMinX: obstacle, searchNodeHeight: 60.0, searchFieldFrameInNode: field).island
+            let settingsKeyMaxX = leftInset + 16.0 + 44.0
+            XCTAssertGreaterThanOrEqual(island.minX, settingsKeyMaxX + NewsHeaderMetrics.islandToMoreButtonSpacing)
+        }
+    }
+
     /// iPhone Duo folded portrait: an 84 pt strip on one side. The island centres on the band between the side insets
     /// (docs/iphone-duo-layout.md, rule 2), where on the full width it sat 42 pt toward the strip; at its widest it still
     /// ends 10 pt from the "…" button. With equal insets this is the full width's centre (the reference device above).
@@ -110,7 +123,7 @@ final class NewsHeaderGeometryTests: XCTestCase {
     }
 
     // The mockup's soft scroll edge is absent at rest (its search row is untouched there) and near full once
-    // content has scrolled ~12 pt under the header (measured on K1).
+    // content has scrolled ~12 pt under the header (measured on Simulator A).
     func testSoftEdgeAppearsOnlyOnceContentScrollsUnderTheHeader() {
         XCTAssertEqual(newsHeaderSoftEdgeAlpha(listOffset: 0.0, isSearchActive: false), 0.0)
         XCTAssertEqual(newsHeaderSoftEdgeAlpha(listOffset: -30.0, isSearchActive: false), 0.0)

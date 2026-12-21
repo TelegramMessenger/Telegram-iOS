@@ -169,7 +169,7 @@ final class EngineDerivedViewCompletenessTests: XCTestCase {
         XCTAssertEqual(editor.derivedViewShortfall(), [], "media is outside this invariant")
     }
 
-    /// K3: insert a table, delete it with Backspace, and the action bar stops taking touches AND the
+    /// Simulator C: insert a table, delete it with Backspace, and the action bar stops taking touches AND the
     /// editor stops scrolling. Both dying together cannot be a z-order problem — the bar is a sibling
     /// of the editor — so the suspect is an interactive view that OUTLIVED its role.
     ///

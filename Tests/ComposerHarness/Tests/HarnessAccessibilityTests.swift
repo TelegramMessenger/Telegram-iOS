@@ -11,7 +11,7 @@ import ChatInputTextNode
 ///    accessibility hint (`inputAccessibilityHint`). The legacy backend puts it on its `UITextView`, the
 ///    element the AX runtime exposes as the text area. The engine backend puts it on
 ///    `RichTextEngineEditorView`, a plain container; the text area is the `TGIDObservingBlockTextView`
-///    inside it, and that has no hint. On K1 (`axe describe-ui`, iOS 27.0):
+///    inside it, and that has no hint. On Simulator A (`axe describe-ui`, iOS 27.0):
 ///
 ///        legacy   TextArea  value "First paragraph.\nSecond paragraph."  help "Message"
 ///        engine   Group     id composer.editor.RichTextEngineEditorView  help "Message"
@@ -34,7 +34,7 @@ import ChatInputTextNode
 ///
 /// **How it was seen.** p14 roam, 2026-09-24 (accessibility editing): a hosted probe compared the
 /// engine's `UIAccessibility` answers with the legacy composer's and a stock `UITextView`'s, and
-/// `axe describe-ui` on K1 dumped the real AX tree for both backends.
+/// `axe describe-ui` on Simulator A dumped the real AX tree for both backends.
 ///
 /// **Suspected cause.** (1) `RichTextEditorChatInputNode.inputAccessibilityHint` forwards to
 /// `editorView.accessibilityHint` (`ChatRichTextEditorComposer/Sources/RichTextEditorChatInputNode.swift`)
@@ -48,7 +48,7 @@ import ChatInputTextNode
 /// **Not a harness artifact**: the hint comes from the panel's own `updateLayout`, and the value from
 /// the engine view's own override; the harness supplies neither. In the hosted process the AX bundle is
 /// not active, so traits and `isAccessibilityElement` are 0 / false for every text view including a
-/// stock one, and are not compared here; K1's AX tree is the evidence that the engine view IS the
+/// stock one, and are not compared here; Simulator A's AX tree is the evidence that the engine view IS the
 /// exposed text area.
 ///
 /// **Tier 1**: both answers are plain properties of the views the AX runtime exposes.

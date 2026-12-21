@@ -12,6 +12,15 @@
 
 @implementation RuntimeUtils
 
++ (NSException * _Nullable)catchExceptionIn:(void (NS_NOESCAPE ^ _Nonnull)(void))block {
+    @try {
+        block();
+    } @catch (NSException *exception) {
+        return exception;
+    }
+    return nil;
+}
+
 + (CALayer * _Nonnull)makeLayerHostCopy:(CALayer * _Nonnull)another {
     CALayer *result = [[NSClassFromString(@"CALayerHost") alloc] init];
     [result setContextId:[another contextId]];

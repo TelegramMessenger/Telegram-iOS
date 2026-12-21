@@ -11,6 +11,12 @@ import TelegramCore
 /// into the author's private chat, so the conversation wins whenever it is present. Without
 /// one, the recipient is a person this extension resolved earlier, whose `customIdentifier`
 /// is `tg<peerId>`.
+/// The `conversationIdentifier` of the CarPlay chat list's New Message row
+/// (`CarPlayChatListController.newMessageConversationIdentifier` in the app must match it). It names
+/// no chat, so Siri's reply to it has no recipient until the user says one: `siriSendMessageTarget`
+/// falls through to the recipient, since it is no peer id.
+let carPlayNewMessageConversationIdentifier = "new-message"
+
 func siriSendMessageTarget(conversationIdentifier: String?, recipientCustomIdentifier: String?) -> PeerId? {
     if let conversationIdentifier, let peerIdValue = Int64(conversationIdentifier) {
         return PeerId(peerIdValue)

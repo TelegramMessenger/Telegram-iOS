@@ -1,5 +1,5 @@
 // PORTED VERBATIM from
-// /Users/isaac/Documents/InputDec/Tests/IDRichTextLayoutControllerContractProbe.m
+// InputDec/Tests/IDRichTextLayoutControllerContractProbe.m
 // @ fdad9ca519f5f27a07362e00dc6cefdcb73ca369. See the header for why the upstream name is kept.
 
 #import "IDRichTextLayoutControllerContractProbe.h"

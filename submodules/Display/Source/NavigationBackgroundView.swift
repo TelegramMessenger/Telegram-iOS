@@ -4,6 +4,23 @@ import AsyncDisplayKit
 
 private var sharedIsReduceTransparencyEnabled = UIAccessibility.isReduceTransparencyEnabled
 
+/// The colour a blurred background paints behind its blur. Reduce Transparency drops the blur, and a bar then turns
+/// opaque so that its contents stay legible; a full-screen dim (the context menu's `contextMenu.dimColor`) must keep its
+/// alpha instead, or it hides everything behind it as a solid #000a26 / #000000 sheet (#304).
+func blurredBackgroundFillColor(_ color: UIColor, reduceTransparency: Bool, opaqueWithReducedTransparency: Bool) -> UIColor {
+    if reduceTransparency && opaqueWithReducedTransparency {
+        return color.withAlphaComponent(1.0)
+    } else {
+        return color
+    }
+}
+
+/// Whether a blurred background shows its blur: only a translucent colour (or `forceKeepBlur`) blurs, and never under
+/// Reduce Transparency.
+func blurredBackgroundWantsBlur(color: UIColor, enableBlur: Bool, forceKeepBlur: Bool, reduceTransparency: Bool) -> Bool {
+    return enableBlur && !reduceTransparency && ((color.alpha > .ulpOfOne && color.alpha < 0.95) || forceKeepBlur)
+}
+
 public final class NavigationBackgroundNode: ASDisplayNode {
     private var _color: UIColor
 
@@ -14,6 +31,7 @@ public final class NavigationBackgroundNode: ASDisplayNode {
     private var enableBlur: Bool
     private var enableSaturation: Bool
     private var customBlurRadius: CGFloat?
+    private let opaqueWithReducedTransparency: Bool
 
     public var effectView: UIVisualEffectView?
     private let backgroundNode: ASDisplayNode
@@ -32,11 +50,14 @@ public final class NavigationBackgroundNode: ASDisplayNode {
         }
     }
 
-    public init(color: UIColor, enableBlur: Bool = true, enableSaturation: Bool = true, customBlurRadius: CGFloat? = nil) {
+    /// `opaqueWithReducedTransparency: false` is for a full-screen dim over content, which keeps its colour's alpha
+    /// under Reduce Transparency (losing only the blur) instead of turning into an opaque sheet.
+    public init(color: UIColor, enableBlur: Bool = true, enableSaturation: Bool = true, customBlurRadius: CGFloat? = nil, opaqueWithReducedTransparency: Bool = true) {
         self._color = .clear
         self.enableBlur = enableBlur
         self.enableSaturation = enableSaturation
         self.customBlurRadius = customBlurRadius
+        self.opaqueWithReducedTransparency = opaqueWithReducedTransparency
 
         self.backgroundNode = ASDisplayNode()
 
@@ -64,7 +85,7 @@ public final class NavigationBackgroundNode: ASDisplayNode {
             self.scheduledUpdate = true
             return
         }
-        if self.enableBlur && !sharedIsReduceTransparencyEnabled && ((self._color.alpha > .ulpOfOne && self._color.alpha < 0.95) || forceKeepBlur) {
+        if blurredBackgroundWantsBlur(color: self._color, enableBlur: self.enableBlur, forceKeepBlur: forceKeepBlur, reduceTransparency: sharedIsReduceTransparencyEnabled) {
             if self.effectView == nil {
                 let effectView = UIVisualEffectView(effect: UIBlurEffect(style: .light))
 
@@ -123,11 +144,7 @@ public final class NavigationBackgroundNode: ASDisplayNode {
         self.enableBlur = effectiveEnableBlur
         self.enableSaturation = effectiveEnableSaturation
 
-        if sharedIsReduceTransparencyEnabled {
-            transition.updateBackgroundColor(node: self.backgroundNode, color: self._color.withAlphaComponent(1.0))
-        } else {
-            transition.updateBackgroundColor(node: self.backgroundNode, color: self._color)
-        }
+        transition.updateBackgroundColor(node: self.backgroundNode, color: blurredBackgroundFillColor(self._color, reduceTransparency: sharedIsReduceTransparencyEnabled, opaqueWithReducedTransparency: self.opaqueWithReducedTransparency))
 
         self.updateBackgroundBlur(forceKeepBlur: forceKeepBlur)
     }
@@ -180,6 +197,7 @@ open class BlurredBackgroundView: UIView {
 
     private var enableBlur: Bool
     private var customBlurRadius: CGFloat?
+    private let opaqueWithReducedTransparency: Bool
 
     public private(set) var effectView: UIVisualEffectView?
     private let backgroundView: UIView
@@ -194,10 +212,13 @@ open class BlurredBackgroundView: UIView {
         }
     }
 
-    public init(color: UIColor?, enableBlur: Bool = true, customBlurRadius: CGFloat? = nil) {
+    /// `opaqueWithReducedTransparency: false` is for a full-screen dim over content, which keeps its colour's alpha
+    /// under Reduce Transparency (losing only the blur) instead of turning into an opaque sheet.
+    public init(color: UIColor?, enableBlur: Bool = true, customBlurRadius: CGFloat? = nil, opaqueWithReducedTransparency: Bool = true) {
         self._color = nil
         self.enableBlur = enableBlur
         self.customBlurRadius = customBlurRadius
+        self.opaqueWithReducedTransparency = opaqueWithReducedTransparency
 
         self.backgroundView = UIView()
 
@@ -215,7 +236,7 @@ open class BlurredBackgroundView: UIView {
     }
     
     private func updateBackgroundBlur(forceKeepBlur: Bool) {
-        if let color = self._color, self.enableBlur && !sharedIsReduceTransparencyEnabled && ((color.alpha > .ulpOfOne && color.alpha < 0.95) || forceKeepBlur) {
+        if let color = self._color, blurredBackgroundWantsBlur(color: color, enableBlur: self.enableBlur, forceKeepBlur: forceKeepBlur, reduceTransparency: sharedIsReduceTransparencyEnabled) {
             if self.effectView == nil {
                 let effectView = UIVisualEffectView(effect: UIBlurEffect(style: .light))
 
@@ -271,11 +292,7 @@ open class BlurredBackgroundView: UIView {
         self._color = color
         self.enableBlur = effectiveEnableBlur
 
-        if sharedIsReduceTransparencyEnabled {
-            transition.updateBackgroundColor(layer: self.backgroundView.layer, color: color.withAlphaComponent(1.0))
-        } else {
-            transition.updateBackgroundColor(layer: self.backgroundView.layer, color: color)
-        }
+        transition.updateBackgroundColor(layer: self.backgroundView.layer, color: blurredBackgroundFillColor(color, reduceTransparency: sharedIsReduceTransparencyEnabled, opaqueWithReducedTransparency: self.opaqueWithReducedTransparency))
 
         self.updateBackgroundBlur(forceKeepBlur: forceKeepBlur)
     }

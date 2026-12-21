@@ -81,7 +81,7 @@ final class EngineObservationCompletenessTests: XCTestCase {
     /// Focus is a mutation path like any other, and it is the engine's to report: a TAP is delivered
     /// here by UIKit's text-interaction assistant, which calls `becomeFirstResponder` on this object
     /// directly. A host view wrapping the engine never sees it (its own override is only entered for
-    /// a programmatic focus), so the article editor's sheet did not expand when tapped into (K3,
+    /// a programmatic focus), so the article editor's sheet did not expand when tapped into (Simulator C,
     /// 2026-09-11). Reported once per GENUINE transition — `setUp` already focused the engine, so
     /// the re-focus below must add nothing.
     func test_aResponderTransitionIsObserved() {
@@ -98,7 +98,7 @@ final class EngineObservationCompletenessTests: XCTestCase {
     /// run's horizontal scroll — and it is a SUBVIEW, so nothing marks the host for layout when only
     /// the engine is laid out. A host that places views in the engine's space from geometry inside a
     /// run (the table's structural chrome) re-places them from this observation; without it the
-    /// chrome stayed put while the cells scrolled under it (K3, 2026-09-11).
+    /// chrome stayed put while the cells scrolled under it (Simulator C, 2026-09-11).
     func test_aLayoutPassIsObserved() {
         engine.layoutIfNeeded()
         sink.layouts = 0

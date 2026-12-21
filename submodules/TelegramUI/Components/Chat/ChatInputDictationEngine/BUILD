@@ -25,14 +25,35 @@ swift_library(
 filegroup(
     name = "clips",
     srcs = glob(["Tests/Clips/*.wav"]),
+    visibility = ["//submodules/TelegramUI/Components/Chat/ChatInputDictationGPU:__pkg__"],
+)
+
+# Real speech for tinyasr's own VAD test (`//third-party/tinyasr:tinyasr_unit_tests`, `TINYASR_TEST_SPEECH`).
+exports_files(
+    ["Tests/Clips/en-talk.wav"],
+    visibility = ["//third-party/tinyasr:__pkg__"],
+)
+
+# The tests' resources (models unzipped once a run, clips), compiled into the GPU encoder's tests too.
+exports_files(
+    ["Tests/TestResources.swift"],
+    visibility = ["//submodules/TelegramUI/Components/Chat/ChatInputDictationGPU:__pkg__"],
+)
+
+# The golden transcripts `FileGoldenTests` compares with (recorded with tinyasr as pinned, before the patches).
+filegroup(
+    name = "goldens",
+    srcs = glob(["Tests/Goldens/*.txt"], allow_empty = True),
 )
 
 swift_test(
     name = "ChatInputDictationEngineTests",
     # Alone: the replay tests play clips in real time through tinyasr and tinylid (a switch, a stand-in's hand-over),
     # so they need the CPU. Beside three iOS test targets on a busy Mac, en→ru wrote no Russian and a hand-over ran past
-    # the 300 s limit; alone the suite passes in ~110 s.
+    # the 300 s limit; alone the suite passed in ~110 s, and in 255-317 s on a busy Mac by 2026-12-04 (366 tests), so its
+    # limit is 900 s.
     tags = ["exclusive"],
+    timeout = "long",
     srcs = glob([
         "Tests/**/*.swift",
     ]),
@@ -41,6 +62,7 @@ swift_test(
     ],
     data = [
         ":clips",
+        ":goldens",
         "//third-party/tinyasr:models",
         "//third-party/tinylid:model",
     ],

@@ -54,7 +54,7 @@ public struct ProfileOrbitIntro: Equatable {
 
     /// The chat-title expansion's intro lands when the page is returned, in the turn after the return's layout, not on its
     /// timer nor at `viewDidAppear` while the page is lent: the timer fired about 0.1 s before the return, whose layout
-    /// then held the live orbit (~100 ms on K2, debug: the drops froze and jumped), while the bake on the render server
+    /// then held the live orbit (~100 ms on Simulator B, debug: the drops froze and jumped), while the bake on the render server
     /// goes on through it.
     public var landsOnReturn: Bool {
         return self.opening == .expansion
@@ -88,7 +88,7 @@ public struct ProfileOrbitIntro: Equatable {
 }
 
 /// How long after the open's spring origin a drop's bake may end and still spring from that origin, starting partway in
-/// (the spec's "drops whose draw is late start already partway in": on K2 the gifts are known 26–73 ms into the open and
+/// (the spec's "drops whose draw is late start already partway in": on Simulator B the gifts are known 26–73 ms into the open and
 /// the first draws take 10–33 ms). At 0.12 s the spring is at about 68%.
 public let profileGiftOnTimeBakeWindow: Double = 0.12
 
@@ -161,7 +161,7 @@ private func profileSpringOffset(dampingRatio: Double, response: Double, at t: D
 /// When a spring of `dampingRatio` and `response` seconds, carrying a screen `distance` points to its place, comes
 /// within `tolerance` points of it for good: there the move looks landed. A tap push runs such a spring (UIKit's,
 /// critically damped, response 0.3) and completes only at rest, about 0.56 s, its last 0.17 s moving less than a point
-/// (on K2 the gifts sprang 0.3 s after it looked done); the chat-title expansion overshoots and settles later still.
+/// (on Simulator B the gifts sprang 0.3 s after it looked done); the chat-title expansion overshoots and settles later still.
 public func profileSpringLandingTime(dampingRatio: CGFloat, response: CGFloat, distance: CGFloat, tolerance: CGFloat) -> Double {
     guard distance > tolerance, tolerance > 0.0, response > 0.0 else {
         return 0.0

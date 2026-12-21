@@ -22,7 +22,7 @@ import ChatInputTextNode
 /// its tail: `[p "FirstX"] [pullQuote "aragraph."]`), and Select All over any of them followed by
 /// typing gives one clean paragraph — the block quote, a container of paragraphs, is the odd one out.
 ///
-/// **How it was seen.** K1, 2026-09-23, four times on the engine (5..<25 typing ×2, 5..<25
+/// **How it was seen.** Simulator A, 2026-09-23, four times on the engine (5..<25 typing ×2, 5..<25
 /// Backspace, 5..<17 Backspace), the quote made with Format ▸ Quote, the selection set and the edit
 /// sent through the engine text view's `UITextInput`/`UIKeyInput`. A screenshot shows the empty
 /// second line in the field. Legacy control (its own Format ▸ Quote via `formatAttributesQuote:`,

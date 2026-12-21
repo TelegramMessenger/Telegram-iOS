@@ -6,7 +6,7 @@ import TelegramCore
 import TelegramPresentationData
 import TelegramUIPreferences
 import DeviceAccess
-import ItemListUI
+import FormScreen
 import PresentationDataUtils
 import AccountContext
 import AlertUI
@@ -114,7 +114,7 @@ private enum NotificationsAndSoundsSection: Int32 {
     case reset
 }
 
-public enum NotificationsAndSoundsEntryTag: ItemListItemTag {
+public enum NotificationsAndSoundsEntryTag: Hashable {
     case allAccounts
     case inAppSounds
     case inAppVibrate
@@ -124,17 +124,9 @@ public enum NotificationsAndSoundsEntryTag: ItemListItemTag {
     case unreadCountCategory
     case joinedNotifications
     case reset
-    
-    public func isEqual(to other: ItemListItemTag) -> Bool {
-        if let other = other as? NotificationsAndSoundsEntryTag, self == other {
-            return true
-        } else {
-            return false
-        }
-    }
 }
 
-private enum NotificationsAndSoundsEntry: ItemListNodeEntry {
+private enum NotificationsAndSoundsEntry: Comparable {
     case accountsHeader(PresentationTheme, String)
     case allAccounts(PresentationTheme, String, Bool)
     case accountsInfo(PresentationTheme, String)
@@ -168,7 +160,7 @@ private enum NotificationsAndSoundsEntry: ItemListNodeEntry {
     case reset(PresentationTheme, String)
     case resetNotice(PresentationTheme, String)
     
-    var section: ItemListSectionId {
+    var section: Int32 {
         switch self {
             case .accountsHeader, .allAccounts, .accountsInfo:
                 return NotificationsAndSoundsSection.accounts.rawValue
@@ -244,7 +236,7 @@ private enum NotificationsAndSoundsEntry: ItemListNodeEntry {
         }
     }
     
-    var tag: ItemListItemTag? {
+    var tag: NotificationsAndSoundsEntryTag? {
         switch self {
             case .allAccounts:
                 return NotificationsAndSoundsEntryTag.allAccounts
@@ -428,93 +420,94 @@ private enum NotificationsAndSoundsEntry: ItemListNodeEntry {
         return lhs.stableId < rhs.stableId
     }
     
-    func item(presentationData: ItemListPresentationData, arguments: Any) -> ListViewItem {
-        let arguments = arguments as! NotificationsAndSoundsArguments
+    func formElement(presentationData: PresentationData, arguments: NotificationsAndSoundsArguments) -> FormElement {
+        let id = AnyHashable(self.stableId)
         switch self {
             case let .accountsHeader(_, text):
-                return ItemListSectionHeaderItem(presentationData: presentationData, text: text, sectionId: self.section)
+                return .header(text)
             case let .allAccounts(_, text, value):
-                return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: text, value: value, sectionId: self.section, style: .blocks, updated: { updatedValue in
+                return .row(FormRow(id: id, tag: self.tag, kind: .toggle(FormToggle(title: text, isOn: value, isEnabled: true, updated: { updatedValue in
                     arguments.updateNotificationsFromAllAccounts(updatedValue)
-                }, tag: self.tag)
+                }))))
             case let .accountsInfo(_, text):
-                return ItemListTextItem(presentationData: presentationData, text: .plain(text), sectionId: self.section)
+                return .footer(.plain(text))
             case let .permissionInfo(_, title, text, suppressed):
-                return ItemListInfoItem(presentationData: presentationData, systemStyle: .glass, title: title, text: .plain(text), style: .blocks, sectionId: self.section, closeAction: suppressed ? nil : {
+                return .row(FormRow(id: id, tag: nil, kind: .info(FormInfo(title: title, text: text, close: suppressed ? nil : FormInfo.Close(accessibilityLabel: presentationData.strings.Common_Close, action: {
                     arguments.suppressWarning()
-                })
+                })))))
             case let .permissionEnable(_, text):
-                return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: text, kind: .generic, alignment: .natural, sectionId: self.section, style: .blocks, action: {
+                return .row(FormRow(id: id, tag: nil, kind: .action(FormAction(title: text, style: .generic, action: {
                     arguments.authorizeNotifications()
-                })
+                }))))
             case let .categoriesHeader(_, text):
-                return ItemListSectionHeaderItem(presentationData: presentationData, text: text, sectionId: self.section)
+                return .header(text)
             case let .privateChats(_, title, subtitle, label):
-                return NotificationsCategoryItemListItem(presentationData: presentationData, systemStyle: .glass, icon: PresentationResourcesSettings.privateChats, title: title, subtitle: subtitle, label: label, sectionId: self.section, style: .blocks, action: {
+                return .row(FormRow(id: id, tag: nil, kind: .disclosure(FormDisclosure(title: title, value: label, detail: subtitle, icon: PresentationResourcesSettings.privateChats, titleIcon: nil, action: {
                     arguments.openPeerCategory(.privateChat)
-                })
+                }))))
             case let .groupChats(_, title, subtitle, label):
-                return NotificationsCategoryItemListItem(presentationData: presentationData, systemStyle: .glass, icon: PresentationResourcesSettings.groups, title: title, subtitle: subtitle, label: label, sectionId: self.section, style: .blocks, action: {
+                return .row(FormRow(id: id, tag: nil, kind: .disclosure(FormDisclosure(title: title, value: label, detail: subtitle, icon: PresentationResourcesSettings.groups, titleIcon: nil, action: {
                     arguments.openPeerCategory(.group)
-                })
+                }))))
             case let .channels(_, title, subtitle, label):
-                return NotificationsCategoryItemListItem(presentationData: presentationData, systemStyle: .glass, icon: PresentationResourcesSettings.channels, title: title, subtitle: subtitle, label: label, sectionId: self.section, style: .blocks, action: {
+                return .row(FormRow(id: id, tag: nil, kind: .disclosure(FormDisclosure(title: title, value: label, detail: subtitle, icon: PresentationResourcesSettings.channels, titleIcon: nil, action: {
                     arguments.openPeerCategory(.channel)
-                })
+                }))))
             case let .stories(_, title, subtitle, label):
-                return NotificationsCategoryItemListItem(presentationData: presentationData, systemStyle: .glass, icon: PresentationResourcesSettings.stories, title: title, subtitle: subtitle, label: label, sectionId: self.section, style: .blocks, action: {
+                return .row(FormRow(id: id, tag: nil, kind: .disclosure(FormDisclosure(title: title, value: label, detail: subtitle, icon: PresentationResourcesSettings.stories, titleIcon: nil, action: {
                     arguments.openPeerCategory(.stories)
-                })
+                }))))
             case let .reactions(_, title, subtitle, label):
-                return NotificationsCategoryItemListItem(presentationData: presentationData, systemStyle: .glass, icon: PresentationResourcesSettings.reactions, title: title, subtitle: subtitle, label: label, sectionId: self.section, style: .blocks, action: {
+                return .row(FormRow(id: id, tag: nil, kind: .disclosure(FormDisclosure(title: title, value: label, detail: subtitle, icon: PresentationResourcesSettings.reactions, titleIcon: nil, action: {
                     arguments.openReactions()
-                })
+                }))))
             case let .inAppHeader(_, text):
-                return ItemListSectionHeaderItem(presentationData: presentationData, text: text, sectionId: self.section)
+                return .header(text)
             case let .inAppSounds(_, text, value):
-                return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: text, value: value, sectionId: self.section, style: .blocks, updated: { updatedValue in
+                return .row(FormRow(id: id, tag: self.tag, kind: .toggle(FormToggle(title: text, isOn: value, isEnabled: true, updated: { updatedValue in
                     arguments.updateInAppSounds(updatedValue)
-                }, tag: self.tag)
+                }))))
             case let .inAppVibrate(_, text, value):
-                return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: text, value: value, sectionId: self.section, style: .blocks, updated: { updatedValue in
+                return .row(FormRow(id: id, tag: self.tag, kind: .toggle(FormToggle(title: text, isOn: value, isEnabled: true, updated: { updatedValue in
                     arguments.updateInAppVibration(updatedValue)
-                }, tag: self.tag)
+                }))))
             case let .inAppPreviews(_, text, value):
-                return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: text, value: value, sectionId: self.section, style: .blocks, updated: { updatedValue in
+                return .row(FormRow(id: id, tag: self.tag, kind: .toggle(FormToggle(title: text, isOn: value, isEnabled: true, updated: { updatedValue in
                     arguments.updateInAppPreviews(updatedValue)
-                }, tag: self.tag)
+                }))))
             case let .displayNamesOnLockscreen(_, text, value):
-                return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: text, value: value, sectionId: self.section, style: .blocks, updated: { updatedValue in
+                return .row(FormRow(id: id, tag: self.tag, kind: .toggle(FormToggle(title: text, isOn: value, isEnabled: true, updated: { updatedValue in
                     arguments.updateDisplayNameOnLockscreen(updatedValue)
-                }, tag: self.tag)
+                }))))
             case let .displayNamesOnLockscreenInfo(_, text):
-                return ItemListTextItem(presentationData: presentationData, text: .markdown(text.replacingOccurrences(of: "]", with: "]()")), sectionId: self.section, linkAction: { _ in
+                // The string's link has no target: "]" becomes "]()" so that it reads as a link to the app's settings.
+                return .footer(.markdown(text.replacingOccurrences(of: "]", with: "]()")), linkAction: { _ in
                     arguments.openAppSettings()
                 })
             case let .badgeHeader(_, text):
-                return ItemListSectionHeaderItem(presentationData: presentationData, text: text, sectionId: self.section)
+                return .header(text)
             case let .includeChannels(_, text, value):
-                return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: text, value: value, sectionId: self.section, style: .blocks, updated: { updatedValue in
+                return .row(FormRow(id: id, tag: self.tag, kind: .toggle(FormToggle(title: text, isOn: value, isEnabled: true, updated: { updatedValue in
                     arguments.updateIncludeTag(.channels, updatedValue)
-                }, tag: self.tag)
+                }))))
             case let .unreadCountCategory(_, text, value):
-                return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: text, value: value, sectionId: self.section, style: .blocks, updated: { updatedValue in
+                return .row(FormRow(id: id, tag: self.tag, kind: .toggle(FormToggle(title: text, isOn: value, isEnabled: true, updated: { updatedValue in
                     arguments.updateTotalUnreadCountCategory(updatedValue)
-                }, tag: self.tag)
+                }))))
             case let .unreadCountCategoryInfo(_, text):
-                return ItemListTextItem(presentationData: presentationData, text: .plain(text), sectionId: self.section)
+                return .footer(.plain(text))
             case let .joinedNotifications(_, text, value):
-                return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: text, value: value, sectionId: self.section, style: .blocks, updated: { updatedValue in
+                return .row(FormRow(id: id, tag: self.tag, kind: .toggle(FormToggle(title: text, isOn: value, isEnabled: true, updated: { updatedValue in
                     arguments.updateJoinedNotifications(updatedValue)
-                }, tag: self.tag)
+                }))))
             case let .joinedNotificationsInfo(_, text):
-                return ItemListTextItem(presentationData: presentationData, text: .plain(text), sectionId: self.section)
+                return .footer(.plain(text))
             case let .reset(_, text):
-                return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: text, kind: .destructive, alignment: .natural, sectionId: self.section, style: .blocks, action: {
+                return .row(FormRow(id: id, tag: self.tag, kind: .action(FormAction(title: text, style: .destructive, action: {
                     arguments.resetNotifications()
-                }, tag: self.tag)
+                }))))
             case let .resetNotice(_, text):
-                return ItemListTextItem(presentationData: presentationData, text: .plain(text), sectionId: self.section)
+                return .footer(.plain(text))
         }
     }
 }
@@ -851,7 +844,7 @@ public func notificationsAndSoundsController(context: AccountContext, exceptions
     |> distinctUntilChanged
     
     let signal = combineLatest(context.sharedContext.presentationData, sharedData, preferences, notificationExceptions.get(), DeviceAccess.authorizationStatus(applicationInForeground: context.sharedContext.applicationBindings.applicationInForeground, subject: .notifications), notificationsWarningSuppressed.get(), hasMoreThanOneAccount)
-        |> map { presentationData, sharedData, view, exceptions, authorizationStatus, warningSuppressed, hasMoreThanOneAccount -> (ItemListControllerState, (ItemListNodeState, Any)) in
+        |> map { presentationData, sharedData, view, exceptions, authorizationStatus, warningSuppressed, hasMoreThanOneAccount -> FormScreenContent in
             
             let viewSettings: GlobalNotificationSettingsSet
             if let settings = view?.get(GlobalNotificationSettings.self) {
@@ -869,43 +862,22 @@ public func notificationsAndSoundsController(context: AccountContext, exceptions
             
             let entries = notificationsAndSoundsEntries(authorizationStatus: authorizationStatus, warningSuppressed: warningSuppressed, globalSettings: viewSettings, inAppSettings: inAppSettings, exceptions: exceptions, presentationData: presentationData, hasMoreThanOneAccount: hasMoreThanOneAccount)
             
-            var index = 0
-            var scrollToItem: ListViewScrollToItem?
-            if let focusOnItemTag = focusOnItemTag {
-                for entry in entries {
-                    if entry.tag?.isEqual(to: focusOnItemTag) ?? false {
-                        scrollToItem = ListViewScrollToItem(index: index, position: .top(0.0), animated: false, curve: .Default(duration: 0.0), directionHint: .Up)
-                    }
-                    index += 1
-                }
-            }
-            
-            let controllerState = ItemListControllerState(presentationData: ItemListPresentationData(presentationData), title: .text(presentationData.strings.Notifications_Title), leftNavigationButton: nil, rightNavigationButton: nil, backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back))
-            let listState = ItemListNodeState(presentationData: ItemListPresentationData(presentationData), entries: entries, style: .blocks, ensureVisibleItemTag: focusOnItemTag, initialScrollToItem: scrollToItem)
-            
-            return (controllerState, (listState, arguments))
+            return FormScreenContent(
+                presentationData: presentationData,
+                title: presentationData.strings.Notifications_Title,
+                backTitle: presentationData.strings.Common_Back,
+                rightButton: nil,
+                animateChanges: true,
+                sections: formSections(entries, section: { AnyHashable($0.section) }, element: { $0.formElement(presentationData: presentationData, arguments: arguments) })
+            )
     }
     
-    let controller = ItemListController(context: context, state: signal)
+    let controller = FormScreen(context: context, content: signal, focusTag: focusOnItemTag)
     presentControllerImpl = { [weak controller] c, a in
         controller?.present(c, in: .window(.root), with: a)
     }
     pushControllerImpl = { [weak controller] c in
         (controller?.navigationController as? NavigationController)?.pushViewController(c)
-    }
-    
-    if let focusOnItemTag {
-        var didFocusOnItem = false
-        controller.afterTransactionCompleted = { [weak controller] in
-            if !didFocusOnItem, let controller {
-                controller.forEachItemNode { itemNode in
-                    if let itemNode = itemNode as? ItemListItemNode, let tag = itemNode.tag, tag.isEqual(to: focusOnItemTag) {
-                        didFocusOnItem = true
-                        itemNode.displayHighlight()
-                    }
-                }
-            }
-        }
     }
     
     return controller

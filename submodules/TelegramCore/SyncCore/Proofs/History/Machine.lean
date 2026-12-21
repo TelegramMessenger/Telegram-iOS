@@ -255,6 +255,16 @@ theorem StageEvid.mono {f : Fill Token} {E E' : List (History.Effect Token)} (h 
   · obtain ⟨a, b, c, hb⟩ := he; exact ⟨a, b, c, h _ hb⟩
   · obtain ⟨b, hb⟩ := he; exact ⟨b, h _ hb⟩
 
+/-- The effects a page's pipeline sends on: a read of its candidates, a confirmation, a commit. -/
+def pipeEff : History.Effect Token → Bool
+  | .readCandidates .. | .confirm .. | .commit .. => true
+  | _ => false
+
+/-- The inputs a page's pipeline moves on: its answer, its candidates, its confirmation's answer. -/
+def pipeIn : History.Input Token → Bool
+  | .answered _ (.page ..) | .answered _ .notModified | .candidates .. | .confirmed .. => true
+  | _ => false
+
 /-- What one row of the machine keeps, read against the state it started from and the input it took. -/
 structure RowOk (s : HState) (x : History.Input Token) (r : HStepped) : Prop where
   facts : MFacts r.state
@@ -267,6 +277,11 @@ structure RowOk (s : HState) (x : History.Input Token) (r : HStepped) : Prop whe
     ∃ m, History.Effect.startTimer p.2 m ∈ r.effects.toList
   wait : ∀ y ∈ r.state.waiting, ∀ t, y.timer = some t → (y ∈ s.waiting ∧ x ≠ .timerFired t) ∨
     ∃ m, History.Effect.startTimer t m ∈ r.effects.toList
+  /-- Every request it sends is a fill it runs, of that entry, with its entry's bounds. -/
+  sends : ∀ t e b, History.Effect.send t e b ∈ r.effects.toList →
+    ∃ f ∈ r.state.running, f.token = t ∧ f.entry = e ∧ b = bounds e.direction e.count
+  /-- Only a page's pipeline moves it on. -/
+  pipe : ∀ e ∈ r.effects.toList, pipeEff e = true → pipeIn x = true
 
 theorem owners_started (s : HState) (src : Source) (e : Entry) :
     owners (startedState s src e) = s.nextToken :: owners s := by
@@ -282,6 +297,7 @@ structure StartRel (s : HState) (r : HStepped) : Prop where
     ∀ f ∈ new, s.nextToken ≤ f.token.n ∧ f.token.n < r.state.nextToken ∧ (∃ k, f.stage = .request k) ∧
       History.Effect.send f.token f.entry (bounds f.entry.direction f.entry.count) ∈ r.effects.toList
   effects : ∀ x ∈ r.effects.toList, ∃ t e b, x = .send t e b ∧ s.nextToken ≤ t.n ∧ t.n < r.state.nextToken
+  sendsOf : ∀ x ∈ r.effects.toList, ∃ f ∈ r.state.running, x = .send f.token f.entry (bounds f.entry.direction f.entry.count)
   owners : (owners s).Nodup → (∀ n ∈ owners s, n < s.nextToken) →
     (owners r.state).Nodup ∧ ∀ n ∈ owners r.state, n < r.state.nextToken
   weight : hmW r.state + hEffSum r.effects.toList ≤ hmW s
@@ -293,6 +309,7 @@ theorem startRel_none (s : HState) : StartRel s (Stepped.none s) where
   tok := Nat.le_refl _
   running := ⟨[], by simp [Stepped.none], by simp⟩
   effects := by simp [Stepped.none]
+  sendsOf := by simp [Stepped.none]
   owners := fun h1 h2 => ⟨h1, h2⟩
   weight := by simp [Stepped.none, hEffSum]
 
@@ -314,7 +331,7 @@ theorem startAll_rel : ∀ (n : Nat) (s : HState), StartRel s (s.startAll n)
       have hnt : (startedState s src e).nextToken = s.nextToken + 1 := rfl
       have htokR := ih.tok
       refine { wanted := ih.wanted, paused := ih.paused, waiting := ih.waiting, tok := ?_,
-               running := ?_, effects := ?_, owners := ?_, weight := ?_ }
+               running := ?_, effects := ?_, sendsOf := ?_, owners := ?_, weight := ?_ }
       all_goals try dsimp only
       · omega
       · obtain ⟨new, hnew, hf⟩ := ih.running
@@ -332,6 +349,14 @@ theorem startAll_rel : ∀ (n : Nat) (s : HState), StartRel s (s.startAll n)
         · simp at hx; subst hx; exact ⟨_, _, _, rfl, by simp [State.token], by simp [State.token]; omega⟩
         · obtain ⟨t, e', b, rfl, h1, h2⟩ := ih.effects x hx
           exact ⟨t, e', b, rfl, by omega, h2⟩
+      · intro x hx
+        simp only [Array.toList_append, List.mem_append] at hx
+        rcases hx with hx | hx
+        · simp at hx; subst hx
+          obtain ⟨new, hnew, _⟩ := ih.running
+          exact ⟨{ token := s.token, source := src, entry := e, stage := .request (s.failuresOf e) },
+            by rw [hnew]; simp [startedState], rfl⟩
+        · exact ih.sendsOf x hx
       · intro h1 h2
         apply ih.owners
         · rw [owners_started, List.nodup_cons]
@@ -365,7 +390,8 @@ theorem rowOk_start {s s1 : HState} {x : History.Input Token} {E : Array (Histor
     (hpaused : ∀ p ∈ s1.paused, (p ∈ s.paused ∧ x ≠ .timerFired p.2) ∨
       ∃ m, History.Effect.startTimer p.2 m ∈ E.toList)
     (hwait : ∀ y ∈ s1.waiting, ∀ t, y.timer = some t → (y ∈ s.waiting ∧ x ≠ .timerFired t) ∨
-      ∃ m, History.Effect.startTimer t m ∈ E.toList) :
+      ∃ m, History.Effect.startTimer t m ∈ E.toList)
+    (hEs : ∀ t e b, History.Effect.send t e b ∉ E.toList := by simp) (hEp : ∀ e ∈ E.toList, pipeEff e = false := by simp [pipeEff]) :
     RowOk s x ((Stepped.mk s1 E).andThen State.start) := by
   have rel := start_rel s1
   have hidle := start_idle s1
@@ -375,7 +401,7 @@ theorem rowOk_start {s s1 : HState} {x : History.Input Token} {E : Array (Histor
   have hsub : ∀ y ∈ E.toList, y ∈ (E ++ R.effects).toList := fun y hy => by simp [hy]
   obtain ⟨new, hnew, hnf⟩ := rel.running
   have hRt := rel.tok
-  refine { facts := ?_, tok := ?_, eff := ?_, run := ?_, paused := ?_, wait := ?_ }
+  refine { facts := ?_, tok := ?_, eff := ?_, run := ?_, paused := ?_, wait := ?_, sends := ?_, pipe := ?_ }
   all_goals try dsimp only
   · obtain ⟨h1, h2⟩ := rel.owners hn hfr
     refine { nodup := h1, fresh := h2, pausedOnce := by rw [rel.paused]; exact hpo,
@@ -414,6 +440,19 @@ theorem rowOk_start {s s1 : HState} {x : History.Input Token} {E : Array (Histor
     rcases hwait y hy t ht with h1 | ⟨m, hm⟩
     · exact Or.inl h1
     · exact Or.inr ⟨m, hsub _ hm⟩
+  · intro t e b he
+    simp only [Array.toList_append, List.mem_append] at he
+    rcases he with he | he
+    · exact absurd he (hEs t e b)
+    · obtain ⟨f, hf, heq⟩ := rel.sendsOf _ he
+      cases heq
+      exact ⟨f, hf, rfl, rfl, rfl⟩
+  · intro e he hp
+    simp only [Array.toList_append, List.mem_append] at he
+    rcases he with he | he
+    · rw [hEp e he] at hp; cases hp
+    · obtain ⟨t, e', b, rfl, _, _⟩ := rel.effects e he
+      simp [pipeEff] at hp
 
 /-! ### List facts for the owners -/
 
@@ -506,6 +545,8 @@ theorem rowOk_none {s s1 : HState} {x : History.Input Token} (hf : MFacts s1) (h
   run := fun f h => Or.inl (hrun f h)
   paused := fun p h => Or.inl (hpaused p h)
   wait := fun y h t ht => Or.inl (hwait y h t ht)
+  sends := by simp [Stepped.none]
+  pipe := by simp [Stepped.none]
 
 def replaceFn (f : Fill Token) (T : Token) (st : Stage Token) (g : Fill Token) : Fill Token :=
   if g.token == f.token then { g with token := T, stage := st } else g
@@ -564,12 +605,13 @@ theorem owners_replace (s : HState) (f : Fill Token) (st : Stage Token) :
 /-- A row that moves a fill on to its next stage under a fresh token, with that stage's effect. -/
 theorem rowOk_replace {s : HState} {x : History.Input Token} {f : Fill Token} (hm : MFacts s) (_hf : f ∈ s.running)
     (hc : consumes f x = true) (st : Stage Token) (e : History.Effect Token) (he : hEffTok e = s.nextToken)
-    (hne : ∀ t, e ≠ .cancel t) (hev : ∀ g : Fill Token, StageEvid { g with token := s.token, stage := st } [e]) :
+    (hne : ∀ t, e ≠ .cancel t) (hev : ∀ g : Fill Token, StageEvid { g with token := s.token, stage := st } [e])
+    (hns : ∀ t en b, e ≠ .send t en b) (hpipe : pipeEff e = true → pipeIn x = true) :
     RowOk s x ⟨s.replace f st, #[e]⟩ := by
   have hfresh := hm.fresh
   have hnt : (s.replace f st).nextToken = s.nextToken + 1 := rfl
   have hnx := consumes_tok hc
-  refine { facts := ?_, tok := ?_, eff := ?_, run := ?_, paused := ?_, wait := ?_ }
+  refine { facts := ?_, tok := ?_, eff := ?_, run := ?_, paused := ?_, wait := ?_, sends := ?_, pipe := ?_ }
   all_goals try dsimp only
   · refine { nodup := ?_, fresh := ?_, pausedOnce := hm.pausedOnce, waitingOnce := hm.waitingOnce,
              idle := by rw [next_replace]; exact hm.idle }
@@ -607,6 +649,8 @@ theorem rowOk_replace {s : HState} {x : History.Input Token} {f : Fill Token} (h
       exact Or.inl ⟨hy, consumes_other hc (fun h' => h (by simp [h']))⟩
   · intro p hp; exact Or.inl ⟨hp, hnx.2 _⟩
   · intro y hy t _; exact Or.inl ⟨hy, hnx.2 _⟩
+  · intro t en b he; simp at he; exact absurd he.symm (hns t en b)
+  · intro e' he' hp; simp at he'; subst he'; exact hpipe hp
 
 theorem nodup_mid {A P W A' P' W' : List Nat} {N : Nat} (hA : A'.Sublist A) (hP : P'.Sublist P) (hW : W'.Sublist W)
     (hn : (A ++ P ++ W).Nodup) (hf : ∀ n ∈ A ++ P ++ W, n < N) :
@@ -1012,12 +1056,12 @@ theorem rowOk (s : HState) (x : History.Input Token) (hm : MFacts s) : RowOk s x
         cases a with
         | page content ids total off inexact =>
           dsimp only; unfold State.afterPage; split
-          · exact rowOk_replace hm hfm hc _ _ (by simp [hEffTok, State.token]) (by simp) (fun g => by simp [StageEvid])
-          · exact rowOk_replace hm hfm hc _ _ (by simp [hEffTok, State.token]) (by simp) (fun g => by simp [StageEvid])
+          · exact rowOk_replace hm hfm hc _ _ (by simp [hEffTok, State.token]) (by simp) (fun g => by simp [StageEvid]) (by simp) (fun _ => rfl)
+          · exact rowOk_replace hm hfm hc _ _ (by simp [hEffTok, State.token]) (by simp) (fun g => by simp [StageEvid]) (by simp) (fun _ => rfl)
         | notModified =>
           dsimp only; unfold State.afterPage; split
-          · exact rowOk_replace hm hfm hc _ _ (by simp [hEffTok, State.token]) (by simp) (fun g => by simp [StageEvid])
-          · exact rowOk_replace hm hfm hc _ _ (by simp [hEffTok, State.token]) (by simp) (fun g => by simp [StageEvid])
+          · exact rowOk_replace hm hfm hc _ _ (by simp [hEffTok, State.token]) (by simp) (fun g => by simp [StageEvid]) (by simp) (fun _ => rfl)
+          · exact rowOk_replace hm hfm hc _ _ (by simp [hEffTok, State.token]) (by simp) (fun g => by simp [StageEvid]) (by simp) (fun _ => rfl)
         | failed err =>
           dsimp only; split
           · exact rowOk_backOff hm hc _
@@ -1039,8 +1083,8 @@ theorem rowOk (s : HState) (x : History.Input Token) (hm : MFacts s) : RowOk s x
         dsimp only
         unfold State.onCandidates
         split
-        · exact rowOk_replace hm hfm hc _ _ (by simp [hEffTok, State.token]) (by simp) (fun g => by simp [StageEvid])
-        · exact rowOk_replace hm hfm hc _ _ (by simp [hEffTok, State.token]) (by simp) (fun g => by simp [StageEvid])
+        · exact rowOk_replace hm hfm hc _ _ (by simp [hEffTok, State.token]) (by simp) (fun g => by simp [StageEvid]) (by simp) (fun _ => rfl)
+        · exact rowOk_replace hm hfm hc _ _ (by simp [hEffTok, State.token]) (by simp) (fun g => by simp [StageEvid]) (by simp) (fun _ => rfl)
       | request fl => exact ign t rfl f hf (by unfold consumes; rw [hst]) (by simp)
       | confirming c cl fl => exact ign t rfl f hf (by unfold consumes; rw [hst]) (by simp)
       | committing => exact ign t rfl f hf (by unfold consumes; rw [hst]) (by simp)
@@ -1055,7 +1099,7 @@ theorem rowOk (s : HState) (x : History.Input Token) (hm : MFacts s) : RowOk s x
       | confirming content closed failures =>
         have hc : consumes f (.confirmed t gone) = true := by unfold consumes; rw [hst]; simp [hft]
         dsimp only
-        exact rowOk_replace hm hfm hc _ _ (by simp [hEffTok, State.token]) (by simp) (fun g => by simp [StageEvid])
+        exact rowOk_replace hm hfm hc _ _ (by simp [hEffTok, State.token]) (by simp) (fun g => by simp [StageEvid]) (by simp) (fun _ => rfl)
       | request fl => exact ign t rfl f hf (by unfold consumes; rw [hst]) (by simp)
       | reading c cl fl => exact ign t rfl f hf (by unfold consumes; rw [hst]) (by simp)
       | committing => exact ign t rfl f hf (by unfold consumes; rw [hst]) (by simp)

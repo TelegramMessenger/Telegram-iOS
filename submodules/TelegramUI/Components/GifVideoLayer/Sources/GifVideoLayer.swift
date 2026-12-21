@@ -96,6 +96,20 @@ open class GifVideoLayer: AVSampleBufferDisplayLayer, BatchVideoRenderingContext
         self.updateShouldBeRendering()
     }
     
+    /// Whether the layer is registered with its file's decode (it shows that decode's frames).
+    public var isRenderingVideo: Bool {
+        return self.batchVideoTargetHandle != nil
+    }
+    
+    /// Joins the file's decode without waiting for the thumbnail, for a layer whose file is already being decoded for
+    /// another layer on screen: the decode hands it the last displayed frame at once. The thumbnail still arrives as
+    /// usual (`setupVideo` is idempotent).
+    public func setupVideoWithoutThumbnail() {
+        if !self.isReadyToRender {
+            self.setupVideo()
+        }
+    }
+    
     private func updateShouldBeRendering() {
         let shouldBeRendering = self.shouldBeAnimating && self.isReadyToRender
         

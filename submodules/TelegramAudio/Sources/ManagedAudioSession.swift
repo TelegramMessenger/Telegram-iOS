@@ -236,8 +236,11 @@ public var sharedManagedAudioSession: ManagedAudioSession? {
 
 public final class ManagedAudioSessionImpl: NSObject, ManagedAudioSession {
     /// When enabled, recording sessions (voice messages, video messages, the story camera) never pin
-    /// a preferred input port and instead follow the system-wide microphone selection
+    /// a preferred input port, do not allow Bluetooth HFP and do not override the output to the speaker,
+    /// and instead follow the system-wide microphone selection
     /// (Settings ▸ Sounds & Haptics ▸ Input, or the iOS 26 Control Center input picker).
+    /// Both sessions pass it to the policy (`audioSessionOptions`) and the backend reads it
+    /// (`applyAudioSessionOutputMode`); a change applies from the next configuration a session writes.
     /// Set from Debug Settings ▸ "Recording: respect system microphone".
     public static var respectsSystemRecordingInput: Bool = false
 
@@ -809,7 +812,12 @@ public final class ManagedAudioSessionImpl: NSObject, ManagedAudioSession {
             self.currentTypeAndOutputMode = (type, outputMode)
             
             do {
-                let configuration = audioSessionConfiguration(for: type, outputMode: outputMode, headphones: self.isHeadsetPluggedInValue)
+                let configuration = audioSessionConfiguration(
+                    for: type,
+                    outputMode: outputMode,
+                    headphones: self.isHeadsetPluggedInValue,
+                    respectsSystemRecordingInput: ManagedAudioSessionImpl.respectsSystemRecordingInput
+                )
                 let nativeCategory = nativeAudioSessionCategory(configuration.category)
                 
                 managedAudioSessionLog("ManagedAudioSession setting category for \(type) (native: \(nativeCategory)) activateNow: \(activateNow)")

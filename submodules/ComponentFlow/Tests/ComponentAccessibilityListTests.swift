@@ -97,6 +97,23 @@ final class ComponentAccessibilityListTests: XCTestCase {
         XCTAssertEqual(switched, [false])
     }
     
+    /// Power Saving's rows while the battery threshold keeps the mode on: the switch is disabled and the row tells why.
+    /// Activating a disabled switch's row runs its row action, as a tap does; the switch's own action never runs.
+    func testDisabledSwitchRowRunsItsRowAction() {
+        var rowActions = 0
+        var switched: [Bool] = []
+        let view = self.make(ListActionItemComponent(
+            theme: self.theme,
+            title: self.text("Autoplay Videos"),
+            accessory: .toggle(ListActionItemComponent.Toggle(style: .regular, isOn: true, isEnabled: false, action: { switched.append($0) })),
+            action: { _ in rowActions += 1 }
+        ))
+        XCTAssertTrue(view.accessibilityTraits.contains(.notEnabled))
+        XCTAssertTrue(view.accessibilityActivate())
+        XCTAssertEqual(rowActions, 1)
+        XCTAssertEqual(switched, [])
+    }
+
     func testRowDescriptionFollowsUpdates() {
         // The row works its description out when asked and keeps it until the next update: an update must not leave
         // the previous state behind.

@@ -36,7 +36,7 @@ import RichTextInputDecUpstream
 /// the box the paragraph style pins (`minimumLineHeight == maximumLineHeight` at V2's pitch, which
 /// is taller than the font's natural line). So the marker floated `pitch - lineHeight` above its
 /// text — 1.7pt at body, 4.0pt at a heading — which is the misalignment the device reported
-/// (K3, 2026-09-11). `EngineListMarkerGeometry.baselineFromLineTop` is where the engine's rule
+/// (Simulator C, 2026-09-11). `EngineListMarkerGeometry.baselineFromLineTop` is where the engine's rule
 /// lives now, and `EngineListMarkerAlignmentTests` pins it against RENDERED INK, the only evidence
 /// that can speak about where a glyph actually lands.
 @available(iOS 18.4, *)
@@ -361,7 +361,7 @@ internal enum EngineListMarkerGeometry {
 
     /// How much further right an ORDERED item's text must start than the base indent reserves,
     /// because its marker is wider than one character: `10.` beside text laid out for `1.` is drawn
-    /// straight through it (K3, 2026-09-11 — the list read `10F`, `11F`).
+    /// straight through it (Simulator C, 2026-09-11 — the list read `10F`, `11F`).
     ///
     /// **Counted in characters and measured on ONE digit, never on the rendered label.** The label's
     /// own width varies with its glyphs, so `1.` and `7.` would indent differently and the text

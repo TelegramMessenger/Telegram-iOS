@@ -668,7 +668,7 @@ public final class PhysicsScrollEngine: NSObject, ScrollEngine {
     /// unloaded as the drag scrolled deeper) comes with a re-base of the trailer's coordinates, so the last top no longer
     /// marks where its content starts: it becomes an unknown top, a virtual one far above as at the arm, and the trailer
     /// takes the drag until its top is declared again (the last top kept handed the drag to the leader with the list
-    /// hundreds of points from its top, Groups on K2 2026-11-16).
+    /// hundreds of points from its top, Groups on Simulator B 2026-11-16).
     func chainTrailerTopChanged(to top: CGFloat?) {
         guard let chain = chainDrag, isDragInProgress else {
             return

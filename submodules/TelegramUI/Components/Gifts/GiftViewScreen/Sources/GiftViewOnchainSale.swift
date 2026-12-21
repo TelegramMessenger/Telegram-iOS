@@ -8,6 +8,7 @@ import PresentationDataUtils
 import TelegramStringFormatting
 import UndoUI
 import WalletContext
+import PasscodeCore
 import WalletAuthorizationUI
 import StarsWithdrawalScreen
 import StatisticsUI
@@ -203,7 +204,8 @@ private func onchainSaleMessagesTotal(_ messages: [StarGiftOnchainSalePayload.Fi
 private func performStarGiftOnchainSaleStep(
     context: AccountContext,
     gift: StarGift.UniqueGift,
-    step: StarGiftOnchainSaleStep
+    step: StarGiftOnchainSaleStep,
+    session: PasscodeSession? = nil
 ) -> Signal<WalletContext.PendingTransfer, GiftOnchainSaleFlowError> {
     guard let walletContext = context.walletContext else {
         return .fail(.server(.walletUnavailable))
@@ -235,6 +237,9 @@ private func performStarGiftOnchainSaleStep(
         // Every step is resolved by its message hash rather than by an outgoing collectible in the history. A Fragment
         // step never moves the NFT out of the wallet (its lot lives in the NFT itself); a fixed-sale listing does, to
         // the sale contract, but the lot only becomes active once the contract confirms the escrow.
+        // A flow session (a purchase for crafting) signs the step whichever form the server answers in: it gives
+        // fixed-sale lots in the single-message form (`starGiftOnchainSalePayload`) too.
+        let boundSession = session
         let prepare: Signal<WalletContext.PreparedTransfer, WalletContext.WalletError> = walletContext.whenIdle {
             switch payload {
             case let .telemint(payload):
@@ -249,15 +254,16 @@ private func performStarGiftOnchainSaleStep(
                     address: payload.nftAddress,
                     payload: payload.payload,
                     amount: payload.amount,
-                    allowsGasless: allowsGasless
+                    allowsGasless: allowsGasless,
+                    session: boundSession
                 )
             case let .fixedSale(sale):
-                return walletContext.prepareGiftOnchainFixedSaleTransfer(sale)
+                return walletContext.prepareGiftOnchainFixedSaleTransfer(sale, session: boundSession)
             }
         }
         return prepare
         |> mapToSignal { prepared in
-            return walletContext.submitTransfer(prepared)
+            return walletContext.submitTransfer(prepared, session: boundSession)
         }
         |> mapError { GiftOnchainSaleFlowError.wallet($0) }
     }
@@ -436,7 +442,7 @@ public func presentGiftOnchainSaleError(context: AccountContext, error: GiftOnch
     }
     if alert.opensWallet {
         actions.append(TextAlertAction(type: .defaultAction, title: strings.Gift_Onchain_OpenWallet, action: { [weak controller] in
-            (controller?.navigationController as? NavigationController)?.pushViewController(context.sharedContext.makeWalletScreen(context: context, opensCollectibles: false), animated: true)
+            (controller?.navigationController as? NavigationController)?.pushViewController(context.sharedContext.makeWalletScreen(context: context), animated: true)
         }))
         actions.append(TextAlertAction(type: .genericAction, title: strings.Common_Cancel, action: {}))
     } else {
@@ -470,6 +476,23 @@ private func presentGiftOnchainSaleToast(context: AccountContext, controller: Vi
     ), in: .window(.root))
 }
 
+/// A purchase made for crafting: the gift is moved from the wallet to the user's profile once it arrives, and both
+/// transfers sign under one flow session (`GiftCraftOnchainPurchaseManager`).
+public struct GiftOnchainBuyAutoDeposit {
+    public init(reserve: Int64, purchaseConfirmed: @escaping () -> Void = {}, purchaseSent: @escaping (PasscodeSession) -> Void) {
+        self.reserve = reserve
+        self.purchaseConfirmed = purchaseConfirmed
+        self.purchaseSent = purchaseSent
+    }
+
+    /// What the wallet must keep beyond the price for the deposit that follows, in nanotons.
+    let reserve: Int64
+    /// The user confirmed the purchase (again on a changed price): the wallet's prompt and the purchase follow.
+    let purchaseConfirmed: () -> Void
+    /// The purchase is sent; the session (still valid) is handed over for the deposit.
+    let purchaseSent: (PasscodeSession) -> Void
+}
+
 /// Buys an on-chain lot (`StarGift.UniqueGift.Flags.isOnchainSale`) from the user's wallet: such lots are never bought
 /// through the resale invoice. The gift goes to `recipientPeerId`'s address, or the user's own when it is nil. `price` is the lot's base price; a fixed sale
 /// charges its royalty on top, and the wallet pays whatever total the server's transaction carries. `completion` runs once the wallet has sent the transaction.
@@ -480,13 +503,14 @@ public func buyStarGiftOnchainImpl(
     acceptedPrice: Int64? = nil,
     skipConfirmation: Bool = false,
     message: GiftMessageScreen.Result? = nil,
+    autoDeposit: GiftOnchainBuyAutoDeposit? = nil,
     getController: @escaping () -> ViewController?,
     updateProgress: @escaping (Bool) -> Void,
     updateIsBalanceVisible: @escaping (Bool) -> Void,
     completion: @escaping () -> Void
 ) {
     requestGiftWalletSigningAccess(context: context, getController: getController, action: {
-        buyStarGiftOnchainWithSigningAccess(context: context, uniqueGift: uniqueGift, recipientPeerId: recipientPeerId, acceptedPrice: acceptedPrice, skipConfirmation: skipConfirmation, message: message, getController: getController, updateProgress: updateProgress, updateIsBalanceVisible: updateIsBalanceVisible, completion: completion)
+        buyStarGiftOnchainWithSigningAccess(context: context, uniqueGift: uniqueGift, recipientPeerId: recipientPeerId, acceptedPrice: acceptedPrice, skipConfirmation: skipConfirmation, message: message, autoDeposit: autoDeposit, getController: getController, updateProgress: updateProgress, updateIsBalanceVisible: updateIsBalanceVisible, completion: completion)
     })
 }
 
@@ -497,6 +521,7 @@ private func buyStarGiftOnchainWithSigningAccess(
     acceptedPrice: Int64? = nil,
     skipConfirmation: Bool = false,
     message: GiftMessageScreen.Result? = nil,
+    autoDeposit: GiftOnchainBuyAutoDeposit? = nil,
     getController: @escaping () -> ViewController?,
     updateProgress: @escaping (Bool) -> Void,
     updateIsBalanceVisible: @escaping (Bool) -> Void,
@@ -516,6 +541,10 @@ private func buyStarGiftOnchainWithSigningAccess(
     // and the server's transaction may add only the gas allowance to it; the confirmation shows the base price.
     let payAmount = onchainSalePayAmount(gift: uniqueGift, price: price)
     let (maxTotal, maxTotalOverflow) = payAmount.addingReportingOverflow(onchainSaleBuyGasAllowance)
+    // A purchase for crafting also keeps the deposit's cost in the wallet: paying and then being unable to move the
+    // gift would strand it there.
+    let (requiredBalance, requiredBalanceOverflow) = payAmount.addingReportingOverflow(autoDeposit?.reserve ?? 0)
+    let balanceRequirement = requiredBalanceOverflow ? Int64.max : requiredBalance
     if isUniqueGiftOwnedByMyWallet(context: context, gift: uniqueGift) {
         if let controller = getController() {
             presentGiftOnchainSaleError(context: context, error: .server(.selfPurchase), controller: controller)
@@ -541,15 +570,38 @@ private func buyStarGiftOnchainWithSigningAccess(
         // one being created or loaded at launch is waited for). Once it is here the purchase starts over, so a new
         // wallet's empty balance ends in the not-enough-Grams alert, with its Top Up.
         activateWalletForOnchainPurchase(context: context, walletContext: walletContext, uniqueGift: uniqueGift, price: price, requestsCreation: walletContext.stateValue.phase == .empty, getController: getController, updateProgress: updateProgress, completion: {
-            buyStarGiftOnchainImpl(context: context, uniqueGift: uniqueGift, recipientPeerId: recipientPeerId, acceptedPrice: acceptedPrice, skipConfirmation: skipConfirmation, message: message, getController: getController, updateProgress: updateProgress, updateIsBalanceVisible: updateIsBalanceVisible, completion: completion)
+            buyStarGiftOnchainImpl(context: context, uniqueGift: uniqueGift, recipientPeerId: recipientPeerId, acceptedPrice: acceptedPrice, skipConfirmation: skipConfirmation, message: message, autoDeposit: autoDeposit, getController: getController, updateProgress: updateProgress, updateIsBalanceVisible: updateIsBalanceVisible, completion: completion)
         })
         return
     }
     let performBuy: (GiftMessageScreen.Result?) -> Void = { message in
         updateProgress(true)
-        let _ = (performStarGiftOnchainSaleStep(context: context, gift: uniqueGift, step: .buy(expectedAmount: price, recipientPeerId: recipientPeerId, message: message, maxTotal: maxTotalOverflow ? Int64.max : maxTotal))
+        // A purchase for crafting opens the flow session first: its one prompt covers the deposit that follows.
+        let session: Signal<PasscodeSession?, GiftOnchainSaleFlowError>
+        if autoDeposit != nil {
+            session = walletContext.beginWalletFlow(reason: "Buy gift for crafting")
+            |> map(Optional.init)
+            |> mapError { GiftOnchainSaleFlowError.wallet($0) }
+        } else {
+            session = .single(nil)
+        }
+        var flowSession: PasscodeSession?
+        let _ = (session
+        |> take(1)
+        |> mapToSignal { session -> Signal<WalletContext.PendingTransfer, GiftOnchainSaleFlowError> in
+            flowSession = session
+            return performStarGiftOnchainSaleStep(context: context, gift: uniqueGift, step: .buy(expectedAmount: price, recipientPeerId: recipientPeerId, message: message, maxTotal: maxTotalOverflow ? Int64.max : maxTotal), session: session)
+        }
         |> deliverOnMainQueue).start(next: { _ in
             updateProgress(false)
+            if let autoDeposit, let session = flowSession {
+                // The gift goes on to the profile: no "will appear in your wallet" toast. The move starts first, so
+                // that the screen the gift is shown on already sees it in progress.
+                flowSession = nil
+                autoDeposit.purchaseSent(session)
+                completion()
+                return
+            }
             // `completion` usually closes the screen the purchase was made from (the gift's page): the toast belongs to
             // the screen that stays under it (the store, a profile), so it is shown there once the page is gone.
             let sourceController = getController()
@@ -582,6 +634,8 @@ private func buyStarGiftOnchainWithSigningAccess(
                 presentToast(strings.Gift_Onchain_Buy_Sent(giftTitle).string)
             }
         }, error: { error in
+            flowSession?.invalidate()
+            flowSession = nil
             updateProgress(false)
             HapticFeedback().error()
             guard let controller = getController() else {
@@ -627,6 +681,7 @@ private func buyStarGiftOnchainWithSigningAccess(
                                     acceptedPrice: newPrice,
                                     skipConfirmation: true,
                                     message: message,
+                                    autoDeposit: autoDeposit,
                                     getController: getController,
                                     updateProgress: updateProgress,
                                     updateIsBalanceVisible: updateIsBalanceVisible,
@@ -653,8 +708,9 @@ private func buyStarGiftOnchainWithSigningAccess(
     /// `earningsToUse`: the Gram earnings to move to the wallet first, when the wallet alone cannot pay.
     let confirmAndBuy: (Int64?) -> Void = { earningsToUse in
         let proceed: (GiftMessageScreen.Result?) -> Void = { message in
+            autoDeposit?.purchaseConfirmed()
             if let earningsToUse {
-                useGramEarningsForOnchainPurchase(context: context, walletContext: walletContext, amount: earningsToUse, price: payAmount, getController: getController, updateProgress: updateProgress, completion: {
+                useGramEarningsForOnchainPurchase(context: context, walletContext: walletContext, amount: earningsToUse, price: balanceRequirement, getController: getController, updateProgress: updateProgress, completion: {
                     performBuy(message)
                 })
             } else {
@@ -721,7 +777,7 @@ private func buyStarGiftOnchainWithSigningAccess(
 
     // The lot is paid from the built-in wallet, not the account's TON balance: compare against it before asking the
     // server for the transaction. Fees are checked again when the transaction is prepared.
-    guard let balance = walletContext.stateValue.balance.currentValue, balance < payAmount else {
+    guard let balance = walletContext.stateValue.balance.currentValue, balance < balanceRequirement else {
         confirmAndBuy(nil)
         return
     }
@@ -742,10 +798,10 @@ private func buyStarGiftOnchainWithSigningAccess(
     |> deliverOnMainQueue).start(next: { earnings in
         let _ = earningsContext
         updateProgress(false)
-        if let earnings, earnings > 0, balance + earnings >= payAmount {
+        if let earnings, earnings > 0, balance + earnings >= balanceRequirement {
             confirmAndBuy(earnings)
         } else if let controller = getController() {
-            presentGiftOnchainSaleError(context: context, error: .wallet(.insufficientBalance(required: payAmount)), controller: controller)
+            presentGiftOnchainSaleError(context: context, error: .wallet(.insufficientBalance(required: balanceRequirement)), controller: controller)
         }
     })
 }

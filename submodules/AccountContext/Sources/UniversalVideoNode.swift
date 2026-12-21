@@ -206,6 +206,13 @@ public final class UniversalVideoNode: ASDisplayNode {
         }
     }
     
+    /// The account's player on the shared media manager's audio session and video manager, for clients that keep off
+    /// Postbox (News' gallery).
+    public convenience init(context: AccountContext, decoration: UniversalVideoDecoration, content: UniversalVideoContent, priority: UniversalVideoPriority, autoplay: Bool = false) {
+        let mediaManager = context.sharedContext.mediaManager
+        self.init(context: context, postbox: context.account.postbox, audioSession: mediaManager.audioSession, manager: mediaManager.universalVideoManager, decoration: decoration, content: content, priority: priority, autoplay: autoplay)
+    }
+
     override public func didLoad() {
         super.didLoad()
         

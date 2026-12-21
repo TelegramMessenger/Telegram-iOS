@@ -15,6 +15,7 @@ import PremiumDiamondComponent
 import TelegramPresentationData
 import TelegramStringFormatting
 import WalletContext
+import AppBundle
 
 private class WalletCardContentView: UIView {
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
@@ -40,6 +41,17 @@ private final class WalletCardTransformView: WalletCardContentView {
 }
 
 public final class WalletCardComponent: Component {
+    /// The staked part of the balance, shown as a pill above it: texts as they are shown ("1,000 staked", "+6.346 / month").
+    public struct Staked: Equatable {
+        public let amount: String
+        public let reward: String?
+
+        public init(amount: String, reward: String?) {
+            self.amount = amount
+            self.reward = reward
+        }
+    }
+
     public let theme: PresentationTheme
     public let balance: Int64?
     public let fiatCurrency: WalletContext.FiatCurrency
@@ -52,6 +64,7 @@ public final class WalletCardComponent: Component {
     public let qrPressed: () -> Void
     /// VoiceOver label of the card's QR button (it shows only a glyph).
     public let qrAccessibilityLabel: String?
+    public let staked: Staked?
 
     public init(
         theme: PresentationTheme = defaultDarkPresentationTheme,
@@ -64,7 +77,8 @@ public final class WalletCardComponent: Component {
         isVisible: Bool,
         cardPressed: (() -> Void)? = nil,
         qrPressed: @escaping () -> Void,
-        qrAccessibilityLabel: String? = nil
+        qrAccessibilityLabel: String? = nil,
+        staked: Staked? = nil
     ) {
         self.theme = theme
         self.balance = balance
@@ -77,6 +91,7 @@ public final class WalletCardComponent: Component {
         self.cardPressed = cardPressed
         self.qrPressed = qrPressed
         self.qrAccessibilityLabel = qrAccessibilityLabel
+        self.staked = staked
     }
 
     public static func ==(lhs: WalletCardComponent, rhs: WalletCardComponent) -> Bool {
@@ -105,6 +120,9 @@ public final class WalletCardComponent: Component {
             return false
         }
         if lhs.qrAccessibilityLabel != rhs.qrAccessibilityLabel {
+            return false
+        }
+        if lhs.staked != rhs.staked {
             return false
         }
         return true
@@ -407,7 +425,7 @@ public final class WalletCardComponent: Component {
         }
         public var stickerObstacles: [CGRect] {
             let views = [self.integralBalance.view, self.fractionalBalance.view, self.secondaryBalance.view,
-                         self.name.view, self.address.view, self.qrButton.view]
+                         self.name.view, self.address.view, self.qrButton.view, self.stakedPill]
             var result = views.compactMap { view -> CGRect? in
                 guard let view, !view.isHidden else { return nil }
                 return view.convert(view.bounds, to: self.foregroundView).insetBy(dx: -3, dy: -3)
@@ -588,7 +606,7 @@ public final class WalletCardComponent: Component {
             }
             let size = self.foregroundView.bounds.size
             self.stickerContainer.frame = CGRect(origin: .zero, size: size)
-            let key = "\(size)-\(self.component?.balance ?? 0)-\(self.component?.name ?? "")-\(self.component?.address ?? "")-\(String(describing: self.component?.fiatRate))-\(String(describing: self.component?.fiatCurrency))-\(self.primaryBalanceBaseFrame)-\(self.secondaryBalanceBaseFrame)-\(self.stickerPlacements.isEmpty)"
+            let key = "\(size)-\(self.component?.balance ?? 0)-\(self.component?.name ?? "")-\(self.component?.address ?? "")-\(String(describing: self.component?.fiatRate))-\(String(describing: self.component?.fiatCurrency))-\(self.primaryBalanceBaseFrame)-\(self.secondaryBalanceBaseFrame)-\(String(describing: self.component?.staked))-\(self.stickerPlacements.isEmpty)"
             if self.stickerMaskKey != key, size.width > 0, size.height > 0 {
                 self.stickerMaskKey = key
                 let scale = size.width / 370
@@ -601,7 +619,7 @@ public final class WalletCardComponent: Component {
                         UIBezierPath(roundedRect: qrView.frame, cornerRadius: 8 * scale).fill(with: .clear, alpha: 1)
                     }
                     guard !self.stickerPlacements.isEmpty else { return }
-                    let views = [self.integralBalance.view, self.fractionalBalance.view, self.currency.view, self.secondaryBalance.view, self.name.view, self.address.view]
+                    let views = [self.integralBalance.view, self.fractionalBalance.view, self.currency.view, self.secondaryBalance.view, self.name.view, self.address.view, self.stakedPill]
                     // Keep card labels legible by masking stickers beneath them.
                     for case let view? in views where !view.isHidden {
                         let origin = view.convert(CGPoint.zero, to: self.foregroundView)
@@ -684,6 +702,10 @@ public final class WalletCardComponent: Component {
         private let addressOutline = ComponentView<Empty>()
         private let address = ComponentView<Empty>()
         private let qrButton = ComponentView<Empty>()
+        private let stakedPill = UIView()
+        private let stakedIcon = UIImageView()
+        private let stakedText = ComponentView<Empty>()
+        private var stakedIconSize: CGFloat = 0.0
         private var qrFrame = CGRect.zero
         private var qrAlpha: CGFloat = 1.0
         private var qrBlurRadius: CGFloat = 0.0
@@ -1268,6 +1290,7 @@ public final class WalletCardComponent: Component {
                     )
                 )
             }
+            self.updateStakedPill(component: component, scale: scale, width: width, mainColor: mainColor, secondaryColor: secondaryColor, transition: transition)
             if let qrView = self.qrButton.view {
                 if qrView.superview !== self.foregroundView {
                     self.foregroundView.addSubview(qrView)
@@ -1334,6 +1357,60 @@ public final class WalletCardComponent: Component {
             self.updateDiamondRefraction()
 
             return size
+        }
+
+        private func updateStakedPill(component: WalletCardComponent, scale: CGFloat, width: CGFloat, mainColor: UIColor, secondaryColor: UIColor, transition: ComponentTransition) {
+            guard let staked = component.staked else {
+                self.stakedPill.isHidden = true
+                return
+            }
+            let font = Font.with(size: 12.0 * scale, design: .round, weight: .semibold, traits: .monospacedNumbers)
+            let text = NSMutableAttributedString(string: staked.amount, font: font, textColor: mainColor)
+            if let reward = staked.reward {
+                text.append(NSAttributedString(string: " " + reward, font: font, textColor: secondaryColor))
+            }
+            let height = 18.0 * scale
+            let inset = 6.0 * scale
+            let iconSize = 11.0 * scale
+            let iconSpacing = 3.0 * scale
+            let originX = 18.0 * scale
+            let unscaledTextSize = self.stakedText.update(
+                transition: .immediate,
+                component: AnyComponent(MultilineTextComponent(
+                    text: .plain(text),
+                    maximumNumberOfLines: 1
+                )),
+                environment: {},
+                containerSize: CGSize(width: 10000.0, height: height)
+            )
+            // The pill may run up to the vertical address; a text longer than that shrinks rather than truncates.
+            let maxTextWidth = max(1.0, width - 60.0 * scale - originX - inset * 2.0 - iconSize - iconSpacing)
+            let textScale = min(1.0, maxTextWidth / max(1.0, unscaledTextSize.width))
+            let textSize = CGSize(width: unscaledTextSize.width * textScale, height: unscaledTextSize.height * textScale)
+            if self.stakedPill.superview !== self.foregroundView {
+                self.stakedPill.isUserInteractionEnabled = false
+                self.stakedPill.backgroundColor = UIColor(white: 0.0, alpha: 0.1)
+                self.stakedIcon.contentMode = .scaleAspectFit
+                self.stakedPill.addSubview(self.stakedIcon)
+                self.foregroundView.addSubview(self.stakedPill)
+            }
+            if self.stakedIconSize != iconSize {
+                self.stakedIconSize = iconSize
+                self.stakedIcon.image = UIImage(bundleImageName: "Wallet/CardStaked")
+            }
+            if let textView = self.stakedText.view {
+                if textView.superview !== self.stakedPill {
+                    self.stakedPill.addSubview(textView)
+                }
+                textView.transform = .identity
+                textView.bounds = CGRect(origin: .zero, size: unscaledTextSize)
+                textView.center = CGPoint(x: inset + iconSize + iconSpacing + textSize.width * 0.5, y: height * 0.5)
+                textView.transform = CGAffineTransform(scaleX: textScale, y: textScale)
+            }
+            self.stakedIcon.frame = CGRect(x: inset, y: floor((height - iconSize) * 0.5), width: iconSize, height: iconSize)
+            self.stakedPill.isHidden = false
+            self.stakedPill.layer.cornerRadius = height * 0.5
+            transition.setFrame(view: self.stakedPill, frame: CGRect(x: originX, y: 20.0 * scale, width: inset * 2.0 + iconSize + iconSpacing + textSize.width, height: height))
         }
 
         private func updateDiamondRefraction() {
@@ -1764,7 +1841,7 @@ public final class WalletCardComponent: Component {
             let detailsAlpha = 1.0 - easedDetailsFraction
             self.qrAlpha = detailsAlpha
             self.qrBlurRadius = easedDetailsFraction * 8.0
-            for view in [self.name.view, self.qrButton.view, self.address.view, self.addressOutline.view, self.stickerContainer] {
+            for view in [self.name.view, self.qrButton.view, self.address.view, self.addressOutline.view, self.stickerContainer, self.stakedPill] {
                 if let view {
                     ComponentTransition.immediate.setAlpha(view: view, alpha: detailsAlpha)
                     view.layer.removeAnimation(forKey: "filters.gaussianBlur.inputRadius")

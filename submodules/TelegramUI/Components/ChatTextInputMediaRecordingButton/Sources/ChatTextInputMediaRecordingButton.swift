@@ -39,6 +39,12 @@ private func findTargetView(_ view: UIView, point: CGPoint) -> UIView? {
 
 private final class ChatTextInputMediaRecordingButtonPresenterContainer: UIView {
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        // Hidden while another screen draws the recording (`suppressesRecordingVisuals`): the blob it holds must not
+        // take that screen's touches (its presenter is presented over it). The lookups below would, as they don't
+        // ask.
+        if self.isHidden {
+            return nil
+        }
         if let result = findTargetView(self, point: point) {
             return result
         }
@@ -208,8 +214,26 @@ public final class ChatTextInputMediaRecordingButton: TGModernConversationInputM
     public var dictate: (() -> Bool)?
     public var updateLocked: (Bool) -> Void = { _ in }
     public var updateCancelTranslation: () -> Void = { }
-    
-    private var modeTimeoutTimer: SwiftSignalKit.Timer?
+    /// The finger's translation since the press while recording, in points (negative: left, up), as far as 300 pt
+    /// each way.
+    public var updateRecordingTranslation: (CGPoint) -> Void = { _ in }
+    /// Another screen draws the recording (the dual round video's): the button's own recording visuals (the blob, its
+    /// circles, the lock panel and its stop button, all in the presenter's view) are not shown, while it goes on
+    /// tracking the finger and reporting it. Hidden, they are not animated either: that is the recording's own frame
+    /// time. Turning it off leaves a recording's visuals that are already going away hidden; the next recording shows
+    /// its own.
+    public var suppressesRecordingVisuals: Bool = false {
+        didSet {
+            self.visualsSuppressed = self.suppressesRecordingVisuals
+            if self.suppressesRecordingVisuals {
+                self.currentPresenter?.isHidden = true
+                (self.micLockValue as? LockView)?.isSuspended = true
+                self.micDecorationValue?.stopAnimating()
+            }
+        }
+    }
+
+    private let press = MediaRecordingButtonPress()
     
     private let animationView: ComponentView<Empty>
     public var animationOutput: UIImageView? {
@@ -392,7 +416,7 @@ public final class ChatTextInputMediaRecordingButton: TGModernConversationInputM
         if let current = self.micLockValue {
             return current
         } else {
-            let lockView = LockView(frame: CGRect(origin: CGPoint(), size: CGSize(width: 40.0, height: 60.0)), theme: self.theme, useDarkTheme: self.useDarkTheme, pause: self.pause, strings: self.strings)
+            let lockView = LockView(frame: CGRect(origin: CGPoint(), size: CGSize(width: 40.0, height: 60.0)), theme: self.theme, useDarkTheme: self.useDarkTheme, pause: self.pause, strings: self.strings, isSuspended: self.suppressesRecordingVisuals)
             lockView.addTarget(self, action: #selector(handleStopTap), for: .touchUpInside)
             self.micLockValue = lockView
             return lockView
@@ -503,7 +527,9 @@ public final class ChatTextInputMediaRecordingButton: TGModernConversationInputM
                 self.updateShadow()
             }
             view.setMonochromaticEffect(tintColor: animationTintColor)
-            view.frame = animationFrame
+            // Not its frame: it is scaled down while a recording goes on, when the theme can change (Auto-Night Mode).
+            view.bounds = CGRect(origin: .zero, size: animationFrame.size)
+            view.center = CGPoint(x: animationFrame.midX, y: animationFrame.midY)
             
             if previousMode != mode {
                 view.playOnce()
@@ -511,7 +537,8 @@ public final class ChatTextInputMediaRecordingButton: TGModernConversationInputM
         }
         
         if let animationOutput = self.animationOutput {
-            animationOutput.frame = animationFrame
+            animationOutput.bounds = CGRect(origin: .zero, size: animationFrame.size)
+            animationOutput.center = CGPoint(x: animationFrame.midX, y: animationFrame.midY)
         }
     }
     
@@ -628,35 +655,27 @@ public final class ChatTextInputMediaRecordingButton: TGModernConversationInputM
         self.isEnabled = true
     }
     
+    public func micButtonInteractionShouldBegin() -> Bool {
+        return self.press.begin(at: CACurrentMediaTime())
+    }
+    
     public func micButtonInteractionBegan() {
         if self.fadeDisabled {
             self.recordingDisabled()
         } else {
-            //print("\(CFAbsoluteTimeGetCurrent()) began")
-            self.modeTimeoutTimer?.invalidate()
-            let modeTimeoutTimer = SwiftSignalKit.Timer(timeout: 0.19, repeat: false, completion: { [weak self] in
-                if let strongSelf = self {
-                    strongSelf.modeTimeoutTimer = nil
-                    strongSelf.beginRecording()
-                }
-            }, queue: Queue.mainQueue())
-            self.modeTimeoutTimer = modeTimeoutTimer
-            modeTimeoutTimer.start()
+            self.press.waitForHold { [weak self] in
+                self?.beginRecording()
+            }
         }
     }
     
     public func micButtonInteractionCancelled(_ velocity: CGPoint) {
-        //print("\(CFAbsoluteTimeGetCurrent()) cancelled")
-        self.modeTimeoutTimer?.invalidate()
+        self.press.cancel()
         self.endRecording(false)
     }
     
     public func micButtonInteractionCompleted(_ velocity: CGPoint) {
-        //print("\(CFAbsoluteTimeGetCurrent()) completed")
-        if let modeTimeoutTimer = self.modeTimeoutTimer {
-            //print("\(CFAbsoluteTimeGetCurrent()) switch")
-            modeTimeoutTimer.invalidate()
-            self.modeTimeoutTimer = nil
+        if self.press.endedAsTap() {
             if self.restrictsToDictation {
                 // A tap where only dictation records: why no voice, not video messages (refused as well).
                 self.recordingDisabled()
@@ -670,6 +689,8 @@ public final class ChatTextInputMediaRecordingButton: TGModernConversationInputM
     public func micButtonInteractionUpdate(_ offset: CGPoint) {
         self.controlsOffset = offset.x
         self.offsetRecordingControls()
+        // The ObjC button reports both axes leftward and upward, normalized by 300 pt.
+        self.updateRecordingTranslation(CGPoint(x: -offset.x * 300.0, y: -offset.y * 300.0))
     }
     
     public func micButtonInteractionUpdateCancelTranslation(_ translation: CGFloat) {
@@ -705,6 +726,7 @@ public final class ChatTextInputMediaRecordingButton: TGModernConversationInputM
         let presenter = ChatTextInputMediaRecordingButtonPresenter(statusBarHost: self.statusBarHost, presentController: self.presentController)
         presenter.button = self
         self.currentPresenter = presenter.view()
+        presenter.view().isHidden = self.suppressesRecordingVisuals
         return presenter
     }
     
@@ -771,8 +793,11 @@ public final class ChatTextInputMediaRecordingButton: TGModernConversationInputM
             self.finishDecorationFlight(flightId: self.decorationFlightId)
         }
         self.isAnimatingOut = false
+        (self.micLockValue as? LockView)?.isSuspended = self.suppressesRecordingVisuals
 
         super.animateIn()
+        // The presenter outlives a recording when the next starts before its visuals have gone.
+        self.currentPresenter?.isHidden = self.suppressesRecordingVisuals
         if let face = self.lockedIconFace {
             // A circle made anew (the recording goes on after a pause) gets the face too, growing in with it.
             if face.superview !== self.innerIconWrapperView {
@@ -787,7 +812,7 @@ public final class ChatTextInputMediaRecordingButton: TGModernConversationInputM
         }
 
         (micDecoration as? ChatRecordingBlobView)?.isFlat = !self.context.sharedContext.energyUsageSettings.fullTranslucency
-        if self.context.sharedContext.energyUsageSettings.fullTranslucency {
+        if self.context.sharedContext.energyUsageSettings.fullTranslucency, !self.suppressesRecordingVisuals {
             micDecoration.isHidden = false
             micDecoration.startAnimating()
         }

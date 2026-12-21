@@ -4,6 +4,7 @@ import UIKit
 import PasscodeCore
 import NotificationCenter
 import BuildConfig
+import DatabaseKey
 import WidgetItems
 import AppLockState
 import SwiftUI
@@ -102,8 +103,18 @@ private func getCommonTimeline(friends: [Friend]?, in context: TimelineProviderC
     
     initializeAccountManagement()
     
-    let deviceSpecificEncryptionParameters = BuildConfig.deviceSpecificEncryptionParameters(rootPath, baseAppBundleId: baseAppBundleId)
-    let encryptionParameters = EngineValueBoxEncryptionParameters(forceEncryptionIfNoSet: false, key: EngineValueBoxEncryptionParameters.Key(data: deviceSpecificEncryptionParameters.key)!, salt: EngineValueBoxEncryptionParameters.Salt(data: deviceSpecificEncryptionParameters.salt)!)
+    let databaseKey: ResolvedDatabaseKey
+    switch resolveDatabaseKey(rootPath: rootPath, baseAppBundleId: baseAppBundleId, isMainApp: false, log: { line in
+        Logger.shared.log("DatabaseKey", line)
+    }) {
+    case let .key(resolvedKey):
+        databaseKey = resolvedKey
+    case let .unavailable(reason):
+        Logger.shared.log("DatabaseKey", "unavailable: \(reason)")
+        completion(Timeline(entries: [SimpleEntry(date: entryDate, contents: .recent)], policy: .atEnd))
+        return
+    }
+    let encryptionParameters = EngineValueBoxEncryptionParameters(forceEncryptionIfNoSet: false, key: EngineValueBoxEncryptionParameters.Key(data: databaseKey.key)!, salt: EngineValueBoxEncryptionParameters.Salt(data: databaseKey.salt)!)
     
     var itemsByAccount: [Int64: [(Int64, Friend)]] = [:]
     var itemOrder: [(Int64, Int64)] = []

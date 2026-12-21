@@ -449,7 +449,7 @@ final class TextStyleEditContentComponent: Component {
                                 guard let self, let component = self.component, let environment = self.environment else {
                                     return
                                 }
-                                environment.controller()?.push(textAlertController(
+                                environment.controller()?.openTextProcessingSubscreen(textAlertController(
                                     context: component.context,
                                     title: environment.strings.TextProcessing_AlertCreatorDeleteStyle_Title,
                                     text: environment.strings.TextProcessing_AlertCreatorDeleteStyle_Text,

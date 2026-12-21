@@ -21,6 +21,24 @@ public struct TinyASRWord: Equatable {
         return TinyASRWord.append(words, to: "")
     }
 
+    /// Whole words: a piece that joins the previous one (Khmer syllables) extends it; empty ones are dropped.
+    public static func wholeWords(_ words: [TinyASRWord]) -> [TinyASRWord] {
+        var result: [TinyASRWord] = []
+        for word in words {
+            if word.joinsPrevious, var last = result.last {
+                last.text += word.text
+                last.end = max(last.end, word.end)
+                result[result.count - 1] = last
+            } else {
+                let text = word.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !text.isEmpty {
+                    result.append(TinyASRWord(text: text, start: word.start, end: max(word.start, word.end)))
+                }
+            }
+        }
+        return result
+    }
+
     /// `words` after `text`, spaced the same way (no space at the very start).
     public static func append(_ words: [TinyASRWord], to text: String) -> String {
         var result = text

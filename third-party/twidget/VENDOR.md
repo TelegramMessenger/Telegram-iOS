@@ -5,7 +5,7 @@ twidget is Telegram for macOS's message-widget renderer: a litehtml fork plus an
 directory builds its rendering core for iOS.
 
 - **Source:** twidget `b5878f9` (2026-10-14; see "Re-vendored at b5878f9" below), first copied at
-  `80dad8c081535f39153aaf5e2982595a51fea81a` (`~/build/twidget`) on 2026-10-13. The commits named next are the
+  `80dad8c081535f39153aaf5e2982595a51fea81a` (`twidget`) on 2026-10-13. The commits named next are the
   80dad8c pristine copies; the 80dad8c → b5878f9 delta was merged over the edits below, not re-copied pristine, so
   `git diff 751715a0ba` now shows upstream's delta and our edits together.
 - **Pristine copy:** commit `751715a0ba` ("vendor twidget 80dad8c LiteHTML and TwidgetAssets
@@ -3530,23 +3530,6 @@ renderer: v0.6.3's (200 to 203) and v0.6.4's (204, 205; numbered from 200, apart
      or not at all at 0, as the host's `LayerTreePainter` does past its own 16 (`HostileTreeTests`, on the matrix's
      simulators). The cached SVG raster is now one per visible region, its key the region's offset and size.
 
-Edits 204 and 205 answer widget-sandbox v0.6.4's `corpus/attacks/render-*` pages, markup that exhausted or crashed a
-renderer; they keep master's numbers (master's other edits past 91 are not on this branch).
-
-204. **SVG path data ends at its first error** (`el_svg.cpp`, the path parser's `parse`), as twidget upstream's
-     `3e25003` and `7249ce7` do, in SVG 2's words ("Error handling in path data"): data that does not start with a
-     moveto draws nothing, and closepath, which takes no arguments, never repeats as the implicit command, so a number
-     after `z` is an error and the path ends there with what came before it; a `z` followed by a command starts the
-     next subpath. Before, `M0 0z4` read the `4` as one more `z`, which consumed nothing: a close per turn, forever,
-     until the host ran out of memory (upstream measured 17 GB in 20 s; `Z0` did the same). `fork_test.cpp` checks
-     widget-sandbox v0.6.4's `render-svg-path-closepath` paths (`MZ`, `MLZ`, `MLZMLZ`), two paths without a moveto that
-     draw nothing, and a relative moveto's implicit lines.
-205. **`font-weight: bolder` and `lighter` on the root resolve against the initial 400** (`css_properties.cpp`
-     `compute_font`), as browsers take them (CSS Fonts 4) and as twidget upstream's `7249ce7` does: they read the
-     parent's weight, and the root has no parent, a null dereference (widget-sandbox v0.6.4's
-     `render-root-font-weight-bolder`; the fork test crashes without the edit). `fork_test.cpp` checks the page's
-     weights (root and `#b` 700, `#n` 400) and `lighter` on the root (100).
-
 ## The iOS font resolver
 
 `ResolveFont`'s twin keeps the macOS resolution order and generic-family names verbatim: each
@@ -3781,7 +3764,7 @@ Scripted HTML messages: a script whose `render()` returns HTML. Taken verbatim f
 one used here). Targets `:HTMLSandbox`, `:HTMLScript` (depends on `//third-party/quickjs-ng:CQuickJS`) and
 `:HTMLScriptTests` (`tests/HTMLScriptTests/`). Vendored Swift is not built with `-warnings-as-errors`.
 
-These files landed with H1-H7 already applied (`diff -r` against `~/build/twidget/Sources` at 80dad8c shows
+These files landed with H1-H7 already applied (`diff -r` against `twidget/Sources` at 80dad8c shows
 them; the two directories are identical at b5878f9). H8 came later (2026-10-14).
 
 Local edits:

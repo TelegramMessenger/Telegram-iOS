@@ -47,6 +47,7 @@ swift_library(
         "//submodules/TelegramUI/Components/Wallet/WalletAuthorizationUI",
         "//submodules/TelegramUI/Components/Wallet/WalletCollectibleHeaderComponent",
         "//submodules/TelegramUI/Components/Wallet/WalletPagerComponent",
+        "//submodules/TelegramUI/Components/Wallet/WalletUsernameCollectibleComponent",
         "//submodules/TelegramUI/Components/Wallet/WalletSendScreen",
         "//submodules/TooltipUI",
         "//submodules/UndoUI",

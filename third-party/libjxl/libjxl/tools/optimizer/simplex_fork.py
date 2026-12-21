@@ -102,7 +102,7 @@ def Eval(vec, binary_name, cached=True):
   process = subprocess.Popen(
       (binary_name,
        '--input',
-       '/usr/local/google/home/jyrki/newcorpus/split/*.png',
+       './newcorpus/split/*.png',
        '--error_pnorm=4',
        '--more_columns',
        '--codec', g_codecs),

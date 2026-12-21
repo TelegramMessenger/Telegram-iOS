@@ -5,7 +5,7 @@ import SwiftSignalKit
 import TelegramCore
 import TelegramPresentationData
 import TelegramUIPreferences
-import ItemListUI
+import FormScreen
 import PresentationDataUtils
 import AccountContext
 
@@ -76,7 +76,7 @@ private enum AutodownloadMediaCategorySection: Int32 {
     case size
 }
 
-private enum AutodownloadMediaCategoryEntry: ItemListNodeEntry {
+private enum AutodownloadMediaCategoryEntry: Comparable {
     case peerHeader(PresentationTheme, String)
     case peerContacts(PresentationTheme, String, Bool)
     case peerOtherPrivate(PresentationTheme, String, Bool)
@@ -88,7 +88,7 @@ private enum AutodownloadMediaCategoryEntry: ItemListNodeEntry {
     case sizePreload(PresentationTheme, String, Bool, Bool)
     case sizePreloadInfo(PresentationTheme, String)
     
-    var section: ItemListSectionId {
+    var section: Int32 {
         switch self {
             case .peerHeader, .peerContacts, .peerOtherPrivate, .peerGroups, .peerChannels:
                 return AutodownloadMediaCategorySection.peer.rawValue
@@ -183,39 +183,50 @@ private enum AutodownloadMediaCategoryEntry: ItemListNodeEntry {
         return lhs.stableId < rhs.stableId
     }
     
-    func item(presentationData: ItemListPresentationData, arguments: Any) -> ListViewItem {
-        let arguments = arguments as! AutodownloadMediaCategoryControllerArguments
+    func formElement(arguments: AutodownloadMediaCategoryControllerArguments) -> FormElement {
+        let id = AnyHashable(self.stableId)
+        // The switches' handlers flip the stored flag and ignore the switch's value, as the screen always has.
         switch self {
             case let .peerHeader(_, text):
-                return ItemListSectionHeaderItem(presentationData: presentationData, text: text, sectionId: self.section)
+                return .header(text)
             case let .peerContacts(_, text, value):
-                return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: text, value: value, enableInteractiveChanges: true, enabled: true, sectionId: self.section, style: .blocks, updated: { value in
+                return .row(FormRow(id: id, tag: nil, kind: .toggle(FormToggle(title: text, isOn: value, isEnabled: true, updated: { _ in
                     arguments.togglePeer(.contact)
-                })
+                }))))
             case let .peerOtherPrivate(_, text, value):
-                return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: text, value: value, enableInteractiveChanges: true, enabled: true, sectionId: self.section, style: .blocks, updated: { value in
+                return .row(FormRow(id: id, tag: nil, kind: .toggle(FormToggle(title: text, isOn: value, isEnabled: true, updated: { _ in
                     arguments.togglePeer(.otherPrivate)
-                })
+                }))))
             case let .peerGroups(_, text, value):
-                return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: text, value: value, enableInteractiveChanges: true, enabled: true, sectionId: self.section, style: .blocks, updated: { value in
+                return .row(FormRow(id: id, tag: nil, kind: .toggle(FormToggle(title: text, isOn: value, isEnabled: true, updated: { _ in
                     arguments.togglePeer(.group)
-                })
+                }))))
             case let .peerChannels(_, text, value):
-                return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: text, value: value, enableInteractiveChanges: true, enabled: true, sectionId: self.section, style: .blocks, updated: { value in
+                return .row(FormRow(id: id, tag: nil, kind: .toggle(FormToggle(title: text, isOn: value, isEnabled: true, updated: { _ in
                     arguments.togglePeer(.channel)
-                })
+                }))))
             case let .sizeHeader(_, text):
-                return ItemListSectionHeaderItem(presentationData: presentationData, text: text, sectionId: self.section)
-            case let .sizeItem(theme, strings, decimalSeparator, text, value, accessibilityLabel):
-                return AutodownloadSizeLimitItem(theme: theme, strings: strings, systemStyle: .glass, decimalSeparator: decimalSeparator, text: text, value: value, range: nil, sectionId: self.section, updated: { value in
-                    arguments.adjustSize(value)
-                }, accessibilityLabel: accessibilityLabel)
+                return .header(text)
+            case let .sizeItem(_, strings, decimalSeparator, text, value, accessibilityLabel):
+                // The item's default range: 512 KB to 1.5 GB.
+                let formatting = DataSizeStringFormatting(strings: strings, decimalSeparator: decimalSeparator)
+                return .row(FormRow(id: id, tag: nil, kind: .slider(FormSlider(
+                    content: .continuous(position: autodownloadSizeSliderPosition(size: value), lowerBoundLabel: dataSizeString(Int64(512 * 1024), formatting: formatting), upperBoundLabel: dataSizeString(Int64(1536 * 1024 * 1024), formatting: formatting)),
+                    title: text,
+                    accessibilityLabel: accessibilityLabel ?? text,
+                    updated: { value in
+                        if case let .position(position) = value {
+                            arguments.adjustSize(autodownloadSize(sliderPosition: position))
+                        }
+                    }
+                ))))
             case let .sizePreload(_, text, value, enabled):
-                return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: text, value: value && enabled, enableInteractiveChanges: true, enabled: enabled, sectionId: self.section, style: .blocks, updated: { value in
+                // Shows off while disabled (a limit of 2 MB or less), whatever is stored, as the screen always has.
+                return .row(FormRow(id: id, tag: nil, kind: .toggle(FormToggle(title: text, isOn: value && enabled, isEnabled: enabled, updated: { _ in
                     arguments.toggleVideoPreload()
-                })
+                }))))
             case let .sizePreloadInfo(_, text):
-                return ItemListTextItem(presentationData: presentationData, text: .plain(text), sectionId: self.section)
+                return .footer(.plain(text))
         }
     }
 }
@@ -443,7 +454,7 @@ func autodownloadMediaCategoryController(context: AccountContext, connectionType
     initialValuePromise.set(currentAutodownloadSettings())
     
     let signal = combineLatest(context.sharedContext.presentationData, context.sharedContext.accountManager.sharedData(keys: [SharedDataKeys.autodownloadSettings, ApplicationSpecificSharedDataKeys.automaticMediaDownloadSettings])) |> deliverOnMainQueue
-        |> map { presentationData, sharedData -> (ItemListControllerState, (ItemListNodeState, Any)) in
+        |> map { presentationData, sharedData -> FormScreenContent in
             var automaticMediaDownloadSettings: MediaAutoDownloadSettings
             if let value = sharedData.entries[ApplicationSpecificSharedDataKeys.automaticMediaDownloadSettings]?.get(MediaAutoDownloadSettings.self) {
                 automaticMediaDownloadSettings = value
@@ -471,13 +482,18 @@ func autodownloadMediaCategoryController(context: AccountContext, connectionType
                 title = presentationData.strings.AutoDownloadSettings_StoriesTitle
             }
             
-            let controllerState = ItemListControllerState(presentationData: ItemListPresentationData(presentationData), title: .text(title), leftNavigationButton: nil, rightNavigationButton: nil, backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back), animateChanges: false)
-            let listState = ItemListNodeState(presentationData: ItemListPresentationData(presentationData), entries: autodownloadMediaCategoryControllerEntries(presentationData: presentationData, connectionType: connectionType, category: category, settings: automaticMediaDownloadSettings), style: .blocks, emptyStateItem: nil, animateChanges: true)
-            
-            return (controllerState, (listState, arguments))
+            let entries = autodownloadMediaCategoryControllerEntries(presentationData: presentationData, connectionType: connectionType, category: category, settings: automaticMediaDownloadSettings)
+            return FormScreenContent(
+                presentationData: presentationData,
+                title: title,
+                backTitle: presentationData.strings.Common_Back,
+                rightButton: nil,
+                animateChanges: true,
+                sections: formSections(entries, section: { AnyHashable($0.section) }, element: { $0.formElement(arguments: arguments) })
+            )
     }
     
-    let controller = ItemListController(context: context, state: signal)
+    let controller = FormScreen(context: context, content: signal)
     controller.didDisappear = { _ in
         let _ = (combineLatest(initialValuePromise.get() |> take(1), currentAutodownloadSettings())
         |> mapToSignal { initialValue, currentValue -> Signal<Void, NoError> in

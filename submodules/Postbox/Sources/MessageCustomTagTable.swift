@@ -115,11 +115,12 @@ class MessageCustomTagTable: Table {
         return indices
     }
     
+    /// The newest index of the tag's space (read from the upper bound down, as `MessageHistoryTagsTable.latestIndex`).
     func latestIndex(threadId: Int64?, tag: MemoryBuffer, peerId: PeerId, namespace: MessageId.Namespace) -> MessageIndex? {
         let mappedTag = self.messageCustomTagIdTable.get(tag: tag)
         
         var result: MessageIndex?
-        self.valueBox.range(self.table, start: self.lowerBound(threadId: threadId, tag: mappedTag, peerId: peerId, namespace: namespace), end: self.upperBound(threadId: threadId, tag: mappedTag, peerId: peerId, namespace: namespace), keys: { key in
+        self.valueBox.range(self.table, start: self.upperBound(threadId: threadId, tag: mappedTag, peerId: peerId, namespace: namespace), end: self.lowerBound(threadId: threadId, tag: mappedTag, peerId: peerId, namespace: namespace), keys: { key in
             result = extractKey(key)
             return true
         }, limit: 1)

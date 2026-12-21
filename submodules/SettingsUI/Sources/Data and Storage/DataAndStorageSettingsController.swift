@@ -6,10 +6,9 @@ import TelegramCore
 import LegacyComponents
 import TelegramPresentationData
 import TelegramUIPreferences
-import ItemListUI
+import FormScreen
 import PresentationDataUtils
 import AccountContext
-import ItemListPeerActionItem
 import StorageUsageScreen
 import PresentationDataUtils
 import FaceScanScreen
@@ -78,7 +77,7 @@ private enum DataAndStorageSection: Int32 {
     case sensitiveContent
 }
 
-public enum DataAndStorageEntryTag: ItemListItemTag, Equatable {
+public enum DataAndStorageEntryTag: Hashable {
     case automaticDownloadReset
     case saveEditedPhotos
     case downloadInBackground
@@ -86,17 +85,9 @@ public enum DataAndStorageEntryTag: ItemListItemTag, Equatable {
     case raiseToListen
     case autoSave(AutomaticSaveIncomingPeerType)
     case sensitiveContent
-
-    public func isEqual(to other: ItemListItemTag) -> Bool {
-        if let other = other as? DataAndStorageEntryTag, self == other {
-            return true
-        } else {
-            return false
-        }
-    }
 }
 
-private enum DataAndStorageEntry: ItemListNodeEntry {
+private enum DataAndStorageEntry: Comparable {
     case storageUsage(PresentationTheme, String, String)
     case networkUsage(PresentationTheme, String, String)
     case automaticDownloadHeader(PresentationTheme, String)
@@ -127,7 +118,7 @@ private enum DataAndStorageEntry: ItemListNodeEntry {
     case connectionHeader(PresentationTheme, String)
     case connectionProxy(PresentationTheme, String, String)
     
-    var section: ItemListSectionId {
+    var section: Int32 {
         switch self {
             case .storageUsage, .networkUsage:
                 return DataAndStorageSection.usage.rawValue
@@ -336,39 +327,37 @@ private enum DataAndStorageEntry: ItemListNodeEntry {
         return lhs.stableId < rhs.stableId
     }
     
-    func item(presentationData: ItemListPresentationData, arguments: Any) -> ListViewItem {
-        let arguments = arguments as! DataAndStorageControllerArguments
+    func formElement(presentationData: PresentationData, arguments: DataAndStorageControllerArguments) -> FormElement {
+        let id = AnyHashable(self.stableId)
         switch self {
             case let .storageUsage(_, text, value):
-                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, icon: PresentationResourcesSettings.storageUsage, title: text, label: value, sectionId: self.section, style: .blocks, minimumLabelSpacing: 6.0, action: {
+                return .row(FormRow(id: id, tag: nil, kind: .disclosure(FormDisclosure(title: text, value: value, icon: PresentationResourcesSettings.storageUsage, titleIcon: nil, action: {
                     arguments.openStorageUsage()
-                })
+                }))))
             case let .networkUsage(_, text, value):
-                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, icon: PresentationResourcesSettings.dataUsage, title: text, label: value, sectionId: self.section, style: .blocks, minimumLabelSpacing: 6.0, action: {
+                return .row(FormRow(id: id, tag: nil, kind: .disclosure(FormDisclosure(title: text, value: value, icon: PresentationResourcesSettings.dataUsage, titleIcon: nil, action: {
                     arguments.openNetworkUsage()
-                })
+                }))))
             case let .automaticDownloadHeader(_, text):
-                return ItemListSectionHeaderItem(presentationData: presentationData, text: text, sectionId: self.section)
+                return .header(text)
             case let .automaticDownloadCellular(_, text, value):
-                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, icon: PresentationResourcesSettings.cellular, title: text, label: value, labelStyle: .detailText, sectionId: self.section, style: .blocks, action: {
+                // The old screen's `.detailText` label: the form's detail under the title (spec, slice 3 decision 6).
+                return .row(FormRow(id: id, tag: nil, kind: .disclosure(FormDisclosure(title: text, value: "", detail: value, icon: PresentationResourcesSettings.cellular, titleIcon: nil, action: {
                     arguments.openAutomaticDownloadConnectionType(.cellular)
-                })
+                }))))
             case let .automaticDownloadWifi(_, text, value):
-                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, icon: PresentationResourcesSettings.wifi, title: text, label: value, labelStyle: .detailText, sectionId: self.section, style: .blocks, action: {
+                return .row(FormRow(id: id, tag: nil, kind: .disclosure(FormDisclosure(title: text, value: "", detail: value, icon: PresentationResourcesSettings.wifi, titleIcon: nil, action: {
                     arguments.openAutomaticDownloadConnectionType(.wifi)
-                })
+                }))))
             case let .automaticDownloadReset(theme, text, enabled):
-                var icon = PresentationResourcesItemList.resetIcon(theme)
-                if !enabled {
-                    icon = generateTintedImage(image: icon, color: theme.list.itemDisabledTextColor)
-                }
-                return ItemListPeerActionItem(presentationData: presentationData, systemStyle: .glass, icon: icon, title: text, sectionId: self.section, height: .generic, color: enabled ? .accent : .disabled, editing: false, action: {
+                // The form tints a disabled action's icon; the row keeps its own `if enabled` guard.
+                return .row(FormRow(id: id, tag: DataAndStorageEntryTag.automaticDownloadReset, kind: .action(FormAction(title: text, style: enabled ? .generic : .disabled, icon: PresentationResourcesItemList.resetIcon(theme), action: {
                     if enabled {
                         arguments.resetAutomaticDownload()
                     }
-                }, tag: DataAndStorageEntryTag.automaticDownloadReset)
+                }))))
             case let .autoSaveHeader(text):
-                return ItemListSectionHeaderItem(presentationData: presentationData, text: text, sectionId: self.section)
+                return .header(text)
             case let .autoSaveItem(_, type, title, label, value):
                 let icon: UIImage?
                 switch type {
@@ -379,53 +368,55 @@ private enum DataAndStorageEntry: ItemListNodeEntry {
                 case .channels:
                     icon = PresentationResourcesSettings.channels
                 }
-                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, icon: icon, title: title, label: value, labelStyle: .text, additionalDetailLabel: label.isEmpty ? nil : label, sectionId: self.section, style: .blocks, action: {
+                // The old screen's `additionalDetailLabel`: the form's detail under the title, the value centred on the row.
+                return .row(FormRow(id: id, tag: nil, kind: .disclosure(FormDisclosure(title: title, value: value, detail: label, icon: icon, titleIcon: nil, action: {
                     arguments.openSaveIncoming(type)
-                })
+                }))))
             case let .autoSaveInfo(text):
-                return ItemListTextItem(presentationData: presentationData, text: .markdown(text), sectionId: self.section)
+                return .footer(.markdown(text))
             case let .otherHeader(_, text):
-                return ItemListSectionHeaderItem(presentationData: presentationData, text: text, sectionId: self.section)
+                return .header(text)
             case let .shareSheet(_, text):
-                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: text, label: "", sectionId: self.section, style: .blocks, action: {
+                return .row(FormRow(id: id, tag: nil, kind: .disclosure(FormDisclosure(title: text, value: "", icon: nil, titleIcon: nil, action: {
                     arguments.openIntents()
-                })
+                }))))
             case let .speechToText(text, badge):
-                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: text, titleBadge: badge, label: "", sectionId: self.section, style: .blocks, action: {
+                return .row(FormRow(id: id, tag: nil, kind: .disclosure(FormDisclosure(title: text, value: "", icon: nil, titleIcon: nil, titleBadge: badge, action: {
                     arguments.openSpeechToText()
-                })
+                }))))
             case let .saveEditedPhotos(_, text, value):
-                return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: text, value: value, sectionId: self.section, style: .blocks, updated: { value in
+                return .row(FormRow(id: id, tag: DataAndStorageEntryTag.saveEditedPhotos, kind: .toggle(FormToggle(title: text, isOn: value, isEnabled: true, updated: { value in
                     arguments.toggleSaveEditedPhotos(value)
-                }, tag: DataAndStorageEntryTag.saveEditedPhotos)
+                }))))
             case let .pauseMusicOnRecording(_, text, value):
-                return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: text, value: value, sectionId: self.section, style: .blocks, updated: { value in
+                return .row(FormRow(id: id, tag: DataAndStorageEntryTag.pauseMusicOnRecording, kind: .toggle(FormToggle(title: text, isOn: value, isEnabled: true, updated: { value in
                     arguments.togglePauseMusicOnRecording(value)
-                }, tag: DataAndStorageEntryTag.pauseMusicOnRecording)
+                }))))
             case let .raiseToListen(_, text, value):
-                return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: text, value: value, sectionId: self.section, style: .blocks, updated: { value in
+                return .row(FormRow(id: id, tag: DataAndStorageEntryTag.raiseToListen, kind: .toggle(FormToggle(title: text, isOn: value, isEnabled: true, updated: { value in
                     arguments.toggleRaiseToListen(value)
-                }, tag: DataAndStorageEntryTag.raiseToListen)
+                }))))
             case let .raiseToListenInfo(_, text):
-                return ItemListTextItem(presentationData: presentationData, text: .markdown(text), sectionId: self.section)
+                return .footer(.markdown(text))
             case let .sensitiveContent(text, value):
-                return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: text, value: value, enableInteractiveChanges: false, sectionId: self.section, style: .blocks, updated: { value in
+                // The old screen's `enableInteractiveChanges: false`: the screen asks before turning it on.
+                return .row(FormRow(id: id, tag: DataAndStorageEntryTag.sensitiveContent, kind: .toggle(FormToggle(title: text, isOn: value, isEnabled: true, mode: .asksFirst, updated: { value in
                     arguments.toggleSensitiveContent(value)
-                }, tag: DataAndStorageEntryTag.sensitiveContent)
+                }))))
             case let .sensitiveContentInfo(text):
-                return ItemListTextItem(presentationData: presentationData, text: .markdown(text), sectionId: self.section)
+                return .footer(.markdown(text))
             case let .downloadInBackground(_, text, value):
-                return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: text, value: value, sectionId: self.section, style: .blocks, updated: { value in
+                return .row(FormRow(id: id, tag: DataAndStorageEntryTag.downloadInBackground, kind: .toggle(FormToggle(title: text, isOn: value, isEnabled: true, updated: { value in
                     arguments.toggleDownloadInBackground(value)
-                }, tag: DataAndStorageEntryTag.downloadInBackground)
+                }))))
             case let .downloadInBackgroundInfo(_, text):
-                return ItemListTextItem(presentationData: presentationData, text: .plain(text), sectionId: self.section)
+                return .footer(.plain(text))
             case let .connectionHeader(_, text):
-                return ItemListSectionHeaderItem(presentationData: presentationData, text: text, sectionId: self.section)
+                return .header(text)
             case let .connectionProxy(_, text, value):
-                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: text, label: value, sectionId: self.section, style: .blocks, action: {
+                return .row(FormRow(id: id, tag: nil, kind: .disclosure(FormDisclosure(title: text, value: value, icon: nil, titleIcon: nil, action: {
                     arguments.openProxy()
-                })
+                }))))
         }
     }
 }
@@ -908,7 +899,7 @@ public func dataAndStorageController(context: AccountContext, focusOnItemTag: Da
         usageSignal,
         autosaveExceptionPeers
     )
-    |> map { presentationData, state, dataAndStorageData, sharedData, contentSettingsConfiguration, mediaAutoSaveSettings, usageSignal, autosaveExceptionPeers -> (ItemListControllerState, (ItemListNodeState, Any)) in
+    |> map { presentationData, state, dataAndStorageData, sharedData, contentSettingsConfiguration, mediaAutoSaveSettings, usageSignal, autosaveExceptionPeers -> FormScreenContent in
         let mediaSettings = sharedData.entries[ApplicationSpecificSharedDataKeys.mediaDisplaySettings]?.get(MediaDisplaySettings.self) ?? MediaDisplaySettings.defaultSettings
         
         let previousSensitiveContent = sensitiveContent.swap(contentSettingsConfiguration?.sensitiveContentEnabled)
@@ -922,15 +913,20 @@ public func dataAndStorageController(context: AccountContext, focusOnItemTag: Da
         }
         let showSensitiveContentSetting = canAdjustSensitiveContent.with { $0 } ?? false
         
-        let controllerState = ItemListControllerState(presentationData: ItemListPresentationData(presentationData), title: .text(presentationData.strings.ChatSettings_Title), leftNavigationButton: nil, rightNavigationButton: nil, backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back), animateChanges: false)
-        let listState = ItemListNodeState(presentationData: ItemListPresentationData(presentationData), entries: dataAndStorageControllerEntries(context: context, state: state, data: dataAndStorageData, presentationData: presentationData, contentSettingsConfiguration: contentSettingsConfiguration, networkUsage: usageSignal.network, storageUsage: usageSignal.storage, mediaAutoSaveSettings: mediaAutoSaveSettings, autosaveExceptionPeers: autosaveExceptionPeers, mediaSettings: mediaSettings, showSensitiveContentSetting: showSensitiveContentSetting, hasCellular: currentDeviceHasCellularCapability()), style: .blocks, ensureVisibleItemTag: focusOnItemTag, emptyStateItem: nil, animateChanges: animateChanges)
-        
-        return (controllerState, (listState, arguments))
+        let entries = dataAndStorageControllerEntries(context: context, state: state, data: dataAndStorageData, presentationData: presentationData, contentSettingsConfiguration: contentSettingsConfiguration, networkUsage: usageSignal.network, storageUsage: usageSignal.storage, mediaAutoSaveSettings: mediaAutoSaveSettings, autosaveExceptionPeers: autosaveExceptionPeers, mediaSettings: mediaSettings, showSensitiveContentSetting: showSensitiveContentSetting, hasCellular: currentDeviceHasCellularCapability())
+        return FormScreenContent(
+            presentationData: presentationData,
+            title: presentationData.strings.ChatSettings_Title,
+            backTitle: presentationData.strings.Common_Back,
+            rightButton: nil,
+            animateChanges: animateChanges,
+            sections: formSections(entries, section: { AnyHashable($0.section) }, element: { $0.formElement(presentationData: presentationData, arguments: arguments) })
+        )
     } |> afterDisposed {
         actionsDisposable.dispose()
     }
     
-    let controller = ItemListController(context: context, state: signal)
+    let controller = FormScreen(context: context, content: signal, focusTag: focusOnItemTag)
     pushControllerImpl = { [weak controller] c in
         if let controller = controller {
             (controller.navigationController as? NavigationController)?.pushViewController(c)
@@ -946,20 +942,6 @@ public func dataAndStorageController(context: AccountContext, focusOnItemTag: Da
         presentAgeVerification(context: context, parentController: controller, completion: {
             update()
         })
-    }
-    
-    if let focusOnItemTag {
-        var didFocusOnItem = false
-        controller.afterTransactionCompleted = { [weak controller] in
-            if !didFocusOnItem, let controller {
-                controller.forEachItemNode { itemNode in
-                    if let itemNode = itemNode as? ItemListItemNode, let tag = itemNode.tag, tag.isEqual(to: focusOnItemTag) {
-                        didFocusOnItem = true
-                        itemNode.displayHighlight()
-                    }
-                }
-            }
-        }
     }
     
     return controller

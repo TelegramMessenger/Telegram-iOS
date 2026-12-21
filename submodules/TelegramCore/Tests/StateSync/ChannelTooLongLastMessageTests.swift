@@ -7,7 +7,10 @@ import TelegramApi
 
 /// Layer 234's `last_msg_id`/`last_msg_date` on `updateChannelTooLong`: the dialog of a channel waiting for its poll or
 /// reset is sorted at the date of the message the update stands for, and goes back to its join date once the channel's
-/// messages are stored. The old path's: the core path keeps the date in memory for its first page and writes nothing.
+/// messages are stored. The tests of the raised date are the old path's and skip on the core path, which keeps the date
+/// in memory for its first page and writes none of it (since layer 238 its app stores the message the update carries
+/// instead, LeanSyncCorePriorityTests); the others run on every path, the last one layer 238's carried message naming
+/// an unknown peer.
 final class ChannelTooLongLastMessageTests: StateSyncTestCase {
     private func chatListIndex(_ peerId: PeerId) -> MessageIndex? {
         return self.fixture.transaction { transaction -> MessageIndex? in
@@ -135,5 +138,40 @@ final class ChannelTooLongLastMessageTests: StateSyncTestCase {
         XCTAssertEqual(self.server.requestNames, [Name.getDifference])
         XCTAssertEqual(self.chatListIndex(channel)?.id, self.messageId(channel, 10))
         XCTAssertEqual(self.minTimestamp(channel), 0)
+    }
+
+    /// Layer 238: a carried message naming a peer neither stored nor in the difference (its author here) does not make
+    /// the replay refuse the difference (its peers are loaded, not required: a refused difference polls again at once,
+    /// to the same refusal) and is not stored; the channel is reset as when the update carries none. Every path (the
+    /// old one never stores a carried message).
+    func testACarriedMessageNamingAnUnknownPeerIsNotStoredAndTheDifferenceApplies() {
+        let channel = self.seedChannel(302, pts: 50, storedMessageId: 10)
+        self.fixture.seedAccount(state: self.state(pts: 100))
+        self.makeStateManager()
+        self.server.on(Name.getDifference, .result(StateSyncApi.difference(
+            otherUpdates: [StateSyncApi.updateChannelTooLong(channelId: 302, pts: 60, top: (id: 15, date: self.baseDate + 3), lastMessage: StateSyncApi.channelPost(id: 15, channelId: 302, date: self.baseDate + 3, text: "carried", fromUserId: 777))],
+            chats: [StateSyncApi.broadcastChannel(id: 302, title: "C302")],
+            state: StateSyncApi.state(pts: 101, qts: 5, date: self.baseDate + 1, seq: 10)
+        )))
+        self.server.on(Name.getPeerDialogs, .hold)
+        self.fixture.resetStateManager()
+
+        XCTAssertTrue(self.server.waitForRequest(Name.getPeerDialogs))
+        self.drainOperationQueue()
+        XCTAssertEqual(self.server.requestNames.filter { $0 == Name.getDifference }.count, 1, "the difference was refused and asked again")
+        XCTAssertEqual(self.fixture.accountState()?.state?.pts, 101, "the difference was not applied")
+        XCTAssertNil(self.fixture.message(self.messageId(channel, 15)), "a carried message naming an unknown peer was stored")
+
+        XCTAssertTrue(self.server.release(Name.getPeerDialogs, with: .result(StateSyncApi.peerDialogs(
+            dialogs: [StateSyncApi.dialog(peer: StateSyncApi.peerChannel(302), topMessage: 15, pts: 60)],
+            messages: [StateSyncApi.channelPost(id: 15, channelId: 302, date: self.baseDate + 3, text: "reset", fromUserId: 777)],
+            chats: [StateSyncApi.broadcastChannel(id: 302, title: "C302")],
+            users: [StateSyncApi.user(id: 777)],
+            state: StateSyncApi.state(pts: 101, qts: 5, date: self.baseDate + 1, seq: 10)
+        ))))
+        self.isUpdating.wait { $0 == [true, false] }
+        XCTAssertEqual(self.fixture.channelState(channel)?.pts, 60)
+        XCTAssertEqual(self.fixture.message(self.messageId(channel, 15))?.text, "reset")
+        XCTAssertEqual(self.server.requestNames.filter { $0 == Name.getDifference }.count, 1)
     }
 }

@@ -135,7 +135,7 @@ final class EngineScriptLineHeightTests: XCTestCase {
 
     // MARK: - The lift must not follow the substituted face
 
-    /// **The line must not JUMP as you type** — reported from K3 as "when typing Arabic, the line
+    /// **The line must not JUMP as you type** — reported from Simulator C as "when typing Arabic, the line
     /// moves up and down (likely depending on the symbols typed)".
     ///
     /// It does, and the cause is that **the engine rewrites `.font` in its own storage to the face

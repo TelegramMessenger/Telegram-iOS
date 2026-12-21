@@ -234,7 +234,7 @@ theorem cb_onChainEnded (s : State H) (taken : Bool) (h : RB B s) : CB B (s.onCh
   · split
     · split
       · exact cb_finish_start _ _ (rb_pop s h)
-      · exact cb_start _ (rb_pop s h)
+      · exact cb_start _ (rb_insertEvents _ _ (rb_pop s h))
     · exact cb_finish_start _ _ (rb_pop s h)
   · exact cb_none s h
 

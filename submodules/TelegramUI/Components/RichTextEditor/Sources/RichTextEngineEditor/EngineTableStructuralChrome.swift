@@ -55,7 +55,7 @@ internal struct EngineTableStructuralChrome {
     internal static let knobRadius: CGFloat = 4
     /// How far the chrome view reaches past the table's top and right borders, so a knob ON one of
     /// them is drawn whole: `draw` cannot paint outside its own bounds, and the knobs on the top and
-    /// right borders were cut in half (K3, 2026-09-11). The left has the row grip's gutter and the
+    /// right borders were cut in half (Simulator C, 2026-09-11). The left has the row grip's gutter and the
     /// bottom the column grip's band already.
     internal static let knobOverhang: CGFloat = knobRadius + 1
     /// Shared by the outline stroke and the knob anchors, so a knob centres ON the drawn line rather
@@ -232,7 +232,7 @@ internal struct EngineTableStructuralChrome {
         case .rows:
             // NONE. A row selection is flanked by a grip on BOTH sides now, and a rounded outline
             // corner against a bar's square edge reads as a notch — which is what the right-hand
-            // corners did once the mirrored grip arrived (K3, 2026-09-11). The left-hand pair has
+            // corners did once the mirrored grip arrived (Simulator C, 2026-09-11). The left-hand pair has
             // been square for this reason since the grip existed; this is the same rule, applied to
             // the side that grew one.
             return []

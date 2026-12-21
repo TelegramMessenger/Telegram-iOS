@@ -101,13 +101,11 @@ v0.1.2 and v0.1.3 decisions in its later sections. The v0.2 decisions are in
 
 Files come from the tag, never the working tree, and the old copy is removed first. That way files a tag removed do not
 linger in the bundles: v0.1.1 split `visual/03, 05, 08, 09` into `-a` and `-b`; v0.2.1 split `auto/23-gestures`, and
-replaced `visual/sdk/16-bot-edit` with `16-state-edit`. `U` is a clone that has the tag: `~/build/widget-sandbox` is
-read-only here and does not fetch, so a newer tag comes from a scratch clone
-(`git clone --bare git@github.com:TelegramMessenger/widget-sandbox.git`).
+replaced `visual/sdk/16-bot-edit` with `16-state-edit`. `U` is a clone that has the tag: use a local checkout of the public widget-sandbox repository.
 
 ```sh
 V=v0.6.5
-U=~/build/widget-sandbox
+U="${WIDGET_SANDBOX:?Set the widget-sandbox checkout path}"
 W=third-party/widget-sandbox
 X=$(mktemp -d)
 D=packages/desktop/sandbox

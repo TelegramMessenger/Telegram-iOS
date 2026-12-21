@@ -42,7 +42,7 @@ final class MessageHistoryViewKeptMessagesTests: XCTestCase {
     private func storeFilledHistory(_ ids: [Int32] = Array(1 ... 9)) {
         self.fixture.transaction { transaction in
             let _ = transaction.addMessages(ids.map(self.message), location: .Random)
-            transaction.removeHole(peerId: self.chat.id, threadId: nil, namespace: self.namespace, space: .everywhere, range: 1 ... (Int32.max - 1))
+            transaction.closeHistoryRange(peerId: self.chat.id, threadId: nil, namespace: self.namespace, space: .everywhere, range: 1 ... (Int32.max - 1))
         }
     }
 
@@ -159,7 +159,7 @@ final class MessageHistoryViewKeptMessagesTests: XCTestCase {
 
         self.fixture.transaction { transaction in
             transaction.deleteMessages([self.messageId(6)], forEachMedia: nil)
-            transaction.removeHole(peerId: self.chat.id, threadId: nil, namespace: self.namespace, space: .everywhere, range: 1 ... 8)
+            transaction.closeHistoryRange(peerId: self.chat.id, threadId: nil, namespace: self.namespace, space: .everywhere, range: 1 ... 8)
         }
         let view = recorder.waitForValues(count: 2).last!.0
         XCTAssertFalse(view.isLoading)

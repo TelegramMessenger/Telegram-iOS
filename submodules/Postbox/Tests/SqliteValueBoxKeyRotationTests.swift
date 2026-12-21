@@ -2,6 +2,7 @@ import Foundation
 import XCTest
 import SwiftSignalKit
 import sqlcipher
+import CommonCrypto
 @testable import Postbox
 
 final class SqliteValueBoxKeyRotationTests: XCTestCase {
@@ -1008,5 +1009,74 @@ final class SqliteValueBoxKeyRotationTests: XCTestCase {
         let encryptedPath = self.newBasePath()
         self.createDatabase(encryptedPath, encryptionParameters: self.parameters(0x22))
         self.assertIntact(self.open(encryptedPath, isReadOnly: true, encryptionParameters: self.parameters(0x22, force: false)))
+    }
+
+    private func sha256(_ basePath: String) -> Data {
+        let data = try! Data(contentsOf: URL(fileURLWithPath: basePath + "/db_sqlite"))
+        var digest = [UInt8](repeating: 0, count: Int(CC_SHA256_DIGEST_LENGTH))
+        data.withUnsafeBytes { buffer in
+            _ = CC_SHA256(buffer.baseAddress, CC_LONG(data.count), &digest)
+        }
+        return Data(digest)
+    }
+
+    func testAReencryptionReportsProgressBeforeItsExport() {
+        let basePath = self.newBasePath()
+        self.createDatabase(basePath, encryptionParameters: nil)
+        let parameters = self.parameters(0x22)
+        XCTAssertEqual(self.state(basePath, parameters), .plaintext)
+
+        var calls: [Float] = []
+        var stateAtTheCall: ValueBoxDatabaseKeyState?
+        var zeroBytesAtTheCall = false
+        var box: SqliteValueBox?
+        self.queue.sync {
+            box = SqliteValueBox(basePath: basePath, queue: self.queue, isTemporary: false, isReadOnly: false, useCaches: false, removeDatabaseOnError: true, encryptionParameters: parameters, upgradeProgress: { progress in
+                if calls.isEmpty {
+                    stateAtTheCall = self.state(basePath, parameters)
+                    let bytes = try! FileHandle(forReadingFrom: URL(fileURLWithPath: basePath + "/db_sqlite")).readData(ofLength: 92)
+                    zeroBytesAtTheCall = bytes.count == 92 && bytes[72 ..< 92].allSatisfy { $0 == 0 }
+                }
+                calls.append(progress)
+            })
+            if let box = box {
+                self.openedBoxes.append(box)
+            }
+        }
+        self.assertIntact(box)
+        self.close(box)
+
+        XCTAssertEqual(calls, [0.0], "one progress call, before the export")
+        XCTAssertEqual(stateAtTheCall, .plaintext, "the file was still plaintext at the call")
+        XCTAssertTrue(zeroBytesAtTheCall, "bytes 72..<92 are zero only in a plaintext file")
+        XCTAssertEqual(self.state(basePath, parameters), .current, "and encrypted after the open")
+    }
+
+    private func extensionConfigurations() -> [(isTemporary: Bool, removeDatabaseOnError: Bool)] {
+        return [(false, false), (true, true)]
+    }
+
+    func testAnExtensionsOpensNeverRewriteAPlaintextDatabase() {
+        for configuration in self.extensionConfigurations() {
+            let basePath = self.newBasePath()
+            self.createDatabase(basePath, encryptionParameters: nil)
+            let before = self.sha256(basePath)
+            let box = self.open(basePath, isTemporary: configuration.isTemporary, isReadOnly: false, removeDatabaseOnError: configuration.removeDatabaseOnError, encryptionParameters: self.parameters(0x22, force: false))
+            self.assertIntact(box)
+            self.close(box)
+            XCTAssertEqual(self.sha256(basePath), before, "temporary: \(configuration.isTemporary)")
+            XCTAssertEqual(self.state(basePath, self.parameters(0x22)), .plaintext)
+        }
+    }
+
+    func testAnExtensionsOpensWithAWrongKeyNeverDeleteTheDatabase() {
+        for configuration in self.extensionConfigurations() {
+            let basePath = self.newBasePath()
+            self.createDatabase(basePath, encryptionParameters: self.parameters(0x11))
+            let before = self.sha256(basePath)
+            XCTAssertNil(self.open(basePath, isTemporary: configuration.isTemporary, isReadOnly: false, removeDatabaseOnError: configuration.removeDatabaseOnError, encryptionParameters: self.parameters(0x44, force: false)), "temporary: \(configuration.isTemporary)")
+            XCTAssertEqual(self.sha256(basePath), before, "temporary: \(configuration.isTemporary)")
+            XCTAssertEqual(self.state(basePath, self.parameters(0x11)), .current)
+        }
     }
 }

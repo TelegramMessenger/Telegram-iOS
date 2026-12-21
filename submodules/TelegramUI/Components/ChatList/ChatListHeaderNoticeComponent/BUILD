@@ -26,6 +26,9 @@ swift_library(
         "//submodules/TextFormat",
         "//submodules/AvatarNode",
         "//submodules/TelegramUI/Components/GlobalControlPanelsContext",
+        "//submodules/SimBindRules",
+        "//submodules/TelegramUI/Components/Settings/SimBindingModel",
+        "//submodules/TelegramUI/Components/Settings/SimBindingCore",
     ],
     visibility = [
         "//visibility:public",

@@ -1,58 +1,35 @@
 import Foundation
+import TelegramCore
 
-/// One paragraph of the streamed caption text.
-struct CaptionParagraph: Equatable {
-    /// Text the recogniser has finalised.
+/// One caption bubble: a sentence of one participant (spec 2026-12-07, the speech guide's §8.4).
+struct CaptionBubble: Equatable {
+    let id: Int64
+    let peerId: EnginePeer.Id
+    /// Text tinyasr will not revise.
     var settled: String
-    /// The still-volatile tail, replaced by each new result until it is finalised.
+    /// The still-unsure tail, shown dimmed.
     var volatile: String
+    var isFinished: Bool
 
-    init(settled: String, volatile: String) {
+    init(id: Int64, peerId: EnginePeer.Id, settled: String, volatile: String, isFinished: Bool) {
+        self.id = id
+        self.peerId = peerId
         self.settled = settled
         self.volatile = volatile
+        self.isFinished = isFinished
     }
 }
 
-/// The one line the caption area shows instead of caption text.
+/// The one line the caption area shows instead of bubbles.
 enum CaptionStatus: Equatable {
-    case downloading(language: String, percent: Int)
-    case downloadFailed(language: String)
-    case chooseLanguage
-    case busy
-    case unavailable(String)
+    /// A speech model downloads before anything can be captioned.
+    case downloading(percent: Int?)
+    case unavailable
 }
 
 /// What the caption area of the group call screen shows (`VideoChatCaptionsComponent`); `.hidden` removes it.
 enum CaptionsDisplayState: Equatable {
     case hidden
     case status(CaptionStatus)
-    case text([CaptionParagraph])
-}
-
-/// A language the captions menu offers.
-struct CaptionLanguageEntry: Equatable {
-    let identifier: String
-    let title: String
-    /// Ready without a download.
-    let isInstalled: Bool
-
-    init(identifier: String, title: String, isInstalled: Bool) {
-        self.identifier = identifier
-        self.title = title
-        self.isInstalled = isInstalled
-    }
-}
-
-/// Whether live captions can run in a group call right now. Every case but `.available` shows its line
-/// (`GroupCallCaptionsController.unavailableCopy`). The recogniser decides which: the caption UI only shows it.
-enum GroupCallCaptionAvailability: Equatable {
-    case available
-    /// The audio tap is made with the call's context: a switch turned on later works from the next call.
-    case startsNextCall
-    case referenceEngine
-    /// A listener the server put in broadcast mode: no per-participant audio reaches the tap.
-    case broadcast
-    case unsupportedSystem
-    /// The device has no recogniser for captions.
-    case recognizerUnavailable
+    case bubbles([CaptionBubble])
 }

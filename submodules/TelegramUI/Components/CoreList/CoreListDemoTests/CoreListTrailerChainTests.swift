@@ -125,7 +125,7 @@ final class CoreListTrailerChainTests: XCTestCase {
     }
 
     /// A pinned page over a short list (content that fits: one saved message): a drag up moves nothing for good, and the
-    /// release leaves the page at the pin (the profile's Saved tab dropped the page to its top, K2 2026-11-16).
+    /// release leaves the page at the pin (the profile's Saved tab dropped the page to its top, Simulator B 2026-11-16).
     func testADragUpOnAShortListLeavesThePagePinned() throws {
         let list = CoreVirtualListView(forEmbedding: CGRect(origin: .zero, size: self.viewport), deceleration: .keyframe)
         let items: [CoreListItem] = (0 ..< 2).map { _ in IdentifiableFixedHeightItem(id: UUID(), height: 60) }
@@ -157,7 +157,7 @@ final class CoreListTrailerChainTests: XCTestCase {
     /// A list made before its size (a profile tab's, laid out after it is created) and pushed past its end through the
     /// chain: it rubber-bands over its viewport, as its own drag would. Its physics kept the zero size it was made at
     /// (a 1-point range), and a chained trailer never starts a drag of its own to rebuild it: the first push past the
-    /// pin on a freshly opened Saved tab moved it about a point (K2 2026-11-16).
+    /// pin on a freshly opened Saved tab moved it about a point (Simulator B 2026-11-16).
     func testAChainedPushPastAListsEndRubberBandsOverItsViewport() throws {
         let list = CoreVirtualListView(forEmbedding: .zero, deceleration: .keyframe)
         list.frame = CGRect(origin: .zero, size: self.viewport)

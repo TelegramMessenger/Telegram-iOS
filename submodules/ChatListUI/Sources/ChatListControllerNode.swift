@@ -1440,6 +1440,12 @@ final class ChatListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
         self.mainContainerNode.onFilterSwitch = { [weak self] in
             if let strongSelf = self {
                 strongSelf.controller?.dismissAllUndoControllers()
+                // The page being left closes its open swipe, so the row is closed when the page comes back (#369).
+                strongSelf.mainContainerNode.updateState { state in
+                    var state = state
+                    state.peerIdWithRevealedOptions = nil
+                    return state
+                }
             }
         }
         
@@ -1632,6 +1638,8 @@ final class ChatListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
                             self.effectiveContainerNode.currentItemNode.interaction?.openPhotoSetup()
                         case .accountFreeze:
                             self.effectiveContainerNode.currentItemNode.interaction?.openAccountFreezeInfo()
+                        case .simBinding:
+                            self.controller?.push(self.context.sharedContext.makeSimVerificationScreen(context: self.context, startsMainAction: false))
                         case let .link(_, url, _, _):
                             self.effectiveContainerNode.currentItemNode.interaction?.openUrl(url)
                         }

@@ -66,7 +66,7 @@ extension RichTextEngineEditorView {
         // The whole applied geometry, not "the viewport shrank", which is what this asked before.
         // That was one instance (the keyboard arriving) mistaken for the rule, and it missed the
         // other direction: a pass that makes the field TALLER can also make it NARROWER, and the
-        // re-wrap moves the caret down further than the extra height reveals. Measured on K3 with the
+        // re-wrap moves the caret down further than the extra height reveals. Measured on Simulator C with the
         // caret at the end of a scrolling draft, dismissing the software keyboard — field 274 -> 298,
         // content 405 -> 428, caret 377 -> 400 against a visible band ending at 405. Nothing asked,
         // because the caret never moved in the document; the text moved under it.
@@ -143,7 +143,7 @@ extension RichTextEngineEditorView {
     /// for the rule. The keyboard arriving under a caret nobody moved is a shrink; so is the composer
     /// re-wrapping wider when focus hides the accessory buttons. But the SAME pass can grow the field
     /// and still hide the caret, because changing the width re-wraps the text and moves every line
-    /// below the change — measured on K3 dismissing the software keyboard with the caret at the end
+    /// below the change — measured on Simulator C dismissing the software keyboard with the caret at the end
     /// of a scrolling draft, where the field grew 24pt and the content grew 23, leaving the caret
     /// 18pt below the edge with nothing asking and nothing shrinking.
     ///

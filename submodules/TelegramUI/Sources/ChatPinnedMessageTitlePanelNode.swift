@@ -83,6 +83,9 @@ final class ChatPinnedMessageTitlePanelNode: ChatTitleAccessoryPanelNode {
     private var previousMediaReference: AnyMediaReference?
     private var currentTranslateToLanguage: (fromLang: String, toLang: String)?
     private let translationDisposable = MetaDisposable()
+    /// The panel asks on every update of its message, and a history fill re-stores it: a request already out is not
+    /// sent again (`ChatTranslationRequestGate`).
+    private let translationRequestGate = ChatTranslationRequestGate()
     
     private var isReplyThread: Bool = false
     
@@ -586,7 +589,7 @@ final class ChatPinnedMessageTitlePanelNode: ChatTitleAccessoryPanelNode {
         
         var translateToLanguage: (fromLang: String, toLang: String)?
         if let translationState = interfaceState.translationState, translationState.isEnabled {
-            translateToLanguage = (normalizeTranslationLanguage(translationState.fromLang), normalizeTranslationLanguage(translationState.toLang))
+            translateToLanguage = (normalizeTranslationLanguage(translationState.fromLang), translationState.messagesToLang)
         }
         
         var currentTranslateToLanguageUpdated = false
@@ -598,7 +601,14 @@ final class ChatPinnedMessageTitlePanelNode: ChatTitleAccessoryPanelNode {
         if currentTranslateToLanguageUpdated || messageUpdated, let message = interfaceState.pinnedMessage?.message {
             if let translation = message.attributes.first(where: { $0 is TranslationMessageAttribute }) as? TranslationMessageAttribute, translation.toLang == translateToLanguage?.toLang {
             } else if let translateToLanguage {
-                self.translationDisposable.set(translateMessageIds(context: self.context, messageIds: [message.id], fromLang: translateToLanguage.fromLang, toLang: translateToLanguage.toLang).startStrict())
+                let request = ChatTranslationRequestGate.Request(messageId: message.id, toLang: translateToLanguage.toLang, text: message.text, page: (message.attributes.first(where: { $0 is RichTextMessageAttribute }) as? RichTextMessageAttribute)?.instantPage)
+                if self.translationRequestGate.begin(request) {
+                    let gate = self.translationRequestGate
+                    self.translationDisposable.set((translateMessageIds(context: self.context, messageIds: [message.id], fromLang: translateToLanguage.fromLang, toLang: translateToLanguage.toLang)
+                    |> deliverOnMainQueue).startStrict(completed: {
+                        gate.end(request)
+                    }))
+                }
             }
         }
         

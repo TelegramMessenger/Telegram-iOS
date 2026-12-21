@@ -22,6 +22,16 @@ public func navigationBarTitleInsets(leftInset: CGFloat, rightInset: CGFloat, le
     return (left, right)
 }
 
+/// The title insets of a bar row whose buttons stand 16pt in from the side insets with 10pt before the title, as
+/// `NavigationBarNode`'s title view's: the left buttons `leftButtonsWidth` wide, the right ones `rightButtonsWidth`
+/// (0: none on that side), balanced by `navigationBarTitleInsets`. For a screen that lays out its own bar row (the
+/// location viewer), to place a text title with `navigationBarTextTitleOriginX` clear of a long button.
+public func navigationBarButtonsTitleInsets(leftInset: CGFloat, rightInset: CGFloat, leftButtonsWidth: CGFloat, rightButtonsWidth: CGFloat) -> (left: CGFloat, right: CGFloat) {
+    let leftTitleInset = leftButtonsWidth != 0.0 ? leftInset + 16.0 + leftButtonsWidth + 10.0 : leftInset
+    let rightTitleInset = rightButtonsWidth != 0.0 ? rightInset + 16.0 + rightButtonsWidth + 10.0 : rightInset
+    return navigationBarTitleInsets(leftInset: leftInset, rightInset: rightInset, leftTitleInset: leftTitleInset, rightTitleInset: rightTitleInset)
+}
+
 /// A text title's x: centered in the band when it fits between margins equal to the larger button margin,
 /// else centered between the buttons.
 public func navigationBarTextTitleOriginX(width: CGFloat, leftInset: CGFloat, rightInset: CGFloat, leftTitleInset: CGFloat, rightTitleInset: CGFloat, titleWidth: CGFloat) -> CGFloat {

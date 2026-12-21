@@ -3,7 +3,7 @@
 set -euo pipefail
 
 readonly root="${0:A:h:h}"
-readonly pinned_udid="FA6F7462-AA97-42FE-9E57-8DA0593CE756"
+readonly pinned_udid="00000000-0000-4000-8000-000000000011"
 udid=""
 output=""
 without_building=0

@@ -95,6 +95,34 @@ final class RecentlyEditedMessagesTests: XCTestCase {
         XCTAssertNotNil(record.edit(of: self.id(4), since: 0.0))
     }
 
+    /// A part an update changed alone is recorded on its own, per message and part, returned only for a fetch that
+    /// went out before it, and expires as an edit does; an edit of the message, which carries the whole message,
+    /// supersedes the parts recorded before it, not those recorded after.
+    func testPartsAreRecordedApartAndAnEditSupersedesTheEarlierOnes() {
+        let clock = TestClock()
+        let record = self.makeRecord(clock)
+        record.addPart("a", part: 0, of: self.id(5))
+        record.addPart("poll", part: 1, of: self.id(5))
+
+        XCTAssertEqual(record.part(0, of: self.id(5), since: 1000.0) as? String, "a")
+        XCTAssertEqual(record.part(1, of: self.id(5), since: 0.0) as? String, "poll")
+        XCTAssertNil(record.part(0, of: self.id(6), since: 0.0))
+        XCTAssertNil(record.part(0, of: self.id(5), since: 1000.5), "a fetch that went out after the update has it")
+        XCTAssertNil(record.edit(of: self.id(5), since: 0.0), "a part is no edit")
+
+        clock.time += 1.0
+        record.add(self.edit(5, "edited"))
+        XCTAssertNil(record.part(0, of: self.id(5), since: 0.0), "the edit supersedes the parts recorded before it")
+        XCTAssertNil(record.part(1, of: self.id(5), since: 0.0))
+
+        clock.time += 1.0
+        record.addPart("b", part: 0, of: self.id(5))
+        XCTAssertEqual(record.part(0, of: self.id(5), since: 0.0) as? String, "b", "a part recorded after the edit stays")
+
+        clock.time += 300.0
+        XCTAssertNil(record.part(0, of: self.id(5), since: 0.0), "a part expires as an edit does")
+    }
+
     /// Through a transaction, on the system uptime clock (TelegramCore's `FetchedAnswerAge.now()`).
     func testTransactionRecordsAnEditAndReturnsItForAnEarlierFetch() {
         let fixture = PostboxFixture(name: "RecentlyEditedMessagesTests")

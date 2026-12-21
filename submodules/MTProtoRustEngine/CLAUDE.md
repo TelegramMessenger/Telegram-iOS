@@ -33,7 +33,8 @@ Load-bearing, and none of it shows up as a build error:
 - `third-party/mtproto-engine/.gitignore` ignores `/build/`, not `/build`: on a case-insensitive file system the bare
   pattern also ignores the Bazel `BUILD` file, which then exists only locally.
 - A main-session `401` on the Rust engine logs out, exactly as MtProtoKit does
-  (`rustEngineAuthorizationRequiredAction`). **Never gate it on `MTContext.checkIfLoggedOut`**: the `401` is already
+  (`rustEngineAuthorizationRequiredAction`), except `SIM_BIND_REQUIRED`, a frozen session (SIM binding), which is an
+  ordinary error in both engines (`submodules/TelegramCore/Sources/Network/CLAUDE.md`, "A frozen session"). **Never gate it on `MTContext.checkIfLoggedOut`**: the `401` is already
   the server's verdict, while the probe is a key exchange and bind that can only say less. The probe must contact the
   server: its auth action carries `replacesExistingKey` and `probedPermanentKey`, so it always makes a fresh temporary
   key, binds it to the probed permanent key, never stores it and gives up without a verdict after 120 s. Without them

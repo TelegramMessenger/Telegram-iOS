@@ -41,6 +41,41 @@ final class SyncCoreRecorderTests: StateSyncTestCase {
         XCTAssertTrue(driver.close())
     }
 
+    /// The final review's I1: a recording whose account machine starts timers replays too. A launch whose
+    /// getDifference fails twice retries after the account's backoff (`testDifferenceErrorsAreRetriedByTheCore`'s
+    /// script), a timer start each time. On the one machine the step keeps every timer; it still reports the
+    /// account's starts, so the recording holds them and a fresh core's replay gives the same effects.
+    func testARecordingWithTimerStartsReplays() throws {
+        try XCTSkipUnless(StateSyncFixture.useLeanSyncCore, "the recorder is the core path's")
+        self.fixture.seedAccount(state: self.state(pts: 100))
+        self.makeStateManager()
+        self.server.on(Name.getDifference, .error(code: 500, text: "X"))
+        self.server.on(Name.getDifference, .error(code: 400, text: "SOMETHING_UNKNOWN"))
+        self.server.on(Name.getDifference, .result(StateSyncApi.differenceEmpty(date: self.baseDate + 1, seq: 10)))
+        self.fixture.resetStateManager()
+        XCTAssertTrue(self.server.waitForRequest(Name.getDifference, count: 3), "no retry: \(self.server.requestNames)")
+        self.isUpdating.wait { $0.last == false }
+        self.drainOperationQueue()
+        let result: (starts: Int, recorded: Data?, replayed: Data?) = self.stateManager.withSyncCoreRecorder { recorder -> (starts: Int, recorded: Data?, replayed: Data?) in
+            guard let recorder, let replayed = recorder.replay() else {
+                return (0, nil, nil)
+            }
+            let starts = replayed.reduce(0) { count, effects in
+                count + effects.filter { effect in
+                    if case .startTimer = effect {
+                        return true
+                    }
+                    return false
+                }.count
+            }
+            let recorded = recorder.entries.map { $0.effects.map(syncCoreRecordingValue) }
+            return (starts, self.json(recorded), self.json(replayed.map { $0.map(syncCoreRecordingValue) }))
+        } ?? (0, nil, nil)
+        XCTAssertEqual(result.starts, 2, "the account's two backoffs")
+        XCTAssertNotNil(result.recorded)
+        XCTAssertEqual(result.recorded, result.replayed, "the recording does not replay")
+    }
+
     /// Review Focus 5: the recording of a session with messages, names and texts holds none of them: content crosses
     /// as handles, which the recording keeps as numbers.
     func testRecordingHoldsNoContent() throws {

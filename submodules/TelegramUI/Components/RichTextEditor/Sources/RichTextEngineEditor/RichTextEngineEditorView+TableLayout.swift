@@ -14,7 +14,7 @@ import RichTextEditorUIKit
 /// everything before it in the run. Both the cells and the chrome are placed from this one value: the
 /// chrome used to derive its own, which was the same number until adjacent tables gained a run offset
 /// — and then the cells moved and the grid did not, which is a table drawn on top of the one above it
-/// (device, K3 2026-09-08).
+/// (device, Simulator C 2026-09-08).
 @available(iOS 18.4, *)
 internal struct TablePlacement: Equatable {
     let dy: CGFloat
@@ -138,13 +138,13 @@ extension RichTextEngineEditorView {
         // ONE run by default, so two tables with nothing stacked between them shared one scroll view
         // (a drag on either scrolled both) and one clip, which the engine keys by the run's FIRST
         // block — so a quoted table following a top-level one was cut at the canvas edge instead of
-        // at the quote's interior (user report, K3 2026-09-11). Both were the same missing boundary.
+        // at the quote's interior (user report, Simulator C 2026-09-11). Both were the same missing boundary.
         //
         // A table's grid rects are therefore relative to ITS OWN anchor, which the engine puts at the
         // stacking cursor the previous run's extent left behind. Before the boundary existed the host
         // carried "everything before me in the run" in a `runOffset` instead — the grid plus the
         // bottom insets deposited on its last row — and getting that sum wrong is what once drew a
-        // table on top of the one above it (K3, 2026-09-08). The engine's own extent is that sum, so
+        // table on top of the one above it (Simulator C, 2026-09-08). The engine's own extent is that sum, so
         // the accumulation is gone rather than kept beside it.
         var frames: [UUID: NSValue] = [:]
         var placements: [BlockID: TablePlacement] = [:]

@@ -64,7 +64,7 @@ final class NonMemberChannelReadStateTests: XCTestCase {
 
     private func openHistoryWithoutHoles() -> MessageHistoryView {
         self.fixture.transaction { transaction in
-            transaction.removeHole(peerId: self.channel.id, threadId: nil, namespace: self.namespace, space: .everywhere, range: 1 ... (Int32.max - 1))
+            transaction.closeHistoryRange(peerId: self.channel.id, threadId: nil, namespace: self.namespace, space: .everywhere, range: 1 ... (Int32.max - 1))
         }
         return self.fixture.observeHistory(peerId: self.channel.id, additionalData: []).waitForValues(count: 1).last!
     }

@@ -2,7 +2,7 @@
   "schema": 1,
   "runtime": {
     "platform": "iOS Simulator",
-    "device": "iPhone 17 Pro K3",
+    "device": "iPhone 17 Pro",
     "architecture": "arm64",
     "osVersion": "26.5",
     "osBuild": "23F73"

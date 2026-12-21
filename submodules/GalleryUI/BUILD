@@ -53,6 +53,7 @@ swift_library(
         "//submodules/TelegramNotices",
         "//submodules/Pasteboard",
         "//submodules/TelegramUI/Components/Chat/ChatRichTextEditorComposer",
+        "//submodules/TelegramUI/Components/Chat/ChatMessageItemCommon",
         "//submodules/AdUI",
         "//submodules/TelegramUI/Components/Ads/AdsInfoScreen",
         "//submodules/TelegramUI/Components/Ads/AdsReportScreen",
@@ -77,6 +78,9 @@ swift_library(
         "//submodules/TelegramUI/Components/GlassBackgroundComponent",
         "//submodules/TelegramUI/Components/GlassControls",
         "//submodules/TelegramUI/Components/VideoPlaybackControlsComponent",
+        "//submodules/TelegramUI/Components/VideoCaptions",
+        "//submodules/TelegramUI/Components/Chat/ChatInputDictation",
+        "//submodules/TelegramUI/Components/Settings/SpeechToTextSettingsScreen",
         "//submodules/UIKitRuntimeUtils",
     ],
     visibility = [

@@ -131,6 +131,16 @@ final class UnreadMessagesScanTests: XCTestCase {
         XCTAssertEqual(self.scan(), [])
     }
 
+    /// "Read my messages" includes muted chats.
+    func testUnreadMessageInMutedChatIsFound() {
+        self.seed(chat: self.alice, author: self.alice, messages: [(10, "hi"), (11, "muted but unread")], readUpTo: 10)
+        self.transaction { transaction in
+            transaction.updateCurrentPeerNotificationSettings([self.alice.id: TelegramPeerNotificationSettings.defaultSettings.withUpdatedMuteState(.muted(until: Int32.max))])
+        }
+
+        XCTAssertEqual(self.scan().map { $0.content }, ["muted but unread"], self.storeState([self.alice]))
+    }
+
     func testNewestUnreadComesFirstAcrossChats() {
         self.seed(chat: self.alice, author: self.alice, messages: [(10, "older")], readUpTo: 0, startingAt: 1_700_000_000)
         self.seed(chat: self.ride, author: self.bob, messages: [(20, "newer")], readUpTo: 0, startingAt: 1_700_000_100)
@@ -172,6 +182,41 @@ final class UnreadMessagesScanTests: XCTestCase {
 
         XCTAssertEqual(messages.map { $0.content }, ["call mum"], self.storeState([self.me]))
         XCTAssertNil(messages.first?.groupName)
+    }
+
+    // MARK: - A chat picked from the CarPlay list
+
+    private func conversation(_ peers: [Peer]) -> [INMessage] {
+        return self.store.first(conversationMessages(postbox: self.postbox, accountPeerId: self.me.id, peerIds: peers.map(\.id))) ?? []
+    }
+
+    func testPickedChatReadsOnlyItsOwnUnreadMessages() {
+        self.seed(chat: self.alice, author: self.alice, messages: [(10, "hi"), (11, "are you there?")], readUpTo: 10)
+        self.seed(chat: self.ride, author: self.bob, messages: [(20, "leaving at 9")], readUpTo: 0)
+
+        XCTAssertEqual(self.conversation([self.alice]).map { $0.content }, ["are you there?"], self.storeState([self.alice, self.ride]))
+    }
+
+    func testPickedChatWithNothingUnreadReadsItsLatestMessage() {
+        self.seed(chat: self.alice, author: self.alice, messages: [(10, "hi"), (11, "see you")], readUpTo: 11)
+
+        XCTAssertEqual(self.conversation([self.alice]).map { $0.content }, ["see you"], self.storeState([self.alice]))
+    }
+
+    func testPickedGroupReadsAllItsUnreadNewestFirst() {
+        self.seed(chat: self.ride, author: self.bob, messages: [(20, "who's in?"), (21, "leaving at 9")], readUpTo: 0)
+
+        XCTAssertEqual(self.conversation([self.ride]).map { $0.content }, ["leaving at 9", "who's in?"], self.storeState([self.ride]))
+    }
+
+    func testPickedChatDoesNotReadOwnMessages() {
+        let base: Int32 = 1_700_000_000
+        self.seed(chat: self.alice, peers: [self.me], messages: [
+            self.incoming(10, in: self.alice, from: self.alice, text: "dinner tonight?", timestamp: base),
+            self.stored(11, in: self.alice, from: self.me, text: "sure, where?", timestamp: base + 1, flags: [])
+        ], readUpTo: 10, unread: 0)
+
+        XCTAssertEqual(self.conversation([self.alice]).map { $0.content }, ["dinner tonight?"], self.storeState([self.alice, self.me]))
     }
 
     /// The store as the scan would see it, for failure messages.

@@ -39,7 +39,7 @@ final class MessageHistoryThreadHolesViewTests: XCTestCase {
     func testTheViewFollowsTheThreadsHolesAndNewestMessage() {
         let (peer, namespace) = (self.peer, self.namespace)
         self.fixture.transaction { transaction -> Void in
-            transaction.removeHole(peerId: peer, threadId: 5, namespace: namespace, space: .everywhere, range: 1 ... (Int32.max - 1))
+            transaction.closeHistoryRange(peerId: peer, threadId: 5, namespace: namespace, space: .everywhere, range: 1 ... (Int32.max - 1))
         }
         let views = self.fixture.observe(self.key(5), as: MessageHistoryThreadHolesView.self)
         let first = views.waitForValues(count: 1).last

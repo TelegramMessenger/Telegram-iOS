@@ -8,6 +8,12 @@ import EncryptionProvider
 /// Typing activity and live typing drafts.
 extension ReplayContext {
     func applyAddPeerInputActivity(_ chatPeerId: PeerActivitySpace, _ peerId: PeerId?, _ activity: PeerInputActivity?) {
+        // Nobody types in a broadcast channel: the app sends no typing to one (`requestActivity`), and TDLib drops what
+        // the server addresses to one, such as the channel's own typing while someone writes as the channel in its
+        // discussion group, which the channel's header would show (#385). Speaking in its live stream stays.
+        if chatPeerId.category != .voiceChat, let channel = transaction.getPeer(chatPeerId.peerId) as? TelegramChannel, case .broadcast = channel.info {
+            return
+        }
         if let peerId = peerId {
             if updatedTypingActivities[chatPeerId] == nil {
                 updatedTypingActivities[chatPeerId] = [peerId: activity]

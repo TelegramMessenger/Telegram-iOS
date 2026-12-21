@@ -324,7 +324,7 @@ public final class NavigationContainer: ASDisplayNode, ASGestureRecognizerDelega
         bottomController.viewWillAppear(true)
         let bottomNode = bottomController.displayNode
         
-        let screenCornerRadii = self.minimizedContainer == nil && self.state.canBeClosed != true ? layout.screenCornerRadii : CornerRadii(uniform: 0.0)
+        let screenCornerRadii = self.transitionScreenCornerRadii(layout: layout)
         let style = navigationTransitionStyle(top: topController, bottom: bottomController, operation: .interactivePop, isFlat: self.isFlat, layout: layout, reduceMotion: UIAccessibility.isReduceMotionEnabled)
         let navigationTransitionCoordinator = NavigationTransitionCoordinator(transition: .Pop, isInteractive: true, isFlat: self.isFlat, container: self, topNode: topNode, topNavigationBar: topController.transitionNavigationBar, topTransitionSource: topController.navigationBarTransitionSource, bottomNode: bottomNode, bottomNavigationBar: bottomController.transitionNavigationBar, bottomTransitionSource: bottomController.navigationBarTransitionSource, screenCornerRadii: screenCornerRadii, didUpdateProgress: { [weak self, weak topController, weak bottomController] progress, transition, topFrame, bottomFrame in
             if let strongSelf = self {
@@ -555,13 +555,25 @@ public final class NavigationContainer: ASDisplayNode, ASGestureRecognizerDelega
         let previousLayout = self.state.layout
         self.state.layout = layout
         self.state.canBeClosed = canBeClosed
-        if let previousLayout, previousLayout.size != layout.size, let transition = self.state.transition {
+        let sizeChanged = previousLayout.flatMap { $0.size != layout.size } ?? false
+        if sizeChanged {
+            // The glass a transition left lingering above its bar was laid out for the old size: it hands over to the bar
+            // at once (a ruling, 2026-12-18: its last settle is cut short on a rotation or a fold).
+            self.endLingeringNavigationBarTransition()
+        }
+        if let transition = self.state.transition {
             if transition.coordinator.isExpansion {
-                // An expansion was measured for the old size: it jumps to its end (every ending returns everything).
-                transition.coordinator.performCompletion(completion: {})
+                if sizeChanged {
+                    // An expansion was measured for the old size: it jumps to its end (every ending returns everything).
+                    transition.coordinator.performCompletion(completion: {})
+                }
             } else {
-                // A rotation or a fold mid-transition: its keyframes go on, on their phase, for the new size.
-                transition.coordinator.containerSizeUpdated()
+                // A rotation or a fold mid-transition: it is laid out again where it is, for the new size and corners
+                // (iPhone Duo's cover screen turned over changes only its corners).
+                if sizeChanged {
+                    transition.coordinator.containerSizeUpdated()
+                }
+                transition.coordinator.screenCornerRadiiUpdated(self.transitionScreenCornerRadii(layout: layout))
             }
         }
         
@@ -781,7 +793,7 @@ public final class NavigationContainer: ASDisplayNode, ASGestureRecognizerDelega
             }
             toValue.value.setIgnoreAppearanceMethodInvocations(false)
             
-            let screenCornerRadii = self.minimizedContainer == nil && self.state.canBeClosed != true ? layout.screenCornerRadii : CornerRadii(uniform: 0.0)
+            let screenCornerRadii = self.transitionScreenCornerRadii(layout: layout)
             let style = navigationTransitionStyle(top: topController, bottom: bottomController, operation: transitionType == .push ? .push : .pop, isFlat: self.isFlat, layout: layout, reduceMotion: UIAccessibility.isReduceMotionEnabled)
             var isExpansion = false
             if case .expand = style {
@@ -1168,6 +1180,12 @@ public final class NavigationContainer: ASDisplayNode, ASGestureRecognizerDelega
             coordinator.endNavigationBarTransition(lingering: false)
         }
         self.endLingeringNavigationBarTransition()
+    }
+
+    /// The screens' corners while they are cards in a push or pop: the screen's, but square in a minimized container
+    /// or one that can be closed (a sheet).
+    private func transitionScreenCornerRadii(layout: ContainerViewLayout) -> CornerRadii {
+        return self.minimizedContainer == nil && self.state.canBeClosed != true ? layout.screenCornerRadii : CornerRadii(uniform: 0.0)
     }
 
     /// The lingering glass hands over to its bar at once.

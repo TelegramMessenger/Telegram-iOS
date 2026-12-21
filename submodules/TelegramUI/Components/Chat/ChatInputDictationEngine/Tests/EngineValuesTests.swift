@@ -108,6 +108,43 @@ final class EngineValuesTests: XCTestCase {
         XCTAssertTrue(lid.languages.contains("other"))
     }
 
+    /// tinyasr 9's packs (2026-12-09): a keyboard of each of their languages is a label the pack writes, and one tinylid
+    /// has where it has the language. Norway's keyboards and system language are Bokmål ("nb") or Nynorsk ("nn"), which
+    /// tinylid and the pack ("no-Bokmål", "no-Nynorsk") call "no".
+    func testEveryNewPacksKeyboardIsItsLabel() throws {
+        let packs: [String: [String]] = [
+            "bg-sr-hr-bs-sl-mk": ["bg", "sr", "sr_latn", "hr", "bs", "sl", "mk"],
+            "he": ["he"],
+            "hi-mr-ur": ["hi", "hi-Deva", "mr", "mr-Deva", "ur"],
+            "ja": ["ja", "ja-Hira", "ja-Kana"],
+            "kk-ky": ["kk", "ky"],
+            "ko": ["ko"],
+            "nl-sv-no-da-is-af": ["nl", "sv", "no-Bokmål", "no-Nynorsk", "da", "is", "af"],
+            "pl-cs-sk": ["pl", "cs", "sk"],
+            "tr-az": ["tr", "az"],
+            "vi": ["vi"],
+            "zh": ["zh-Hans", "zh-Hant"]
+        ]
+        let keyboards: [String: String] = [
+            "bg_BG": "bg-sr-hr-bs-sl-mk", "sr_RS": "bg-sr-hr-bs-sl-mk", "sr-Latn": "bg-sr-hr-bs-sl-mk", "hr_HR": "bg-sr-hr-bs-sl-mk",
+            "bs_BA": "bg-sr-hr-bs-sl-mk", "sl_SI": "bg-sr-hr-bs-sl-mk", "mk_MK": "bg-sr-hr-bs-sl-mk", "he_IL": "he",
+            "hi_IN": "hi-mr-ur", "mr_IN": "hi-mr-ur", "ur_PK": "hi-mr-ur", "ja_JP": "ja", "kk_KZ": "kk-ky", "ky_KG": "kk-ky",
+            "ko_KR": "ko", "nl_NL": "nl-sv-no-da-is-af", "sv_SE": "nl-sv-no-da-is-af", "nb_NO": "nl-sv-no-da-is-af",
+            "nn_NO": "nl-sv-no-da-is-af", "nb-NO": "nl-sv-no-da-is-af", "da_DK": "nl-sv-no-da-is-af", "is_IS": "nl-sv-no-da-is-af",
+            "af_ZA": "nl-sv-no-da-is-af", "pl_PL": "pl-cs-sk", "cs_CZ": "pl-cs-sk", "sk_SK": "pl-cs-sk", "tr_TR": "tr-az",
+            "az_AZ": "tr-az", "vi_VN": "vi", "zh_Hans-CN": "zh", "zh_Hant-TW": "zh"
+        ]
+        let lid = try XCTUnwrap(TinyLIDModel(data: try Data(contentsOf: TestResources.tinylidModelURL)))
+        // 64739ce: no class for Afrikaans or Kyrgyz (`other` stands for them, as for any language it lacks)
+        let notInTinylid: Set<String> = ["af", "ky"]
+        for (keyboard, pack) in keyboards {
+            let label = DictationLanguageLabel.label(forIdentifier: keyboard)
+            XCTAssertTrue(packs[pack, default: []].contains(where: { TinyASRLanguageCodes.label(of: $0) == label }), "\(keyboard) → \(label)")
+            XCTAssertEqual(lid.languages.contains(label), !notInTinylid.contains(label), "\(keyboard) → \(label)")
+        }
+        XCTAssertEqual(TinyASRLanguageCodes.code(for: DictationLanguageLabel.label(forIdentifier: "nb_NO"), in: packs["nl-sv-no-da-is-af"]!, preferred: [:]), "no-Bokmål")
+    }
+
     func testAudioStoreCapsAndDiscards() {
         var store = DictationAudioStore(capacitySeconds: 1.0)
         store.append([Float](repeating: 0.1, count: 24000))

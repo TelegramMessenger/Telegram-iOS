@@ -42,6 +42,9 @@ swift_library(
         "//submodules/WalletContext",
         "//submodules/TooltipUI",
         "//submodules/UndoUI",
+        "//submodules/Markdown",
+        "//submodules/TelegramUI/Components/Wallet/WalletUsernameCollectibleComponent",
+        "//submodules/TelegramUI/Components/Wallet/WalletUsernameAddressScreen",
     ],
     visibility = [
         "//visibility:public",

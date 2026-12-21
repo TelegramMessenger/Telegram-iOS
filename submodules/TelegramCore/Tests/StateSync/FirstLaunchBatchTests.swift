@@ -84,7 +84,7 @@ final class FirstLaunchBatchTests: StateSyncTestCase {
         XCTAssertNotNil(folders)
     }
 
-    /// K1 with MtProtoKit: a transport restart sent all three again under new message ids, each page chained to the
+    /// Simulator A with MtProtoKit: a transport restart sent all three again under new message ids, each page chained to the
     /// state's new send. The server ran each page after the state that answered.
     func testABatchSentAgainWholeIsUsed() {
         self.scriptBatch()

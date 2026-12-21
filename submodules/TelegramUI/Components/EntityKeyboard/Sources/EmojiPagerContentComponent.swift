@@ -25,7 +25,9 @@ import LottieComponent
 import EmojiTextAttachmentView
 import EmojiStatusComponent
 import TelegramNotices
+import TelegramUIPreferences
 import GenerateStickerPlaceholderImage
+import GridPinchZoom
 
 public struct EmojiComponentReactionItem: Equatable {
     public var reaction: MessageReaction.Reaction
@@ -288,6 +290,8 @@ public final class EmojiPagerContentComponent: Component {
         /// `.selected`, activation = the tap's item action). Off unless a host turns it on: the chat's emoji and
         /// sticker input share this component and keeps its earlier tree until the chat's own pass.
         public var exposesItemsToAccessibility: Bool = false
+        /// The chat media panel's pinch zoom (`MediaPanelZoomLevels`): off unless a host turns it on.
+        public var allowsPinchZoom: Bool = false
         
         public init(
             performItemAction: @escaping (AnyHashable, Item, UIView, CGRect, CALayer, Bool) -> Void,
@@ -928,7 +932,7 @@ public final class EmojiPagerContentComponent: Component {
     }
     
     public final class View: UIView, UIScrollViewDelegate, PagerContentViewWithBackground, ComponentTaggedView {
-        private struct ItemGroupDescription: Equatable {
+        struct ItemGroupDescription: Equatable {
             let supergroupId: AnyHashable
             let groupId: AnyHashable
             let hasTitle: Bool
@@ -939,7 +943,7 @@ public final class EmojiPagerContentComponent: Component {
             let collapsedLineCount: Int?
         }
         
-        private struct ItemGroupLayout: Equatable {
+        struct ItemGroupLayout: Equatable {
             let frame: CGRect
             let supergroupId: AnyHashable
             let groupId: AnyHashable
@@ -947,6 +951,8 @@ public final class EmojiPagerContentComponent: Component {
             let nativeItemSize: CGFloat
             let visibleItemSize: CGFloat
             let playbackItemSize: CGFloat
+            /// The cell relative to the stock grid's (`EntityKeyboardGridMetrics.contentScale`), for fixed-size content.
+            let contentScale: CGFloat
             let horizontalSpacing: CGFloat
             let verticalSpacing: CGFloat
             let itemInsets: UIEdgeInsets
@@ -957,7 +963,7 @@ public final class EmojiPagerContentComponent: Component {
             let collapsedItemText: String?
         }
         
-        private struct ItemLayout: Equatable {
+        struct ItemLayout: Equatable {
             var layoutType: ItemLayoutType
             var width: CGFloat
             var headerInsets: UIEdgeInsets
@@ -969,6 +975,7 @@ public final class EmojiPagerContentComponent: Component {
             var nativeItemSize: CGFloat
             let visibleItemSize: CGFloat
             let playbackItemSize: CGFloat
+            let contentScale: CGFloat
             var horizontalSpacing: CGFloat
             var verticalSpacing: CGFloat
             var verticalGroupDefaultSpacing: CGFloat
@@ -993,7 +1000,8 @@ public final class EmojiPagerContentComponent: Component {
                 displaySearch: Bool,
                 isSearchActivated: Bool,
                 customContentHeight: CGFloat,
-                customLayout: CustomLayout?
+                customLayout: CustomLayout?,
+                columns: Int?
             ) {
                 self.layoutType = layoutType
                 self.width = width
@@ -1007,43 +1015,25 @@ public final class EmojiPagerContentComponent: Component {
                 
                 self.curveNearBounds = curveNearBounds
                 
-                let minItemsPerRow: Int
-                let minSpacing: CGFloat
-                let itemInsets: UIEdgeInsets
                 switch layoutType {
                 case .compact:
-                    minItemsPerRow = 8
-                    self.nativeItemSize = 40.0
-                    self.playbackItemSize = 48.0
                     self.verticalSpacing = 9.0
-                    
-                    if width >= 420.0 {
-                        itemInsets = UIEdgeInsets(top: containerInsets.top, left: containerInsets.left + 5.0, bottom: containerInsets.bottom, right: containerInsets.right + 5.0)
-                        minSpacing = 2.0
-                    } else {
-                        itemInsets = UIEdgeInsets(top: containerInsets.top, left: containerInsets.left + 7.0, bottom: containerInsets.bottom, right: containerInsets.right + 7.0)
-                        minSpacing = 9.0
-                    }
-                    
                     self.headerInsets = UIEdgeInsets(top: containerInsets.top, left: containerInsets.left + 16.0, bottom: containerInsets.bottom, right: containerInsets.right + 16.0)
-                    
                     self.itemDefaultHeaderHeight = 24.0
                     self.itemFeaturedHeaderHeight = self.itemDefaultHeaderHeight
                 case .detailed:
-                    minItemsPerRow = 5
-                    self.nativeItemSize = 70.0
-                    self.playbackItemSize = 96.0
                     self.verticalSpacing = 2.0
-                    minSpacing = 12.0
                     self.itemDefaultHeaderHeight = 24.0
                     self.itemFeaturedHeaderHeight = 60.0
-                    itemInsets = UIEdgeInsets(top: containerInsets.top, left: containerInsets.left + 10.0, bottom: containerInsets.bottom, right: containerInsets.right + 10.0)
                     self.headerInsets = UIEdgeInsets(top: containerInsets.top, left: containerInsets.left + 16.0, bottom: containerInsets.bottom, right: containerInsets.right + 16.0)
                 }
                 
                 self.verticalGroupDefaultSpacing = 18.0
                 self.verticalGroupFeaturedSpacing = 15.0
                 
+                // `columns` (pinch zoom) applies only to the stock grid, never to a custom layout.
+                let gridMetrics = EntityKeyboardGridMetrics.emoji(layoutType: layoutType, width: width, containerInsets: containerInsets, columns: customLayout == nil ? columns : nil)
+                self.playbackItemSize = gridMetrics.playbackItemSize
                 if let customLayout = customLayout {
                     self.itemsPerRow = customLayout.itemsPerRow
                     self.nativeItemSize = customLayout.itemSize
@@ -1051,19 +1041,21 @@ public final class EmojiPagerContentComponent: Component {
                     self.verticalSpacing = 9.0
                     self.itemInsets = UIEdgeInsets(top: containerInsets.top, left: containerInsets.left + customLayout.sideInset, bottom: containerInsets.bottom, right: containerInsets.right + customLayout.sideInset)
                     self.horizontalSpacing = customLayout.itemSpacing
+                    self.contentScale = 1.0
+                    
+                    let actualContentWidth = self.visibleItemSize * CGFloat(self.itemsPerRow) + self.horizontalSpacing * CGFloat(self.itemsPerRow - 1)
+                    let gridSideInsets = entityKeyboardGridSideInsets(width: width, gridWidth: actualContentWidth, leftInset: containerInsets.left, rightInset: containerInsets.right)
+                    self.itemInsets.left = gridSideInsets.left
+                    self.itemInsets.right = gridSideInsets.right
                 } else {
-                    self.itemInsets = itemInsets
-                    let itemHorizontalSpace = width - self.itemInsets.left - self.itemInsets.right
-                    self.itemsPerRow = max(minItemsPerRow, Int((itemHorizontalSpace + minSpacing) / (self.nativeItemSize + minSpacing)))
-                    let proposedItemSize = floor((itemHorizontalSpace - minSpacing * (CGFloat(self.itemsPerRow) - 1.0)) / CGFloat(self.itemsPerRow))
-                    self.visibleItemSize = proposedItemSize < self.nativeItemSize ? proposedItemSize : self.nativeItemSize
-                    self.horizontalSpacing = floorToScreenPixels((itemHorizontalSpace - self.visibleItemSize * CGFloat(self.itemsPerRow)) / CGFloat(self.itemsPerRow - 1))
+                    self.itemsPerRow = gridMetrics.itemsPerRow
+                    self.nativeItemSize = gridMetrics.nativeItemSize
+                    self.visibleItemSize = gridMetrics.visibleItemSize
+                    self.horizontalSpacing = gridMetrics.horizontalSpacing
+                    self.itemInsets = gridMetrics.itemInsets
+                    let stockMetrics = columns == nil ? gridMetrics : EntityKeyboardGridMetrics.emoji(layoutType: layoutType, width: width, containerInsets: containerInsets, columns: nil)
+                    self.contentScale = EntityKeyboardGridMetrics.contentScale(visibleItemSize: gridMetrics.visibleItemSize, stockVisibleItemSize: stockMetrics.visibleItemSize)
                 }
-                
-                let actualContentWidth = self.visibleItemSize * CGFloat(self.itemsPerRow) + self.horizontalSpacing * CGFloat(self.itemsPerRow - 1)
-                let gridSideInsets = entityKeyboardGridSideInsets(width: width, gridWidth: actualContentWidth, leftInset: containerInsets.left, rightInset: containerInsets.right)
-                self.itemInsets.left = gridSideInsets.left
-                self.itemInsets.right = gridSideInsets.right
                 
                 self.itemInsets.top += self.customContentHeight
                 
@@ -1079,24 +1071,25 @@ public final class EmojiPagerContentComponent: Component {
                     var nativeItemSize = self.nativeItemSize
                     var visibleItemSize = self.visibleItemSize
                     var playbackItemSize = self.playbackItemSize
+                    var contentScale = self.contentScale
                     var horizontalSpacing = self.horizontalSpacing
                     var verticalSpacing = self.verticalSpacing
                     var itemInsets = self.itemInsets
 
                     if itemGroup.groupId == AnyHashable("stickers") {
-                        let minItemsPerRow = 5
-                        nativeItemSize = 70.0
-                        playbackItemSize = 96.0
+                        // The detailed grid, at `columns` only when the main layout is the same kind (detailed, no
+                        // custom layout); in the emoji grid it keeps today's. Its side insets stay unrecentred, as before.
+                        let groupColumns: Int? = (layoutType == .detailed && customLayout == nil) ? columns : nil
+                        let groupMetrics = EntityKeyboardGridMetrics.emoji(layoutType: .detailed, width: width, containerInsets: containerInsets, columns: groupColumns)
+                        nativeItemSize = groupMetrics.nativeItemSize
+                        playbackItemSize = groupMetrics.playbackItemSize
                         verticalSpacing = 2.0
-                        let minSpacing = 12.0
-
                         itemInsets = UIEdgeInsets(top: containerInsets.top, left: containerInsets.left + 10.0, bottom: containerInsets.bottom, right: containerInsets.right + 10.0)
-                        
-                        let itemHorizontalSpace = width - itemInsets.left - itemInsets.right
-                        itemsPerRow = max(minItemsPerRow, Int((itemHorizontalSpace + minSpacing) / (nativeItemSize + minSpacing)))
-                        let proposedItemSize = floor((itemHorizontalSpace - minSpacing * (CGFloat(itemsPerRow) - 1.0)) / CGFloat(itemsPerRow))
-                        visibleItemSize = proposedItemSize < nativeItemSize ? proposedItemSize : nativeItemSize
-                        horizontalSpacing = floorToScreenPixels((itemHorizontalSpace - visibleItemSize * CGFloat(itemsPerRow)) / CGFloat(itemsPerRow - 1))
+                        itemsPerRow = groupMetrics.itemsPerRow
+                        visibleItemSize = groupMetrics.visibleItemSize
+                        horizontalSpacing = groupMetrics.horizontalSpacing
+                        let groupStockMetrics = groupColumns == nil ? groupMetrics : EntityKeyboardGridMetrics.emoji(layoutType: .detailed, width: width, containerInsets: containerInsets, columns: nil)
+                        contentScale = EntityKeyboardGridMetrics.contentScale(visibleItemSize: groupMetrics.visibleItemSize, stockVisibleItemSize: groupStockMetrics.visibleItemSize)
                     }
                     
                     var itemTopOffset: CGFloat = 0.0
@@ -1158,6 +1151,7 @@ public final class EmojiPagerContentComponent: Component {
                         nativeItemSize: nativeItemSize,
                         visibleItemSize: visibleItemSize,
                         playbackItemSize: playbackItemSize,
+                        contentScale: contentScale,
                         horizontalSpacing: horizontalSpacing,
                         verticalSpacing: verticalSpacing,
                         itemInsets: itemInsets,
@@ -1298,7 +1292,7 @@ public final class EmojiPagerContentComponent: Component {
             }
         }
         
-        private final class GroupBorderLayer: PassthroughShapeLayer {
+        final class GroupBorderLayer: PassthroughShapeLayer {
             let tintContainerLayer: CAShapeLayer
             
             override init() {
@@ -1324,7 +1318,7 @@ public final class EmojiPagerContentComponent: Component {
             }
         }
         
-        private final class ItemSelectionLayer: PassthroughLayer {
+        final class ItemSelectionLayer: PassthroughLayer {
             let tintContainerLayer: SimpleLayer
             private var orderBadgeLayer: SimpleLayer?
             private var orderBadgeValue: (Int, UIColor)?
@@ -1574,16 +1568,34 @@ public final class EmojiPagerContentComponent: Component {
             var entries: [(frame: CGRect, element: Any)] = []
             
             // The grid's own views in the scroll view (the search header, the "+N" expand buttons) keep their elements.
+            // With pinch zoom on, the resting pass's views (expand and premium buttons) are in its own container view
+            // inside the scroll view: that container is walked instead of being listed itself.
+            let restingContainerView: UIView? = self.restingPass.containerView !== scrollView ? self.restingPass.containerView : nil
             for subview in scrollView.subviews {
+                if subview === restingContainerView {
+                    continue
+                }
                 if subview is GroupHeaderLayer || subview.isHidden || subview.alpha <= 0.01 || !subview.frame.intersects(visibleBounds) {
                     continue
                 }
                 entries.append((subview.frame, subview))
             }
+            if let restingContainerView, restingContainerView.superview === scrollView, !restingContainerView.isHidden {
+                for subview in restingContainerView.subviews {
+                    if subview is GroupHeaderLayer || subview.isHidden || subview.alpha <= 0.01 {
+                        continue
+                    }
+                    let frame = restingContainerView.convert(subview.frame, to: scrollView)
+                    if !frame.intersects(visibleBounds) {
+                        continue
+                    }
+                    entries.append((frame, subview))
+                }
+            }
             
             var validHeaderIds = Set<AnyHashable>()
             var validClearIds = Set<AnyHashable>()
-            for (groupId, groupHeader) in self.visibleGroupHeaders {
+            for (groupId, groupHeader) in self.restingPass.visibleGroupHeaders {
                 guard groupHeader.frame.intersects(visibleBounds), !groupHeader.isHidden, groupHeader.alpha > 0.01 else {
                     continue
                 }
@@ -1630,7 +1642,7 @@ public final class EmojiPagerContentComponent: Component {
             }
             
             var validItemKeys = Set<EmojiKeyboardItemLayer.Key>()
-            for (itemKey, itemLayer) in self.visibleItemLayers {
+            for (itemKey, itemLayer) in self.restingPass.visibleItemLayers {
                 guard itemLayer.frame.intersects(visibleBounds), !itemLayer.isHidden, itemLayer.opacity > 0.01, !itemLayer.displayPlaceholder else {
                     continue
                 }
@@ -1670,7 +1682,7 @@ public final class EmojiPagerContentComponent: Component {
                     element = ItemAccessibilityElement(accessibilityContainer: scrollView)
                     // The layer for a key can be replaced; activation looks it up when it runs.
                     element.activate = { [weak self] in
-                        guard let self, let component = self.component, let itemLayer = self.visibleItemLayers[itemKey], !itemLayer.displayPlaceholder else {
+                        guard let self, let component = self.component, let itemLayer = self.restingPass.visibleItemLayers[itemKey], !itemLayer.displayPlaceholder else {
                             return false
                         }
                         component.inputInteractionHolder.inputInteraction?.performItemAction(itemKey.groupId, itemLayer.item, self, self.scrollView.convert(itemLayer.frame, to: self), itemLayer, false)
@@ -1686,7 +1698,7 @@ public final class EmojiPagerContentComponent: Component {
                 if component.enableLongPress {
                     if element.moreAction == nil {
                         element.moreAction = UIAccessibilityCustomAction(name: strings.Common_More, actionHandler: { [weak self] _ in
-                            guard let self, let component = self.component, component.enableLongPress, let itemLayer = self.visibleItemLayers[itemKey], !itemLayer.displayPlaceholder else {
+                            guard let self, let component = self.component, component.enableLongPress, let itemLayer = self.restingPass.visibleItemLayers[itemKey], !itemLayer.displayPlaceholder else {
                                 return false
                             }
                             component.inputInteractionHolder.inputInteraction?.performItemAction(itemKey.groupId, itemLayer.item, self, self.scrollView.convert(itemLayer.frame, to: self), itemLayer, true)
@@ -1751,14 +1763,30 @@ public final class EmojiPagerContentComponent: Component {
         private var visibleSearchHeader: EmojiSearchHeaderView?
         private var visibleEmptySearchResultsView: EmptySearchResultsView?
         private var visibleCustomContentView: EmojiCustomContentView?
-        private var visibleItemPlaceholderViews: [EmojiKeyboardItemLayer.Key: ItemPlaceholderView] = [:]
-        private var visibleFillPlaceholdersViews: [Int: ItemPlaceholderView] = [:]
-        private var visibleItemSelectionLayers: [EmojiKeyboardItemLayer.Key: ItemSelectionLayer] = [:]
-        private var visibleItemLayers: [EmojiKeyboardItemLayer.Key: EmojiKeyboardItemLayer] = [:]
-        private var visibleGroupHeaders: [AnyHashable: GroupHeaderLayer] = [:]
-        private var visibleGroupBorders: [AnyHashable: GroupBorderLayer] = [:]
-        private var visibleGroupPremiumButtons: [AnyHashable: ComponentView<Empty>] = [:]
-        private var visibleGroupExpandActionButtons: [AnyHashable: GroupExpandActionButton] = [:]
+        /// The resting grid's placement; its containers are the scroll view, the mirror scroll view's layer and
+        /// `placeholdersContainerView`.
+        private(set) var restingPass: EmojiPagerGridPass
+        /// Pinch zoom (`EmojiPagerZoomController`), where the host allows it (`InputInteraction.allowsPinchZoom`).
+        /// With it, the resting pass has containers of its own inside the scroll view and the mirror view
+        /// (`installZoomContainersIfNeeded`), so a zoom can scale it as a whole beside a second pass.
+        private var zoomController: EmojiPagerZoomController<EmojiPagerContentComponent.View>?
+        private var hasZoomContainers: Bool = false
+        /// The second pass during a pinch zoom.
+        private var zoomPass: EmojiPagerGridPass?
+        /// The resting pass that `adopt` is replacing, kept until the landed pass is laid out so new cells there can
+        /// join its live animations (twins).
+        private var adoptOutgoingPass: EmojiPagerGridPass?
+        private var zoomLadderValue = MediaPanelZoomLadder(columns: [1], stockIndex: 0)
+        /// The resting layout's parameters at another column count (the last `update`'s).
+        private var zoomItemLayoutFactory: ((Int) -> ItemLayout)?
+        private var isZoomInteractionSuspended: Bool = false
+        /// Whether the pinch took over a drag or a deceleration (recorded when it halts the scroll): only then does
+        /// resuming snap the offset, as the end of that drag or deceleration would have.
+        private var zoomInterruptedScrolling: Bool = false
+        private var zoomSuspendedPagerRecognizers: [UIGestureRecognizer] = []
+        private var zoomLayoutParams: (size: CGSize, insets: UIEdgeInsets)?
+        private var contentAnimationEndTime: Double = 0.0
+        private var readyItemLayerReplacements: [(EmojiPagerGridPass, EmojiKeyboardItemLayer.Key, EmojiKeyboardItemLayer)] = []
         private var expandedGroupIds: Set<AnyHashable> = Set()
         private var requestedLoadMoreContentId: ContentId?
         private var ignoreScrolling: Bool = false
@@ -1780,7 +1808,6 @@ public final class EmojiPagerContentComponent: Component {
         private var pagerEnvironment: PagerComponentChildEnvironment?
         private var keyboardChildEnvironment: EntityKeyboardChildEnvironment?
         private var activeItemUpdated: ActionSlot<(AnyHashable, AnyHashable?, ComponentTransition)>?
-        private var itemLayout: ItemLayout?
         
         private var contextFocusItemKey: EmojiKeyboardItemLayer.Key?
         
@@ -1823,6 +1850,13 @@ public final class EmojiPagerContentComponent: Component {
             self.scrollView.layer.anchorPoint = CGPoint()
             
             self.placeholdersContainerView = UIView()
+            
+            self.restingPass = EmojiPagerGridPass(
+                containerLayer: self.scrollView.layer,
+                containerView: self.scrollView,
+                tintContainerLayer: self.mirrorContentScrollView.layer,
+                placeholdersContainerView: self.placeholdersContainerView
+            )
             
             super.init(frame: frame)
             
@@ -1867,9 +1901,19 @@ public final class EmojiPagerContentComponent: Component {
                 guard let `self` = self, let _ = self.component else {
                     return false
                 }
+                if self.zoomController != nil {
+                    if self.isZoomInteractionSuspended {
+                        return false
+                    }
+                    if let contextGesture = self.contextGesture, contextGesture.numberOfTouches > 1 {
+                        // A second finger is a pinch: the first finger's press ends, its item scales back.
+                        self.resetContextFocusItem()
+                        return false
+                    }
+                }
                 
                 let locationInScrollView = self.convert(point, to: self.scrollView)
-                outer: for (_, groupHeader) in self.visibleGroupHeaders {
+                outer: for (_, groupHeader) in self.restingPass.visibleGroupHeaders {
                     if groupHeader.frame.insetBy(dx: -10.0, dy: -6.0).contains(locationInScrollView) {
                         let groupHeaderPoint = self.scrollView.convert(locationInScrollView, to: groupHeader)
                         if let clearIconLayer = groupHeader.clearIconLayer, clearIconLayer.frame.insetBy(dx: -4.0, dy: -4.0).contains(groupHeaderPoint) {
@@ -1882,7 +1926,7 @@ public final class EmojiPagerContentComponent: Component {
                 
                 var foundItem = false
                 var foundExactItem = false
-                if let (_, itemKey) = self.item(atPoint: point), let itemLayer = self.visibleItemLayers[itemKey] {
+                if let (_, itemKey) = self.item(atPoint: point), let itemLayer = self.restingPass.visibleItemLayers[itemKey] {
                     foundExactItem = true
                     foundItem = true
                     if !itemLayer.displayPlaceholder {
@@ -1892,7 +1936,7 @@ public final class EmojiPagerContentComponent: Component {
                 }
                 
                 if !foundExactItem {
-                    if let (_, itemKey) = self.item(atPoint: point, extendedHitRange: true), let itemLayer = self.visibleItemLayers[itemKey] {
+                    if let (_, itemKey) = self.item(atPoint: point, extendedHitRange: true), let itemLayer = self.restingPass.visibleItemLayers[itemKey] {
                         foundItem = true
                         if !itemLayer.displayPlaceholder {
                             self.contextFocusItemKey = itemKey
@@ -1909,7 +1953,7 @@ public final class EmojiPagerContentComponent: Component {
                 guard let self = self, let contextFocusItemKey = self.contextFocusItemKey else {
                     return
                 }
-                if let itemLayer = self.visibleItemLayers[contextFocusItemKey] {
+                if let itemLayer = self.restingPass.visibleItemLayers[contextFocusItemKey] {
                     switch transition {
                     case .begin:
                         break
@@ -1927,7 +1971,7 @@ public final class EmojiPagerContentComponent: Component {
                 
                 if let contextFocusItemKey = self.contextFocusItemKey {
                     self.contextFocusItemKey = nil
-                    if let itemLayer = self.visibleItemLayers[contextFocusItemKey] {
+                    if let itemLayer = self.restingPass.visibleItemLayers[contextFocusItemKey] {
                         if wasTap {
                             let transition: ContainedViewLayoutTransition = .animated(duration: 0.08, curve: .linear)
                             transition.updateTransformScale(layer: itemLayer, scale: 0.7, completion: { [weak itemLayer] _ in
@@ -1945,7 +1989,7 @@ public final class EmojiPagerContentComponent: Component {
                 }
                 
                 let locationInScrollView = self.convert(point, to: self.scrollView)
-                outer: for (id, groupHeader) in self.visibleGroupHeaders {
+                outer: for (id, groupHeader) in self.restingPass.visibleGroupHeaders {
                     if groupHeader.frame.insetBy(dx: -10.0, dy: -6.0).contains(locationInScrollView) {
                         let groupHeaderPoint = self.scrollView.convert(locationInScrollView, to: groupHeader)
                         if let clearIconLayer = groupHeader.clearIconLayer, clearIconLayer.frame.insetBy(dx: -4.0, dy: -4.0).contains(groupHeaderPoint) {
@@ -1961,7 +2005,7 @@ public final class EmojiPagerContentComponent: Component {
                 
                 var foundItem = false
                 var foundExactItem = false
-                if let (item, itemKey) = self.item(atPoint: point), let itemLayer = self.visibleItemLayers[itemKey] {
+                if let (item, itemKey) = self.item(atPoint: point), let itemLayer = self.restingPass.visibleItemLayers[itemKey] {
                     foundExactItem = true
                     foundItem = true
                     if !itemLayer.displayPlaceholder {
@@ -1970,7 +2014,7 @@ public final class EmojiPagerContentComponent: Component {
                 }
                 
                 if !foundExactItem {
-                    if let (item, itemKey) = self.item(atPoint: point, extendedHitRange: true), let itemLayer = self.visibleItemLayers[itemKey] {
+                    if let (item, itemKey) = self.item(atPoint: point, extendedHitRange: true), let itemLayer = self.restingPass.visibleItemLayers[itemKey] {
                         foundItem = true
                         if !itemLayer.displayPlaceholder {
                             component.inputInteractionHolder.inputInteraction?.performItemAction(itemKey.groupId, item, self, self.scrollView.convert(itemLayer.frame, to: self), itemLayer, false)
@@ -2059,7 +2103,7 @@ public final class EmojiPagerContentComponent: Component {
         
         public func animateIn(fromLocation: CGPoint) {
             let scrollLocation = self.convert(fromLocation, to: self.scrollView)
-            for (key, itemLayer) in self.visibleItemLayers {
+            for (key, itemLayer) in self.restingPass.visibleItemLayers {
                 let distanceVector = CGPoint(x: scrollLocation.x - itemLayer.position.x, y: scrollLocation.y - itemLayer.position.y)
                 let distance = sqrt(distanceVector.x * distanceVector.x + distanceVector.y * distanceVector.y)
                 
@@ -2071,18 +2115,18 @@ public final class EmojiPagerContentComponent: Component {
                 
                 itemLayer.animateScale(from: 0.01, to: currentScale, duration: 0.18, delay: delay, timingFunction: kCAMediaTimingFunctionSpring)
                 
-                if let itemSelectionLayer = self.visibleItemSelectionLayers[key] {
+                if let itemSelectionLayer = self.restingPass.visibleItemSelectionLayers[key] {
                     itemSelectionLayer.animateScale(from: 0.01, to: 1.0, duration: 0.18, delay: delay, timingFunction: kCAMediaTimingFunctionSpring)
                 }
             }
         }
         
         public func animateInReactionSelection(sourceItems: [EngineMedia.Id: (frame: CGRect, cornerRadius: CGFloat, frameIndex: Int, placeholder: UIImage)]) {
-            guard let component = self.component, let itemLayout = self.itemLayout else {
+            guard let component = self.component, let itemLayout = self.restingPass.itemLayout else {
                 return
             }
 
-            for (key, itemLayer) in self.visibleItemLayers {
+            for (key, itemLayer) in self.restingPass.visibleItemLayers {
                 guard case let .animation(animationData) = itemLayer.item.content else {
                     continue
                 }
@@ -2092,7 +2136,7 @@ public final class EmojiPagerContentComponent: Component {
                 if let sourceItem = sourceItems[file.fileId] {
                     itemLayer.animatePosition(from: CGPoint(x: sourceItem.frame.center.x - itemLayer.position.x, y: 0.0), to: CGPoint(), duration: 0.3, timingFunction: kCAMediaTimingFunctionSpring, additive: true)
                     
-                    if let itemSelectionLayer = self.visibleItemSelectionLayers[key] {
+                    if let itemSelectionLayer = self.restingPass.visibleItemSelectionLayers[key] {
                         itemSelectionLayer.animatePosition(from: CGPoint(x: sourceItem.frame.center.x - itemLayer.position.x, y: 0.0), to: CGPoint(), duration: 0.3, timingFunction: kCAMediaTimingFunctionSpring, additive: true)
                         
                         itemSelectionLayer.animate(from: (min(sourceItem.frame.width, sourceItem.frame.height) * 0.5) as NSNumber, to: 8.0 as NSNumber, keyPath: "cornerRadius", timingFunction: kCAMediaTimingFunctionSpring, duration: 0.3)
@@ -2123,14 +2167,14 @@ public final class EmojiPagerContentComponent: Component {
                     
                     itemLayer.animateSpring(from: 0.01 as NSNumber, to: currentScale as NSNumber, keyPath: "transform.scale", duration: 0.6, delay: delay)
                     
-                    if let itemSelectionLayer = self.visibleItemSelectionLayers[key] {
+                    if let itemSelectionLayer = self.restingPass.visibleItemSelectionLayers[key] {
                         itemSelectionLayer.animateAlpha(from: 0.0, to: 1.0, duration: 0.15, delay: delay)
                         itemSelectionLayer.animateSpring(from: 0.01 as NSNumber, to: 1.0 as NSNumber, keyPath: "transform.scale", duration: 0.6, delay: delay)
                     }
                 }
             }
             
-            for (_, groupHeader) in self.visibleGroupHeaders {
+            for (_, groupHeader) in self.restingPass.visibleGroupHeaders {
                 let distance = groupHeader.layer.position.y - itemLayout.frame(groupIndex: 0, itemIndex: 0).midY
                 let maxDistance = self.bounds.height
                 let clippedDistance = max(0.0, min(distance, maxDistance))
@@ -2147,7 +2191,7 @@ public final class EmojiPagerContentComponent: Component {
         
         public func layerForItem(groupId: AnyHashable, item: EmojiPagerContentComponent.Item) -> CALayer? {
             let itemKey = EmojiKeyboardItemLayer.Key(groupId: groupId, itemId: item.content.id)
-            if let itemLayer = self.visibleItemLayers[itemKey] {
+            if let itemLayer = self.restingPass.visibleItemLayers[itemKey] {
                 return itemLayer
             } else {
                 return nil
@@ -2155,7 +2199,7 @@ public final class EmojiPagerContentComponent: Component {
         }
 
         public func clearGroupButtonReference(groupId: AnyHashable) -> (view: UIView, insets: UIEdgeInsets)? {
-            guard let groupHeader = self.visibleGroupHeaders[groupId], let clearIconLayer = groupHeader.clearIconLayer else {
+            guard let groupHeader = self.restingPass.visibleGroupHeaders[groupId], let clearIconLayer = groupHeader.clearIconLayer else {
                 return nil
             }
             let bounds = groupHeader.bounds
@@ -2164,7 +2208,8 @@ public final class EmojiPagerContentComponent: Component {
         }
 
         public func scrollToTop() {
-            guard let _ = self.component, let _ = self.pagerEnvironment, let itemLayout = self.itemLayout else {
+            self.zoomController?.finish()
+            guard let _ = self.component, let _ = self.pagerEnvironment, let itemLayout = self.restingPass.itemLayout else {
                 return
             }
             if itemLayout.itemGroupLayouts.isEmpty {
@@ -2183,48 +2228,48 @@ public final class EmojiPagerContentComponent: Component {
                 let offsetDirectionSign: Double = scrollPosition < self.scrollView.bounds.minY ? -1.0 : 1.0
                 
                 var previousVisibleLayers: [EmojiKeyboardItemLayer.Key: (CALayer, CGRect)] = [:]
-                for (id, layer) in self.visibleItemLayers {
+                for (id, layer) in self.restingPass.visibleItemLayers {
                     previousVisibleLayers[id] = (layer, layer.frame.offsetBy(dx: 0.0, dy: -self.scrollView.bounds.minY))
                 }
                 var previousVisibleItemSelectionLayers: [EmojiKeyboardItemLayer.Key: (CALayer, CGRect)] = [:]
-                for (id, layer) in self.visibleItemSelectionLayers {
+                for (id, layer) in self.restingPass.visibleItemSelectionLayers {
                     previousVisibleItemSelectionLayers[id] = (layer, layer.frame.offsetBy(dx: 0.0, dy: -self.scrollView.bounds.minY))
                 }
                 var previousVisiblePlaceholderViews: [EmojiKeyboardItemLayer.Key: (UIView, CGRect)] = [:]
-                for (id, view) in self.visibleItemPlaceholderViews {
+                for (id, view) in self.restingPass.visibleItemPlaceholderViews {
                     previousVisiblePlaceholderViews[id] = (view, view.frame.offsetBy(dx: 0.0, dy: -self.scrollView.bounds.minY))
                 }
                 var previousVisibleGroupHeaders: [AnyHashable: (GroupHeaderLayer, CGRect)] = [:]
-                for (id, view) in self.visibleGroupHeaders {
+                for (id, view) in self.restingPass.visibleGroupHeaders {
                     if !self.scrollView.bounds.intersects(view.frame) {
                         continue
                     }
                     previousVisibleGroupHeaders[id] = (view, view.frame.offsetBy(dx: 0.0, dy: -self.scrollView.bounds.minY))
                 }
                 var previousVisibleGroupBorders: [AnyHashable: (GroupBorderLayer, CGRect)] = [:]
-                for (id, layer) in self.visibleGroupBorders {
+                for (id, layer) in self.restingPass.visibleGroupBorders {
                     previousVisibleGroupBorders[id] = (layer, layer.frame.offsetBy(dx: 0.0, dy: -self.scrollView.bounds.minY))
                 }
                 var previousVisibleGroupPremiumButtons: [AnyHashable: (UIView, CGRect)] = [:]
-                for (id, view) in self.visibleGroupPremiumButtons {
+                for (id, view) in self.restingPass.visibleGroupPremiumButtons {
                     if let view = view.view {
                         previousVisibleGroupPremiumButtons[id] = (view, view.frame.offsetBy(dx: 0.0, dy: -self.scrollView.bounds.minY))
                     }
                 }
                 var previousVisibleGroupExpandActionButtons: [AnyHashable: (GroupExpandActionButton, CGRect)] = [:]
-                for (id, view) in self.visibleGroupExpandActionButtons {
+                for (id, view) in self.restingPass.visibleGroupExpandActionButtons {
                     previousVisibleGroupExpandActionButtons[id] = (view, view.frame.offsetBy(dx: 0.0, dy: -self.scrollView.bounds.minY))
                 }
                 
                 self.scrollView.bounds = CGRect(origin: CGPoint(x: 0.0, y: scrollPosition), size: self.scrollView.bounds.size)
                 self.ignoreScrolling = wasIgnoringScrollingEvents
                 
-                self.updateVisibleItems(transition: .immediate, attemptSynchronousLoads: true, previousItemPositions: nil, updatedItemPositions: nil)
+                self.updateVisibleItems(pass: self.restingPass, visibleRect: self.effectiveVisibleBounds, drivesSharedState: true, transition: .immediate, attemptSynchronousLoads: true, previousItemPositions: nil, updatedItemPositions: nil)
                 
                 var commonItemOffset: CGFloat?
                 var previousVisibleBoundingRect: CGRect?
                 for (id, layerAndFrame) in previousVisibleLayers {
-                    if let layer = self.visibleItemLayers[id] {
+                    if let layer = self.restingPass.visibleItemLayers[id] {
                         if commonItemOffset == nil {
                             let visibleFrame = layer.frame.offsetBy(dx: 0.0, dy: -self.scrollView.bounds.minY)
                             commonItemOffset = layerAndFrame.1.minY - visibleFrame.minY
@@ -2240,7 +2285,7 @@ public final class EmojiPagerContentComponent: Component {
                 }
                 
                 for (id, viewAndFrame) in previousVisiblePlaceholderViews {
-                    if let view = self.visibleItemPlaceholderViews[id] {
+                    if let view = self.restingPass.visibleItemPlaceholderViews[id] {
                         if commonItemOffset == nil {
                             let visibleFrame = view.frame.offsetBy(dx: 0.0, dy: -self.scrollView.bounds.minY)
                             commonItemOffset = viewAndFrame.1.minY - visibleFrame.minY
@@ -2256,7 +2301,7 @@ public final class EmojiPagerContentComponent: Component {
                 }
                 
                 for (id, layerAndFrame) in previousVisibleGroupHeaders {
-                    if let view = self.visibleGroupHeaders[id] {
+                    if let view = self.restingPass.visibleGroupHeaders[id] {
                         if commonItemOffset == nil, self.scrollView.bounds.intersects(view.frame) {
                             let visibleFrame = view.frame.offsetBy(dx: 0.0, dy: -self.scrollView.bounds.minY)
                             commonItemOffset = layerAndFrame.1.minY - visibleFrame.minY
@@ -2272,7 +2317,7 @@ public final class EmojiPagerContentComponent: Component {
                 }
                 
                 for (id, viewAndFrame) in previousVisibleGroupPremiumButtons {
-                    if let view = self.visibleGroupPremiumButtons[id]?.view, self.scrollView.bounds.intersects(view.frame) {
+                    if let view = self.restingPass.visibleGroupPremiumButtons[id]?.view, self.scrollView.bounds.intersects(view.frame) {
                         if commonItemOffset == nil {
                             let visibleFrame = view.frame.offsetBy(dx: 0.0, dy: -self.scrollView.bounds.minY)
                             commonItemOffset = viewAndFrame.1.minY - visibleFrame.minY
@@ -2288,7 +2333,7 @@ public final class EmojiPagerContentComponent: Component {
                 }
                 
                 for (id, viewAndFrame) in previousVisibleGroupExpandActionButtons {
-                    if let view = self.visibleGroupExpandActionButtons[id], self.scrollView.bounds.intersects(view.frame) {
+                    if let view = self.restingPass.visibleGroupExpandActionButtons[id], self.scrollView.bounds.intersects(view.frame) {
                         if commonItemOffset == nil {
                             let visibleFrame = view.frame.offsetBy(dx: 0.0, dy: -self.scrollView.bounds.minY)
                             commonItemOffset = viewAndFrame.1.minY - visibleFrame.minY
@@ -2307,95 +2352,95 @@ public final class EmojiPagerContentComponent: Component {
                 let timingFunction = kCAMediaTimingFunctionSpring
                 
                 if let commonItemOffset = commonItemOffset {
-                    for (_, layer) in self.visibleItemLayers {
+                    for (_, layer) in self.restingPass.visibleItemLayers {
                         layer.animatePosition(from: CGPoint(x: 0.0, y: commonItemOffset), to: CGPoint(), duration: duration, timingFunction: timingFunction, additive: true)
                     }
                     for (id, layerAndFrame) in previousVisibleLayers {
-                        if self.visibleItemLayers[id] != nil {
+                        if self.restingPass.visibleItemLayers[id] != nil {
                             continue
                         }
                         let layer = layerAndFrame.0
-                        self.scrollView.layer.addSublayer(layer)
+                        self.restingPass.containerLayer.addSublayer(layer)
                         layer.animatePosition(from: CGPoint(x: 0.0, y: commonItemOffset), to: CGPoint(), duration: duration, timingFunction: timingFunction, removeOnCompletion: false, additive: true, completion: { [weak layer] _ in
                             layer?.removeFromSuperlayer()
                         })
                     }
                     
-                    for (_, view) in self.visibleItemPlaceholderViews {
+                    for (_, view) in self.restingPass.visibleItemPlaceholderViews {
                         view.layer.animatePosition(from: CGPoint(x: 0.0, y: commonItemOffset), to: CGPoint(), duration: duration, timingFunction: timingFunction, additive: true)
                     }
                     for (id, viewAndFrame) in previousVisiblePlaceholderViews {
-                        if self.visibleItemPlaceholderViews[id] != nil {
+                        if self.restingPass.visibleItemPlaceholderViews[id] != nil {
                             continue
                         }
                         let view = viewAndFrame.0
-                        self.placeholdersContainerView.addSubview(view)
+                        self.restingPass.placeholdersContainerView.addSubview(view)
                         view.layer.animatePosition(from: CGPoint(x: 0.0, y: commonItemOffset), to: CGPoint(), duration: duration, timingFunction: timingFunction, removeOnCompletion: false, additive: true, completion: { [weak view] _ in
                             view?.removeFromSuperview()
                         })
                     }
                     
-                    for (_, view) in self.visibleGroupHeaders {
+                    for (_, view) in self.restingPass.visibleGroupHeaders {
                         view.layer.animatePosition(from: CGPoint(x: 0.0, y: commonItemOffset), to: CGPoint(), duration: duration, timingFunction: timingFunction, additive: true)
                     }
                     for (id, viewAndFrame) in previousVisibleGroupHeaders {
-                        if self.visibleGroupHeaders[id] != nil {
+                        if self.restingPass.visibleGroupHeaders[id] != nil {
                             continue
                         }
                         let view = viewAndFrame.0
-                        self.scrollView.addSubview(view)
+                        self.restingPass.containerView.addSubview(view)
                         let tintContentLayer = view.tintContentLayer
-                        self.mirrorContentScrollView.layer.addSublayer(tintContentLayer)
+                        self.restingPass.tintContainerLayer.addSublayer(tintContentLayer)
                         view.layer.animatePosition(from: CGPoint(x: 0.0, y: commonItemOffset), to: CGPoint(), duration: duration, timingFunction: timingFunction, removeOnCompletion: false, additive: true, completion: { [weak view, weak tintContentLayer] _ in
                             view?.removeFromSuperview()
                             tintContentLayer?.removeFromSuperlayer()
                         })
                     }
                     
-                    for (_, layer) in self.visibleGroupBorders {
+                    for (_, layer) in self.restingPass.visibleGroupBorders {
                         layer.animatePosition(from: CGPoint(x: 0.0, y: commonItemOffset), to: CGPoint(), duration: duration, timingFunction: timingFunction, additive: true)
                     }
                     for (id, layerAndFrame) in previousVisibleGroupBorders {
-                        if self.visibleGroupBorders[id] != nil {
+                        if self.restingPass.visibleGroupBorders[id] != nil {
                             continue
                         }
                         let layer = layerAndFrame.0
-                        self.scrollView.layer.addSublayer(layer)
+                        self.restingPass.containerLayer.addSublayer(layer)
                         let tintContainerLayer = layer.tintContainerLayer
-                        self.mirrorContentScrollView.layer.addSublayer(tintContainerLayer)
+                        self.restingPass.tintContainerLayer.addSublayer(tintContainerLayer)
                         layer.animatePosition(from: CGPoint(x: 0.0, y: commonItemOffset), to: CGPoint(), duration: duration, timingFunction: timingFunction, removeOnCompletion: false, additive: true, completion: { [weak layer, weak tintContainerLayer] _ in
                             layer?.removeFromSuperlayer()
                             tintContainerLayer?.removeFromSuperlayer()
                         })
                     }
                     
-                    for (_, view) in self.visibleGroupPremiumButtons {
+                    for (_, view) in self.restingPass.visibleGroupPremiumButtons {
                         if let view = view.view {
                             view.layer.animatePosition(from: CGPoint(x: 0.0, y: commonItemOffset), to: CGPoint(), duration: duration, timingFunction: timingFunction, additive: true)
                         }
                     }
                     for (id, viewAndFrame) in previousVisibleGroupPremiumButtons {
-                        if self.visibleGroupPremiumButtons[id] != nil {
+                        if self.restingPass.visibleGroupPremiumButtons[id] != nil {
                             continue
                         }
                         let view = viewAndFrame.0
-                        self.scrollView.addSubview(view)
+                        self.restingPass.containerView.addSubview(view)
                         view.layer.animatePosition(from: CGPoint(x: 0.0, y: commonItemOffset), to: CGPoint(), duration: duration, timingFunction: timingFunction, removeOnCompletion: false, additive: true, completion: { [weak view] _ in
                             view?.removeFromSuperview()
                         })
                     }
                     
-                    for (_, view) in self.visibleGroupExpandActionButtons {
+                    for (_, view) in self.restingPass.visibleGroupExpandActionButtons {
                         view.layer.animatePosition(from: CGPoint(x: 0.0, y: commonItemOffset), to: CGPoint(), duration: duration, timingFunction: timingFunction, additive: true)
                     }
                     for (id, viewAndFrame) in previousVisibleGroupExpandActionButtons {
-                        if self.visibleGroupExpandActionButtons[id] != nil {
+                        if self.restingPass.visibleGroupExpandActionButtons[id] != nil {
                             continue
                         }
                         let view = viewAndFrame.0
-                        self.scrollView.addSubview(view)
+                        self.restingPass.containerView.addSubview(view)
                         let tintContainerLayer = view.tintContainerLayer
-                        self.mirrorContentScrollView.layer.addSublayer(tintContainerLayer)
+                        self.restingPass.tintContainerLayer.addSublayer(tintContainerLayer)
                         view.layer.animatePosition(from: CGPoint(x: 0.0, y: commonItemOffset), to: CGPoint(), duration: duration, timingFunction: timingFunction, removeOnCompletion: false, additive: true, completion: { [weak view, weak tintContainerLayer] _ in
                             view?.removeFromSuperview()
                             tintContainerLayer?.removeFromSuperlayer()
@@ -2404,7 +2449,7 @@ public final class EmojiPagerContentComponent: Component {
                 } else if let previousVisibleBoundingRect = previousVisibleBoundingRect {
                     var updatedVisibleBoundingRect: CGRect?
                     
-                    for (_, layer) in self.visibleItemLayers {
+                    for (_, layer) in self.restingPass.visibleItemLayers {
                         let frame = layer.frame.offsetBy(dx: 0.0, dy: -self.scrollView.bounds.minY)
                         if let updatedVisibleBoundingRectValue = updatedVisibleBoundingRect {
                             updatedVisibleBoundingRect = frame.union(updatedVisibleBoundingRectValue)
@@ -2412,7 +2457,7 @@ public final class EmojiPagerContentComponent: Component {
                             updatedVisibleBoundingRect = frame
                         }
                     }
-                    for (_, view) in self.visibleItemPlaceholderViews {
+                    for (_, view) in self.restingPass.visibleItemPlaceholderViews {
                         let frame = view.frame.offsetBy(dx: 0.0, dy: -self.scrollView.bounds.minY)
                         if let updatedVisibleBoundingRectValue = updatedVisibleBoundingRect {
                             updatedVisibleBoundingRect = frame.union(updatedVisibleBoundingRectValue)
@@ -2420,7 +2465,7 @@ public final class EmojiPagerContentComponent: Component {
                             updatedVisibleBoundingRect = frame
                         }
                     }
-                    for (_, view) in self.visibleGroupHeaders {
+                    for (_, view) in self.restingPass.visibleGroupHeaders {
                         if !self.scrollView.bounds.intersects(view.frame) {
                             continue
                         }
@@ -2431,7 +2476,7 @@ public final class EmojiPagerContentComponent: Component {
                             updatedVisibleBoundingRect = frame
                         }
                     }
-                    for (_, view) in self.visibleGroupPremiumButtons {
+                    for (_, view) in self.restingPass.visibleGroupPremiumButtons {
                         if let view = view.view {
                             if !self.scrollView.bounds.intersects(view.frame) {
                                 continue
@@ -2445,7 +2490,7 @@ public final class EmojiPagerContentComponent: Component {
                             }
                         }
                     }
-                    for (_, view) in self.visibleGroupExpandActionButtons {
+                    for (_, view) in self.restingPass.visibleGroupExpandActionButtons {
                         if !self.scrollView.bounds.intersects(view.frame) {
                             continue
                         }
@@ -2469,121 +2514,121 @@ public final class EmojiPagerContentComponent: Component {
                             }
                         }
                         
-                        for (_, layer) in self.visibleItemLayers {
+                        for (_, layer) in self.restingPass.visibleItemLayers {
                             layer.animatePosition(from: CGPoint(x: 0.0, y: commonItemOffset), to: CGPoint(), duration: duration, timingFunction: timingFunction, additive: true)
                         }
-                        for (_, layer) in self.visibleItemSelectionLayers {
+                        for (_, layer) in self.restingPass.visibleItemSelectionLayers {
                             layer.animatePosition(from: CGPoint(x: 0.0, y: commonItemOffset), to: CGPoint(), duration: duration, timingFunction: timingFunction, additive: true)
                         }
                         for (id, layerAndFrame) in previousVisibleLayers {
-                            if self.visibleItemLayers[id] != nil {
+                            if self.restingPass.visibleItemLayers[id] != nil {
                                 continue
                             }
                             let layer = layerAndFrame.0
                             layer.frame = layerAndFrame.1.offsetBy(dx: 0.0, dy: self.scrollView.bounds.minY)
-                            self.scrollView.layer.addSublayer(layer)
+                            self.restingPass.containerLayer.addSublayer(layer)
                             layer.animatePosition(from: CGPoint(), to: CGPoint(x: 0.0, y: -commonItemOffset), duration: duration, timingFunction: timingFunction, removeOnCompletion: false, additive: true, completion: { [weak layer] _ in
                                 layer?.removeFromSuperlayer()
                             })
                         }
                         for (id, layerAndFrame) in previousVisibleItemSelectionLayers {
-                            if self.visibleItemSelectionLayers[id] != nil {
+                            if self.restingPass.visibleItemSelectionLayers[id] != nil {
                                 continue
                             }
                             let layer = layerAndFrame.0
                             layer.frame = layerAndFrame.1.offsetBy(dx: 0.0, dy: self.scrollView.bounds.minY)
-                            self.scrollView.layer.addSublayer(layer)
+                            self.restingPass.containerLayer.addSublayer(layer)
                             layer.animatePosition(from: CGPoint(), to: CGPoint(x: 0.0, y: -commonItemOffset), duration: duration, timingFunction: timingFunction, removeOnCompletion: false, additive: true, completion: { [weak layer] _ in
                                 layer?.removeFromSuperlayer()
                             })
                         }
                         
-                        for (_, view) in self.visibleItemPlaceholderViews {
+                        for (_, view) in self.restingPass.visibleItemPlaceholderViews {
                             view.layer.animatePosition(from: CGPoint(x: 0.0, y: commonItemOffset), to: CGPoint(), duration: duration, timingFunction: timingFunction, additive: true)
                         }
                         for (id, viewAndFrame) in previousVisiblePlaceholderViews {
-                            if self.visibleItemPlaceholderViews[id] != nil {
+                            if self.restingPass.visibleItemPlaceholderViews[id] != nil {
                                 continue
                             }
                             let view = viewAndFrame.0
                             view.frame = viewAndFrame.1.offsetBy(dx: 0.0, dy: self.scrollView.bounds.minY)
-                            self.placeholdersContainerView.addSubview(view)
+                            self.restingPass.placeholdersContainerView.addSubview(view)
                             view.layer.animatePosition(from: CGPoint(), to: CGPoint(x: 0.0, y: -commonItemOffset), duration: duration, timingFunction: timingFunction, removeOnCompletion: false, additive: true, completion: { [weak view] _ in
                                 view?.removeFromSuperview()
                             })
                         }
                         
-                        for (_, view) in self.visibleGroupHeaders {
+                        for (_, view) in self.restingPass.visibleGroupHeaders {
                             if !self.scrollView.bounds.intersects(view.frame) {
                                 continue
                             }
                             view.layer.animatePosition(from: CGPoint(x: 0.0, y: commonItemOffset), to: CGPoint(), duration: duration, timingFunction: timingFunction, additive: true)
                         }
                         for (id, viewAndFrame) in previousVisibleGroupHeaders {
-                            if self.visibleGroupHeaders[id] != nil {
+                            if self.restingPass.visibleGroupHeaders[id] != nil {
                                 continue
                             }
                             let view = viewAndFrame.0
                             view.frame = viewAndFrame.1.offsetBy(dx: 0.0, dy: self.scrollView.bounds.minY)
-                            self.scrollView.addSubview(view)
+                            self.restingPass.containerView.addSubview(view)
                             let tintContentLayer = view.tintContentLayer
-                            self.mirrorContentScrollView.layer.addSublayer(tintContentLayer)
+                            self.restingPass.tintContainerLayer.addSublayer(tintContentLayer)
                             view.layer.animatePosition(from: CGPoint(), to: CGPoint(x: 0.0, y: -commonItemOffset), duration: duration, timingFunction: timingFunction, removeOnCompletion: false, additive: true, completion: { [weak view, weak tintContentLayer] _ in
                                 view?.removeFromSuperview()
                                 tintContentLayer?.removeFromSuperlayer()
                             })
                         }
                         
-                        for (_, layer) in self.visibleGroupBorders {
+                        for (_, layer) in self.restingPass.visibleGroupBorders {
                             if !self.scrollView.bounds.intersects(layer.frame) {
                                 continue
                             }
                             layer.animatePosition(from: CGPoint(x: 0.0, y: commonItemOffset), to: CGPoint(), duration: duration, timingFunction: timingFunction, additive: true)
                         }
                         for (id, layerAndFrame) in previousVisibleGroupBorders {
-                            if self.visibleGroupBorders[id] != nil {
+                            if self.restingPass.visibleGroupBorders[id] != nil {
                                 continue
                             }
                             let layer = layerAndFrame.0
                             layer.frame = layerAndFrame.1.offsetBy(dx: 0.0, dy: self.scrollView.bounds.minY)
-                            self.scrollView.layer.addSublayer(layer)
+                            self.restingPass.containerLayer.addSublayer(layer)
                             let tintContainerLayer = layer.tintContainerLayer
-                            self.mirrorContentScrollView.layer.addSublayer(tintContainerLayer)
+                            self.restingPass.tintContainerLayer.addSublayer(tintContainerLayer)
                             layer.animatePosition(from: CGPoint(), to: CGPoint(x: 0.0, y: -commonItemOffset), duration: duration, timingFunction: timingFunction, removeOnCompletion: false, additive: true, completion: { [weak layer, weak tintContainerLayer] _ in
                                 layer?.removeFromSuperlayer()
                                 tintContainerLayer?.removeFromSuperlayer()
                             })
                         }
                         
-                        for (_, view) in self.visibleGroupPremiumButtons {
+                        for (_, view) in self.restingPass.visibleGroupPremiumButtons {
                             if let view = view.view {
                                 view.layer.animatePosition(from: CGPoint(x: 0.0, y: commonItemOffset), to: CGPoint(), duration: duration, timingFunction: timingFunction, additive: true)
                             }
                         }
                         for (id, viewAndFrame) in previousVisibleGroupPremiumButtons {
-                            if self.visibleGroupPremiumButtons[id] != nil {
+                            if self.restingPass.visibleGroupPremiumButtons[id] != nil {
                                 continue
                             }
                             let view = viewAndFrame.0
                             view.frame = viewAndFrame.1.offsetBy(dx: 0.0, dy: self.scrollView.bounds.minY)
-                            self.scrollView.addSubview(view)
+                            self.restingPass.containerView.addSubview(view)
                             view.layer.animatePosition(from: CGPoint(), to: CGPoint(x: 0.0, y: -commonItemOffset), duration: duration, timingFunction: timingFunction, removeOnCompletion: false, additive: true, completion: { [weak view] _ in
                                 view?.removeFromSuperview()
                             })
                         }
                         
-                        for (_, view) in self.visibleGroupExpandActionButtons {
+                        for (_, view) in self.restingPass.visibleGroupExpandActionButtons {
                             view.layer.animatePosition(from: CGPoint(x: 0.0, y: commonItemOffset), to: CGPoint(), duration: duration, timingFunction: timingFunction, additive: true)
                         }
                         for (id, viewAndFrame) in previousVisibleGroupExpandActionButtons {
-                            if self.visibleGroupExpandActionButtons[id] != nil {
+                            if self.restingPass.visibleGroupExpandActionButtons[id] != nil {
                                 continue
                             }
                             let view = viewAndFrame.0
                             view.frame = viewAndFrame.1.offsetBy(dx: 0.0, dy: self.scrollView.bounds.minY)
-                            self.scrollView.addSubview(view)
+                            self.restingPass.containerView.addSubview(view)
                             let tintContainerLayer = view.tintContainerLayer
-                            self.mirrorContentScrollView.layer.addSublayer(tintContainerLayer)
+                            self.restingPass.tintContainerLayer.addSublayer(tintContainerLayer)
                             view.layer.animatePosition(from: CGPoint(), to: CGPoint(x: 0.0, y: -commonItemOffset), duration: duration, timingFunction: timingFunction, removeOnCompletion: false, additive: true, completion: { [weak view, weak tintContainerLayer] _ in
                                 view?.removeFromSuperview()
                                 tintContainerLayer?.removeFromSuperlayer()
@@ -2595,7 +2640,8 @@ public final class EmojiPagerContentComponent: Component {
         }
         
         public func scrollToItemGroup(id supergroupId: AnyHashable, subgroupId: Int32?, animated: Bool) {
-            guard let component = self.component, let pagerEnvironment = self.pagerEnvironment, let itemLayout = self.itemLayout else {
+            self.zoomController?.finish()
+            guard let component = self.component, let pagerEnvironment = self.pagerEnvironment, let itemLayout = self.restingPass.itemLayout else {
                 return
             }
             
@@ -2668,7 +2714,7 @@ public final class EmojiPagerContentComponent: Component {
                         }
                         
                         highlightLayer.frame = highlightFrame
-                        self.scrollView.layer.insertSublayer(highlightLayer, at: 0)
+                        self.restingPass.containerLayer.insertSublayer(highlightLayer, at: 0)
                         highlightLayer.animateAlpha(from: 1.0, to: 0.0, duration: 0.3, delay: 0.8, removeOnCompletion: false, completion: { [weak highlightLayer] _ in
                             highlightLayer?.removeFromSuperlayer()
                         })
@@ -2677,48 +2723,48 @@ public final class EmojiPagerContentComponent: Component {
                     let offsetDirectionSign: Double = scrollPosition < self.scrollView.bounds.minY ? -1.0 : 1.0
                     
                     var previousVisibleLayers: [EmojiKeyboardItemLayer.Key: (CALayer, CGRect)] = [:]
-                    for (id, layer) in self.visibleItemLayers {
+                    for (id, layer) in self.restingPass.visibleItemLayers {
                         previousVisibleLayers[id] = (layer, layer.frame.offsetBy(dx: 0.0, dy: -self.scrollView.bounds.minY))
                     }
                     var previousVisibleItemSelectionLayers: [EmojiKeyboardItemLayer.Key: (ItemSelectionLayer, CGRect)] = [:]
-                    for (id, layer) in self.visibleItemSelectionLayers {
+                    for (id, layer) in self.restingPass.visibleItemSelectionLayers {
                         previousVisibleItemSelectionLayers[id] = (layer, layer.frame.offsetBy(dx: 0.0, dy: -self.scrollView.bounds.minY))
                     }
                     var previousVisiblePlaceholderViews: [EmojiKeyboardItemLayer.Key: (UIView, CGRect)] = [:]
-                    for (id, view) in self.visibleItemPlaceholderViews {
+                    for (id, view) in self.restingPass.visibleItemPlaceholderViews {
                         previousVisiblePlaceholderViews[id] = (view, view.frame.offsetBy(dx: 0.0, dy: -self.scrollView.bounds.minY))
                     }
                     var previousVisibleGroupHeaders: [AnyHashable: (GroupHeaderLayer, CGRect)] = [:]
-                    for (id, view) in self.visibleGroupHeaders {
+                    for (id, view) in self.restingPass.visibleGroupHeaders {
                         if !self.scrollView.bounds.intersects(view.frame) {
                             continue
                         }
                         previousVisibleGroupHeaders[id] = (view, view.frame.offsetBy(dx: 0.0, dy: -self.scrollView.bounds.minY))
                     }
                     var previousVisibleGroupBorders: [AnyHashable: (GroupBorderLayer, CGRect)] = [:]
-                    for (id, layer) in self.visibleGroupBorders {
+                    for (id, layer) in self.restingPass.visibleGroupBorders {
                         previousVisibleGroupBorders[id] = (layer, layer.frame.offsetBy(dx: 0.0, dy: -self.scrollView.bounds.minY))
                     }
                     var previousVisibleGroupPremiumButtons: [AnyHashable: (UIView, CGRect)] = [:]
-                    for (id, view) in self.visibleGroupPremiumButtons {
+                    for (id, view) in self.restingPass.visibleGroupPremiumButtons {
                         if let view = view.view {
                             previousVisibleGroupPremiumButtons[id] = (view, view.frame.offsetBy(dx: 0.0, dy: -self.scrollView.bounds.minY))
                         }
                     }
                     var previousVisibleGroupExpandActionButtons: [AnyHashable: (GroupExpandActionButton, CGRect)] = [:]
-                    for (id, view) in self.visibleGroupExpandActionButtons {
+                    for (id, view) in self.restingPass.visibleGroupExpandActionButtons {
                         previousVisibleGroupExpandActionButtons[id] = (view, view.frame.offsetBy(dx: 0.0, dy: -self.scrollView.bounds.minY))
                     }
                     
                     self.scrollView.bounds = CGRect(origin: CGPoint(x: 0.0, y: scrollPosition), size: self.scrollView.bounds.size)
                     self.ignoreScrolling = wasIgnoringScrollingEvents
                     
-                    self.updateVisibleItems(transition: .immediate, attemptSynchronousLoads: true, previousItemPositions: nil, updatedItemPositions: nil)
+                    self.updateVisibleItems(pass: self.restingPass, visibleRect: self.effectiveVisibleBounds, drivesSharedState: true, transition: .immediate, attemptSynchronousLoads: true, previousItemPositions: nil, updatedItemPositions: nil)
                     
                     var commonItemOffset: CGFloat?
                     var previousVisibleBoundingRect: CGRect?
                     for (id, layerAndFrame) in previousVisibleLayers {
-                        if let layer = self.visibleItemLayers[id] {
+                        if let layer = self.restingPass.visibleItemLayers[id] {
                             if commonItemOffset == nil {
                                 let visibleFrame = layer.frame.offsetBy(dx: 0.0, dy: -self.scrollView.bounds.minY)
                                 commonItemOffset = layerAndFrame.1.minY - visibleFrame.minY
@@ -2734,7 +2780,7 @@ public final class EmojiPagerContentComponent: Component {
                     }
                     
                     for (id, viewAndFrame) in previousVisiblePlaceholderViews {
-                        if let view = self.visibleItemPlaceholderViews[id] {
+                        if let view = self.restingPass.visibleItemPlaceholderViews[id] {
                             if commonItemOffset == nil {
                                 let visibleFrame = view.frame.offsetBy(dx: 0.0, dy: -self.scrollView.bounds.minY)
                                 commonItemOffset = viewAndFrame.1.minY - visibleFrame.minY
@@ -2750,7 +2796,7 @@ public final class EmojiPagerContentComponent: Component {
                     }
                     
                     for (id, layerAndFrame) in previousVisibleGroupHeaders {
-                        if let view = self.visibleGroupHeaders[id] {
+                        if let view = self.restingPass.visibleGroupHeaders[id] {
                             if commonItemOffset == nil, self.scrollView.bounds.intersects(view.frame) {
                                 let visibleFrame = view.frame.offsetBy(dx: 0.0, dy: -self.scrollView.bounds.minY)
                                 commonItemOffset = layerAndFrame.1.minY - visibleFrame.minY
@@ -2766,7 +2812,7 @@ public final class EmojiPagerContentComponent: Component {
                     }
                     
                     for (id, viewAndFrame) in previousVisibleGroupPremiumButtons {
-                        if let view = self.visibleGroupPremiumButtons[id]?.view, self.scrollView.bounds.intersects(view.frame) {
+                        if let view = self.restingPass.visibleGroupPremiumButtons[id]?.view, self.scrollView.bounds.intersects(view.frame) {
                             if commonItemOffset == nil {
                                 let visibleFrame = view.frame.offsetBy(dx: 0.0, dy: -self.scrollView.bounds.minY)
                                 commonItemOffset = viewAndFrame.1.minY - visibleFrame.minY
@@ -2782,7 +2828,7 @@ public final class EmojiPagerContentComponent: Component {
                     }
                     
                     for (id, viewAndFrame) in previousVisibleGroupExpandActionButtons {
-                        if let view = self.visibleGroupExpandActionButtons[id], self.scrollView.bounds.intersects(view.frame) {
+                        if let view = self.restingPass.visibleGroupExpandActionButtons[id], self.scrollView.bounds.intersects(view.frame) {
                             if commonItemOffset == nil {
                                 let visibleFrame = view.frame.offsetBy(dx: 0.0, dy: -self.scrollView.bounds.minY)
                                 commonItemOffset = viewAndFrame.1.minY - visibleFrame.minY
@@ -2801,112 +2847,112 @@ public final class EmojiPagerContentComponent: Component {
                     let timingFunction = kCAMediaTimingFunctionSpring
                     
                     if let commonItemOffset = commonItemOffset {
-                        for (_, layer) in self.visibleItemLayers {
+                        for (_, layer) in self.restingPass.visibleItemLayers {
                             layer.animatePosition(from: CGPoint(x: 0.0, y: commonItemOffset), to: CGPoint(), duration: duration, timingFunction: timingFunction, additive: true)
                         }
-                        for (_, layer) in self.visibleItemSelectionLayers {
+                        for (_, layer) in self.restingPass.visibleItemSelectionLayers {
                             layer.animatePosition(from: CGPoint(x: 0.0, y: commonItemOffset), to: CGPoint(), duration: duration, timingFunction: timingFunction, additive: true)
                         }
                         
                         for (id, layerAndFrame) in previousVisibleLayers {
-                            if self.visibleItemLayers[id] != nil {
+                            if self.restingPass.visibleItemLayers[id] != nil {
                                 continue
                             }
                             let layer = layerAndFrame.0
-                            self.scrollView.layer.addSublayer(layer)
+                            self.restingPass.containerLayer.addSublayer(layer)
                             layer.animatePosition(from: CGPoint(x: 0.0, y: commonItemOffset), to: CGPoint(), duration: duration, timingFunction: timingFunction, removeOnCompletion: false, additive: true, completion: { [weak layer] _ in
                                 layer?.removeFromSuperlayer()
                             })
                         }
                         for (id, layerAndFrame) in previousVisibleItemSelectionLayers {
-                            if self.visibleItemSelectionLayers[id] != nil {
+                            if self.restingPass.visibleItemSelectionLayers[id] != nil {
                                 continue
                             }
                             let layer = layerAndFrame.0
-                            self.scrollView.layer.addSublayer(layer)
+                            self.restingPass.containerLayer.addSublayer(layer)
                             let tintContainerLayer = layer.tintContainerLayer
-                            self.mirrorContentScrollView.layer.addSublayer(tintContainerLayer)
+                            self.restingPass.tintContainerLayer.addSublayer(tintContainerLayer)
                             layer.animatePosition(from: CGPoint(x: 0.0, y: commonItemOffset), to: CGPoint(), duration: duration, timingFunction: timingFunction, removeOnCompletion: false, additive: true, completion: { [weak layer, weak tintContainerLayer] _ in
                                 layer?.removeFromSuperlayer()
                                 tintContainerLayer?.removeFromSuperlayer()
                             })
                         }
                         
-                        for (_, view) in self.visibleItemPlaceholderViews {
+                        for (_, view) in self.restingPass.visibleItemPlaceholderViews {
                             view.layer.animatePosition(from: CGPoint(x: 0.0, y: commonItemOffset), to: CGPoint(), duration: duration, timingFunction: timingFunction, additive: true)
                         }
                         for (id, viewAndFrame) in previousVisiblePlaceholderViews {
-                            if self.visibleItemPlaceholderViews[id] != nil {
+                            if self.restingPass.visibleItemPlaceholderViews[id] != nil {
                                 continue
                             }
                             let view = viewAndFrame.0
-                            self.placeholdersContainerView.addSubview(view)
+                            self.restingPass.placeholdersContainerView.addSubview(view)
                             view.layer.animatePosition(from: CGPoint(x: 0.0, y: commonItemOffset), to: CGPoint(), duration: duration, timingFunction: timingFunction, removeOnCompletion: false, additive: true, completion: { [weak view] _ in
                                 view?.removeFromSuperview()
                             })
                         }
                         
-                        for (_, view) in self.visibleGroupHeaders {
+                        for (_, view) in self.restingPass.visibleGroupHeaders {
                             view.layer.animatePosition(from: CGPoint(x: 0.0, y: commonItemOffset), to: CGPoint(), duration: duration, timingFunction: timingFunction, additive: true)
                         }
                         for (id, viewAndFrame) in previousVisibleGroupHeaders {
-                            if self.visibleGroupHeaders[id] != nil {
+                            if self.restingPass.visibleGroupHeaders[id] != nil {
                                 continue
                             }
                             let view = viewAndFrame.0
-                            self.scrollView.addSubview(view)
+                            self.restingPass.containerView.addSubview(view)
                             let tintContentLayer = view.tintContentLayer
-                            self.mirrorContentScrollView.layer.addSublayer(tintContentLayer)
+                            self.restingPass.tintContainerLayer.addSublayer(tintContentLayer)
                             view.layer.animatePosition(from: CGPoint(x: 0.0, y: commonItemOffset), to: CGPoint(), duration: duration, timingFunction: timingFunction, removeOnCompletion: false, additive: true, completion: { [weak view, weak tintContentLayer] _ in
                                 view?.removeFromSuperview()
                                 tintContentLayer?.removeFromSuperlayer()
                             })
                         }
                         
-                        for (_, layer) in self.visibleGroupBorders {
+                        for (_, layer) in self.restingPass.visibleGroupBorders {
                             layer.animatePosition(from: CGPoint(x: 0.0, y: commonItemOffset), to: CGPoint(), duration: duration, timingFunction: timingFunction, additive: true)
                         }
                         for (id, layerAndFrame) in previousVisibleGroupBorders {
-                            if self.visibleGroupBorders[id] != nil {
+                            if self.restingPass.visibleGroupBorders[id] != nil {
                                 continue
                             }
                             let layer = layerAndFrame.0
-                            self.scrollView.layer.addSublayer(layer)
+                            self.restingPass.containerLayer.addSublayer(layer)
                             let tintContainerLayer = layer.tintContainerLayer
-                            self.mirrorContentScrollView.layer.addSublayer(tintContainerLayer)
+                            self.restingPass.tintContainerLayer.addSublayer(tintContainerLayer)
                             layer.animatePosition(from: CGPoint(x: 0.0, y: commonItemOffset), to: CGPoint(), duration: duration, timingFunction: timingFunction, removeOnCompletion: false, additive: true, completion: { [weak layer, weak tintContainerLayer] _ in
                                 layer?.removeFromSuperlayer()
                                 tintContainerLayer?.removeFromSuperlayer()
                             })
                         }
                         
-                        for (_, view) in self.visibleGroupPremiumButtons {
+                        for (_, view) in self.restingPass.visibleGroupPremiumButtons {
                             if let view = view.view {
                                 view.layer.animatePosition(from: CGPoint(x: 0.0, y: commonItemOffset), to: CGPoint(), duration: duration, timingFunction: timingFunction, additive: true)
                             }
                         }
                         for (id, viewAndFrame) in previousVisibleGroupPremiumButtons {
-                            if self.visibleGroupPremiumButtons[id] != nil {
+                            if self.restingPass.visibleGroupPremiumButtons[id] != nil {
                                 continue
                             }
                             let view = viewAndFrame.0
-                            self.scrollView.addSubview(view)
+                            self.restingPass.containerView.addSubview(view)
                             view.layer.animatePosition(from: CGPoint(x: 0.0, y: commonItemOffset), to: CGPoint(), duration: duration, timingFunction: timingFunction, removeOnCompletion: false, additive: true, completion: { [weak view] _ in
                                 view?.removeFromSuperview()
                             })
                         }
                         
-                        for (_, view) in self.visibleGroupExpandActionButtons {
+                        for (_, view) in self.restingPass.visibleGroupExpandActionButtons {
                             view.layer.animatePosition(from: CGPoint(x: 0.0, y: commonItemOffset), to: CGPoint(), duration: duration, timingFunction: timingFunction, additive: true)
                         }
                         for (id, viewAndFrame) in previousVisibleGroupExpandActionButtons {
-                            if self.visibleGroupExpandActionButtons[id] != nil {
+                            if self.restingPass.visibleGroupExpandActionButtons[id] != nil {
                                 continue
                             }
                             let view = viewAndFrame.0
-                            self.scrollView.addSubview(view)
+                            self.restingPass.containerView.addSubview(view)
                             let tintContainerLayer = view.tintContainerLayer
-                            self.mirrorContentScrollView.layer.addSublayer(tintContainerLayer)
+                            self.restingPass.tintContainerLayer.addSublayer(tintContainerLayer)
                             view.layer.animatePosition(from: CGPoint(x: 0.0, y: commonItemOffset), to: CGPoint(), duration: duration, timingFunction: timingFunction, removeOnCompletion: false, additive: true, completion: { [weak view, weak tintContainerLayer] _ in
                                 view?.removeFromSuperview()
                                 tintContainerLayer?.removeFromSuperlayer()
@@ -2915,7 +2961,7 @@ public final class EmojiPagerContentComponent: Component {
                     } else if let previousVisibleBoundingRect = previousVisibleBoundingRect {
                         var updatedVisibleBoundingRect: CGRect?
                         
-                        for (_, layer) in self.visibleItemLayers {
+                        for (_, layer) in self.restingPass.visibleItemLayers {
                             let frame = layer.frame.offsetBy(dx: 0.0, dy: -self.scrollView.bounds.minY)
                             if let updatedVisibleBoundingRectValue = updatedVisibleBoundingRect {
                                 updatedVisibleBoundingRect = frame.union(updatedVisibleBoundingRectValue)
@@ -2923,7 +2969,7 @@ public final class EmojiPagerContentComponent: Component {
                                 updatedVisibleBoundingRect = frame
                             }
                         }
-                        for (_, view) in self.visibleItemPlaceholderViews {
+                        for (_, view) in self.restingPass.visibleItemPlaceholderViews {
                             let frame = view.frame.offsetBy(dx: 0.0, dy: -self.scrollView.bounds.minY)
                             if let updatedVisibleBoundingRectValue = updatedVisibleBoundingRect {
                                 updatedVisibleBoundingRect = frame.union(updatedVisibleBoundingRectValue)
@@ -2931,7 +2977,7 @@ public final class EmojiPagerContentComponent: Component {
                                 updatedVisibleBoundingRect = frame
                             }
                         }
-                        for (_, view) in self.visibleGroupHeaders {
+                        for (_, view) in self.restingPass.visibleGroupHeaders {
                             if !self.scrollView.bounds.intersects(view.frame) {
                                 continue
                             }
@@ -2942,7 +2988,7 @@ public final class EmojiPagerContentComponent: Component {
                                 updatedVisibleBoundingRect = frame
                             }
                         }
-                        for (_, view) in self.visibleGroupPremiumButtons {
+                        for (_, view) in self.restingPass.visibleGroupPremiumButtons {
                             if let view = view.view {
                                 if !self.scrollView.bounds.intersects(view.frame) {
                                     continue
@@ -2956,7 +3002,7 @@ public final class EmojiPagerContentComponent: Component {
                                 }
                             }
                         }
-                        for (_, view) in self.visibleGroupExpandActionButtons {
+                        for (_, view) in self.restingPass.visibleGroupExpandActionButtons {
                             if !self.scrollView.bounds.intersects(view.frame) {
                                 continue
                             }
@@ -2980,124 +3026,124 @@ public final class EmojiPagerContentComponent: Component {
                                 }
                             }
                             
-                            for (_, layer) in self.visibleItemLayers {
+                            for (_, layer) in self.restingPass.visibleItemLayers {
                                 layer.animatePosition(from: CGPoint(x: 0.0, y: commonItemOffset), to: CGPoint(), duration: duration, timingFunction: timingFunction, additive: true)
                             }
-                            for (_, layer) in self.visibleItemSelectionLayers {
+                            for (_, layer) in self.restingPass.visibleItemSelectionLayers {
                                 layer.animatePosition(from: CGPoint(x: 0.0, y: commonItemOffset), to: CGPoint(), duration: duration, timingFunction: timingFunction, additive: true)
                             }
                             for (id, layerAndFrame) in previousVisibleLayers {
-                                if self.visibleItemLayers[id] != nil {
+                                if self.restingPass.visibleItemLayers[id] != nil {
                                     continue
                                 }
                                 let layer = layerAndFrame.0
                                 layer.frame = layerAndFrame.1.offsetBy(dx: 0.0, dy: self.scrollView.bounds.minY)
-                                self.scrollView.layer.addSublayer(layer)
+                                self.restingPass.containerLayer.addSublayer(layer)
                                 layer.animatePosition(from: CGPoint(), to: CGPoint(x: 0.0, y: -commonItemOffset), duration: duration, timingFunction: timingFunction, removeOnCompletion: false, additive: true, completion: { [weak layer] _ in
                                     layer?.removeFromSuperlayer()
                                 })
                             }
                             for (id, layerAndFrame) in previousVisibleItemSelectionLayers {
-                                if self.visibleItemSelectionLayers[id] != nil {
+                                if self.restingPass.visibleItemSelectionLayers[id] != nil {
                                     continue
                                 }
                                 let layer = layerAndFrame.0
                                 layer.frame = layerAndFrame.1.offsetBy(dx: 0.0, dy: self.scrollView.bounds.minY)
-                                self.scrollView.layer.addSublayer(layer)
+                                self.restingPass.containerLayer.addSublayer(layer)
                                 let tintContainerLayer = layer.tintContainerLayer
-                                self.mirrorContentScrollView.layer.addSublayer(tintContainerLayer)
+                                self.restingPass.tintContainerLayer.addSublayer(tintContainerLayer)
                                 layer.animatePosition(from: CGPoint(), to: CGPoint(x: 0.0, y: -commonItemOffset), duration: duration, timingFunction: timingFunction, removeOnCompletion: false, additive: true, completion: { [weak layer, weak tintContainerLayer] _ in
                                     layer?.removeFromSuperlayer()
                                     tintContainerLayer?.removeFromSuperlayer()
                                 })
                             }
                             
-                            for (_, view) in self.visibleItemPlaceholderViews {
+                            for (_, view) in self.restingPass.visibleItemPlaceholderViews {
                                 view.layer.animatePosition(from: CGPoint(x: 0.0, y: commonItemOffset), to: CGPoint(), duration: duration, timingFunction: timingFunction, additive: true)
                             }
                             for (id, viewAndFrame) in previousVisiblePlaceholderViews {
-                                if self.visibleItemPlaceholderViews[id] != nil {
+                                if self.restingPass.visibleItemPlaceholderViews[id] != nil {
                                     continue
                                 }
                                 let view = viewAndFrame.0
                                 view.frame = viewAndFrame.1.offsetBy(dx: 0.0, dy: self.scrollView.bounds.minY)
-                                self.placeholdersContainerView.addSubview(view)
+                                self.restingPass.placeholdersContainerView.addSubview(view)
                                 view.layer.animatePosition(from: CGPoint(), to: CGPoint(x: 0.0, y: -commonItemOffset), duration: duration, timingFunction: timingFunction, removeOnCompletion: false, additive: true, completion: { [weak view] _ in
                                     view?.removeFromSuperview()
                                 })
                             }
                             
-                            for (_, view) in self.visibleGroupHeaders {
+                            for (_, view) in self.restingPass.visibleGroupHeaders {
                                 if !self.scrollView.bounds.intersects(view.frame) {
                                     continue
                                 }
                                 view.layer.animatePosition(from: CGPoint(x: 0.0, y: commonItemOffset), to: CGPoint(), duration: duration, timingFunction: timingFunction, additive: true)
                             }
                             for (id, viewAndFrame) in previousVisibleGroupHeaders {
-                                if self.visibleGroupHeaders[id] != nil {
+                                if self.restingPass.visibleGroupHeaders[id] != nil {
                                     continue
                                 }
                                 let view = viewAndFrame.0
                                 view.frame = viewAndFrame.1.offsetBy(dx: 0.0, dy: self.scrollView.bounds.minY)
-                                self.scrollView.addSubview(view)
+                                self.restingPass.containerView.addSubview(view)
                                 let tintContentLayer = view.tintContentLayer
-                                self.mirrorContentScrollView.layer.addSublayer(tintContentLayer)
+                                self.restingPass.tintContainerLayer.addSublayer(tintContentLayer)
                                 view.layer.animatePosition(from: CGPoint(), to: CGPoint(x: 0.0, y: -commonItemOffset), duration: duration, timingFunction: timingFunction, removeOnCompletion: false, additive: true, completion: { [weak view, weak tintContentLayer] _ in
                                     view?.removeFromSuperview()
                                     tintContentLayer?.removeFromSuperlayer()
                                 })
                             }
                             
-                            for (_, layer) in self.visibleGroupBorders {
+                            for (_, layer) in self.restingPass.visibleGroupBorders {
                                 if !self.scrollView.bounds.intersects(layer.frame) {
                                     continue
                                 }
                                 layer.animatePosition(from: CGPoint(x: 0.0, y: commonItemOffset), to: CGPoint(), duration: duration, timingFunction: timingFunction, additive: true)
                             }
                             for (id, layerAndFrame) in previousVisibleGroupBorders {
-                                if self.visibleGroupBorders[id] != nil {
+                                if self.restingPass.visibleGroupBorders[id] != nil {
                                     continue
                                 }
                                 let layer = layerAndFrame.0
                                 layer.frame = layerAndFrame.1.offsetBy(dx: 0.0, dy: self.scrollView.bounds.minY)
-                                self.scrollView.layer.addSublayer(layer)
+                                self.restingPass.containerLayer.addSublayer(layer)
                                 let tintContainerLayer = layer.tintContainerLayer
-                                self.mirrorContentScrollView.layer.addSublayer(tintContainerLayer)
+                                self.restingPass.tintContainerLayer.addSublayer(tintContainerLayer)
                                 layer.animatePosition(from: CGPoint(), to: CGPoint(x: 0.0, y: -commonItemOffset), duration: duration, timingFunction: timingFunction, removeOnCompletion: false, additive: true, completion: { [weak layer, weak tintContainerLayer] _ in
                                     layer?.removeFromSuperlayer()
                                     tintContainerLayer?.removeFromSuperlayer()
                                 })
                             }
                             
-                            for (_, view) in self.visibleGroupPremiumButtons {
+                            for (_, view) in self.restingPass.visibleGroupPremiumButtons {
                                 if let view = view.view {
                                     view.layer.animatePosition(from: CGPoint(x: 0.0, y: commonItemOffset), to: CGPoint(), duration: duration, timingFunction: timingFunction, additive: true)
                                 }
                             }
                             for (id, viewAndFrame) in previousVisibleGroupPremiumButtons {
-                                if self.visibleGroupPremiumButtons[id] != nil {
+                                if self.restingPass.visibleGroupPremiumButtons[id] != nil {
                                     continue
                                 }
                                 let view = viewAndFrame.0
                                 view.frame = viewAndFrame.1.offsetBy(dx: 0.0, dy: self.scrollView.bounds.minY)
-                                self.scrollView.addSubview(view)
+                                self.restingPass.containerView.addSubview(view)
                                 view.layer.animatePosition(from: CGPoint(), to: CGPoint(x: 0.0, y: -commonItemOffset), duration: duration, timingFunction: timingFunction, removeOnCompletion: false, additive: true, completion: { [weak view] _ in
                                     view?.removeFromSuperview()
                                 })
                             }
                             
-                            for (_, view) in self.visibleGroupExpandActionButtons {
+                            for (_, view) in self.restingPass.visibleGroupExpandActionButtons {
                                 view.layer.animatePosition(from: CGPoint(x: 0.0, y: commonItemOffset), to: CGPoint(), duration: duration, timingFunction: timingFunction, additive: true)
                             }
                             for (id, viewAndFrame) in previousVisibleGroupExpandActionButtons {
-                                if self.visibleGroupExpandActionButtons[id] != nil {
+                                if self.restingPass.visibleGroupExpandActionButtons[id] != nil {
                                     continue
                                 }
                                 let view = viewAndFrame.0
                                 view.frame = viewAndFrame.1.offsetBy(dx: 0.0, dy: self.scrollView.bounds.minY)
-                                self.scrollView.addSubview(view)
+                                self.restingPass.containerView.addSubview(view)
                                 let tintContainerLayer = view.tintContainerLayer
-                                self.mirrorContentScrollView.layer.addSublayer(tintContainerLayer)
+                                self.restingPass.tintContainerLayer.addSublayer(tintContainerLayer)
                                 view.layer.animatePosition(from: CGPoint(), to: CGPoint(x: 0.0, y: -commonItemOffset), duration: duration, timingFunction: timingFunction, removeOnCompletion: false, additive: true, completion: { [weak view, weak tintContainerLayer] _ in
                                     view?.removeFromSuperview()
                                     tintContainerLayer?.removeFromSuperlayer()
@@ -3116,7 +3162,7 @@ public final class EmojiPagerContentComponent: Component {
             if case .ended = recognizer.state {
                 if self.scrollViewClippingView.bounds.contains(recognizer.location(in: self.scrollViewClippingView)) {
                     let locationInScrollView = recognizer.location(in: self.scrollView)
-                    outer: for (id, groupHeader) in self.visibleGroupHeaders {
+                    outer: for (id, groupHeader) in self.restingPass.visibleGroupHeaders {
                         if groupHeader.frame.insetBy(dx: -10.0, dy: -6.0).contains(locationInScrollView) {
                             let groupHeaderPoint = self.scrollView.convert(locationInScrollView, to: groupHeader)
                             if let clearIconLayer = groupHeader.clearIconLayer, clearIconLayer.frame.insetBy(dx: -4.0, dy: -4.0).contains(groupHeaderPoint) {
@@ -3132,7 +3178,7 @@ public final class EmojiPagerContentComponent: Component {
                     
                     var foundItem = false
                     var foundExactItem = false
-                    if let (item, itemKey) = self.item(atPoint: recognizer.location(in: self)), let itemLayer = self.visibleItemLayers[itemKey] {
+                    if let (item, itemKey) = self.item(atPoint: recognizer.location(in: self)), let itemLayer = self.restingPass.visibleItemLayers[itemKey] {
                         foundExactItem = true
                         foundItem = true
                         if !itemLayer.displayPlaceholder {
@@ -3141,7 +3187,7 @@ public final class EmojiPagerContentComponent: Component {
                     }
                     
                     if !foundExactItem {
-                        if let (item, itemKey) = self.item(atPoint: recognizer.location(in: self), extendedHitRange: true), let itemLayer = self.visibleItemLayers[itemKey] {
+                        if let (item, itemKey) = self.item(atPoint: recognizer.location(in: self), extendedHitRange: true), let itemLayer = self.restingPass.visibleItemLayers[itemKey] {
                             foundItem = true
                             if !itemLayer.displayPlaceholder {
                                 component.inputInteractionHolder.inputInteraction?.performItemAction(itemKey.groupId, item, self, self.scrollView.convert(itemLayer.frame, to: self), itemLayer, false)
@@ -3166,7 +3212,7 @@ public final class EmojiPagerContentComponent: Component {
             case .began:
                 let point = recognizer.location(in: self)
                 
-                guard let item = self.item(atPoint: point), let itemLayer = self.visibleItemLayers[item.1] else {
+                guard let item = self.item(atPoint: point), let itemLayer = self.restingPass.visibleItemLayers[item.1] else {
                     return
                 }
                 switch item.0.content {
@@ -3230,7 +3276,7 @@ public final class EmojiPagerContentComponent: Component {
                 if let itemKey = self.longPressItem {
                     self.longPressItem = nil
                     
-                    if let itemLayer = self.visibleItemLayers[itemKey] {
+                    if let itemLayer = self.restingPass.visibleItemLayers[itemKey] {
                         let transition = ComponentTransition(animation: .curve(duration: 0.3, curve: .spring))
                         transition.setScale(layer: itemLayer, scale: 1.0)
                         
@@ -3258,14 +3304,14 @@ public final class EmojiPagerContentComponent: Component {
                 if let itemKey = self.longPressItem {
                     self.longPressItem = nil
                     
-                    if let component = self.component, let itemLayer = self.visibleItemLayers[itemKey] {
+                    if let component = self.component, let itemLayer = self.restingPass.visibleItemLayers[itemKey] {
                         if let externalExpansionView = self.component?.inputInteractionHolder.inputInteraction?.externalExpansionView, let currentLongPressLayer = self.currentLongPressLayer {
                             component.inputInteractionHolder.inputInteraction?.performItemAction(itemKey.groupId, itemLayer.item, externalExpansionView, currentLongPressLayer.frame, currentLongPressLayer, true)
                         } else {
                             component.inputInteractionHolder.inputInteraction?.performItemAction(itemKey.groupId, itemLayer.item, self, self.scrollView.convert(itemLayer.frame, to: self), itemLayer, true)
                         }
                     } else {
-                        if let itemLayer = self.visibleItemLayers[itemKey] {
+                        if let itemLayer = self.restingPass.visibleItemLayers[itemKey] {
                             let transition = ComponentTransition(animation: .curve(duration: 0.3, curve: .spring))
                             transition.setScale(layer: itemLayer, scale: 1.0)
                             
@@ -3294,11 +3340,16 @@ public final class EmojiPagerContentComponent: Component {
         }
         
         private func item(atPoint point: CGPoint, extendedHitRange: Bool = false) -> (Item, EmojiKeyboardItemLayer.Key)? {
-            let localPoint = self.convert(point, to: self.scrollView)
+            return self.item(atPoint: point, extendedHitRange: extendedHitRange, in: self.restingPass)
+        }
+        
+        /// The item of `pass` under `point` (in this view's coordinates).
+        private func item(atPoint point: CGPoint, extendedHitRange: Bool, in pass: EmojiPagerGridPass) -> (Item, EmojiKeyboardItemLayer.Key)? {
+            let localPoint = self.convert(point, to: pass.containerView)
             
             var closestItem: (key: EmojiKeyboardItemLayer.Key, distance: CGFloat)?
             
-            for (key, itemLayer) in self.visibleItemLayers {
+            for (key, itemLayer) in pass.visibleItemLayers {
                 if extendedHitRange {
                     let position = CGPoint(x: itemLayer.frame.midX, y: itemLayer.frame.midY)
                     let distance = CGPoint(x: localPoint.x - position.x, y: localPoint.y - position.y)
@@ -3322,7 +3373,7 @@ public final class EmojiPagerContentComponent: Component {
             }
             
             if let key = closestItem?.key {
-                if let itemLayer = self.visibleItemLayers[key] {
+                if let itemLayer = pass.visibleItemLayers[key] {
                     return (itemLayer.item, key)
                 }
             }
@@ -3368,7 +3419,7 @@ public final class EmojiPagerContentComponent: Component {
                 return
             }
             
-            self.updateVisibleItems(transition: .immediate, attemptSynchronousLoads: false, previousItemPositions: nil, updatedItemPositions: nil)
+            self.updateVisibleItems(pass: self.restingPass, visibleRect: self.effectiveVisibleBounds, drivesSharedState: true, transition: .immediate, attemptSynchronousLoads: false, previousItemPositions: nil, updatedItemPositions: nil)
             
             self.updateScrollingOffset(isReset: false, transition: .immediate)
             
@@ -3386,6 +3437,10 @@ public final class EmojiPagerContentComponent: Component {
         }
         
         public func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+            if self.isZoomInteractionSuspended {
+                // A pinch took over the drag: the zoom keeps the offset; scrolling resumes when it lands.
+                return
+            }
             if !decelerate {
                 self.snapScrollingOffsetToInsets()
                 self.component?.inputInteractionHolder.inputInteraction?.scrollingStickersGridPromise.set(false)
@@ -3393,11 +3448,14 @@ public final class EmojiPagerContentComponent: Component {
         }
         
         public func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+            if self.isZoomInteractionSuspended {
+                return
+            }
             self.snapScrollingOffsetToInsets()
             self.component?.inputInteractionHolder.inputInteraction?.scrollingStickersGridPromise.set(false)
         }
         
-        private func updateScrollingOffset(isReset: Bool, transition: ComponentTransition) {
+        fileprivate func updateScrollingOffset(isReset: Bool, transition: ComponentTransition) {
             guard let component = self.component else {
                 return
             }
@@ -3441,20 +3499,46 @@ public final class EmojiPagerContentComponent: Component {
         }
         
         private func snapScrollingOffsetToInsets() {
+            self.setZoomRestingOffset(self.snappedContentOffset(proposedOffset: self.scrollView.bounds.minY))
+        }
+        
+        /// Springs the offset to `offset`, as the end of a drag snaps it.
+        fileprivate func setZoomRestingOffset(_ offset: CGFloat) {
             let transition = ComponentTransition(animation: .curve(duration: 0.4, curve: .spring))
             
             var currentBounds = self.scrollView.bounds
-            currentBounds.origin.y = self.snappedContentOffset(proposedOffset: currentBounds.minY)
+            currentBounds.origin.y = offset
             transition.setBounds(view: self.scrollView, bounds: currentBounds)
             
             self.updateScrollingOffset(isReset: false, transition: transition)
         }
         
-        private func updateVisibleItems(transition: ComponentTransition, attemptSynchronousLoads: Bool, previousItemPositions: [VisualItemKey: CGPoint]?, previousAbsoluteItemPositions: [VisualItemKey: CGPoint]? = nil, updatedItemPositions: [VisualItemKey: CGPoint]?, hintDisappearingGroupFrame: (groupId: AnyHashable, frame: CGRect)? = nil) {
-            self.cachedItemAccessibilityElements = nil
-            guard let component = self.component, let pagerEnvironment = self.pagerEnvironment, let keyboardChildEnvironment = self.keyboardChildEnvironment, let itemLayout = self.itemLayout else {
+        /// The bottom of the search header in content coordinates while it scrolls with the content (0 without one,
+        /// or while search is active and the header is pinned).
+        fileprivate var zoomHeaderBandEnd: CGFloat {
+            guard self.visibleSearchHeader != nil, !self.isSearchActivated, let itemLayout = self.restingPass.itemLayout else {
+                return 0.0
+            }
+            return itemLayout.searchInsets.top + itemLayout.searchHeight
+        }
+        
+        /// The scroll view's visible content rect, as the resting pass is placed against.
+        private var effectiveVisibleBounds: CGRect {
+            return CGRect(origin: self.scrollView.bounds.origin, size: self.effectiveVisibleSize)
+        }
+        
+        /// Places `pass`'s items for `visibleRect` (content coordinates). Only the pass that `drivesSharedState`
+        /// (the resting one) updates what is not specific to one placement: the active pack, the accessibility cache,
+        /// shimmer, the scroll gradient, fading masks and the top-panel separator.
+        private func updateVisibleItems(pass: EmojiPagerGridPass, visibleRect: CGRect, drivesSharedState: Bool, transition: ComponentTransition, attemptSynchronousLoads: Bool, previousItemPositions: [VisualItemKey: CGPoint]?, previousAbsoluteItemPositions: [VisualItemKey: CGPoint]? = nil, updatedItemPositions: [VisualItemKey: CGPoint]?, hintDisappearingGroupFrame: (groupId: AnyHashable, frame: CGRect)? = nil) {
+            if drivesSharedState {
+                self.cachedItemAccessibilityElements = nil
+            }
+            guard let component = self.component, let pagerEnvironment = self.pagerEnvironment, let keyboardChildEnvironment = self.keyboardChildEnvironment, let itemLayout = pass.itemLayout else {
                 return
             }
+            // No first frame loads on the main thread while a pinch zoom runs, whatever asked for this layout.
+            let attemptSynchronousLoads = attemptSynchronousLoads && !(self.zoomController?.isZooming ?? false)
             
             let useOpaqueTheme = component.inputInteractionHolder.inputInteraction?.useOpaqueTheme ?? false
             
@@ -3468,8 +3552,9 @@ public final class EmojiPagerContentComponent: Component {
             var validGroupExpandActionButtons = Set<AnyHashable>()
             var validFillPlaceholdersIndices = Set<Int>()
             
-            let effectiveVisibleBounds = CGRect(origin: self.scrollView.bounds.origin, size: self.effectiveVisibleSize)
-            let topVisibleDetectionBounds = effectiveVisibleBounds.offsetBy(dx: 0.0, dy: pagerEnvironment.containerInsets.top)
+            // During a pinch zoom a pass also places what it shows while scaled down; the active pack follows the viewport.
+            let effectiveVisibleBounds = pass.zoomBoundRect.map { visibleRect.union($0) } ?? visibleRect
+            let topVisibleDetectionBounds = visibleRect.offsetBy(dx: 0.0, dy: pagerEnvironment.containerInsets.top)
             
             let contentAnimation = transition.userData(ContentAnimation.self)
             var transitionHintInstalledGroupId: AnyHashable?
@@ -3506,7 +3591,7 @@ public final class EmojiPagerContentComponent: Component {
                     validGroupHeaderIds.insert(itemGroup.groupId)
                     let groupHeaderView: GroupHeaderLayer
                     var groupHeaderTransition = transition
-                    if let current = self.visibleGroupHeaders[itemGroup.groupId] {
+                    if let current = pass.visibleGroupHeaders[itemGroup.groupId] {
                         groupHeaderView = current
                     } else {
                         groupHeaderTransition = .immediate
@@ -3529,9 +3614,9 @@ public final class EmojiPagerContentComponent: Component {
                                 component.inputInteractionHolder.inputInteraction?.performItemAction(groupId, item, view, rect, layer, false)
                             }
                         )
-                        self.visibleGroupHeaders[itemGroup.groupId] = groupHeaderView
-                        self.scrollView.addSubview(groupHeaderView)
-                        self.mirrorContentScrollView.layer.addSublayer(groupHeaderView.tintContentLayer)
+                        pass.visibleGroupHeaders[itemGroup.groupId] = groupHeaderView
+                        pass.containerView.addSubview(groupHeaderView)
+                        pass.tintContainerLayer.addSublayer(groupHeaderView.tintContentLayer)
                     }
                     
                     var actionButtonTitle: String?
@@ -3589,14 +3674,14 @@ public final class EmojiPagerContentComponent: Component {
                     validGroupBorderIds.insert(itemGroup.groupId)
                     let groupBorderLayer: GroupBorderLayer
                     var groupBorderTransition = transition
-                    if let current = self.visibleGroupBorders[itemGroup.groupId] {
+                    if let current = pass.visibleGroupBorders[itemGroup.groupId] {
                         groupBorderLayer = current
                     } else {
                         groupBorderTransition = .immediate
                         groupBorderLayer = GroupBorderLayer()
-                        self.visibleGroupBorders[itemGroup.groupId] = groupBorderLayer
-                        self.scrollView.layer.insertSublayer(groupBorderLayer, at: 0)
-                        self.mirrorContentScrollView.layer.addSublayer(groupBorderLayer.tintContainerLayer)
+                        pass.visibleGroupBorders[itemGroup.groupId] = groupBorderLayer
+                        pass.containerLayer.insertSublayer(groupBorderLayer, at: 0)
+                        pass.tintContainerLayer.addSublayer(groupBorderLayer.tintContainerLayer)
                         
                         let borderColor: UIColor
                         if keyboardChildEnvironment.theme.overallDarkAppearance {
@@ -3663,13 +3748,13 @@ public final class EmojiPagerContentComponent: Component {
                         let groupPremiumButton: ComponentView<Empty>
                         var groupPremiumButtonTransition = transition
                         var animateButtonIn = false
-                        if let current = self.visibleGroupPremiumButtons[itemGroup.groupId] {
+                        if let current = pass.visibleGroupPremiumButtons[itemGroup.groupId] {
                             groupPremiumButton = current
                         } else {
                             groupPremiumButtonTransition = .immediate
                             animateButtonIn = !transition.animation.isImmediate
                             groupPremiumButton = ComponentView<Empty>()
-                            self.visibleGroupPremiumButtons[itemGroup.groupId] = groupPremiumButton
+                            pass.visibleGroupPremiumButtons[itemGroup.groupId] = groupPremiumButton
                         }
                         
                         let groupId = itemGroup.groupId
@@ -3749,7 +3834,7 @@ public final class EmojiPagerContentComponent: Component {
                         let groupPremiumButtonFrame = CGRect(origin: CGPoint(x: itemLayout.itemInsets.left, y: itemGroupLayout.frame.maxY - groupPremiumButtonSize.height + 1.0), size: groupPremiumButtonSize)
                         if let view = groupPremiumButton.view {
                             if view.superview == nil {
-                                self.scrollView.addSubview(view)
+                                pass.containerView.addSubview(view)
                             }
                             
                             if animateButtonIn, !transition.animation.isImmediate {
@@ -3775,7 +3860,7 @@ public final class EmojiPagerContentComponent: Component {
                     var animateButtonIn = false
                     var groupExpandActionButtonTransition = transition
                     let groupExpandActionButton: GroupExpandActionButton
-                    if let current = self.visibleGroupExpandActionButtons[itemGroup.groupId] {
+                    if let current = pass.visibleGroupExpandActionButtons[itemGroup.groupId] {
                         groupExpandActionButton = current
                     } else {
                         groupExpandActionButtonTransition = .immediate
@@ -3786,9 +3871,9 @@ public final class EmojiPagerContentComponent: Component {
                             }
                             strongSelf.expandGroup(groupId: groupId)
                         })
-                        self.visibleGroupExpandActionButtons[itemGroup.groupId] = groupExpandActionButton
-                        self.scrollView.addSubview(groupExpandActionButton)
-                        self.mirrorContentScrollView.layer.addSublayer(groupExpandActionButton.tintContainerLayer)
+                        pass.visibleGroupExpandActionButtons[itemGroup.groupId] = groupExpandActionButton
+                        pass.containerView.addSubview(groupExpandActionButton)
+                        pass.tintContainerLayer.addSublayer(groupExpandActionButton.tintContainerLayer)
                     }
                     
                     if animateButtonIn, !transition.animation.isImmediate {
@@ -3824,33 +3909,44 @@ public final class EmojiPagerContentComponent: Component {
                         
                         let itemNativeFitSize = itemDimensions.aspectFitted(CGSize(width: itemGroupLayout.nativeItemSize, height: itemGroupLayout.nativeItemSize))
                         let itemVisibleFitSize = itemDimensions.aspectFitted(CGSize(width: itemGroupLayout.visibleItemSize, height: itemGroupLayout.visibleItemSize))
-                        let itemPlaybackSize = itemDimensions.aspectFitted(CGSize(width: itemGroupLayout.playbackItemSize, height: itemGroupLayout.playbackItemSize))
+                        let playbackItemSize = pass.itemPixelSize ?? itemGroupLayout.playbackItemSize
+                        let itemPlaybackSize = itemDimensions.aspectFitted(CGSize(width: playbackItemSize, height: playbackItemSize))
                         
                         var animateItemIn = false
                         var isNewItemLayer = false
                         var updateItemLayerPlaceholder = false
                         var itemTransition = transition
-                        let itemLayer: EmojiKeyboardItemLayer
-                        if let current = self.visibleItemLayers[itemId] {
-                            itemLayer = current
+                        var itemLayer: EmojiKeyboardItemLayer
+                        let pointSize: CGSize
+                        if case .staticEmoji = item.content {
+                            pointSize = itemVisibleFitSize
                         } else {
-                            isNewItemLayer = true
-                            updateItemLayerPlaceholder = true
-                            itemTransition = .immediate
-                            animateItemIn = !transition.animation.isImmediate
-                            
-                            let pointSize: CGSize
-                            if case .staticEmoji = item.content {
-                                pointSize = itemVisibleFitSize
-                            } else {
-                                pointSize = itemPlaybackSize
+                            pointSize = itemPlaybackSize
+                        }
+                        let placeholderColor = keyboardChildEnvironment.theme.chat.inputPanel.primaryTextColor.withMultipliedAlpha(0.1)
+                        // Declared weak references rather than a capture list inside this local closure (the Swift 6.4
+                        // capture-list issue, root CLAUDE.md).
+                        weak let weakSelf = self
+                        weak let weakPass = pass
+                        // During a pinch zoom a new layer whose item already plays at this size in the other pass (the
+                        // passes share the gesture's pixel size) joins that animation instead of loading a first frame.
+                        var hasLiveTwin = false
+                        if case .animation = item.content, self.zoomController?.isZooming == true || self.adoptOutgoingPass != nil {
+                            let otherPass: EmojiPagerGridPass? = pass === self.restingPass ? self.zoomPass : self.restingPass
+                            for candidate in [otherPass, self.adoptOutgoingPass] {
+                                if let twin = candidate?.visibleItemLayers[itemId], twin.pointSize == pointSize, twin.contents != nil {
+                                    hasLiveTwin = true
+                                    break
+                                }
                             }
-                            
-                            let placeholderColor = keyboardChildEnvironment.theme.chat.inputPanel.primaryTextColor.withMultipliedAlpha(0.1)
-                            itemLayer = EmojiKeyboardItemLayer(
+                        }
+                        let attachToLiveAnimation = hasLiveTwin
+                        let makeItemLayer: (Bool) -> EmojiKeyboardItemLayer = { attemptSynchronousLoad in
+                            let layerReference = ItemLayerReference()
+                            let createdLayer = EmojiKeyboardItemLayer(
                                 item: item,
                                 context: component.context,
-                                attemptSynchronousLoad: attemptSynchronousLoads,
+                                attemptSynchronousLoad: attemptSynchronousLoad,
                                 content: item.content,
                                 cache: component.animationCache,
                                 renderer: component.animationRenderer,
@@ -3858,14 +3954,21 @@ public final class EmojiPagerContentComponent: Component {
                                 blurredBadgeColor: keyboardChildEnvironment.theme.chat.inputPanel.panelBackgroundColor.withMultipliedAlpha(0.5),
                                 accentIconColor: keyboardChildEnvironment.theme.list.itemAccentColor,
                                 pointSize: pointSize,
-                                onUpdateDisplayPlaceholder: { [weak self] displayPlaceholder, duration in
-                                    guard let strongSelf = self else {
+                                contentScale: itemGroupLayout.contentScale,
+                                attachToLiveAnimation: attachToLiveAnimation,
+                                onUpdateDisplayPlaceholder: { displayPlaceholder, duration in
+                                    guard let strongSelf = weakSelf, let pass = weakPass else {
+                                        return
+                                    }
+                                    // Only the layer on screen for this key drives its placeholder, not one made to
+                                    // replace it at another size (`replaceItemLayer`).
+                                    if let current = pass.visibleItemLayers[itemId], current !== layerReference.layer {
                                         return
                                     }
                                     if displayPlaceholder, let animationData = item.animationData {
-                                        if let itemLayer = strongSelf.visibleItemLayers[itemId] {
+                                        if let itemLayer = pass.visibleItemLayers[itemId] {
                                             let placeholderView: ItemPlaceholderView
-                                            if let current = strongSelf.visibleItemPlaceholderViews[itemId] {
+                                            if let current = pass.visibleItemPlaceholderViews[itemId] {
                                                 placeholderView = current
                                             } else {
                                                 var placeholderContent: ItemPlaceholderView.Content?
@@ -3880,8 +3983,8 @@ public final class EmojiPagerContentComponent: Component {
                                                     color: placeholderColor,
                                                     size: itemNativeFitSize
                                                 )
-                                                strongSelf.visibleItemPlaceholderViews[itemId] = placeholderView
-                                                strongSelf.placeholdersContainerView.addSubview(placeholderView)
+                                                pass.visibleItemPlaceholderViews[itemId] = placeholderView
+                                                pass.placeholdersContainerView.addSubview(placeholderView)
                                             }
                                             placeholderView.frame = itemLayer.frame
                                             placeholderView.update(size: placeholderView.bounds.size)
@@ -3889,13 +3992,13 @@ public final class EmojiPagerContentComponent: Component {
                                             strongSelf.updateShimmerIfNeeded()
                                         }
                                     } else {
-                                        if let placeholderView = strongSelf.visibleItemPlaceholderViews[itemId] {
-                                            strongSelf.visibleItemPlaceholderViews.removeValue(forKey: itemId)
+                                        if let placeholderView = pass.visibleItemPlaceholderViews[itemId] {
+                                            pass.visibleItemPlaceholderViews.removeValue(forKey: itemId)
                                             
                                             if duration > 0.0 {
                                                 placeholderView.layer.opacity = 0.0
-                                                placeholderView.layer.animateAlpha(from: 1.0, to: 0.0, duration: duration, completion: { [weak self, weak placeholderView] _ in
-                                                    guard let strongSelf = self else {
+                                                placeholderView.layer.animateAlpha(from: 1.0, to: 0.0, duration: duration, completion: { [weak placeholderView] _ in
+                                                    guard let strongSelf = weakSelf else {
                                                         return
                                                     }
                                                     placeholderView?.removeFromSuperview()
@@ -3909,14 +4012,31 @@ public final class EmojiPagerContentComponent: Component {
                                     }
                                 }
                             )
-                            
-                            self.visibleItemLayers[itemId] = itemLayer
-                            if let underlyingContentLayer = itemLayer.underlyingContentLayer {
-                                self.scrollView.layer.addSublayer(underlyingContentLayer)
+                            layerReference.layer = createdLayer
+                            return createdLayer
+                        }
+                        if let current = pass.visibleItemLayers[itemId] {
+                            itemLayer = current
+                            if pass.itemPixelSize == nil, self.zoomController != nil, !self.isZoomInteractionSuspended, current.pointSize != pointSize || current.contentScale != itemGroupLayout.contentScale, let replacement = self.replaceItemLayer(key: itemId, in: pass, pointSize: pointSize, contentScale: itemGroupLayout.contentScale, make: makeItemLayer) {
+                                itemLayer = replacement
                             }
-                            self.scrollView.layer.addSublayer(itemLayer)
+                        } else {
+                            isNewItemLayer = true
+                            updateItemLayerPlaceholder = true
+                            itemTransition = .immediate
+                            animateItemIn = !transition.animation.isImmediate
+                            
+                            itemLayer = makeItemLayer(attemptSynchronousLoads)
+                            
+                            pass.visibleItemLayers[itemId] = itemLayer
+                            if let underlyingContentLayer = itemLayer.underlyingContentLayer {
+                                pass.containerLayer.addSublayer(underlyingContentLayer)
+                            }
+                            pass.containerLayer.addSublayer(itemLayer)
+                            // A zoom lays passes out with actions disabled: the layer is told it is on screen.
+                            itemLayer.setIsInHierarchy(true)
                             if let tintContentLayer = itemLayer.tintContentLayer {
-                                self.mirrorContentScrollView.layer.addSublayer(tintContentLayer)
+                                pass.tintContainerLayer.addSublayer(tintContentLayer)
                             }
                         }
                         
@@ -3988,7 +4108,7 @@ public final class EmojiPagerContentComponent: Component {
                             itemLayer.layerTintColor = nil
                         }
                         
-                        if let placeholderView = self.visibleItemPlaceholderViews[itemId] {
+                        if let placeholderView = pass.visibleItemPlaceholderViews[itemId] {
                             if placeholderView.layer.position != itemPosition || placeholderView.layer.bounds != itemBounds {
                                 itemTransition.setFrame(view: placeholderView, frame: itemFrame)
                                 placeholderView.update(size: itemFrame.size)
@@ -4017,7 +4137,7 @@ public final class EmojiPagerContentComponent: Component {
                         if isSelected {
                             let itemSelectionLayer: ItemSelectionLayer
                             var isNewSelection = false
-                            if let current = self.visibleItemSelectionLayers[itemId] {
+                            if let current = pass.visibleItemSelectionLayers[itemId] {
                                 itemSelectionLayer = current
                             } else {
                                 isNewSelection = true
@@ -4025,9 +4145,9 @@ public final class EmojiPagerContentComponent: Component {
                                 itemSelectionLayer = ItemSelectionLayer()
                                 itemSelectionLayer.cornerRadius = cornerRadius
                                 itemSelectionLayer.tintContainerLayer.cornerRadius = cornerRadius
-                                self.scrollView.layer.insertSublayer(itemSelectionLayer, below: itemLayer)
-                                self.mirrorContentScrollView.layer.addSublayer(itemSelectionLayer.tintContainerLayer)
-                                self.visibleItemSelectionLayers[itemId] = itemSelectionLayer
+                                pass.containerLayer.insertSublayer(itemSelectionLayer, below: itemLayer)
+                                pass.tintContainerLayer.addSublayer(itemSelectionLayer.tintContainerLayer)
+                                pass.visibleItemSelectionLayers[itemId] = itemSelectionLayer
                             }
                             
                             if case let .custom(color) = item.tintMode {
@@ -4055,9 +4175,9 @@ public final class EmojiPagerContentComponent: Component {
                                 } else if let itemFile = item.itemFile {
                                     order = selectedItemOrder[itemFile.fileId]
                                 }
-                                itemSelectionLayer.updateOrderBadge(order: order, color: component.customTintColor ?? keyboardChildEnvironment.theme.list.itemAccentColor, itemFrame: baseItemFrame, container: self.scrollView.layer, animated: !isNewItemLayer && !isNewSelection)
+                                itemSelectionLayer.updateOrderBadge(order: order, color: component.customTintColor ?? keyboardChildEnvironment.theme.list.itemAccentColor, itemFrame: baseItemFrame, container: pass.containerLayer, animated: !isNewItemLayer && !isNewSelection)
                             } else {
-                                itemSelectionLayer.updateOrderBadge(order: nil, color: .clear, itemFrame: baseItemFrame, container: self.scrollView.layer, animated: !isNewItemLayer)
+                                itemSelectionLayer.updateOrderBadge(order: nil, color: .clear, itemFrame: baseItemFrame, container: pass.containerLayer, animated: !isNewItemLayer)
                             }
                             if isNewSelection && !isNewItemLayer {
                                 itemSelectionLayer.animateIn()
@@ -4079,7 +4199,7 @@ public final class EmojiPagerContentComponent: Component {
                             }
                         }
                         
-                        if animateItemIn, !transition.animation.isImmediate, let contentAnimation = contentAnimation, case .groupExpanded(id: itemGroup.groupId) = contentAnimation.type, let placeholderView = self.visibleItemPlaceholderViews[itemId] {
+                        if animateItemIn, !transition.animation.isImmediate, let contentAnimation = contentAnimation, case .groupExpanded(id: itemGroup.groupId) = contentAnimation.type, let placeholderView = pass.visibleItemPlaceholderViews[itemId] {
                             placeholderView.layer.animateSpring(from: 0.1 as NSNumber, to: 1.0 as NSNumber, keyPath: "transform.scale", duration: 0.4)
                             placeholderView.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.1)
                         }
@@ -4126,7 +4246,7 @@ public final class EmojiPagerContentComponent: Component {
                         validFillPlaceholdersIndices.insert(placeholderIndex)
                         
                         let placeholderView: ItemPlaceholderView
-                        if let current = self.visibleFillPlaceholdersViews[placeholderIndex] {
+                        if let current = pass.visibleFillPlaceholdersViews[placeholderIndex] {
                             placeholderView = current
                         } else {
                             placeholderView = ItemPlaceholderView(
@@ -4137,8 +4257,8 @@ public final class EmojiPagerContentComponent: Component {
                                 color: placeholderColor,
                                 size: itemFrame.size
                             )
-                            self.visibleFillPlaceholdersViews[placeholderIndex] = placeholderView
-                            self.placeholdersContainerView.addSubview(placeholderView)
+                            pass.visibleFillPlaceholdersViews[placeholderIndex] = placeholderView
+                            pass.placeholdersContainerView.addSubview(placeholderView)
                         }
                         
                         placeholderView.frame = itemFrame
@@ -4153,16 +4273,16 @@ public final class EmojiPagerContentComponent: Component {
 
             var removedPlaceholerViews = false
             var removedIds: [EmojiKeyboardItemLayer.Key] = []
-            for (id, itemLayer) in self.visibleItemLayers {
+            for (id, itemLayer) in pass.visibleItemLayers {
                 if !validIds.contains(id) {
                     removedIds.append(id)
                     
-                    let itemSelectionLayer = self.visibleItemSelectionLayers[id]
+                    let itemSelectionLayer = pass.visibleItemSelectionLayers[id]
                     
                     if !transition.animation.isImmediate {
                         if let hintDisappearingGroupFrame = hintDisappearingGroupFrame, hintDisappearingGroupFrame.groupId == id.groupId {
                             if let previousAbsolutePosition = previousAbsoluteItemPositions?[.item(id: id)] {
-                                itemLayer.position = self.convert(previousAbsolutePosition, to: self.scrollView)
+                                itemLayer.position = self.convert(previousAbsolutePosition, to: pass.containerView)
                                 transition.setPosition(layer: itemLayer, position: CGPoint(x: hintDisappearingGroupFrame.frame.midX, y: hintDisappearingGroupFrame.frame.minY + 20.0))
                             }
                             
@@ -4226,6 +4346,7 @@ public final class EmojiPagerContentComponent: Component {
                             }
                         }
                     } else {
+                        itemLayer.setIsInHierarchy(false)
                         itemLayer.underlyingContentLayer?.removeFromSuperlayer()
                         itemLayer.tintContentLayer?.removeFromSuperlayer()
                         itemLayer.removeFromSuperlayer()
@@ -4238,16 +4359,17 @@ public final class EmojiPagerContentComponent: Component {
                 }
             }
             for id in removedIds {
-                self.visibleItemLayers.removeValue(forKey: id)
-                self.visibleItemSelectionLayers.removeValue(forKey: id)
+                pass.visibleItemLayers.removeValue(forKey: id)
+                pass.pendingItemLayers.removeValue(forKey: id)
+                pass.visibleItemSelectionLayers.removeValue(forKey: id)
                 
-                if let view = self.visibleItemPlaceholderViews.removeValue(forKey: id) {
+                if let view = pass.visibleItemPlaceholderViews.removeValue(forKey: id) {
                     view.removeFromSuperview()
                     removedPlaceholerViews = true
                 }
             }
             var removedItemSelectionLayerIds: [EmojiKeyboardItemLayer.Key] = []
-            for (id, itemSelectionLayer) in self.visibleItemSelectionLayers {
+            for (id, itemSelectionLayer) in pass.visibleItemSelectionLayers {
                 var fileId: EngineMedia.Id?
                 switch id.itemId {
                 case let .animation(id):
@@ -4265,7 +4387,7 @@ public final class EmojiPagerContentComponent: Component {
                 } else if let fileId = fileId, component.selectedItems.contains(fileId) {
                 } else if case let .staticEmoji(emoji) = id.itemId, component.selectedItems.contains(emoji) {
                 } else {
-                    if self.visibleItemLayers[id] != nil {
+                    if pass.visibleItemLayers[id] != nil {
                         itemSelectionLayer.animateOutAndRemove()
                     } else {
                         itemSelectionLayer.removeFromSuperlayer()
@@ -4275,11 +4397,11 @@ public final class EmojiPagerContentComponent: Component {
                 }
             }
             for id in removedItemSelectionLayerIds {
-                self.visibleItemSelectionLayers.removeValue(forKey: id)
+                pass.visibleItemSelectionLayers.removeValue(forKey: id)
             }
             
             var removedFillPlaceholderIndices: [Int] = []
-            for (index, placeholderView) in self.visibleFillPlaceholdersViews {
+            for (index, placeholderView) in pass.visibleFillPlaceholdersViews {
                 if !validFillPlaceholdersIndices.contains(index) {
                     if !transition.animation.isImmediate {
                         placeholderView.alpha = 0.0
@@ -4295,18 +4417,18 @@ public final class EmojiPagerContentComponent: Component {
                 }
             }
             for index in removedFillPlaceholderIndices {
-                self.visibleFillPlaceholdersViews.removeValue(forKey: index)
+                pass.visibleFillPlaceholdersViews.removeValue(forKey: index)
             }
             
             var removedGroupHeaderIds: [AnyHashable] = []
-            for (id, groupHeaderLayer) in self.visibleGroupHeaders {
+            for (id, groupHeaderLayer) in pass.visibleGroupHeaders {
                 if !validGroupHeaderIds.contains(id) {
                     removedGroupHeaderIds.append(id)
                     
                     if !transition.animation.isImmediate {
                         var isAnimatingDisappearance = false
                         if let hintDisappearingGroupFrame = hintDisappearingGroupFrame, hintDisappearingGroupFrame.groupId == id, let previousAbsolutePosition = previousAbsoluteItemPositions?[VisualItemKey.header(groupId: id)] {
-                            groupHeaderLayer.center = self.convert(previousAbsolutePosition, to: self.scrollView)
+                            groupHeaderLayer.center = self.convert(previousAbsolutePosition, to: pass.containerView)
                             transition.setPosition(layer: groupHeaderLayer.layer, position: CGPoint(x: hintDisappearingGroupFrame.frame.midX, y: hintDisappearingGroupFrame.frame.minY + 20.0))
                             isAnimatingDisappearance = true
                         }
@@ -4333,11 +4455,11 @@ public final class EmojiPagerContentComponent: Component {
                 }
             }
             for id in removedGroupHeaderIds {
-                self.visibleGroupHeaders.removeValue(forKey: id)
+                pass.visibleGroupHeaders.removeValue(forKey: id)
             }
             
             var removedGroupBorderIds: [AnyHashable] = []
-            for (id, groupBorderLayer) in self.visibleGroupBorders {
+            for (id, groupBorderLayer) in pass.visibleGroupBorders {
                 if !validGroupBorderIds.contains(id) {
                     removedGroupBorderIds.append(id)
                     groupBorderLayer.removeFromSuperlayer()
@@ -4345,17 +4467,17 @@ public final class EmojiPagerContentComponent: Component {
                 }
             }
             for id in removedGroupBorderIds {
-                self.visibleGroupBorders.removeValue(forKey: id)
+                pass.visibleGroupBorders.removeValue(forKey: id)
             }
             
             var removedGroupPremiumButtonIds: [AnyHashable] = []
-            for (id, groupPremiumButton) in self.visibleGroupPremiumButtons {
+            for (id, groupPremiumButton) in pass.visibleGroupPremiumButtons {
                 if !validGroupPremiumButtonIds.contains(id), let buttonView = groupPremiumButton.view {
                     if !transition.animation.isImmediate {
                         var isAnimatingDisappearance = false
                         if let position = updatedItemPositions?[.groupActionButton(groupId: id)], position.y > buttonView.center.y {
                         } else if let hintDisappearingGroupFrame = hintDisappearingGroupFrame, hintDisappearingGroupFrame.groupId == id, let previousAbsolutePosition = previousAbsoluteItemPositions?[VisualItemKey.groupActionButton(groupId: id)] {
-                            buttonView.center = self.convert(previousAbsolutePosition, to: self.scrollView)
+                            buttonView.center = self.convert(previousAbsolutePosition, to: pass.containerView)
                             transition.setPosition(layer: buttonView.layer, position: CGPoint(x: hintDisappearingGroupFrame.frame.midX, y: hintDisappearingGroupFrame.frame.minY + 20.0))
                             isAnimatingDisappearance = true
                         }
@@ -4382,18 +4504,18 @@ public final class EmojiPagerContentComponent: Component {
                 }
             }
             for id in removedGroupPremiumButtonIds {
-                self.visibleGroupPremiumButtons.removeValue(forKey: id)
+                pass.visibleGroupPremiumButtons.removeValue(forKey: id)
             }
             
             var removedGroupExpandActionButtonIds: [AnyHashable] = []
-            for (id, button) in self.visibleGroupExpandActionButtons {
+            for (id, button) in pass.visibleGroupExpandActionButtons {
                 if !validGroupExpandActionButtons.contains(id) {
                     removedGroupExpandActionButtonIds.append(id)
                     
                     if !transition.animation.isImmediate {
                         var isAnimatingDisappearance = false
-                        if self.visibleGroupHeaders[id] == nil, let hintDisappearingGroupFrame = hintDisappearingGroupFrame, hintDisappearingGroupFrame.groupId == id, let previousAbsolutePosition = previousAbsoluteItemPositions?[.groupExpandButton(groupId: id)] {
-                            button.center = self.convert(previousAbsolutePosition, to: self.scrollView)
+                        if pass.visibleGroupHeaders[id] == nil, let hintDisappearingGroupFrame = hintDisappearingGroupFrame, hintDisappearingGroupFrame.groupId == id, let previousAbsolutePosition = previousAbsoluteItemPositions?[.groupExpandButton(groupId: id)] {
+                            button.center = self.convert(previousAbsolutePosition, to: pass.containerView)
                             button.tintContainerLayer.position = button.center
                             transition.setPosition(layer: button.layer, position: CGPoint(x: hintDisappearingGroupFrame.frame.midX, y: hintDisappearingGroupFrame.frame.minY + 20.0))
                             isAnimatingDisappearance = true
@@ -4423,11 +4545,15 @@ public final class EmojiPagerContentComponent: Component {
                 }
             }
             for id in removedGroupExpandActionButtonIds {
-                self.visibleGroupExpandActionButtons.removeValue(forKey: id)
+                pass.visibleGroupExpandActionButtons.removeValue(forKey: id)
             }
             
             if removedPlaceholerViews {
                 self.updateShimmerIfNeeded()
+            }
+            
+            guard drivesSharedState else {
+                return
             }
             
             if itemLayout.curveNearBounds {
@@ -4467,9 +4593,215 @@ public final class EmojiPagerContentComponent: Component {
             }
         }
         
+        override public func willMove(toWindow newWindow: UIWindow?) {
+            super.willMove(toWindow: newWindow)
+            if newWindow == nil {
+                self.zoomController?.finish()
+            }
+        }
+        
+        /// The item the context gesture scaled down returns to its size (the press ended without a menu).
+        private func resetContextFocusItem() {
+            guard let contextFocusItemKey = self.contextFocusItemKey else {
+                return
+            }
+            self.contextFocusItemKey = nil
+            if let itemLayer = self.restingPass.visibleItemLayers[contextFocusItemKey] {
+                let transition: ContainedViewLayoutTransition = .animated(duration: 0.2, curve: .spring)
+                transition.updateTransformScale(layer: itemLayer, scale: 1.0)
+            }
+        }
+        
+        /// Tap, long press, context and peek gestures as the component asks, all off while a pinch zoom holds the grid.
+        private func updateGestureEnablement() {
+            guard let component = self.component else {
+                return
+            }
+            let isSuspended = self.isZoomInteractionSuspended
+            let peekBehavior = component.inputInteractionHolder.inputInteraction?.peekBehavior
+            peekBehavior?.setGestureRecognizerEnabled(view: self, isEnabled: !isSuspended, itemAtPoint: { [weak self] point in
+                guard let strongSelf = self else {
+                    return nil
+                }
+                if !strongSelf.scrollViewClippingView.bounds.contains(strongSelf.convert(point, to: strongSelf.scrollViewClippingView)) {
+                    return nil
+                }
+                guard let item = strongSelf.item(atPoint: point), let itemLayer = strongSelf.restingPass.visibleItemLayers[item.1], let file = item.0.itemFile else {
+                    return nil
+                }
+                if itemLayer.displayPlaceholder {
+                    return nil
+                }
+                return (item.1.groupId, itemLayer, file._parse())
+            })
+            if let longTapRecognizer = self.longTapRecognizer {
+                longTapRecognizer.isEnabled = !isSuspended && component.enableLongPress
+            }
+            if let tapRecognizer = self.tapRecognizer {
+                tapRecognizer.isEnabled = !isSuspended && (component.enableLongPress || peekBehavior != nil)
+            }
+            if let contextGesture = self.contextGesture {
+                contextGesture.isEnabled = !isSuspended && !component.enableLongPress && peekBehavior == nil
+            }
+        }
+        
+        /// Whether an update changes what a running pinch zoom laid out: content, size, insets or focus.
+        private func zoomInvalidated(previous: EmojiPagerContentComponent?, component: EmojiPagerContentComponent, availableSize: CGSize, environment: Environment<EnvironmentType>, transition: ComponentTransition) -> Bool {
+            guard let previous else {
+                return true
+            }
+            if previous.contentItemGroups != component.contentItemGroups || previous.itemContentUniqueId != component.itemContentUniqueId || previous.itemLayoutType != component.itemLayoutType {
+                return true
+            }
+            if transition.userData(ContentAnimation.self) != nil {
+                return true
+            }
+            let containerInsets = environment[PagerComponentChildEnvironment.self].value.containerInsets
+            if let params = self.zoomLayoutParams, params.size != availableSize || params.insets != containerInsets {
+                return true
+            }
+            if !environment[EntityKeyboardChildEnvironment.self].value.isContentInFocus {
+                return true
+            }
+            return false
+        }
+        
+        private func updateZoomController(isEnabled: Bool, kind: MediaPanelZoomKind) {
+            if isEnabled {
+                if let zoomController = self.zoomController {
+                    if zoomController.kind == kind {
+                        return
+                    }
+                    zoomController.finish()
+                    self.removeGestureRecognizer(zoomController.recognizer)
+                    self.zoomController = nil
+                }
+                self.installZoomContainersIfNeeded()
+                let zoomController = EmojiPagerZoomController(host: self, kind: kind)
+                self.zoomController = zoomController
+                self.addGestureRecognizer(zoomController.recognizer)
+            } else if let zoomController = self.zoomController {
+                zoomController.finish()
+                self.removeGestureRecognizer(zoomController.recognizer)
+                self.zoomController = nil
+            }
+        }
+        
+        /// Gives the resting pass containers of its own inside the scroll view and the mirror view, once: a zoom
+        /// scales and fades them as a whole, and a landed pass's containers take their place (`adopt`). The scroll
+        /// view's other content (search header, custom content) stays outside them.
+        private func installZoomContainersIfNeeded() {
+            if self.hasZoomContainers {
+                return
+            }
+            self.hasZoomContainers = true
+            let previous = self.restingPass
+            previous.removeAll()
+            let pass = self.makeZoomContainerPass()
+            pass.itemLayout = previous.itemLayout
+            self.scrollView.insertSubview(pass.containerView, at: 0)
+            self.mirrorContentScrollView.layer.insertSublayer(pass.tintContainerLayer, at: 0)
+            self.placeholdersContainerView.removeFromSuperview()
+            self.restingPass = pass
+        }
+        
+        private func makeZoomContainerPass() -> EmojiPagerGridPass {
+            let containerView = SparseContainerView()
+            let placeholdersContainerView = UIView()
+            containerView.addSubview(placeholdersContainerView)
+            let tintContainerLayer = SimpleLayer()
+            return EmojiPagerGridPass(containerLayer: containerView.layer, containerView: containerView, tintContainerLayer: tintContainerLayer, placeholdersContainerView: placeholdersContainerView)
+        }
+        
+        /// An item layer keeps the pixel size and `contentScale` it was made with. When a zoom lands on a level whose
+        /// own differ (the passes of a zoom share the resting level's size), the layer is replaced by one made for
+        /// the level, but only once that one has its first frame: until then the old one stays on screen. Returns the
+        /// replacement when it had its first frame at once (from the cache); it is then in place.
+        private func replaceItemLayer(key: EmojiKeyboardItemLayer.Key, in pass: EmojiPagerGridPass, pointSize: CGSize, contentScale: CGFloat, make: (Bool) -> EmojiKeyboardItemLayer) -> EmojiKeyboardItemLayer? {
+            if let pending = pass.pendingItemLayers[key], pending.pointSize == pointSize, pending.contentScale == contentScale {
+                return nil
+            }
+            // Not a synchronous load: the replaced layer stays on screen until this one has its first frame, so a
+            // landing (or a scroll) never decodes every visible cell at once.
+            let replacement = make(false)
+            if replacement.contents != nil {
+                pass.pendingItemLayers.removeValue(forKey: key)
+                self.swapItemLayer(key: key, in: pass, to: replacement)
+                return replacement
+            }
+            pass.pendingItemLayers[key] = replacement
+            replacement.onContentsUpdate = { [weak self, weak pass, weak replacement] in
+                guard let self, let pass, let replacement, replacement.contents != nil else {
+                    return
+                }
+                replacement.onContentsUpdate = {}
+                self.readyItemLayerReplacements.append((pass, key, replacement))
+                if self.readyItemLayerReplacements.count == 1 {
+                    DispatchQueue.main.async { [weak self] in
+                        self?.flushReadyItemLayerReplacements()
+                    }
+                }
+            }
+            return nil
+        }
+        
+        private func flushReadyItemLayerReplacements() {
+            let ready = self.readyItemLayerReplacements
+            self.readyItemLayerReplacements.removeAll()
+            var didSwap = false
+            for (pass, key, replacement) in ready {
+                guard pass === self.restingPass, pass.itemPixelSize == nil, !self.isZoomInteractionSuspended, pass.pendingItemLayers[key] === replacement, pass.visibleItemLayers[key] != nil else {
+                    continue
+                }
+                pass.pendingItemLayers.removeValue(forKey: key)
+                // Its placeholder fade-in: the old layer was showing content, the new one replaces it as is.
+                replacement.removeAllAnimations()
+                self.swapItemLayer(key: key, in: pass, to: replacement)
+                didSwap = true
+            }
+            if didSwap {
+                self.updateVisibleItems(pass: self.restingPass, visibleRect: self.effectiveVisibleBounds, drivesSharedState: true, transition: .immediate, attemptSynchronousLoads: false, previousItemPositions: nil, updatedItemPositions: nil)
+            }
+        }
+        
+        /// Puts `replacement` where the layer of `key` is (same frame, transform, z-order, playback) and removes that one.
+        private func swapItemLayer(key: EmojiKeyboardItemLayer.Key, in pass: EmojiPagerGridPass, to replacement: EmojiKeyboardItemLayer) {
+            guard let previous = pass.visibleItemLayers[key] else {
+                return
+            }
+            replacement.bounds = previous.bounds
+            replacement.position = previous.position
+            replacement.transform = previous.transform
+            replacement.opacity = previous.opacity
+            replacement.layerTintColor = previous.layerTintColor
+            replacement.isVisibleForAnimations = previous.isVisibleForAnimations
+            if let underlyingContentLayer = replacement.underlyingContentLayer {
+                pass.containerLayer.insertSublayer(underlyingContentLayer, below: previous.underlyingContentLayer ?? previous)
+            }
+            pass.containerLayer.insertSublayer(replacement, above: previous)
+            replacement.setIsInHierarchy(true)
+            if let tintContentLayer = replacement.tintContentLayer {
+                if let previousTintContentLayer = previous.tintContentLayer {
+                    pass.tintContainerLayer.insertSublayer(tintContentLayer, above: previousTintContentLayer)
+                } else {
+                    pass.tintContainerLayer.addSublayer(tintContentLayer)
+                }
+            }
+            previous.setIsInHierarchy(false)
+            previous.underlyingContentLayer?.removeFromSuperlayer()
+            previous.tintContentLayer?.removeFromSuperlayer()
+            previous.removeFromSuperlayer()
+            pass.visibleItemLayers[key] = replacement
+            if let placeholderView = pass.visibleItemPlaceholderViews.removeValue(forKey: key) {
+                placeholderView.removeFromSuperview()
+                self.updateShimmerIfNeeded()
+            }
+        }
+        
         private func updateShimmerIfNeeded() {
             if let standaloneShimmerEffect = self.standaloneShimmerEffect, let shimmerHostView = self.shimmerHostView {
-                if self.placeholdersContainerView.subviews.isEmpty {
+                // The resting pass's placeholders, and during a pinch zoom the other pass's too.
+                if self.restingPass.placeholdersContainerView.subviews.isEmpty && (self.zoomPass?.placeholdersContainerView.subviews.isEmpty ?? true) {
                     standaloneShimmerEffect.layer = nil
                 } else {
                     standaloneShimmerEffect.layer = shimmerHostView.layer
@@ -4490,7 +4822,7 @@ public final class EmojiPagerContentComponent: Component {
             }
             
             let loadMoreBoundary: CGFloat
-            if component.contentItemGroups.first?.groupId == AnyHashable("search"), let itemLayout = self.itemLayout, itemLayout.itemGroupLayouts.count > 1 {
+            if component.contentItemGroups.first?.groupId == AnyHashable("search"), let itemLayout = self.restingPass.itemLayout, itemLayout.itemGroupLayouts.count > 1 {
                 loadMoreBoundary = itemLayout.itemGroupLayouts[1].frame.minY
             } else {
                 loadMoreBoundary = self.scrollView.contentSize.height
@@ -4652,6 +4984,12 @@ public final class EmojiPagerContentComponent: Component {
             
             let previousComponent = self.component
             
+            if let zoomController = self.zoomController, zoomController.isZooming, self.zoomInvalidated(previous: previousComponent, component: component, availableSize: availableSize, environment: environment, transition: transition) {
+                // Content, size or focus changed: the zoom lands first (MediaGrid's `endInteraction`), against the
+                // content its passes were laid out for, then the update applies.
+                zoomController.finish()
+            }
+            
             self.component = component
             self.state = state
             
@@ -4659,21 +4997,7 @@ public final class EmojiPagerContentComponent: Component {
                 self.isSearchActivated = true
             }
             
-            component.inputInteractionHolder.inputInteraction?.peekBehavior?.setGestureRecognizerEnabled(view: self, isEnabled: true, itemAtPoint: { [weak self] point in
-                guard let strongSelf = self else {
-                    return nil
-                }
-                if !strongSelf.scrollViewClippingView.bounds.contains(strongSelf.convert(point, to: strongSelf.scrollViewClippingView)) {
-                    return nil
-                }
-                guard let item = strongSelf.item(atPoint: point), let itemLayer = strongSelf.visibleItemLayers[item.1], let file = item.0.itemFile else {
-                    return nil
-                }
-                if itemLayer.displayPlaceholder {
-                    return nil
-                }
-                return (item.1.groupId, itemLayer, file._parse())
-            })
+            self.updateGestureEnablement()
             
             let keyboardChildEnvironment = environment[EntityKeyboardChildEnvironment.self].value
             let pagerEnvironment = environment[PagerComponentChildEnvironment.self].value
@@ -4693,16 +5017,6 @@ public final class EmojiPagerContentComponent: Component {
             
             self.updateIsWarpEnabled(isEnabled: component.warpContentsOnEdges)
             
-            if let longTapRecognizer = self.longTapRecognizer {
-                longTapRecognizer.isEnabled = component.enableLongPress
-            }
-            if let tapRecognizer = self.tapRecognizer {
-                tapRecognizer.isEnabled = component.enableLongPress || component.inputInteractionHolder.inputInteraction?.peekBehavior != nil
-            }
-            if let contextGesture = self.contextGesture {
-                contextGesture.isEnabled = !component.enableLongPress && component.inputInteractionHolder.inputInteraction?.peekBehavior == nil
-            }
-            
             if let shimmerHostView = self.shimmerHostView {
                 transition.setFrame(view: shimmerHostView, frame: CGRect(origin: CGPoint(), size: availableSize))
             }
@@ -4720,6 +5034,10 @@ public final class EmojiPagerContentComponent: Component {
             
             let contentAnimation = transition.userData(ContentAnimation.self)
             let useOpaqueTheme = component.inputInteractionHolder.inputInteraction?.useOpaqueTheme ?? false
+            if contentAnimation != nil && !transition.animation.isImmediate {
+                // A pack expanding or arriving: no pinch begins until it has settled.
+                self.contentAnimationEndTime = CACurrentMediaTime() + 0.5
+            }
             
             var transitionHintInstalledGroupId: AnyHashable?
             var transitionHintExpandedGroupId: AnyHashable?
@@ -4746,7 +5064,7 @@ public final class EmojiPagerContentComponent: Component {
             var previousAbsoluteItemPositions: [VisualItemKey: CGPoint] = [:]
             
             var anchorItems: [EmojiKeyboardItemLayer.Key: CGRect] = [:]
-            if let previousComponent = previousComponent, let previousItemLayout = self.itemLayout, previousComponent.contentItemGroups != component.contentItemGroups, self.hasSameContentId(previousComponent.itemContentUniqueId, component.itemContentUniqueId) {
+            if let previousComponent = previousComponent, let previousItemLayout = self.restingPass.itemLayout, previousComponent.contentItemGroups != component.contentItemGroups, self.hasSameContentId(previousComponent.itemContentUniqueId, component.itemContentUniqueId) {
                 if !transition.animation.isImmediate {
                     var previousItemPositionsValue: [VisualItemKey: CGPoint] = [:]
                     for groupIndex in 0 ..< previousComponent.contentItemGroups.count {
@@ -4768,7 +5086,7 @@ public final class EmojiPagerContentComponent: Component {
                 
                 let effectiveVisibleBounds = CGRect(origin: self.scrollView.bounds.origin, size: self.effectiveVisibleSize)
                 let topVisibleDetectionBounds = effectiveVisibleBounds
-                for (key, itemLayer) in self.visibleItemLayers {
+                for (key, itemLayer) in self.restingPass.visibleItemLayers {
                     if !topVisibleDetectionBounds.intersects(itemLayer.frame) {
                         continue
                     }
@@ -4787,7 +5105,7 @@ public final class EmojiPagerContentComponent: Component {
                     }
                 }
                 
-                for (id, groupHeader) in self.visibleGroupHeaders {
+                for (id, groupHeader) in self.restingPass.visibleGroupHeaders {
                     if !topVisibleDetectionBounds.intersects(groupHeader.frame) {
                         continue
                     }
@@ -4804,7 +5122,7 @@ public final class EmojiPagerContentComponent: Component {
                     }
                 }
                 
-                for (id, button) in self.visibleGroupExpandActionButtons {
+                for (id, button) in self.restingPass.visibleGroupExpandActionButtons {
                     if !topVisibleDetectionBounds.intersects(button.frame) {
                         continue
                     }
@@ -4821,7 +5139,7 @@ public final class EmojiPagerContentComponent: Component {
                     }
                 }
                 
-                for (id, button) in self.visibleGroupPremiumButtons {
+                for (id, button) in self.restingPass.visibleGroupPremiumButtons {
                     guard let buttonView = button.view else {
                         continue
                     }
@@ -4847,7 +5165,7 @@ public final class EmojiPagerContentComponent: Component {
             }
             
             var itemTransition = transition
-            if let previousItemLayout = self.itemLayout {
+            if let previousItemLayout = self.restingPass.itemLayout {
                 if previousItemLayout.width != availableSize.width {
                     itemTransition = .immediate
                 } else if transition.userData(ContentAnimation.self) == nil {
@@ -4934,20 +5252,70 @@ public final class EmojiPagerContentComponent: Component {
                 ))
             }
             
+            let itemContainerInsets = UIEdgeInsets(top: pagerEnvironment.containerInsets.top + 9.0, left: pagerEnvironment.containerInsets.left, bottom: 9.0 + pagerEnvironment.containerInsets.bottom, right: pagerEnvironment.containerInsets.right)
+            let customLayout = component.inputInteractionHolder.inputInteraction?.customLayout
+            var zoomColumns: Int?
+            let allowsPinchZoom = component.inputInteractionHolder.inputInteraction?.allowsPinchZoom ?? false
+            let pinchZoomKillSwitch = component.context.sharedContext.immediateExperimentalUISettings.mediaPanelPinchZoomDisabled
+            let zoomKind: MediaPanelZoomKind
+            switch component.itemLayoutType {
+            case .compact:
+                zoomKind = .emoji
+            case .detailed:
+                zoomKind = .stickers
+            }
+            var isZoomGestureEnabled = false
+            if customLayout == nil && MediaPanelZoomLevels.isEnabled(allowsPinchZoom: allowsPinchZoom, killSwitch: pinchZoomKillSwitch) {
+                let stockColumns = EntityKeyboardGridMetrics.stockColumns(layoutType: component.itemLayoutType, width: availableSize.width, containerInsets: itemContainerInsets)
+                zoomColumns = max(1, MediaPanelZoomLevels.restingColumns(kind: zoomKind, stockColumns: stockColumns, allowsPinchZoom: allowsPinchZoom, killSwitch: pinchZoomKillSwitch))
+                // The warped grid of the reaction and status pickers never zooms (and the kind keeps a zoom's
+                // containers out of the warp view's reparenting).
+                isZoomGestureEnabled = !component.warpContentsOnEdges
+                self.zoomLadderValue = MediaPanelZoomLevels.ladder(kind: zoomKind, stockColumns: stockColumns)
+            }
+            self.updateZoomController(isEnabled: isZoomGestureEnabled, kind: zoomKind)
+            if let zoomController = self.zoomController, zoomController.isZooming, let columns = self.restingPass.itemLayout?.itemsPerRow {
+                // An update that did not end the zoom keeps the level the zoom has the resting pass at.
+                zoomColumns = columns
+            }
+            
             let extractedExpr = ItemLayout(
                 layoutType: component.itemLayoutType,
                 width: availableSize.width,
-                containerInsets: UIEdgeInsets(top: pagerEnvironment.containerInsets.top + 9.0, left: pagerEnvironment.containerInsets.left, bottom: 9.0 + pagerEnvironment.containerInsets.bottom, right: pagerEnvironment.containerInsets.right),
+                containerInsets: itemContainerInsets,
                 itemGroups: itemGroups,
                 expandedGroupIds: self.expandedGroupIds,
                 curveNearBounds: component.warpContentsOnEdges,
                 displaySearch: component.displaySearchWithPlaceholder != nil,
                 isSearchActivated: self.isSearchActivated,
                 customContentHeight: customContentHeight,
-                customLayout: component.inputInteractionHolder.inputInteraction?.customLayout
+                customLayout: customLayout,
+                columns: zoomColumns
             )
             let itemLayout = extractedExpr
-            self.itemLayout = itemLayout
+            self.restingPass.itemLayout = itemLayout
+            if isZoomGestureEnabled {
+                let expandedGroupIds = self.expandedGroupIds
+                let isSearchActivated = self.isSearchActivated
+                self.zoomItemLayoutFactory = { columns in
+                    return ItemLayout(
+                        layoutType: component.itemLayoutType,
+                        width: availableSize.width,
+                        containerInsets: itemContainerInsets,
+                        itemGroups: itemGroups,
+                        expandedGroupIds: expandedGroupIds,
+                        curveNearBounds: component.warpContentsOnEdges,
+                        displaySearch: component.displaySearchWithPlaceholder != nil,
+                        isSearchActivated: isSearchActivated,
+                        customContentHeight: customContentHeight,
+                        customLayout: nil,
+                        columns: columns
+                    )
+                }
+                self.zoomLayoutParams = (availableSize, pagerEnvironment.containerInsets)
+            } else {
+                self.zoomItemLayoutFactory = nil
+            }
             
             self.ignoreScrolling = true
             
@@ -4997,7 +5365,7 @@ public final class EmojiPagerContentComponent: Component {
                     let effectiveVisibleSize = strongSelf.scrollView.bounds.size
                     if strongSelf.effectiveVisibleSize != effectiveVisibleSize {
                         strongSelf.effectiveVisibleSize = effectiveVisibleSize
-                        strongSelf.updateVisibleItems(transition: .immediate, attemptSynchronousLoads: false, previousItemPositions: nil, updatedItemPositions: nil)
+                        strongSelf.updateVisibleItems(pass: strongSelf.restingPass, visibleRect: strongSelf.effectiveVisibleBounds, drivesSharedState: true, transition: .immediate, attemptSynchronousLoads: false, previousItemPositions: nil, updatedItemPositions: nil)
                     }
                 })
             }
@@ -5272,7 +5640,7 @@ public final class EmojiPagerContentComponent: Component {
             let crossfadeMinScale: CGFloat = 0.4
             
             if animateContentCrossfade {
-                for (_, itemLayer) in self.visibleItemLayers {
+                for (_, itemLayer) in self.restingPass.visibleItemLayers {
                     if let snapshotLayer = itemLayer.snapshotContentTree() {
                         itemLayer.superlayer?.insertSublayer(snapshotLayer, above: itemLayer)
                         snapshotLayer.animateAlpha(from: CGFloat(snapshotLayer.opacity), to: 0.0, duration: 0.2, removeOnCompletion: false, completion: { [weak snapshotLayer] _ in
@@ -5281,7 +5649,7 @@ public final class EmojiPagerContentComponent: Component {
                         snapshotLayer.animateScale(from: 1.0, to: crossfadeMinScale, duration: 0.2, removeOnCompletion: false)
                     }
                 }
-                for (_, placeholderView) in self.visibleItemPlaceholderViews {
+                for (_, placeholderView) in self.restingPass.visibleItemPlaceholderViews {
                     if let snapshotLayer = placeholderView.layer.snapshotContentTree() {
                         placeholderView.layer.superlayer?.insertSublayer(snapshotLayer, above: placeholderView.layer)
                         snapshotLayer.animateAlpha(from: CGFloat(snapshotLayer.opacity), to: 0.0, duration: 0.2, removeOnCompletion: false, completion: { [weak snapshotLayer] _ in
@@ -5290,7 +5658,7 @@ public final class EmojiPagerContentComponent: Component {
                         snapshotLayer.animateScale(from: 1.0, to: crossfadeMinScale, duration: 0.2, removeOnCompletion: false)
                     }
                 }
-                for (_, placeholderView) in self.visibleFillPlaceholdersViews {
+                for (_, placeholderView) in self.restingPass.visibleFillPlaceholdersViews {
                     if let snapshotLayer = placeholderView.layer.snapshotContentTree() {
                         placeholderView.layer.superlayer?.insertSublayer(snapshotLayer, above: placeholderView.layer)
                         snapshotLayer.animateAlpha(from: CGFloat(snapshotLayer.opacity), to: 0.0, duration: 0.2, removeOnCompletion: false, completion: { [weak snapshotLayer] _ in
@@ -5299,7 +5667,7 @@ public final class EmojiPagerContentComponent: Component {
                         snapshotLayer.animateScale(from: 1.0, to: crossfadeMinScale, duration: 0.2, removeOnCompletion: false)
                     }
                 }
-                for (_, selectionLayer) in self.visibleItemSelectionLayers {
+                for (_, selectionLayer) in self.restingPass.visibleItemSelectionLayers {
                     if let snapshotLayer = selectionLayer.snapshotContentTree() {
                         selectionLayer.superlayer?.insertSublayer(snapshotLayer, above: selectionLayer)
                         snapshotLayer.animateAlpha(from: CGFloat(snapshotLayer.opacity), to: 0.0, duration: 0.2, removeOnCompletion: false, completion: { [weak snapshotLayer] _ in
@@ -5307,7 +5675,7 @@ public final class EmojiPagerContentComponent: Component {
                         })
                     }
                 }
-                for (_, groupHeader) in self.visibleGroupHeaders {
+                for (_, groupHeader) in self.restingPass.visibleGroupHeaders {
                     if let snapshotLayer = groupHeader.layer.snapshotContentTree() {
                         groupHeader.layer.superlayer?.insertSublayer(snapshotLayer, above: groupHeader.layer)
                         snapshotLayer.animateAlpha(from: CGFloat(snapshotLayer.opacity), to: 0.0, duration: 0.2, removeOnCompletion: false, completion: { [weak snapshotLayer] _ in
@@ -5315,7 +5683,7 @@ public final class EmojiPagerContentComponent: Component {
                         })
                     }
                 }
-                for (_, borderLayer) in self.visibleGroupBorders {
+                for (_, borderLayer) in self.restingPass.visibleGroupBorders {
                     if let snapshotLayer = borderLayer.snapshotContentTree() {
                         borderLayer.superlayer?.insertSublayer(snapshotLayer, above: borderLayer)
                         snapshotLayer.animateAlpha(from: CGFloat(snapshotLayer.opacity), to: 0.0, duration: 0.2, removeOnCompletion: false, completion: { [weak snapshotLayer] _ in
@@ -5323,7 +5691,7 @@ public final class EmojiPagerContentComponent: Component {
                         })
                     }
                 }
-                for (_, button) in self.visibleGroupPremiumButtons {
+                for (_, button) in self.restingPass.visibleGroupPremiumButtons {
                     if let buttonView = button.view, let snapshotLayer = buttonView.layer.snapshotContentTree() {
                         buttonView.layer.superlayer?.insertSublayer(snapshotLayer, above: buttonView.layer)
                         snapshotLayer.animateAlpha(from: CGFloat(snapshotLayer.opacity), to: 0.0, duration: 0.2, removeOnCompletion: false, completion: { [weak snapshotLayer] _ in
@@ -5331,7 +5699,7 @@ public final class EmojiPagerContentComponent: Component {
                         })
                     }
                 }
-                for (_, button) in self.visibleGroupExpandActionButtons {
+                for (_, button) in self.restingPass.visibleGroupExpandActionButtons {
                     if let snapshotLayer = button.layer.snapshotContentTree() {
                         button.layer.superlayer?.insertSublayer(snapshotLayer, above: button.layer)
                         snapshotLayer.animateAlpha(from: CGFloat(snapshotLayer.opacity), to: 0.0, duration: 0.2, removeOnCompletion: false, completion: { [weak snapshotLayer] _ in
@@ -5341,36 +5709,36 @@ public final class EmojiPagerContentComponent: Component {
                 }
             }
             
-            self.updateVisibleItems(transition: itemTransition, attemptSynchronousLoads: attemptSynchronousLoads, previousItemPositions: previousItemPositions, previousAbsoluteItemPositions: previousAbsoluteItemPositions, updatedItemPositions: updatedItemPositions, hintDisappearingGroupFrame: hintDisappearingGroupFrame)
+            self.updateVisibleItems(pass: self.restingPass, visibleRect: self.effectiveVisibleBounds, drivesSharedState: true, transition: itemTransition, attemptSynchronousLoads: attemptSynchronousLoads, previousItemPositions: previousItemPositions, previousAbsoluteItemPositions: previousAbsoluteItemPositions, updatedItemPositions: updatedItemPositions, hintDisappearingGroupFrame: hintDisappearingGroupFrame)
             
             if animateContentCrossfade {
-                for (_, itemLayer) in self.visibleItemLayers {
+                for (_, itemLayer) in self.restingPass.visibleItemLayers {
                     itemLayer.animateAlpha(from: 0.0, to: CGFloat(itemLayer.opacity), duration: 0.2)
                     itemLayer.animateScale(from: crossfadeMinScale, to: 1.0, duration: 0.2)
                 }
-                for (_, placeholderView) in self.visibleItemPlaceholderViews {
+                for (_, placeholderView) in self.restingPass.visibleItemPlaceholderViews {
                     placeholderView.layer.animateAlpha(from: 0.0, to: CGFloat(placeholderView.layer.opacity), duration: 0.2)
                     placeholderView.layer.animateScale(from: crossfadeMinScale, to: 1.0, duration: 0.2)
                 }
-                for (_, placeholderView) in self.visibleFillPlaceholdersViews {
+                for (_, placeholderView) in self.restingPass.visibleFillPlaceholdersViews {
                     placeholderView.layer.animateAlpha(from: 0.0, to: CGFloat(placeholderView.layer.opacity), duration: 0.2)
                     placeholderView.layer.animateScale(from: crossfadeMinScale, to: 1.0, duration: 0.2)
                 }
-                for (_, selectionLayer) in self.visibleItemSelectionLayers {
+                for (_, selectionLayer) in self.restingPass.visibleItemSelectionLayers {
                     selectionLayer.animateAlpha(from: 0.0, to: CGFloat(selectionLayer.opacity), duration: 0.2)
                 }
-                for (_, groupHeader) in self.visibleGroupHeaders {
+                for (_, groupHeader) in self.restingPass.visibleGroupHeaders {
                     groupHeader.layer.animateAlpha(from: 0.0, to: CGFloat(groupHeader.layer.opacity), duration: 0.2)
                 }
-                for (_, borderLayer) in self.visibleGroupBorders {
+                for (_, borderLayer) in self.restingPass.visibleGroupBorders {
                     borderLayer.animateAlpha(from: 0.0, to: CGFloat(borderLayer.opacity), duration: 0.2)
                 }
-                for (_, button) in self.visibleGroupPremiumButtons {
+                for (_, button) in self.restingPass.visibleGroupPremiumButtons {
                     if let buttonView = button.view {
                         buttonView.layer.animateAlpha(from: 0.0, to: CGFloat(buttonView.layer.opacity), duration: 0.2)
                     }
                 }
-                for (_, button) in self.visibleGroupExpandActionButtons {
+                for (_, button) in self.restingPass.visibleGroupExpandActionButtons {
                     button.layer.animateAlpha(from: 0.0, to: CGFloat(button.layer.opacity), duration: 0.2)
                 }
             }
@@ -5470,7 +5838,7 @@ private final class FadingMaskLayer: SimpleLayer {
     }
     
     func update(size: CGSize, topPanelHeight: CGFloat, bottomPanelHeight: CGFloat, transition: ComponentTransition) {
-        let gradientHeight: CGFloat = 66.0
+        let gradientHeight = emojiPagerEdgeMaskGradientHeight
         if self.gradientLayer.contents == nil {
             if !self.isHard {
                 self.addSublayer(self.gradientLayer)
@@ -5480,20 +5848,22 @@ private final class FadingMaskLayer: SimpleLayer {
                 self.addSublayer(self.gradientFillLayer)
             }
             
-            let gradientImage = generateGradientImage(size: CGSize(width: 1.0, height: gradientHeight), colors: [UIColor.white.withAlphaComponent(0.0), UIColor.white.withAlphaComponent(0.0), UIColor.white, UIColor.white], locations: [0.0, 0.4, 0.9, 1.0], direction: .vertical)
+            let gradientImage = generateGradientImage(size: CGSize(width: 1.0, height: gradientHeight), colors: [UIColor.white.withAlphaComponent(0.0), UIColor.white.withAlphaComponent(0.0), UIColor.white, UIColor.white], locations: [0.0, emojiPagerEdgeMaskFadeStart, 0.9, 1.0], direction: .vertical)
             self.gradientLayer.contents = gradientImage?.cgImage
             self.gradientLayer.contentsGravity = .resize
             self.fillLayer.backgroundColor = UIColor.white.cgColor
             self.gradientFillLayer.backgroundColor = UIColor.white.cgColor
         }
         
-        transition.setFrame(layer: self.gradientLayer, frame: CGRect(origin: .zero, size: CGSize(width: size.width, height: gradientHeight)))
-        transition.setFrame(layer: self.gradientFillLayer, frame: self.gradientLayer.frame)
-        if self.isHard {
-            transition.setFrame(layer: self.fillLayer, frame: CGRect(origin: CGPoint(x: 0.0, y: topPanelHeight), size: CGSize(width: size.width, height: size.height - topPanelHeight - bottomPanelHeight)))
-        } else {
-            transition.setFrame(layer: self.fillLayer, frame: CGRect(origin: CGPoint(x: 0.0, y: gradientHeight + topPanelHeight - 40.0), size: CGSize(width: size.width, height: size.height - gradientHeight)))
-        }
+        let frames = emojiPagerEdgeMaskFrames(
+            size: size,
+            topPanelHeight: topPanelHeight,
+            bottomPanelHeight: bottomPanelHeight,
+            isHard: self.isHard
+        )
+        transition.setFrame(layer: self.gradientLayer, frame: frames.gradient)
+        transition.setFrame(layer: self.gradientFillLayer, frame: frames.gradientFill)
+        transition.setFrame(layer: self.fillLayer, frame: frames.fill)
     }
 }
 
@@ -5510,5 +5880,303 @@ public struct StickerPickerInputData: StickerPickerInput, Equatable {
         self.emoji = emoji
         self.stickers = stickers
         self.gifs = gifs
+    }
+}
+
+/// The layer an item-layer factory made, for its placeholder callback to tell itself apart from the layer it replaces.
+private final class ItemLayerReference {
+    weak var layer: EmojiKeyboardItemLayer?
+}
+
+/// The emoji/sticker grid as `EmojiPagerZoomController` drives it. A zoom's second pass lives in containers of its own
+/// beside the resting pass's, inside the scroll view and the mirror view, so it scrolls, clips and tints as the resting
+/// one does; when it lands its containers become the resting ones (`adopt`), with no layer moved.
+extension EmojiPagerContentComponent.View: EmojiPagerZoomHost {
+    var restingContentOffset: CGFloat {
+        return self.scrollView.bounds.minY
+    }
+    
+    var zoomViewport: CGRect {
+        return CGRect(origin: CGPoint(), size: self.scrollView.bounds.size)
+    }
+    
+    var ladder: MediaPanelZoomLadder {
+        return self.zoomLadderValue
+    }
+    
+    var itemCount: Int {
+        guard let component = self.component else {
+            return 0
+        }
+        var count = 0
+        for itemGroup in component.contentItemGroups where !itemGroup.isEmbedded {
+            count += itemGroup.items.count
+        }
+        return count
+    }
+    
+    var isSearch: Bool {
+        return self.isSearchActivated || self.component?.contentItemGroups.first?.groupId == AnyHashable("search")
+    }
+    
+    var isContentAnimating: Bool {
+        return CACurrentMediaTime() < self.contentAnimationEndTime
+    }
+    
+    var isVoiceOverRunning: Bool {
+        return UIAccessibility.isVoiceOverRunning
+    }
+    
+    /// Stickers and emoji are transparent: two grids at partial opacity would show through each other (a double
+    /// exposure), so the passes swap within a short window around the middle of the transition.
+    var zoomFade: GridZoomFade {
+        return .window(lower: 0.45, upper: 0.55)
+    }
+    
+    func zoomLocation(of recognizer: UIGestureRecognizer) -> CGPoint {
+        let location = recognizer.location(in: self.scrollView)
+        return CGPoint(x: location.x, y: location.y - self.scrollView.bounds.minY)
+    }
+    
+    func haltScrollMotion() {
+        self.zoomInterruptedScrolling = self.scrollView.isDragging || self.scrollView.isDecelerating
+        let layer = self.scrollView.layer
+        if let keys = layer.animationKeys(), !keys.isEmpty, let presentation = layer.presentation() {
+            let presentedOffset = presentation.bounds.minY
+            layer.removeAllAnimations()
+            if presentedOffset.isFinite {
+                self.scrollView.bounds = CGRect(origin: CGPoint(x: 0.0, y: presentedOffset), size: self.scrollView.bounds.size)
+            }
+        }
+        // Stops a fling where it is.
+        self.scrollView.setContentOffset(self.scrollView.contentOffset, animated: false)
+    }
+    
+    func columns(of pass: EmojiPagerGridPass) -> Int {
+        return pass.itemLayout?.itemsPerRow ?? 0
+    }
+    
+    func contentHeight(of pass: EmojiPagerGridPass) -> CGFloat {
+        return pass.itemLayout?.contentSize.height ?? 0.0
+    }
+    
+    func playbackItemSize(of pass: EmojiPagerGridPass) -> CGFloat {
+        return pass.itemPixelSize ?? pass.itemLayout?.playbackItemSize ?? 0.0
+    }
+    
+    func makePass(columns: Int, itemPixelSize: CGFloat) -> EmojiPagerGridPass {
+        if let previous = self.zoomPass {
+            self.discard(previous)
+        }
+        let pass = self.makeZoomContainerPass()
+        pass.itemLayout = self.zoomItemLayoutFactory?(columns)
+        pass.itemPixelSize = itemPixelSize
+        let resting = self.restingPass
+        // The denser grid under the sparser one (`GridZoomTransition`'s crossfade).
+        if columns > (resting.itemLayout?.itemsPerRow ?? 0) {
+            self.scrollView.insertSubview(pass.containerView, belowSubview: resting.containerView)
+            self.mirrorContentScrollView.layer.insertSublayer(pass.tintContainerLayer, below: resting.tintContainerLayer)
+        } else {
+            self.scrollView.insertSubview(pass.containerView, aboveSubview: resting.containerView)
+            self.mirrorContentScrollView.layer.insertSublayer(pass.tintContainerLayer, above: resting.tintContainerLayer)
+        }
+        self.zoomPass = pass
+        return pass
+    }
+    
+    func layoutPass(_ pass: EmojiPagerGridPass, contentOffset: CGFloat, boundRect: CGRect?) {
+        #if DEBUG
+        let debugStartTime = CACurrentMediaTime()
+        let debugPreviousKeys = Set(pass.visibleItemLayers.keys)
+        #endif
+        pass.zoomBoundRect = boundRect
+        // A zoom's layouts never load a first frame on the main thread: a crossing binds a rect up to a few viewports
+        // tall, and a synchronous load is a cache file read and decode per new cell (or, for a size not in the cache,
+        // a re-encode from a larger one). New cells load as on a scroll; twins join the other pass's animation.
+        if pass === self.restingPass {
+            self.updateVisibleItems(pass: pass, visibleRect: self.effectiveVisibleBounds, drivesSharedState: true, transition: .immediate, attemptSynchronousLoads: false, previousItemPositions: nil, updatedItemPositions: nil)
+        } else {
+            let visibleRect = CGRect(x: 0.0, y: contentOffset, width: self.scrollView.bounds.width, height: self.effectiveVisibleSize.height)
+            self.updateVisibleItems(pass: pass, visibleRect: visibleRect, drivesSharedState: false, transition: .immediate, attemptSynchronousLoads: false, previousItemPositions: nil, updatedItemPositions: nil)
+        }
+        #if DEBUG
+        MediaPanelZoomDebugTiming.log(grid: "emoji", what: pass === self.restingPass ? "layout resting" : "layout incoming", startTime: debugStartTime, createdLayers: pass.visibleItemLayers.keys.filter { !debugPreviousKeys.contains($0) }.count, totalLayers: pass.visibleItemLayers.count)
+        #endif
+    }
+    
+    func anchor(at point: CGPoint, in pass: EmojiPagerGridPass) -> GridZoomAnchor? {
+        guard let component = self.component, let itemLayout = pass.itemLayout else {
+            return nil
+        }
+        let offset = pass === self.restingPass ? self.scrollView.bounds.minY : 0.0
+        let contentPoint = CGPoint(x: point.x, y: point.y + offset)
+        let viewport = CGRect(x: 0.0, y: offset, width: self.scrollView.bounds.width, height: self.scrollView.bounds.height)
+        // The item under the fingers, else the nearest visible one.
+        var best: (key: EmojiKeyboardItemLayer.Key, frame: CGRect, distance: CGFloat)?
+        outer: for groupItems in itemLayout.visibleItems(for: viewport) {
+            guard let range = groupItems.groupItems, groupItems.groupIndex < component.contentItemGroups.count else {
+                continue
+            }
+            let itemGroup = component.contentItemGroups[groupItems.groupIndex]
+            if itemGroup.isEmbedded {
+                continue
+            }
+            for index in range where index < itemGroup.items.count {
+                let frame = itemLayout.frame(groupIndex: groupItems.groupIndex, itemIndex: index)
+                let dx = max(0.0, max(frame.minX - contentPoint.x, contentPoint.x - frame.maxX))
+                let dy = max(0.0, max(frame.minY - contentPoint.y, contentPoint.y - frame.maxY))
+                let distance = dx * dx + dy * dy
+                if best == nil || distance < best!.distance {
+                    best = (EmojiKeyboardItemLayer.Key(groupId: itemGroup.groupId, itemId: itemGroup.items[index].content.id), frame, distance)
+                    if distance == 0.0 {
+                        break outer
+                    }
+                }
+            }
+        }
+        guard let best else {
+            return nil
+        }
+        return GridZoomAnchor(key: AnyHashable(best.key), pointInView: point, relativePosition: GridZoomMath.relativePosition(of: contentPoint, in: best.frame))
+    }
+    
+    func frame(of key: AnyHashable, in pass: EmojiPagerGridPass) -> CGRect? {
+        guard let component = self.component, let itemLayout = pass.itemLayout, let key = key.base as? EmojiKeyboardItemLayer.Key else {
+            return nil
+        }
+        guard let groupIndex = component.contentItemGroups.firstIndex(where: { $0.groupId == key.groupId }), groupIndex < itemLayout.itemGroupLayouts.count else {
+            return nil
+        }
+        guard var itemIndex = component.contentItemGroups[groupIndex].items.firstIndex(where: { $0.content.id == key.itemId }) else {
+            return nil
+        }
+        let groupLayout = itemLayout.itemGroupLayouts[groupIndex]
+        if itemIndex >= groupLayout.itemCount {
+            // Folded into a collapsed pack at this level: its "+N" cell (or the pack's last).
+            guard groupLayout.itemCount > 0 || groupLayout.collapsedItemIndex != nil else {
+                return nil
+            }
+            itemIndex = groupLayout.collapsedItemIndex ?? (groupLayout.itemCount - 1)
+        }
+        return itemLayout.frame(groupIndex: groupIndex, itemIndex: itemIndex)
+    }
+    
+    func adopt(_ pass: EmojiPagerGridPass, contentOffset: CGFloat) {
+        // The outgoing pass is torn down only after the landed one is laid out (below): new cells there join its live
+        // animations and show their current frame at once (a level jump's pass is entirely new cells). All of it runs
+        // in the controller's transaction with actions disabled, so the order does not show.
+        var outgoing: EmojiPagerGridPass?
+        if pass !== self.restingPass {
+            outgoing = self.restingPass
+            // The placeholder callbacks hold their pass weakly: the landed pass object itself becomes the resting one.
+            self.restingPass = pass
+            if self.zoomPass === pass {
+                self.zoomPass = nil
+            }
+        }
+        self.adoptOutgoingPass = outgoing
+        defer {
+            self.adoptOutgoingPass = nil
+            if let outgoing {
+                outgoing.removeAll()
+                outgoing.containerView.removeFromSuperview()
+                outgoing.tintContainerLayer.removeFromSuperlayer()
+                self.updateShimmerIfNeeded()
+            }
+        }
+        pass.zoomBoundRect = nil
+        if let itemLayout = pass.itemLayout {
+            var contentSize = itemLayout.contentSize
+            if self.isSearchActivated {
+                contentSize.height = max(contentSize.height, self.scrollView.bounds.height + 1.0)
+            }
+            if self.scrollView.contentSize != contentSize {
+                self.scrollView.contentSize = contentSize
+            }
+        }
+        let wasIgnoringScrolling = self.ignoreScrolling
+        self.ignoreScrolling = true
+        self.scrollView.bounds = CGRect(origin: CGPoint(x: 0.0, y: contentOffset), size: self.scrollView.bounds.size)
+        self.ignoreScrolling = wasIgnoringScrolling
+        // The offset jump is the zoom's, not a scroll: the pager takes the new offset as a reset (no delta), so the
+        // next scroll does not read the jump as one and hide the top and bottom panels.
+        self.updateScrollingOffset(isReset: true, transition: .immediate)
+        if let stateContext = self.component?.inputInteractionHolder.inputInteraction?.stateContext {
+            stateContext.scrollPosition = contentOffset
+        }
+        #if DEBUG
+        let debugStartTime = CACurrentMediaTime()
+        let debugPreviousKeys = Set(pass.visibleItemLayers.keys)
+        #endif
+        self.updateVisibleItems(pass: pass, visibleRect: self.effectiveVisibleBounds, drivesSharedState: true, transition: .immediate, attemptSynchronousLoads: false, previousItemPositions: nil, updatedItemPositions: nil)
+        #if DEBUG
+        MediaPanelZoomDebugTiming.log(grid: "emoji", what: "adopt", startTime: debugStartTime, createdLayers: pass.visibleItemLayers.keys.filter { !debugPreviousKeys.contains($0) }.count, totalLayers: pass.visibleItemLayers.count)
+        #endif
+        self.updateShimmerIfNeeded()
+    }
+    
+    func discard(_ pass: EmojiPagerGridPass) {
+        guard pass !== self.restingPass else {
+            return
+        }
+        pass.removeAll()
+        pass.containerView.removeFromSuperview()
+        pass.tintContainerLayer.removeFromSuperlayer()
+        if self.zoomPass === pass {
+            self.zoomPass = nil
+        }
+        self.updateShimmerIfNeeded()
+    }
+    
+    func setInteractionSuspended(_ suspended: Bool) {
+        if self.isZoomInteractionSuspended == suspended {
+            return
+        }
+        self.isZoomInteractionSuspended = suspended
+        if suspended {
+            // A second finger means a pinch: presses end, scrolling stops, the pager does not page.
+            self.contextGesture?.cancel()
+            self.resetContextFocusItem()
+            self.restingPass.pendingItemLayers.removeAll()
+            self.scrollView.isScrollEnabled = false
+            var recognizers: [UIGestureRecognizer] = []
+            var view = self.superview
+            while let current = view {
+                for recognizer in current.gestureRecognizers ?? [] where recognizer is PagerPanGestureRecognizer && recognizer.isEnabled {
+                    recognizer.isEnabled = false
+                    recognizers.append(recognizer)
+                }
+                view = current.superview
+            }
+            self.zoomSuspendedPagerRecognizers = recognizers
+        } else {
+            self.scrollView.isScrollEnabled = true
+            for recognizer in self.zoomSuspendedPagerRecognizers {
+                recognizer.isEnabled = true
+            }
+            self.zoomSuspendedPagerRecognizers = []
+            if self.zoomInterruptedScrolling {
+                // What the end of the drag or deceleration the pinch took over would have done (both were skipped
+                // while suspended): the offset snaps to the insets.
+                self.snapScrollingOffsetToInsets()
+            } else {
+                // A landed or restored offset stays where the zoom put it (the anchor under the fingers); only an
+                // offset outside the content (a pinch begun during a bounce) springs back.
+                let maxOffset = max(0.0, self.scrollView.contentSize.height - self.scrollView.bounds.height)
+                let offset = self.scrollView.bounds.minY
+                let clamped = min(max(0.0, offset), maxOffset)
+                if let target = MediaPanelZoomHeaderSnap.restingOffset(offset: clamped, headerBandEnd: self.zoomHeaderBandEnd, maxOffset: maxOffset) {
+                    // Not inside the search header's band, which would leave it half visible: to the nearer end.
+                    self.setZoomRestingOffset(target)
+                } else if abs(clamped - offset) > 0.5 {
+                    let transition = ComponentTransition(animation: .curve(duration: 0.4, curve: .spring))
+                    transition.setBounds(view: self.scrollView, bounds: CGRect(origin: CGPoint(x: 0.0, y: clamped), size: self.scrollView.bounds.size))
+                }
+            }
+            self.zoomInterruptedScrolling = false
+            // The "choosing a sticker" activity a drag may have started ends in every case.
+            self.component?.inputInteractionHolder.inputInteraction?.scrollingStickersGridPromise.set(false)
+        }
+        self.updateGestureEnablement()
     }
 }

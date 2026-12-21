@@ -353,15 +353,21 @@ public struct ChatPresentationTranslationState: Equatable {
     public var isEnabled: Bool
     public var fromLang: String
     public var toLang: String
+    /// The language the history shows its messages in while enabled, as it compares stored translations: normalized,
+    /// but a translation visit's target as given (TranslateUI's `chatTranslationMessagesLanguage`). The pinned message
+    /// panel translates into it, so it shows, and asks for, the history's translation.
+    public var messagesToLang: String
     
     public init(
         isEnabled: Bool,
         fromLang: String,
-        toLang: String
+        toLang: String,
+        messagesToLang: String
     ) {
         self.isEnabled = isEnabled
         self.fromLang = fromLang
         self.toLang = toLang
+        self.messagesToLang = messagesToLang
     }
 }
 

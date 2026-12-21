@@ -22,12 +22,15 @@ public struct MessageHistoryScrollToSubject: Equatable {
     public var quote: Quote?
     public var subject: EngineMessageReplyInnerSubject?
     public var setupReply: Bool
+    /// `ChatControllerSubject.message`'s `setupEdit`, for the scroll that lands on that message.
+    public var setupEdit: Bool
     
-    public init(index: EngineMessageHistoryAnchorIndex, quote: Quote? = nil, subject: EngineMessageReplyInnerSubject? = nil, setupReply: Bool = false) {
+    public init(index: EngineMessageHistoryAnchorIndex, quote: Quote? = nil, subject: EngineMessageReplyInnerSubject? = nil, setupReply: Bool = false, setupEdit: Bool = false) {
         self.index = index
         self.quote = quote
         self.subject = subject
         self.setupReply = setupReply
+        self.setupEdit = setupEdit
     }
 }
 
@@ -45,11 +48,14 @@ public struct MessageHistoryInitialSearchSubject: Equatable {
     public var location: ChatHistoryInitialSearchLocation
     public var quote: Quote?
     public var subject: EngineMessageReplyInnerSubject?
+    /// `ChatControllerSubject.message`'s `setupEdit`: the search's landing starts editing the message it searched for.
+    public var setupEdit: Bool
     
-    public init(location: ChatHistoryInitialSearchLocation, quote: Quote? = nil, subject: EngineMessageReplyInnerSubject? = nil) {
+    public init(location: ChatHistoryInitialSearchLocation, quote: Quote? = nil, subject: EngineMessageReplyInnerSubject? = nil, setupEdit: Bool = false) {
         self.location = location
         self.quote = quote
         self.subject = subject
+        self.setupEdit = setupEdit
     }
 }
 

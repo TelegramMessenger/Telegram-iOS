@@ -3,8 +3,9 @@ import XCTest
 
 /// The channel bar's News states, its menus and the title's mute badge (spec §1.1, §1.3, §3).
 final class NewsChannelBarTests: XCTestCase {
-    private func action(broadcast: Bool = true, inNews: Bool = false, _ participation: NewsChannelParticipation, muted: Bool = false, feature: Bool = true, pending: NewsChannelBarPending = NewsChannelBarPending()) -> NewsChannelBarAction {
-        return newsChannelBarAction(isBroadcast: broadcast, isInNews: inNews, participation: participation, isMuted: muted, featureEnabled: feature, pending: pending)
+    /// `forYou` defaults to a channel opened from News' For you, where the bar offers Add to News.
+    private func action(broadcast: Bool = true, inNews: Bool = false, _ participation: NewsChannelParticipation, muted: Bool = false, feature: Bool = true, forYou: Bool = true, pending: NewsChannelBarPending = NewsChannelBarPending()) -> NewsChannelBarAction {
+        return newsChannelBarAction(isBroadcast: broadcast, isInNews: inNews, participation: participation, isMuted: muted, featureEnabled: feature, opensFromForYou: forYou, pending: pending)
     }
 
     // MARK: states
@@ -12,6 +13,19 @@ final class NewsChannelBarTests: XCTestCase {
     func testUnjoinedChannelOffersAddToNewsOnlyWithTheFeatureOn() {
         XCTAssertEqual(self.action(.left), .addToNews)
         XCTAssertEqual(self.action(.left, feature: false), .existing)
+    }
+
+    // Opened from anywhere but For you, a channel neither joined nor in News offers Add to Chats, as does a removal
+    // still pending there (the user, 2026-12-03). A channel in News or joined shows its state wherever it was opened.
+    func testUnjoinedChannelOffersAddToChatsUnlessOpenedFromForYou() {
+        XCTAssertEqual(self.action(.left, forYou: false), .addToChats)
+        XCTAssertEqual(self.action(.left, feature: false, forYou: false), .existing)
+        XCTAssertEqual(self.action(.member, forYou: false, pending: NewsChannelBarPending(isRemovingFromChats: true)), .addToChats)
+        XCTAssertEqual(self.action(inNews: true, .left, forYou: false, pending: NewsChannelBarPending(isRemovingFromNews: true)), .addToChats)
+        XCTAssertEqual(self.action(inNews: true, .left, forYou: false), .addedToNews)
+        XCTAssertEqual(self.action(.member, muted: true, forYou: false), .addedToChats(muted: true))
+        XCTAssertEqual(self.action(.left, forYou: false, pending: NewsChannelBarPending(isJoining: true)), .addedToChats(muted: true))
+        XCTAssertEqual(newsChannelMenuItems(for: .addToChats, isArchived: false), [])
     }
 
     // With the feature off a channel shows Join, as before News, even when it was added to News while the feature was
@@ -74,6 +88,36 @@ final class NewsChannelBarTests: XCTestCase {
         XCTAssertEqual(self.action(.member, muted: false, pending: NewsChannelBarPending(muted: true)), .addedToChats(muted: true))
         XCTAssertEqual(self.action(.member, muted: true, pending: NewsChannelBarPending(muted: false)), .addedToChats(muted: false))
         XCTAssertEqual(self.action(inNews: true, .left, pending: NewsChannelBarPending(isJoining: true, muted: false)), .addedToChats(muted: false))
+    }
+
+    // MARK: the Add to Chats offer after Add to News
+
+    // From the tap (the request still out) and once the light join is stored, for as long as the offer lasts.
+    func testTheOfferStandsInForAddedToNews() {
+        let offer = NewsChannelBarPending(offersAddToChats: true)
+        XCTAssertEqual(self.action(.left, pending: NewsChannelBarPending(isAddingToNews: true, offersAddToChats: true)), .addToChats)
+        XCTAssertEqual(self.action(inNews: true, .left, pending: offer), .addToChats)
+        XCTAssertEqual(self.action(inNews: true, .left, forYou: false, pending: offer), .addToChats)
+        XCTAssertEqual(self.action(inNews: true, .left, feature: false, pending: offer), .existing)
+        XCTAssertEqual(self.action(.left, feature: false, pending: NewsChannelBarPending(isAddingToNews: true, offersAddToChats: true)), .existing)
+    }
+
+    // Taken, the offer's join shows at once; a removal and a joined channel show as without it; a channel neither in
+    // News nor being added keeps its own offer.
+    func testTheOfferGivesWayToEveryOtherState() {
+        XCTAssertEqual(self.action(inNews: true, .left, pending: NewsChannelBarPending(isAddingToNews: true, isJoining: true, offersAddToChats: true)), .addedToChats(muted: true))
+        XCTAssertEqual(self.action(inNews: true, .left, pending: NewsChannelBarPending(isRemovingFromNews: true, offersAddToChats: true)), .addToNews)
+        XCTAssertEqual(self.action(inNews: true, .member, muted: false, pending: NewsChannelBarPending(offersAddToChats: true)), .addedToChats(muted: false))
+        XCTAssertEqual(self.action(.left, pending: NewsChannelBarPending(offersAddToChats: true)), .addToNews)
+    }
+
+    func testTheOfferLastsThreeSecondsFromTheTap() {
+        let offer = NewsChannelBarAddToChatsOffer(startedAt: 100.0)
+        XCTAssertEqual(NewsChannelBarAddToChatsOffer.duration, 3.0)
+        XCTAssertTrue(offer.isActive(now: 100.0))
+        XCTAssertTrue(offer.isActive(now: 102.99))
+        XCTAssertFalse(offer.isActive(now: 103.0))
+        XCTAssertFalse(offer.isActive(now: 99.0))
     }
 
     func testATapIsIgnoredWhileARequestRuns() {

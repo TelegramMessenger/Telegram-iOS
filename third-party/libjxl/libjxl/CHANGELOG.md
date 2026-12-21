@@ -281,7 +281,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [0.3.2] - 2021-02-12
 ### Changed
  - Fix embedded ICC encoding regression
-   [#149](https://gitlab.com/wg1/jpeg-xl/-/issues/149).
+   upstream issue #149.
 
 ## [0.3.1] - 2021-02-10
 ### Changed

@@ -17,6 +17,7 @@ swift_library(
         "//submodules/ItemListUI",
         "//submodules/ItemListPeerItem",
         "//submodules/AccountContext",
+        "//submodules/TelegramUI/Components/Form/FormScreen",
     ],
     visibility = [
         "//visibility:public",

@@ -178,7 +178,8 @@ extension ChatControllerImpl {
                 } else {
                     navigateToLocation = .peer(peer)
                 }
-                self.context.sharedContext.navigateToChatController(NavigateToChatControllerParams(navigationController: navigationController, context: self.context, chatLocation: navigateToLocation, subject: .message(id: .id(messageId), highlight: ChatControllerSubject.MessageHighlight(quote: nil), timecode: nil, setupReply: false), keepStack: .always))
+                // A pinned-messages list offers no Edit: the media viewer's Edit goes on in the chat.
+                self.context.sharedContext.navigateToChatController(NavigateToChatControllerParams(navigationController: navigationController, context: self.context, chatLocation: navigateToLocation, subject: .message(id: .id(messageId), highlight: ChatControllerSubject.MessageHighlight(quote: nil), timecode: nil, setupReply: false, setupEdit: messageLocation.setupEdit), keepStack: .always))
                 
                 completion?()
             })
@@ -378,7 +379,7 @@ extension ChatControllerImpl {
                         subject = params.subject
                     }
 
-                    self.chatDisplayNode.historyNode.scrollToMessage(from: scrollFromIndex, to: message.index, animated: animated, quote: quote, subject: subject, scrollPosition: scrollPosition, setupReply: setupReply)
+                    self.chatDisplayNode.historyNode.scrollToMessage(from: scrollFromIndex, to: message.index, animated: animated, quote: quote, subject: subject, scrollPosition: scrollPosition, setupReply: setupReply, setupEdit: messageLocation.setupEdit)
                     
                     if delayCompletion {
                         Queue.mainQueue().after(0.25, {
@@ -500,7 +501,7 @@ extension ChatControllerImpl {
                     }
                     |> deliverOnMainQueue).startStrict(next: { [weak self] index in
                         if let strongSelf = self, let index = index.0 {
-                            strongSelf.chatDisplayNode.historyNode.scrollToMessage(from: scrollFromIndex, to: index, animated: animated, quote: quote, scrollPosition: scrollPosition, setupReply: setupReply)
+                            strongSelf.chatDisplayNode.historyNode.scrollToMessage(from: scrollFromIndex, to: index, animated: animated, quote: quote, scrollPosition: scrollPosition, setupReply: setupReply, setupEdit: messageLocation.setupEdit)
                         } else if index.1 {
                             if !progressStarted {
                                 progressStarted = true
@@ -571,7 +572,7 @@ extension ChatControllerImpl {
                 self.messageIndexDisposable.set((signal |> deliverOnMainQueue).startStrict(next: { [weak self] index in
                     if let strongSelf = self {
                         if let index = index {
-                            strongSelf.chatDisplayNode.historyNode.scrollToMessage(from: fromIndex, to: index, animated: animated, scrollPosition: scrollPosition)
+                            strongSelf.chatDisplayNode.historyNode.scrollToMessage(from: fromIndex, to: index, animated: animated, scrollPosition: scrollPosition, setupEdit: messageLocation.setupEdit)
                             completion?()
                         } else {
                             let messageSignal: Signal<EngineMessage?, NoError>
@@ -598,7 +599,7 @@ extension ChatControllerImpl {
                                     }
 
                                     let navigateToLocation = forumAwareNavigateLocation(peer: peer, threadId: message?.threadId)
-                                    strongSelf.context.sharedContext.navigateToChatController(NavigateToChatControllerParams(navigationController: navigationController, context: strongSelf.context, chatLocation: navigateToLocation, subject: messageLocation.messageId.flatMap { .message(id: .id($0), highlight: ChatControllerSubject.MessageHighlight(quote: quote), timecode: nil, setupReply: setupReply) }, keepStack: .always))
+                                    strongSelf.context.sharedContext.navigateToChatController(NavigateToChatControllerParams(navigationController: navigationController, context: strongSelf.context, chatLocation: navigateToLocation, subject: messageLocation.messageId.flatMap { .message(id: .id($0), highlight: ChatControllerSubject.MessageHighlight(quote: quote), timecode: nil, setupReply: setupReply, setupEdit: messageLocation.setupEdit) }, keepStack: .always))
                                 }
                             })
                             completion?()
@@ -626,7 +627,7 @@ extension ChatControllerImpl {
                     }
                     if let navigationController = self.effectiveNavigationController {
                         let navigateToLocation = forumAwareNavigateLocation(peer: peer, threadId: message?.threadId)
-                        self.context.sharedContext.navigateToChatController(NavigateToChatControllerParams(navigationController: navigationController, context: self.context, chatLocation: navigateToLocation, subject: messageLocation.messageId.flatMap { .message(id: .id($0), highlight: ChatControllerSubject.MessageHighlight(quote: nil), timecode: nil, setupReply: false) }))
+                        self.context.sharedContext.navigateToChatController(NavigateToChatControllerParams(navigationController: navigationController, context: self.context, chatLocation: navigateToLocation, subject: messageLocation.messageId.flatMap { .message(id: .id($0), highlight: ChatControllerSubject.MessageHighlight(quote: nil), timecode: nil, setupReply: false, setupEdit: messageLocation.setupEdit) }))
                     }
                     completion?()
                 })

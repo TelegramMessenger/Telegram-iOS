@@ -6,6 +6,7 @@ import TelegramCore
 import AccountContext
 import ChatPresentationInterfaceState
 import ChatControllerInteraction
+import GlassControls
 
 public protocol ChatInputPanelViewForOverlayContent: UIView {
     func maybeDismissContent(point: CGPoint)
@@ -33,11 +34,7 @@ public struct ChatInputPanelOverscrollIsland {
 /// The extra side inset of the chat's bottom panels with a small bottom inset on a screen with rounded corners, which
 /// they keep clear of. What lines up with the panels' edges (the history navigation buttons above them) takes it too.
 public func chatInputPanelCompactBottomSideInset(bottomInset: CGFloat, deviceMetrics: DeviceMetrics) -> CGFloat {
-    if bottomInset <= 32.0 && deviceMetrics.screenCornerRadius > 0.0 {
-        return 18.0
-    } else {
-        return 0.0
-    }
+    return glassBottomPanelCompactSideInset(bottomInset: bottomInset, deviceMetrics: deviceMetrics)
 }
 
 /// How far the chat's history navigation buttons and footer panels step in from the side with a small bottom inset.

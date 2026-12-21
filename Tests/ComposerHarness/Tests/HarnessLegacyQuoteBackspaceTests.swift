@@ -21,7 +21,7 @@ import ChatInputTextNode
 /// (the engine's rule) or joining the quote's text onto the plain paragraph. Absorbing the plain
 /// paragraph into the quote is not.
 ///
-/// **How it was seen.** K1, 2026-09-23, seventh roam: the panel's `formatAttributesQuote:` and the
+/// **How it was seen.** Simulator A, 2026-09-23, seventh roam: the panel's `formatAttributesQuote:` and the
 /// text view's `deleteBackward` through lldb; the screenshot shows the whole joined line inside the
 /// quote bar. Seen 2× (two- and three-paragraph documents); engine oracle unwraps.
 ///

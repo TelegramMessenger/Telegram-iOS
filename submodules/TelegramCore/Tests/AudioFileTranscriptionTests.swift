@@ -33,8 +33,8 @@ final class AudioFileTranscriptionTests: XCTestCase {
 
     func testUpdateConstructorUsesTranscriptionIdAndPendingFlag() {
         let updates: [Api.Update] = [
-            .updateTranscribedAudioFile(.init(flags: 1, transcriptionId: 41, text: "partial")),
-            .updateTranscribedAudioFile(.init(flags: 0, transcriptionId: 42, text: "final"))
+            .updateTranscribedAudioFile(.init(flags: 1, transcriptionId: 41, text: "partial", timestamps: nil)),
+            .updateTranscribedAudioFile(.init(flags: 0, transcriptionId: 42, text: "final", timestamps: nil))
         ]
         XCTAssertEqual(audioFileTranscriptionsFromUpdates(updates), [
             AudioFileTranscription(id: 41, text: "partial", isPending: true),

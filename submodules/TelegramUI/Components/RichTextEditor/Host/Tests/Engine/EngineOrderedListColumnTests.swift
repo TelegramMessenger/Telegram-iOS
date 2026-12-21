@@ -13,7 +13,7 @@ import RichTextEditorUIKit
 /// one column and its text in another, and nothing moves as it is renumbered past nine.
 ///
 /// The editor did neither. The marker was LEFT-aligned in the gutter and the extra width of a wide
-/// ordinal was pushed onto that item's TEXT alone, so a 1…12 list measured (K3, 2026-09-17):
+/// ordinal was pushed onto that item's TEXT alone, so a 1…12 list measured (Simulator C, 2026-09-17):
 ///
 /// | item | text x | marker right edge |
 /// | --- | --- | --- |

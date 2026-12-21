@@ -1087,7 +1087,7 @@ static BOOL IDParityRectIsFinite(CGRect rect) {
 // to the bubble as `presentedFromRect:` alongside `referenceTextView:` = `-textInputView`, which
 // reads them relative to the text input view. While the engine's container tracked the VIEWPORT
 // instead of the block stack, the prompt for an autocorrected word came up one content offset below
-// the word it belongs to (device, K3 2026-09-11: word at window y 269.3, prompt at 337.3, the
+// the word it belongs to (device, Simulator C 2026-09-11: word at window y 269.3, prompt at 337.3, the
 // editor's 68pt top inset).
 - (void)testTheSelectionContainerSharesTheTextInputViewsCoordinateSpaceLikeUITextViewDoes {
     UIFont *font = [UIFont systemFontOfSize:17.0];

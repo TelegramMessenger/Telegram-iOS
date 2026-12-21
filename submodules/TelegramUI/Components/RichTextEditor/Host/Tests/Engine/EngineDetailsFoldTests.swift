@@ -202,7 +202,7 @@ final class EngineDetailsFoldTests: XCTestCase {
         XCTAssertEqual(inner.children.count, 1, "and the hidden body is still there")
     }
 
-    /// K3 #3. A fold REMOVES the body from the engine's axis, so every offset after it moves by that
+    /// Simulator C #3. A fold REMOVES the body from the engine's axis, so every offset after it moves by that
     /// much. Restoring the caret's absolute offset leaves it on different text — after folding a
     /// details holding "one", a caret in the paragraph below landed three characters earlier.
     func test_foldingShiftsACaretAfterTheBlockByTheBodyItRemoved() {

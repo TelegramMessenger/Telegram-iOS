@@ -13,15 +13,22 @@ final class LeanSyncCoreChannelTests: StateSyncTestCase {
 
     override func setUpWithError() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["LEAN_SYNC_CORE"] == "1", "the core path's tests run on TelegramCoreTestsLeanSyncCore")
+        // The replay's observer is a debug build's (a release build of the tests, TelegramCoreBenchmarks', skips these).
+        #if DEBUG
         try super.setUpWithError()
         let policies = self.policies
         FinalStateReplayer.replayPolicyObserverForTesting = { policy in
             let _ = policies.modify { $0 + [policy] }
         }
+        #else
+        throw XCTSkip("the replay's observer is a debug build's")
+        #endif
     }
 
     override func tearDownWithError() throws {
+        #if DEBUG
         FinalStateReplayer.replayPolicyObserverForTesting = nil
+        #endif
         try super.tearDownWithError()
     }
 

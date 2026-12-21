@@ -8,7 +8,7 @@ import subprocess
 from collections import namedtuple
 
 
-PINNED_UDID = "FA6F7462-AA97-42FE-9E57-8DA0593CE756"
+PINNED_UDID = "00000000-0000-4000-8000-000000000011"
 EXPECTED_LANGUAGES = [
     "japanese-romaji",
     "simplified-chinese-pinyin",
@@ -135,7 +135,7 @@ def validate_simulator_metadata(contract, metadata):
     _exact_keys(metadata, ["udid", "osVersion", "osBuild"], "metadata")
     if metadata["udid"] != PINNED_UDID:
         raise ContractError(
-            f"simulator UDID must equal pinned K3 {PINNED_UDID}"
+            f"simulator UDID must equal pinned value {PINNED_UDID}"
         )
     runtime = contract["runtime"]
     if metadata["osVersion"] != runtime["osVersion"]:
@@ -147,7 +147,7 @@ def validate_simulator_metadata(contract, metadata):
 def provisioning_plan(contract, udid):
     validate_contract(contract)
     if udid != PINNED_UDID:
-        raise ContractError(f"refusing non-K3 simulator {udid}")
+        raise ContractError(f"refusing unconfigured simulator {udid}")
     preference = contract["preferenceContract"]
     identifiers = [
         mode["inputModeIdentifier"] for mode in contract["inputModes"]
@@ -191,7 +191,7 @@ def provisioning_plan(contract, udid):
 def live_provisioning_plan(contract, udid):
     validate_contract(contract)
     if udid != PINNED_UDID:
-        raise ContractError(f"refusing non-K3 simulator {udid}")
+        raise ContractError(f"refusing unconfigured simulator {udid}")
     preference = contract["preferenceContract"]
     identifiers = [
         mode["inputModeIdentifier"] for mode in contract["inputModes"]

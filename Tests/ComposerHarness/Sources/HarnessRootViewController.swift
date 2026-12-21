@@ -108,6 +108,11 @@ public final class HarnessRootViewController: UIViewController {
         guard let host = self.panelHost else {
             return
         }
+        // The chat commits the keyboard's pending text before it reads the field
+        // (`ChatControllerNode.sendCurrentMessage`).
+        if let richTextInputNode = host.panel.richTextInputNode, richTextInputNode.isInputFirstResponder {
+            richTextInputNode.applyAutocorrection()
+        }
         let content = host.panel.inputTextState.content
         guard !content.plainText.isEmpty else {
             return

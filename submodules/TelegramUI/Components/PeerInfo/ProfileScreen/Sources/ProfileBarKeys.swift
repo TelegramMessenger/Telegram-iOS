@@ -25,6 +25,32 @@ final class ProfileBarKeys {
     func setSlotIconHiddenBySearch(_ hidden: Bool) {
         self.iconButton.setIconHiddenBySearch(hidden, animated: true)
     }
+    /// The collapsed title's room beside one set of the bar's keys, measured as Settings measures its own
+    /// (`SettingsBarKeys.titleRoomInsets`): the back key on the left, the set's right keys each at its width, the text
+    /// Edit key's from its title (wider than an icon key). Counted as icon keys, the title ran under a channel's Post
+    /// Story beside Edit (the user, 2026-12-04). On iPhone Duo the bar's column takes the icon keys (the checkmarks and
+    /// Edit stay in the row, `peerInfoNavigationButtonIsIcon`); `trailingInset` keeps the right keys clear of a status
+    /// island beside the bar.
+    static func titleRoomInsets(rightKeys: [PeerInfoHeaderNavigationButtonKey], strings: PresentationStrings, iconsInSideColumn: Bool, trailingInset: CGFloat) -> ProfileTitleRoomInsets {
+        let editText = NSAttributedString(string: strings.Common_Edit, font: Font.medium(17.0), textColor: .black)
+        let editTextWidth = ceil(editText.boundingRect(with: CGSize(width: 1000.0, height: 100.0), options: .usesLineFragmentOrigin, context: nil).width)
+        let barKeys = rightKeys.map { key -> ProfileBarKey in
+            if peerInfoNavigationButtonIsIcon(key) {
+                return .icon
+            }
+            // The checkmarks are glyph keys of an icon key's width that stay in the row.
+            return .text(textWidth: key == .edit ? editTextWidth : 0.0)
+        }
+        let left = profileBarKeysExtent(widths: profileBarRowKeyWidths([.icon], iconsInSideColumn: iconsInSideColumn))
+        let right = profileBarKeysExtent(widths: profileBarRowKeyWidths(barKeys, iconsInSideColumn: iconsInSideColumn), trailingInset: trailingInset)
+        return profileTitleRoomInsets(leftKeysExtent: left, rightKeysExtent: right)
+    }
+
+    /// The bar shows the open tab's set, the tabs pinned under it (`PeerInfoPaneSetLatch`); else the page's.
+    var showsPaneSet: Bool {
+        return self.latch.isExpanded
+    }
+
     private var latch = PeerInfoPaneSetLatch()
     /// The bot's profile page (the bot-profile widget design, §6.2): the bar shows only ⋯, whatever the hidden page's
     /// tabs would show, and ⋯ opens the page's menu (`onWidgetPageMore`).

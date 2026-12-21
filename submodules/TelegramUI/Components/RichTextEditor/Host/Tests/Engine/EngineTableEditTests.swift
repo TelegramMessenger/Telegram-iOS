@@ -476,7 +476,7 @@ final class EngineTableEditTests: XCTestCase {
 
     /// Alignment and the header toggle act on the selection and LEAVE it: the menu's attribute group
     /// stays open for a second pick, and legacy clears only after a structural action. The splice
-    /// parks the caret, and the selection funnel cleared the selection on that move (K3, 2026-09-11:
+    /// parks the caret, and the selection funnel cleared the selection on that move (Simulator C, 2026-09-11:
     /// choosing an alignment dropped the column selection, so the header toggle that followed acted
     /// on the caret's cell alone).
     func test_settingAlignmentKeepsTheStructuralSelection() {

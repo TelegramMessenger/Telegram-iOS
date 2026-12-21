@@ -8,9 +8,9 @@ terms of the MIT license. A copy of the license can be found in the file
 // This file is included in `src/prim/prim.c`
 
 #include "mimalloc.h"
-#include "mimalloc/internal.h"
-#include "mimalloc/atomic.h"
-#include "mimalloc/prim.h"
+#include "mimalloc/prim/prim.h"
+#include "mimalloc/util/libc.h"
+#include "mimalloc/heap/process.h"
 
 #include <sched.h>   // sched_yield
 #include <unistd.h>  // getentropy
@@ -56,12 +56,16 @@ void _mi_prim_mem_init( mi_os_mem_config_t* config) {
   config->has_overcommit = false;
   config->has_partial_free = false;
   config->has_virtual_reserve = false;
+  config->has_reset = false;
 }
 
-extern void emmalloc_free(void*);
+// Use the builtin allocator (dlmalloc by default) rather than requiring
+// the program to link with -sMALLOC=emmalloc.
+#include <emscripten/heap.h>  // emscripten_builtin_memalign, emscripten_builtin_free
 
 int _mi_prim_free(void* addr, size_t size) {
-  emmalloc_free(addr);
+  MI_UNUSED(size);
+  emscripten_builtin_free(addr);
   return 0;
 }
 
@@ -70,7 +74,15 @@ int _mi_prim_free(void* addr, size_t size) {
 // Allocation
 //---------------------------------------------
 
-extern void* emmalloc_memalign(size_t alignment, size_t size);
+// The builtin allocator aborts on OOM by default (`-sABORTING_MALLOC`), so we fail early
+// if the heap cannot grow enough (e.g. without `-sALLOW_MEMORY_GROWTH`) and let mimalloc fall back.
+// (This is conservative as the builtin allocator may still have enough free space internally.)
+static bool mi_prim_heap_has_room(size_t size, size_t alignment) {
+  const uintptr_t top = *emscripten_get_sbrk_ptr();
+  const size_t max = emscripten_get_heap_max();
+  const size_t needed = size + alignment + 64*MI_KiB;  // allow for alignment, overhead, and sbrk granularity
+  return (needed > size && top < max && needed <= max - top);
+}
 
 // Note: the `try_alignment` is just a hint and the returned pointer is not guaranteed to be aligned.
 int _mi_prim_alloc(void* hint_addr, size_t size, size_t try_alignment, bool commit, bool allow_large, bool* is_large, bool* is_zero, void** addr) {
@@ -85,7 +97,11 @@ int _mi_prim_alloc(void* hint_addr, size_t size, size_t try_alignment, bool comm
   if (try_alignment < MIN_EMMALLOC_ALIGN) {
     try_alignment = MIN_EMMALLOC_ALIGN;
   }
-  void* p = emmalloc_memalign(try_alignment, size);
+  if (!mi_prim_heap_has_room(size, try_alignment)) {
+    *addr = NULL;
+    return ENOMEM;
+  }
+  void* p = emscripten_builtin_memalign(try_alignment, size);
   *addr = p;
   if (p == 0) {
     return ENOMEM;
@@ -111,17 +127,17 @@ int _mi_prim_decommit(void* addr, size_t size, bool* needs_recommit) {
   return 0;
 }
 
-int _mi_prim_reset(void* addr, size_t size) {
-  MI_UNUSED(addr); MI_UNUSED(size);
+int _mi_prim_reset(void* addr, size_t size, bool eager) {
+  MI_UNUSED(addr); MI_UNUSED(size); MI_UNUSED(eager);
   return 0;
 }
 
-int _mi_prim_reuse(void* addr, size_t size) {
-  MI_UNUSED(addr); MI_UNUSED(size);
+int _mi_prim_guard(void* addr, size_t size, bool set_guard, bool is_committed) {
+  MI_UNUSED(addr); MI_UNUSED(size); MI_UNUSED(set_guard); MI_UNUSED(is_committed);
   return 0;
 }
 
-int _mi_prim_protect(void* addr, size_t size, bool protect) {
+int _mi_prim_protect(void* addr, size_t size, mi_protect_t protect) {
   MI_UNUSED(addr); MI_UNUSED(size); MI_UNUSED(protect);
   return 0;
 }
@@ -155,7 +171,7 @@ size_t _mi_prim_numa_node_count(void) {
 
 mi_msecs_t _mi_prim_clock_now(void) {
   // todo: use a monotonic clock instead
-  return emscripten_date_now();  
+  return emscripten_date_now();
 }
 
 
@@ -174,10 +190,10 @@ void _mi_prim_process_info(mi_process_info_t* pinfo)
 // Output
 //----------------------------------------------------------------
 
-#include <emscripten/console.h>
+#include <stdio.h>  // fputs
 
 void _mi_prim_out_stderr( const char* msg) {
-  emscripten_console_error(msg);
+  fputs(msg, stderr);  // not `emscripten_console_error` as that appends a newline
 }
 
 
@@ -185,12 +201,21 @@ void _mi_prim_out_stderr( const char* msg) {
 // Environment
 //----------------------------------------------------------------
 
+// Under node, host environment variables are only visible when linking with `-sNODE_HOST_ENV=1`.
+// (Define `MI_NO_GETENV` to exclude this code)
+extern char** environ;
+
 int _mi_prim_getenv(const char* name, char* result, size_t result_size) {
-  // For code size reasons, do not support environ customization for now.
-  MI_UNUSED(name);
-  MI_UNUSED(result);
-  MI_UNUSED(result_size);
-  return 0; // not found
+  return _mi_prim_getenv_by_visit(name, result, result_size);
+}
+
+bool _mi_prim_env_visit(mi_env_visit_fun* visit, void* arg) {
+  char** env = environ;
+  if (env == NULL) return false;  // not yet initialized
+  for (int i = 0; i < 10000 && env[i] != NULL; i++) {
+    visit(env[i], arg);
+  }
+  return true;
 }
 
 
@@ -208,34 +233,38 @@ bool _mi_prim_random_buf(void* buf, size_t buf_len) {
 // Thread init/done
 //----------------------------------------------------------------
 
-#if defined(MI_USE_PTHREADS)
+#if MI_USE_PTHREADS
 
 // use pthread local storage keys to detect thread ending
 // (and used with MI_TLS_PTHREADS for the default theap)
-pthread_key_t _mi_heap_default_key = MI_PTHREAD_KEY_INVALID;
+// atomic as a thread may initialize while the process is exiting and deleting the key
+static _Atomic(pthread_key_t) _mi_heap_default_key = MI_ATOMIC_VAR_INIT(MI_PTHREAD_KEY_INVALID);
 
 static void mi_pthread_done(void* value) {
   if (value!=NULL) {
-    _mi_thread_done((mi_theap_t*)value);
+    _mi_thread_done(mi_ptr_signed_from_ptr(mi_theap_t,value));
   }
 }
 
 void _mi_prim_thread_init_auto_done(void) {
-  mi_assert_internal(_mi_heap_default_key == MI_PTHREAD_KEY_INVALID);
-  pthread_key_create(&_mi_heap_default_key, &mi_pthread_done);
+  mi_assert_internal(mi_atomic_load_relaxed(&_mi_heap_default_key) == MI_PTHREAD_KEY_INVALID);
+  pthread_key_t key;
+  if (pthread_key_create(&key, &mi_pthread_done) == 0) {
+    mi_atomic_store_release(&_mi_heap_default_key, key);
+  }
 }
 
 void _mi_prim_thread_done_auto_done(void) {
-  pthread_key_t key = _mi_heap_default_key;
+  pthread_key_t key = mi_atomic_exchange_relaxed(&_mi_heap_default_key, MI_PTHREAD_KEY_INVALID);
   if (key != MI_PTHREAD_KEY_INVALID) {  // do not leak the key, see issue #809
-    _mi_heap_default_key = MI_PTHREAD_KEY_INVALID;
     pthread_key_delete(key);
   }
 }
 
-void _mi_prim_thread_associate_default_theap(mi_theap_t* theap) {
-  if (_mi_heap_default_key != MI_PTHREAD_KEY_INVALID) {  // can happen during recursive invocation on freeBSD
-    pthread_setspecific(_mi_heap_default_key, theap);
+void _mi_prim_thread_associate_default_theap(mi_ptr_signed(mi_theap_t) theap) {
+  pthread_key_t key = mi_atomic_load_relaxed(&_mi_heap_default_key);
+  if (key != MI_PTHREAD_KEY_INVALID) {  // can happen during recursive invocation on freeBSD
+    pthread_setspecific(key, mi_ptr_signed_as_ptr(void,theap));
   }
 }
 
@@ -249,10 +278,14 @@ void _mi_prim_thread_done_auto_done(void) {
   // nothing
 }
 
-void _mi_prim_thread_associate_default_theap(mi_theap_t* theap) {
+void _mi_prim_thread_associate_default_theap(mi_ptr_signed(mi_theap_t) theap) {
   MI_UNUSED(theap);
 }
 #endif
+
+void _mi_prim_thread_init(void) {
+  // nothing
+}
 
 bool _mi_prim_thread_is_in_threadpool(void) {
   return false;
@@ -260,4 +293,8 @@ bool _mi_prim_thread_is_in_threadpool(void) {
 
 void _mi_prim_thread_yield(void) {
   sched_yield();
+}
+
+bool _mi_prim_process_is_killed(void) {
+  return false;
 }

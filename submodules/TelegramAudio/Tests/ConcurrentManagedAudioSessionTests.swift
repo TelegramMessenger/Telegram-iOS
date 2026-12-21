@@ -627,6 +627,54 @@ final class ConcurrentManagedAudioSessionTests: XCTestCase {
         XCTAssertEqual(values.values.last, false)
     }
 
+    /// The wakeup manager keeps the network in the background while `isActive()` is true (`AppDelegate`'s
+    /// `hasActiveAudioSession`, subscribed at launch): a call that sets up its own session (no CallKit) must report it.
+    func testACallsOwnSessionIsReportedActiveToAnEarlierSubscriber() {
+        let (session, _) = self.makeSession()
+        let values = CollectedValues<Bool>()
+        let disposable = session.isActive().start(next: { value in
+            values.append(value)
+        })
+        self.settle()
+        XCTAssertEqual(values.values.last, false, "\(values.values)")
+
+        let call = self.push(session, "call", .voiceCall)
+        self.settle()
+        XCTAssertEqual(values.values.last, true, "\(values.values)")
+
+        call.disposable?.dispose()
+        self.settle()
+        disposable.dispose()
+    }
+
+    /// A call without CallKit sets its session up on the main thread, synchronously (`SharedCallAudioContext`:
+    /// `setup(synchronous: true)`), so its `true` reaches a main-queue subscriber at once. Nothing the session sent
+    /// before it from its own queue may land after it: the wakeup manager (`AppDelegate`'s `hasActiveAudioSession`)
+    /// took the account offline in the background for a whole group call when a stale `false` did.
+    func testACallsSynchronousSetupOnTheMainThreadIsNotOvertakenByAStaleInactive() {
+        let (session, _) = self.makeSession()
+        let values = CollectedValues<Bool>()
+        let disposable = (session.isActive() |> deliverOnMainQueue).start(next: { value in
+            values.append(value)
+        })
+        self.settle()
+
+        let call = self.push(session, "call", .voiceCall, requestSession: false)
+        // The session admits the call on its own queue while the main thread is busy, as it is in the app: whatever
+        // the admission reports to the main queue waits behind this turn.
+        let deadline = Date().addingTimeInterval(2.0)
+        while call.activations == 0 && Date() < deadline {
+            usleep(1000)
+        }
+        usleep(100_000)
+        XCTAssertEqual(call.activations, 1)
+        call.control?.setup(synchronous: true)
+        self.settle()
+        disposable.dispose()
+
+        XCTAssertEqual(values.values.last, true, "\(values.values)")
+    }
+
     func testRecordingDuringCallSignal() {
         let (session, _) = self.makeSession()
         let _ = self.push(session, "call", .voiceCall)
@@ -691,5 +739,52 @@ final class ConcurrentManagedAudioSessionTests: XCTestCase {
         player.control?.setOutputMode(.custom(.builtin))
         self.settle()
         XCTAssertEqual(backend.log, [], "\(backend.log)")
+    }
+
+    // MARK: - Debug Settings ▸ "Recording: respect system microphone"
+
+    /// The default session hands the option to the policy (#307): with it on, a voice message's session allows no
+    /// Bluetooth HFP and asks for the speaker as its default output; off, it is the session it always was.
+    func testRecordingFollowsTheRespectSystemMicrophoneOption() {
+        let (session, backend) = self.makeSession()
+        let _ = self.push(session, "recorder", self.voiceMessage)
+        self.settle()
+        let off: AudioSessionCategoryOptions = [.allowBluetoothHFP, .mixWithOthers]
+        XCTAssertTrue(backend.log.contains("configure playAndRecord default options=\(off.rawValue)"), "\(backend.log)")
+
+        ManagedAudioSessionImpl.respectsSystemRecordingInput = true
+        defer {
+            ManagedAudioSessionImpl.respectsSystemRecordingInput = false
+        }
+        let (otherSession, otherBackend) = self.makeSession()
+        let _ = self.push(otherSession, "recorder", self.voiceMessage)
+        self.settle()
+        let on: AudioSessionCategoryOptions = [.allowBluetoothA2DP, .defaultToSpeaker, .mixWithOthers]
+        XCTAssertTrue(
+            otherBackend.log.contains("configure playAndRecord default options=\(on.rawValue)"),
+            "\(otherBackend.log)"
+        )
+    }
+
+    // A player that ran beside a mixing recorder leaves: the session is written again (reapplySession) and must keep
+    // the option's record options, or HFP comes back mid-recording.
+    func testRecordingKeepsTheRespectSystemMicrophoneOptionAfterAPlayerLeaves() {
+        ManagedAudioSessionImpl.respectsSystemRecordingInput = true
+        defer {
+            ManagedAudioSessionImpl.respectsSystemRecordingInput = false
+        }
+        let (session, backend) = self.makeSession()
+        let _ = self.push(session, "recorder", self.voiceMessage)
+        self.settle()
+        let player = self.push(session, "player", .play(mixWithOthers: false))
+        self.settle()
+        player.disposable?.dispose()
+        self.settle()
+        let on: AudioSessionCategoryOptions = [.allowBluetoothA2DP, .defaultToSpeaker, .mixWithOthers]
+        XCTAssertEqual(
+            backend.log.last(where: { $0.hasPrefix("configure") }),
+            "configure playAndRecord default options=\(on.rawValue)",
+            "\(backend.log)"
+        )
     }
 }

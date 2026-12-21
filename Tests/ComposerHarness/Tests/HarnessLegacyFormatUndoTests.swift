@@ -13,7 +13,7 @@ import ChatInputTextNode
 ///
 /// Seen for Bold and Italic; Quote and Link go through the same path.
 ///
-/// **How it was seen.** K1, 2026-09-23, seventh roam: `insertText:` on the `ChatInputTextView`, the
+/// **How it was seen.** Simulator A, 2026-09-23, seventh roam: `insertText:` on the `ChatInputTextView`, the
 /// panel's `formatAttributesBold:` / `formatAttributesItalic:` through lldb, then the text view's
 /// `undoManager` (`canUndo`, `undo`, `redo`). Seen 2× (Bold, Italic).
 ///

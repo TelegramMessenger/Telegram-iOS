@@ -143,6 +143,40 @@ static const NSTimeInterval kRetryWindow = 10.0;
 
 #pragma mark - Fix 2: a waiting connection always asks again
 
+// SIM binding (India): a frozen session refuses auth.exportAuthorization on the main connection, so every transfer
+// fails until the freeze lifts. The waiting connection asks again only after the context's backoff (1 s, then 2 s,
+// doubling to at most 60 s): never a tight loop, never a give-up, and its transport comes as soon as an export is
+// answered again.
+- (void)testARefusedTransferIsRetriedWithGrowingDelays {
+    MTTestProtoObserver *observer = nil;
+    MTProto *proto = [self makeDownloadConnection:&observer];
+    [proto resume];
+    XCTAssertTrue([_recorder waitForTransferCount:1 timeout:5.0]);
+
+    CFAbsoluteTime firstFailed = CFAbsoluteTimeGetCurrent();
+    [[_recorder transferAtIndex:0] failWithError];
+    XCTAssertTrue([_recorder waitForTransferCount:2 timeout:kRetryWindow], @"a refused transfer was given up");
+    if ([_recorder transferCount] < 2) {
+        return;
+    }
+    XCTAssertGreaterThanOrEqual(CFAbsoluteTimeGetCurrent() - firstFailed, 0.9, @"the first retry came without a backoff");
+    XCTAssertEqual([_recorder transferCount], 2u);
+
+    CFAbsoluteTime secondFailed = CFAbsoluteTimeGetCurrent();
+    [[_recorder transferAtIndex:1] failWithError];
+    XCTAssertTrue([_recorder waitForTransferCount:3 timeout:kRetryWindow], @"a second refused transfer was given up");
+    if ([_recorder transferCount] < 3) {
+        return;
+    }
+    XCTAssertGreaterThanOrEqual(CFAbsoluteTimeGetCurrent() - secondFailed, 1.9, @"the backoff did not grow");
+    XCTAssertEqual([_recorder transferCount], 3u);
+    XCTAssertFalse(observer.hasTransport, @"no transport while the token is missing");
+
+    [[_recorder transferAtIndex:2] succeed];
+
+    XCTAssertTrue(MTTestWaitUntil(1.0, ^bool{ return observer.hasTransport; }), @"an answered export did not release the waiting connection at once");
+}
+
 // The live case: the transfer fails while the connections are waiting.
 - (void)testFailedTransferIsRetriedWhileConnectionsWait {
     NSMutableArray<MTTestProtoObserver *> *observers = [[NSMutableArray alloc] init];

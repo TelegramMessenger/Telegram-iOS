@@ -190,6 +190,7 @@ final class NewsFeedListView: UIView {
             self.applyCascade()
             // Rows loaded or rebased.
             self.updateFreshGlows()
+            self.updateMediaVisibility()
         }
         self.coreList.didEndDragging = { [weak self] in
             guard let self else {
@@ -210,6 +211,8 @@ final class NewsFeedListView: UIView {
             self?.readMetrics?.reportUserActivity()
             // Scrolling closes an open swipe (spec §5).
             self?.closeSwipedRows(animated: true)
+            // It also lays out what Show more held below the screen, before the scroll brings it up.
+            self?.releaseHeldTextExpansions()
             self?.onWillBeginDragging?()
             self?.onDragBegan?()
         }
@@ -248,8 +251,38 @@ final class NewsFeedListView: UIView {
         }
         self.applyCascade()
         self.updateFreshGlows()
+        self.updateMediaVisibility()
         // A pass that loads rows without moving the window (the first one, a size change) fires no scroll callback.
         self.readMetrics?.update()
+    }
+
+    // MARK: Media on screen
+
+    /// Something covers the list (the search's results): nothing of it counts as on screen.
+    var isCovered = false {
+        didSet {
+            if self.isCovered != oldValue {
+                self.updateMediaVisibility()
+            }
+        }
+    }
+
+    /// Tells each loaded post row what of it is on screen: the viewport, inside the window (a page off to the side, a
+    /// screen out of one, show nothing), so an expanded post's gallery plays its videos only there, as a chat plays
+    /// its visible messages' (`NewsGalleryVideoPlayer`). A row of the preload margin is loaded but not on screen.
+    func updateMediaVisibility() {
+        var visible = CGRect.null
+        if let window = self.window, !self.isCovered {
+            visible = self.viewport.intersection(self.convert(window.bounds, from: window))
+        }
+        for view in self.coreList.loadedItemViews {
+            guard let row = self.postRow(view) else {
+                continue
+            }
+            let frame = self.coreList.presentedFrame(of: view)
+            let shown = frame.intersection(visible)
+            row.updateMediaVisibility(shown.isNull || shown.isEmpty ? nil : shown.offsetBy(dx: -frame.minX, dy: -frame.minY))
+        }
     }
 
     // MARK: New-posts glow (spec §4.2)
@@ -324,12 +357,13 @@ final class NewsFeedListView: UIView {
     }
 
     /// Whoever follows the offset (the header's search fold, the pills, the floating avatars' stick line) follows a
-    /// scroll pass's travel frame by frame, where the rows are drawn, as ListView reported its animated scrolls: on the
-    /// pass's own spring the header ran its unfold from the first frame, while its pose changes only over the last
-    /// `blockHeight` of the travel, so the search opened over rows still on their way (a scroll to the top from a row
-    /// or more down). Until the travel is over or `duration` and a frame's grace have passed.
+    /// scroll pass's travel frame by frame, where the rows are drawn (`drawnScrollOffset`), as ListView reported its
+    /// animated scrolls: on the pass's own spring the header ran its unfold from the first frame, while its pose changes
+    /// only over the last `blockHeight` of the travel, so the search opened over rows still on their way (a scroll to
+    /// the top from a row or more down). Until the rows have landed (`newsViewportFollowIsOver`), or `duration` and a
+    /// commit's delay with a frame's grace have passed.
     private func followViewportAnimation(duration: Double) {
-        self.viewportFollowDeadline = CACurrentMediaTime() + duration + 0.1
+        self.viewportFollowDeadline = CACurrentMediaTime() + duration + 0.4
         if self.viewportFollowLink == nil {
             self.viewportFollowLink = SharedDisplayLinkDriver.shared.add(framesPerSecond: .max, { [weak self] _ in
                 self?.viewportFollowTick()
@@ -338,11 +372,29 @@ final class NewsFeedListView: UIView {
     }
 
     private func viewportFollowTick() {
-        let isOver = self.coreList.viewportAnimationOffset == 0.0 || CACurrentMediaTime() > (self.viewportFollowDeadline ?? 0.0)
-        if isOver {
+        let drawn = self.drawnScrollOffset()
+        var drawnDistanceToRest: CGFloat?
+        if case let .known(drawnValue) = drawn, case let .known(settledValue) = self.scrollOffset(settled: true) {
+            drawnDistanceToRest = drawnValue - settledValue
+        }
+        if newsViewportFollowIsOver(modelOffset: self.coreList.viewportAnimationOffset, drawnDistanceToRest: drawnDistanceToRest, now: CACurrentMediaTime(), deadline: self.viewportFollowDeadline ?? 0.0) {
             self.stopFollowingViewportAnimation()
         }
-        self.onScrollOffsetChanged?(self.reportedOffset(), .immediate)
+        self.onScrollOffsetChanged?(drawn, .immediate)
+    }
+
+    /// The list's offset where row 0 is drawn now: its layer's presentation, which runs on Core Animation's clock.
+    /// CoreList's `presentedFrame(of:)` samples its animation model, which counts from the pass's submission, while Core
+    /// Animation starts the pass's animations at its commit, after the pass's own work: loading expanded rows
+    /// synchronously took 52 ms on the simulator (2026-12-04), and the model's frame of row 0 was up to 320 pt ahead of
+    /// the screen in a scroll to the top, so the search unfolded over posts still sliding in. Only for a pass's travel,
+    /// whose animations are committed by the time the display link ticks; otherwise as `reportedOffset()`.
+    private func drawnScrollOffset() -> ScrollOffset {
+        guard !self.items.isEmpty, let range = self.coreList.loadedIndexRange, range.first == 0, let view = self.coreList.loadedItemView(at: 0), let rowLayer = view.layer.presentation(), let listLayer = self.coreList.layer.presentation() else {
+            return self.reportedOffset()
+        }
+        let frame = rowLayer.convert(rowLayer.bounds, to: listLayer)
+        return .known(-(frame.minY - self.insets.top))
     }
 
     private func stopFollowingViewportAnimation() {
@@ -387,6 +439,21 @@ final class NewsFeedListView: UIView {
             return nil
         }
         return self.postRow(view)
+    }
+
+    private func releaseHeldTextExpansions() {
+        var released = false
+        for view in self.coreList.loadedItemViews {
+            if self.postRow(view)?.releaseHeldTextExpansion() == true {
+                released = true
+            }
+        }
+        // Laid out now, in the frame of the drag's first move: the row's own request is a pass on the next turn, and
+        // until then that move brings up what was held, the cut text with the next row right under it (three frames
+        // at 120 Hz, recorded).
+        if released {
+            self.coreList.applyChanges(transition: .immediate)
+        }
     }
 
     /// One open row at a time: closes every loaded row but `keptRow`. A row outside the loaded window is gone and
@@ -512,6 +579,17 @@ final class NewsFeedListView: UIView {
         }
     }
 
+    /// Before Show more's pass on `identity`'s post: the post holds back the growth past this list's bottom, so the rows
+    /// under it travel no farther than the screen's room on the pass's spring and the rest comes at once, below the
+    /// screen (`NewsExpandedPostContentView.heldGrowth`); and the window widens by that travel.
+    func prepareTextExpansion(identity: AnyHashable, duration: Double) {
+        guard let row = self.postRow(identity: identity), let growth = row.textExpansionGrowth else {
+            return
+        }
+        row.holdTextExpansion(visibleBottom: self.convert(CGPoint(x: 0.0, y: self.bounds.maxY), to: row).y)
+        self.prepareHeightChange(travel: min(growth, self.bounds.height), preloadsRows: false, duration: duration)
+    }
+
     /// `prepareHeightChange` for rows that may travel `screens` heights of this list.
     func prepareHeightChange(screens: CGFloat, preloadsRows: Bool, duration: Double) {
         self.prepareHeightChange(travel: self.bounds.height * screens, preloadsRows: preloadsRows, duration: duration)
@@ -570,8 +648,22 @@ final class NewsFeedListView: UIView {
         self.isUserInteractionEnabled = false
     }
 
+    /// The time since the rows began cascading in (`applyCascade`): 0 while a cascade waits for the list's next pass, nil
+    /// without one.
+    var cascadeElapsed: Double? {
+        if self.pendingCascade {
+            return 0.0
+        }
+        guard let start = self.cascadeStart else {
+            return nil
+        }
+        return CACurrentMediaTime() - start.time
+    }
+
     /// Rows present within 0.6 s of the content arriving fade and rise in, top to bottom, 45 ms apart (Feed2
-    /// FeedRow.swift:104-112). Positions count from the first row loaded when the content arrived (spec §11.4).
+    /// FeedRow.swift:104-112). Positions count from the first row loaded when the content arrived (spec §11.4). An
+    /// expanded row's floating avatar, which is no part of the row, fades and rises with the row it sits on
+    /// (`newsCascadeAvatarRow`).
     private func applyCascade() {
         if self.pendingCascade {
             self.pendingCascade = false
@@ -593,6 +685,9 @@ final class NewsFeedListView: UIView {
         guard let range = self.coreList.loadedIndexRange else {
             return
         }
+        var delays: [Int: Double] = [:]
+        // Each run's avatar, with the run's rows cascading in this pass, in the list's order.
+        var avatarRuns: [(avatar: NewsFloatingAvatarView, rows: [(index: Int, minY: CGFloat, maxY: CGFloat)])] = []
         for index in range.first ... range.last {
             guard let itemView = self.coreList.loadedItemView(at: index) as? CoreListComponentItemView, let content = itemView.componentView else {
                 continue
@@ -601,11 +696,40 @@ final class NewsFeedListView: UIView {
                 continue
             }
             let delay = max(0.0, start.time + NewsCascade.delay(position: max(0, index - start.firstIndex)) - now)
-            // A loaded row is in the list, so its layer converts to the list's clock.
-            content.layer.add(NewsSpring.appear.makeAnimation(keyPath: "opacity", from: 0.0 as NSNumber, to: 1.0 as NSNumber, delay: delay, on: content.layer), forKey: "newsCascadeAlpha")
-            if !self.reduceMotion {
-                content.layer.add(NewsSpring.appear.makeAnimation(keyPath: "transform.translation.y", from: NewsCascade.offset as NSNumber, to: 0.0 as NSNumber, delay: delay, on: content.layer), forKey: "newsCascadeOffset")
+            delays[index] = delay
+            self.cascadeIn(content.layer, delay: delay)
+            guard let post = content as? NewsFeedPostComponent.View else {
+                continue
             }
+            let rowFrame = itemView.convert(itemView.bounds, to: self)
+            for avatar in post.floatingAvatars where !self.cascadedViews.contains(ObjectIdentifier(avatar)) {
+                let row = (index: index, minY: rowFrame.minY, maxY: rowFrame.maxY)
+                if let runIndex = avatarRuns.firstIndex(where: { $0.avatar === avatar }) {
+                    avatarRuns[runIndex].rows.append(row)
+                } else {
+                    avatarRuns.append((avatar, [row]))
+                }
+            }
+        }
+        for (avatar, rows) in avatarRuns {
+            guard let layer = avatar.avatarLayer else {
+                continue
+            }
+            let avatarMidY = avatar.convert(avatar.avatarFrame, to: self).midY
+            guard let index = newsCascadeAvatarRow(avatarMidY: avatarMidY, rows: rows), let delay = delays[index] else {
+                continue
+            }
+            self.cascadedViews.insert(ObjectIdentifier(avatar))
+            self.cascadeIn(layer, delay: delay)
+        }
+    }
+
+    /// A row's content, or the floating avatar sitting on it, fades and rises in after `delay`.
+    private func cascadeIn(_ layer: CALayer, delay: Double) {
+        // A loaded row and its run's attachments are in the list, so the layer converts to the list's clock.
+        layer.add(NewsSpring.appear.makeAnimation(keyPath: "opacity", from: 0.0 as NSNumber, to: 1.0 as NSNumber, delay: delay, on: layer), forKey: "newsCascadeAlpha")
+        if !self.reduceMotion {
+            layer.add(NewsSpring.appear.makeAnimation(keyPath: "transform.translation.y", from: NewsCascade.offset as NSNumber, to: 0.0 as NSNumber, delay: delay, on: layer), forKey: "newsCascadeOffset")
         }
     }
 
@@ -636,6 +760,7 @@ final class NewsFeedListView: UIView {
         self.onScrollOffsetChanged?(self.reportedOffset(), .immediate)
         self.layoutSkeleton()
         self.updateFreshGlows()
+        self.updateMediaVisibility()
     }
 
     /// How far the list is pulled past its resting top, hold included; 0 when scrolled or unknown.
@@ -699,6 +824,17 @@ final class NewsFeedListView: UIView {
         let viewport = self.viewport
         var result = Set<AnyHashable>()
         for row in self.visibleRowFrames() where row.index < self.items.count && row.frame.intersects(viewport) {
+            result.insert(self.items[row.index].identity)
+        }
+        return result
+    }
+
+    /// The identities of the rows the list draws now: their frames meet its bounds, under the header's and the tab bar's
+    /// glass too, where `visibleItemIdentities` stops at the viewport.
+    var drawnItemIdentities: Set<AnyHashable> {
+        let bounds = CGRect(origin: CGPoint(), size: self.bounds.size)
+        var result = Set<AnyHashable>()
+        for row in self.visibleRowFrames() where row.index < self.items.count && row.frame.intersects(bounds) {
             result.insert(self.items[row.index].identity)
         }
         return result
@@ -791,6 +927,7 @@ final class NewsFeedListView: UIView {
         self.reportOffsetOnceSettled(after: transition)
         self.onProgrammaticScroll?()
         self.updateFreshGlows()
+        self.updateMediaVisibility()
     }
 
     func scrollToTop() {

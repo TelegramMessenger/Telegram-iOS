@@ -116,6 +116,7 @@ import MediaEditorScreen
 import WallpaperGalleryScreen
 import WallpaperGridScreen
 import VideoMessageCameraScreen
+import DualVideoMessageCamera
 import TopMessageReactions
 import AudioWaveform
 import PeerNameColorScreen
@@ -229,6 +230,25 @@ extension ChatControllerImpl {
         })
     }
     
+    /// The avatar's long-press menu: what the chat's content allows, while the chat is not a preview. The content data
+    /// keeps the first, so a preview that becomes the chat (`animateFromPreviewing`, a News post opened by tap) applies
+    /// this again.
+    func updateInfoAvatarContextAction() {
+        var isEnabled = false
+        switch self.contentData?.state.infoAvatar {
+        case let .peer(_, _, contextActionIsEnabled, _):
+            isEnabled = contextActionIsEnabled
+        case let .emojiStatus(_, contextActionIsEnabled):
+            isEnabled = contextActionIsEnabled
+        case .none:
+            isEnabled = false
+        }
+        if case .standard(.previewing) = self.mode {
+            isEnabled = false
+        }
+        (self.chatInfoNavigationButton?.buttonItem.customDisplayNode as? ChatAvatarNavigationNode)?.contextActionIsEnabled = isEnabled
+    }
+    
     func contentDataUpdated(synchronous: Bool, forceAnimationTransition: ContainedViewLayoutTransition?, previousState: ContentData.State) {
         guard let contentData = self.contentData else {
             return
@@ -237,18 +257,15 @@ extension ChatControllerImpl {
         
         if let infoAvatar = contentData.state.infoAvatar {
             switch infoAvatar {
-            case let .peer(peer, imageOverride, contextActionIsEnabled, accessibilityLabel):
+            case let .peer(peer, imageOverride, _, accessibilityLabel):
                 (self.chatInfoNavigationButton?.buttonItem.customDisplayNode as? ChatAvatarNavigationNode)?.setPeer(context: self.context, theme: self.presentationData.theme, peer: peer, overrideImage: imageOverride, synchronousLoad: synchronous)
-                (self.chatInfoNavigationButton?.buttonItem.customDisplayNode as? ChatAvatarNavigationNode)?.contextActionIsEnabled = contextActionIsEnabled
                 self.chatInfoNavigationButton?.buttonItem.accessibilityLabel = accessibilityLabel
-            case let .emojiStatus(content, contextActionIsEnabled):
+            case let .emojiStatus(content, _):
                 (self.chatInfoNavigationButton?.buttonItem.customDisplayNode as? ChatAvatarNavigationNode)?.setStatus(context: self.context, content: content)
-                (self.chatInfoNavigationButton?.buttonItem.customDisplayNode as? ChatAvatarNavigationNode)?.contextActionIsEnabled = contextActionIsEnabled
                 self.chatInfoNavigationButton?.buttonItem.accessibilityLabel = self.presentationData.strings.Conversation_ContextMenuOpenProfile
             }
-        } else {
-            (self.chatInfoNavigationButton?.buttonItem.customDisplayNode as? ChatAvatarNavigationNode)?.contextActionIsEnabled = false
         }
+        self.updateInfoAvatarContextAction()
         
         if let avatarNode = self.avatarNode {
             avatarNode.avatarNode.setStoryStats(storyStats: contentData.state.storyStats.flatMap { storyStats -> AvatarNode.StoryStats? in
@@ -3081,6 +3098,7 @@ extension ChatControllerImpl {
             })
             
             if let updatedMode = updatedMode, updatedMode == .video {
+                strongSelf.prepareDualVideoRecorder()
                 let _ = ApplicationSpecificNotice.incrementChatMediaMediaRecordingTips(accountManager: strongSelf.context.sharedContext.accountManager, count: 3).startStandalone()
             }
             
@@ -4177,6 +4195,17 @@ extension ChatControllerImpl {
             let insets = layout.insets(options: .input)
             let bottomInset = max(insets.bottom, cleanInsets.bottom) + 54.0
             
+            // The glass menu opens above the button but sizes a menu as if it had the screen's height, so with the
+            // keyboard up a long list would push the header off the top. The list keeps to the room above the button
+            // when it opens: less the menu's top inset (status bar + 8) and its spacing from the button (7), as
+            // ContextControllerExtractedPresentationNode's topInset and contentActionsSpacing, and about 60 for the
+            // header and the paddings.
+            var peerListMaxHeight: CGFloat?
+            if let window = node.view.window {
+                let sourceFrame = node.view.convert(node.view.bounds, to: window)
+                peerListMaxHeight = sourceFrame.minY - 7.0 - (window.safeAreaInsets.top + 8.0) - 60.0
+            }
+
             let defaultMyPeerId: EnginePeer.Id
             if let channel = strongSelf.presentationInterfaceState.renderedPeer?.chatMainPeer as? TelegramChannel, case .group = channel.info, channel.hasPermission(.canBeAnonymous) {
                 defaultMyPeerId = channel.id
@@ -4189,7 +4218,7 @@ extension ChatControllerImpl {
             
             var items: [ContextMenuItem] = []
             items.append(.custom(ChatSendAsPeerTitleContextItem(text: strongSelf.presentationInterfaceState.strings.Conversation_SendMesageAs.uppercased()), false))
-            items.append(.custom(ChatSendAsPeerListContextItem(context: strongSelf.context, chatPeerId: peerId, peers: peers, selectedPeerId: myPeerId, isPremium: isPremium, action: { [weak self] peer in
+            items.append(.custom(ChatSendAsPeerListContextItem(context: strongSelf.context, chatPeerId: peerId, peers: peers, selectedPeerId: myPeerId, isPremium: isPremium, maxHeight: peerListMaxHeight, action: { [weak self] peer in
                 guard let self else {
                     return
                 }
@@ -4216,7 +4245,9 @@ extension ChatControllerImpl {
             
             strongSelf.chatDisplayNode.messageTransitionNode.dismissMessageReactionContexts()
             
-            let contextController = makeContextController(presentationData: strongSelf.presentationData, source: .reference(ChatControllerContextReferenceContentSource(controller: strongSelf, sourceView: node.view, insets: UIEdgeInsets(top: 0.0, left: 0.0, bottom: bottomInset, right: 0.0), contentInsets: UIEdgeInsets(top: 0.0, left: 0.0, bottom: 0.0, right: 0.0))), items: .single(ContextController.Items(content: .list(items))), gesture: gesture, workaroundUseLegacyImplementation: true)
+            // The glass menu, as the send-as menu in stories and the app's other menus are, opening above the button
+            // (#337).
+            let contextController = makeContextController(presentationData: strongSelf.presentationData, source: .reference(ChatControllerContextReferenceContentSource(controller: strongSelf, sourceView: node.view, insets: UIEdgeInsets(top: 0.0, left: 0.0, bottom: bottomInset, right: 0.0), contentInsets: UIEdgeInsets(top: 0.0, left: 0.0, bottom: 0.0, right: 0.0), actionsOnTop: true)), items: .single(ContextController.Items(content: .list(items))), gesture: gesture)
             contextController.dismissed = { [weak self] in
                 if let strongSelf = self {
                     strongSelf.updateChatPresentationInterfaceState(interactive: true, {
@@ -4353,6 +4384,11 @@ extension ChatControllerImpl {
             guard let self, let peerId = self.chatLocation.peerId else {
                 return
             }
+            // A visit shows what the bar acts on: Show Original turns it off, Translate on again. The choice is stored as
+            // always. The bar of a location switched to in place (a thread) leaves the chat's visit alone.
+            if self.translationVisit != nil {
+                self.translationVisit = chatTranslationVisit(self.translationVisit, afterBarAction: type == .translated ? .translate : .showOriginal, atPeerId: peerId, threadId: self.chatLocation.threadId)
+            }
             let _ = (updateChatTranslationStateInteractively(engine: self.context.engine, peerId: peerId, threadId: self.chatLocation.threadId,  { current in
                 return current?.withIsEnabled(type == .translated)
             })
@@ -4368,12 +4404,18 @@ extension ChatControllerImpl {
                 return
             }
             let langCode = normalizeTranslationLanguage(langCode)
+            if self.translationVisit != nil {
+                self.translationVisit = chatTranslationVisit(self.translationVisit, afterBarAction: .changeLanguage(langCode), atPeerId: peerId, threadId: self.chatLocation.threadId)
+            }
             let _ = updateChatTranslationStateInteractively(engine: self.context.engine, peerId: peerId, threadId: self.chatLocation.threadId, { current in
                 return current?.withToLang(langCode).withIsEnabled(true)
             }).startStandalone()
         }, addDoNotTranslateLanguage: { [weak self] langCode in
             guard let self, let peerId = self.chatLocation.peerId else {
                 return
+            }
+            if self.translationVisit != nil {
+                self.translationVisit = chatTranslationVisit(self.translationVisit, afterBarAction: .doNotTranslate, atPeerId: peerId, threadId: self.chatLocation.threadId)
             }
             let _ = updateTranslationSettingsInteractively(accountManager: self.context.sharedContext.accountManager, { current in
                 var updated = current
@@ -4827,7 +4869,10 @@ extension ChatControllerImpl {
             }
         }, chatController: { [weak self] in
             return self
-        }, statuses: ChatPanelInterfaceInteractionStatuses(editingMessage: self.editingMessage.get(), startingBot: self.startingBot.get(), unblockingPeer: self.unblockingPeer.get(), searching: self.searching.get(), loadingMessage: self.loadingMessage.get(), inlineSearch: self.performingInlineSearch.get()))
+        }, statuses: ChatPanelInterfaceInteractionStatuses(editingMessage: self.editingMessage.get(), startingBot: self.startingBot.get(), unblockingPeer: self.unblockingPeer.get(), searching: self.searching.get(), loadingMessage: self.loadingMessage.get(), inlineSearch: self.performingInlineSearch.get()), updateMediaRecordingTranslation: { [weak self] translation in
+            // The dual round video's screen follows the finger itself (lock at 90 pt up, cancel at 150 pt left).
+            self?.dualVideoRecorderValue?.updateRecordingGesture(translation: translation)
+        })
         
         interfaceInteraction.replaceVoiceDraft = { [weak self] mediaDraft, textState, transition in
             guard let self else {
@@ -4887,10 +4932,22 @@ extension ChatControllerImpl {
             }
         }
         
+        // Telegram Premium's speed limit toast. A toast nobody sees must not spend its direction's period, so the chat
+        // shows one, and claims the period, only while the app is active and the chat is the one the user is on, with
+        // nothing over it:
+        // - `isInFocus`: the top of its navigation, under no modal or focus-taking overlay (attachment menu, gallery);
+        //   never true for a chat embedded in another screen (a profile's tabs keep theirs laid out off screen);
+        // - `canReadHistoryValue`: no context menu or sheet of its own over it;
+        // - `traceVisibility`: in the window, under nothing opaque.
+        // An event it does not show changes nothing: a throttled transfer reports the limit again with its next part.
+        // Only one of the chats that receive an event can claim it.
         var lastEventTimestamp: Double = 0.0
         self.networkSpeedEventsDisposable = (self.context.account.network.networkSpeedLimitedEvents
         |> deliverOnMainQueue).start(next: { [weak self] event in
             guard let self else {
+                return
+            }
+            guard self.isApplicationActiveValue, self.isInFocus, self.canReadHistoryValue, self.traceVisibility() else {
                 return
             }
             
@@ -4917,11 +4974,13 @@ extension ChatControllerImpl {
             }
             
             let timestamp = CFAbsoluteTimeGetCurrent()
-            if lastEventTimestamp + 10.0 < timestamp {
-                lastEventTimestamp = timestamp
-            } else {
+            if lastEventTimestamp + 10.0 >= timestamp {
                 return
             }
+            guard self.context.account.network.claimNetworkSpeedLimitToast(for: event) else {
+                return
+            }
+            lastEventTimestamp = timestamp
             
             let title: String
             let text: String
@@ -4941,9 +5000,7 @@ extension ChatControllerImpl {
                 title = self.presentationData.strings.Chat_SpeedLimitAlert_Upload_Title
                 text = self.presentationData.strings.Chat_SpeedLimitAlert_Upload_Text("\(speedIncreaseFactor)").string
             }
-            let content: UndoOverlayContent = .universal(animation: "anim_speed_low", scale: 0.066, colors: [:], title: title, text: text, customUndoText: nil, timeout: 5.0)
-            
-            self.context.account.network.markNetworkSpeedLimitDisplayed()
+            let content: UndoOverlayContent = .universal(animation: "anim_speed_low", scale: 0.066, colors: [:], title: title, text: text, customUndoText: nil, timeout: 10.0)
             
             self.present(UndoOverlayController(presentationData: self.presentationData, content: content, elevatedLayout: false, position: .top, action: { [weak self] action in
                 guard let self else {
@@ -5026,6 +5083,7 @@ extension ChatControllerImpl {
     
     func setupChatHistoryNode(historyNode: ChatHistoryListNodeImpl) {
         historyNode.feedRecommendationVisit = self.feedRecommendationVisit
+        historyNode.translationVisit = self.translationVisit
         self.historyStateDisposable?.dispose()
         self.historyStateDisposable = historyNode.historyState.get().startStrict(next: { [weak self] state in
             if let strongSelf = self {
@@ -5431,7 +5489,7 @@ extension ChatControllerImpl {
                 // controller's stays nil; the initial-scroll checks below must see that subject or a link to a
                 // missing message silently highlights its neighbour and a `?t=` timecode is dropped.
                 let initialSubject = strongSelf.subject ?? historyNode?.initialSubject
-                if case let .message(messageSubject, _, _, _, _) = initialSubject, initial, case let .id(messageId) = messageSubject, messageId != index.id {
+                if case let .message(messageSubject, _, _, _, _, _) = initialSubject, initial, case let .id(messageId) = messageSubject, messageId != index.id {
                     if messageId.peerId == index.id.peerId {
                         strongSelf.present(UndoOverlayController(presentationData: strongSelf.presentationData, content: .info(title: nil, text: strongSelf.presentationData.strings.Conversation_MessageDoesntExist, timeout: nil, customUndoText: nil), elevatedLayout: false, action: { _ in return true }), in: .current)
                     }
@@ -5447,6 +5505,26 @@ extension ChatControllerImpl {
                         if toSubject.setupReply {
                             Queue.mainQueue().after(0.1) {
                                 strongSelf.interfaceInteraction?.setupReplyMessage(mappedId, toSubject.subject, { _, f in f() })
+                            }
+                        }
+                        // The media viewer's Edit. A pinned-messages list and an embedded chat offer no Edit
+                        // (`contextMenuForChatPresentationInterfaceState`).
+                        var canSetupEdit = true
+                        if case .pinnedMessages = strongSelf.presentationInterfaceState.subject {
+                            canSetupEdit = false
+                        }
+                        if case .standard(.embedded) = strongSelf.presentationInterfaceState.mode {
+                            canSetupEdit = false
+                        }
+                        if toSubject.setupEdit && canSetupEdit {
+                            Queue.mainQueue().after(0.1) {
+                                // A landing repeated for the same navigation (a hole reload) must not set the edit up
+                                // again: that would replace the text being typed.
+                                let interfaceState = strongSelf.presentationInterfaceState.interfaceState
+                                if interfaceState.editMessage?.messageId == mappedId {
+                                    return
+                                }
+                                strongSelf.interfaceInteraction?.setupEditMessage(mappedId, { _ in })
                             }
                         }
                         
@@ -5492,7 +5570,7 @@ extension ChatControllerImpl {
                                     let _ = strongSelf.controllerInteraction?.openMessage(message, OpenMessageParams(mode: .timecode(timecode)))
                                 }
                             }
-                        } else if case let .message(_, _, maybeTimecode, _, _) = initialSubject, let timecode = maybeTimecode, initial {
+                        } else if case let .message(_, _, maybeTimecode, _, _, _) = initialSubject, let timecode = maybeTimecode, initial {
                             Queue.mainQueue().after(0.2) {
                                 let _ = strongSelf.controllerInteraction?.openMessage(message, OpenMessageParams(mode: .timecode(timecode)))
                             }

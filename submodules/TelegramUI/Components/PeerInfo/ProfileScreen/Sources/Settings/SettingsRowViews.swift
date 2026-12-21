@@ -236,6 +236,8 @@ enum SettingsRowBuilder {
                     cardRows.append(disclosure("ton", icon: PresentationResourcesSettings.gramEarnings, title: strings.Settings_MyTon, value: value, destination: .ton))
                 case .business:
                     cardRows.append(disclosure("business", icon: PresentationResourcesSettings.business, title: strings.Settings_Business, destination: .businessSetup))
+                case .giftMarket:
+                    cardRows.append(disclosure("giftMarket", icon: PresentationResourcesSettings.giftMarket, title: strings.Settings_GiftMarket, titleBadge: ProfileDisclosureRowContent.TitleBadge(text: strings.Settings_New, color: theme.list.itemAccentColor), destination: .giftMarket))
                 case .sendGift:
                     cardRows.append(disclosure("sendGift", icon: PresentationResourcesSettings.premiumGift, title: strings.Settings_SendGift, destination: .premiumGift))
                 case .passport:

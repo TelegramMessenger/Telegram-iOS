@@ -1,5 +1,6 @@
 #!/bin/bash
-# Usage: submodules/TelegramCore/SyncCore/Tools/run-world-native.sh FIRST LAST [account|oneChat|channels] [small|standard] [STEPS]
+# Usage: submodules/TelegramCore/SyncCore/Tools/run-world-native.sh FIRST LAST [account|oneChat|channels|priority|one|oneFresh|oneOvertake] [small|standard] [STEPS] [history|plain]
+#    or: submodules/TelegramCore/SyncCore/Tools/run-world-native.sh FIRST LAST historySpaces [STEPS] [none|noThreadValidation|dropTagId]
 #
 # The Lean world runs (Model.worldRun) natively on the Mac: the same loop, shapes, limits and pass condition as
 # WorldRunTests.testWorldRunsLong, without the simulator (20,000 seeds in about a minute). Builds the runner with lake

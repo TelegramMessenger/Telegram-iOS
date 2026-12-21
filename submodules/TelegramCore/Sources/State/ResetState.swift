@@ -63,6 +63,12 @@ func _internal_resetAccountState(postbox: Postbox, network: Network, accountPeer
     }
 }
 
+/// The reset's write of a page a test built, as `_internal_resetAccountState` writes the page it fetched (no first
+/// launch, nothing prefetched): differential test 6 (C4b.2a) runs the account reset's own write over one chat.
+func _internal_writeAccountResetForTesting(postbox: Postbox, network: Network, accountPeerId: PeerId, pts: Int32, keepsHigherStoredPts: Bool, chats: FetchedChatList, pinnedWriteMark: Int64, followUps: DisposableSet) -> Signal<Never, NoError> {
+    return writeAccountReset(postbox: postbox, network: network, accountPeerId: accountPeerId, pts: pts, staleRestarts: 0, keepsHigherStoredPts: keepsHigherStoredPts, installing: nil, requiresInnerState: false, prefetched: false, fetched: FetchedAccountReset(chats: chats, fetchStartedAt: FetchedAnswerAge.now(), pinnedWriteMark: pinnedWriteMark, folders: nil), wroteChannels: nil, registerReferences: nil, followUps: followUps)
+}
+
 /// The reset's own fetch: the root list's first page with its pinned chats and the folders they reference.
 private func fetchAccountResetPage(postbox: Postbox, network: Network, accountPeerId: PeerId, resolvesEmoji: Bool) -> Signal<FetchedAccountReset, NoError> {
     // The pinned lists' server writes so far, read before the requests go out (owner, 2026-11-05: "Epoch guard, both
@@ -179,13 +185,19 @@ private func writeAccountReset(postbox: Postbox, network: Network, accountPeerId
                 if peerId.namespace == Namespaces.Peer.CloudChannel && transaction.getPeerChatState(peerId) == nil && transaction.getTopPeerMessageIndex(peerId: peerId, namespace: Namespaces.Message.Cloud) != nil {
                     statelessChannelsStoringMessages.insert(peerId)
                 }
+            }
+            // Under the proved writes each chat's write is `writeResetChat`'s, its view read here, before the first write,
+            // and each pass's calls applied in that pass below (the holes, the ghost tail's close, the anchors, a channel's
+            // close); the stores and the ghost tail's deletions stay the reset's own, made with the messages.
+            let provedResets: ProvedResetChats? = ProvedHistoryWrites.current == .lean ? provedAccountResetChats(transaction: transaction, fetchedChats: fetchedChats, chatListPeerIds: chatListPeerIds, accountPastTheAnswer: installing == nil && keepsHigherStoredPts && ((transaction.getState() as? AuthorizedAccountState)?.state.map { $0.pts > pts } ?? false), statelessChannelsStoringMessages: statelessChannelsStoringMessages) : nil
+            for peerId in chatListPeerIds {
                 if peerId.namespace != Namespaces.Peer.SecretChat {
                     transaction.updatePeerChatListInclusion(peerId, inclusion: .notIncluded)
                 }
                 
                 // Every space (each tag, each stored thread): the no-hidden-gap design's R1. Every chat that ever stored
                 // a message is here, listed or not: the chat list's index keeps a row for each.
-                if peerId.namespace != Namespaces.Peer.SecretChat {
+                if peerId.namespace != Namespaces.Peer.SecretChat && provedResets?.chats[peerId] == nil {
                     transaction.addHoleInEverySpace(peerId: peerId, namespace: Namespaces.Message.Cloud, range: 1 ... (Int32.max - 1))
                 }
                 // The account's pts jumps: nothing a private chat's or basic group's anchor proved holds any more (the
@@ -193,7 +205,7 @@ private func writeAccountReset(postbox: Postbox, network: Network, accountPeerId
                 // anchor is set to its top below, once the tops are stored; a channel's own pts still orders its
                 // history, so its anchor moves with its pts, and down to a top cleared below it
                 // (`clearHolesAboveStoredTops`).
-                if peerId.namespace == Namespaces.Peer.CloudUser || peerId.namespace == Namespaces.Peer.CloudGroup {
+                if (peerId.namespace == Namespaces.Peer.CloudUser || peerId.namespace == Namespaces.Peer.CloudGroup) && provedResets?.chats[peerId] == nil {
                     setHistoryAnchor(transaction: transaction, peerId: peerId, anchor: .none)
                 }
                 
@@ -234,9 +246,12 @@ private func writeAccountReset(postbox: Postbox, network: Network, accountPeerId
             // in flight leaves unstored, it had nothing at or below the anchor held (the model holes every chat;
             // `testAnAccountResetHolesAListedChatWithoutAChatListRow`).
             let chatListPeerIdSet = Set(chatListPeerIds)
-            for peerId in Set(fetchedChats.chatPeerIds).union(fetchedChats.peerGroupIds.keys).union(fetchedChats.topMessageIds.keys).sorted() where peerId.namespace != Namespaces.Peer.SecretChat && !chatListPeerIdSet.contains(peerId) {
+            for peerId in Set(fetchedChats.chatPeerIds).union(fetchedChats.peerGroupIds.keys).union(fetchedChats.topMessageIds.keys).sorted() where peerId.namespace != Namespaces.Peer.SecretChat && !chatListPeerIdSet.contains(peerId) && provedResets?.chats[peerId] == nil {
                 transaction.addHoleInEverySpace(peerId: peerId, namespace: Namespaces.Message.Cloud, range: 1 ... (Int32.max - 1))
             }
+            // The proved writes' first pass: each chat's hole from 1, a confirming chat's anchor dropped (and a channel's
+            // whose dialog lists no top, which the pts loop below drops otherwise).
+            provedResets?.apply(transaction: transaction, pass: \.holes)
             
             transaction.removeAllChatListEntries(groupId: .root, exceptPeerNamespace: Namespaces.Peer.SecretChat)
             transaction.removeAllChatListEntries(groupId: .group(1), exceptPeerNamespace: Namespaces.Peer.SecretChat)
@@ -268,7 +283,7 @@ private func writeAccountReset(postbox: Postbox, network: Network, accountPeerId
             let topMessages = fetchedMessagesWithRecentEdits(transaction: transaction, messages: fetchedMessagesWithoutRecentDeletions(transaction: transaction, messages: fetchedChats.storeMessages, logTag: "State", logPrefix: "account reset, top messages"), since: fetched.fetchStartedAt, logTag: "State", logPrefix: "account reset, top messages")
             // A listed private chat or basic group the exclusion above did not reach has no anchor either: its top is
             // stored under R2's hole from 1.
-            for peerId in fetchedChats.topMessageIds.keys where peerId.namespace == Namespaces.Peer.CloudUser || peerId.namespace == Namespaces.Peer.CloudGroup {
+            for peerId in fetchedChats.topMessageIds.keys where (peerId.namespace == Namespaces.Peer.CloudUser || peerId.namespace == Namespaces.Peer.CloudGroup) && provedResets?.chats[peerId] == nil {
                 setHistoryAnchor(transaction: transaction, peerId: peerId, anchor: .none)
             }
             // The account's stored pts past the reset's, kept (`keepsHigherStoredPts`, the core path): another writer
@@ -354,8 +369,12 @@ private func writeAccountReset(postbox: Postbox, network: Network, accountPeerId
                 // Its tops were stored while their tails still were, so `.UpperHistoryBlock` cleared no hole above them;
                 // with nothing stored above a top now, the holes from it up go as its store would have removed them (a
                 // top left under the reset's hole opened to a loading row and asked for its history again).
-                clearHolesAboveStoredTops(transaction: transaction, peerIds: Set(ghostTail.map { $0.peerId }), topMessages: topMessages)
+                if provedResets == nil {
+                    clearHolesAboveStoredTops(transaction: transaction, peerIds: Set(ghostTail.map { $0.peerId }), topMessages: topMessages)
+                }
             }
+            // The proved writes' close of a confirming chat whose ghost tail went: the holes from its highest stored top up.
+            provedResets?.apply(transaction: transaction, pass: \.tail)
             // A listed private chat's or basic group's anchor is its top (R4): everything below it is stored or under
             // the hole above, and in-order delivery from the reset's pts proves what comes after it. One that keeps
             // messages above its top is anchored at its newest stored message instead: everything is under the reset's
@@ -385,17 +404,21 @@ private func writeAccountReset(postbox: Postbox, network: Network, accountPeerId
                     storedTops[id.peerId] = max(storedTops[id.peerId] ?? id.id, id.id)
                 }
             }
-            for (peerId, topMessageId) in fetchedChats.topMessageIds where (peerId.namespace == Namespaces.Peer.CloudUser || peerId.namespace == Namespaces.Peer.CloudGroup) && !anchoredAtNewest.contains(peerId) {
+            for (peerId, topMessageId) in fetchedChats.topMessageIds where (peerId.namespace == Namespaces.Peer.CloudUser || peerId.namespace == Namespaces.Peer.CloudGroup) && !anchoredAtNewest.contains(peerId) && provedResets == nil {
                 setHistoryAnchor(transaction: transaction, peerId: peerId, anchor: .id(storedTops[peerId] ?? chatTops[peerId] ?? topMessageId.id))
             }
             // Never below the top: a top deleted while the answers were in flight is not stored (D2), and an anchor under it
             // would let in-order delivery clear the reset's hole over the ids between them
             // (`testAnAccountResetPastTheAnswerAnchorsNoLowerThanATopDeletedInFlight`).
-            for peerId in anchoredAtNewest.sorted() where peerId.namespace == Namespaces.Peer.CloudUser || peerId.namespace == Namespaces.Peer.CloudGroup {
+            for peerId in anchoredAtNewest.sorted() where (peerId.namespace == Namespaces.Peer.CloudUser || peerId.namespace == Namespaces.Peer.CloudGroup) && provedResets == nil {
                 let newest = transaction.getTopPeerMessageIndex(peerId: peerId, namespace: Namespaces.Message.Cloud)?.id.id
                 if let anchor = [newest, chatTops[peerId]].compactMap({ $0 }).max() {
                     setHistoryAnchor(transaction: transaction, peerId: peerId, anchor: .id(anchor))
                 }
+            }
+            // The proved writes' anchors of the private chats and basic groups (a channel's comes with its pts below).
+            if let provedResets {
+                provedResets.apply(transaction: transaction, pass: \.anchor, peerIds: Set(provedResets.chats.keys.filter { $0.namespace == Namespaces.Peer.CloudUser || $0.namespace == Namespaces.Peer.CloudGroup }))
             }
             // A local read the server has not got yet is kept, and pushed (R-3).
             resetIncomingReadStatesKeepingLocalMarks(transaction: transaction, fetchedChats.readStates, context: "account reset")
@@ -516,7 +539,11 @@ private func writeAccountReset(postbox: Postbox, network: Network, accountPeerId
                         transaction.setPeerChatState(peerId, state: current.withUpdatedPts(channelPts).withUpdatedInvalidatedPts(max(current.invalidatedPts ?? channelPts, channelPts)))
                         // Its pts moved: a pts jump is a reset (R4), the dialog's top its anchor and every space below
                         // it holed down to the old anchor (a channel out of the chat list got no hole above).
-                        setHistoryAnchorForPtsJump(transaction: transaction, peerId: peerId, topMessageId: fetchedChats.topMessageIds[peerId]?.id)
+                        if let provedResets, provedResets.chats[peerId] != nil {
+                            provedResets.apply(transaction: transaction, pass: \.anchor, peerIds: [peerId])
+                        } else {
+                            setHistoryAnchorForPtsJump(transaction: transaction, peerId: peerId, topMessageId: fetchedChats.topMessageIds[peerId]?.id)
+                        }
                     }
                 } else {
                     movedChannels.insert(peerId)
@@ -527,7 +554,11 @@ private func writeAccountReset(postbox: Postbox, network: Network, accountPeerId
                     // first launch's every channel) holds only what this answer brought.
                     let invalidatedPts: Int32? = statelessChannelsStoringMessages.contains(peerId) ? channelPts : nil
                     transaction.setPeerChatState(peerId, state: ChannelState(pts: channelPts, invalidatedPts: invalidatedPts, synchronizedUntilMessageId: fetchedChats.topMessageIds[peerId]?.id))
-                    setHistoryAnchor(transaction: transaction, peerId: peerId, anchor: fetchedChats.topMessageIds[peerId].map { .id($0.id) } ?? .none)
+                    if let provedResets, provedResets.chats[peerId] != nil {
+                        provedResets.apply(transaction: transaction, pass: \.anchor, peerIds: [peerId])
+                    } else {
+                        setHistoryAnchor(transaction: transaction, peerId: peerId, anchor: fetchedChats.topMessageIds[peerId].map { .id($0.id) } ?? .none)
+                    }
                 }
             }
             wroteChannels?(movedChannels)
@@ -540,7 +571,11 @@ private func writeAccountReset(postbox: Postbox, network: Network, accountPeerId
             // channel another writer moved past the answer, nor above a top with a post kept above it (the clear needs
             // the top to be the newest stored message). An anchor above the top comes down to it with the clear
             // (`testAnAccountResetLeavesAChannelsTopBelowItsAnchorOutOfItsHole`): what lies between them may be owed.
-            clearHolesAboveStoredTops(transaction: transaction, peerIds: channelsAtTheAnswer, topMessages: topMessages)
+            if let provedResets {
+                provedResets.apply(transaction: transaction, pass: \.close, peerIds: channelsAtTheAnswer)
+            } else {
+                clearHolesAboveStoredTops(transaction: transaction, peerIds: channelsAtTheAnswer, topMessages: topMessages)
+            }
             
             if let replacePinnedItemIds = fetchedChats.pinnedItemIds {
                 // A queued local pinned change is kept, its base moved to this list (M6b, "keep local, re-base"). The
@@ -679,6 +714,63 @@ private func writeAccountReset(postbox: Postbox, network: Network, accountPeerId
     }
 }
 
+/// Each chat's part of the account reset as the proved writes decide it (`writeResetChat`), read before the reset's first
+/// write: every chat-list chat and every chat the answer lists (private chats, basic groups, channels), its view (anchor,
+/// newest stored id, the ids stored above its dialog's top) and how the answer meets it, as the Swift passes read it:
+/// a confirming chat listed (its top the page's, `fetchedChatTopMessageIds`, 0 for none; its tops those the reset stores,
+/// without one deleted in flight) or not; a channel by its stored pts against its answer's, read before the pts loop
+/// writes any.
+private func provedAccountResetChats(transaction: Transaction, fetchedChats: FetchedChatList, chatListPeerIds: [PeerId], accountPastTheAnswer: Bool, statelessChannelsStoringMessages: Set<PeerId>) -> ProvedResetChats {
+    let listed = Set(fetchedChats.chatPeerIds).union(fetchedChats.peerGroupIds.keys).union(fetchedChats.topMessageIds.keys)
+    var tops: [PeerId: [MessageId.Id]] = [:]
+    for message in fetchedMessagesWithoutRecentDeletions(transaction: transaction, messages: fetchedChats.storeMessages, logTag: "State", logPrefix: "account reset, the proved writes' tops") {
+        if case let .Id(id) = message.id, id.namespace == Namespaces.Message.Cloud {
+            tops[id.peerId, default: []].append(id.id)
+        }
+    }
+    var above: [PeerId: [MessageId.Id]] = [:]
+    for id in storedCloudMessagesAboveTopMessages(transaction: transaction, fetchedChats: fetchedChats) {
+        above[id.peerId, default: []].append(id.id)
+    }
+    let chatTops = fetchedChatTopMessageIds(fetchedChats)
+    func ids(_ list: [MessageId.Id]?) -> [UInt64] {
+        return (list ?? []).map { UInt64(max(0, $0)) }
+    }
+    var views: [PeerId: SyncCoreWritesResetView] = [:]
+    var args: [PeerId: SyncCoreWritesResetArgs] = [:]
+    for peerId in Set(chatListPeerIds).union(listed) {
+        let confirms = peerId.namespace == Namespaces.Peer.CloudUser || peerId.namespace == Namespaces.Peer.CloudGroup
+        guard confirms || peerId.namespace == Namespaces.Peer.CloudChannel else {
+            continue
+        }
+        let isListed = listed.contains(peerId)
+        views[peerId] = provedResetView(transaction: transaction, peerId: peerId, above: isListed ? (above[peerId] ?? []) : [])
+        if confirms {
+            args[peerId] = isListed ? .chat(top: UInt64(max(0, chatTops[peerId] ?? 0)), tops: ids(tops[peerId]), past: accountPastTheAnswer) : .unlisted(confirms: true)
+        } else if let channelPts = fetchedChats.channelStates[peerId] {
+            let top = fetchedChats.topMessageIds[peerId].map { UInt64(max(0, $0.id)) }
+            if let current = transaction.getPeerChatState(peerId) as? ChannelState {
+                if current.pts > channelPts {
+                    args[peerId] = .channelPast(top: top ?? 0, tops: ids(tops[peerId]))
+                } else if current.pts == channelPts {
+                    args[peerId] = .channelAt(top: top ?? 0, tops: ids(tops[peerId]))
+                } else if let top {
+                    args[peerId] = .channelMoved(top: top, tops: ids(tops[peerId]), fresh: false, storedAny: false)
+                } else {
+                    args[peerId] = .channelNoTop
+                }
+            } else if let top {
+                args[peerId] = .channelMoved(top: top, tops: ids(tops[peerId]), fresh: true, storedAny: statelessChannelsStoringMessages.contains(peerId))
+            } else {
+                args[peerId] = .channelNoTop
+            }
+        } else {
+            args[peerId] = .unlisted(confirms: false)
+        }
+    }
+    return ProvedResetChats(views: views, args: args)
+}
+
 /// The holes of the main history and its tags from each chat's stored top up, in `peerIds`, when nothing of the chat is
 /// stored above its top (as `.UpperHistoryBlock` removes them when it stores a top). A top left out of the store (deleted
 /// while the answer was in flight) keeps its hole. An anchor above the top comes down to it: the ids between them, no
@@ -696,7 +788,7 @@ private func clearHolesAboveStoredTops(transaction: Transaction, peerIds: Set<Pe
         guard let newest = transaction.getTopPeerMessageIndex(peerId: peerId, namespace: Namespaces.Message.Cloud)?.id, newest.id == top else {
             continue
         }
-        transaction.removeHole(peerId: peerId, threadId: nil, namespace: Namespaces.Message.Cloud, space: .everywhere, range: top ... (Int32.max - 1))
+        transaction.closeHistoryRange(peerId: peerId, threadId: nil, namespace: Namespaces.Message.Cloud, space: .everywhere, range: top ... (Int32.max - 1))
         if let anchor = historyAnchorId(transaction: transaction, peerId: peerId), anchor > top {
             setHistoryAnchor(transaction: transaction, peerId: peerId, anchor: .id(top))
         }

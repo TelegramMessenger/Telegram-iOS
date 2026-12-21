@@ -102,7 +102,7 @@ private func presentGiftOnchainOfferError(context: AccountContext, error: GiftOn
     var actions: [TextAlertAction] = []
     if alert.opensWallet {
         actions.append(TextAlertAction(type: .defaultAction, title: strings.Gift_Onchain_OpenWallet, action: { [weak controller] in
-            (controller?.navigationController as? NavigationController)?.pushViewController(context.sharedContext.makeWalletScreen(context: context, opensCollectibles: false), animated: true)
+            (controller?.navigationController as? NavigationController)?.pushViewController(context.sharedContext.makeWalletScreen(context: context), animated: true)
         }))
         actions.append(TextAlertAction(type: .genericAction, title: strings.Common_Cancel, action: {}))
     } else {

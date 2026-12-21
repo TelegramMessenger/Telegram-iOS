@@ -5,6 +5,7 @@ import SwiftSignalKit
 import Postbox
 import TelegramCore
 import BuildConfig
+import DatabaseKey
 import OpenSSLEncryptionProvider
 import TelegramUIPreferences
 import WebPBinding
@@ -812,10 +813,21 @@ private final class NotificationServiceHandler {
 
         let appVersion = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "unknown"
 
-        self.accountManager = setupAccountManager(basePath: rootPath + "/accounts-metadata", isTemporary: true, isReadOnly: false, useCaches: false, removeDatabaseOnError: false)
+        let databaseKey: ResolvedDatabaseKey
+        switch resolveDatabaseKey(rootPath: rootPath, baseAppBundleId: baseAppBundleId, isMainApp: false, log: { line in
+            Logger.shared.log("DatabaseKey", line)
+        }) {
+        case let .key(resolvedKey):
+            databaseKey = resolvedKey
+        case let .unavailable(reason):
+            Logger.shared.log("DatabaseKey", "unavailable: \(reason)")
+            return nil
+        }
 
-        let deviceSpecificEncryptionParameters = BuildConfig.deviceSpecificEncryptionParameters(rootPath, baseAppBundleId: baseAppBundleId)
-        self.encryptionParameters = ValueBoxEncryptionParameters(forceEncryptionIfNoSet: false, key: ValueBoxEncryptionParameters.Key(data: deviceSpecificEncryptionParameters.key)!, salt: ValueBoxEncryptionParameters.Salt(data: deviceSpecificEncryptionParameters.salt)!)
+        let loginKeySealer = LoginKeySealer(key: databaseKey.key, salt: databaseKey.salt)
+        self.accountManager = setupAccountManager(basePath: rootPath + "/accounts-metadata", isTemporary: true, isReadOnly: false, useCaches: false, removeDatabaseOnError: false, loginKeyCipher: LoginKeyCipher(seal: { loginKeySealer.seal($0) }, open: { loginKeySealer.open($0) }), sealsLoginKeys: databaseKey.source == .keychain || databaseKey.source == .created)
+
+        self.encryptionParameters = ValueBoxEncryptionParameters(forceEncryptionIfNoSet: false, key: ValueBoxEncryptionParameters.Key(data: databaseKey.key)!, salt: ValueBoxEncryptionParameters.Salt(data: databaseKey.salt)!)
         
         let semaphore = DispatchSemaphore(value: 0)
         var loggingSettings = LoggingSettings.defaultSettings
@@ -908,7 +920,8 @@ private final class NotificationServiceHandler {
                 outer: for listRecord in records.records {
                     for attribute in listRecord.attributes {
                         if case let .backupData(backupData) = attribute {
-                            if let notificationEncryptionKeyId = backupData.data?.notificationEncryptionKeyId {
+                            // The identity is readable without the database key, whatever the copy's form.
+                            if let notificationEncryptionKeyId = backupData.identity?.notificationEncryptionKeyId {
                                 if keyId == notificationEncryptionKeyId {
                                     recordId = listRecord.id
                                     isCurrentAccount = records.currentRecord?.id == listRecord.id
@@ -1136,6 +1149,8 @@ private final class NotificationServiceHandler {
 
                     enum Action {
                         case logout
+                        /// SIM binding's silent push (spec M): no content, and nothing else; the main app reports.
+                        case dropSimBindPush
                         case poll(peerId: PeerId, content: NotificationContent, messageId: MessageId?, reportDelivery: Bool, enableInlineEmoji: Bool)
                         case pollStories(peerId: PeerId, content: NotificationContent, storyId: Int32, isReaction: Bool)
                         case deleteMessage([MessageId])
@@ -1148,7 +1163,9 @@ private final class NotificationServiceHandler {
 
                     var action: Action?
 
-                    if let callData = callData {
+                    if notificationServiceDropsSimBindPush(payloadJson) {
+                        action = .dropSimBindPush
+                    } else if let callData = callData {
                         action = .call(callData)
                     } else if let groupCallData {
                         action = .groupCall(groupCallData)
@@ -1502,6 +1519,12 @@ private final class NotificationServiceHandler {
                             }
                         case .logout:
                             Logger.shared.log("NotificationService \(episode)", "Will logout")
+
+                            let content = NotificationContent(isLockedMessage: nil)
+                            updateCurrentContent(content)
+                            completed()
+                        case .dropSimBindPush:
+                            Logger.shared.log("NotificationService \(episode)", "SimBind: verification push, dropped")
 
                             let content = NotificationContent(isLockedMessage: nil)
                             updateCurrentContent(content)
@@ -2246,7 +2269,7 @@ private final class NotificationServiceHandler {
                                                     } else if let file = media as? TelegramMediaFile {
                                                         resource = file.resource
                                                         for attribute in file.attributes {
-                                                            if case let .Video(_, _, _, preloadSize, _, _) = attribute {
+                                                            if case let .Video(_, _, _, preloadSize, _, _, _) = attribute {
                                                                 fetchSize = preloadSize.flatMap(Int64.init)
                                                             }
                                                         }

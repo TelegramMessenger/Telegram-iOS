@@ -14,7 +14,9 @@ public struct ChatInputDictationMessageTranscription {
 }
 
 public extension ChatInputDictationModels {
-    static func makeMessageTranscriber(context: AccountContext, log: @escaping (String) -> Void) -> ChatInputDictationMessageTranscription {
+    /// `downloads` false: a step whose models aren't on the device fails instead of downloading them (video captions
+    /// that come on by themselves).
+    static func makeMessageTranscriber(context: AccountContext, downloads: Bool = true, log: @escaping (String) -> Void) -> ChatInputDictationMessageTranscription {
         // tinylid runs on every one: the list once an hour at most, so a newer tinylid is seen (the guide's §2.3).
         ChatInputDictationModels.languageIdentifierWillRun()
         // The server's list as it is now (one job keeps it); each step's models come from the library, downloaded when
@@ -41,6 +43,17 @@ public extension ChatInputDictationModels {
         // Dictation's settings, else the model's default (the guide of 2026-11-24, §3.2).
         var configuration = MessageTranscriber.Configuration()
         configuration.preferredCodes = ChatInputDictationModels.speechSettings.variants
+        let localRecords = Set((catalog.packs + [catalog.languageIdentifier, catalog.voiceActivity].compactMap { $0 }).filter { library.localURL(for: $0) != nil })
+        // The file pass's encoder on the GPU where the device runs it and nothing turned it off (the pass logs which).
+        configuration.encoder = ChatInputDictationModels.fileEncoder(context: context)
+        // tinylid's verdict on the GPU where it runs, under the same switches; its clear-cut answers only.
+        configuration.languageClassifier = ChatInputDictationModels.languageClassification(context: context)
+        // LATENCY PROBE (temporary): tinylid's time and verdict on shorter windows (`-SpeechLatencyProbeLID YES`).
+        if ChatInputDictationModels.retranscribesEveryTime && UserDefaults.standard.bool(forKey: "SpeechLatencyProbeLID") {
+            configuration.languageWindowProbe = [5.0, 10.0, 20.0]
+        }
+        // LATENCY PROBE (temporary): tinyasr's stage profile after each pass (`-SpeechLatencyProbeTinyASR YES`).
+        configuration.logsTinyASRProfile = ChatInputDictationModels.retranscribesEveryTime && UserDefaults.standard.bool(forKey: "SpeechLatencyProbeTinyASR")
         let transcriber = MessageTranscriber(store: ChatInputDictationModels.store, routing: {
             return routing
         }, prepare: { need, progress in
@@ -56,6 +69,9 @@ public extension ChatInputDictationModels {
                     return false
                 }
                 records = [record, voiceActivity]
+            }
+            if !downloads && !records.allSatisfy({ localRecords.contains($0) }) {
+                return false
             }
             let semaphore = DispatchSemaphore(value: 0)
             let answer = Answer()

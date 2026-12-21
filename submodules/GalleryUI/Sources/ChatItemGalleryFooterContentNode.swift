@@ -38,6 +38,7 @@ import EdgeEffect
 import RasterizedCompositionComponent
 import BadgeComponent
 import UIKitRuntimeUtils
+import VideoCaptions
 
 private let deleteImage = generateTintedImage(image: UIImage(bundleImageName: "Chat/Input/Accessory Panels/MessageSelectionTrash"), color: .white)
 private let actionImage = generateTintedImage(image: UIImage(bundleImageName: "Chat/Input/Accessory Panels/MessageSelectionForward"), color: .white)
@@ -372,6 +373,32 @@ final class ChatItemGalleryFooterContentNode: GalleryFooterContentNode, ASScroll
         }
     }
     
+    /// Live captions, above the scrubber; they stay, lower, while the controls are hidden.
+    var captionsView: VideoCaptionsView? {
+        didSet {
+            if let previousView = oldValue, previousView !== self.captionsView {
+                previousView.removeFromSuperview()
+            }
+            if let captionsView = self.captionsView, captionsView.superview !== self.view {
+                self.view.insertSubview(captionsView, at: 0)
+            }
+            if let validLayout = self.validLayout {
+                let _ = self.updateLayout(size: validLayout.0, metrics: validLayout.1, leftInset: validLayout.2, rightInset: validLayout.3, bottomInset: validLayout.4, contentInset: validLayout.5, transition: .immediate)
+            }
+        }
+    }
+    
+    private var isUpdatingVisibility = false
+    
+    /// The height of a video ad above the footer (the screen's bottom with the controls hidden), which captions clear.
+    var captionsObstructionHeight: CGFloat = 0.0 {
+        didSet {
+            if self.captionsObstructionHeight != oldValue, self.captionsView != nil, let validLayout = self.validLayout {
+                let _ = self.updateLayout(size: validLayout.0, metrics: validLayout.1, leftInset: validLayout.2, rightInset: validLayout.3, bottomInset: validLayout.4, contentInset: validLayout.5, transition: .animated(duration: 0.25, curve: .easeInOut))
+            }
+        }
+    }
+    
     override func setVisibilityAlpha(_ alpha: CGFloat, animated: Bool) {
         self.visibilityAlpha = alpha
         
@@ -382,7 +409,12 @@ final class ChatItemGalleryFooterContentNode: GalleryFooterContentNode, ASScroll
         //transition.setAlpha(view: self.contentNode.view, alpha: alpha)
         
         if let validLayout = self.validLayout {
+            // Captions wait for the footer's own layout, which follows with its new `verticalOffset`: moved here they would
+            // go towards a place of the old offset, and the second move would start from there, with a jump. A change that
+            // is not animated (a video opened with its controls hidden) may have no footer layout after it.
+            self.isUpdatingVisibility = animated
             let _ = self.updateLayout(size: validLayout.0, metrics: validLayout.1, leftInset: validLayout.2, rightInset: validLayout.3, bottomInset: validLayout.4, contentInset: validLayout.5, transition: animated ? .animated(duration: 0.4, curve: .spring) : .immediate)
+            self.isUpdatingVisibility = false
         }
     }
     
@@ -919,7 +951,7 @@ final class ChatItemGalleryFooterContentNode: GalleryFooterContentNode, ASScroll
             } else if let media = media as? TelegramMediaFile, !media.isAnimated {
                 for attribute in media.attributes {
                     switch attribute {
-                    case let .Video(_, dimensions, _, _, _, _):
+                    case let .Video(_, dimensions, _, _, _, _, _):
                         isVideo = true
                         if dimensions.height > 0 {
                             if CGFloat(dimensions.width) / CGFloat(dimensions.height) > 1.33 {
@@ -1379,6 +1411,39 @@ final class ChatItemGalleryFooterContentNode: GalleryFooterContentNode, ASScroll
             scrubberView.updateLayout(size: scrubberFrame.size, leftInset: 0.0, rightInset: 0.0, isCollapsed: self.visibilityAlpha < 1.0, transition: transition)
             transition.updateBounds(layer: scrubberView.layer, bounds: CGRect(origin: CGPoint(), size: scrubberFrame.size))
             transition.updatePosition(layer: scrubberView.layer, position: CGPoint(x: scrubberFrame.midX, y: scrubberFrame.midY))
+            
+            if let captionsView = self.captionsView, !self.isUpdatingVisibility {
+                // Above the message's text while it shows, else above the scrubber; near the screen's bottom while the
+                // controls are hidden, above the progress line a short video keeps there; above a video ad in both. The
+                // view's bottom is some 8 points below the word's plate.
+                let controlsAreVisible = self.visibilityAlpha == 1.0
+                let textIsVisible = displayCaption && controlsAreVisible
+                var captionsBottom: CGFloat
+                if controlsAreVisible {
+                    captionsBottom = textIsVisible ? 8.0 : scrubberFrame.minY - 2.0
+                } else {
+                    captionsBottom = min(panelHeight - self.verticalOffset - bottomInset, scrubberFrame.maxY - 14.0)
+                }
+                if self.captionsObstructionHeight > 0.0 {
+                    captionsBottom = min(captionsBottom, (controlsAreVisible ? 0.0 : captionsBottom) - self.captionsObstructionHeight)
+                }
+                // In the band between the side insets, beside iPhone Duo's strip.
+                let captionsInsets = self.screenSideInsets ?? (leftInset, rightInset)
+                let availableWidth = max(1.0, width - captionsInsets.left - captionsInsets.right - 8.0 * 2.0)
+                let fontSize: CGFloat
+                if case .regular = metrics.widthClass {
+                    fontSize = 22.0
+                } else {
+                    fontSize = isLandscape ? 19.0 : 17.0
+                }
+                let captionsSize = captionsView.size(width: min(680.0, availableWidth), fontSize: fontSize)
+                captionsView.update(fontSize: fontSize, width: captionsSize.width)
+                let captionsFrame = CGRect(origin: CGPoint(x: captionsInsets.left + floor((width - captionsInsets.left - captionsInsets.right - captionsSize.width) / 2.0), y: captionsBottom - captionsSize.height), size: captionsSize)
+                let captionsTransition: ContainedViewLayoutTransition = captionsView.bounds.isEmpty ? .immediate : transition
+                captionsTransition.updateFrame(view: captionsView, frame: captionsFrame)
+                // An expanded text takes the screen.
+                captionsTransition.updateAlpha(layer: captionsView.layer, alpha: textIsVisible && panelHeight > size.height * 0.6 ? 0.0 : 1.0)
+            }
         }
         transition.updateAlpha(node: self.scrollWrapperNode, alpha: displayCaption ? 1.0 : 0.0)
         
@@ -1602,6 +1667,9 @@ final class ChatItemGalleryFooterContentNode: GalleryFooterContentNode, ASScroll
                 scrubberView.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.15)
             }
         }
+        if let captionsView = self.captionsView, transition.isAnimated {
+            captionsView.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.15)
+        }
         transition.animatePositionAdditive(node: self.scrollWrapperNode, offset: CGPoint(x: 0.0, y: self.bounds.height - fromHeight))
         self.scrollNode.alpha = 0.0
         ComponentTransition(transition).setAlpha(view: self.scrollNode.view, alpha: 1.0)
@@ -1618,6 +1686,9 @@ final class ChatItemGalleryFooterContentNode: GalleryFooterContentNode, ASScroll
     
     override func animateOut(transition: ContainedViewLayoutTransition) {
         transition.updateAlpha(node: self.contentNode, alpha: 0.0)
+        if let captionsView = self.captionsView {
+            transition.updateAlpha(layer: captionsView.layer, alpha: 0.0)
+        }
     }
     
     override func animateOut(toHeight: CGFloat, nextContentNode: GalleryFooterContentNode, transition: ContainedViewLayoutTransition, completion: @escaping () -> Void) {
@@ -1628,6 +1699,10 @@ final class ChatItemGalleryFooterContentNode: GalleryFooterContentNode, ASScroll
             }
             scrubberView.alpha = 0.0
             scrubberView.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.15)
+        }
+        if let captionsView = self.captionsView {
+            captionsView.layer.animateAlpha(from: captionsView.alpha, to: 0.0, duration: 0.15)
+            captionsView.alpha = 0.0
         }
         transition.updateFrame(node: self.scrollWrapperNode, frame: self.scrollWrapperNode.frame.offsetBy(dx: 0.0, dy: self.bounds.height - toHeight))
         ComponentTransition(transition).setAlpha(view: self.scrollNode.view, alpha: 0.0, completion: { _ in

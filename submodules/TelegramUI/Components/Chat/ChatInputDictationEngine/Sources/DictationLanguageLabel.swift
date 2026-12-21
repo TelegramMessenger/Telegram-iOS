@@ -16,6 +16,11 @@ public enum DictationLanguageLabel {
         if code == "zh", parts.dropFirst().contains(where: { ["HK", "MO"].contains($0.uppercased()) }) {
             return "yue"
         }
+        // Norway's keyboards and system language are Bokmål or Nynorsk; tinylid's class and tinyasr's pack
+        // ("no-Bokmål", "no-Nynorsk") are Norwegian.
+        if code == "nb" || code == "nn" {
+            return "no"
+        }
         return code
     }
 }

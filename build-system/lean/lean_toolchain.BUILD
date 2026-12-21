@@ -1,10 +1,13 @@
-# The Lean v4.34.1 release (MODULE.bazel, lean_toolchain). Only what the build runs is exposed: the `lean` binary,
+# The pinned Lean release (MODULE.bazel, lean_toolchain). Only what the build runs is exposed: the `lean` binary,
 # the dylibs it loads from lib/lean (rpath @executable_path/../lib/lean), and the standard library's sources and
-# compiled modules.
+# compiled modules; `lake`, for SyncCore's `bazel run` tools (build-system/lean/lean_tool.sh).
 
 package(default_visibility = ["//visibility:public"])
 
-exports_files(["bin/lean"])
+exports_files([
+    "bin/lake",
+    "bin/lean",
+])
 
 filegroup(
     name = "runtime_libs",

@@ -34,8 +34,8 @@ final class ReplyThreadHoleTrackerTests: StateSyncTestCase {
         self.storeHistoryFillMessages(peerId: group, ids: [5])
         self.storeHistoryFillMessages(peerId: group, ids: Array(6 ... 10), threadId: 5)
         self.fixture.transaction { transaction -> Void in
-            transaction.removeHole(peerId: group, threadId: nil, namespace: Namespaces.Message.Cloud, space: .everywhere, range: 1 ... (Int32.max - 1))
-            transaction.removeHole(peerId: group, threadId: 5, namespace: Namespaces.Message.Cloud, space: .everywhere, range: 1 ... (Int32.max - 1))
+            transaction.closeHistoryRange(peerId: group, threadId: nil, namespace: Namespaces.Message.Cloud, space: .everywhere, range: 1 ... (Int32.max - 1))
+            transaction.closeHistoryRange(peerId: group, threadId: 5, namespace: Namespaces.Message.Cloud, space: .everywhere, range: 1 ... (Int32.max - 1))
             if staleTopHole {
                 transaction.addHole(peerId: group, threadId: 5, namespace: Namespaces.Message.Cloud, space: .everywhere, range: 11 ... (Int32.max - 1))
             }

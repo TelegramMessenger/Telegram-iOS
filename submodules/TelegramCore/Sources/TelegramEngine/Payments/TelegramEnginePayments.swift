@@ -224,6 +224,11 @@ public extension TelegramEngine {
             return _internal_checkCanSendStarGift(account: self.account, giftId: giftId)
         }
         
+        /// The gifts under the market's filters that are not on sale, a page at a time.
+        public func getUnlistedStarGifts(giftIds: [Int64], attributes: [ResaleGiftsContext.Attribute], offerable: Bool, offset: String, limit: Int32) -> Signal<UnlistedStarGiftsPage?, NoError> {
+            return _internal_getUnlistedStarGifts(account: self.account, giftIds: giftIds, attributes: attributes, offerable: offerable, offset: offset, limit: limit)
+        }
+
         public func getUniqueStarGift(slug: String) -> Signal<StarGift.UniqueGift, GetUniqueStarGiftError> {
             return _internal_getUniqueStarGift(account: self.account, slug: slug)
         }

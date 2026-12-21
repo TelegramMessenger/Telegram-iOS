@@ -16,7 +16,7 @@ import ObjectiveC
 /// (`data(forPasteboardType:)` for gif/mp4/heics, then `items`). Reading another app's content
 /// without a paste gesture is exactly what raises the alert. The legacy backend never asks there.
 ///
-/// **How it was seen.** Driving the harness on K1 (2026-09-22), five times across all three
+/// **How it was seen.** Driving the harness on Simulator A (2026-09-22), five times across all three
 /// scenarios; setting Settings ▸ Apps ▸ ComposerHarness ▸ Paste from Other Apps to Deny made it
 /// stop. A Tier-2 reproduction was written first and could not be made to fail cleanly: while the
 /// consent prompt is pending the app's main thread is blocked in the read, so XCUITest cannot

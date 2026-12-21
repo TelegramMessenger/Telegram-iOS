@@ -32,6 +32,8 @@ extension EngineFeedPosition {
 #endif
 
 struct ParsedFeedPage {
+    /// The whole saved settings, as every answer of layer 237 carries them.
+    let settings: EngineFeedSettings
     let messages: [Api.Message]
     let chats: [Api.Chat]
     let users: [Api.User]
@@ -41,17 +43,18 @@ struct ParsedFeedPage {
 }
 
 enum ParsedFeedMessages {
-    case notModified
+    case notModified(EngineFeedSettings)
     case page(ParsedFeedPage)
 }
 
 #if TELEGRAM_NEWS_FEED_API
 func parseFeedMessages(_ result: Api.feed.FeedMessages) -> ParsedFeedMessages {
     switch result {
-    case .feedMessagesNotModified:
-        return .notModified
+    case let .feedMessagesNotModified(data):
+        return .notModified(EngineFeedSettings(apiSettings: data.settings))
     case let .feedMessages(data):
         return .page(ParsedFeedPage(
+            settings: EngineFeedSettings(apiSettings: data.settings),
             messages: data.messages,
             chats: data.chats,
             users: data.users,

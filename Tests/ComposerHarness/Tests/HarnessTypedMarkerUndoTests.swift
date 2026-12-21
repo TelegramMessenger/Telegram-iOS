@@ -19,7 +19,7 @@ import ChatInputTextNode
 /// attributes carry natively — does not (`[b "FiZrst"]` after the same undo), which is the control
 /// in this test. A spoiler losing a character on undo reveals that character in the sent message.
 ///
-/// **How it was seen.** K1, 2026-09-23, twice for Spoiler and once for Monospace, Bold as control,
+/// **How it was seen.** Simulator A, 2026-09-23, twice for Spoiler and once for Monospace, Bold as control,
 /// via the Format menu's own `UIAction`s (read out of `tgid_editMenuElementsProvider`),
 /// `insertText:` and `undoManager.undo` on the engine text view. Legacy is not a usable control:
 /// it never continues a spoiler into typed text in the first place (`[sp "Fi"] "Z" [sp "rst"]`

@@ -1,43 +1,9 @@
 # Building Telegram for Mac Catalyst on Apple Silicon
 
-Use this patch on `peter-iakovlev/telegram-ios` at commit
-`2d51b003229e9076d6716d99cca010be25bc25a7`. The output is a debug
-Mac Catalyst app. The commands below run locally and leave the app closed.
-
-This is the inline window-controls variant. A single patch contains the full Catalyst port.
-Apply it directly to the clean GitLab base. In this version macOS places its traffic lights
-beside the navigation row, with no window title, on macOS 14 and later. Earlier systems retain a system title bar for dragging. Chat list Edit/Done and Compose use the
-right edge, and the top-row Add Story button is hidden. The standard-titlebar build is a
-separate alternative patch based on the same commit.
-
-
-## Check out the source
-
-Set `PATCH` to the absolute path to the patch you received.
+This snapshot includes the Catalyst sources. Initialize the public dependencies from the root of the checkout.
 
 ```sh
-git clone --no-checkout git@gitlab.com:peter-iakovlev/telegram-ios.git telegram-ios-catalyst
-cd telegram-ios-catalyst
-git checkout --detach 2d51b003229e9076d6716d99cca010be25bc25a7
 git submodule update --init --recursive
-git apply --check "$PATCH"
-git apply "$PATCH"
-```
-
-The parent pins the private `tgcalls` submodule at `a79e10e62a59395cd8b042ce219794c565fc3ae7`.
-If you have access, the submodule command above uses it. The build script applies the four
-Catalyst source changes inside the initialized submodule. It is safe to rerun.
-
-The clean-build verification used public `TelegramMessenger/tgcalls` at
-`50bec62794ff46263d3953fd04cbb3bb548e9dbd`. To reproduce this variant on a
-fresh checkout, replace the recursive submodule command above with the following commands.
-They leave the GitLab parent at the same commit. The submodule will show as locally modified.
-
-```sh
-git submodule update --init --recursive -- . ':(exclude)submodules/TgVoipWebrtc/tgcalls'
-git init submodules/TgVoipWebrtc/tgcalls
-git -C submodules/TgVoipWebrtc/tgcalls fetch --depth=1 https://github.com/TelegramMessenger/tgcalls.git 50bec62794ff46263d3953fd04cbb3bb548e9dbd
-git -C submodules/TgVoipWebrtc/tgcalls checkout --detach FETCH_HEAD
 ```
 
 ## Prepare the Mac

@@ -485,7 +485,7 @@ final class OutboxFixesTests: StateSyncTestCase {
                 operation = entry.contents as? SynchronizeChatListFiltersOperation
                 return true
             })
-            return synchronizeChatListFilters(transaction: transaction, accountPeerId: StateSyncFixture.accountPeerId, postbox: self.fixture.postbox, network: self.network, operation: operation!)
+            return synchronizeChatListFilters(transaction: transaction, accountPeerId: StateSyncFixture.accountPeerId, postbox: self.fixture.postbox, network: self.network, operation: operation!, channelStates: .written)
         }
         return signal!.start(completed: {
             let _ = completed.swap(true)

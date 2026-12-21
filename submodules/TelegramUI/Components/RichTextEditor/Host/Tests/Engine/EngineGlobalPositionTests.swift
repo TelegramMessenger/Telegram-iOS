@@ -21,7 +21,7 @@ import RichTextEditorUIKit
 ///    through cells, quotes and details alike.
 ///
 /// The user-visible consequence of the trap: **tapping the AI button in the article editor killed
-/// the app** (`EXC_BREAKPOINT`, K3 2026-09-17). `RichTextAttachmentScreen` opens that flow with
+/// the app** (`EXC_BREAKPOINT`, Simulator C 2026-09-17). `RichTextAttachmentScreen` opens that flow with
 /// `if let sel = self.editor.selectedGlobalRange()`, so it trapped on the CALL — the selection being
 /// empty never got a chance to matter — and `replaceRange` would have trapped again on the way back.
 ///

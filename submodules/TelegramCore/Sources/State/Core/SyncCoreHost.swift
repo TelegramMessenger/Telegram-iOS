@@ -29,7 +29,7 @@ private typealias SignalKitTimer = SwiftSignalKit.Timer
 ///
 /// Owned by `Impl` and held by nothing else: completions hold it weakly, and it holds the Impl weakly (as
 /// `ChannelResetCoordinator.cycleEnded` does), so `Impl.deinit` runs while effects are in flight and tears it down.
-final class SyncCoreHost {
+final class SyncCoreHost: SyncCoreHosting {
     private enum Pending {
         case account(SyncCoreInput)
         case channel(SyncCoreChannelInput)
@@ -103,9 +103,9 @@ final class SyncCoreHost {
     /// What a refresh still runs after its outcome (an entry's downloads), by its token: removed when it ends, disposed
     /// by `tearDown()`. Not in flight: the machine's slot is free and the host settled without it.
     private var refreshTails: [UInt64: MetaDisposable] = [:]
-    /// Each timer with its wall-clock deadline and its length: at the foreground one that passed fires, the others run
-    /// on to their deadline.
-    private var refreshTimers: [UInt64: (timer: SignalKitTimer, deadline: Double, seconds: Double)] = [:]
+    /// Each timer with its wall-clock deadline, its uptime deadline and its length: at the foreground one whose wall-clock
+    /// deadline passed fires, the others run on to the earlier of their two deadlines.
+    private var refreshTimers: [UInt64: (timer: SignalKitTimer, deadline: Double, upDeadline: Double, seconds: Double)] = [:]
     /// The leases that passed while the network was not connected, with their length: armed again, whole, at the
     /// connection (`refreshTimerFired`).
     private var parkedLeases: [UInt64: Double] = [:]
@@ -219,8 +219,6 @@ final class SyncCoreHost {
     /// The spaces of the holes seen in this session, with their namespace: a key's space is its index here.
     private var historySpaces: [SyncCoreHistorySpace] = []
     /// Whether each user read so far is a bot with a forum (its history never reconciles).
-    private var historyUserForums: [PeerId: Bool] = [:]
-    private var historyUserForumsReading = Set<PeerId>()
     /// Called when a fill of the entry ends (its commit, applied, stale or guarded, or a definite failure, or a request
     /// that cannot be built): `Tests/StateSync`' truth sessions.
     private var historyCommitWaiters: [(entry: MessageHistoryHolesViewEntry, f: () -> Void)] = []
@@ -271,7 +269,10 @@ final class SyncCoreHost {
     /// additional fields"). A named channel is on the first page when its top ranks among the store's first 20 (its
     /// reset not held, `chatListCurrent` waiting for it), otherwise background; one whose update carried no top counts
     /// as on the page (M7a's stopgap, the owner, 2026-11-02: "For now we should play it safe"). In memory only: the
-    /// message is not stored before the reset. Resets owed from earlier launches stay background.
+    /// message is not stored before the reset, unless the update carried it (layer 238), when the commit stores it and
+    /// the top says so (`stored`): the channel ranks but is not on the page, so the title does not wait for its reset,
+    /// which waits for the release. Cleared at the next chain's start. Resets owed from earlier launches stay
+    /// background.
     private var chainNamedChannels: [UInt64] = []
     private var chainNamedTops: [UInt64: SyncCoreChannelTop] = [:]
     private var firstPageKnown = false
@@ -616,8 +617,11 @@ final class SyncCoreHost {
                     self.refreshTimerFired(n, seconds: entry.seconds)
                 } else {
                     // An uptime timer does not count the time the device slept: what is left runs to the wall-clock
-                    // deadline, or a period could stretch toward twice its length.
-                    self.armRefreshTimer(n, after: entry.deadline - now, length: entry.seconds)
+                    // deadline, or a period could stretch toward twice its length. Never later than its uptime
+                    // deadline: a wall clock set forward when it started and back since would park it for as long as
+                    // the clock was ahead (M3; the owner, 2026-12-01: "we need to fix it").
+                    let upLeft = max(0.0, entry.upDeadline - ProcessInfo.processInfo.systemUptime)
+                    self.armRefreshTimer(n, after: min(entry.deadline - now, upLeft), length: entry.seconds)
                 }
             }
         }
@@ -922,7 +926,7 @@ final class SyncCoreHost {
             hole = peerHole
         }
         let space = self.historySpace(SyncCoreHistorySpace(namespace: hole.namespace, space: viewEntry.space))
-        let key = SyncCoreHistoryEntryKey(syncCoreHistoryEntry(viewEntry, space: space, userIsForum: false, occupied: occupied))
+        let key = SyncCoreHistoryEntryKey(syncCoreHistoryEntry(viewEntry, space: space, occupied: occupied))
         self.openerWaiters[key, default: []].append(completion)
         if self.shownOpenerEntries[key] == nil {
             self.shownOpenerEntries[key] = viewEntry
@@ -986,28 +990,19 @@ final class SyncCoreHost {
         return shown
     }
 
-    /// The machine's entries of `entries`, and the users each waiting one needs read first.
-    private func historyKeys<S: Sequence>(_ entries: S) -> ([SyncCoreHistoryEntryKey: MessageHistoryHolesViewEntry], Set<PeerId>) where S.Element == MessageHistoryHolesViewEntry {
+    /// The machine's entries of `entries`.
+    private func historyKeys<S: Sequence>(_ entries: S) -> [SyncCoreHistoryEntryKey: MessageHistoryHolesViewEntry] where S.Element == MessageHistoryHolesViewEntry {
         var shown: [SyncCoreHistoryEntryKey: MessageHistoryHolesViewEntry] = [:]
-        var unread = Set<PeerId>()
         for viewEntry in entries {
             let hole: MessageHistoryViewPeerHole
             switch viewEntry.hole {
             case let .peer(peerHole):
                 hole = peerHole
             }
-            var userIsForum = false
-            if hole.peerId.namespace == Namespaces.Peer.CloudUser && hole.threadId == nil {
-                guard let isForum = self.historyUserForums[hole.peerId] else {
-                    unread.insert(hole.peerId)
-                    continue
-                }
-                userIsForum = isForum
-            }
             let space = self.historySpace(SyncCoreHistorySpace(namespace: hole.namespace, space: viewEntry.space))
-            shown[SyncCoreHistoryEntryKey(syncCoreHistoryEntry(viewEntry, space: space, userIsForum: userIsForum))] = viewEntry
+            shown[SyncCoreHistoryEntryKey(syncCoreHistoryEntry(viewEntry, space: space))] = viewEntry
         }
-        return (shown, unread)
+        return shown
     }
 
     /// How long an entry a source stopped showing stays wanted. A view's holes and a thread context's hole flap for a
@@ -1083,9 +1078,9 @@ final class SyncCoreHost {
     }
 
     private func updateHistoryWants() {
-        let (views, viewsUnread) = self.historyKeys(self.latestHistoryEntries)
-        let (preloads, preloadsUnread) = self.historyKeys(self.latestPreloadEntries)
-        let (threads, threadsUnread) = self.historyKeys(self.latestThreadEntries.values)
+        let views = self.historyKeys(self.latestHistoryEntries)
+        let preloads = self.historyKeys(self.latestPreloadEntries)
+        let threads = self.historyKeys(self.latestThreadEntries.values)
         let now = CFAbsoluteTimeGetCurrent()
         let (shownViews, newViews) = self.diffHistoryWants(previous: self.shownHistoryEntries, current: views, pending: &self.pendingViewUnwants, now: now)
         let (shownPreloads, newPreloads) = self.diffHistoryWants(previous: self.shownPreloadEntries, current: preloads, pending: &self.pendingPreloadUnwants, now: now)
@@ -1112,11 +1107,6 @@ final class SyncCoreHost {
             self.feedHistory(.wanted(source: .validation, entry: key.entry))
         }
         self.scheduleHistoryUnwants()
-        let toRead = viewsUnread.union(preloadsUnread).union(threadsUnread).subtracting(self.historyUserForumsReading)
-        if !toRead.isEmpty {
-            self.historyUserForumsReading.formUnion(toRead)
-            self.impl?.syncCoreHistoryReadUserForums(self, peerIds: toRead)
-        }
     }
 
     /// Calls `f` once a fill of `entry` ends: `Tests/StateSync`.
@@ -1139,35 +1129,6 @@ final class SyncCoreHost {
         for f in ready {
             f()
         }
-    }
-
-    /// The users' forum flags read: the holes waiting for them are shown.
-    func historyUserForumsRead(_ result: [PeerId: Bool]) {
-        assert(self.queue.isCurrent())
-        if self.isTornDown {
-            return
-        }
-        for (peerId, isForum) in result {
-            self.historyUserForums[peerId] = isForum
-            self.historyUserForumsReading.remove(peerId)
-        }
-        self.updateHistoryWants()
-    }
-
-    /// A fill read its user again (`syncCoreHistorySend`): a flag that changed since it was read (a bot's forum, which
-    /// never reconciles, turned on or off) re-wants the user's holes with the new shape, so the commit's guard
-    /// (`historyFillReconciles` on the peer at send) and the machine's plan agree again (the final review's M-1).
-    func historyUserForumSeen(_ peerId: PeerId, isForum: Bool) {
-        assert(self.queue.isCurrent())
-        if self.isTornDown {
-            return
-        }
-        guard let known = self.historyUserForums[peerId], known != isForum else {
-            return
-        }
-        Logger.shared.log("State", "SyncCoreHost: \(peerId)'s forum flag is now \(isForum); its holes are wanted again")
-        self.historyUserForums[peerId] = isForum
-        self.updateHistoryWants()
     }
 
     func feedHistory(_ input: SyncCoreHistoryInput) {
@@ -1416,7 +1377,7 @@ final class SyncCoreHost {
             self.refreshTimers.removeValue(forKey: n)
             self.refreshTimerFired(n, seconds: length)
         }, queue: self.queue)
-        self.refreshTimers[n] = (timer, SyncCoreHost.refreshClock() + delay, length)
+        self.refreshTimers[n] = (timer, SyncCoreHost.refreshClock() + delay, ProcessInfo.processInfo.systemUptime + delay, length)
         timer.start()
     }
 
@@ -1773,7 +1734,7 @@ final class SyncCoreHost {
         let channels = syncCoreRankedFirstPage(store: self.storePageEntries, named: self.chainNamedChannels, tops: self.chainNamedTops)
         if !self.chainNamedChannels.isEmpty && channels != self.firstPageChannels {
             let off = self.chainNamedChannels.filter { !channels.contains($0) }
-            Logger.shared.log("State", "SyncCoreHost: first page channels \(channels); named off the page \(off), named without a top \(self.chainNamedChannels.filter { self.chainNamedTops[$0] == nil })")
+            Logger.shared.log("State", "SyncCoreHost: first page channels \(channels); named off the page \(off), named without a top \(self.chainNamedChannels.filter { self.chainNamedTops[$0] == nil }), their top stored \(self.chainNamedChannels.filter { self.chainNamedTops[$0]?.stored == true })")
         }
         self.firstPageChannels = channels
     }

@@ -1,5 +1,5 @@
 # Original issue:
-# * https://gitlab.kitware.com/cmake/cmake/-/issues/23021#note_1098733
+# * CMake issue #23021
 #
 # For reference:
 # * https://gcc.gnu.org/wiki/Atomic/GCCMM
@@ -29,7 +29,7 @@ set(atomic_code
        return 0;
      }")
 
-# https://gitlab.kitware.com/cmake/cmake/-/issues/24063
+# CMake issue #24063
 set(CMAKE_CXX_STANDARD 11)
 check_cxx_source_compiles("${atomic_code}" ATOMICS_LOCK_FREE_INSTRUCTIONS)
 

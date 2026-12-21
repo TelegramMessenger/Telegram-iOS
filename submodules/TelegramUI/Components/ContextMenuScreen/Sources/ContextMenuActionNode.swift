@@ -19,13 +19,23 @@ final class ContextMenuActionNode: ASDisplayNode {
     private var textSize: CGSize?
     private var subtitleSize: CGSize?
     private let iconView: UIImageView?
+    private let highlightView: UIView
     private let action: () -> Void
     private let button: ContextMenuActionButton
     private let actionArea: AccessibilityAreaNode
     
     var dismiss: (() -> Void)?
     
-    init(action: ContextMenuAction, blurred: Bool, isDark: Bool) {
+    /// The height of the menu's capsule, which shows the middle of this item: the highlight keeps to it.
+    var visibleHeight: CGFloat? {
+        didSet {
+            if self.visibleHeight != oldValue {
+                self.setNeedsLayout()
+            }
+        }
+    }
+    
+    init(action: ContextMenuAction, isDark: Bool) {
         self.actionArea = AccessibilityAreaNode()
         self.actionArea.accessibilityTraits = .button
         
@@ -90,12 +100,14 @@ final class ContextMenuActionNode: ASDisplayNode {
         self.button = ContextMenuActionButton()
         self.button.isAccessibilityElement = false
         
+        self.highlightView = UIView()
+        self.highlightView.isUserInteractionEnabled = false
+        self.highlightView.backgroundColor = ContextMenuGlassStyle.highlightColor(isDark: isDark)
+        self.highlightView.alpha = 0.0
+        
         super.init()
         
-        if !blurred {
-            self.backgroundColor = isDark ? UIColor(rgb: 0x2f2f2f) : nil
-        }
-        
+        self.view.addSubview(self.highlightView)
         if let textNode = self.textNode {
             self.addSubnode(textNode)
         }
@@ -107,15 +119,10 @@ final class ContextMenuActionNode: ASDisplayNode {
         }
         
         self.button.highligthedChanged = { [weak self] highlighted in
-            if isDark {
-                if blurred {
-                    self?.backgroundColor = highlighted ? UIColor(rgb: 0xffffff, alpha: 0.5) : .clear
-                } else {
-                    self?.backgroundColor = highlighted ? UIColor(rgb: 0x8c8e8e) : UIColor(rgb: 0x2f2f2f)
-                }
-            } else {
-                self?.backgroundColor = highlighted ? UIColor(rgb: 0xDCE3DC) : .clear
+            guard let self else {
+                return
             }
+            ContextMenuGlassStyle.updateHighlight(view: self.highlightView, isHighlighted: highlighted)
         }
         self.view.addSubview(self.button)
         self.addSubnode(self.actionArea)
@@ -133,7 +140,7 @@ final class ContextMenuActionNode: ASDisplayNode {
     }
     
     @objc private func buttonPressed() {
-        self.backgroundColor = UIColor(white: 0.0, alpha: 0.4)
+        ContextMenuGlassStyle.updateHighlight(view: self.highlightView, isHighlighted: true)
         
         self.action()
         if let dismiss = self.dismiss {
@@ -180,7 +187,14 @@ final class ContextMenuActionNode: ASDisplayNode {
         super.layout()
         
         self.button.frame = self.bounds
-        self.actionArea.frame = self.bounds
+        
+        let visibleHeight = min(self.bounds.height, self.visibleHeight ?? self.bounds.height)
+        let visibleFrame = CGRect(x: 0.0, y: floorToScreenPixels((self.bounds.height - visibleHeight) * 0.5), width: self.bounds.width, height: visibleHeight)
+        self.actionArea.frame = visibleFrame
+        
+        let highlightFrame = ContextMenuGlassStyle.highlightFrame(bounds: visibleFrame)
+        self.highlightView.frame = highlightFrame
+        self.highlightView.layer.cornerRadius = min(highlightFrame.width, highlightFrame.height) * 0.5
         
         var totalWidth = 0.0
         if let textSize = self.textSize {

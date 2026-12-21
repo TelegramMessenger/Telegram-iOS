@@ -57,6 +57,10 @@
     return (_impl->flags & AV_PKT_FLAG_KEY) != 0;
 }
 
+- (bool)isDiscarded {
+    return (_impl->flags & AV_PKT_FLAG_DISCARD) != 0;
+}
+
 - (uint8_t *)data {
     return _impl->data;
 }

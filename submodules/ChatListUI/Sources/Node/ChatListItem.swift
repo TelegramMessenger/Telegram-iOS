@@ -850,6 +850,15 @@ func chatListOpaqueWhiteIcon(_ image: UIImage, sourceAlpha: CGFloat) -> UIImage?
     return UIImage(cgImage: output, scale: image.scale, orientation: image.imageOrientation)
 }
 
+/// The inline forum's mark leaves its row: it slides out past the row's leading edge and goes. Parked there, only a list
+/// that clips hid it; chat list v2's pages do not clip, and a folder page beside the current one showed its forum row's
+/// mark at the current page's trailing edge (#356).
+func chatListDismissInlineNavigationMark(_ layer: CALayer, avatarMidY: CGFloat, transition: ContainedViewLayoutTransition) {
+    transition.updatePosition(layer: layer, position: CGPoint(x: -layer.bounds.width * 0.5, y: avatarMidY), completion: { [weak layer] _ in
+        layer?.removeFromSuperlayer()
+    })
+}
+
 private func canArchivePeer(id: EnginePeer.Id, accountPeerId: EnginePeer.Id) -> Bool {
     if id.isTelegramNotifications {
         return false
@@ -1179,6 +1188,10 @@ private final class ChatListMediaPreviewNode: ASDisplayNode {
     
     private var requestedImage: Bool = false
     private var disposable: Disposable?
+    /// A dual round video message's thumbnail is drawn from its own picture and cut to its shape
+    /// (`chatListDualRoundVideoThumbnailCut`): the cut for the last size, and the mask that holds its outline.
+    private var dualCut: (size: CGSize, cut: ChatListDualRoundVideoThumbnailCut?)?
+    private var dualOutlineMask: CAShapeLayer?
     
     init(context: AccountContext, message: EngineMessage, media: EngineMedia) {
         self.context = context
@@ -1207,6 +1220,7 @@ private final class ChatListMediaPreviewNode: ASDisplayNode {
         let hasSpoiler = self.message.attributes.contains(where: { $0 is MediaSpoilerMessageAttribute })
         
         var isRound = false
+        var dualOutline: CGPath?
         var dimensions = CGSize(width: 100.0, height: 100.0)
         if case let .image(image) = self.media {
             self.playIcon.isHidden = true
@@ -1236,6 +1250,14 @@ private final class ChatListMediaPreviewNode: ASDisplayNode {
             if file.isInstantVideo {
                 isRound = true
             }
+            let dualCut: ChatListDualRoundVideoThumbnailCut?
+            if let current = self.dualCut, current.size == size {
+                dualCut = current.cut
+            } else {
+                dualCut = chatListDualRoundVideoThumbnailCut(message: self.message, size: size)
+                self.dualCut = (size, dualCut)
+            }
+            dualOutline = dualCut?.outline
             if file.isVideo && !file.isAnimated {
                 self.playIcon.isHidden = false
             } else {
@@ -1245,14 +1267,22 @@ private final class ChatListMediaPreviewNode: ASDisplayNode {
                 dimensions = mediaDimensions.cgSize
                 if !self.requestedImage {
                     self.requestedImage = true
-                    let signal = mediaGridMessageVideo(postbox: self.context.account.postbox, userLocation: .peer(self.message.id.peerId), videoReference: .message(message: MessageReference(self.message._asMessage()), media: file), synchronousLoad: synchronousLoads, autoFetchFullSizeThumbnail: true, useMiniThumbnailIfAvailable: true, blurred: hasSpoiler)
+                    let signal: Signal<(TransformImageArguments) -> DrawingContext?, NoError>
+                    if let dualCut {
+                        // The video's first frame is the file's two sides on any device that made it from the file.
+                        signal = chatListDualRoundVideoThumbnail(engine: self.context.engine, message: self.message, file: file, cut: dualCut)
+                    } else {
+                        signal = mediaGridMessageVideo(postbox: self.context.account.postbox, userLocation: .peer(self.message.id.peerId), videoReference: .message(message: MessageReference(self.message._asMessage()), media: file), synchronousLoad: synchronousLoads, autoFetchFullSizeThumbnail: true, useMiniThumbnailIfAvailable: true, blurred: hasSpoiler)
+                    }
                     self.imageNode.setSignal(signal, attemptSynchronously: synchronousLoads)
                 }
             }
         }
         
         let radius: CGFloat
-        if isRound {
+        if dualOutline != nil {
+            radius = 0.0
+        } else if isRound {
             radius = size.width / 2.0
         } else if size.width >= 30.0 {
             radius = 8.0
@@ -1264,6 +1294,19 @@ private final class ChatListMediaPreviewNode: ASDisplayNode {
         self.imageNode.frame = CGRect(origin: CGPoint(), size: size)
         let apply = makeLayout(TransformImageArguments(corners: ImageCorners(radius: radius), imageSize: dimensions.aspectFilled(size), boundingSize: size, intrinsicInsets: UIEdgeInsets()))
         apply()
+        
+        if let dualOutline {
+            let mask: CAShapeLayer
+            if let current = self.dualOutlineMask {
+                mask = current
+            } else {
+                mask = CAShapeLayer()
+                self.dualOutlineMask = mask
+                self.imageNode.layer.mask = mask
+            }
+            mask.frame = CGRect(origin: CGPoint(), size: size)
+            mask.path = dualOutline
+        }
     }
 }
 
@@ -4750,7 +4793,7 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
                     } else {
                         if let inlineNavigationMarkLayer = strongSelf.inlineNavigationMarkLayer {
                             strongSelf.inlineNavigationMarkLayer = nil
-                            transition.updatePosition(layer: inlineNavigationMarkLayer, position: CGPoint(x: -inlineNavigationMarkLayer.bounds.width * 0.5, y: avatarFrame.midY))
+                            chatListDismissInlineNavigationMark(inlineNavigationMarkLayer, avatarMidY: avatarFrame.midY, transition: transition)
                         }
                     }
                     

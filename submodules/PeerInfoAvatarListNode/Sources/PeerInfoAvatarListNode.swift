@@ -799,6 +799,8 @@ public final class AvatarListContentNode: ASDisplayNode {
             return CAReplicatorLayer.self
         }
         
+        private var isOriginalHidden = false
+        
         override init(frame: CGRect) {
             super.init(frame: frame)
             
@@ -833,6 +835,19 @@ public final class AvatarListContentNode: ASDisplayNode {
                 replicatorLayer.animate(from: -1.0 as NSNumber, to: 1.0 as NSNumber, keyPath: "instanceAlphaOffset", timingFunction: CAMediaTimingFunctionName.linear.rawValue, duration: 0.3)
             }
         }
+        
+        /// The original instance transparent and the reflection (the second instance) opaque: the replicator multiplies
+        /// each instance by `instanceColor` plus its index times the offsets.
+        func updateIsOriginalHidden(_ value: Bool) {
+            // Only on a change: the pinch sets the alpha offset too.
+            if self.isOriginalHidden == value {
+                return
+            }
+            self.isOriginalHidden = value
+            let replicatorLayer = self.layer as! CAReplicatorLayer
+            replicatorLayer.instanceColor = value ? UIColor(white: 1.0, alpha: 0.0).cgColor : UIColor.white.cgColor
+            replicatorLayer.instanceAlphaOffset = value ? 1.0 : 0.0
+        }
     }
     
     override public init() {
@@ -849,6 +864,11 @@ public final class AvatarListContentNode: ASDisplayNode {
     
     public func updateIsInPinchMode(_ value: Bool) {
         (self.view as? View)?.updateIsInPinchMode(value)
+    }
+    
+    /// Hides the pages themselves and keeps their reflection.
+    public func updateIsOriginalHidden(_ value: Bool) {
+        (self.view as? View)?.updateIsOriginalHidden(value)
     }
 }
 
@@ -1245,11 +1265,18 @@ public final class PeerInfoAvatarListContainerNode: ASDisplayNode {
     }
     
     public func updateEntryIsHidden(entry: AvatarGalleryEntry?) {
+        var isHidden = false
         if let entry = entry, let index = self.galleryEntries.firstIndex(of: entry) {
-            self.currentItemNode?.isHidden = index == self.currentIndex
-        } else {
-            self.currentItemNode?.isHidden = false
+            isHidden = index == self.currentIndex
         }
+        self.updateCurrentItemIsHidden(isHidden, keepsReflection: false)
+    }
+    
+    /// Hides the current page. `keepsReflection`: its picture goes but its reflection under it stays (profile v2, while
+    /// the gallery's copy of the page flies over it).
+    public func updateCurrentItemIsHidden(_ isHidden: Bool, keepsReflection: Bool) {
+        self.currentItemNode?.isHidden = isHidden && !keepsReflection
+        self.contentNode.updateIsOriginalHidden(isHidden && keepsReflection)
     }
     
     public var offsetLocation = false

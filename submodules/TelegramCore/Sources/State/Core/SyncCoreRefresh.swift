@@ -103,7 +103,7 @@ extension AccountStateManager.Impl {
     /// `send`: the entry's one-shot refresh (`synchronize…Once`), its outcome fed back on the queue once. A signal that
     /// ends without one is a failure, so the entry's slot is freed and it is retried. What runs on after the outcome is
     /// the host's until the signal ends (`refreshTailEnded`), so its teardown ends it.
-    func syncCoreRefreshSend(_ host: SyncCoreHost, token: SyncCoreToken, entry: SyncCoreRefreshEntry, sendsHash: Bool) {
+    func syncCoreRefreshSend(_ host: any SyncCoreHosting, token: SyncCoreToken, entry: SyncCoreRefreshEntry, sendsHash: Bool) {
         let queue = self.queue
         let signal = syncCoreRefreshPass(entry: entry, sendsHash: sendsHash, postbox: self.postbox, network: self.network, accountPeerId: self.accountPeerId, environment: self.refreshEnvironment, transcriptionModelsSchedule: self.transcriptionModelsSchedule)
         let reported = Atomic<Bool>(value: false)

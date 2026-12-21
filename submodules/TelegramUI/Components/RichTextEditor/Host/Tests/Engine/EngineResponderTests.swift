@@ -42,7 +42,7 @@ final class EngineResponderTests: XCTestCase {
     /// `becomeFirstResponder` on the ENGINE — the wrapper's override is never entered, so a host
     /// listening for focus heard nothing about the one way users actually focus an editor. The
     /// article editor's sheet expands from this callback, so tapping into it left it in its small
-    /// detent with its action bar under the keyboard (K3, 2026-09-11).
+    /// detent with its action bar under the keyboard (Simulator C, 2026-09-11).
     func test_focusingTheENGINEDirectlyReportsToTheHost() {
         var became = 0, resigned = 0
         editor.onBecameFirstResponder = { became += 1 }

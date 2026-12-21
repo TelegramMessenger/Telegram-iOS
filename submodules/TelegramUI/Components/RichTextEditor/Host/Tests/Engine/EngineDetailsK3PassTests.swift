@@ -4,7 +4,7 @@ import RichTextEditorCore
 import RichTextEditorUIKit
 @testable import RichTextEngineEditor
 
-/// The second K3 pass (2026-09-08), finding by finding.
+/// The second Simulator C pass (2026-09-08), finding by finding.
 ///
 /// Six were reported; THREE reproduced here and are pinned below (#1 the caret at a folded title's
 /// end, #2 the double Return at the body's start, #4 the double Return in a details holding only a
@@ -208,7 +208,7 @@ final class EngineDetailsK3PassTests: XCTestCase {
 
     /// Decision 3, stated for a details: insertion follows the CARET. A table asked for with the
     /// caret in a details' body becomes a child of that details, exactly as one asked for inside a
-    /// quote becomes a child of the quote. The K3 report reads as "it went in the wrong place", but
+    /// quote becomes a child of the quote. The Simulator C report reads as "it went in the wrong place", but
     /// the placement is right and what is wrong is geometry — which is #6, still open.
     func test_insertingATableWithTheCaretInTheBodyMakesItAChild() {
         load([details("d", title: "T", [para("a", "one")])])
@@ -455,7 +455,7 @@ final class EngineDetailsK3PassTests: XCTestCase {
 
     /// A block CLOSES before what follows it starts. The details' hairline is drawn at the bottom of
     /// its span, and a table after the block was placed at that same y — the closing line drawn
-    /// through the grid, which is the "zero spacing" of the K3 report (separator 121.5, table 121.0).
+    /// through the grid, which is the "zero spacing" of the Simulator C report (separator 121.5, table 121.0).
     ///
     /// The missing term is the bottom insets deposited on the previous table's last row. A placed
     /// block's `bottom` EXTENDS THE RUN — that is how a container's closing interior is reserved
@@ -518,7 +518,7 @@ final class EngineDetailsK3PassTests: XCTestCase {
         XCTAssertEqual(roles(), ["detailsTitle@1", "p@1"], "nothing appended")
     }
 
-    /// The K3 sequence, exactly as reported.
+    /// The Simulator C sequence, exactly as reported.
     func test_theReportedSequence_insertTableAfterEscapingABlock() {
         load([para("start", "")])
         editor.setNeedsLayout(); editor.layoutIfNeeded()
@@ -565,7 +565,7 @@ final class EngineDetailsK3PassTests: XCTestCase {
     }
 
 
-    /// K3 report: insert table, Backspace, insert table again. Does NOT reproduce here.
+    /// Simulator C report: insert table, Backspace, insert table again. Does NOT reproduce here.
     func test_insertTableBackspaceInsertTableProducesATable() {
         load([details("d", title: "T", [para("a", "one")]), para("p", "")])
         editor.setNeedsLayout(); editor.layoutIfNeeded()
@@ -584,7 +584,7 @@ final class EngineDetailsK3PassTests: XCTestCase {
         NSLog("K3T after insert2: roles=%@ blocks=%ld", roles().joined(separator: ","), editor.document.blocks.count)
         // ONE table is correct: the Backspace dissolves the freshly inserted empty table back into a
         // paragraph, and the second insert makes a table of it again. Asserting two was my error, not
-        // the code's. Recorded because this sequence is the K3 report and it does NOT reproduce here.
+        // the code's. Recorded because this sequence is the Simulator C report and it does NOT reproduce here.
         XCTAssertTrue(editor.currentRoles.contains { $0.owningTable != nil },
                       "the second insert produced no table — roles \(roles())")
         // The assertion that was missing: a table in the ROLES is not a table on SCREEN.
@@ -595,7 +595,7 @@ final class EngineDetailsK3PassTests: XCTestCase {
                        "engine blocks and roles disagree, so syncTableFrames bails and the grids go stale")
     }
 
-    /// K3 report: Backspace then Return after a detail block, then insert. Does NOT reproduce here.
+    /// Simulator C report: Backspace then Return after a detail block, then insert. Does NOT reproduce here.
     func test_backspaceThenReturnAfterABlockThenInsertTable() {
         load([details("d", title: "T", [para("a", "one")]), para("p", "x")])
         editor.setNeedsLayout(); editor.layoutIfNeeded()

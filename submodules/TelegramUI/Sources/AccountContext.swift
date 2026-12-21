@@ -34,6 +34,7 @@ import MetalEngine
 import MessageWidget
 import ChatListV2Model
 import SettingsModel
+import TelegramIntents
 
 private final class DeviceSpecificContactImportContext {
     let disposable = MetaDisposable()
@@ -199,6 +200,7 @@ public final class AccountContextImpl: AccountContext {
     
     private let deviceSpecificContactImportContexts: QueueLocalObject<DeviceSpecificContactImportContexts>
     private var managedAppSpecificContactsDisposable: Disposable?
+    private var contactIntentDonationsDisposable: Disposable?
     
     private var experimentalUISettingsDisposable: Disposable?
     
@@ -474,6 +476,14 @@ public final class AccountContextImpl: AccountContext {
                 SettingsV2SwitchMemory().remember(killswitch, accountId: account.id.int64)
             }
             
+            // The database key's kill switch arriving mid-session writes `.tempkey` back at once. Only ever on, and only
+            // after this launch's move (`SharedAccountContextImpl`), which runs once every account has opened and reads
+            // the switch from each context's `currentAppConfiguration`, swapped above: a value delivered before it is
+            // seen there. Main queue, as the flag. A test-server account's configuration is not production's.
+            if !temp, !account.testingEnvironment, value.data?[DatabaseKeyMigration.killSwitchKey] != nil, sharedContext.didRunDatabaseKeyMigration {
+                sharedContext.databaseKeyMigration?.run(killSwitch: true)
+            }
+            
             // Read here once per configuration: bubble layout reads the flags on every pass, on any thread.
             if !temp {
                 MessageWidgetAppConfiguration.set(messageWidgetSwitches(value.data), owner: messageWidgetSwitchesOwner)
@@ -521,6 +531,11 @@ public final class AccountContextImpl: AccountContext {
                     context.update(account: account, deviceContactDataManager: contactDataManager, references: appSpecificReferences)
                 }
             })
+        }
+        
+        if sharedContext.applicationBindings.isMainApp && !temp {
+            // A device contact deleted and saved again: the donations follow its new identifier (#347).
+            self.contactIntentDonationsDisposable = refreshContactIntentDonations(account: account, sharedContext: sharedContext)
         }
         
         account.callSessionManager.updateVersions(versions: PresentationCallManagerImpl.voipVersions(includeExperimental: true, includeReference: true).map { version, supportsVideo -> CallSessionManagerImplementationVersion in
@@ -748,6 +763,7 @@ public final class AccountContextImpl: AccountContext {
         self.walletTonConnectDecisionDisposable.dispose()
         self.limitsConfigurationDisposable?.dispose()
         self.managedAppSpecificContactsDisposable?.dispose()
+        self.contactIntentDonationsDisposable?.dispose()
         self.contentSettingsDisposable?.dispose()
         self.appConfigurationDisposable?.dispose()
         self.countriesConfigurationDisposable?.dispose()

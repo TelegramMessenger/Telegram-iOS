@@ -82,6 +82,9 @@ public final class ChatMessageItemAssociatedData: Equatable {
     /// the host showing its own menu on a long press, and its tap recogniser fails on plain text instead of
     /// waiting for a double tap, so the host's tap fires.
     public let hostHandlesGestures: Bool
+    /// The shimmer over a text whose translation is on its way is grey (`ShimmeringLinkNode.grayscaleColor`), not the
+    /// bubble's tint (the News tab's expanded post).
+    public let grayscaleTranslatingShimmer: Bool
     public let isParticipant: Bool
     public let invitedOn: Int32?
     
@@ -130,7 +133,8 @@ public final class ChatMessageItemAssociatedData: Equatable {
         hidesAuthorHeader: Bool = false,
         hidesShareButton: Bool = false,
         textLineSpacing: CGFloat? = nil,
-        hostHandlesGestures: Bool = false
+        hostHandlesGestures: Bool = false,
+        grayscaleTranslatingShimmer: Bool = false
     ) {
         self.automaticDownloadPeerType = automaticDownloadPeerType
         self.automaticDownloadPeerId = automaticDownloadPeerId
@@ -175,6 +179,7 @@ public final class ChatMessageItemAssociatedData: Equatable {
         self.hidesShareButton = hidesShareButton
         self.textLineSpacing = textLineSpacing
         self.hostHandlesGestures = hostHandlesGestures
+        self.grayscaleTranslatingShimmer = grayscaleTranslatingShimmer
         self.isParticipant = isParticipant
         self.invitedOn = invitedOn
     }
@@ -295,6 +300,9 @@ public final class ChatMessageItemAssociatedData: Equatable {
             return false
         }
         if lhs.hostHandlesGestures != rhs.hostHandlesGestures {
+            return false
+        }
+        if lhs.grayscaleTranslatingShimmer != rhs.grayscaleTranslatingShimmer {
             return false
         }
         if lhs.isParticipant != rhs.isParticipant {
@@ -965,7 +973,12 @@ public enum ChatControllerSubject: Equatable {
     }
     
     case tag(EngineMessage.Tags)
-    case message(id: MessageSubject, highlight: MessageHighlight?, timecode: Double?, setupReply: Bool, cachedAnchor: Bool = false)
+    /// `setupEdit`: once the chat has scrolled to the message, it starts editing it (the media viewer's Edit), as
+    /// `setupReply` starts a reply.
+    case message(
+        id: MessageSubject, highlight: MessageHighlight?, timecode: Double?, setupReply: Bool,
+        cachedAnchor: Bool = false, setupEdit: Bool = false
+    )
     case scheduledMessages
     case pinnedMessages(id: EngineMessage.Id?)
     case messageOptions(peerIds: [EnginePeer.Id], ids: [EngineMessage.Id], info: MessageOptionsInfo)
@@ -979,8 +992,8 @@ public enum ChatControllerSubject: Equatable {
             } else {
                 return false
             }
-        case let .message(lhsId, lhsHighlight, lhsTimecode, lhsSetupReply, lhsCachedAnchor):
-            if case let .message(rhsId, rhsHighlight, rhsTimecode, rhsSetupReply, rhsCachedAnchor) = rhs, lhsId == rhsId && lhsHighlight == rhsHighlight && lhsTimecode == rhsTimecode && lhsSetupReply == rhsSetupReply && lhsCachedAnchor == rhsCachedAnchor {
+        case let .message(lhsId, lhsHighlight, lhsTimecode, lhsSetupReply, lhsCachedAnchor, lhsSetupEdit):
+            if case let .message(rhsId, rhsHighlight, rhsTimecode, rhsSetupReply, rhsCachedAnchor, rhsSetupEdit) = rhs, lhsId == rhsId && lhsHighlight == rhsHighlight && lhsTimecode == rhsTimecode && lhsSetupReply == rhsSetupReply && lhsCachedAnchor == rhsCachedAnchor && lhsSetupEdit == rhsSetupEdit {
                 return true
             } else {
                 return false
@@ -1241,6 +1254,12 @@ public protocol ChatController: ViewController {
     
     var dismissPreviewing: ((Bool) -> (() -> Void))? { get set }
     var purposefulAction: (() -> Void)? { get set }
+    /// Opened from News' For you (`NavigateToChatControllerParams.opensFromNewsForYou`): a channel's bar offers Add to
+    /// News rather than Add to Chats. Set by the navigation, and by News for a chat it previews and opens itself.
+    var opensFromNewsForYou: Bool { get set }
+    /// Shown translated for this visit, whatever is stored for the chat (`NavigateToChatControllerParams.translationVisit`).
+    /// Set by the navigation, and by News for a chat it previews and opens itself.
+    var translationVisit: ChatTranslationVisit? { get set }
     
     var stateUpdated: ((ContainedViewLayoutTransition) -> Void)? { get set }
     var customDismissSearch: (() -> Void)? { get set }

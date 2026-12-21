@@ -1,0 +1,75 @@
+0006: the end-of-turn head reads the LSTM state its greedy search left when it wrote no <eou> (the same steps), instead of running the LSTM over the text again. The same tokens and P to the bit.
+
+diff -ruN a/src/model.rs b/src/model.rs
+--- a/src/model.rs
++++ b/src/model.rs
+@@ -2220,6 +2220,13 @@
+     }
+ 
+     fn head_on_(&self, enc: &[f32], te: usize, lang: usize) -> (Vec<Token>, Option<f32>) {
++        self.head_on_with(enc, te, lang, true)
++    }
++
++    /// `head_on_`; `reuse`: when the search wrote no <eou>, the head reads the LSTM state the search left (it ran over
++    /// [blank] + the same text, step by step as below) instead of running it over the text again (~40% of a check's
++    /// time); false: always again (tests compare the two).
++    fn head_on_with(&self, enc: &[f32], te: usize, lang: usize, reuse: bool) -> (Vec<Token>, Option<f32>) {
+         if te == 0 {
+             return (Vec::new(), None);
+         }
+@@ -2239,11 +2246,16 @@
+             ctx.extend(&ids);
+             let mut y = self.decoder_y(&ctx);
+             if let Some(l) = &self.lstm {  // hybrid decoder: + the LSTM output after [blank] + the text (eou_head.py)
+-                let (mut hs, mut cs) = (vec![0.0; l.hidden], vec![0.0; l.hidden]);
+-                for &i in [0].iter().chain(&ids) {
+-                    l.step(&self.dec_emb.row(i), &mut hs, &mut cs);
+-                }
+-                let p = l.proj.apply(&hs, 1);
++                let p = if reuse && ids.len() == toks.len() {
++                    // `Decoding::new` stepped it on [blank], `advance` on each token written: the same steps
++                    l.proj.apply(&dec.h, 1)
++                } else {
++                    let (mut hs, mut cs) = (vec![0.0; l.hidden], vec![0.0; l.hidden]);
++                    for &i in [0].iter().chain(&ids) {
++                        l.step(&self.dec_emb.row(i), &mut hs, &mut cs);
++                    }
++                    l.proj.apply(&hs, 1)
++                };
+                 y.iter_mut().zip(&p).for_each(|(a, b)| *a += l.gate * b);
+             }
+             h.prob(&last, n, &y)
+@@ -2524,5 +2536,33 @@
+         bad.extend_from_slice(&0u32.to_le_bytes()); // tensors
+         bad.extend_from_slice(&0u32.to_le_bytes()); // pieces
+         assert!(Model::from_bytes(&bad).is_err());
++    }
++
++    /// The end-of-turn head on the greedy search's own decoder state (no <eou> written: the LSTM has run over the
++    /// same [blank] + text) gives the tokens and P of the head running the LSTM over them again, to the bit; turns of
++    /// real speech, ending at every 2 s up to 30 s.
++    #[test]
++    fn head_reuses_the_greedy_searchs_state_to_the_bit() {
++        let (Some(asr), Some(wav)) = (std::env::var_os("TINYASR_TEST_ASR"), std::env::var_os("TINYASR_TEST_SPEECH")) else {
++            panic!("TINYASR_TEST_ASR, TINYASR_TEST_SPEECH: the pack and a WAV of speech");
++        };
++        let m = Model::from_bytes(&std::fs::read(asr).unwrap()).unwrap();
++        let wav = std::fs::read(wav).unwrap();
++        let data = wav.windows(4).position(|w| w == b"data").expect("a WAV data chunk") + 8;
++        let a: Vec<f32> = wav[data..].chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0).collect();
++        let lang = m.langs.iter().position(|l| l.code == "en").expect("en");
++        assert!(m.head.is_some() && m.lstm.is_some(), "a pack with the head and the LSTM decoder");
++        let mut reused = 0;
++        for s in (2..=30).step_by(2) {
++            let (enc, te) = m.encode_audio(&a[..(s * 16000).min(a.len())], lang).unwrap();
++            let (t1, p1) = m.head_on_with(&enc, te, lang, true);
++            let (t2, p2) = m.head_on_with(&enc, te, lang, false);
++            assert_eq!(t1.iter().map(|t| t.id).collect::<Vec<_>>(), t2.iter().map(|t| t.id).collect::<Vec<_>>(), "{s} s");
++            assert_eq!(p1.map(f32::to_bits), p2.map(f32::to_bits), "{s} s: P {p1:?} vs {p2:?}");
++            if !t1.iter().any(|t| t.id == 12) {
++                reused += 1;
++            }
++        }
++        assert!(reused > 0, "no turn without <eou>");
+     }
+ }

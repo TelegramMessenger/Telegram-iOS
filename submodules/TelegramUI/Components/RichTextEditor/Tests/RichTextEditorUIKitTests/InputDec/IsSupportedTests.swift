@@ -48,7 +48,7 @@ final class IsSupportedTests: XCTestCase {
         }
     }
 
-    /// Task B6 Step 6 measurement (K1 CA0A2186… and K3 FA6F7462…, both 26.5/23F73 — the
+    /// Task B6 Step 6 measurement (Simulator A example and Simulator C example, both 26.5/23F73 — the
     /// certified band): `isSupported() == false` on both, because `incomingCallbacks` is
     /// rejected ("Class TGRichTextInputDecLayoutController is unavailable") while
     /// `inputController` and `typingAttributes` are both accepted. This is the real ABI

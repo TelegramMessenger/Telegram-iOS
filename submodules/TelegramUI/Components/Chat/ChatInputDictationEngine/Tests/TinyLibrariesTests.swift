@@ -36,6 +36,18 @@ final class TinyLibrariesTests: XCTestCase {
         XCTAssertEqual(try self.models("ar").languages, ["ar", "ar-EG", "ar-Levantine", "ar-Gulf", "ar-IQ", "ar-MA", "ar-DZ", "ar-TN", "ar-LY", "ar-SD", "ar-YE", "ar-MR"])
         XCTAssertEqual(try self.models("id-ms").languages, ["id", "ms"])
         XCTAssertEqual(try self.models("fr-de").languages, ["fr", "de"])
+        // tinyasr 9's (2026-12-09): Zipformer packs and Zapformer ones (`arch` 1), none with English.
+        XCTAssertEqual(try self.models("hi-mr-ur").languages, ["hi", "hi-Deva", "mr", "mr-Deva", "ur"])
+        XCTAssertEqual(try self.models("pl-cs-sk").languages, ["pl", "cs", "sk"])
+        XCTAssertEqual(try self.models("tr-az").languages, ["tr", "az"])
+        XCTAssertEqual(try self.models("zh").languages, ["zh-Hans", "zh-Hant"])
+        XCTAssertEqual(try self.models("bg-sr-hr-bs-sl-mk").languages, ["bg", "sr", "sr_latn", "hr", "bs", "sl", "mk"])
+        XCTAssertEqual(try self.models("he").languages, ["he"])
+        XCTAssertEqual(try self.models("ja").languages, ["ja", "ja-Hira", "ja-Kana"])
+        XCTAssertEqual(try self.models("kk-ky").languages, ["kk", "ky"])
+        XCTAssertEqual(try self.models("ko").languages, ["ko"])
+        XCTAssertEqual(try self.models("nl-sv-no-da-is-af").languages, ["nl", "sv", "no-Bokmål", "no-Nynorsk", "da", "is", "af"])
+        XCTAssertEqual(try self.models("vi").languages, ["vi"])
     }
 
     /// The dictation's "uz" runs in the script asked for (the person's keyboard), Latin otherwise, a stream and a file
@@ -65,9 +77,9 @@ final class TinyLibrariesTests: XCTestCase {
         XCTAssertGreaterThan(cyrillicFileShare, latinFileShare + 0.5, "\(texts)")
     }
 
-    /// The packs the server lists (version 6, 2026-11-24), upstream tinyasr's own files.
+    /// The packs the server lists (version 9, 2026-12-09), upstream tinyasr's own files.
     func testEveryServerPackLoads() throws {
-        for name in TestResources.packNames + ["ar", "id-ms", "fr-de"] {
+        for name in TestResources.packNames + TinyLibrariesTests.packsWithoutEnglish {
             XCTAssertGreaterThan(try self.models(name).chunkMilliseconds, 0, name)
         }
     }
@@ -76,10 +88,14 @@ final class TinyLibrariesTests: XCTestCase {
         return TinyASRStream(models: models, languages: languages, startLanguage: languages[0], beam: 4)
     }
 
-    /// The library's version is what the app sends for the model list (`tinyasr_version()`): 6 since upstream 5ac356b
-    /// (TZF6, each language's writing rules; it still reads TZF1-5), 3 from 5807974, 2 from 1e71924.
-    func testVersionIsSix() {
-        XCTAssertEqual(TinyASRLibrary.version, 6)
+    /// The packs of tinyasr 6 and 9 the engine's own tests don't route: none writes English.
+    static let packsWithoutEnglish = ["ar", "id-ms", "fr-de", "hi-mr-ur", "pl-cs-sk", "tr-az", "zh", "bg-sr-hr-bs-sl-mk", "he", "ja", "kk-ky", "ko", "nl-sv-no-da-is-af", "vi"]
+
+    /// The library's version is what the app sends for the model list (`tinyasr_version()`): 9 since upstream 529f4b1
+    /// (Zapformer packs, `arch` 1; TZF7's VAD thresholds; it still reads TZF1-6), 6 from 5ac356b (TZF6, each
+    /// language's writing rules), 3 from 5807974, 2 from 1e71924.
+    func testVersionIsNine() {
+        XCTAssertEqual(TinyASRLibrary.version, 9)
     }
 
     /// The thread counts the app runs with: 2 (an iPhone's performance cores) and 6 (this Mac's), and 4. Also the old,
@@ -110,6 +126,58 @@ final class TinyLibrariesTests: XCTestCase {
             XCTAssertEqual(try write(models), reference, "\(setup)")
             XCTAssertGreaterThan(models.parallelSteps, 0, "\(setup)")
         }
+    }
+
+    /// A file in one language decodes a piece on a second thread while it scans the next (patch 0002): its words and
+    /// times are those of one piece at a time (`TINYASR_FILE_SERIAL=1`), on the two talks, whose pieces end sentences,
+    /// run full and close the audio (each has two pieces cut at 25 s, with patch 0003's overlap and seams).
+    func testAPipelinedFileWritesAsASerialOne() throws {
+        let models = try TinyASRModels(asr: try Data(contentsOf: TestResources.modelURL("en-ru-uk.tzf")), vad: try Data(contentsOf: TestResources.voiceActivityModelURL), threads: 2)
+        for (clip, language) in [("en-talk.wav", "en"), ("ru-talk.wav", "ru")] {
+            let samples = TestResources.clip(clip)
+            let write: () throws -> [TinyASRWord] = {
+                let file = try XCTUnwrap(TinyASRFile(models: models, samples: samples, languages: [language], beam: 4))
+                var words: [TinyASRWord] = []
+                while let piece = file.next() {
+                    words += piece
+                }
+                return words
+            }
+            setenv("TINYASR_FILE_SERIAL", "1", 1)
+            let serial = try write()
+            unsetenv("TINYASR_FILE_SERIAL")
+            let pipelined = try write()
+            XCTAssertGreaterThanOrEqual(serial.count, 50, clip)
+            XCTAssertEqual(pipelined, serial, clip)
+        }
+    }
+
+    /// A message's speech flags made before its pack and language are known (`TinyASRSpeech`, patch 0005: beside
+    /// tinylid), on one thread or two: a file from them writes the words and times of one from the samples, and the
+    /// flags go to one file only.
+    func testAFileFromItsSpeechWritesAsOneFromTheSamples() throws {
+        let vad = try Data(contentsOf: TestResources.voiceActivityModelURL)
+        let models = try TinyASRModels(asr: try Data(contentsOf: TestResources.modelURL("en-ru-uk.tzf")), vad: vad, threads: 2)
+        let words: (TinyASRFile) -> [TinyASRWord] = { file in
+            var words: [TinyASRWord] = []
+            while let piece = file.next() {
+                words += piece
+            }
+            return words
+        }
+        for (clip, language) in [("en-talk.wav", "en"), ("ru-talk.wav", "ru")] {
+            let samples = TestResources.clip(clip)
+            let reference = words(try XCTUnwrap(TinyASRFile(models: models, samples: samples, languages: [language], beam: 4)))
+            XCTAssertGreaterThanOrEqual(reference.count, 50, clip)
+            for threads in [1, 2] {
+                let speech = try XCTUnwrap(TinyASRSpeech(vad: vad, samples: samples, threads: threads))
+                XCTAssertEqual(speech.sampleCount, samples.count)
+                let file = try XCTUnwrap(TinyASRFile(models: models, speech: speech, languages: [language], beam: 4))
+                XCTAssertEqual(words(file), reference, "\(clip), \(threads) threads")
+                XCTAssertNil(TinyASRFile(models: models, speech: speech, languages: [language], beam: 4), "taken once")
+            }
+        }
+        XCTAssertNil(TinyASRSpeech(vad: Data("not a model".utf8), samples: TestResources.clip("ru.wav")))
     }
 
     /// The same for a live stream, every event byte for byte, on a frozen clock: a stream times its next re-decode of the
@@ -383,6 +451,46 @@ final class TinyLibrariesTests: XCTestCase {
         XCTAssertNil(TinyASRFile(models: models, samples: TestResources.clip("ru.wav"), languages: ["es"], beam: 4))
     }
 
+    /// tinyasr's stage timers (patch 0004): a file pass's report has its VAD, fbank, encoder and search, each with time,
+    /// and with `TINYASR_TIMELINE` the timeline of its steps; it prints the report. Skipped unless the process was
+    /// launched with `TINYASR_PROFILE`: tinyasr reads it once, at its first use, so a `setenv` here would depend on
+    /// which test ran first. `--test_filter=TinyLibrariesTests/testTheProfileReportsStagesWhenAsked
+    /// --test_env=TINYASR_PROFILE=1 --test_env=TINYASR_TIMELINE=1 --test_output=all`.
+    func testTheProfileReportsStagesWhenAsked() throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard environment["TINYASR_PROFILE"] != nil else {
+            throw XCTSkip("launch with TINYASR_PROFILE (and TINYASR_TIMELINE) to profile")
+        }
+        let models = try TinyASRModels(asr: try Data(contentsOf: TestResources.modelURL("en-ru-uk.tzf")), vad: try Data(contentsOf: TestResources.voiceActivityModelURL), threads: 2)
+        TinyASRProfile.reset()
+        let file = try XCTUnwrap(TinyASRFile(models: models, samples: TestResources.clip("ru-talk.wav"), languages: ["ru"], beam: 4))
+        var words = 0
+        while let piece = file.next() {
+            words += piece.count
+        }
+        let report = TinyASRProfile.report()
+        print(report)
+        XCTAssertGreaterThanOrEqual(words, 50)
+        let milliseconds: (String) -> Double? = { stage in
+            for line in report.split(separator: "\n") {
+                let trimmed = line.trimmingCharacters(in: .whitespaces)
+                if trimmed.hasPrefix(stage) {
+                    let rest = trimmed.dropFirst(stage.count).trimmingCharacters(in: .whitespaces)
+                    return rest.split(separator: " ").first.flatMap { Double($0) }
+                }
+            }
+            return nil
+        }
+        for stage in ["file: vad (whole file)", "file: next() total", "fbank", "encoder stacks", "beam/greedy search", "tdt: decoder advance"] {
+            XCTAssertGreaterThan(milliseconds(stage) ?? 0, 0, "\(stage) in\n\(report)")
+        }
+        if environment["TINYASR_TIMELINE"] != nil {
+            for step in ["timeline", "vad done", "scan from", "decode", "closing check", "words out"] {
+                XCTAssertTrue(report.contains(step), "\(step) in\n\(report)")
+            }
+        }
+    }
+
     /// Prints the numbers the dictation's tunables start from; asserts nothing about speed. With
     /// `--test_env=TINYASR_KERNEL=neon`, tinyasr takes the path of a device without `dotprod` (`INT8_DOT=0` is floats
     /// since `054bd19`).
@@ -452,5 +560,83 @@ final class TinyLibrariesTests: XCTestCase {
         let n = threaded.threads
         print("TIMING tinyasr threads, file 30 s: 1 thread \(String(format: "%.2f", bestFile[1] ?? 0)) s, \(n) threads \(String(format: "%.2f", bestFile[n] ?? 0)) s (\(String(format: "%.2f", (bestFile[1] ?? 0) / (bestFile[n] ?? 1)))x)")
         print("TIMING tinyasr threads, stream ru.wav: 1 thread \(String(format: "%.2f", bestStream[1] ?? 0)) s, \(n) threads \(String(format: "%.2f", bestStream[n] ?? 0)) s (\(String(format: "%.2f", (bestStream[1] ?? 0) / (bestStream[n] ?? 1)))x)")
+    }
+
+    // MARK: - A host classifier (tinylid_predict_with, the GPU's seam)
+
+    /// What a host saw, and what it answers: probabilities (model order) or a refusal.
+    private final class RecordingHost: TinyLIDHostClassifier {
+        var calls: [(frames: Int, melBins: Int, valid: Int, count: Int)] = []
+        var answer: [Float]?
+        var refusal: String = "refused in the test"
+
+        func classify(mel: UnsafePointer<Float>, frames: Int, melBins: Int, valid: Int, probabilities: UnsafeMutablePointer<Float>, count: Int) -> Bool {
+            self.calls.append((frames, melBins, valid, count))
+            guard let answer = self.answer, answer.count == count else {
+                return false
+            }
+            for i in 0 ..< count {
+                probabilities[i] = answer[i]
+            }
+            return true
+        }
+    }
+
+    private func lid() throws -> TinyLIDModel {
+        return try XCTUnwrap(TinyLIDModel(data: try Data(contentsOf: TestResources.tinylidModelURL)))
+    }
+
+    /// The host gets tinylid's own window: frames = ceil(n / 320) * 2, valid = floor(n / 320), 80 mel bins, 60 classes.
+    func testAHostSeesTinylidsOwnMelAndWindow() throws {
+        let lid = try self.lid()
+        let clip = TestResources.clip("ru.wav")
+        let host = RecordingHost()
+        let _ = lid.predict(Array(clip.prefix(16000)), exact: false, host: host, accept: { _ in true })
+        let _ = lid.predict(Array(clip.prefix(16100)), exact: false, host: host, accept: { _ in true })
+        XCTAssertEqual(host.calls.count, 2)
+        XCTAssertEqual(host.calls.first?.frames, 100)
+        XCTAssertEqual(host.calls.first?.valid, 50)
+        XCTAssertEqual(host.calls.first?.melBins, 80)
+        XCTAssertEqual(host.calls.first?.count, 60)
+        XCTAssertEqual(host.calls.last?.frames, 102)
+        XCTAssertEqual(host.calls.last?.valid, 50)
+    }
+
+    private func answer(_ lid: TinyLIDModel, top: String, share: Float) throws -> [Float] {
+        let index = try XCTUnwrap(lid.languages.firstIndex(of: top))
+        var answer = [Float](repeating: (1.0 - share) / Float(lid.languages.count - 1), count: lid.languages.count)
+        answer[index] = share
+        return answer
+    }
+
+    func testAHostsAcceptedAnswerIsTheVerdict() throws {
+        let lid = try self.lid()
+        let host = RecordingHost()
+        host.answer = try self.answer(lid, top: "ru", share: 0.9)
+        let prediction = lid.predict(TestResources.clip("en.wav"), exact: false, host: host, accept: { _ in true })
+        XCTAssertEqual(prediction.scores["ru"] ?? 0.0, 0.9, accuracy: 1e-6)
+        XCTAssertEqual(prediction.classifiedBy, "gpu")
+    }
+
+    func testARefusedOrRefusingHostLeavesTheCPUsVerdict() throws {
+        let lid = try self.lid()
+        let samples = TestResources.clip("ru.wav")
+        let cpu = lid.predict(samples, exact: false)
+
+        let refused = RecordingHost()
+        refused.answer = try self.answer(lid, top: "ru", share: 0.9)
+        let notAccepted = lid.predict(samples, exact: false, host: refused, accept: { _ in false })
+        XCTAssertEqual(refused.calls.count, 1)
+        XCTAssertEqual(notAccepted.scores, cpu)
+        XCTAssertTrue(notAccepted.classifiedBy.hasPrefix("cpu (not clear-cut"), notAccepted.classifiedBy)
+
+        let refusing = RecordingHost()
+        let refusal = lid.predict(samples, exact: false, host: refusing, accept: { _ in true })
+        XCTAssertEqual(refusal.scores, cpu)
+        XCTAssertEqual(refusal.classifiedBy, "cpu (refused in the test)")
+
+        let none = lid.predict(samples, exact: false, host: nil, accept: { _ in true })
+        XCTAssertEqual(none.scores, cpu)
+        XCTAssertEqual(none.classifiedBy, "cpu")
     }
 }

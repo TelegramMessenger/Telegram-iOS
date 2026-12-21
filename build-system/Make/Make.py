@@ -16,6 +16,7 @@ from BuildConfiguration import CodesigningSource, GitCodesigningSource, Director
 import RemoteBuild
 import TartBuild
 import GenerateProfiles
+import ClaimCallersCheck
 import ICUImportCheck
 import JSCImportCheck
 import PostboxImportCheck
@@ -625,6 +626,8 @@ def resolve_watch_provisioning_profile(arguments, base_path):
 def build(bazel, arguments):
     if PostboxImportCheck.run(os.getcwd()) != 0:
         sys.exit(1)
+    if ClaimCallersCheck.run(os.getcwd()) != 0:
+        sys.exit(1)
     if QuickJSImportCheck.run(os.getcwd()) != 0:
         sys.exit(1)
 
@@ -723,12 +726,16 @@ TEST_SUITES = {
     # Every test of the workspace (`.bazelignore` keeps vendored trees with Bazel files of their own out of `//...`).
     # Wildcards skip `manual` tests.
     'all': ['//...'],
-    # State sync: TelegramCore's tests on both paths (`Tests/StateSync`, the truth server's sessions), the Lean sync
-    # core's proofs (the world theorems, `ModelProofsTest`, which app builds do not check) and `#guard`s, and the Lean
-    # runtime. Run for every change to the core, `TelegramCore/Sources/State/`, `Tests/StateSync/` or the runtime.
+    # State sync: TelegramCore's tests on the three paths (`Tests/StateSync`, the truth server's sessions: the old path,
+    # the core path, the one machine's) and on the old path with Postbox's Swift index rules (`.swift`, the killswitch's;
+    # the plain target runs the default, the proved Lean index), the Lean sync core's proofs (the world theorems,
+    # `ModelProofsTest`, which app builds do not check) and `#guard`s, and the Lean runtime. Run for every change to the
+    # core, `TelegramCore/Sources/State/`, `Tests/StateSync/` or the runtime.
     'sync': [
         '//submodules/TelegramCore:TelegramCoreTests',
         '//submodules/TelegramCore:TelegramCoreTestsLeanSyncCore',
+        '//submodules/TelegramCore:TelegramCoreTestsOneMachine',
+        '//submodules/TelegramCore:TelegramCoreTestsSwiftIndex',
         '//submodules/TelegramCore/SyncCore/...',
         '//third-party/lean-runtime/...',
     ],
@@ -738,6 +745,8 @@ TEST_SUITE_JOBS = 4
 
 def test(bazel, arguments):
     if PostboxImportCheck.run(os.getcwd()) != 0:
+        sys.exit(1)
+    if ClaimCallersCheck.run(os.getcwd()) != 0:
         sys.exit(1)
     if QuickJSImportCheck.run(os.getcwd()) != 0:
         sys.exit(1)
@@ -761,7 +770,10 @@ def test(bazel, arguments):
         additional_codesigning_output_path=None
     )
 
-    bazel_command_line.set_configuration('debug_sim_arm64')
+    bazel_command_line.set_configuration(arguments.testConfiguration)
+    if arguments.testConfiguration == 'release_sim_arm64':
+        # An optimized build turns testability off, and every test library imports its module @testable.
+        bazel_command_line.configuration_args += ['--features=swift.enable_testing']
     bazel_command_line.set_build_number('10000')
 
     if arguments.target is not None:
@@ -1021,6 +1033,14 @@ if __name__ == '__main__':
         type=str,
         default=None,
         help='Run only the matching tests (bazel --test_filter; for an ios_unit_test, Class or Class/testMethod).'
+    )
+    testParser.add_argument(
+        '--testConfiguration',
+        choices=['debug_sim_arm64', 'release_sim_arm64'],
+        default='debug_sim_arm64',
+        help='The configuration the tests build in: debug_sim_arm64 (default), or release_sim_arm64 for a benchmark '
+             'whose numbers mean something only at release optimisation (built with Swift testability, which '
+             '@testable imports need).'
     )
 
     generateProjectParser = subparsers.add_parser('generateProject', help='Generate Xcode project')

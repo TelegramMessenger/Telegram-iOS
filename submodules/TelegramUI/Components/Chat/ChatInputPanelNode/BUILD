@@ -16,6 +16,7 @@ swift_library(
         "//submodules/AccountContext",
         "//submodules/ChatPresentationInterfaceState",
         "//submodules/TelegramUI/Components/ChatControllerInteraction",
+        "//submodules/TelegramUI/Components/GlassControls",
     ],
     visibility = [
         "//visibility:public",

@@ -16,7 +16,7 @@ import ChatInputTextNode
 /// `RichTextEngineEditor` / `RichTextInputDecHost` varies them by region, so the policy was lost in
 /// the backend swap. Legacy has no code blocks, so it is not a control here.
 ///
-/// **How it was seen.** K1, engine, 2026-09-22: `two-paragraphs` → Select All → Format ▸ Code →
+/// **How it was seen.** Simulator A, engine, 2026-09-22: `two-paragraphs` → Select All → Format ▸ Code →
 /// Return → typed `let teh ` → model `"\nLet the First paragraph..."`. Second reproduction:
 /// `one-paragraph` → Select All → Format ▸ Code, then lldb on the first responder read
 /// `autocapitalizationType == 2` (sentences), `autocorrectionType == 0`, `spellCheckingType == 0`

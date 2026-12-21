@@ -5,7 +5,7 @@ internal import TelegramApi
 func dimensionsForFileAttributes(_ attributes: [TelegramMediaFileAttribute]) -> PixelDimensions? {
     for attribute in attributes {
         switch attribute {
-            case let .Video(_, size, _, _, _, _):
+            case let .Video(_, size, _, _, _, _, _):
                 return size
             case let .ImageSize(size):
                 return size
@@ -19,7 +19,7 @@ func dimensionsForFileAttributes(_ attributes: [TelegramMediaFileAttribute]) -> 
 func durationForFileAttributes(_ attributes: [TelegramMediaFileAttribute]) -> Double? {
     for attribute in attributes {
         switch attribute {
-            case let .Video(duration, _, _, _, _, _):
+            case let .Video(duration, _, _, _, _, _, _):
                 return duration
             case let .Audio(_, duration, _, _, _):
                 return Double(duration)
@@ -126,7 +126,7 @@ func telegramMediaFileAttributesFromApiAttributes(_ attributes: [Api.DocumentAtt
             case .documentAttributeAnimated:
                 result.append(.Animated)
             case let .documentAttributeVideo(documentAttributeVideoData):
-                let (flags, duration, w, h, preloadSize, videoStart, videoCodec) = (documentAttributeVideoData.flags, documentAttributeVideoData.duration, documentAttributeVideoData.w, documentAttributeVideoData.h, documentAttributeVideoData.preloadPrefixSize, documentAttributeVideoData.videoStartTs, documentAttributeVideoData.videoCodec)
+                let (flags, duration, w, h, preloadSize, videoStart, videoCodec, apiDisplayMetadata) = (documentAttributeVideoData.flags, documentAttributeVideoData.duration, documentAttributeVideoData.w, documentAttributeVideoData.h, documentAttributeVideoData.preloadPrefixSize, documentAttributeVideoData.videoStartTs, documentAttributeVideoData.videoCodec, documentAttributeVideoData.displayMetadata)
                 var videoFlags = TelegramMediaVideoFlags()
                 if (flags & (1 << 0)) != 0 {
                     videoFlags.insert(.instantRoundVideo)
@@ -137,7 +137,7 @@ func telegramMediaFileAttributesFromApiAttributes(_ attributes: [Api.DocumentAtt
                 if (flags & (1 << 3)) != 0 {
                     videoFlags.insert(.isSilent)
                 }
-                result.append(.Video(duration: Double(duration), size: PixelDimensions(width: w, height: h), flags: videoFlags, preloadSize: preloadSize, coverTime: videoStart, videoCodec: videoCodec))
+                result.append(.Video(duration: Double(duration), size: PixelDimensions(width: w, height: h), flags: videoFlags, preloadSize: preloadSize, coverTime: videoStart, videoCodec: videoCodec, displayMetadata: apiDisplayMetadata.flatMap(TelegramMediaVideoDisplayMetadata.init(apiDisplayMetadata:))))
             case let .documentAttributeAudio(documentAttributeAudioData):
                 let (flags, duration, title, performer, waveform) = (documentAttributeAudioData.flags, documentAttributeAudioData.duration, documentAttributeAudioData.title, documentAttributeAudioData.performer, documentAttributeAudioData.waveform)
                 let isVoice = (flags & (1 << 10)) != 0

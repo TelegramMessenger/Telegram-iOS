@@ -36,10 +36,13 @@ final class VideoChatCaptionsComponent: Component {
 
     let state: CaptionsDisplayState
     let theme: PresentationTheme
+    /// The status line's language; nil (tests: `PresentationStrings` needs the app bundle) gives the English text.
+    let strings: PresentationStrings?
 
-    init(state: CaptionsDisplayState, theme: PresentationTheme) {
+    init(state: CaptionsDisplayState, theme: PresentationTheme, strings: PresentationStrings?) {
         self.state = state
         self.theme = theme
+        self.strings = strings
     }
 
     static func ==(lhs: VideoChatCaptionsComponent, rhs: VideoChatCaptionsComponent) -> Bool {
@@ -49,36 +52,38 @@ final class VideoChatCaptionsComponent: Component {
         if lhs.theme !== rhs.theme {
             return false
         }
+        if lhs.strings !== rhs.strings {
+            return false
+        }
         return true
     }
 
-    static func statusText(_ status: CaptionStatus) -> String {
+    static func statusText(_ status: CaptionStatus, strings: PresentationStrings?) -> String {
         switch status {
-        case let .downloading(language, percent):
-            return "Downloading \(language)… \(percent)%"
-        case let .downloadFailed(language):
-            return "Couldn't download \(language)."
-        case .chooseLanguage:
-            return "Choose a captions language in the menu."
-        case .busy:
-            return "Captions paused: speech recognition is busy"
-        case let .unavailable(text):
-            return text
+        case let .downloading(percent):
+            if let percent {
+                let value = "\(percent)%"
+                return strings?.VoiceChat_LiveCaptionsDownloadingPercent(value).string ?? "Downloading speech model… \(value)"
+            }
+            return strings?.VoiceChat_LiveCaptionsDownloading ?? "Downloading speech model…"
+        case .unavailable:
+            return strings?.VoiceChat_LiveCaptionsUnavailable ?? "Live captions are unavailable"
         }
     }
 
     /// Paragraphs one per line, settled text at full strength and the volatile tail dimmed; a status line dimmed.
-    static func attributedText(_ state: CaptionsDisplayState) -> NSAttributedString {
+    static func attributedText(_ state: CaptionsDisplayState, strings: PresentationStrings? = nil) -> NSAttributedString {
         let result = NSMutableAttributedString()
         switch state {
         case .hidden:
             break
         case let .status(status):
-            result.append(NSAttributedString(string: VideoChatCaptionsComponent.statusText(status), attributes: [
+            result.append(NSAttributedString(string: VideoChatCaptionsComponent.statusText(status, strings: strings), attributes: [
                 .font: VideoChatCaptionsComponent.font,
                 .foregroundColor: UIColor(white: 1.0, alpha: VideoChatCaptionsComponent.statusAlpha)
             ]))
-        case let .text(paragraphs):
+        case let .bubbles(bubbles):
+            let paragraphs = bubbles.map { (settled: $0.settled, volatile: $0.volatile) }
             let settledAttributes: [NSAttributedString.Key: Any] = [.font: VideoChatCaptionsComponent.font, .foregroundColor: UIColor(white: 1.0, alpha: VideoChatCaptionsComponent.settledAlpha)]
             let volatileAttributes: [NSAttributedString.Key: Any] = [.font: VideoChatCaptionsComponent.font, .foregroundColor: UIColor(white: 1.0, alpha: VideoChatCaptionsComponent.volatileAlpha)]
             for paragraph in paragraphs {
@@ -183,7 +188,7 @@ final class VideoChatCaptionsComponent: Component {
         }
 
         func update(component: VideoChatCaptionsComponent, availableSize: CGSize, transition: ComponentTransition) -> CGSize {
-            let attributedText = VideoChatCaptionsComponent.attributedText(component.state)
+            let attributedText = VideoChatCaptionsComponent.attributedText(component.state, strings: component.strings)
             let textSize = self.text.update(
                 transition: .immediate,
                 component: AnyComponent(MultilineTextComponent(

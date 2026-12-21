@@ -1,0 +1,40 @@
+0007: a piece cut at the cap is encoded on the scan thread (the GPU's calls in order) and searched on the decode thread beside the scan after it, as a sentence-ended piece, not searched on the scan thread before that scan. The same words.
+
+diff -ruN a/src/file.rs b/src/file.rs
+--- a/src/file.rs
++++ b/src/file.rs
+@@ -366,6 +366,18 @@
+         d
+     }
+ 
++    /// A piece's full-context encoding made here (`pre`), for its search elsewhere: with one language `decode` of it is
++    /// `full`'s own encode and search, the same tokens. Too short to encode: none (its decode then runs `full`).
++    #[cfg(all(feature = "std", not(target_family = "wasm")))]
++    fn encode_here(&self, pc: &mut Piece) {
++        // as `decode` compresses it for `full` (the padding kept: the scan's checks trim it, a decode doesn't)
++        let (x, map) = compress(&self.audio[pc.a * FR as usize..pc.b * FR as usize], &self.vf[pc.a..pc.b], pc.a as i64);
++        crate::prof::event(|| format!("encode {:.2}-{:.2} s here, its search on the decode thread", pc.a as f64 * 0.04, pc.b as f64 * 0.04));
++        if let Some(e) = self.m.asr.encode_audio(&x, self.lang) {
++            pc.pre = Some((map, e));
++        }
++    }
++
+     /// A piece decoded here, alone.
+     fn decode_here(&self, pc: &mut Piece) -> Decoded {
+         let pre = pc.pre.take();
+@@ -442,9 +454,12 @@
+                     let d = this.decode_last(&mut nx);
+                     (nx, Some(d))
+                 } else if nx.full && this.overlap.is_some() {
+-                    // cut at the cap: where the piece after it starts does not depend on its words either
+-                    let d = this.decode_here(&mut nx);
+-                    (nx, Some(d))
++                    // cut at the cap (where the piece after it starts does not depend on its words either): encoded
++                    // here, the GPU's calls staying in order, and searched on the decode thread beside the scan after
++                    // it, as a sentence-ended piece; not searched here, before that scan and before the words before
++                    // it go out (on a phone, 2026-12-04: ~45 ms of a 95 s message's each)
++                    this.encode_here(&mut nx);
++                    (nx, None)
+                 } else {
+                     (nx, None)
+                 }

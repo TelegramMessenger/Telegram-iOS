@@ -5,11 +5,15 @@ import Display
 import TelegramPresentationData
 import ComponentFlow
 import ComponentDisplayAdapters
-import TabSelectorComponent
+import GlassBackgroundComponent
+import HorizontalTabsComponent
 
-private let searchBarFont = Font.regular(17.0)
-
+/// The tabs under the title of a `.textWithTabs` screen (channel Statistics): the glass capsule of
+/// `HorizontalTabsComponent` that `.sectionControl` (`ItemListControllerSegmentedTitleView`), hashtag search's tabs and
+/// the profile's media tabs use.
 final class ItemListControllerTabsContentNode: NavigationBarContentNode {
+    private let tabsBackgroundContainer: GlassBackgroundContainerView
+    private let tabsBackgroundView: GlassBackgroundView
     private let tabSelector = ComponentView<Empty>()
     
     var theme: PresentationTheme {
@@ -52,11 +56,13 @@ final class ItemListControllerTabsContentNode: NavigationBarContentNode {
         self.segments = segments
         self.index = selectedIndex
         
+        self.tabsBackgroundContainer = GlassBackgroundContainerView()
+        self.tabsBackgroundView = GlassBackgroundView()
+        
         super.init()
-    }
-    
-    override func didLoad() {
-        super.didLoad()
+        
+        self.tabsBackgroundContainer.contentView.addSubview(self.tabsBackgroundView)
+        self.view.addSubview(self.tabsBackgroundContainer)
     }
     
     private func update(transition: ContainedViewLayoutTransition = .immediate) {
@@ -71,46 +77,59 @@ final class ItemListControllerTabsContentNode: NavigationBarContentNode {
         self.validLayout = (size, leftInset, rightInset)
     
         let mappedItems = zip(0 ..< self.segments.count, self.segments).map { index, segment in
-            return TabSelectorComponent.Item(
+            return HorizontalTabsComponent.Tab(
                 id: AnyHashable(index),
-                title: segment
-            )
-        }
-        
-        let tabSelectorSize = self.tabSelector.update(
-            transition: ComponentTransition(transition),
-            component: AnyComponent(TabSelectorComponent(
-                colors: TabSelectorComponent.Colors(
-                    foreground: self.theme.list.itemSecondaryTextColor,
-                    selection: self.theme.list.itemAccentColor
-                ),
-                theme: self.theme,
-                customLayout: TabSelectorComponent.CustomLayout(
-                    font: Font.medium(14.0),
-                    spacing: 48.0,
-                    innerSpacing: 0.0,
-                    lineSelection: true,
-                    allowScroll: false
-                ),
-                items: mappedItems,
-                selectedId: AnyHashable(self.index),
-                setSelectedId: { [weak self] id in
-                    guard let self, let index = id.base as? Int else {
+                content: .title(HorizontalTabsComponent.Tab.Title(text: segment, entities: [], enableAnimations: false)),
+                badge: nil,
+                action: { [weak self] in
+                    guard let self else {
                         return
                     }
                     self.indexUpdated?(index)
                 },
-                transitionFraction: self.transitionFraction
+                contextAction: nil,
+                deleteAction: nil
+            )
+        }
+        
+        let sideInset: CGFloat = 16.0
+        let tabSelectorSize = self.tabSelector.update(
+            transition: ComponentTransition(transition),
+            component: AnyComponent(HorizontalTabsComponent(
+                context: nil,
+                theme: self.theme,
+                tabs: mappedItems,
+                selectedTab: AnyHashable(self.index),
+                isEditing: false,
+                layout: .fit
             )),
             environment: {},
-            containerSize: CGSize(width: size.width, height: 44.0)
+            containerSize: CGSize(width: max(1.0, size.width - leftInset - rightInset - sideInset * 2.0), height: 44.0)
         )
-        let tabSelectorFrame = CGRect(origin: CGPoint(x: leftInset + floor((size.width - leftInset - rightInset - tabSelectorSize.width) / 2.0), y: floor((size.height - tabSelectorSize.height) / 2.0) + 3.0), size: tabSelectorSize)
-        if let tabSelectorView = self.tabSelector.view {
+        // Centred on the band between the side insets, the axis the bar centres the title on above: beside iPhone Duo's
+        // side strip, which holds the back button, the screen's centre is 42pt off it.
+        let tabSelectorFrameOriginX = leftInset + floorToScreenPixels((size.width - leftInset - rightInset - tabSelectorSize.width) / 2.0)
+        let tabSelectorFrame = CGRect(origin: CGPoint(x: tabSelectorFrameOriginX, y: floor((size.height - tabSelectorSize.height) / 2.0)), size: tabSelectorSize)
+        
+        transition.updateFrame(view: self.tabsBackgroundContainer, frame: tabSelectorFrame)
+        self.tabsBackgroundContainer.update(size: tabSelectorFrame.size, isDark: self.theme.overallDarkAppearance, transition: ComponentTransition(transition))
+        
+        transition.updateFrame(view: self.tabsBackgroundView, frame: CGRect(origin: CGPoint(), size: tabSelectorFrame.size))
+        self.tabsBackgroundView.update(size: tabSelectorFrame.size, cornerRadius: tabSelectorFrame.height * 0.5, isDark: self.theme.overallDarkAppearance, tintColor: .init(kind: .panel), transition: ComponentTransition(transition))
+        
+        if let tabSelectorView = self.tabSelector.view as? HorizontalTabsComponent.View {
             if tabSelectorView.superview == nil {
-                self.view.addSubview(tabSelectorView)
+                self.tabsBackgroundView.contentView.addSubview(tabSelectorView)
+                tabSelectorView.setOverlayContainerView(overlayContainerView: self.view)
             }
-            transition.updateFrame(view: tabSelectorView, frame: tabSelectorFrame)
+            transition.updateFrame(view: tabSelectorView, frame: CGRect(origin: CGPoint(), size: tabSelectorFrame.size))
+            
+            // `ItemListControllerNode`'s pan fraction is positive towards the next tab; the tabs take it negated.
+            var transitionFraction: CGFloat = 0.0
+            if let transitionFractionValue = self.transitionFraction {
+                transitionFraction = -transitionFractionValue
+            }
+            tabSelectorView.updateTabSwitchFraction(fraction: transitionFraction, isDragging: false, transition: ComponentTransition(transition))
         }
         
         if isFirstTime {
@@ -129,7 +148,7 @@ final class ItemListControllerTabsContentNode: NavigationBarContentNode {
     }
     
     override var nominalHeight: CGFloat {
-        return 54.0// + self.additionalHeight
+        return 54.0
     }
     
     override var mode: NavigationBarContentMode {

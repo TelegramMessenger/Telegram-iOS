@@ -213,7 +213,7 @@ final class ChatMediaSendAnimatedPhotoTests: XCTestCase {
                 kinds.append("name")
             case .Animated:
                 kinds.append("animated")
-            case let .Video(duration, size, flags, _, _, _):
+            case let .Video(duration, size, flags, _, _, _, _):
                 XCTAssertEqual(duration, 6.0)
                 XCTAssertEqual(size, chatMediaEditorVideoFileDimensions(values: values, duration: 6.0))
                 XCTAssertEqual(flags, [.supportsStreaming])

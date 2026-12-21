@@ -6,7 +6,7 @@ import RichTextEditorDifferentialHarness
 import RichTextEditorStockParitySupport
 @testable import RichTextEditorUIKit
 
-/// **RE-EXPRESSED from `/Users/isaac/Documents/InputDec/Tests/IDFloatingCursorParityTests.m`**
+/// **RE-EXPRESSED from `InputDec/Tests/IDFloatingCursorParityTests.m`**
 /// (846 lines, 12 tests — `wc -l`, `grep -c '^- (void)test'`). Task P1 could not reach it.
 ///
 /// **This file is a RE-EXPRESSION, not a port, and the distinction is the whole reason this comment

@@ -58,16 +58,27 @@ public final class NewsStickerFrames {
         }
         let size = self.pixelSize
         let bytesPerRow = size * 4
+        let buffer = UnsafeMutablePointer<UInt8>.allocate(capacity: bytesPerRow * size)
+        defer {
+            buffer.deallocate()
+        }
+        // The frames are only ever a mask (`NewsRefreshDrop`'s `stickerMaskLayer`), so each keeps its alpha alone: a
+        // quarter of a BGRA frame's memory, which for 148 frames is about 1 MB instead of 4.
         func render(frame: Int) -> CGImage? {
             let index = min(Int32(frame), max(0, instance.frameCount - 1))
-            let buffer = UnsafeMutablePointer<UInt8>.allocate(capacity: bytesPerRow * size)
-            defer {
-                buffer.deallocate()
-            }
             buffer.initialize(repeating: 0, count: bytesPerRow * size)
             instance.renderFrame(with: index, into: buffer, width: Int32(size), height: Int32(size), bytesPerRow: Int32(bytesPerRow))
-            guard let context = CGContext(data: buffer, width: size, height: size, bitsPerComponent: 8, bytesPerRow: bytesPerRow, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) else {
+            guard let context = CGContext(data: nil, width: size, height: size, bitsPerComponent: 8, bytesPerRow: size, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.alphaOnly.rawValue), let alpha = context.data?.assumingMemoryBound(to: UInt8.self) else {
                 return nil
+            }
+            // BGRA, little-endian premultiplied-first: alpha is each pixel's fourth byte.
+            let alphaRowBytes = context.bytesPerRow
+            for y in 0 ..< size {
+                let source = buffer + y * bytesPerRow
+                let target = alpha + y * alphaRowBytes
+                for x in 0 ..< size {
+                    target[x] = source[x * 4 + 3]
+                }
             }
             return context.makeImage()
         }

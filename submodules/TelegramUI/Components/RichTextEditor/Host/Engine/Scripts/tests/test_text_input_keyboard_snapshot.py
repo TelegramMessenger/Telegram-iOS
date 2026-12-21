@@ -16,7 +16,7 @@ from Scripts import text_input_keyboard_snapshot as MODULE
 
 IDENTITY = {
     "schema": 1,
-    "udid": "FA6F7462-AA97-42FE-9E57-8DA0593CE756",
+    "udid": "00000000-0000-4000-8000-000000000011",
     "runtime": {"osVersion": "26.5", "osBuild": "23F73"},
     "locale": "en_US",
     "inputModes": ["en_US@sw=QWERTY;hw=Automatic"],

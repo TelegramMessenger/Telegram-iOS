@@ -355,7 +355,7 @@ final class EngineNestedQuoteGateTests: XCTestCase {
         XCTAssertEqual(roles(), ["p@0"])
     }
 
-    // MARK: an empty CONTAINER child is not an empty quote (device, K3 2026-09-08)
+    // MARK: an empty CONTAINER child is not an empty quote (device, Simulator C 2026-09-08)
 
     /// A quote whose LONE child is an empty code block. The quote-emptiness arm ran first and
     /// `childrenAreEmpty` counted the code block's empty body as an empty child — a code block's
@@ -404,7 +404,7 @@ final class EngineNestedQuoteGateTests: XCTestCase {
         XCTAssertNotEqual(roles(), ["p@0"], "the nested quote is not flattened away with its parent")
     }
 
-    // MARK: §8.5 amended — insertion lands where the caret is, at any depth (device, K3 2026-09-08)
+    // MARK: §8.5 amended — insertion lands where the caret is, at any depth (device, Simulator C 2026-09-08)
 
     /// A table asked for with the caret inside a quote becomes a CHILD of that quote. The anchor was
     /// looked up in the TOP-LEVEL block list, so a caret inside a quote matched nothing and the
@@ -482,7 +482,7 @@ final class EngineNestedQuoteGateTests: XCTestCase {
         return 0
     }
 
-    // MARK: a container child is not the quote's own content (device, K3 pass 2, 2026-09-08)
+    // MARK: a container child is not the quote's own content (device, Simulator C pass 2, 2026-09-08)
 
     /// Deleting the only photo in a quote took the quote with it. `coveredUnit` walked the ANCESTRY
     /// first, and `containerIsCovered` judges a quote by its primary blocks losing all their text —
@@ -547,7 +547,7 @@ final class EngineNestedQuoteGateTests: XCTestCase {
         XCTAssertEqual(roles(), ["cell@1", "p@1", "blockQuoteAuthor@1"])
     }
 
-    // MARK: removing a quote's author line must not throw the caret away (device, K3 pass 3)
+    // MARK: removing a quote's author line must not throw the caret away (device, Simulator C pass 3)
 
     /// A quote emptied by one Backspace: settle removes the author line, and its caret restore read
     /// "the caret is in the line" and dropped the caret into the quote's FIRST block.
@@ -575,7 +575,7 @@ final class EngineNestedQuoteGateTests: XCTestCase {
 
     /// The same edit over the original fixture — an EMPTY table, what the toolbar inserts, inside a
     /// quote. The table is a CHILD, so the quote has something to attribute from the moment it holds
-    /// one and the author line never comes or goes here (K3, 2026-09-11).
+    /// one and the author line never comes or goes here (Simulator C, 2026-09-11).
     func test_aQuotedTableKeepsItsAuthorLineThroughTheSameEdit() {
         load([quote("q", [.table(TableBlock(id: BlockID("t"), columns: [ColumnSpec(width: 100), ColumnSpec(width: 100)],
                                             rows: [Row(id: BlockID("tr"),

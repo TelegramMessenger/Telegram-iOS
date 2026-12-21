@@ -30,7 +30,7 @@ Turning it off, separately for stories and chats:
   `MediaEditorVideoExport.forceLegacyStoryWriter` / `forceLegacyChatWriter` by `SharedAccountContext` and read when an
   export starts.
 
-Measured against `AVAssetWriter` (the experiment in `~/Projects/_Experiments/ParallelUpload`, iPhone 17 Pro Max):
+Measured against `AVAssetWriter` (the experiment in `ParallelUpload`, iPhone 17 Pro Max):
 identical decoded frames and audio packets, 2–3% faster, less peak memory.
 
 None of these shows up as a build error; each one was a bug:

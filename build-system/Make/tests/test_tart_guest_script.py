@@ -22,7 +22,7 @@ class GuestScriptTests(unittest.TestCase):
 
     def test_the_cache_host_lines(self):
         self.assertEqual(TartBuild._guest_cache_host_lines(None), '')
-        self.assertEqual(TartBuild._guest_cache_host_lines('file:///Users/x/cache'), '')
+        self.assertEqual(TartBuild._guest_cache_host_lines('file:///example/cache'), '')
         self.assertEqual(TartBuild._guest_cache_host_lines('grpc://cache:9092'), 'export CACHE_HOST="grpc://cache:9092"\n')
         auto = TartBuild._guest_cache_host_lines('grpc://@auto:9092')
         self.assertIn('export CACHE_HOST_IP="$(netstat -nr | grep default', auto)

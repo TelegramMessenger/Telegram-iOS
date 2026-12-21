@@ -36,7 +36,7 @@ removes the gap — record the narrowing as a new entry instead.
    have to rediscover the reasoning.
 
 3. **The starting line for stage 1's eight contract suites under `.inputDec` (Task C3, Decision
-   10) — measured 2026-08-25, K3 simulator, all real `xcodebuild` runs, exit codes and per-test
+   10) — measured 2026-08-25, Simulator C, all real `xcodebuild` runs, exit codes and per-test
    output quoted verbatim in `task-C3-report.md`.** All eight new `IDBackend*ContractTests`
    subclasses (`Tests/RichTextEditorUIKitTests/InputDec/IDBackendContractSubclasses.swift`) FAIL
    in full — 0 of 68 inherited tests pass:
@@ -310,7 +310,7 @@ removes the gap — record the narrowing as a new entry instead.
      adopting the selection a kernel-driven backward-delete reports -- a real, DIFFERENT file, since
      the bridge is where the ObjC `_deleteBackwardAndNotify:` thunk lands in Swift. Measured, not
      assumed: `swift test --filter InputBackendSourceBoundaryTests` after the edit, 35/35 real (not
-     skipped) passes on the K1/Core side.
+     skipped) passes on the Simulator A/Core side.
    - **`DocumentCanvasView.textRange(from:to:)` NORMALIZES (orders) its result regardless of
      argument order -- measured, not assumed, and it is a DIFFERENT fact from
      `selectedTextRange`'s own unordered-getter guarantee.** The first-drafted
@@ -479,7 +479,7 @@ removes the gap — record the narrowing as a new entry instead.
       would be a "try anyway" the exception guard's whole point is to avoid. Verified this
       matters, not merely by inspection: temporarily force-unwrapping the first call's
       `kernelInput?` produced a REAL `Fatal error: Unexpectedly found nil while unwrapping an
-      Optional value` process crash (K3, `IDTextEditorBackendDeleteBackwardRoutingTests`),
+      Optional value` process crash (Simulator C, `IDTextEditorBackendDeleteBackwardRoutingTests`),
       confirming both the guard shape's necessity and the new zero-skip test's teeth; reverted
       and re-confirmed green before committing.
    4. **Step 6 ("run the shared deletion semantic suite for both backends... if it diverges, that
@@ -609,8 +609,8 @@ removes the gap — record the narrowing as a new entry instead.
       would be exactly the "plausible fake" this file's own header warns against. The method is a
       plain guard-reconcile-adopt-publish bracket, matching the granularity `setSelection(_:reason:)`
       (Family 3) already established for this backend.
-   7. **Step 6's cross-backend comparison (`LegacyBackendSemanticTests` on K1 vs. `IDBackendSemanticTests`
-      on K3, both green) is STRUCTURALLY UNREACHABLE for the `.inputDec` half while `isSupported()`
+   7. **Step 6's cross-backend comparison (`LegacyBackendSemanticTests` on Simulator A vs. `IDBackendSemanticTests`
+      on Simulator C, both green) is STRUCTURALLY UNREACHABLE for the `.inputDec` half while `isSupported()`
       is false — exactly the same finding C8's own entry 8 §4 recorded for Family 5's Step 6, one
       family earlier.** `IDBackendSemanticTests` (the shared suite's `.inputDec` arm) is gated the
       identical way every other `.inputDec` suite in this stage is; there is no live ID-backend
@@ -625,7 +625,7 @@ removes the gap — record the narrowing as a new entry instead.
       `test_unmarkTextClearsTheMarkedRange`, `test_markedTextIsReplacedNotAppendedOnASecondSetMarkedText`)
       were added to `BackendSemanticContractCases` (`// MARK: - Family 6: marked text`) and
       `LegacyBackendSemanticTests` runs ALL 18 (15 pre-existing + 3 new) for real against the REAL
-      Telegram document/geometry clients on K1 — `Executed 18 tests, with 0 failures`. This is
+      Telegram document/geometry clients on Simulator A — `Executed 18 tests, with 0 failures`. This is
       GENUINE new Legacy-side coverage today (the shared suite had never exercised marked text at
       all before this task), and it will extend to the ID side automatically the moment C14 clears
       `isSupported()` — no further edit needed there.
@@ -844,8 +844,8 @@ removes the gap — record the narrowing as a new entry instead.
        task's own wiring: `.interaction` is NOT in `requestedCapabilities` (entry 1, autoscroll/
        interaction stay Telegram-owned), so `kernel.interaction` remains nil regardless — this
        assignment is inert today and becomes live only if a later task requests `.interaction`.
-    5. **Step 5's cross-backend comparison (`LegacyBackendSemanticTests` on K1 vs. `IDBackendSemanticTests`
-       on K3, both green) is STRUCTURALLY UNREACHABLE for the `.inputDec` half while `isSupported()`
+    5. **Step 5's cross-backend comparison (`LegacyBackendSemanticTests` on Simulator A vs. `IDBackendSemanticTests`
+       on Simulator C, both green) is STRUCTURALLY UNREACHABLE for the `.inputDec` half while `isSupported()`
        is false — the identical finding C8's entry 8 §4 and C9's entry 9 §7 already recorded for
        Families 5 and 6's own Step 6, one and two families earlier.** `IDBackendSemanticTests` runs
        `20 tests, with 20 tests skipped and 0 failures` (the 18 pre-existing Family-1-6 cases PLUS
@@ -853,7 +853,7 @@ removes the gap — record the narrowing as a new entry instead.
        `becomeFirstResponder`/`resignFirstResponder` to compare against Legacy's. This entry
        declares that half of the Step-5 stop condition unsatisfiable today rather than ticking it.
        **The other half IS reachable, and this task did it for real**: `LegacyBackendSemanticTests`
-       runs all 20 (18 + 2 new) for real against the REAL Telegram clients on K1 —
+       runs all 20 (18 + 2 new) for real against the REAL Telegram clients on Simulator A —
        `Executed 20 tests, with 0 failures`.
     6. **A SECOND, separate "structurally unreachable" declaration, for `test_removeFromWindowWhileDragging_stopsEveryDisplayLink`
        specifically: it has no legacy counterpart at all (the brief's own words), so no cross-backend
@@ -1281,7 +1281,7 @@ removes the gap — record the narrowing as a new entry instead.
     semantics, A8's guard) predicted findings would surface here; this is the concrete instance for
     two of the four, and it is real code, not merely a documentation gap.**
 
-    **Full-suite re-run after this task (K3, iOS 26.5): Core 408 executed / 0 failures —
+    **Full-suite re-run after this task (Simulator C, iOS 26.5): Core 408 executed / 0 failures —
     byte-identical to every prior entry.** UIKit is dramatically different in kind, not merely in
     count, from every prior entry's "same 8 known-red suites, same per-suite counts" pattern —
     because THIS is the run where `isSupported()` first answers `true`, so `makeIDFakeClientHarness()`
@@ -1993,7 +1993,7 @@ removes the gap — record the narrowing as a new entry instead.
     violation, so every one of these was inert, not throwing.
 
     **The instrument that broke it open was the UPSTREAM SOURCE, not another reconstruction.**
-    `~/Documents/InputDec` holds the host the kernel was developed against (`IDBlockTextView`), and
+    `InputDec` holds the host the kernel was developed against (`IDBlockTextView`), and
     the vendored carve kept the kernel while dropping that host. Reading it answered in minutes what
     four rounds of inference had not.
 
@@ -2069,7 +2069,7 @@ removes the gap — record the narrowing as a new entry instead.
     `reportKernelFailure`: reporter when installed, `NSLog` otherwise, never a trap.
 
     **(g) F3's five unverified-semantics rows — THREE ARE NOW RESOLVED FROM UPSTREAM, and this port
-    diverges on all three. NOT changed by this task.** `~/Documents/InputDec/PrivateUIKit/
+    diverges on all three. NOT changed by this task.** `InputDec/PrivateUIKit/
     IDBlockTextView+PrivateInputDelegate.m` is authoritative:
 
     | selector | upstream does | this port does |

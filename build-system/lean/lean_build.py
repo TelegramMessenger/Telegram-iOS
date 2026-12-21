@@ -34,6 +34,14 @@ def disallowed_imports(text, prefixes):
     return [m for m in header_imports(text) if not is_allowed(m, prefixes)]
 
 
+def later_imports(text, later_modules):
+    """The imports of `text` that name a module of `later_modules`: its own library's modules listed after it in
+    `srcs`. A library compiles its sources in that order, each with only the earlier modules' .oleans as inputs, so such
+    an import builds only on an older build's .olean left in the output tree, and fails on a clean one."""
+    later = set(later_modules)
+    return [m for m in header_imports(text) if m in later]
+
+
 def init_function_name(module):
     """The C name of a module's initializer (`initialize_Std_Data_HashMap`); standard-library module names have no
     characters the emitter would escape."""
@@ -68,6 +76,12 @@ def compile_module(args):
         bad = disallowed_imports(text, args.allowed_imports.split(','))
         if bad:
             sys.stderr.write('%s: imports outside %s: %s\n' % (args.src, args.allowed_imports, ', '.join(bad)))
+            return 1
+    if args.later_modules:
+        later = later_imports(text, args.later_modules.split(','))
+        if later:
+            sys.stderr.write('%s: imports %s, listed after it in its library\'s srcs: move it before\n'
+                             % (args.src, ', '.join(later)))
             return 1
     for out in (args.olean, args.ilean, args.c):
         if out:
@@ -154,6 +168,7 @@ def main(argv):
     module.add_argument('--c')
     module.add_argument('--lean-path', default='')
     module.add_argument('--allowed-imports', default='')
+    module.add_argument('--later-modules', default='', help='its library\'s modules listed after it, comma-separated')
     module.add_argument('--stdlib-modules')
     module.set_defaults(run=compile_module)
 

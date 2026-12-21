@@ -266,7 +266,7 @@ public func giftPurchaseAlertController(
         switch currency {
         case .stars:
             if let resellAmount = gift.resellAmounts?.first(where: { $0.currency == .stars }) {
-                buyString = strings.Gift_Buy_Confirm_BuyFor(Int32(resellAmount.amount.value))
+                buyString = strings.Gift_Buy_Confirm_BuyFor(Int32(clamping: resellAmount.amount.value))
             }
         case .ton:
             if let tonAmount = effectiveTonPrice(tonQuote) {

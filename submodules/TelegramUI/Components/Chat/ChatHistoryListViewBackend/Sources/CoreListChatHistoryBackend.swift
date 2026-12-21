@@ -613,7 +613,9 @@ final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBacken
         return true
     }
 
-    /// A message widget's resize anchor (widget-sandbox v0.1.3, integration.md "Which edge stays put"): the scroll
+    /// A message widget's resize anchor (widget-sandbox v0.1.3, integration.md "Which edge stays put"), and a voice
+    /// message's or a round video's transcription opening, growing with its text and closing (always the top,
+    /// `TranscriptionResize`, the user, 2026-12-04): the scroll
     /// target that keeps what must not move where it is while the row at `index` changes height, or nil where the list's
     /// own placement already does. The list keeps what lies on the screen-bottom side of a changed row (the rotated list's
     /// low indices), so: a row on screen, even partly, keeps its `anchor` edge (its screen top is the list's maxY, its

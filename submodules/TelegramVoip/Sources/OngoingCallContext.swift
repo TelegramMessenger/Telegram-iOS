@@ -269,15 +269,18 @@ private func ongoingNetworkTypeForTypeWebrtc(_ type: NetworkType) -> OngoingCall
 }
 
 /// The call screen's video debug controls for the camera sender: the codec forced among the negotiated ones ("AV1",
-/// "H265", "H264", "VP9", "VP8"; nil: the engine's own choice) and the bitrate cap in kbps (0: the default). Only call
-/// versions 10.0.0 and 11.0.0 react.
+/// "H265", "H264", "VP9", "VP8"; nil: the engine's own choice), the bitrate cap in kbps (0: the default) and the
+/// resolution limit in lines (720 for 720p: the frame is scaled down to fit in 1280×720, either orientation, never up;
+/// 0: the camera's own size). Only call versions 10.0.0 and 11.0.0 react.
 public struct OngoingCallVideoSendOverrides: Equatable {
     public var codec: String?
     public var maxBitrateKbps: Int32
+    public var maxResolution: Int32
 
-    public init(codec: String? = nil, maxBitrateKbps: Int32 = 0) {
+    public init(codec: String? = nil, maxBitrateKbps: Int32 = 0, maxResolution: Int32 = 0) {
         self.codec = codec
         self.maxBitrateKbps = maxBitrateKbps
+        self.maxResolution = maxResolution
     }
 }
 
@@ -684,6 +687,7 @@ extension OngoingCallThreadLocalContextWebrtc: OngoingCallThreadLocalContextProt
     func nativeSetVideoSendOverrides(_ value: OngoingCallVideoSendOverrides) {
         self.setVideoSendCodecOverride(value.codec)
         self.setVideoSendMaxBitrateKbps(value.maxBitrateKbps)
+        self.setVideoSendMaxResolution(value.maxResolution)
     }
 
     func nativeVideoStatsLine() -> String? {

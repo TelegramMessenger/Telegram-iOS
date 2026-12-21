@@ -329,7 +329,7 @@ theorem clean_onChainEnded (s : State H) (taken : Bool) (h : RF s) : Clean (s.on
   · split
     · split
       · exact clean_finish_start _ _ (rf_pop s h)
-      · exact clean_start _ (rf_pop s h)
+      · exact clean_start _ (rf_insertEvents _ _ (rf_pop s h))
     · exact clean_finish_start _ _ (rf_pop s h)
   · exact clean_none s h
 

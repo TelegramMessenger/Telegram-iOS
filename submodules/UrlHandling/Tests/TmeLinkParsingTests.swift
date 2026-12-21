@@ -153,4 +153,16 @@ final class TmeLinkParsingTests: XCTestCase {
         }
         XCTAssertEqual(validRotation, 315)
     }
+
+    func testWalletStakingLink() {
+        guard case .walletStaking? = parseInternalUrl(context: nil, query: "sendgrams/stake") else {
+            return XCTFail("expected the wallet staking link")
+        }
+        guard case .walletStaking? = parseInternalUrl(context: nil, query: "SendGrams/Stake/") else {
+            return XCTFail("expected the wallet staking link")
+        }
+        guard case .sendGrams? = parseInternalUrl(context: nil, query: "sendgrams") else {
+            return XCTFail("expected the wallet link")
+        }
+    }
 }

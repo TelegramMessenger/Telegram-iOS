@@ -165,28 +165,36 @@ theorem rowc_chainEnded1 {c : State Unit} (hwf : WF c) {ev0 evs : Array Unit} {t
     cases hcr : c.channelResets with
     | endedEarly ended =>
       have heq : c.onChainEnded true =
-          (({ c.pop with channelResets := .none } : State Unit).finish ended.toArray).andThen State.start := by
+          (({ c.pop with channelResets := .none } : State Unit).finish (evs ++ ended.toArray)).andThen State.start := by
         unfold State.onChainEnded; rw [hq]; simp [State.pop, hcr]
       rw [heq]
       exact Nat.lt_of_le_of_lt (Nat.add_le_add_right (finishCost ({ c.pop with channelResets := .none } : State Unit)
-        ended.toArray hpq ⟨b, by simpa [State.pop] using hb⟩) 1) (by omega)
+        (evs ++ ended.toArray) hpq ⟨b, by simpa [State.pop] using hb⟩) 1) (by omega)
     | none =>
-      have heq : c.onChainEnded true = ({ c.pop with channelResets := .awaiting } : State Unit).start := by
+      -- the chain's events go in now; the cycle ends when the context does
+      have heq : c.onChainEnded true = (({ c.pop with channelResets := .awaiting } : State Unit).insertEvents evs).start := by
         unfold State.onChainEnded; rw [hq]; simp [State.pop, hcr]
       rw [heq]
-      have := start_cost' (s := ({ c.pop with channelResets := .awaiting } : State Unit)) X spts store
-        (by simpa [hpq] using hidle) (by simpa [hpq] using hbar') ⟨b, by simpa [State.pop] using hb⟩
+      obtain ⟨_, hcnt, hsst⟩ := insertEvents_queue ({ c.pop with channelResets := .awaiting } : State Unit) evs
+      have := start_cost' (s := ({ c.pop with channelResets := .awaiting } : State Unit).insertEvents evs) X spts store
+        (idle_insertEvents _ evs (by simpa [hpq] using hidle)) (by rw [hcnt]; simpa [hpq] using hbar')
+        (by rw [hsst]; exact ⟨b, by simpa [State.pop] using hb⟩)
+      have hins := isum_insertEvents X ({ c.pop with channelResets := .awaiting } : State Unit) evs
       have hqe : ({ c.pop with channelResets := .awaiting } : State Unit).queue = rest := by simp [hpq]
-      rw [hqe] at this
+      rw [hqe] at hins
       omega
     | awaiting =>
-      have heq : c.onChainEnded true = ({ c.pop with channelResets := .awaiting } : State Unit).start := by
+      -- the chain's events go in now; the cycle ends when the context does
+      have heq : c.onChainEnded true = (({ c.pop with channelResets := .awaiting } : State Unit).insertEvents evs).start := by
         unfold State.onChainEnded; rw [hq]; simp [State.pop, hcr]
       rw [heq]
-      have := start_cost' (s := ({ c.pop with channelResets := .awaiting } : State Unit)) X spts store
-        (by simpa [hpq] using hidle) (by simpa [hpq] using hbar') ⟨b, by simpa [State.pop] using hb⟩
+      obtain ⟨_, hcnt, hsst⟩ := insertEvents_queue ({ c.pop with channelResets := .awaiting } : State Unit) evs
+      have := start_cost' (s := ({ c.pop with channelResets := .awaiting } : State Unit).insertEvents evs) X spts store
+        (idle_insertEvents _ evs (by simpa [hpq] using hidle)) (by rw [hcnt]; simpa [hpq] using hbar')
+        (by rw [hsst]; exact ⟨b, by simpa [State.pop] using hb⟩)
+      have hins := isum_insertEvents X ({ c.pop with channelResets := .awaiting } : State Unit) evs
       have hqe : ({ c.pop with channelResets := .awaiting } : State Unit).queue = rest := by simp [hpq]
-      rw [hqe] at this
+      rw [hqe] at hins
       omega
 
 theorem measure_core_step1 {w : World} {c : State Unit} (hcore : w.core = some c) (i : Input Unit)

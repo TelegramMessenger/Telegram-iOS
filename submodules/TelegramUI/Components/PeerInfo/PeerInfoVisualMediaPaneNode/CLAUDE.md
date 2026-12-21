@@ -73,5 +73,17 @@ profile chains them like the Media tab.
   redirect looked only for a `UIScrollView`, which these grids do not have: a pinned Media tab could not be unpinned
   at all, and one with a couple of photos (nothing to bounce) not even by a second touch (the user's reports,
   2026-11-18). A touch on a list gliding inside its range stays with the grid, whose engine catches its own motion: on
-  K2 (2026-11-16, killswitch forced) a pinned Files tab scrolls and a touch landing on the gliding list stops it and
+  Simulator B (2026-11-16, killswitch forced) a pinned Files tab scrolls and a touch landing on the gliding list stops it and
   opens nothing; the list background's rounded top rides the first row through the bounce at the top.
+
+## The Gifts tab's drags (`PeerInfoGiftsPaneNode`)
+
+The Gifts tab scrolls on a `PhysicsScrollEngine` too (since 2026-12-01). Its tiles are buttons tracking from touch-down
+(`GiftItemComponent`'s `containerButton`), so its pan begins over controls (`panBeginsOverControls`, as profile v2's
+page): until 2026-12-18 a drag that started on a tile scrolled nothing in today's screen once the tab was pinned (only
+the gaps between tiles did), and a drag down from a tile in a scrolled tab unpinned the page with the gifts jumping to
+their top. A tap on a tile still opens the gift (the pan begins only past its hysteresis and then cancels the button's
+touch). In reorder mode a reorderable tile (any in a collection, a pinned one in All) is still the reorder recognizer's
+from touch-down; a vertical drag on an unpinned tile in All, which the button used to keep, now scrolls the gifts. The
+collection chips are plain views with tap recognizers, never controls, so the flag does not change them. The Send Gift
+panel lies outside the content host: a drag down from it in a scrolled, pinned tab still goes to the page.

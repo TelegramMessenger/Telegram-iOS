@@ -88,8 +88,14 @@ public final class NewsFloatingAvatarView: UIView, CoreListAttachedItemView {
     }
 
     /// Where the avatar is in this view now.
-    var avatarFrame: CGRect {
+    public var avatarFrame: CGRect {
         return self.avatar.view?.frame ?? self.restingFrame
+    }
+
+    /// The avatar's own layer, which a cascade fades and raises with the row it sits on (`newsCascadeAvatarRow`): this
+    /// view's alpha and frame are the list's, and its hiding the rows'.
+    public var avatarLayer: CALayer? {
+        return self.avatar.view?.layer
     }
 
     /// Where the avatar is on screen now, in `view`: through the presentation layers, since the list may be animating

@@ -19,7 +19,7 @@ import ChatInputTextNode
 /// list in two: `1. a / 1. b / 2. c / 2. d`, Return twice after "c" gives a body paragraph between "c" and
 /// "d", and "d" restarts at 1.
 ///
-/// **How it was seen.** K1, 2026-09-23, sixth roam: lists made by markdown paste (`- one / - two /   - nested`
+/// **How it was seen.** Simulator A, 2026-09-23, sixth roam: lists made by markdown paste (`- one / - two /   - nested`
 /// and `1. a /    1. b /    2. c / 2. d`), `insertText:@"\n"` twice on the engine text view through lldb.
 /// Seen 3× (1× bullet, 2× ordered). The level-0 case ends the list, as designed (control below).
 ///

@@ -494,6 +494,13 @@ func chatInputDictationRecordsWhileVoiceForbidden(voiceMessagesAvailable: Bool, 
     return !voiceMessagesAvailable && canDictate
 }
 
+/// Whether a voice recording (locked, or its draft) offers send once: in a private chat with another user, not a bot,
+/// without paid messages, and only where the user accepts voice messages (issue #360): where they don't, the only
+/// recording is dictation's (`chatInputDictationRecordsWhileVoiceForbidden`), whose voice is never sent.
+func chatInputRecordingOffersViewOnce(isOtherUser: Bool, isBot: Bool, paysForMessages: Bool, voiceMessagesAvailable: Bool) -> Bool {
+    return isOtherUser && !isBot && !paysForMessages && voiceMessagesAvailable
+}
+
 /// A way out of such a recording: the stop (or pause) button, or the send arrow.
 enum ChatInputDictationForbiddenVoiceExit {
     case stop

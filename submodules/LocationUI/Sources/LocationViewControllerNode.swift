@@ -1201,6 +1201,16 @@ final class LocationViewControllerNode: ViewControllerTracingNode, CLLocationMan
                 view.removeFromSuperview()
             }
             
+            // Centered when it fits, else moved to the middle between the buttons ("Show All" is long in some languages,
+            // which the bar's symmetric truncation would cut the title for), and truncated to the space between them: the
+            // former bar's text title rule. The buttons stand `barButtonSideInset` (16) in, as the insets assume.
+            let buttonsView = self.buttons.view as? GlassControlPanelComponent.View
+            let titleInsets = navigationBarButtonsTitleInsets(
+                leftInset: layout.safeInsets.left,
+                rightInset: layout.safeInsets.right,
+                leftButtonsWidth: buttonsView?.leftItemView?.bounds.width ?? 0.0,
+                rightButtonsWidth: buttonsView?.rightItemView?.bounds.width ?? 0.0
+            )
             let titleSize = self.title.update(
                 transition: ComponentTransition(transition),
                 component: AnyComponent(
@@ -1215,9 +1225,10 @@ final class LocationViewControllerNode: ViewControllerTracingNode, CLLocationMan
                     )
                 ),
                 environment: {},
-                containerSize: CGSize(width: 200.0, height: 40.0)
+                containerSize: CGSize(width: max(1.0, min(200.0, layout.size.width - titleInsets.left - titleInsets.right)), height: 40.0)
             )
-            let titleFrame = CGRect(origin: CGPoint(x: floorToScreenPixels((layout.size.width - titleSize.width) / 2.0), y: floorToScreenPixels((navigationHeight - titleSize.height) / 2.0) + 3.0), size: titleSize)
+            let titleX = navigationBarTextTitleOriginX(width: layout.size.width, leftInset: layout.safeInsets.left, rightInset: layout.safeInsets.right, leftTitleInset: titleInsets.left, rightTitleInset: titleInsets.right, titleWidth: titleSize.width)
+            let titleFrame = CGRect(origin: CGPoint(x: titleX, y: floorToScreenPixels((navigationHeight - titleSize.height) / 2.0) + 3.0), size: titleSize)
             if let titleView = self.title.view {
                 if titleView.superview == nil {
                     self.view.addSubview(titleView)

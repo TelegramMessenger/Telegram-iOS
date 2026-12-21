@@ -1,10 +1,15 @@
 import Foundation
 import UIKit
+import Metal
 import SwiftSignalKit
 import TelegramCore
 import AccountContext
 import TelegramUIPreferences
 import ChatInputDictationEngine
+import ChatInputDictationGPU
+
+private final class ChatInputDictationGPUBundleMarker {
+}
 
 /// The dictation's models: tinylid, Silero VAD and the tinyasr packs, which come from the server
 /// (`messages.getTranscriptionModels`, `docs/superpowers/specs/2026-11-16-tinyasr-server-models-design.md`). No build
@@ -12,6 +17,98 @@ import ChatInputDictationEngine
 public enum ChatInputDictationModels {
     /// App config: when present, dictation is off entirely (both Rust libraries abort the app on a bug).
     public static let killswitchKey = "ios_killswitch_disable_dictation"
+
+    /// App config (any value): no GPU encoder; whole-file passes encode on the CPU as before. Dictation and messages go
+    /// on.
+    public static let gpuEncoderKillswitchKey = "ios_killswitch_disable_speech_gpu"
+
+    private static let gpuEncoderEnabledKey = "ChatInputDictation.gpuEncoderEnabled"
+
+    /// Debug Settings ▸ "Speech: GPU" (on unless turned off there): tinyasr's GPU encoder and tinylid's GPU classifier.
+    public static var gpuEncoderEnabled: Bool {
+        get {
+            return UserDefaults.standard.object(forKey: ChatInputDictationModels.gpuEncoderEnabledKey) as? Bool ?? true
+        }
+        set {
+            UserDefaults.standard.set(newValue, forKey: ChatInputDictationModels.gpuEncoderEnabledKey)
+        }
+    }
+
+    private static let retranscribesEveryTimeKey = "ChatInputDictation.retranscribesEveryTime"
+
+    /// Debug Settings ▸ "Speech: Re-transcribe Every Time" (off unless turned on there): every open of a voice or video
+    /// message's transcription transcribes it anew on the device, ignoring the text stored on the message, to time the
+    /// device's path (`LocalTranscriptionWay.remakes`'s `forcedOnDevice`).
+    public static var retranscribesEveryTime: Bool {
+        get {
+            return UserDefaults.standard.bool(forKey: ChatInputDictationModels.retranscribesEveryTimeKey)
+        }
+        set {
+            UserDefaults.standard.set(newValue, forKey: ChatInputDictationModels.retranscribesEveryTimeKey)
+        }
+    }
+
+    /// A release build's speech log line (`dictationLog`, the messages' `transcriptionLog`; debug builds `NSLog` them):
+    /// only while "Speech: Re-transcribe Every Time" times the device's path, and only to stdout, which `devicectl device
+    /// process launch --console` streams; nothing reaches the system log or a file. The lines hold no transcribed words.
+    public static func releaseTimingLog(_ line: @autoclosure () -> String) {
+        guard ChatInputDictationModels.retranscribesEveryTime else {
+            return
+        }
+        // The time of day to the millisecond, as NSLog stamps a debug build's lines.
+        var now = timeval()
+        gettimeofday(&now, nil)
+        var seconds = now.tv_sec
+        var parts = tm()
+        localtime_r(&seconds, &parts)
+        let stamp = String(format: "%02d:%02d:%02d.%03d", Int(parts.tm_hour), Int(parts.tm_min), Int(parts.tm_sec), Int(now.tv_usec / 1000))
+        fputs(stamp + " " + line() + "\n", stdout)
+        fflush(stdout)
+    }
+
+    /// The GPU encoder's shaders (`TinyASRGPU.metallib` in the `ChatInputDictationGPUShaders` bundle).
+    static let gpuLibraryURL: URL? = {
+        let mainBundle = Bundle(for: ChatInputDictationGPUBundleMarker.self)
+        guard let path = mainBundle.path(forResource: "ChatInputDictationGPUShaders", ofType: "bundle"), let bundle = Bundle(path: path) else {
+            return nil
+        }
+        return TinyASRGPUSupport.libraryURL(in: bundle)
+    }()
+
+    /// This device runs the GPU encoder (`TinyASRGPUSupport`: iOS 26, a Metal 4 GPU, not on a Mac) and the app has its
+    /// shaders. Any queue.
+    public static let gpuSupported: Bool = {
+        guard ChatInputDictationModels.gpuLibraryURL != nil, let device = MTLCreateSystemDefaultDevice() else {
+            return false
+        }
+        return TinyASRGPUSupport.isSupported(device: device)
+    }()
+
+    /// The encoder of `context`'s whole-file passes (its voice and video messages, a dictation's pass at the stop): the
+    /// GPU's on a device that runs it, with no killswitch in the account's app config and the Debug switch on; else
+    /// tinyasr's own, with why (each pass logs it). A live dictation never uses the GPU. Main queue.
+    public static func fileEncoder(context: AccountContext) -> FilePassEncoder {
+        if !ChatInputDictationModels.gpuEncoderEnabled {
+            return .own(reason: "Debug Settings: Speech: GPU off")
+        }
+        if context.getAppConfigValue(ChatInputDictationModels.gpuEncoderKillswitchKey) != nil {
+            return .own(reason: "\(ChatInputDictationModels.gpuEncoderKillswitchKey)")
+        }
+        if !ChatInputDictationModels.gpuSupported {
+            return .own(reason: ChatInputDictationModels.gpuLibraryURL == nil ? "no GPU shaders in the app" : "no Metal 4 GPU path on this device")
+        }
+        return .host
+    }
+
+    /// tinylid's classification of `context`'s voice and video messages (and story captions): the GPU's under the same
+    /// conditions as the GPU encoder (`fileEncoder`: the device, the killswitch, Debug Settings ▸ "Speech: GPU"), its
+    /// clear-cut answers taken; else tinylid's CPU, with why (the verdict's log line). A dictation's tinylid never uses
+    /// the GPU (the user, 2026-12-03: "Messages only for now"). Main queue.
+    public static func languageClassification(context: AccountContext) -> FilePassEncoder {
+        return ChatInputDictationModels.fileEncoder(context: context)
+    }
+
+    private static var foregroundDisposable: Disposable?
 
     /// How long loaded models stay after a dictation, for the next one.
     static let idleRelease: Double = 60.0
@@ -112,6 +209,12 @@ public enum ChatInputDictationModels {
 
     /// The models loaded from the library's files, wherever they are now.
     public static let store: DictationModelStore = {
+        // LATENCY PROBE (temporary): tinyasr's stage profile (patch 0004), which it reads once at its first use, so set
+        // before any model loads (`-SpeechLatencyProbeTinyASR YES`, with "Speech: Re-transcribe Every Time" on).
+        if ChatInputDictationModels.retranscribesEveryTime && UserDefaults.standard.bool(forKey: "SpeechLatencyProbeTinyASR") {
+            setenv("TINYASR_PROFILE", "1", 1)
+            setenv("TINYASR_TIMELINE", "1", 1)
+        }
         ChatInputDictationModels.observeMemoryWarnings()
         let library = ChatInputDictationModels.library
         let store = DictationModelStore(locations: {
@@ -124,6 +227,26 @@ public enum ChatInputDictationModels {
         }
         store.loaded = { url, codes in
             library.noteLanguages(codes, ofFileAt: url)
+        }
+        // The GPU encoder of a pack's file, for the passes that ask for it (`fileEncoder`): made at the pack's first such
+        // pass, built in the background meanwhile, let go with the pack's models.
+        store.hostEncoderMaker = { packURL in
+            guard ChatInputDictationModels.gpuSupported, let libraryURL = ChatInputDictationModels.gpuLibraryURL else {
+                return nil
+            }
+            return TinyASRGPUEncoder.make(packURL: packURL, libraryURL: libraryURL, log: { line in
+                dictationLog(line)
+            })
+        }
+        // tinylid's GPU classifier for a message's verdict (`languageClassification`): made with tinylid's file at the
+        // first message that asks for it (at the tap, `loadAhead`), built in the background meanwhile, let go with it.
+        store.languageClassifierMaker = { fileURL in
+            guard ChatInputDictationModels.gpuSupported, let libraryURL = ChatInputDictationModels.gpuLibraryURL else {
+                return nil
+            }
+            return TinyLIDGPUClassifier.make(fileURL: fileURL, libraryURL: libraryURL, log: { line in
+                dictationLog(line)
+            })
         }
         return store
     }()
@@ -236,8 +359,10 @@ public enum ChatInputDictationModels {
                     say("TinyASRBenchmark: can't read the models")
                     return
                 }
-                say("TinyASRBenchmark: \(pack.key.name), clip \(clipURL.lastPathComponent), performance cores \(DictationDeviceCapability.tinyASRThreads)")
-                TinyASRBenchmark.run(asr: asr, vad: vadData, samples: samples, language: "ru", threads: DictationDeviceCapability.tinyASRThreads, beam: DictationDeviceCapability.beamWidth, rounds: 3, streamSeconds: 20.0, paced: true, log: say)
+                // with the store's maker, an arm on the GPU encoder too (off with the Debug switch)
+                let hostEncoder = ChatInputDictationModels.gpuEncoderEnabled ? ChatInputDictationModels.store.hostEncoderMaker?(pack.value) : nil
+                say("TinyASRBenchmark: \(pack.key.name), clip \(clipURL.lastPathComponent), performance cores \(DictationDeviceCapability.tinyASRThreads), GPU encoder \(hostEncoder == nil ? "no" : "yes")")
+                TinyASRBenchmark.run(asr: asr, vad: vadData, samples: samples, language: "ru", threads: DictationDeviceCapability.tinyASRThreads, beam: DictationDeviceCapability.beamWidth, rounds: 3, streamSeconds: 20.0, paced: true, hostEncoder: hostEncoder, log: say)
                 say("TinyASRBenchmark: done")
             }
         }
@@ -252,6 +377,12 @@ public enum ChatInputDictationModels {
         guard ChatInputDictationModels.bindDisposable == nil else {
             return
         }
+        // The GPU encoder runs only while the app is in front (iOS refuses a background app's GPU work): its calls go
+        // to the CPU otherwise.
+        ChatInputDictationModels.foregroundDisposable = (sharedContext.applicationBindings.applicationInForeground
+        |> deliverOnMainQueue).startStrict(next: { inForeground in
+            TinyASRGPUEncoder.isAppInFront = inForeground
+        })
         let production: Signal<(AccountContext?, [AccountContext]), NoError> = sharedContext.activeAccountContexts
         |> map { primary, accounts, _ -> (AccountContext?, [AccountContext]) in
             let contexts = accounts.map(\.1)

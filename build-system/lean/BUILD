@@ -8,6 +8,7 @@ load(":lean.bzl", "LEAN_C_COPTS", "lean_stdlib_c")
 exports_files([
     "closure.py",
     "lean_build.py",
+    "lean_tool.sh",
     "lean_toolchain.BUILD",
     "run_python.sh",
 ])

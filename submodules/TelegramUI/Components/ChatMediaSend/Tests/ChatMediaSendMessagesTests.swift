@@ -105,7 +105,7 @@ final class ChatMediaSendMessagesTests: XCTestCase {
 
     private func videoAttribute(_ file: TelegramMediaFile) -> (duration: Double, size: PixelDimensions, flags: TelegramMediaVideoFlags)? {
         for attribute in file.attributes {
-            if case let .Video(duration, size, flags, _, _, _) = attribute {
+            if case let .Video(duration, size, flags, _, _, _, _) = attribute {
                 return (duration, size, flags)
             }
         }
@@ -347,7 +347,7 @@ final class ChatMediaSendMessagesTests: XCTestCase {
             switch attribute {
             case .FileName:
                 kinds.append("name")
-            case let .Video(_, _, flags, _, _, _):
+            case let .Video(_, _, flags, _, _, _, _):
                 XCTAssertTrue(flags.contains(.supportsStreaming))
                 kinds.append("video")
             case .Animated:
@@ -470,7 +470,7 @@ final class ChatMediaSendMessagesTests: XCTestCase {
 
     private func coverTime(_ file: TelegramMediaFile) -> Double?? {
         for attribute in file.attributes {
-            if case let .Video(_, _, _, _, coverTime, _) = attribute {
+            if case let .Video(_, _, _, _, coverTime, _, _) = attribute {
                 return .some(coverTime)
             }
         }
@@ -623,7 +623,7 @@ final class ChatMediaSendMessagesTests: XCTestCase {
             case let .FileName(fileName):
                 XCTAssertEqual(fileName, "video.mp4")
                 kinds.append("name")
-            case let .Video(duration, size, flags, _, _, _):
+            case let .Video(duration, size, flags, _, _, _, _):
                 XCTAssertEqual(flags, [.supportsStreaming])
                 XCTAssertEqual(duration, 2.5)
                 let values = try XCTUnwrap(decodedValues(file))

@@ -32,7 +32,7 @@ import XCTest
 /// And `test_0_calibration…` runs first: **a zero is only worth reporting once the instrument has
 /// been shown to see a known red underline in THIS process.**
 ///
-/// ## THE ANSWER, measured 2026-08-27 on iPhone 17 Pro K1 (iOS 26.5), first run
+/// ## THE ANSWER, measured 2026-08-27 on iPhone 17 Pro (iOS 26.5), first run
 ///
 /// **Hosting is the missing ingredient. A hosted stock `UITextView` DOES paint the marker.**
 ///

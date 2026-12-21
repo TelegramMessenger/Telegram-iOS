@@ -2,21 +2,19 @@ import Foundation
 import CoreGraphics
 import TelegramCore
 
-/// The answer picked in the "Post hidden" panel (spec §1). It hides locally; the dislike went out with Not Interested,
-/// and a channel choice is reported as `hide_channel` (`messages.reportFeedEvents`). The server does not stop
-/// recommending the channel for it.
+/// The answer picked in the "Post hidden" panel (spec §1). It hides locally; the dislike went out with Not Interested.
+/// "Don't show posts from ‹channel›" also hides the channel from For you on the server (`feed.setChannelHidden`, layer
+/// 237; no `hide_channel` event goes out for it any more); the others tell the server nothing more.
 public enum NewsPostFeedbackChoice: Equatable {
     /// For You: "Don't show posts from ‹channel›".
     case hideChannel
     /// For You: "Don't show posts like this". Hides only the post (the feed has no topic per post).
     case fewerLikeThis
-    /// Added: "Remove ‹channel› from News".
-    case removeChannelFromNews
 
     /// Whether it hides the post's channel, fading the channel's other posts out.
     public var hidesChannel: Bool {
         switch self {
-        case .hideChannel, .removeChannelFromNews:
+        case .hideChannel:
             return true
         case .fewerLikeThis:
             return false

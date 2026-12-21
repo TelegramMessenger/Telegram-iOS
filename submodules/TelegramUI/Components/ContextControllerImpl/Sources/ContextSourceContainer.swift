@@ -401,7 +401,7 @@ final class ContextSourceContainer: ASDisplayNode {
     init(controller: ContextControllerImpl, configuration: ContextController.Configuration, context: AccountContext?) {
         self.controller = controller
         
-        self.backgroundNode = NavigationBackgroundNode(color: .clear, enableBlur: false)
+        self.backgroundNode = NavigationBackgroundNode(color: .clear, enableBlur: false, opaqueWithReducedTransparency: false)
 
         super.init()
 

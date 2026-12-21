@@ -1,7 +1,7 @@
 # The engine's own suites, imported from InputDec
 
 **What this is.** InputDec's own tests for the text engine and behaviour kernel this repo vendors,
-brought across 2026-09-15 when `~/Documents/InputDec` stopped being a repository and this became the
+brought across 2026-09-15 when `InputDec` stopped being a repository and this became the
 source of truth for the code.
 
 Run them:
@@ -28,7 +28,7 @@ suite owns.
 is what "as good as before the vendor" means, and it is a number rather than an assumption:
 
 ```sh
-cd ~/Documents/InputDec && xcodebuild test -project InputDec.xcodeproj -scheme InputDec \
+cd "$INPUTDEC_CHECKOUT" && xcodebuild test -project InputDec.xcodeproj -scheme InputDec \
   -destination "platform=iOS Simulator,id=<26.5 control>" -only-testing:InputDecTests \
   -parallel-testing-enabled NO
 ```
@@ -198,5 +198,5 @@ already vendored.
 - The "no file enters the vendored engine unclassified" rule, if we want it: the four retired
   ownership audits are the shape to copy, re-authored against this repo's own layout.
 
-**`~/Documents/InputDec` is now fully copied into this repo** — source, tests, UI tests, fixtures,
+**`InputDec` is now fully copied into this repo** — source, tests, UI tests, fixtures,
 scripts and docs. Nothing of it exists only there any more.

@@ -1,4 +1,4 @@
-// PORTED from /Users/isaac/Documents/InputDec/Tests/IDSpellingReadinessProbe.m
+// PORTED from InputDec/Tests/IDSpellingReadinessProbe.m
 // @ fdad9ca519f5f27a07362e00dc6cefdcb73ca369.
 //
 // Carried over VERBATIM with exactly four mechanical edits, all recorded in ../PROVENANCE.md:

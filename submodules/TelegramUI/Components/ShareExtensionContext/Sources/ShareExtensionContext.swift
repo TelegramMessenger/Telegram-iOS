@@ -37,6 +37,7 @@ import ContextUI
 import ContextControllerImpl
 import AlertComponent
 import ComponentFlow
+import DatabaseKey
 
 private var installedSharedLogger = false
 
@@ -100,12 +101,14 @@ public struct ShareRootControllerInitializationData {
     public let apiHash: String
     public let languagesCategory: String
     public let encryptionParameters: (Data, Data)
+    /// Whether the login keys outside the databases are written sealed: the key is in the keychain.
+    public let sealsLoginKeys: Bool
     public let appVersion: String
     public let bundleData: Data?
     public let useBetaFeatures: Bool
     public let makeTempContext: (AccountManager<TelegramAccountManagerTypes>, AppLockContext, TelegramApplicationBindings, InitialPresentationDataAndSettings, NetworkInitializationArguments) -> Signal<AccountContext, NoError>
     
-    public init(appBundleId: String, appBuildType: TelegramAppBuildType, appGroupPath: String, apiId: Int32, apiHash: String, languagesCategory: String, encryptionParameters: (Data, Data), appVersion: String, bundleData: Data?, useBetaFeatures: Bool, makeTempContext: @escaping (AccountManager<TelegramAccountManagerTypes>, AppLockContext, TelegramApplicationBindings, InitialPresentationDataAndSettings, NetworkInitializationArguments) -> Signal<AccountContext, NoError>) {
+    public init(appBundleId: String, appBuildType: TelegramAppBuildType, appGroupPath: String, apiId: Int32, apiHash: String, languagesCategory: String, encryptionParameters: (Data, Data), sealsLoginKeys: Bool, appVersion: String, bundleData: Data?, useBetaFeatures: Bool, makeTempContext: @escaping (AccountManager<TelegramAccountManagerTypes>, AppLockContext, TelegramApplicationBindings, InitialPresentationDataAndSettings, NetworkInitializationArguments) -> Signal<AccountContext, NoError>) {
         self.appBundleId = appBundleId
         self.appBuildType = appBuildType
         self.appGroupPath = appGroupPath
@@ -113,6 +116,7 @@ public struct ShareRootControllerInitializationData {
         self.apiHash = apiHash
         self.languagesCategory = languagesCategory
         self.encryptionParameters = encryptionParameters
+        self.sealsLoginKeys = sealsLoginKeys
         self.appVersion = appVersion
         self.bundleData = bundleData
         self.useBetaFeatures = useBetaFeatures
@@ -266,7 +270,8 @@ public class ShareRootControllerImpl {
             }, forceOrientation: { _ in
             })
             
-            let accountManager: AccountManager<TelegramAccountManagerTypes> = setupAccountManager(basePath: rootPath + "/accounts-metadata", isTemporary: true, isReadOnly: false, useCaches: false, removeDatabaseOnError: false)
+            let loginKeySealer = LoginKeySealer(key: self.initializationData.encryptionParameters.0, salt: self.initializationData.encryptionParameters.1)
+            let accountManager: AccountManager<TelegramAccountManagerTypes> = setupAccountManager(basePath: rootPath + "/accounts-metadata", isTemporary: true, isReadOnly: false, useCaches: false, removeDatabaseOnError: false, loginKeyCipher: LoginKeyCipher(seal: { loginKeySealer.seal($0) }, open: { loginKeySealer.open($0) }), sealsLoginKeys: self.initializationData.sealsLoginKeys)
             initializeAccountManagement()
             
             do {

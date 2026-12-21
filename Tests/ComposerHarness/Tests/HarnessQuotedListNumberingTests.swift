@@ -16,7 +16,7 @@ import ChatInputTextNode
 /// container "END[s] a numbered run rather than being counted through" — which is true only for the
 /// quote's author line after the item, not for its opening.
 ///
-/// **How it was seen.** K1, 2026-09-23, sixth roam: ordered lists made by markdown paste
+/// **How it was seen.** Simulator A, 2026-09-23, sixth roam: ordered lists made by markdown paste
 /// (`1. alpha …` and `1. one / 2. two / 3. three`), one item quoted with Format ▸ Quote, screenshots show
 /// "2. beta" and "3. three" inside the quote. Seen 2×.
 ///

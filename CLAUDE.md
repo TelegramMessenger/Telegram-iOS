@@ -16,22 +16,24 @@ python3 build-system/Make/Make.py --overrideXcodeVersion \
  --cacheDir ~/telegram-bazel-cache \
  build \
  --configurationPath build-system/appstore-configuration.json \
- --gitCodesigningRepository git@gitlab.com:peter-iakovlev/fastlanematch.git \
+ --gitCodesigningRepository "$SIGNING_REPOSITORY" \
  --gitCodesigningType development --gitCodesigningUseCurrent --buildNumber=1 --configuration=debug_sim_arm64
 ```
 
 Add `--continueOnError` after `build` (forwards to bazel's `--keep_going`) when verifying changes that may surface errors in many files at once — it lets the full set of errors land in one pass instead of stopping at the first failing target.
 
-The build needs `TELEGRAM_CODESIGNING_GIT_PASSWORD` in the environment. It is set in `~/.zshrc` but Claude Code's bash tool does NOT source shell config by default. Prefix build commands with `source ~/.zshrc 2>/dev/null;` to pick it up.
+For signed builds supply your own signing repository and credentials through the environment.
 
 **Running tests.** `Make.py test` runs Bazel tests (same config + codesigning as `build`, forced `debug_sim_arm64`), iOS
 and host (macOS) tests in one bazel run that builds only tests and runs every one even after another failed. With no
 option it runs every test of the workspace (`--suite all`: `//...` but what `.bazelignore` leaves out, vendored trees
 with Bazel files of their own and symlinked second copies of packages; wildcards skip `manual` tests), about 80 minutes
 on a warm cache, 40 of them `ComposerHarnessTests`.
-`--suite sync` runs state sync's: both TelegramCore targets (old path and Lean core path), the Lean
-core's proofs (which every app build checks too) and `#guard`s and the Lean runtime's tests, about 30
-minutes, mostly the two TelegramCore targets side by side. **Every change to state sync or the Lean core runs it**
+`--suite sync` runs state sync's: the four TelegramCore targets (old path, Lean core path, one machine, and the old
+path on Postbox's Swift index rules, the killswitch's), the Lean core's proofs (which every app build checks too) and
+`#guard`s and the Lean runtime's tests, about 45 minutes on a warm cache (45 on 2026-12-10), mostly the four
+TelegramCore targets side by side (a class that reads none of the three variants' switches skips itself on them:
+`TELEGRAM_CORE_TESTS_VARIANT`, `TelegramCore/BUILD`). **Every change to state sync or the Lean core runs it**
 (`Sources/State/`, `TelegramCore/SyncCore/`, `Tests/StateSync/`, `third-party/lean-runtime/`); no CI job does. The suites
 are `TEST_SUITES` in `Make.py`; a suite runs four tests at a time (`TEST_SUITE_JOBS`), since more at once timed tests
 out and filled the disk, and those tagged `exclusive` (timed checks that broke beside other tests) alone after the rest.
@@ -39,9 +41,9 @@ out and filled the disk, and those tagged `exclusive` (timed checks that broke b
 side in one bazel run, e.g.:
 
 ```sh
-source ~/.zshrc 2>/dev/null; python3 build-system/Make/Make.py --overrideXcodeVersion --cacheDir ~/telegram-bazel-cache \
+python3 build-system/Make/Make.py --overrideXcodeVersion --cacheDir ~/telegram-bazel-cache \
  test --configurationPath build-system/appstore-configuration.json \
- --gitCodesigningRepository git@gitlab.com:peter-iakovlev/fastlanematch.git \
+ --gitCodesigningRepository "$SIGNING_REPOSITORY" \
  --gitCodesigningType development --gitCodesigningUseCurrent --target //submodules/TextFormat:TextFormatTests
 ```
 
@@ -58,10 +60,12 @@ Pure C++ units have host `cc_test`s that bypass Make.py entirely (macOS build, n
 `./build-input/bazel-9.2.0-darwin-arm64 test //submodules/TgVoipWebrtc:broadcast_audio_core_test --test_output=all`
 (likewise `:mtproto_dtls_transport_test`, the AV1 ones `:svt_av1_encoder_test`, `:av1_round_trip_test`,
 `:av1_videotoolbox_decoder_test`, `:av1_platform_factories_test`, `:av1_send_codec_test`, `:av1_encoder_fallback_test`, the 1:1 call's
-`:video_stats_log_test`, the debug playout recording's `:call_playout_recorder_test` (`TG_CALL_PLAYOUT_WAV=1`), the iOS camera capturer's frame rotation `:camera_frame_rotation_test`, group AV1's
+`:video_stats_log_test`, the debug playout recording's `:call_playout_recorder_test` (`TG_CALL_PLAYOUT_WAV=1`), the iOS camera capturer's frame rotation `:camera_frame_rotation_test`, group calls' live captions'
+`:caption_audio_tap_test` and `:group_reference_audio_sink_test`, group AV1's
 `:group_video_payload_types_test`, `:av1_top_stream_encoder_test`, `:av1_top_layer_factory_test`,
 `:group_av1_decision_test` and
-`//third-party/svt-av1:svt_av1_api_test`, and outside tgcalls `//third-party/libprisma:SyntaxHighlighterTests` and
+`//third-party/svt-av1:svt_av1_api_test`, group video's frame timing `:video_frame_timing_stats_test` and steady timing model
+`:steady_video_jitter_timing_test`, and outside tgcalls `//third-party/libprisma:SyntaxHighlighterTests` and
 `//third-party/webrtc:neteq_normal_test`, NetEq in our WebRTC fork, whose header gives the ASan flags it needs; Opus
 DRED in group calls: `//third-party/opus:opus_dred_smoke_test`, `//third-party/webrtc:opus_dred_encoder_test`,
 `:opus_dred_decoder_test`, `:neteq_dred_test`, `//submodules/TgVoipWebrtc:group_opus_dred_test` (and
@@ -81,12 +85,28 @@ on the Mac's GPU), `//submodules/MTProtoRustEngine:MTProtoRustEngineMappingTests
 `//submodules/UrlWhitelist:UrlWhitelistTests`, `//submodules/MosaicLayout:MosaicLayoutTests` (the album mosaic engine),
 `//third-party/widget-sandbox:WidgetSandboxIntlTests`,
 `//submodules/TelegramUI/Components/Chat/ChatInputDictationEngine:ChatInputDictationEngineTests` (tinyasr + tinylid with
-their real models: the dictation's language choice, coordinator and replayed clips),
+their real models: the dictation's language choice, coordinator and replayed clips, and group calls' live captions),
+`//submodules/TelegramUI/Components/Chat/ChatInputDictationGPU:ChatInputDictationGPUTests` (tinyasr's encoder and
+tinylid's classifier on the Mac's GPU, Metal 4: their shaders, the `.tzf` and tinylid weight readers, the encoder in file
+passes against every pack, tinylid's verdicts against its CPU on every clip and prefix) and
+`:ChatInputDictationGPUFloatTests` (its frames against tinyasr's float kernel, `TINYASR_KERNEL=f32`),
 `//submodules/TelegramUI/Components/StreamingTextReveal:StreamingTextRevealTests` (the streamed-message reveal pace),
 `//Tests/WatchAppModel:WatchAppModelTests` (the embedded watch app's message model, `Telegram/CLAUDE.md`),
 `//submodules/TelegramUI/Components/ChatList/ChatListV2Model:ChatListV2ModelTests` (chat list v2's rules),
 `//submodules/TelegramUI/Components/MediaEditor/StoryCaptionsModel:StoryCaptionsModelTests` (story captions' phrasing and wrapping),
-`//submodules/TelegramAudio:AudioSessionConcurrencyPolicyTests` (the concurrent audio session's policy).
+`//submodules/TelegramAudio:AudioSessionConcurrencyPolicyTests` (the concurrent audio session's policy),
+`//submodules/TelegramUI/Components/GridPinchZoom:GridPinchZoomTests` (the media panel's pinch zoom math; `EntityKeyboard/CLAUDE.md`).
+`//submodules/TelegramUI/Components/Form/FormLayout:FormLayoutTests` (the form screens' spacing table and margins) and
+`//submodules/TelegramUI/Components/Settings/PrivacyAndSecurityModel:PrivacyAndSecurityModelTests` (Privacy and
+Security's row rules; both `submodules/TelegramUI/Components/Form/CLAUDE.md`).
+`//submodules/TelegramUI/Components/Settings/SimBindingModel:SimBindingModelTests` (SIM binding's frozen screen: its text,
+its Hindi, when it shows; `submodules/TelegramCore/Sources/Network/CLAUDE.md`).
+`//submodules/SimBindRules:SimBindRulesTests` (SIM binding's rules: the iOS check's report, sequence numbers, when a
+report, the sheet or the notice goes, which action a screen offers, the server's errors, the diagnostics queue).
+`//submodules/TelegramUI/Components/Calls/CallVideoFilter:CallVideoFilterTests` (call video's sharpening and upscaler:
+the shaders on the Mac's GPU, Apple's upscaler on its VideoToolbox; `submodules/TelegramCallsUI/CLAUDE.md`).
+`//submodules/DatabaseKey:DatabaseKeyTests` (the database key: its resolution, file, keychain item, the main app's move
+and the login-key sealer, on a fake keychain; `submodules/DatabaseKey/CLAUDE.md`).
 
 **App-side `ios_unit_test` targets**, each run via `--target` (what each one pins, and what app code can and cannot do
 in a test process: [`docs/app-unit-tests.md`](docs/app-unit-tests.md)): `//submodules/TextFormat:TextFormatTests`,
@@ -94,11 +114,13 @@ in a test process: [`docs/app-unit-tests.md`](docs/app-unit-tests.md)): `//submo
 `//submodules/TelegramCallsUI:TelegramCallsUITests`, `//submodules/TelegramVoip:TelegramVoipTests`,
 `//submodules/TelegramAudio:TelegramAudioTests`,
 `//submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode:ChatTextInputPanelNodeTests`,
+`//submodules/TelegramUI/Components/Chat/ChatInputMessageAccessoryPanel:ChatInputMessageAccessoryPanelTests`,
 `//submodules/TelegramUI/Components/Chat/ChatMessageTextBubbleContentNode:ChatMessageTextBubbleContentNodeTests`,
 `//submodules/TelegramUI/Components/PeerInfo/PeerInfoPaneNode:PeerInfoPaneNodeTests`,
 `//submodules/TelegramUI/Components/PeerInfo/ProfileModel:ProfileModelTests`,
 `//submodules/TelegramUI/Components/PeerInfo/ProfileMotion:ProfileMotionTests`,
 `//Telegram/NotificationService:NotificationServiceTests`, `//Telegram:IntentsExtensionTests`,
+`//submodules/TelegramIntents:TelegramIntentsTests`,
 `//Telegram:WidgetExtensionTests`,
 `//submodules/TelegramUI/Components/Chat/EditableTokenListNode:EditableTokenListNodeTests`,
 `//submodules/PeerAvatarGalleryUI:PeerAvatarGalleryUITests`, `//submodules/GalleryUI:GalleryUITests`,
@@ -108,6 +130,7 @@ in a test process: [`docs/app-unit-tests.md`](docs/app-unit-tests.md)): `//submo
 `//submodules/WebUI:WebUITests`,
 `//submodules/UrlHandling:UrlHandlingTests`,
 `//submodules/ListSectionHeaderNode:ListSectionHeaderNodeTests`,
+`//submodules/TelegramUI/Components/ButtonComponent:ButtonComponentTests`,
 `//submodules/ShareItems:ShareItemsTests`,
 `//submodules/ContactsPeerItem:ContactsPeerItemTests`,
 `//submodules/ContactListUI:ContactListUITests`,
@@ -121,6 +144,8 @@ in a test process: [`docs/app-unit-tests.md`](docs/app-unit-tests.md)): `//submo
 `//submodules/LegacyMediaPickerUI:LegacyMediaPickerUITests`,
 `//submodules/TelegramUI/Components/ChatTitleView:ChatTitleViewTests`,
 `//submodules/TelegramUI/Components/Chat/ChatEmptyNode:ChatEmptyNodeTests`,
+`//submodules/TelegramUI/Components/Chat/ChatMessageInteractiveInstantVideoNode:ChatMessageInteractiveInstantVideoNodeTests`,
+`//submodules/TelegramUI/Components/Chat/ChatMessageInteractiveFileNode:ChatMessageInteractiveFileNodeTests`,
 `//submodules/TelegramUI/Components/Chat/ChatHistoryListViewBackend:ChatHistoryListViewBackendTests`,
 `//submodules/TelegramUI/Components/InteractiveTextComponent:InteractiveTextComponentTests`,
 `//submodules/TelegramUI/Components/Chat/ChatSendStarsScreen:ChatSendStarsScreenTests`,
@@ -147,6 +172,9 @@ in a test process: [`docs/app-unit-tests.md`](docs/app-unit-tests.md)): `//submo
 `//submodules/TelegramUI/Components/MotionBake:MotionBakeTests` (a layer subtree recorded onto a flight: the chat list's and
 News's headers),
 `//submodules/TelegramUI/Components/ListViewItemCoreListHost:ListViewItemCoreListHostTests`,
+`//submodules/TelegramUI/Components/Form/FormScreen:FormScreenTests` (the ComponentFlow form screen's blocks and list),
+`//submodules/TelegramUI/Components/Form/FormScreen:FormSliderTests` (its slider row, hosted: a native slider traps a
+hostless test process), `//submodules/SettingsUI:SettingsUITests`, `//submodules/ComponentFlow:ComponentFlowTests`,
 `//submodules/MtProtoKit:MtProtoKitTests` (also `swift test` in `submodules/MtProtoKit` on macOS), and the targets the
 subsystem guides name. `PresentationStrings` cannot be built in a test process (it asserts without the app bundle's
 `PresentationStrings.data`), so keep a decision under test strings-free. The RichTextEditor SwiftPM package keeps its
@@ -167,8 +195,7 @@ change), and anything that needs no iOS runs natively on the Mac.
 `simctl install` will NOT replace an already-installed app when the build number is unchanged (installd keeps a hard-link cache), so a rebuilt binary silently doesn't take effect. **Preferred fix: copy the whole freshly-built `.app` over the installed bundle in place.** This is more robust than swapping only the `Frameworks/TelegramUIFramework` binary (no risk of app↔framework version skew), and it preserves the account/login because the **data container is a separate path** (`.../data/Containers/Data/Application/<uuid>/`, keyed by bundle id) — only the **bundle** container is replaced, and the install-DB entry stays valid since the path + bundle id are unchanged.
 
 ```sh
-K3=4483DD69-685A-4FE1-89BE-65F992C271F2   # iPhone 18 Pro K3 (use the dedicated K-sims, not the shared default)
-# K1=03A7DA9C-1832-49B8-9858-2F54F2FB5A04, K2=E643A78E-DB62-4DA4-9F54-BD0836F434AF (both iPhone 18 Pro).
+UDID="${UDID:?Select a simulator UDID}"
 BUNDLE=ph.telegra.Telegraph
 # Fresh build output: go through `bazel-bin`, which bazel repoints at the LAST build's configuration.
 # Never `find` under `bazel-out`: it keeps every configuration ever built, so `… | head -1` can return a
@@ -178,14 +205,14 @@ BUNDLE=ph.telegra.Telegraph
 STAGE=$(mktemp -d)
 unzip -q -o bazel-bin/Telegram/Telegram.ipa -d "$STAGE"
 SRC="$STAGE/Payload/Telegram.app"
-DEST="$(xcrun simctl get_app_container "$K3" "$BUNDLE" app)"   # installed bundle path
+DEST="$(xcrun simctl get_app_container "$UDID" "$BUNDLE" app)"   # installed bundle path
 # GUARD before the destructive rm: never rm the installed app unless SRC actually resolved,
 # or a failed cp leaves the sim with NO app installed (relaunch then fails).
 [ -x "$SRC/Telegram" ] || { echo "no fresh bundle at SRC=$SRC — aborting"; exit 1; }
-xcrun simctl terminate "$K3" "$BUNDLE" 2>/dev/null            # terminate before replacing the running binary
+xcrun simctl terminate "$UDID" "$BUNDLE" 2>/dev/null            # terminate before replacing the running binary
 rm -rf "$DEST" && cp -Rp "$SRC" "$DEST"                        # replace bundle in place; data container untouched
 rm -rf "$STAGE"   # every staging left behind keeps ~580 MB in $TMPDIR
-xcrun simctl launch "$K3" "$BUNDLE"
+xcrun simctl launch "$UDID" "$BUNDLE"
 ```
 
 The sim ignores code signing, so the unsigned bundle runs fine.
@@ -205,12 +232,12 @@ whole-`.app` copy to avoid version skew.)
 
 **XcodeBuildMCP is configured for this project** (`~/.claude.json` → `projects["…/telegram-ios"].mcpServers.XcodeBuildMCP`, run as `npx -y xcodebuildmcp@latest mcp`). Its tools appear as `mcp__XcodeBuildMCP__*` and are the way to **interact with** a running simulator — screenshots, `describe_ui` accessibility dumps, taps/swipes/typing, log capture. Reach for it whenever a change needs verification that a build alone can't give: flipping a Debug Settings flag, opening a chat, scrolling a list, checking that something rendered.
 
-Do **not** fall back to `cliclick` / `osascript` / `screencapture -R` for this. Those need macOS Accessibility and Screen Recording privileges that the terminal running Claude Code does not have (`cliclick` reports "Accessibility privileges not enabled"; `screencapture -R` fails with "could not create image from rect"), and with several K-sims booted at once there is no way to identify the right Simulator window anyway. `xcrun simctl io <udid> screenshot` **does** work without extra privileges and is fine for a passive look, but it cannot drive anything.
+Do **not** fall back to `cliclick` / `osascript` / `screencapture -R` for this. Those need macOS Accessibility and Screen Recording privileges that the terminal running Claude Code does not have (`cliclick` reports "Accessibility privileges not enabled"; `screencapture -R` fails with "could not create image from rect"), and with several simulators booted at once there is no way to identify the right Simulator window anyway. `xcrun simctl io <udid> screenshot` **does** work without extra privileges and is fine for a passive look, but it cannot drive anything.
 
 If the `mcp__XcodeBuildMCP__*` tools are absent from a session's tool list (the server can be configured without its tools being exposed), say so and hand the interactive checks to the user rather than attempting the privilege-blocked fallbacks.
 
 **Simulators get slow with time and need periodic restarts.** After hours of use (installs, test runs, recordings) a
-simulator's input path slows down: on 2026-11-16 every axe event on K2 took about a second, so a scripted 60 Hz drag
+simulator's input path slows down: on 2026-11-16 every axe simulator event took about a second, so a scripted 60 Hz drag
 arrived as one move per second and a "fling" as a slow drag, while nothing on screen looked wrong. Restart it
 (`xcrun simctl shutdown <udid>; xcrun simctl boot <udid>`, after checking that nobody is using it) before gesture or
 timing checks and whenever a single `axe touch` takes more than a fraction of a second (`time axe touch …`), and read a
@@ -237,8 +264,7 @@ children's bounds, so such a text must not sit in one. The technique and where C
 
 ### CI builds and external downloads
 
-GitLab CI (`.gitlab-ci.yml`) builds, uploads to TestFlight and verifies in tart VMs on the runner host; how they run,
-lock and reach the bazel cache is `build-system/Make/CLAUDE.md`. **Every external download must carry a checksum.**
+**Every external download must carry a checksum.**
 bazel-remote serves an archive from its store only when the request names its sha256; without one every ephemeral VM
 downloads it again from the internet and misses the 60s `--remote_timeout` (the build log fills with
 `Remote Cache: DEADLINE_EXCEEDED`, which reads like the VM cannot reach the cache). rules_rust 0.74.0 knows checksums
@@ -282,15 +308,14 @@ A nested guide loads by itself once a file under its directory is read; read it 
 subsystem from elsewhere.
 
 - **Embedded watch app** (`--embedWatchApp`): `Telegram/CLAUDE.md`. `Telegram/WatchApp/` is a synced snapshot of
-  `~/build/tgwatch`: never hand-edit it.
+  `tgwatch`: never hand-edit it.
 - **InputDec engine and kernel**: this repo owns `RichTextEditor/Sources/RichTextInputDecUpstream/` and
   `RichTextInputDecObjC/` (edit them here; their own tests are in `RichTextEditor/Host/Engine/`). Guides there and in
   `Sources/RichTextEngineEditor/` (the "Input V3" editor) and `Sources/RichTextEditorUIKit/InputBackend/`.
 - **TelegramApi** (generated from `swift_scheme.tl`): `submodules/TelegramApi/CLAUDE.md`. Only TelegramCore may
   `import TelegramApi`; elsewhere it would still compile. The news feed, agent, bot profile widget and page block group
-  APIs sit behind `#if` conditions there ("Parking an API"): at layer 236 the news feed and the bot profile widget are on,
-  the agent and page block groups parked (the server's schema of 2026-11-30, later); News, an agent bot's provider rows
-  and model chip, and a bot's widget page follow them.
+  APIs sit behind `#if` conditions there ("Parking an API"): at layer 239 (2026-12-15) all four are on; News, an agent
+  bot's provider rows and model chip, and a bot's widget page follow them.
 - **Chat history list, send animation, a non-contact's unaccepted chat**: `submodules/TelegramUI/Sources/CLAUDE.md`;
   the CoreList backend: `submodules/TelegramUI/Components/CoreList/CLAUDE.md`,
   [`docs/chat/corelist-chat-history-backend.md`](docs/chat/corelist-chat-history-backend.md).
@@ -330,8 +355,18 @@ subsystem from elsewhere.
 - **Rust MTProto engine**: `submodules/MTProtoRustEngine/CLAUDE.md`. **A false logout is the worst outcome there is**:
   read it before touching logout, permanent-key or authorization code in TelegramCore, MtProtoKit or the engine, and
   never loosen the gates it lists.
+- **Database key** (in the keychain, `.tempkey` only under the kill switch; the main app's move, the sealed login keys
+  outside the databases): `submodules/DatabaseKey/CLAUDE.md`. **A failed read never creates a key**: a new key loses
+  every encrypted database.
 - **Network telemetry**: `submodules/TelegramCore/Sources/Network/CLAUDE.md`. **WEB proxy carrier**:
   `submodules/WebProxyTransport/CLAUDE.md`.
+- **SIM binding (India)**: a frozen session's requests wait at the network's gate (a `401 SIM_BIND_REQUIRED` is never
+  a logout), and so does each request refused as `limited` (`403 SIM_BIND_LIMITED`) until the server lifts it; the
+  state is saved per account, and the frozen screen covers the app while the server says `restricted`. The main iPhone
+  reports its SIM (iOS 27's check, one `seq` lineage per account), binds and verifies from SIM Verification (native,
+  SMS or code), the server's prompts show as a sheet and a chat-list notice, and it records diagnostics for the server's
+  cohort, sent before a logout too (Debug Settings ▸ SIM BINDING simulates all of it):
+  `submodules/TelegramCore/Sources/Network/CLAUDE.md`.
 - **Postbox** (`SqliteValueBox` self-heal, shared-media tombstones): `submodules/Postbox/CLAUDE.md`. Upgrading
   SQLCipher / FFmpeg: `submodules/sqlcipher/CLAUDE.md`, `submodules/ffmpeg/CLAUDE.md`.
 - **CI VMs, CI compiler-crash repro**: `build-system/Make/CLAUDE.md`; xctestrunner patch: `build-system/bazel-patches/`.
@@ -344,8 +379,11 @@ subsystem from elsewhere.
   must be added to the rule's lists or the *release* link fails; nothing may look up the app's own symbols by name at
   runtime (`dlsym`).
 - **Screen sharing in calls** (ScreenCaptureKit on iOS 27, ReplayKit before; device-only framework, weakly linked):
-  `submodules/TelegramCallsUI/CLAUDE.md`. So are **group call captions**, the UI only so far (scripted text in a debug
-  build launched with `TG_GROUP_CALL_CAPTIONS_SCRIPTED=1`).
+  `submodules/TelegramCallsUI/CLAUDE.md`. So are **group call captions** (Live Captions: each speaker on tinyasr in
+  the language tinylid finds, off by default, in the call's More menu; scripted bubbles in a debug build launched with
+  `TG_GROUP_CALL_CAPTIONS_SCRIPTED=1`).
+- **Media panel pinch zoom** (emoji, stickers and GIFs in the chat's media panel: passes, controllers, ladder, kill
+  switch): `submodules/TelegramUI/Components/EntityKeyboard/CLAUDE.md`.
 - **Photo picker grid (MediaGrid v2)**: the layer grid `submodules/TelegramUI/Components/MediaGrid/CLAUDE.md` (its
   PhotoKit stack `MediaGridPhotoLibrary` is described there too); the picker seam and killswitch
   `submodules/MediaPickerUI/CLAUDE.md`.
@@ -354,27 +392,39 @@ subsystem from elsewhere.
   default since 2026-11-25**: the server's `ios_killswitch_disable_chat_list_v2` (any value) keeps the old screen for
   everybody, Debug Settings ▸ "Chat list: legacy screen [Restart App]" for one device.
 - **Profile v2's page scroll** (on CoreList's engine: the pull as its drag mapping, the release rule, the tab
-  hand-over): `submodules/TelegramUI/Components/PeerInfo/ProfileScreen/CLAUDE.md`. Profile v2 is off by default: Debug
-  Settings ▸ "Profile v2" turns it on (a bot whose profile is its widget page always opens on it).
+  hand-over): `submodules/TelegramUI/Components/PeerInfo/ProfileScreen/CLAUDE.md`. **Profile v2 is the default since
+  2026-12-09**: the server's `ios_killswitch_disable_profile_v2` (any value) brings today's screen back for everybody,
+  Debug Settings ▸ "Profile: legacy screen" for one device (a bot whose profile is its widget page opens on v2 either
+  way, but not under the killswitch).
 - **Settings v2** (the Settings tab on profile v2's page core, its flag, killswitch and launch latch, what it shares
   with profile v2): `submodules/TelegramUI/Components/PeerInfo/ProfileScreen/CLAUDE.md` ("Settings v2"). Off by
   default: Debug Settings ▸ "Settings v2 [Restart App]".
+- **Form screens** (`FormScreen`, the ComponentFlow screen that replaces ItemList's screens one by one; Privacy and
+  Security and eighteen more screens are on it, with a DEBUG gallery of its row kinds; how to port a screen):
+  `submodules/TelegramUI/Components/Form/CLAUDE.md`.
 - **Profile Media tab on MediaGrid** (levels 3/5/15, sparse history holes, killswitch):
   `submodules/TelegramUI/Components/PeerInfo/PeerInfoVisualMediaPaneNode/CLAUDE.md`.
 - **Theme settings and the bubble-free mode** (what older builds read, the per-mode accessors):
   `submodules/TelegramUIPreferences/CLAUDE.md`.
-- **On-device speech** (dictation and voice-message transcription, aligned with the integration guide
-  `docs/superpowers/specs/2026-11-17-speech-on-device-guide.md` and being aligned with its successor of 2026-11-24,
+- **On-device speech** (dictation, voice-message transcription and group calls' Live Captions, aligned with the
+  integration guide `docs/superpowers/specs/2026-11-17-speech-on-device-guide.md` and being aligned with its successor of 2026-11-24,
   `docs/superpowers/specs/2026-11-24-speech-guide-v2-alignment-design.md`: tinyasr for the languages the server's packs list,
   tinylid's verdicts and routes, Settings ▸ Data and Storage ▸ Transcription; the models download from
-  `messages.getTranscriptionModels` on use):
+  `messages.getTranscriptionModels` on use; whole-file passes encode on the GPU, Metal 4, where the phone runs it, and a
+  message's tinylid verdict is classified there, `ChatInputDictationGPU`, killswitch `ios_killswitch_disable_speech_gpu`;
+  tinyasr and tinylid build with our patches):
   `submodules/TelegramUI/Components/Chat/ChatInputDictationEngine/CLAUDE.md`, the libraries' `third-party/tinyasr/` and
   `third-party/tinylid/`.
 - **Chat companion** (Utyan in private chats, its behavior, renderer and asset exporter; off since 2026-11-19, its
   resources not shipped): `submodules/TelegramUI/Components/Chat/ChatCompanion/CLAUDE.md`.
 - **Story captions** (word-timed subtitles in stories: asset-time timings, one renderer for preview and export, the
   transcription job, the DEBUG fixture): `submodules/TelegramUI/Components/MediaEditor/CLAUDE.md`.
-- **Smaller ones**: links with a login part (`submodules/UrlWhitelist/`), the code-block highlighter's recursion bound
+- **Live captions in the video player** (audio read apart from the player, recognized in chunks; the footer hosts the line):
+  `submodules/TelegramUI/Components/VideoCaptions/CLAUDE.md`.
+- **Video messages v2** (dual round video messages: both cameras, drawn at playback; on by default, Debug Settings id
+  130, three server switches; its test targets and DEBUG launch arguments):
+  `submodules/TelegramUI/Components/DualVideoMessage/CLAUDE.md`.
+- **Smaller ones**: the generated strings' plural lookup order (`build-system/GenerateStrings/`), links with a login part (`submodules/UrlWhitelist/`), the code-block highlighter's recursion bound
   (`third-party/libprisma/`), an Apple Metal binary-archive bug (`submodules/MetalEngine/`), wallpaper soft light
   (`submodules/GradientBackground/`), app-side tests ([`docs/app-unit-tests.md`](docs/app-unit-tests.md)), VoiceOver
   screen status and how to check a screen ([`docs/accessibility/voiceover-inventory.md`](docs/accessibility/voiceover-inventory.md)).
@@ -420,8 +470,9 @@ every rotation and fold that the report is transitional (`iPhoneDuoReservedArea`
 as a build error:
 
 - **Folded portrait has a side inset** (right 84, the camera block only at the top). Code that assumes "portrait has
-  no side insets" is the main hazard. `UIScreen.main` is the cover screen while unfolded (use
-  `mainWindowScreenBounds`), and unfolded landscape is a regular-width phone, not an iPad.
+  no side insets" is the main hazard. Use `mainWindowScreenBounds`, not `UIScreen.main`: on the simulator
+  `UIScreen.main` is the cover screen while unfolded (on a device launched unfolded it is unmeasured). Unfolded
+  landscape is a regular-width phone, not an iPad.
 - **Content keeps to the band; bottom buttons and panels span the strip** with `bottomEdgeSideInsets()`, keeping
   clear only of folded landscape-left's bottom block. Exceptions keep the band: small centred controls on the axis of
   band-centred content, tall sheets that scroll up to the top, panels that grow upward, draggable captions.
@@ -458,8 +509,10 @@ Replaying the crashing frontend command from a CI log, without corrupting bazel'
 
 ## Per-module `-O` and pixel loops
 
-Almost every submodule builds `-Onone` under `--configuration=debug_*`. Exactly **two** override it with
-`copts = ["-O"]`: `submodules/GradientBackground` and `submodules/AnimatedStickerNode`. Nothing about a
+Almost every submodule builds `-Onone` under `--configuration=debug_*`. Exactly **three** override it with
+`copts = ["-O"]`: `submodules/GradientBackground`, `submodules/AnimatedStickerNode` and
+`submodules/TelegramUI/Components/Chat/ChatInputDictationGPU` (tinyasr's GPU encoder: the weights' per-value loops on
+the CPU). Nothing about a
 call site reveals which side of that line it is on. (Third-party C/C++ that runs inside a chat layout pass is
 `-O2` in every configuration too: `third-party/quickjs-ng` and twidget's LiteHTML (`OPTIMIZE` in
 `third-party/twidget/BUILD`); `-O0` doubles a message widget's boot.)

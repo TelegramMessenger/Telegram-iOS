@@ -5,7 +5,10 @@ internal import TelegramApi
 // The account's own sent message keeps its place (the no-hidden-gap design's R6): when the chat's history is behind the
 // send, its Cloud id would stand above messages not stored yet, beside the ones shown (an open view holds such a message
 // back, so the message would vanish). The sending copy then keeps its local id, delivered, and takes the Cloud id once
-// the messages before it are stored (`applyDeferredCloudIds`).
+// the messages before it are stored (`applyDeferredCloudIds`). Every site that gives a sending copy its Cloud id in place
+// (here and `ApplyUpdateMessage.swift`'s two) names the store to Postbox after `updateMessage`
+// (`Transaction.storeSentMessageInPlace`, the history model's `sentInPlace`): no hole when the answer carried a pts, R2
+// below it when not, the derived anchor raised over it; nothing when the Cloud id was stored already (the copy merged).
 
 /// The pts before the send's update for `cloudId` in its answer (the channel's for a channel, the account's otherwise),
 /// or nil when the answer carries none.
@@ -87,10 +90,16 @@ func applyDeferredCloudIds(transaction: Transaction) {
         guard sentMessageCloudIdIsInPlace(transaction: transaction, peerId: id.peerId, cloudId: attribute.id, ptsBefore: attribute.pts) else {
             continue
         }
+        let cloudId = MessageId(peerId: id.peerId, namespace: Namespaces.Message.Cloud, id: attribute.id)
+        let cloudIdStored = transaction.messageExists(id: cloudId)
         transaction.updateMessage(id, update: { current in
             var localTags = current.localTags
             localTags.remove(.DeferredCloudId)
             return .update(StoreMessage(id: MessageId(peerId: current.id.peerId, namespace: Namespaces.Message.Cloud, id: attribute.id), customStableId: nil, globallyUniqueId: current.globallyUniqueId, groupingKey: current.groupingKey, threadId: current.threadId, timestamp: current.timestamp, flags: StoreMessageFlags(current.flags), tags: current.tags, globalTags: current.globalTags, localTags: localTags, forwardInfo: current.forwardInfo.flatMap(StoreMessageForwardInfo.init), authorId: current.author?.id, text: current.text, attributes: current.attributes.filter { !($0 is DeferredCloudIdMessageAttribute) }, media: current.media))
         })
+        // The id taken in place (P2), unless the copy merged into the message the difference brought.
+        if !cloudIdStored {
+            transaction.storeSentMessageInPlace(cloudId, sequenced: attribute.pts != nil)
+        }
     }
 }

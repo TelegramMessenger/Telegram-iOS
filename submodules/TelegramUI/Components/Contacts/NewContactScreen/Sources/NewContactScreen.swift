@@ -93,8 +93,6 @@ final class NewContactScreenComponent: Component {
         private let phoneTag = NSObject()
         private let noteTag = NSObject()
         
-        private var updateFocusTag: Any?
-        
         private var syncContactToPhone = true
         private var addToPrivacyExceptions = false
         
@@ -219,7 +217,15 @@ final class NewContactScreenComponent: Component {
                 }
             }
             if let view = self.nameSection.findTaggedView(tag: tag) as? ListTextFieldItemComponent.View {
-                view.activateInput()
+                if self.isUpdating {
+                    // A name field updates its state when it begins or ends editing, which would re-enter this
+                    // update while it runs and trap ComponentFlow's precondition: focus it once the update is over.
+                    Queue.mainQueue().justDispatch { [weak view] in
+                        view?.activateInput()
+                    }
+                } else {
+                    view.activateInput()
+                }
             }
         }
         
@@ -300,9 +306,6 @@ final class NewContactScreenComponent: Component {
                     updateFocusTag = self.phoneTag
                 }
                 initialCountryCode = countryCode
-            } else {
-                updateFocusTag = self.updateFocusTag
-                self.updateFocusTag = nil
             }
             
             self.component = component
@@ -359,8 +362,7 @@ final class NewContactScreenComponent: Component {
                         guard let self else {
                             return
                         }
-                        self.updateFocusTag = self.lastNameTag
-                        self.state?.updated()
+                        self.activateInput(tag: self.lastNameTag)
                     },
                     tag: self.firstNameTag
                 ))),
@@ -381,8 +383,7 @@ final class NewContactScreenComponent: Component {
                         guard let self else {
                             return
                         }
-                        self.updateFocusTag = self.phoneTag
-                        self.state?.updated()
+                        self.activateInput(tag: self.phoneTag)
                     },
                     tag: self.lastNameTag
                 )))

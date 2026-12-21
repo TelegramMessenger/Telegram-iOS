@@ -35,34 +35,26 @@ class CameraInput {
     }
     
     private func configureVideoInput(for session: CameraSession, device: AVCaptureDevice) {
-        if let currentVideoInput = self.videoInput {
+        if let currentVideoInput = self.videoInput, session.session.inputs.contains(where: { $0 === currentVideoInput }) {
             session.session.removeInput(currentVideoInput)
-            self.videoInput = nil
         }
+        self.videoInput = nil
         if let videoInput = try? AVCaptureDeviceInput(device: device) {
             self.videoInput = videoInput
-            if session.session.canAddInput(videoInput) {
-                if session.hasMultiCam {
-                    session.session.addInputWithNoConnections(videoInput)
-                } else {
-                    session.session.addInput(videoInput)
-                }
-            } else {
+            if !session.addInput(videoInput, withConnections: !session.hasMultiCam) {
                 Logger.shared.log("Camera", "Can't add video input")
             }
         }
     }
     
     private func configureAudioInput(for session: CameraSession, device: AVCaptureDevice) {
-        if let currentAudioInput = self.audioInput {
+        if let currentAudioInput = self.audioInput, session.session.inputs.contains(where: { $0 === currentAudioInput }) {
             session.session.removeInput(currentAudioInput)
-            self.audioInput = nil
         }
+        self.audioInput = nil
         if let audioInput = try? AVCaptureDeviceInput(device: device) {
             self.audioInput = audioInput
-            if session.session.canAddInput(audioInput) {
-                session.session.addInput(audioInput)
-            } else {
+            if !session.addInput(audioInput, withConnections: true) {
                 Logger.shared.log("Camera", "Can't add audio input")
             }
         }

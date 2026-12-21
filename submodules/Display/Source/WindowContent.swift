@@ -649,7 +649,7 @@ public class Window1 {
         self.systemUserInterfaceStyle = hostView.systemUserInterfaceStyle
         
         let boundsSize = self.hostView.eventView.bounds.size
-        self.deviceMetrics = DeviceMetrics(screenSize: UIScreen.main.bounds.size, scale: UIScreen.main.scale, statusBarHeight: statusBarHost?.statusBarFrame.height ?? 0.0, onScreenNavigationHeight: self.hostView.onScreenNavigationHeight)
+        self.deviceMetrics = DeviceMetrics(windowScreenSize: UIScreen.main.bounds.size, scale: UIScreen.main.scale, statusBarHeight: statusBarHost?.statusBarFrame.height ?? 0.0, onScreenNavigationHeight: self.hostView.onScreenNavigationHeight)
         
         self.statusBarHost = statusBarHost
         let statusBarHeight: CGFloat
@@ -1127,7 +1127,7 @@ public class Window1 {
     /// This only reassigns `deviceMetrics`; it does not refresh the window layout or trigger a
     /// layout pass — the first real layout pass picks the new metrics up.
     public func updateDeviceMetrics() {
-        self.deviceMetrics = DeviceMetrics(screenSize: UIScreen.main.bounds.size, scale: UIScreen.main.scale, statusBarHeight: self.statusBarHost?.statusBarFrame.height ?? 0.0, onScreenNavigationHeight: self.hostView.onScreenNavigationHeight)
+        self.deviceMetrics = DeviceMetrics(windowScreenSize: UIScreen.main.bounds.size, scale: UIScreen.main.scale, statusBarHeight: self.statusBarHost?.statusBarFrame.height ?? 0.0, onScreenNavigationHeight: self.hostView.onScreenNavigationHeight)
     }
 
     private var forceBadgeHidden = true
@@ -1396,6 +1396,9 @@ public class Window1 {
                 }
                 
                 self.hostView.containerView.insertSubview(rootController.view, at: 0)
+                // A root installed under an opaque cover (the SIM-binding block shown at launch, before the account's
+                // root) is hidden from VoiceOver as the one it replaces was: the cover's own change has already passed.
+                rootController.displayNode.accessibilityElementsHidden = self.presentationContext.hasOpaqueOverlay || self.topPresentationContext.hasOpaqueOverlay
                 if !self.windowLayout.size.width.isZero && !self.windowLayout.size.height.isZero {
                     rootController.displayNode.frame = CGRect(origin: CGPoint(), size: self.windowLayout.size)
                     rootController.containerLayoutUpdated(containedLayoutForWindowLayout(self.windowLayout, deviceMetrics: self.deviceMetrics), transition: .immediate)
@@ -1705,7 +1708,7 @@ public class Window1 {
                 }
                 
                 if self.deviceMetrics.type == .tablet, let onScreenNavigationHeight = self.hostView.onScreenNavigationHeight, onScreenNavigationHeight != self.deviceMetrics.onScreenNavigationHeight(inLandscape: false, systemOnScreenNavigationHeight: self.hostView.onScreenNavigationHeight) {
-                    self.deviceMetrics = DeviceMetrics(screenSize: UIScreen.main.bounds.size, scale: UIScreen.main.scale, statusBarHeight: statusBarHeight ?? 0.0, onScreenNavigationHeight: onScreenNavigationHeight)
+                    self.deviceMetrics = DeviceMetrics(windowScreenSize: UIScreen.main.bounds.size, scale: UIScreen.main.scale, statusBarHeight: statusBarHeight ?? 0.0, onScreenNavigationHeight: onScreenNavigationHeight)
                 }
                 
                 let statusBarWasHidden = self.statusBarHidden
@@ -1793,6 +1796,8 @@ public class Window1 {
             }
         } else {
             if let controller = controller as? ViewController, controller.presentedOverCoveringView {
+                self.topPresentationContext.present(controller, on: level, completion: completion)
+            } else if let controller = controller as? NavigationController, controller.presentedOverCoveringView {
                 self.topPresentationContext.present(controller, on: level, completion: completion)
             } else {
                 self.presentationContext.present(controller, on: level, blockInteraction: blockInteraction, completion: completion)

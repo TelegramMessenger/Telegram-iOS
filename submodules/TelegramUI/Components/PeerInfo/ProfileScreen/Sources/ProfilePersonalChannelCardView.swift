@@ -41,6 +41,10 @@ final class ProfilePersonalChannelCardView: UIView, UIGestureRecognizerDelegate 
     private var itemNode: ListViewItemNode?
     private var content: Content?
     private var titleHeight: CGFloat = 0.0
+    /// The card's top in the view, under its section title (the last `measure`'s).
+    var cardMinY: CGFloat {
+        return self.titleHeight
+    }
     private var interaction: ChatListNodeInteraction?
 
     /// The card (not the avatar) was tapped.

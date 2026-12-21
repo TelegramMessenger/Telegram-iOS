@@ -183,6 +183,7 @@ enum PeerInfoSettingsSection {
     case stickers
     case premium
     case premiumGift
+    case giftMarket
     case passport
     case watch
     case support
@@ -2276,7 +2277,7 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
                     }))
                 }
                 
-                let contextMenuController = makeContextMenuController(actions: actions)
+                let contextMenuController = makeContextMenuController(actions: actions, isDark: strongSelf.presentationData.theme.overallDarkAppearance)
                 strongSelf.controller?.present(contextMenuController, in: .window(.root), with: ContextMenuControllerPresentationArguments(sourceNodeAndRect: { [weak self] in
                     if let strongSelf = self {
                         return (node, node.bounds.insetBy(dx: 0.0, dy: -2.0), strongSelf, strongSelf.view.bounds)
@@ -6429,6 +6430,13 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
                 // find above: its spring back onto its top hands the touch to the page the same way, or a pinned tab
                 // could never be dragged back down (the user's report, 2026-11-18).
                 return self.scrollNode.view
+            } else if let pane = self.paneContainerNode.currentPane, currentParent === pane.node.view, pane.node.scrollEngine != nil, self.scrollNode.view.isDecelerating {
+                // The page gliding over such a tab: the touch stops the page and reaches nothing in the tab, as a scroll
+                // view's content never sees the touch that stops it. Those tabs' rows select from a recognizer the page's
+                // pan does not cancel, where ListView's touches were cancelled: a tap stopping the page opened the member
+                // (or group) under it. The tabs' container, not the page: the page's pan still catches the glide (an
+                // ancestor), and the container's own sideways pan can switch tabs meanwhile, as profile v2 does.
+                return self.paneContainerNode.view
             }
             currentParent = currentParent?.superview
         }

@@ -149,7 +149,7 @@ final class EngineMediaCommandTests: XCTestCase {
 
     /// Was a no-op: legacy's v1 rule refused media inside a quote and the nesting rung kept the
     /// guard, but the RENDER half landed with that rung, so the only thing still refusing was the
-    /// guard itself — to a user holding a quote the + button did nothing (device, K3 2026-09-08).
+    /// guard itself — to a user holding a quote the + button did nothing (device, Simulator C 2026-09-08).
     /// The unit now takes the caret's own ancestry and lands as a child of the quote.
     func test_insideAQuoteLandsInTheQuote() {
         load([.blockQuote(BlockQuote(id: BlockID("q"), children: [para("c", "quoted")]))])

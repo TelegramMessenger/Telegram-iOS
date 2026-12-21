@@ -1,24 +1,24 @@
 import Foundation
 import Postbox
+internal import TelegramApi
 
 /// How many stored messages one confirmation round of a history fill checks (spec 2026-10-15 §4,
 /// docs/superpowers/specs/2026-10-15-difference-too-long-design.md).
 let historyFillConfirmationLimit = 200
 
 /// Whether a history fill reconciles the range it closes (spec §4): a fill of a private chat or a basic
-/// group (Saved Messages included), in the Cloud namespace, with no thread. Channels keep their own
-/// validation; Saved Messages sublists and bot forums are threads and keep their fills as they are.
-func historyFillReconciles(peer: Peer, peerInput: FetchMessageHistoryHoleThreadInput, namespace: MessageId.Namespace, space: MessageHistoryHoleOperationSpace) -> Bool {
-    guard case let .direct(peerId, threadId) = peerInput, threadId == nil else {
+/// group, in the Cloud namespace, of the chat's own history or of a thread of it (a Saved Messages sublist, a
+/// bot forum's topic; since 2026-12-14: a thread's fill that did not confirm showed a message deleted during an
+/// account reset's gap, C4b.1's P4c). Channels keep their own validation; live locations and custom tags close
+/// on the server's word alone.
+func historyFillReconciles(peerInput: FetchMessageHistoryHoleThreadInput, namespace: MessageId.Namespace, space: MessageHistoryHoleOperationSpace) -> Bool {
+    guard case let .direct(peerId, _) = peerInput else {
         return false
     }
     if namespace != Namespaces.Message.Cloud {
         return false
     }
     if peerId.namespace != Namespaces.Peer.CloudUser && peerId.namespace != Namespaces.Peer.CloudGroup {
-        return false
-    }
-    if peer.isForumOrMonoForum {
         return false
     }
     switch space {
@@ -90,10 +90,13 @@ func historyFillConfirmationPlan(candidates: [MessageId], direction: MessageHist
 /// is ordered by date, so there "nearest" is by date, and a message of the range dated before the stored
 /// message just below it or after the one just above it is not read, whichever side was imported; only when
 /// those two neighbours cross is the tag's whole index read. A message missed so is not a candidate: it is
-/// left unconfirmed and stays stored, as before reconciliation; it is never deleted.
-func historyFillStoredIdsNearEdge(transaction: Transaction, peerId: PeerId, namespace: MessageId.Namespace, tag: MessageTags?, direction: MessageHistoryViewRelativeHoleDirection, filledRange: ClosedRange<MessageId.Id>, limit: Int) -> [MessageId] {
+/// left unconfirmed and stays stored, as before reconciliation; it is never deleted. With `threadId`, the thread's
+/// own index (with `tag`, the thread's index for the tag), read as a tag's (`messageIndicesInThread`).
+func historyFillStoredIdsNearEdge(transaction: Transaction, peerId: PeerId, threadId: Int64?, namespace: MessageId.Namespace, tag: MessageTags?, direction: MessageHistoryViewRelativeHoleDirection, filledRange: ClosedRange<MessageId.Id>, limit: Int) -> [MessageId] {
     func read(_ range: ClosedRange<MessageId.Id>, fromUpperBound: Bool) -> [MessageId] {
-        if let tag = tag {
+        if let threadId {
+            return transaction.messageIndicesInThread(peerId: peerId, threadId: threadId, namespace: namespace, tag: tag, range: range, limit: limit, fromUpperBound: fromUpperBound).map { $0.id }
+        } else if let tag = tag {
             return transaction.messageIndicesWithTag(peerId: peerId, namespace: namespace, tag: tag, range: range, limit: limit, fromUpperBound: fromUpperBound).map { $0.id }
         } else {
             return transaction.messageIdsInRange(peerId: peerId, namespace: namespace, range: range, limit: limit, fromUpperBound: fromUpperBound)
@@ -240,19 +243,89 @@ private struct QueuedCloudDeletions {
 /// to its answer and to the reply targets its follow-up fetches, and by the account reset and the chat-list hole fill
 /// to the top messages and their reply targets. A replacement is logged under `logTag` as
 /// `logPrefix: storing the edits of [...]`.
+///
+/// An update that changes one part of a message, its reactions (`updateMessageReactions`) or its poll's results
+/// (`updateMessagePoll`), is recorded as that part alone, for the message stored or not (`recordRecentReactions`,
+/// `recordRecentPollResults`): an answer message holding it takes the update merged as the replay merges it, the rest as
+/// the answer brought it, after the edit (an edit supersedes the parts recorded before it). Logged as `logPrefix:
+/// storing the updated reactions or polls of [...]` (truth seeds 340 and 849 of 251-1000: a fill answered before a
+/// reaction undid it, in the message and in its confirmed key).
 func fetchedMessagesWithRecentEdits(transaction: Transaction, messages: [StoreMessage], since: Double, logTag: String, logPrefix: String) -> [StoreMessage] {
     var replaced: [MessageId] = []
+    var updatedParts: [MessageId] = []
     let result = messages.map { message -> StoreMessage in
-        if case let .Id(id) = message.id, let edit = transaction.recentMessageEdit(id, since: since) {
+        guard case let .Id(id) = message.id else {
+            return message
+        }
+        var message = message
+        if let edit = transaction.recentMessageEdit(id, since: since) {
             replaced.append(id)
-            return edit
+            message = edit
+        }
+        if let updated = storeMessageWithRecentParts(transaction: transaction, message: message, id: id, since: since) {
+            updatedParts.append(id)
+            message = updated
         }
         return message
     }
     if !replaced.isEmpty {
         Logger.shared.log(logTag, "\(logPrefix): storing the edits of \(replaced): edited while the fetch was in flight")
     }
+    if !updatedParts.isEmpty {
+        Logger.shared.log(logTag, "\(logPrefix): storing the updated reactions or polls of \(updatedParts): updated while the fetch was in flight")
+    }
     return result
+}
+
+/// The parts `recordMessagePart` keeps of a message for TelegramCore.
+private enum RecentMessagePart {
+    /// A reaction update's `Api.MessageReactions`.
+    static let reactions: Int32 = 0
+    /// A poll update's `Api.PollResults`.
+    static let pollResults: Int32 = 1
+}
+
+/// Records a reaction update of message `id` for the fetches in flight (`fetchedMessagesWithRecentEdits`).
+func recordRecentReactions(transaction: Transaction, id: MessageId, reactions: Api.MessageReactions) {
+    transaction.recordMessagePart(reactions, part: RecentMessagePart.reactions, of: id)
+}
+
+/// Records a poll update's results for message `id` for the fetches in flight (`fetchedMessagesWithRecentEdits`).
+func recordRecentPollResults(transaction: Transaction, id: MessageId, results: Api.PollResults) {
+    transaction.recordMessagePart(results, part: RecentMessagePart.pollResults, of: id)
+}
+
+/// `message` with the reaction and poll updates recorded since `since` merged in as the replay merges them
+/// (`applyUpdateMessageReactions`, `applyUpdateMessagePoll`); nil when none was recorded.
+private func storeMessageWithRecentParts(transaction: Transaction, message: StoreMessage, id: MessageId, since: Double) -> StoreMessage? {
+    var changed = false
+    var attributes = message.attributes
+    if let reactions = transaction.recentMessagePart(RecentMessagePart.reactions, of: id, since: since) as? Api.MessageReactions {
+        if let index = attributes.firstIndex(where: { $0 is ReactionsMessageAttribute }), let current = attributes[index] as? ReactionsMessageAttribute {
+            attributes[index] = current.withUpdatedResults(reactions)
+        } else {
+            attributes.append(ReactionsMessageAttribute(apiReactions: reactions))
+        }
+        changed = true
+    }
+    var media = message.media
+    if let results = transaction.recentMessagePart(RecentMessagePart.pollResults, of: id, since: since) as? Api.PollResults {
+        let resultsMin: Bool
+        switch results {
+        case let .pollResults(data):
+            resultsMin = (data.flags & (1 << 0)) != 0
+        }
+        for index in media.indices {
+            if let poll = media[index] as? TelegramMediaPoll {
+                media[index] = poll.withUpdatedResults(TelegramMediaPollResults(apiResults: results), min: resultsMin)
+                changed = true
+            }
+        }
+    }
+    if !changed {
+        return nil
+    }
+    return StoreMessage(id: id, customStableId: message.customStableId, globallyUniqueId: message.globallyUniqueId, groupingKey: message.groupingKey, threadId: message.threadId, timestamp: message.timestamp, flags: message.flags, tags: message.tags, globalTags: message.globalTags, localTags: message.localTags, forwardInfo: message.forwardInfo, authorId: message.authorId, text: message.text, attributes: attributes, media: media)
 }
 
 /// How old an answer may be when it is stored, so that `fetchedMessagesWithoutRecentDeletions` still sees every
@@ -313,8 +386,12 @@ func historyFillReconciliation(transaction: Transaction, peer: Peer, peerInput: 
 /// (`historyFillReconciliation`'s read): at most a round's worth, the answer's own and the nearest one left over on each
 /// side. Empty when the fill is out of scope (`historyFillReconciles`) or nothing stored is left out.
 func historyFillCandidates(transaction: Transaction, peer: Peer, peerInput: FetchMessageHistoryHoleThreadInput, namespace: MessageId.Namespace, space: MessageHistoryHoleOperationSpace, direction: MessageHistoryViewRelativeHoleDirection, filledRange: ClosedRange<MessageId.Id>, storeMessages: [StoreMessage]) -> [MessageId] {
-    if !historyFillReconciles(peer: peer, peerInput: peerInput, namespace: namespace, space: space) {
+    if !historyFillReconciles(peerInput: peerInput, namespace: namespace, space: space) {
         return []
+    }
+    var threadId: Int64?
+    if case let .direct(_, inputThreadId) = peerInput {
+        threadId = inputThreadId
     }
     var answerIds = Set<MessageId>()
     for message in storeMessages {
@@ -328,11 +405,11 @@ func historyFillCandidates(transaction: Transaction, peer: Peer, peerInput: Fetc
     let storedIds: [MessageId]
     switch space {
     case .everywhere:
-        storedIds = historyFillStoredIdsNearEdge(transaction: transaction, peerId: peer.id, namespace: namespace, tag: nil, direction: direction, filledRange: filledRange, limit: limit)
+        storedIds = historyFillStoredIdsNearEdge(transaction: transaction, peerId: peer.id, threadId: threadId, namespace: namespace, tag: nil, direction: direction, filledRange: filledRange, limit: limit)
     case let .tag(tag):
-        // In a tag fill only the stored messages carrying the tag count: the tag's own index, inside
-        // `filledRange`.
-        storedIds = historyFillStoredIdsNearEdge(transaction: transaction, peerId: peer.id, namespace: namespace, tag: tag, direction: direction, filledRange: filledRange, limit: limit)
+        // In a tag fill only the stored messages carrying the tag count: the tag's own index (a thread's, in a
+        // thread's fill), inside `filledRange`.
+        storedIds = historyFillStoredIdsNearEdge(transaction: transaction, peerId: peer.id, threadId: threadId, namespace: namespace, tag: tag, direction: direction, filledRange: filledRange, limit: limit)
     case .customTag:
         storedIds = []
     }

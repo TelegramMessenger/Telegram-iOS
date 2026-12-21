@@ -4,7 +4,7 @@ set -euo pipefail
 root="${0:A:h:h}"
 cd "$root"
 
-simulator_udid="${1:-FA6F7462-AA97-42FE-9E57-8DA0593CE756}"
+simulator_udid="${1:-00000000-0000-4000-8000-000000000011}"
 output_root="${2:-.autocorrection-task6-complete-matrix}"
 expected_os_version="${3:-26.5}"
 expected_os_build="${4:-23F73}"

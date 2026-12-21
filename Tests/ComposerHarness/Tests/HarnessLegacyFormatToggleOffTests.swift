@@ -17,7 +17,7 @@ import ChatInputTextNode
 /// The same for Spoiler over a spoilered range with Bold inside it, and for every inline format:
 /// a link, a date or another inline format inside the range splits the attribute runs the same way.
 ///
-/// **How it was seen.** K1, 2026-09-23, seventh roam (legacy as the subject): the panel's own
+/// **How it was seen.** Simulator A, 2026-09-23, seventh roam (legacy as the subject): the panel's own
 /// `formatAttributesBold:` / `formatAttributesSpoiler:` sent through lldb, selections set on the
 /// `ChatInputTextView`, the model read from the readout. Bold ×1, Spoiler ×1; engine oracle correct.
 ///

@@ -111,5 +111,32 @@ class StdlibInitRewriteTests(unittest.TestCase):
         self.assertIn('lean_object* lean_sync_core_stdlib_init(uint8_t builtin);', text)
 
 
+class SrcsOrderTests(unittest.TestCase):
+    """A library compiles its `srcs` in order, each module with only the earlier ones' .oleans: an import of a module
+    listed later must fail its compile, not read an older build's .olean from the output tree (the one machine's
+    phase B listed SyncCore/One before SyncCore/Sync, which it imports)."""
+
+    def test_an_import_of_a_module_listed_later_is_reported(self):
+        text = 'import SyncCore.Sync\nimport SyncCore.History.Host\n'
+        self.assertEqual(lean_build.later_imports(text, ['SyncCore.Sync', 'SyncCore.Sched.Step']), ['SyncCore.Sync'])
+
+    def test_imports_of_earlier_modules_pass(self):
+        text = 'import SyncCore.Account.Step\nimport Init\n'
+        self.assertEqual(lean_build.later_imports(text, ['SyncCore.Sync']), [])
+
+    def test_compile_module_fails_before_running_lean(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as directory:
+            src = os.path.join(directory, 'Boundary.lean')
+            with open(src, 'w') as f:
+                f.write('import SyncCore.Sync\n')
+            status = lean_build.main(['compile-module', '--lean', os.path.join(directory, 'no-lean'), '--root', directory,
+                                      '--src', src, '--olean', os.path.join(directory, 'B.olean'),
+                                      '--ilean', os.path.join(directory, 'B.ilean'),
+                                      '--later-modules', 'SyncCore.Sync,SyncCore.Sched.Step'])
+            self.assertEqual(status, 1)
+            self.assertFalse(os.path.exists(os.path.join(directory, 'B.olean')))
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -12,7 +12,7 @@ import sys
 import time
 
 
-PINNED_UDID = "FA6F7462-AA97-42FE-9E57-8DA0593CE756"
+PINNED_UDID = "00000000-0000-4000-8000-000000000011"
 RUNTIME = {"osVersion": "26.5", "osBuild": "23F73"}
 CUSTOM_BUNDLE = "com.inputdec.demo"
 STOCK_BUNDLE = "com.inputdec.stockoracle"
@@ -189,7 +189,7 @@ def run_boundary_reset(
         udid, device_root, output, runner=subprocess.run,
         keyboard_snapshot=None, identity=None):
     if udid != PINNED_UDID:
-        raise BoundaryResetError(f"refusing non-K3 simulator: {udid}")
+        raise BoundaryResetError(f"refusing unconfigured simulator: {udid}")
     device_root = pathlib.Path(device_root).expanduser()
     if (device_root.is_symlink() or not device_root.exists() or
             not device_root.is_dir()):

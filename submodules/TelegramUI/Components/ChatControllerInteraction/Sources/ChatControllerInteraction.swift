@@ -107,14 +107,17 @@ public struct NavigateToMessageParams {
     public var progress: Promise<Bool>?
     public var forceNew: Bool
     public var setupReply: Bool
+    /// `ChatControllerSubject.message`'s `setupEdit`: the chat starts editing the message once it has scrolled to it.
+    public var setupEdit: Bool
     
-    public init(timestamp: Double? = nil, quote: Quote? = nil, subject: EngineMessageReplyInnerSubject? = nil, progress: Promise<Bool>? = nil, forceNew: Bool = false, setupReply: Bool = false) {
+    public init(timestamp: Double? = nil, quote: Quote? = nil, subject: EngineMessageReplyInnerSubject? = nil, progress: Promise<Bool>? = nil, forceNew: Bool = false, setupReply: Bool = false, setupEdit: Bool = false) {
         self.timestamp = timestamp
         self.quote = quote
         self.subject = subject
         self.progress = progress
         self.forceNew = forceNew
         self.setupReply = setupReply
+        self.setupEdit = setupEdit
     }
 }
 
@@ -362,6 +365,8 @@ public final class ChatControllerInteraction: ChatControllerInteractionProtocol 
     public var currentPsaMessageWithTooltip: EngineMessage.Id?
     public var stickerSettings: ChatInterfaceStickerSettings
     public var searchTextHighightState: (String, [EngineMessage.Index])?
+    /// The result an in-chat search is at, of `searchTextHighightState`'s; nil where the results have no current one.
+    public var searchCurrentResultId: EngineMessage.Id?
     public var unreadMessageRange: [UnreadMessageRangeKey: Range<Int32>] = [:]
     public var seenOneTimeAnimatedMedia = Set<EngineMessage.Id>()
     public var freshWalletTransferMessageIds = Set<EngineMessage.Id>()
@@ -376,6 +381,12 @@ public final class ChatControllerInteraction: ChatControllerInteractionProtocol 
     public let presentationContext: ChatPresentationContext
     public var playNextOutgoingGift: Bool = false
     public var recommendedChannelsOpenUp: Bool = false
+    /// The chat was opened from News' For you (`NavigateToChatControllerParams.opensFromNewsForYou`): the channel bar
+    /// offers Add to News rather than Add to Chats.
+    public var opensFromNewsForYou: Bool = false
+    /// The chat's translation visit (`ChatControllerImpl.translationVisit`), read by a history node as it is made, so its
+    /// first transition is already translated.
+    public var translationVisit: ChatTranslationVisit?
     public var enableFullTranslucency: Bool = true
     public var chatIsRotated: Bool = true
     public var canReadHistory: Bool = false

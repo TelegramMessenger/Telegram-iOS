@@ -146,6 +146,16 @@ public func chatMediaEditorGalleryTransitionMapping(bounds: CGRect, mediaFrame: 
     return ChatMediaEditorGalleryTransitionMapping(position: position, scale: scale)
 }
 
+/// The editor covers the screen from the gallery zoom-in's first frame, but its controls take touches only once the
+/// zoom-in settles. Until then a touch stops at the editor: let through, it reached the attachment menu beneath, whose
+/// Send (shown while something is selected) sent the selection and left the editor open and blank over it (#310).
+func chatMediaEditorHitTest(view: UIView, point: CGPoint, isTransitioningIn: Bool, hitTestContent: () -> UIView?) -> UIView? {
+    if isTransitioningIn {
+        return view.bounds.contains(point) ? view : nil
+    }
+    return hitTestContent()
+}
+
 private func chatMediaEditorAddSpringAnimations(layer: CALayer, fromPosition: CGPoint, toPosition: CGPoint, fromScale: CGPoint, toScale: CGPoint, animatingIn: Bool, removeOnCompletion: Bool) {
     let damping: CGFloat = animatingIn ? 25.0 : 30.0
     let mass: CGFloat = 0.8
@@ -244,14 +254,14 @@ extension ChatMediaEditorScreen.Node {
         let (copyView, mediaInView) = self.installGalleryTransitionCopy(sourceView, sourceFrame: sourceFrame, mediaFrame: mediaFrame, page: page, aboveGallery: false)
         let copyMapping = chatMediaEditorGalleryTransitionMapping(bounds: copyView.bounds, mediaFrame: copyView.bounds, targetFrame: mediaInView)
 
-        self.view.isUserInteractionEnabled = false
+        self.isGalleryTransitioningIn = true
         CATransaction.begin()
         CATransaction.setCompletionBlock { [weak self, weak copyView] in
             copyView?.removeFromSuperview()
             guard let self else {
                 return
             }
-            self.view.isUserInteractionEnabled = true
+            self.isGalleryTransitioningIn = false
             self.controller?.gallery?.finishedTransitionIn()
             self.transitionInFinished()
         }

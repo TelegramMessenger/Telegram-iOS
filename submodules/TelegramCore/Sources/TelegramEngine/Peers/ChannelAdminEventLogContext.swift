@@ -174,16 +174,7 @@ public final class ChannelAdminEventLogContext {
                 var events = result.events.sorted()
                 if strongSelf.entries.1 == strongSelf.filter {
                     if let first = strongSelf.entries.0.first {
-                        var clipIndex = events.count
-                        for i in (0 ..< events.count).reversed() {
-                            if events[i] >= first.event {
-                                clipIndex = i - 1
-                            }
-                        }
-                        clipIndex = max(0, clipIndex)
-                        if clipIndex < events.count {
-                            events.removeSubrange(clipIndex ..< events.count)
-                        }
+                        events.removeAll { $0.id >= first.event.id }
                     }
                     
                     var entries: [ChannelAdminEventLogEntry] = events.map { event in

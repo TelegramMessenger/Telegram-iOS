@@ -15,6 +15,10 @@ typedef enum {
 + (void)replaceMethodImplementationOfClass:(Class _Nonnull)targetClass selector:(SEL _Nonnull)selector replacement:(IMP _Nonnull)replacement;
 + (CALayer * _Nonnull)makeLayerHostCopy:(CALayer * _Nonnull)another;
 
+/// Runs `block` and returns the Objective-C exception it threw, if any, instead of letting it terminate the app.
+/// Only for system APIs that report failures by throwing (AVCaptureSession's add methods); Swift cannot catch these.
++ (NSException * _Nullable)catchExceptionIn:(void (NS_NOESCAPE ^ _Nonnull)(void))block NS_SWIFT_NAME(catchException(in:));
+
 @end
 
 @interface NSObject (AssociatedObject)

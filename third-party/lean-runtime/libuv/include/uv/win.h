@@ -20,7 +20,7 @@
  */
 
 #ifndef _WIN32_WINNT
-# define _WIN32_WINNT   0x0600
+# define _WIN32_WINNT   0x0A00
 #endif
 
 #if !defined(_SSIZE_T_) && !defined(_SSIZE_T_DEFINED)
@@ -31,14 +31,6 @@ typedef intptr_t ssize_t;
 #endif
 
 #include <winsock2.h>
-
-#if defined(__MINGW32__) && !defined(__MINGW64_VERSION_MAJOR)
-typedef struct pollfd {
-  SOCKET fd;
-  short  events;
-  short  revents;
-} WSAPOLLFD, *PWSAPOLLFD, *LPWSAPOLLFD;
-#endif
 
 #ifndef LOCALE_INVARIANT
 # define LOCALE_INVARIANT 0x007f
@@ -287,11 +279,11 @@ typedef struct {
   DWORD tls_index;
 } uv_key_t;
 
-#define UV_ONCE_INIT { 0, NULL }
+#define UV_ONCE_INIT { 0, INIT_ONCE_STATIC_INIT }
 
 typedef struct uv_once_s {
-  unsigned char ran;
-  HANDLE event;
+  unsigned char unused;
+  INIT_ONCE init_once;
 } uv_once_t;
 
 /* Platform-specific definitions for uv_spawn support. */
@@ -372,6 +364,10 @@ typedef struct {
   UV_WAKEUP,                                                                  \
   UV_SIGNAL_REQ,
 
+struct uv__req_write_extra_s {
+  size_t nwritten;
+};
+
 #define UV_REQ_PRIVATE_FIELDS                                                 \
   union {                                                                     \
     /* Used by I/O operations */                                              \
@@ -384,10 +380,16 @@ typedef struct {
       ULONG_PTR result; /* overlapped.Internal is reused to hold the result */\
       HANDLE pipeHandle;                                                      \
       DWORD duplex_flags;                                                     \
-      WCHAR* name;                                                             \
+      WCHAR* name;                                                            \
     } connect;                                                                \
   } u;                                                                        \
-  struct uv_req_s* next_req;
+  /* Singly linked list of pending reqs. For non-overlapped pipes, also used  \
+   * to keep track of reqs no yet submitted to the thread pool */             \
+  struct uv_req_s* next_req;                                                  \
+  union {                                                                     \
+    void* reserved2[1];                                                       \
+    struct uv__req_write_extra_s write_extra;                                 \
+  };
 
 #define UV_WRITE_PRIVATE_FIELDS \
   int coalesced;                \
@@ -480,7 +482,10 @@ typedef struct {
 
 #define uv_pipe_connection_fields                                             \
   uv_timer_t* eof_timer;                                                      \
-  uv_write_t dummy; /* TODO: retained for ABI compat; remove this in v2.x. */ \
+  /* TODO: This is here for ABI compat - remove in 2.x. */                    \
+  uintptr_t dummy[sizeof(uv_write_t) / sizeof(uintptr_t) - 2];                \
+  uv_write_t* non_overlapped_write_active;                                    \
+  volatile HANDLE writefile_thread_handle;                                    \
   DWORD ipc_remote_pid;                                                       \
   union {                                                                     \
     uint32_t payload_remaining;                                               \
@@ -489,7 +494,7 @@ typedef struct {
   struct uv__queue ipc_xfer_queue;                                            \
   int ipc_xfer_queue_length;                                                  \
   uv_write_t* non_overlapped_writes_tail;                                     \
-  CRITICAL_SECTION readfile_thread_lock;                                      \
+  CRITICAL_SECTION thread_lock;                                               \
   volatile HANDLE readfile_thread_handle;
 
 #define UV_PIPE_PRIVATE_FIELDS                                                \
@@ -507,8 +512,11 @@ typedef struct {
   union {                                                                     \
     struct {                                                                  \
       /* Used for readable TTY handles */                                     \
-      /* TODO: remove me in v2.x. */                                          \
-      HANDLE unused_;                                                         \
+      union {                                                                 \
+        /* TODO: remove me in v2.x. */                                        \
+        HANDLE unused_;                                                       \
+        int mode;                                                             \
+      } mode;                                                                 \
       uv_buf_t read_line_buffer;                                              \
       HANDLE read_raw_wait;                                                   \
       /* Fields used for translating win keystrokes into vt100 characters */  \
@@ -563,8 +571,7 @@ typedef struct {
 #define UV_ASYNC_PRIVATE_FIELDS                                               \
   struct uv_req_s async_req;                                                  \
   uv_async_cb async_cb;                                                       \
-  /* char to avoid alignment issues */                                        \
-  char volatile async_sent;
+  int pending;
 
 #define UV_PREPARE_PRIVATE_FIELDS                                             \
   uv_prepare_t* prepare_prev;                                                 \

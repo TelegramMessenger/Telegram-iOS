@@ -154,4 +154,8 @@ extension ReplayContext {
     func applyUpdateReadFeed(_ filterId: Int32, _ maxPosition: EngineFeedPosition) {
         applyFeedReadState(transaction: transaction, filterId: filterId, maxPosition: maxPosition)
     }
+
+    func applyUpdateFeedSettings(_ settings: EngineFeedSettings) {
+        storeFeedSettings(transaction: transaction, settings)
+    }
 }

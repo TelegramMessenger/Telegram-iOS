@@ -379,8 +379,13 @@ public enum ResolvedUrl {
     case shareStory(Int64)
     case storyFolder(peerId: EnginePeer.Id, id: Int64)
     case giftCollection(peerId: EnginePeer.Id, id: Int64)
-    case sendGift(peerId: EnginePeer.Id?)
+    /// `collectibles`: only the collectibles on resale, without Premium and the gift tabs.
+    case sendGift(peerId: EnginePeer.Id?, collectibles: Bool = false)
+    /// `tg://gifts`: the Gift Market, preselected by the link's query (`GiftMarketLink` reads it).
+    case giftMarket(parameters: [String: String])
     case sendGrams(transfer: WalletSendRequest?, tonConnectUrl: String? = nil)
+    /// The wallet, opened on its staking sheet.
+    case walletStaking
     case unknownDeepLink(path: String)
     case oauth(url: String)
     case createBot(parentBot: EnginePeer.Id, username: String?, title: String?)
@@ -660,6 +665,12 @@ public final class NavigateToChatControllerParams {
     /// A channel opened from a recommended post: its reads carry the recommendation. Any other way into the chat
     /// (nil) ends a visit it had.
     public let feedRecommendationVisit: EngineFeedRecommendationVisit?
+    /// A chat opened from News' For you: a channel neither joined nor in News offers Add to News in its bar, rather
+    /// than Add to Chats. Any other way into the chat (false) ends it.
+    public let opensFromNewsForYou: Bool
+    /// A post For you shows translated, opened in its channel: the chat shows translated in the feed's language for this
+    /// visit, whatever is stored for it (`ChatTranslationVisit`). Any other way into the chat (nil) ends it.
+    public let translationVisit: ChatTranslationVisit?
 
     public init(
         navigationController: NavigationController,
@@ -696,7 +707,9 @@ public final class NavigateToChatControllerParams {
         customChatNavigationStack: [EnginePeer.Id]? = nil,
         skipAgeVerification: Bool = false,
         showsUnreadChatsBackBadge: Bool = true,
-        feedRecommendationVisit: EngineFeedRecommendationVisit? = nil
+        feedRecommendationVisit: EngineFeedRecommendationVisit? = nil,
+        opensFromNewsForYou: Bool = false,
+        translationVisit: ChatTranslationVisit? = nil
     ) {
         self.navigationController = navigationController
         self.chatController = chatController
@@ -733,6 +746,8 @@ public final class NavigateToChatControllerParams {
         self.skipAgeVerification = skipAgeVerification
         self.showsUnreadChatsBackBadge = showsUnreadChatsBackBadge
         self.feedRecommendationVisit = feedRecommendationVisit
+        self.opensFromNewsForYou = opensFromNewsForYou
+        self.translationVisit = translationVisit
     }
     
     public func withSkipAgeVerification(_ skipAgeVerification: Bool) -> NavigateToChatControllerParams {
@@ -771,8 +786,32 @@ public final class NavigateToChatControllerParams {
             customChatNavigationStack: self.customChatNavigationStack,
             skipAgeVerification: skipAgeVerification,
             showsUnreadChatsBackBadge: self.showsUnreadChatsBackBadge,
-            feedRecommendationVisit: self.feedRecommendationVisit
+            feedRecommendationVisit: self.feedRecommendationVisit,
+            opensFromNewsForYou: self.opensFromNewsForYou,
+            translationVisit: self.translationVisit
         )
+    }
+}
+
+/// A chat shown translated for one visit, whatever is stored for it: News' For you opens a post it shows translated in
+/// its channel, in the feed's language. Nothing of it is stored; the chat's translation bar acts on it as on a stored
+/// choice, and stores that choice as it always does.
+public struct ChatTranslationVisit: Equatable {
+    /// The chat it is for: its own history only, not a thread or another chat the controller switches to in place.
+    public var peerId: EnginePeer.Id
+    /// The language the post is in, as detection names it.
+    public var fromLang: String
+    /// The language to show, as the post's stored translation names it (`TranslationMessageAttribute.toLang`).
+    public var toLang: String
+    /// False once the bar's Show Original turned it off: the chat shows its messages as written for the rest of the
+    /// visit, and the bar offers the visit's language again.
+    public var isEnabled: Bool
+
+    public init(peerId: EnginePeer.Id, fromLang: String, toLang: String, isEnabled: Bool = true) {
+        self.peerId = peerId
+        self.fromLang = fromLang
+        self.toLang = toLang
+        self.isEnabled = isEnabled
     }
 }
 
@@ -1525,6 +1564,37 @@ public final class ChatMessageFeedTextSelection {
     }
 }
 
+/// The screen a feed row's bubble shows the chat's long-press menus over: a link's (Open, the other way of opening it,
+/// Copy Link, Add to Reading List), a mention's, a hashtag's and a phone number's (`openChatMessageFeedLongTap`): the
+/// menu, its toasts and alerts, and what it opens and pushes.
+public final class ChatMessageFeedLinkMenu {
+    /// The screen the menu is presented over and what it opens is pushed from.
+    public let controller: () -> ViewController?
+    /// The window area the rows show in: the lifted link and the menu keep inside it.
+    public let contentAreaInScreenSpace: () -> CGRect?
+    /// Presents the reverse open's confirmation (`.window(.root)`) or a Copy toast (`.current`).
+    public let present: (ViewController, PresentationContextType) -> Void
+    /// Open in Browser / Open in App was confirmed and the link resolved: it opens now.
+    public let willOpenResolved: (ResolvedUrl) -> Void
+    /// What Open in Browser / Open in App opens when the link is no web page.
+    public let openResolved: (_ result: ResolvedUrl, _ forceExternal: Bool) -> Void
+    /// The menu was presented (true) or dismissed: the screen's reads stop while it is open, as a chat's do.
+    public let isOpenUpdated: (Bool) -> Void
+    /// Holds Open in Browser / Open in App in progress (its confirmation, the link's resolution): the screen's, so a
+    /// row laid out again meanwhile does not cancel it.
+    public let navigationActionDisposable: MetaDisposable
+
+    public init(controller: @escaping () -> ViewController?, contentAreaInScreenSpace: @escaping () -> CGRect?, present: @escaping (ViewController, PresentationContextType) -> Void, willOpenResolved: @escaping (ResolvedUrl) -> Void, openResolved: @escaping (_ result: ResolvedUrl, _ forceExternal: Bool) -> Void, isOpenUpdated: @escaping (Bool) -> Void, navigationActionDisposable: MetaDisposable) {
+        self.controller = controller
+        self.contentAreaInScreenSpace = contentAreaInScreenSpace
+        self.present = present
+        self.willOpenResolved = willOpenResolved
+        self.openResolved = openResolved
+        self.isOpenUpdated = isOpenUpdated
+        self.navigationActionDisposable = navigationActionDisposable
+    }
+}
+
 /// What a feed row's message bubble does on a tap in its content.
 public final class ChatMessageFeedItemActions {
     public let openUrl: (String) -> Void
@@ -1542,8 +1612,14 @@ public final class ChatMessageFeedItemActions {
     public let textSelection: ChatMessageFeedTextSelection?
     /// A search's query, highlighted in the bubble's text as a chat's in-message search highlights it.
     public let searchTextHighlight: String?
+    /// The language the post's translation is on its way into (`ChatMessageItemAssociatedData.translateToLanguage`): a
+    /// text with no translation stored into it shimmers, and a stored one shows, as in a translated chat.
+    public let translateToLanguage: String?
+    /// Set where a long press on a link, a mention, a hashtag or a phone number opens the chat's menu for it; nil, the
+    /// post's card, opens none.
+    public let linkMenu: ChatMessageFeedLinkMenu?
 
-    public init(openUrl: @escaping (String) -> Void, openMessage: @escaping (EngineMessage) -> Bool, openPeer: @escaping (EnginePeer) -> Void, openInstantPage: @escaping (EngineMessage) -> Void, navigateToMessage: @escaping (EngineMessage.Id) -> Void, requestUpdate: @escaping () -> Void = {}, textSelection: ChatMessageFeedTextSelection? = nil, searchTextHighlight: String? = nil) {
+    public init(openUrl: @escaping (String) -> Void, openMessage: @escaping (EngineMessage) -> Bool, openPeer: @escaping (EnginePeer) -> Void, openInstantPage: @escaping (EngineMessage) -> Void, navigateToMessage: @escaping (EngineMessage.Id) -> Void, requestUpdate: @escaping () -> Void = {}, textSelection: ChatMessageFeedTextSelection? = nil, searchTextHighlight: String? = nil, translateToLanguage: String? = nil, linkMenu: ChatMessageFeedLinkMenu? = nil) {
         self.openUrl = openUrl
         self.openMessage = openMessage
         self.openPeer = openPeer
@@ -1552,6 +1628,8 @@ public final class ChatMessageFeedItemActions {
         self.requestUpdate = requestUpdate
         self.textSelection = textSelection
         self.searchTextHighlight = searchTextHighlight
+        self.translateToLanguage = translateToLanguage
+        self.linkMenu = linkMenu
     }
 }
 
@@ -1661,7 +1739,7 @@ public protocol SharedAccountContext: AnyObject {
     func makeSetupTwoFactorAuthController(context: AccountContext) -> ViewController
     func makeStorageManagementController(context: AccountContext) -> ViewController
     func makeAttachmentFileController(context: AccountContext, updatedPresentationData: (initial: PresentationData, signal: Signal<PresentationData, NoError>)?, audio: Bool, bannedSendMedia: (Int32, Bool)?, presentGallery: @escaping () -> Void, presentFiles: @escaping () -> Void, presentDocumentScanner: (() -> Void)?, send: @escaping ([AnyMediaReference], Bool, Int32?, NSAttributedString?) -> Void) -> AttachmentFileController
-    func makeGalleryCaptionPanelView(context: AccountContext, chatLocation: ChatLocation, isScheduledMessages: Bool, isFile: Bool, hasTimer: Bool, customEmojiAvailable: Bool, pushViewController: @escaping (ViewController) -> Void, present: @escaping (ViewController) -> Void, presentInGlobalOverlay: @escaping (ViewController) -> Void, getNavigationController: @escaping () -> NavigationController?) -> NSObject?
+    func makeGalleryCaptionPanelView(context: AccountContext, chatLocation: ChatLocation, isScheduledMessages: Bool, isFile: Bool, hasTimer: Bool, customEmojiAvailable: Bool, present: @escaping (ViewController) -> Void, presentInGlobalOverlay: @escaping (ViewController) -> Void, getNavigationController: @escaping () -> NavigationController?) -> NSObject?
     func makeHashtagSearchController(context: AccountContext, peer: EnginePeer?, query: String, stories: Bool, forceDark: Bool) -> ViewController
     func makeStorySearchController(context: AccountContext, scope: StorySearchControllerScope, listContext: SearchStoryListContext?) -> ViewController
     func makeMyStoriesController(context: AccountContext, isArchive: Bool) -> ViewController
@@ -1734,6 +1812,8 @@ public protocol SharedAccountContext: AnyObject {
     func makeInstantPageController(context: AccountContext, webPage: TelegramMediaWebpage, anchor: String?, sourceLocation: InstantPageSourceLocation) -> ViewController
     func openChatWallpaper(context: AccountContext, message: EngineMessage, present: @escaping (ViewController, Any?) -> Void)
     func makeRecentSessionsController(context: AccountContext, activeSessionsContext: ActiveSessionsContext) -> ViewController & RecentSessionsController
+    /// SIM binding's SIM Verification screen (India); `startsMainAction` starts its main action on first appearance.
+    func makeSimVerificationScreen(context: AccountContext, startsMainAction: Bool) -> ViewController
     func makeChatQrCodeScreen(context: AccountContext, peer: EnginePeer, threadId: Int64?, temporary: Bool) -> ViewController
     func makePremiumIntroController(context: AccountContext, source: PremiumIntroSource, forceDark: Bool, dismissed: (() -> Void)?) -> ViewController
     func makePremiumIntroController(sharedContext: SharedAccountContext, engine: TelegramEngineUnauthorized, inAppPurchaseManager: InAppPurchaseManager, source: PremiumIntroSource, proceed: (() -> Void)?) -> ViewController
@@ -1742,8 +1822,10 @@ public protocol SharedAccountContext: AnyObject {
     func makeStarsGiftController(context: AccountContext, birthdays: [EnginePeer.Id: TelegramBirthday]?, completion: @escaping (([EnginePeer.Id]) -> Void)) -> ViewController
     func makePremiumGiftController(context: AccountContext, source: PremiumGiftSource, completion: (([EnginePeer.Id]) -> Signal<Never, TransferStarGiftError>)?, withdraw: ((StarGiftReference, Bool, String?) -> Signal<Never, WithdrawStarGiftError>)?) -> ViewController
     func makeGiftOptionsController(context: AccountContext, peerId: EnginePeer.Id, premiumOptions: [CachedPremiumGiftOption], hasBirthday: Bool, completion: (() -> Void)?) -> ViewController
-    func makeGiftCollectiblesController(context: AccountContext, peerId: EnginePeer.Id) -> ViewController
+    /// `collectiblesOnly`: the collectibles alone, without Premium's header and the gift tabs.
+    func makeGiftCollectiblesController(context: AccountContext, peerId: EnginePeer.Id, collectiblesOnly: Bool) -> ViewController
     func makeGiftStoreController(context: AccountContext, peerId: EnginePeer.Id, gift: StarGift.Gift) -> ViewController
+    func makeGiftMarketController(context: AccountContext, linkParameters: [String: String]?) -> ViewController
     func makePremiumPrivacyControllerController(context: AccountContext, subject: PremiumPrivacySubject, peerId: EnginePeer.Id) -> ViewController
     func makePremiumBoostLevelsController(context: AccountContext, peerId: EnginePeer.Id, subject: BoostSubject, boostStatus: ChannelBoostStatus, myBoostStatus: MyBoostStatus, forceDark: Bool, openStats: (() -> Void)?) -> ViewController
     func makeStickerPackScreen(context: AccountContext, updatedPresentationData: (initial: PresentationData, signal: Signal<PresentationData, NoError>)?, mainStickerPack: StickerPackReference, stickerPacks: [StickerPackReference], loadedStickerPacks: [LoadedStickerPack], actionTitle: String?, isEditing: Bool, expandIfNeeded: Bool, parentNavigationController: NavigationController?, sendSticker: ((FileMediaReference, UIView?, CGRect?) -> Bool)?, actionPerformed: (([StickerPackScreenActionResult]) -> Void)?) -> ViewController
@@ -1785,7 +1867,7 @@ public protocol SharedAccountContext: AnyObject {
     func makeStarsGiftScreen(context: AccountContext, message: EngineMessage) -> ViewController
     func makeStarsGiveawayBoostScreen(context: AccountContext, peerId: EnginePeer.Id, boost: ChannelBoostersContext.State.Boost) -> ViewController
     func makeStarsIntroScreen(context: AccountContext) -> ViewController
-    func makeWalletScreen(context: AccountContext, opensCollectibles: Bool) -> ViewController
+    func makeWalletScreen(context: AccountContext, subject: WalletScreenSubject) -> ViewController
     func makeWalletReceiveScreen(context: AccountContext, address: String) -> ViewController
     func makeWalletReceiveScreen(context: AccountContext, address: String, isOwnWallet: Bool) -> ViewController
     func makeWalletReceiveScreen(context: AccountContext, address: String, appeared: @escaping () -> Void) -> ViewController
@@ -1807,7 +1889,7 @@ public protocol SharedAccountContext: AnyObject {
     func makeWalletTransactionPreviewScreen(context: AccountContext, walletContext: WalletContext, address: String, amount: Int64, sendAll: Bool, comment: String?, initialFee: Int64?, dismissSendScreen: @escaping () -> Void) -> ViewController
     func makeWalletTransactionPreviewScreen(context: AccountContext, updatedPresentationData: (initial: PresentationData, signal: Signal<PresentationData, NoError>), walletContext: WalletContext, address: String, amount: Int64, sendAll: Bool, comment: String?, initialFee: Int64?, dismissSendScreen: @escaping () -> Void) -> ViewController
     func makeWalletTransactionPreviewScreen(context: AccountContext, walletContext: WalletContext, address: String, recipientPeer: EnginePeer?, collectible: WalletContext.Collectible, comment: String?, dismissSendScreen: @escaping () -> Void) -> ViewController
-    func makeWalletCollectibleScreen(context: AccountContext, walletContext: WalletContext, collectible: WalletContext.Collectible, stickerHost: WalletCollectibleStickerHost?, collectibleSent: @escaping (String) -> Void, giftUpdated: @escaping (StarGift.UniqueGift) -> Void) -> ViewController
+    func makeWalletCollectibleScreen(context: AccountContext, walletContext: WalletContext, collectible: WalletContext.Collectible, stickerHost: WalletCollectibleStickerHost?, collectibleSent: @escaping (String) -> Void, giftUpdated: @escaping (StarGift.UniqueGift) -> Void, openTransfer: Bool) -> ViewController
     func authorizeWalletAccess(context: AccountContext, completion: @escaping (Bool) -> Void)
     func makeGiftViewScreen(context: AccountContext, message: EngineMessage, shareStory: ((StarGift.UniqueGift) -> Void)?) -> ViewController
     func makeGiftViewScreen(context: AccountContext, gift: StarGift.UniqueGift, shareStory: ((StarGift.UniqueGift) -> Void)?, openChatTheme: (() -> Void)?, dismissed: (() -> Void)?) -> ViewController
@@ -2357,6 +2439,25 @@ public struct StarsSubscriptionConfiguration {
     }
 }
 
+/// The Gift Market's app config.
+public struct GiftMarketConfiguration: Equatable {
+    /// `stargifts_merged_resale_collections_limit`: how many collections `getResaleStarGiftsMerged` takes at once.
+    public let collectionsLimit: Int
+
+    public static let defaultValue = GiftMarketConfiguration(collectionsLimit: 5)
+
+    public init(collectionsLimit: Int) {
+        self.collectionsLimit = collectionsLimit
+    }
+
+    public static func with(appConfiguration: AppConfiguration) -> GiftMarketConfiguration {
+        if let data = appConfiguration.data, let value = data["stargifts_merged_resale_collections_limit"] as? Double, value >= 1.0 {
+            return GiftMarketConfiguration(collectionsLimit: Int(value))
+        }
+        return .defaultValue
+    }
+}
+
 public struct TranslationConfiguration {
     static var defaultValue: TranslationConfiguration {
         return TranslationConfiguration(manual: .disabled, auto: .disabled)
@@ -2486,8 +2587,17 @@ public extension SharedAccountContext {
     }
 }
 
+/// What the wallet screen shows once it opens.
+public enum WalletScreenSubject: Equatable {
+    case main
+    /// The Collectibles tab, once the wallet has any.
+    case collectibles
+    /// The staking sheet, once the wallet's staking position is known.
+    case staking
+}
+
 public extension SharedAccountContext {
     func makeWalletScreen(context: AccountContext) -> ViewController {
-        return self.makeWalletScreen(context: context, opensCollectibles: false)
+        return self.makeWalletScreen(context: context, subject: .main)
     }
 }

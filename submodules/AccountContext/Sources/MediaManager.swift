@@ -316,6 +316,12 @@ public enum GalleryHiddenMediaId: Hashable {
     }
 }
 
+/// A video in the system's Picture in Picture (`MediaManager.currentPictureInPictureNode`) that the app can close (the
+/// SIM-binding block closes it as it covers the app).
+public protocol PictureInPictureClosable: AnyObject {
+    func closePictureInPicture()
+}
+
 public protocol GalleryHiddenMediaTarget: AnyObject {
     func getTransitionInfo(messageId: EngineMessage.Id, media: EngineMedia) -> ((UIView) -> Void, ASDisplayNode, () -> (UIView?, UIView?))?
 }

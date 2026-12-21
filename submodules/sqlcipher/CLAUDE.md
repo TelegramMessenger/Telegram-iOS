@@ -1,7 +1,7 @@
 # Upgrading the vendored SQLCipher
 
 `submodules/sqlcipher` is the SQLCipher **amalgamation** (one `Sources/sqlite3.c` plus the three public headers), not
-the source tree; currently SQLCipher 4.19.0 / SQLite 3.53.4. Keep SQLite at 3.51.3 or later: it carries the WAL-reset
+the source tree; currently SQLCipher 4.21.0 / SQLite 3.54.1. Keep SQLite at 3.51.3 or later: it carries the WAL-reset
 corruption fix, which matters because the app and the notification extension write and checkpoint the same WAL
 database.
 

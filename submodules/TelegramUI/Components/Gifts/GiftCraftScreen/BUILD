@@ -47,6 +47,8 @@ swift_library(
         "//submodules/TelegramUI/Components/Gifts/GiftStoreScreen",
         "//submodules/ConfettiEffect",
         "//submodules/TelegramNotices",
+        "//submodules/UndoUI",
+        "//submodules/ActivityIndicator",
         "//submodules/TelegramUI/Components/Gifts/GiftLoadingShimmerView",
     ],
     visibility = [

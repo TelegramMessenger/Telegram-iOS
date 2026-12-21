@@ -1421,10 +1421,10 @@ final class BrowserInstantPageContent: UIView, BrowserContent, UIScrollViewDeleg
                 } else {
                     updatedAttributes.append(attribute)
                 }
-            case let .Video(duration, size, flags, preloadSize, coverTime, videoCodec):
+            case let .Video(duration, size, flags, preloadSize, coverTime, videoCodec, displayMetadata):
                 hasSizeAttribute = true
                 if size != dimensions {
-                    updatedAttributes.append(.Video(duration: duration, size: dimensions, flags: flags, preloadSize: preloadSize, coverTime: coverTime, videoCodec: videoCodec))
+                    updatedAttributes.append(.Video(duration: duration, size: dimensions, flags: flags, preloadSize: preloadSize, coverTime: coverTime, videoCodec: videoCodec, displayMetadata: displayMetadata))
                     didUpdate = true
                 } else {
                     updatedAttributes.append(attribute)
@@ -1697,7 +1697,7 @@ final class BrowserInstantPageContent: UIView, BrowserContent, UIScrollViewDeleg
             if let self, let (webPage, _) = self.webPage, let image = media.media._asMedia() as? TelegramMediaImage {
                 self.present(self.context.sharedContext.makeShareScreen(context: self.context, params: ShareControllerParams(subject: .image(image.representations.map({ ImageRepresentationWithReference(representation: $0, reference: MediaResourceReference.media(media: .webPage(webPage: WebpageReference(webPage), media: image), resource: $0.resource)) })))), nil)
             }
-        })], catchTapsOutside: true)
+        })], catchTapsOutside: true, isDark: self.presentationData.theme.overallDarkAppearance)
         self.present(controller, ContextMenuControllerPresentationArguments(sourceNodeAndRect: { [weak self] in
             if let self {
                 for (_, itemNode) in self.visibleItemsWithNodes {

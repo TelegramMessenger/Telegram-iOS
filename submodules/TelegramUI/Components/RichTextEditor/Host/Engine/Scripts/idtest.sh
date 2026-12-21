@@ -34,7 +34,7 @@ cd "$(dirname "$0")/.." || exit 2
 # By UDID, never by name: a bare name like "iPhone 17 Pro" collides with several simulators and
 # xcodebuild answers by enumerating every device with a deployment-target error, which reads as an
 # SDK problem rather than a bad destination.
-DEVICE="${DEVICE:-03A7DA9C-1832-49B8-9858-2F54F2FB5A04}"   # iPhone 18 Pro K1 (the K-sims were
+DEVICE="${DEVICE:?Set a simulator UDID}"   # iPhone 18 Pro (the simulators were
 # re-created by the Xcode 27 update, 2026-09-15, which removed every simulator: new UDIDs.)
 STALL="${STALL:-240}"                                       # seconds of SILENT + IDLE before suspecting a hang
 FILTER=""
@@ -67,7 +67,7 @@ LOG="${LOG:-/tmp/idtest-$$.log}"
 # brand-new simulator on the SAME runtime passed the identical test in 0.3s. `xcrun simctl erase`
 # on the device below is the remedy; the daemon sweep here is only cheap insurance.
 #
-# And do NOT "verify the fix" on a different K-sim without checking its runtime -- K2 is iOS 27.0
+# And do NOT "verify the fix" on a different simulator without checking its runtime -- Simulator B is iOS 27.0
 # while the engine is iOS 26.5-only, so a green run there confounds device state with OS version
 # and proves nothing. Compare against a fresh simulator on the SAME runtime.
 STALE_MINUTES="${STALE_MINUTES:-30}"

@@ -167,7 +167,7 @@ final class EngineQuoteCollapseTests: XCTestCase {
     /// caret there is ON the quote: unfolding must leave it at the quote, not treat it as a caret
     /// that merely sat after the block and shift it by the whole revealed body.
     ///
-    /// This is `+Details.swift`'s recorded K3 defect one container kind over, and it was found here
+    /// This is `+Details.swift`'s recorded Simulator C defect one container kind over, and it was found here
     /// by a NEUTER that refused to go red: with `inside` written to exclude `after` the two arms
     /// were mutually exclusive, the order could not matter, and this caret was flung to the end of
     /// the body the unfold had just revealed.

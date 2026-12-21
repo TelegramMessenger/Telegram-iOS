@@ -172,7 +172,8 @@ func addedFeedRevalidation(hasEntries: Bool, isLoadingInitial: Bool, hasNewer: B
     return hasNewer ? .none : .loadNewer
 }
 
-private func mergingForYouBatch(into list: [EngineForYouItem], batch: [EngineForYouItem], atTop: Bool) -> [EngineForYouItem] {
+/// The batch's new items (`added`) and the feed's (`kept`); a refresh puts the first above the second, a load-more below.
+private func mergingForYouBatch(into list: [EngineForYouItem], batch: [EngineForYouItem], atTop: Bool) -> (kept: [EngineForYouItem], added: [EngineForYouItem]) {
     var kept = list
     var knownIds = Set<MessageId>()
     var albumIndex: [FeedAlbumKey: Int] = [:]
@@ -222,16 +223,162 @@ private func mergingForYouBatch(into list: [EngineForYouItem], batch: [EngineFor
         added.remove(at: marker)
         added.insert(.interests, at: lastPost)
     }
-    return atTop ? (added + kept) : (kept + added)
+    return (kept, added)
 }
 
 /// Appends a `loadMore()` batch: known posts are skipped, and a block in the batch replaces the old one.
 func appendingForYouBatch(_ list: [EngineForYouItem], _ batch: [EngineForYouItem]) -> [EngineForYouItem] {
-    return mergingForYouBatch(into: list, batch: batch, atTop: false)
+    let merged = mergingForYouBatch(into: list, batch: batch, atTop: false)
+    return merged.kept + merged.added
 }
 
 /// Puts new posts on top and uses the fresh response attribution for repeated posts.
 func prependingForYouBatch(_ list: [EngineForYouItem], _ batch: [EngineForYouItem]) -> [EngineForYouItem] {
+    return mergingForYouRefresh(list, batch).items
+}
+
+/// A pull to refresh replaces the feed with what it brought when that is at least this many new posts, a load-more's
+/// batch (`forYouBatchLimit`): the old posts it did not bring are dropped from the list and from the stored feed. Fewer go
+/// on top of the old posts, as every other refresh's do. Not tuned: refreshes seen on 2026-12-11 brought 31 items twice
+/// (pulls a minute apart; 11 of the second's posts were new, the rest were already in the feed) and 101 once. A debug build launched with `TG_FOR_YOU_REPLACE_MIN_POSTS=<n>` replaces from n new
+/// posts, so the replacement can be checked on screen without a refresh that brings 40.
+let forYouReplacingRefreshMinimumPosts: Int = {
+    #if DEBUG
+    if let value = ProcessInfo.processInfo.environment["TG_FOR_YOU_REPLACE_MIN_POSTS"].flatMap({ Int($0) }), value > 0 {
+        return value
+    }
+    #endif
+    return 40
+}()
+
+/// What a refresh's batch makes of the feed (`ForYouFeedContext.refresh()`).
+struct ForYouRefreshMerge: Equatable {
+    /// The batch's new posts on top of the feed (`prependingForYouBatch`).
+    var items: [EngineForYouItem]
+    /// The batch's messages, which a pull's result keeps (`forYouItemsReplacedByRefresh`), when it brought at least
+    /// `forYouReplacingRefreshMinimumPosts` new posts; nil otherwise.
+    var keptIds: Set<MessageId>?
+
+    /// The feed a pull's result leaves of `items` (`ForYouFeedContext.replaceWithLastRefresh(shownMessageIds:)`), nil without `keptIds`.
+    var replacement: [EngineForYouItem]? {
+        return self.keptIds.map { forYouItemsReplacedByRefresh(self.items, keptIds: $0) }
+    }
+}
+
+/// The feed a pull's result replaces `items` with: only the posts with a message in `keptIds` (the refresh batch's,
+/// new or already in the feed; a refresh puts the latter in their old places) and the interests block (a refresh never
+/// drops it), in the order `items` has them. Nothing moves, so what shows them stays as it is; the rows between them go.
+/// Taken from the feed as it is when replaced: an album a load-more completed meanwhile stays whole, and a load-more's
+/// posts below the old ones go with them.
+func forYouItemsReplacedByRefresh(_ items: [EngineForYouItem], keptIds: Set<MessageId>) -> [EngineForYouItem] {
+    return items.filter { item in
+        switch item {
+        case .interests:
+            return true
+        case let .post(entry):
+            return !keptIds.isDisjoint(with: entry.messageIds)
+        }
+    }
+}
+
+/// Whether replacing `items` (`forYouItemsReplacedByRefresh`) drops only posts below the screen: every post it drops
+/// comes after the last post with a message in `shownMessageIds`, the posts drawn on screen. Then nothing on screen or
+/// above it goes, so nothing there moves, whichever row the list keeps in place. A post it drops above the screen, even
+/// one under the header, could be the row the list's pass anchors to, and the rows on screen would then jump by its
+/// height. With no post on screen it cannot tell where the screen is, and it does not replace.
+func forYouReplacementOnlyDropsBelowScreen(_ items: [EngineForYouItem], keptIds: Set<MessageId>, shownMessageIds: Set<MessageId>) -> Bool {
+    let lastShown = items.lastIndex(where: { item in
+        if case let .post(entry) = item {
+            return !shownMessageIds.isDisjoint(with: entry.messageIds)
+        }
+        return false
+    })
+    guard let lastShown else {
+        return false
+    }
+    for case let .post(entry) in items[...lastShown] where keptIds.isDisjoint(with: entry.messageIds) {
+        return false
+    }
+    return true
+}
+
+/// What a dislike does to the feed (`ForYouFeedContext.dropUnseenTail`; the server team, 2026-12-16), by the posts of the
+/// rows the list draws (`shownMessageIds`) and whether it draws the interests block (`interestsShown`): the posts the next
+/// load-more brings must follow the dislike.
+enum ForYouTailCut {
+    /// No post is drawn: there is no telling where the screen is, and nothing changes.
+    case screenUnknown
+    /// The last item drawn is the feed's last: there is no tail, but a load-more in flight was asked before the dislike,
+    /// and goes (the review of 2026-12-16).
+    case nothingBelow
+    /// The items up to the last one drawn. What follows goes, an interests block among it: it was not seen either. One
+    /// the list draws stays (the review of 2026-12-16: it went from the screen at the feed's end).
+    case keep([EngineForYouItem])
+}
+
+func forYouTailCut(_ items: [EngineForYouItem], shownMessageIds: Set<MessageId>, interestsShown: Bool) -> ForYouTailCut {
+    let lastShownPost = items.lastIndex(where: { item in
+        if case let .post(entry) = item {
+            return !shownMessageIds.isDisjoint(with: entry.messageIds)
+        }
+        return false
+    })
+    guard var lastShown = lastShownPost else {
+        return .screenUnknown
+    }
+    if interestsShown, let interests = items.lastIndex(where: { item in
+        if case .interests = item {
+            return true
+        }
+        return false
+    }) {
+        lastShown = max(lastShown, interests)
+    }
+    guard lastShown + 1 < items.count else {
+        return .nothingBelow
+    }
+    return .keep(Array(items[...lastShown]))
+}
+
+/// What the feed does on a dislike's answer (`ForYouFeedContext.dropUnseenTail`). A load-more in flight was sent before
+/// the dislike (the screen sends none while a dislike is out: `NewsPostVoteQueue.holdsLoadMore`), so it is cancelled; with
+/// no other dislike to come (`restartsLoadMore`) it goes again in the same step, so the list's loading row never leaves
+/// (the review of 2026-12-16).
+struct ForYouDislikeOutcome {
+    /// The feed after the cut; nil: the items stay.
+    var items: [EngineForYouItem]?
+    var cancelsLoadMore: Bool
+    var restartsLoadMore: Bool
+
+    /// The feed's state changes: the screen asks its bottom edge again once it lands.
+    var changes: Bool {
+        return self.items != nil || self.cancelsLoadMore
+    }
+}
+
+func forYouDislikeOutcome(_ items: [EngineForYouItem], shownMessageIds: Set<MessageId>, interestsShown: Bool, isLoadingMore: Bool, restartsLoadMore: Bool) -> ForYouDislikeOutcome {
+    switch forYouTailCut(items, shownMessageIds: shownMessageIds, interestsShown: interestsShown) {
+    case .screenUnknown:
+        return ForYouDislikeOutcome(items: nil, cancelsLoadMore: false, restartsLoadMore: false)
+    case .nothingBelow:
+        return ForYouDislikeOutcome(items: nil, cancelsLoadMore: isLoadingMore, restartsLoadMore: isLoadingMore && restartsLoadMore)
+    case let .keep(kept):
+        return ForYouDislikeOutcome(items: kept, cancelsLoadMore: isLoadingMore, restartsLoadMore: isLoadingMore && restartsLoadMore)
+    }
+}
+
+/// The feed a replacing refresh's batch makes (`ForYouFeedContext.refreshReplacing(completion:)`, For you's New posts
+/// pill and an open long after the last): the batch alone, as a first load would list it. nil when it has no post: the
+/// feed stays as it was rather than empty.
+func forYouReplacementItems(batch: [EngineForYouItem]) -> [EngineForYouItem]? {
+    let items = appendingForYouBatch([], batch)
+    guard forYouPostCount(items) > 0 else {
+        return nil
+    }
+    return items
+}
+
+func mergingForYouRefresh(_ list: [EngineForYouItem], _ batch: [EngineForYouItem]) -> ForYouRefreshMerge {
     var incoming: [MessageId: EngineFeedRecommendation] = [:]
     for case let .post(entry) in batch {
         for recommendation in entry.recommendations ?? [] {
@@ -239,13 +386,24 @@ func prependingForYouBatch(_ list: [EngineForYouItem], _ batch: [EngineForYouIte
         }
     }
     let merged = mergingForYouBatch(into: list, batch: batch, atTop: true)
-    guard !incoming.isEmpty else { return merged }
-    return merged.map { item in
-        guard case let .post(entry) = item, entry.messageIds.contains(where: { incoming[$0] != nil }) else { return item }
-        let previous = Dictionary(uniqueKeysWithValues: (entry.recommendations ?? []).map { ($0.messageId, $0) })
-        let recommendations = entry.messageIds.compactMap { incoming[$0] ?? previous[$0] }
-        return .post(EngineFeedEntry(position: entry.position, messageIds: entry.messageIds, groupingKey: entry.groupingKey, recommendations: recommendations))
+    var items = merged.added + merged.kept
+    if !incoming.isEmpty {
+        items = items.map { item in
+            guard case let .post(entry) = item, entry.messageIds.contains(where: { incoming[$0] != nil }) else { return item }
+            let previous = Dictionary(uniqueKeysWithValues: (entry.recommendations ?? []).map { ($0.messageId, $0) })
+            let recommendations = entry.messageIds.compactMap { incoming[$0] ?? previous[$0] }
+            return .post(EngineFeedEntry(position: entry.position, messageIds: entry.messageIds, groupingKey: entry.groupingKey, recommendations: recommendations))
+        }
     }
+    var keptIds: Set<MessageId>?
+    if forYouPostCount(merged.added) >= forYouReplacingRefreshMinimumPosts {
+        var ids = Set<MessageId>()
+        for case let .post(entry) in batch {
+            ids.formUnion(entry.messageIds)
+        }
+        keptIds = ids
+    }
+    return ForYouRefreshMerge(items: items, keptIds: keptIds)
 }
 
 func forYouPostCount(_ items: [EngineForYouItem]) -> Int {
@@ -267,7 +425,25 @@ func forYouBatchLimit(for items: [EngineForYouItem]) -> Int32 {
 /// as a first load, whatever the feed holds. Load-more keeps `forYouBatchLimit`.
 let forYouRefreshBatchLimit: Int32 = 100
 
-/// What is persisted: the top `maxItems` items, so a relaunch shows the same posts.
-func forYouSnapshotItems(_ list: [EngineForYouItem], maxItems: Int) -> [EngineForYouItem] {
-    return Array(list.prefix(maxItems))
+/// What is persisted: the top `maxItems` items, so a relaunch shows the same posts, without the posts disliked here
+/// (`droppingMessageIds`, any of a post's messages) and those of the channels hidden here (`droppingPeerIds`): the list
+/// keeps the first for their "Post hidden" panels and hides the others for the screen's lifetime, neither of which a
+/// relaunch brings back.
+func forYouSnapshotItems(_ list: [EngineForYouItem], droppingMessageIds: Set<MessageId>, droppingPeerIds: Set<PeerId>, maxItems: Int) -> [EngineForYouItem] {
+    var result: [EngineForYouItem] = []
+    for item in list {
+        if result.count == maxItems {
+            break
+        }
+        if case let .post(entry) = item {
+            if droppingPeerIds.contains(entry.peerId) {
+                continue
+            }
+            if !droppingMessageIds.isEmpty, entry.messageIds.contains(where: droppingMessageIds.contains) {
+                continue
+            }
+        }
+        result.append(item)
+    }
+    return result
 }

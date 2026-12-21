@@ -56,7 +56,7 @@ def _vm_build_domain() -> str:
 EPHEMERAL_VM_PREFIX = 'telegrambuild-{}-'.format(_vm_build_domain())
 
 
-# gitlab-runner usually runs as a launchd service, and launchd starts jobs with a minimal PATH
+# A CI runner usually runs as a launchd service, and launchd starts jobs with a minimal PATH
 # (/usr/bin:/bin:/usr/sbin:/sbin) that has no Homebrew, so a bare "tart" is not found there.
 # TART_PATH names the binary explicitly; otherwise PATH, then the usual Homebrew locations.
 TART_FALLBACK_PATHS = [

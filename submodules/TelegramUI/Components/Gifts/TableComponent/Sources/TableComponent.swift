@@ -392,6 +392,8 @@ public final class TableComponent: CombinedComponent {
                     let titleFrame = CGRect(origin: CGPoint(x: horizontalPadding, y: originY + verticalPadding), size: titleChild.size)
                     context.add(titleChild
                         .position(titleFrame.center)
+                        .appear(.default(alpha: true))
+                        .disappear(.default(alpha: true))
                     )
                     valueFrame = CGRect(origin: CGPoint(x: leftColumnWidth + valueInsets.left, y: originY + verticalPadding), size: valueChild.size)
                 } else {

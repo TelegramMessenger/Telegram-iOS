@@ -15,7 +15,7 @@ import ChatInputTextNode
 /// The same after a markdown paste: Tab right after pasting a list, then undo, reverts the paste's rich
 /// step (the composer shows the raw `- one` text) while the indent disappears with it.
 ///
-/// **How it was seen.** K1, 2026-09-23, sixth roam: the Tab key command (`handleListTab:` /
+/// **How it was seen.** Simulator A, 2026-09-23, sixth roam: the Tab key command (`handleListTab:` /
 /// `handleListShiftTab:`, the actions of the editor view's own `keyCommands`) sent through lldb, undo via
 /// the text view's `undoManager`. Seen 3× (Tab after typing, Tab after a paste, Shift-Tab after typing).
 /// `canUndo` stays exactly as it was before the key.

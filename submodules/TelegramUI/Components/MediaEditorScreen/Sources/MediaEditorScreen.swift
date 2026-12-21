@@ -4162,7 +4162,21 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
             }
             return true
         }
-        
+
+        @objc func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            if gestureRecognizer === self.panGestureRecognizer {
+                // The pan is on the whole view, so it also sees the bottom bar and the embedded tools screen, which
+                // owns all of its touches as it did in its own window: the sliders panel and the image area (hold to
+                // see the original).
+                var excludedViews: [UIView] = [self.bottomControlsContainerView]
+                if let embeddedToolsScreen = self.embeddedToolsScreen, embeddedToolsScreen.isViewLoaded {
+                    excludedViews.append(embeddedToolsScreen.view)
+                }
+                return mediaEditorCanvasGestureShouldReceiveTouch(on: touch.view, excludedViews: excludedViews)
+            }
+            return true
+        }
+
         override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
             if self.entitiesView.isEditingText {
                 return false

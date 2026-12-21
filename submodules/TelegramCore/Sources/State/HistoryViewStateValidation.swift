@@ -111,6 +111,21 @@ private enum HistoryState {
     }
 }
 
+/// Whether a view's stored posts below its channel's `invalidatedPts` are revalidated, by its tag: the main history (no
+/// tag) and every single tag with a search filter (`messageFilterForTagMask`), so every shared-media tab; not live
+/// locations (no filter: their own refetch re-asks them while shown), a union of tags or a custom tag. The model's
+/// `Space.validated` (`SyncCore/Model/HistoryWorld.lean`, phase C4j). The cost, a search per tab and run on a chat's first
+/// open after a gap: `TagTabRevalidationCostTests`.
+func historyViewRevalidates(_ tag: HistoryViewInputTag?) -> Bool {
+    guard let tag else {
+        return true
+    }
+    guard case let .tag(value) = tag else {
+        return false
+    }
+    return messageFilterForTagMask(value) != nil
+}
+
 private func slicedForValidationMessages(_ messages: [MessageId]) -> [[MessageId]] {
     let block = 64
     
@@ -198,7 +213,7 @@ final class HistoryViewStateValidationContexts {
             return
         }
         
-        guard view.tag == nil || view.tag == .tag(MessageTags.music) || view.tag == .tag(MessageTags.pinned) else {
+        guard historyViewRevalidates(view.tag) else {
             if self.contexts[id] != nil {
                 self.contexts.removeValue(forKey: id)
             }
@@ -589,7 +604,16 @@ private enum ValidatedMessages {
     case messages(Peer, [Api.Message], [Api.Chat], [Api.User], Int32?)
 }
 
+/// Asked again while another process moves the channel's feed with the answer on its way (`ForeignFeedMark`).
 private func validateChannelMessagesBatch(postbox: Postbox, network: Network, accountPeerId: PeerId, tag: MessageTags?, messageIds: [MessageId], historyState: HistoryState) -> Signal<Void, NoError> {
+    return askingAgainWhenAnotherProcessMovesTheFeed(describe: {
+        return "HistoryValidation: \(messageIds)"
+    }, { moved in
+        return validateChannelMessagesBatchAttempt(postbox: postbox, network: network, accountPeerId: accountPeerId, tag: tag, messageIds: messageIds, historyState: historyState, movedByAnotherProcess: moved)
+    })
+}
+
+private func validateChannelMessagesBatchAttempt(postbox: Postbox, network: Network, accountPeerId: PeerId, tag: MessageTags?, messageIds: [MessageId], historyState: HistoryState, movedByAnotherProcess: @escaping () -> Void) -> Signal<Void, NoError> {
     return postbox.transaction { transaction -> Signal<Void, NoError> in
         var previousMessages: [Message] = []
         var previous: [MessageId: Message] = [:]
@@ -657,12 +681,21 @@ private func validateChannelMessagesBatch(postbox: Postbox, network: Network, ac
                 signal = .complete()
         }
         
-        return validateBatch(postbox: postbox, network: network, transaction: transaction, accountPeerId: accountPeerId, tag: tag, historyState: historyState, signal: signal, previous: previous, messageNamespace: Namespaces.Message.Cloud)
+        return validateBatch(postbox: postbox, network: network, transaction: transaction, accountPeerId: accountPeerId, tag: tag, historyState: historyState, signal: signal, previous: previous, messageNamespace: Namespaces.Message.Cloud, movedByAnotherProcess: movedByAnotherProcess)
     }
     |> switchToLatest
 }
 
+/// As `validateChannelMessagesBatch`, over a thread.
 private func validateReplyThreadMessagesBatch(postbox: Postbox, network: Network, accountPeerId: PeerId, peerId: PeerId, threadMessageId: Int32, tag: MessageTags?, messageIds: [MessageId]) -> Signal<Void, NoError> {
+    return askingAgainWhenAnotherProcessMovesTheFeed(describe: {
+        return "HistoryValidation: thread \(threadMessageId) \(messageIds)"
+    }, { moved in
+        return validateReplyThreadMessagesBatchAttempt(postbox: postbox, network: network, accountPeerId: accountPeerId, peerId: peerId, threadMessageId: threadMessageId, tag: tag, messageIds: messageIds, movedByAnotherProcess: moved)
+    })
+}
+
+private func validateReplyThreadMessagesBatchAttempt(postbox: Postbox, network: Network, accountPeerId: PeerId, peerId: PeerId, threadMessageId: Int32, tag: MessageTags?, messageIds: [MessageId], movedByAnotherProcess: @escaping () -> Void) -> Signal<Void, NoError> {
     return postbox.transaction { transaction -> Signal<Void, NoError> in
         var previousMessages: [Message] = []
         var previous: [MessageId: Message] = [:]
@@ -728,7 +761,7 @@ private func validateReplyThreadMessagesBatch(postbox: Postbox, network: Network
             return .complete()
         }
 
-        return validateReplyThreadBatch(postbox: postbox, network: network, transaction: transaction, accountPeerId: accountPeerId, peerId: peerId, threadId: Int64(threadMessageId), signal: signal, previous: previous, messageNamespace: Namespaces.Message.Cloud)
+        return validateReplyThreadBatch(postbox: postbox, network: network, transaction: transaction, accountPeerId: accountPeerId, peerId: peerId, threadId: Int64(threadMessageId), signal: signal, previous: previous, messageNamespace: Namespaces.Message.Cloud, movedByAnotherProcess: movedByAnotherProcess)
     }
     |> switchToLatest
 }
@@ -842,7 +875,16 @@ private func validateQuickReplyMessagesBatch(postbox: Postbox, network: Network,
 /// `invalidatedPts`, so the next view validates them again). A post the answer leaves out is deleted only when
 /// `channels.getMessages` confirms it gone: a failed or impossible confirmation deletes nothing (M5's decision 0, H-v;
 /// it deleted every candidate before).
-private func validateBatch(postbox: Postbox, network: Network, transaction: Transaction, accountPeerId: PeerId, tag: MessageTags?, historyState: HistoryState, signal: Signal<ValidatedMessages, MTRpcError>, previous: [MessageId: Message], messageNamespace: MessageId.Namespace) -> Signal<Void, NoError> {
+private func validateBatch(postbox: Postbox, network: Network, transaction: Transaction, accountPeerId: PeerId, tag: MessageTags?, historyState: HistoryState, signal: Signal<ValidatedMessages, MTRpcError>, previous: [MessageId: Message], messageNamespace: MessageId.Namespace, movedByAnotherProcess: @escaping () -> Void = {}) -> Signal<Void, NoError> {
+    // Only a channel's posts have a feed of their own to be moved (`ForeignFeedMark`).
+    let feedPeerId: PeerId?
+    switch historyState {
+        case let .channel(peerId, _):
+            feedPeerId = peerId
+        default:
+            feedPeerId = nil
+    }
+    let feedMark = feedPeerId.map { ForeignFeedMark(transaction: transaction, peerId: $0) }
     return deferred { () -> Signal<(ValidatedMessages?, Double), NoError> in
         let sentAt = FetchedAnswerAge.now()
         return signal
@@ -943,6 +985,10 @@ private func validateBatch(postbox: Postbox, network: Network, transaction: Tran
                     return postbox.transaction { transaction -> Void in
                         if FetchedAnswerAge.isTooOldToStore(answeredAt: sentAt) {
                             Logger.shared.log("HistoryValidation", "the answer is \(Int(FetchedAnswerAge.now() - sentAt)) s old, older than the record of recent deletions keeps one; writing none of it")
+                            return
+                        }
+                        if let feedMark, feedMark.moved(transaction: transaction, peerId: feedPeerId) {
+                            movedByAnotherProcess()
                             return
                         }
                         let answerNotDeleted = fetchedMessagesWithoutRecentDeletions(transaction: transaction, messages: storeMessages, logTag: "HistoryValidation", logPrefix: "validation", keepingStored: true)
@@ -1088,7 +1134,8 @@ private func validateBatch(postbox: Postbox, network: Network, transaction: Tran
 
 /// A thread's validation batch, under `validateBatch`'s rules (D2, `FetchedAnswerAge`, deleting only what
 /// `channels.getMessages` confirms gone: H-v).
-private func validateReplyThreadBatch(postbox: Postbox, network: Network, transaction: Transaction, accountPeerId: PeerId, peerId: PeerId, threadId: Int64, signal: Signal<ValidatedMessages, MTRpcError>, previous: [MessageId: Message], messageNamespace: MessageId.Namespace) -> Signal<Void, NoError> {
+private func validateReplyThreadBatch(postbox: Postbox, network: Network, transaction: Transaction, accountPeerId: PeerId, peerId: PeerId, threadId: Int64, signal: Signal<ValidatedMessages, MTRpcError>, previous: [MessageId: Message], messageNamespace: MessageId.Namespace, movedByAnotherProcess: @escaping () -> Void) -> Signal<Void, NoError> {
+    let feedMark = ForeignFeedMark(transaction: transaction, peerId: peerId)
     return deferred { () -> Signal<(ValidatedMessages?, Double), NoError> in
         let sentAt = FetchedAnswerAge.now()
         return signal
@@ -1178,6 +1225,10 @@ private func validateReplyThreadBatch(postbox: Postbox, network: Network, transa
                 return postbox.transaction { transaction -> Void in
                     if FetchedAnswerAge.isTooOldToStore(answeredAt: sentAt) {
                         Logger.shared.log("HistoryValidation", "the thread answer is \(Int(FetchedAnswerAge.now() - sentAt)) s old, older than the record of recent deletions keeps one; writing none of it")
+                        return
+                    }
+                    if feedMark.moved(transaction: transaction, peerId: peerId) {
+                        movedByAnotherProcess()
                         return
                     }
                     let answerNotDeleted = fetchedMessagesWithoutRecentDeletions(transaction: transaction, messages: storeMessages, logTag: "HistoryValidation", logPrefix: "thread validation", keepingStored: true)
@@ -1285,7 +1336,7 @@ private func syncCoreHistoryValidationBatches(view: MessageHistoryView, location
     if view.isAnchorOnlyWhileLoading {
         return []
     }
-    guard view.tag == nil || view.tag == .tag(MessageTags.music) || view.tag == .tag(MessageTags.pinned) else {
+    guard historyViewRevalidates(view.tag) else {
         return []
     }
     var historyState: HistoryState?
@@ -1357,7 +1408,7 @@ func syncCoreHistoryValidationEntry(_ validation: SyncCoreHistoryValidation, spa
 
 /// A revalidation's page as the machine's later steps take it: the batch, its stored posts when the request went out,
 /// the answer's posts (nil when the server answered `notModified`: the stored ones are current), the channel's pts the
-/// answer carried, when it went out, the gap epoch and Postbox's hole-addition sequence then (V-7), and what the
+/// answer carried, when it went out, the gap epoch, Postbox's hole-addition sequence and the feed's mark then (V-7), and what the
 /// confirmation found. Touched on the manager's queue only.
 final class SyncCoreHistoryValidationBox {
     let validation: SyncCoreHistoryValidation
@@ -1369,6 +1420,7 @@ final class SyncCoreHistoryValidationBox {
     let sentAt: Double
     let gapEpoch: Int
     let holeSequence: Int64
+    let feedMark: ForeignFeedMark
     /// What the confirmation found: the posts the server still has (tagged, on a tagged view) with their server copies,
     /// the posts it returned without the view's tag, and the posts it did not return at all; `gone` is the last two,
     /// which leave the view.
@@ -1378,7 +1430,7 @@ final class SyncCoreHistoryValidationBox {
     var absent = Set<MessageId>()
     var gone: [MessageId] = []
 
-    init(validation: SyncCoreHistoryValidation, peer: Peer, previous: [MessageId: Message], storeMessages: [StoreMessage]?, answerIds: Set<MessageId>, channelPts: Int32?, sentAt: Double, gapEpoch: Int, holeSequence: Int64) {
+    init(validation: SyncCoreHistoryValidation, peer: Peer, previous: [MessageId: Message], storeMessages: [StoreMessage]?, answerIds: Set<MessageId>, channelPts: Int32?, sentAt: Double, gapEpoch: Int, holeSequence: Int64, feedMark: ForeignFeedMark) {
         self.validation = validation
         self.peer = peer
         self.previous = previous
@@ -1388,6 +1440,7 @@ final class SyncCoreHistoryValidationBox {
         self.sentAt = sentAt
         self.gapEpoch = gapEpoch
         self.holeSequence = holeSequence
+        self.feedMark = feedMark
     }
 }
 
@@ -1492,12 +1545,52 @@ private func syncCoreHistoryValidationStamp(transaction: Transaction, id: Messag
     })
 }
 
+/// A revalidation's write, the core path's commit after its race and age checks (`syncCoreHistoryValidationCommit`; test 6
+/// draws it, C4b.2c): the answer's posts written as the old path writes them (a missing one `.Random`), the posts the
+/// confirmation found still there written from its copies and stamped current (V-4), and on `notModified` every stored
+/// post of the batch; a post the server no longer has deleted, and one it returned without a tagged view's tag untagged
+/// (V-1). It closes no hole.
+func syncCoreHistoryValidationWrite(transaction: Transaction, postbox: Postbox, box: SyncCoreHistoryValidationBox) {
+    let pts = (transaction.getPeerChatState(box.validation.peerId) as? ChannelState)?.pts
+    var stamped: [MessageId]
+    if let storeMessages = box.storeMessages {
+        let _ = syncCoreHistoryValidationStoreAnswer(transaction: transaction, storeMessages: storeMessages, channelPts: box.channelPts, previous: box.previous, sentAt: box.sentAt)
+        // The found posts the page left out, from the confirmation's copies (I-2: a post edited in the gap is
+        // written as the server has it before it is stamped).
+        let foundOutside = box.foundMessages.filter { message in
+            if case let .Id(id) = message.id {
+                return !box.answerIds.contains(id)
+            }
+            return false
+        }
+        let _ = syncCoreHistoryValidationStoreAnswer(transaction: transaction, storeMessages: foundOutside, channelPts: nil, previous: box.previous, sentAt: box.sentAt)
+        stamped = Array(box.found.subtracting(box.answerIds))
+    } else {
+        stamped = Array(box.previous.keys)
+    }
+    if let pts {
+        for id in stamped where transaction.messageExists(id: id) {
+            syncCoreHistoryValidationStamp(transaction: transaction, id: id, pts: pts, removingTag: nil)
+        }
+    }
+    for id in box.absent where !box.answerIds.contains(id) && transaction.messageExists(id: id) {
+        // The server no longer has it, whatever the view's tag (I-1: untagging it kept a ghost, stamped).
+        _internal_deleteMessages(transaction: transaction, mediaBox: postbox.mediaBox, ids: [id])
+        Logger.shared.log("HistoryValidation", "deleting message \(id) in \(id.peerId)")
+    }
+    if let tag = box.validation.tag {
+        for id in box.untagged where !box.answerIds.contains(id) && transaction.messageExists(id: id) {
+            syncCoreHistoryValidationStamp(transaction: transaction, id: id, pts: pts ?? 0, removingTag: tag)
+        }
+    }
+}
+
 extension AccountStateManager.Impl {
     /// `send` for a revalidation: the old path's request over the batch (its stored posts' hash, so an unchanged run
     /// answers `notModified`), sent once (the machine backs off, V-5); the answer boxed, its posts the page (all the stored
     /// ones on `notModified`). A batch none of whose posts is stored any more, or whose request cannot be built, answers
     /// `unavailable`.
-    func syncCoreHistoryValidationSend(_ host: SyncCoreHost, token: SyncCoreToken, validation: SyncCoreHistoryValidation) {
+    func syncCoreHistoryValidationSend(_ host: any SyncCoreHosting, token: SyncCoreToken, validation: SyncCoreHistoryValidation) {
         let queue = self.queue
         let postbox = self.postbox
         let network = self.network
@@ -1507,16 +1600,16 @@ extension AccountStateManager.Impl {
         let ids = validation.ids
         let describe = "\(validation.peerId) thread \(validation.threadId.map { "\($0)" } ?? "-") tag \(validation.tag.map { "\($0.rawValue)" } ?? "-") \(ids.first?.id ?? 0)...\(ids.last?.id ?? 0)"
         Logger.shared.log("State", "SyncCoreHost: history validation of \(describe) (\(ids.count))")
-        let signal: Signal<SyncCoreHistoryAnswer, NoError> = postbox.transaction { transaction -> (Peer?, [MessageId: Message], Int64) in
+        let signal: Signal<SyncCoreHistoryAnswer, NoError> = postbox.transaction { transaction -> (Peer?, [MessageId: Message], Int64, ForeignFeedMark) in
             var previous: [MessageId: Message] = [:]
             for id in ids {
                 if let message = transaction.getMessage(id) {
                     previous[id] = message
                 }
             }
-            return (transaction.getPeer(validation.peerId), previous, transaction.holeAdditionSequence())
+            return (transaction.getPeer(validation.peerId), previous, transaction.holeAdditionSequence(), ForeignFeedMark(transaction: transaction, peerId: validation.peerId))
         }
-        |> mapToSignal { peer, previous, holeSequence -> Signal<SyncCoreHistoryAnswer, NoError> in
+        |> mapToSignal { peer, previous, holeSequence, feedMark -> Signal<SyncCoreHistoryAnswer, NoError> in
             guard let peer, let inputPeer = apiInputPeer(peer), !previous.isEmpty else {
                 Logger.shared.log("State", "SyncCoreHost: history validation of \(describe): nothing to ask")
                 return .single(.unavailable)
@@ -1541,7 +1634,7 @@ extension AccountStateManager.Impl {
                     apiMessages = channelMessagesData.messages
                     channelPts = channelMessagesData.pts
                 case .messagesNotModified:
-                    let box = SyncCoreHistoryValidationBox(validation: validation, peer: peer, previous: previous, storeMessages: nil, answerIds: Set(previous.keys), channelPts: nil, sentAt: sentAt, gapEpoch: gapEpoch, holeSequence: holeSequence)
+                    let box = SyncCoreHistoryValidationBox(validation: validation, peer: peer, previous: previous, storeMessages: nil, answerIds: Set(previous.keys), channelPts: nil, sentAt: sentAt, gapEpoch: gapEpoch, holeSequence: holeSequence, feedMark: feedMark)
                     return .page(content: box, ids: previous.keys.map { UInt64(clamping: Int64($0.id)) }.sorted(), total: nil, offsetIdOffset: nil, inexact: false)
                 }
                 var storeMessages: [StoreMessage] = []
@@ -1560,7 +1653,7 @@ extension AccountStateManager.Impl {
                         answerIds.insert(id)
                     }
                 }
-                let box = SyncCoreHistoryValidationBox(validation: validation, peer: peer, previous: previous, storeMessages: storeMessages, answerIds: answerIds, channelPts: channelPts, sentAt: sentAt, gapEpoch: gapEpoch, holeSequence: holeSequence)
+                let box = SyncCoreHistoryValidationBox(validation: validation, peer: peer, previous: previous, storeMessages: storeMessages, answerIds: answerIds, channelPts: channelPts, sentAt: sentAt, gapEpoch: gapEpoch, holeSequence: holeSequence, feedMark: feedMark)
                 return .page(content: box, ids: answerIds.map { UInt64(clamping: Int64($0.id)) }.sorted(), total: nil, offsetIdOffset: nil, inexact: false)
             }
             |> `catch` { error -> Signal<SyncCoreHistoryAnswer, NoError> in
@@ -1577,7 +1670,7 @@ extension AccountStateManager.Impl {
 
     /// `readCandidates` for a revalidation: the batch's stored posts the answer leaves out; those inside the machine's
     /// range cross back.
-    func syncCoreHistoryValidationReadCandidates(_ host: SyncCoreHost, token: SyncCoreToken, closed: SyncCoreHistoryIdRange, box: SyncCoreHistoryValidationBox) {
+    func syncCoreHistoryValidationReadCandidates(_ host: any SyncCoreHosting, token: SyncCoreToken, closed: SyncCoreHistoryIdRange, box: SyncCoreHistoryValidationBox) {
         let leftOut = box.validation.ids.filter { box.previous[$0] != nil && !box.answerIds.contains($0) }
         let inside = leftOut.map { UInt64(clamping: Int64($0.id)) }.filter { $0 >= closed.lo && $0 <= closed.hi }
         self.queue.justDispatch { [weak host] in
@@ -1588,7 +1681,7 @@ extension AccountStateManager.Impl {
     /// `confirm` for a revalidation: `channels.getMessages` over the batch, sent once; a post it finds (tagged, on a tagged
     /// view) is kept as found with its server copy, one it returns without the tag as untagged, one it does not return as
     /// absent; the last two cross back as gone. Its error is classified as a fill's.
-    func syncCoreHistoryValidationConfirm(_ host: SyncCoreHost, token: SyncCoreToken, batch: [UInt64], box: SyncCoreHistoryValidationBox) {
+    func syncCoreHistoryValidationConfirm(_ host: any SyncCoreHosting, token: SyncCoreToken, batch: [UInt64], box: SyncCoreHistoryValidationBox) {
         let queue = self.queue
         let accountPeerId = self.accountPeerId
         let ids = batch.map { MessageId(peerId: box.validation.peerId, namespace: Namespaces.Message.Cloud, id: Int32(clamping: $0)) }
@@ -1655,13 +1748,14 @@ extension AccountStateManager.Impl {
     }
 
     /// `commit` for a revalidation, in one transaction: after a gap written over the channel since the request went out
-    /// (an account or channel reset, or a hole added over the batch's run by any writer: V-7) it writes nothing (`raced`,
+    /// (an account or channel reset, a hole added over the batch's run by any writer: V-7, or another process moving the
+    /// channel's feed: `ForeignFeedMark`) it writes nothing (`raced`,
     /// asked again after the backoff); an answer too old to store writes nothing (`stale`). Otherwise the answer's posts
     /// are written as the old path writes them; the posts the confirmation found still there are written from its copies
     /// (the same filters) and stamped current (V-4), and on `notModified` every stored post of the batch (V-3, on threads
     /// too); a post the server no longer has is deleted, and one it returned without a tagged view's tag is untagged (V-1).
     /// It closes no hole.
-    func syncCoreHistoryValidationCommit(_ host: SyncCoreHost, token: SyncCoreToken, box: SyncCoreHistoryValidationBox) {
+    func syncCoreHistoryValidationCommit(_ host: any SyncCoreHosting, token: SyncCoreToken, box: SyncCoreHistoryValidationBox) {
         let queue = self.queue
         let postbox = self.postbox
         let resets = self.chatListResetEpoch
@@ -1674,51 +1768,20 @@ extension AccountStateManager.Impl {
         }
         let range = first.id ... last.id
         let signal = postbox.transaction { transaction -> SyncCoreHistoryCommitResult in
-            if syncCoreHistoryGapEpoch(peerId: peerId, resets: resets, gaps: gaps) != box.gapEpoch || transaction.holeAdded(peerId: peerId, namespace: Namespaces.Message.Cloud, intersecting: range, since: box.holeSequence) {
+            if syncCoreHistoryGapEpoch(peerId: peerId, resets: resets, gaps: gaps) != box.gapEpoch || transaction.holeAdded(peerId: peerId, namespace: Namespaces.Message.Cloud, intersecting: range, since: box.holeSequence) || box.feedMark.moved(transaction: transaction, peerId: peerId) {
                 return .raced
             }
             if FetchedAnswerAge.isTooOldToStore(answeredAt: box.sentAt) {
                 return .stale
             }
-            let pts = (transaction.getPeerChatState(peerId) as? ChannelState)?.pts
-            var stamped: [MessageId]
-            if let storeMessages = box.storeMessages {
-                let _ = syncCoreHistoryValidationStoreAnswer(transaction: transaction, storeMessages: storeMessages, channelPts: box.channelPts, previous: box.previous, sentAt: box.sentAt)
-                // The found posts the page left out, from the confirmation's copies (I-2: a post edited in the gap is
-                // written as the server has it before it is stamped).
-                let foundOutside = box.foundMessages.filter { message in
-                    if case let .Id(id) = message.id {
-                        return !box.answerIds.contains(id)
-                    }
-                    return false
-                }
-                let _ = syncCoreHistoryValidationStoreAnswer(transaction: transaction, storeMessages: foundOutside, channelPts: nil, previous: box.previous, sentAt: box.sentAt)
-                stamped = Array(box.found.subtracting(box.answerIds))
-            } else {
-                stamped = Array(box.previous.keys)
-            }
-            if let pts {
-                for id in stamped where transaction.messageExists(id: id) {
-                    syncCoreHistoryValidationStamp(transaction: transaction, id: id, pts: pts, removingTag: nil)
-                }
-            }
-            for id in box.absent where !box.answerIds.contains(id) && transaction.messageExists(id: id) {
-                // The server no longer has it, whatever the view's tag (I-1: untagging it kept a ghost, stamped).
-                _internal_deleteMessages(transaction: transaction, mediaBox: postbox.mediaBox, ids: [id])
-                Logger.shared.log("HistoryValidation", "deleting message \(id) in \(id.peerId)")
-            }
-            if let tag = box.validation.tag {
-                for id in box.untagged where !box.answerIds.contains(id) && transaction.messageExists(id: id) {
-                    syncCoreHistoryValidationStamp(transaction: transaction, id: id, pts: pts ?? 0, removingTag: tag)
-                }
-            }
+            syncCoreHistoryValidationWrite(transaction: transaction, postbox: postbox, box: box)
             return .applied
         }
         host.historyInFlight(token).set(signal.start(next: { [weak host] result in
             queue.async {
                 switch result {
                 case .raced:
-                    Logger.shared.log("State", "SyncCoreHost: history validation of \(peerId) \(range): a gap was written since it was sent; writing nothing, asked again after the backoff")
+                    Logger.shared.log("State", "SyncCoreHost: history validation of \(peerId) \(range): a gap was written, or another process moved the channel's feed, since it was sent; writing nothing, asked again after the backoff")
                 case .stale:
                     Logger.shared.log("State", "SyncCoreHost: history validation of \(peerId) \(range): the answer is too old to store")
                 default:

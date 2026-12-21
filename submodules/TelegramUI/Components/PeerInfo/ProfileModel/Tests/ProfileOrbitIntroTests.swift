@@ -117,7 +117,7 @@ final class ProfileOrbitIntroTests: XCTestCase {
     }
 
     /// The chat-title expansion's intro lands at the page's return, after the return's layout, never on its timer: the
-    /// timer fired about 0.1 s before the return, whose layout then held the live orbit ~100 ms on K2 (the drops froze,
+    /// timer fired about 0.1 s before the return, whose layout then held the live orbit ~100 ms on Simulator B (the drops froze,
     /// then jumped), while the bake on the render server would have gone on through it (2026-11-18).
     func test_anExpansionsIntroWaitsForThePagesReturn() {
         var intro = ProfileOrbitIntro()

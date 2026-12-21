@@ -432,6 +432,14 @@ open class ViewControllerComponentContainer: ViewController {
         self.presentationDataDisposable?.dispose()
     }
     
+    /// The bar's presentation data for an update of the presentation data, `proposed` by the screen's
+    /// `navigationBarAppearance`. A screen that draws its bar in a look of its own (its glass and glyph colours) returns
+    /// that look, so the bar never takes the base one until the screen's next layout: each change of the bar's glass
+    /// makes it adapt again to its backdrop, which shows it light for a moment.
+    open func navigationBarPresentationData(for presentationData: PresentationData, proposed: NavigationBarPresentationData) -> NavigationBarPresentationData {
+        return proposed
+    }
+    
     private func setupPresentationData(_ updatedPresentationData: (initial: PresentationData, signal: Signal<PresentationData, NoError>), navigationBarAppearance: NavigationBarAppearance, statusBarStyle: StatusBarStyle, presentationMode: PresentationMode) {
         self.presentationDataDisposable = (updatedPresentationData.signal
         |> deliverOnMainQueue).start(next: { [weak self] presentationData in
@@ -468,7 +476,7 @@ open class ViewControllerComponentContainer: ViewController {
                     navigationBarPresentationData = NavigationBarPresentationData(presentationData: presentationData, hideBackground: false, hideBadge: false, edgeEffectColor: strongSelf.baseNavigationColors == .blocks ? strongSelf.presentationData.theme.list.itemBlocksBackgroundColor : nil)
                 }
                 if let navigationBarPresentationData {
-                    strongSelf.navigationBar?.updatePresentationData(navigationBarPresentationData, transition: .immediate)
+                    strongSelf.navigationBar?.updatePresentationData(strongSelf.navigationBarPresentationData(for: presentationData, proposed: navigationBarPresentationData), transition: .immediate)
                 }
                 
                 if let layout = strongSelf.validLayout {

@@ -193,7 +193,7 @@ WR_TEST(testBootedRunsItsHookBeforeTheParse) {
     CHECK_JS_EQ(*env, "log.join()", "https://example.test/b.html");
 }
 
-// K1: a boot task whose work throws a catchable error (the loop reports it, and the widget runs on) still queues the
+// Simulator A: a boot task whose work throws a catchable error (the loop reports it, and the widget runs on) still queues the
 // next one, so the later scripts and "the end" are not lost.
 WR_TEST(testABootTaskThatThrowsStillQueuesTheNext) {
     wr_test::HostEnv env(wr_test::BootTag{},

@@ -13,6 +13,7 @@ import CoreListComponentHost
 import LottieComponent
 import MultilineTextComponent
 import NewsFeedSupport
+import NewsFeedComponents
 
 /// How many posts one search asks for. `feed.getForYou` has no offset, so this is the whole result.
 private let newsSearchLimit: Int32 = 50
@@ -162,11 +163,11 @@ final class NewsSearchContentNode: SearchDisplayControllerContentNode {
         self.listView.scrollToTop()
     }
 
-    /// Show more on one of the results: the rows are laid out again on `transition`, the window first widened by the
-    /// post's growth so the rows under it slide down (`NewsFeedListView.prepareHeightChange`).
+    /// Show more on one of the results: the rows are laid out again on `transition`, the post growing on screen only
+    /// and the window first widened so the rows under it slide down (`NewsFeedListView.prepareTextExpansion`).
     func textExpansionChanged(identity: AnyHashable, expands: Bool, transition: CoreListTransition) {
-        if expands, let growth = self.listView.postRow(identity: identity)?.textExpansionGrowth {
-            self.listView.prepareHeightChange(travel: growth, preloadsRows: false, duration: transition.duration)
+        if expands {
+            self.listView.prepareTextExpansion(identity: identity, duration: transition.duration)
         }
         self.updateResults(scrollToTop: false, transition: transition)
     }
@@ -176,7 +177,6 @@ final class NewsSearchContentNode: SearchDisplayControllerContentNode {
             return
         }
         let insets = UIEdgeInsets(top: navigationBarHeight, left: layout.safeInsets.left, bottom: layout.insets(options: [.input]).bottom, right: layout.safeInsets.right)
-        let theme = self.presentationData.theme
         let strings = self.presentationData.strings
 
         var items: [CoreListComponentItem] = []
@@ -194,7 +194,7 @@ final class NewsSearchContentNode: SearchDisplayControllerContentNode {
                     }
                 }
             case .failed:
-                items.append(newsStatusItem(theme: theme, text: strings.News_Error_Text, actionTitle: strings.News_Error_Retry, action: { [weak self] in
+                items.append(newsStatusItem(presentationData: self.presentationData, text: strings.News_Error_Text, actionTitle: strings.News_Error_Retry, action: { [weak self] in
                     self?.search()
                 }))
             }
@@ -237,7 +237,7 @@ final class NewsSearchContentNode: SearchDisplayControllerContentNode {
         let titleSize = self.emptyResultsTitle.update(
             transition: .immediate,
             component: AnyComponent(MultilineTextComponent(
-                text: .plain(NSAttributedString(string: strings.ChatList_Search_NoResults, font: Font.semibold(17.0), textColor: theme.list.freeTextColor)),
+                text: .plain(NSAttributedString(string: strings.ChatList_Search_NoResults, font: Font.semibold(NewsFeedTypography(lists: self.presentationData).fontSize(17.0)), textColor: theme.list.freeTextColor)),
                 horizontalAlignment: .center,
                 maximumNumberOfLines: 0
             )),
@@ -247,7 +247,7 @@ final class NewsSearchContentNode: SearchDisplayControllerContentNode {
         let textSize = self.emptyResultsText.update(
             transition: .immediate,
             component: AnyComponent(MultilineTextComponent(
-                text: .plain(NSAttributedString(string: strings.ChatList_Search_NoResultsQueryDescription(query).string, font: Font.regular(15.0), textColor: theme.list.freeTextColor)),
+                text: .plain(NSAttributedString(string: strings.ChatList_Search_NoResultsQueryDescription(query).string, font: Font.regular(NewsFeedTypography(lists: self.presentationData).fontSize(15.0)), textColor: theme.list.freeTextColor)),
                 horizontalAlignment: .center,
                 maximumNumberOfLines: 0,
                 lineSpacing: 0.2

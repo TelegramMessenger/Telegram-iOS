@@ -381,23 +381,32 @@ theorem cm_build_w {w w' : World} (M : CM w) (hcore : w'.chan.core = w.chan.core
     fun cs h t p hm => M.commits cs (hcore ▸ h) t p (hE _ hm), fun cs h t ch hm => M.reads cs (hcore ▸ h) t ch (hE _ hm),
     hI, fun t p hm => M.plans t p (hE _ hm), ha, ho, hn, hII⟩
 
-theorem resetChannel_owed (cs : ChannelStore) (ch pts : Nat) (top : Option Nat) (m : Option StoredMessage) :
-    (cs.resetChannel ch pts top m).owed = cs.owed := by
+theorem putTopIn_owed (cs : ChannelStore) (ch : Nat) (top : Option Nat) (m : Option StoredMessage) :
+    (cs.putTopIn ch top m).owed = cs.owed := by
+  unfold ChannelStore.putTopIn; split <;> rfl
+
+theorem resetChannel_owed (cs : ChannelStore) (ch pts : Nat) (top : Option Nat) (m : Option StoredMessage)
+    (touched : Nat → Nat → Nat → Bool) : (cs.resetChannel ch pts top m touched).owed = cs.owed := by
   unfold ChannelStore.resetChannel
   split
   · split
-    · rfl
-    · dsimp only; split <;> rfl
-  · dsimp only; split <;> rfl
+    · dsimp only; split
+      · rfl
+      · exact putTopIn_owed ..
+    · dsimp only; split
+      · exact putTopIn_owed ..
+      · exact putTopIn_owed ..
+  · dsimp only; exact putTopIn_owed ..
 
-theorem resetFold_owed (ds : List (Nat × Nat × ResetTop)) : ∀ cs : ChannelStore,
-    (ds.foldl (fun cs d => cs.resetChannel d.1 d.2.1 d.2.2.top d.2.2.message) cs).owed = cs.owed := by
+theorem resetFold_owed (touched : Nat → Nat → Nat → Nat → Bool) (ds : List (Nat × Nat × ResetTop)) : ∀ cs : ChannelStore,
+    (ds.foldl (fun cs d => cs.resetChannel d.1 d.2.1 d.2.2.top d.2.2.message (touched d.1)) cs).owed = cs.owed := by
   induction ds with
   | nil => intro cs; rfl
   | cons d rest ih => intro cs; simp only [List.foldl_cons]; rw [ih, resetChannel_owed]
 
 /-- The reset's write of the channels its answer names leaves the owed resets (M8a: the listed and the left out). -/
-theorem resetDialogs_owed (ds : List (Nat × Nat × ResetTop)) : ∀ cs : ChannelStore, (cs.resetDialogs ds).owed = cs.owed := by
+theorem resetDialogs_owed (server : Server) (ds : List (Nat × Nat × ResetTop)) : ∀ cs : ChannelStore,
+    (cs.resetDialogs server ds).owed = cs.owed := by
   induction ds with
   | nil => intro cs; rfl
   | cons d rest ih =>
@@ -719,7 +728,7 @@ theorem cm_step {w w' : World} (L : CL w) (M : CM w) (cinv : ChInv w) (inv : Inv
     obtain ⟨x, _, rfl⟩ := h
     split
     · apply all_foldIte
-      · exact cl_congr L rfl rfl (fun x => Iff.rfl) (fun h => L.idle h) (resetTo_isSome w.store x.2.2 x.2.1)
+      · exact cl_congr L rfl rfl (fun x => Iff.rfl) (fun h => L.idle h) (accountResetWrite_isSome w.store x.2.2 x.2.1)
       · refine cm_build M rfl M.tok rfl (fun e h => h) M.tooLong M.asked (fun y hy => ?_) ?_ M.inboxItems
         · simp only [resetDialogs_owed] at hy; exact M.owed y hy
         · simp only [resetDialogs_owed]; exact M.owedNodup
@@ -1030,6 +1039,13 @@ theorem cm_step {w w' : World} (L : CL w) (M : CM w) (cinv : ChInv w) (inv : Inv
     | commit t p =>
       exact same _ rfl (by show (w.store.commit p).store.channels.owed = _; rw [store_commit_channels]) rfl
     | _ => exact same _ rfl rfl rfl
+  | recordPage _ => obtain ⟨rfl, -⟩ := next_recordPage h; exact same _ rfl rfl rfl
+  | observe i =>
+    obtain ⟨p, -, hr, -, rfl⟩ := next_observe h
+    let W0 : World := { w with pages := w.pages.eraseIdx i }
+    exact (all_plain (W0 := W0) (cl_same L rfl rfl) (same W0 rfl rfl rfl) hok (observeInput p) rfl
+      (fun _ h => by cases h) (fun _ h => by cases h) (fun g src h => by
+        simp only [observeInput, Channels.Input.pushed.injEq] at h; obtain ⟨rfl, -⟩ := h; exact hr)).2.1
   | _ =>
     simp only [World.next] at h
     repeat

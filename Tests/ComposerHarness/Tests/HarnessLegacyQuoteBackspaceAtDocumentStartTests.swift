@@ -14,7 +14,7 @@ import ChatInputTextNode
 ///     control — quote after a plain paragraph, caret at its start → Backspace
 ///       legacy: unquoted (the fix works there)
 ///
-/// **How it was seen.** K1, 2026-09-23, eighth roam (sweep of the quote-Backspace fix):
+/// **How it was seen.** Simulator A, 2026-09-23, eighth roam (sweep of the quote-Backspace fix):
 /// `formatAttributesQuote:` on the panel and `deleteBackward` on the `ChatInputTextView` through
 /// lldb, model from the readout. Seen 2× legacy; engine oracle 1×.
 ///

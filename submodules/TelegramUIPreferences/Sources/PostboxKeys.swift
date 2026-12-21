@@ -18,6 +18,7 @@ private enum ApplicationSpecificPreferencesKeyValues: Int32 {
     case textProcessingAlwaysUse = 28
     case messageWidgetBotProfileStorage = 29
     case messageWidgetBotProfileStorageIndex = 30
+    case callCaptionLanguages = 31
 }
 
 public struct ApplicationSpecificPreferencesKeys {
@@ -32,6 +33,8 @@ public struct ApplicationSpecificPreferencesKeys {
     /// The messages whose derived data holds a message widget's storage (MessageWidgetStorage), for "Clear cache".
     public static let messageWidgetStorageIndex: EngineDataBuffer = applicationSpecificPreferencesKey(ApplicationSpecificPreferencesKeyValues.messageWidgetStorageIndex.rawValue)
     public static let dictationLanguageUsage: EngineDataBuffer = applicationSpecificPreferencesKey(ApplicationSpecificPreferencesKeyValues.dictationLanguageUsage.rawValue)
+    /// Group calls' Live Captions: each speaker's language by who they are (CallCaptionLanguages).
+    public static let callCaptionLanguages: EngineDataBuffer = applicationSpecificPreferencesKey(ApplicationSpecificPreferencesKeyValues.callCaptionLanguages.rawValue)
     /// The bots whose profile page stored a widget area (MessageWidgetStorage), for "Clear cache".
     public static let messageWidgetBotProfileStorageIndex: EngineDataBuffer = applicationSpecificPreferencesKey(ApplicationSpecificPreferencesKeyValues.messageWidgetBotProfileStorageIndex.rawValue)
 
@@ -131,6 +134,8 @@ private enum ApplicationSpecificItemCacheCollectionIdValues: Int8 {
     case shareWithPeersState = 13
     case webAppPermissionsState = 14
     case richTextArticleDrafts = 15
+    case walletUsernameBackdrops = 16
+    case walletUsernameBotPayments = 17
 }
 
 public struct ApplicationSpecificItemCacheCollectionId {
@@ -147,6 +152,8 @@ public struct ApplicationSpecificItemCacheCollectionId {
     public static let shareWithPeersState = applicationSpecificItemCacheCollectionId(ApplicationSpecificItemCacheCollectionIdValues.shareWithPeersState.rawValue)
     public static let webAppPermissionsState = applicationSpecificItemCacheCollectionId(ApplicationSpecificItemCacheCollectionIdValues.webAppPermissionsState.rawValue)
     public static let richTextArticleDrafts = applicationSpecificItemCacheCollectionId(ApplicationSpecificItemCacheCollectionIdValues.richTextArticleDrafts.rawValue)
+    public static let walletUsernameBackdrops = applicationSpecificItemCacheCollectionId(ApplicationSpecificItemCacheCollectionIdValues.walletUsernameBackdrops.rawValue)
+    public static let walletUsernameBotPayments = applicationSpecificItemCacheCollectionId(ApplicationSpecificItemCacheCollectionIdValues.walletUsernameBotPayments.rawValue)
 }
 
 private enum ApplicationSpecificOrderedItemListCollectionIdValues: Int32 {

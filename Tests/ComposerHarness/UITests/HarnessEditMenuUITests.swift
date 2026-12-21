@@ -7,7 +7,7 @@ import UIKit
 /// the moment the selection is deleted, as `UITextView` does. Typing a character over the same
 /// selection does dismiss it on the engine, so it is specific to the Backspace path.
 ///
-/// **How it was seen.** On K1, engine backend: `one-paragraph` → caret → Select All → Backspace left
+/// **How it was seen.** On Simulator A, engine backend: `one-paragraph` → caret → Select All → Backspace left
 /// "Cut Copy Paste Format >" on screen with `hasText=false`; the same with `empty` after typing
 /// twelve paragraphs, and with a single selected word in `one-paragraph`. Legacy control: the menu
 /// is gone after the same Backspace.
@@ -62,7 +62,7 @@ final class HarnessEditMenuUITests: XCTestCase {
     ///
     /// Tapping an unfocused composer at (or right of) the end of its text — where a restored draft
     /// leaves the caret, and the most natural place to tap to continue typing — focuses it AND
-    /// shows "Paste / Select / Select All", as if the user had tapped twice. Seen on K1 with
+    /// shows "Paste / Select / Select All", as if the user had tapped twice. Seen on Simulator A with
     /// `one-paragraph` in 5 of 7 engine launches; 0 of 5 on legacy with the identical tap. The
     /// engine keeps its seeded selection while unfocused, so the focusing tap lands ON the caret
     /// and UIKit's selection interaction reads it as "tap on the caret → show commands".

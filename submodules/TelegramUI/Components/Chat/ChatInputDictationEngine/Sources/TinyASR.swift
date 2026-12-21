@@ -8,6 +8,31 @@ public enum TinyASRLibrary {
     public static let version: UInt32 = tinyasr_version()
 }
 
+/// tinyasr's stage timers (our patch `0004-profile`, temporary: for measuring where a whole-file pass's time goes on a
+/// phone). Off unless the process was launched with `TINYASR_PROFILE` (any value) in its environment, read once at
+/// tinyasr's first use; `TINYASR_TIMELINE` as well adds a timeline of a file's steps. Process-wide: the stages nest and
+/// add up over threads, and any session's full-context passes count too.
+public enum TinyASRProfile {
+    /// Zeroes the timers and empties the timeline.
+    public static func reset() {
+        tinyasr_prof_reset()
+    }
+
+    /// Every stage since the last reset (total ms, calls, an extra count), then the timeline; a line saying it is off
+    /// without `TINYASR_PROFILE`.
+    public static func report() -> String {
+        let capacity = 64 * 1024
+        var buffer = [CChar](repeating: 0, count: capacity)
+        return buffer.withUnsafeMutableBufferPointer { out -> String in
+            guard let base = out.baseAddress else {
+                return ""
+            }
+            tinyasr_prof_report(base, capacity)
+            return String(cString: base)
+        }
+    }
+}
+
 /// A tinyasr model pack, as the server lists it (`messages.getTranscriptionModels`): `languages` are its record's as the
 /// dictation's labels (`SpeechModelRecord.labels`: "uz" for a record listing the Uzbek scripts), the line's own
 /// languages (English is listed only by en-ru-uk, though every pack writes it), and the caller picks the pack for a
@@ -124,6 +149,102 @@ private final class TinyASRTaskCursor: @unchecked Sendable {
     }
 }
 
+/// tinyasr's parallel-for on GCD, its `user` a `TinyASRParallelState` (the models' or a speech's), alive while tinyasr may
+/// call it.
+private let tinyASRParallelFor: tinyasr_parallel_for = { user, count, task, context in
+    guard let task else {
+        return
+    }
+    guard let user else {
+        // Never (`user` is the state), but tinyasr.h asks for every task whatever happens.
+        for index in 0 ..< count {
+            task(context, index)
+        }
+        return
+    }
+    let parallel = Unmanaged<TinyASRParallelState>.fromOpaque(user).takeUnretainedValue()
+    let counts = parallel.countsTasks
+    if counts {
+        parallel.stepStarted()
+    }
+    switch parallel.parallelism {
+    case .capped:
+        // tinyasr splits a step into about four tasks a thread (`par.rs`'s `block_rows`), so they balance: `threads`
+        // workers (the caller and GCD's) take them in turn.
+        let cursor = TinyASRTaskCursor(count: count)
+        DispatchQueue.concurrentPerform(iterations: min(count, parallel.threads)) { _ in
+            if counts {
+                parallel.taskStarted()
+            }
+            while let index = cursor.take() {
+                task(context, index)
+            }
+            if counts {
+                parallel.taskEnded()
+            }
+        }
+    case .uncapped:
+        // The body before the review, unless counted (less its one uncontended lock a step, the old count).
+        if counts {
+            DispatchQueue.concurrentPerform(iterations: count) { index in
+                parallel.taskStarted()
+                task(context, index)
+                parallel.taskEnded()
+            }
+        } else {
+            DispatchQueue.concurrentPerform(iterations: count) { index in
+                task(context, index)
+            }
+        }
+    }
+}
+
+/// A recording's speech flags (Silero VAD), made before its pack and language are known (`tinyasr_speech_new`): a
+/// message's VAD runs beside its language ID. A file made from it (`TinyASRFile(models:speech:…)`) doesn't run the VAD
+/// again and writes the same words as one made from the samples. A file takes it, once; any thread.
+public final class TinyASRSpeech {
+    private let lock = NSLock()
+    private var handle: OpaquePointer?
+    /// The samples the flags are for.
+    public let sampleCount: Int
+
+    /// `vad`: `silero_vad.onnx` (read here, not kept). `threads` (more than 1): its steps on GCD, at most that many tasks
+    /// at once, as `TinyASRModels`' (`.capped`). Nil when the VAD doesn't load.
+    public init?(vad: Data, samples: [Float], threads: Int = 1) {
+        let threads = max(1, threads)
+        let parallel = threads > 1 ? TinyASRParallelState(threads: threads, parallelism: .capped, countsTasks: false) : nil
+        let handle: OpaquePointer? = vad.withUnsafeBytes { raw in
+            samples.withUnsafeBufferPointer { audio in
+                withExtendedLifetime(parallel) {
+                    tinyasr_speech_new(raw.bindMemory(to: UInt8.self).baseAddress, raw.count, audio.baseAddress, audio.count, parallel == nil ? nil : tinyASRParallelFor, parallel.map { Unmanaged.passUnretained($0).toOpaque() }, UInt32(threads))
+                }
+            }
+        }
+        guard let handle else {
+            return nil
+        }
+        self.handle = handle
+        self.sampleCount = samples.count
+    }
+
+    deinit {
+        if let handle = self.handle {
+            tinyasr_speech_free(handle)
+        }
+    }
+
+    /// The handle, for a file to take (nil once taken).
+    fileprivate func take() -> OpaquePointer? {
+        self.lock.lock()
+        defer {
+            self.lock.unlock()
+        }
+        let handle = self.handle
+        self.handle = nil
+        return handle
+    }
+}
+
 /// A loaded pack and the voice activity model. Several streams can share it, from any threads.
 public final class TinyASRModels {
     fileprivate let handle: OpaquePointer
@@ -181,53 +302,7 @@ public final class TinyASRModels {
             let parallel = TinyASRParallelState(threads: threads, parallelism: parallelism, countsTasks: countsTasks)
             self.parallel = parallel
             // `user` is the state, which these models keep for as long as tinyasr may call this.
-            tinyasr_set_parallel_for(handle, { user, count, task, context in
-                guard let task else {
-                    return
-                }
-                guard let user else {
-                    // Never (`user` is these models' state), but tinyasr.h asks for every task whatever happens.
-                    for index in 0 ..< count {
-                        task(context, index)
-                    }
-                    return
-                }
-                let parallel = Unmanaged<TinyASRParallelState>.fromOpaque(user).takeUnretainedValue()
-                let counts = parallel.countsTasks
-                if counts {
-                    parallel.stepStarted()
-                }
-                switch parallel.parallelism {
-                case .capped:
-                    // tinyasr splits a step into about four tasks a thread (`par.rs`'s `block_rows`), so they balance:
-                    // `threads` workers (the caller and GCD's) take them in turn.
-                    let cursor = TinyASRTaskCursor(count: count)
-                    DispatchQueue.concurrentPerform(iterations: min(count, parallel.threads)) { _ in
-                        if counts {
-                            parallel.taskStarted()
-                        }
-                        while let index = cursor.take() {
-                            task(context, index)
-                        }
-                        if counts {
-                            parallel.taskEnded()
-                        }
-                    }
-                case .uncapped:
-                    // The body before the review, unless counted (less its one uncontended lock a step, the old count).
-                    if counts {
-                        DispatchQueue.concurrentPerform(iterations: count) { index in
-                            parallel.taskStarted()
-                            task(context, index)
-                            parallel.taskEnded()
-                        }
-                    } else {
-                        DispatchQueue.concurrentPerform(iterations: count) { index in
-                            task(context, index)
-                        }
-                    }
-                }
-            }, Unmanaged.passUnretained(parallel).toOpaque(), UInt32(threads))
+            tinyasr_set_parallel_for(handle, tinyASRParallelFor, Unmanaged.passUnretained(parallel).toOpaque(), UInt32(threads))
         } else {
             self.parallel = nil
         }
@@ -235,6 +310,22 @@ public final class TinyASRModels {
 
     deinit {
         tinyasr_free(self.handle)
+    }
+
+    /// tinyasr's own full-context encoder (`tinyasr_encode_own`) on `frames` x 80 fbank features for the pack's
+    /// language `language` (its index): te x 512 floats, empty when it can't. For checking a host encoder (tests).
+    public func encodeOwn(features: [Float], frames: Int, language: Int) -> [Float] {
+        guard frames > 0, features.count >= frames * 80, language >= 0 else {
+            return []
+        }
+        let capacity = (frames / 4 + 2) * 512
+        var output = [Float](repeating: 0, count: capacity)
+        let te = features.withUnsafeBufferPointer { input in
+            output.withUnsafeMutableBufferPointer { out in
+                tinyasr_encode_own(self.handle, input.baseAddress, frames, UInt32(language), out.baseAddress, capacity)
+            }
+        }
+        return Array(output.prefix(te * 512))
     }
 
     /// The pack's codes for the dictation's labels (`TinyASRLanguageCodes`), in order; nil when it has none for one of
@@ -289,9 +380,11 @@ public final class TinyASRStream {
         case .frozen:
             clockFunction = { 0.0 }
         }
+        // low_cpu (tinyasr 9) off: Android sets it on devices below its high performance class, where it also halves the
+        // beam; every phone that runs tinyasr here has the full beam (`DictationDeviceCapability.beamWidth`).
         guard let session = codes.joined(separator: ",").withCString({ joined in
             startCode.withCString { start in
-                tinyasr_session_new(models.handle, joined, start, clockFunction, beam)
+                tinyasr_session_new(models.handle, joined, start, clockFunction, beam, 0)
             }
         }) else {
             return nil
@@ -352,29 +445,69 @@ private struct TinyASRFileWord: Decodable {
 public final class TinyASRFile {
     private let models: TinyASRModels
     private let file: OpaquePointer
+    /// The host encoder tinyasr calls (kept alive while the file is), and whether its pass has ended.
+    private let encoderBox: TinyASRHostEncoderBox?
+    private var encoderPassEnded = false
+
+    /// The host encoder's line for this pass (`TinyASRHostEncoder.endPass`), once the pass has ended; nil without one.
+    public private(set) var encoderLog: String?
+
+    /// Gets that line when the pass ends, whenever it does: the last `next()`, or the file going (a pass stopped
+    /// early); `encoderLog` can't be read once the file has gone.
+    public var encoderPassEnd: ((String) -> Void)?
+
+    /// The longest encoder call a file of `sampleCount` samples makes, in fbank frames (100 a second): the audio's,
+    /// + 2, at most 3202 (32 s: a 30 s end-of-turn turn plus its padding; the spike's longest over 90 minutes of talks
+    /// was 3016).
+    public static func maxEncoderFrames(sampleCount: Int) -> Int {
+        return min(sampleCount / 160 + 2, 3202)
+    }
 
     /// Nil when tinyasr won't take it (the pack has no code for one of `languages`, the dictation's labels, or doesn't
-    /// start in one). `preferredCodes` as for a stream. The samples (16 kHz mono) are copied.
-    public init?(models: TinyASRModels, samples: [Float], languages: [String], beam: UInt32, preferredCodes: [String: String] = [:]) {
+    /// start in one). `preferredCodes` as for a stream. The samples (16 kHz mono) are copied. `encoder`: every
+    /// full-context encode of this file goes to it first (the GPU); its pass begins before tinyasr's VAD runs here and
+    /// ends when `next()` first returns nil or the file goes, whichever is first.
+    public convenience init?(models: TinyASRModels, samples: [Float], languages: [String], beam: UInt32, preferredCodes: [String: String] = [:], encoder: TinyASRHostEncoder? = nil) {
+        self.init(models: models, sampleCount: samples.count, languages: languages, preferredCodes: preferredCodes, encoder: encoder, make: { joined in
+            samples.withUnsafeBufferPointer { audio in
+                tinyasr_file_new(models.handle, audio.baseAddress, audio.count, joined, beam)
+            }
+        })
+    }
+
+    /// As `init(models:samples:…)`, from the recording's speech flags made already (`TinyASRSpeech`, on the same
+    /// samples): the VAD doesn't run again. Takes `speech` (nil when another file took it).
+    public convenience init?(models: TinyASRModels, speech: TinyASRSpeech, languages: [String], beam: UInt32, preferredCodes: [String: String] = [:], encoder: TinyASRHostEncoder? = nil) {
+        self.init(models: models, sampleCount: speech.sampleCount, languages: languages, preferredCodes: preferredCodes, encoder: encoder, make: { joined in
+            speech.take().flatMap { tinyasr_file_new_speech(models.handle, $0, joined, beam) }
+        })
+    }
+
+    private init?(models: TinyASRModels, sampleCount: Int, languages: [String], preferredCodes: [String: String], encoder: TinyASRHostEncoder?, make: (UnsafePointer<CChar>) -> OpaquePointer?) {
         guard !languages.isEmpty, let codes = models.codes(for: languages, preferred: preferredCodes) else {
             return nil
         }
-        let handle: OpaquePointer? = samples.withUnsafeBufferPointer { audio in
-            codes.joined(separator: ",").withCString { joined in
-                tinyasr_file_new(models.handle, audio.baseAddress, audio.count, joined, beam)
-            }
+        encoder?.beginPass(maxFrames: TinyASRFile.maxEncoderFrames(sampleCount: sampleCount))
+        let handle: OpaquePointer? = codes.joined(separator: ",").withCString { joined in
+            make(joined)
         }
         guard let handle else {
+            _ = encoder?.endPass()
             return nil
         }
         // tinyasr doesn't refuse a language its pack lacks: it falls back to all of the pack's. Only the ones asked
         // for are wanted (writing Spanish speech in Russian would be the worst result there is).
         guard let language = tinyasr_file_lang(handle).map({ String(cString: $0) }), codes.contains(language) else {
             tinyasr_file_free(handle)
+            _ = encoder?.endPass()
             return nil
         }
         self.models = models
         self.file = handle
+        self.encoderBox = encoder.map { TinyASRHostEncoderBox($0) }
+        if let box = self.encoderBox {
+            tinyasr_file_set_encoder(handle, TinyASRHostEncoderBox.hook, Unmanaged.passUnretained(box).toOpaque())
+        }
     }
 
     /// The language it writes (with several, the surest so far), as the dictation's label ("uz").
@@ -384,12 +517,25 @@ public final class TinyASRFile {
 
     deinit {
         tinyasr_file_free(self.file)
+        self.endEncoderPass()
+    }
+
+    /// Ends the host encoder's pass, once.
+    private func endEncoderPass() {
+        guard let box = self.encoderBox, !self.encoderPassEnded else {
+            return
+        }
+        self.encoderPassEnded = true
+        let line = box.encoder.endPass()
+        self.encoderLog = line
+        self.encoderPassEnd?(line)
     }
 
     /// The next piece's final words; nil at the end.
     public func next() -> [TinyASRWord]? {
         // Valid only until the next call on the file: decoded now.
         guard let json = tinyasr_file_next(self.file) else {
+            self.endEncoderPass()
             return nil
         }
         let data = Data(String(cString: json).utf8)

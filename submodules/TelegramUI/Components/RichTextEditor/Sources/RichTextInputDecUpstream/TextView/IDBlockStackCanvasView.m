@@ -143,7 +143,7 @@ static const CFTimeInterval id_animationGraceInterval = 0.05;
 /// Is this run moving under its own animation RIGHT NOW — asked at the one moment `isDecelerating`
 /// cannot answer it.
 ///
-/// Traced on device (K3, iOS 27.0, a table 25pt into its rubber band): the frame before the touch
+/// Traced on device (Simulator C, iOS 27.0, a table 25pt into its rubber band): the frame before the touch
 /// reads `decel=1`, the `shouldReceiveTouch:` callback reads `decel=0 drag=0 track=1`, and the frame
 /// 16ms LATER reads `decel=1` again, after which the run springs home under the finger. So UIKit
 /// clears the flag as its pan takes the touch and restores it when nothing stops the animation —
@@ -204,7 +204,7 @@ static const CFTimeInterval id_animationGraceInterval = 0.05;
 /// **Only for the touch that CAUGHT it.** Applied to every touch that ends, this ate the ordinary
 /// rubber band: the finger that pulled a run past its edge lifts, UIKit has not started its own
 /// bounce yet, and the run would be clamped home in one frame — leaving no bounce to catch at all,
-/// which is what "the bounce is still not catching" turned out to be (K3, 2026-09-11).
+/// which is what "the bounce is still not catching" turned out to be (Simulator C, 2026-09-11).
 ///
 /// Nothing to do if the run is moving under its own gesture again: a catch the user then DRAGS ends
 /// as any drag does, with UIKit's own bounce.
@@ -899,7 +899,7 @@ FOUNDATION_EXTERN void IDBlockStackCanvasViewInstallPrivateCallbacks(Class cls);
 /// A host that puts this view inside something with a drag of its own — a sheet that dismisses on a
 /// downward pan — needs this: that outer gesture recognises simultaneously with everything, and a
 /// finger landing on a coasting run would otherwise start the dismiss instead of catching the run
-/// (K3, 2026-09-11). A run in flight is the editor's, and the host says so on its behalf.
+/// (Simulator C, 2026-09-11). A run in flight is the editor's, and the host says so on its behalf.
 - (BOOL)id_hasPlacedRunInFlight {
     for (IDPlacedRunScrollView *run in self.runScrollViewsByFirstIdentifier.allValues) {
         if (run.id_isInFlight) {

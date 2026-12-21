@@ -346,6 +346,15 @@ public class ChatMessageDateAndStatusNode: ASDisplayNode {
     private var type: ChatMessageDateAndStatusType?
     private var theme: ChatPresentationThemeData?
     private var layoutSize: CGSize?
+    /// Where the date, with its views, reactions and status, was last laid out, in the node's coordinates: above the
+    /// node's top when it trails the caller's last content line (the node is then 0pt tall), beside or under the
+    /// reaction buttons otherwise. A caller keeping something of its own clear of the date reads it (the file message's
+    /// download progress, #381).
+    public private(set) var dateFrame: CGRect?
+    /// Whether the date rides up onto the caller's last content line (no reaction buttons, room beside it) rather than
+    /// standing on a line of its own: only then may it share a row with the caller's content. A date on its own line
+    /// can still overlap a line above it by its frame's padding (at the largest text sizes), never by its text.
+    public private(set) var dateTrailsContent: Bool = false
     
     private var tapGestureRecognizer: UITapGestureRecognizer?
 
@@ -1064,6 +1073,8 @@ public class ChatMessageDateAndStatusNode: ASDisplayNode {
                         strongSelf.theme = arguments.presentationData.theme
                         strongSelf.type = arguments.type
                         strongSelf.layoutSize = layoutSize
+                        strongSelf.dateFrame = CGRect(origin: CGPoint(x: leftOffset, y: verticalInset), size: layoutSize)
+                        strongSelf.dateTrailsContent = verticalLayout.resultingHeight == 0.0 && verticalInset < 0.0
                         
                         let reactionButtons = reactionButtonsResult.apply(
                             animation,

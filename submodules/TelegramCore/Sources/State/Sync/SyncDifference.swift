@@ -5,7 +5,7 @@ internal import TelegramApi
 import MtProtoKit
 import EncryptionProvider
 
-func finalStateWithDifference(accountPeerId: PeerId, postbox: Postbox, network: Network, state: AccountMutableState, difference: Api.updates.Difference, asyncResetChannels: (([(peer: Peer, pts: Int32?)]) -> Void)?, references: SyncReferencePolicy = .inline, raisesTooLongChannels: Bool = true) -> Signal<AccountFinalState, NoError> {
+func finalStateWithDifference(accountPeerId: PeerId, postbox: Postbox, network: Network, state: AccountMutableState, difference: Api.updates.Difference, asyncResetChannels: (([(peer: Peer, pts: Int32?)]) -> Void)?, references: SyncReferencePolicy = .inline, tooLongChannelTops: ChannelTooLongTopPolicy = .raiseChatListMinTimestamp) -> Signal<AccountFinalState, NoError> {
     var updatedState = state
     
     var messages: [Api.Message] = []
@@ -15,6 +15,7 @@ func finalStateWithDifference(accountPeerId: PeerId, postbox: Postbox, network: 
     var users: [Api.User] = []
     var topics: [Api.ForumTopic] = []
     var topicMessages: [StoreMessage] = []
+    var isDifferenceSlice = false
     
     switch difference {
         case let .difference(differenceData):
@@ -37,6 +38,7 @@ func finalStateWithDifference(accountPeerId: PeerId, postbox: Postbox, network: 
         case let .differenceSlice(differenceSliceData):
             let (newMessages, newEncryptedMessages, otherUpdates, apiChats, apiUsers, apiState) = (differenceSliceData.newMessages, differenceSliceData.newEncryptedMessages, differenceSliceData.otherUpdates, differenceSliceData.chats, differenceSliceData.users, differenceSliceData.intermediateState)
             updatedState.addAnswerForumTopics(differenceSliceData.topics)
+            isDifferenceSlice = true
             messages = newMessages
             topics = differenceSliceData.topics ?? []
             encryptedMessages = newEncryptedMessages
@@ -88,5 +90,5 @@ func finalStateWithDifference(accountPeerId: PeerId, postbox: Postbox, network: 
         updatedState.addSecretMessages(encryptedMessages)
     }
     
-    return finalStateWithUpdates(accountPeerId: accountPeerId, postbox: postbox, network: network, state: updatedState, updates: updates, shouldPoll: false, missingUpdates: false, shouldResetChannels: true, updatesDate: nil, asyncResetChannels: asyncResetChannels, references: references, raisesTooLongChannels: raisesTooLongChannels)
+    return finalStateWithUpdates(accountPeerId: accountPeerId, postbox: postbox, network: network, state: updatedState, updates: updates, shouldPoll: false, missingUpdates: false, shouldResetChannels: true, updatesDate: nil, asyncResetChannels: asyncResetChannels, references: references, tooLongChannelTops: tooLongChannelTops, isDifferenceSlice: isDifferenceSlice)
 }

@@ -455,6 +455,11 @@ final class SelectGiftPageContent: Component {
             }
             contentHeight += 28.0
             
+            let selectGift = component.selectGift
+            let dismiss = component.dismiss
+            let craftContext = component.craftContext
+            let confirmedNavigation = WeakNavigationControllerBox()
+            
             self.storeGifts.parentState = state
             let storeGiftsSize = self.storeGifts.update(
                 transition: transition,
@@ -473,22 +478,37 @@ final class SelectGiftPageContent: Component {
                         gift: component.genericGift,
                         isPlain: true,
                         confirmPurchaseImmediately: true,
+                        moveToGiftsForCrafting: true,
                         starsTopUpOptions: component.starsTopUpOptions,
                         scrollToTop: {},
                         controller: environment.controller,
                         completion: { [weak self] uniqueGift in
-                            guard let self, let component = self.component, let controller = self.environment?.controller() as? SelectCraftGiftScreen, let navigationController = controller.navigationController else {
+                            // An on-chain lot closed the picker when it was confirmed (`onchainPurchaseConfirmed`), so
+                            // this may come after the picker is gone: it goes by what was captured, not by `self`.
+                            let navigationController = (self?.environment?.controller() as? SelectCraftGiftScreen)?.navigationController ?? confirmedNavigation.value
+                            let giftItem = GiftItem(gift: uniqueGift, reference: .slug(slug: uniqueGift.slug))
+                            selectGift(giftItem)
+                            if self != nil {
+                                dismiss()
+                            }
+                            // An on-chain gift is not done yet: the craft screen shows the confetti once it is in My
+                            // Gifts.
+                            if let navigationController, !GiftCraftOnchainPurchaseManager.handles(gift: uniqueGift) {
+                                navigationController.view.addSubview(ConfettiView(frame: navigationController.view.bounds))
+                            }
+                            Queue.mainQueue().after(1.0) {
+                                craftContext.reload()
+                            }
+                        },
+                        onchainPurchaseConfirmed: { [weak self] uniqueGift in
+                            // In its slot at once, shown as on its way (the manager already marks it so); the picker
+                            // closes on the craft screen.
+                            selectGift(GiftItem(gift: uniqueGift, reference: .slug(slug: uniqueGift.slug)))
+                            guard let self else {
                                 return
                             }
-                            let giftItem = GiftItem(gift: uniqueGift, reference: .slug(slug: uniqueGift.slug))
-                            component.selectGift(giftItem)
-                            component.dismiss()
-                                    
-                            navigationController.view.addSubview(ConfettiView(frame: navigationController.view.bounds))
-                            
-                            Queue.mainQueue().after(1.0) {
-                                component.craftContext.reload()
-                            }
+                            confirmedNavigation.value = (self.environment?.controller() as? SelectCraftGiftScreen)?.navigationController
+                            dismiss()
                         }
                     )
                 ),
@@ -522,6 +542,11 @@ final class SelectGiftPageContent: Component {
     func update(view: View, availableSize: CGSize, state: EmptyComponentState, environment: Environment<ViewControllerComponentContainer.Environment>, transition: ComponentTransition) -> CGSize {
         return view.update(component: self, availableSize: availableSize, state: state, environment: environment, transition: transition)
     }
+}
+
+/// The navigation controller the picker was in when an on-chain purchase closed it: the confetti goes there.
+private final class WeakNavigationControllerBox {
+    weak var value: UINavigationController?
 }
 
 private final class SheetContainerComponent: CombinedComponent {

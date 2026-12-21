@@ -107,6 +107,17 @@ theorem resetTo_isSome (store : Store) (tops : List ResetTop) (P : Nat) :
   show (store.state.map fun s => { s with pts := P }).isSome = store.state.isSome
   cases store.state <;> rfl
 
+/-- So does its write past its answer, which keeps the state (phase C2). -/
+theorem accountResetWrite_isSome (store : Store) (tops : List ResetTop) (P : Nat) :
+    (store.accountResetWrite tops P).state.isSome = store.state.isSome := by
+  by_cases hpast : P < store.pts
+  · have he : store.accountResetWrite tops P = store.resetPastTo tops := if_pos hpast
+    rw [he]
+    show ((tops.foldl (fun st t => if t.listed then st.putTop t else st) store).state).isSome = _
+    rw [topsFold_listed, topsFold_state]
+  · have he : store.accountResetWrite tops P = store.resetTo tops P := if_neg hpast
+    rw [he]; exact resetTo_isSome store tops P
+
 /-! ### A store without a state -/
 
 /-- A step leaves the store without a state only from one without a state. -/
@@ -117,11 +128,18 @@ theorem state_none_of_step {w w' : World} (inv : Inv w) (s : Step w w') (hn' : w
     rw [← hst]; exact hn'
   · have hst : w'.store.state = (w.store.commit p).store.state := by have := congrArg Store.state he; exact this
     rw [hst] at hn'; exact (store_commit_frame w.store p).2 hn'
-  · have hst' : w'.store.state = (w.store.resetTo x.2.2 x.2.1).state := by
+  · have hst' : w'.store.state = (w.store.accountResetWrite x.2.2 x.2.1).state := by
       have := congrArg Store.state he; exact this
     obtain ⟨st0, hs0⟩ := Option.isSome_iff_exists.mp hst
-    have hr : (w.store.resetTo x.2.2 x.2.1).state = w.store.state.map fun s => { s with pts := x.2.1 } := rfl
-    rw [hst', hr, hs0] at hn'; cases hn'
+    -- Either write keeps a state: the reset's sets its pts, the one past its answer keeps it (phase C2).
+    have hr : (w.store.accountResetWrite x.2.2 x.2.1).state.isSome = true := by
+      unfold Store.accountResetWrite
+      split
+      · show ((x.2.2.foldl (fun st t => if t.listed then st.putTop t else st) w.store).state).isSome = true
+        rw [topsFold_listed, topsFold_state, hs0]; rfl
+      · show (w.store.state.map fun s => { s with pts := x.2.1 }).isSome = true
+        rw [hs0]; rfl
+    rw [hst'] at hn'; rw [hn'] at hr; cases hr
   · exact hnone
 
 /-- What a first launch's reset writes and the channel machine are untouched: the machine not started, no channel effect
@@ -190,6 +208,10 @@ theorem silent_step {w w' : World} (hs : Silent w) (hn : w.store.state = none) (
     | extFire _ | chDuplicatePush _ | chDropPush _ | chFail _ | chFire _ =>
     simp only [World.next, Option.map_eq_some_iff] at h; obtain ⟨_, _, rfl⟩ := h; exact hs
   | dropOther _ => simp only [World.next, Option.some.injEq] at h; subst h; exact hs
+  | recordPage _ => obtain ⟨rfl, -⟩ := next_recordPage h; exact hs
+  | observe _ =>
+    obtain ⟨p, -, -, hc, -⟩ := next_observe h
+    rw [hs.1] at hc; cases hc
   | answer _ =>
     simp only [World.next] at h
     split at h

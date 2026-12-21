@@ -16,7 +16,7 @@ final class TransactionHistoryViewStateHolesTests: XCTestCase {
         let peerId = MessageHistoryTableFixture.peerId(910)
         let namespace = PostboxFixture.messageNamespace
         fixture.transaction { transaction -> Void in
-            transaction.removeHole(peerId: peerId, threadId: nil, namespace: namespace, space: .everywhere, range: 1 ... (Int32.max - 1))
+            transaction.closeHistoryRange(peerId: peerId, threadId: nil, namespace: namespace, space: .everywhere, range: 1 ... (Int32.max - 1))
             transaction.addHole(peerId: peerId, threadId: nil, namespace: namespace, space: .everywhere, range: 1 ... 100)
         }
         let holes = fixture.observe(fixture.postbox.messageHistoryHolesView())

@@ -12,6 +12,7 @@ import MetalEngine
 import CallScreen
 import AvatarNode
 import ContextUI
+import CallVideoFilter
 
 final class VideoChatParticipantThumbnailComponent: Component {
     let call: VideoChatCall
@@ -22,6 +23,7 @@ final class VideoChatParticipantThumbnailComponent: Component {
     let isSpeaking: Bool
     let displayVideo: Bool
     let interfaceOrientation: UIInterfaceOrientation
+    let videoFilter: CallVideoFilterSettings
     let action: (() -> Void)?
     let contextAction: ((EnginePeer, ContextExtractedContentContainingView, ContextGesture) -> Void)?
     
@@ -34,6 +36,7 @@ final class VideoChatParticipantThumbnailComponent: Component {
         isSpeaking: Bool,
         displayVideo: Bool,
         interfaceOrientation: UIInterfaceOrientation,
+        videoFilter: CallVideoFilterSettings,
         action: (() -> Void)?,
         contextAction: ((EnginePeer, ContextExtractedContentContainingView, ContextGesture) -> Void)?
     ) {
@@ -45,6 +48,7 @@ final class VideoChatParticipantThumbnailComponent: Component {
         self.isSpeaking = isSpeaking
         self.displayVideo = displayVideo
         self.interfaceOrientation = interfaceOrientation
+        self.videoFilter = videoFilter
         self.action = action
         self.contextAction = contextAction
     }
@@ -72,6 +76,9 @@ final class VideoChatParticipantThumbnailComponent: Component {
             return false
         }
         if lhs.interfaceOrientation != rhs.interfaceOrientation {
+            return false
+        }
+        if lhs.videoFilter != rhs.videoFilter {
             return false
         }
         if (lhs.action == nil) != (rhs.action == nil) {
@@ -275,7 +282,7 @@ final class VideoChatParticipantThumbnailComponent: Component {
                 if let current = self.videoLayer {
                     videoLayer = current
                 } else {
-                    videoLayer = PrivateCallVideoLayer(enableSharpening: false)
+                    videoLayer = PrivateCallVideoLayer()
                     self.videoLayer = videoLayer
                     self.extractedContainerView.contentView.layer.insertSublayer(videoLayer.blurredLayer, above: videoBackgroundLayer)
                     self.extractedContainerView.contentView.layer.insertSublayer(videoLayer, above: videoLayer.blurredLayer)
@@ -359,7 +366,18 @@ final class VideoChatParticipantThumbnailComponent: Component {
                     transition.setPosition(layer: videoLayer, position: rotatedVideoFrame.center)
                     transition.setBounds(layer: videoLayer, bounds: CGRect(origin: CGPoint(), size: rotatedVideoBoundsSize))
                     transition.setTransform(layer: videoLayer, transform: CATransform3DMakeRotation(CGFloat(rotationAngle), 0.0, 0.0, 1.0))
-                    videoLayer.renderSpec = RenderLayerSpec(size: RenderSize(width: Int(rotatedVideoResolution.width), height: Int(rotatedVideoResolution.height)), edgeInset: 2)
+                    // Thumbnails were never sharpened by the fixed kernel, which Fixed keeps.
+                    var videoFilter = component.videoFilter
+                    if videoFilter.sharpening == .fixed {
+                        videoFilter.sharpening = .off
+                    }
+                    videoLayer.filterSettings = videoFilter
+                    videoLayer.isMainVideo = false
+                    videoLayer.isScreenShare = component.isPresentation
+                    videoLayer.setRenderSizes(
+                        legacy: rotatedVideoResolution,
+                        display: CGSize(width: rotatedVideoBoundsSize.width * UIScreenScale, height: rotatedVideoBoundsSize.height * UIScreenScale)
+                    )
                     
                     transition.setPosition(layer: videoLayer.blurredLayer, position: rotatedBlurredVideoFrame.center)
                     transition.setBounds(layer: videoLayer.blurredLayer, bounds: CGRect(origin: CGPoint(), size: rotatedBlurredVideoBoundsSize))
@@ -483,6 +501,7 @@ final class VideoChatExpandedParticipantThumbnailsComponent: Component {
     let selectedParticipant: Participant.Key?
     let speakingParticipants: Set<EnginePeer.Id>
     let interfaceOrientation: UIInterfaceOrientation
+    let videoFilter: CallVideoFilterSettings
     let updateSelectedParticipant: (Participant.Key) -> Void
     let contextAction: ((EnginePeer, ContextExtractedContentContainingView, ContextGesture) -> Void)?
 
@@ -494,6 +513,7 @@ final class VideoChatExpandedParticipantThumbnailsComponent: Component {
         selectedParticipant: Participant.Key?,
         speakingParticipants: Set<EnginePeer.Id>,
         interfaceOrientation: UIInterfaceOrientation,
+        videoFilter: CallVideoFilterSettings,
         updateSelectedParticipant: @escaping (Participant.Key) -> Void,
         contextAction: ((EnginePeer, ContextExtractedContentContainingView, ContextGesture) -> Void)?
     ) {
@@ -504,6 +524,7 @@ final class VideoChatExpandedParticipantThumbnailsComponent: Component {
         self.selectedParticipant = selectedParticipant
         self.speakingParticipants = speakingParticipants
         self.interfaceOrientation = interfaceOrientation
+        self.videoFilter = videoFilter
         self.updateSelectedParticipant = updateSelectedParticipant
         self.contextAction = contextAction
     }
@@ -528,6 +549,9 @@ final class VideoChatExpandedParticipantThumbnailsComponent: Component {
             return false
         }
         if lhs.interfaceOrientation != rhs.interfaceOrientation {
+            return false
+        }
+        if lhs.videoFilter != rhs.videoFilter {
             return false
         }
         if (lhs.contextAction == nil) != (rhs.contextAction == nil) {
@@ -675,6 +699,7 @@ final class VideoChatExpandedParticipantThumbnailsComponent: Component {
                             isSpeaking: isSpeaking,
                             displayVideo: component.displayVideo,
                             interfaceOrientation: component.interfaceOrientation,
+                            videoFilter: component.videoFilter,
                             action: { [weak self] in
                                 guard let self, let component = self.component else {
                                     return

@@ -97,7 +97,7 @@ extension ChatListControllerImpl {
                     })
                 ]
             )
-            if let topController = self.navigationController?.topViewController as? ViewController {
+            if let topController = self.removalNavigationController?.topViewController as? ViewController {
                 topController.present(alertController, in: .window(.root))
             }
         }
@@ -105,12 +105,12 @@ extension ChatListControllerImpl {
     
     func presentOwnershipTransfer(chatPeer: EnginePeer, leaveGroup: @escaping () -> Void) {
         let presentController: (ViewController) -> Void = { [weak self] c in
-            if let topController = self?.navigationController?.topViewController as? ViewController {
+            if let topController = self?.removalNavigationController?.topViewController as? ViewController {
                 topController.present(c, in: .window(.root))
             }
         }
         let pushController: (ViewController) -> Void = { [weak self] c in
-            if let topController = self?.navigationController?.topViewController as? ViewController {
+            if let topController = self?.removalNavigationController?.topViewController as? ViewController {
                 topController.push(c)
             }
         }
