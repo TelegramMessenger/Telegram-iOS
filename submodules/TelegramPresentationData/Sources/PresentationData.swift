@@ -527,6 +527,9 @@ private func automaticThemeShouldSwitch(_ settings: AutomaticThemeSwitchSetting,
         return .single(true)
     } else if case .explicitNone = settings.trigger {
         return .single(false)
+    } else if case .system = settings.trigger {
+        // updatedPresentationData subscribes again when the window style changes.
+        return .single(systemUserInterfaceStyle == .dark)
     } else {
         return Signal { subscriber in
             let parameters = AutomaticThemeSwitchParameters(settings: settings)

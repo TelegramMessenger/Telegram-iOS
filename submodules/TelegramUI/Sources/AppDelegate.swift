@@ -235,6 +235,8 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
     private var statusBarHost: ApplicationStatusBarHost?
     private var dataImportSplash: LegacyDataImportSplash?
     private var memoryUsageOverlayView: UILabel?
+    private var memoryUsageTimer: Foundation.Timer?
+    private let memoryUsageSettingsDisposable = MetaDisposable()
     
     private let crashReportPromptDisposable = MetaDisposable()
     private var buildConfig: BuildConfig?
@@ -1782,14 +1784,48 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
         
         let _ = self.urlSession(identifier: "\(baseAppBundleId).backroundSession")
         
-        var previousReportedMemoryConsumption = 0
-        let _ = Foundation.Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true, block: { _ in
-            let value = getMemoryConsumption()
-            if abs(value - previousReportedMemoryConsumption) > 1 * 1024 * 1024 {
+        self.memoryUsageSettingsDisposable.set((self.sharedContextPromise.get()
+        |> mapToSignal { context -> Signal<(Bool, Bool), NoError> in
+            return context.sharedContext.accountManager.sharedData(keys: [SharedDataKeys.loggingSettings, ApplicationSpecificSharedDataKeys.experimentalUISettings])
+            |> map { data -> (Bool, Bool) in
+                let logging = data.entries[SharedDataKeys.loggingSettings]?.get(LoggingSettings.self) ?? LoggingSettings.defaultSettings
+                let showOverlay = data.entries[ApplicationSpecificSharedDataKeys.experimentalUISettings]?.get(ExperimentalUISettings.self)?.crashOnMemoryPressure == true
+                var loggingEnabled = logging.logToFile || logging.logToConsole
+                #if DEBUG
+                if ProcessInfo.processInfo.environment["TG_LOG_TO_CONSOLE"] == "1" {
+                    loggingEnabled = true
+                }
+                #endif
+                return (loggingEnabled, showOverlay)
+            }
+        }
+        |> distinctUntilChanged(isEqual: { $0.0 == $1.0 && $0.1 == $1.1 })
+        |> deliverOnMainQueue).start(next: { [weak self] loggingEnabled, showOverlay in
+            guard let self else {
+                return
+            }
+            self.memoryUsageTimer?.invalidate()
+            self.memoryUsageTimer = nil
+            if !showOverlay {
+                self.memoryUsageOverlayView?.removeFromSuperview()
+                self.memoryUsageOverlayView = nil
+            }
+            guard loggingEnabled || showOverlay else {
+                return
+            }
+
+            var previousReportedMemoryConsumption = 0
+            let timer = Foundation.Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+                guard let self else {
+                    return
+                }
+                let value = getMemoryConsumption()
+                guard abs(value - previousReportedMemoryConsumption) > 1024 * 1024 else {
+                    return
+                }
                 previousReportedMemoryConsumption = value
                 Logger.shared.log("App \(self.episodeId)", "Memory consumption: \(value / (1024 * 1024)) MB")
-                
-                if self.contextValue?.context.sharedContext.immediateExperimentalUISettings.crashOnMemoryPressure == true {
+                if showOverlay {
                     let memoryUsageOverlayView: UILabel
                     if let current = self.memoryUsageOverlayView {
                         memoryUsageOverlayView = current
@@ -1804,27 +1840,17 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
                         memoryUsageOverlayView.layer.zPosition = 1000.0
                         self.memoryUsageOverlayView = memoryUsageOverlayView
                         self.window?.addSubview(memoryUsageOverlayView)
-                        
+
                         memoryUsageOverlayView.center = CGPoint(x: 5.0, y: 36.0)
                     }
-                    
+
                     memoryUsageOverlayView.text = "\(value / (1024 * 1024)) MB"
                     memoryUsageOverlayView.sizeToFit()
-                } else {
-                    if let memoryUsageOverlayView = self.memoryUsageOverlayView {
-                        self.memoryUsageOverlayView = nil
-                        memoryUsageOverlayView.removeFromSuperview()
-                    }
-                }
-                
-                if !buildConfig.isAppStoreBuild {
-                    if value >= 2000 * 1024 * 1024 {
-                        if self.contextValue?.context.sharedContext.immediateExperimentalUISettings.crashOnMemoryPressure == true {
-                        }
-                    }
                 }
             }
-        })
+            timer.tolerance = 0.1
+            self.memoryUsageTimer = timer
+        }))
         
         //self.addBackgroundDownloadTask()
         
@@ -2273,6 +2299,8 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
     }
     
     func applicationWillTerminate(_ application: UIApplication) {
+        self.memoryUsageSettingsDisposable.dispose()
+        self.memoryUsageTimer?.invalidate()
         Logger.shared.log("App \(self.episodeId)", "terminating")
     }
     
