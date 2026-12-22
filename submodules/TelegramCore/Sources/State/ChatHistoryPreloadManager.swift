@@ -419,8 +419,11 @@ final class ChatHistoryPreloadManager {
                     }
                 }
             }
+            var mediaOrderChanged = false
             for entityId in removedEntityIds {
-                self.views.removeValue(forKey: entityId)
+                if let removed = self.views.removeValue(forKey: entityId), !removed.media.isEmpty {
+                    mediaOrderChanged = true
+                }
             }
             
             var combinedIndices: [(ChatHistoryPreloadIndex, Bool, Bool, Bool)] = []
@@ -437,11 +440,15 @@ final class ChatHistoryPreloadManager {
             
             for (index, hasUnread, isMuted, isPriority) in combinedIndices {
                 if let view = self.views[index.entity] {
-                    if view.index != index.index || view.hasUnread != hasUnread || view.isMuted != isMuted {
+                    if view.index != index.index || view.hasUnread != hasUnread || view.isMuted != isMuted || view.isPriority != isPriority {
                         let previousHole = view.currentHole
                         view.index = index.index
                         view.hasUnread = hasUnread
                         view.isMuted = isMuted
+                        view.isPriority = isPriority
+                        if !view.media.isEmpty {
+                            mediaOrderChanged = true
+                        }
                         
                         let updatedHole = view.currentHole
                         if previousHole != updatedHole {
@@ -500,6 +507,10 @@ final class ChatHistoryPreloadManager {
                         }
                     }))
                 }
+            }
+            // A removed view cannot emit another media update, even when it was the last one.
+            if mediaOrderChanged {
+                self.updateMedia()
             }
         }
     }
