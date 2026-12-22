@@ -189,6 +189,8 @@ open class RasterizedCompositionLayer: CALayer {
         }
         
         super.add(anim, forKey: key)
+        
+        self.onUpdatedIsAnimating?()
     }
     
     override public func removeAllAnimations() {

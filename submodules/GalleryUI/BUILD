@@ -92,6 +92,7 @@ swift_library(
     ]),
     deps = [
         ":GalleryUI",
+        "//submodules/TelegramUI/Components/RasterizedCompositionComponent",
     ],
 )
 
