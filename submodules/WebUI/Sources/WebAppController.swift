@@ -507,12 +507,8 @@ public final class WebAppController: ViewController, AttachmentContainable {
             
             self.webView?.removeObserver(self, forKeyPath: #keyPath(WKWebView.estimatedProgress))
             
-            if self.motionManager.isAccelerometerActive {
-                self.motionManager.stopAccelerometerUpdates()
-            }
-            if self.motionManager.isGyroActive {
-                self.motionManager.stopGyroUpdates()
-            }
+            self.locationRequests.dispose()
+            self.stopMotionUpdates()
         }
         
         override func didLoad() {
@@ -2880,6 +2876,36 @@ public final class WebAppController: ViewController, AttachmentContainable {
         }
         
         private let motionManager = CMMotionManager()
+        private var motionUpdatesPaused = false
+        private var absoluteOrientationRequested = false
+
+        private func stopMotionUpdates() {
+            self.motionManager.stopAccelerometerUpdates()
+            self.motionManager.stopDeviceMotionUpdates()
+            self.motionManager.stopGyroUpdates()
+        }
+
+        // Keep the Mini App's subscriptions and intervals while its window is minimized.
+        fileprivate func setMotionUpdatesPaused(_ paused: Bool) {
+            guard self.motionUpdatesPaused != paused else {
+                return
+            }
+            self.motionUpdatesPaused = paused
+            if paused {
+                self.stopMotionUpdates()
+            } else {
+                if self.isAccelerometerActive {
+                    self.startAccelerometerUpdates()
+                }
+                if self.isDeviceOrientationActive {
+                    self.startOrientationUpdates()
+                }
+                if self.isGyroscopeActive {
+                    self.startGyroUpdates()
+                }
+            }
+        }
+
         private var isAccelerometerActive = false
         fileprivate func setIsAccelerometerActive(_ isActive: Bool, refreshRate: Double? = nil) {
             guard self.motionManager.isAccelerometerAvailable else {
@@ -2901,23 +2927,29 @@ public final class WebAppController: ViewController, AttachmentContainable {
                 } else {
                     self.motionManager.accelerometerUpdateInterval = 1.0
                 }
-                self.motionManager.startAccelerometerUpdates(to: OperationQueue.main) { [weak self] accelerometerData, error in
-                    guard let self, let accelerometerData else {
-                        return
-                    }
-                    let gravityConstant: Double = 9.81
-                    let data: JSON = [
-                        "x": Double(accelerometerData.acceleration.x * gravityConstant),
-                        "y": Double(accelerometerData.acceleration.y * gravityConstant),
-                        "z": Double(accelerometerData.acceleration.z * gravityConstant)
-                    ]
-                    self.webView?.sendEvent(name: "accelerometer_changed", data: data.string)
+                if !self.motionUpdatesPaused {
+                    self.startAccelerometerUpdates()
                 }
             } else {
                 if self.motionManager.isAccelerometerActive {
                     self.motionManager.stopAccelerometerUpdates()
                 }
                 self.webView?.sendEvent(name: "accelerometer_stopped", data: nil)
+            }
+        }
+
+        private func startAccelerometerUpdates() {
+            self.motionManager.startAccelerometerUpdates(to: OperationQueue.main) { [weak self] accelerometerData, error in
+                guard let self, !self.motionUpdatesPaused, self.isAccelerometerActive, let accelerometerData else {
+                    return
+                }
+                let gravityConstant: Double = 9.81
+                let data: JSON = [
+                    "x": Double(accelerometerData.acceleration.x * gravityConstant),
+                    "y": Double(accelerometerData.acceleration.y * gravityConstant),
+                    "z": Double(accelerometerData.acceleration.z * gravityConstant)
+                ]
+                self.webView?.sendEvent(name: "accelerometer_changed", data: data.string)
             }
         }
         
@@ -2943,52 +2975,60 @@ public final class WebAppController: ViewController, AttachmentContainable {
                     self.motionManager.deviceMotionUpdateInterval = 1.0
                 }
                 
-                var effectiveIsAbsolute = false
-                let referenceFrame: CMAttitudeReferenceFrame
-                
-                if absolute && [.authorizedWhenInUse, .authorizedAlways].contains(sharedLocationAuthorizationManager.authorizationStatus) && CMMotionManager.availableAttitudeReferenceFrames().contains(.xTrueNorthZVertical) {
-                    referenceFrame = .xTrueNorthZVertical
-                    effectiveIsAbsolute = true
-                } else if absolute && CMMotionManager.availableAttitudeReferenceFrames().contains(.xMagneticNorthZVertical) {
-                    referenceFrame = .xMagneticNorthZVertical
-                    effectiveIsAbsolute = true
-                } else {
-                    if CMMotionManager.availableAttitudeReferenceFrames().contains(.xArbitraryCorrectedZVertical) {
-                        referenceFrame = .xArbitraryCorrectedZVertical
-                    } else {
-                        referenceFrame = .xArbitraryZVertical
-                    }
-                    effectiveIsAbsolute = false
-                }
-                self.motionManager.startDeviceMotionUpdates(using: referenceFrame, to: OperationQueue.main) { [weak self] motionData, error in
-                    guard let self, let motionData else {
-                        return
-                    }
-                    var alpha: Double
-                    if effectiveIsAbsolute {
-                        alpha = motionData.heading * .pi / 180.0
-                        if alpha > .pi {
-                            alpha -= 2.0 * .pi
-                        } else if alpha < -.pi {
-                            alpha += 2.0 * .pi
-                        }
-                    } else {
-                        alpha = motionData.attitude.yaw
-                    }
-                    
-                    let data: JSON = [
-                        "absolute": effectiveIsAbsolute,
-                        "alpha": Double(alpha),
-                        "beta": Double(motionData.attitude.pitch),
-                        "gamma": Double(motionData.attitude.roll)
-                    ]
-                    self.webView?.sendEvent(name: "device_orientation_changed", data: data.string)
+                self.absoluteOrientationRequested = absolute
+                if !self.motionUpdatesPaused {
+                    self.startOrientationUpdates()
                 }
             } else {
                 if self.motionManager.isDeviceMotionActive {
                     self.motionManager.stopDeviceMotionUpdates()
                 }
                 self.webView?.sendEvent(name: "device_orientation_stopped", data: nil)
+            }
+        }
+
+        private func startOrientationUpdates() {
+            let absolute = self.absoluteOrientationRequested
+            var effectiveIsAbsolute = false
+            let referenceFrame: CMAttitudeReferenceFrame
+
+            if absolute && [.authorizedWhenInUse, .authorizedAlways].contains(sharedLocationAuthorizationManager.authorizationStatus) && CMMotionManager.availableAttitudeReferenceFrames().contains(.xTrueNorthZVertical) {
+                referenceFrame = .xTrueNorthZVertical
+                effectiveIsAbsolute = true
+            } else if absolute && CMMotionManager.availableAttitudeReferenceFrames().contains(.xMagneticNorthZVertical) {
+                referenceFrame = .xMagneticNorthZVertical
+                effectiveIsAbsolute = true
+            } else {
+                if CMMotionManager.availableAttitudeReferenceFrames().contains(.xArbitraryCorrectedZVertical) {
+                    referenceFrame = .xArbitraryCorrectedZVertical
+                } else {
+                    referenceFrame = .xArbitraryZVertical
+                }
+                effectiveIsAbsolute = false
+            }
+            self.motionManager.startDeviceMotionUpdates(using: referenceFrame, to: OperationQueue.main) { [weak self] motionData, error in
+                guard let self, !self.motionUpdatesPaused, self.isDeviceOrientationActive, let motionData else {
+                    return
+                }
+                var alpha: Double
+                if effectiveIsAbsolute {
+                    alpha = motionData.heading * .pi / 180.0
+                    if alpha > .pi {
+                        alpha -= 2.0 * .pi
+                    } else if alpha < -.pi {
+                        alpha += 2.0 * .pi
+                    }
+                } else {
+                    alpha = motionData.attitude.yaw
+                }
+
+                let data: JSON = [
+                    "absolute": effectiveIsAbsolute,
+                    "alpha": Double(alpha),
+                    "beta": Double(motionData.attitude.pitch),
+                    "gamma": Double(motionData.attitude.roll)
+                ]
+                self.webView?.sendEvent(name: "device_orientation_changed", data: data.string)
             }
         }
         
@@ -3013,22 +3053,28 @@ public final class WebAppController: ViewController, AttachmentContainable {
                 } else {
                     self.motionManager.gyroUpdateInterval = 1.0
                 }
-                self.motionManager.startGyroUpdates(to: OperationQueue.main) { [weak self] gyroData, error in
-                    guard let self, let gyroData else {
-                        return
-                    }
-                    let data: JSON = [
-                        "x": Double(gyroData.rotationRate.x),
-                        "y": Double(gyroData.rotationRate.y),
-                        "z": Double(gyroData.rotationRate.z)
-                    ]
-                    self.webView?.sendEvent(name: "gyroscope_changed", data: data.string)
+                if !self.motionUpdatesPaused {
+                    self.startGyroUpdates()
                 }
             } else {
                 if self.motionManager.isGyroActive {
                     self.motionManager.stopGyroUpdates()
                 }
                 self.webView?.sendEvent(name: "gyroscope_stopped", data: nil)
+            }
+        }
+
+        private func startGyroUpdates() {
+            self.motionManager.startGyroUpdates(to: OperationQueue.main) { [weak self] gyroData, error in
+                guard let self, !self.motionUpdatesPaused, self.isGyroscopeActive, let gyroData else {
+                    return
+                }
+                let data: JSON = [
+                    "x": Double(gyroData.rotationRate.x),
+                    "y": Double(gyroData.rotationRate.y),
+                    "z": Double(gyroData.rotationRate.z)
+                ]
+                self.webView?.sendEvent(name: "gyroscope_changed", data: data.string)
             }
         }
         
@@ -3881,6 +3927,7 @@ public final class WebAppController: ViewController, AttachmentContainable {
         }
         
         private let locationManager = LocationManager()
+        private let locationRequests = DisposableSet()
         fileprivate func requestLocation() {
             let context = self.context
             DeviceAccess.authorizeAccess(to: .location(.send), locationManager: self.locationManager, presentationData: self.presentationData, present: { [weak self] c, a in
@@ -3904,13 +3951,31 @@ public final class WebAppController: ViewController, AttachmentContainable {
                     if let location = state?.location {
                         if location.isRequested {
                             if location.isAllowed {
-                                let locationCoordinates = Signal<CLLocation, NoError> { subscriber in
-                                    return context.sharedContext.locationManager!.push(mode: DeviceLocationMode.preciseForeground, updated: { location, _ in
+                                guard let manager = context.sharedContext.locationManager else {
+                                    self.webView?.sendEvent(name: "location_requested", data: JSON(dictionary: ["available": false])?.string)
+                                    return
+                                }
+                                let locationCoordinates = Signal<CLLocation?, NoError> { subscriber in
+                                    return manager.push(mode: .preciseForeground, updated: { location, _ in
                                         subscriber.putNext(location)
                                         subscriber.putCompletion()
                                     })
-                                } |> deliverOnMainQueue
-                                let _ = locationCoordinates.startStandalone(next: { location in
+                                }
+                                |> timeout(5.0, queue: Queue.mainQueue(), alternate: .single(nil))
+                                |> deliverOnMainQueue
+
+                                // Register before starting because a cached fix can arrive synchronously.
+                                let request = MetaDisposable()
+                                self.locationRequests.add(request)
+                                request.set(locationCoordinates.start(next: { [weak self, weak request] location in
+                                    guard let self, let request else {
+                                        return
+                                    }
+                                    self.locationRequests.remove(request)
+                                    guard let location else {
+                                        self.webView?.sendEvent(name: "location_requested", data: JSON(dictionary: ["available": false])?.string)
+                                        return
+                                    }
                                     var data: [String: Any] = [:]
                                     data["available"] = true
                                     data["latitude"] = location.coordinate.latitude
@@ -3929,7 +3994,7 @@ public final class WebAppController: ViewController, AttachmentContainable {
                                     if let serializedData = JSON(dictionary: data)?.string {
                                         self.webView?.sendEvent(name: "location_requested", data: serializedData)
                                     }
-                                })
+                                }))
                             } else {
                                 var data: [String: Any] = [:]
                                 data["available"] = false
@@ -4554,6 +4619,7 @@ public final class WebAppController: ViewController, AttachmentContainable {
     public var isMinimized: Bool = false {
         didSet {
             if self.isMinimized != oldValue {
+                self.controllerNode.setMotionUpdatesPaused(self.isMinimized)
                 if self.isMinimized {
                     self.controllerNode.webView?.hideScrollIndicators()
                 } else {
