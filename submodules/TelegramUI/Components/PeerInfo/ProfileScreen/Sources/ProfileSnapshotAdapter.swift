@@ -106,7 +106,7 @@ extension ProfileSnapshot {
         let badge = badges.credibility
 
         let isMuted = peerInfoIsChatMuted(peer: peer, peerNotificationSettings: data.peerNotificationSettings, threadNotificationSettings: data.threadNotificationSettings, globalNotificationSettings: data.globalNotificationSettings)
-        let buttonKeys = peerInfoHeaderButtons(peer: peer, cachedData: data.cachedData, isOpenedFromChat: peerInfoHeaderIsInUserChat(isOpenedFromChat: isOpenedFromChat, sharedMediaFromForumTopic: sharedMediaFromForumTopic), isExpanded: true, videoCallsEnabled: videoCallsEnabled, isSecretChat: isSecretChat, isContact: data.isContact, threadInfo: nil)
+        let buttonKeys = peerInfoHeaderButtons(peer: peer, cachedData: data.cachedData, isOpenedFromChat: peerInfoHeaderIsInUserChat(isOpenedFromChat: isOpenedFromChat, sharedMediaFromForumTopic: sharedMediaFromForumTopic), isExpanded: true, videoCallsEnabled: videoCallsEnabled, isSecretChat: isSecretChat, isContact: data.isContact, isSupportAccount: context.supportContext != nil, threadInfo: nil)
         var buttons: [ProfileButtonKind] = []
         for key in buttonKeys {
             switch key {

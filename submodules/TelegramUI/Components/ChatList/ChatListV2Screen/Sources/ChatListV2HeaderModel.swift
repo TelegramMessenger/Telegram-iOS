@@ -707,6 +707,8 @@ final class ChatListV2HeaderModel {
                             self?.screen?.editPressed()
                         }
                     )
+                } else if self.context.supportContext != nil {
+                    self.rightButton = nil
                 } else {
                     self.rightButton = NavigationBarComponent.Button(id: "compose",
                         content: .icon(imageName: "Chat List/ComposeIcon"),
@@ -742,7 +744,14 @@ final class ChatListV2HeaderModel {
                     }
                 }
                 
-                if storyPostingAvailable {
+                if self.context.supportContext != nil {
+                    self.storyButton = NavigationBarComponent.Button(id: "abuseBot",
+                        content: .icon(imageName: "Chat/Input/Accessory Panels/MessageSelectionReport"),
+                        action: { [weak self] _ in
+                            self?.screen?.openSupportAbuseBot()
+                        }
+                    )
+                } else if storyPostingAvailable {
                     self.storyButton = NavigationBarComponent.Button(id: "story",
                         content: .icon(imageName: "Chat List/AddStoryIcon"),
                         action: { [weak self] sourceView in

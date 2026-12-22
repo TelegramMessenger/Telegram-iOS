@@ -262,6 +262,7 @@ public final class TextSelectionNode: ASDisplayNode {
     private let textNodeOrView: TextNodeOrView
     private let updateIsActive: (Bool) -> Void
     public var canBeginSelection: (CGPoint) -> Bool = { _ in true }
+    public var adjustInitialSelection: ((NSRange) -> NSRange)?
     public var updateRange: ((NSRange?) -> Void)?
     public var presentMenu: ((UIView, CGPoint, [ContextMenuAction]) -> Void)?
     /// Set by an editable host: the menu then offers Delete, which ends the selection and passes its range here.
@@ -440,7 +441,10 @@ public final class TextSelectionNode: ASDisplayNode {
                 resultRange = NSRange(location: stringIndex, length: 1)
             }
         }
-        
+        if let range = resultRange, let adjustInitialSelection = self.adjustInitialSelection {
+            resultRange = adjustInitialSelection(range)
+        }
+
         self.currentRange = resultRange.flatMap {
             ($0.lowerBound, $0.upperBound)
         }

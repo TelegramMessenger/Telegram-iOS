@@ -60,7 +60,7 @@ extension ProfileSnapshot {
 
         // Today's buttons (`peerInfoHeaderButtons`, its folding included); a broadcast's voice chat is its Live Stream.
         let isMuted = peerInfoIsChatMuted(peer: peer, peerNotificationSettings: data.peerNotificationSettings, threadNotificationSettings: data.threadNotificationSettings, globalNotificationSettings: data.globalNotificationSettings)
-        let buttonKeys = peerInfoHeaderButtons(peer: peer, cachedData: data.cachedData, isOpenedFromChat: isOpenedFromChat, isExpanded: true, videoCallsEnabled: true, isSecretChat: false, isContact: false, threadInfo: nil)
+        let buttonKeys = peerInfoHeaderButtons(peer: peer, cachedData: data.cachedData, isOpenedFromChat: isOpenedFromChat, isExpanded: true, videoCallsEnabled: true, isSecretChat: false, isContact: false, isSupportAccount: context.supportContext != nil, threadInfo: nil)
         var buttons: [ProfileButtonKind] = []
         for key in buttonKeys {
             switch key {
@@ -188,7 +188,7 @@ extension ProfileSnapshot {
         menu.isBroadcast = true
         menu.starGiftsAvailable = cachedData?.flags.contains(.starGiftsAvailable) ?? false
         // Today's More lists the buttons the header folded: the unfolded set's Search, gone from the row.
-        let unfoldedKeys = peerInfoHeaderButtons(peer: peer, cachedData: data.cachedData, isOpenedFromChat: isOpenedFromChat, isExpanded: false, videoCallsEnabled: true, isSecretChat: false, isContact: false, threadInfo: nil)
+        let unfoldedKeys = peerInfoHeaderButtons(peer: peer, cachedData: data.cachedData, isOpenedFromChat: isOpenedFromChat, isExpanded: false, videoCallsEnabled: true, isSecretChat: false, isContact: false, isSupportAccount: context.supportContext != nil, threadInfo: nil)
         menu.searchInMore = unfoldedKeys.contains(.search) && !buttonKeys.contains(.search)
         if case let .broadcast(info) = channel.info, info.flags.contains(.hasDiscussionGroup), !buttonKeys.contains(.discussion) {
             menu.showsViewDiscussion = true

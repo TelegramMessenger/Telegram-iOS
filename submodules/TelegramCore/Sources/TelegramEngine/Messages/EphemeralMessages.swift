@@ -304,12 +304,14 @@ private func updatesWithoutWelcomeMessage(_ updates: Api.Updates, messageId: Mes
     }
 }
 
-func _internal_failStaleEphemeralOutgoingMessages(postbox: Postbox) -> Signal<Void, NoError> {
+func _internal_failStaleEphemeralOutgoingMessages(postbox: Postbox, accountPeerId: PeerId) -> Signal<Void, NoError> {
     return postbox.transaction { transaction -> Void in
         let pendingEntry = transaction.getPreferencesEntry(key: PreferencesKeys.pendingEphemeralSendPeers)?.get(PendingEphemeralSendPeers.self)
         let peerIds: Set<PeerId>
         if let pendingEntry {
             peerIds = Set(pendingEntry.peerIds.map(PeerId.init))
+        } else if isSupportAccount(transaction: transaction, accountPeerId: accountPeerId) {
+            peerIds = Set(transaction.chatListGetAllPeerIds(groupId: .root) + transaction.chatListGetAllPeerIds(groupId: Namespaces.PeerGroup.archive))
         } else {
             peerIds = Set(transaction.chatListGetAllPeerIds())
         }

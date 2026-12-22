@@ -171,7 +171,7 @@ final class AuthorizedApplicationContext {
         self.showCallsTab = showCallsTab
         // `context.isPremium` is the stored account peer's from the context's creation (`AccountInitialData.premium`), so
         // under `news_feed = premium` a Premium account's tab bar is built with News, not given it once the peer is read.
-        self.showNewsTab = isNewsFeedEnabled(appConfiguration: context.currentAppConfiguration.with { $0 }, isPremium: context.isPremium)
+        self.showNewsTab = isNewsFeedEnabled(appConfiguration: context.currentAppConfiguration.with { $0 }, isPremium: context.isPremium, isSupportAccount: context.supportContext != nil)
         // Before the root controller: its chat list comes from the factory, which follows this decision.
         let _ = context.sharedContextImpl.latchChatListV2(appConfiguration: context.currentAppConfiguration.with { $0 }, accountId: context.account.id)
         // Before the root controller too: its Settings tab follows this decision.
@@ -364,11 +364,16 @@ final class AuthorizedApplicationContext {
                         })
                     }
                     
-                    let inAppNotificationSettings: InAppNotificationSettings
+                    var inAppNotificationSettings: InAppNotificationSettings
                     if let current = strongSelf.inAppNotificationSettings {
                         inAppNotificationSettings = current
                     } else {
                         inAppNotificationSettings = InAppNotificationSettings.defaultSettings
+                    }
+                    if let supportContext = strongSelf.context.supportContext, !supportContext.currentInAppNotifications {
+                        inAppNotificationSettings.playSounds = false
+                        inAppNotificationSettings.vibrate = false
+                        inAppNotificationSettings.displayPreviews = false
                     }
                     
                     if let appLockContext = strongSelf.context.sharedContext.appLockContext as? AppLockContextImpl {
@@ -834,9 +839,10 @@ final class AuthorizedApplicationContext {
             return peer?.isPremium ?? false
         }
         |> distinctUntilChanged
+        let isSupportAccount = context.supportContext != nil
         self.showNewsTabDisposable = (combineLatest(context.appConfiguration, isPremiumSignal)
         |> map { appConfiguration, isPremium -> Bool in
-            return isNewsFeedEnabled(appConfiguration: appConfiguration, isPremium: isPremium)
+            return isNewsFeedEnabled(appConfiguration: appConfiguration, isPremium: isPremium, isSupportAccount: isSupportAccount)
         }
         |> distinctUntilChanged
         |> deliverOnMainQueue).start(next: { [weak self] value in

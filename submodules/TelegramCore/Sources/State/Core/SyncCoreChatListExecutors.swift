@@ -133,6 +133,7 @@ extension AccountStateManager.Impl {
         let queue = self.queue
         let postbox = self.postbox
         let accountPeerId = self.accountPeerId
+        let eventHub = self.eventHub
         guard let entry = SyncCoreChatListHoleKey(plan.hole).entry else {
             host.feedChatList(.committed(token: token, result: .holeGone))
             return
@@ -171,7 +172,10 @@ extension AccountStateManager.Impl {
                     Logger.shared.log("State", "SyncCoreHost: chat list \(groupId) page over \(hole.index): the answers are too old to store, writing nothing")
                     return (.holeGone, true, [])
                 }
-                writeFetchedChatListPage(transaction: transaction, accountPeerId: accountPeerId, groupId: groupId, hole: hole, fetchedChats: fetchedChats, additionalPeers: additionalPeers, additionalMessages: additionalMessages, fetchStartedAt: box.fetchStartedAt, folderChangeMark: box.folderChangeMark, pinnedWriteMark: box.pinnedWriteMark, writesChannelStates: false, counterMark: box.counterMark)
+                let supportReceivedDrafts = writeFetchedChatListPage(transaction: transaction, accountPeerId: accountPeerId, groupId: groupId, hole: hole, fetchedChats: fetchedChats, additionalPeers: additionalPeers, additionalMessages: additionalMessages, fetchStartedAt: box.fetchStartedAt, folderChangeMark: box.folderChangeMark, pinnedWriteMark: box.pinnedWriteMark, writesChannelStates: false, counterMark: box.counterMark)
+                if !supportReceivedDrafts.isEmpty {
+                    eventHub.supportReceivedDraftsPipe.putNext(supportReceivedDrafts)
+                }
                 var hints: [(PeerId, Int32, SyncCoreChannelState?, Bool)] = []
                 for (peerId, pts) in fetchedChats.channelStates {
                     let stored = (transaction.getPeerChatState(peerId) as? ChannelState).map(SyncCoreChannelState.init)

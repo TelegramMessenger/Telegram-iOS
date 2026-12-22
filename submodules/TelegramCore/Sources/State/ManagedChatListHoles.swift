@@ -38,7 +38,8 @@ private final class ManagedChatListHolesState {
 
 /// The chat list's holes the views show, filled one at a time, the highest first. With `stateManager` on the core path
 /// (`usesLeanSyncCore`) the holes go to its chat-list machine, which fills them (M4); otherwise they are filled here.
-func managedChatListHoles(network: Network, postbox: Postbox, accountPeerId: PeerId, stateManager: AccountStateManager? = nil) -> Signal<Void, NoError> {
+/// A support account's holes older than its chat loading period are held on both paths.
+func managedChatListHoles(network: Network, postbox: Postbox, accountPeerId: PeerId, stateManager: AccountStateManager? = nil, supportContext: SupportContext? = nil) -> Signal<Void, NoError> {
     return Signal { _ in
         let core = stateManager.flatMap { $0.usesLeanSyncCore ? $0 : nil }
         let state = Atomic(value: ManagedChatListHolesState())
@@ -48,7 +49,15 @@ func managedChatListHoles(network: Network, postbox: Postbox, accountPeerId: Pee
         let filtersKey: PostboxViewKey = .preferences(keys: Set([PreferencesKeys.chatListFilters]))
         let combinedView = postbox.combinedView(keys: [topRootHoleKey, topArchiveHoleKey, filtersKey])
         
-        let disposable = combineLatest(postbox.chatListHolesView(), combinedView).start(next: { view, combinedView in
+        let chatListLoadTill: Signal<Int32?, NoError>
+        if let supportContext {
+            chatListLoadTill = supportContext.chatListLoadTill
+            |> map(Optional.init)
+        } else {
+            chatListLoadTill = .single(nil)
+        }
+        
+        let disposable = combineLatest(postbox.chatListHolesView(), combinedView, chatListLoadTill).start(next: { view, combinedView, chatListLoadTill in
             var entries = Array(view.entries).sorted(by: { lhs, rhs in
                 return lhs.hole.index > rhs.hole.index
             })
@@ -70,6 +79,12 @@ func managedChatListHoles(network: Network, postbox: Postbox, accountPeerId: Pee
                 }
             }
             
+            if let chatListLoadTill {
+                entries.removeAll(where: { entry in
+                    return supportChatListHoleIsHeld(holeTimestamp: entry.hole.index.timestamp, loadTill: chatListLoadTill)
+                })
+            }
+
             if let core {
                 core.showChatListHoles(entries)
                 return
@@ -83,7 +98,7 @@ func managedChatListHoles(network: Network, postbox: Postbox, accountPeerId: Pee
             }
             
             for (entry, disposable) in added {
-                disposable.set(fetchChatListHole(postbox: postbox, network: network, accountPeerId: accountPeerId, groupId: entry.groupId, hole: entry.hole).start())
+                disposable.set(fetchChatListHole(postbox: postbox, network: network, accountPeerId: accountPeerId, supportContext: supportContext, groupId: entry.groupId, hole: entry.hole).start())
             }
         })
         

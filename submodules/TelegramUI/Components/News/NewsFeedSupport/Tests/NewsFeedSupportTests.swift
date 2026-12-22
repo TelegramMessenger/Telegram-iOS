@@ -163,7 +163,7 @@ final class NewsFeedSupportTests: XCTestCase {
 
     // The app-config rule, as it applies once the feed API is compiled in.
     private func isEnabled(_ configuration: AppConfiguration, isPremium: Bool = false) -> Bool {
-        return isNewsFeedEnabled(appConfiguration: configuration, isPremium: isPremium, apiIsAvailable: true)
+        return isNewsFeedEnabled(appConfiguration: configuration, isPremium: isPremium, isSupportAccount: false, apiIsAvailable: true)
     }
 
     private let devValues: [Double?] = [nil, 0.0, 1.0]
@@ -239,13 +239,18 @@ final class NewsFeedSupportTests: XCTestCase {
 
     // With the feed API parked News stays off, whatever the app config says.
     func testNewsIsOffWhileTheFeedApiIsParked() {
-        XCTAssertFalse(isNewsFeedEnabled(appConfiguration: self.configuration(.string("enabled"), dev: 1.0), isPremium: true, apiIsAvailable: false))
-        XCTAssertFalse(isNewsFeedEnabled(appConfiguration: self.configuration(.string("premium"), dev: nil), isPremium: true, apiIsAvailable: false))
+        XCTAssertFalse(isNewsFeedEnabled(appConfiguration: self.configuration(.string("enabled"), dev: 1.0), isPremium: true, isSupportAccount: false, apiIsAvailable: false))
+        XCTAssertFalse(isNewsFeedEnabled(appConfiguration: self.configuration(.string("premium"), dev: nil), isPremium: true, isSupportAccount: false, apiIsAvailable: false))
+    }
+
+    func testNewsIsOffForASupportAccountWhateverTheAppConfigSays() {
+        XCTAssertFalse(isNewsFeedEnabled(appConfiguration: self.configuration(.string("enabled"), dev: 1.0), isPremium: true, isSupportAccount: true, apiIsAvailable: true))
+        XCTAssertFalse(isNewsFeedEnabled(appConfiguration: self.configuration(.string("premium"), dev: nil), isPremium: true, isSupportAccount: true, apiIsAvailable: true))
     }
 
     // Call sites pass no `apiIsAvailable`: the gate follows the build's feed API.
     func testTheGateFollowsTheBuildsFeedApi() {
-        XCTAssertEqual(isNewsFeedEnabled(appConfiguration: self.configuration(.string("enabled"), dev: nil), isPremium: false), newsFeedApiIsAvailable)
+        XCTAssertEqual(isNewsFeedEnabled(appConfiguration: self.configuration(.string("enabled"), dev: nil), isPremium: false, isSupportAccount: false), newsFeedApiIsAvailable)
     }
 
     // MARK: preview text

@@ -288,7 +288,7 @@ private func synchronizePinnedChats(transaction: Transaction, postbox: Postbox, 
                 let _ = transaction.addMessages(additionalMessages, location: .Random)
                 
                 // A local read the server has not got yet is kept, and pushed (R-3).
-                resetIncomingReadStatesKeepingLocalMarks(transaction: transaction, readStates, context: "pinned chats sync")
+                resetIncomingReadStatesKeepingLocalMarks(transaction: transaction, supportReadStatesToStore(transaction: transaction, accountPeerId: accountPeerId, readStates: readStates), context: "pinned chats sync")
                 
                 for (peerId, pts) in channelStates {
                     if let _ = transaction.getPeerChatState(peerId) as? ChannelState {

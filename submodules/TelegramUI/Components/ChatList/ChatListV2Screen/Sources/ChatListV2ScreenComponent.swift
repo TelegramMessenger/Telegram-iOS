@@ -402,7 +402,7 @@ final class ChatListV2ScreenComponent: Component {
         }
 
         /// The current page.
-        private var page: ChatListV2PageView? {
+        var page: ChatListV2PageView? {
             guard let component = self.component else {
                 return nil
             }

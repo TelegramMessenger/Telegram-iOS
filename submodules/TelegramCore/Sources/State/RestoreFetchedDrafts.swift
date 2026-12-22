@@ -88,10 +88,21 @@ func _internal_synchronizeableChatInputState(accountPeerId: PeerId, peerId: Peer
 // hole-fill never clobbers a newer local edit. Every dialog is passed in (one without a draft as an empty one), for
 // the chat's AI composer style; only a non-empty `.draftMessage` is written as a draft, so a fetch never clears a
 // draft (clearing stays with the real-time updateDraftMessage path).
-func _internal_applyFetchedChatInputStates(transaction: Transaction, accountPeerId: PeerId, inputStates: [(PeerId, Api.DraftMessage)]) {
+//
+// A support account keeps its main-thread drafts local: the non-empty ones of the chats its occupation tracks are
+// returned for it instead of being written.
+@discardableResult
+func _internal_applyFetchedChatInputStates(transaction: Transaction, accountPeerId: PeerId, inputStates: [(PeerId, Api.DraftMessage)]) -> [SupportReceivedDraft] {
+    let keepsDraftsLocal = supportKeepsDraftLocal(transaction: transaction, accountPeerId: accountPeerId, threadId: nil)
+    var supportReceivedDrafts: [SupportReceivedDraft] = []
     for (peerId, apiDraft) in inputStates {
         _internal_applyFetchedDialogDraft(transaction: transaction, accountPeerId: accountPeerId, peerId: peerId, threadId: nil, draft: apiDraft)
+        if keepsDraftsLocal, case .draftMessage = apiDraft, supportTracksOccupation(transaction: transaction, peerId: peerId, accountPeerId: accountPeerId) {
+            let inputState = _internal_synchronizeableChatInputState(accountPeerId: accountPeerId, peerId: peerId, apiDraft: apiDraft)
+            supportReceivedDrafts.append(SupportReceivedDraft(peerId: peerId, text: supportReceivedDraftText(inputState)))
+        }
     }
+    return supportReceivedDrafts
 }
 
 /// A fetched dialog's draft (a chat-list page's, an account reset's, and a `messages.getPeerDialogs` dialog's or a
@@ -104,6 +115,9 @@ func _internal_applyFetchedChatInputStates(transaction: Transaction, accountPeer
 func _internal_applyFetchedDialogDraft(transaction: Transaction, accountPeerId: PeerId, peerId: PeerId, threadId: Int64?, draft apiDraft: Api.DraftMessage?) {
     if threadId == nil {
         _internal_storeAiComposeChatStyle(transaction: transaction, peerId: peerId, style: _internal_aiComposeChatStyle(apiDraft: apiDraft))
+    }
+    if supportKeepsDraftLocal(transaction: transaction, accountPeerId: accountPeerId, threadId: threadId) {
+        return
     }
     guard let apiDraft, case .draftMessage = apiDraft, let parsed = _internal_synchronizeableChatInputState(accountPeerId: accountPeerId, peerId: peerId, apiDraft: apiDraft) else {
         return

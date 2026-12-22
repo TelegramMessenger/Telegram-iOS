@@ -81,17 +81,25 @@ final class ChatListV2PageInteractionHost {
         self.isSideList = isSideList
         // `ChatListContainerNode(isInlineMode: controller.isSideList)`: the side list's rows are inline rows.
         self.isInlineMode = isSideList
-        let state = ChatListNodeState(presentationData: presentationData, editing: false, peerIdWithRevealedOptions: nil, selectedPeerIds: Set(), foundPeers: [], selectedPeerMap: [:], selectedAdditionalCategoryIds: Set(), peerInputActivities: nil, pendingRemovalItemIds: Set(), pendingClearHistoryPeerIds: Set(), hiddenItemShouldBeTemporaryRevealed: false, hiddenPsaPeerId: nil, selectedThreadIds: Set(), archiveStoryState: nil)
+        let state = ChatListNodeState(presentationData: presentationData, editing: false, peerIdWithRevealedOptions: nil, selectedPeerIds: Set(), foundPeers: [], selectedPeerMap: [:], selectedAdditionalCategoryIds: Set(), peerInputActivities: nil, pendingRemovalItemIds: Set(), pendingClearHistoryPeerIds: Set(), hiddenItemShouldBeTemporaryRevealed: false, hiddenPsaPeerId: nil, selectedThreadIds: Set(), archiveStoryState: nil, supportChatListLoadTill: nil)
         self.currentState = state
         self.statePromise = ValuePromise(state, ignoreRepeated: true)
         self.interaction = self.makeInteraction()
         self.startInputActivities()
+        // A support account's Load more period, claims and hidden outgoing-only chats (CLN:3164-3168).
+        if let supportContext = context.supportContext {
+            self.supportStateDisposable = chatListSupportStateSubscription(supportContext: supportContext, updateState: { [weak self] f in
+                self?.updateState(f)
+            })
+        }
     }
 
     private var activityStatusesDisposable: Disposable?
+    private var supportStateDisposable: Disposable?
 
     deinit {
         self.activityStatusesDisposable?.dispose()
+        self.supportStateDisposable?.dispose()
     }
 
     /// Typing, as `ChatListNode` subscribes to it (CLN:2966-3124): every peer's input activities but emoji interaction

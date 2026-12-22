@@ -91,7 +91,14 @@ func chatMessageDisplaySendMessageOptions(selfController: ChatControllerImpl, no
     |> map { style -> TextProcessingAlwaysUseSettings? in
         return style.flatMap(TextProcessingAlwaysUseSettings.init(chatStyle:))
     }
-    
+
+    let supportSendSwitchesChat: Signal<Bool, NoError>
+    if selfController.context.supportContext != nil, selfController.supportOccupationPeerId != nil {
+        supportSendSwitchesChat = selfController.context.engine.messages.supportSendSwitchesChat()
+    } else {
+        supportSendSwitchesChat = .single(false)
+    }
+
     let _ = (combineLatest(
         selfController.context.account.viewTracker.peerView(peerId) |> take(1),
         effectItems,
@@ -99,9 +106,10 @@ func chatMessageDisplaySendMessageOptions(selfController: ChatControllerImpl, no
         hasPremium,
         editMessages,
         ChatSendMessageContextScreen.initialData(context: selfController.context, currentMessageEffectId: currentMessageEffect?.id),
-        alwaysUseAI
+        alwaysUseAI,
+        supportSendSwitchesChat
     )
-    |> deliverOnMainQueue).startStandalone(next: { [weak selfController] peerView, effectItems, availableMessageEffects, hasPremium, editMessages, initialData, alwaysUseAI in
+    |> deliverOnMainQueue).startStandalone(next: { [weak selfController] peerView, effectItems, availableMessageEffects, hasPremium, editMessages, initialData, alwaysUseAI, supportSendSwitchesChat in
         guard let selfController, let peer = peerViewMainPeer(peerView) else {
             return
         }
@@ -284,7 +292,8 @@ func chatMessageDisplaySendMessageOptions(selfController: ChatControllerImpl, no
                     hasTimers: false,
                     sendPaidMessageStars: selfController.presentationInterfaceState.sendPaidMessageStars,
                     isMonoforum: selfController.presentationInterfaceState.renderedPeer?.peer?.isMonoForum ?? false,
-                    aiRewrite: aiRewrite
+                    aiRewrite: aiRewrite,
+                    canSendWithoutSwitching: supportSendSwitchesChat && mediaPreview == nil
                 )),
                 hasEntityKeyboard: hasEntityKeyboard,
                 gesture: gesture,

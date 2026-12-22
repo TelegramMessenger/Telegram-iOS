@@ -27,6 +27,7 @@ func synchronizePremiumPromoOnce(accountPeerId: PeerId, postbox: Postbox, networ
                 updatePremiumPromoConfiguration(transaction: transaction, { configuration -> PremiumPromoConfiguration in
                     return PremiumPromoConfiguration(apiPremiumPromo: result)
                 })
+                supportRefreshPremiumFromStatus(transaction: transaction, accountPeerId: accountPeerId)
                 return .answered(nextMillis: nil)
             }
         }
