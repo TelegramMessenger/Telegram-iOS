@@ -321,7 +321,12 @@ public final class SharedAccountContextImpl: SharedAccountContext {
         return self._automaticMediaDownloadSettings.get()
     }
     
-    public private(set) var energyUsageSettings: EnergyUsageSettings
+    private let backgroundPreloadAllowed = ValuePromise<Bool>(ignoreRepeated: true)
+    public private(set) var energyUsageSettings: EnergyUsageSettings {
+        didSet {
+            self.backgroundPreloadAllowed.set(self.energyUsageSettings.autodownloadInBackground)
+        }
+    }
     
     public let currentAutodownloadSettings: Atomic<AutodownloadSettings>
     private let _autodownloadSettings = Promise<AutodownloadSettings>()
@@ -1219,19 +1224,16 @@ public final class SharedAccountContextImpl: SharedAccountContext {
             let _ = immediateHasOngoingCallValue.swap(value)
         })
         
+        self.backgroundPreloadAllowed.set(self.energyUsageSettings.autodownloadInBackground)
         self.enablePreloads.set(combineLatest(
             self.hasOngoingCall.get(),
-            self.hasPreloadBlockingContent.get()
+            self.hasPreloadBlockingContent.get(),
+            self.backgroundPreloadAllowed.get()
         )
-        |> map { hasOngoingCall, hasPreloadBlockingContent -> Bool in
-            if hasOngoingCall {
-                return false
-            }
-            if hasPreloadBlockingContent {
-                return false
-            }
-            return true
-        })
+        |> map { hasOngoingCall, hasPreloadBlockingContent, backgroundPreloadAllowed -> Bool in
+            return backgroundPreloadAllowed && !hasOngoingCall && !hasPreloadBlockingContent
+        }
+        |> distinctUntilChanged)
         
         let _ = managedCleanupAccounts(networkArguments: networkArguments, accountManager: self.accountManager, rootPath: rootPath, auxiliaryMethods: makeTelegramAccountAuxiliaryMethods(uploadInBackground: appDelegate?.uploadInBackround), encryptionParameters: encryptionParameters).start()
         

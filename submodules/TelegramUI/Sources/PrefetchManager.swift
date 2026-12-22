@@ -12,9 +12,13 @@ import ChatMessageAnimatedStickerItemNode
 import TelegramUniversalVideoContent
 
 private final class PrefetchMediaContext {
+    let resourceId: EngineMediaResource.Id
+    let mode: InteractiveMediaNodeAutodownloadMode
     let fetchDisposable = MetaDisposable()
-    
-    init() {
+
+    init(resourceId: EngineMediaResource.Id, mode: InteractiveMediaNodeAutodownloadMode) {
+        self.resourceId = resourceId
+        self.mode = mode
     }
 }
 
@@ -167,13 +171,14 @@ private final class PrefetchManagerInnerImpl {
                     }
                     
                     validIds.insert(id)
-                    let context: PrefetchMediaContext
-                    if let current = self.contexts[id] {
-                        context = current
+                    let resourceId = resource.id
+                    if let current = self.contexts[id], current.resourceId == resourceId, current.mode == automaticDownload {
+                        continue
                     } else {
-                        context = PrefetchMediaContext()
+                        self.contexts[id]?.fetchDisposable.dispose()
+                        let context = PrefetchMediaContext(resourceId: resourceId, mode: automaticDownload)
                         self.contexts[id] = context
-                        
+
                         let media = mediaItem.media.media
                         
                         let priority: FetchManagerPriority = .backgroundPrefetch(locationOrder: mediaItem.preloadIndex, localOrder: mediaItem.media.index)
@@ -213,13 +218,14 @@ private final class PrefetchManagerInnerImpl {
                     }
    
                     validIds.insert(id)
-                    let context: PrefetchMediaContext
-                    if let current = self.contexts[id] {
-                        context = current
+                    let resourceId = EngineMediaResource.Id(media.resource.id)
+                    if let current = self.contexts[id], current.resourceId == resourceId, current.mode == automaticDownload {
+                        continue
                     } else {
-                        context = PrefetchMediaContext()
+                        self.contexts[id]?.fetchDisposable.dispose()
+                        let context = PrefetchMediaContext(resourceId: resourceId, mode: automaticDownload)
                         self.contexts[id] = context
-                        
+
                         let priority: FetchManagerPriority = .backgroundPrefetch(locationOrder: HistoryPreloadIndex(index: nil, threadId: nil, hasUnread: false, isMuted: false, isPriority: true), localOrder: EngineMessage.Index(id: EngineMessage.Id(peerId: EnginePeer.Id(0), namespace: 0, id: order), timestamp: 0))
                         
                         if case .full = automaticDownload {
