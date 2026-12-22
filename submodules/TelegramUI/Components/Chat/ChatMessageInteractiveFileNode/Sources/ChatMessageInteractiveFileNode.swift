@@ -208,6 +208,7 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
             if !self.visibility {
                 self.playbackAudioLevelNode?.stopAnimating()
             }
+            self.updateWordHighlight()
         }
     }
     
@@ -2378,6 +2379,11 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
     /// earlier words as usual, later ones dimmed. Otherwise the plain text. Recolors only the text node, and only when
     /// the word changes.
     private func updateWordHighlight() {
+        guard self.visibility else {
+            self.wordHighlightTimer?.invalidate()
+            self.wordHighlightTimer = nil
+            return
+        }
         guard let highlight = self.wordHighlight, case .expanded = self.audioTranscriptionState, let status = self.playerStatus, case .playing = status.status else {
             self.wordHighlightTimer?.invalidate()
             self.wordHighlightTimer = nil
