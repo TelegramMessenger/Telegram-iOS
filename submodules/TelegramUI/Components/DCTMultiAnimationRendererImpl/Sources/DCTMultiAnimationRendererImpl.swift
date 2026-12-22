@@ -726,10 +726,7 @@ public final class DCTMultiAnimationRendererImpl: MultiAnimationRenderer {
                     guard let strongSelf = self, let itemContext = itemContext, strongSelf.itemContexts[itemKey] === itemContext else {
                         return
                     }
-                    itemContext.targets.remove(index)
-                    if itemContext.targets.isEmpty {
-                        strongSelf.itemContexts.removeValue(forKey: itemKey)
-                    }
+                    strongSelf.removeTarget(index, for: itemKey, from: itemContext)
                 }
             }
 
@@ -748,11 +745,21 @@ public final class DCTMultiAnimationRendererImpl: MultiAnimationRenderer {
                     target.deinitCallbacks.remove(deinitIndex)
                     target.updateStateCallbacks.remove(updateStateIndex)
                 }
-                itemContext.targets.remove(index)
-                if itemContext.targets.isEmpty {
-                    strongSelf.itemContexts.removeValue(forKey: itemKey)
-                }
+                strongSelf.removeTarget(index, for: itemKey, from: itemContext)
             }.strict()
+        }
+
+        private func removeTarget(_ index: Int, for key: ItemKey, from item: ItemAnimationContext) {
+            item.targets.remove(index)
+            if item.targets.isEmpty {
+                self.itemContexts.removeValue(forKey: key)
+                if item.isPlaying {
+                    self.updateIsPlaying()
+                }
+            } else if item.isPlaying {
+                // A shared item may have lost its only visible target.
+                item.updateIsPlaying()
+            }
         }
 
         func loadFirstFrameSynchronously(target: MultiAnimationRenderTarget, cache: AnimationCache, itemId: String, size: CGSize) -> Bool {
@@ -899,56 +906,48 @@ public final class DCTMultiAnimationRendererImpl: MultiAnimationRenderer {
 
     public var useYuvA: Bool = false
     private var groupContext: GroupContext?
-    private var frameSkip: Int
     private var displayTimer: Foundation.Timer?
+    private var powerStateObserver: NSObjectProtocol?
 
     private(set) var isPlaying: Bool = false {
         didSet {
             if self.isPlaying != oldValue {
-                if self.isPlaying {
-                    if self.displayTimer == nil {
-                        final class TimerTarget: NSObject {
-                            private let f: () -> Void
-
-                            init(_ f: @escaping () -> Void) {
-                                self.f = f
-                            }
-
-                            @objc func timerEvent() {
-                                self.f()
-                            }
-                        }
-                        let frameInterval = Double(self.frameSkip) / 60.0
-                        let displayTimer = Foundation.Timer(timeInterval: frameInterval, target: TimerTarget { [weak self] in
-                            guard let strongSelf = self else {
-                                return
-                            }
-                            strongSelf.animationTick(frameInterval: frameInterval)
-                        }, selector: #selector(TimerTarget.timerEvent), userInfo: nil, repeats: true)
-                        self.displayTimer = displayTimer
-                        RunLoop.main.add(displayTimer, forMode: .common)
-                    }
-                } else {
-                    if let displayTimer = self.displayTimer {
-                        self.displayTimer = nil
-                        displayTimer.invalidate()
-                    }
-                }
+                self.updateDisplayTimer()
             }
         }
     }
 
+    private func updateDisplayTimer() {
+        guard self.isPlaying else {
+            self.displayTimer?.invalidate()
+            self.displayTimer = nil
+            return
+        }
+
+        let processInfo = ProcessInfo.processInfo
+        let frameInterval = (!processInfo.isLowPowerModeEnabled && processInfo.processorCount > 2) ? 1.0 / 60.0 : 1.0 / 30.0
+        if self.displayTimer?.timeInterval == frameInterval {
+            return
+        }
+        self.displayTimer?.invalidate()
+        let timer = Foundation.Timer(timeInterval: frameInterval, repeats: true) { [weak self] _ in
+            self?.animationTick(frameInterval: frameInterval)
+        }
+        self.displayTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
     public init() {
-        if !ProcessInfo.processInfo.isLowPowerModeEnabled && ProcessInfo.processInfo.processorCount > 2 {
-            self.frameSkip = 1
-        } else {
-            self.frameSkip = 2
+        self.powerStateObserver = NotificationCenter.default.addObserver(forName: .NSProcessInfoPowerStateDidChange, object: nil, queue: .main) { [weak self] _ in
+            self?.updateDisplayTimer()
         }
     }
 
     deinit {
-        // The timer's target holds the renderer weakly, so a timer left running would fire with nothing to do forever
-        // (#241). Invalidated on the main run loop it was added to; a renderer can be released elsewhere.
+        if let powerStateObserver = self.powerStateObserver {
+            NotificationCenter.default.removeObserver(powerStateObserver)
+        }
+        // The run loop retains the timer even after the renderer is gone.
         if let displayTimer = self.displayTimer {
             Queue.mainQueue().async {
                 displayTimer.invalidate()
