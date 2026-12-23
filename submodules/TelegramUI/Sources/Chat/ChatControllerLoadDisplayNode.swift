@@ -129,20 +129,8 @@ import ComponentFlow
 import AlertComponent
 import ComponentDisplayAdapters
 import UIKitRuntimeUtils
-import SupportTemplates
 import ChatHistoryListViewBackend
 import PeerInfoCommon
-
-private func supportEditText(context: AccountContext, text: String, entities: [MessageTextEntity]) -> (text: String, entities: [MessageTextEntity]) {
-    guard context.supportContext != nil else {
-        return (text, entities)
-    }
-    return supportStrippingHashtag(text: text, entities: entities, range: { $0.range }, updatedRange: { entity, range in
-        var entity = entity
-        entity.range = range
-        return entity
-    })
-}
 
 extension ChatControllerImpl {
     func reloadChatLocation(chatLocation: ChatLocation, chatLocationContextHolder: Atomic<ChatLocationContextHolder?>, historyNode: ChatHistoryListNodeImpl, apply: @escaping ((ContainedViewLayoutTransition?) -> Void) -> Void) {
@@ -1010,26 +998,7 @@ extension ChatControllerImpl {
             }, messageCorrelationId)
         }
         
-        if self.context.supportContext != nil {
-            self.chatDisplayNode.textInputPanelNode?.supportDoneAction = { [weak self] in
-                self?.supportDone()
-            }
-            self.chatDisplayNode.textInputPanelNode?.supportDoneIsAvailable = { [weak self] in
-                return self?.supportOccupationPeerId != nil
-            }
-            self.chatDisplayNode.textInputPanelNode?.supportHardwareReturnIsNewPress = { [weak self] in
-                return self?.context.supportContext?.allowsHardwarePress(of: .composerReturn) ?? false
-            }
-            if let peerId = self.supportOccupationPeerId {
-                self.supportDoneUnreadDisposable.set((self.context.engine.data.subscribe(TelegramEngine.EngineData.Item.Messages.PeerReadCounters(id: peerId))
-                |> map { $0.isUnread }
-                |> distinctUntilChanged
-                |> deliverOnMainQueue).startStrict(next: { [weak self] isUnread in
-                    self?.chatDisplayNode.textInputPanelNode?.supportDoneChatIsUnread = isUnread
-                }))
-            }
-            self.setupSupportTemplates()
-        }
+        self.supportSetupComposer()
         self.chatDisplayNode.sendMessages = { [weak self] messages, silentPosting, scheduleTime, repeatPeriod, isAnyMessageTextPartitioned, postpone, handleSupportSwitch in
             guard let strongSelf = self else {
                 return false

@@ -83,6 +83,30 @@ extension ChatControllerImpl {
         (chatListController as? ChatListSupportHost)?.supportRevealChat(peerId: peerId)
     }
 
+    func supportSetupComposer() {
+        guard self.context.supportContext != nil else {
+            return
+        }
+        self.chatDisplayNode.textInputPanelNode?.supportDoneAction = { [weak self] in
+            self?.supportDone()
+        }
+        self.chatDisplayNode.textInputPanelNode?.supportDoneIsAvailable = { [weak self] in
+            return self?.supportOccupationPeerId != nil
+        }
+        self.chatDisplayNode.textInputPanelNode?.supportHardwareReturnIsNewPress = { [weak self] in
+            return self?.context.supportContext?.allowsHardwarePress(of: .composerReturn) ?? false
+        }
+        if let peerId = self.supportOccupationPeerId {
+            self.supportDoneUnreadDisposable.set((self.context.engine.data.subscribe(TelegramEngine.EngineData.Item.Messages.PeerReadCounters(id: peerId))
+            |> map { $0.isUnread }
+            |> distinctUntilChanged
+            |> deliverOnMainQueue).startStrict(next: { [weak self] isUnread in
+                self?.chatDisplayNode.textInputPanelNode?.supportDoneChatIsUnread = isUnread
+            }))
+        }
+        self.setupSupportTemplates()
+    }
+
     func supportDone() {
         guard self.context.supportContext != nil, let peerId = self.supportOccupationPeerId, CFAbsoluteTimeGetCurrent() >= self.supportDoneIgnoredUntil else {
             return

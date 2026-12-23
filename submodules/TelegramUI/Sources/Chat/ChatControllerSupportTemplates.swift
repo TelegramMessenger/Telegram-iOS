@@ -9,6 +9,17 @@ import SupportTemplates
 import ChatPresentationInterfaceState
 import SupportContactConfirmScreen
 
+func supportEditText(context: AccountContext, text: String, entities: [MessageTextEntity]) -> (text: String, entities: [MessageTextEntity]) {
+    guard context.supportContext != nil else {
+        return (text, entities)
+    }
+    return supportStrippingHashtag(text: text, entities: entities, range: { $0.range }, updatedRange: { entity, range in
+        var entity = entity
+        entity.range = range
+        return entity
+    })
+}
+
 extension ChatControllerImpl {
     var supportTemplatesAreAvailable: Bool {
         guard let manager = self.context.supportTemplates, self.supportOccupationPeerId != nil else {

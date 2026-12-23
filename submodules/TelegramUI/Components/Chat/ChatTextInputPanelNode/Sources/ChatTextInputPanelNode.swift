@@ -5720,14 +5720,14 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
     public func chatInputTextNodeShouldReturn(modifierFlags: UIKeyModifierFlags) -> Bool {
         if let supportReturnAction = self.supportReturnAction, supportReturnAction() {
             return false
-        }
+                }
         let supportPressIsNew = self.supportHardwareReturnIsNewPress?() ?? false
         let modifiersSend: Bool
         if let context = self.context, context.sharedContext.currentChatSettings.with({ $0 }).sendWithCmdEnter {
             modifiersSend = modifierFlags.contains(.command)
-        } else {
+            } else {
             modifiersSend = modifierFlags.isEmpty
-        }
+            }
         var shouldSendMessage = false
         if self.sendActionButtons.sendButton.supernode != nil && !self.sendActionButtons.sendButton.isHidden && !self.sendActionButtons.sendContainerNode.alpha.isZero {
             shouldSendMessage = modifiersSend
@@ -5746,22 +5746,6 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         return true
     }
     
-    public func supportSetReturnKeyType(_ returnKeyType: UIReturnKeyType) {
-        guard let richTextInputNode = self.richTextInputNode, richTextInputNode.returnKeyType != returnKeyType else {
-            return
-        }
-        richTextInputNode.returnKeyType = returnKeyType
-        if richTextInputNode.isInputFirstResponder {
-            richTextInputNode.reloadInputViews()
-        }
-    }
-
-    public func supportSendIfPossible() {
-        if self.sendActionButtons.sendButton.supernode != nil && !self.sendActionButtons.sendButton.isHidden && !self.sendActionButtons.sendContainerNode.alpha.isZero {
-            self.sendButtonPressed()
-        }
-    }
-
     @objc public func editableTextNodeShouldReturn(_ editableTextNode: ASEditableTextNode) -> Bool {
         return self.chatInputTextNodeShouldReturn(modifierFlags: [])
     }
@@ -6244,44 +6228,6 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
     /// write, which keeps UIKit's typing steps and records nothing, so undo after ⌘B took back the
     /// typing and left the bold on nothing (`HarnessLegacyFormatShortcutUndoTests`). Returns false
     /// when the input is not the legacy text view, and the caller keeps its own path.
-    public var supportComposerTextAndSelection: (text: String, selection: NSRange)? {
-        guard let richTextInputNode = self.richTextInputNode else {
-            return nil
-        }
-        return (richTextInputNode.currentInputContent().content.plainText, richTextInputNode.selectedRange)
-    }
-    
-    public func supportInsertTemplateValue(_ value: String, replacing range: NSRange?) {
-        if value.isEmpty {
-            // The engine editor's insert ignores empty text, which would leave the key in place.
-            if let range, let richTextInputNode = self.richTextInputNode {
-                richTextInputNode.selectedRange = range
-                richTextInputNode.deleteBackward()
-            }
-            return
-        }
-        let text = NSAttributedString(string: value)
-        if let richTextInputNode = self.richTextInputNode {
-            if let range {
-                richTextInputNode.selectedRange = range
-            }
-            let contentBefore = richTextInputNode.currentInputContent().content
-            if richTextInputNode.insertTextOnUsersBehalf(text), richTextInputNode.currentInputContent().content != contentBefore {
-                return
-            }
-        }
-        let apply: () -> Void = {
-            self.interfaceInteraction?.updateTextInputStateAndMode { current, inputMode in
-                return (supportTemplateInputState(current, inserting: text, replacing: range), inputMode)
-            }
-        }
-        if let textView = self.richTextInputNode?.inputView as? ChatInputTextView {
-            textView.performUndoableTextChange(apply)
-        } else {
-            apply()
-        }
-    }
-    
     public func performLegacyFormatShortcut(_ transform: @escaping (ChatTextInputState) -> ChatTextInputState) -> Bool {
         guard let textView = self.richTextInputNode?.inputView as? ChatInputTextView else {
             return false
