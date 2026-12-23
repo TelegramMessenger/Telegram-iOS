@@ -108,7 +108,7 @@ private extension NetworkEngineErrorContext {
 private extension NetworkEngineResponseInfo {
     init(_ info: MTRequestResponseInfo?) {
         if let info = info {
-            self.init(timestamp: info.timestamp, networkType: info.networkType, duration: info.duration)
+            self.init(timestamp: info.timestamp, networkType: info.networkType, duration: info.duration, transmissions: Int(info.transmissions), answeredMessageId: info.answeredMessageId, chainedToMessageId: info.chainedToMessageId)
         } else {
             self.init(timestamp: 0.0, networkType: 1, duration: 0.0)
         }
@@ -363,7 +363,7 @@ private final class MtProtoKitRequestService: NetworkEngineRequestService {
                 requestService.releaseHandedOverRequests()
                 Queue.concurrentDefaultQueue().after(2.0, {
                     for (pending, target) in pendingRequests.takeAll() {
-                        MtProtoKitRequestService.decide(pending, mayHaveReachedServer: true, retryAfter: 0.0, errorContext: nil, target: target, pendingRequests: pendingRequests)
+                        MtProtoKitRequestService.decide(pending, mayHaveReachedServer: true, transmissions: 1, retryAfter: 0.0, errorContext: nil, target: target, pendingRequests: pendingRequests)
                     }
                     pendingRequests.finishIfDone()?()
                 })
@@ -375,12 +375,12 @@ private final class MtProtoKitRequestService: NetworkEngineRequestService {
 
     private static func released(_ mtRequest: MTRequest, mayHaveReachedServer: Bool, retryAfter: Double, pendingRequests: MtProtoKitPendingRequests) {
         if let (pending, target) = pendingRequests.take(key: ObjectIdentifier(mtRequest)) {
-            decide(pending, mayHaveReachedServer: mayHaveReachedServer, retryAfter: retryAfter, errorContext: mtRequest.errorContext, target: target, pendingRequests: pendingRequests)
+            decide(pending, mayHaveReachedServer: mayHaveReachedServer, transmissions: max(Int(mtRequest.transmissions), mayHaveReachedServer ? 1 : 0), retryAfter: retryAfter, errorContext: mtRequest.errorContext, target: target, pendingRequests: pendingRequests)
         }
         pendingRequests.finishIfDone()?()
     }
 
-    private static func decide(_ pending: MtProtoKitPendingRequest, mayHaveReachedServer: Bool, retryAfter: Double, errorContext: MTRequestErrorContext?, target: NetworkEngineRequestService, pendingRequests: MtProtoKitPendingRequests) {
+    private static func decide(_ pending: MtProtoKitPendingRequest, mayHaveReachedServer: Bool, transmissions: Int, retryAfter: Double, errorContext: MTRequestErrorContext?, target: NetworkEngineRequestService, pendingRequests: MtProtoKitPendingRequests) {
         let decision = networkEngineReleaseDecision(mayHaveRun: mayHaveReachedServer, retryAfter: retryAfter, allowsServerError: {
             return pending.request.shouldContinueAfterError(NetworkEngineErrorContext(
                 floodWaitSeconds: Int(errorContext?.floodWaitSeconds ?? 0),
@@ -390,7 +390,7 @@ private final class MtProtoKitRequestService: NetworkEngineRequestService {
         })
         switch decision {
         case let .move(delay):
-            let disposable = networkEngineMove(pending.request, to: target, after: delay)
+            let disposable = networkEngineMove(pending.request, to: target, after: delay, transmissions: transmissions)
             if pendingRequests.setMoved(pending, disposable: disposable) {
                 disposable.dispose()
             }
@@ -481,12 +481,18 @@ private final class MtProtoKitRequestService: NetworkEngineRequestService {
     }
 }
 
-private final class MtProtoKitUpdateSinkService: NSObject, MTMessageService {
+/// Passes the session's updates to the sink. A session change (the server's `new_session_created`, or the client's new
+/// session) carries the requests the request service still holds (`pendingRequestMetadata`): each will be answered from
+/// the new session. It runs before the request service's own handling (`MTProto` calls its services in reverse order
+/// and this one is added after the request service), which drops no request anyway.
+final class MtProtoKitUpdateSinkService: NSObject, MTMessageService {
     private let sink: NetworkEngineUpdateSink
+    private let pendingRequestMetadata: () -> [Any]
     private var mtProto: MTProto?
     
-    init(sink: NetworkEngineUpdateSink) {
+    init(sink: NetworkEngineUpdateSink, pendingRequestMetadata: @escaping () -> [Any]) {
         self.sink = sink
+        self.pendingRequestMetadata = pendingRequestMetadata
         
         super.init()
     }
@@ -495,12 +501,22 @@ private final class MtProtoKitUpdateSinkService: NSObject, MTMessageService {
         self.mtProto = mtProto
     }
     
+    private func validRequests() -> NetworkSessionResetValidRequests {
+        var ids = Set<NetworkRequestId>()
+        for metadata in self.pendingRequestMetadata() {
+            if let metadata = metadata as? WrappedRequestMetadata {
+                ids.insert(metadata.requestId)
+            }
+        }
+        return NetworkSessionResetValidRequests(ids: ids)
+    }
+    
     func mtProtoDidChangeSession(_ mtProto: MTProto!) {
-        self.sink.networkSessionDidReset()
+        self.sink.networkSessionDidReset(valid: self.validRequests())
     }
     
     func mtProtoServerDidChangeSession(_ mtProto: MTProto!, firstValidMessageId: Int64, otherValidMessageIds: [Any]!) {
-        self.sink.networkSessionDidReset()
+        self.sink.networkSessionDidReset(valid: self.validRequests())
     }
     
     func mtProto(_ mtProto: MTProto!, receivedMessage message: MTIncomingMessage!, authInfoSelector: MTDatacenterAuthInfoSelector, networkType: Int32) {
@@ -602,12 +618,19 @@ private final class MtProtoKitSession: NSObject, NetworkEngineSession, MTRequest
         }
     }
 
+    /// The launch gate is the Rust engine's only (launch sync time, Part 3, D3).
+    func awaitLaunchLead() {
+    }
+
     func setOnline(_ online: Bool) {
         // MtProtoKit has no keepalive whose timing depends on presence.
     }
     
     func addUpdateSink(_ sink: NetworkEngineUpdateSink) {
-        self.mtProto.add(MtProtoKitUpdateSinkService(sink: sink))
+        let mtRequestService = self.mtRequestService
+        self.mtProto.add(MtProtoKitUpdateSinkService(sink: sink, pendingRequestMetadata: {
+            return mtRequestService.pendingRequestMetadata() ?? []
+        }))
     }
     
     func stop() {

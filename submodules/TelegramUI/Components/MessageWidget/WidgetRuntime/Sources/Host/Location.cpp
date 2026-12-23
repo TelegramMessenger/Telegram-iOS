@@ -80,23 +80,23 @@ URLParts splitURL(std::string_view url) {
     return p;
 }
 
-URLParts Location::parts(JSContext* ctx) {
+URLParts Location::parts(Cx* ctx) {
     // The document holds its URL as a flat string, so reading it copies nothing.
     USVString url = DOMState::of(ctx).document().URL(ctx);
     return splitURL(url.utf8());
 }
 
-String Location::href(JSContext* ctx) {
+String Location::href(Cx* ctx) {
     return DOMState::of(ctx).document().URL(ctx);
 }
 
-String Location::origin(JSContext* ctx) { return String::fromUTF8(ctx, this->parts(ctx).origin); }
-String Location::protocol(JSContext* ctx) { return String::fromUTF8(ctx, this->parts(ctx).protocol); }
-String Location::host(JSContext* ctx) { return String::fromUTF8(ctx, this->parts(ctx).host); }
-String Location::hostname(JSContext* ctx) { return String::fromUTF8(ctx, this->parts(ctx).hostname); }
-String Location::port(JSContext* ctx) { return String::fromUTF8(ctx, this->parts(ctx).port); }
-String Location::pathname(JSContext* ctx) { return String::fromUTF8(ctx, this->parts(ctx).pathname); }
-String Location::search(JSContext* ctx) { return String::fromUTF8(ctx, this->parts(ctx).search); }
-String Location::hash(JSContext* ctx) { return String::fromUTF8(ctx, this->parts(ctx).hash); }
+String Location::origin(Cx* ctx) { return String::fromUTF8(ctx, this->parts(ctx).origin); }
+String Location::protocol(Cx* ctx) { return String::fromUTF8(ctx, this->parts(ctx).protocol); }
+String Location::host(Cx* ctx) { return String::fromUTF8(ctx, this->parts(ctx).host); }
+String Location::hostname(Cx* ctx) { return String::fromUTF8(ctx, this->parts(ctx).hostname); }
+String Location::port(Cx* ctx) { return String::fromUTF8(ctx, this->parts(ctx).port); }
+String Location::pathname(Cx* ctx) { return String::fromUTF8(ctx, this->parts(ctx).pathname); }
+String Location::search(Cx* ctx) { return String::fromUTF8(ctx, this->parts(ctx).search); }
+String Location::hash(Cx* ctx) { return String::fromUTF8(ctx, this->parts(ctx).hash); }
 
 } // namespace wr

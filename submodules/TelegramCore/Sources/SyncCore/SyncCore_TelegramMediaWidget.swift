@@ -33,6 +33,7 @@ public final class TelegramMediaWidget: Media, Equatable {
     public let publicDataHash: Int64?
     /// `widget_id`: the shared widget this message carries (its shared state is polled by this id).
     public let widgetId: Int64?
+    public let invertMedia: Bool
 
     public let peerIds: [PeerId] = []
 
@@ -40,7 +41,7 @@ public final class TelegramMediaWidget: Media, Equatable {
         return nil
     }
 
-    public init(width: Int32, height: Int32, payload: Data, isCopy: Bool = false, canQuery: Bool = false, backgroundQuery: Bool = false, chatData: Data? = nil, publicData: Data? = nil, publicDataHash: Int64? = nil, widgetId: Int64? = nil) {
+    public init(width: Int32, height: Int32, payload: Data, isCopy: Bool = false, canQuery: Bool = false, backgroundQuery: Bool = false, chatData: Data? = nil, publicData: Data? = nil, publicDataHash: Int64? = nil, widgetId: Int64? = nil, invertMedia: Bool = false) {
         self.width = width
         self.height = height
         self.payload = payload
@@ -51,6 +52,7 @@ public final class TelegramMediaWidget: Media, Equatable {
         self.publicData = publicData
         self.publicDataHash = publicDataHash
         self.widgetId = widgetId
+        self.invertMedia = invertMedia
     }
 
     /// `html` compressed as the server compresses it, zlib at level 9 (for local messages); nil only if compression fails.
@@ -83,12 +85,14 @@ public final class TelegramMediaWidget: Media, Equatable {
         self.publicData = decoder.decodeDataForKey("pd")
         self.publicDataHash = decoder.decodeOptionalInt64ForKey("ph")
         self.widgetId = decoder.decodeOptionalInt64ForKey("wi")
+        self.invertMedia = decoder.decodeInt32ForKey("im", orElse: 0) != 0
     }
 
     public func encode(_ encoder: PostboxEncoder) {
         encoder.encodeInt32(self.width, forKey: "w")
         encoder.encodeInt32(self.height, forKey: "h")
         encoder.encodeData(self.payload, forKey: "p")
+        encoder.encodeInt32(self.invertMedia ? 1 : 0, forKey: "im")
         var flags: Int32 = 0
         if self.isCopy {
             flags |= 1 << 0
@@ -117,21 +121,7 @@ public final class TelegramMediaWidget: Media, Equatable {
     /// The widget's HTML: the payload inflated (strictly: nil on any inflate error or an unfinished stream), nil unless
     /// it is zlib or gzip and UTF-8.
     public func html() -> String? {
-        guard self.payload.count >= 2 else {
-            return nil
-        }
-        let first = self.payload[self.payload.startIndex]
-        let second = self.payload[self.payload.startIndex + 1]
-        // gzip's magic, or a zlib header (RFC 1950): deflate, and CMF·256 + FLG a multiple of 31. MTGzip inflates both.
-        let isGzip = first == 0x1f && second == 0x8b
-        let isZlib = first & 0x0f == 8 && (UInt16(first) << 8 | UInt16(second)) % 31 == 0
-        guard isGzip || isZlib else {
-            return nil
-        }
-        guard let data = MTGzip.decompress(self.payload) else {
-            return nil
-        }
-        return String(data: data, encoding: .utf8)
+        return widgetPayloadHTML(self.payload)
     }
 
     public static func ==(lhs: TelegramMediaWidget, rhs: TelegramMediaWidget) -> Bool {
@@ -142,17 +132,41 @@ public final class TelegramMediaWidget: Media, Equatable {
         guard let other = other as? TelegramMediaWidget else {
             return false
         }
-        return self.width == other.width && self.height == other.height && self.payload == other.payload && self.isCopy == other.isCopy && self.canQuery == other.canQuery && self.backgroundQuery == other.backgroundQuery && self.chatData == other.chatData && self.publicData == other.publicData && self.publicDataHash == other.publicDataHash && self.widgetId == other.widgetId
+        return self.width == other.width && self.height == other.height && self.payload == other.payload && self.isCopy == other.isCopy && self.canQuery == other.canQuery && self.backgroundQuery == other.backgroundQuery && self.chatData == other.chatData && self.publicData == other.publicData && self.publicDataHash == other.publicDataHash && self.widgetId == other.widgetId && self.invertMedia == other.invertMedia
     }
 
     public func isSemanticallyEqual(to other: Media) -> Bool {
         return self.isEqual(to: other)
     }
 
+    func withUpdatedCaptionInversion(_ invertMedia: Bool) -> TelegramMediaWidget {
+        return TelegramMediaWidget(width: self.width, height: self.height, payload: self.payload, isCopy: self.isCopy, canQuery: self.canQuery, backgroundQuery: self.backgroundQuery, chatData: self.chatData, publicData: self.publicData, publicDataHash: self.publicDataHash, widgetId: self.widgetId, invertMedia: invertMedia)
+    }
+
     /// The widget as a forward has it (widget-sandbox v0.2, tgw-format.md: "a forward is a copy"): a copy with no queries
     /// and no chat state; its shared state and widget id stay. A forward's local echo shows this until the server's
     /// message, with the server's own flags, replaces it.
     public func forwardedCopy() -> TelegramMediaWidget {
-        return TelegramMediaWidget(width: self.width, height: self.height, payload: self.payload, isCopy: true, canQuery: false, backgroundQuery: false, chatData: nil, publicData: self.publicData, publicDataHash: self.publicDataHash, widgetId: self.widgetId)
+        return TelegramMediaWidget(width: self.width, height: self.height, payload: self.payload, isCopy: true, canQuery: false, backgroundQuery: false, chatData: nil, publicData: self.publicData, publicDataHash: self.publicDataHash, widgetId: self.widgetId, invertMedia: self.invertMedia)
     }
+}
+
+/// A widget's payload as the server sends it (a message's `messageMediaWidget`, a bot's `botProfileWidget`), inflated:
+/// nil unless it is zlib or gzip (the header checked first), inflates whole and is UTF-8.
+func widgetPayloadHTML(_ payload: Data) -> String? {
+    guard payload.count >= 2 else {
+        return nil
+    }
+    let first = payload[payload.startIndex]
+    let second = payload[payload.startIndex + 1]
+    // gzip's magic, or a zlib header (RFC 1950): deflate, and CMF·256 + FLG a multiple of 31. MTGzip inflates both.
+    let isGzip = first == 0x1f && second == 0x8b
+    let isZlib = first & 0x0f == 8 && (UInt16(first) << 8 | UInt16(second)) % 31 == 0
+    guard isGzip || isZlib else {
+        return nil
+    }
+    guard let data = MTGzip.decompress(payload) else {
+        return nil
+    }
+    return String(data: data, encoding: .utf8)
 }

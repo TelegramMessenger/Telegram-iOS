@@ -1,5 +1,18 @@
 #import "GPUImageOutput.h"
 
+#if TARGET_OS_MACCATALYST
+// Catalyst: no OpenGL ES constants on Mac Catalyst; use the literal GL enum values so these enums keep their values.
+typedef enum {
+    GPUPixelFormatBGRA = 0x80E1, // GL_BGRA
+    GPUPixelFormatRGBA = 0x1908, // GL_RGBA
+    GPUPixelFormatRGB = 0x1907 // GL_RGB
+} GPUPixelFormat;
+
+typedef enum {
+    GPUPixelTypeUByte = 0x1401, // GL_UNSIGNED_BYTE
+    GPUPixelTypeFloat = 0x1406 // GL_FLOAT
+} GPUPixelType;
+#else
 typedef enum {
     GPUPixelFormatBGRA = GL_BGRA,
     GPUPixelFormatRGBA = GL_RGBA,
@@ -10,6 +23,7 @@ typedef enum {
     GPUPixelTypeUByte = GL_UNSIGNED_BYTE,
     GPUPixelTypeFloat = GL_FLOAT
 } GPUPixelType;
+#endif
 
 @interface PGPhotoEditorRawDataInput : GPUImageOutput
 

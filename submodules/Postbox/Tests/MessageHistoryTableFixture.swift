@@ -122,18 +122,24 @@ final class MessageHistoryTableFixture {
     /// whose only message it is shows the legacy group's history instead.
     static let peerUpgradeMessageText = "[upgrade]"
 
-    static func makeSeedConfiguration() -> SeedConfiguration {
+    /// `anchoredNamespaces`, `initialAnchor`: the history anchors' seed (`MessageHistoryAnchorTests`); none by default.
+    /// `holeTags`: tag spaces every hole-tracking peer namespace keeps; `threadHoles`: threads keep holes;
+    /// `holePeerNamespaces`: the peer namespaces whose messages keep holes (0 by default).
+    static func makeSeedConfiguration(anchoredNamespaces: [PeerId.Namespace: Set<MessageId.Namespace>] = [:], initialAnchor: @escaping (Transaction, PeerId, MessageId.Namespace) -> MessageHistoryAnchor = { _, _, _ in .none }, holeTags: Set<MessageTags> = [], threadHoles: Bool = false, holePeerNamespaces: [Int32] = [0]) -> SeedConfiguration {
+        var messageHoles: [PeerId.Namespace: [MessageId.Namespace: Set<MessageTags>]] = [:]
+        for peerNamespace in holePeerNamespaces {
+            messageHoles[PeerId.Namespace._internalFromInt32Value(peerNamespace)] = [messageNamespace: holeTags]
+        }
         return SeedConfiguration(
             globalMessageIdsPeerIdNamespaces: [],
             initializeChatListWithHole: (topLevel: nil, groups: nil),
             // Holes are allowed in the message namespace for every peer namespace the
             // tests use; the history-view state asserts this before it will track holes.
-            messageHoles: [PeerId.Namespace._internalFromInt32Value(0): [messageNamespace: Set()]],
+            messageHoles: messageHoles,
             upgradedMessageHoles: [:],
-            messageThreadHoles: { _, _ in nil },
+            messageThreadHoles: { _, _ in threadHoles ? [messageNamespace] : nil },
             existingMessageTags: [],
             messageTagsWithSummary: [],
-            messageTagsWithThreadSummary: [],
             existingGlobalMessageTags: [],
             peerNamespacesRequiringMessageTextIndex: [],
             peerSummaryCounterTags: { _, _ in PeerSummaryCounterTags() },
@@ -151,7 +157,48 @@ final class MessageHistoryTableFixture {
             isPeerUpgradeMessage: { $0.text == MessageHistoryTableFixture.peerUpgradeMessageText },
             automaticThreadIndexInfo: { _, _ in nil },
             customTagsFromAttributes: { _ in [] },
-            displaySavedMessagesAsTopicListPreferencesKey: ValueBoxKey(length: 0)
+            displaySavedMessagesAsTopicListPreferencesKey: ValueBoxKey(length: 0),
+            messageCounterKinds: { _, _, media in
+                // A message is a counter member of each kind its `FixtureMedia` labels name.
+                var kinds: MessageCounterKind = []
+                for item in media {
+                    switch (item as? FixtureMedia)?.label {
+                    case "counter:mention":
+                        kinds.insert(.mention)
+                    case "counter:reaction":
+                        kinds.insert(.reaction)
+                    case "counter:pollVote":
+                        kinds.insert(.pollVote)
+                    default:
+                        break
+                    }
+                }
+                return kinds
+            },
+            legacyMessageCounterTags: [.mention: MessageTags(rawValue: 1 << 5), .reaction: MessageTags(rawValue: 1 << 11), .pollVote: MessageTags(rawValue: 1 << 15)],
+            messageCounterKeptKinds: { _, peer, threadId in
+                // Every chat keeps every kind; a thread only in a forum (`FixturePeer.isForum`).
+                if threadId == nil || ((peer as? FixturePeer)?.isForum ?? false) {
+                    return [.mention, .reaction, .pollVote]
+                }
+                return []
+            },
+            messageCounterPendingReads: [FixturePendingRead.consumeMention: .mention, FixturePendingRead.readReactionOrPollVote: [.reaction, .pollVote]],
+            messageCounterKeptOutVersion: { kinds, attributes, media in
+                // Read here: each kept-out kind's `counter:` label becomes `kept:`, which counts nothing.
+                let seen: [Media] = media.map { item in
+                    guard let fixture = item as? FixtureMedia else {
+                        return item
+                    }
+                    for (kind, name) in [(MessageCounterKind.mention, "mention"), (.reaction, "reaction"), (.pollVote, "pollVote")] where kinds.contains(kind) && fixture.label == "counter:" + name {
+                        return FixtureMedia(id: fixture.id!, label: "kept:" + name)
+                    }
+                    return fixture
+                }
+                return (attributes, seen)
+            },
+            messageHistoryAnchoredNamespaces: anchoredNamespaces,
+            initialMessageHistoryAnchor: initialAnchor
         )
     }
 
@@ -190,8 +237,8 @@ final class MessageHistoryTableFixture {
         return MessageId(peerId: peerId(peer), namespace: messageNamespace, id: id)
     }
 
-    static func storeMessage(id: MessageId, timestamp: Int32, text: String = "", media: [Media] = [], flags: StoreMessageFlags = [], tags: MessageTags = [], globalTags: GlobalMessageTags = []) -> StoreMessage {
-        return StoreMessage(id: id, customStableId: nil, globallyUniqueId: nil, groupingKey: nil, threadId: nil, timestamp: timestamp, flags: flags, tags: tags, globalTags: globalTags, localTags: [], forwardInfo: nil, authorId: nil, text: text, attributes: [], media: media)
+    static func storeMessage(id: MessageId, timestamp: Int32, text: String = "", media: [Media] = [], flags: StoreMessageFlags = [], tags: MessageTags = [], globalTags: GlobalMessageTags = [], threadId: Int64? = nil) -> StoreMessage {
+        return StoreMessage(id: id, customStableId: nil, globallyUniqueId: nil, groupingKey: nil, threadId: threadId, timestamp: timestamp, flags: flags, tags: tags, globalTags: globalTags, localTags: [], forwardInfo: nil, authorId: nil, text: text, attributes: [], media: media)
     }
 
     /// Every by-product an add/update/remove call reports; tests inspect what they need.

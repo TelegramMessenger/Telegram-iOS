@@ -291,19 +291,66 @@ ThemeParams completeThemeParams(const ThemePalette& palette, Theme theme) {
     return params;
 }
 
-ContentSafeArea checkContentSafeArea(const ContentSafeArea& area) {
-    const auto checked = [](double value, double max) {
-        return std::isfinite(value) && value >= 0 && value <= max ? std::round(value * 100) / 100 : 0.0;
-    };
-    constexpr double kMaxInset = 64;
-    constexpr double kMaxCorner = 200;
+namespace {
+
+/// upstream's checkInsets: a finite number in 0…max (an infinite max: no maximum), two decimals; anything else 0.
+double checkedInset(double value, double max) {
+    return std::isfinite(value) && value >= 0 && value <= max ? std::round(value * 100) / 100 : 0.0;
+}
+
+} // namespace
+
+ContentSafeArea checkContentSafeArea(const ContentSafeArea& area, twidget::WidgetSurface surface) {
+    const double* max = profile::surfaceGeometry(surface).contentSafeArea;
     ContentSafeArea out;
-    out.top = checked(area.top, kMaxInset);
-    out.right = checked(area.right, kMaxInset);
-    out.bottom = checked(area.bottom, kMaxInset);
-    out.left = checked(area.left, kMaxInset);
-    out.cornerLeft = checked(area.cornerLeft, kMaxCorner);
-    out.cornerRight = checked(area.cornerRight, kMaxCorner);
+    out.top = checkedInset(area.top, max[0]);
+    out.right = checkedInset(area.right, max[1]);
+    out.bottom = checkedInset(area.bottom, max[2]);
+    out.left = checkedInset(area.left, max[3]);
+    out.cornerLeft = checkedInset(area.cornerLeft, max[4]);
+    out.cornerRight = checkedInset(area.cornerRight, max[5]);
+    return out;
+}
+
+SafeAreaInset checkSafeArea(const SafeAreaInset& area, twidget::WidgetSurface surface) {
+    const double* max = profile::surfaceGeometry(surface).safeArea;
+    SafeAreaInset out;
+    out.top = checkedInset(area.top, max[0]);
+    out.right = checkedInset(area.right, max[1]);
+    out.bottom = checkedInset(area.bottom, max[2]);
+    out.left = checkedInset(area.left, max[3]);
+    return out;
+}
+
+double checkViewportHeight(twidget::WidgetSurface surface, double height) {
+    const profile::SurfaceGeometry& geometry = profile::surfaceGeometry(surface);
+    if (!geometry.viewport || !std::isfinite(height) || height <= 0 || height > geometry.maxHeight) {
+        return 0;
+    }
+    return std::round(height * 100) / 100;
+}
+
+std::string viewportRootDeclarations(twidget::WidgetSurface surface, double height) {
+    const double checked = checkViewportHeight(surface, height);
+    if (checked <= 0) {
+        return std::string();
+    }
+    return "--tg-viewport-height:" + formatRounded(checked, 2) + "px !important";
+}
+
+std::string safeAreaRootDeclarations(const SafeAreaInset& area) {
+    const std::pair<const char*, double> variables[] = {{"top", area.top}, {"right", area.right}, {"bottom", area.bottom}, {"left", area.left}};
+    std::string out;
+    for (const auto& [name, value] : variables) {
+        if (!out.empty()) {
+            out += ';';
+        }
+        out += "--tg-safe-area-inset-";
+        out += name;
+        out += ':';
+        out += formatRounded(value, 2);
+        out += "px !important";
+    }
     return out;
 }
 

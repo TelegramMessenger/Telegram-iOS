@@ -75,6 +75,46 @@ func _internal_reportPeer(account: Account, peerId: PeerId, sourceMessageId: Mes
     } |> switchToLatest
 }
 
+func _internal_reportBotInvitationSpam(account: Account, botPeerId: PeerId) -> Signal<Bool, NoError> {
+    return account.postbox.transaction { transaction -> Api.InputPeer? in
+        guard let bot = transaction.getPeer(botPeerId) as? TelegramUser, bot.botInfo != nil,
+              let cached = transaction.getPeerCachedData(peerId: botPeerId) as? CachedUserData,
+              cached.peerStatusSettings?.botInviterId != nil, cached.peerStatusSettings?.contains(.canReport) == true else {
+            return nil
+        }
+        return apiInputPeer(bot)
+    }
+    |> mapToSignal { inputPeer -> Signal<Bool, NoError> in
+        guard let inputPeer else {
+            return .single(false)
+        }
+        return account.network.request(Api.functions.messages.reportSpam(peer: inputPeer), automaticFloodWait: false, failOnServerErrors: true)
+        |> map { response in
+            if case .boolTrue = response {
+                return true
+            }
+            return false
+        }
+        |> `catch` { _ in .single(false) }
+        |> mapToSignal { accepted -> Signal<Bool, NoError> in
+            guard accepted else {
+                return .single(false)
+            }
+            return account.postbox.transaction { transaction in
+                transaction.updatePeerCachedData(peerIds: [botPeerId], update: { _, current in
+                    guard let current = current as? CachedUserData, var settings = current.peerStatusSettings,
+                          settings.botInviterId != nil else {
+                        return current
+                    }
+                    settings.flags.remove(.canReport)
+                    return current.withUpdatedPeerStatusSettings(settings)
+                })
+                return true
+            }
+        }
+    }
+}
+
 public enum ReportReason: Equatable {
     case spam
     case fake
@@ -210,12 +250,55 @@ func _internal_reportPeerReaction(account: Account, authorId: PeerId, messageId:
     }
 }
 
+/// "Not Spam" on a chat the server marked as spam (`PeerStatusSettings.Flags.spam`, `messages.reportNotSpam`): the
+/// server unarchives the chat, resets its notification settings and clears the mark. The same is applied locally at
+/// once; the chat's settings are fetched again afterwards, for the bar the server leaves (Block User / Add to Contacts).
+/// The request is idempotent.
+func _internal_reportPeerNotSpam(account: Account, peerId: PeerId) -> Signal<Never, NoError> {
+    return account.postbox.transaction { transaction -> Api.InputPeer? in
+        guard peerId.namespace == Namespaces.Peer.CloudUser, let inputPeer = transaction.getPeer(peerId).flatMap(apiInputPeer) else {
+            return nil
+        }
+        
+        _internal_updatePeerGroupIdInteractively(transaction: transaction, peerId: peerId, groupId: .root)
+        transaction.updateCurrentPeerNotificationSettings([peerId: TelegramPeerNotificationSettings.defaultSettings])
+        transaction.updatePeerCachedData(peerIds: Set([peerId]), update: { _, current in
+            guard let current = current as? CachedUserData, var peerStatusSettings = current.peerStatusSettings else {
+                return current
+            }
+            peerStatusSettings.flags.remove(.spam)
+            peerStatusSettings.flags.remove(.autoArchived)
+            return current.withUpdatedPeerStatusSettings(peerStatusSettings)
+        })
+        
+        return inputPeer
+    }
+    |> mapToSignal { inputPeer -> Signal<Never, NoError> in
+        guard let inputPeer else {
+            return .complete()
+        }
+        return account.network.request(Api.functions.messages.reportNotSpam(peer: inputPeer))
+        |> map(Optional.init)
+        |> `catch` { _ -> Signal<Api.Bool?, NoError> in
+            return .single(nil)
+        }
+        |> mapToSignal { result -> Signal<Never, NoError> in
+            guard result != nil else {
+                return .complete()
+            }
+            return _internal_fetchAndUpdateCachedPeerData(accountPeerId: account.peerId, peerId: peerId, network: account.network, postbox: account.postbox)
+            |> ignoreValues
+        }
+    }
+}
+
 func _internal_dismissPeerStatusOptions(account: Account, peerId: PeerId) -> Signal<Void, NoError> {
     return account.postbox.transaction { transaction -> Signal<Void, NoError> in
         transaction.updatePeerCachedData(peerIds: Set([peerId]), update: { _, current in
             if let current = current as? CachedUserData {
                 var peerStatusSettings = current.peerStatusSettings ?? PeerStatusSettings()
-                peerStatusSettings.flags = []
+                // Hiding the bar keeps the spam mark (the SPAM badge): only "Not Spam" clears it.
+                peerStatusSettings.flags.formIntersection(.spam)
                 return current.withUpdatedPeerStatusSettings(peerStatusSettings)
             } else if let current = current as? CachedGroupData {
                 var peerStatusSettings = current.peerStatusSettings ?? PeerStatusSettings()

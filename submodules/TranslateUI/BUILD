@@ -57,6 +57,7 @@ swift_library(
     deps = [
         ":TranslateUI",
         "//submodules/TelegramCore:TelegramCore",
+        "//submodules/TelegramUIPreferences:TelegramUIPreferences",
     ],
 )
 

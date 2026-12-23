@@ -8,8 +8,8 @@ import LiquidGlassShapes
 /// The blob around the chat input's microphone button while recording a voice or video message: two outlines that
 /// morph and swell with the microphone level around a static centre circle, drawn by `LiquidGlassShapesLayer` as
 /// liquid glass on iOS 26 and later. The Objective-C mic button positions and transforms the view and adds the icon
-/// on top of it.
-final class ChatRecordingBlobView: UIView, TGModernConversationInputMicButtonDecoration {
+/// on top of it. Public for the dictation info sheet (`SpeechRecognitionInfoScreen`), whose microphone is this blob.
+public final class ChatRecordingBlobView: UIView, TGModernConversationInputMicButtonDecoration {
     /// How far the shapes reach past a view of `side`: the outer blob grows up to its largest scale and its outline
     /// overshoots its points by under 5% (measured when the radial kernel was written), and the shadow and the rims
     /// reach past it.
@@ -20,10 +20,10 @@ final class ChatRecordingBlobView: UIView, TGModernConversationInputMicButtonDec
     }
 
     /// Taps register only in a centred square of this side, as with the previous blob.
-    var hitTestSize: CGFloat?
+    public var hitTestSize: CGFloat?
 
     /// Only the centre circle, still, for when animations are disabled to save energy.
-    var isFlat: Bool {
+    public var isFlat: Bool {
         get {
             return self.shapesLayer.isFlat
         } set {
@@ -31,7 +31,7 @@ final class ChatRecordingBlobView: UIView, TGModernConversationInputMicButtonDec
         }
     }
 
-    var isDarkAppearance: Bool = false {
+    public var isDarkAppearance: Bool = false {
         didSet {
             self.shapesLayer.isDarkAppearance = self.isDarkAppearance
         }
@@ -45,7 +45,7 @@ final class ChatRecordingBlobView: UIView, TGModernConversationInputMicButtonDec
     private var presentationAudioLevel: CGFloat = 0.0
     private var isRecording = false
 
-    override init(frame: CGRect) {
+    override public init(frame: CGRect) {
         self.shapesLayer = LiquidGlassShapesLayer(colors: (.white, .white))
         self.outerBlob = ChatRecordingBlobMotion(parameters: ChatRecordingBlobAppearance.waveMotion)
         self.middleBlob = ChatRecordingBlobMotion(parameters: ChatRecordingBlobAppearance.waveMotion)
@@ -66,18 +66,18 @@ final class ChatRecordingBlobView: UIView, TGModernConversationInputMicButtonDec
         fatalError("init(coder:) has not been implemented")
     }
 
-    func updateLevel(_ level: CGFloat) {
+    public func updateLevel(_ level: CGFloat) {
         let normalizedLevel = min(1.0, max(level / ChatRecordingBlobAppearance.maxLevel, 0.0))
         self.outerBlob.updateSpeedLevel(normalizedLevel)
         self.middleBlob.updateSpeedLevel(normalizedLevel)
         self.audioLevel = normalizedLevel
     }
 
-    func setColor(_ color: UIColor) {
+    public func setColor(_ color: UIColor) {
         self.shapesLayer.updateColors((color, color), animated: true)
     }
 
-    func startAnimating() {
+    public func startAnimating() {
         if self.isRecording {
             return
         }
@@ -86,7 +86,7 @@ final class ChatRecordingBlobView: UIView, TGModernConversationInputMicButtonDec
         self.shapesLayer.isAnimating = true
     }
 
-    func stopAnimating() {
+    public func stopAnimating() {
         if !self.isRecording {
             return
         }
@@ -100,7 +100,7 @@ final class ChatRecordingBlobView: UIView, TGModernConversationInputMicButtonDec
         }
     }
 
-    override func didMoveToWindow() {
+    override public func didMoveToWindow() {
         super.didMoveToWindow()
 
         if self.window == nil && !self.isRecording {
@@ -112,7 +112,7 @@ final class ChatRecordingBlobView: UIView, TGModernConversationInputMicButtonDec
         self.shapesLayer.isInWindow = self.window != nil
     }
 
-    override func layoutSubviews() {
+    override public func layoutSubviews() {
         super.layoutSubviews()
 
         let overflow = ChatRecordingBlobView.overflow(side: self.bounds.width)
@@ -123,7 +123,7 @@ final class ChatRecordingBlobView: UIView, TGModernConversationInputMicButtonDec
         }
     }
 
-    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+    override public func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         if let hitTestSize = self.hitTestSize {
             if !CGSize(width: hitTestSize, height: hitTestSize).centered(in: self.bounds).contains(point) {
                 return nil
@@ -134,7 +134,7 @@ final class ChatRecordingBlobView: UIView, TGModernConversationInputMicButtonDec
 }
 
 extension ChatRecordingBlobView: LiquidGlassShapesSource {
-    func liquidGlassShapesAdvance(by deltaTime: CGFloat) {
+    public func liquidGlassShapesAdvance(by deltaTime: CGFloat) {
         let smoothing = pow(ChatRecordingBlobAppearance.levelSmoothing, deltaTime * 60.0)
         self.presentationAudioLevel = self.presentationAudioLevel * smoothing + self.audioLevel * (1.0 - smoothing)
         self.outerBlob.advance(by: deltaTime)
@@ -145,7 +145,7 @@ extension ChatRecordingBlobView: LiquidGlassShapesSource {
         }
     }
 
-    func liquidGlassShapes(size: CGSize, isFlat: Bool) -> LiquidGlassShapeSet? {
+    public func liquidGlassShapes(size: CGSize, isFlat: Bool) -> LiquidGlassShapeSet? {
         if self.bounds.width <= 0.0 {
             return nil
         }
@@ -160,7 +160,7 @@ extension ChatRecordingBlobView: LiquidGlassShapesSource {
         return .radial(parameters, center: SIMD2<Float>(Float(size.width * 0.5), Float(size.height * 0.5)))
     }
 
-    func liquidGlassAppearance(mode: LiquidGlassRenderMode, isDarkAppearance: Bool) -> LiquidGlassAppearance {
+    public func liquidGlassAppearance(mode: LiquidGlassRenderMode, isDarkAppearance: Bool) -> LiquidGlassAppearance {
         return ChatRecordingBlobAppearance.appearance(mode: mode, isDarkAppearance: isDarkAppearance)
     }
 }

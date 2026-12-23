@@ -42,6 +42,8 @@ final class KeyframeFlight {
     /// `nil` until the first tick (then the whole path is future) and never ahead of the caller's real
     /// clock, so it can only ever over-report the remaining band — a rebake too many, never one missed.
     private var lastTickTime: TimeInterval?
+    /// Re-bakes the remaining motion of a programmatic flight (see the second `init`); nil for a released one.
+    private let replan: ((_ offset: CGFloat, _ velocity: CGFloat, _ now: TimeInterval) -> Trajectory)?
 
     /// Clearance required before an edge counts as untouched by a path: the physics' own settle tolerance
     /// (`Deceleration.settleTolerance`, 0.5px — private there). A path that merely reaches an edge already
@@ -57,6 +59,21 @@ final class KeyframeFlight {
         assert(core.isDecelerating, "KeyframeFlight must be built from a core in .decelerating state")
         self.trajectory = core.bakeTrajectory()
         self.bakedEdges = core.edges
+        self.replan = nil
+    }
+
+    /// A flight of a path the engine did not bake from a release (`PhysicsScrollEngine.play`): `trajectory` from
+    /// `startTime`, and `replan` to re-bake the rest of it from the live offset, velocity (pts/ms) and layer time when an edge
+    /// change reaches its path (nil: the core's own deceleration, as a released flight). The core must be
+    /// `.decelerating` (reseeded at the path's start), as `beginTick` and the rebake read it.
+    init(core: PhysicsScrollCore, trajectory: Trajectory, startTime: TimeInterval,
+         replan: ((_ offset: CGFloat, _ velocity: CGFloat, _ now: TimeInterval) -> Trajectory)?) {
+        self.core = core
+        self.startTime = startTime
+        assert(core.isDecelerating, "KeyframeFlight must be built from a core in .decelerating state")
+        self.trajectory = trajectory
+        self.bakedEdges = core.edges
+        self.replan = replan
     }
 
     var duration: TimeInterval { trajectory.duration }
@@ -153,13 +170,27 @@ final class KeyframeFlight {
     /// it rode the model translation). Returns true if rebaked (the engine then re-emits the CA animation
     /// from `trajectory` at `startTime`). The core already reflects the live LIST-coordinate state
     /// (beginTick) plus the shift/edges the list applied this tick.
+    /// Re-bakes from an externally computed future (a linked pair's): the same splice as `rebakeIfNeeded`, with
+    /// `future` starting at `now` in the current coordinate. Clears any pending edge rebake.
+    func adoptFuture(_ future: Trajectory, now: TimeInterval) {
+        let spliced = Trajectory.spliced(current: trajectory, prevBeginTime: startTime, now: now,
+                                         future: future, shift: coordinateShift)
+        trajectory = spliced.trajectory
+        startTime = spliced.beginTime
+        coordinateShift = 0
+        bakedEdges = core.edges
+        edgeRebakePending = false
+        generation &+= 1
+    }
+
     @discardableResult
     func rebakeIfNeeded(now: TimeInterval) -> Bool {
         guard edgeRebakePending else { return false }
         // The per-tick protocol requires beginTick(now:) to have reseeded the core this tick (which
         // sets phase = .decelerating), so bakeTrajectory's precondition holds. Tripwire if miswired.
         assert(core.isDecelerating, "rebakeIfNeeded requires beginTick to have reseeded the core this tick")
-        let future = core.bakeTrajectory()                    // from the re-based / re-edged live state
+        let future = replan.map { $0(core.offset, core.decelerationVelocity, now) }
+            ?? core.bakeTrajectory()                          // from the re-based / re-edged live state
         let spliced = Trajectory.spliced(current: trajectory, prevBeginTime: startTime, now: now,
                                          future: future, shift: coordinateShift)
         trajectory = spliced.trajectory

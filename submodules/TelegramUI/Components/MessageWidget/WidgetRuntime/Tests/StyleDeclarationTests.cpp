@@ -5,6 +5,7 @@
 #include <string>
 
 #include "Sources/DOM/DOM.h"
+#include "Tests/JSHarness.h"
 #include "Tests/HostHarness.h"
 #include "Tests/RenderHarness.h"
 
@@ -106,9 +107,9 @@ static double secondsToReadStyle(RenderEnv& env, int n) {
     env.env().eval("t.setAttribute('style', Array.from({length: " + std::to_string(n) + "}, (_, i) => '--p' + i + ': 0').join(';')); 1");
     double best = 1e9;
     for (int run = 0; run < 3; run++) {
-        auto start = std::chrono::steady_clock::now();
+        double start = wr_test::threadCpuMs(); // the thread's CPU: machine load moves it less than wall time
         CHECK_EQ(env.env().eval("t.style.length + t.style.length + t.style.length"), std::to_string(3 * n));
-        best = std::min(best, std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
+        best = std::min(best, (wr_test::threadCpuMs() - start) / 1000.0);
     }
     return best;
 }
@@ -116,7 +117,7 @@ static double secondsToReadStyle(RenderEnv& env, int n) {
 // Every access parses the attribute, and a widget can read it in a loop: the parse is linear in the declarations
 // (final review I2: deduplicating them by a scan of the kept ones was quadratic and charged as linear). 4x the
 // declarations in at most 8x the time.
-WR_TEST(testStyleParsingIsLinear) {
+WR_TEST_IN(timing, testStyleParsingIsLinear) {
     RenderEnv env(page("<div id=t></div>"));
     const double smallTime = secondsToReadStyle(env, 5000);
     const double largeTime = secondsToReadStyle(env, 20000);

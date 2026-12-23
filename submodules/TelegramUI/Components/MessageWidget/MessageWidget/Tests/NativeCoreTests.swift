@@ -63,6 +63,7 @@ final class NativeCoreTests: MessageWidgetTestCase {
     }
 
     func testFrozenWidgetKeepsHeightAndShowsTheBadge() {
+        self.runsOnQuickJS()
         let (instance, view) = self.booted(NativeCoreTests.page + "<div style=\"height:100px;background:#ff0000\"></div>"
             + "<script>setTimeout(() => { for (;;) {} }, 20);</script></body></html>", width: 300.0)
         let before = instance.layout(width: 300.0)
@@ -96,6 +97,7 @@ final class NativeCoreTests: MessageWidgetTestCase {
     /// badge must stay inside the clip (the V1 final review's I2: it was drawn at the bottom of the up-to-600 pt
     /// document, below the clip). The bubble's height is the document's maximum, so the document ends at the clip.
     func testAFixedHeightCapsTheDocumentAndKeepsTheBadgeInside() {
+        self.runsOnQuickJS()
         let instance = self.make(NativeCoreTests.page + "<div style=\"height:400px;background:#ff0000\"></div>"
             + "<script>setTimeout(() => { for (;;) {} }, 20);</script></body></html>", scale: 1.0)
         instance.maximumHeight = 120.0
@@ -212,6 +214,7 @@ final class NativeCoreTests: MessageWidgetTestCase {
     /// rejects again, each pass spinning 40 ms of a timer's kind) holds no pool thread for long: past the JS quota
     /// (300 ms a second) its passes are deferred, each drain ends there, and the rest runs on later wakes.
     func testAWidgetThatKeepsATaskRunnableIsThrottled() {
+        self.runsOnQuickJS()
         self.useWallTimeAsCpu()
         let (instance, _) = self.booted(NativeCoreTests.page + "<p id=n>0</p><script>window.n = 0;"
             + "window.addEventListener('unhandledrejection', e => { e.preventDefault(); \(MessageWidgetTestCase.spin(40))"
@@ -229,6 +232,7 @@ final class NativeCoreTests: MessageWidgetTestCase {
     /// quota never defers, holds no pool thread for long either: a core task's drain ends once its steps have spent one
     /// slice of CPU (500 ms), and the rest runs on later wakes. Without that, one drain ran 256 passes (10 s here).
     func testABootRootedChainHoldsNoThreadForLong() {
+        self.runsOnQuickJS()
         self.useWallTimeAsCpu()
         let (instance, _) = self.booted(NativeCoreTests.page + "<p id=n>0</p><script>window.n = 0;"
             + "window.addEventListener('unhandledrejection', e => { e.preventDefault(); \(MessageWidgetTestCase.spin(40))"
@@ -246,6 +250,7 @@ final class NativeCoreTests: MessageWidgetTestCase {
     /// The task that stops a widget after its first publish is measured too: the stop drops the session, so its CPU is read
     /// before that (the attack scan's largest tasks, the snapshot's demotion input).
     func testTheTaskThatStopsAWidgetRecordsItsCpu() {
+        self.runsOnQuickJS()
         self.useWallTimeAsCpu()
         let instance = self.make(NativeCoreTests.page + "<script>for (;;) {}</script></body></html>")
         _ = instance.layout(width: 360.0)

@@ -21,20 +21,19 @@ let supportPtsTotalLimit: Int32 = 1000
 /// that starts each poll, so every request of a chain carries it, slices included; the notification extension
 /// reads it before each request and leaves the reset to the app (Q3).
 ///
-/// In DEBUG builds the Debug Settings override (`StateSyncDebugSettings.ptsTotalLimitOverride`) wins when it is set:
-/// below 1 it sends no limit, otherwise its value. Release builds never read it.
+/// The Debug Settings override (`StateSyncDebugSettings.ptsTotalLimitOverride`) wins when it is set, in every build:
+/// below 1 it sends no limit, otherwise its value.
 ///
-/// A support account sends at most `supportPtsTotalLimit`; the server's off switch still sends none.
-func currentPtsTotalLimit(transaction: Transaction, accountPeerId: PeerId) -> Int32? {
-    #if DEBUG
+/// A support account (the stored account state's peer) sends at most `supportPtsTotalLimit`; the server's off switch
+/// still sends none.
+func currentPtsTotalLimit(transaction: Transaction) -> Int32? {
     if let override = transaction.getPreferencesEntry(key: PreferencesKeys.stateSyncDebugSettings)?.get(StateSyncDebugSettings.self)?.ptsTotalLimitOverride {
         return override >= 1 ? override : nil
     }
-    #endif
     guard let limit = configuredPtsTotalLimit(transaction: transaction) else {
         return nil
     }
-    if isSupportAccount(transaction: transaction, accountPeerId: accountPeerId) {
+    if let state = transaction.getState() as? AuthorizedAccountState, isSupportAccount(transaction: transaction, accountPeerId: state.peerId) {
         return min(limit, supportPtsTotalLimit)
     }
     return limit

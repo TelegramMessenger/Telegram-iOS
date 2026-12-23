@@ -65,7 +65,24 @@ private func withTakenOperation(accountPeerId: PeerId, postbox: Postbox, peerId:
         } |> switchToLatest
 }
 
-func managedSynchronizeSavedGifsOperations(accountPeerId: PeerId, postbox: Postbox, network: Network, revalidationContext: MediaReferenceRevalidationContext) -> Signal<Void, NoError> {
+/// On the core path (`stateManager` with the Lean sync core on) the entries go to the outbox's machine, each in order
+/// (M6b; the adder writes a `.sync` after every change and drops only a leading one, so several can be stored, each a
+/// pull the priority hold keeps, `isPull`, and each ends on a definite answer there, A3); otherwise each runs here.
+func managedSynchronizeSavedGifsOperations(accountPeerId: PeerId, postbox: Postbox, network: Network, revalidationContext: MediaReferenceRevalidationContext, stateManager: AccountStateManager? = nil) -> Signal<Void, NoError> {
+    if let stateManager, stateManager.usesLeanSyncCore {
+        return syncCoreOutboxLoop(postbox: postbox, stateManager: stateManager, tag: .savedGifs, runner: SyncCoreOutboxRunner(pick: .oldest, isPull: { contents in
+            // The `.sync` its adder writes after every change, and the launch's (launch sync time, Part 4c).
+            if let operation = contents as? SynchronizeSavedGifsOperation, case .sync = operation.content {
+                return true
+            }
+            return false
+        }, run: { transaction, entries, _, attempt in
+            guard let entry = entries.first, let operation = entry.contents as? SynchronizeSavedGifsOperation else {
+                return .complete()
+            }
+            return synchronizeSavedGifs(transaction: transaction, accountPeerId: accountPeerId, postbox: postbox, network: network, revalidationContext: revalidationContext, operation: operation, once: attempt)
+        }))
+    }
     return Signal { _ in
         let tag: PeerOperationLogTag = OperationLogTags.SynchronizeSavedGifs
         
@@ -116,7 +133,7 @@ private enum SaveGifError {
     case invalidReference
 }
 
-private func synchronizeSavedGifs(transaction: Transaction, accountPeerId: PeerId, postbox: Postbox, network: Network, revalidationContext: MediaReferenceRevalidationContext, operation: SynchronizeSavedGifsOperation) -> Signal<Void, NoError> {
+private func synchronizeSavedGifs(transaction: Transaction, accountPeerId: PeerId, postbox: Postbox, network: Network, revalidationContext: MediaReferenceRevalidationContext, operation: SynchronizeSavedGifsOperation, once: SyncCoreOutboxAttempt? = nil) -> Signal<Void, NoError> {
     switch operation.content {
         case let .add(id, accessHash, fileReference):
             guard let fileReference = fileReference else {
@@ -124,7 +141,7 @@ private func synchronizeSavedGifs(transaction: Transaction, accountPeerId: PeerI
             }
             
             let saveGif: (Data) -> Signal<Api.Bool, SaveGifError> = { fileReference in
-                return network.request(Api.functions.messages.saveGif(id: .inputDocument(.init(id: id, accessHash: accessHash, fileReference: Buffer(data: fileReference))), unsave: .boolFalse))
+                return requestRetryingTransientErrors(network.request(Api.functions.messages.saveGif(id: .inputDocument(.init(id: id, accessHash: accessHash, fileReference: Buffer(data: fileReference))), unsave: .boolFalse)), once: once, logTag: "SynchronizeSavedGifs", describe: { "messages.saveGif" })
                 |> mapError { error -> SaveGifError in
                     if error.errorDescription.hasPrefix("FILEREF_INVALID") || error.errorDescription.hasPrefix("FILE_REFERENCE_") {
                         return .invalidReference
@@ -166,7 +183,7 @@ private func synchronizeSavedGifs(transaction: Transaction, accountPeerId: PeerI
                 return .complete()
             }
         case let .remove(id, accessHash):
-            return network.request(Api.functions.messages.saveGif(id: .inputDocument(.init(id: id, accessHash: accessHash, fileReference: Buffer())), unsave: .boolTrue))
+            return requestRetryingTransientErrors(network.request(Api.functions.messages.saveGif(id: .inputDocument(.init(id: id, accessHash: accessHash, fileReference: Buffer())), unsave: .boolTrue)), once: once, logTag: "SynchronizeSavedGifs", describe: { "messages.saveGif" })
             |> `catch` { _ -> Signal<Api.Bool, NoError> in
                 return .single(.boolFalse)
             }
@@ -174,6 +191,6 @@ private func synchronizeSavedGifs(transaction: Transaction, accountPeerId: PeerI
                 return .complete()
             }
         case .sync:
-            return managedRecentGifs(postbox: postbox, network: network)
+            return managedRecentGifs(postbox: postbox, network: network, once: once)
     }
 }

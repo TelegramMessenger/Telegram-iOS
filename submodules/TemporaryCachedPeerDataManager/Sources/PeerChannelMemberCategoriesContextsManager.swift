@@ -393,18 +393,7 @@ public final class PeerChannelMemberCategoriesContextsManager {
                 return engine.peers.updateChannelMemberBannedRights(peerId: peerId, memberId: memberId, rights: bannedRights)
                 |> deliverOnMainQueue
                 |> beforeNext { [weak self] (previous, updated, isMember) in
-                    if let strongSelf = self {
-                        strongSelf.impl.with { impl in
-                            for (contextPeerId, context) in impl.contexts {
-                                if peerId == contextPeerId {
-                                    context.replayUpdates([(previous, updated, isMember)])
-                                }
-                            }
-                        }
-                        if !isMember {
-                            strongSelf.removedChannelMembersPipe.putNext([(peerId, memberId)])
-                        }
-                    }
+                    self?.applyBannedRightsResult(peerId: peerId, memberId: memberId, previous: previous, updated: updated, isMember: isMember)
                 }
                 |> mapToSignal { _ -> Signal<Void, NoError> in
                     return .complete()
@@ -412,6 +401,33 @@ public final class PeerChannelMemberCategoriesContextsManager {
             }
         }
         
+    }
+    
+    /// A member removed from a supergroup's members list (`TelegramEngine.Peers.removeChannelMember`): the lists drop
+    /// them as `updateMemberBannedRights` does, and a refusal fails the signal.
+    public func removeMember(engine: TelegramEngine, peerId: PeerId, memberId: PeerId) -> Signal<Void, RemovePeerMemberError> {
+        return engine.peers.removeChannelMember(peerId: peerId, memberId: memberId, rights: TelegramChatBannedRights(flags: [.banReadMessages], untilDate: Int32.max))
+        |> deliverOnMainQueue
+        |> beforeNext { [weak self] (previous, updated, isMember) in
+            self?.applyBannedRightsResult(peerId: peerId, memberId: memberId, previous: previous, updated: updated, isMember: isMember)
+        }
+        |> mapToSignal { _ -> Signal<Void, RemovePeerMemberError> in
+            return .complete()
+        }
+    }
+    
+    /// The member lists after a ban or a removal (`updateMemberBannedRights`, `removeMember`).
+    private func applyBannedRightsResult(peerId: PeerId, memberId: PeerId, previous: ChannelParticipant?, updated: RenderedChannelParticipant?, isMember: Bool) {
+        self.impl.with { impl in
+            for (contextPeerId, context) in impl.contexts {
+                if peerId == contextPeerId {
+                    context.replayUpdates([(previous, updated, isMember)])
+                }
+            }
+        }
+        if !isMember {
+            self.removedChannelMembersPipe.putNext([(peerId, memberId)])
+        }
     }
     
     public func updateMemberRank(engine: TelegramEngine, peerId: PeerId, memberId: PeerId, rank: String?) -> Signal<Void, UpdateChatRankError> {

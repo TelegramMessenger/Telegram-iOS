@@ -22,9 +22,12 @@ extension ChatMediaEditorScreen.Node {
         guard model.isEnabled else {
             return
         }
-        let colors = self.context.sharedContext.currentPresentationData.with { $0 }.theme.chat.message.selectionControlColors
+        let presentationData = self.context.sharedContext.currentPresentationData.with { $0 }
+        let colors = presentationData.theme.chat.message.selectionControlColors
 
         let checkButton = ChatMediaEditorCheckButton(style: .gallery, fillColor: colors.fillColor, foregroundColor: colors.foregroundColor)
+        checkButton.isAccessibilityElement = true
+        checkButton.accessibilityLabel = presentationData.strings.Common_Select
         checkButton.addTarget(self, action: #selector(self.selectionCheckPressed), for: .touchUpInside)
         self.selectionCheckButton = checkButton
 

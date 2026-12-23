@@ -1,5 +1,7 @@
 #import "GPUImageContext.h"
+#if !TARGET_OS_MACCATALYST // Catalyst: no OpenGL ES headers on Mac Catalyst
 #import <OpenGLES/EAGLDrawable.h>
+#endif
 #import <AVFoundation/AVFoundation.h>
 
 #pragma clang diagnostic push
@@ -78,11 +80,15 @@ static void *openGLESContextQueueKey;
 
 - (void)useAsCurrentContext
 {
+#if TARGET_OS_MACCATALYST
+    // Catalyst: OpenGL ES is unavailable on Mac Catalyst; this GL code path is compiled out.
+#else
     EAGLContext *imageProcessingContext = [self context];
     if ([EAGLContext currentContext] != imageProcessingContext)
     {
         [EAGLContext setCurrentContext:imageProcessingContext];
     }
+#endif
 }
 
 + (void)setActiveShaderProgram:(GLProgram *)shaderProgram
@@ -93,6 +99,9 @@ static void *openGLESContextQueueKey;
 
 - (void)setContextShaderProgram:(GLProgram *)shaderProgram
 {
+#if TARGET_OS_MACCATALYST
+    // Catalyst: OpenGL ES is unavailable on Mac Catalyst; this GL code path is compiled out.
+#else
     EAGLContext *imageProcessingContext = [self context];
     if ([EAGLContext currentContext] != imageProcessingContext)
     {
@@ -104,10 +113,15 @@ static void *openGLESContextQueueKey;
         self.currentShaderProgram = shaderProgram;
         [shaderProgram use];
     }
+#endif
 }
 
 + (GLint)maximumTextureSizeForThisDevice
 {
+#if TARGET_OS_MACCATALYST
+    // Catalyst: OpenGL ES is unavailable on Mac Catalyst; this GL code path is compiled out.
+    return 0;
+#else
     static dispatch_once_t pred;
     static GLint maxTextureSize = 0;
     
@@ -117,10 +131,15 @@ static void *openGLESContextQueueKey;
     });
 
     return maxTextureSize;
+#endif
 }
 
 + (GLint)maximumTextureUnitsForThisDevice
 {
+#if TARGET_OS_MACCATALYST
+    // Catalyst: OpenGL ES is unavailable on Mac Catalyst; this GL code path is compiled out.
+    return 0;
+#else
     static dispatch_once_t pred;
     static GLint maxTextureUnits = 0;
 
@@ -130,10 +149,15 @@ static void *openGLESContextQueueKey;
     });
     
     return maxTextureUnits;
+#endif
 }
 
 + (GLint)maximumVaryingVectorsForThisDevice
 {
+#if TARGET_OS_MACCATALYST
+    // Catalyst: OpenGL ES is unavailable on Mac Catalyst; this GL code path is compiled out.
+    return 0;
+#else
     static dispatch_once_t pred;
     static GLint maxVaryingVectors = 0;
 
@@ -143,10 +167,15 @@ static void *openGLESContextQueueKey;
     });
 
     return maxVaryingVectors;
+#endif
 }
 
 + (BOOL)deviceSupportsOpenGLESExtension:(NSString *)extension
 {
+#if TARGET_OS_MACCATALYST
+    // Catalyst: OpenGL ES is unavailable on Mac Catalyst; this GL code path is compiled out.
+    return 0;
+#else
     static dispatch_once_t pred;
     static NSArray *extensionNames = nil;
 
@@ -158,6 +187,7 @@ static void *openGLESContextQueueKey;
     });
 
     return [extensionNames containsObject:extension];
+#endif
 }
 
 
@@ -212,7 +242,11 @@ static void *openGLESContextQueueKey;
 
 - (void)presentBufferForDisplay
 {
+#if TARGET_OS_MACCATALYST
+    // Catalyst: OpenGL ES is unavailable on Mac Catalyst; this GL code path is compiled out.
+#else
     [self.context presentRenderbuffer:GL_RENDERBUFFER];
+#endif
 }
 
 - (GLProgram *)programForVertexShaderString:(NSString *)vertexShaderString fragmentShaderString:(NSString *)fragmentShaderString
@@ -248,9 +282,14 @@ static void *openGLESContextQueueKey;
 
 - (EAGLContext *)createContext
 {
+#if TARGET_OS_MACCATALYST
+    // Catalyst: OpenGL ES is unavailable on Mac Catalyst; this GL code path is compiled out.
+    return NULL;
+#else
     EAGLContext *context = [[EAGLContext alloc] initWithAPI:kEAGLRenderingAPIOpenGLES2 sharegroup:_sharegroup];
     NSAssert(context != nil, @"Unable to create an OpenGL ES 2.0 context. The GPUImage framework requires OpenGL ES 2.0 support to work.");
     return context;
+#endif
 }
 
 
@@ -271,6 +310,10 @@ static void *openGLESContextQueueKey;
 
 - (EAGLContext *)context
 {
+#if TARGET_OS_MACCATALYST
+    // Catalyst: OpenGL ES is unavailable on Mac Catalyst; this GL code path is compiled out.
+    return _context; // stays nil/NULL on Catalyst; referenced so the accessor keeps backing its ivar
+#else
     if (_context == nil)
     {
         _context = [self createContext];
@@ -281,10 +324,15 @@ static void *openGLESContextQueueKey;
     }
     
     return _context;
+#endif
 }
 
 - (CVOpenGLESTextureCacheRef)coreVideoTextureCache
 {
+#if TARGET_OS_MACCATALYST
+    // Catalyst: OpenGL ES is unavailable on Mac Catalyst; this GL code path is compiled out.
+    return _coreVideoTextureCache; // stays nil/NULL on Catalyst; referenced so the accessor keeps backing its ivar
+#else
     if (_coreVideoTextureCache == NULL)
     {
 #if defined(__IPHONE_6_0)
@@ -301,6 +349,7 @@ static void *openGLESContextQueueKey;
     }
     
     return _coreVideoTextureCache;
+#endif
 }
 
 - (GPUImageFramebufferCache *)framebufferCache

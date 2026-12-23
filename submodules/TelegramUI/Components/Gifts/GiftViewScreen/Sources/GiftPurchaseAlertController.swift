@@ -29,6 +29,8 @@ public func giftPurchaseAlertController(
     showAttributes: Bool,
     peer: EnginePeer,
     animateBalanceOverlay: Bool = false,
+    tonBalance: Signal<Int64, NoError>? = nil,
+    tonPrice: Signal<Int64?, NoError>? = nil,
     autoDismissOnCommit: Bool = true,
     navigationController: NavigationController?,
     commit: @escaping (CurrencyAmount.Currency) -> Void,
@@ -43,9 +45,30 @@ public func giftPurchaseAlertController(
     }
     
     var showAttributeInfoImpl: ((Any, String) -> Void)?
-    
-    let contentSignal = currencyPromise.get()
-    |> map { currency in
+
+    let listedTonPrice = gift.resellAmounts?.first(where: { $0.currency == .ton })?.amount.value
+    // `tonPrice`: what paying in Grams costs when the server quotes it (a Stars listing paid from the wallet), asked
+    // for only once Grams are chosen. nil while it loads, 0 when there is no quote (the listed price is shown then).
+    let quotedTonPrice: Signal<Int64?, NoError>
+    if let tonPrice {
+        quotedTonPrice = currencyPromise.get()
+        |> map { $0 == .ton }
+        |> distinctUntilChanged
+        |> mapToSignal { isTon -> Signal<Int64?, NoError> in
+            return isTon ? tonPrice : .single(0)
+        }
+    } else {
+        quotedTonPrice = .single(0)
+    }
+    let effectiveTonPrice: (Int64?) -> Int64? = { quote in
+        if let quote, quote > 0 {
+            return quote
+        }
+        return listedTonPrice
+    }
+
+    let contentSignal = combineLatest(currencyPromise.get(), quotedTonPrice)
+    |> map { currency, tonQuote in
         var content: [AnyComponentWithIdentity<AlertComponentEnvironment>] = []
         if gift.resellForTonOnly {
             content.append(AnyComponentWithIdentity(
@@ -114,8 +137,11 @@ public func giftPurchaseAlertController(
                 priceString = strings.Gift_Buy_Confirm_Text_Stars(Int32(clamping: resellAmount.amount.value))
             }
         case .ton:
-            if let resellAmount = gift.resellAmounts?.first(where: { $0.currency == .ton }) {
-                priceString = "**\(formatTonAmountText(resellAmount.amount.value, dateTimeFormat: presentationData.dateTimeFormat, formatString: presentationData.strings.Currency_Grams))**"
+            if let tonAmount = effectiveTonPrice(tonQuote) {
+                // The listed price, as on the gift's Buy button. An on-chain fixed sale's royalty comes on top of it
+                // in the wallet's transaction (`onchainSalePayAmount`) and is not shown here. A quoted price is shown
+                // in full: the wallet pays exactly that.
+                priceString = "**\(formatTonAmountText(tonAmount, dateTimeFormat: presentationData.dateTimeFormat, maxDecimalPositions: (tonQuote ?? 0) > 0 ? nil : 2, formatString: presentationData.strings.Currency_Grams))**"
             }
         }
     
@@ -232,9 +258,10 @@ public func giftPurchaseAlertController(
     }
     
     let actionProgress = ValuePromise<Bool>(false)
-    let actionsSignal = currencyPromise.get()
-    |> map { currency in
+    let actionsSignal = combineLatest(currencyPromise.get(), quotedTonPrice)
+    |> map { currency, tonQuote in
         var actions: [AlertScreen.Action] = []
+        let isLoadingQuote = currency == .ton && tonQuote == nil
         var buyString = ""
         switch currency {
         case .stars:
@@ -242,8 +269,10 @@ public func giftPurchaseAlertController(
                 buyString = strings.Gift_Buy_Confirm_BuyFor(Int32(resellAmount.amount.value))
             }
         case .ton:
-            if let resellAmount = gift.resellAmounts?.first(where: { $0.currency == .ton }) {
-                buyString = formatTonAmountText(resellAmount.amount.value, dateTimeFormat: presentationData.dateTimeFormat, formatString: strings.Gift_Buy_Confirm_BuyForGrams)
+            if let tonAmount = effectiveTonPrice(tonQuote) {
+                buyString = formatTonAmountText(tonAmount, dateTimeFormat: presentationData.dateTimeFormat, maxDecimalPositions: (tonQuote ?? 0) > 0 ? nil : 2, formatString: strings.Gift_Buy_Confirm_BuyForGrams)
+            } else {
+                buyString = strings.Channel_NotificationLoading
             }
         }
         actions.append(.init(id: "buy", title: buyString, type: .default, action: {
@@ -251,7 +280,7 @@ public func giftPurchaseAlertController(
                 actionProgress.set(true)
             }
             commit(currency)
-        }, autoDismiss: autoDismissOnCommit, progress: actionProgress.get()))
+        }, autoDismiss: autoDismissOnCommit, isEnabled: .single(!isLoadingQuote), progress: actionProgress.get()))
         actions.append(.init(title: strings.Common_Cancel))
         return actions
     }
@@ -267,7 +296,8 @@ public func giftPurchaseAlertController(
         chatPeerId: context.account.peerId,
         showBalance: true,
         currencySignal: currencyPromise.get(),
-        animateBalanceOverlay: animateBalanceOverlay
+        animateBalanceOverlay: animateBalanceOverlay,
+        tonBalance: tonBalance
     )
     alertController.dismissed = { _ in
         dismissed()

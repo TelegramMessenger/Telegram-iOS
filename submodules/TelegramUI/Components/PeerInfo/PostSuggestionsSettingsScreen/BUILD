@@ -33,7 +33,6 @@ swift_library(
         "//submodules/TelegramUI/Components/ListItemComponentAdaptor",
         "//submodules/TelegramUI/Components/PeerInfo/MessagePriceItem",
         "//submodules/UndoUI",
-        "//submodules/ShareController",
     ],
     visibility = [
         "//visibility:public",

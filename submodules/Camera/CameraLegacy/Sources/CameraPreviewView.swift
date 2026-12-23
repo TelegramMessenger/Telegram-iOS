@@ -98,6 +98,7 @@ final class LegacyCameraSimplePreviewView: UIView, CameraSimplePreviewView {
     }
 
     private var previewingDisposable: Disposable?
+    private var sceneGeometryObservation: NSKeyValueObservation?
     private let placeholderView = UIImageView()
     private var placeholderGeneration = 0
     
@@ -125,9 +126,25 @@ final class LegacyCameraSimplePreviewView: UIView, CameraSimplePreviewView {
     
     override func layoutSubviews() {
         super.layoutSubviews()
-        
+
         self.updateOrientation()
         self.placeholderView.frame = self.bounds.insetBy(dx: -1.0, dy: -1.0)
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+
+        self.sceneGeometryObservation = nil
+        if #available(iOS 16.0, *), let windowScene = self.window?.windowScene {
+            self.sceneGeometryObservation = windowScene.observe(\.effectiveGeometry, options: []) { [weak self] _, _ in
+                Queue.mainQueue().async {
+                    self?.updateOrientation()
+                }
+            }
+        }
+        if self.window != nil {
+            self.updateOrientation()
+        }
     }
     
     func removePlaceholder(delay: Double = 0.0) {

@@ -30,6 +30,7 @@ import WallpaperBackgroundNode
 import TelegramStringFormatting
 import InvisibleInkDustNode
 import StaticGlassBackground
+import ChatMessageLocalTranscription
 
 public struct ChatMessageInstantVideoItemLayoutResult {
     public let contentSize: CGSize
@@ -562,9 +563,7 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
                 } else if let attribute = attribute as? ViewCountMessageAttribute {
                     viewCount = attribute.count
                 } else if let attribute = attribute as? ReplyThreadMessageAttribute, case .peer = item.chatLocation {
-                    if let channel = item.message.peers[item.message.id.peerId] as? TelegramChannel, case .group = channel.info {
-                        dateReplies = Int(attribute.count)
-                    }
+                    dateReplies = chatMessageDateReplyCount(message: item.message, attribute: attribute)
                 } else if let attribute = attribute as? PaidStarsMessageAttribute, item.message.id.peerId.namespace == Namespaces.Peer.CloudChannel {
                     starsCount = attribute.stars.value
                 }
@@ -658,7 +657,7 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
             }
             
             let currentTime = Int32(Date().timeIntervalSince1970)
-            if transcribedText == nil, let cooldownUntilTime = item.associatedData.audioTranscriptionTrial.cooldownUntilTime, cooldownUntilTime > currentTime {
+            if LocalMessageTranscription.isLockedByTrialCooldown(context: item.context, message: EngineMessage(item.message), hasText: transcribedText != nil, cooldownUntil: item.associatedData.audioTranscriptionTrial.cooldownUntilTime, now: currentTime) {
                 updatedAudioTranscriptionState = .locked
             }
             
@@ -870,9 +869,16 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
                     }
                                                             
                     var displayTranscribe = false
-                    if item.message.id.peerId.namespace != Namespaces.Peer.SecretChat && statusDisplayType == .free && !isViewOnceMessage && !item.presentationData.isPreview {
+                    if statusDisplayType == .free && !isViewOnceMessage && !item.presentationData.isPreview {
                         let premiumConfiguration = PremiumConfiguration.with(appConfiguration: item.context.currentAppConfiguration.with { $0 })
-                        if item.associatedData.isPremium || item.associatedData.alwaysDisplayTranscribeButton.providedByGroupBoost {
+                        if item.message.id.peerId.namespace == Namespaces.Peer.SecretChat {
+                            // A secret chat's are transcribed on the device only, and offered only where it can (the guide
+                            // of 2026-11-24, §8.3; before, never offered).
+                            displayTranscribe = LocalMessageTranscription.isEnabled(context: item.context, peerId: item.message.id.peerId) && LocalMessageTranscription.fitsOnDevice(EngineMessage(item.message))
+                        } else if item.associatedData.isPremium || item.associatedData.alwaysDisplayTranscribeButton.providedByGroupBoost {
+                            displayTranscribe = true
+                        } else if LocalMessageTranscription.isEnabled(context: item.context, peerId: item.message.id.peerId) {
+                            // Transcribed on the device: offered without Premium.
                             displayTranscribe = true
                         } else if premiumConfiguration.audioTransciptionTrialCount > 0 {
                             if incoming {
@@ -1616,9 +1622,11 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
                                                 return
                                             }
                                         }
+                                        item.controllerInteraction.feedForwardHeaderTapped?(item.message.id)
                                         item.controllerInteraction.navigateToMessage(item.message.id, sourceMessageId, NavigateToMessageParams(timestamp: nil, quote: nil))
                                         return
                                     } else if let peer = forwardInfo.source ?? forwardInfo.author {
+                                        item.controllerInteraction.feedForwardHeaderTapped?(item.message.id)
                                         item.controllerInteraction.openPeer(EnginePeer(peer), peer is TelegramUser ? .info(nil) : .chat(textInputState: nil, subject: nil, peekData: nil), nil, .default)
                                         return
                                     } else if let _ = forwardInfo.authorSignature {
@@ -1869,8 +1877,55 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
         }
     }
     
+    /// Whether the server's transcription may be used now: Premium and group boosts always; without them the free
+    /// trial, else nothing. When it may not, this shows why (the cooldown note, or the Premium offer) and answers false.
+    private func serverTranscriptionAllowed() -> Bool {
+        guard let item = self.item else {
+            return false
+        }
+        if item.associatedData.alwaysDisplayTranscribeButton.providedByGroupBoost {
+            return true
+        }
+        let presentationData = item.context.sharedContext.currentPresentationData.with { $0 }
+        let premiumConfiguration = PremiumConfiguration.with(appConfiguration: item.context.currentAppConfiguration.with { $0 })
+        if premiumConfiguration.audioTransciptionTrialCount > 0 {
+            if !item.associatedData.isPremium {
+                if self.presentAudioTranscriptionTooltip(finished: false) {
+                    return false
+                }
+            }
+        } else {
+            guard item.associatedData.isPremium else {
+                if self.hapticFeedback == nil {
+                    self.hapticFeedback = HapticFeedback()
+                }
+                self.hapticFeedback?.impact(.medium)
+                
+                let tipController = UndoOverlayController(presentationData: presentationData, content: .universal(animation: "anim_voiceToText", scale: 0.065, colors: [:], title: nil, text: presentationData.strings.Message_AudioTranscription_SubscribeToPremium, customUndoText: presentationData.strings.Message_AudioTranscription_SubscribeToPremiumAction, timeout: nil), elevatedLayout: false, position: .top, animateInAsReplacement: false, action: { action in
+                    if case .undo = action {
+                        let context = item.context
+                        var replaceImpl: ((ViewController) -> Void)?
+                        let controller = context.sharedContext.makePremiumDemoController(context: context, subject: .voiceToText, forceDark: false, action: {
+                            let controller = context.sharedContext.makePremiumIntroController(context: context, source: .settings, forceDark: false, dismissed: nil)
+                            replaceImpl?(controller)
+                        }, dismissed: nil)
+                        replaceImpl = { [weak controller] c in
+                            controller?.replace(with: c)
+                        }
+                        item.controllerInteraction.navigationController()?.pushViewController(controller, animated: true)
+                        
+                        let _ = ApplicationSpecificNotice.incrementAudioTranscriptionSuggestion(accountManager: item.context.sharedContext.accountManager).startStandalone()
+                    }
+                    return false })
+                item.controllerInteraction.presentControllerInCurrent(tipController, nil)
+                return false
+            }
+        }
+        return true
+    }
+
     private func transcribe() {
-        guard let item = self.item, item.message.id.namespace == Namespaces.Message.Cloud else {
+        guard let item = self.item, LocalMessageTranscription.isTranscribable(item.message.id) else {
             return
         }
         
@@ -1878,44 +1933,11 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
             return
         }
         
-        let presentationData = item.context.sharedContext.currentPresentationData.with { $0 }
-        let premiumConfiguration = PremiumConfiguration.with(appConfiguration: item.context.currentAppConfiguration.with { $0 })
-        
         let transcriptionText = transcribedText(message: EngineMessage(item.message))
-        if transcriptionText == nil && !item.associatedData.alwaysDisplayTranscribeButton.providedByGroupBoost {
-            if premiumConfiguration.audioTransciptionTrialCount > 0 {
-                if !item.associatedData.isPremium {
-                    if self.presentAudioTranscriptionTooltip(finished: false) {
-                        return
-                    }
-                }
-            } else {
-                guard item.associatedData.isPremium else {
-                    if self.hapticFeedback == nil {
-                        self.hapticFeedback = HapticFeedback()
-                    }
-                    self.hapticFeedback?.impact(.medium)
-                    
-                    let tipController = UndoOverlayController(presentationData: presentationData, content: .universal(animation: "anim_voiceToText", scale: 0.065, colors: [:], title: nil, text: presentationData.strings.Message_AudioTranscription_SubscribeToPremium, customUndoText: presentationData.strings.Message_AudioTranscription_SubscribeToPremiumAction, timeout: nil), elevatedLayout: false, position: .top, animateInAsReplacement: false, action: { action in
-                        if case .undo = action {
-                            let context = item.context
-                            var replaceImpl: ((ViewController) -> Void)?
-                            let controller = context.sharedContext.makePremiumDemoController(context: context, subject: .voiceToText, forceDark: false, action: {
-                                let controller = context.sharedContext.makePremiumIntroController(context: context, source: .settings, forceDark: false, dismissed: nil)
-                                replaceImpl?(controller)
-                            }, dismissed: nil)
-                            replaceImpl = { [weak controller] c in
-                                controller?.replace(with: c)
-                            }
-                            item.controllerInteraction.navigationController()?.pushViewController(controller, animated: true)
-                            
-                            let _ = ApplicationSpecificNotice.incrementAudioTranscriptionSuggestion(accountManager: item.context.sharedContext.accountManager).startStandalone()
-                        }
-                        return false })
-                    item.controllerInteraction.presentControllerInCurrent(tipController, nil)
-                    return
-                }
-            }
+        // On the device (the speech settings, on by default without Premium) no trial is needed; the server's
+        // transcription passes the trial check first (here, or before the device hands a message to the server).
+        if transcriptionText == nil && !LocalMessageTranscription.isEnabled(context: item.context, peerId: item.message.id.peerId) && !self.serverTranscriptionAllowed() {
+            return
         }
         
         var shouldBeginTranscription = false
@@ -1932,6 +1954,11 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
                 } else {
                     shouldBeginTranscription = true
                 }
+                // Made the other way than the switch says now: made anew the new way (the guide of 2026-11-24, §8.3). Asked
+                // only when nothing starts anyway (the server's question shows Premium's tooltip).
+                if !shouldBeginTranscription, LocalMessageTranscription.makesAnew(EngineMessage(item.message), context: item.context, serverAllowed: self.serverTranscriptionAllowed()) {
+                    shouldBeginTranscription = true
+                }
             } else {
                 shouldBeginTranscription = true
             }
@@ -1942,20 +1969,42 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
                 self.audioTranscriptionState = .inProgress
                 self.requestUpdateLayout(true)
                 
-                self.transcribeDisposable = (item.context.engine.messages.transcribeAudio(messageId: item.message.id)
-                |> deliverOnMainQueue).startStrict(next: { [weak self] result in
-                    guard let strongSelf = self else {
-                        return
-                    }
-                    strongSelf.transcribeDisposable?.dispose()
-                    strongSelf.transcribeDisposable = nil
-                    
-                    if let item = strongSelf.item, !item.associatedData.isPremium && !item.associatedData.alwaysDisplayTranscribeButton.providedByGroupBoost {
-                        Queue.mainQueue().after(0.1, {
-                            let _ = strongSelf.presentAudioTranscriptionTooltip(finished: true)
-                        })
-                    }
-                })
+                if LocalMessageTranscription.isEnabled(context: item.context, peerId: item.message.id.peerId) {
+                    // On the device with tinyasr, never the server (the user, 2026-11-24; a secret chat always): a message the device doesn't
+                    // write keeps why, which the bubble says. The job outlives this node (the bubble's file node asking
+                    // for the same message joins it).
+                    self.transcribeDisposable = (LocalMessageTranscription.shared.transcribe(context: item.context, message: EngineMessage(item.message))
+                    |> deliverOnMainQueue).startStrict(next: { [weak self] outcome in
+                        guard let strongSelf = self else {
+                            return
+                        }
+                        strongSelf.transcribeDisposable?.dispose()
+                        strongSelf.transcribeDisposable = nil
+                        switch outcome {
+                        case .local, .failed:
+                            break
+                        case .cancelled:
+                            strongSelf.audioTranscriptionState = .collapsed
+                            strongSelf.requestUpdateLayout(true)
+                        }
+                    })
+                } else {
+                    LocalMessageTranscription.forgetOnDevice(context: item.context, messageId: item.message.id)
+                    self.transcribeDisposable = (item.context.engine.messages.transcribeAudio(messageId: item.message.id)
+                    |> deliverOnMainQueue).startStrict(next: { [weak self] result in
+                        guard let strongSelf = self else {
+                            return
+                        }
+                        strongSelf.transcribeDisposable?.dispose()
+                        strongSelf.transcribeDisposable = nil
+                        
+                        if let item = strongSelf.item, !item.associatedData.isPremium && !item.associatedData.alwaysDisplayTranscribeButton.providedByGroupBoost {
+                            Queue.mainQueue().after(0.1, {
+                                let _ = strongSelf.presentAudioTranscriptionTooltip(finished: true)
+                            })
+                        }
+                    })
+                }
             }
         }
         

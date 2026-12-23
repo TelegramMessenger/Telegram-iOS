@@ -187,27 +187,48 @@ private func _internal_loadJoinedCommunities(postbox: Postbox, network: Network,
             return .single([])
         }
 
-        let chats = communitiesChats(result)
-
         return postbox.transaction { transaction -> [EnginePeer] in
-            let parsedPeers = AccumulatedPeers(transaction: transaction, chats: chats, users: [])
-            updatePeers(transaction: transaction, accountPeerId: accountPeerId, peers: parsedPeers)
+            return storeJoinedCommunities(transaction: transaction, accountPeerId: accountPeerId, result: result)
+        }
+    }
+}
 
-            var communityIds: [PeerId] = []
-            var peers: [EnginePeer] = []
-            for chat in chats {
-                guard let peer = transaction.getPeer(chat.peerId), peer is TelegramCommunity else {
-                    continue
-                }
-                communityIds.append(peer.id)
-                peers.append(EnginePeer(peer))
+/// The joined communities' peers stored and their ids made the communities state.
+private func storeJoinedCommunities(transaction: Transaction, accountPeerId: PeerId, result: Api.messages.Chats) -> [EnginePeer] {
+    let chats = communitiesChats(result)
+    let parsedPeers = AccumulatedPeers(transaction: transaction, chats: chats, users: [])
+    updatePeers(transaction: transaction, accountPeerId: accountPeerId, peers: parsedPeers)
+
+    var communityIds: [PeerId] = []
+    var peers: [EnginePeer] = []
+    for chat in chats {
+        guard let peer = transaction.getPeer(chat.peerId), peer is TelegramCommunity else {
+            continue
+        }
+        communityIds.append(peer.id)
+        peers.append(EnginePeer(peer))
+    }
+
+    let _ = updateCommunitiesState(transaction: transaction, { _ in
+        return CommunitiesState(communityIds: communityIds)
+    })
+
+    return peers
+}
+
+/// One refresh of the joined communities (launch sync time, Part 4b): `communities.getJoinedCommunities`, stored, then the
+/// outcome; an error stores nothing (the refresh machine retries it, where the old path's launch fetch gave up).
+func synchronizeJoinedCommunitiesOnce(postbox: Postbox, network: Network, accountPeerId: PeerId) -> Signal<RefreshOutcome, NoError> {
+    return refreshAnswer(network.request(Api.functions.communities.getJoinedCommunities()))
+    |> mapToSignal { answer -> Signal<RefreshOutcome, NoError> in
+        switch answer {
+        case let .error(error):
+            return .single(refreshOutcome(failure: error))
+        case let .value(result):
+            return postbox.transaction { transaction -> RefreshOutcome in
+                let _ = storeJoinedCommunities(transaction: transaction, accountPeerId: accountPeerId, result: result)
+                return .answered(nextMillis: nil)
             }
-
-            let _ = updateCommunitiesState(transaction: transaction, { _ in
-                return CommunitiesState(communityIds: communityIds)
-            })
-
-            return peers
         }
     }
 }
@@ -264,6 +285,39 @@ func _internal_createCommunity(account: Account, title: String, about: String?, 
 
 func _internal_joinedCommunities(account: Account) -> Signal<[EnginePeer], NoError> {
     return _internal_loadJoinedCommunities(postbox: account.postbox, network: account.network, accountPeerId: account.peerId)
+}
+
+/// A peer with its community link cleared: a channel or a bot (a user's `linkedCommunityId`); nil for any other peer.
+func communityUnlinkedPeer(_ peer: Peer) -> Peer? {
+    if let channel = peer as? TelegramChannel {
+        return channel.withUpdatedLinkedCommunityId(nil)
+    } else if let user = peer as? TelegramUser {
+        return user.withUpdatedLinkedCommunityId(nil)
+    } else {
+        return nil
+    }
+}
+
+/// Unlinks a chat or a bot from a community, then drops it from the community's linked chats here and clears the
+/// peer's own link, a channel's or a bot's (the server's answer carries neither; today's profile cleared only a
+/// channel's, `PeerInfoScreen.swift:4237-4292`).
+func _internal_unlinkCommunityPeer(account: Account, communityId: PeerId, peerId: PeerId) -> Signal<Never, CommunityPeerLinkError> {
+    return _internal_toggleCommunityPeerLink(account: account, communityId: communityId, peerId: peerId, action: .unlink)
+    |> then(account.postbox.transaction { transaction -> Void in
+        if let peer = transaction.getPeer(peerId), let unlinked = communityUnlinkedPeer(peer) {
+            updatePeersCustom(transaction: transaction, peers: [unlinked], update: { _, updated in
+                return communityUnlinkedPeer(updated) ?? updated
+            })
+        }
+        transaction.updatePeerCachedData(peerIds: Set([communityId]), update: { _, current in
+            guard let current = current as? CachedCommunityData else {
+                return current
+            }
+            return current.withUpdatedLinkedPeers(current.linkedPeers.filter { $0.peerId != peerId })
+        })
+    }
+    |> castError(CommunityPeerLinkError.self)
+    |> ignoreValues)
 }
 
 func _internal_toggleCommunityPeerLink(account: Account, communityId: PeerId, peerId: PeerId, action: CommunityPeerLinkAction) -> Signal<Never, CommunityPeerLinkError> {

@@ -9,6 +9,7 @@
 // litehtml's componentizer (a frame per bracket).
 #pragma once
 
+#include "Sources/Engine/Cx.h"
 #include <cstdint>
 #include <vector>
 
@@ -73,9 +74,9 @@ struct ComplexSelector {
 };
 
 /// Throws DOMError SyntaxError (and Thrown when the memory limit refuses a name's or a value's string).
-SelectorList parseSelectors(JSContext* ctx, const String& text);
+SelectorList parseSelectors(Cx* ctx, const String& text);
 /// `scope` is :scope's node: querySelector's receiver, or the element matches() or closest() was called on. Matching
 /// reads the tree through views and runs no script, so the tree cannot change while it runs.
-bool matchesSelectors(JSContext* ctx, const SelectorList& list, Element& element, Node* scope);
+bool matchesSelectors(Cx* ctx, const SelectorList& list, Element& element, Node* scope);
 
 } // namespace wr

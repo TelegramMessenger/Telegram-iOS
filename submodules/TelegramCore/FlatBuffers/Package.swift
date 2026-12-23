@@ -23,5 +23,8 @@ let package = Package(
             name: "FlatBuffers",
             dependencies: [],
             path: "Sources"),
+        .testTarget(
+            name: "FlatBuffersTests",
+            dependencies: ["FlatBuffers"]),
     ]
 )

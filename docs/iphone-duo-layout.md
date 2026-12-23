@@ -27,6 +27,11 @@ constants.
 | FR | folded, landscape-right | 678x466 | 0,84,0,0 | top-left 84x82 (table: 84x84) | left strip x 0..84, y 82..466 |
 | UP | unfolded, portrait | 669x951 | 82,0,0,0 | top-right 134x82 "status island" | no strip |
 | UL | unfolded, landscape | 951x669 | 0,0,0,84 | top-right 84x120 | right strip; width class **regular** although it is a phone |
+| SV | Split View pane beside UL's block | e.g. 468x669 | 0,0,0,84 (the system's) | the system's, else UL's 84x120 | right strip, so the tab bar stays vertical (#245); compact up to 690pt wide |
+
+A window that does not fill a screen is a Split View pane (`iPhoneDuoPaneReservedArea`): the pane that reaches the
+block's edge gets the system's side inset and block, the other pane neither. Split View cannot be driven on the
+simulator; a temporary override of the window's layout size to a 669pt-tall pane on the cover screen checks it.
 
 - FP has a **side** inset in **portrait**: code that assumes "portrait has no side insets" is the main hazard.
 - `UIScreen.main` is the cover screen even while unfolded; use `mainWindowScreenBounds` / `mainWindowScreen`
@@ -36,6 +41,13 @@ constants.
   screen is a uniform 55pt.
 - The fold cannot be driven from the command line (`simctl` has no posture command); unfolded checks need the
   Simulator window.
+
+While the app hides the status bar (context menus, the media and story viewers) the system reports the status corner
+without the status: only the camera's block (folded portrait: the live 84x174, the table's 84x170, becomes 84x82), and
+a status bar frame of zero. That report fits the posture too, and taking it moved the layout behind the overlay (#147).
+The window keeps what it had with the status bar shown instead, as other iPhones keep their table's insets: the last
+settled report for the posture (`IPhoneDuoShownStatusBarReports`, the table before there is one) and the status bar's
+height (`visibleStatusBarHeights`). Hosted layouts (`reservedCornersForHostedLayout`) share the main window's reports.
 
 ## Layout API (Display, ViewControllerComponent)
 
@@ -56,6 +68,10 @@ constants.
   with a sheet. Component environments carry `statusBarHeight` (compact), `fullStatusBarHeight`,
   `navigationBarTrailingButtonsInset` and `reservedCorners`; a screen that builds an
   `Environment` by hand must pass them all (the defaults are 0 / `.none`).
+  While the in-call status bar (a call, a joined voice chat or live stream) spans the top, it is as tall as the
+  island, which is then inside it: `NavigationController` lays its screens out in
+  `layout.belowInCallStatusBar(height:)`, without the top blocks the bar covers, so top bars sit below the bar as on
+  other phones (#178).
 - Sheets: `sheetHeaderCornerInsets(...)`, `resizableSheetHorizontalPlacement`, `sheetBandPlacement`,
   `centeredAlertSideInsets` for centred alerts (`Display/Source/SheetPlacement.swift`); per-corner bottoms with `layout.screenCornerRadii.sheetBottomCornerRadii(inset:)` and
   `CALayer.applyCornerRadiiIfNeeded` (`Display/Source/CALayerCornerRadii.swift`, private `cornerRadii` via KVC,
@@ -70,6 +86,16 @@ constants.
   `layout.centeredListPlacement(base:)` for a list narrowed on both sides whose rows fill its width (their side
   insets then take no strip, which the margin already clears).
 - Legacy hosts: `reservedCornersForHostedLayout(size:orientation:)`; `LegacyComponentsContext.statusIslandTrailingInset`.
+- The legacy full-screen camera (`TGCameraController`, portrait-only; the attachment menu's camera when it is handed
+  the menu's camera tile or chat media editor V2 does not take it, the shortcut camera, avatar and Passport cameras) in
+  a landscape window on the inner screen, which unfolded landscape keeps because it refuses the rotation: a portrait
+  camera as tall as the window, centred on the band, the rest black (`applyLandscapeWindowCorrection`). Its width is
+  the one its height's layout row takes for a 3:4 photo preview between the panels (376pt), so the preview shows what
+  is captured. It stands upright in the window in both landscapes. The body's portrait is the inner screen's
+  landscape-left, so in landscape-right the body is upside down in it: the preview connection, the controls'
+  orientation and the mode/position switch snapshots are turned over there, and the captured media keeps the body's
+  orientation (`requestedCurrentInterfaceOrientation`). The preview's connection is back in portrait before the camera
+  hands it back to a tile. The cover screen turns its window to portrait for it, as other phones do.
 - Status bar style: `layout.coversStatusCorner(frame:)` tells whether a surface still overlaps the status corner block;
   `NavigationModalContainer.presentedCardFrame` is a card's frame including an interactive dismiss.
 - `deviceMetrics.isIPhoneDuoInnerScreen(size:)`: a full-screen layout on the unfolded screen (either orientation).
@@ -106,14 +132,19 @@ These are the user's decisions; a screen that follows them is correct, one that 
    login).
 3. **A button or panel anchored at the bottom spans the strip** and keeps clear only of a corner block that reaches
    its row, which at the bottom is only FL's bottom-right block (`bottomEdgeSideInsets()`). This covers primary
-   bottom buttons, bottom toolbars, selection panels, short bottom sheets and their buttons.
+   bottom buttons, bottom toolbars, selection panels, short bottom sheets and their buttons, the chat media editor's
+   trimmer (#174), and the chat's emoji / stickers / GIFs keyboard, which takes the insets of its own rows
+   (`expandableBottomPanelSideInsets`, #175): its content centres between them, and while it expands toward the top it
+   keeps clear of the strip, re-flowing its grid once as the drag begins and once after it collapses. A
+   **full-width sheet in landscape** beside a strip (`SheetComponent`) keeps clear of the strip on both sides instead:
+   the whole sheet, background included, takes the strip's inset on both sides, centred on the screen, with its
+   content centred on it; spanning the screen it ran under the strip's corner block (unfolded landscape's status
+   corner) with its content off the sheet's centre, and kept to the band it ran flush into the other edge beside an
+   empty strip (#182).
    Keeps the band instead:
    - a **small centred control** on the axis of band-centred content (a fixed-width button, a round record button,
      a Done drawn on a camera preview, a text Cancel under a ring): moving it puts it 42pt off that axis;
    - a **tall sheet that scrolls up to the top** (share, import stickers): its corner buttons would reach the block;
-   - a **full-width sheet in landscape** beside a strip (`SheetComponent`): the whole sheet, background included,
-     keeps to the band and its content is centred on it; spanning the screen it ran under the strip's corner block
-     (unfolded landscape's status corner) with its content off the sheet's centre;
    - a **panel that grows upward** (a text input above the keyboard): it takes the band of its actual rows, as the
      chat's input panel does;
    - anything beside the **side tab bar**, which sits in the strip at the bottom of the root screens;
@@ -135,24 +166,31 @@ These are the user's decisions; a screen that follows them is correct, one that 
    **Centred alerts** (`AlertScreen`, `AlertControllerNode`) keep the axis of the screen's sheets
    (`centeredAlertSideInsets`), whatever is behind them: the screen's centre in folded portrait, where sheets span the
    strip (the band only when the keyboard lifts the alert into the corner block), and the band's in landscape, where
-   sheets keep to it. Over band-centred content in folded portrait (a list) an alert is therefore 42pt off its axis.
+   resizable sheets keep to it. Over band-centred content in folded portrait (a list) an alert is therefore 42pt off
+   its axis, and in landscape it is 42pt off a full-width sheet's, which centres on the screen there (#182).
 4. **Unfolded portrait island**: top bars use the compact status height (16), trailing buttons move left by the
    island's width (134), the title stays centred. Editors, camera, stories and full-screen live stream keep their top
    row on the island's clock line (centre ≈ 47) and mirror it at the bottom; pop-up cards stay below the island;
    sheets that rise with scrolling slide their top-right control clear by the row's current position.
 5. **Full-screen viewers** (browser documents, full-screen mini apps) fill the screen beside the island.
 6. **Per-corner radii** follow the screen: sheets' bottom corners, inner clips inside them, and in-progress
-   navigation transitions (and the story camera sliding the chat list aside) use `screenCornerRadii`, not one uniform
-   radius.
+   navigation transitions (and the story camera sliding the chat list aside, and the video chat screen while it
+   slides open, minimizes or is swiped down) use `screenCornerRadii`, not one uniform radius.
 7. **Unfolded landscape is a regular-width phone**: check `deviceMetrics.type == .tablet`, not
    `widthClass == .regular`, for anything meant for iPads; it also refuses programmatic rotation requests. Modals see
    compact metrics there (`forOptionalFloatingPresentation`). The story viewer is the exception the other way: on the
    unfolded screen, both orientations, it uses the iPad card layout (9:16 card centred in the band, blurred backdrop),
    kept clear of the status island in portrait and 16pt from the top and bottom in landscape, with an input row and a
-   footer row (a channel's or one's own story: views, share, reposts, likes) at least a phone's width (375pt).
+   footer row (a channel's or one's own story: views, share, reposts, likes) at least a phone's width (375pt). The chat
+   media editor is one too: in unfolded landscape it keeps the iPad's bottom row with the caption above it
+   (`chatMediaEditorToolbarSide`), and the caption panel stays on screen for it there instead of parking itself as in a
+   phone's landscape (`legacyMessageInputPanelIsParkedOffScreen`, #172).
 8. **The status bar follows what covers its corner block**: with a modal up, the folded postures and unfolded
    landscape take the style of the topmost card that still overlaps the block, else the screens behind; an
    interactive dismiss switches it once the card has left the block entirely (not the regular phone's forced white).
+   Without a modal, a screen's own content decides the same way: folded portrait's block reaches below the bar, so a
+   coloured header asks for a light status bar only while no block reaches the plain content under it (Profile v2's
+   pinned tabs, `profileStatusBarIsLight`).
 9. **Edit/Done stays in one place**: a Done that takes turns with a text Edit is marked `staysInRow`, so it stays in
    the top row (as an accent pill) instead of jumping into the side column's trailing circle. A Done-only form keeps
    its accent circle in the column.
@@ -189,6 +227,10 @@ These are the user's decisions; a screen that follows them is correct, one that 
 - Something parked just past the content's edge, off-screen on a phone, shows in the strip beside a band: the story
   viewer's resting cube neighbours sat 40pt into FP's strip. Clip to the band (the stories turn the clip off while
   opening and closing, which can start or end at an avatar in the strip).
+- A full-screen overlay whose content keeps to the band, with nothing hit-testable in the strip (a backdrop that is a
+  layer, a root `hitTest` that only forwards to the content): a touch there reaches the screens behind it. The story
+  viewer opened chat list rows that way (#258); its strip takes the touch, and taps and swipes there act as beside the
+  iPad card (`storyViewerSideStripTakesTouch`, `storyViewerSideAreaContains`, #269).
 - A layout that computes the right value and never applies it (dead code), or that fixes a legacy node while the
   visible control is a different one: verify each fix on screen, not only by build and review.
 
@@ -219,14 +261,21 @@ other device stays byte-identical; the band helpers above are built that way.
   `//submodules/TelegramUI/Components/ChatMediaEditorScreen:ChatMediaEditorScreenTests` (the chat media editor's
   trimmer, counter and camera button, Edit Cover title beside a strip),
   `//submodules/TelegramUI/Components/LegacyMessageInputPanel:LegacyMessageInputPanelTests` (the media editors'
-  caption panel: a caption above the media keeps clear of folded portrait's status corner),
+  caption panel: a caption above the media keeps clear of folded portrait's status corner; it parks off-screen in a
+  compact landscape only),
   `//submodules/TelegramUI/Components/VideoMessageCameraScreen:VideoMessageCameraScreenTests` (the round video
-  message preview kept above the input panel, its trailing buttons clear of the status corner, touches reaching the
-  panel above a bot keyboard),
+  message preview kept above the input panel, on the Duo even when its layout reports no corner blocks, its trailing
+  buttons clear of the status corner, the flip and flash buttons in the chat's pane beside the chat list (unfolded
+  landscape only; an iPad keeps them at the window's edge), touches reaching the panel above a bot keyboard),
   `//submodules/TelegramUI/Components/EntityKeyboard:EntityKeyboardTests`
   (the emoji / stickers / GIFs keyboard's grid, headers and switcher on the band),
+  `//submodules/TelegramUI/Components/Stories/StoryContainerScreen:StoryContainerScreenTests` (the story viewer takes
+  touches in the strip beside its band),
   `//submodules/TelegramUI/Components/CameraScreen:CameraScreenTests`
   (the story camera's dual-camera front preview: on UP a bottom corner keeps to the shutter, as where the 9:16
   viewfinder fits),
   `//submodules/Display:DisplayTests` (`CenteredAlertSideInsetsTests`:
-  a centred alert's band per posture).
+  a centred alert's band per posture; `DuoHiddenStatusBarTests`: the status corner kept while the status bar is hidden;
+  `DuoSystemReservedAreaTests`: the system's block per posture and a Split View pane's, #245),
+  `//submodules/TelegramCallsUI:TelegramCallsUITests` (`VideoChatParticipantsSideInsetsTests`: a group call's
+  portrait participants column, video grid and rows, keeps each side's own inset beside folded portrait's strip, #140).

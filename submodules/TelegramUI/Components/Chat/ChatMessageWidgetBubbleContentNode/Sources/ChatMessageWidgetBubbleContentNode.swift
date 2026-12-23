@@ -23,7 +23,7 @@ import UndoUI
 /// default since 2026-10-22, when the debug flag went). Off, a widget message shows as unsupported media with its
 /// caption.
 public func chatMessageWidgetRenderingEnabled() -> Bool {
-    return !MessageWidgetKillSwitch.isEngaged
+    return MessageWidgetAvailability.renderingEnabled
 }
 
 /// One subscription for the whole process, started by the first pass that lays a widget out (on main): every widget
@@ -51,8 +51,26 @@ public final class ChatMessageWidgetBubbleContentNode: ChatMessageBubbleContentN
     private static let path: [Int] = []
     /// The padding of the bubble's own around the widget: none (widget-sandbox v0.1.1, sdk-v1 §5.1 "The widget view
     /// fills the bubble"). The widget's body margin, the text tokens' padding, is the inset, and a background the widget
-    /// paints reaches the bubble's rounded edges.
+    /// paints reaches the bubble's rounded edges. Under the bubble's header (`underHeaderInsets`) the widget no longer
+    /// fills the bubble, and sits in it as a photo does.
     static let bubbleInset: CGFloat = 0.0
+
+    /// The padding around a widget under the bubble's header (a forward's "Forwarded from", a reply; issue #179): a
+    /// photo's in the same bubble (`ChatMessageMediaBubbleContentNode`), so the bubble's outline goes around the header and
+    /// the widget together. At no padding the widget would span the bubble's whole frame, past the outline at its sides,
+    /// and under the header it then reads as a card of its own over a bubble that ends at the header.
+    static func underHeaderInsets(item: ChatMessageBubbleContentItem, incoming: Bool, layoutConstants: ChatMessageItemLayoutConstants) -> UIEdgeInsets {
+        if case .color = item.presentationData.theme.wallpaper {
+            let colors = incoming ? item.presentationData.theme.theme.chat.message.incoming.bubble.withoutWallpaper : item.presentationData.theme.theme.chat.message.outgoing.bubble.withoutWallpaper
+            if colors.fill[0] == colors.stroke || colors.stroke.alpha.isZero {
+                return UIEdgeInsets(top: 1.0, left: 1.0, bottom: 1.0, right: 1.0)
+            } else {
+                return layoutConstants.bubble.strokeInsets
+            }
+        } else {
+            return layoutConstants.image.bubbleInsets
+        }
+    }
 
     private let registry: MessageWidgetRegistry
     /// Clips the widget to the bubble's height and corners.
@@ -75,6 +93,10 @@ public final class ChatMessageWidgetBubbleContentNode: ChatMessageBubbleContentN
     private var timeCorner: CGRect?
     /// What `chatMessageWidgetRenderingEnabled` answered in the last applied layout; nil before the first.
     private var laidOutEnabled: Bool?
+    /// Where the last main-thread pass's widget ran (`MessageWidgetIsolation.placement`), and on which engine
+    /// (`MessageWidgetEngine`).
+    private var laidOutPlacement: MessageWidgetIsolation.Placement?
+    private var laidOutEngine: MessageWidgetEngineKind?
     /// Whether the last applied layout passed the wallet in the widget's context (widget-sandbox v0.5.0); nil before it.
     private var laidOutWallet: Bool?
     /// What the last applied layout showed, for the resize anchor of the next height change (`resizeAnchor`), and the
@@ -150,8 +172,9 @@ public final class ChatMessageWidgetBubbleContentNode: ChatMessageBubbleContentN
             guard let self, let item = self.item, let laidOutEnabled = self.laidOutEnabled else {
                 return
             }
-            // widget-sandbox v0.5.0: the wallet set up or removed changes the context, which re-boots the widget with it.
-            if chatMessageWidgetRenderingEnabled() != laidOutEnabled || (self.laidOutWallet.map { $0 != MessageWidgetWalletAvailability.isReady(accountId: item.context.account.peerId.id._internalGetInt64Value()) } ?? false) {
+            // widget-sandbox v0.5.0: the wallet set up or removed changes the context, which re-boots the widget with it; the
+            // isolation switch moving the widget between the app and the runtime extension re-boots it there (M7).
+            if chatMessageWidgetRenderingEnabled() != laidOutEnabled || (self.laidOutWallet.map { $0 != MessageWidgetWalletAvailability.isReady(accountId: item.context.account.peerId.id._internalGetInt64Value()) } ?? false) || (self.laidOutPlacement.map { $0 != MessageWidgetIsolation.placement } ?? false) || (self.laidOutEngine.map { $0 != MessageWidgetEngine.engine(for: MessageWidgetIsolation.placement) } ?? false) {
                 item.controllerInteraction.requestMessageUpdate(item.message.id, false, nil)
             }
         })
@@ -312,24 +335,40 @@ public final class ChatMessageWidgetBubbleContentNode: ChatMessageBubbleContentN
         let registry = self.registry
 
         return { [weak self] item, layoutConstants, _, _, _, _ in
-            let contentProperties = ChatMessageBubbleContentProperties(hidesSimpleAuthorHeader: true, headerSpacing: 5.0, hidesBackground: .never, forceFullCorners: false, forceAlignment: .none)
-
             let widget = item.message.media.first(where: { $0 is TelegramMediaWidget }) as? TelegramMediaWidget
             let anchors = MessageWidgetAnchors(width: widget?.width ?? 0, height: widget?.height ?? 0)
             let source = widget?.html() ?? ""
             // Whether the widget may run at all: the client's flag, and a payload that decodes to some HTML.
             let enabled = chatMessageWidgetRenderingEnabled()
+            let placement = MessageWidgetIsolation.placement
+            let engine = MessageWidgetEngine.engine(for: placement)
             let renderable = enabled && !source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             let heightKey = AnyHashable(item.message.stableId)
+            // A standalone preview of a message not sent yet (a Mini App's Share Message sheet): the widget runs as an
+            // inline result's preview does (sdk-v1 §2.16), cut off at `MessageWidgetPreviewLayout.maximumBubbleHeight`.
+            // Every such message has the same made-up id, so it keeps no cached height and no storage of its own.
+            let isPreview = item.presentationData.isPreview
 
             var incoming = item.message.effectivelyIncoming(item.context.account.peerId)
             if let subject = item.associatedData.subject, case let .messageOptions(_, _, info) = subject, case .forward = info {
                 incoming = false
             }
             let inset = ChatMessageWidgetBubbleContentNode.bubbleInset
-            let bubbleInsets = UIEdgeInsets(top: inset, left: inset, bottom: inset, right: inset)
+            let fillingInsets = UIEdgeInsets(top: inset, left: inset, bottom: inset, right: inset)
+            // sdk-v1 §5.1: a bubble with a gradient that holds a widget is one colour, the widget's `bg_color`, header,
+            // caption and reactions included. The pill of a widget that may not run keeps the theme's bubble.
+            let bubbleFill = renderable ? messageWidgetBubbleFill(theme: item.presentationData.theme.theme, wallpaper: item.presentationData.theme.wallpaper, incoming: incoming) : nil
+            let contentProperties = ChatMessageBubbleContentProperties(hidesSimpleAuthorHeader: true, headerSpacing: 5.0, hidesBackground: .never, forceFullCorners: false, forceAlignment: .none, bubbleFill: bubbleFill)
 
             return (contentProperties, nil, CGFloat.greatestFiniteMagnitude, { constrainedSize, position in
+                // The widget fills its bubble unless the bubble's header is above it: then it sits inside, as a photo does.
+                // Without bubbles a widget is a card whose outline is drawn outside the content, header or not, so it
+                // keeps filling it.
+                var isUnderHeader = false
+                if !item.bubbleStyle.isBubbleless, case let .linear(top, _) = position, case .Neighbour(_, .header, _) = top {
+                    isUnderHeader = true
+                }
+                let bubbleInsets = isUnderHeader ? ChatMessageWidgetBubbleContentNode.underHeaderInsets(item: item, incoming: incoming, layoutConstants: layoutConstants) : fillingInsets
                 let maximumWidgetWidth = max(1.0, constrainedSize.width - bubbleInsets.left - bubbleInsets.right)
                 let widgetWidth = MessageWidgetBubbleSize.width(anchors: anchors, maximumWidth: maximumWidgetWidth)
 
@@ -378,9 +417,7 @@ public final class ChatMessageWidgetBubbleContentNode: ChatMessageBubbleContentN
                         } else if let attribute = attribute as? ViewCountMessageAttribute {
                             viewCount = attribute.count
                         } else if let attribute = attribute as? ReplyThreadMessageAttribute, case .peer = item.chatLocation {
-                            if let channel = item.message.peers[item.message.id.peerId] as? TelegramChannel, case .group = channel.info {
-                                dateReplies = Int(attribute.count)
-                            }
+                            dateReplies = chatMessageDateReplyCount(message: item.message, attribute: attribute)
                         } else if let attribute = attribute as? PaidStarsMessageAttribute, item.message.id.peerId.namespace == Namespaces.Peer.CloudChannel {
                             starsCount = attribute.stars.value
                         }
@@ -457,24 +494,31 @@ public final class ChatMessageWidgetBubbleContentNode: ChatMessageBubbleContentN
                     registry.maxMessageLength = Int(item.context.userLimits.maxMessageLength)
                     // SDK v1 §2.9: the app's UI language (a code the runtime cannot read as BCP 47 becomes en-US).
                     registry.locale = item.presentationData.strings.baseLanguageCode
-                    // SDK v1 §2.8 and §5.4: the widget's storage is this message's, kept by the store and written into the
-                    // message's derived data; where the id is not the message's own (the admin log, a preview) it stays
-                    // in memory, apart from the message's. One sink per message (stable id), following its id from
-                    // pending to sent; set on every pass, for widgets made in it.
-                    let persists = messageWidgetStoragePersists(associatedData: item.associatedData, isPreview: item.presentationData.isPreview)
-                    let storageKey = MessageWidgetStorageStore.Key(accountPeerId: item.context.account.peerId, message: item.message.id, persists: persists)
-                    let storageWriter: MessageWidgetStorageWriter? = persists ? MessageWidgetEngineStorageWriter(engine: item.context.engine) : nil
-                    let storageSink: MessageWidgetStorageSink
-                    if let current = self?.storageSink, current.owner == heightKey {
-                        current.update(key: storageKey, writer: storageWriter)
-                        storageSink = current
+                    if isPreview {
+                        // SDK v1 §2.16: a preview's storage starts empty and is never kept (the runtime ignores both
+                        // anyway); nothing is preloaded under the made-up id and nothing commits.
+                        registry.storage = .empty
+                        registry.onStorageCommit = nil
                     } else {
-                        storageSink = MessageWidgetStorageSink(owner: heightKey, key: storageKey, writer: storageWriter)
-                        self?.storageSink = storageSink
-                    }
-                    registry.storage = MessageWidgetStorageStore.shared.preload(storageKey, storedAttributes: item.message.attributes)
-                    registry.onStorageCommit = { commit in
-                        storageSink.commit(commit)
+                        // SDK v1 §2.8 and §5.4: the widget's storage is this message's, kept by the store and written into
+                        // the message's derived data; where the id is not the message's own (the admin log, a forward or
+                        // reply preview) it stays in memory, apart from the message's. One sink per message (stable id),
+                        // following its id from pending to sent; set on every pass, for widgets made in it.
+                        let persists = messageWidgetStoragePersists(associatedData: item.associatedData, isPreview: false)
+                        let storageKey = MessageWidgetStorageStore.Key(accountPeerId: item.context.account.peerId, message: item.message.id, persists: persists)
+                        let storageWriter: MessageWidgetStorageWriter? = persists ? MessageWidgetEngineStorageWriter(engine: item.context.engine) : nil
+                        let storageSink: MessageWidgetStorageSink
+                        if let current = self?.storageSink, current.owner == heightKey {
+                            current.update(key: storageKey, writer: storageWriter)
+                            storageSink = current
+                        } else {
+                            storageSink = MessageWidgetStorageSink(owner: heightKey, key: storageKey, writer: storageWriter)
+                            self?.storageSink = storageSink
+                        }
+                        registry.storage = MessageWidgetStorageStore.shared.preload(storageKey, storedAttributes: item.message.attributes)
+                        registry.onStorageCommit = { commit in
+                            storageSink.commit(commit)
+                        }
                     }
                     // Another message's stable id (the node was recycled) destroys the runtime, and the requests its
                     // widget has in flight with it. SDK v1 §2.3, §2.4, §5.1: the chat's palette and its message text.
@@ -487,9 +531,17 @@ public final class ChatMessageWidgetBubbleContentNode: ChatMessageBubbleContentN
                     // context, another widget: a forward's echo replaced by the server's message); its state is handed to the
                     // running widget as a change.
                     if let widget {
-                        let wallet = MessageWidgetWalletAvailability.isReady(accountId: item.context.account.peerId.id._internalGetInt64Value())
-                        registry.context = messageWidgetContext(widget: widget, chatPeer: item.message.peers[item.message.id.peerId].flatMap(EnginePeer.init), accountPeer: item.associatedData.accountPeer, accountPeerId: item.context.account.peerId, wallet: wallet)
-                        self?.laidOutWallet = wallet
+                        if isPreview {
+                            // As `MessageWidgetPreviewNode`'s: no viewer, no chat type, no wallet, its flags ignored. The
+                            // bridge's handlers below stay inert: the runtime lets a preview post only `ready`, and the
+                            // preview takes no touches.
+                            registry.context = MessageWidgetContext(isPreview: true)
+                            self?.laidOutWallet = nil
+                        } else {
+                            let wallet = MessageWidgetWalletAvailability.isReady(accountId: item.context.account.peerId.id._internalGetInt64Value())
+                            registry.context = messageWidgetContext(widget: widget, chatPeer: item.message.peers[item.message.id.peerId].flatMap(EnginePeer.init), accountPeer: item.associatedData.accountPeer, accountPeerId: item.context.account.peerId, wallet: wallet)
+                            self?.laidOutWallet = wallet
+                        }
                         registry.state = MessageWidgetState(chatData: widget.chatData, publicData: widget.publicData)
                     }
                     // Not asked when it may not run: the pass then ends with no widget, which destroys a running one
@@ -497,7 +549,7 @@ public final class ChatMessageWidgetBubbleContentNode: ChatMessageBubbleContentN
                     if renderable {
                         // A fixed height is the most the widget's document may be, so a stopped widget's badge, at the
                         // document's bottom, stays inside the clip. Handed over on every pass, so an edit of the anchors reaches it.
-                        registry.maximumHeight = anchors.height > 0 ? MessageWidgetBubbleSize.height(anchors: anchors, reported: nil, cached: nil) : MessageWidgetBubbleSize.maximumHeight
+                        registry.maximumHeight = MessageWidgetPreviewLayout.bubbleHeightLimit(anchors.height > 0 ? MessageWidgetBubbleSize.height(anchors: anchors, reported: nil, cached: nil) : MessageWidgetBubbleSize.maximumHeight, isPreview: isPreview)
                         registry.contentSafeArea = contentSafeArea
                         if registry.size(path: ChatMessageWidgetBubbleContentNode.path, source: source, width: widgetWidth) != nil {
                             reported = registry.reportedHeight(path: ChatMessageWidgetBubbleContentNode.path, source: source)
@@ -507,10 +559,12 @@ public final class ChatMessageWidgetBubbleContentNode: ChatMessageBubbleContentN
                         }
                     }
                     registry.endPass()
-                    if anchors.height <= 0, let reported {
-                        MessageWidgetHeightCache.shared.set(reported, anchor: reportedAnchor, for: heightKey)
+                    if !isPreview {
+                        if anchors.height <= 0, let reported {
+                            MessageWidgetHeightCache.shared.set(reported, anchor: reportedAnchor, for: heightKey)
+                        }
+                        cached = MessageWidgetHeightCache.shared.height(for: heightKey)
                     }
-                    cached = MessageWidgetHeightCache.shared.height(for: heightKey)
                 }
                 let showsPill = !renderable || failedToStart
                 if failedToStart {
@@ -526,7 +580,7 @@ public final class ChatMessageWidgetBubbleContentNode: ChatMessageBubbleContentN
                     isDark: presentationData.theme.theme.overallDarkAppearance
                 )
                 let pillLayout = UnsupportedContentPill.layout(strings: pillStrings, colors: pillColors, constrainedWidth: maximumWidgetWidth)
-                let widgetHeight = showsPill ? pillLayout.size.height : MessageWidgetBubbleSize.height(anchors: anchors, reported: reported, cached: cached)
+                let widgetHeight = showsPill ? pillLayout.size.height : MessageWidgetPreviewLayout.bubbleHeightLimit(MessageWidgetBubbleSize.height(anchors: anchors, reported: reported, cached: cached), isPreview: isPreview)
                 let showsPlaceholder = !showsPill && anchors.height <= 0 && reported == nil && cached == nil
 
                 let contentWidth = (showsPill ? pillLayout.size.width : widgetWidth) + bubbleInsets.left + bubbleInsets.right
@@ -536,10 +590,12 @@ public final class ChatMessageWidgetBubbleContentNode: ChatMessageBubbleContentN
                     let frameWidth = showsPill ? boundingWidth - bubbleInsets.left - bubbleInsets.right : widgetWidth
                     let widgetFrame = CGRect(x: floor((boundingWidth - frameWidth) / 2.0), y: bubbleInsets.top, width: frameWidth, height: widgetHeight)
                     // The bubble's own radii, as its background draws them (`messageBubbleImage`: a merged corner is the
-                    // auxiliary radius when the setting merges corners), so the widget's edge is the bubble's.
+                    // auxiliary radius when the setting merges corners), so the widget's edge is the bubble's; less the
+                    // padding inside the bubble, so an inset widget's corners are concentric with the bubble's.
                     let bubbleCorners = item.presentationData.chatBubbleCorners
                     let mergedRadius = (bubbleCorners.mergeBubbleCorners && bubbleCorners.mainRadius >= 10.0) ? bubbleCorners.auxiliaryRadius : bubbleCorners.mainRadius
-                    let corners = chatMessageBubbleImageContentCorners(relativeContentPosition: position, normalRadius: bubbleCorners.mainRadius, mergedRadius: mergedRadius, mergedWithAnotherContentRadius: layoutConstants.image.contentMergedCornerRadius, layoutConstants: layoutConstants, chatPresentationData: item.presentationData)
+                    let normalRadius = max(0.0, bubbleCorners.mainRadius - bubbleInsets.left)
+                    let corners = chatMessageBubbleImageContentCorners(relativeContentPosition: position, normalRadius: normalRadius, mergedRadius: max(0.0, mergedRadius - bubbleInsets.left), mergedWithAnotherContentRadius: layoutConstants.image.contentMergedCornerRadius, layoutConstants: layoutConstants, chatPresentationData: item.presentationData)
                     // The bubble's body is square where its tail joins it; an incoming bubble without tails is rounded there.
                     let drawsTail = !incoming || bubbleCorners.hasTails
                     var tailOnLeft: Bool?
@@ -550,7 +606,8 @@ public final class ChatMessageWidgetBubbleContentNode: ChatMessageBubbleContentN
                             tailOnLeft = false
                         }
                     }
-                    let tailImage = tailOnLeft.flatMap { PresentationResourcesChat.chatBubbleMediaCorner(item.presentationData.theme.theme, incoming: $0, mainRadius: bubbleCorners.mainRadius, inset: 0.0) }
+                    // The tail corner at the padding a photo's takes (`chatMessageBubbleImageContentCorners`).
+                    let tailImage = tailOnLeft.flatMap { PresentationResourcesChat.chatBubbleMediaCorner(item.presentationData.theme.theme, incoming: $0, mainRadius: normalRadius, inset: max(0.0, ($0 ? bubbleInsets.left : bubbleInsets.right) - 1.0)) }
                     let statusFrame = CGRect(origin: CGPoint(x: layoutSize.width - statusRight - statusSize.width, y: layoutSize.height - statusBottom - statusSize.height), size: statusSize)
 
                     return (layoutSize, { [weak self] animation, _, _ in
@@ -560,6 +617,11 @@ public final class ChatMessageWidgetBubbleContentNode: ChatMessageBubbleContentN
                         self.item = item
                         self.updatePublicDataPolling()
                         self.laidOutEnabled = enabled
+                        if isMainThreadPass {
+                            // Only a main-thread pass makes widgets: an off-main one would record a placement no widget runs under.
+                            self.laidOutPlacement = placement
+                            self.laidOutEngine = engine
+                        }
                         // The pill's own box (its margins on both sides) within the widget: the box the widget is told, when the
                         // widget fills the bubble; in a wider bubble only the part of the widget the pill is near.
                         self.timeCorner = statusApply == nil ? nil : statusFrame.insetBy(dx: -marginRight, dy: -marginBottom).intersection(widgetFrame)
@@ -577,7 +639,7 @@ public final class ChatMessageWidgetBubbleContentNode: ChatMessageBubbleContentN
                         if let tailOnLeft, let tailImage {
                             // The image's body edge is 6 pt in from its tail side (mediaBubbleCornerImage).
                             let size = tailImage.size
-                            let x = tailOnLeft ? widgetFrame.minX - (size.width - bubbleCorners.mainRadius - 1.0) : widgetFrame.maxX - (bubbleCorners.mainRadius + 1.0)
+                            let x = tailOnLeft ? widgetFrame.minX - (size.width - normalRadius - 1.0) : widgetFrame.maxX - (normalRadius + 1.0)
                             animation.animator.updateFrame(layer: self.tailLayer, frame: CGRect(x: x, y: widgetFrame.maxY - size.height, width: size.width, height: size.height), completion: nil)
                             self.tailMask.frame = CGRect(origin: CGPoint(), size: size)
                             self.tailMask.contentsScale = tailImage.scale
@@ -611,6 +673,11 @@ public final class ChatMessageWidgetBubbleContentNode: ChatMessageBubbleContentN
                                     // to the screen's edge; it begins after 2 pt, before the widget's own drag does.
                                     widgetView.interactiveTransitionGestureRecognizerTest = { [weak widgetView] point in
                                         return widgetView?.claimsHorizontalDrag(at: point) ?? false
+                                    }
+                                    // The chat list's scroll pan asks too, as it is about to begin: a claimed sideways
+                                    // drag whose first move arrives past its threshold stays the widget's.
+                                    widgetView.takesHorizontalDragTest = { [weak widgetView] point in
+                                        return widgetView?.takesHorizontalDrag(at: point) ?? false
                                     }
                                 }
                                 // Laid out at its own width; its height is the content's, which the clip cuts at the bubble's.

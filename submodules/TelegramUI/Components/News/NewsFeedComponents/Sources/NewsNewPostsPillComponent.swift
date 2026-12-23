@@ -6,7 +6,7 @@ import TelegramPresentationData
 import GlassBackgroundComponent
 import MultilineTextComponent
 
-/// The floating "↑ New posts" / "↑ N new" pill over the Added list.
+/// The floating "↑ New posts" / "↑ N new" pill over a feed: Added's newer posts, the posts For you's open put above.
 public final class NewsNewPostsPillComponent: Component {
     public let theme: PresentationTheme
     public let title: String

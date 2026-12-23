@@ -8,8 +8,8 @@ import NewsFeedSupport
 import NewsFeedComponents
 
 /// The drop: a glass circle in the island's glass container (merged with the island on iOS 26), with the sticker in
-/// the accent colour inside it (spec §2.1, §2.4). It stays in the hierarchy at 0.01 pt when unused, so the first pull
-/// frame does not build a glass view.
+/// the accent colour inside it (spec §2.1, §2.4). It stays in the hierarchy at 0.01 pt inside the island when unused
+/// (`newsRefreshDropFrame`), so the first pull frame does not build a glass view.
 final class NewsRefreshDrop {
     let glassView = GlassBackgroundView()
     private let stickerLayer = SimpleLayer()
@@ -23,20 +23,26 @@ final class NewsRefreshDrop {
         self.glassView.contentView.layer.addSublayer(self.stickerLayer)
     }
 
-    func update(pose: NewsRefreshDropPose, islandSize: CGSize, theme: PresentationTheme) {
+    /// `isRecording`: a vertex of a flight's recording (`NewsScreenNode.dropBake`), which keeps the glass on
+    /// (`newsRefreshDropGlassIsOn`).
+    func update(pose: NewsRefreshDropPose, islandSize: CGSize, theme: PresentationTheme, isRecording: Bool = false) {
         if self.frames == nil, !self.isLoadingFrames {
             self.isLoadingFrames = true
             NewsStickerFrames.load(completion: { [weak self] frames in
                 self?.frames = frames
             })
         }
-        let diameter = pose.isVisible ? max(pose.diameter, 0.01) : 0.01
-        let size = CGSize(width: diameter, height: diameter)
+        let frame = newsRefreshDropFrame(pose: pose, islandSize: islandSize)
+        let diameter = frame.width
+        let size = frame.size
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        self.glassView.frame = CGRect(origin: CGPoint(x: islandSize.width * 0.5 - diameter * 0.5, y: islandSize.height + pose.top), size: size)
-        self.glassView.update(size: size, cornerRadius: diameter * 0.5, isDark: theme.overallDarkAppearance, tintColor: .init(kind: .panel), isInteractive: false, isVisible: pose.isVisible, transition: .immediate)
+        self.glassView.frame = frame
+        // A `.roundedRect` glass is its frames and its layer's `cornerRadius`, written here at once, so a recording's
+        // capture reads the glass it will draw with no layout pass (which would lay out the drop's dirty ancestors too,
+        // at every vertex). The CoreList demo's `-glassRecordingProof -glassProofRoundedRect` plays such a drop.
+        self.glassView.update(size: size, cornerRadius: diameter * 0.5, isDark: theme.overallDarkAppearance, tintColor: .init(kind: .panel), isInteractive: false, isVisible: newsRefreshDropGlassIsOn(poseIsVisible: pose.isVisible, isRecording: isRecording), transition: .immediate)
 
         let icon = NewsRefreshMetrics.iconSize * pose.iconScale
         self.stickerLayer.bounds = CGRect(origin: CGPoint(), size: CGSize(width: icon, height: icon))

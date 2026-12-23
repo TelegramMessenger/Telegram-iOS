@@ -69,10 +69,9 @@ final class NewsSegmentNode: ASDisplayNode {
         return size.width
     }
 
-    /// `action` also fires for the already selected tab; the screen scrolls that list to the top.
-    /// `tabSwitchFraction` is a swipe between the lists in progress, as a signed fraction of the width (negative
-    /// towards the next tab): the selection follows it, as Peer Info's does.
-    func update(context: AccountContext, size: CGSize, theme: PresentationTheme, strings: PresentationStrings, selectedIndex: Int, tabSwitchFraction: CGFloat, isSwitchingByDragging: Bool, liftWhileSwitching: Bool, action: @escaping (Int) -> Void, transition: ComponentTransition) {
+    /// `action` also fires for the already selected tab; the screen scrolls that list to the top. Only a tap switches
+    /// the tabs: no swipe pages between the lists (2026-11-27).
+    func update(context: AccountContext, size: CGSize, theme: PresentationTheme, strings: PresentationStrings, selectedIndex: Int, liftWhileSwitching: Bool, action: @escaping (Int) -> Void, transition: ComponentTransition) {
         let tabsSize = self.tabs.update(
             transition: transition,
             component: AnyComponent(self.tabsComponent(context: context, theme: theme, strings: strings, selectedIndex: selectedIndex, layout: .fill, liftWhileSwitching: liftWhileSwitching, action: action)),
@@ -98,7 +97,6 @@ final class NewsSegmentNode: ASDisplayNode {
                 transition.setFrame(view: tabsView, frame: CGRect(origin: CGPoint(), size: frame.size))
             }
         }
-        self.updateTabSwitchFraction(tabSwitchFraction, isDragging: isSwitchingByDragging, transition: transition)
     }
 
     /// The island's glass capsule, in this node's view: in a navigation transition it is the title pill that morphs with
@@ -137,14 +135,8 @@ final class NewsSegmentNode: ASDisplayNode {
     }
 
     /// The refresh drop for `pose`, below the island (spec §2).
-    func updateRefreshDrop(pose: NewsRefreshDropPose, theme: PresentationTheme) {
-        self.refreshDrop.update(pose: pose, islandSize: self.bounds.size, theme: theme)
+    func updateRefreshDrop(pose: NewsRefreshDropPose, theme: PresentationTheme, isRecording: Bool = false) {
+        self.refreshDrop.update(pose: pose, islandSize: self.bounds.size, theme: theme, isRecording: isRecording)
     }
 
-    /// Mid-swipe, without laying the tabs out again.
-    func updateTabSwitchFraction(_ fraction: CGFloat, isDragging: Bool, transition: ComponentTransition) {
-        if let tabsView = self.tabs.view as? HorizontalTabsComponent.View {
-            tabsView.updateTabSwitchFraction(fraction: fraction, isDragging: isDragging, transition: transition)
-        }
-    }
 }

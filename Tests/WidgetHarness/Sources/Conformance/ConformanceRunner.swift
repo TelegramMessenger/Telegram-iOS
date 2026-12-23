@@ -111,6 +111,9 @@ public final class ConformanceRunner {
         }
     }
 
+    /// The reference runner's profile page (CLIENTS.md, "The bot's profile page": `REFERENCE_PROFILE`).
+    public static let referenceProfile = (viewportHeight: CGFloat(844.0), deviceSafeArea: MessageWidgetSafeArea(top: 47.0, right: 0.0, bottom: 34.0, left: 0.0), contentSafeArea: MessageWidgetContentSafeArea(top: 56.0, bottom: 64.0))
+
     /// Who looks at every run's widget (CLIENTS.md: "a viewer, as you would for such a message").
     public static let viewer = MessageWidgetViewer(id: 777000, firstName: "Conformance", lastName: nil, username: "conformance_runner", isPremium: false)
 
@@ -208,6 +211,14 @@ public final class ConformanceRunner {
         }
         // widget-sandbox v0.4.0: the band its header gives, before the first layout, as a client passes its own.
         instance.contentSafeArea = test.safeArea
+        if test.surface == "profile" {
+            // The bot's profile page (CLIENTS.md): the reference runner's `REFERENCE_PROFILE`, 390 × 844 with the device's
+            // edges 47 / 34 and the chrome 56 / 64, a page's ceiling; the width stays the run's.
+            instance.safeArea = ConformanceRunner.referenceProfile.deviceSafeArea
+            instance.contentSafeArea = ConformanceRunner.referenceProfile.contentSafeArea
+            instance.viewportHeight = ConformanceRunner.referenceProfile.viewportHeight
+            instance.maximumHeight = 4000.0
+        }
         let view = instance.view
         // In the window: a widget is visible only there, and every auto widget's harness waits for its frames.
         self.host?.insertSubview(view, at: 0)

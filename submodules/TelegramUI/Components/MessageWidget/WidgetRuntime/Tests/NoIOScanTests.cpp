@@ -37,6 +37,13 @@ struct Allowed {
 
 // Each entry is a hit that is not I/O the runtime performs. Start empty; add only with a reason that names the line.
 const std::vector<Allowed> kAllowed = {
+    {"third-party/quickjs-ng/quickjs/quickjs.c",
+     "void *base = mmap(NULL, JS_ARENA_SLAB_BYTES, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, JS_ARENA_SLAB_TAG, 0);",
+     "QuickJS's allocator maps anonymous pages for its slabs (MAP_ANON, no file descriptor): memory, not I/O"},
+    {"WidgetRuntime/Sources/Engine/JSC/JSCHeap.cpp",
+     "void* p = mmap(nullptr, kReportRegionBytes, PROT_READ, MAP_PRIVATE | MAP_ANON, -1, 0);",
+     "the JSC backend reserves read-only anonymous address space (MAP_ANON, no file descriptor) that the ArrayBuffers "
+     "reporting the DOM's bytes to JSC's collector view: memory, not I/O"},
 };
 
 using wr_test::identChar;

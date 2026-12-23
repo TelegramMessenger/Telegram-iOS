@@ -5,6 +5,7 @@ import AsyncDisplayKit
 import SwiftSignalKit
 import TelegramCore
 import AccountContext
+import AlertComponent
 import TelegramPresentationData
 import ComponentFlow
 import PhotoResources
@@ -1549,8 +1550,8 @@ public final class CalendarMessageScreen: ViewController {
                     return
                 }
 
-                let actionSheet = ActionSheetController(presentationData: strongSelf.presentationData)
-                var items: [ActionSheetItem] = []
+                var options: [(String, InteractiveHistoryClearingType)] = []
+                var text = ""
 
                 let beginClear: (InteractiveHistoryClearingType) -> Void = { type in
                     guard let strongSelf = self else {
@@ -1562,25 +1563,17 @@ public final class CalendarMessageScreen: ViewController {
                 }
 
                 if let _ = info.canClearForMyself ?? info.canClearForEveryone {
-                    items.append(ActionSheetTextItem(title: strongSelf.presentationData.strings.MessageCalendar_DeleteAlertText(Int32(selectedCount))))
+                    text = strongSelf.presentationData.strings.MessageCalendar_DeleteAlertText(Int32(selectedCount))
 
                     if let canClearForEveryone = info.canClearForEveryone {
                         let text: String
-                        let confirmationText: String
                         switch canClearForEveryone {
                         case .user:
                             text = strongSelf.presentationData.strings.ChatList_DeleteForEveryone(info.mainPeer.compactDisplayTitle).string
-                            confirmationText = strongSelf.presentationData.strings.ChatList_DeleteForEveryoneConfirmationText
                         default:
                             text = strongSelf.presentationData.strings.Conversation_DeleteMessagesForEveryone
-                            confirmationText = strongSelf.presentationData.strings.ChatList_DeleteForAllMembersConfirmationText
                         }
-                        let _ = confirmationText
-                        items.append(ActionSheetButtonItem(title: text, color: .destructive, action: { [weak actionSheet] in
-                            actionSheet?.dismissAnimated()
-
-                            beginClear(.forEveryone)
-                        }))
+                        options.append((text, .forEveryone))
                     }
                     if let canClearForMyself = info.canClearForMyself {
                         let text: String
@@ -1590,20 +1583,33 @@ public final class CalendarMessageScreen: ViewController {
                         default:
                             text = strongSelf.presentationData.strings.ChatList_DeleteForCurrentUser
                         }
-                        items.append(ActionSheetButtonItem(title: text, color: .destructive, action: { [weak actionSheet] in
-                            actionSheet?.dismissAnimated()
-                            beginClear(.forLocalPeer)
-                        }))
+                        options.append((text, .forLocalPeer))
                     }
                 }
+                if options.isEmpty {
+                    return
+                }
 
-                actionSheet.setItemGroups([ActionSheetItemGroup(items: items), ActionSheetItemGroup(items: [
-                    ActionSheetButtonItem(title: strongSelf.presentationData.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak actionSheet] in
-                        actionSheet?.dismissAnimated()
-                    })
-                ])])
+                var actions: [AlertScreen.Action] = []
+                if options.count == 1 {
+                    actions.append(AlertScreen.Action(title: strongSelf.presentationData.strings.Common_Cancel))
+                }
+                for (title, type) in options {
+                    actions.append(AlertScreen.Action(title: title, type: options.count == 1 ? .defaultDestructive : .destructive, action: {
+                        beginClear(type)
+                    }))
+                }
+                if options.count > 1 {
+                    actions.append(AlertScreen.Action(title: strongSelf.presentationData.strings.Common_Cancel))
+                }
 
-                strongSelf.controller?.present(actionSheet, in: .window(.root))
+                let alertScreen = AlertScreen(
+                    context: strongSelf.context,
+                    configuration: AlertScreen.Configuration(actionAlignment: options.count > 1 ? .vertical : .default),
+                    text: text,
+                    actions: actions
+                )
+                strongSelf.controller?.present(alertScreen, in: .window(.root))
             })
         }
 

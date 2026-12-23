@@ -404,7 +404,12 @@
             editor.standalone = true;
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
+#if TARGET_OS_MACCATALYST
+            // Catalyst: no EAGLContext on Mac Catalyst; use a plain CIContext (the GL photo editor is a no-op there).
+            ciContext = [CIContext contextWithOptions:nil];
+#else
             ciContext = [CIContext contextWithEAGLContext:[[GPUImageContext sharedImageProcessingContext] context]];
+#endif
 #pragma clang diagnostic pop
         }
         

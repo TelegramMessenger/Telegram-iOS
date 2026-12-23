@@ -934,7 +934,7 @@ private final class TextSelectionToolbarNode: ASDisplayNode {
         })
         let fontSizeItem = ThemeSettingsFontSizeItem(theme: self.presentationData.theme, fontSize: self.customMode == .chat ? self.presentationThemeSettings.fontSize : self.presentationThemeSettings.listsFontSize, enabled: !self.presentationThemeSettings.useSystemFont, disableLeadingInset: true, disableDecorations: true, force: true, sectionId: 0, updated: { [weak self] value in
             self?.updateCustomFontSize?(value)
-        }, accessibilityLabel: self.presentationData.strings.Appearance_TextSize_Title)
+        }, accessibilityLabel: self.presentationData.strings.Appearance_TextSize_Title, accessibilitySizeUnits: self.presentationData.strings.ChatSettings_TextSizeUnits)
         
         switchItem.updateNode(async: { f in
             f()

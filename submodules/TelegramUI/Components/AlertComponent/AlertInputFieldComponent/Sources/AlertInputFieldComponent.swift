@@ -32,6 +32,8 @@ public final class AlertInputFieldComponent: Component {
     let context: AccountContext
     let initialValue: String?
     let placeholder: String
+    let leadingIcon: AnyComponentWithIdentity<Empty>?
+    let leadingIconSpacing: CGFloat
     let characterLimit: Int?
     let hasClearButton: Bool
     let isSecureTextEntry: Bool
@@ -48,6 +50,8 @@ public final class AlertInputFieldComponent: Component {
         context: AccountContext,
         initialValue: String? = nil,
         placeholder: String,
+        leadingIcon: AnyComponentWithIdentity<Empty>? = nil,
+        leadingIconSpacing: CGFloat = 8.0,
         characterLimit: Int? = nil,
         hasClearButton: Bool = false,
         isSecureTextEntry: Bool = false,
@@ -63,6 +67,8 @@ public final class AlertInputFieldComponent: Component {
         self.context = context
         self.initialValue = initialValue
         self.placeholder = placeholder
+        self.leadingIcon = leadingIcon
+        self.leadingIconSpacing = leadingIconSpacing
         self.characterLimit = characterLimit
         self.hasClearButton = hasClearButton
         self.isSecureTextEntry = isSecureTextEntry
@@ -84,6 +90,12 @@ public final class AlertInputFieldComponent: Component {
             return false
         }
         if lhs.placeholder != rhs.placeholder {
+            return false
+        }
+        if lhs.leadingIcon != rhs.leadingIcon {
+            return false
+        }
+        if lhs.leadingIconSpacing != rhs.leadingIconSpacing {
             return false
         }
         if lhs.characterLimit != rhs.characterLimit {
@@ -115,13 +127,20 @@ public final class AlertInputFieldComponent: Component {
     
     private final class TextField: UITextField {
         var sideInset: CGFloat = 0.0
+        var leadingInset: CGFloat = 0.0 {
+            didSet {
+                if self.leadingInset != oldValue {
+                    self.setNeedsLayout()
+                }
+            }
+        }
         
         override func textRect(forBounds bounds: CGRect) -> CGRect {
-            return CGRect(origin: CGPoint(x: self.sideInset, y: 0.0), size: CGSize(width: bounds.width - self.sideInset * 2.0, height: bounds.height))
+            return CGRect(origin: CGPoint(x: self.sideInset + self.leadingInset, y: 0.0), size: CGSize(width: bounds.width - self.sideInset * 2.0 - self.leadingInset, height: bounds.height))
         }
         
         override func editingRect(forBounds bounds: CGRect) -> CGRect {
-            return CGRect(origin: CGPoint(x: self.sideInset, y: 0.0), size: CGSize(width: bounds.width - self.sideInset * 2.0, height: bounds.height))
+            return CGRect(origin: CGPoint(x: self.sideInset + self.leadingInset, y: 0.0), size: CGSize(width: bounds.width - self.sideInset * 2.0 - self.leadingInset, height: bounds.height))
         }
     }
     
@@ -129,6 +148,7 @@ public final class AlertInputFieldComponent: Component {
         private let background = ComponentView<Empty>()
         private let textField = TextField()
         private let placeholder = ComponentView<Empty>()
+        private var leadingIconView: (id: AnyHashable, view: ComponentView<Empty>)?
         private let clearButton = ComponentView<Empty>()
         
         private var component: AlertInputFieldComponent?
@@ -275,6 +295,40 @@ public final class AlertInputFieldComponent: Component {
             
             let textFieldSize = CGSize(width: availableSize.width + (component.hasClearButton ? -24.0 : 24.0), height: 50.0)
             let textFieldFrame = CGRect(origin: CGPoint(x: -12.0, y: topInset), size: textFieldSize)
+            
+            var leadingInset: CGFloat = 0.0
+            if let leadingIcon = component.leadingIcon {
+                var leadingIconTransition = transition
+                let leadingIconView: ComponentView<Empty>
+                if let current = self.leadingIconView, current.id == leadingIcon.id {
+                    leadingIconView = current.view
+                } else {
+                    leadingIconTransition = .immediate
+                    self.leadingIconView?.view.view?.removeFromSuperview()
+                    leadingIconView = ComponentView<Empty>()
+                    self.leadingIconView = (leadingIcon.id, leadingIconView)
+                }
+                let leadingIconSize = leadingIconView.update(
+                    transition: leadingIconTransition,
+                    component: leadingIcon.component,
+                    environment: {},
+                    // Wide enough for a text prefix (a link's fixed part), not only a square icon.
+                    containerSize: CGSize(width: max(size.height, size.width * 0.6), height: size.height)
+                )
+                if let iconView = leadingIconView.view {
+                    if iconView.superview == nil {
+                        iconView.isUserInteractionEnabled = false
+                        self.addSubview(iconView)
+                    }
+                    leadingIconTransition.setFrame(view: iconView, frame: CGRect(origin: CGPoint(x: 4.0, y: floorToScreenPixels(textFieldFrame.midY - leadingIconSize.height / 2.0)), size: leadingIconSize))
+                }
+                leadingInset = leadingIconSize.width + component.leadingIconSpacing
+            } else if let leadingIconView = self.leadingIconView {
+                self.leadingIconView = nil
+                leadingIconView.view.view?.removeFromSuperview()
+            }
+            self.textField.leadingInset = leadingInset
+            
             transition.setFrame(view: self.textField, frame: textFieldFrame)
             
             let placeholderSize = self.placeholder.update(
@@ -287,9 +341,9 @@ public final class AlertInputFieldComponent: Component {
                     )))
                 ),
                 environment: {},
-                containerSize: CGSize(width: size.width, height: 50.0)
+                containerSize: CGSize(width: size.width - leadingInset, height: 50.0)
             )
-            let placeholderFrame = CGRect(origin: CGPoint(x: 4.0, y: floorToScreenPixels(textFieldFrame.midY - placeholderSize.height / 2.0)), size: placeholderSize)
+            let placeholderFrame = CGRect(origin: CGPoint(x: 4.0 + leadingInset, y: floorToScreenPixels(textFieldFrame.midY - placeholderSize.height / 2.0)), size: placeholderSize)
             if let placeholderView = self.placeholder.view {
                 if placeholderView.superview == nil {
                     placeholderView.isUserInteractionEnabled = false

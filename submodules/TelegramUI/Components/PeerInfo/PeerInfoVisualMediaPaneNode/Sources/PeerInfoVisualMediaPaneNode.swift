@@ -15,6 +15,7 @@ import UniversalMediaPlayer
 import ListMessageItem
 import ChatMessageInteractiveMediaBadge
 import SparseItemGrid
+import CoreList
 import ShimmerEffect
 import QuartzCore
 import DirectMediaImageCache
@@ -173,6 +174,35 @@ private final class VisualMediaHoleAnchor: SparseItemGrid.HoleAnchor {
         self.messageId = messageId
         self.localMonthTimestamp = localMonthTimestamp
     }
+}
+
+/// VoiceOver: a media tile's label, its kind in the words the chat list uses for media, and value, a video's duration
+/// (the tile shows it) and the date, which tells otherwise identical tiles apart (the scroller shows it while scrolling).
+func visualMediaAccessibilityText(message: EngineMessage, strings: PresentationStrings, dateTimeFormat: PresentationDateTimeFormat) -> (label: String, value: String) {
+    let message = message._asMessage()
+    var label = strings.Message_Photo
+    var value: String?
+    for media in message.effectiveMedia {
+        if media is TelegramMediaImage {
+            break
+        } else if let file = media as? TelegramMediaFile {
+            if file.isAnimated {
+                label = strings.Message_Animation
+            } else if file.isInstantVideo {
+                label = strings.Message_VideoMessage
+            } else if file.isVideo {
+                label = strings.Message_Video
+                if let duration = file.duration {
+                    value = stringForDuration(Int32(floor(duration)))
+                }
+            } else {
+                label = strings.Message_File
+            }
+            break
+        }
+    }
+    let date = stringForMediumDate(timestamp: message.timestamp, strings: strings, dateTimeFormat: dateTimeFormat, withTime: false)
+    return (label, [value, date].compactMap { $0 }.joined(separator: ", "))
 }
 
 private final class VisualMediaItem: SparseItemGrid.Item {
@@ -603,7 +633,10 @@ private final class ItemView: UIView, SparseItemGridView {
         interaction: ListMessageItemInteraction,
         isSelected: Bool?,
         size: CGSize,
-        insets: UIEdgeInsets
+        insets: UIEdgeInsets,
+        tintsText: Bool,
+        baseTheme: PresentationTheme?,
+        tintTransition: ComponentTransition?
     ) {
         self.item = item
         self.interaction = interaction
@@ -619,11 +652,17 @@ private final class ItemView: UIView, SparseItemGridView {
             } ?? .none,
             displayHeader: false
         )
+        // v2: the row's colours animate as layer properties on a theme change (`ListMessageItem.tintsText`).
+        messageItem.tintsText = tintsText
+        messageItem.baseTheme = baseTheme
         self.messageItem = messageItem
 
         let messageItemNode: ListViewItemNode
         if let current = self.messageItemNode {
             messageItemNode = current
+            if let tintTransition {
+                (current as? ListMessageFileItemNode)?.pendingTintTransition = tintTransition
+            }
             messageItem.updateNode(async: { f in f() }, node: { return current }, params: ListViewItemLayoutParams(width: size.width, leftInset: insets.left, rightInset: insets.right, availableHeight: 0.0), neighbors: .none, animation: .System(duration: 0.2, transition: ControlledTransition(duration: 0.2, curve: .spring, interactive: false)), completion: { layout, apply in
                 current.contentSize = layout.contentSize
                 current.insets = layout.insets
@@ -729,6 +768,10 @@ private final class SparseItemGridBindingImpl: SparseItemGridBinding, ListShimme
     let chatControllerInteraction: ChatControllerInteraction
     var chatPresentationData: ChatPresentationData
     var checkNodeTheme: CheckNodeTheme
+    /// v2 (`PeerInfoVisualMediaPaneNode.followsLayoutPresentationData`): the list rows' colours animate as layer
+    /// properties (`ListMessageItem.tintsText`), drawn once in the theme of every look (`baseTheme`).
+    var tintsListItems = false
+    var baseTheme: (() -> PresentationTheme?)?
 
     var loadHoleImpl: ((SparseItemGrid.HoleAnchor, SparseItemGrid.HoleLocation) -> Signal<Never, NoError>)?
     var onTapImpl: ((VisualMediaItem) -> Void)?
@@ -761,6 +804,10 @@ private final class SparseItemGridBindingImpl: SparseItemGridBinding, ListShimme
         self.chatPresentationData = ChatPresentationData(theme: themeData, fontSize: presentationData.chatFontSize, strings: presentationData.strings, dateTimeFormat: presentationData.dateTimeFormat, nameDisplayOrder: presentationData.nameDisplayOrder, disableAnimations: true, largeEmoji: presentationData.largeEmoji, chatBubbleCorners: presentationData.chatBubbleCorners, animatedEmojiScale: 1.0)
 
         self.checkNodeTheme = CheckNodeTheme(theme: presentationData.theme, style: .overlay, hasInset: true)
+    }
+
+    func clearListPlaceholders() {
+        self.shimmerImages.removeAll()
     }
 
     func updatePresentationData(presentationData: PresentationData) {
@@ -934,7 +981,10 @@ private final class SparseItemGridBindingImpl: SparseItemGridBinding, ListShimme
                     interaction: self.listItemInteraction,
                     isSelected: self.chatControllerInteraction.selectionState?.selectedIds.contains(item.message.id),
                     size: CGSize(width: size.width, height: view.bounds.height),
-                    insets: insets
+                    insets: insets,
+                    tintsText: self.tintsListItems,
+                    baseTheme: self.baseTheme?(),
+                    tintTransition: nil
                 )
             } else {
                 guard let layer = displayItem.layer as? ItemLayer else {
@@ -1112,30 +1162,7 @@ private final class SparseItemGridBindingImpl: SparseItemGridBinding, ListShimme
             return nil
         }
         let message = item.message._asMessage()
-        var label = self.strings.Message_Photo
-        var value: String?
-        for media in message.effectiveMedia {
-            if media is TelegramMediaImage {
-                break
-            } else if let file = media as? TelegramMediaFile {
-                if file.isAnimated {
-                    label = self.strings.Message_Animation
-                } else if file.isInstantVideo {
-                    label = self.strings.Message_VideoMessage
-                } else if file.isVideo {
-                    label = self.strings.Message_Video
-                    if let duration = file.duration {
-                        value = stringForDuration(Int32(floor(duration)))
-                    }
-                } else {
-                    label = self.strings.Message_File
-                }
-                break
-            }
-        }
-        // The date tells otherwise identical tiles apart (the scroller shows it while scrolling).
-        let date = stringForMediumDate(timestamp: message.timestamp, strings: self.strings, dateTimeFormat: self.chatPresentationData.dateTimeFormat, withTime: false)
-        value = [value, date].compactMap { $0 }.joined(separator: ", ")
+        let (label, value) = visualMediaAccessibilityText(message: item.message, strings: self.strings, dateTimeFormat: self.chatPresentationData.dateTimeFormat)
         var traits: UIAccessibilityTraits = .button
         if let selectionState = self.chatControllerInteraction.selectionState, selectionState.selectedIds.contains(message.id) {
             traits.insert(.selected)
@@ -1202,7 +1229,7 @@ public protocol PeerInfoScreenNodeProtocol: AnyObject {
     func displaySharedMediaFastScrollingTooltip()
 }
 
-public final class PeerInfoVisualMediaPaneNode: ASDisplayNode, PeerInfoPaneNode, ASScrollViewDelegate, ASGestureRecognizerDelegate {
+public final class PeerInfoVisualMediaPaneNode: ASDisplayNode, PeerInfoPaneNode, PeerInfoIslandPane, ASScrollViewDelegate, ASGestureRecognizerDelegate {
     public enum ContentType {
         case photoOrVideo
         case photo
@@ -1213,22 +1240,6 @@ public final class PeerInfoVisualMediaPaneNode: ASDisplayNode, PeerInfoPaneNode,
         case music
     }
 
-    public struct ZoomLevel {
-        fileprivate var value: SparseItemGrid.ZoomLevel
-
-        init(_ value: SparseItemGrid.ZoomLevel) {
-            self.value = value
-        }
-
-        var rawValue: Int32 {
-            return Int32(self.value.rawValue)
-        }
-
-        public init(rawValue: Int32) {
-            self.value = SparseItemGrid.ZoomLevel(rawValue: Int(rawValue))
-        }
-    }
-    
     private let context: AccountContext
     private let peerId: EnginePeer.Id
     private let chatLocation: ChatLocation
@@ -1243,7 +1254,16 @@ public final class PeerInfoVisualMediaPaneNode: ASDisplayNode, PeerInfoPaneNode,
     private let itemGrid: SparseItemGrid
     private let itemGridBinding: SparseItemGridBindingImpl
     private let listBackgroundView: UIImageView
+    /// v2's coloured profile: the island showing the profile's card colours (a portal), over `listBackgroundView`.
+    private let islandView = PeerInfoIslandView(cornerRadius: 26.0)
+    /// v2: the page's colour around the island (`PeerInfoIslandPane.updateIslandMaskColor`).
+    private var islandMaskColor: UIColor?
     private let listMaskView: UIImageView
+    /// The list background with its island, and the corner masks above the grid, follow the content: each rides it in a
+    /// content motion mirror (`SparseItemGrid.addContentMotionMirror`), at its place among the pane's views, framed at
+    /// the content's rect with the grid at offset 0.
+    private let listBackgroundMirror = SparseItemGridContentMirrorView()
+    private let listMaskMirror = SparseItemGridContentMirrorView()
     private let directMediaImageCache: DirectMediaImageCache
     private var items: SparseItemGrid.Items?
     private var didUpdateItemsOnce: Bool = false
@@ -1300,6 +1320,21 @@ public final class PeerInfoVisualMediaPaneNode: ASDisplayNode, PeerInfoPaneNode,
 
     private var presentationData: PresentationData
     private var presentationDataDisposable: Disposable?
+    /// v2: the theme comes with each layout (`update(…presentationData:…)`, the profile's colours) instead of the app's,
+    /// and a change applied by an animated layout animates. Set before the first layout.
+    public var followsLayoutPresentationData = false {
+        didSet {
+            self.itemGridBinding.tintsListItems = self.followsLayoutPresentationData
+        }
+    }
+    /// v2: the theme every look derives from (`PeerInfoPaneContainerNode.paneBaseTheme`), for what a list row draws once.
+    public var baseTheme: (() -> PresentationTheme?)? {
+        didSet {
+            self.itemGridBinding.baseTheme = self.baseTheme
+        }
+    }
+    /// The layout's presentation data last applied (`followsLayoutPresentationData`).
+    private var appliedLayoutPresentationData: PresentationData?
         
     public init(context: AccountContext, chatControllerInteraction: ChatControllerInteraction, peerId: EnginePeer.Id, chatLocation: ChatLocation, chatLocationContextHolder: Atomic<ChatLocationContextHolder?>, contentType: ContentType, captureProtected: Bool, initialFocusMessageIndex: EngineMessage.Index?) {
         self.context = context
@@ -1538,17 +1573,6 @@ public final class PeerInfoVisualMediaPaneNode: ASDisplayNode, PeerInfoPaneNode,
             self?.itemGrid.updateShimmerLayers(item: layer)
         }
 
-        self.itemGrid.cancelExternalContentGestures = { [weak self] in
-            self?.contextGestureContainerNode.cancelGesture()
-        }
-
-        self.itemGrid.zoomLevelUpdated = { [weak self] zoomLevel in
-            guard let strongSelf = self else {
-                return
-            }
-            let _ = updateVisualMediaStoredState(engine: strongSelf.context.engine, peerId: strongSelf.peerId, messageTag: strongSelf.stateTag, state: VisualMediaStoredState(zoomLevel: Int32(zoomLevel.rawValue))).start()
-        }
-        
         self._itemInteraction = VisualMediaItemInteraction(
             openMessage: { [weak self] message in
                 let _ = self?.chatControllerInteraction.openMessage(message._asMessage(), OpenMessageParams(mode: .default))
@@ -1565,8 +1589,13 @@ public final class PeerInfoVisualMediaPaneNode: ASDisplayNode, PeerInfoPaneNode,
         self.contextGestureContainerNode.isGestureEnabled = !useListItems
         self.contextGestureContainerNode.addSubnode(self.itemGrid)
         self.addSubnode(self.contextGestureContainerNode)
-        self.view.insertSubview(self.listBackgroundView, at: 0)
-        self.view.addSubview(self.listMaskView)
+        self.view.insertSubview(self.listBackgroundMirror, at: 0)
+        self.listBackgroundMirror.addSubview(self.listBackgroundView)
+        self.listBackgroundMirror.addSubview(self.islandView)
+        self.view.addSubview(self.listMaskMirror)
+        self.listMaskMirror.addSubview(self.listMaskView)
+        self.itemGrid.addContentMotionMirror(self.listBackgroundMirror)
+        self.itemGrid.addContentMotionMirror(self.listMaskMirror)
 
         self.contextGestureContainerNode.shouldBegin = { [weak self] point in
             guard let strongSelf = self else {
@@ -1669,7 +1698,9 @@ public final class PeerInfoVisualMediaPaneNode: ASDisplayNode, PeerInfoPaneNode,
                 return
             }
             if let value = value {
-                strongSelf.updateZoomLevel(level: ZoomLevel(rawValue: value.zoomLevel))
+                // No zoom on this pane (the user's call, 2026-11-16): it opens at the level it has stored, which it
+                // keeps (the shared-media grid v2 stores 3, 5 or 15; this grid clamps to its own range).
+                strongSelf.itemGrid.setZoomLevel(level: SparseItemGrid.ZoomLevel(rawValue: Int(legacyGridLevelColumns(storedColumns: value.zoomLevel))))
             }
             strongSelf.requestHistoryAroundVisiblePosition(synchronous: false, reloadAtTop: false)
         })
@@ -1823,39 +1854,49 @@ public final class PeerInfoVisualMediaPaneNode: ASDisplayNode, PeerInfoPaneNode,
 
         self.presentationDataDisposable = (self.context.sharedContext.presentationData
         |> deliverOnMainQueue).start(next: { [weak self] presentationData in
-            guard let strongSelf = self, let (size, topInset, sideInset, bottomInset, _, _, _, _, _, _) = strongSelf.currentParams  else {
+            guard let self, !self.followsLayoutPresentationData else {
                 return
             }
-            strongSelf.itemGridBinding.updatePresentationData(presentationData: presentationData)
-
-            strongSelf.itemGrid.updatePresentationData(theme: presentationData.theme)
-
-            strongSelf.itemGrid.forEachVisibleItem { item in
-                guard let strongSelf = self, let itemView = item.view as? ItemView else {
-                    return
-                }
-                var isList = false
-                switch strongSelf.contentType {
-                case .files, .music, .voiceAndVideoMessages:
-                    isList = true
-                default:
-                    break
-                }
-                let listSideInset = isList ? (sideInset + 16.0) : sideInset
-                if let item = itemView.item {
-                    itemView.bind(
-                        item: item,
-                        presentationData: strongSelf.itemGridBinding.chatPresentationData,
-                        context: strongSelf.itemGridBinding.context,
-                        chatLocation: strongSelf.itemGridBinding.chatLocation,
-                        interaction: strongSelf.itemGridBinding.listItemInteraction,
-                        isSelected: strongSelf.chatControllerInteraction.selectionState?.selectedIds.contains(item.message.id),
-                        size: CGSize(width: size.width, height: itemView.bounds.height),
-                        insets: UIEdgeInsets(top: topInset, left: listSideInset, bottom: bottomInset, right: listSideInset)
-                    )
-                }
-            }
+            self.applyPresentationData(presentationData, transition: .immediate)
         })
+    }
+
+    /// The binding, the grid and every visible item (re-bound) take `presentationData`'s theme. Under an animated
+    /// transition (v2's animated theme update) each visible row's colours animate as layer properties
+    /// (`ListMessageItem.tintsText`), with no cross-fade.
+    private func applyPresentationData(_ presentationData: PresentationData, transition: ContainedViewLayoutTransition) {
+        guard let (size, topInset, sideInset, bottomInset, _, _, _, _, _, _) = self.currentParams else {
+            return
+        }
+        self.itemGridBinding.updatePresentationData(presentationData: presentationData)
+        self.itemGrid.updatePresentationData(theme: presentationData.theme)
+
+        var isList = false
+        switch self.contentType {
+        case .files, .music, .voiceAndVideoMessages:
+            isList = true
+        default:
+            break
+        }
+        let listSideInset = isList ? (sideInset + 16.0) : sideInset
+        self.itemGrid.forEachVisibleItem { item in
+            guard let itemView = item.view as? ItemView, let item = itemView.item else {
+                return
+            }
+            itemView.bind(
+                item: item,
+                presentationData: self.itemGridBinding.chatPresentationData,
+                context: self.itemGridBinding.context,
+                chatLocation: self.itemGridBinding.chatLocation,
+                interaction: self.itemGridBinding.listItemInteraction,
+                isSelected: self.chatControllerInteraction.selectionState?.selectedIds.contains(item.message.id),
+                size: CGSize(width: size.width, height: itemView.bounds.height),
+                insets: UIEdgeInsets(top: topInset, left: listSideInset, bottom: bottomInset, right: listSideInset),
+                tintsText: self.itemGridBinding.tintsListItems,
+                baseTheme: self.itemGridBinding.baseTheme?(),
+                tintTransition: transition.isAnimated ? ComponentTransition(transition) : nil
+            )
+        }
     }
     
     deinit {
@@ -1907,12 +1948,6 @@ public final class PeerInfoVisualMediaPaneNode: ASDisplayNode, PeerInfoPaneNode,
         self.requestHistoryAroundVisiblePosition(synchronous: true, reloadAtTop: true)
     }
 
-    public func updateZoomLevel(level: ZoomLevel) {
-        self.itemGrid.setZoomLevel(level: level.value)
-
-        let _ = updateVisualMediaStoredState(engine: self.context.engine, peerId: self.peerId, messageTag: self.stateTag, state: VisualMediaStoredState(zoomLevel: level.rawValue)).start()
-    }
-    
     public func ensureMessageIsVisible(id: EngineMessage.Id) {
     }
     
@@ -2012,6 +2047,11 @@ public final class PeerInfoVisualMediaPaneNode: ASDisplayNode, PeerInfoPaneNode,
         return self.itemGrid.hitTestResultForScrolling()
     }
 
+    /// The grid's engine: the profile page links to it (the scroll chain), as the Media tab's.
+    public var scrollEngine: PhysicsScrollEngine? {
+        return self.itemGrid.scrollEngine
+    }
+
     public func brieflyDisableTouchActions() {
         self.itemGrid.brieflyDisableTouchActions()
     }
@@ -2050,8 +2090,9 @@ public final class PeerInfoVisualMediaPaneNode: ASDisplayNode, PeerInfoPaneNode,
         }
     }
     
+    /// No hand-off: the grid scrolls on CoreList's engine, chained to the profile's page (the user's call, 2026-11-16:
+    /// today's profile screen behind the killswitch loses its velocity hand-off into this tab).
     public func transferVelocity(_ velocity: CGFloat) {
-        self.itemGrid.transferVelocity(velocity)
     }
     
     public func cancelPreviewGestures() {
@@ -2266,8 +2307,14 @@ public final class PeerInfoVisualMediaPaneNode: ASDisplayNode, PeerInfoPaneNode,
     
     public func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
         if gestureRecognizer.state != .failed, let otherGestureRecognizer = otherGestureRecognizer as? UIPanGestureRecognizer {
-            otherGestureRecognizer.isEnabled = false
-            otherGestureRecognizer.isEnabled = true
+            // Under the scroll chain the pan that drives the grid is the page's: cancelling it would release the page with
+            // its velocity. The selection turns the grid's wish off instead (`updateIsScrollEnabled`), which ends the page's
+            // drag at rest.
+            let engine = self.itemGrid.scrollEngine
+            if !(engine.isChainedTrailer && otherGestureRecognizer === engine.drivingPanGestureRecognizer) {
+                otherGestureRecognizer.isEnabled = false
+                otherGestureRecognizer.isEnabled = true
+            }
             return true
         } else {
             return false
@@ -2298,7 +2345,10 @@ public final class PeerInfoVisualMediaPaneNode: ASDisplayNode, PeerInfoPaneNode,
                         interaction: self.itemGridBinding.listItemInteraction,
                         isSelected: self.chatControllerInteraction.selectionState?.selectedIds.contains(item.message.id),
                         size: CGSize(width: size.width, height: itemView.bounds.height),
-                        insets: UIEdgeInsets(top: topInset, left: listSideInset, bottom: bottomInset, right: listSideInset)
+                        insets: UIEdgeInsets(top: topInset, left: listSideInset, bottom: bottomInset, right: listSideInset),
+                        tintsText: self.itemGridBinding.tintsListItems,
+                        baseTheme: self.itemGridBinding.baseTheme?(),
+                        tintTransition: nil
                     )
                 }
             }
@@ -2311,7 +2361,6 @@ public final class PeerInfoVisualMediaPaneNode: ASDisplayNode, PeerInfoPaneNode,
             }
 
             let isSelecting = self.chatControllerInteraction.selectionState != nil
-            self.itemGrid.pinchEnabled = !isSelecting
             
             if isSelecting {
                 if self.gridSelectionGesture == nil {
@@ -2345,10 +2394,19 @@ public final class PeerInfoVisualMediaPaneNode: ASDisplayNode, PeerInfoPaneNode,
     
     public func update(size: CGSize, topInset: CGFloat, sideInset: CGFloat, bottomInset: CGFloat, deviceMetrics: DeviceMetrics, visibleHeight: CGFloat, isScrollingLockedAtTop: Bool, expandProgress: CGFloat, navigationHeight: CGFloat, presentationData: PresentationData, synchronous: Bool, transition: ContainedViewLayoutTransition) {
         self.currentParams = (size, topInset, sideInset, bottomInset, deviceMetrics, visibleHeight, isScrollingLockedAtTop, expandProgress, navigationHeight, presentationData)
+        if self.followsLayoutPresentationData, presentationData !== self.appliedLayoutPresentationData {
+            self.appliedLayoutPresentationData = presentationData
+            // The list placeholders are drawn in the theme's colours.
+            self.itemGridBinding.clearListPlaceholders()
+            self.applyPresentationData(presentationData, transition: transition)
+        }
 
         transition.updateFrame(node: self.contextGestureContainerNode, frame: CGRect(origin: CGPoint(x: 0.0, y: 0.0), size: CGSize(width: size.width, height: size.height)))
 
         transition.updateFrame(node: self.itemGrid, frame: CGRect(origin: CGPoint(x: 0.0, y: 0.0), size: CGSize(width: size.width, height: size.height)))
+        // The mirrors take the grid's frame (`frame` keeps the origin of their bounds, which is the content's offset).
+        self.listBackgroundMirror.frame = CGRect(origin: CGPoint(), size: size)
+        self.listMaskMirror.frame = CGRect(origin: CGPoint(), size: size)
         if let items = self.items {
             let wasFirstTime = !self.didUpdateItemsOnce
             self.didUpdateItemsOnce = true
@@ -2440,12 +2498,41 @@ public final class PeerInfoVisualMediaPaneNode: ASDisplayNode, PeerInfoPaneNode,
             }
 
             self.listBackgroundView.isHidden = !isList
+            self.islandView.isHidden = !isList
             self.listMaskView.isHidden = !isList
             if isList {
-                self.listBackgroundView.tintColor = presentationData.theme.list.itemBlocksBackgroundColor
-                self.listMaskView.tintColor = presentationData.theme.list.blocksBackgroundColor
+                if self.followsLayoutPresentationData {
+                    transition.updateTintColor(view: self.listBackgroundView, color: presentationData.theme.list.itemBlocksBackgroundColor)
+                } else {
+                    self.listBackgroundView.tintColor = presentationData.theme.list.itemBlocksBackgroundColor
+                }
+                // The corner masks follow a theme change as the list background does: a template image whose tint animates (v2's
+                // coloured profile switching to the plain page as its tabs pin); today's sets it.
+                let maskColor = self.islandMaskColor ?? presentationData.theme.list.blocksBackgroundColor
+                if self.followsLayoutPresentationData {
+                    peerInfoApplyPageTint(view: self.listMaskView, color: maskColor, transition: transition)
+                } else {
+                    self.listMaskView.tintColor = maskColor
+                }
                 self.updateListBackground(transition: transition)
             }
+        }
+    }
+
+    public func updateIslandBackgroundSource(_ source: PortalSourceView?, transition: ContainedViewLayoutTransition) {
+        self.islandView.update(source: source, transition: transition)
+    }
+
+    public func updateIslandMaskColor(_ color: UIColor?, transition: ContainedViewLayoutTransition) {
+        self.islandMaskColor = color
+        // v2 (its theme follows the page): only stored; the layout that follows in the same pass applies it with its
+        // transition and the new theme. Applied here, nil resolved against the previous theme: unpinning a coloured
+        // profile faded the masks to the pinned theme's grouped grey before they cleared (review of 3035f543cb, I1).
+        if self.followsLayoutPresentationData {
+            return
+        }
+        if let presentationData = self.currentParams?.presentationData {
+            transition.updateTintColor(view: self.listMaskView, color: color ?? presentationData.theme.list.blocksBackgroundColor)
         }
     }
 
@@ -2458,22 +2545,16 @@ public final class PeerInfoVisualMediaPaneNode: ASDisplayNode, PeerInfoPaneNode,
             return
         }
 
-        var distanceToTop: CGFloat = -100.0
-        var distanceToBottom: CGFloat = -100.0
+        // The content's rect with the grid at offset 0, in the mirrors (the clamps 100 pt off screen that kept the views
+        // near the screen's size are gone: the background and the masks are stretchable images, the island a portal).
+        let contentTop = topInset
+        let contentBottom = self.itemGrid.contentBottomAtTop
 
-        let scrollingOffset = self.itemGrid.scrollingOffset
-        distanceToTop = -scrollingOffset + topInset
-
-        let contentBottomOffset = self.itemGrid.contentBottomOffset
-        distanceToBottom = -contentBottomOffset + size.height
-
-        distanceToTop = max(-100.0, distanceToTop)
-        distanceToBottom = max(-100.0, distanceToBottom)
-
-        let listBackgroundFrame = CGRect(origin: CGPoint(x: 16.0, y: distanceToTop), size: CGSize(width: max(1.0, size.width - 16.0 * 2.0), height: max(1.0, size.height - distanceToBottom - distanceToTop)))
+        let listBackgroundFrame = CGRect(origin: CGPoint(x: 16.0, y: contentTop), size: CGSize(width: max(1.0, size.width - 16.0 * 2.0), height: max(1.0, contentBottom - contentTop)))
         let listMaskFrame = CGRect(origin: CGPoint(x: 0.0, y: listBackgroundFrame.minY), size: CGSize(width: listBackgroundFrame.width + 16.0 * 2.0, height: listBackgroundFrame.height))
         transition.updateFrame(view: self.listBackgroundView, frame: listBackgroundFrame)
         transition.updateFrame(view: self.listMaskView, frame: listMaskFrame)
+        transition.updateFrame(view: self.islandView, frame: listBackgroundFrame)
     }
 
     public func currentTopTimestamp() -> Int32? {
@@ -2552,10 +2633,6 @@ public final class PeerInfoVisualMediaPaneNode: ASDisplayNode, PeerInfoPaneNode,
         return result
     }
 
-    public func availableZoomLevels() -> (decrement: ZoomLevel?, increment: ZoomLevel?) {
-        let levels = self.itemGrid.availableZoomLevels()
-        return (levels.decrement.flatMap(ZoomLevel.init), levels.increment.flatMap(ZoomLevel.init))
-    }
 }
 
 public final class VisualMediaStoredState: Codable {

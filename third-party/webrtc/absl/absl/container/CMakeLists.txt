@@ -27,27 +27,29 @@ absl_cc_library(
   LINKOPTS
     ${ABSL_DEFAULT_LINKOPTS}
   DEPS
-    absl::container_common
     absl::common_policy_traits
     absl::compare
     absl::compressed_tuple
+    absl::config
+    absl::container_common
     absl::container_memory
     absl::cord
     absl::core_headers
+    absl::hardening
     absl::layout
     absl::memory
     absl::raw_logging_internal
-    absl::strings
+    absl::string_view
     absl::throw_delegate
     absl::type_traits
-    absl::utility
+    absl::weakly_mixed_integer
 )
 
 # Internal-only target, do not depend on directly.
 absl_cc_library(
   NAME
     btree_test_common
-  hdrs
+  HDRS
     "btree_test.h"
   COPTS
     ${ABSL_TEST_COPTS}
@@ -57,7 +59,6 @@ absl_cc_library(
     absl::btree
     absl::cord
     absl::flat_hash_set
-    absl::strings
     absl::time
   TESTONLY
 )
@@ -79,13 +80,36 @@ absl_cc_test(
     absl::core_headers
     absl::flags
     absl::hash_testing
-    absl::optional
     absl::random_random
     absl::raw_logging_internal
+    absl::string_view
     absl::strings
     absl::test_allocator
     absl::test_instance_tracker
     GTest::gmock_main
+  SHARD_COUNT
+    10
+)
+
+absl_cc_test(
+  NAME
+    btree_instantiate_test
+  SRCS
+    "btree_instantiate_test.cc"
+  COPTS
+    ${ABSL_TEST_COPTS}
+  LINKOPTS
+    ${ABSL_DEFAULT_LINKOPTS}
+  DEPS
+    absl::btree
+    absl::btree_test_common
+    absl::cord
+    absl::core_headers
+    absl::flags
+    absl::raw_logging_internal
+    GTest::gmock_main
+  SHARD_COUNT
+    10
 )
 
 # Internal-only target, do not depend on directly.
@@ -109,10 +133,8 @@ absl_cc_test(
   COPTS
     ${ABSL_TEST_COPTS}
   DEPS
-    absl::any
     absl::compressed_tuple
     absl::memory
-    absl::optional
     absl::test_instance_tracker
     absl::utility
     GTest::gmock_main
@@ -126,13 +148,16 @@ absl_cc_library(
   COPTS
     ${ABSL_DEFAULT_COPTS}
   DEPS
-    absl::compressed_tuple
     absl::algorithm
+    absl::compressed_tuple
     absl::config
     absl::core_headers
     absl::dynamic_annotations
-    absl::throw_delegate
+    absl::hardening
+    absl::iterator_traits_internal
     absl::memory
+    absl::throw_delegate
+    absl::weakly_mixed_integer
   PUBLIC
 )
 
@@ -144,10 +169,11 @@ absl_cc_test(
   COPTS
     ${ABSL_TEST_COPTS}
   DEPS
-    absl::fixed_array
     absl::config
     absl::exception_testing
+    absl::fixed_array
     absl::hash_testing
+    absl::iterator_traits_test_helper_internal
     absl::memory
     absl::test_allocator
     GTest::gmock_main
@@ -161,9 +187,9 @@ absl_cc_test(
   COPTS
     ${ABSL_TEST_COPTS}
   DEPS
-    absl::fixed_array
     absl::config
     absl::exception_safety_testing
+    absl::fixed_array
     GTest::gmock_main
 )
 
@@ -176,9 +202,11 @@ absl_cc_library(
   COPTS
     ${ABSL_DEFAULT_COPTS}
   DEPS
+    absl::base_internal
     absl::compressed_tuple
     absl::config
     absl::core_headers
+    absl::hardening
     absl::memory
     absl::span
     absl::type_traits
@@ -195,10 +223,12 @@ absl_cc_library(
   DEPS
     absl::algorithm
     absl::core_headers
+    absl::hardening
     absl::inlined_vector_internal
-    absl::throw_delegate
     absl::memory
+    absl::throw_delegate
     absl::type_traits
+    absl::weakly_mixed_integer
   PUBLIC
 )
 
@@ -245,9 +275,9 @@ absl_cc_test(
   COPTS
     ${ABSL_TEST_COPTS}
   DEPS
-    absl::inlined_vector
     absl::config
     absl::exception_safety_testing
+    absl::inlined_vector
     GTest::gmock_main
 )
 
@@ -286,12 +316,12 @@ absl_cc_library(
   COPTS
     ${ABSL_DEFAULT_COPTS}
   DEPS
+    absl::algorithm_container
     absl::container_memory
     absl::core_headers
-    absl::hash_function_defaults
+    absl::hash_container_defaults
     absl::raw_hash_map
-    absl::algorithm_container
-    absl::memory
+    absl::type_traits
   PUBLIC
 )
 
@@ -303,10 +333,11 @@ absl_cc_test(
   COPTS
     ${ABSL_TEST_COPTS}
   DEPS
-    absl::any
     absl::check
+    absl::config
     absl::flat_hash_map
     absl::hash_generator_testing
+    absl::hash_policy_testing
     absl::test_allocator
     absl::type_traits
     absl::unordered_map_constructor_test
@@ -324,12 +355,13 @@ absl_cc_library(
   COPTS
     ${ABSL_DEFAULT_COPTS}
   DEPS
-    absl::container_memory
-    absl::hash_function_defaults
-    absl::raw_hash_set
     absl::algorithm_container
+    absl::container_memory
     absl::core_headers
+    absl::hash_container_defaults
     absl::memory
+    absl::raw_hash_set
+    absl::type_traits
   PUBLIC
 )
 
@@ -340,15 +372,16 @@ absl_cc_test(
     "flat_hash_set_test.cc"
   COPTS
     ${ABSL_TEST_COPTS}
-    "-DUNORDERED_SET_CXX17"
   DEPS
     absl::check
     absl::config
     absl::container_memory
     absl::flat_hash_set
+    absl::hash
+    absl::hash_container_defaults
     absl::hash_generator_testing
     absl::memory
-    absl::strings
+    absl::string_view
     absl::test_allocator
     absl::unordered_set_constructor_test
     absl::unordered_set_lookup_test
@@ -365,13 +398,14 @@ absl_cc_library(
   COPTS
     ${ABSL_DEFAULT_COPTS}
   DEPS
+    absl::algorithm_container
     absl::container_memory
     absl::core_headers
-    absl::hash_function_defaults
+    absl::hash_container_defaults
+    absl::memory
     absl::node_slot_policy
     absl::raw_hash_map
-    absl::algorithm_container
-    absl::memory
+    absl::type_traits
   PUBLIC
 )
 
@@ -383,7 +417,8 @@ absl_cc_test(
   COPTS
     ${ABSL_TEST_COPTS}
   DEPS
-    absl::hash_generator_testing
+    absl::config
+    absl::hash_policy_testing
     absl::node_hash_map
     absl::tracked
     absl::unordered_map_constructor_test
@@ -401,13 +436,14 @@ absl_cc_library(
   COPTS
     ${ABSL_DEFAULT_COPTS}
   DEPS
+    absl::algorithm_container
     absl::container_memory
     absl::core_headers
-    absl::hash_function_defaults
+    absl::hash_container_defaults
+    absl::memory
     absl::node_slot_policy
     absl::raw_hash_set
-    absl::algorithm_container
-    absl::memory
+    absl::type_traits
   PUBLIC
 )
 
@@ -418,15 +454,30 @@ absl_cc_test(
     "node_hash_set_test.cc"
   COPTS
     ${ABSL_TEST_COPTS}
-    "-DUNORDERED_SET_CXX17"
   DEPS
     absl::hash_generator_testing
+    absl::hash_policy_testing
+    absl::memory
     absl::node_hash_set
+    absl::type_traits
     absl::unordered_set_constructor_test
     absl::unordered_set_lookup_test
     absl::unordered_set_members_test
     absl::unordered_set_modifiers_test
     GTest::gmock_main
+)
+
+absl_cc_library(
+  NAME
+    hash_container_defaults
+  HDRS
+    "hash_container_defaults.h"
+  COPTS
+    ${ABSL_DEFAULT_COPTS}
+  DEPS
+    absl::config
+    absl::hash_function_defaults
+  PUBLIC
 )
 
 # Internal-only target, do not depend on directly.
@@ -439,6 +490,8 @@ absl_cc_library(
     ${ABSL_DEFAULT_COPTS}
   DEPS
     absl::config
+    absl::core_headers
+    absl::hash
     absl::memory
     absl::type_traits
     absl::utility
@@ -453,9 +506,11 @@ absl_cc_test(
   COPTS
     ${ABSL_TEST_COPTS}
   DEPS
+    absl::config
     absl::container_memory
     absl::no_destructor
-    absl::strings
+    absl::overload
+    absl::string_view
     absl::test_instance_tracker
     absl::type_traits
     GTest::gmock_main
@@ -474,7 +529,7 @@ absl_cc_library(
     absl::container_common
     absl::cord
     absl::hash
-    absl::strings
+    absl::string_view
     absl::type_traits
   PUBLIC
 )
@@ -491,10 +546,10 @@ absl_cc_test(
     absl::cord_test_helpers
     absl::flat_hash_map
     absl::flat_hash_set
-    absl::hash_function_defaults
     absl::hash
+    absl::hash_function_defaults
     absl::random_random
-    absl::strings
+    absl::string_view
     GTest::gmock_main
 )
 
@@ -509,11 +564,13 @@ absl_cc_library(
   COPTS
     ${ABSL_TEST_COPTS}
   DEPS
+    absl::config
     absl::hash_policy_testing
     absl::memory
     absl::meta
     absl::no_destructor
-    absl::strings
+    absl::random_random
+    absl::string_view
   TESTONLY
 )
 
@@ -527,7 +584,7 @@ absl_cc_library(
     ${ABSL_TEST_COPTS}
   DEPS
     absl::hash
-    absl::strings
+    absl::string_view
   TESTONLY
 )
 
@@ -553,6 +610,7 @@ absl_cc_library(
     ${ABSL_DEFAULT_COPTS}
   DEPS
     absl::common_policy_traits
+    absl::container_memory
     absl::meta
   PUBLIC
 )
@@ -610,6 +668,7 @@ absl_cc_library(
   DEPS
     absl::base
     absl::config
+    absl::container_memory
     absl::exponential_biased
     absl::no_destructor
     absl::raw_logging_internal
@@ -628,6 +687,7 @@ absl_cc_test(
   DEPS
     absl::config
     absl::hashtablez_sampler
+    absl::random_random
     GTest::gmock_main
 )
 
@@ -692,11 +752,14 @@ absl_cc_library(
   COPTS
     ${ABSL_DEFAULT_COPTS}
   DEPS
+    absl::bits
+    absl::common_policy_traits
     absl::config
     absl::container_memory
     absl::core_headers
     absl::raw_hash_set
     absl::throw_delegate
+    absl::type_traits
   PUBLIC
 )
 
@@ -715,6 +778,34 @@ absl_cc_library(
 # Internal-only target, do not depend on directly.
 absl_cc_library(
   NAME
+    hashtable_control_bytes
+  HDRS
+    "internal/hashtable_control_bytes.h"
+  COPTS
+    ${ABSL_DEFAULT_COPTS}
+  DEPS
+    absl::bits
+    absl::config
+    absl::core_headers
+    absl::endian
+)
+
+absl_cc_test(
+  NAME
+    hashtable_control_bytes_test
+  SRCS
+    "internal/hashtable_control_bytes_test.cc"
+  COPTS
+    ${ABSL_TEST_COPTS}
+  DEPS
+    absl::config
+    absl::hashtable_control_bytes
+    GTest::gmock_main
+)
+
+# Internal-only target, do not depend on directly.
+absl_cc_library(
+  NAME
     raw_hash_set
   HDRS
     "internal/raw_hash_set.h"
@@ -723,24 +814,31 @@ absl_cc_library(
   COPTS
     ${ABSL_DEFAULT_COPTS}
   DEPS
+    absl::base
     absl::bits
-    absl::compressed_tuple
+    absl::common_policy_traits
     absl::config
     absl::container_common
     absl::container_memory
     absl::core_headers
     absl::dynamic_annotations
     absl::endian
+    absl::function_ref
     absl::hash
+    absl::hash_function_defaults
     absl::hash_policy_traits
+    absl::hashtable_control_bytes
     absl::hashtable_debug_hooks
     absl::hashtablez_sampler
+    absl::iterator_traits_internal
     absl::memory
     absl::meta
     absl::optional
     absl::prefetch
     absl::raw_logging_internal
+    absl::string_view
     absl::utility
+    absl::weakly_mixed_integer
   PUBLIC
 )
 
@@ -753,23 +851,58 @@ absl_cc_test(
     ${ABSL_TEST_COPTS}
   DEPS
     absl::base
+    absl::check
     absl::config
     absl::container_memory
     absl::core_headers
     absl::flat_hash_map
     absl::flat_hash_set
+    absl::function_ref
     absl::hash
     absl::hash_function_defaults
     absl::hash_policy_testing
     absl::hashtable_debug
     absl::hashtablez_sampler
+    absl::int128
     absl::log
     absl::memory
+    absl::node_hash_set
     absl::prefetch
+    absl::random_random
     absl::raw_hash_set
+    absl::string_view
     absl::strings
     absl::test_allocator
+    absl::test_instance_tracker
     absl::type_traits
+    GTest::gmock_main
+  SHARD_COUNT
+    4
+)
+
+# Internal-only target, do not depend on directly.
+absl_cc_library(
+  NAME
+    raw_hash_set_resize_impl
+  HDRS
+    "internal/raw_hash_set_resize_impl.h"
+  COPTS
+    ${ABSL_DEFAULT_COPTS}
+  DEPS
+    absl::config
+  PUBLIC
+)
+
+absl_cc_test(
+  NAME
+    raw_hash_set_resize_impl_test
+  SRCS
+    "internal/raw_hash_set_resize_impl_test.cc"
+  COPTS
+    ${ABSL_TEST_COPTS}
+  DEPS
+    absl::config
+    absl::raw_hash_set_resize_impl
     GTest::gmock_main
 )
 
@@ -801,8 +934,8 @@ absl_cc_library(
     absl::core_headers
     absl::debugging_internal
     absl::meta
-    absl::strings
     absl::span
+    absl::strings
     absl::utility
   PUBLIC
 )
@@ -815,9 +948,9 @@ absl_cc_test(
   COPTS
     ${ABSL_TEST_COPTS}
   DEPS
-    absl::layout
     absl::check
     absl::config
+    absl::layout
     absl::span
     absl::utility
     GTest::gmock_main
@@ -845,6 +978,7 @@ absl_cc_library(
   COPTS
     ${ABSL_TEST_COPTS}
   DEPS
+    absl::config
     absl::hash_generator_testing
     absl::hash_policy_testing
     GTest::gmock
@@ -904,6 +1038,7 @@ absl_cc_library(
   COPTS
     ${ABSL_TEST_COPTS}
   DEPS
+    absl::config
     absl::hash_generator_testing
     absl::hash_policy_testing
     GTest::gmock
@@ -994,7 +1129,146 @@ absl_cc_test(
   DEPS
     absl::flat_hash_map
     absl::flat_hash_set
+    absl::hashtablez_sampler
     absl::node_hash_map
     absl::node_hash_set
+    GTest::gmock_main
+)
+
+absl_cc_library(
+  NAME
+    heterogeneous_lookup_testing
+  HDRS
+    "internal/heterogeneous_lookup_testing.h"
+  COPTS
+    ${ABSL_TEST_COPTS}
+  LINKOPTS
+    ${ABSL_DEFAULT_LINKOPTS}
+  DEPS
+    absl::config
+    absl::test_instance_tracker
+    GTest::gmock
+  TESTONLY
+)
+
+absl_cc_library(
+  NAME
+    linked_hash_set
+  HDRS
+    "linked_hash_set.h"
+  COPTS
+    ${ABSL_DEFAULT_COPTS}
+  LINKOPTS
+    ${ABSL_DEFAULT_LINKOPTS}
+  DEPS
+     absl::config
+     absl::container_common
+     absl::core_headers
+     absl::flat_hash_set
+)
+
+absl_cc_test(
+  NAME
+    linked_hash_set_test
+  SRCS
+    "linked_hash_set_test.cc"
+  COPTS
+    ${ABSL_TEST_COPTS}
+  LINKOPTS
+    ${ABSL_DEFAULT_LINKOPTS}
+  DEPS
+    absl::config
+    absl::hash_generator_testing
+    absl::hash_policy_testing
+    absl::heterogeneous_lookup_testing
+    absl::linked_hash_set
+    absl::string_view
+    absl::test_allocator
+    absl::test_instance_tracker
+    absl::unordered_set_constructor_test
+    absl::unordered_set_lookup_test
+    absl::unordered_set_members_test
+    absl::unordered_set_modifiers_test
+    GTest::gmock_main
+)
+
+absl_cc_library(
+  NAME
+    linked_hash_map
+  HDRS
+    "linked_hash_map.h"
+  COPTS
+    ${ABSL_DEFAULT_COPTS}
+  LINKOPTS
+    ${ABSL_DEFAULT_LINKOPTS}
+  DEPS
+     absl::config
+     absl::container_common
+     absl::core_headers
+     absl::flat_hash_set
+     absl::throw_delegate
+)
+
+absl_cc_test(
+  NAME
+    linked_hash_map_test
+  SRCS
+    "linked_hash_map_test.cc"
+  COPTS
+    ${ABSL_TEST_COPTS}
+  LINKOPTS
+    ${ABSL_DEFAULT_LINKOPTS}
+  DEPS
+    absl::config
+    absl::exception_testing
+    absl::hash_generator_testing
+    absl::hash_policy_testing
+    absl::heterogeneous_lookup_testing
+    absl::linked_hash_map
+    absl::string_view
+    absl::test_allocator
+    absl::test_instance_tracker
+    absl::unordered_set_constructor_test
+    absl::unordered_set_lookup_test
+    absl::unordered_set_members_test
+    absl::unordered_set_modifiers_test
+    GTest::gmock_main
+)
+
+absl_cc_library(
+  NAME
+    chunked_queue
+  HDRS
+    "chunked_queue.h"
+    "internal/chunked_queue.h"
+  COPTS
+    ${ABSL_DEFAULT_COPTS}
+  LINKOPTS
+    ${ABSL_DEFAULT_LINKOPTS}
+  DEPS
+     absl::cleanup
+     absl::config
+     absl::core_headers
+     absl::hardening
+     absl::iterator_traits_internal
+     absl::layout
+)
+
+absl_cc_test(
+  NAME
+    chunked_queue_test
+  SRCS
+    "chunked_queue_test.cc"
+  COPTS
+    ${ABSL_TEST_COPTS}
+  LINKOPTS
+    ${ABSL_DEFAULT_LINKOPTS}
+  DEPS
+    absl::chunked_queue
+    absl::config
+    absl::core_headers
+    absl::strings
+    absl::test_allocator
+    absl::throw_delegate
     GTest::gmock_main
 )

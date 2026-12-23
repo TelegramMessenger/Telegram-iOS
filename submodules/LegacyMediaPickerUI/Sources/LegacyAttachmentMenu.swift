@@ -160,6 +160,7 @@ public func legacyMediaEditor(
     media: AnyMediaReference,
     mode: LegacyMediaEditorMode,
     initialCaption: NSAttributedString,
+    initialIsCaptionAbove: Bool = false,
     snapshots: [UIView],
     transitionCompletion: (() -> Void)?,
     getCaptionPanelView: @escaping () -> TGCaptionPanelView?,
@@ -269,6 +270,10 @@ public func legacyMediaEditor(
             completion: completion,
             dismissed: dismissed
         )
+        if initialIsCaptionAbove, let editableItem = galleryController.model?.items.first as? TGModernGalleryEditableItem {
+            // Read when the item gets focus, after the view loads, so the caption panel opens in this position.
+            editableItem.editingContext?.setCaptionAbove(true)
+        }
         legacyController.bind(controller: galleryController)
         present(legacyController, nil)
     })

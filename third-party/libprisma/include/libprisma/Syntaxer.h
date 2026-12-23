@@ -19,6 +19,7 @@
 
 @interface Syntaxer : NSObject
 -(id)init;
+/// nil when the code or the language has no UTF-8 form.
 -(NSAttributedString *)syntax:(NSString *)code language: (NSString *)language theme:(SyntaxterTheme *) theme;
 
 

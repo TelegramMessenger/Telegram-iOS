@@ -59,6 +59,15 @@ final class MessageHistoryFailedTable: Table {
         return ids
     }
     
+    func getAll() -> [MessageId] {
+        var ids: [MessageId] = []
+        self.valueBox.scan(self.table, keys: { key in
+            ids.append(MessageId(peerId: PeerId(key.getInt64(0)), namespace: key.getInt32(8), id: key.getInt32(8 + 4)))
+            return true
+        })
+        return ids
+    }
+    
     func contains(peerId: PeerId) -> Bool {
         var result = false
         self.valueBox.range(self.table, start: self.lowerBound(peerId: peerId), end: self.upperBound(peerId: peerId), keys: { _ in

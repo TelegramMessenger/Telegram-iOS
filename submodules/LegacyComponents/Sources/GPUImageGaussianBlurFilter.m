@@ -355,6 +355,9 @@
 
 - (void)switchToVertexShader:(NSString *)newVertexShader fragmentShader:(NSString *)newFragmentShader;
 {
+#if TARGET_OS_MACCATALYST
+    // Catalyst: OpenGL ES is unavailable on Mac Catalyst; this GL code path is compiled out.
+#else
     runSynchronouslyOnVideoProcessingQueue(^{
         [GPUImageContext useImageProcessingContext];
 
@@ -421,6 +424,7 @@
         glFinish();
     });
 
+#endif
 }
 
 #pragma mark -

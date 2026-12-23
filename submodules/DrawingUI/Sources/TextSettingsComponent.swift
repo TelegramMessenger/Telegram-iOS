@@ -306,6 +306,10 @@ final class TextSettingsComponent: CombinedComponent {
     let toggleAlignment: () -> Void
     let presentFontPicker: () -> Void
     let toggleKeyboard: (() -> Void)?
+    /// When set, a button with this icon cycles the animation (`toggleAnimation`), in the place of the keyboard button.
+    let animationIcon: UIImage?
+    /// False dims the font button and ignores taps on it.
+    let showsFont: Bool
     
     init(
         color: DrawingColor?,
@@ -324,7 +328,9 @@ final class TextSettingsComponent: CombinedComponent {
         toggleAnimation: @escaping () -> Void,
         toggleAlignment: @escaping () -> Void,
         presentFontPicker: @escaping () -> Void,
-        toggleKeyboard: (() -> Void)?
+        toggleKeyboard: (() -> Void)?,
+        animationIcon: UIImage? = nil,
+        showsFont: Bool = true
     ) {
         self.color = color
         self.style = style
@@ -343,6 +349,8 @@ final class TextSettingsComponent: CombinedComponent {
         self.toggleAlignment = toggleAlignment
         self.presentFontPicker = presentFontPicker
         self.toggleKeyboard = toggleKeyboard
+        self.animationIcon = animationIcon
+        self.showsFont = showsFont
     }
     
     static func ==(lhs: TextSettingsComponent, rhs: TextSettingsComponent) -> Bool {
@@ -362,6 +370,12 @@ final class TextSettingsComponent: CombinedComponent {
             return false
         }
         if lhs.isEmojiKeyboard != rhs.isEmojiKeyboard {
+            return false
+        }
+        if lhs.animationIcon !== rhs.animationIcon {
+            return false
+        }
+        if lhs.showsFont != rhs.showsFont {
             return false
         }
         return true
@@ -453,6 +467,7 @@ final class TextSettingsComponent: CombinedComponent {
         let alignmentButton = Child(Button.self)
         let styleButton = Child(Button.self)
         let keyboardButton = Child(Button.self)
+        let animationButton = Child(Button.self)
         let font = Child(TextFontComponent.self)
         
         return { context in
@@ -583,15 +598,37 @@ final class TextSettingsComponent: CombinedComponent {
                 context.add(keyboardButton
                     .position(CGPoint(x: offset + keyboardButton.size.width / 2.0 + (component.isEmojiKeyboard ? 3.0 : 0.0), y: context.availableSize.height / 2.0))
                 )
+            } else if let animationIcon = component.animationIcon {
+                let toggleAnimation = component.toggleAnimation
+                let animationButton = animationButton.update(
+                    component: Button(
+                        content: AnyComponent(
+                            Image(
+                                image: animationIcon
+                            )
+                        ),
+                        action: {
+                            toggleAnimation()
+                        }
+                    ).minSize(CGSize(width: 44.0, height: 44.0)),
+                    availableSize: CGSize(width: 30.0, height: 30.0),
+                    transition: .easeInOut(duration: 0.2)
+                )
+                context.add(animationButton
+                    .position(CGPoint(x: offset + animationButton.size.width / 2.0, y: context.availableSize.height / 2.0))
+                )
             }
                  
             let presentFontPicker = component.presentFontPicker
+            let showsFont = component.showsFont
             let font = font.update(
                 component: TextFontComponent(
                     selectedValue: component.font,
                     tag: component.fontTag,
                     tapped: {
-                        presentFontPicker()
+                        if showsFont {
+                            presentFontPicker()
+                        }
                     }
                 ),
                 availableSize: CGSize(width: fontAvailableWidth, height: 30.0),
@@ -599,6 +636,7 @@ final class TextSettingsComponent: CombinedComponent {
             )
             context.add(font
                 .position(CGPoint(x: context.availableSize.width - font.size.width / 2.0 - 16.0, y: context.availableSize.height / 2.0))
+                .opacity(showsFont ? 1.0 : 0.4)
             )
                          
             return context.availableSize

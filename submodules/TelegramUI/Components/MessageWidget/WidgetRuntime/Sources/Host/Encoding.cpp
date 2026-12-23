@@ -48,22 +48,14 @@ bool namesUTF8(const String& label) {
 }
 
 /// ToBoolean(options[name]) for a dictionary member; an absent or undefined options object reads false.
-bool optionFlag(JSContext* ctx, const std::optional<Value>& options, const char* name) {
-    if (!options || JS_IsUndefined(options->get()) || JS_IsNull(options->get())) {
+bool optionFlag(Cx* ctx, const std::optional<Value>& options, const char* name) {
+    if (!options || ctx->isNullish(*options)) {
         return false;
     }
-    if (!JS_IsObject(options->get())) {
+    if (!ctx->isObject(*options)) {
         throw TypeError{"The options are not an object."};
     }
-    Value value = Value::adopt(ctx, JS_GetPropertyStr(ctx, options->get(), name));
-    if (JS_IsException(value.get())) {
-        throw Thrown{};
-    }
-    const int truthy = JS_ToBool(ctx, value.get());
-    if (truthy < 0) {
-        throw Thrown{};
-    }
-    return truthy;
+    return ctx->toBoolean(ctx->get(*options, name));
 }
 
 /// The UTF-8 bytes of a code point into `out` (room for four); how many.
@@ -113,98 +105,47 @@ size_t utf8Length(uint32_t cp) {
     return cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4;
 }
 
-void defineData(JSContext* ctx, JSValueConst object, const char* name, JSValue value) {
-    if (JS_DefinePropertyValueStr(ctx, object, name, value, JS_PROP_C_W_E) < 0) {
-        throw Thrown{};
-    }
-}
-
 } // namespace
 
-ByteSpan bufferSourceBytes(JSContext* ctx, JSValueConst value, const char* what) {
-    ByteSpan span;
-    if (JS_IsArrayBuffer(value)) {
-        span.data = JS_GetArrayBuffer(ctx, &span.size, value);
-        if (!span.data) {
-            // Detached: WebIDL's copy of its bytes is empty. The engine threw on the way, and a pending exception would
-            // be read later as some other call's (fix-wave review, m1); a stop's is left to stop the widget.
-            if (Runtime::from(ctx).stopReason() != StopReason::None) {
-                throw Thrown{};
-            }
-            JS_FreeValue(ctx, JS_GetException(ctx));
-            span.size = 0;
-        }
-        return span;
-    }
-    size_t offset = 0;
-    size_t length = 0;
-    Value buffer;
-    if (JS_GetTypedArrayType(value) >= 0) {
-        size_t elementSize = 0;
-        buffer = Value::adopt(ctx, JS_GetTypedArrayBuffer(ctx, value, &offset, &length, &elementSize));
-        if (JS_IsException(buffer.get())) {
-            throw Thrown{};
-        }
-    } else if (JS_IsDataView(value)) {
-        // The view's own slots, through the accessors the runtime took at startup: DataView.prototype's are redefinable,
-        // and theirs once answered for the view (a negative offset wrapped the range check below and read the heap
-        // before the buffer; a fresh ArrayBuffer from `buffer` was freed before its bytes were read).
-        const Runtime& runtime = Runtime::from(ctx);
-        auto slot = [&](Runtime::Intrinsic getter) {
-            return Value::adopt(ctx, checked(ctx, JS_Call(ctx, runtime.intrinsic(getter), value, 0, nullptr)));
-        };
-        buffer = slot(Runtime::Intrinsic::DataViewBuffer);
-        Value byteOffset = slot(Runtime::Intrinsic::DataViewByteOffset);
-        Value byteLength = slot(Runtime::Intrinsic::DataViewByteLength);
-        int64_t o = 0, l = 0;
-        if (JS_ToInt64(ctx, &o, byteOffset.get()) < 0 || JS_ToInt64(ctx, &l, byteLength.get()) < 0) {
-            throw Thrown{};
-        }
-        if (o < 0 || l < 0) {
-            throw TypeError{std::string(what) + ": the view's range is invalid."};
-        }
-        offset = size_t(o);
-        length = size_t(l);
-    } else {
+ByteSpan bufferSourceBytes(Cx* ctx, const Local& value, const char* what) {
+    // A DataView's range comes from the accessors the engine took at startup (Cx::bufferSourceBytes): DataView.prototype's
+    // are redefinable, and theirs once answered for the view (a negative offset wrapped the range check and read the
+    // heap before the buffer). A detached buffer has no bytes (WebIDL's copy of them is empty).
+    const BufferSourceBytes source = ctx->bufferSourceBytes(value);
+    if (!source.isBufferSource) {
         throw TypeError{std::string(what) + ": expected an ArrayBuffer or an ArrayBuffer view."};
     }
-    size_t size = 0;
-    const uint8_t* bytes = JS_GetArrayBuffer(ctx, &size, buffer.get());
-    if (!bytes) {
-        throw Thrown{};
+    if (!source.rangeValid) {
+        throw TypeError{std::string(what) + ": the view's range is invalid."};
     }
-    if (offset <= size && length <= size - offset) {
-        span.data = bytes + offset;
-        span.size = length;
-    }
+    ByteSpan span;
+    span.data = source.bytes.data();
+    span.size = source.bytes.size();
     return span;
 }
 
-Ref<TextEncoder> TextEncoder::construct(JSContext* ctx) {
+Ref<TextEncoder> TextEncoder::construct(Cx* ctx) {
     return create<TextEncoder>(ctx, idl::kTextEncoder);
 }
 
-Value TextEncoder::encode(JSContext* ctx, USVString input) {
+Value TextEncoder::encode(Cx* ctx, USVString input) {
     const uint32_t n = input.length();
-    Vector<uint8_t> out{JSAllocator<uint8_t>(JS_GetRuntime(ctx))};
+    Vector<uint8_t> out{Allocator<uint8_t>(ctx)};
     out.reserve(n);
     for (uint32_t i = 0; i < n;) {
         uint32_t units = 1;
         appendUTF8(out, codePointAt(input, i, units));
         i += units;
     }
-    Value array = Value::adopt(ctx, JS_NewUint8ArrayCopy(ctx, out.data(), out.size()));
-    if (JS_IsException(array.get())) {
-        throw Thrown{};
-    }
-    return array;
+    return ctx->newUint8ArrayCopy(std::span<const uint8_t>(out.data(), out.size()));
 }
 
-Value TextEncoder::encodeInto(JSContext* ctx, USVString source, Value destination) {
-    if (JS_GetTypedArrayType(destination.get()) != JS_TYPED_ARRAY_UINT8) {
+Value TextEncoder::encodeInto(Cx* ctx, USVString source, Value destination) {
+    const std::optional<TypedArrayView> view = ctx->typedArray(destination);
+    if (!view || view->kind != TypedArrayKind::Uint8) {
         throw TypeError{"encodeInto: the destination is not a Uint8Array."};
     }
-    const ByteSpan span = bufferSourceBytes(ctx, destination.get(), "encodeInto");
+    const ByteSpan span = bufferSourceBytes(ctx, destination, "encodeInto");
     uint8_t* bytes = const_cast<uint8_t*>(span.data);
     const uint32_t n = source.length();
     uint32_t read = 0;
@@ -219,16 +160,13 @@ Value TextEncoder::encodeInto(JSContext* ctx, USVString source, Value destinatio
         written += writeUTF8(bytes + written, cp);
         read += units;
     }
-    Value result = Value::adopt(ctx, JS_NewObject(ctx));
-    if (JS_IsException(result.get())) {
-        throw Thrown{};
-    }
-    defineData(ctx, result.get(), "read", JS_NewUint32(ctx, read));
-    defineData(ctx, result.get(), "written", JS_NewInt64(ctx, int64_t(written)));
+    const Local result = ctx->newObject();
+    ctx->defineData(result, "read", ctx->number(double(read)), Writable | Enumerable | Configurable);
+    ctx->defineData(result, "written", ctx->number(double(written)), Writable | Enumerable | Configurable);
     return result;
 }
 
-Ref<TextDecoder> TextDecoder::construct(JSContext* ctx, String label, std::optional<Value> options) {
+Ref<TextDecoder> TextDecoder::construct(Cx* ctx, String label, std::optional<Value> options) {
     if (!namesUTF8(label)) {
         throw RangeError{"TextDecoder: only UTF-8 is supported."};
     }
@@ -337,7 +275,7 @@ void encodeUTF8(const String& s, Vector<uint8_t>& out) {
     }
 }
 
-USVString TextDecoder::decode(JSContext* ctx, std::optional<Value> input, std::optional<Value> options) {
+USVString TextDecoder::decode(Cx* ctx, std::optional<Value> input, std::optional<Value> options) {
     // A call that is not a continuation starts a new decoder.
     if (!m_doNotFlush) {
         m_bomSeen = false;
@@ -348,11 +286,11 @@ USVString TextDecoder::decode(JSContext* ctx, std::optional<Value> input, std::o
     // C1), and nothing runs script between taking them and decoding them.
     const bool stream = optionFlag(ctx, options, "stream");
     ByteSpan bytes;
-    if (input && !JS_IsUndefined(input->get())) {
-        bytes = bufferSourceBytes(ctx, input->get(), "decode");
+    if (input && !ctx->isUndefined(*input)) {
+        bytes = bufferSourceBytes(ctx, *input, "decode");
     }
     m_doNotFlush = stream;
-    Text16 out{JSAllocator<char16_t>(JS_GetRuntime(ctx))};
+    Text16 out{Allocator<char16_t>(ctx)};
     out.reserve(bytes.size);
     if (!m_decoder.feed(bytes.data, bytes.size, !m_doNotFlush, m_fatal, out)) {
         m_doNotFlush = false;

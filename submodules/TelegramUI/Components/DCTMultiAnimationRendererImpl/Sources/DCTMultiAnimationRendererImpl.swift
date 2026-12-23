@@ -24,6 +24,26 @@ private var yuvToRgbConversion: vImage_YpCbCrToARGB = {
     return info
 }()
 
+// One animation tick of `advanceTimestamp` seconds for the frame on screen, `remainingDuration` of whose
+// `frameDuration` is left: the frame's remaining duration after the tick and how far to advance the item, if at all.
+// A tick that ends (nearly) a whole number of frame durations after the frame started advances that many frames, which
+// absorbs the rounding of a stored duration (30 fps on a 60 Hz tick); any other tick that ends the frame advances by
+// the time that passed. Comparing the tick with the time left instead of with the frame's duration advanced a frame
+// whose end falls between ticks by more than one frame: 24 fps played 1.67x as fast on a 60 Hz tick, 2.5x on 30 Hz.
+func itemFrameAdvance(frameDuration: Double, remainingDuration: Double, advanceTimestamp: Double) -> (remainingDuration: Double, advance: AnimationCacheItem.Advance?) {
+    let elapsedDuration = frameDuration - remainingDuration + advanceTimestamp
+    let divisionFactor = elapsedDuration / frameDuration
+    let wholeFactor = round(divisionFactor)
+    if wholeFactor >= 1.0 && abs(wholeFactor - divisionFactor) < 0.005 {
+        return (0.0, .frames(Int(wholeFactor)))
+    }
+    let updatedRemainingDuration = remainingDuration - advanceTimestamp
+    if updatedRemainingDuration <= 0.0 {
+        return (updatedRemainingDuration, .duration(frameDuration + max(0.0, -updatedRemainingDuration)))
+    }
+    return (updatedRemainingDuration, nil)
+}
+
 private final class ItemAnimationContext {
     fileprivate final class Frame {
         let frame: AnimationCacheItemFrame
@@ -562,17 +582,9 @@ private final class ItemAnimationContext {
         var frameAdvance: AnimationCacheItem.Advance?
         if self.loadingFrameTaskId == nil {
             if let currentFrame = self.currentFrame, advanceTimestamp > 0.0 {
-                let divisionFactor = advanceTimestamp / currentFrame.remainingDuration
-                let wholeFactor = round(divisionFactor)
-                if abs(wholeFactor - divisionFactor) < 0.005 {
-                    currentFrame.remainingDuration = 0.0
-                    frameAdvance = .frames(Int(wholeFactor))
-                } else {
-                    currentFrame.remainingDuration -= advanceTimestamp
-                    if currentFrame.remainingDuration <= 0.0 {
-                        frameAdvance = .duration(currentFrame.duration + max(0.0, -currentFrame.remainingDuration))
-                    }
-                }
+                let result = itemFrameAdvance(frameDuration: currentFrame.duration, remainingDuration: currentFrame.remainingDuration, advanceTimestamp: advanceTimestamp)
+                currentFrame.remainingDuration = result.remainingDuration
+                frameAdvance = result.advance
             } else if self.currentFrame == nil {
                 frameAdvance = .frames(1)
             }
@@ -931,6 +943,16 @@ public final class DCTMultiAnimationRendererImpl: MultiAnimationRenderer {
             self.frameSkip = 1
         } else {
             self.frameSkip = 2
+        }
+    }
+
+    deinit {
+        // The timer's target holds the renderer weakly, so a timer left running would fire with nothing to do forever
+        // (#241). Invalidated on the main run loop it was added to; a renderer can be released elsewhere.
+        if let displayTimer = self.displayTimer {
+            Queue.mainQueue().async {
+                displayTimer.invalidate()
+            }
         }
     }
 

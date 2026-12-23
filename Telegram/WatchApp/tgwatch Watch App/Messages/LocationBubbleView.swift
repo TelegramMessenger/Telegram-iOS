@@ -143,7 +143,8 @@ struct LocationBubbleView: View {
         } else {
             Image(systemName: "mappin.circle.fill")
                 .font(.system(size: 24))
-                .foregroundStyle(.red)
+                .symbolRenderingMode(.palette)
+                .foregroundStyle(.white, .red)
                 .shadow(radius: 2)
         }
     }

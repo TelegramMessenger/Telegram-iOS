@@ -146,8 +146,8 @@ private func swirlMap(width: Int, height: Int) -> SwirlMap {
 private func generateGradient(size: CGSize, colors inputColors: [UIColor], positions: [CGPoint], adjustSaturation: CGFloat = 1.0) -> (UIImage, String) {
     let colors: [UIColor] = inputColors.count == 1 ? [inputColors[0], inputColors[0], inputColors[0]] : inputColors
 
-    let width = Int(size.width)
-    let height = Int(size.height)
+    let width = size.width.isFinite ? max(1, Int(size.width)) : 1
+    let height = size.height.isFinite ? max(1, Int(size.height)) : 1
 
     let rgbData = malloc(MemoryLayout<Float>.size * colors.count * 3)!
     defer {

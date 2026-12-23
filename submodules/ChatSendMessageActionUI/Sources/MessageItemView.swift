@@ -869,11 +869,24 @@ final class MessageItemView: UIView {
                 backgroundAlpha = 1.0
             }
             
+            // Going back into the input field, the bubble keeps its background for the whole flight, shrinking into the
+            // field's shape, and dissolves only at the end, over the field: faded on the flight's own spring it was gone
+            // in the first frames and the text flew bare.
+            let isReturningToField = backgroundAlpha == 0.0 && !transition.animation.isImmediate && self.backgroundNode.view.alpha != 0.0
             transition.setFrame(view: self.backgroundWallpaperNode.view, frame: CGRect(origin: CGPoint(), size: backgroundSize))
-            transition.setAlpha(view: self.backgroundWallpaperNode.view, alpha: backgroundAlpha)
             self.backgroundWallpaperNode.updateFrame(CGRect(origin: CGPoint(), size: backgroundSize), transition: transition.containedViewLayoutTransition)
             transition.setFrame(view: self.backgroundNode.view, frame: CGRect(origin: CGPoint(), size: backgroundSize))
-            transition.setAlpha(view: self.backgroundNode.view, alpha: backgroundAlpha)
+            if isReturningToField {
+                for view in [self.backgroundWallpaperNode.view, self.backgroundNode.view] {
+                    let fromAlpha = CGFloat(view.layer.presentation()?.opacity ?? view.layer.opacity)
+                    view.layer.removeAnimation(forKey: "opacity")
+                    view.alpha = 0.0
+                    view.layer.animateAlpha(from: fromAlpha, to: 0.0, duration: 0.14, delay: 0.24, timingFunction: CAMediaTimingFunctionName.easeIn.rawValue)
+                }
+            } else {
+                transition.setAlpha(view: self.backgroundWallpaperNode.view, alpha: backgroundAlpha)
+                transition.setAlpha(view: self.backgroundNode.view, alpha: backgroundAlpha)
+            }
             self.backgroundNode.updateLayout(size: backgroundSize, transition: transition.containedViewLayoutTransition)
             
             return backgroundSize

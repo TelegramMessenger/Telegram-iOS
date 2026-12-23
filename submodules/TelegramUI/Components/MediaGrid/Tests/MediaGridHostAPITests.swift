@@ -157,6 +157,58 @@ final class MediaGridHostAPITests: XCTestCase {
         XCTAssertEqual(began, 1)
     }
 
+    /// A tap that lands on a fling stops it and taps nothing (`PhysicsScrollEngine.lastTouchCaughtMovingContent`): the
+    /// grid's tap recognizer sits on the grid, above the engine's content host, so the host's hit test cannot keep the
+    /// touch from it.
+    func testATapThatCaughtAFling_tapsNothing() {
+        let (view, _) = self.makeView(count: 1000)
+        var tapped = false
+        view.onTapItemAt = { _, _ in
+            tapped = true
+        }
+        let engine = view.scrollEngine
+        engine.decelerationMode = .keyframe
+        engine.applyPanUpdate(state: .began, translation: CGPoint(x: 0.0, y: -20.0), velocity: CGPoint(x: 0.0, y: -3000.0), forced: false, isIndirect: false)
+        engine.applyPanUpdate(state: .changed, translation: CGPoint(x: 0.0, y: -60.0), velocity: CGPoint(x: 0.0, y: -3000.0), forced: false, isIndirect: false)
+        engine.applyPanUpdate(state: .ended, translation: CGPoint(x: 0.0, y: -60.0), velocity: CGPoint(x: 0.0, y: -3000.0), forced: false, isIndirect: false)
+        XCTAssertTrue(engine.isDecelerating, "precondition: the grid flies")
+        engine.noteTouchDown(at: CACurrentMediaTime())
+        XCTAssertTrue(engine.lastTouchCaughtMovingContent, "precondition: the touch caught the flight")
+        guard let index = view.visibleIndexRange?.lowerBound, let frame = view.frameForItem(at: index + 4) else {
+            XCTFail("no visible item")
+            return
+        }
+        view._testTap(at: CGPoint(x: frame.midX, y: frame.midY))
+        XCTAssertFalse(tapped)
+        engine.tearDown()
+    }
+
+    /// The lock (the profile's page below the pin) turns the grid's pan off, so no later touch is a catch: a tap then taps
+    /// the item. The catch before the lock used to answer for every tap until the grid's pan saw a new touch.
+    func testATapAfterTheLock_tapsTheItem() {
+        let (view, _) = self.makeView(count: 1000)
+        var tapped = false
+        view.onTapItemAt = { _, _ in
+            tapped = true
+        }
+        let engine = view.scrollEngine
+        engine.decelerationMode = .keyframe
+        engine.applyPanUpdate(state: .began, translation: CGPoint(x: 0.0, y: -20.0), velocity: CGPoint(x: 0.0, y: -3000.0), forced: false, isIndirect: false)
+        engine.applyPanUpdate(state: .changed, translation: CGPoint(x: 0.0, y: -60.0), velocity: CGPoint(x: 0.0, y: -3000.0), forced: false, isIndirect: false)
+        engine.applyPanUpdate(state: .ended, translation: CGPoint(x: 0.0, y: -60.0), velocity: CGPoint(x: 0.0, y: -3000.0), forced: false, isIndirect: false)
+        engine.noteTouchDown(at: CACurrentMediaTime())
+        XCTAssertTrue(engine.lastTouchCaughtMovingContent, "precondition: the touch caught the flight")
+        view.isScrollingLockedAtTop = true
+        XCTAssertFalse(engine.isScrollEnabled, "precondition: the lock turned the grid's scrolling off")
+        guard let index = view.visibleIndexRange?.lowerBound, let frame = view.frameForItem(at: index + 4) else {
+            XCTFail("no visible item")
+            return
+        }
+        view._testTap(at: CGPoint(x: frame.midX, y: frame.midY))
+        XCTAssertTrue(tapped)
+        engine.tearDown()
+    }
+
     func testTapReportsTheLocation() {
         let (view, _) = self.makeView(count: 1000)
         var tapped: (Int, CGPoint)?

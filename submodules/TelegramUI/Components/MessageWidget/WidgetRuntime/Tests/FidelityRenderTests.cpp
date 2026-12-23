@@ -6,6 +6,7 @@
 #include <variant>
 
 #include "Sources/Render/LayerTree.h"
+#include "Tests/JSHarness.h"
 #include "Tests/HostHarness.h"
 #include "Tests/RenderHarness.h"
 
@@ -641,7 +642,7 @@ WR_TEST(testAuthorDirSelectorsSeeTheAttributeAsWritten) {
 /// autoDirection down from an auto element at each flush) compare each element's dir and name without copying them, so
 /// their uncharged work does not grow with a value's length: 64 nested elements with a 1 MiB dir each under an auto root,
 /// and 50 text changes with a layout query each, copied about 3 GB before.
-WR_TEST(testDirAutoWalksDoNotCopyLongValues) {
+WR_TEST_IN(timing, testDirAutoWalksDoNotCopyLongValues) {
     // Past the strict caps (widget-sandbox v0.3.0), which stop the widget: the old caps, which compat keeps.
     wr_test::ScopedLimits compat(wr::Limits::compat());
     RenderEnv env(page("", "<div id=root dir=auto></div>"));
@@ -650,9 +651,9 @@ WR_TEST(testDirAutoWalksDoNotCopyLongValues) {
                    "window.leaf = n.appendChild(document.createTextNode('a')); 1",
               "1");
     env.flush();
-    const auto start = std::chrono::steady_clock::now();
+    const double start = wr_test::threadCpuMs(); // the thread's CPU: machine load moves it less than wall time
     checkEval(env, "for (let i = 0; i < 50; i++) { leaf.data = 'b' + i; $('root').getBoundingClientRect(); } 1", "1");
-    const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    const double seconds = (wr_test::threadCpuMs() - start) / 1000.0;
     std::printf("    50 changes under 64 long dir values: %.3f s\n", seconds);
     CHECK(seconds < 1.0);
 }

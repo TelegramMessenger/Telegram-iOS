@@ -1,4 +1,5 @@
 #include "CharacterInstance.hpp"
+#include <atomic>
 #include "cgltf.h"
 #include <fstream>
 #include <set>
@@ -81,8 +82,10 @@ AssetResource AssetLibrary::load(const std::string& path,AssetKind kind,bool sub
             if((material.image>=0 && !material.matcap) || material.emissiveImage>=0)require(!data->metadata.uv.empty(),"Textured materials must declare a compatible UV layout");
     }
     if(kind==AssetKind::Scene)require(data->primitives.empty() && data->profile.enabled,"Scene component requires a render profile and no meshes");
-    // A process-local identity for identical content, disambiguated by full bytes.
-    AssetResource result{data,"asset-"+std::to_string(++serial),path,bytes.size()};
+    // A process-wide identity for identical content, disambiguated by full bytes: GPU caches are keyed by it, and a
+    // look is prepared in a library of its own, so a per-library count would give two assets one key.
+    static std::atomic<uint64_t> processSerial{0};
+    AssetResource result{data,"asset-"+std::to_string(++processSerial),path,bytes.size()};
     entries.push_back({std::move(bytes),result.key,subdivide,data});recent.push_back(result);
     size_t cached=0;for(const auto& r:recent)cached+=r.fileBytes;
     while(recent.size()>8 || (cached>64*1024*1024 && recent.size()>1)){cached-=recent.front().fileBytes;recent.pop_front();}
@@ -106,9 +109,22 @@ void RigInstance::selectClip(std::shared_ptr<const AnimationClip> value,float se
     auto next=bindTracks(*resource.data,value?*value->data:*resource.data,!value);
     transitionFrom=local;tracks=std::move(next);clip=std::move(value);time=fadeElapsed=0;fadeDuration=std::max(seconds,0.f);sample();
 }
+void RigInstance::playOnce(std::shared_ptr<const AnimationClip> value,float seconds,std::shared_ptr<const AnimationClip> then,float returnSeconds) {
+    selectClip(std::move(value),seconds);once=true;finished=false;returnClip=std::move(then);returnFade=returnSeconds;
+}
 void RigInstance::advance(float seconds) {
-    if(duration()>0)time=std::fmod(time+seconds,duration());
     fadeElapsed=std::min(fadeElapsed+seconds,fadeDuration);
+    if(once) {
+        time+=seconds;
+        if(time<duration())return;
+        once=false;
+        // Returning fades from the clip's last pose; without a clip to return to, that pose holds.
+        if(returnClip){auto next=std::move(returnClip);returnClip.reset();time=duration();sample();selectClip(std::move(next),returnFade);}
+        else{time=duration();finished=true;}
+        return;
+    }
+    if(finished)return;
+    if(duration()>0)time=std::fmod(time+seconds,duration());
 }
 void RigInstance::sample() {
     resetLocal(*resource.data,local);
@@ -145,7 +161,7 @@ void RigInstance::resolve(const Mat4& root,const Pose* character) {
 
 std::vector<std::string> CharacterInstance::setModel(std::shared_ptr<const ModelAsset> value) {
     require(bool(value),"Select a model first");std::vector<std::string> removed;auto oldClip=body.clip;float oldTime=body.time;
-    model=std::move(value);body.initialize(*model);camera=model->data->camera;bounds=model->data->animationBounds;
+    model=std::move(value);body.initialize(*model);camera=model->data->camera;bounds=model->data->animationBounds;expressions.clear();
     if(oldClip) {
         try{body.selectClip(oldClip,0);body.time=std::min(oldTime,body.duration());}
         catch(const std::exception&){removed.push_back("Animation removed: incompatible rig or morph targets.");}
@@ -205,23 +221,160 @@ void CharacterInstance::applyItemMaterials(const std::string& socket,std::shared
     throw std::runtime_error("This socket has no item");
 }
 void CharacterInstance::play(std::shared_ptr<const AnimationClip> clip,bool playing,float fade) {
-    require(bool(model),"Select a model first");body.selectClip(std::move(clip),playing?fade:0);evaluate();
+    require(bool(model),"Select a model first");body.once=body.finished=false;body.returnClip.reset();body.selectClip(std::move(clip),playing?fade:0);evaluate();
 }
 void CharacterInstance::playItem(const std::string& socket,std::shared_ptr<const AnimationClip> clip,bool playing,float fade) {
-    for(auto& i:items)if(i.socket==socket){i.rig.selectClip(std::move(clip),playing?fade:0);evaluate();return;}
+    for(auto& i:items)if(i.socket==socket){i.rig.once=i.rig.finished=false;i.rig.returnClip.reset();i.rig.selectClip(std::move(clip),playing?fade:0);evaluate();return;}
     throw std::runtime_error("This socket has no item");
+}
+void CharacterInstance::playOnce(std::shared_ptr<const AnimationClip> clip,float fade,float returnFade) {
+    require(bool(model) && bool(clip),"Select a model and a clip first");
+    // A one-shot interrupting another returns to the loop that was playing before both.
+    auto loop=body.once?body.returnClip:body.clip;
+    body.playOnce(std::move(clip),fade,std::move(loop),returnFade);evaluate();
+}
+void CharacterInstance::playItemOnce(const std::string& socket,std::shared_ptr<const AnimationClip> clip) {
+    for(auto& i:items)if(i.socket==socket){i.rig.playOnce(std::move(clip),0,nullptr,0);evaluate();return;}
+    throw std::runtime_error("This socket has no item");
+}
+int CharacterInstance::nodeIndex(const std::string& id)const {
+    if(!model)return -1;const auto& nodes=model->data->restNodes();
+    for(size_t i=0;i<nodes.size();i++)if(nodes[i].id==id)return int(i);
+    return -1;
+}
+namespace {
+Expression& expression(std::vector<Expression>& all,const GiftModel& model,int node,const std::string& morph) {
+    require(node>=0,"Expression node is missing");const auto& ids=model.restNodes()[node].morphIds;
+    auto it=std::find(ids.begin(),ids.end(),morph);require(it!=ids.end(),"Expression morph is missing: "+morph);
+    int index=int(it-ids.begin());
+    for(auto& e:all)if(e.node==node && e.morph==index)return e;
+    all.push_back({});all.back().node=node;all.back().morph=index;return all.back();
+}
+}
+float Expression::value()const {
+    float pulse=pulseElapsed>=0 && pulseDuration>0?pulsePeak*std::sin(float(M_PI)*std::min(pulseElapsed/pulseDuration,1.f)):0;
+    return std::max(current,pulse);
+}
+void CharacterInstance::setExpression(const std::string& node,const std::string& morph,float weight,float speed) {
+    require(bool(model),"Select a model first");auto& e=expression(expressions,*model->data,nodeIndex(node),morph);
+    e.target=std::clamp(weight,0.f,1.f);e.speed=std::max(speed,.1f);
+}
+void CharacterInstance::pulseExpression(const std::string& node,const std::string& morph,float peak,float seconds) {
+    require(bool(model),"Select a model first");auto& e=expression(expressions,*model->data,nodeIndex(node),morph);
+    e.pulseElapsed=0;e.pulseDuration=std::max(seconds,.01f);e.pulsePeak=std::clamp(peak,0.f,1.f);
+}
+void CharacterInstance::clearExpressions() {for(auto& e:expressions)e.target=0;}
+void CharacterInstance::adoptLiveState(const CharacterInstance& from) {
+    require(bool(model),"Select a model first");
+    liveliness=from.liveliness;expressions.clear();
+    if(!from.model)return;
+    for(const auto& e:from.expressions) {
+        const auto& source=from.model->data->restNodes()[e.node];
+        int node=nodeIndex(source.id);if(node<0)continue;
+        const auto& ids=model->data->restNodes()[node].morphIds;
+        auto it=std::find(ids.begin(),ids.end(),source.morphIds[e.morph]);if(it==ids.end())continue;
+        Expression copy=e;copy.node=node;copy.morph=int(it-ids.begin());expressions.push_back(copy);
+    }
+}
+void CharacterInstance::applyExpressions() {
+    std::map<int,float> strongest;
+    for(const auto& e:expressions)strongest[e.node]=std::max(strongest[e.node],e.value());
+    for(const auto& [node,amount]:strongest)if(amount>0)for(float& w:body.local[node].weights)w*=1-amount;
+    for(const auto& e:expressions){float& w=body.local[e.node].weights[e.morph];w=std::max(w,e.value());}
+}
+void CharacterInstance::rotateInCharacterSpace(int node,Vec3 axis,float angle) {
+    if(node<0 || std::abs(angle)<1e-6f)return;
+    // A rotation about a character axis, expressed in the node's parent space: local' = q_parent * local.
+    int parent=model->data->restNodes()[node].parent;Vec3 a=axis;
+    if(parent>=0) {
+        const auto& m=body.pose.world[parent].m;
+        Vec3 x=normalize(Vec3{m[0],m[1],m[2]}),y=normalize(Vec3{m[4],m[5],m[6]}),z=normalize(Vec3{m[8],m[9],m[10]});
+        a={dot(x,axis),dot(y,axis),dot(z,axis)};
+    }
+    auto& r=body.local[node].rotation;r=normalize(axisAngle(a,angle)*r);
+}
+bool CharacterInstance::applyLiveliness() {
+    const auto& l=liveliness;
+    if(l.look<1e-3f && l.idle<1e-3f)return false;
+    const float tau=2*float(M_PI);
+    // Breathing and a slow sway from the waist, a lighter bob of the head.
+    if(l.idle>1e-3f) {
+        int chest=nodeIndex("bone/body2");
+        if(chest>=0){float breath=1+.012f*l.idle*std::sin(tau*.24f*l.phase);auto& s=body.local[chest].scale;s=s*breath;}
+        rotateInCharacterSpace(chest,{0,0,1},.035f*l.idle*std::sin(tau*.17f*l.phase));
+        body.resolve();
+        rotateInCharacterSpace(nodeIndex("bone/head"),{1,0,0},.03f*l.idle*std::sin(tau*.31f*l.phase+1));
+        body.resolve();
+    }
+    // The neck takes a third of a turn, the head the rest; each is re-resolved so the head sees the neck. The tilt
+    // goes first so the turn carries it: tilting a turned head about the character's sideways axis would lean it.
+    if(l.look>1e-3f) {
+        for(auto [id,share]:{std::pair<const char*,float>{"bone/neck",.35f},{"bone/head",.65f}}) {
+            int node=nodeIndex(id);
+            rotateInCharacterSpace(node,{1,0,0},-l.pitch*share*l.look);body.resolve();
+            rotateInCharacterSpace(node,{0,1,0},l.yaw*share*l.look);body.resolve();
+        }
+    }
+    return true;
+}
+// The wings hang off the shoulders, children of the neck, while the body under them is mostly the head's: a clip
+// that rolls the neck against the head (the idle one does, by 3°) would tilt them off the body, one up and one
+// down, and a look would turn the body through rigid wings. They are carried with the body instead, about the
+// neck, by the turn from the neck's skinning to the body's: the head's, `headShare` of the way from the chest's.
+// A shoulder's own clip motion is kept on top.
+void CharacterInstance::carryWingsWithBody() {
+    const auto& skins=model->data->skinData();
+    const int neck=nodeIndex("bone/neck"),head=nodeIndex("bone/head"),chest=nodeIndex("bone/body2");
+    if(skins.empty() || neck<0 || head<0 || chest<0)return;
+    const auto& skin=skins[0];
+    auto skinning=[&](int node,Mat4& out) {
+        for(size_t j=0;j<skin.joints.size();j++)if(skin.joints[j]==node){out=body.pose.world[node]*skin.inverseBind[j];return true;}
+        return false;
+    };
+    Mat4 neckSkin,headSkin,chestSkin;
+    if(!skinning(neck,neckSkin) || !skinning(head,headSkin) || !skinning(chest,chestSkin))return;
+    const float headShare=.8f;
+    const Vec4 turn=normalize(slerp(rotationOf(chestSkin),rotationOf(headSkin),headShare)*conjugate(rotationOf(neckSkin)));
+    const float angle=2*std::acos(std::clamp(turn.w,-1.f,1.f));
+    if(std::abs(angle)<1e-4f)return;
+    const Vec3 axis=normalize(Vec3{turn.x,turn.y,turn.z});
+    const Mat4 rotation=trs({},turn,{1,1,1});
+    const auto& n=body.pose.world[neck].m;const Vec3 pivot{n[12],n[13],n[14]};
+    for(const char* id:{"bone/klu.L","bone/klu.R"}) {
+        const int node=nodeIndex(id);if(node<0)continue;
+        const int parent=model->data->restNodes()[node].parent;if(parent<0)continue;
+        const auto& w=body.pose.world[node].m;const Vec3 at{w[12],w[13],w[14]};
+        const Vec3 moved=pivot+point(rotation,at-pivot)-at;
+        // The move in the parent's space (its axes are orthogonal, perhaps scaled).
+        const auto& m=body.pose.world[parent].m;
+        const Vec3 x{m[0],m[1],m[2]},y{m[4],m[5],m[6]},z{m[8],m[9],m[10]};
+        auto& t=body.local[node].translation;
+        t=t+Vec3{dot(x,moved)/dot(x,x),dot(y,moved)/dot(y,y),dot(z,moved)/dot(z,z)};
+        rotateInCharacterSpace(node,axis,angle);
+    }
+    body.resolve();
 }
 void CharacterInstance::setEnvironment(std::shared_ptr<const SceneAsset> value) {
     require(bool(model),"Select a model first");environment=std::move(value);
     profile=environment?environment->data->profile:model->data->profile;camera=environment?environment->data->camera:model->data->camera;
 }
-void CharacterInstance::advance(float dt) {if(!model)return;body.advance(dt);for(auto& i:items)i.rig.advance(dt);}
+void CharacterInstance::advance(float dt) {
+    if(!model)return;body.advance(dt);for(auto& i:items)i.rig.advance(dt);
+    auto ease=[&](float& value,float target,float speed){value+=(target-value)*(1-std::exp(-speed*dt));};
+    for(auto& e:expressions) {
+        ease(e.current,e.target,e.speed);
+        if(e.pulseElapsed>=0){e.pulseElapsed+=dt;if(e.pulseElapsed>=e.pulseDuration)e.pulseElapsed=-1;}
+    }
+    expressions.erase(std::remove_if(expressions.begin(),expressions.end(),[](const Expression& e){return e.target==0 && e.current<1e-3f && e.pulseElapsed<0;}),expressions.end());
+    auto& l=liveliness;ease(l.yaw,l.targetYaw,6);ease(l.pitch,l.targetPitch,6);ease(l.look,l.targetLook,4);ease(l.idle,l.targetIdle,2);
+    l.phase=std::fmod(l.phase+dt,1000.f);
+}
 void CharacterInstance::seek(float seconds) {
     if(!model)return;body.time=std::clamp(seconds,0.f,body.duration());body.fadeDuration=0;
     for(auto& i:items){i.rig.time=i.rig.duration()>0?std::fmod(seconds,i.rig.duration()):0;i.rig.fadeDuration=0;}evaluate();
 }
 void CharacterInstance::evaluate() {
-    if(!model)return;body.sample();body.resolve();
+    if(!model)return;body.sample();applyExpressions();body.resolve();applyLiveliness();carryWingsWithBody();
     for(auto& i:items){i.rig.sample();i.rig.resolve(body.pose.world[i.socketNode]*i.socketOffset,&body.pose);}
 }
 size_t CharacterInstance::fileBytes()const {

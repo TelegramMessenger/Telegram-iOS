@@ -62,8 +62,8 @@ private func countingStoredMessageConfirmationFailures<T>(_ request: Signal<T, M
 /// Read inside `transaction`, as a history fill reads its own answer: each chat is merged with its stored copy
 /// (`mergeGroupOrChannel`), so a min copy (the source of a forward, say) updates only what it carries. Parsed on its
 /// own, a min channel has no admin rights, banned rights or restriction info, and writing it would clear the stored
-/// channel's.
-private func parseStoredMessageConfirmation(transaction: Transaction, _ result: Api.messages.Messages, requested: [MessageId], accountPeerId: PeerId, knownForumPeerIds: Set<PeerId>) -> StoredMessageConfirmation {
+/// channel's. A live location's refetch (`_internal_refreshLiveLocationMessages`) reads its answer here too.
+func parseStoredMessageConfirmation(transaction: Transaction, _ result: Api.messages.Messages, requested: [MessageId], accountPeerId: PeerId, knownForumPeerIds: Set<PeerId>) -> StoredMessageConfirmation {
     let apiMessages: [Api.Message]
     let apiChats: [Api.Chat]
     let apiUsers: [Api.User]
@@ -77,7 +77,7 @@ private func parseStoredMessageConfirmation(transaction: Transaction, _ result: 
         apiChats = messagesSliceData.chats
         apiUsers = messagesSliceData.users
     case let .channelMessages(channelMessagesData):
-        // Only `channels.getMessages` answers so, and it is not sent here; read as any other answer.
+        // Only `channels.getMessages` answers so: a live location's refetch in a channel. Read as any other answer.
         apiMessages = channelMessagesData.messages
         apiChats = channelMessagesData.chats
         apiUsers = channelMessagesData.users
@@ -198,6 +198,64 @@ func confirmStoredMessages(accountPeerId: PeerId, postbox: Postbox, source: Fetc
     }
 }
 
+/// `confirmStoredMessages` as the core path's history machine sends it (M5 Task 7): the same requests and the same
+/// reading, each request sent once; the first error ends it and is passed on, for the machine to classify (a transient
+/// one backs the fill off, a definite one ends it without closing anything, H-c).
+func confirmStoredMessagesOnce(accountPeerId: PeerId, postbox: Postbox, source: FetchMessageHistoryHoleSource, ids: [MessageId], knownPeers: AccumulatedPeers = AccumulatedPeers()) -> Signal<StoredMessageConfirmation, MTRpcError> {
+    var regularIds: [MessageId] = []
+    for id in Set(ids).sorted() {
+        if id.namespace != Namespaces.Message.Cloud {
+            Logger.shared.log("State", "confirmStoredMessages: skipping \(id), not a Cloud message")
+        } else if id.peerId.namespace == Namespaces.Peer.CloudUser || id.peerId.namespace == Namespaces.Peer.CloudGroup {
+            regularIds.append(id)
+        } else {
+            Logger.shared.log("State", "confirmStoredMessages: skipping \(id), not in a private chat or basic group")
+        }
+    }
+
+    let emptyConfirmation = StoredMessageConfirmation(existing: [], peers: AccumulatedPeers(), missing: Set())
+    if regularIds.isEmpty {
+        return .single(emptyConfirmation)
+    }
+
+    let batches = storedMessageConfirmationBatches(regularIds)
+    let peerIds = Set(regularIds.map { $0.peerId })
+
+    return postbox.transaction { transaction -> Set<PeerId> in
+        var forumPeerIds = Set<PeerId>()
+        for peerId in peerIds {
+            if let peer = knownPeers.get(peerId) ?? transaction.getPeer(peerId), peer.isForumOrMonoForum {
+                forumPeerIds.insert(peerId)
+            }
+        }
+        return forumPeerIds
+    }
+    |> castError(MTRpcError.self)
+    |> mapToSignal { forumPeerIds -> Signal<StoredMessageConfirmation, MTRpcError> in
+        // One request at a time: each starts when the one before it has answered.
+        var signal: Signal<StoredMessageConfirmation, MTRpcError> = .single(emptyConfirmation)
+        for batch in batches {
+            let answer = source.request(Api.functions.messages.getMessages(id: batch.map { Api.InputMessage.inputMessageID(.init(id: $0.id)) }))
+            signal = signal
+            |> mapToSignal { confirmation -> Signal<StoredMessageConfirmation, MTRpcError> in
+                return answer
+                |> mapToSignal { result -> Signal<StoredMessageConfirmation, MTRpcError> in
+                    return postbox.transaction { transaction -> StoredMessageConfirmation in
+                        let parsed = parseStoredMessageConfirmation(transaction: transaction, result, requested: batch, accountPeerId: accountPeerId, knownForumPeerIds: forumPeerIds)
+                        var updated = confirmation
+                        updated.existing.append(contentsOf: parsed.existing)
+                        updated.peers = updated.peers.union(with: parsed.peers)
+                        updated.missing.formUnion(parsed.missing)
+                        return updated
+                    }
+                    |> castError(MTRpcError.self)
+                }
+            }
+        }
+        return signal
+    }
+}
+
 /// Deletes `ids`, stored Cloud messages, inside a write transaction exactly as a received deletion deletes them: a
 /// private-chat or basic-group message as `updateDeleteMessages` (`.DeleteMessagesWithGlobalIds`, whose case calls
 /// `applyDeleteMessagesWithGlobalIds` in StateReplay+Messages.swift, cached media included), a channel message as
@@ -206,7 +264,7 @@ func confirmStoredMessages(accountPeerId: PeerId, postbox: Postbox, source: Fetc
 /// `messagesRemovedContext` (inside this transaction) and `deletedMessages` (once it has committed) of the account's
 /// state manager, found by `mediaBox` (`StoredMessageConfirmationDeletionReporters`). With no manager registered for
 /// `mediaBox`, only the storage changes. The account reset deletes its ghost tail with it, and
-/// `applyStoredMessageConfirmation` what a history fill's confirmation found missing.
+/// `applyStoredMessageConfirmation` what a history fill's confirmation or a live location's refetch found missing.
 ///
 /// Returns the ids it deleted: the private-chat and basic-group ones, then the channel ones, each in the order given.
 @discardableResult
@@ -280,9 +338,27 @@ func applyStoredMessageConfirmation(transaction: Transaction, accountPeerId: Pee
     return deletedIds
 }
 
+/// Each chat's top on a fetched chat-list page: the higher of its dialog's `top_message` (`topMessageIds`) and the highest
+/// Cloud id the page carries for it (`storeMessages`, `topicTopMessages`), before the filter of recent deletions. The
+/// pinned chats' answer, merged over the root page's, can carry an older `top_message` than the message the root page
+/// carries. A dialog with neither has no entry. The ghost tail and the account reset's anchors read a chat's top from it.
+func fetchedChatTopMessageIds(_ fetchedChats: FetchedChatList) -> [PeerId: MessageId.Id] {
+    var topIds: [PeerId: MessageId.Id] = [:]
+    for (peerId, messageId) in fetchedChats.topMessageIds where messageId.namespace == Namespaces.Message.Cloud {
+        topIds[peerId] = max(topIds[peerId] ?? messageId.id, messageId.id)
+    }
+    for message in fetchedChats.storeMessages + fetchedChats.topicTopMessages {
+        if case let .Id(id) = message.id, id.namespace == Namespaces.Message.Cloud {
+            topIds[id.peerId] = max(topIds[id.peerId] ?? id.id, id.id)
+        }
+    }
+    return topIds
+}
+
 /// The ghost tail of the account reset's chat-list page (spec section 3 point 3, as amended 2026-10-24): for each
 /// chat the page carries, the stored Cloud messages whose ids are above the chat's top message. The reset deletes
-/// them all (`deleteStoredMessagesAsReceivedDeletion`); the chat-list hole fill does not read them.
+/// them (`deleteStoredMessagesAsReceivedDeletion`), but a channel's, and, on the core path, a private chat's or basic
+/// group's when the account's stored pts is past the reset's; the chat-list hole fill does not read them.
 ///
 /// A chat's top is the higher of its dialog's `top_message` (`topMessageIds`) and the highest Cloud id the
 /// page stores for it (`storeMessages`). A dialog of the page with neither (`top_message == 0`: its history was
@@ -294,15 +370,7 @@ func applyStoredMessageConfirmation(transaction: Transaction, accountPeerId: Pee
 /// timestamp: an imported message has a new id and an old date. Read inside the reset's transaction, after it
 /// stored the page. Usually there are none.
 func storedCloudMessagesAboveTopMessages(transaction: Transaction, fetchedChats: FetchedChatList) -> [MessageId] {
-    var topIds: [PeerId: MessageId.Id] = [:]
-    for (peerId, messageId) in fetchedChats.topMessageIds where messageId.namespace == Namespaces.Message.Cloud {
-        topIds[peerId] = max(topIds[peerId] ?? messageId.id, messageId.id)
-    }
-    for message in fetchedChats.storeMessages {
-        if case let .Id(id) = message.id, id.namespace == Namespaces.Message.Cloud {
-            topIds[id.peerId] = max(topIds[id.peerId] ?? id.id, id.id)
-        }
-    }
+    var topIds = fetchedChatTopMessageIds(fetchedChats)
     // A fetched dialog with no top: everything stored is above it. The archived dialogs of a `.general` page are
     // only in `peerGroupIds`.
     for peerId in fetchedChats.chatPeerIds + Array(fetchedChats.peerGroupIds.keys) where topIds[peerId] == nil {

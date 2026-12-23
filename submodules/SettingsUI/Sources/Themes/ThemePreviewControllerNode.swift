@@ -46,8 +46,13 @@ final class ThemePreviewControllerNode: ASDisplayNode, ASScrollViewDelegate {
     private let referenceTimestamp: Int32
     
     private let scrollNode: ASScrollNode
-    private let pageControlBackgroundNode: ASDisplayNode
+    private let pageControlBackgroundNode: WallpaperOptionBackgroundNode
     private let pageControlNode: PageControlNode
+
+    private let titleBackgroundNode: WallpaperOptionBackgroundNode
+    private let titleNode: ImmediateTextNode
+    private let subtitleNode: ImmediateTextNode
+    private var navigationContentHeight: CGFloat = 44.0
     
     private let chatListBackgroundNode: ASDisplayNode
     private var chatNodes: [ListViewItemNode]?
@@ -69,7 +74,6 @@ final class ThemePreviewControllerNode: ASDisplayNode, ASScrollViewDelegate {
     private var validLayout: (ContainerViewLayout, CGFloat)?
     
     private var wallpaperDisposable: Disposable?
-    private var colorDisposable: Disposable?
     private var statusDisposable: Disposable?
     private var fetchDisposable = MetaDisposable()
     
@@ -100,9 +104,21 @@ final class ThemePreviewControllerNode: ASDisplayNode, ASScrollViewDelegate {
         
         self.scrollNode = ASScrollNode()
         
-        self.pageControlBackgroundNode = ASDisplayNode()
-        self.pageControlBackgroundNode.backgroundColor = UIColor(rgb: 0x000000, alpha: 0.3)
-        self.pageControlBackgroundNode.cornerRadius = 10.5
+        self.pageControlBackgroundNode = WallpaperOptionBackgroundNode(isDark: true)
+
+        self.titleBackgroundNode = WallpaperOptionBackgroundNode(isDark: true)
+        self.titleBackgroundNode.isAccessibilityElement = true
+        self.titleBackgroundNode.accessibilityTraits = .header
+        self.titleNode = ImmediateTextNode()
+        self.titleNode.displaysAsynchronously = false
+        self.titleNode.maximumNumberOfLines = 1
+        self.titleNode.truncationType = .end
+        self.titleNode.isUserInteractionEnabled = false
+        self.subtitleNode = ImmediateTextNode()
+        self.subtitleNode.displaysAsynchronously = false
+        self.subtitleNode.maximumNumberOfLines = 1
+        self.subtitleNode.truncationType = .end
+        self.subtitleNode.isUserInteractionEnabled = false
         
         self.pageControlNode = PageControlNode(dotSpacing: 7.0, dotColor: .white, inactiveDotColor: UIColor.white.withAlphaComponent(0.4))
     
@@ -132,6 +148,7 @@ final class ThemePreviewControllerNode: ASDisplayNode, ASScrollViewDelegate {
         self.wallpaperNode = createWallpaperBackgroundNode(context: context, forChatDisplay: false)
         
         self.toolbarNode = WallpaperGalleryToolbarNode(theme: self.previewTheme, strings: self.presentationData.strings, doneButtonType: .set)
+        self.toolbarNode.dark = true
         
         if case .file = previewTheme.chat.defaultWallpaper, !forceReady {
             self.toolbarNode.setDoneEnabled(false)
@@ -167,7 +184,7 @@ final class ThemePreviewControllerNode: ASDisplayNode, ASScrollViewDelegate {
         if !isPreview {
             self.chatListBackgroundNode.addSubnode(self.maskNode)
             self.addSubnode(self.pageControlBackgroundNode)
-            self.addSubnode(self.pageControlNode)
+            self.pageControlBackgroundNode.contentView.addSubnode(self.pageControlNode)
             self.addSubnode(self.toolbarNode)
         }
         
@@ -179,6 +196,10 @@ final class ThemePreviewControllerNode: ASDisplayNode, ASScrollViewDelegate {
         self.chatContainerNode.addSubnode(self.messagesContainerNode)
         
         self.addSubnode(self.separatorNode)
+        
+        self.addSubnode(self.titleBackgroundNode)
+        self.titleBackgroundNode.contentView.addSubnode(self.titleNode)
+        self.titleBackgroundNode.contentView.addSubnode(self.subtitleNode)
         
         self.toolbarNode.cancel = {
             dismiss()
@@ -224,20 +245,6 @@ final class ThemePreviewControllerNode: ASDisplayNode, ASScrollViewDelegate {
             }
             self?.ready.set(.single(true))
         }
-        
-        self.colorDisposable = (self.wallpaperPromise.get()
-        |> mapToSignal { wallpaper -> Signal<UIColor, NoError> in
-            if case let .file(file) = wallpaper, file.id == 0 {
-                return .complete()
-            } else {
-                return chatServiceBackgroundColor(wallpaper: wallpaper, mediaBox: context.account.postbox.mediaBox)
-            }
-        }
-        |> deliverOnMainQueue).start(next: { [weak self] color in
-            if let strongSelf = self {
-                strongSelf.pageControlBackgroundNode.backgroundColor = color
-            }
-        })
         
         self.wallpaperDisposable = (self.wallpaperPromise.get()
         |> deliverOnMainQueue).start(next: { [weak self] wallpaper in
@@ -298,14 +305,12 @@ final class ThemePreviewControllerNode: ASDisplayNode, ASScrollViewDelegate {
                 }
 
                 strongSelf.remoteChatBackgroundNode.asyncLayout()(TransformImageArguments(corners: ImageCorners(), imageSize: displaySize, boundingSize: displaySize, intrinsicInsets: UIEdgeInsets(), custom: patternArguments))()
-                strongSelf.toolbarNode.dark = false
                 let _ = useDarkButton
             }
         })
     }
     
     deinit {
-        self.colorDisposable?.dispose()
         self.wallpaperDisposable?.dispose()
         self.statusDisposable?.dispose()
         self.fetchDisposable.dispose()
@@ -321,6 +326,56 @@ final class ThemePreviewControllerNode: ASDisplayNode, ASScrollViewDelegate {
         self.scrollNode.view.delegate = self.wrappedScrollViewDelegate
         self.scrollNode.view.scrollsToTop = false
         self.pageControlNode.setPage(0.0)
+        
+        self.pageControlBackgroundNode.view.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(self.pageControlTapped)))
+    }
+    
+    /// A tap on the page dots goes to the other page (chat / chat list).
+    @objc private func pageControlTapped() {
+        let width = self.scrollNode.bounds.width
+        guard width > 0.0, self.scrollNode.view.contentSize.width > width else {
+            return
+        }
+        let page = Int(round(self.scrollNode.view.contentOffset.x / width))
+        self.scrollNode.view.setContentOffset(CGPoint(x: page == 0 ? width : 0.0, y: 0.0), animated: true)
+    }
+    
+    func updateTitle(title: String, counter: String?) {
+        let color = WallpaperControlsGlass.foregroundColor(isDark: true)
+        self.titleNode.attributedText = NSAttributedString(string: title, font: Font.semibold(17.0), textColor: color)
+        let counter = (counter ?? "").trimmingCharacters(in: .whitespaces)
+        self.subtitleNode.attributedText = NSAttributedString(string: counter, font: Font.with(size: 12.0, traits: .monospacedNumbers), textColor: color.withAlphaComponent(0.7))
+        self.titleBackgroundNode.accessibilityLabel = title
+        self.titleBackgroundNode.accessibilityValue = counter.isEmpty ? nil : counter
+        if let (layout, navigationBarHeight) = self.validLayout {
+            self.updateTitleLayout(layout: layout, navigationBarHeight: navigationBarHeight, transition: .immediate)
+        }
+    }
+    
+    private func updateTitleLayout(layout: ContainerViewLayout, navigationBarHeight: CGFloat, transition: ContainedViewLayoutTransition) {
+        let height: CGFloat = 44.0
+        let sideInset: CGFloat = 16.0
+        // Between the navigation bar's buttons on either side, on their row: the bar lays its 44pt buttons out in the
+        // 60pt at its bottom, 2pt down (`NavigationBarNode.updateLayout`).
+        let maxWidth = max(height, layout.size.width - layout.safeInsets.left - layout.safeInsets.right - (16.0 + 44.0 + 8.0) * 2.0)
+        let constrainedSize = CGSize(width: maxWidth - sideInset * 2.0, height: height)
+        let titleSize = self.titleNode.updateLayout(constrainedSize)
+        let subtitleSize = self.subtitleNode.updateLayout(constrainedSize)
+        let hasSubtitle = !(self.subtitleNode.attributedText?.string.isEmpty ?? true)
+        
+        let contentWidth = max(titleSize.width, hasSubtitle ? subtitleSize.width : 0.0)
+        let size = CGSize(width: max(height, ceil(contentWidth) + sideInset * 2.0), height: height)
+        let frame = CGRect(origin: CGPoint(x: layout.safeInsets.left + floor((layout.size.width - layout.safeInsets.left - layout.safeInsets.right - size.width) / 2.0), y: navigationBarHeight - 28.0 - height / 2.0), size: size)
+        transition.updateFrame(node: self.titleBackgroundNode, frame: frame)
+        self.titleBackgroundNode.updateLayout(size: size, transition: transition)
+        self.titleBackgroundNode.isHidden = titleSize.width.isZero
+        
+        let spacing: CGFloat = 0.0
+        let combinedHeight = hasSubtitle ? titleSize.height + spacing + subtitleSize.height : titleSize.height
+        let titleFrame = CGRect(origin: CGPoint(x: floorToScreenPixels((size.width - titleSize.width) / 2.0), y: floorToScreenPixels((size.height - combinedHeight) / 2.0)), size: titleSize)
+        self.titleNode.frame = titleFrame
+        self.subtitleNode.frame = CGRect(origin: CGPoint(x: floorToScreenPixels((size.width - subtitleSize.width) / 2.0), y: titleFrame.maxY + spacing), size: subtitleSize)
+        self.subtitleNode.isHidden = !hasSubtitle
     }
     
     func updateTheme(_ theme: PresentationTheme) {
@@ -701,13 +756,19 @@ final class ThemePreviewControllerNode: ASDisplayNode, ASScrollViewDelegate {
         dateHeaderNode.updateLayout(size: self.messagesContainerNode.frame.size, leftInset: layout.safeInsets.left, rightInset: layout.safeInsets.right, transition: .immediate)
     }
     
-    func containerLayoutUpdated(_ layout: ContainerViewLayout, navigationBarHeight: CGFloat, transition: ContainedViewLayoutTransition) {
+    func containerLayoutUpdated(_ layout: ContainerViewLayout, navigationBarHeight: CGFloat, navigationContentHeight: CGFloat? = nil, transition: ContainedViewLayoutTransition) {
         self.validLayout = (layout, navigationBarHeight)
+        if let navigationContentHeight {
+            self.navigationContentHeight = navigationContentHeight
+        }
+        self.updateTitleLayout(layout: layout, navigationBarHeight: navigationBarHeight, transition: transition)
         
         let bounds = CGRect(origin: CGPoint(), size: layout.size)
         self.scrollNode.frame = bounds
         
-        let toolbarHeight = 49.0 + layout.intrinsicInsets.bottom
+        // As the wallpaper preview's toolbar (`WallpaperGalleryController.toolbarHeight`).
+        let toolbarContentHeight: CGFloat = 66.0
+        let toolbarHeight = toolbarContentHeight + layout.intrinsicInsets.bottom
         self.chatListBackgroundNode.frame = CGRect(x: bounds.width, y: 0.0, width: bounds.width, height: bounds.height)
         self.chatContainerNode.frame = CGRect(x: 0.0, y: 0.0, width: bounds.width, height: bounds.height)
         
@@ -733,7 +794,7 @@ final class ThemePreviewControllerNode: ASDisplayNode, ASScrollViewDelegate {
             self.pageControlBackgroundNode.isHidden = false
             self.separatorNode.isHidden = true
             
-            bottomInset = 38.0
+            bottomInset = 66.0
         }
         
         self.messagesContainerNode.frame = self.chatContainerNode.bounds
@@ -745,7 +806,7 @@ final class ThemePreviewControllerNode: ASDisplayNode, ASScrollViewDelegate {
         self.wallpaperNode.updateLayout(size: self.wallpaperNode.bounds.size, displayMode: .aspectFill, transition: .immediate)
         
         transition.updateFrame(node: self.toolbarNode, frame: CGRect(origin: CGPoint(x: 0.0, y: layout.size.height - toolbarHeight), size: CGSize(width: layout.size.width, height: toolbarHeight)))
-        self.toolbarNode.updateLayout(size: CGSize(width: layout.size.width, height: 49.0), layout: layout, transition: transition)
+        self.toolbarNode.updateLayout(size: CGSize(width: layout.size.width, height: toolbarContentHeight), layout: layout, transition: transition)
         
         self.updateChatsLayout(layout: layout, topInset: navigationBarHeight, transition: transition)
         self.updateMessagesLayout(layout: layout, bottomInset: self.isPreview ? 0.0 : (toolbarHeight + bottomInset), transition: transition)
@@ -753,9 +814,12 @@ final class ThemePreviewControllerNode: ASDisplayNode, ASScrollViewDelegate {
         let pageControlSize = self.pageControlNode.measure(CGSize(width: bounds.width, height: 100.0))
         // Centred in the band between the side insets, over the toolbar's buttons, which keep to it beside iPhone Duo's
         // side strip (as TextSizeSelectionController's page control does).
-        let pageControlFrame = CGRect(origin: CGPoint(x: layout.safeInsets.left + floor((bounds.width - layout.safeInsets.left - layout.safeInsets.right - pageControlSize.width) / 2.0), y: layout.size.height - toolbarHeight - 28.0), size: pageControlSize)
-        self.pageControlNode.frame = pageControlFrame
-        self.pageControlBackgroundNode.frame = CGRect(x: pageControlFrame.minX - 7.0, y: pageControlFrame.minY - 7.0, width: pageControlFrame.width + 14.0, height: 21.0)
+        // The dots sit in a glass capsule where the wallpaper preview has its option buttons.
+        let pageControlGlassSize = CGSize(width: pageControlSize.width + 28.0, height: 30.0)
+        let pageControlGlassFrame = CGRect(origin: CGPoint(x: layout.safeInsets.left + floor((bounds.width - layout.safeInsets.left - layout.safeInsets.right - pageControlGlassSize.width) / 2.0), y: layout.size.height - toolbarHeight - 54.0), size: pageControlGlassSize)
+        self.pageControlBackgroundNode.frame = pageControlGlassFrame
+        self.pageControlBackgroundNode.updateLayout(size: pageControlGlassSize, transition: transition)
+        self.pageControlNode.frame = CGRect(origin: CGPoint(x: floor((pageControlGlassSize.width - pageControlSize.width) / 2.0), y: floor((pageControlGlassSize.height - pageControlSize.height) / 2.0)), size: pageControlSize)
         transition.updateFrame(node: self.maskNode, frame: CGRect(x: 0.0, y: layout.size.height - toolbarHeight - 80.0, width: bounds.width, height: 80.0))
     }
 }

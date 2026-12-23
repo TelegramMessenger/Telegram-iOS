@@ -64,6 +64,15 @@ final class LockView: UIButton, TGModernConversationInputMicButtonLock {
         lockingView.currentProgress = lockness
     }
     
+    /// Plays the idle animation from its start, so another target that starts its own now moves in time with it.
+    func restartIdleAnimation() {
+        guard !self.idleView.isHidden else {
+            return
+        }
+        self.idleView.currentProgress = 0.0
+        self.idleView.play()
+    }
+
     func updateTheme(_ theme: PresentationTheme) {
         for keypath in idleView.allKeypaths(predicate: { $0.keys.last == "Color" }) {
             idleView.setValueProvider(ColorValueProvider(theme.chat.inputPanel.panelControlColor.lottieColorValue), keypath: AnimationKeypath(keypath: keypath))

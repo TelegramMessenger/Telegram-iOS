@@ -129,12 +129,12 @@ WR_TEST(testThrowingOnErrorHandlerDoesNotRecurse) {
 
 WR_TEST(testHandlerCyclesAreCollected) {
     wr_test::HostEnv env;
-    JSRuntime* rt = env.runtime().jsRuntime();
-    JS_RunGC(rt);
+    wr::Cx* gcCx = env.runtime().context();
+    gcCx->collectGarbage();
     size_t before = env.runtime().liveObjects();
     env.eval("(() => { const d = document.createElement('div'); for (let i = 0; i < 50; i++) d.appendChild(document.createElement('p'));"
              " d.onclick = () => d; d.setAttribute('onmouseover', 'void 0'); })()");
-    JS_RunGC(rt);
+    gcCx->collectGarbage();
     CHECK(env.runtime().liveObjects() <= before);
 }
 
@@ -159,7 +159,7 @@ WR_TEST(testHandlerNamesMatchTheIDL) {
 
 // Ruling R3: compiling a body is a script entry, so a stop inside it stays a stop. A body that closes the function
 // early runs its own code while it compiles (Ruling 15's accepted cost); here that code never ends.
-WR_TEST(testAStopWhileCompilingStaysAStop) {
+WR_QUICKJS_ONLY(testAStopWhileCompilingStaysAStop) {
     wr_test::ScopedProductSlices slices;
     wr_test::HostEnv env;
     env.eval("var d = document.createElement('div');"
@@ -305,7 +305,7 @@ enum class ChangeOutcome { Completed, StoppedInTheListener, StoppedOutside, Esca
 
 /// Runs `change` on a fresh window whose `d` is a div with one click listener (and `f` a function), with the heap's
 /// limit `slack` bytes past what is in use when the change starts, so one of its allocations may be refused at the
-/// limit (the memory stop latches inside QuickJS's allocator, quickjs-ng change 9). Aborted is what the attribute
+/// limit (the memory stop latches inside the engine's allocator). Aborted is what the attribute
 /// listener throws for a stop inside it; Thrown or std::bad_alloc come from the allocations outside it. After a refusal
 /// the runtime is latched (Memory). Then nothing may be left over: everything the change made is reachable only from `d`
 /// and `f`, so with both dropped and a collection, the object count is back where the same round without the change
@@ -313,20 +313,14 @@ enum class ChangeOutcome { Completed, StoppedInTheListener, StoppedOutside, Esca
 template <class F>
 ChangeOutcome runChangeWithMemoryAt(size_t slack, F&& change) {
     wr_test::HostEnv env;
-    JSContext* ctx = env.ctx();
-    JSRuntime* rt = env.runtime().jsRuntime();
-    wr::Value global = wr::Value::adopt(ctx, JS_GetGlobalObject(ctx));
-    auto objects = [&] {
-        JSMemoryUsage usage;
-        JS_ComputeMemoryUsage(rt, &usage);
-        return usage.obj_count;
-    };
+    wr::Cx* ctx = env.ctx();
+    auto objects = [&] { return ctx->heapStatistics().objects; };
     auto dropAndCollect = [&] {
         // Plain data properties of the global (made by assignment): setting them runs no script, so a stopped runtime
         // allows it.
-        JS_SetPropertyStr(ctx, global.get(), "d", JS_UNDEFINED);
-        JS_SetPropertyStr(ctx, global.get(), "f", JS_UNDEFINED);
-        JS_RunGC(rt);
+        ctx->set(ctx->globalObject(), "d", ctx->undefined());
+        ctx->set(ctx->globalObject(), "f", ctx->undefined());
+        ctx->collectGarbage();
         return objects();
     };
     const char* setup = "globalThis.d = document.createElement('div'); d.addEventListener('click', () => {}); globalThis.f = () => {};";
@@ -335,31 +329,29 @@ ChangeOutcome runChangeWithMemoryAt(size_t slack, F&& change) {
     env.eval(setup);
     ChangeOutcome outcome = ChangeOutcome::Completed;
     {
-        wr::Value d = wr::Value::adopt(ctx, JS_GetPropertyStr(ctx, global.get(), "d"));
-        wr::Value f = wr::Value::adopt(ctx, JS_GetPropertyStr(ctx, global.get(), "f"));
-        wr::Element& element = *wr::unwrap<wr::Element>(ctx, d.get(), wr::idl::kElement);
+        const wr::Local d = ctx->get(ctx->globalObject(), "d");
+        const wr::Local f = ctx->get(ctx->globalObject(), "f");
+        wr::Element& element = *wr::unwrap<wr::Element>(ctx, d, wr::idl::kElement);
         // Everything the change reads is made before the limit is set.
         wr::Atom onclick = wr::Atom::fromUTF8(ctx, "onclick");
         wr::Atom click = wr::Atom::fromUTF8(ctx, "click");
         wr::String body = wr::String::fromUTF8(ctx, "void 0");
-        change(ctx, element, onclick.get(), click.get(), body, f.get(), true);
-        JSMemoryUsage usage;
-        JS_ComputeMemoryUsage(rt, &usage);
-        JS_SetMemoryLimit(rt, size_t(usage.malloc_size) + slack);
+        change(ctx, element, onclick.id(), click.id(), body, f, true);
+        env.runtime().setMemoryLimitForTesting(env.runtime().memoryUsedForTesting() + slack);
         try {
-            change(ctx, element, onclick.get(), click.get(), body, f.get(), false);
+            change(ctx, element, onclick.id(), click.id(), body, f, false);
         } catch (const wr::Aborted&) {
             outcome = ChangeOutcome::StoppedInTheListener;
         } catch (const wr::Thrown&) {
-            JS_FreeValue(ctx, JS_GetException(ctx));
+            ctx->takeException();
             outcome = ChangeOutcome::StoppedOutside;
         } catch (const std::bad_alloc&) {
             outcome = ChangeOutcome::StoppedOutside;
         } catch (...) {
-            JS_FreeValue(ctx, JS_GetException(ctx));
+            ctx->takeException();
             outcome = ChangeOutcome::Escaped;
         }
-        JS_SetMemoryLimit(rt, wr::Runtime::Options().memoryLimitBytes);
+        env.runtime().setMemoryLimitForTesting(wr::Runtime::Options().memoryLimitBytes);
     }
     if (outcome == ChangeOutcome::StoppedInTheListener || outcome == ChangeOutcome::StoppedOutside) {
         CHECK(env.runtime().stopReason() == wr::StopReason::Memory);
@@ -406,13 +398,13 @@ void sweepMemory(const char* what, bool listener, F&& change) {
 // map's, the listener list's) is final, Aborted when it is the listener's, and the unwind leaves every reference owned
 // once. The IDL setter is swept the same way. Removing or clearing a handler allocates nothing in the widget's heap, so
 // no refusal reaches those paths.
-WR_TEST(testARefusalInsideAHandlerChangeIsFinal) {
-    sweepMemory("setting the content attribute", true, [](JSContext* ctx, wr::Element& d, JSAtom onclick, JSAtom, const wr::String& body, JSValueConst, bool setup) {
+WR_QUICKJS_ONLY(testARefusalInsideAHandlerChangeIsFinal) {
+    sweepMemory("setting the content attribute", true, [](wr::Cx* ctx, wr::Element& d, wr::AtomId onclick, wr::AtomId, const wr::String& body, const wr::Local&, bool setup) {
         if (!setup) {
             d.setAttributeValue(ctx, onclick, body);
         }
     });
-    sweepMemory("setting the IDL attribute", false, [](JSContext* ctx, wr::Element& d, JSAtom, JSAtom click, const wr::String&, JSValueConst f, bool setup) {
+    sweepMemory("setting the IDL attribute", false, [](wr::Cx* ctx, wr::Element& d, wr::AtomId, wr::AtomId click, const wr::String&, const wr::Local& f, bool setup) {
         if (!setup) {
             wr::setEventHandler(ctx, d, click, f);
         }

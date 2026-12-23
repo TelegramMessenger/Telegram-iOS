@@ -301,6 +301,7 @@ func tonConnectErrorKind(_ error: Error) -> String? {
         case .keyMismatch: return "ton_connect_key_mismatch"
         case .expired: return "ton_connect_expired"
         case .handledElsewhere: return "ton_connect_handled_elsewhere"
+        case .insufficientBalance: return "ton_connect_insufficient_balance"
         }
     }
     if error is TonConnectSessionError { return "ton_connect_session_failed" }

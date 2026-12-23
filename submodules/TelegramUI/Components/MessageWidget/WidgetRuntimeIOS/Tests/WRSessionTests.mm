@@ -246,7 +246,7 @@ void drain(WRSession* session) {
 - (void)testACompletionAfterTheSessionStoppedIsIgnored {
     WRRecordingDelegate* delegate = [WRRecordingDelegate new];
     WRSession* session = [self sessionWith:delegate];
-    [session setContextCopy:NO canQuery:YES backgroundQuery:NO chatType:@"private" viewer:nil preview:NO wallet:NO];
+    [session setContextCopy:NO canQuery:YES backgroundQuery:NO chatType:@"private" viewer:nil preview:NO wallet:NO surface:WRWidgetSurfaceMessage];
     XCTAssertTrue([session bootWithSource:@"<!doctype html><html><head><style>body{margin:0;padding:0} button{position:"
                                             "absolute;left:0;top:0;width:100px;height:40px}</style></head><body><button "
                                             "onclick=\"TelegramWidget.request('ping').then(r => TelegramWidget.openLink("
@@ -265,6 +265,31 @@ void drain(WRSession* session) {
 
 /// widget-sandbox v0.3.0: a counted cap stops the widget with upstream's reason, which the session reports as the
 /// Limit stop's detail, also once the runtime is gone; the first stop wins, and any other stop has no detail.
+/// widget-sandbox v0.6.0's paint limit: the frame that passed it is the frozen one, drawn without its effects, so every
+/// tile is drawn again (changed rects nil), not only what the stopping batch changed, and the tree draws no effects.
+- (void)testAPaintStopRedrawsTheWholeFrameWithoutEffects {
+    WRRecordingDelegate* delegate = [WRRecordingDelegate new];
+    WRSession* session = [self sessionWith:delegate];
+    NSMutableString* boxes = [NSMutableString string];
+    for (int i = 0; i < 16; i++) {
+        [boxes appendString:@"<i class=h></i>"];
+    }
+    NSString* source = [NSString stringWithFormat:@"<!doctype html><html><head><style>body{margin:0} i{display:block;height:10px;"
+                                                   "margin:2px} .h{box-shadow:0 2px 6px #000}</style></head><body>%@<p id=p>x</p>"
+                                                   "<script>setTimeout(() => { document.getElementById('p').style.opacity = '.5'; }, 10);"
+                                                   "</script></body></html>", boxes];
+    XCTAssertTrue([session bootWithSource:source]);
+    XCTAssertNil([session changedRects]);
+    XCTAssertTrue(session.tree.drawsEffects);
+    NSNumber* deadline = [session nextTimerDeadline];
+    XCTAssertNotNil(deadline);
+    [session runNextTaskAt:deadline.doubleValue + 1];
+    XCTAssertEqual(session.stopReason, WRStopReasonLimit);
+    XCTAssertEqualObjects(session.stopDetail, @"Paint limit exceeded: 17 boxes with shadows, filters or transparency (max 16)");
+    XCTAssertFalse(session.tree.drawsEffects);
+    XCTAssertNil([session changedRects], @"only the stopping batch's rects: %@", [session changedRects]);
+}
+
 - (void)testALimitStopKeepsItsReason {
     WRRecordingDelegate* delegate = [WRRecordingDelegate new];
     WRSession* session = [self sessionWith:delegate];
@@ -781,6 +806,52 @@ static WRSelectableText* selectable(WRSession* session, NSString* body) {
     XCTAssertEqualObjects([session evaluateForTesting:@"String(s)"], @"44999850000");
 }
 
+// M8: a widget in the runtime extension holds a share of its 35 MiB: canvases of 777,600 pixels together (1080×720,
+// a full-width 240 pt canvas at 3x) and 4 MiB of decoded images, where the app allows 2048² and 24 MiB. A canvas past
+// its share stops the widget as the strict canvas limit does; an image past it is not decoded.
+- (WRSession*)sessionWithPolicy:(WRLimitPolicy)policy {
+    return [[WRSession alloc] initWithWidth:300 dark:NO themeParams:@{} buttonTokens:@{} textTokens:@{} scale:2
+                                   delegate:[WRRecordingDelegate new] policy:policy];
+}
+
+- (void)testAnExtensionWidgetsCanvasesStopPastTheirShare {
+    NSString* (^canvas)(int, int) = ^NSString*(int width, int height) {
+        return [NSString stringWithFormat:@"<!doctype html><html><body style=\"margin:0\"><canvas id=c width=%d height=%d></canvas>"
+                                           "<script>document.getElementById('c').getContext('2d').fillRect(0, 0, 10, 10);</script></body></html>",
+                                           width, height];
+    };
+    WRSession* within = [self sessionWithPolicy:WRLimitPolicyExtension];
+    XCTAssertTrue([within bootWithSource:canvas(1080, 720)]);
+    XCTAssertEqual(within.stopReason, WRStopReasonNone);
+    WRSession* past = [self sessionWithPolicy:WRLimitPolicyExtension];
+    XCTAssertFalse([past bootWithSource:canvas(1100, 720)], @"stopped in its boot");
+    XCTAssertEqual(past.stopReason, WRStopReasonLimit);
+    XCTAssertEqualObjects(past.stopDetail, @"Canvas limit exceeded: canvases of 792000 pixels together (max 777600)");
+    WRSession* inTheApp = [self sessionWithPolicy:WRLimitPolicyStrict];
+    XCTAssertTrue([inTheApp bootWithSource:canvas(1100, 720)]);
+    XCTAssertEqual(inTheApp.stopReason, WRStopReasonNone);
+}
+
+- (void)testAnExtensionWidgetsImagesStayWithinTheirShare {
+    // Five 512² images, 1 MiB each decoded (a 512² PNG stays within the 8,192-unit attribute): within the app's 24 MiB;
+    // in the extension the fifth passes the 4 MiB share.
+    NSMutableString* images = [NSMutableString string];
+    for (int n = 0; n < 5; n++) {
+        [images appendFormat:@"<img src=\"%@\" style=\"position:absolute;left:%dpx;top:0;width:50px;height:50px\">",
+                             solidPngURL(512, uint8_t(100 + 20 * n)), 50 * n];
+    }
+    NSString* source = [NSString stringWithFormat:@"<!doctype html><html><body style=\"margin:0\">%@</body></html>", images];
+    WRSession* inTheApp = [self sessionWithPolicy:WRLimitPolicyStrict];
+    XCTAssertTrue([inTheApp bootWithSource:source], @"%@", inTheApp.stopDetail);
+    XCTAssertEqualWithAccuracy(colourAt([inTheApp tree], 25, 25)[0], 100, 2);
+    XCTAssertEqualWithAccuracy(colourAt([inTheApp tree], 225, 25)[0], 180, 2);
+    WRSession* inTheExtension = [self sessionWithPolicy:WRLimitPolicyExtension];
+    XCTAssertTrue([inTheExtension bootWithSource:source], @"%@", inTheExtension.stopDetail);
+    XCTAssertEqualWithAccuracy(colourAt([inTheExtension tree], 25, 25)[0], 100, 2, @"the first fits its share");
+    XCTAssertEqualWithAccuracy(colourAt([inTheExtension tree], 175, 25)[0], 160, 2, @"the fourth fills it");
+    XCTAssertNotEqualWithAccuracy(colourAt([inTheExtension tree], 225, 25)[0], 180, 2, @"the fifth does not fit");
+}
+
 /// The container's caches follow the document at every flush (Step 4d of the incremental render): an <img> whose source
 /// takes 200 different 512×512 PNGs, a flush each, keeps alive no more decoded pixels than it shows, so the last still
 /// decodes within the session's 24 MiB: it is drawn, and no load is refused.
@@ -798,6 +869,126 @@ static WRSelectableText* selectable(WRSession* session, NSString* body) {
     XCTAssertEqualWithAccuracy(pixel[0], 199, 2);
     XCTAssertEqualWithAccuracy(pixel[1], 0x40, 2);
     XCTAssertEqual(pixel[3], 255);
+}
+
+@end
+
+@interface WRSessionTests (Engines)
+@end
+
+@implementation WRSessionTests (Engines)
+
+/// A session runs the engine it was made with: QuickJS everywhere, JSC where it can run; elsewhere a JSC session cannot
+/// be made (no fallback to QuickJS: the engine is the server's or Debug Settings' to choose).
+- (void)testTheSessionRunsTheEngineItWasMadeWith {
+    for (WREngine engine : {WREngineQuickJS, WREngineJSC}) {
+        WRRecordingDelegate* delegate = [WRRecordingDelegate new];
+        WRSession* session = [[WRSession alloc] initWithWidth:200 dark:NO themeParams:@{} buttonTokens:@{} textTokens:@{} scale:2
+                                                     delegate:delegate policy:WRLimitPolicyStrict cpuLimits:[WRCpuLimits productLimits]
+                                                       engine:engine];
+        if (engine == WREngineJSC && !WRSession.jscAvailable) {
+            XCTAssertNil(session);
+            continue;
+        }
+        XCTAssertNotNil(session);
+        XCTAssertEqual(session.engine, engine);
+        XCTAssertTrue([session bootWithSource:@"<!doctype html><html><head></head><body><p id=p>x</p></body></html>"]);
+        // The sandbox's absent names are absent on both (JSC's realm has WebAssembly until the backend removes it).
+        XCTAssertEqualObjects([session evaluateForTesting:@"typeof WebAssembly + ':' + document.getElementById('p').textContent"], @"undefined:x");
+    }
+}
+
+/// Rejection tracking: a rejection nothing handles is reported once, after its task (QuickJS; JSC tracks none).
+- (void)testAnUnhandledRejectionIsReported {
+    WRRecordingDelegate* delegate = [WRRecordingDelegate new];
+    WRSession* session = [self sessionWith:delegate];
+    XCTAssertTrue([session bootWithSource:@"<!doctype html><html><head></head><body><p>x</p><script>"
+                                            "Promise.reject(new TypeError('nobody')); Promise.reject(1).catch(() => {});"
+                                            "</script></body></html>"]);
+    drain(session);
+    NSArray* reports = [delegate.diagnostics filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"SELF BEGINSWITH 'unhandled-rejection:'"]];
+    XCTAssertEqual(reports.count, 1u, @"%@", delegate.diagnostics);
+    XCTAssertTrue([reports.firstObject containsString:@"nobody"], @"%@", reports);
+}
+
+/// Lifetime (§5): a tree only the DOM's edges reach, its listeners and expandos survive a collection; garbage does not
+/// keep the session's memory.
+- (void)testATreeOnlyEdgesReachSurvivesACollection {
+    WRRecordingDelegate* delegate = [WRRecordingDelegate new];
+    WRSession* session = [self sessionWith:delegate];
+    XCTAssertTrue([session bootWithSource:@"<!doctype html><html><head></head><body><div id=root></div></body></html>"]);
+    XCTAssertEqualObjects([session evaluateForTesting:@"(() => { const root = document.getElementById('root');"
+                                                       " for (let i = 0; i < 300; i++) { const c = root.appendChild(document.createElement('i'));"
+                                                       " c.expando = { n: i }; c.addEventListener('ping', () => { globalThis.pings = (globalThis.pings || 0) + 1 }); }"
+                                                       " for (let i = 0; i < 3000; i++) document.createElement('b').append('garbage ' + i); return 'made' })()"],
+                          @"made");
+    [session collectGarbageForTesting];
+    XCTAssertEqualObjects([session evaluateForTesting:@"(() => { let sum = 0; for (const c of document.getElementById('root').children)"
+                                                       " { sum += c.expando.n; c.dispatchEvent(new Event('ping')) } return sum + ':' + globalThis.pings })()"],
+                          @"44850:300");
+}
+
+/// A pinned clock (the self-test's) pins Date and Math.random on either engine: two sessions pinned alike agree.
+- (void)testAPinnedClockPinsDateAndRandom {
+    NSMutableArray<NSString*>* answers = [NSMutableArray array];
+    for (int run = 0; run < 2; run++) {
+        WRRecordingDelegate* delegate = [WRRecordingDelegate new];
+        WRSession* session = [self sessionWith:delegate];
+        XCTAssertTrue([session bootWithSource:@"<!doctype html><html><head></head><body><p>x</p></body></html>"]);
+        [session pinClockForSelfTest:1767225600000 seed:42];
+        NSString* answer = [session evaluateForTesting:@"[Date.now(), new Date().getTime(), Math.random(), Math.random()].join()"];
+        XCTAssertTrue([answer hasPrefix:@"1767225600000,1767225600000,"], @"%@", answer);
+        [answers addObject:answer ?: @""];
+    }
+    XCTAssertEqualObjects(answers[0], answers[1]);
+}
+
+/// Only an Error clones as one: a plain object that names itself an Error does not (the JSC realm's isError, which
+/// falls back to the class string where the system's JSC lacks Error.isError; Tests/JSC/Expectations.md).
+- (void)testOnlyAnErrorClonesAsAnError {
+    WRRecordingDelegate* delegate = [WRRecordingDelegate new];
+    WRSession* session = [self sessionWith:delegate];
+    XCTAssertTrue([session bootWithSource:@"<!doctype html><html><head></head><body><p>x</p></body></html>"]);
+    XCTAssertEqualObjects([session evaluateForTesting:@"[structuredClone(new TypeError('t')) instanceof TypeError,"
+                                                       " structuredClone({ [Symbol.toStringTag]: 'Error', message: 'm' }) instanceof Error].join()"],
+                          @"true,false");
+}
+
+@end
+
+/// The whole of WRSessionTests on JSC (spec M3's iOS matrix): the initializers without an engine make JSC sessions while
+/// it runs. Where JSC is not available (a build without it, an iOS below the floor) every case is skipped.
+@interface WRSessionJSCTests : WRSessionTests
+@end
+
+@implementation WRSessionJSCTests
+
+- (void)setUp {
+    [super setUp];
+    if (!WRSession.jscAvailable) {
+        XCTSkip(@"JSC is not available here");
+    }
+    WRSession.defaultEngineForTesting = WREngineJSC;
+}
+
+- (void)tearDown {
+    WRSession.defaultEngineForTesting = WREngineQuickJS;
+    [super tearDown];
+}
+
+/// JSC's heap has no cap (spec D15): an endless allocation would grow until the process ran out of memory.
+- (void)testMemoryStopIsFatal {
+    XCTSkip(@"JSC's JS heap is not capped (spec D15)");
+}
+
+/// JSC never stops a runaway that calls no binding (WidgetRuntime/Tests/JSC/Expectations.md): the boot would never end.
+- (void)testHangingBootShowsTheParsedMarkupFrozen {
+    XCTSkip(@"JSC never stops a loop that calls no binding");
+}
+
+/// JSC's public API has no rejection tracker (Tests/JSC/Expectations.md): nothing is reported.
+- (void)testAnUnhandledRejectionIsReported {
+    XCTSkip(@"JSC tracks no rejection");
 }
 
 @end

@@ -65,7 +65,29 @@ private func withTakenOperation(postbox: Postbox, peerId: PeerId, tag: PeerOpera
         } |> switchToLatest
 }
 
-func managedSynchronizeRecentlyUsedMediaOperations(accountPeerId: PeerId, postbox: Postbox, network: Network, category: RecentlyUsedMediaCategory, revalidationContext: MediaReferenceRevalidationContext) -> Signal<Void, NoError> {
+/// On the core path (`stateManager` with the Lean sync core on) the entries go to the outbox's machine, each in order
+/// (M6b; the adder writes a `.sync` after every change and drops only a leading one, so several can be stored, each a
+/// pull the priority hold keeps, `isPull`, and each ends on a definite answer there, A3); otherwise each runs here.
+func managedSynchronizeRecentlyUsedMediaOperations(accountPeerId: PeerId, postbox: Postbox, network: Network, category: RecentlyUsedMediaCategory, revalidationContext: MediaReferenceRevalidationContext, stateManager: AccountStateManager? = nil) -> Signal<Void, NoError> {
+    if let stateManager, stateManager.usesLeanSyncCore {
+        let tag: SyncCoreOutboxTag
+        switch category {
+        case .stickers:
+            tag = .recentStickers
+        }
+        return syncCoreOutboxLoop(postbox: postbox, stateManager: stateManager, tag: tag, runner: SyncCoreOutboxRunner(pick: .oldest, isPull: { contents in
+            // The `.sync` its adder writes after every change, and the launch's (launch sync time, Part 4c).
+            if let operation = contents as? SynchronizeRecentlyUsedMediaOperation, case .sync = operation.content {
+                return true
+            }
+            return false
+        }, run: { transaction, entries, _, attempt in
+            guard let entry = entries.first, let operation = entry.contents as? SynchronizeRecentlyUsedMediaOperation else {
+                return .complete()
+            }
+            return synchronizeRecentlyUsedMedia(transaction: transaction, accountPeerId: accountPeerId, postbox: postbox, network: network, revalidationContext: revalidationContext, operation: operation, once: attempt)
+        }))
+    }
     return Signal { _ in
         let tag: PeerOperationLogTag
         switch category {
@@ -120,7 +142,7 @@ private enum SaveRecentlyUsedMediaError {
     case invalidReference
 }
 
-private func synchronizeRecentlyUsedMedia(transaction: Transaction, accountPeerId: PeerId, postbox: Postbox, network: Network, revalidationContext: MediaReferenceRevalidationContext, operation: SynchronizeRecentlyUsedMediaOperation) -> Signal<Void, NoError> {
+private func synchronizeRecentlyUsedMedia(transaction: Transaction, accountPeerId: PeerId, postbox: Postbox, network: Network, revalidationContext: MediaReferenceRevalidationContext, operation: SynchronizeRecentlyUsedMediaOperation, once: SyncCoreOutboxAttempt? = nil) -> Signal<Void, NoError> {
     switch operation.content {
         case let .add(id, accessHash, fileReference):
             guard let fileReference = fileReference else {
@@ -128,7 +150,7 @@ private func synchronizeRecentlyUsedMedia(transaction: Transaction, accountPeerI
             }
             
             let addSticker: (Data) -> Signal<Api.Bool, SaveRecentlyUsedMediaError> = { fileReference in
-                return network.request(Api.functions.messages.saveRecentSticker(flags: 0, id: .inputDocument(.init(id: id, accessHash: accessHash, fileReference: Buffer(data: fileReference))), unsave: .boolFalse))
+                return requestRetryingTransientErrors(network.request(Api.functions.messages.saveRecentSticker(flags: 0, id: .inputDocument(.init(id: id, accessHash: accessHash, fileReference: Buffer(data: fileReference))), unsave: .boolFalse)), once: once, logTag: "SynchronizeRecentlyUsedMedia", describe: { "messages.saveRecentSticker" })
                 |> mapError { error -> SaveRecentlyUsedMediaError in
                     if error.errorDescription.hasPrefix("FILEREF_INVALID") || error.errorDescription.hasPrefix("FILE_REFERENCE_") {
                         return .invalidReference
@@ -170,7 +192,7 @@ private func synchronizeRecentlyUsedMedia(transaction: Transaction, accountPeerI
                 return .complete()
             }
         case let .remove(id, accessHash):
-            return network.request(Api.functions.messages.saveRecentSticker(flags: 0, id: .inputDocument(.init(id: id, accessHash: accessHash, fileReference: Buffer())), unsave: .boolTrue))
+            return requestRetryingTransientErrors(network.request(Api.functions.messages.saveRecentSticker(flags: 0, id: .inputDocument(.init(id: id, accessHash: accessHash, fileReference: Buffer())), unsave: .boolTrue)), once: once, logTag: "SynchronizeRecentlyUsedMedia", describe: { "messages.saveRecentSticker" })
             |> `catch` { _ -> Signal<Api.Bool, NoError> in
                 return .single(.boolFalse)
             }
@@ -178,7 +200,7 @@ private func synchronizeRecentlyUsedMedia(transaction: Transaction, accountPeerI
                 return .complete()
             }
         case .clear:
-            return network.request(Api.functions.messages.clearRecentStickers(flags: 0))
+            return requestRetryingTransientErrors(network.request(Api.functions.messages.clearRecentStickers(flags: 0)), once: once, logTag: "SynchronizeRecentlyUsedMedia", describe: { "messages.clearRecentStickers" })
             |> `catch` { _ -> Signal<Api.Bool, NoError> in
                 return .single(.boolFalse)
             }
@@ -186,6 +208,6 @@ private func synchronizeRecentlyUsedMedia(transaction: Transaction, accountPeerI
                 return .complete()
             }
         case .sync:
-            return managedRecentStickers(postbox: postbox, network: network)
+            return managedRecentStickers(postbox: postbox, network: network, once: once)
     }
 }

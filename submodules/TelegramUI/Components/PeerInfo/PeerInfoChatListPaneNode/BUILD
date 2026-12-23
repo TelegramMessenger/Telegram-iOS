@@ -23,6 +23,7 @@ swift_library(
         "//submodules/TelegramUI/Components/PeerInfo/PeerInfoPaneNode",
         "//submodules/DeleteChatPeerActionSheetItem",
         "//submodules/UndoUI",
+        "//submodules/TelegramUI/Components/AlertComponent",
     ],
     visibility = [
         "//visibility:public",

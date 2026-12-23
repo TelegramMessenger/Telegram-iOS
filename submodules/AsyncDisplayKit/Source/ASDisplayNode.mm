@@ -549,12 +549,15 @@ ASSynthesizeLockingMethodsWithMutex(__instanceLock__);
     }
       
     // CAEAGLLayer
+#if !TARGET_OS_MACCATALYST
+// Catalyst: no OpenGL ES in the Catalyst SDK, CAEAGLLayer is undeclared there, so the special case is iOS-only.
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
     if([[view.layer class] isSubclassOfClass:[CAEAGLLayer class]]){
       _flags.canClearContentsOfLayer = NO;
     }
 #pragma clang diagnostic pop
+#endif
   }
 
   return view;

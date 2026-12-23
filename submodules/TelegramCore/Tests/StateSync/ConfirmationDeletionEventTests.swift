@@ -61,11 +61,12 @@ final class ConfirmationDeletionEventTests: StateSyncTestCase {
         XCTAssertEqual(self.stateManager.synchronouslyIsMessageDeletedInteractively(ids: [deletedId, keptId]), [deletedId])
     }
 
-    /// The account reset deletes the stored channel post above the dialog's top (21). Its deletion is delivered once
-    /// as `.messageId`, the way the replay names a channel deletion.
-    func testResetChannelGhostTailDeletionFiresTheReceivedDeletionEventsOnce() {
+    /// The account reset keeps a channel's post above the dialog's top (21): a channel keeps what it stores above its
+    /// top (owner decision 2026-11-20), for its history's validation to check. No deletion is delivered and neither post
+    /// counts as deleted.
+    func testResetKeepsAChannelPostAboveItsTopAndFiresNoDeletionEvent() {
         let channel = self.seedChannel(300, pts: 60, storedMessageId: 20)
-        self.fixture.storeMessage(peerId: channel, id: 21, timestamp: self.baseDate + 1, authorId: nil, text: "deleted")
+        self.fixture.storeMessage(peerId: channel, id: 21, timestamp: self.baseDate + 1, authorId: nil, text: "above the top")
         self.fixture.seedAccount(state: self.state(pts: 100))
         self.makeStateManager()
         let deleted = self.observeDeletedMessages()
@@ -80,13 +81,15 @@ final class ConfirmationDeletionEventTests: StateSyncTestCase {
         self.fixture.resetStateManager()
 
         self.drainOperationQueue()
+        self.managerQueueRoundTrip()
 
-        let deletedId = self.messageId(channel, 21)
-        let keptId = self.messageId(channel, 20)
-        XCTAssertNil(self.fixture.message(deletedId), "precondition: the reset deleted 21")
-        XCTAssertEqual(self.deliveries(deleted), [[.messageId(deletedId)]])
-        XCTAssertEqual(self.stateManager.synchronouslyIsMessageDeletedRemotely(ids: [deletedId, keptId]), [deletedId])
-        XCTAssertEqual(self.stateManager.synchronouslyIsMessageDeletedInteractively(ids: [deletedId, keptId]), [deletedId])
+        let keptId = self.messageId(channel, 21)
+        let topId = self.messageId(channel, 20)
+        XCTAssertTrue(self.server.requestNames.contains(Name.getDialogs), "the reset did not run: \(self.server.requestNames)")
+        XCTAssertNotNil(self.fixture.message(keptId), "the reset deleted the channel's post above its top")
+        XCTAssertEqual(deleted.values, [], "a deletion was delivered")
+        XCTAssertEqual(self.stateManager.synchronouslyIsMessageDeletedRemotely(ids: [keptId, topId]), [])
+        XCTAssertEqual(self.stateManager.synchronouslyIsMessageDeletedInteractively(ids: [keptId, topId]), [])
     }
 
     /// A history fill confirms the two stored messages its answer left out: 13 is gone and deleted, 11 is still

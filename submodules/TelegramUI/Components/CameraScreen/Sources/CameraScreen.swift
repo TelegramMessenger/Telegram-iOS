@@ -915,6 +915,7 @@ private final class CameraScreenComponent: CombinedComponent {
             }
             controller.node.presentCollageManagementTooltipIfNeeded()
             
+            let captureOrientation = controller.chatOrientationSampler?.orientation
             var unmirrorsResult = false
             if let chatParams = controller.mode.chatParams {
                 unmirrorsResult = chatCameraUnmirrorsResult(isFront: controller.cameraState.position == .front, mirrorsFrontResult: chatParams.mirrorsFrontResult)
@@ -923,6 +924,7 @@ private final class CameraScreenComponent: CombinedComponent {
                 guard let self else {
                     return
                 }
+                camera.setCaptureOrientation(captureOrientation)
                 let takePhoto = camera.takePhoto()
                 |> mapToSignal { value -> Signal<CameraScreenImpl.Result, NoError> in
                     switch value {
@@ -1053,6 +1055,7 @@ private final class CameraScreenComponent: CombinedComponent {
             } else {
                 chatCaptureModes = nil
             }
+            camera.setCaptureOrientation(controller.chatOrientationSampler?.orientation)
             let recordingSignal: Signal<CameraRecordingData, CameraRecordingError>
             if let beforeRecording = chatCaptureModes?.beforeRecording {
                 recordingSignal = camera.startRecording(captureMode: CameraCaptureMode(beforeRecording))
@@ -3442,10 +3445,8 @@ public class CameraScreenImpl: ViewController, CameraScreen {
             self.batchDoneButton.frame = CGRect(x: layout.size.width - layout.safeInsets.right - 20.0 - doneTextWidth, y: doneCenterY - doneSize.height / 2.0, width: doneSize.width, height: doneSize.height)
 
             let counterSize = CameraBatchCounterView.size
-            var counterFrame = CGRect(x: layout.size.width - layout.safeInsets.right - 56.0 - 10.0 + floor((64.0 - counterSize.width) / 2.0), y: shutterCenterY - counterSize.height / 2.0, width: counterSize.width, height: counterSize.height)
-            if let trailingButtonCenterX {
-                counterFrame.origin.x = floorToScreenPixels(trailingButtonCenterX - counterSize.width / 2.0)
-            }
+            let doneCenterX = trailingButtonCenterX ?? (self.batchDoneButton.frame.minX + doneTextWidth / 2.0)
+            let counterFrame = CGRect(x: floorToScreenPixels(doneCenterX - CameraBatchCounterView.circleCenterX), y: shutterCenterY - counterSize.height / 2.0, width: counterSize.width, height: counterSize.height)
             self.batchCounterView.bounds = CGRect(origin: .zero, size: counterSize)
             self.batchCounterView.center = counterFrame.center
 
@@ -4286,6 +4287,8 @@ public class CameraScreenImpl: ViewController, CameraScreen {
             
             if let layout = self.validLayout {
                 if layout.metrics.isTablet {
+                    self.previewFrameLeftDimView.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.4)
+                    self.previewFrameRightDimView.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.4)
                     controller.statusBar.updateStatusBarStyle(.Hide, animated: true)
                 } else {
                     controller.statusBar.updateStatusBarStyle(.White, animated: true)
@@ -4358,7 +4361,7 @@ public class CameraScreenImpl: ViewController, CameraScreen {
                             duration: 0.3
                         )
                     } else {
-                        if let layout = self.validLayout, layout.safeInsets.left != layout.safeInsets.right {
+                        if let layout = self.validLayout, layout.safeInsets.left != layout.safeInsets.right || layout.metrics.isTablet {
                             self.mainPreviewView.bounds = CGRect(origin: .zero, size: self.previewContainerView.bounds.size)
                         }
                         self.mainPreviewAnimationWrapperView.bounds = self.mainPreviewView.bounds
@@ -4384,6 +4387,7 @@ public class CameraScreenImpl: ViewController, CameraScreen {
                             self.mainPreviewContainerView.addSubview(self.mainPreviewView)
                             Queue.mainQueue().justDispatch {
                                 self.animatedIn = true
+                                self.requestUpdateLayout(hasAppeared: true, transition: .immediate)
                             }
                         })
                     }
@@ -4411,7 +4415,11 @@ public class CameraScreenImpl: ViewController, CameraScreen {
             UIView.animate(withDuration: 0.25, animations: {
                 self.backgroundView.alpha = 0.0
             })
-            
+            if let layout = self.validLayout, layout.metrics.isTablet {
+                self.previewFrameLeftDimView.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.25, removeOnCompletion: false)
+                self.previewFrameRightDimView.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.25, removeOnCompletion: false)
+            }
+
             if let transitionOut = self.controller?.transitionOut(false), let destinationView = transitionOut.destinationView {
                 let destinationLocalFrame = destinationView.convert(transitionOut.destinationRect, to: self.view)
                 let targetScale = destinationLocalFrame.width / self.previewContainerView.frame.width
@@ -5011,12 +5019,27 @@ public class CameraScreenImpl: ViewController, CameraScreen {
                             }
                             let context = self.context
                             let navigationController = controller.navigationController as? NavigationController
+                            let noPaidMessagesToken = controller.resolvedCodePeer?.id == peer.id ? controller.resolvedCodeNoPaidMessagesToken : nil
                             controller.requestDismiss(animated: true, interactive: false)
                             Queue.mainQueue().after(0.4) {
                                 guard let navigationController else {
                                     return
                                 }
-                                context.sharedContext.navigateToChatController(NavigateToChatControllerParams(navigationController: navigationController, context: context, chatLocation: .peer(peer)))
+                                if let noPaidMessagesToken {
+                                    // The code removes the fee: the token is imported on the way to the chat, as the QR scanner does.
+                                    context.sharedContext.openResolvedUrl(.noPaidMessagesToken(peer: peer._asPeer(), token: noPaidMessagesToken), context: context, urlContext: .generic, navigationController: navigationController, forceExternal: false, forceUpdate: false, openPeer: { [weak navigationController] peer, _ in
+                                        guard let navigationController else {
+                                            return
+                                        }
+                                        context.sharedContext.navigateToChatController(NavigateToChatControllerParams(navigationController: navigationController, context: context, chatLocation: .peer(peer)))
+                                    }, sendFile: nil, sendSticker: nil, sendEmoji: nil, requestMessageActionUrlAuth: nil, joinVoiceChat: { _, _, _ in
+                                    }, present: { [weak navigationController] c, a in
+                                        (navigationController?.viewControllers.last as? ViewController)?.present(c, in: .window(.root), with: a)
+                                    }, dismissInput: {
+                                    }, contentContext: nil, progress: nil, completion: nil)
+                                } else {
+                                    context.sharedContext.navigateToChatController(NavigateToChatControllerParams(navigationController: navigationController, context: context, chatLocation: .peer(peer)))
+                                }
                             }
                         }
                     )
@@ -5265,11 +5288,19 @@ public class CameraScreenImpl: ViewController, CameraScreen {
 
             additionalPreviewView.frame = additionalPreviewInnerFrame
                               
+            var leftDimFrame = CGRect(origin: .zero, size: CGSize(width: viewfinderFrame.minX, height: viewfinderFrame.height))
+            var rightDimFrame = CGRect(origin: CGPoint(x: viewfinderFrame.maxX, y: 0.0), size: CGSize(width: viewfinderFrame.minX + 1.0, height: viewfinderFrame.height))
+            if isTablet && controller.mode.kind == .chat {
+                leftDimFrame.size.width = min(panelWidth, 88.0)
+                let rightDimWidth = min(panelWidth, 185.0) + layout.safeInsets.right
+                rightDimFrame = CGRect(origin: CGPoint(x: layout.size.width - rightDimWidth, y: 0.0), size: CGSize(width: rightDimWidth, height: viewfinderFrame.height))
+            }
+
             self.previewFrameLeftDimView.isHidden = !isTablet
-            transition.setFrame(view: self.previewFrameLeftDimView, frame: CGRect(origin: .zero, size: CGSize(width: viewfinderFrame.minX, height: viewfinderFrame.height)))
-            
+            transition.setFrame(view: self.previewFrameLeftDimView, frame: leftDimFrame)
+
             self.previewFrameRightDimView.isHidden = !isTablet
-            transition.setFrame(view: self.previewFrameRightDimView, frame: CGRect(origin: CGPoint(x: viewfinderFrame.maxX, y: 0.0), size: CGSize(width: viewfinderFrame.minX + 1.0, height: viewfinderFrame.height)))
+            transition.setFrame(view: self.previewFrameRightDimView, frame: rightDimFrame)
             
             // The strip rounds the left corners of the screen the camera pushes aside (the chat list) as the screen's own
             // left corners are rounded: on iPhone Duo's folded screen they differ from the right ones (8pt on the hinge
@@ -5341,6 +5372,7 @@ public class CameraScreenImpl: ViewController, CameraScreen {
     fileprivate let transitionIn: TransitionIn?
     fileprivate let transitionOut: (Bool) -> TransitionOut?
     public let chatBatch: CameraBatch?
+    let chatOrientationSampler: ChatCameraOrientationSampler?
     public var openChatReview: ((CameraBatch, String?) -> Void)?
 
     public final class ResultTransition {
@@ -5381,6 +5413,7 @@ public class CameraScreenImpl: ViewController, CameraScreen {
     }
     private var resolvePeerDisposable = MetaDisposable()
     private var resolvedCodePeer: EnginePeer?
+    private var resolvedCodeNoPaidMessagesToken: String?
     
     private let hapticFeedback = HapticFeedback()
     
@@ -5424,6 +5457,8 @@ public class CameraScreenImpl: ViewController, CameraScreen {
         self.transitionOut = transitionOut
         self.completion = completion
         self.chatBatch = mode.chatParams.flatMap { CameraBatch(maxCount: $0.maxCount, isSingleShot: $0.isSingleShot) }
+        self.chatOrientationSampler = mode.chatParams != nil ? ChatCameraOrientationSampler() : nil
+        self.chatOrientationSampler?.start()
 
         super.init(navigationBarPresentationData: nil)
 
@@ -5601,15 +5636,18 @@ public class CameraScreenImpl: ViewController, CameraScreen {
                          }
                          if case let .peer(peer, _) = resolvedUrl, let peer {
                              self.resolvedCodePeer = EnginePeer(peer)
+                             self.resolvedCodeNoPaidMessagesToken = nil
                              self.requestLayout(transition: .animated(duration: 0.4, curve: .spring))
-                         } else if case let .noPaidMessagesToken(peer, _) = resolvedUrl {
+                         } else if case let .noPaidMessagesToken(peer, token) = resolvedUrl {
                              self.resolvedCodePeer = EnginePeer(peer)
+                             self.resolvedCodeNoPaidMessagesToken = token
                              self.requestLayout(transition: .animated(duration: 0.4, curve: .spring))
                          }
                      })
                 )
             } else {
                 self.resolvedCodePeer = nil
+                self.resolvedCodeNoPaidMessagesToken = nil
                 self.requestLayout(transition: .animated(duration: 0.4, curve: .spring))
             }
         })

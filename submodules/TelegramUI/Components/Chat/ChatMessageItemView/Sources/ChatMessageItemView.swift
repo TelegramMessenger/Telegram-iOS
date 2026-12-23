@@ -16,6 +16,7 @@ import ChatMessageItem
 import ChatMessageTransitionNode
 import AnimatedStickerNode
 import TelegramAnimatedStickerNode
+import UrlEscaping
 
 public func chatMessageItemLayoutConstants(_ constants: (ChatMessageItemLayoutConstants, ChatMessageItemLayoutConstants), params: ListViewItemLayoutParams, presentationData: ChatPresentationData) -> ChatMessageItemLayoutConstants {
     var result: ChatMessageItemLayoutConstants
@@ -78,6 +79,14 @@ public final class ChatMessageAccessibilityCustomAction: UIAccessibilityCustomAc
     }
 }
 
+/// A link of a message's text, as VoiceOver offers it: `concealed` as a tap on it would be (a text link whose text is not
+/// its URL asks before opening).
+public struct ChatMessageAccessibilityLink {
+    public let text: String
+    public let url: String
+    public let concealed: Bool
+}
+
 public final class ChatMessageAccessibilityData {
     public let label: String?
     public let value: String?
@@ -85,11 +94,18 @@ public final class ChatMessageAccessibilityData {
     public let traits: UIAccessibilityTraits
     public let customActions: [ChatMessageAccessibilityCustomAction]?
     public let singleUrl: String?
+    /// Whether opening `singleUrl` asks first, as a tap on it does.
+    public let singleUrlConcealed: Bool
+    /// The text's links (URLs and text links) when there are several: one VoiceOver custom action each, named by the
+    /// link's text. A single link is `singleUrl`, opened by activating the message.
+    public let links: [ChatMessageAccessibilityLink]
     
     public init(item: ChatMessageItem, isSelected: Bool?) {
         var hint: String?
         var traits: UIAccessibilityTraits = []
         var singleUrl: String?
+        var singleUrlConcealed = false
+        var links: [ChatMessageAccessibilityLink] = []
         
         var customActions: [ChatMessageAccessibilityCustomAction] = []
         
@@ -435,6 +451,18 @@ public final class ChatMessageAccessibilityData {
                         if poll.isClosed {
                             text.append(item.presentationData.strings.VoiceOver_Chat_PollFinalResults)
                         }
+                    } else if let action = media as? TelegramMediaAction {
+                        // The call bubble draws the duration beside the time (ChatMessageCallBubbleContentNode);
+                        // chatListItemStrings, shared with the chat list preview, does not include it.
+                        var callDuration: Int32?
+                        if case let .phoneCall(_, _, duration, _) = action.action {
+                            callDuration = duration
+                        } else if case let .conferenceCall(conferenceCall) = action.action {
+                            callDuration = conferenceCall.duration
+                        }
+                        if let callDuration, callDuration > 1, !text.isEmpty {
+                            text = item.presentationData.strings.Notification_CallTimeFormat(text, callDurationString(strings: item.presentationData.strings, value: callDuration)).string
+                        }
                     }
                 }
                 
@@ -511,30 +539,40 @@ public final class ChatMessageAccessibilityData {
         
         for attribute in item.message.attributes {
             if let attribute = attribute as? TextEntitiesMessageAttribute {
-                var hasUrls = false
-                loop: for entity in attribute.entities {
+                // A link a spoiler covers is neither read nor opened by a tap while the spoiler hides it (one only partly
+                // covered still opens from its visible part).
+                let spoilerRanges = attribute.entities.compactMap { entity -> Range<Int>? in
+                    if case .Spoiler = entity.type {
+                        return entity.range
+                    }
+                    return nil
+                }
+                for entity in attribute.entities {
+                    if spoilerRanges.contains(where: { $0.lowerBound <= entity.range.lowerBound && $0.upperBound >= entity.range.upperBound }) {
+                        continue
+                    }
+                    let rawText = Range<String.Index>(NSRange(location: entity.range.lowerBound, length: entity.range.count), in: item.message.text).map { String(item.message.text[$0]) }
+                    let text = rawText.flatMap { rawText in
+                        let text = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+                        return text.isEmpty ? nil : text
+                    }
+                    // `concealed` as the tap path computes it (`ChatMessageTextBubbleContentNode`): a link whose text is
+                    // not its URL, or a text with a right-to-left override, asks before opening.
                     switch entity.type {
                         case .Url:
-                            if hasUrls {
-                                singleUrl = nil
-                                break loop
-                            } else {
-                                if let range = Range<String.Index>(NSRange(location: entity.range.lowerBound, length: entity.range.count), in: item.message.text) {
-                                    singleUrl = String(item.message.text[range])
-                                    hasUrls = true
-                                }
+                            if let rawText, let text {
+                                links.append(ChatMessageAccessibilityLink(text: text, url: rawText, concealed: !doesUrlMatchText(url: rawText, text: rawText, fullText: item.message.text)))
                             }
                         case let .TextUrl(url):
-                            if hasUrls {
-                                singleUrl = nil
-                                break loop
-                            } else {
-                                singleUrl = url
-                                hasUrls = true
-                            }
+                            links.append(ChatMessageAccessibilityLink(text: text ?? url, url: url, concealed: !doesUrlMatchText(url: url, text: rawText ?? "", fullText: item.message.text)))
                         default:
                             break
                     }
+                }
+                if links.count == 1 {
+                    singleUrl = links[0].url
+                    singleUrlConcealed = links[0].concealed
+                    links = []
                 }
             } else if let attribute = attribute as? ReplyMessageAttribute, let replyMessage = item.message.associatedMessages[attribute.messageId] {
                 var replyLabel: String
@@ -615,6 +653,8 @@ public final class ChatMessageAccessibilityData {
         self.traits = traits
         self.customActions = customActions.isEmpty ? nil : customActions
         self.singleUrl = singleUrl
+        self.singleUrlConcealed = singleUrlConcealed
+        self.links = links
     }
     
     @objc private func noop() {
@@ -674,6 +714,12 @@ open class ChatMessageItemView: ListViewItemNode, ChatMessageItemNodeProtocol {
     open var resizeAnchor: ListViewItemResizeAnchor? {
         return nil
     }
+
+    /// While a streamed message's text is still arriving or being revealed: the chat list then lets it grow below the
+    /// screen rather than pushing what is on screen up (`CoreListItemView.growsTowardTopEdge`).
+    open var isStreamingContent: Bool {
+        return false
+    }
     
     private var fetchEffectDisposable: Disposable?
     
@@ -723,6 +769,13 @@ open class ChatMessageItemView: ListViewItemNode, ChatMessageItemNodeProtocol {
     }
     
     open func cancelInsertionAnimations() {
+    }
+    
+    /// The message arrived at the chat's newest edge while the chat was open, on the CoreList backend, which calls this
+    /// instead of `animateInsertion` (that one's slide is inert there; `docs/chat/corelist-chat-history-backend.md`).
+    /// Content that plays once when a message comes in starts here, as it does in `animateInsertion` under `ListViewImpl`:
+    /// a received dice's roll.
+    open func animateArrival() {
     }
     
     override open func animateInsertion(_ currentTimestamp: Double, duration: Double, options: ListViewItemAnimationOptions) {
@@ -784,6 +837,12 @@ open class ChatMessageItemView: ListViewItemNode, ChatMessageItemNodeProtocol {
     }
     
     open func updateHiddenMedia() {
+    }
+    
+    /// Makes the message's text selectable outside a context menu's extraction, as it is inside one: a host that shows
+    /// the bubble on its own preview (a feed post's card) turns it on. Its interaction must provide the selection's
+    /// hooks (`chatControllerNode`, `presentGlobalOverlayController`, `performTextSelectionAction`).
+    open func setTextSelectionAvailable(_ value: Bool) {
     }
     
     open func updateSelectionState(animated: Bool) {
@@ -1127,6 +1186,13 @@ open class ChatMessageItemView: ListViewItemNode, ChatMessageItemNodeProtocol {
     
     open func contentFrame() -> CGRect {
         return self.bounds
+    }
+
+    /// The bottom of everything the item draws for its message (in this node): `contentFrame()`'s, or lower where
+    /// something hangs under it (the buttons under a bubble). A host laying the message out among its own content (the
+    /// News tab's post row) makes room down to here.
+    open func contentBottom() -> CGFloat {
+        return self.contentFrame().maxY
     }
     
     private func playEffectAnimation(effect: AvailableMessageEffects.MessageEffect, force: Bool) {

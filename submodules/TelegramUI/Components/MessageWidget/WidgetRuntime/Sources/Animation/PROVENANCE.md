@@ -30,7 +30,7 @@ list parsers.
    parentheses; at most 4,096 characters. Twidget's text field became `canonical`, the reference's canonical form
    (`steps(1, start)` for `step-start`, `steps(n)` for an end position, `cubic-bezier(a, b, c, d)` and `linear(o p%, …)`
    with numbers as JavaScript's `String(number)`), made at parse time.
-4. **An `Easing` lives in the JS heap** (`std::allocate_shared` with `JSAllocator`, its points a `Vector`), because a
+4. **An `Easing` lives in the JS heap** (`std::allocate_shared` with `Allocator`, its points a `Vector`), because a
    widget can make 10,000 keyframes each with its own `linear()`. Twidget's per-thread parse cache (256 entries) is
    gone: an easing is parsed once per keyframe or effect and shared.
 5. **`pair_tokens`' per-thread cache is gone** (2,048 entries of up to 4,096-byte keys, on the system heap and shared

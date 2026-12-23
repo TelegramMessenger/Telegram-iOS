@@ -29,6 +29,8 @@ let package = Package(
         .package(name: "EncryptionProvider", path: "../EncryptionProvider"),
         .package(name: "Emoji", path: "../Emoji"),
         .package(name: "MediaPreuploadRegistry", path: "../MediaPreuploadRegistry"),
+        // The Lean sync core: run SyncCore/generate-swiftpm.sh first (its sources are generated).
+        .package(name: "LeanSyncCore", path: "./SyncCore"),
     ],
     targets: [
         // Targets are the basic building blocks of a package. A target can define a module or a test suite.
@@ -48,13 +50,22 @@ let package = Package(
                            .product(name: "FlatBuffers", package: "FlatBuffers", condition: nil),
                            .product(name: "FlatSerialization", package: "FlatSerialization", condition: nil),
                            .product(name: "EncryptionProvider", package: "EncryptionProvider", condition: nil),
-                           .product(name: "MediaPreuploadRegistry", package: "MediaPreuploadRegistry", condition: nil)],
+                           .product(name: "MediaPreuploadRegistry", package: "MediaPreuploadRegistry", condition: nil),
+                           .product(name: "LeanSyncCoreC", package: "LeanSyncCore", condition: nil)],
             path: "Sources",
-            swiftSettings: [.unsafeFlags(["-warnings-as-errors"])]),
+            swiftSettings: [
+                .unsafeFlags(["-warnings-as-errors"]),
+                .define("TELEGRAM_NEWS_FEED_API"),
+                .define("TELEGRAM_BOT_PROFILE_WIDGET_API"),
+            ]),
         .testTarget(
             name: "TelegramCoreTests",
             dependencies: ["TelegramCore"],
-            path: "Tests"
+            path: "Tests",
+            swiftSettings: [
+                .define("TELEGRAM_NEWS_FEED_API"),
+                .define("TELEGRAM_BOT_PROFILE_WIDGET_API"),
+            ]
         ),
     ]
 )

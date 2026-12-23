@@ -1300,11 +1300,14 @@ private final class ChatSendStarsScreenComponent: Component {
             
             for peer in peers {
                 let peerLabel: String
-                if peer.id == component.context.account.peerId {
+                switch chatSendStarsSendAsPeerKind(peer, accountPeerId: component.context.account.peerId) {
+                case .personal:
                     peerLabel = environment.strings.AffiliateProgram_PeerTypeSelf
-                } else if case .channel = peer {
+                case .channel:
                     peerLabel = environment.strings.Channel_Status
-                } else {
+                case .group:
+                    peerLabel = environment.strings.Group_Status
+                case .bot:
                     peerLabel = environment.strings.Bot_GenericBotStatus
                 }
                 let isSelected = peer.id == self.currentMyPeer?.id
@@ -1657,8 +1660,8 @@ private final class ChatSendStarsScreenComponent: Component {
             case let .react(reactData):
                 let topOthersCount: Int? = reactData.topPeers.filter({ !$0.isMy }).max(by: { $0.count < $1.count })?.count
                 if let topOthersCount {
-                    if let myTopPeer = reactData.myTopPeer {
-                        topCount = max(0, topOthersCount - myTopPeer.count + 1)
+                    if let currentSentAmount = reactData.currentSentAmount {
+                        topCount = max(0, topOthersCount - currentSentAmount + 1)
                     } else {
                         topCount = topOthersCount
                     }
@@ -2215,20 +2218,15 @@ private final class ChatSendStarsScreenComponent: Component {
                         contentHeight += 60.0
                     }
                     
-                    mappedTopPeers = reactData.topPeers
-                    if let index = mappedTopPeers.firstIndex(where: { $0.isMy }) {
-                        mappedTopPeers.remove(at: index)
-                    }
-                    
-                    var myCount = 0
-                    if let myTopPeer = reactData.myTopPeer {
-                        myCount += myTopPeer.count
-                    }
+                    // The amount already sent counts even when the peer the account reacted as is unknown (no
+                    // `myTopPeer`, even after the refetch): the row is then drawn as the default privacy says.
+                    var myCount = reactData.currentSentAmount ?? 0
                     var myCountAddition = 0
                     if self.didChangeAmount {
                         myCountAddition = Int(self.amount.realValue)
                     }
                     myCount += myCountAddition
+                    var myMappedTopPeer: ChatSendStarsScreen.TopPeer?
                     if myCount != 0 {
                         var topPeer: EnginePeer?
                         switch self.privacyPeer {
@@ -2240,17 +2238,14 @@ private final class ChatSendStarsScreenComponent: Component {
                             topPeer = peer
                         }
                         
-                        mappedTopPeers.append(ChatSendStarsScreen.TopPeer(
+                        myMappedTopPeer = ChatSendStarsScreen.TopPeer(
                             randomIndex: -1,
                             peer: topPeer,
                             isMy: true,
                             count: myCount
-                        ))
+                        )
                     }
-                    mappedTopPeers.sort(by: { $0.count > $1.count })
-                    if mappedTopPeers.count > 3 {
-                        mappedTopPeers = Array(mappedTopPeers.prefix(3))
-                    }
+                    mappedTopPeers = chatSendStarsLeaderboard(reactData.topPeers, my: myMappedTopPeer, isMy: \.isMy, count: \.count, limit: 3)
                     
                     var animateItems = false
                     var itemPositionTransition = transition
@@ -2315,23 +2310,37 @@ private final class ChatSendStarsScreenComponent: Component {
                                     let context = component.context
                                     
                                     if case .user = peer {
-                                        if let peerInfoController = context.sharedContext.makePeerInfoController(
-                                            context: context,
-                                            updatedPresentationData: nil,
-                                            peer: peer,
-                                            mode: .generic,
-                                            avatarInitiallyExpanded: false,
-                                            fromChat: false,
-                                            requestsContext: nil
-                                        ) {
+                                        // The profile goes under the sheet once it is built: the sheet's place in the stack is
+                                        // read again then, and nothing happens if the sheet has gone.
+                                        Task { @MainActor [weak controller, weak navigationController] in
+                                            guard let peerInfoController = await context.sharedContext.makePeerInfoController(
+                                                context: context,
+                                                updatedPresentationData: nil,
+                                                peer: peer,
+                                                mode: .generic,
+                                                avatarInitiallyExpanded: false,
+                                                fromChat: false,
+                                                requestsContext: nil
+                                            ) else {
+                                                return
+                                            }
+                                            guard let controller, let navigationController else {
+                                                return
+                                            }
+                                            var viewControllers = navigationController.viewControllers
+                                            guard let index = viewControllers.firstIndex(where: { $0 === controller }) else {
+                                                return
+                                            }
                                             viewControllers.insert(peerInfoController, at: index)
+                                            navigationController.setViewControllers(viewControllers, animated: true)
+                                            controller.dismiss()
                                         }
                                     } else {
                                         let chatController = context.sharedContext.makeChatController(context: context, chatLocation: .peer(id: peer.id), subject: nil, botStart: nil, mode: .standard(.default), params: nil)
                                         viewControllers.insert(chatController, at: index)
+                                        navigationController.setViewControllers(viewControllers, animated: true)
+                                        controller.dismiss()
                                     }
-                                    navigationController.setViewControllers(viewControllers, animated: true)
-                                    controller.dismiss()
                                 },
                                 isEnabled: topPeer.peer != nil && topPeer.peer?.id != component.context.account.peerId,
                                 animateAlpha: false
@@ -2972,14 +2981,41 @@ public class ChatSendStarsScreen: ViewControllerComponentContainer {
             balance = .single(nil)
         }
         
-        var currentSentAmount: Int?
-        var myTopPeer: ReactionsMessageAttribute.TopPeer?
-        if let myPeer = topPeers.first(where: { $0.isMy }) {
-            myTopPeer = myPeer
-            currentSentAmount = Int(myPeer.count)
+        typealias ResolvedTopPeers = (topPeers: [ReactionsMessageAttribute.TopPeer], peers: [EnginePeer.Id: EnginePeer?])
+        let resolveTopPeers: ([ReactionsMessageAttribute.TopPeer]) -> Signal<ResolvedTopPeers, NoError> = { topPeers in
+            return context.engine.data.get(EngineDataMap(topPeers.compactMap(\.peerId).map(TelegramEngine.EngineData.Item.Peer.Peer.init(id:))))
+            |> map { peers -> ResolvedTopPeers in
+                return (topPeers, peers)
+            }
         }
-        
-        let allPeerIds = topPeers.compactMap(\.peerId)
+        // A sender to name whose peer is not stored would have no name or avatar: refetch the message's reactions, which
+        // stores the senders' users and chats, and read them again, rather than lose the sender from the leaderboard.
+        // The sheet opens after the refetch, so the wait is bounded: past it the sheet opens with what is stored.
+        let resolvedTopPeers: Signal<ResolvedTopPeers, NoError> = resolveTopPeers(topPeers)
+        |> mapToSignal { resolved -> Signal<ResolvedTopPeers, NoError> in
+            guard case let .message(messageId) = reactSubject, !chatSendStarsMissingTopPeerIds(resolved.topPeers, peer: { resolved.peers[$0] ?? nil }).isEmpty else {
+                return .single(resolved)
+            }
+            // Started on its own, so that a refetch outlasting the wait still stores the senders for the next open.
+            let refetched = ValuePromise<Bool>(false, ignoreRepeated: true)
+            let _ = context.engine.messages.refreshMessageReactions(id: messageId).startStandalone(completed: {
+                refetched.set(true)
+            })
+            return refetched.get()
+            |> filter { $0 }
+            |> take(1)
+            |> ignoreValues
+            |> timeout(1.5, queue: Queue.concurrentDefaultQueue(), alternate: .complete())
+            |> mapToSignal { _ -> Signal<ResolvedTopPeers, NoError> in
+                // Never called: only the wait's completion counts.
+            }
+            |> then(
+                context.engine.data.get(TelegramEngine.EngineData.Item.Messages.Message(id: messageId))
+                |> mapToSignal { message -> Signal<ResolvedTopPeers, NoError> in
+                    return resolveTopPeers(message.flatMap { mergedMessageReactions(attributes: $0.attributes, isTags: false)?.topPeers } ?? resolved.topPeers)
+                }
+            )
+        }
         
         let channelsForPublicReaction: Signal<[EnginePeer], NoError>
         switch reactSubject {
@@ -3025,19 +3061,22 @@ public class ChatSendStarsScreen: ViewControllerComponentContainer {
         return combineLatest(
             context.engine.data.get(
                 TelegramEngine.EngineData.Item.Peer.Peer(id: peerId),
-                TelegramEngine.EngineData.Item.Peer.Peer(id: context.account.peerId),
-                EngineDataMap(allPeerIds.map(TelegramEngine.EngineData.Item.Peer.Peer.init(id:)))
+                TelegramEngine.EngineData.Item.Peer.Peer(id: context.account.peerId)
             ),
+            resolvedTopPeers,
             balance,
             channelsForPublicReaction,
             defaultPrivacyPeer
         )
-        |> map { peerAndTopPeerMap, balance, channelsForPublicReaction, defaultPrivacyPeer -> InitialData? in
-            let (peer, myPeerValue, topPeerMap) = peerAndTopPeerMap
+        |> map { peerAndMyPeer, resolvedTopPeers, balance, channelsForPublicReaction, defaultPrivacyPeer -> InitialData? in
+            let (peer, myPeerValue) = peerAndMyPeer
+            let (topPeers, topPeerMap) = resolvedTopPeers
             let myPeer = myPeer ?? myPeerValue
             guard let peer, let myPeer else {
                 return nil
             }
+            
+            let currentSentAmount = topPeers.first(where: { $0.isMy }).flatMap { Int($0.count) }
             
             var nextRandomIndex = 0
             return InitialData(
@@ -3048,7 +3087,7 @@ public class ChatSendStarsScreen: ViewControllerComponentContainer {
                     channelsForPublicReaction: channelsForPublicReaction,
                     reactSubject: reactSubject,
                     currentSentAmount: currentSentAmount,
-                    topPeers: chatSendStarsShownTopPeers(topPeers, peer: { topPeerMap[$0] ?? nil }, limit: 3).map { topPeer -> ChatSendStarsScreen.TopPeer in
+                    topPeers: chatSendStarsShownTopPeers(topPeers, peer: { topPeerMap[$0] ?? nil }).map { topPeer -> ChatSendStarsScreen.TopPeer in
                         let randomIndex = nextRandomIndex
                         nextRandomIndex += 1
                         return ChatSendStarsScreen.TopPeer(
@@ -3058,26 +3097,12 @@ public class ChatSendStarsScreen: ViewControllerComponentContainer {
                             count: topPeer.count
                         )
                     },
-                    myTopPeer: myTopPeer.flatMap { topPeer -> ChatSendStarsScreen.TopPeer? in
-                        guard let topPeerId = topPeer.peerId else {
-                            return ChatSendStarsScreen.TopPeer(
-                                randomIndex: -1,
-                                peer: nil,
-                                isMy: topPeer.isMy,
-                                count: Int(topPeer.count)
-                            )
-                        }
-                        guard let topPeerValue = topPeerMap[topPeerId] else {
-                            return nil
-                        }
-                        guard let topPeerValue else {
-                            return nil
-                        }
+                    myTopPeer: chatSendStarsMyTopPeer(topPeers, peer: { topPeerMap[$0] ?? nil }).flatMap { topPeer -> ChatSendStarsScreen.TopPeer? in
                         return ChatSendStarsScreen.TopPeer(
                             randomIndex: -1,
-                            peer: topPeer.isAnonymous ? nil : topPeerValue,
+                            peer: topPeer.peer,
                             isMy: topPeer.isMy,
-                            count: Int(topPeer.count)
+                            count: topPeer.count
                         )
                     },
                     minAmount: minAmount,

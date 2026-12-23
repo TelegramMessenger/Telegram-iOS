@@ -73,7 +73,7 @@ extension UpdateInterpreter {
                     updatedState.addPreCachedStory(id: id, story: story)
                 }
             }
-            updatedState.addMessages([message], location: .UpperHistoryBlock)
+            updatedState.addMessages([message], location: accountInOrderLocation(message))
 
             if let reportDeliveryAttribute = message.attributes.first(where: { $0 is ReportDeliveryMessageAttribute }) as? ReportDeliveryMessageAttribute, case let .Id(id) = message.id, reportDeliveryAttribute.untilDate > currentTime {
                 updatedState.addReportMessageDelivery(messageIds: [id])
@@ -243,11 +243,31 @@ extension UpdateInterpreter {
         } else if let topMsgId {
             threadId = Int64(topMsgId)
         }
-        updatedState.addUpdateChatInputState(peerId: peer.peerId, threadId: threadId, state: inputState)
+        // The server's date of the draft, so the replay applies it only over an older local draft (M6b, "newer wins").
+        let date: Int32?
+        switch draft {
+        case let .draftMessage(draftMessageData):
+            date = draftMessageData.date
+        case let .draftMessageEmpty(draftMessageEmptyData):
+            date = draftMessageEmptyData.date
+        }
+        // The chat's AI composer style rides on its own draft, not a thread's (`aicompose.setChatStyle` takes the chat).
+        if threadId == nil {
+            updatedState.addUpdateAiComposeChatStyle(peerId: peer.peerId, style: _internal_aiComposeChatStyle(apiDraft: draft))
+            // A style-only update (an empty draft with no date) changes the style, not the draft.
+            if case let .draftMessageEmpty(empty) = draft, empty.date == nil, empty.aiStyle != nil {
+                return
+            }
+        }
+        updatedState.addUpdateChatInputState(peerId: peer.peerId, threadId: threadId, state: inputState, date: date)
     }
     
     mutating func applyMessagePoll(_ updateMessagePollData: Api.Update.Cons_updateMessagePoll) {
-        updatedState.updateMessagePoll(MediaId(namespace: Namespaces.Media.CloudPoll, id: updateMessagePollData.pollId), poll: updateMessagePollData.poll, results: updateMessagePollData.results)
+        var messageId: MessageId?
+        if let peer = updateMessagePollData.peer, let msgId = updateMessagePollData.msgId {
+            messageId = MessageId(peerId: peer.peerId, namespace: Namespaces.Message.Cloud, id: msgId)
+        }
+        updatedState.updateMessagePoll(MediaId(namespace: Namespaces.Media.CloudPoll, id: updateMessagePollData.pollId), poll: updateMessagePollData.poll, results: updateMessagePollData.results, messageId: messageId, threadId: updateMessagePollData.topMsgId.flatMap(Int64.init))
     }
     
     mutating func applyNewScheduledMessage(_ updateNewScheduledMessageData: Api.Update.Cons_updateNewScheduledMessage) {

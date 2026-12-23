@@ -67,6 +67,9 @@ NSString *const kGPUImageToneCurveFragmentShaderString = SHADER_STRING
 
 - (void)dealloc
 {
+#if TARGET_OS_MACCATALYST
+    // Catalyst: OpenGL ES is unavailable on Mac Catalyst; this GL code path is compiled out.
+#else
     runSynchronouslyOnVideoProcessingQueue(^{
         [GPUImageContext useImageProcessingContext];
 
@@ -77,6 +80,7 @@ NSString *const kGPUImageToneCurveFragmentShaderString = SHADER_STRING
             free(toneCurveByteArray);
         }
     });
+#endif
 }
 
 #pragma mark -
@@ -323,6 +327,9 @@ NSString *const kGPUImageToneCurveFragmentShaderString = SHADER_STRING
 
 - (void)updateToneCurveTexture;
 {
+#if TARGET_OS_MACCATALYST
+    // Catalyst: OpenGL ES is unavailable on Mac Catalyst; this GL code path is compiled out.
+#else
     runSynchronouslyOnVideoProcessingQueue(^{
         [GPUImageContext useImageProcessingContext];
         if (!toneCurveTexture)
@@ -360,6 +367,7 @@ NSString *const kGPUImageToneCurveFragmentShaderString = SHADER_STRING
             glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 256 /*width*/, 1 /*height*/, 0, GL_BGRA, GL_UNSIGNED_BYTE, toneCurveByteArray);
         }        
     });
+#endif
 }
 
 #pragma mark -
@@ -367,6 +375,9 @@ NSString *const kGPUImageToneCurveFragmentShaderString = SHADER_STRING
 
 - (void)renderToTextureWithVertices:(const GLfloat *)vertices textureCoordinates:(const GLfloat *)textureCoordinates;
 {
+#if TARGET_OS_MACCATALYST
+    // Catalyst: OpenGL ES is unavailable on Mac Catalyst; this GL code path is compiled out.
+#else
     if (self.preventRendering)
     {
         [firstInputFramebuffer unlock];
@@ -401,6 +412,7 @@ NSString *const kGPUImageToneCurveFragmentShaderString = SHADER_STRING
     {
         dispatch_semaphore_signal(imageCaptureSemaphore);
     }
+#endif
 }
 
 #pragma mark -

@@ -9,6 +9,11 @@ import CoreGraphics
 ///     between                    ->  anchor + offset - contentBase   (parked; slope +1)
 ///     offset >= highBreakpoint   ->  hi                              (constant; pushed out)
 ///
+/// A `.top` map may carry an anchor FLOOR (`anchorFloor`, frame space): the display anchor never sits above it, so the
+/// constant low segment is `max(lo, anchorFloor)` (`CoreListAttachmentDisplayTop.followsFirstRow`: the anchor rides the
+/// content's top until it reaches the display's minimum). With a floor at or past `hi` the map is `hi` throughout. The
+/// list's floor is the content's top, at or above every band's top, so there it never binds.
+///
 /// This type is the single definition of the sticky math. The per-frame path evaluates
 /// `y(atOffset:)`; the baked-keyframe path composes the same map with a scroll trajectory. Writing
 /// the math a second time is how this feature rots.
@@ -22,6 +27,9 @@ struct AttachmentOffsetMap {
     let anchor: CGFloat
     /// Screen y of frame-space 0 at offset 0: `containerOriginY - window.minY`.
     let contentBase: CGFloat
+    /// `.top` only: the frame-space y the anchor never sits above (row 0's top while it is in the window, for
+    /// `followsFirstRow`). nil: no floor.
+    let anchorFloor: CGFloat?
     let edge: CoreListAttachmentEdge
     let isFloating: Bool
     /// The attachment's measured height. Stored, not just folded into `hi`, because the yield
@@ -45,11 +53,13 @@ struct AttachmentOffsetMap {
          contentBase: CGFloat,
          edge: CoreListAttachmentEdge,
          isFloating: Bool,
-         yield: (partners: [AttachmentOffsetMap], gap: CGFloat)? = nil) {
+         yield: (partners: [AttachmentOffsetMap], gap: CGFloat)? = nil,
+         anchorFloor: CGFloat? = nil) {
         self.lo = bandTop
         self.hi = bandBottom - height
         self.anchor = anchor
         self.contentBase = contentBase
+        self.anchorFloor = edge == .top ? anchorFloor : nil
         self.edge = edge
         self.isFloating = isFloating
         self.height = height
@@ -58,7 +68,11 @@ struct AttachmentOffsetMap {
 
     /// The display anchor expressed in frame space at a given engine offset.
     func anchorInFrameSpace(atOffset offset: CGFloat) -> CGFloat {
-        anchor + offset - contentBase
+        let anchor = self.anchor + offset - contentBase
+        if let anchorFloor {
+            return max(anchor, anchorFloor)
+        }
+        return anchor
     }
 
     func y(atOffset offset: CGFloat) -> CGFloat {
@@ -113,10 +127,10 @@ struct AttachmentOffsetMap {
         }
     }
 
-    /// Offset at which the anchor reaches `lo`. `nil` when the attachment does not float, because a
-    /// non-floating map is one constant segment with no breakpoints.
+    /// Offset at which the anchor reaches `lo`, or the floor when it is higher. `nil` when the attachment does not float,
+    /// because a non-floating map is one constant segment with no breakpoints.
     var lowBreakpoint: CGFloat? {
-        isFloating ? lo + contentBase - anchor : nil
+        isFloating ? max(lo, anchorFloor ?? -.infinity) + contentBase - anchor : nil
     }
 
     /// Offset at which the anchor reaches `hi`.

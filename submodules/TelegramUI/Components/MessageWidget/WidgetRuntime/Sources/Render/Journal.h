@@ -12,6 +12,10 @@
 // std::bad_alloc at the widget's memory limit.
 #pragma once
 
+#include "Sources/Engine/Atom.h"
+#include "Sources/Engine/Cx.h"
+#include "Sources/Engine/String.h"
+#include "Sources/Engine/Value.h"
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -60,7 +64,7 @@ struct JournalEntry {
 class Journal {
 public:
 
-    explicit Journal(JSContext* ctx);
+    explicit Journal(Cx* ctx);
     /// Releases every entry's node: the context must be alive.
     ~Journal();
     Journal(const Journal&) = delete;
@@ -69,7 +73,7 @@ public:
     /// Adds `kind` to `node`'s entry, making one (and retaining the node) the first time `node` is recorded. Records
     /// nothing before the boot's build (it reads everything). Throws std::bad_alloc (the memory limit); the journal is
     /// then unchanged.
-    void record(JSContext* ctx, Node& node, JournalKind kind);
+    void record(Cx* ctx, Node& node, JournalKind kind);
 
     /// The boot's build read the whole document: from here the journal records what changes. Clears it.
     void markBuilt() noexcept;
@@ -107,7 +111,7 @@ public:
 
 private:
     using Index = std::unordered_map<Node*, size_t, std::hash<Node*>, std::equal_to<Node*>,
-                                     JSAllocator<std::pair<Node* const, size_t>>>;
+                                     Allocator<std::pair<Node* const, size_t>>>;
 
     Vector<JournalEntry> m_entries;
     /// Node → its entry's position: safe to key by pointer, since every key's entry holds its node.

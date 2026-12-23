@@ -2,6 +2,7 @@
 #define OngoingCallContext_h
 
 #import <Foundation/Foundation.h>
+#import <TgVoipWebrtc/BroadcastAudioCoreC.h>
 
 #if TARGET_OS_IOS
 #import <UIKit/UIKit.h>
@@ -63,6 +64,11 @@
 /// RTCAudioSession allowed to deactivate the AVAudioSession after an interruption. Off by default.
 + (void)setLegacyBehaviorEnabled:(bool)enabled;
 + (bool)legacyBehaviorEnabled;
+
+/// Call audio units initialized afterwards duck the app's other audio (media played during a call) as little as the
+/// system allows, and only while someone in the call speaks (iOS 17+). Off by default. The app sets it at launch
+/// with the concurrent audio session's switch.
++ (void)setReducesOtherAudioDucking:(bool)reduces;
 
 /// Called on the WebRTC worker thread after every attempt to start the real audio unit. `started`
 /// is false while attempts fail (`failure` names the failed step) and true once the device runs,
@@ -292,8 +298,11 @@ typedef NS_ENUM(int32_t, OngoingCallDataSavingWebrtc) {
 @property (nonatomic, copy) void (^ _Nullable signalBarsChanged)(int32_t);
 @property (nonatomic, copy) void (^ _Nullable audioLevelUpdated)(float);
 
+/// `opusDnnWeights`: libopus's neural weights for Opus DRED (call versions 10.0.0 and 11.0.0, which also read
+/// `audio_dred` from `customParameters`); nil: no DRED.
 - (instancetype _Nonnull)initWithVersion:(NSString * _Nonnull)version
                         customParameters:(NSString * _Nullable)customParameters
+                          opusDnnWeights:(NSData * _Nullable)opusDnnWeights
                                    queue:(id<OngoingCallThreadLocalContextQueueWebrtc> _Nonnull)queue
                                    proxy:(VoipProxyServerWebrtc * _Nullable)proxy
                              networkType:(OngoingCallNetworkTypeWebrtc)networkType dataSaving:(OngoingCallDataSavingWebrtc)dataSaving
@@ -325,6 +334,14 @@ typedef NS_ENUM(int32_t, OngoingCallDataSavingWebrtc) {
 
 - (void)setIsMuted:(bool)isMuted;
 - (void)setIsLowBatteryLevel:(bool)isLowBatteryLevel;
+// Whether the device's power state lets this call send AV1 (call versions 10.0.0 and 11.0.0; other engines ignore it).
+- (void)setVideoSendAv1AllowedByPower:(bool)allowed;
+// Debug controls (the call screen's video debug overlay; call versions 10.0.0 and 11.0.0, other engines ignore them):
+// the camera sender's codec forced to `codecName` among the negotiated ones (nil or empty: the engine's own choice),
+// its bitrate cap in kbps (0: the default), and the engine's latest "video stats" line (nil before the first one).
+- (void)setVideoSendCodecOverride:(NSString * _Nullable)codecName;
+- (void)setVideoSendMaxBitrateKbps:(int32_t)kbps;
+- (NSString * _Nullable)videoStatsLine;
 - (void)setNetworkType:(OngoingCallNetworkTypeWebrtc)networkType;
 - (GroupCallDisposable * _Nonnull)addVideoOutputWithIsIncoming:(bool)isIncoming sink:(void (^_Nonnull)(CallVideoFrameData * _Nonnull))sink;
 - (void)makeIncomingVideoView:(void (^_Nonnull)(UIView<OngoingCallThreadLocalContextWebrtcVideoView> * _Nullable))completion;
@@ -341,8 +358,6 @@ typedef NS_ENUM(int32_t, OngoingCallDataSavingWebrtc) {
 
 typedef struct {
     bool isConnected;
-    bool isTransitioningFromBroadcastToRtc;
-    bool isBroadcast;
 } GroupCallNetworkState;
 
 typedef NS_ENUM(int32_t, OngoingGroupCallMediaChannelType) {
@@ -364,12 +379,6 @@ typedef NS_ENUM(int32_t, OngoingGroupCallMediaChannelType) {
 
 @end
 
-@protocol OngoingGroupCallBroadcastPartTask <NSObject>
-
-- (void)cancel;
-
-@end
-
 @protocol OngoingGroupCallMediaChannelDescriptionTask <NSObject>
 
 - (void)cancel;
@@ -378,32 +387,20 @@ typedef NS_ENUM(int32_t, OngoingGroupCallMediaChannelType) {
 
 typedef NS_ENUM(int32_t, OngoingCallConnectionMode) {
     OngoingCallConnectionModeNone,
-    OngoingCallConnectionModeRtc,
-    OngoingCallConnectionModeBroadcast
-};
-
-typedef NS_ENUM(int32_t, OngoingGroupCallBroadcastPartStatus) {
-    OngoingGroupCallBroadcastPartStatusSuccess,
-    OngoingGroupCallBroadcastPartStatusNotReady,
-    OngoingGroupCallBroadcastPartStatusResyncNeeded
+    OngoingCallConnectionModeRtc
 };
 
 typedef NS_ENUM(int32_t, OngoingGroupCallVideoContentType) {
     OngoingGroupCallVideoContentTypeNone,
     OngoingGroupCallVideoContentTypeGeneric,
     OngoingGroupCallVideoContentTypeScreencast,
+    // A screencast captured in-app (ScreenCaptureKit, iOS 27): hardware H264 at level 5.2, up to 60 fps,
+    // 2 Mbit/s. Screencast (the ReplayKit broadcast) encodes as before.
+    OngoingGroupCallVideoContentTypeScreencastInApp,
+    // A main (camera) connection whose video is the in-app screen capture, encoded as ScreencastInApp
+    // is (the debug "screen share as camera"; GroupInstanceReferenceImpl only).
+    OngoingGroupCallVideoContentTypeGenericInAppScreenCapture,
 };
-
-@interface OngoingGroupCallBroadcastPart : NSObject
-
-@property (nonatomic, readonly) int64_t timestampMilliseconds;
-@property (nonatomic, readonly) double responseTimestamp;
-@property (nonatomic, readonly) OngoingGroupCallBroadcastPartStatus status;
-@property (nonatomic, strong, readonly) NSData * _Nonnull oggData;
-
-- (instancetype _Nonnull)initWithTimestampMilliseconds:(int64_t)timestampMilliseconds responseTimestamp:(double)responseTimestamp status:(OngoingGroupCallBroadcastPartStatus)status oggData:(NSData * _Nonnull)oggData;
-
-@end
 
 typedef NS_ENUM(int32_t, OngoingGroupCallRequestedVideoQuality) {
     OngoingGroupCallRequestedVideoQualityThumbnail,
@@ -455,6 +452,10 @@ typedef NS_ENUM(int32_t, OngoingGroupCallRequestedVideoQuality) {
 
 @property (nonatomic, copy) void (^ _Nullable signalBarsChanged)(int32_t);
 
+// This call's broadcast audio core (BroadcastAudioCoreC.h), attached to the call's audio device. Borrowed: valid for
+// the context's lifetime; do not release it. Inactive until BroadcastAudioCoreSetActive.
+@property (nonatomic, readonly) BroadcastAudioCoreRef _Nonnull broadcastAudioCore;
+
 - (instancetype _Nonnull)initWithQueue:(id<OngoingCallThreadLocalContextQueueWebrtc> _Nonnull)queue
     networkStateUpdated:(void (^ _Nonnull)(GroupCallNetworkState))networkStateUpdated
     audioLevelsUpdated:(void (^ _Nonnull)(NSArray<NSNumber *> * _Nonnull))audioLevelsUpdated
@@ -463,10 +464,10 @@ typedef NS_ENUM(int32_t, OngoingGroupCallRequestedVideoQuality) {
     outputDeviceId:(NSString * _Nonnull)outputDeviceId
     videoCapturer:(OngoingCallThreadLocalContextVideoCapturer * _Nullable)videoCapturer
     requestMediaChannelDescriptions:(id<OngoingGroupCallMediaChannelDescriptionTask> _Nonnull (^ _Nonnull)(NSArray<NSNumber *> * _Nonnull, void (^ _Nonnull)(NSArray<OngoingGroupCallMediaChannelDescription *> * _Nonnull)))requestMediaChannelDescriptions
-    requestCurrentTime:(id<OngoingGroupCallBroadcastPartTask> _Nonnull (^ _Nonnull)(void (^ _Nonnull)(int64_t)))requestAudioBroadcastPart
-    requestAudioBroadcastPart:(id<OngoingGroupCallBroadcastPartTask> _Nonnull (^ _Nonnull)(int64_t, int64_t, void (^ _Nonnull)(OngoingGroupCallBroadcastPart * _Nullable)))requestAudioBroadcastPart
-    requestVideoBroadcastPart:(id<OngoingGroupCallBroadcastPartTask> _Nonnull (^ _Nonnull)(int64_t, int64_t, int32_t, OngoingGroupCallRequestedVideoQuality, void (^ _Nonnull)(OngoingGroupCallBroadcastPart * _Nullable)))requestVideoBroadcastPart
     outgoingAudioBitrateKbit:(int32_t)outgoingAudioBitrateKbit
+    dredFixedPacketLossPercent:(int32_t)dredFixedPacketLossPercent
+    dredReceiveEnabled:(bool)dredReceiveEnabled
+    opusDnnWeights:(NSData * _Nullable)opusDnnWeights
     videoContentType:(OngoingGroupCallVideoContentType)videoContentType
     enableNoiseSuppression:(bool)enableNoiseSuppression
     disableAudioInput:(bool)disableAudioInput
@@ -479,7 +480,8 @@ audioDevice:(SharedCallAudioDevice * _Nullable)audioDevice
 isConference:(bool)isConference
 isActiveByDefault:(bool)isActiveByDefault
 encryptDecrypt:(NSData * _Nullable (^ _Nullable)(NSData * _Nonnull, int64_t, bool, int32_t))encryptDecrypt
-useReferenceImpl:(bool)useReferenceImpl;
+useReferenceImpl:(bool)useReferenceImpl
+allowAv1ScreencastSending:(bool)allowAv1ScreencastSending;
 
 - (void)stop:(void (^ _Nullable)())completion;
 
@@ -487,7 +489,7 @@ useReferenceImpl:(bool)useReferenceImpl;
 
 - (void)setTone:(CallAudioTone * _Nullable)tone;
 
-- (void)setConnectionMode:(OngoingCallConnectionMode)connectionMode keepBroadcastConnectedIfWasEnabled:(bool)keepBroadcastConnectedIfWasEnabled isUnifiedBroadcast:(bool)isUnifiedBroadcast;
+- (void)setConnectionMode:(OngoingCallConnectionMode)connectionMode;
 
 - (void)emitJoinPayload:(void (^ _Nonnull)(NSString * _Nonnull, uint32_t))completion;
 - (void)setJoinResponsePayload:(NSString * _Nonnull)payload;

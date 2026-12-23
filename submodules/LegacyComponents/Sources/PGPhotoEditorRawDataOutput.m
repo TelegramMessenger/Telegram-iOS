@@ -98,6 +98,9 @@
 
 - (void)renderAtInternalSize
 {
+#if TARGET_OS_MACCATALYST
+    // Catalyst: OpenGL ES is unavailable on Mac Catalyst; this GL code path is compiled out.
+#else
     [GPUImageContext setActiveShaderProgram:dataProgram];
     
     outputFramebuffer = [[GPUImageContext sharedFramebufferCache] fetchFramebufferForSize:_imageSize onlyTexture:false];
@@ -140,6 +143,7 @@
     
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
     [firstInputFramebuffer unlock];
+#endif
 }
 
 - (PGByteColorVector)colorAtLocation:(CGPoint)locationInImage
@@ -226,6 +230,10 @@
 
 - (GLubyte *)rawBytesForImage
 {
+#if TARGET_OS_MACCATALYST
+    // Catalyst: OpenGL ES is unavailable on Mac Catalyst; this GL code path is compiled out.
+    return _rawBytesForImage; // stays nil/NULL on Catalyst; referenced so the accessor keeps backing its ivar
+#else
     if ((_rawBytesForImage == NULL) && (![GPUImageContext supportsFastTextureUpload]))
     {
         _rawBytesForImage = (GLubyte *) calloc((unsigned long)(_imageSize.width * _imageSize.height * 4), sizeof(GLubyte));
@@ -259,6 +267,7 @@
         
         return _rawBytesForImage;
     }
+#endif
 }
 
 - (NSUInteger)bytesPerRowInOutput

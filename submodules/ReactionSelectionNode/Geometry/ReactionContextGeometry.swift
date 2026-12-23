@@ -61,3 +61,19 @@ public func reactionContextBackgroundContentBounds(backgroundFrame: CGRect, larg
     }
     return CGRect(x: panelBounds.minX, y: bounds.minY, width: panelBounds.width, height: bounds.height)
 }
+
+/// How far above its anchor a reaction bar ends (`calculateBackgroundFrame`'s background offset).
+public let reactionContextBarAnchorSpacing: CGFloat = 7.0
+
+/// The highest a reaction bar's top goes, master's clamp: the bar's side inset below the top inset. The side inset is
+/// 11pt plus the background's left inset (the layout's left inset plus the bar's own 6pt), or that inset alone for a bar
+/// whose tail is forced to the right.
+public func reactionContextBarMinY(topInset: CGFloat, backgroundLeftInset: CGFloat, forceTailToRight: Bool) -> CGFloat {
+    return topInset + (forceTailToRight ? backgroundLeftInset : 11.0 + backgroundLeftInset)
+}
+
+/// The highest anchor a bar of `height` hangs from at its full distance: above it, the top clamp holds the bar down and
+/// its bottom (and tail) comes closer to the anchor.
+public func reactionContextBarMinAnchorY(barMinY: CGFloat, height: CGFloat) -> CGFloat {
+    return barMinY + height + reactionContextBarAnchorSpacing
+}

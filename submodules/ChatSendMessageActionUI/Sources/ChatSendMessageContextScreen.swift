@@ -206,6 +206,7 @@ final class ChatSendMessageContextScreenComponent: Component {
         private var updateSourcePositionsDisplayLink: SharedDisplayLinkDriver.Link?
         
         private var stableSourceSendButtonFrame: CGRect?
+        private var sourceSendButtonInitialScale: CGFloat?
         
         override init(frame: CGRect) {
             self.backgroundView = BlurredBackgroundView(color: .clear, enableBlur: true)
@@ -468,7 +469,14 @@ final class ChatSendMessageContextScreenComponent: Component {
             } else {
                 switch self.presentationAnimationState {
                 case .initial:
-                    sendButtonScale = 0.75
+                    // The copy takes over from the size the source has when the menu opens: usually pressed in, but
+                    // not if the finger lifted while the menu's data was loading and the source has grown back.
+                    if let sourceSendButtonInitialScale = self.sourceSendButtonInitialScale {
+                        sendButtonScale = sourceSendButtonInitialScale
+                    } else {
+                        sendButtonScale = (component.sourceSendButton.asyncdisplaykit_node as? ChatSendMessageActionSheetControllerSourceSendButtonNode)?.sendButtonDisplayScale ?? 0.75
+                        self.sourceSendButtonInitialScale = sendButtonScale
+                    }
                 default:
                     sendButtonScale = 1.0
                 }
@@ -550,6 +558,29 @@ final class ChatSendMessageContextScreenComponent: Component {
                 
                 items.append(.separator)
             }
+            if case let .sendMessage(sendMessage) = component.params, let aiRewrite = sendMessage.aiRewrite {
+                // A setting of the chat rather than a way to send, so it goes first, apart from the sends: while the
+                // chat rewrites what is sent, turning that off; otherwise the AI Editor, once the menu is gone.
+                items.append(.action(ContextMenuActionItem(
+                    id: AnyHashable("aiRewrite"),
+                    text: aiRewrite.isOn ? environment.strings.Chat_SendMessageMenu_AIRewriteTurnOff : environment.strings.Chat_SendMessageMenu_RewriteWithAI,
+                    icon: { theme in
+                        return generateTintedImage(image: UIImage(bundleImageName: "Chat/Input/Text/InputAIIcon"), color: theme.contextMenu.primaryColor)
+                    }, action: { [weak self] _, _ in
+                        guard let self else {
+                            return
+                        }
+                        if aiRewrite.isOn {
+                            aiRewrite.turnOff()
+                        } else {
+                            aiRewrite.open()
+                        }
+                        self.environment?.controller()?.dismiss()
+                    }
+                )))
+                items.append(.separator)
+            }
+            
             switch component.params {
             case let.sendMessage(sendMessage):
                 if sendMessage.canSendWithoutSwitching {
@@ -1321,7 +1352,8 @@ final class ChatSendMessageContextScreenComponent: Component {
                         transition: transition
                     )
                 case .animatedOut:
-                    transition.setAlpha(view: actionsStackNode.view, alpha: 0.0)
+                    // The menu leaves by scale alone, as it came. Its native glass does not follow an alpha animation
+                    // of an ancestor: it vanished on the first frame while the rows were still fading out.
                     transition.setScale(view: actionsStackNode.view, scale: 0.001)
                     
                     messageItemView.animateOut(

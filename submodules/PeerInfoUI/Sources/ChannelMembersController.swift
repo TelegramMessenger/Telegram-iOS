@@ -685,8 +685,15 @@ public func channelMembersController(context: AccountContext, updatedPresentatio
             return $0.withUpdatedRemovingPeerId(memberId)
         }
         
-        removePeerDisposable.set((context.peerChannelMemberCategoriesContextsManager.updateMemberBannedRights(engine: context.engine, peerId: peerId, memberId: memberId, bannedRights: TelegramChatBannedRights(flags: [.banReadMessages], untilDate: Int32.max))
-        |> deliverOnMainQueue).start(completed: {
+        // A refused removal brings the row back and says so (issue #266).
+        removePeerDisposable.set((context.peerChannelMemberCategoriesContextsManager.removeMember(engine: context.engine, peerId: peerId, memberId: memberId)
+        |> deliverOnMainQueue).start(error: { _ in
+            updateState {
+                return $0.withUpdatedRemovingPeerId(nil)
+            }
+            let presentationData = updatedPresentationData?.initial ?? context.sharedContext.currentPresentationData.with { $0 }
+            presentControllerImpl?(textAlertController(context: context, updatedPresentationData: updatedPresentationData, title: nil, text: presentationData.strings.Login_UnknownError, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})]), nil)
+        }, completed: {
             updateState {
                 return $0.withUpdatedRemovingPeerId(nil)
             }
@@ -703,8 +710,11 @@ public func channelMembersController(context: AccountContext, updatedPresentatio
                 pushControllerImpl?(controller)
             }
         } else {
-            if let infoController = context.sharedContext.makePeerInfoController(context: context, updatedPresentationData: nil, peer: participant.peer, mode: .generic, avatarInitiallyExpanded: false, fromChat: false, requestsContext: nil) {
-                pushControllerImpl?(infoController)
+            // Not on the main actor.
+            Task { @MainActor in
+                context.sharedContext.pushPeerInfoController(context: context, peer: participant.peer, source: getControllerImpl?(), push: { infoController in
+                    pushControllerImpl?(infoController)
+                })
             }
         }
     }, inviteViaLink: {
@@ -781,8 +791,11 @@ public func channelMembersController(context: AccountContext, updatedPresentatio
                     return state.withUpdatedSearchingMembers(false)
                 }
             }, openPeer: { peer, _ in
-                if let infoController = context.sharedContext.makePeerInfoController(context: context, updatedPresentationData: nil, peer: peer, mode: .generic, avatarInitiallyExpanded: false, fromChat: false, requestsContext: nil) {
-                    pushControllerImpl?(infoController)
+                // Not on the main actor.
+                Task { @MainActor in
+                    context.sharedContext.pushPeerInfoController(context: context, peer: peer, source: getControllerImpl?(), push: { infoController in
+                        pushControllerImpl?(infoController)
+                    })
                 }
             }, pushController: { c in
                 pushControllerImpl?(c)

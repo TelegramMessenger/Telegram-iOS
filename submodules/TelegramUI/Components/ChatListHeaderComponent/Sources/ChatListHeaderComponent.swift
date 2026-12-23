@@ -184,6 +184,45 @@ public final class ChatListHeaderComponent: Component {
         private var component: ChatListHeaderComponent?
         private weak var state: EmptyComponentState?
 
+        #if targetEnvironment(macCatalyst)
+        private var windowControlsInset: CGFloat = 0.0
+        private var pendingWindowControlsUpdate = false
+        private lazy var windowDragView: UIView = {
+            let view = UIView()
+            catalystEnableWindowDragging(on: view)
+            return view
+        }()
+
+        public override func didMoveToWindow() {
+            super.didMoveToWindow()
+            self.setNeedsLayout()
+        }
+
+        public override func layoutSubviews() {
+            super.layoutSubviews()
+            // On its first update the row may not yet be attached to its pane or have its final frame.
+            if self.window != nil, self.windowControlsInset != catalystWindowControlsInset(in: self), !self.pendingWindowControlsUpdate {
+                self.pendingWindowControlsUpdate = true
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    self.pendingWindowControlsUpdate = false
+                    if self.window != nil, self.windowControlsInset != catalystWindowControlsInset(in: self) {
+                        self.state?.updated(transition: .immediate, isLocal: true)
+                    }
+                }
+            }
+        }
+        #endif
+
+        /// The live row and its navigation transition place the same capsules at the same edge.
+        public var placesLeadingButtonsOnRight: Bool {
+            #if targetEnvironment(macCatalyst)
+            return true
+            #else
+            return false
+            #endif
+        }
+
         private let navigationBar = ComponentView<Empty>()
         private var navigationBarTheme: (source: PresentationTheme, value: NavigationBarTheme)?
         private var navigationBarStrings: (source: PresentationStrings, value: NavigationBarStrings)?
@@ -249,6 +288,12 @@ public final class ChatListHeaderComponent: Component {
         }
 
         override public func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+            // As UIKit's own hit test: a header faded out takes no touches (an active search fades it, `ChatListNavigationBar`).
+            // Asked first below, the stories list checks only its own alpha, and with the strip expanded when the search
+            // began it lay under the search's X: a tap there opened stories instead of closing the search.
+            if self.alpha < 0.01 || self.isHidden || !self.isUserInteractionEnabled {
+                return nil
+            }
             if let storyPeerListView = self.storyPeerList?.view {
                 if let result = storyPeerListView.hitTest(self.convert(point, to: storyPeerListView), with: event) {
                     return result
@@ -256,6 +301,12 @@ public final class ChatListHeaderComponent: Component {
             }
             if let navigationBarView = self.navigationBarView, navigationBarView.isUserInteractionEnabled, navigationBarView.alpha >= 0.01, !navigationBarView.isHidden {
                 if let result = navigationBarView.hitTest(self.convert(point, to: navigationBarView), with: event) {
+                    #if targetEnvironment(macCatalyst)
+                    // A pill, a status icon or a story keeps its gestures. A hit on the row itself is blank space.
+                    if result === navigationBarView, self.windowDragView.frame.contains(point) {
+                        return self.windowDragView
+                    }
+                    #endif
                     return result
                 }
             }
@@ -356,6 +407,12 @@ public final class ChatListHeaderComponent: Component {
             self.navigationBarThemeValue = navigationBarTheme
             self.navigationBarStringsValue = navigationBarStrings
 
+            #if targetEnvironment(macCatalyst)
+            let controlsInset = catalystWindowControlsInset(in: self)
+            self.windowControlsInset = controlsInset
+            #else
+            let controlsInset: CGFloat = 0.0
+            #endif
             let navigationBarSize = self.navigationBar.update(
                 transition: transition,
                 component: AnyComponent(NavigationBarComponent(
@@ -364,6 +421,8 @@ public final class ChatListHeaderComponent: Component {
                     leftInset: component.leftInset,
                     rightInset: component.rightInset,
                     trailingButtonsInset: component.trailingButtonsInset,
+                    placesLeadingButtonsOnRight: self.placesLeadingButtonsOnRight,
+                    windowControlsInset: controlsInset,
                     primaryContent: primaryContent,
                     secondaryContent: secondaryContent,
                     secondaryTransition: component.secondaryTransition,
@@ -383,6 +442,12 @@ public final class ChatListHeaderComponent: Component {
                 transition.setFrame(view: navigationBarView, frame: CGRect(origin: CGPoint(), size: navigationBarSize))
             }
 
+            #if targetEnvironment(macCatalyst)
+            if self.windowDragView.superview == nil {
+                self.insertSubview(self.windowDragView, at: 0)
+            }
+            self.windowDragView.frame = CGRect(origin: .zero, size: navigationBarSize)
+            #endif
             let centeredContentFrame = navigationBarView.centeredContentFrame
             let symmetricInset = min(component.leftInset, component.rightInset)
 
@@ -482,14 +547,23 @@ public final class ChatListHeaderComponent: Component {
 
                 let storyPeerListMaxOffset: CGFloat = availableSize.height + 2.0
 
+                // The story list draws Chats' title: an inline forum sliding in moves and fades it as the bar does the
+                // title it covers (`updateTransitionAsPrevious`), not across the bar, over the left button.
                 var storiesX: CGFloat = centeredContentFrame.minX
-                storiesX -= availableSize.width * component.secondaryTransition
+                storiesX -= NavigationBarComponent.secondarySlideTitleDrift(width: centeredContentFrame.width) * component.secondaryTransition
 
                 storyListTransition.setFrame(view: storyPeerListComponentView, frame: CGRect(origin: CGPoint(x: storiesX, y: storyPeerListMaxOffset), size: CGSize(width: centeredContentFrame.width, height: 79.0)))
 
-                let storyListNormalAlpha: CGFloat = 1.0
-
-                let storyListAlpha: CGFloat = (1.0 - component.secondaryTransition) * storyListNormalAlpha
+                var storyListNormalAlpha: CGFloat = 1.0
+                #if targetEnvironment(macCatalyst)
+                let contentInsets = navigationBarView.primaryCenterContentInsets
+                let titleBand = StoryPeerListTitleLayout.availableContentWidth(minX: contentInsets.left, maxX: centeredContentFrame.width - contentInsets.right)
+                if self.storyPeerListExternalState.collapsedWidth > titleBand {
+                    // Even a single preview and its badges do not fit. Scrolling still reveals the full stories row.
+                    storyListNormalAlpha = min(1.0, max(0.0, component.storiesFraction))
+                }
+                #endif
+                let storyListAlpha: CGFloat = pow(1.0 - component.secondaryTransition, 2.0) * storyListNormalAlpha
                 storyListTransition.setAlpha(view: storyPeerListComponentView, alpha: storyListAlpha)
             }
 

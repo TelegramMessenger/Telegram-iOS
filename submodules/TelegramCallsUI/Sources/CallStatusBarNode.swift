@@ -216,6 +216,10 @@ public class CallStatusBarNodeImpl: CallStatusBarNode {
         
         super.init()
 
+        // One element for the whole bar; a tap anywhere on it returns to the call (StatusBar's tap gesture).
+        self.isAccessibilityElement = true
+        self.accessibilityTraits = [.button]
+
         self.addSubnode(self.hierarchyTrackingNode)
                 
         self.addSubnode(self.backgroundNode)
@@ -637,6 +641,22 @@ public class CallStatusBarNodeImpl: CallStatusBarNode {
         
         if displaySpeakerSubtitle {
             self.speakerNode.attributedText = NSAttributedString(string: speakerSubtitle, font: Font.regular(13.0), textColor: .white)
+        }
+        
+        if let presentationData = self.presentationData {
+            self.accessibilityLabel = presentationData.strings.Call_StatusBar(title).string.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if displaySpeakerSubtitle {
+            self.accessibilityValue = speakerSubtitle
+        } else {
+            self.accessibilityValue = segments.map { segment -> String in
+                switch segment {
+                case let .text(_, string):
+                    return string.string
+                case let .number(_, string):
+                    return string.string
+                }
+            }.joined()
         }
         
         let spacing: CGFloat = 5.0

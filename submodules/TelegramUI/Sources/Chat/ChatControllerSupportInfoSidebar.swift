@@ -89,7 +89,7 @@ extension ChatControllerImpl {
             self.updateRightNavigationButtons(presentationInterfaceState: self.presentationInterfaceState, transition: .immediate)
         }
 
-        if isAvailable && supportInfoSidebarStaysOpen, self.supportInfoSidebar == nil, let peer, let controller = self.context.sharedContext.makePeerInfoController(context: self.context, updatedPresentationData: self.updatedPresentationData, peer: peer, mode: .generic, avatarInitiallyExpanded: false, fromChat: true, requestsContext: nil) {
+        if isAvailable && supportInfoSidebarStaysOpen, self.supportInfoSidebar == nil, let peer, let controller = (self.context.sharedContext as? SharedAccountContextImpl)?.immediatePeerInfoController(context: self.context, updatedPresentationData: self.updatedPresentationData, peer: peer, mode: .generic, avatarInitiallyExpanded: false, isOpenedFromChat: true, requestsContext: nil) {
             let sidebar = ChatSupportInfoSidebar(controller: controller)
             self.addChild(controller)
             sidebar.containerNode.addSubnode(sidebar.separatorNode)

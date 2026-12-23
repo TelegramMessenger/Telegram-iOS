@@ -2,6 +2,11 @@ import Foundation
 import SwiftSignalKit
 import Postbox
 
+/// One read (a phase) per post in view. It ends 300 ms after the post left the view (back within them, it goes on), at
+/// the 5-minute cap or when the screen stops being active (the app leaves, another screen covers it); becoming active
+/// again starts new ones. Under 300 ms in view is not sent. At the cap a post still in view starts its next read only
+/// if the user is active (input in the last 15 s, the window after which active time stops); otherwise it is parked:
+/// an idle screen sends one row per post, and the user's next input starts a new read.
 public final class MessageReadMetricsTracker {
     public struct VisibleMessageEntry {
         public let messageId: EngineMessage.Id
@@ -9,21 +14,25 @@ public final class MessageReadMetricsTracker {
         public let visibleBottomPx: CGFloat
         public let postHeightPx: CGFloat
         public let viewportHeightPx: CGFloat
+        public let attribution: EngineFeedAttribution?
+        /// The shown parts, when they are not the one span from `visibleTopPx` to `visibleBottomPx` (nil).
+        public let visibleRanges: [Range<CGFloat>]?
 
-        public init(messageId: EngineMessage.Id, visibleTopPx: CGFloat, visibleBottomPx: CGFloat, postHeightPx: CGFloat, viewportHeightPx: CGFloat) {
+        public init(messageId: EngineMessage.Id, visibleTopPx: CGFloat, visibleBottomPx: CGFloat, postHeightPx: CGFloat, viewportHeightPx: CGFloat, attribution: EngineFeedAttribution? = nil, visibleRanges: [Range<CGFloat>]? = nil) {
             self.messageId = messageId
             self.visibleTopPx = visibleTopPx
             self.visibleBottomPx = visibleBottomPx
             self.postHeightPx = postHeightPx
             self.viewportHeightPx = viewportHeightPx
+            self.attribution = attribution
+            self.visibleRanges = visibleRanges
         }
     }
 
     private enum PhaseState {
-        case graceStart
         case tracking
+        /// Out of view for under 300 ms: its time stopped, a return continues it.
         case graceEnd
-        case paused
     }
 
     private static let kGracePeriod: Double = 0.3
@@ -32,238 +41,177 @@ public final class MessageReadMetricsTracker {
     private static let kMaxPhaseDuration: Double = 300.0
     private static let kHeartbeatInterval: Double = 0.1
 
+    /// Monotonic: a step of the wall clock is no time in view.
+    private static func now() -> Double {
+        return ProcessInfo.processInfo.systemUptime
+    }
+
     private struct TrackingPhase {
         let viewId: Int64
         let messageId: EngineMessage.Id
-        var state: PhaseState
+        let attribution: EngineFeedAttribution?
+        let phaseStartTime: Double
+        var state: PhaseState = .tracking
 
-        var totalViewTimeMs: Int = 0
-        var activeViewTimeMs: Int = 0
-        var seenTopPx: CGFloat = CGFloat.greatestFiniteMagnitude
-        var seenBottomPx: CGFloat = 0.0
+        /// Seconds, summed unrounded.
+        var totalViewTime: Double = 0.0
+        var activeViewTime: Double = 0.0
+        /// The union of the post's pixels in view during the phase, as disjoint sorted spans.
+        var seenRanges: [Range<CGFloat>] = []
         var postHeightPx: CGFloat = 0.0
         var viewportHeightPx: CGFloat = 0.0
 
-        var lastTickTime: CFAbsoluteTime?
-        let phaseStartTime: CFAbsoluteTime
+        var lastTickTime: Double?
         var graceTimer: SwiftSignalKit.Timer?
-        var graceDeadline: CFAbsoluteTime?
 
-        var stateBeforePause: PhaseState?
-        var graceRemainingAtPause: Double?
-
-        init(messageId: EngineMessage.Id) {
+        init(entry: VisibleMessageEntry, now: Double) {
             self.viewId = Int64.random(in: Int64.min ... Int64.max)
-            self.messageId = messageId
-            self.state = .graceStart
-            let now = CFAbsoluteTimeGetCurrent()
+            self.messageId = entry.messageId
+            self.attribution = entry.attribution
             self.phaseStartTime = now
             self.lastTickTime = now
+            self.updateSeenRange(entry)
         }
 
-        mutating func updateSeenRange(visibleTopPx: CGFloat, visibleBottomPx: CGFloat, postHeightPx: CGFloat, viewportHeightPx: CGFloat) {
-            self.seenTopPx = min(self.seenTopPx, visibleTopPx)
-            self.seenBottomPx = max(self.seenBottomPx, visibleBottomPx)
-            self.postHeightPx = postHeightPx
-            self.viewportHeightPx = viewportHeightPx
-        }
-
-        mutating func flushTime(now: CFAbsoluteTime, lastActivityTime: CFAbsoluteTime) {
-            if let lastTick = self.lastTickTime {
-                let deltaMs = Int((now - lastTick) * 1000.0)
-                self.totalViewTimeMs += deltaMs
-                if (now - lastActivityTime) < kUserActivityTimeout {
-                    self.activeViewTimeMs += deltaMs
+        mutating func updateSeenRange(_ entry: VisibleMessageEntry) {
+            var merged: [Range<CGFloat>] = []
+            let shown = entry.visibleRanges ?? [entry.visibleTopPx ..< max(entry.visibleTopPx, entry.visibleBottomPx)]
+            for range in (self.seenRanges + shown).sorted(by: { $0.lowerBound < $1.lowerBound }) {
+                if let last = merged.last, last.upperBound >= range.lowerBound {
+                    merged[merged.count - 1] = last.lowerBound..<max(last.upperBound, range.upperBound)
+                } else {
+                    merged.append(range)
                 }
             }
-            self.lastTickTime = now
+            self.seenRanges = merged
+            self.postHeightPx = entry.postHeightPx
+            self.viewportHeightPx = entry.viewportHeightPx
         }
 
-        mutating func stopTicking(now: CFAbsoluteTime, lastActivityTime: CFAbsoluteTime) {
+        /// Adds the time since the last tick; `stop` stops counting until the phase is tracked again.
+        mutating func tick(now: Double, lastActivityTime: Double, stop: Bool = false) {
             if let lastTick = self.lastTickTime {
-                let deltaMs = Int((now - lastTick) * 1000.0)
-                self.totalViewTimeMs += deltaMs
+                self.totalViewTime += now - lastTick
                 if (now - lastActivityTime) < kUserActivityTimeout {
-                    self.activeViewTimeMs += deltaMs
+                    self.activeViewTime += now - lastTick
                 }
             }
-            self.lastTickTime = nil
+            self.lastTickTime = stop ? nil : now
         }
 
-        func buildMetric() -> TelegramMessageReadMetric? {
-            guard self.totalViewTimeMs >= kMinViewTimeMs else {
-                return nil
-            }
-            guard self.postHeightPx > 0.0 && self.viewportHeightPx > 0.0 else {
+        func buildMetric(surface: EngineFeedSurface?) -> TelegramMessageReadMetric? {
+            let timeInViewMs = Int((self.totalViewTime * 1000.0).rounded())
+            guard timeInViewMs >= kMinViewTimeMs, self.postHeightPx > 0.0, self.viewportHeightPx > 0.0 else {
                 return nil
             }
             let heightToViewportRatio = Double(self.postHeightPx / self.viewportHeightPx)
-            var seenRangeRatio: Double = 0.0
-            if self.seenBottomPx > self.seenTopPx {
-                seenRangeRatio = min(1.0, max(0.0, Double((self.seenBottomPx - self.seenTopPx) / self.postHeightPx)))
+            let seenHeight = self.seenRanges.reduce(CGFloat.zero) { total, range in
+                total + max(0, min(self.postHeightPx, range.upperBound) - max(0, range.lowerBound))
             }
+            let seenRangeRatio = min(1, Double(seenHeight / self.postHeightPx))
             return TelegramMessageReadMetric(
                 id: self.viewId,
                 messageId: self.messageId,
-                timeInViewMs: self.totalViewTimeMs,
-                activeTimeInViewMs: self.activeViewTimeMs,
+                timeInViewMs: timeInViewMs,
+                activeTimeInViewMs: Int((self.activeViewTime * 1000.0).rounded()),
                 heightToViewportRatio: heightToViewportRatio,
-                seenRangeRatio: seenRangeRatio
+                seenRangeRatio: seenRangeRatio,
+                attribution: self.attribution,
+                surface: surface
             )
         }
     }
-    
+
     private let pipe = ValuePipe<TelegramMessageReadMetric>()
     public var completedMetrics: Signal<TelegramMessageReadMetric, NoError> {
         return self.pipe.signal()
     }
 
     private var phases: [EngineMessage.Id: TrackingPhase] = [:]
+    /// The last update's entries: the posts in view, whose new phases a return to the screen or the cap starts.
+    private var visibleEntries: [VisibleMessageEntry] = []
+    /// In view, read to the cap while the user was idle: no read until the next input, the post leaving the view or the
+    /// screen.
+    private var parked = Set<EngineMessage.Id>()
     private var isActive: Bool = true
-    private var lastActivityTime: CFAbsoluteTime = CFAbsoluteTimeGetCurrent()
+    private var lastActivityTime: Double = MessageReadMetricsTracker.now()
     private var heartbeatTimer: SwiftSignalKit.Timer?
 
-    public init() {
+    private let surface: EngineFeedSurface?
+
+    public init(surface: EngineFeedSurface? = nil) {
+        self.surface = surface
     }
 
     deinit {
-        self.heartbeatTimer?.invalidate()
-        let now = CFAbsoluteTimeGetCurrent()
-        for (_, phase) in self.phases {
-            phase.graceTimer?.invalidate()
-            var phase = phase
-            if phase.state == .tracking || phase.state == .graceStart {
-                phase.stopTicking(now: now, lastActivityTime: self.lastActivityTime)
-            }
-            if let metric = phase.buildMetric() {
-                self.pipe.putNext(metric)
-            }
+        self.finalizeAll()
+    }
+
+    public func finalizeAll() {
+        for metric in self.endAllPhases() {
+            self.pipe.putNext(metric)
         }
-        self.phases.removeAll()
+    }
+
+    /// Ends every phase now, as the screen going away does, and returns their metrics instead of sending them through
+    /// `completedMetrics`: an owner that is going away (a deinit) can no longer receive them there.
+    public func endAllPhases() -> [TelegramMessageReadMetric] {
+        let now = MessageReadMetricsTracker.now()
+        return Array(self.phases.keys).compactMap { self.endPhase(messageId: $0, now: now) }
     }
 
     public func updateVisibleMessages(_ entries: [VisibleMessageEntry]) {
         assert(Queue.mainQueue().isCurrent())
+        self.visibleEntries = entries
         guard self.isActive else { return }
 
+        let now = MessageReadMetricsTracker.now()
         let visibleIds = Set(entries.map { $0.messageId })
-
-        var toDiscard: [EngineMessage.Id] = []
-        var toBeginGraceEnd: [EngineMessage.Id] = []
-        var toResumeGraceEnd: [EngineMessage.Id] = []
-        for (messageId, phase) in self.phases {
-            if !visibleIds.contains(messageId) {
-                switch phase.state {
-                case .graceStart:
-                    toDiscard.append(messageId)
-                case .tracking:
-                    toBeginGraceEnd.append(messageId)
-                case .graceEnd:
-                    break
-                case .paused:
-                    switch phase.stateBeforePause {
-                    case .graceStart, .none:
-                        toDiscard.append(messageId)
-                    case .tracking, .graceEnd:
-                        toResumeGraceEnd.append(messageId)
-                    case .paused:
-                        break
-                    }
-                }
+        self.parked.formIntersection(visibleIds)
+        for (messageId, phase) in self.phases where phase.state == .tracking && !visibleIds.contains(messageId) {
+            self.beginGraceEnd(messageId: messageId, now: now)
+        }
+        for entry in entries where !self.parked.contains(entry.messageId) {
+            if let phase = self.phases[entry.messageId], phase.attribution != entry.attribution {
+                self.finalizePhase(messageId: entry.messageId, now: now)
             }
-        }
-        for messageId in toDiscard {
-            self.phases[messageId]?.graceTimer?.invalidate()
-            self.phases.removeValue(forKey: messageId)
-        }
-        for messageId in toBeginGraceEnd {
-            self.beginGraceEnd(messageId: messageId)
-        }
-        for messageId in toResumeGraceEnd {
-            self.resumeGraceEnd(messageId: messageId)
-        }
-
-        for entry in entries {
             if var phase = self.phases[entry.messageId] {
-                switch phase.state {
-                case .graceStart, .tracking:
-                    phase.updateSeenRange(
-                        visibleTopPx: entry.visibleTopPx,
-                        visibleBottomPx: entry.visibleBottomPx,
-                        postHeightPx: entry.postHeightPx,
-                        viewportHeightPx: entry.viewportHeightPx
-                    )
-                    self.phases[entry.messageId] = phase
-                case .graceEnd:
+                if phase.state == .graceEnd {
                     phase.graceTimer?.invalidate()
                     phase.graceTimer = nil
-                    phase.graceDeadline = nil
                     phase.state = .tracking
-                    phase.lastTickTime = CFAbsoluteTimeGetCurrent()
-                    phase.updateSeenRange(
-                        visibleTopPx: entry.visibleTopPx,
-                        visibleBottomPx: entry.visibleBottomPx,
-                        postHeightPx: entry.postHeightPx,
-                        viewportHeightPx: entry.viewportHeightPx
-                    )
-                    self.phases[entry.messageId] = phase
-                    self.startHeartbeatIfNeeded()
-                case .paused:
-                    self.resumePausedPhase(messageId: entry.messageId, entry: entry)
+                    phase.lastTickTime = now
                 }
+                phase.updateSeenRange(entry)
+                self.phases[entry.messageId] = phase
             } else {
-                self.beginGraceStart(messageId: entry.messageId, entry: entry)
+                self.phases[entry.messageId] = TrackingPhase(entry: entry, now: now)
             }
         }
+        self.startHeartbeatIfNeeded()
     }
 
     public func reportUserActivity() {
         assert(Queue.mainQueue().isCurrent())
-        self.lastActivityTime = CFAbsoluteTimeGetCurrent()
+        self.lastActivityTime = MessageReadMetricsTracker.now()
+        if !self.parked.isEmpty {
+            self.parked.removeAll()
+            self.updateVisibleMessages(self.visibleEntries)
+        }
     }
 
+    /// Inactive (the app left, the screen is hidden or covered): the reads under way end and are sent now. Active
+    /// again: the posts of the last update start new ones at once, and the screen opening counts as the user's input.
     public func setIsActive(_ isActive: Bool) {
         assert(Queue.mainQueue().isCurrent())
         guard self.isActive != isActive else { return }
         self.isActive = isActive
-
-        if !isActive {
-            let now = CFAbsoluteTimeGetCurrent()
-            for (messageId, phase) in self.phases {
-                var phase = phase
-                switch phase.state {
-                case .tracking:
-                    phase.stopTicking(now: now, lastActivityTime: self.lastActivityTime)
-                    phase.stateBeforePause = .tracking
-                    phase.state = .paused
-                    self.phases[messageId] = phase
-                case .graceStart:
-                    phase.stopTicking(now: now, lastActivityTime: self.lastActivityTime)
-                    if let deadline = phase.graceDeadline {
-                        phase.graceRemainingAtPause = max(0, deadline - now)
-                    }
-                    phase.graceTimer?.invalidate()
-                    phase.graceTimer = nil
-                    phase.graceDeadline = nil
-                    phase.stateBeforePause = .graceStart
-                    phase.state = .paused
-                    self.phases[messageId] = phase
-                case .graceEnd:
-                    if let deadline = phase.graceDeadline {
-                        phase.graceRemainingAtPause = max(0, deadline - now)
-                    }
-                    phase.graceTimer?.invalidate()
-                    phase.graceTimer = nil
-                    phase.graceDeadline = nil
-                    phase.stateBeforePause = .graceEnd
-                    phase.state = .paused
-                    self.phases[messageId] = phase
-                case .paused:
-                    break
-                }
-            }
-            self.heartbeatTimer?.invalidate()
-            self.heartbeatTimer = nil
+        self.parked.removeAll()
+        if isActive {
+            self.lastActivityTime = MessageReadMetricsTracker.now()
+            self.updateVisibleMessages(self.visibleEntries)
+        } else {
+            self.finalizeAll()
         }
     }
 
@@ -287,63 +235,31 @@ public final class MessageReadMetricsTracker {
     }
 
     private func heartbeatTick() {
-        let now = CFAbsoluteTimeGetCurrent()
-
-        var toFinalize: [EngineMessage.Id] = []
-        for (messageId, phase) in self.phases {
-            guard phase.state == .tracking else { continue }
-
+        let now = MessageReadMetricsTracker.now()
+        for (messageId, phase) in self.phases where phase.state == .tracking {
             var phase = phase
-            phase.flushTime(now: now, lastActivityTime: self.lastActivityTime)
-
-            if (now - phase.phaseStartTime) >= MessageReadMetricsTracker.kMaxPhaseDuration {
-                toFinalize.append(messageId)
-            }
+            phase.tick(now: now, lastActivityTime: self.lastActivityTime)
             self.phases[messageId] = phase
+            if (now - phase.phaseStartTime) >= MessageReadMetricsTracker.kMaxPhaseDuration {
+                self.finalizePhase(messageId: messageId, now: now)
+                // Still in view: its next phase starts now if the user is active, else it is parked until the next input.
+                if now - self.lastActivityTime >= MessageReadMetricsTracker.kUserActivityTimeout {
+                    self.parked.insert(messageId)
+                } else if let entry = self.visibleEntries.first(where: { $0.messageId == messageId }) {
+                    self.phases[messageId] = TrackingPhase(entry: entry, now: now)
+                }
+            }
         }
-
-        for messageId in toFinalize {
-            self.finalizePhase(messageId: messageId)
-        }
-    }
-
-    private func beginGraceStart(messageId: EngineMessage.Id, entry: VisibleMessageEntry) {
-        var phase = TrackingPhase(messageId: messageId)
-        phase.updateSeenRange(
-            visibleTopPx: entry.visibleTopPx,
-            visibleBottomPx: entry.visibleBottomPx,
-            postHeightPx: entry.postHeightPx,
-            viewportHeightPx: entry.viewportHeightPx
-        )
-        let now = CFAbsoluteTimeGetCurrent()
-        phase.graceDeadline = now + MessageReadMetricsTracker.kGracePeriod
-        let timer = SwiftSignalKit.Timer(timeout: MessageReadMetricsTracker.kGracePeriod, repeat: false, completion: { [weak self] in
-            self?.graceStartCompleted(messageId: messageId)
-        }, queue: Queue.mainQueue())
-        phase.graceTimer = timer
-        self.phases[messageId] = phase
-        timer.start()
-    }
-
-    private func graceStartCompleted(messageId: EngineMessage.Id) {
-        guard var phase = self.phases[messageId], phase.state == .graceStart else { return }
-        let now = CFAbsoluteTimeGetCurrent()
-        phase.flushTime(now: now, lastActivityTime: self.lastActivityTime)
-        phase.graceTimer = nil
-        phase.graceDeadline = nil
-        phase.state = .tracking
-        self.phases[messageId] = phase
         self.startHeartbeatIfNeeded()
     }
 
-    private func beginGraceEnd(messageId: EngineMessage.Id) {
-        guard var phase = self.phases[messageId], phase.state == .tracking else { return }
-        let now = CFAbsoluteTimeGetCurrent()
-        phase.stopTicking(now: now, lastActivityTime: self.lastActivityTime)
+    private func beginGraceEnd(messageId: EngineMessage.Id, now: Double) {
+        guard var phase = self.phases[messageId] else { return }
+        phase.tick(now: now, lastActivityTime: self.lastActivityTime, stop: true)
         phase.state = .graceEnd
-        phase.graceDeadline = now + MessageReadMetricsTracker.kGracePeriod
         let timer = SwiftSignalKit.Timer(timeout: MessageReadMetricsTracker.kGracePeriod, repeat: false, completion: { [weak self] in
-            self?.graceEndCompleted(messageId: messageId)
+            guard let self, self.phases[messageId]?.state == .graceEnd else { return }
+            self.finalizePhase(messageId: messageId, now: MessageReadMetricsTracker.now())
         }, queue: Queue.mainQueue())
         phase.graceTimer = timer
         self.phases[messageId] = phase
@@ -351,99 +267,17 @@ public final class MessageReadMetricsTracker {
         self.stopHeartbeatIfIdle()
     }
 
-    private func resumeGraceEnd(messageId: EngineMessage.Id) {
-        guard var phase = self.phases[messageId], phase.state == .paused else { return }
-        let now = CFAbsoluteTimeGetCurrent()
-        let remaining: Double
-        if phase.stateBeforePause == .graceEnd {
-            remaining = phase.graceRemainingAtPause ?? MessageReadMetricsTracker.kGracePeriod
-        } else {
-            remaining = MessageReadMetricsTracker.kGracePeriod
-        }
-        phase.stateBeforePause = nil
-        phase.graceRemainingAtPause = nil
-        phase.state = .graceEnd
-        phase.graceDeadline = now + remaining
-        let timer = SwiftSignalKit.Timer(timeout: remaining, repeat: false, completion: { [weak self] in
-            self?.graceEndCompleted(messageId: messageId)
-        }, queue: Queue.mainQueue())
-        phase.graceTimer = timer
-        self.phases[messageId] = phase
-        timer.start()
-    }
-
-    private func graceEndCompleted(messageId: EngineMessage.Id) {
-        if let phase = self.phases[messageId], phase.state == .graceEnd {
-            self.finalizePhase(messageId: messageId)
-        }
-    }
-
-    private func resumePausedPhase(messageId: EngineMessage.Id, entry: VisibleMessageEntry) {
-        guard var phase = self.phases[messageId], phase.state == .paused else { return }
-        let now = CFAbsoluteTimeGetCurrent()
-
-        if (now - phase.phaseStartTime) >= MessageReadMetricsTracker.kMaxPhaseDuration {
-            self.finalizePhase(messageId: messageId)
-            return
-        }
-
-        let resumeTo = phase.stateBeforePause ?? .tracking
-        phase.stateBeforePause = nil
-
-        switch resumeTo {
-        case .tracking:
-            phase.state = .tracking
-            phase.lastTickTime = now
-            phase.graceRemainingAtPause = nil
-            phase.updateSeenRange(
-                visibleTopPx: entry.visibleTopPx,
-                visibleBottomPx: entry.visibleBottomPx,
-                postHeightPx: entry.postHeightPx,
-                viewportHeightPx: entry.viewportHeightPx
-            )
-            self.phases[messageId] = phase
-            self.startHeartbeatIfNeeded()
-        case .graceStart:
-            let remaining = phase.graceRemainingAtPause ?? MessageReadMetricsTracker.kGracePeriod
-            phase.graceRemainingAtPause = nil
-            phase.state = .graceStart
-            phase.lastTickTime = now
-            phase.graceDeadline = now + remaining
-            let timer = SwiftSignalKit.Timer(timeout: remaining, repeat: false, completion: { [weak self] in
-                self?.graceStartCompleted(messageId: messageId)
-            }, queue: Queue.mainQueue())
-            phase.graceTimer = timer
-            phase.updateSeenRange(
-                visibleTopPx: entry.visibleTopPx,
-                visibleBottomPx: entry.visibleBottomPx,
-                postHeightPx: entry.postHeightPx,
-                viewportHeightPx: entry.viewportHeightPx
-            )
-            self.phases[messageId] = phase
-            timer.start()
-        case .graceEnd:
-            phase.graceRemainingAtPause = nil
-            phase.state = .tracking
-            phase.lastTickTime = now
-            phase.updateSeenRange(
-                visibleTopPx: entry.visibleTopPx,
-                visibleBottomPx: entry.visibleBottomPx,
-                postHeightPx: entry.postHeightPx,
-                viewportHeightPx: entry.viewportHeightPx
-            )
-            self.phases[messageId] = phase
-            self.startHeartbeatIfNeeded()
-        case .paused:
-            break
-        }
-    }
-
-    private func finalizePhase(messageId: EngineMessage.Id) {
-        guard let phase = self.phases.removeValue(forKey: messageId) else { return }
+    private func endPhase(messageId: EngineMessage.Id, now: Double) -> TelegramMessageReadMetric? {
+        guard var phase = self.phases.removeValue(forKey: messageId) else { return nil }
         phase.graceTimer?.invalidate()
-        if let metric = phase.buildMetric() {
+        phase.tick(now: now, lastActivityTime: self.lastActivityTime, stop: true)
+        self.stopHeartbeatIfIdle()
+        return phase.buildMetric(surface: self.surface)
+    }
+
+    private func finalizePhase(messageId: EngineMessage.Id, now: Double) {
+        if let metric = self.endPhase(messageId: messageId, now: now) {
             self.pipe.putNext(metric)
         }
-        self.stopHeartbeatIfIdle()
     }
 }

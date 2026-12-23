@@ -77,7 +77,7 @@ WR_TEST(testComposite) {
 
 WR_TEST(testEffectValue) {
     HostEnv env;
-    JSContext* ctx = env.ctx();
+    wr::Cx* ctx = env.ctx();
     auto linear = parseEasing(ctx, "linear");
     CHECK(linear != nullptr);
     if (!linear) {

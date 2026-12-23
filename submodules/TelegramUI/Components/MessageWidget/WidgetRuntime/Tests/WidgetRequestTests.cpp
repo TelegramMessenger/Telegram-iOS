@@ -114,6 +114,14 @@ WR_TEST(testRefusalsRejectWithTheirCodes) {
         CHECK_EQ(diagnosticsOf(env.env().host(), "request-blocked"), size_t(1));
     }
     {
+        // The reason's own keys as the runtime made them before the engine layer: `new Error()` (no stack of its own on
+        // QuickJS: it was never thrown), then message, name and code.
+        RenderEnv env(page("var keys; t.onclick = () => TelegramWidget.request('a').catch(e => { keys = Object.getOwnPropertyNames(e).join(); });"));
+        pass(env, context(false, false));
+        tap(env);
+        CHECK_EQ(env.env().eval("keys"), std::string("message,name,code"));
+    }
+    {
         // A tap's request only, without background_query.
         RenderEnv env(page(kLogRequest));
         pass(env, context(true, false));

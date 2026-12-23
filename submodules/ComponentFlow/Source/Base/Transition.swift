@@ -1318,10 +1318,17 @@ public struct ComponentTransition {
         
         switch self.animation {
         case .none:
+            // An animation still running would end on its old target and then jump (removed first: inside an animation
+            // block, the assignment's own animation stays).
+            layer.removeAnimation(forKey: "backgroundColor")
             layer.backgroundColor = color.cgColor
             completion?(true)
         case let .curve(duration, curve):
-            let previousColor: CGColor = layer.backgroundColor ?? UIColor.clear.cgColor
+            // Reversed mid-way, it goes on from the colour shown, not from the old target.
+            var previousColor: CGColor = layer.backgroundColor ?? UIColor.clear.cgColor
+            if layer.animation(forKey: "backgroundColor") != nil, let shown = layer.presentation()?.backgroundColor {
+                previousColor = shown
+            }
             layer.backgroundColor = color.cgColor
             
             layer.animate(
@@ -1336,6 +1343,14 @@ public struct ComponentTransition {
                 completion: completion
             )
         }
+    }
+    
+    /// The tint a running tint animation shows now; nil when none runs.
+    private static func shownTintColor(layer: CALayer) -> CGColor? {
+        guard layer.animation(forKey: "contentsMultiplyColor") != nil else {
+            return nil
+        }
+        return layer.presentation()?.layerTintColor
     }
     
     public func setTintColor(view: UIView, color: UIColor, completion: ((Bool) -> Void)? = nil) {
@@ -1374,10 +1389,13 @@ public struct ComponentTransition {
         
         switch self.animation {
         case .none:
+            // A tint animation still running would end on its old target and then jump.
+            layer.removeAnimation(forKey: "contentsMultiplyColor")
             layer.layerTintColor = color.cgColor
             completion?(true)
         case let .curve(duration, curve):
-            let previousColor: CGColor = layer.layerTintColor ?? UIColor.clear.cgColor
+            // Reversed mid-way, it goes on from the colour shown, not from the old target.
+            let previousColor: CGColor = ComponentTransition.shownTintColor(layer: layer) ?? layer.layerTintColor ?? UIColor.clear.cgColor
             layer.layerTintColor = color.cgColor
             
             layer.animate(

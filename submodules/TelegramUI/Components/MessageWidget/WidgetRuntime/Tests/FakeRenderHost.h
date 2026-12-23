@@ -90,6 +90,8 @@ public:
     bool pathContains(const litehtml::vector_path& path, double x, double y) override;
     /// A FakeCanvas; nullptr while `refuseCanvases` is set.
     std::unique_ptr<wr::HostCanvas> createCanvas(int width, int height) override;
+    bool copyPixels(const wr::HostImage& image, std::vector<uint8_t>& pixels, int& width, int& height) const override;
+    std::shared_ptr<const wr::HostImage> makeImage(const uint8_t* pixels, int width, int height) override;
     bool refuseCanvases = false;
     /// The FakeCanvas objects alive now, made by any FakeRenderHost.
     static size_t liveCanvases() { return FakeCanvas::live().size(); }

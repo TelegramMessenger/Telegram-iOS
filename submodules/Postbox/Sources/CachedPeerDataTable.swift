@@ -8,7 +8,7 @@ final class CachedPeerDataTable: Table {
     private let sharedEncoder = PostboxEncoder()
     private let sharedKey = ValueBoxKey(length: 8)
     
-    private var cachedDatas: [PeerId: CachedPeerData] = [:]
+    private let cachedDatas = GenerationalCache<PeerId, CachedPeerData>()
     private var missingDatas = Set<PeerId>()
     private var updatedPeers: [PeerId: (CachedPeerData?, CachedPeerData)] = [:]
     
@@ -35,7 +35,7 @@ final class CachedPeerDataTable: Table {
     }
     
     func remove(id: PeerId) {
-        self.cachedDatas.removeValue(forKey: id)
+        self.cachedDatas[id] = nil
         self.updatedPeers.removeValue(forKey: id)
         self.valueBox.remove(self.table, key: self.key(id), secure: false)
     }
@@ -57,6 +57,19 @@ final class CachedPeerDataTable: Table {
         return nil
     }
     
+    override var memoryCacheEntryCount: Int {
+        return self.cachedDatas.count
+    }
+
+    override var memoryCacheEntryLimit: Int {
+        return 1024
+    }
+
+    override func ageMemoryCache() {
+        self.cachedDatas.age()
+        self.missingDatas.removeAll()
+    }
+
     override func clearMemoryCache() {
         self.cachedDatas.removeAll()
         self.missingDatas.removeAll()

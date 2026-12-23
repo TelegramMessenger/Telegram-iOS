@@ -117,6 +117,8 @@ static const CGFloat outerCircleMinScale = innerCircleRadius / outerCircleRadius
     CGPoint _lastVelocity;
     
     bool _processCurrentTouch;
+    // Bumped by -cancelInteraction, so that the lock a cancelled touch commits later does not land after it.
+    NSInteger _interactionId;
     CFAbsoluteTime _lastTouchTime;
     bool _acceptTouchDownAsTouchUp;
     
@@ -159,6 +161,17 @@ static const CGFloat outerCircleMinScale = innerCircleRadius / outerCircleRadius
     BOOL _yFeedbackOccured;
     
     bool _skipCancelUpdate;
+    
+    UIView<TGModernConversationInputMicButtonLock> *_dictationTarget;
+    // While a dictation target is offered, the way a drag heads: 0 not decided yet, 1 up (lock), 2 left (cancel),
+    // 3 up and to the left (dictate).
+    int _dragDirection;
+    // How far the decoration leans towards the dictation target, following the finger.
+    CGPoint _dictationOffset;
+    CGPoint _dictationTargetOffset;
+    // How far the dictation target has travelled along the diagonal: it moves with the finger, as the lock does.
+    CGFloat _dictationTravel;
+    CGFloat _dictationTargetTravel;
 }
 
 @end
@@ -249,6 +262,16 @@ static const CGFloat outerCircleMinScale = innerCircleRadius / outerCircleRadius
     _innerIconView.center = center;
 }
 
+- (UIView *)innerIconWrapperView
+{
+    return _innerIconWrapperView;
+}
+
+- (UIImageView *)innerIconView
+{
+    return _innerIconView;
+}
+
 // While the keyboard is up, -[ChatTextInputMediaRecordingButtonPresenter present] parks the overlay
 // container in UIRemoteKeyboardWindow, so the button and the overlay end up in two different windows.
 // On iOS 27 that keyboard window is hosted on a DIFFERENT UIScreen object than the app's window, even
@@ -302,6 +325,11 @@ static const CGFloat outerCircleMinScale = innerCircleRadius / outerCircleRadius
     }
     
     _lockPanelWrapperView.frame = CGRectMake(floor(centerPoint.x - _lockPanelWrapperView.frame.size.width / 2.0f), floor(centerPoint.y - 122.0f - _lockPanelWrapperView.frame.size.height / 2.0f), _lockPanelWrapperView.frame.size.width, _lockPanelWrapperView.frame.size.height);
+    
+    if (_dictationTarget != nil) {
+        // On the diagonal, as far out as the lock is above the button.
+        _dictationTarget.center = CGPointMake(centerPoint.x - 122.0f * 0.70710678f, centerPoint.y - 122.0f * 0.70710678f);
+    }
     
     _stopButton.frame = CGRectMake(floor(centerPoint.x - _stopButton.frame.size.width / 2.0f), floor(centerPoint.y - 102.0f - _stopButton.frame.size.height / 2.0f), _stopButton.frame.size.width, _stopButton.frame.size.height);
 }
@@ -503,6 +531,24 @@ static const CGFloat outerCircleMinScale = innerCircleRadius / outerCircleRadius
         }
     }
     
+    UIView<TGModernConversationInputMicButtonLock> *dictationTarget = nil;
+    if (!_locked && [_delegate respondsToSelector:@selector(micButtonDictationTarget)]) {
+        dictationTarget = [_delegate micButtonDictationTarget];
+    }
+    if (_dictationTarget != dictationTarget) {
+        [_dictationTarget removeFromSuperview];
+        _dictationTarget = dictationTarget;
+    }
+    if (_dictationTarget != nil) {
+        [[_presentation view] insertSubview:_dictationTarget aboveSubview:_lockPanelWrapperView];
+        [_dictationTarget updateLockness:0.0];
+    }
+    _dragDirection = 0;
+    _dictationOffset = CGPointZero;
+    _dictationTargetOffset = CGPointZero;
+    _dictationTravel = 0.0f;
+    _dictationTargetTravel = 0.0f;
+    
     [_presentation setUserInteractionEnabled:_blocking];
     [_presentation present];
     
@@ -528,6 +574,10 @@ static const CGFloat outerCircleMinScale = innerCircleRadius / outerCircleRadius
     
     _lock.transform = CGAffineTransformIdentity;
     
+    // The dictation target grows out of the button, a beat after the lock.
+    _dictationTarget.alpha = 0.0f;
+    _dictationTarget.transform = CGAffineTransformScale(CGAffineTransformMakeTranslation(58.0f, 58.0f), 0.3f, 0.3f);
+    
     if (iosMajorVersion() >= 8) {
         [UIView animateWithDuration:0.50 delay:0.0 usingSpringWithDamping:0.55f initialSpringVelocity:0.0f options:UIViewAnimationOptionBeginFromCurrentState animations:^{
             _innerCircleView.transform = CGAffineTransformIdentity;
@@ -546,6 +596,15 @@ static const CGFloat outerCircleMinScale = innerCircleRadius / outerCircleRadius
             
             _lockPanelWrapperView.alpha = 1.0f;
         }];
+        
+        if (_dictationTarget != nil) {
+            [UIView animateWithDuration:0.55 delay:0.06 usingSpringWithDamping:0.62f initialSpringVelocity:0.0f options:UIViewAnimationOptionBeginFromCurrentState animations:^{
+                _dictationTarget.transform = CGAffineTransformIdentity;
+            } completion:nil];
+            [UIView animateWithDuration:0.14 delay:0.06 options:kNilOptions animations:^{
+                _dictationTarget.alpha = 1.0f;
+            } completion:nil];
+        }
     }
     else {
         [UIView animateWithDuration:0.2 animations:^
@@ -579,6 +638,10 @@ static const CGFloat outerCircleMinScale = innerCircleRadius / outerCircleRadius
     _cancelTranslation = 0;
     _cancelTargetTranslation = 0;
     _currentScale = 1.0f;
+    _dragDirection = 0;
+    _dictationOffset = CGPointZero;
+    _dictationTargetOffset = CGPointZero;
+    _dictationTargetTravel = 0.0f;
     [UIView animateWithDuration:0.18 animations:^{
         _innerCircleView.transform = CGAffineTransformMakeScale(0.2f, 0.2f);
         _outerCircleView.transform = CGAffineTransformMakeScale(0.2f, 0.2f);
@@ -605,6 +668,8 @@ static const CGFloat outerCircleMinScale = innerCircleRadius / outerCircleRadius
             _lockPanelWrapperView.transform = transform;
         
         _lockPanelWrapperView.alpha = 0.0f;
+        
+        _dictationTarget.alpha = 0.0f;
         
         _stopButton.alpha = 0.0f;
     } completion:^(BOOL finished) {
@@ -777,6 +842,7 @@ static const CGFloat outerCircleMinScale = innerCircleRadius / outerCircleRadius
             {
                 _processCurrentTouch = true;
                 _lastTouchTime = CFAbsoluteTimeGetCurrent();
+                _dragDirection = 0;
                 
                 id<TGModernConversationInputMicButtonDelegate> delegate = _delegate;
                 if ([delegate respondsToSelector:@selector(micButtonInteractionBegan)])
@@ -802,6 +868,11 @@ static const CGFloat outerCircleMinScale = innerCircleRadius / outerCircleRadius
         {
             CGFloat distanceX = MIN(0.0f, [touch locationInView:self].x - _touchLocation.x);
             CGFloat distanceY = MIN(0.0f, [touch locationInView:self].y - _touchLocation.y);
+            
+            CGFloat dictationDistance = 0.0f;
+            if ([self _offersDictation]) {
+                dictationDistance = [self resolveDragDirectionWithDistanceX:&distanceX distanceY:&distanceY];
+            }
                 
             CGPoint value = CGPointMake(MAX(0.0f, MIN(1.0f, (-distanceX) / 300.0f)), MAX(0.0f, MIN(1.0f, (-distanceY) / 300.0f)));
             
@@ -827,11 +898,32 @@ static const CGFloat outerCircleMinScale = innerCircleRadius / outerCircleRadius
                 
                 _lockArrowView.alpha = MAX(0.0f, 1.0f - targetLockness * 1.6f);
                 _lockArrowView.transform = CGAffineTransformMakeTranslation(0.0f, -39.0f * targetLockness);
+                
+                if ([self _offersDictation]) {
+                    CGFloat dictationProgress = MIN(1.0f, dictationDistance / 110.0f);
+                    [_dictationTarget updateLockness:dictationProgress];
+                    // The decoration leans after the finger; the lock steps back.
+                    CGFloat lean = -dictationDistance * 0.70710678f * 0.3f;
+                    _dictationTargetOffset = CGPointMake(lean, lean);
+                    _dictationTargetTravel = dictationDistance;
+                    if (_lockPanelWrapperView.layer.animationKeys.count == 0) {
+                        _lockPanelWrapperView.alpha = 1.0f - 0.65f * dictationProgress;
+                    }
+                }
             }
             
             id<TGModernConversationInputMicButtonDelegate> delegate = _delegate;
             if ([delegate respondsToSelector:@selector(micButtonInteractionUpdateCancelTranslation:)])
                 [delegate micButtonInteractionUpdateCancelTranslation:-_cancelTargetTranslation];
+            
+            if (dictationDistance > 110.0f) {
+                if (![self _commitDictation]) {
+                    // The host could not take it: the recording goes on, locked, for the user to decide.
+                    [self _commitLocked];
+                }
+                
+                return false;
+            }
             
             if (distanceX < -150.0f) {
                 id<TGModernConversationInputMicButtonDelegate> delegate = _delegate;
@@ -873,8 +965,11 @@ static const CGFloat outerCircleMinScale = innerCircleRadius / outerCircleRadius
     {
         _currentTranslation = 0.0f;
         
+        NSInteger interactionId = _interactionId;
         TGDispatchAfter(1.0, dispatch_get_main_queue(), ^
         {
+            if (_interactionId != interactionId)
+                return;
             [self _commitLocked];
         });
     }
@@ -894,25 +989,62 @@ static const CGFloat outerCircleMinScale = innerCircleRadius / outerCircleRadius
         CGFloat distanceX = MIN(0.0f, [touch locationInView:self].x - _touchLocation.x);
         CGFloat distanceY = MIN(0.0f, [touch locationInView:self].y - _touchLocation.y);
         
-        if (fabs(distanceX) > fabs(distanceY))
-            distanceY = 0.0f;
-        else
-            distanceX = 0.0f;
-        
         CGPoint velocity = _lastVelocity;
         id<TGModernConversationInputMicButtonDelegate> delegate = _delegate;
-        if (velocity.x < -400.0f || distanceX < -100.0)
+        if ([self _offersDictation])
         {
-            if ([delegate respondsToSelector:@selector(micButtonInteractionCancelled:)])
-                [delegate micButtonInteractionCancelled:_lastVelocity];
-        }
-        else if (velocity.y < -400.0f || distanceY < -60)
-        {
-            [self _commitLocked];
+            CGFloat dictationDistance = [self resolveDragDirectionWithDistanceX:&distanceX distanceY:&distanceY];
+            // A flick says where to by itself, whichever way the drag was heading before it: a recording flicked
+            // left is cancelled, never sent.
+            int flickDirection = 0;
+            CGFloat velocityX = MAX(0.0f, -velocity.x);
+            CGFloat velocityY = MAX(0.0f, -velocity.y);
+            if (sqrt(velocityX * velocityX + velocityY * velocityY) > 400.0f) {
+                CGFloat angle = atan2(velocityY, velocityX) * 180.0f / (CGFloat)M_PI;
+                flickDirection = angle > 55.0f ? 1 : (angle < 35.0f ? 2 : 3);
+            }
+            // How fast the finger was going towards the dictation target: a release on the way back is not a choice.
+            CGFloat dictationVelocity = (-velocity.x - velocity.y) * 0.70710678f;
+            bool dictates = flickDirection == 3 || (flickDirection == 0 && _dragDirection == 3 && dictationDistance > 55.0f && dictationVelocity >= 0.0f);
+            if (dictates)
+            {
+                if (![self _commitDictation])
+                    [self _commitLocked];
+            }
+            else if (flickDirection == 2 || (flickDirection == 0 && _dragDirection == 2 && distanceX < -100.0))
+            {
+                if ([delegate respondsToSelector:@selector(micButtonInteractionCancelled:)])
+                    [delegate micButtonInteractionCancelled:_lastVelocity];
+            }
+            else if (flickDirection == 1 || (flickDirection == 0 && _dragDirection == 1 && distanceY < -60))
+            {
+                [self _commitLocked];
+            }
+            else
+            {
+                [self _commitCompleted];
+            }
         }
         else
         {
-            [self _commitCompleted];
+            if (fabs(distanceX) > fabs(distanceY))
+                distanceY = 0.0f;
+            else
+                distanceX = 0.0f;
+            
+            if (velocity.x < -400.0f || distanceX < -100.0)
+            {
+                if ([delegate respondsToSelector:@selector(micButtonInteractionCancelled:)])
+                    [delegate micButtonInteractionCancelled:_lastVelocity];
+            }
+            else if (velocity.y < -400.0f || distanceY < -60)
+            {
+                [self _commitLocked];
+            }
+            else
+            {
+                [self _commitCompleted];
+            }
         }
     }
     
@@ -920,6 +1052,12 @@ static const CGFloat outerCircleMinScale = innerCircleRadius / outerCircleRadius
     
     _yFeedbackOccured = false;
     _yFeedbackOccured = false;
+}
+
+- (void)_commitLockedEndingTouch
+{
+    _processCurrentTouch = false;
+    [self _commitLocked];
 }
 
 - (void)_commitLocked
@@ -942,6 +1080,83 @@ static const CGFloat outerCircleMinScale = innerCircleRadius / outerCircleRadius
     [self animateLock];
 }
 
+// The dictation target is on screen for this recording: it was offered when the recording UI came in, which is
+// after the press has turned into a recording. Until then (and after it goes) a drag works as it does without one.
+- (bool)_offersDictation
+{
+    return _animatedIn && _dictationTarget != nil;
+}
+
+// Returns whether the host took the recording over as dictation.
+- (bool)_commitDictation
+{
+    id<TGModernConversationInputMicButtonDelegate> delegate = _delegate;
+    if (![delegate respondsToSelector:@selector(micButtonInteractionDictate)])
+        return false;
+    
+    _dictationCommitVelocity = _lastVelocity;
+    _targetTranslation = 0.0f;
+    _dictationTargetOffset = CGPointZero;
+    [_dictationTarget updateLockness:1.0];
+    
+    if ([delegate micButtonInteractionDictate])
+        return true;
+    
+    [_dictationTarget updateLockness:0.0];
+    return false;
+}
+
+// Which way a drag heads while a dictation target is offered: straight up locks, straight left cancels, and the
+// diagonal between them dictates. Hysteresis keeps a drag along a boundary from flipping between two of them.
+// Zeroes the distances the direction does not use and returns the distance travelled towards the dictation target.
+- (CGFloat)resolveDragDirectionWithDistanceX:(CGFloat *)distanceX distanceY:(CGFloat *)distanceY
+{
+    CGFloat dx = -*distanceX;
+    CGFloat dy = -*distanceY;
+    CGFloat length = sqrt(dx * dx + dy * dy);
+    if (length < 14.0f) {
+        _dragDirection = 0;
+    } else {
+        CGFloat angle = atan2(dy, dx) * 180.0f / (CGFloat)M_PI;
+        switch (_dragDirection) {
+            case 1:
+                if (angle < 45.0f)
+                    _dragDirection = angle < 20.0f ? 2 : 3;
+                break;
+            case 2:
+                if (angle > 45.0f)
+                    _dragDirection = angle > 70.0f ? 1 : 3;
+                break;
+            case 3:
+                if (angle > 70.0f)
+                    _dragDirection = 1;
+                else if (angle < 20.0f)
+                    _dragDirection = 2;
+                break;
+            default:
+                // The diagonal is narrower than the straight ways: a thumb sliding left to cancel arcs upwards.
+                _dragDirection = angle > 55.0f ? 1 : (angle < 35.0f ? 2 : 3);
+                break;
+        }
+    }
+    switch (_dragDirection) {
+        case 1:
+            *distanceX = 0.0f;
+            return 0.0f;
+        case 2:
+            *distanceY = 0.0f;
+            return 0.0f;
+        case 3:
+            *distanceX = 0.0f;
+            *distanceY = 0.0f;
+            return (dx + dy) * 0.70710678f;
+        default:
+            *distanceX = 0.0f;
+            *distanceY = 0.0f;
+            return 0.0f;
+    }
+}
+
 - (void)_commitCompleted
 {
     id<TGModernConversationInputMicButtonDelegate> delegate = _delegate;
@@ -960,6 +1175,8 @@ static const CGFloat outerCircleMinScale = innerCircleRadius / outerCircleRadius
     
     _currentTranslation = MIN(0.0, _currentTranslation * 0.7f + _targetTranslation * 0.3f);
     _cancelTranslation = MIN(0.0, _cancelTranslation * 0.7f + _cancelTargetTranslation * 0.3f);
+    _dictationOffset = CGPointMake(_dictationOffset.x * 0.7f + _dictationTargetOffset.x * 0.3f, _dictationOffset.y * 0.7f + _dictationTargetOffset.y * 0.3f);
+    _dictationTravel = _dictationTravel * 0.7f + _dictationTargetTravel * 0.3f;
     
     [self updateOverlay];
     
@@ -973,7 +1190,13 @@ static const CGFloat outerCircleMinScale = innerCircleRadius / outerCircleRadius
         if (_lockPanelWrapperView.layer.animationKeys.count == 0)
             _lockPanelWrapperView.transform = translation;
         
-        transform = CGAffineTransformScale(translation, _currentScale, _currentScale);
+        if (_dictationTarget != nil && _dictationTarget.layer.animationKeys.count == 0) {
+            CGFloat travel = -_dictationTravel * 0.70710678f;
+            _dictationTarget.transform = CGAffineTransformMakeTranslation(travel, travel);
+        }
+        
+        transform = CGAffineTransformTranslate(translation, _dictationOffset.x, _dictationOffset.y);
+        transform = CGAffineTransformScale(transform, _currentScale, _currentScale);
         transform = CGAffineTransformTranslate(transform, _cancelTranslation, 0);
         
         _innerCircleView.transform = transform;
@@ -987,6 +1210,18 @@ static const CGFloat outerCircleMinScale = innerCircleRadius / outerCircleRadius
 - (void)reset {
     _targetTranslation = 0.0;
     [self updateOverlay];
+}
+
+- (void)cancelInteraction {
+    _interactionId += 1;
+    _processCurrentTouch = false;
+    _acceptTouchDownAsTouchUp = false;
+    _locked = false;
+    _targetTranslation = 0.0f;
+    _cancelTargetTranslation = 0.0f;
+    if (self.tracking) {
+        [self cancelTrackingWithEvent:nil];
+    }
 }
 
 - (void)addMicLevel:(CGFloat)level {

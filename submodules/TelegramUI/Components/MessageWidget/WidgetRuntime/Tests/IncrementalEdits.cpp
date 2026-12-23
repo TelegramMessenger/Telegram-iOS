@@ -90,6 +90,11 @@ globalThis.__edit = (() => {
   const boxStyles = ['position:absolute;left:3px;top:4px', 'position:relative;top:2px', 'float:left;width:40px',
                      'display:inline-block', 'display:flex', 'display:list-item', 'display:table-cell',
                      'border-width:3px;border-style:solid', 'white-space:pre', 'font-size:9px', 'z-index:2;position:relative'];
+  // Text metrics (twidget edit 93 keeps the render tree for them): kind 32's, drawn only by the groups that name it, so
+  // the other groups' sequences stay as they were.
+  const textStyles = ['', 'font-size:20px', 'font-weight:bold;line-height:2', 'letter-spacing:2px;text-indent:1em',
+                      'font:italic 12px serif', 'text-align:center;text-transform:uppercase',
+                      'text-decoration:underline;vertical-align:top', 'word-spacing:4px', 'border:0.3em solid;font-size:12px'];
   const sheets = ['', '[data-k]{background:#cfc}', '.pc::before{content:"\\00bb"}', '@media (max-width:300px){p{display:none}}',
                   'li{display:inline}', ':hover{outline:2px solid #f00}'];
   return (kind, a, b, c) => {
@@ -270,6 +275,7 @@ globalThis.__edit = (() => {
           while (m.firstChild) m.firstChild.remove();
           return 'mass removed';
         }
+        case 32: { const e = pick(elements(), a); if (e) e.setAttribute('style', textStyles[b % textStyles.length]); return 'text style'; }
         case 10: tpl.content.append(make(b)); return 'template append';
         default: {
           const n = tpl.content.firstChild, p = pick(containers(), a);

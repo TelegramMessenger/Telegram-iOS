@@ -180,7 +180,6 @@ final class GroupHeaderLayer: UIView {
                 tintClearIconLayer.contents = image.cgImage
             }
                         
-            tintClearIconLayer.frame = clearIconLayer.frame
             clearWidth = 4.0 + clearSize.width
         } else {
             if let clearIconLayer = self.clearIconLayer {
@@ -435,7 +434,9 @@ final class GroupHeaderLayer: UIView {
             }
         }
         
-        self.clearIconLayer?.frame = CGRect(origin: CGPoint(x: constrainedSize.width - clearSize.width, y: floorToScreenPixels((textSize.height - clearSize.height) / 2.0)), size: clearSize)
+        let clearIconFrame = CGRect(origin: CGPoint(x: constrainedSize.width - clearSize.width, y: floorToScreenPixels((textSize.height - clearSize.height) / 2.0)), size: clearSize)
+        self.clearIconLayer?.frame = clearIconFrame
+        self.tintClearIconLayer?.frame = clearIconFrame
         
         var size: CGSize
         size = CGSize(width: constrainedSize.width, height: constrainedSize.height)

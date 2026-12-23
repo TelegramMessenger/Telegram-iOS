@@ -91,6 +91,17 @@ func replyThreadOpenPlan(target: ReplyThreadFillTarget?, storedReplies: ReplyThr
     return .parallel(target, replyThreadServerAnchor(linkedCommentId: linkedCommentId, readInboxMaxId: storedReplies?.maxReadMessageId))
 }
 
+/// The plan on the core path (M5b's decision 2, I-4). The history machine keys a fill by group and thread, so a fill goes
+/// out beside `getDiscussionMessage` only when both are known locally, and then as a fill of that thread
+/// (`.groupThread`: it matches only when `getDiscussionMessage` names the same thread, else the sequential fill runs). Every
+/// other open waits for the answer (`.sequential`).
+func replyThreadCorePlan(_ plan: ReplyThreadOpenPlan, commentsPeerId: PeerId?, knownThreadId: Int64?) -> ReplyThreadOpenPlan {
+    if case let .parallel(_, anchor) = plan, let commentsPeerId, let knownThreadId {
+        return .parallel(.groupThread(peerId: commentsPeerId, threadId: knownThreadId), anchor)
+    }
+    return .sequential
+}
+
 /// Where the thread opens: the link's comment, else the read position, else the oldest comments.
 func replyThreadServerAnchor(linkedCommentId: MessageId.Id?, readInboxMaxId: MessageId.Id?) -> ReplyThreadFillAnchor {
     if let linkedCommentId {

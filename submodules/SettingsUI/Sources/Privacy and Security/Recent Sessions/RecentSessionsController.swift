@@ -795,15 +795,24 @@ public func recentSessionsController(context: AccountContext, activeSessionsCont
                 id: "check",
                 component: AnyComponent(
                     AlertCheckComponent(title: presentationData.strings.RecentSessions_ConnectedBot_TerminateCheckbox(botUsername.isEmpty ? "" : "[\(botUsername)](peer)").string, initialValue: false, externalState: checkState, linkAction: {
-                        guard let connectedBotPeer, let infoController = context.sharedContext.makePeerInfoController(context: context, updatedPresentationData: nil, peer: connectedBotPeer, mode: .generic, avatarInitiallyExpanded: false, fromChat: false, requestsContext: nil) else {
+                        // Whether a profile opens is decided at once, so the alert is dismissed only when one will; the profile
+                        // is built and pushed after the dismissal. No source: the alert has gone by then.
+                        guard let connectedBotPeer, context.sharedContext.peerHasInfoController(connectedBotPeer) else {
                             return
+                        }
+                        func openProfile() {
+                            Task { @MainActor in
+                                context.sharedContext.pushPeerInfoController(context: context, peer: connectedBotPeer, push: { infoController in
+                                    pushControllerImpl?(infoController)
+                                })
+                            }
                         }
                         if let controller {
                             controller.dismiss(completion: {
-                                pushControllerImpl?(infoController)
+                                openProfile()
                             })
                         } else {
-                            pushControllerImpl?(infoController)
+                            openProfile()
                         }
                     })
                 )

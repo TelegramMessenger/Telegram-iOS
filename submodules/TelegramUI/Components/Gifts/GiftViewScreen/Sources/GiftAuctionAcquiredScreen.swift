@@ -516,7 +516,12 @@ private final class GiftAuctionAcquiredScreenComponent: Component {
                 environment: {},
                 containerSize: CGSize(width: 44.0, height: 44.0)
             )
-            let closeButtonFrame = CGRect(origin: CGPoint(x: rawSideInset + 16.0, y: 16.0), size: closeButtonSize)
+            #if targetEnvironment(macCatalyst)
+            let closeButtonX = availableSize.width - max(rawSideInset, environment.safeInsets.right) - 16.0 - closeButtonSize.width
+            #else
+            let closeButtonX = rawSideInset + 16.0
+            #endif
+            let closeButtonFrame = CGRect(origin: CGPoint(x: closeButtonX, y: 16.0), size: closeButtonSize)
             if let closeButtonView = self.closeButton.view {
                 if closeButtonView.superview == nil {
                     self.navigationBarContainer.addSubview(closeButtonView)
@@ -533,13 +538,18 @@ private final class GiftAuctionAcquiredScreenComponent: Component {
             let actionButton = self.actionButton
             
             let titleText = environment.strings.Gift_Acquired_Title(Int32(acquiredGifts.count))
+            #if targetEnvironment(macCatalyst)
+            let navigationTitleWidth = max(0.0, min(availableSize.width - 2.0 * sideInset, 2.0 * (closeButtonFrame.minX - 8.0) - availableSize.width))
+            #else
+            let navigationTitleWidth = availableSize.width - 2.0 * sideInset
+            #endif
             let titleSize = title.update(
                 transition: .immediate,
                 component: AnyComponent(MultilineTextComponent(
                     text: .plain(NSAttributedString(string: titleText, font: Font.semibold(17.0), textColor: environment.theme.list.itemPrimaryTextColor))
                 )),
                 environment: {},
-                containerSize: CGSize(width: availableSize.width - sideInset * 2.0, height: 100.0)
+                containerSize: CGSize(width: navigationTitleWidth, height: 100.0)
             )
             
             let titleFrame = CGRect(origin: CGPoint(x: floor((availableSize.width - titleSize.width) * 0.5), y: 26.0), size: titleSize)

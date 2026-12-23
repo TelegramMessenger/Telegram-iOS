@@ -7,10 +7,10 @@ import MessageWidget
 /// The client's half of SDK v1 §2.8 and §5.4 (V2b plan, Task 6), on a fake writer and a manual clock.
 final class MessageWidgetStorageTests: XCTestCase {
     private final class FakeWriter: MessageWidgetStorageWriter {
-        var writes: [(EngineMessage.Id, MessageWidgetStoredArea)] = []
+        var writes: [(MessageWidgetStorageStore.Key.Owner, MessageWidgetStoredArea)] = []
         var clears = 0
-        func write(_ area: MessageWidgetStoredArea, to message: EngineMessage.Id) {
-            self.writes.append((message, area))
+        func write(_ area: MessageWidgetStoredArea, to owner: MessageWidgetStorageStore.Key.Owner) {
+            self.writes.append((owner, area))
         }
         func clearAll() -> Signal<Never, NoError> {
             self.clears += 1
@@ -42,6 +42,19 @@ final class MessageWidgetStorageTests: XCTestCase {
     private func key(_ id: Int32, namespace: Int32 = Namespaces.Message.Cloud, persists: Bool = true) -> MessageWidgetStorageStore.Key {
         let peer = EnginePeer.Id(namespace: Namespaces.Peer.CloudUser, id: EnginePeer.Id.Id._internalFromInt64Value(100))
         return MessageWidgetStorageStore.Key(accountPeerId: self.account, message: EngineMessage.Id(peerId: peer, namespace: namespace, id: id), persists: persists)
+    }
+
+    private func messageId(_ id: Int32, namespace: Int32 = Namespaces.Message.Cloud) -> EngineMessage.Id {
+        let peer = EnginePeer.Id(namespace: Namespaces.Peer.CloudUser, id: EnginePeer.Id.Id._internalFromInt64Value(100))
+        return EngineMessage.Id(peerId: peer, namespace: namespace, id: id)
+    }
+
+    private func botId(_ id: Int64) -> EnginePeer.Id {
+        return EnginePeer.Id(namespace: Namespaces.Peer.CloudUser, id: EnginePeer.Id.Id._internalFromInt64Value(id))
+    }
+
+    private func botKey(_ id: Int64) -> MessageWidgetStorageStore.Key {
+        return MessageWidgetStorageStore.Key(accountPeerId: self.account, botProfile: self.botId(id))
     }
 
     private func entries(_ pairs: [(String, String)]) -> [MessageWidgetStorage.Entry] {
@@ -138,7 +151,7 @@ final class MessageWidgetStorageTests: XCTestCase {
         XCTAssertEqual(store.preload(sent, storedAttributes: []), MessageWidgetStorage(local: self.entries([("k", "1")]), session: self.entries([("s", "1")])))
         sink.commit(MessageWidgetInstance.StorageCommit(area: .local, entries: self.entries([("k", "2")])))
         clock.fire()
-        XCTAssertEqual(writer.writes.map(\.0), [sent.message, sent.message])
+        XCTAssertEqual(writer.writes.map(\.0), [sent.owner, sent.owner])
         XCTAssertEqual(writer.writes.map(\.1), [MessageWidgetStoredArea(keysAndValues: ["k", "1"]), MessageWidgetStoredArea(keysAndValues: ["k", "2"])])
     }
 
@@ -165,9 +178,66 @@ final class MessageWidgetStorageTests: XCTestCase {
 
     /// Final review I4: the account's index of written messages round-trips through its preferences entry.
     func testTheIndexRoundTrips() {
-        let index = MessageWidgetStorageIndex(messageIds: [self.key(1).message, self.key(2, namespace: Namespaces.Message.Local).message])
+        let index = MessageWidgetStorageIndex(messageIds: [self.messageId(1), self.messageId(2, namespace: Namespaces.Message.Local)])
         XCTAssertEqual(EnginePreferencesEntry(index)?.get(MessageWidgetStorageIndex.self), index)
         XCTAssertEqual(EnginePreferencesEntry(MessageWidgetStorageIndex(messageIds: []))?.get(MessageWidgetStorageIndex.self), MessageWidgetStorageIndex(messageIds: []))
+    }
+
+    /// The bot-profile widget design, §6.3: a bot's profile page keeps its own area, keyed by (account, bot), apart from
+    /// any message's, written under the bot and started from what was stored for it.
+    func testABotProfileAreaIsKeyedByTheBot() {
+        let clock = ManualClock()
+        let store = MessageWidgetStorageStore(schedule: clock.schedule)
+        let writer = FakeWriter()
+        let bot = self.botKey(100)
+        XCTAssertTrue(bot.persists)
+        XCTAssertNotEqual(bot, self.key(1))
+        XCTAssertEqual(store.preload(bot, stored: self.entries([("k", "stored")])).local, self.entries([("k", "stored")]))
+        store.commit(bot, MessageWidgetInstance.StorageCommit(area: .local, entries: self.entries([("k", "page")])), writer: writer)
+        // A message of the bot's chat keeps its own.
+        XCTAssertEqual(store.preload(self.key(1), storedAttributes: []).local, [])
+        XCTAssertEqual(store.preload(bot, stored: self.entries([("k", "stored")])).local, self.entries([("k", "page")]))
+        clock.fire()
+        XCTAssertEqual(writer.writes.map(\.0), [.botProfile(self.botId(100))])
+        XCTAssertEqual(writer.writes.map(\.1), [MessageWidgetStoredArea(keysAndValues: ["k", "page"])])
+    }
+
+    /// Clear Cache empties a page's area as it does a message's.
+    func testClearAllEmptiesABotProfileArea() {
+        let clock = ManualClock()
+        let store = MessageWidgetStorageStore(schedule: clock.schedule)
+        let writer = FakeWriter()
+        let bot = self.botKey(100)
+        store.commit(bot, MessageWidgetInstance.StorageCommit(area: .local, entries: self.entries([("k", "page")])), writer: writer)
+        let _ = store.clearAll(accountPeerId: self.account, writer: writer).startStandalone()
+        XCTAssertEqual(store.preload(bot, stored: self.entries([("k", "stored")])).local, [])
+        XCTAssertEqual(writer.clears, 1)
+        clock.fire()
+        XCTAssertTrue(writer.writes.isEmpty)
+    }
+
+    /// A page made before a Clear Cache and made again after it (a new payload, a live switch) starts empty, although its
+    /// screen still holds the area it read when it opened and its widget committed nothing: from its first preload the
+    /// store answers for that page. A message's preload is not kept: its attributes are read again each time.
+    func testAPageMadeAgainAfterAClearStartsEmpty() {
+        let clock = ManualClock()
+        let store = MessageWidgetStorageStore(schedule: clock.schedule)
+        let writer = FakeWriter()
+        let bot = self.botKey(100)
+        let read = self.entries([("k", "stored")])
+        XCTAssertEqual(store.preload(bot, stored: read).local, read)
+        let messageArea = MessageWidgetStoredArea(keysAndValues: ["m", "stored"])
+        XCTAssertEqual(store.preload(self.key(1), storedAttributes: self.attributes(messageArea)).local, self.entries([("m", "stored")]))
+        let _ = store.clearAll(accountPeerId: self.account, writer: writer).startStandalone()
+        XCTAssertEqual(store.preload(bot, stored: read).local, [])
+        // The message's attributes after the clear are what it starts with.
+        let after = MessageWidgetStoredArea(keysAndValues: ["m", "after"])
+        XCTAssertEqual(store.preload(self.key(1), storedAttributes: self.attributes(after)).local, self.entries([("m", "after")]))
+    }
+
+    func testTheBotProfileIndexRoundTrips() {
+        let index = MessageWidgetBotProfileStorageIndex(botIds: [1, 1 << 40])
+        XCTAssertEqual(EnginePreferencesEntry(index)?.get(MessageWidgetBotProfileStorageIndex.self), index)
     }
 
     func testSessionIsInMemoryOnly() {

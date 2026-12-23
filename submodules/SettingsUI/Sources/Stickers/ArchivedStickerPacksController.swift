@@ -9,6 +9,7 @@ import ItemListUI
 import PresentationDataUtils
 import OverlayStatusController
 import AccountContext
+import AlertComponent
 import StickerPackPreviewUI
 import ItemListStickerPackItem
 import UndoUI
@@ -465,19 +466,15 @@ public func archivedStickerPacksController(context: AccountContext, mode: Archiv
                 
                 let selectedCount = Int32(state.selectedPackIds?.count ?? 0)
                 toolbarItem = StickersToolbarItem(selectedCount: selectedCount, actions: [.init(title: presentationData.strings.StickerPacks_ActionDelete, isEnabled: selectedCount > 0, action: {
-                    let actionSheet = ActionSheetController(presentationData: presentationData)
-                    var items: [ActionSheetItem] = []
-                    
                     let title: String
                     switch mode {
                     case .emoji:
-                        title = presentationData.strings.StickerPacks_DeleteEmojiPacksConfirmation(selectedCount)
+                        title = presentationData.strings.StickerPacks_DeleteEmojiPacksAlert_Title(selectedCount)
                     default:
-                        title = presentationData.strings.StickerPacks_DeleteStickerPacksConfirmation(selectedCount)
+                        title = presentationData.strings.StickerPacks_DeleteStickerPacksAlert_Title(selectedCount)
                     }
                     
-                    items.append(ActionSheetButtonItem(title: title, color: .destructive, action: { [weak actionSheet] in
-                        actionSheet?.dismissAnimated()
+                    let commit: () -> Void = {
                        
                         updateState {
                             $0.withUpdatedEditing(false).withUpdatedSelectedPackIds(nil)
@@ -508,27 +505,27 @@ public func archivedStickerPacksController(context: AccountContext, mode: Archiv
                                 }).start()
                             }
                         }
-                    }))
-                    actionSheet.setItemGroups([ActionSheetItemGroup(items: items), ActionSheetItemGroup(items: [
-                        ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak actionSheet] in
-                            actionSheet?.dismissAnimated()
-                        })
-                    ])])
-                    presentControllerImpl?(actionSheet, nil)
+                    }
+                    let alertController = AlertScreen(
+                        title: title,
+                        text: presentationData.strings.StickerPacks_DeletePacksAlert_Text(selectedCount),
+                        actions: [
+                            AlertScreen.Action(title: presentationData.strings.Common_Cancel),
+                            AlertScreen.Action(title: presentationData.strings.Common_Delete, type: .defaultDestructive, action: commit)
+                        ],
+                        updatedPresentationData: (initial: presentationData, signal: .single(presentationData))
+                    )
+                    presentControllerImpl?(alertController, nil)
                 }), .init(title: presentationData.strings.StickerPacks_ActionUnarchive, isEnabled: selectedCount > 0, action: {
-                    let actionSheet = ActionSheetController(presentationData: presentationData)
-                    
                     let text: String
                     switch mode {
                     case .emoji:
-                        text = presentationData.strings.EmojiPacks_UnarchiveEmojiPacksConfirmation(selectedCount)
+                        text = presentationData.strings.StickerPacks_UnarchivePacksAlert_Title(selectedCount)
                     default:
-                        text = presentationData.strings.StickerPacks_UnarchiveStickerPacksConfirmation(selectedCount)
+                        text = presentationData.strings.StickerPacks_UnarchivePacksAlert_Title(selectedCount)
                     }
                     
-                    var items: [ActionSheetItem] = []
-                    items.append(ActionSheetButtonItem(title: text, color: .destructive, action: { [weak actionSheet] in
-                        actionSheet?.dismissAnimated()
+                    let commit: () -> Void = {
                        
                         updateState {
                             $0.withUpdatedEditing(false).withUpdatedSelectedPackIds(nil)
@@ -542,13 +539,17 @@ public func archivedStickerPacksController(context: AccountContext, mode: Archiv
                         }
                                                     
                         let _ = context.engine.stickers.removeStickerPacksInteractively(ids: packIds, option: .archive).start()
-                    }))
-                    actionSheet.setItemGroups([ActionSheetItemGroup(items: items), ActionSheetItemGroup(items: [
-                        ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak actionSheet] in
-                            actionSheet?.dismissAnimated()
-                        })
-                    ])])
-                    presentControllerImpl?(actionSheet, nil)
+                    }
+                    let alertController = AlertScreen(
+                        title: text,
+                        text: presentationData.strings.StickerPacks_UnarchivePacksAlert_Text(selectedCount),
+                        actions: [
+                            AlertScreen.Action(title: presentationData.strings.Common_Cancel),
+                            AlertScreen.Action(title: presentationData.strings.StickerPacks_ActionUnarchive, type: .default, action: commit)
+                        ],
+                        updatedPresentationData: (initial: presentationData, signal: .single(presentationData))
+                    )
+                    presentControllerImpl?(alertController, nil)
                 }), .init(title: presentationData.strings.StickerPacks_ActionShare, isEnabled: selectedCount > 0, action: {
                     updateState {
                         $0.withUpdatedEditing(true).withUpdatedSelectedPackIds(Set())

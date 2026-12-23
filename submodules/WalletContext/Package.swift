@@ -11,9 +11,7 @@ let package = Package(
             targets: ["WalletContext"]),
     ],
     dependencies: [
-        .package(name: "SSignalKit", path: "../SSignalKit"),
-        .package(name: "TelegramCore", path: "../TelegramCore"),
-        .package(name: "PasscodeCore", path: "../PasscodeCore"),
+        .package(name: "SharedCore", path: "../../../../packages/SharedCore"),
         .package(name: "WalletBackupCrypto", path: "../WalletBackupCrypto"),
         .package(name: "WalletEngine", path: "../../../../packages/WalletEngine"),
     ],
@@ -21,9 +19,7 @@ let package = Package(
         .target(
             name: "WalletContext",
             dependencies: [
-                .product(name: "SwiftSignalKit", package: "SSignalKit", condition: nil),
-                .product(name: "TelegramCore", package: "TelegramCore", condition: nil),
-                .product(name: "PasscodeCore", package: "PasscodeCore", condition: nil),
+                .product(name: "SharedCore", package: "SharedCore"),
                 .product(name: "WalletBackupCrypto", package: "WalletBackupCrypto", condition: nil),
                 .product(name: "WalletEngineFFI", package: "WalletEngine", condition: nil),
             ],

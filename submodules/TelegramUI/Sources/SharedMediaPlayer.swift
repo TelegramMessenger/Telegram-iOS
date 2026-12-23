@@ -4,6 +4,7 @@ import SwiftSignalKit
 import TelegramCore
 import TelegramUIPreferences
 import UniversalMediaPlayer
+import AudioFeatureExtraction
 import TelegramAudio
 import AccountContext
 import TelegramUniversalVideoContent
@@ -148,17 +149,27 @@ final class SharedMediaPlayer {
         return self.audioLevelPipe.signal()
     }
     private let audioLevelDisposable = MetaDisposable()
+    /// The item's audio player: its analysis frames are subscribed to on demand only (`audioFeatures`).
+    private let audioPlayerValue = Promise<MediaPlayer?>(nil)
+    var audioFeatures: Signal<[AudioFeatureFrame], NoError> {
+        return self.audioPlayerValue.get()
+        |> mapToSignal { player -> Signal<[AudioFeatureFrame], NoError> in
+            return player?.audioFeatureEvents ?? .never()
+        }
+    }
     
     private var playbackItem: SharedMediaPlaybackItem? {
         didSet {
             if playbackItem != oldValue {
                 switch playbackItem {
                 case let .audio(player):
+                    self.audioPlayerValue.set(.single(player))
                     let audioLevelPipe = self.audioLevelPipe
                     self.audioLevelDisposable.set((player.audioLevelEvents.startStrict(next: { [weak audioLevelPipe] value in
                         audioLevelPipe?.putNext(value)
                     })))
                 default:
+                    self.audioPlayerValue.set(.single(nil))
                     self.audioLevelDisposable.set(nil)
                 }
             }

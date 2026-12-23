@@ -56,7 +56,7 @@ double intervalEnd(const Moment& m) { return std::max(m.activeDuration, 0.0); }
 
 /// When `elapsedMs` of active time is reached on the timeline: its start time, the delay and the elapsed time at its
 /// rate; unresolved without a start time.
-std::optional<double> scheduledAt(JSContext* ctx, Animation& animation, const Moment& m, double elapsedMs) {
+std::optional<double> scheduledAt(Cx* ctx, Animation& animation, const Moment& m, double elapsedMs) {
     const std::optional<double> start = animation.startTime(ctx);
     const double rate = animation.effectivePlaybackRate();
     if (!start || rate == 0) {
@@ -69,10 +69,10 @@ std::optional<double> scheduledAt(JSContext* ctx, Animation& animation, const Mo
 
 // MARK: CSSAnimation
 
-Ref<CSSAnimation> CSSAnimation::make(JSContext* ctx, Element& owner, const CSSAnimationSpec& spec, std::shared_ptr<const CSSKeyframesRule> rule) {
+Ref<CSSAnimation> CSSAnimation::make(Cx* ctx, Element& owner, const CSSAnimationSpec& spec, std::shared_ptr<const CSSKeyframesRule> rule) {
     AnimationState& state = AnimationState::of(ctx);
     Ref<CSSAnimation> made = create<CSSAnimation>(ctx, idl::kCSSAnimation, ctx, state.nextSequence());
-    made->m_owner.set(JS_GetRuntime(ctx), owner.newRef(ctx));
+    made->m_owner.set(*made, owner.object(ctx));
     made->m_spec = spec;
     made->m_rule = std::move(rule);
     Ref<KeyframeEffect> effect = KeyframeEffect::makeForCSS(
@@ -87,31 +87,31 @@ Ref<CSSAnimation> CSSAnimation::make(JSContext* ctx, Element& owner, const CSSAn
     return made;
 }
 
-void CSSAnimation::trace(JSRuntime* rt, JS_MarkFunc* mark) const {
-    m_owner.mark(rt, mark);
-    Animation::trace(rt, mark);
+void CSSAnimation::trace(Tracer& t) const {
+    m_owner.mark(t);
+    Animation::trace(t);
 }
 
-void CSSAnimation::dispose(JSRuntime* rt) {
-    m_owner.clear(rt);
-    Animation::dispose(rt);
+void CSSAnimation::dispose() {
+    m_owner.clear(*this);
+    Animation::dispose();
 }
 
 Element* CSSAnimation::owner() const {
-    return JS_IsUndefined(m_owner.value) ? nullptr : static_cast<Element*>(payloadOfKnown(m_owner.value));
+    return m_owner.as<Element>(this->heap());
 }
 
-void CSSAnimation::play(JSContext* ctx) {
+void CSSAnimation::play(Cx* ctx) {
     m_styleControlsPlayState = false;
     Animation::play(ctx);
 }
 
-void CSSAnimation::pause(JSContext* ctx) {
+void CSSAnimation::pause(Cx* ctx) {
     m_styleControlsPlayState = false;
     Animation::pause(ctx);
 }
 
-void CSSAnimation::cancel(JSContext* ctx) {
+void CSSAnimation::cancel(Cx* ctx) {
     const Moment before = momentOf(*this);
     Animation::cancel(ctx);
     Element* target = this->owner();
@@ -122,7 +122,7 @@ void CSSAnimation::cancel(JSContext* ctx) {
     m_previousPhase = 0;
 }
 
-void CSSAnimation::afterUpdate(JSContext* ctx) {
+void CSSAnimation::afterUpdate(Cx* ctx) {
     // CSS Animations 2 §4.2: compared each frame the animation has no pending task.
     if (this->pending(ctx)) {
         return;
@@ -159,7 +159,7 @@ void CSSAnimation::afterUpdate(JSContext* ctx) {
     m_previousIteration = now.iteration;
 }
 
-void CSSAnimation::applyStyle(JSContext* ctx, const CSSAnimationSpec& spec, std::shared_ptr<const CSSKeyframesRule> rule) {
+void CSSAnimation::applyStyle(Cx* ctx, const CSSAnimationSpec& spec, std::shared_ptr<const CSSKeyframesRule> rule) {
     if (spec == m_spec && rule == m_rule) {
         return;
     }
@@ -185,20 +185,20 @@ void CSSAnimation::applyStyle(JSContext* ctx, const CSSAnimationSpec& spec, std:
 
 // MARK: CSSTransition
 
-Ref<CSSTransition> CSSTransition::make(JSContext* ctx, Element& owner, std::string_view property, std::string_view from,
+Ref<CSSTransition> CSSTransition::make(Cx* ctx, Element& owner, std::string_view property, std::string_view from,
                                        std::string_view to, const animation::CSSTransitionSpec& spec) {
     AnimationState& state = AnimationState::of(ctx);
-    JSRuntime* rt = JS_GetRuntime(ctx);
+    MemoryAccount& memory = memoryOf(ctx);
     Ref<CSSTransition> made = create<CSSTransition>(ctx, idl::kCSSTransition, ctx, state.nextSequence());
-    made->m_owner.set(rt, owner.newRef(ctx));
-    made->m_property = makeSharedText(rt, property);
-    made->m_to = makeSharedText(rt, to);
-    Vector<animation::Keyframe> frames{JSAllocator<animation::Keyframe>(rt)};
+    made->m_owner.set(*made, owner.object(ctx));
+    made->m_property = makeSharedText(memory, property);
+    made->m_to = makeSharedText(memory, to);
+    Vector<animation::Keyframe> frames{Allocator<animation::Keyframe>(memory)};
     for (const auto& [offset, value] : {std::make_pair(0.0, from), std::make_pair(1.0, to)}) {
-        animation::Keyframe frame(rt);
+        animation::Keyframe frame(memory);
         frame.offset = offset;
         frame.computedOffset = offset;
-        frame.values.emplace_back(made->m_property, makeSharedText(rt, value));
+        frame.values.emplace_back(made->m_property, makeSharedText(memory, value));
         frames.push_back(std::move(frame));
     }
     animation::EffectTiming timing;
@@ -212,17 +212,17 @@ Ref<CSSTransition> CSSTransition::make(JSContext* ctx, Element& owner, std::stri
     return made;
 }
 
-void CSSTransition::trace(JSRuntime* rt, JS_MarkFunc* mark) const {
-    m_owner.mark(rt, mark);
-    Animation::trace(rt, mark);
+void CSSTransition::trace(Tracer& t) const {
+    m_owner.mark(t);
+    Animation::trace(t);
 }
 
-void CSSTransition::dispose(JSRuntime* rt) {
-    m_owner.clear(rt);
-    Animation::dispose(rt);
+void CSSTransition::dispose() {
+    m_owner.clear(*this);
+    Animation::dispose();
 }
 
-void CSSTransition::cancel(JSContext* ctx) {
+void CSSTransition::cancel(Cx* ctx) {
     const Moment before = momentOf(*this);
     Animation::cancel(ctx);
     Element* target = this->owner();
@@ -233,7 +233,7 @@ void CSSTransition::cancel(JSContext* ctx) {
     m_previousPhase = 0;
 }
 
-void CSSTransition::afterUpdate(JSContext* ctx) {
+void CSSTransition::afterUpdate(Cx* ctx) {
     // CSS Transitions 2 §5: a pending transition counts as before its start.
     const Moment now = momentOf(*this);
     const uint8_t phase = this->pending(ctx) ? 1 : now.phase;
@@ -273,7 +273,7 @@ void CSSTransition::afterUpdate(JSContext* ctx) {
 }
 
 Element* CSSTransition::owner() const {
-    return JS_IsUndefined(m_owner.value) ? nullptr : static_cast<Element*>(payloadOfKnown(m_owner.value));
+    return m_owner.as<Element>(this->heap());
 }
 
 namespace animation {
@@ -293,7 +293,7 @@ const std::string* valueIn(const DeclaredValues& values, std::string_view proper
 
 // MARK: CSSAnimationState
 
-void CSSAnimationState::stylesResolved(JSContext* ctx, RenderTree& render, const StyleChange& change) {
+void CSSAnimationState::stylesResolved(Cx* ctx, RenderTree& render, const StyleChange& change) {
     if (change.all) {
         // A build is what applies a changed sheet: the rules are read again when the sheets' text changed. Kept
         // otherwise, so a rule keeps its identity and a CSS animation whose spec is unchanged keeps what script did to
@@ -364,7 +364,7 @@ void CSSAnimationState::stylesResolved(JSContext* ctx, RenderTree& render, const
     }
 }
 
-void CSSAnimationState::update(JSContext* ctx, RenderTree& render, Element& element, const DeclaredValues* before) {
+void CSSAnimationState::update(Cx* ctx, RenderTree& render, Element& element, const DeclaredValues* before) {
     const DeclaredLookup declared = [&](std::string_view property) { return render.declaredValue(element, std::string(property)); };
     auto found = m_elements.find(&element);
     const bool declaresAnimations = !declared("animation").empty() || !declared("animation-name").empty();
@@ -412,7 +412,7 @@ void CSSAnimationState::update(JSContext* ctx, RenderTree& render, Element& elem
     }
 }
 
-void CSSAnimationState::updateTransitions(JSContext* ctx, Element& element, ElementAnimations& entry, const DeclaredLookup& declared,
+void CSSAnimationState::updateTransitions(Cx* ctx, Element& element, ElementAnimations& entry, const DeclaredLookup& declared,
                                           const DeclaredValues* before, bool declaresTransitions) {
     // A finished transition is over: its end value is the declared one now.
     entry.transitions.erase(std::remove_if(entry.transitions.begin(), entry.transitions.end(),
@@ -488,7 +488,7 @@ void CSSAnimationState::updateTransitions(JSContext* ctx, Element& element, Elem
     entry.declared = entry.tracksTransitions ? std::move(after) : DeclaredValues{};
 }
 
-void CSSAnimationState::cancelAll(JSContext* ctx, ElementAnimations& entry) {
+void CSSAnimationState::cancelAll(Cx* ctx, ElementAnimations& entry) {
     for (const Ref<CSSAnimation>& animation : entry.animations) {
         animation->cancel(ctx);
     }

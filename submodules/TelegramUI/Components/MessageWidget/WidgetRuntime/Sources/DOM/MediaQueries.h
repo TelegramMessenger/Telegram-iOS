@@ -3,6 +3,7 @@
 // features @media uses, so the two always agree.
 #pragma once
 
+#include "Sources/Engine/Cx.h"
 #include <optional>
 #include <string>
 
@@ -20,27 +21,27 @@ class MediaQueryList final : public EventTarget {
 public:
     /// `matches` is the answer at creation, as of the render tree's `report`-th media report. An `overlong` query (over
     /// kMaxMatchMediaUnits as written) never matches.
-    MediaQueryList(JSContext* ctx, const std::string& media, bool matches, uint64_t report, uint64_t sequence,
+    MediaQueryList(Cx* ctx, const std::string& media, bool matches, uint64_t report, uint64_t sequence,
                    bool overlong)
-        : m_media(media.begin(), media.end(), JSAllocator<char>(JS_GetRuntime(ctx))), m_lastMatches(matches),
+        : m_media(media.begin(), media.end(), Allocator<char>(ctx)), m_lastMatches(matches),
           m_lastReport(report), m_sequence(sequence), m_overlong(overlong) {}
 
     // MediaQueryList
-    String media(JSContext* ctx);
+    String media(Cx* ctx);
     /// Evaluated now, against the current media features (CSSOM View).
-    bool matches(JSContext* ctx);
+    bool matches(Cx* ctx);
     /// The legacy aliases of add/removeEventListener('change', callback).
-    void addListener(JSContext* ctx, std::optional<CallbackInterface> callback);
-    void removeListener(JSContext* ctx, std::optional<CallbackInterface> callback);
+    void addListener(Cx* ctx, std::optional<CallbackInterface> callback);
+    void removeListener(Cx* ctx, std::optional<CallbackInterface> callback);
 
 protected:
     /// While the list has a change listener the window holds it, so an event still reaches a list the widget dropped.
-    void listenersChanged(JSContext* ctx) override;
+    void listenersChanged(Cx* ctx) override;
 
 private:
     friend class Window;
     /// The query as `media` gives it (at most kMaxMediaQueryBytes), in counted memory.
-    std::basic_string<char, std::char_traits<char>, JSAllocator<char>> m_media;
+    std::basic_string<char, std::char_traits<char>, Allocator<char>> m_media;
     std::string query() const { return std::string(m_media.data(), m_media.size()); }
     /// The answer at the m_lastReport-th media report (RenderTree::mediaReports), what the next report compares with.
     bool m_lastMatches;
@@ -53,12 +54,12 @@ private:
 
 class MediaQueryListEvent final : public Event {
 public:
-    explicit MediaQueryListEvent(JSContext* ctx) : Event(ctx) {}
-    static Ref<MediaQueryListEvent> construct(JSContext* ctx, String type, idl::MediaQueryListEventInit init);
-    String media(JSContext* ctx);
-    bool matches(JSContext*) { return m_matches; }
-    void trace(JSRuntime* rt, JS_MarkFunc* mark) const override;
-    void dispose(JSRuntime* rt) override;
+    explicit MediaQueryListEvent(Cx* ctx) : Event(ctx) {}
+    static Ref<MediaQueryListEvent> construct(Cx* ctx, String type, idl::MediaQueryListEventInit init);
+    String media(Cx* ctx);
+    bool matches(Cx*) { return m_matches; }
+    void trace(Tracer& t) const override;
+    void dispose() override;
 
 private:
     Held m_media;

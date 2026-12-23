@@ -27,6 +27,28 @@ public func chatComposerSendRoute(content: ChatInputContent, isNewMessage: Bool,
     return .textEntities
 }
 
+/// How an edit of a sent message is saved.
+public enum ChatComposerEditRoute: Equatable {
+    /// A rich message (`RichTextMessageAttribute`, empty text).
+    case rich
+    /// Text + entities.
+    case textEntities
+    /// A media message's caption holding content only a rich message can carry. It is not saved until the
+    /// user agrees to save it as `chatInputContentForMediaCaption(_:)`.
+    case captionNeedsFormattingRemoved
+}
+
+/// The route of an edit. A media message's caption is text + entities only: `messages.sendMedia` has no
+/// `rich_message`, and Telegram Android never offers rich blocks in a caption (its rich editor opens only for
+/// a message that is already rich). A caption edit saved as a rich message, with an empty text, left the
+/// photo with no caption at all (issue #236).
+public func chatComposerEditRoute(content: ChatInputContent, isMediaCaption: Bool) -> ChatComposerEditRoute {
+    if content.isEntityExpressible() {
+        return .textEntities
+    }
+    return isMediaCaption ? .captionNeedsFormattingRemoved : .rich
+}
+
 /// The text route's messages.
 public struct ChatComposerTextMessages {
     /// The effective input text after the chat's typed-markdown conversion (`convertMarkdownToAttributes`).

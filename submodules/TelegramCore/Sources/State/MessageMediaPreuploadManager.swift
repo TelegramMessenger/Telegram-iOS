@@ -73,12 +73,7 @@ private final class MessageMediaPreuploadManagerContext {
             context = MessageMediaPreuploadManagerUploadContext()
             self.uploadContexts[id] = context
             context.disposable.set(multipartUpload(network: network, postbox: postbox, source: .custom(source |> map { data in
-                return MediaResourceData(
-                    path: data.path,
-                    offset: 0,
-                    size: data.availableSize,
-                    complete: data.isComplete
-                )
+                return data.mediaResourceData
             }), encrypt: encrypt, tag: tag, hintFileSize: nil, hintFileIsLarge: false, forceNoBigParts: false).start(next: { [weak self] next in
                 queue.async {
                     if let strongSelf = self, let context = strongSelf.uploadContexts[id] {

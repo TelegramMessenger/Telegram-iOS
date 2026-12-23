@@ -141,6 +141,9 @@ litehtml::rendered_width litehtml::render_item_inline_context::_render_content(
                         if(was_space)
                         {
                             el->skip(true);
+                            // Telegram (VENDOR.md edit 95): a skipped space keeps the box a fresh one has, which no layout
+                            // placed, not the one a layout gave it before a link made it follow another space.
+                            el->pos() = position();
                             return;
                         }
                         was_space = true;

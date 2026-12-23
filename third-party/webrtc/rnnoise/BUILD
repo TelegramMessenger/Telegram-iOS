@@ -11,7 +11,7 @@ cc_library(
         "third_party/rnnoise/src/rnn_vad_weights.cc",
     ],
     cxxopts = [
-        "-std=c++17",
+        "-std=c++20",
     ],
     deps = [
     ],

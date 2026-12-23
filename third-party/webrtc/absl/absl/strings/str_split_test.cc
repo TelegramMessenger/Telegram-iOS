@@ -14,10 +14,13 @@
 
 #include "absl/strings/str_split.h"
 
+#include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
 #include <initializer_list>
+#include <iterator>
 #include <list>
 #include <map>
 #include <memory>
@@ -30,11 +33,13 @@
 
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
+#include "absl/algorithm/container.h"
 #include "absl/base/macros.h"
 #include "absl/container/btree_map.h"
 #include "absl/container/btree_set.h"
 #include "absl/container/flat_hash_map.h"
 #include "absl/container/node_hash_map.h"
+#include "absl/hash/hash.h"
 #include "absl/strings/string_view.h"
 
 namespace {
@@ -45,31 +50,23 @@ using ::testing::Pair;
 using ::testing::UnorderedElementsAre;
 
 TEST(Split, TraitsTest) {
-  static_assert(!absl::strings_internal::SplitterIsConvertibleTo<int>::value,
-                "");
+  static_assert(!absl::strings_internal::SplitterIsConvertibleTo<int>::value);
   static_assert(
-      !absl::strings_internal::SplitterIsConvertibleTo<std::string>::value, "");
+      !absl::strings_internal::SplitterIsConvertibleTo<std::string>::value);
   static_assert(absl::strings_internal::SplitterIsConvertibleTo<
-                    std::vector<std::string>>::value,
-                "");
-  static_assert(
-      !absl::strings_internal::SplitterIsConvertibleTo<std::vector<int>>::value,
-      "");
-  static_assert(absl::strings_internal::SplitterIsConvertibleTo<
-                    std::vector<absl::string_view>>::value,
-                "");
-  static_assert(absl::strings_internal::SplitterIsConvertibleTo<
-                    std::map<std::string, std::string>>::value,
-                "");
-  static_assert(absl::strings_internal::SplitterIsConvertibleTo<
-                    std::map<absl::string_view, absl::string_view>>::value,
-                "");
+                std::vector<std::string>>::value);
   static_assert(!absl::strings_internal::SplitterIsConvertibleTo<
-                    std::map<int, std::string>>::value,
-                "");
+                std::vector<int>>::value);
+  static_assert(absl::strings_internal::SplitterIsConvertibleTo<
+                std::vector<absl::string_view>>::value);
+  static_assert(absl::strings_internal::SplitterIsConvertibleTo<
+                std::map<std::string, std::string>>::value);
+  static_assert(absl::strings_internal::SplitterIsConvertibleTo<
+                std::map<absl::string_view, absl::string_view>>::value);
   static_assert(!absl::strings_internal::SplitterIsConvertibleTo<
-                    std::map<std::string, int>>::value,
-                "");
+                std::map<int, std::string>>::value);
+  static_assert(!absl::strings_internal::SplitterIsConvertibleTo<
+                std::map<std::string, int>>::value);
 }
 
 // This tests the overall split API, which is made up of the absl::StrSplit()
@@ -215,7 +212,7 @@ TEST(Split, APIExamples) {
     std::multimap<std::string, std::string> m =
         absl::StrSplit("a,1,b,2,a,3", ',');
     EXPECT_EQ(3, m.size());
-    auto it = m.find("a");
+    auto it = m.lower_bound("a");
     EXPECT_EQ("1", it->second);
     ++it;
     EXPECT_EQ("3", it->second);
@@ -397,6 +394,12 @@ void TestPairConversionOperator(const Splitter& splitter) {
   EXPECT_EQ(p, (std::pair<FirstType, SecondType>("a", "b")));
 }
 
+template <typename StringType, typename Splitter>
+void TestArrayConversionOperator(const Splitter& splitter) {
+  std::array<StringType, 2> a = splitter;
+  EXPECT_THAT(a, ElementsAre("a", "b"));
+}
+
 TEST(Splitter, ConversionOperator) {
   auto splitter = absl::StrSplit("a,b,c,d", ',');
 
@@ -415,6 +418,9 @@ TEST(Splitter, ConversionOperator) {
   TestConversionOperator<absl::btree_multiset<absl::string_view>>(splitter);
   TestConversionOperator<absl::btree_multiset<std::string>>(splitter);
   TestConversionOperator<std::unordered_set<std::string>>(splitter);
+  TestConversionOperator<
+      std::unordered_set<absl::string_view, absl::Hash<absl::string_view>>>(
+      splitter);
 
   // Tests conversion to map-like objects.
 
@@ -448,6 +454,15 @@ TEST(Splitter, ConversionOperator) {
       splitter);
   TestMapConversionOperator<std::unordered_map<std::string, std::string>>(
       splitter);
+  TestMapConversionOperator<std::unordered_map<
+      absl::string_view, absl::string_view, absl::Hash<absl::string_view>>>(
+      splitter);
+  TestMapConversionOperator<std::unordered_map<absl::string_view, std::string,
+                                               absl::Hash<absl::string_view>>>(
+      splitter);
+  TestMapConversionOperator<std::unordered_map<std::string, absl::string_view,
+                                               absl::Hash<absl::string_view>>>(
+      splitter);
   TestMapConversionOperator<
       absl::node_hash_map<absl::string_view, absl::string_view>>(splitter);
   TestMapConversionOperator<
@@ -467,6 +482,10 @@ TEST(Splitter, ConversionOperator) {
   TestPairConversionOperator<absl::string_view, std::string>(splitter);
   TestPairConversionOperator<std::string, absl::string_view>(splitter);
   TestPairConversionOperator<std::string, std::string>(splitter);
+
+  // Tests conversion to std::array
+  TestArrayConversionOperator<std::string>(splitter);
+  TestArrayConversionOperator<absl::string_view>(splitter);
 }
 
 // A few additional tests for conversion to std::pair. This conversion is
@@ -507,6 +526,41 @@ TEST(Splitter, ToPair) {
     std::pair<std::string, std::string> p = absl::StrSplit("a,b,c", ',');
     EXPECT_EQ("a", p.first);
     EXPECT_EQ("b", p.second);
+    // "c" is omitted.
+  }
+}
+
+// std::array tests similar to std::pair tests above, testing fewer, exactly,
+// or more elements than the array size.
+TEST(Splitter, ToArray) {
+  {
+    // Empty string
+    std::array<std::string, 2> p = absl::StrSplit("", ',');
+    EXPECT_THAT(p, ElementsAre("", ""));
+  }
+
+  {
+    // Only first
+    std::array<std::string, 2> p = absl::StrSplit("a", ',');
+    EXPECT_THAT(p, ElementsAre("a", ""));
+  }
+
+  {
+    // Only second
+    std::array<std::string, 2> p = absl::StrSplit(",b", ',');
+    EXPECT_THAT(p, ElementsAre("", "b"));
+  }
+
+  {
+    // First and second.
+    std::array<std::string, 2> p = absl::StrSplit("a,b", ',');
+    EXPECT_THAT(p, ElementsAre("a", "b"));
+  }
+
+  {
+    // First and second and then more stuff that will be ignored.
+    std::array<std::string, 2> p = absl::StrSplit("a,b,c", ',');
+    EXPECT_THAT(p, ElementsAre("a", "b"));
     // "c" is omitted.
   }
 }
@@ -607,7 +661,7 @@ TEST(Split, Temporary) {
   // destroyed, if the splitter keeps a reference to the string's contents,
   // it'll reference freed memory instead of just dead on-stack memory.
   const char input[] = "a,b,c,d,e,f,g,h,i,j,k,l,m,n,o,p,q,r,s,t,u";
-  EXPECT_LT(sizeof(std::string), ABSL_ARRAYSIZE(input))
+  EXPECT_LT(sizeof(std::string), std::size(input))
       << "Input should be larger than fits on the stack.";
 
   // This happens more often in C++11 as part of a range-based for loop.
@@ -982,6 +1036,36 @@ TEST(Delimiter, ByLength) {
   EXPECT_FALSE(IsFoundAt("ab", four_char_delim, 0));
   EXPECT_FALSE(IsFoundAt("abc", four_char_delim, 0));
   EXPECT_FALSE(IsFoundAt("abcd", four_char_delim, 0));
+}
+
+TEST(Split, ByAnyCharWorksWithRepeatedFind) {
+  auto splitter = absl::StrSplit("a,b;a", absl::ByAnyChar(",;"));
+  auto it = absl::c_find(splitter, "a");
+  ASSERT_NE(it, splitter.end());
+  // Search on from the next piece, which assigns the iterator.
+  it = std::find(std::next(it), splitter.end(), "a");
+  ASSERT_NE(it, splitter.end());
+  EXPECT_EQ(std::next(it), splitter.end());
+}
+
+TEST(Split, ByLengthWorksWithRepeatedFind) {
+  auto splitter = absl::StrSplit("aba", absl::ByLength(1));
+  auto it = absl::c_find(splitter, "a");
+  ASSERT_NE(it, splitter.end());
+  // Search on from the next piece, which assigns the iterator.
+  it = std::find(std::next(it), splitter.end(), "a");
+  ASSERT_NE(it, splitter.end());
+  EXPECT_EQ(std::next(it), splitter.end());
+}
+
+TEST(Split, MaxSplitsWorksWithRepeatedFind) {
+  auto splitter = absl::StrSplit("a,a,b,c", absl::MaxSplits(',', 2));
+  auto it = absl::c_find(splitter, "a");
+  ASSERT_NE(it, splitter.end());
+  // Search on from the next piece, which assigns the iterator.
+  it = std::find(std::next(it), splitter.end(), "a");
+  ASSERT_NE(it, splitter.end());
+  EXPECT_EQ(*std::next(it), "b,c");
 }
 
 TEST(Split, WorksWithLargeStrings) {

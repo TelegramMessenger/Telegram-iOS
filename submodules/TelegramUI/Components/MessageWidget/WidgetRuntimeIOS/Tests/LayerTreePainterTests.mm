@@ -4,6 +4,10 @@
 #import <ImageIO/ImageIO.h>
 #import "LHDocument.h"
 
+#include "Sources/Engine/Atom.h"
+#include "Sources/Engine/Cx.h"
+#include "Sources/Engine/String.h"
+#include "Sources/Engine/Value.h"
 #include <cstdlib>
 #include <memory>
 #include <string>
@@ -43,7 +47,7 @@ struct Booted {
         options.interfaces = &wr::idl::kTable;
         options.host = &host;
         runtime = wr::Runtime::create(options);
-        JSContext* ctx = runtime->context();
+        wr::Cx* ctx = runtime->context();
         wr::installDOM(ctx, wr::Document::createHTML(ctx));
         wr::installHost(ctx);
         wr::RenderOptions renderOptions;
@@ -223,6 +227,91 @@ size_t paintedPixels(CGImageRef image) {
 }
 
 // V5d plan, Task 4: a canvas's bitmap is drawn in its box, through the twcanvas: image.
+/// widget-sandbox v0.6.0's paint limit: a widget stopped there draws its frozen frame without the effects that cost.
+/// Painted without effects, a half-transparent box, a blurred one, one behind a backdrop filter and one with a blurred
+/// shadow draw as the same boxes written without them (a ring without blur kept), and a box at opacity 0 stays unseen.
+- (void)testAFrameWithoutEffectsDrawsNone {
+    const std::string boxes = "<!doctype html><html><head><style>body{margin:0} i{display:block;width:20px;height:20px;"
+                              "margin:4px;background:#2060c0}</style></head><body>";
+    Booted effects(boxes + "<i style=\"opacity:.4\"></i><i style=\"filter:blur(3px)\"></i>"
+                           "<i style=\"backdrop-filter:blur(4px);background:rgba(255,0,0,.5)\"></i>"
+                           "<i style=\"box-shadow:0 0 0 2px #e67e22,0 4px 12px black\"></i><i style=\"opacity:0\"></i></body></html>",
+                   1);
+    Booted plain(boxes + "<i></i><i></i><i style=\"background:rgba(255,0,0,.5)\"></i><i style=\"box-shadow:0 0 0 2px #e67e22\"></i>"
+                         "<i style=\"visibility:hidden\"></i></body></html>",
+                 1);
+    XCTAssertTrue(effects.tree() != nullptr && plain.tree() != nullptr);
+    if (!effects.tree() || !plain.tree()) {
+        return;
+    }
+    const CGRect rect = CGRectMake(0, 0, 60, 150);
+    CGImageRef stripped = wr::ios::LayerTreePainter::copyImage(*effects.tree(), rect, 2, nullptr, false);
+    CGImageRef drawn = wr::ios::LayerTreePainter::copyImage(*effects.tree(), rect, 2, nullptr, true);
+    CGImageRef expected = wr::ios::LayerTreePainter::copyImage(*plain.tree(), rect, 2, nullptr, true);
+    XCTAssertTrue(stripped && drawn && expected);
+    if (stripped && drawn && expected) {
+        const std::pair<double, int> without = difference(stripped, expected);
+        XCTAssertEqual(without.second <= 2 ? 0.0 : without.first, 0.0, @"%.4f of the pixels differ, by up to %d", without.first, without.second);
+        XCTAssertTrue(difference(drawn, expected).first > 0.01, @"with its effects the frame differs");
+    }
+    CGImageRelease(stripped);
+    CGImageRelease(drawn);
+    CGImageRelease(expected);
+}
+
+/// Without effects no pseudo-element draws a box shadow, blurred or not (upstream's `::before, ::after { box-shadow: none
+/// }`), while its element keeps its shadow without blur: a block ::before's ring and an inline ::after's inset ring go.
+- (void)testAFrameWithoutEffectsDrawsNoPseudoElementShadow {
+    const std::string head = "<!doctype html><html><head><style>body{margin:0} i{display:block;width:30px;height:20px;"
+                             "margin:6px;background:#2060c0;box-shadow:0 0 0 2px #e67e22} i::before{content:'';display:block;"
+                             "width:10px;height:6px;margin:4px;background:#ffffff}";
+    const std::string body = "</style></head><body><i></i><i class=a>xx</i></body></html>";
+    Booted effects(head + " i::before{box-shadow:0 0 0 3px #00a000} .a::after{content:'yy';box-shadow:inset 0 0 0 2px #a00000}" + body, 1);
+    Booted plain(head + " .a::after{content:'yy'}" + body, 1);
+    XCTAssertTrue(effects.tree() != nullptr && plain.tree() != nullptr);
+    if (!effects.tree() || !plain.tree()) {
+        return;
+    }
+    const CGRect rect = CGRectMake(0, 0, 60, 80);
+    CGImageRef stripped = wr::ios::LayerTreePainter::copyImage(*effects.tree(), rect, 2, nullptr, false);
+    CGImageRef drawn = wr::ios::LayerTreePainter::copyImage(*effects.tree(), rect, 2, nullptr, true);
+    CGImageRef expected = wr::ios::LayerTreePainter::copyImage(*plain.tree(), rect, 2, nullptr, true);
+    XCTAssertTrue(stripped && drawn && expected);
+    if (stripped && drawn && expected) {
+        const std::pair<double, int> without = difference(stripped, expected);
+        XCTAssertEqual(without.second <= 2 ? 0.0 : without.first, 0.0, @"%.4f of the pixels differ, by up to %d", without.first, without.second);
+        XCTAssertTrue(difference(drawn, expected).first > 0.01, @"with its effects the frame differs");
+    }
+    CGImageRelease(stripped);
+    CGImageRelease(drawn);
+    CGImageRelease(expected);
+}
+
+/// Without effects a pseudo-element at opacity 0 stays invisible, as an element does (upstream's layer turns it opaque:
+/// its `visibility: hidden` fix reaches elements only; the runtime record's v0.6.0 divergence 6).
+- (void)testAFrameWithoutEffectsKeepsATransparentPseudoElementHidden {
+    const std::string head = "<!doctype html><html><head><style>body{margin:0} i{display:block;width:30px;height:20px;"
+                             "margin:6px;background:#2060c0} i::after{content:'';display:block;width:10px;height:6px;"
+                             "margin:4px;background:#ffffff;";
+    const std::string body = "}</style></head><body><i></i></body></html>";
+    Booted transparent(head + "opacity:0" + body, 1);
+    Booted hidden(head + "visibility:hidden" + body, 1);
+    XCTAssertTrue(transparent.tree() != nullptr && hidden.tree() != nullptr);
+    if (!transparent.tree() || !hidden.tree()) {
+        return;
+    }
+    const CGRect rect = CGRectMake(0, 0, 50, 40);
+    CGImageRef stripped = wr::ios::LayerTreePainter::copyImage(*transparent.tree(), rect, 2, nullptr, false);
+    CGImageRef expected = wr::ios::LayerTreePainter::copyImage(*hidden.tree(), rect, 2, nullptr, true);
+    XCTAssertTrue(stripped && expected);
+    if (stripped && expected) {
+        const std::pair<double, int> without = difference(stripped, expected);
+        XCTAssertEqual(without.second <= 2 ? 0.0 : without.first, 0.0, @"%.4f of the pixels differ, by up to %d", without.first, without.second);
+    }
+    CGImageRelease(stripped);
+    CGImageRelease(expected);
+}
+
 - (void)testACanvasPixelIsPainted {
     Booted booted("<!doctype html><html><head></head><body><canvas id=c width=20 height=20 style=\"display:block\"></canvas>"
                   "<script>var x = document.getElementById('c').getContext('2d'); x.fillStyle = 'red'; x.fillRect(0, 0, 20, 20);"

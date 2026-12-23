@@ -344,6 +344,10 @@ private final class BrowserScreenComponent: CombinedComponent {
             
             let collapseFraction = context.component.presentationState.isSearching ? 0.0 : context.component.panelCollapseFraction
             
+            #if targetEnvironment(macCatalyst)
+            navigationRightItems.insert(contentsOf: navigationLeftItems, at: 0)
+            navigationLeftItems.removeAll()
+            #endif
             let navigationBar = navigationBar.update(
                 component: BrowserNavigationBarComponent(
                     theme: environment.theme,
@@ -1380,7 +1384,7 @@ public class BrowserScreen: ViewController, MinimizableController {
                     })))
                 }
                 
-                if [.webPage, .document].contains(contentState.contentType) {
+                if [.webPage, .document, .instantPage].contains(contentState.contentType) {
                     items.append(.action(ContextMenuActionItem(text: self.presentationData.strings.InstantPage_Search, icon: { theme in return generateTintedImage(image: UIImage(bundleImageName: "Instant View/Settings/Search"), color: theme.contextMenu.primaryColor) }, action: { (controller, action) in
                         performAction.invoke(.updateSearchActive(true))
                         action(.default)

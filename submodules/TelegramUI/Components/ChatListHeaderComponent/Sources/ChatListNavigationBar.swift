@@ -76,6 +76,11 @@ public final class ChatListNavigationBar: Component {
     public let tabsNodeIsSearch: Bool
     public let accessoryPanelContainer: ASDisplayNode?
     public let accessoryPanelContainerHeight: CGFloat
+    /// A row right under the search field (a forum side list's topic icon tags), the same view whether the search is
+    /// active or not: it rides with the field as the search opens and closes. Not shown with an external search.
+    /// `searchAccessoryHeight` is the room it takes; a taller view reaches up by the difference, into the field's padding.
+    public let searchAccessory: AnyComponent<Empty>?
+    public let searchAccessoryHeight: CGFloat
     public let hasEdgeEffect: Bool
     public let edgeEffectColor: UIColor?
     public let hasOwnGlassContainer: Bool
@@ -108,6 +113,8 @@ public final class ChatListNavigationBar: Component {
         tabsNodeIsSearch: Bool,
         accessoryPanelContainer: ASDisplayNode?,
         accessoryPanelContainerHeight: CGFloat,
+        searchAccessory: AnyComponent<Empty>? = nil,
+        searchAccessoryHeight: CGFloat = 0.0,
         hasEdgeEffect: Bool = true,
         edgeEffectColor: UIColor? = nil,
         hasOwnGlassContainer: Bool = true,
@@ -137,6 +144,8 @@ public final class ChatListNavigationBar: Component {
         self.tabsNodeIsSearch = tabsNodeIsSearch
         self.accessoryPanelContainer = accessoryPanelContainer
         self.accessoryPanelContainerHeight = accessoryPanelContainerHeight
+        self.searchAccessory = searchAccessory
+        self.searchAccessoryHeight = searchAccessoryHeight
         self.hasEdgeEffect = hasEdgeEffect
         self.edgeEffectColor = edgeEffectColor
         self.hasOwnGlassContainer = hasOwnGlassContainer
@@ -208,6 +217,12 @@ public final class ChatListNavigationBar: Component {
         if lhs.accessoryPanelContainerHeight != rhs.accessoryPanelContainerHeight {
             return false
         }
+        if lhs.searchAccessory != rhs.searchAccessory {
+            return false
+        }
+        if lhs.searchAccessoryHeight != rhs.searchAccessoryHeight {
+            return false
+        }
         if lhs.hasEdgeEffect != rhs.hasEdgeEffect {
             return false
         }
@@ -262,6 +277,16 @@ public final class ChatListNavigationBar: Component {
         public private(set) var clippedScrollOffset: CGFloat?
         
         public var deferScrollApplication: Bool = false
+        /// Chat list v2 records the header onto its list's flights (docs/superpowers/specs/2026-11-18-chat-list-v2-design.md,
+        /// section 9): `applyScroll` runs once per vertex of a flight with `.immediate` and its layers are captured. While
+        /// this is set, a pass has no side effects: no haptics, no automatic story order, no animations the strip would
+        /// start, no glass hand-over. Off for every other host.
+        public var isRecordingScroll: Bool = false
+        /// Whether `applyScroll` applies now: it holds the offset while a navigation transition has lifted the bar, so a
+        /// recording knows its passes would write nothing.
+        public var appliesScroll: Bool {
+            return !self.liftedScrollGate.isClosed
+        }
         private var hasDeferredScrollOffset: Bool = false
         
         public private(set) var storiesUnlocked: Bool = false
@@ -274,6 +299,7 @@ public final class ChatListNavigationBar: Component {
         private var disappearingTabsViewSearch: Bool = false
         
         private var headerPanelsView: ComponentView<Empty>?
+        private var searchAccessoryView: ComponentView<Empty>?
         private var disappearingHeaderPanels: ComponentView<Empty>?
         public var headerPanels: UIView? {
             return self.headerPanelsView?.view
@@ -351,6 +377,10 @@ public final class ChatListNavigationBar: Component {
                 if let result = columnView.hitTest(self.convert(point, to: columnView), with: event) {
                     return result
                 }
+            }
+            // The search accessory sits at a fixed place under an active search's field, below the scrolled height.
+            if let accessoryView = self.searchAccessoryView?.view, accessoryView.superview != nil, accessoryView.alpha > 0.0, !accessoryView.isHidden, let result = accessoryView.hitTest(self.convert(point, to: accessoryView), with: event) {
+                return result
             }
             if point.y >= self.currentHeight {
                 return nil
@@ -546,6 +576,10 @@ public final class ChatListNavigationBar: Component {
                 } else {
                     searchFrame.origin.y -= component.accessoryPanelContainerHeight
                 }
+                if component.searchAccessory != nil, component.activeSearch == nil {
+                    // The accessory's row is under the field, above the header panels.
+                    searchFrame.origin.y -= component.searchAccessoryHeight
+                }
                 
                 let clippedSearchOffset = max(0.0, min(clippedScrollOffset, searchOffsetDistance))
                 let searchOffsetFraction = clippedSearchOffset / searchOffsetDistance
@@ -557,6 +591,57 @@ public final class ChatListNavigationBar: Component {
                 
                 searchFrameValue = searchFrame
                 transition.setFrameWithAdditivePosition(view: searchContentNode.view, frame: searchFrame)
+
+                if let searchAccessory = component.searchAccessory {
+                    let searchAccessoryView: ComponentView<Empty>
+                    var accessoryTransition = transition
+                    if let current = self.searchAccessoryView {
+                        searchAccessoryView = current
+                    } else {
+                        accessoryTransition = accessoryTransition.withAnimation(.none)
+                        searchAccessoryView = ComponentView()
+                        self.searchAccessoryView = searchAccessoryView
+                    }
+                    let accessorySize = searchAccessoryView.update(
+                        transition: accessoryTransition,
+                        component: searchAccessory,
+                        environment: {},
+                        containerSize: CGSize(width: currentLayout.size.width - component.leftInset - component.rightInset, height: component.searchAccessoryHeight)
+                    )
+                    // Inactive, the row starts 2pt under the field (as the header panels do); active, where the bar's
+                    // search row ends (the search's results start under the row).
+                    var accessoryY: CGFloat
+                    if let activeSearch = component.activeSearch, !activeSearch.isExternal {
+                        accessoryY = component.statusBarHeight + 3.0 + navigationBarSearchContentHeight
+                    } else {
+                        accessoryY = searchFrame.maxY + 2.0
+                    }
+                    accessoryY -= max(0.0, accessorySize.height - component.searchAccessoryHeight)
+                    let accessoryFrame = CGRect(origin: CGPoint(x: component.leftInset, y: accessoryY), size: accessorySize)
+                    if let accessoryComponentView = searchAccessoryView.view {
+                        if accessoryComponentView.superview == nil {
+                            // Positioned additively along with the search field, which needs the origin as anchor.
+                            accessoryComponentView.layer.anchorPoint = CGPoint()
+                            self.contentView.addSubview(accessoryComponentView)
+                            if !transition.animation.isImmediate {
+                                accessoryComponentView.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.2)
+                            }
+                        }
+                        accessoryTransition.setFrameWithAdditivePosition(view: accessoryComponentView, frame: accessoryFrame)
+                        var accessoryAlpha: CGFloat = 1.0
+                        if let activeSearch = component.activeSearch, activeSearch.isExternal {
+                            accessoryAlpha = 0.0
+                        }
+                        transition.setAlpha(view: accessoryComponentView, alpha: accessoryAlpha)
+                    }
+                } else if let searchAccessoryView = self.searchAccessoryView {
+                    self.searchAccessoryView = nil
+                    if let accessoryComponentView = searchAccessoryView.view {
+                        transition.setAlpha(view: accessoryComponentView, alpha: 0.0, completion: { [weak accessoryComponentView] _ in
+                            accessoryComponentView?.removeFromSuperview()
+                        })
+                    }
+                }
                 
                 // An active search takes the bar's row, so it ends left of a status island like the bar's buttons.
                 var searchRightInset = component.rightInset
@@ -609,7 +694,7 @@ public final class ChatListNavigationBar: Component {
                 storiesUnlocked = false
             }
             
-            if allowAvatarsExpansion, transition.animation.isImmediate, let storySubscriptions = component.storySubscriptions, !storySubscriptions.items.isEmpty {
+            if allowAvatarsExpansion, transition.animation.isImmediate, !self.isRecordingScroll, let storySubscriptions = component.storySubscriptions, !storySubscriptions.items.isEmpty {
                 if self.storiesUnlocked != storiesUnlocked {
                     if storiesUnlocked {
                         HapticFeedback().tap()
@@ -618,7 +703,7 @@ public final class ChatListNavigationBar: Component {
                     }
                 }
             }
-            if self.storiesUnlocked != storiesUnlocked, !storiesUnlocked {
+            if self.storiesUnlocked != storiesUnlocked, !storiesUnlocked, !self.isRecordingScroll {
                 component.allowAutomaticOrder()
             }
             self.storiesUnlocked = storiesUnlocked
@@ -665,9 +750,9 @@ public final class ChatListNavigationBar: Component {
             let headerContentSize = self.headerContent.update(
                 transition: headerTransition.withUserData(StoryPeerListComponent.AnimationHint(
                     duration: animationDuration,
-                    allowAvatarsExpansionUpdated: allowAvatarsExpansionUpdated && allowAvatarsExpansion,
-                    bounce: transition.animation.isImmediate,
-                    disableAnimations: animationHint?.disableStoriesAnimations ?? false
+                    allowAvatarsExpansionUpdated: allowAvatarsExpansionUpdated && allowAvatarsExpansion && !self.isRecordingScroll,
+                    bounce: transition.animation.isImmediate && !self.isRecordingScroll,
+                    disableAnimations: (animationHint?.disableStoriesAnimations ?? false) || self.isRecordingScroll
                 )),
                 component: AnyComponent(headerComponent),
                 environment: {},
@@ -826,10 +911,35 @@ public final class ChatListNavigationBar: Component {
                 tabsNodeTransition.setFrameWithAdditivePosition(view: accessoryPanelContainer.view, frame: accessoryPanelContainerFrame)
             }
 
-            if let headerView = self.headerContent.view as? ChatListHeaderComponent.View {
+            if !self.isRecordingScroll, let headerView = self.headerContent.view as? ChatListHeaderComponent.View {
                 // The header changed under the transition's glass: it hands over now.
                 self.glassHold.barLaidOut(content: headerView.transitionContent, rowFrame: self.transitionRowFrame)
             }
+        }
+
+        /// A tick of a recorded flight (chat list v2): the stories strip's unlock latch follows the offset, with its
+        /// hysteresis, and relocking allows the automatic story order again; no geometry is written and no haptics fire
+        /// (the motion is not the finger's). The recorded animations show the poses.
+        public func applyScrollEvents(offset: CGFloat, allowAvatarsExpansion: Bool) {
+            guard let component = self.component else {
+                return
+            }
+            let storiesUnlocked: Bool
+            if allowAvatarsExpansion {
+                if offset <= -65.0 {
+                    storiesUnlocked = true
+                } else if offset >= -61.0 {
+                    storiesUnlocked = false
+                } else {
+                    storiesUnlocked = self.storiesUnlocked
+                }
+            } else {
+                storiesUnlocked = false
+            }
+            if self.storiesUnlocked != storiesUnlocked, !storiesUnlocked {
+                component.allowAutomaticOrder()
+            }
+            self.storiesUnlocked = storiesUnlocked
         }
         
         public func openEmojiStatusSetup() {
@@ -864,6 +974,8 @@ public final class ChatListNavigationBar: Component {
                     tabsNodeIsSearch: component.tabsNodeIsSearch,
                     accessoryPanelContainer: component.accessoryPanelContainer,
                     accessoryPanelContainerHeight: component.accessoryPanelContainerHeight,
+                    searchAccessory: component.searchAccessory,
+                    searchAccessoryHeight: component.searchAccessoryHeight,
                     hasEdgeEffect: component.hasEdgeEffect,
                     edgeEffectColor: component.edgeEffectColor,
                     hasOwnGlassContainer: component.hasOwnGlassContainer,
@@ -954,6 +1066,9 @@ public final class ChatListNavigationBar: Component {
             if let activeSearch = component.activeSearch {
                 if !activeSearch.isExternal {
                     contentHeight += navigationBarSearchContentHeight
+                    if component.searchAccessory != nil {
+                        contentHeight += component.searchAccessoryHeight
+                    }
                 }
             } else {
                 contentHeight += 44.0
@@ -961,6 +1076,9 @@ public final class ChatListNavigationBar: Component {
                 
                 if component.search != nil {
                     contentHeight += navigationBarSearchContentHeight + 2.0
+                    if component.searchAccessory != nil {
+                        contentHeight += component.searchAccessoryHeight
+                    }
                 }
             }
             
@@ -1171,6 +1289,7 @@ extension ChatListNavigationBar.View: NavigationBarComponentTransitionSource {
             leftInset: headerComponent.leftInset,
             rightInset: headerComponent.rightInset,
             trailingButtonsInset: headerComponent.trailingButtonsInset,
+            placesLeadingButtonsOnRight: headerView.placesLeadingButtonsOnRight,
             sideColumnFrame: self.sideColumnIsVisible ? self.appliedSideColumn?.frame : nil,
             hidesSideColumnButtons: false,
             backdropHeight: max(0.0, edgeEffectFrame.maxY - 24.0),

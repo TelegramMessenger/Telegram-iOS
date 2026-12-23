@@ -175,6 +175,67 @@ final class RecentEditTests: StateSyncTestCase {
         XCTAssertEqual(self.fixture.message(self.messageId(peerId, 12))?.text, "edited", "the fill's older answer undid an edit of a stored message made while it was in flight")
     }
 
+    /// A difference folds the edit of a message created in its range into `new_messages` (the message with its
+    /// `edit_date`, no `updateEditMessage`), as the server does: 12 is created and edited while getHistory is in flight,
+    /// and the account's difference brings it edited, stored in order. The replay records it as an edit, so the fill,
+    /// whose answer was produced before the edit, stores it too (the old path's `testDraftSessionsSmoke` flake, "stale
+    /// user202").
+    func testAnEditFoldedIntoTheDifferencesNewMessageKeepsTheEdit() {
+        let peerId = self.seedUserChat(500)
+        self.launchIdle()
+        self.addHistoryFillHole(peerId)
+        self.server.on(getHistory, .hold)
+
+        let results = self.fixture.observe(self.historyFill(peerInput: .direct(peerId: peerId, threadId: nil), direction: self.downwardFillDirection(peerId)))
+
+        XCTAssertTrue(self.server.waitForRequest(getHistory), "no fill was sent: \(self.server.requestNames)")
+        self.server.on(Name.getDifference, .result(StateSyncApi.difference(newMessages: [
+            StateSyncApi.privateMessage(id: 12, peerUserId: 500, fromUserId: 500, date: self.baseDate + 12, text: "edited", editDate: self.baseDate + 13)
+        ], users: [StateSyncApi.user(id: 500, firstName: "U500")], state: StateSyncApi.state(pts: 101, qts: 5, date: self.baseDate + 20, seq: 10))))
+        self.server.push(.updatesTooLong)
+        self.fixture.eventually(timeout: 10.0) {
+            return self.fixture.message(self.messageId(peerId, 12))?.text == "edited"
+        }
+        self.drainOperationQueue()
+        XCTAssertEqual(self.fixture.accountState()?.state?.pts, 101, "precondition: the difference was replayed")
+        XCTAssertTrue(self.server.release(getHistory, with: .result(StateSyncApi.messages([
+            StateSyncApi.privateMessage(id: 12, peerUserId: 500, fromUserId: 500, date: self.baseDate + 12, text: "original"),
+            StateSyncApi.privateMessage(id: 10, peerUserId: 500, fromUserId: 500, date: self.baseDate + 10, text: "original")
+        ]))))
+        results.wait { !$0.isEmpty }
+
+        XCTAssertEqual(self.fixture.message(self.messageId(peerId, 12))?.text, "edited", "the fill's older answer undid an edit the difference folded into its new message")
+    }
+
+    /// A channel's difference too: post 12 is created and edited while getHistory is in flight, and the channel's
+    /// difference brings it edited.
+    func testAnEditFoldedIntoTheChannelDifferencesNewMessageKeepsTheEdit() {
+        let channelId = self.seedChannel(310, pts: 20, storedMessageId: nil)
+        self.launchIdle()
+        self.addHistoryFillHole(channelId)
+        self.server.on(getHistory, .hold)
+
+        let results = self.fixture.observe(self.historyFill(peerInput: .direct(peerId: channelId, threadId: nil), direction: self.downwardFillDirection(channelId)))
+
+        XCTAssertTrue(self.server.waitForRequest(getHistory), "no fill was sent: \(self.server.requestNames)")
+        self.server.on(Name.getChannelDifference, .result(StateSyncApi.channelDifference(pts: 21, newMessages: [
+            StateSyncApi.channelPost(id: 12, channelId: 310, date: self.baseDate + 12, text: "edited", editDate: self.baseDate + 13)
+        ], chats: [StateSyncApi.broadcastChannel(id: 310)])))
+        self.server.always(Name.getChannelDifference, { _ in .result(StateSyncApi.channelDifferenceEmpty(pts: 21)) })
+        self.server.push(StateSyncApi.updates([StateSyncApi.updateChannelTooLong(channelId: 310, pts: nil)], chats: [StateSyncApi.broadcastChannel(id: 310)], date: self.baseDate + 20, seq: 0))
+        self.fixture.eventually(timeout: 10.0) {
+            return self.fixture.message(self.messageId(channelId, 12))?.text == "edited"
+        }
+        self.drainOperationQueue()
+        XCTAssertTrue(self.server.release(getHistory, with: .result(StateSyncApi.channelMessages(pts: 20, [
+            StateSyncApi.channelPost(id: 12, channelId: 310, date: self.baseDate + 12, text: "original"),
+            StateSyncApi.channelPost(id: 10, channelId: 310, date: self.baseDate + 10, text: "original")
+        ]))))
+        results.wait { !$0.isEmpty }
+
+        XCTAssertEqual(self.fixture.message(self.messageId(channelId, 12))?.text, "edited", "the fill's older answer undid an edit the channel's difference folded into its new message")
+    }
+
     // MARK: - The chat-list hole fill
 
     /// It runs outside the poll cycle, so a push lands while its page is in flight: the chat's top message 10, never

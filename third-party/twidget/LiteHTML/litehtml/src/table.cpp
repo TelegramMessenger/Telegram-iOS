@@ -153,6 +153,27 @@ void litehtml::table_grid::finish()
     }
 }
 
+void litehtml::table_grid::read_cells()
+{
+    for(auto& row : m_cells)
+    {
+        for(auto& cell : row)
+        {
+            if(cell.el)
+                cell.borders = cell.el->style_borders();
+        }
+    }
+    // finish takes each row's borders as the least of its cells' from zero; a row's height is read as begin_row reads it.
+    for(auto& row : m_rows)
+    {
+        row.border_top    = 0;
+        row.border_bottom = 0;
+        if(row.el_row)
+            row.css_height = row.el_row->src_el()->css().get_height();
+    }
+    finish();
+}
+
 litehtml::table_cell* litehtml::table_grid::cell(int t_col, int t_row)
 {
     if(t_col >= 0 && t_col < m_cols_count && t_row >= 0 && t_row < m_rows_count)

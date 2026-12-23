@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Sources/Engine/Cx.h"
 #include "Sources/DOM/Namespaces.h"
 #include "Sources/DOM/Node.h"
 
@@ -12,45 +13,45 @@ class Element;
 class Attr : public Node {
 public:
     /// The atoms are borrowed; the Attr keeps its own references.
-    Attr(JSContext* ctx, Document& document, Namespace ns, JSAtom otherNamespace, JSAtom prefix, JSAtom localName, String value);
+    Attr(Cx* ctx, Document& document, Namespace ns, AtomId otherNamespace, AtomId prefix, AtomId localName, String value);
 
     Namespace ns() const { return m_ns; }
-    JSAtom localNameAtom() const { return m_localName.atom; }
-    JSAtom prefixAtom() const { return m_prefix.atom; }
-    JSAtom otherNamespaceAtom() const { return m_otherNamespace.atom; }
+    AtomId localNameAtom() const { return m_localName.id(); }
+    AtomId prefixAtom() const { return m_prefix.id(); }
+    AtomId otherNamespaceAtom() const { return m_otherNamespace.id(); }
     /// The element whose attribute it is (a view: the Attr holds the reference).
     Element* owner() const { return m_owner; }
     /// It is `element`'s from now on, in `element`'s document: its value lives in the element's entry.
-    void attachTo(JSContext* ctx, Element& element);
-    /// Its element let it go: it takes over `value`, a reference the caller gives up. Releases nothing but the
-    /// element, so the element may call it at any point of an edit.
-    void detach(JSRuntime* rt, JSValue value);
-    String currentValue(JSContext* ctx) const;
+    void attachTo(Cx* ctx, Element& element);
+    /// Its element let it go: it holds `value` (its own reference). Releases nothing but the element, so the element
+    /// may call it at any point of an edit.
+    void detach(String value);
+    String currentValue(Cx* ctx) const;
 
     // Attr
-    std::optional<String> namespaceURI(JSContext* ctx) { return namespaceURIOf(ctx, m_ns, m_otherNamespace.atom); }
-    std::optional<String> prefix(JSContext* ctx);
-    String localName(JSContext* ctx) { return String::fromAtom(ctx, m_localName.atom); }
-    String name(JSContext* ctx);
-    String value(JSContext* ctx) { return this->currentValue(ctx); }
+    std::optional<String> namespaceURI(Cx* ctx) { return namespaceURIOf(ctx, m_ns, m_otherNamespace.id()); }
+    std::optional<String> prefix(Cx* ctx);
+    String localName(Cx* ctx) { return ctx->atomToString(m_localName.id()); }
+    String name(Cx* ctx);
+    String value(Cx* ctx) { return this->currentValue(ctx); }
     /// DOM "set an existing attribute value".
-    void setValue(JSContext* ctx, String value);
-    Element* ownerElement(JSContext*) { return m_owner; }
-    bool specified(JSContext*) { return true; }
-    String nodeName(JSContext* ctx) override { return this->name(ctx); }
+    void setValue(Cx* ctx, String value);
+    Element* ownerElement(Cx*) { return m_owner; }
+    bool specified(Cx*) { return true; }
+    String nodeName(Cx* ctx) override { return this->name(ctx); }
 
-    Ref<Node> cloneShallow(JSContext* ctx, Document& document) override;
-    bool equalsShallow(JSContext* ctx, Node& other) override;
-    void trace(JSRuntime* rt, JS_MarkFunc* mark) const override;
-    void dispose(JSRuntime* rt) override;
+    Ref<Node> cloneShallow(Cx* ctx, Document& document) override;
+    bool equalsShallow(Cx* ctx, Node& other) override;
+    void trace(Tracer& t) const override;
+    void dispose() override;
 
 private:
     Namespace m_ns;
-    HeldAtom m_localName;
-    HeldAtom m_prefix;
-    HeldAtom m_otherNamespace;
+    Atom m_localName;
+    Atom m_prefix;
+    Atom m_otherNamespace;
     /// The value while it has no element (undefined while it has one).
-    Held m_value;
+    String m_value;
     Element* m_owner = nullptr;
     Held m_ownerRef;
 };

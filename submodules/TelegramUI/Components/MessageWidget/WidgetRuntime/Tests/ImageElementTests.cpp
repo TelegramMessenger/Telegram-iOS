@@ -129,7 +129,7 @@ uint64_t footprint() {
 
 /// V5d fix-wave review, C-A: an image keeps no copy of its src (the attribute is a JS string, counted once however many
 /// elements share it).
-WR_TEST(testAnImageKeepsNoCopyOfItsSource) {
+WR_QUICKJS_ONLY(testAnImageKeepsNoCopyOfItsSource) {
     RenderEnv env(page(""));
     env.env().eval("var big = 'data:image/png;base64,' + 'A'.repeat(1000000) + '#'; var keep = []; 1");
     const uint64_t before = footprint();
@@ -165,7 +165,7 @@ WR_TEST(testImagesShareADecode) {
 /// V5d fix-wave 2 review, I-1: the shared decodes' sweep of expired entries is amortized, so a live image with a src of
 /// its own costs the same however many came before it: the last thousand of 10,000 take about the CPU time the first
 /// did (a sweep of every entry per decision would take about nine times as long).
-WR_TEST(testTheImageSweepIsAmortized) {
+WR_TEST_IN(timing, testTheImageSweepIsAmortized) {
     RenderEnv env(page(""));
     env.env().eval(std::string("var png = '") + kPNG + "'; var keep = [];"
                    " var add = (n) => { for (let i = 0; i < n; i++) { const im = new Image(); im.src = png + '#' + keep.length;"

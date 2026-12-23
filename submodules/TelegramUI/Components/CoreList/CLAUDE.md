@@ -64,15 +64,31 @@ dismissal). **Suppression is a zero-velocity release, not a skipped one:** `Rele
 `endDrag` would strand the list off its edge). `UIKitScrollEngine` projects `targetContentOffset` onto the
 current offset. `ReleaseSuppressionTests`.
 
+`panShouldBegin` is consulted when the pan is about to begin from a move, first in `PhysicsScrollEngine`'s
+`gestureRecognizerShouldBegin` (its two-touch deferral returns early, and the chat always has its selection pan there):
+false keeps the list off the touch, for a host whose rows can claim a drag the pan would otherwise begin on in the same
+event (the chat's message widgets). It is neither a simultaneity grant nor a failure dependency (the limbo gotcha below).
+`UIKitScrollEngine` does not consult it: its pan is `UIScrollView`'s.
+
 - `UIKitScrollEngine`: the default engine, the only list component that knows `UIScrollView`. Private
   10,000,000-pt virtual canvas; programmatic offset writes must not re-enter the user-scroll callback.
 - `PhysicsScrollEngine`: `.stepped` (main-thread display-link physics) or `.keyframe` (render-server
-  flight), both on `PhysicsScrollCore`; embedding hosts get it via `init(forEmbedding:deceleration:)`. A
+  flight), both on `PhysicsScrollCore`; embedding hosts get it via `init(forEmbedding:deceleration:)`. A mode
+  applies from the next release, with one exception: switched to `.keyframe` while a free deceleration runs `.stepped`,
+  that deceleration becomes a keyframe flight on the same path, baked on the last stepped frame's target time (from
+  inside a stepped frame's scroll callback, after that frame's step); a stepped programmatic motion keeps its driver
+  (`SteppedToKeyframeHandOffTests`). Chat list v2 steps only while its stories pull is on; a fling left stepped past the
+  pull froze at every long main-thread turn. A
   finger on moving content grabs it by **two mechanisms on two clocks**: the STOP is `noteTouchDown`
   (touch delivery, unholdable); the ABSORB of the stopping tap is the forced `.began`
   (`shouldBeginImmediately`), plain exclusion — the engine grants no simultaneity and deliberately has no
   `shouldBeRequiredToFailBy`. Read the limbo gotcha before adding either or moving anything onto `.began`.
-- `PhysicsScrollEngine` and `ScrollFlight` are public so `MediaGrid` can scroll on the same engine; the `ScrollEngine` protocol stays module-internal. `applyShift` and `reanchorDragToCurrentPosition` are public for MediaGrid's library changes, which re-base the offset and edges mid-drag or mid-flight. `shouldStopScrollingOnRelease` is public so MediaGrid can release a drag it cancelled on rotation at zero velocity. `isScrollEnabled` (setting `false` first calls `haltMotionInPlace()`, then disables the pan) exists for hosts that run their own gestures, such as a pinch.
+  **A touch that will catch never reaches a row**: while `touchWouldCatchMovingContent` (the one predicate
+  `noteTouchDown` uses too) the content host's hit test answers the host for a real touch event, so rows'
+  recognizers and controls never see the stopping tap, whatever holds the pan (`ContentMotionHostView`,
+  `CatchSwallowsTouchTests`). A recognizer on the host or an ancestor still sees it and must read
+  `lastTouchCaughtMovingContent` before acting (hosted rows' selection, MediaGrid's and SparseItemGrid's taps).
+- `PhysicsScrollEngine` and `ScrollFlight` are public so `MediaGrid` can scroll on the same engine; the `ScrollEngine` protocol stays module-internal. `applyShift` and `reanchorDragToCurrentPosition` are public for MediaGrid's library changes, which re-base the offset and edges mid-drag or mid-flight. `shouldStopScrollingOnRelease` is public so MediaGrid can release a drag it cancelled on rotation at zero velocity. `isScrollEnabled` (setting `false` first calls `haltMotionInPlace()`, then disables the pan) exists for hosts that run their own gestures, such as a pinch; on a scroll chain's trailer (below) it is a wish the chain reads.
 - `.keyframe` plays `KeyframeFlight`. A coordinate-only rebase updates its persistent shift without a
   restart, but only while both edges are open; with a finite edge, shift and latest edges fold into one
   continuous rebake. A real edge change is a durable invalidation (survives sampling ticks, coalesces,
@@ -82,6 +98,110 @@ current offset. `ReleaseSuppressionTests`.
 
 The UIKit-backed suite is the additivity oracle; physics is covered by `PhysicsListIntegrationTests` and
 the physics/keyframe unit suites. The demo defaults to `PhysicsScrollEngine` `.keyframe`.
+
+#### Host primitives (non-list hosts: the Profile v2 page, project of 2026-11-15)
+
+Public, opt-in per engine; a host that sets none of them gets today's engine exactly (the suites pin it). Public
+velocities are points per second in the offset coordinate (positive: the offset grows); times are layer-local seconds
+of the engine's host layer.
+- **Stopping edges** (`setEdgeBehavior(min:max:)`, `ScrollEdgeBehavior.stop`): a deceleration that reaches the edge
+  ends dead on it at the exact crossing (a `UIScrollView` with `bounces = false`); `ScrollFlight.stopArrival` gives
+  when and the on-screen speed (repeated-flick multiplier included). A release already past a stopping edge still
+  springs back. `HardStopEdgeTests`.
+- **Programmatic flights** (`play(_: ScrollMotion)`): `.deceleration(velocity:)`, `.decelerationTo(target:velocity:
+  fallback:)` (keeps the release velocity and rests exactly on the target, unlike UIKit's retarget; a spring when the
+  target is behind or out of reach), `.spring(target:spring:velocity:)` (`ScrollSpring`, Display's
+  `NavigationTransitionSpring` closed form), `.scroll(target:)` (UIKit's 0.3 s animated scroll). Played as
+  `KeyframeFlight`s with an injected path and a re-plan rule (caught, braked, re-planned on edge changes, finalized
+  like a fling), or per frame in `.stepped` (`programmaticMotion`, which also re-plans on an edge change and keeps
+  an `applyShift`). A re-planned `.scroll` continues on its own clock (`Trajectory.scroll(from:to:elapsed:)`), it does
+  not restart from rest. Springs and scrolls follow Slow Animations, decelerations do not. A no-op while dragging.
+  A release so close to a stopping edge that the launch's settle probe reaches it still flies (with its arrival).
+  `ProgrammaticFlightTests`.
+- **Host-owned drag and release** (`dragMapping: ScrollDragMapping`, `releaseDecision`): the mapping replaces the
+  rubber band (its `inverse` places a drag that begins on displaced content); the decision is consulted once per
+  release after `shouldStopScrollingOnRelease`, with `ScrollReleaseState` (the content's velocity: the finger's
+  times the multiplier and the mapping's slope where it let go; the exact `.automatic` rest),
+  and answers `.automatic`, `.stop`, `.hostOwned` (nothing plays, the offset stays where the finger left it) or
+  `.motion`. `HostDragMappingTests`.
+- **Timelines and followers** (`MotionTimeline`, `MotionFollowerSet`, `ScrollFlight.timeline`, `onFlightBraked`): a
+  follower is a layer key path as a function of a timeline's channels; `install` bakes it into one `.linear`
+  keyframe animation on the timeline's own vertices and explicit begin time (given to each layer in its own time from
+  the timeline's clock, `install(_:clock:)`: `MotionClock` below) and parks the model at the final state
+  (install once per launch, brake or splice, never per tick; `apply(state:)` is the per-frame form). An interactive
+  catch publishes the braked flight (`onFlightBraked`, same begin time) BEFORE `onFlightChanged(nil)`, so followers
+  stop with the content; programmatic halts publish none. `MotionTimelineTests`, `MotionFollowerTests`.
+  `MotionRecording` is the recorder form, for a host whose poses come from one pass rather than one function per key
+  (the profile's header): the host runs its pass once per vertex, recording `(layer, keyPath, value)`; `install` puts
+  one `.linear` keyframe animation per key that changes (`.discrete` for `hidden`) on the timeline's vertices and begin
+  time (from the recording's `clock`, in each layer's own time) under the followers' keys, and parks every key's model at its final value; `truncated(to:)` keeps the shared
+  vertices' values for a brake. `MotionRecordingTests`.
+- **One flight over two engines** (`ScrollFlightLink(leader:trailer:)`, `boundary`): a leader deceleration toward
+  `boundary`, with the trailer at rest on its min edge (`.keyframe`, scrollable, finite edges), is baked once in the
+  combined coordinate and split (`ScrollFlightLink.split`): the leader plays `min(X, boundary)` and ends at the
+  crossing (its `stopArrival`), the trailer plays the rest, on one clock. A touch on either brakes both at one stop
+  time; an edge change on either before the crossing re-bakes the pair; the release decision sees the combined rest.
+  A programmatic halt dissolves the pair: before the crossing a halt of the leader also stops the waiting trailer,
+  after it only the halted half stops. The trailer carries the leader's repeated-flick multiplier, so its own later
+  re-bakes keep the on-screen speed.
+- **The scroll chain** (`ScrollFlightLink.sharesDrag`, on by default; plan 4 of the profile project, which replaced
+  plan 2's drag hand-over): the leader's pan drives one combined offset `X = leader + (trailer − trailerMin)` while the
+  leader can scroll (`isScrollEnabled`). The leader shows `min(X, boundary)` through its drag mapping (the axis's
+  `dragCeiling` holds it at the boundary while the proposal runs on), the trailer `trailerMin + max(0, X − boundary)`
+  (its own rubber band past its end), reported to its host as a drag of its own; a drag that begins with the trailer
+  scrolled starts from the combined offset (`beginDrag(from:)`). So one drag collapses the leader and goes on into the
+  trailer's content without lifting, and back. The release is decided once on `X` by the leader's release decision and
+  played on one begin time: a free deceleration from the leader's range into the trailer is plan 1's split (above); a
+  path from the trailer's content back into the leader's range is the mirror (`ScrollFlightLink.splitBack`,
+  `LinkedFlightPair.trailerLeads`: the trailer's half ends at the crossing, a halt of the trailer before it stops the
+  waiting leader, an edge change before it re-bakes a free deceleration from the trailer's live state, or else leaves
+  the leader at the boundary); a path crossing more than once, or a motion other than a free deceleration crossing
+  forward (the profile's snaps never do), is one coupled motion (`mapped`, `LinkedFlightPair.isChained`: a halt of
+  either halts both, an edge change dissolves it). A touch on either brakes
+  both, and a touch on a trailer moving on its own is the chain's pan's catch (it force-begins and absorbs the tap). A
+  scene cancel releases at rest. While chained (`isChainedTrailer`) the trailer's own pan is off and its
+  `isScrollEnabled` is a wish: turning it off (the trailer's pinch, zoom, selection) ends the chained drag at rest, both
+  hosts told, and the rest of that gesture is ignored; a gesture that BEGINS while the wish is off is ignored whole. A
+  host gesture that must join the drag can recognize alongside `drivingPanGestureRecognizer` (MediaGrid's pinch does
+  not: no pinch while the page drags the grid). A leader held at the boundary and shifted (its host keeps it pinned at a moved pin)
+  moves the drag's ceiling with it, `boundary` changes reach a drag in progress, and a trailer shifted mid-drag carries
+  its part of the proposal along while it has one (a host zeroing it as the drag comes back below the boundary does
+  not move the leader). A leader that cannot scroll chains nothing (the trailer takes its pan back), and a
+  leader turned off mid-drag ends it at rest. `onChainMembershipChanged` tells the trailer's host each time it joins or
+  leaves a chain (link made or invalidated, `sharesDrag` turned, the leader's scrolling turned), with
+  `isChainedTrailer` already updated: MediaGrid re-checks a lock it set before the link there. `.stepped` on either
+  engine: no motion crosses the boundary, each engine releases in its own range. With `sharesDrag` off the link couples
+  the flights only. `ScrollChainTests`, `ScrollChainAxisTests`, MediaGrid's `MediaGridChainTests` (the real lock).
+- **The chain at any depth of its trailer** (the profile's project 3, 2026-11-16): a virtualized trailer
+  (`CoreVirtualListView`) declares its top only while its first row is loaded. Deep in it the chain takes a virtual top
+  (`PhysicsScrollCore.sentinelDistance` above the trailer): the trailer takes the whole drag until its top is declared
+  (`chainTrailerTopChanged`, keeping `X − boundary = trailer − top` across re-bases), then the same gesture goes on into
+  the leader; a top withdrawn mid-drag (row 0 unloaded, with a re-base) is unknown again. A release from deep flies the
+  trailer alone, and a top declared on its path carries the flight on into the leader (`promoteDeepChainFlightIfNeeded`:
+  `splitBack` re-baked from the trailer's live state at the tick's instant, `samplingNow`). A declared top that is not
+  the content's (`chainTopIsFinal` false: a chat's loaded history with newer messages still to load) is the trailer's
+  own edge, bounced on and never crossed into the leader. A touch on the chain is the chained trailer's catch too
+  (`lastTouchCaughtMovingContent`, which a list's row selection reads; unwritten, a tap stopping a flinging list opened
+  the row). `ScrollChainDeepTests`, `CoreListTrailerChainTests`.
+- **The lock rule** (`ScrollChainLock.swift`), for a trailer's host that locks it while the leader is below the boundary:
+  `scrollChainLockDecision` (unchained: return to the top and block; chained: return only as the lock begins at rest,
+  never block, since a blocked trailer stalls the chain), and `ScrollChainLockState`, the rule over time with the host's
+  own hold (a held trailer is never moved by the lock; rejoining the chain under the lock is the lock beginning).
+  `ScrollChainLockTests`. `CoreVirtualListView.physicsScrollEngine` gives a host the list's engine to link.
+- **Short trailers:** every bounded motion reads `PhysicsScrollCore.rangeEdges` (a max below the min reads as the min: a
+  list shorter than its viewport), and a chained trailer refreshes its viewport before a chained drag
+  (`prepareForChainedDrag`), so its rubber band is its own viewport's from the first drag.
+- **Pans over controls and moving content** (`panBeginsOverControls`, `isMoving`, `presentedOffset`):
+  `PanOverControlsTests`. For a host whose ancestor scroll view takes a drag past the content's top (today's profile
+  screen, a `UIScrollView` page around pinned tabs): `yieldsDownwardDragsAtMinEdge` keeps the pan from beginning on a
+  mostly vertical drag down with the content at or above its min edge, so the ancestor's pan takes it
+  (`DownwardDragYieldTests`); `isSpringingBackOntoMinEdge` (moving on its own and presented above the min edge) lets it
+  hand a touch on a bounce to its own scroll view (`MinEdgeSpringBackTests`).
+- **The drag, seen from the host** (`panGestureRecognizer`, `proposedDragOffset`, `ScrollReleaseState.dragVelocity`):
+  the engine's own pan (a host may make IT wait and may recognize it, never the other way round), the unbanded offset
+  the mapping receives while a drag is in progress (nil otherwise; a host-owned pull reads its thresholds from it),
+  and the recognizer's raw release velocity (offset-signed, before the low-pass, multiplier and slope).
+  `HostDragMappingTests`.
 
 📖 **Read before changing:** `ScrollEngine.swift`, `UIKitScrollEngine.swift`, `PhysicsScrollEngine.swift`,
 `PhysicsScrollCore.swift`, `KeyframeFlight.swift`; `docs/plans/2026-05-26-scroll-engine-seam-design.md`,
@@ -111,6 +231,12 @@ so absolute content Y = `containerOriginY + frame.minY - window.minY`.
   `compensatesInsetChange: false`).
 - Mutation anchors use the engine offset clamped to the loaded edges; rubber-band displacement never
   influences anchor identity, direction or pinning. At the loaded top, a mutation pins index 0 to offset 0.
+- **A row growing toward the top edge** (`CoreListItemView.growsTowardTopEdge`: the chat's streamed message, the chat's
+  top edge being its newest one) that is a pass's `.fixed` anchor keeps its FAR edge as its height changes: growth goes past the
+  top edge and nothing on screen moves; a shrink pulls the top edge in, except that the newest row never leaves a gap
+  at the effective top edge. The loaded-top pin and the pin-slack re-projection stand down for that pass;
+  the underfill alignment still places content that fits between the insets. It also holds in the first pass after the
+  flag turns off, which carries the row's last growth (`GrowsTowardTopEdgeTests`).
 
 `.preserveVisibleContent` (opt-in infinite loading; `.automatic` keeps finite-edge behaviour) keeps the
 loaded item crossing the old top-inset edge at its distance from that edge — a moved identity stays the
@@ -127,12 +253,22 @@ below), so a reversal finds the same row; a departing one hands over to the near
 halt, no viewport track. Below `scrollTo`, the pin latch and a scroll hold; not for pinned lists.
 `CentredAnchorTests`.
 
-`.preserveItem(identity)` (opt-in, News's per-row Expand / Collapse swipe) keeps that row's top at its distance
-from the top inset edge, but never above the edge: a row partly under it lands on it, so a collapsed row stays
-in view. A `.fixed` anchor (the placement needs no new height), projected exactly as `.preserveVisibleContent`'s
-witness (inset compensation, pin slack, `additionalScrollDistance`), with the same end clipping, no halt and no
-viewport track. A row the old window did not load, one wholly above the edge, or one leaving makes the pass a
-`.preserveVisibleContent` one. `PreservedItemAnchorTests`.
+`.preserveItem(identity)` (opt-in; no app client since News dropped its per-row Expand / Collapse swipe on
+2026-11-24) keeps that row's top at its distance from the top inset edge, but never above the edge: a row partly
+under it lands on it, so a collapsed row stays in view. A `.fixed` anchor (the placement needs no new height),
+projected exactly as `.preserveVisibleContent`'s witness (inset compensation, pin slack, `additionalScrollDistance`),
+with the same end clipping, no halt and no viewport track. A row the old window did not load, one wholly above the
+edge, or one leaving makes the pass a `.preserveVisibleContent` one. `PreservedItemAnchorTests`.
+
+`minimumContentHeight` (opt-in, the chat list; `ListViewImpl.keepMinimalScrollHeightWithTopInset`): while the first
+row is loaded, the content from its top counts as at least that tall (`effectiveMaxY(of:)`), so a list shorter than it
+scrolls by the rest and rests anywhere in that range. Every reader of the loaded bottom goes through it: the maximum
+edge, both bottom underfill placements and the whole-collection test, a held build's maximum slack. A host whose minimum
+follows its size or insets hands it to the pass that applies them (`applyChanges(minimumContentHeight:)`, chat list v2),
+which reads it with that pass's geometry. Setting the property outside a pass re-declares the edges at once, from the
+current geometry: set just before such a pass, it first declared edges mixing the new minimum with the old viewport (no
+visible effect, checked from the code 2026-11-25, but a flight could re-bake for it). A pass changing only the minimum declares it as
+the setter does. `MinimumContentHeightTests`, `MinimumContentHeightInPassTests`.
 
 `reachedLoadedEdges`/`onLoadedEdgeReached` (transitions only): lines at `loadedEdgeMargin` and
 `logicalSize.height - loadedEdgeMargin` (positive loads later), independent of insets and engine limits,
@@ -148,7 +284,9 @@ Two mechanisms answer two questions (cf. `ListViewImpl`'s `experimentalSnapScrol
   `pinsRow` is set, the default); released, **permanently** for that pin, on a user-driven scroll
   (`engine.onWillBeginDragging`, or a `scroll(by:)` that can move at the presented position), a scroll hold arming on
   another row (the user jumped elsewhere; `testAHeldJumpToAnotherRowReleasesThePin`), the row leaving, or a full
-  replace. Programmatic writes keep it; a jump that holds nothing (a yielding landing on the newest edge) keeps it too.
+  replace, or `releaseBottomEdgePin()`, which the chat's scroll-to-bottom button calls before its jump
+  (`testReleasingThePinLetsAJumpToTheNewestEdgeStay`). Programmatic writes keep it; a jump that holds nothing (a
+  yielding landing on the newest edge) keeps it too.
   While engaged, `resolveAnchor` returns `.resolved` on the pinned row (below `scrollTo`, above
   `preserveVisibleContent`), placed from its own height only (no loading precondition).
 - **`bottomEdgePinSlack`, top-inset slack: is there ROOM.** Positive only while content above the pin is
@@ -171,11 +309,11 @@ runs only while disengaged and its `window.height < visibleArea` bound is correc
 **A released anchor rides the EFFECTIVE top edge (`inset + slack`)**, so a streaming reply grows into the
 slack it gives up while the pinned row and history below hold still (at an absolute offset, growth pushes
 the rows and the settle clamp tugs). Once `span` fills the viewport the slack is 0 and growth pushes, by
-design. It is one addend, `buildWindow`'s `pinSlackBaseline` (needs the NEW window's slack, which
+design, except for a row growing toward the top edge, which keeps its far edge (above). It is one addend, `buildWindow`'s `pinSlackBaseline` (needs the NEW window's slack, which
 `topInsetDelta` cannot see), not gated on `compensatesInsetChange`, and applied only to a `.fixed` anchor
 **above** the pinned row: one at or below it holds by itself, and projecting it moves the pin — e.g. when
-the `TypingDraftMessageAttribute` draft becomes the real message and `resolveAnchor` lands on the pinned
-row (`testTheDraftBecomingTheRealMessageDoesNotMoveThePin`).
+a draft row leaves and `resolveAnchor` lands on the pinned row (a chat's final message takes over its draft's row, so
+there it is the same row; `testTheDraftBecomingTheRealMessageDoesNotMoveThePin`).
 
 The three approaches already known not to fix the released state:
 1. Collapsing the slack at finger-up yanks a short-reply chat ~210pt on any drag-and-lift.
@@ -209,12 +347,22 @@ above `preserveVisibleContent`). Keyed by identity, never index.
   settled offset on the natural minimum) by minY from `topInset`, at the oldest by maxY from `bottomInset`; newest wins.
 - **`yieldsToNewestEdge` arms nothing on the newest edge** (the chat's unread line), so the list follows that
   edge and arrivals push content up; not arming is the whole mechanism (the landing scroll already released
-  earlier holds and zeroed `holdSlack`). Elsewhere it arms normally.
+  earlier holds and zeroed `holdSlack`). Elsewhere it arms normally (a landing clamped at the oldest edge too, whose
+  hold keeps the yield: `testAYieldingLandingClampedAtTheOldestEdgeKeepsItsYield`), and gives way on the first later
+  pass whose held placement would rest on the newest edge or leave a gap under the newest row (`buildWindow` builds
+  that pass unheld, so the underfill alignment closes the gap, and the hold ends): the top inset dropping under it,
+  rows under it leaving. Held, the gap would become slack and the newest rows would stand above the input panel with
+  nothing under them.
 - Released by: a drag beginning (`onWillBeginDragging`; physics: `.began` after hysteresis, or at once on
   moving content — a tap keeps it), any later `scrollTo`, the identity leaving, a full replace,
   `rebuildFromScratch`, `releaseScrollHold()`, a `scroll(by:)` that can move at the presented position.
 - Arming one on a row other than the pinned row releases the pin latch, so the two never hold at once (the pin
   latch, which `resolveAnchor` ranks above the hold, would otherwise undo the jump on the next pass).
+- Reported to the host for its log: `heldScrollTargetYieldsToNewestEdge`, `holdSlackBeyondNewestEdge` (the gap a hold
+  keeps under the newest row), and `holdDidOpenGapBeyondNewestEdge`, called once per held pass whose slack beyond the
+  newest edge grew (a strict hold only: a yielding one gives way instead). The chat logs both (#249): the gap line
+  through a sink only the app hands its backend (`scrollHoldLog`), so a test process never reaches `Logger.shared`, and
+  the open line from the app-only `ChatHistoryListNodeImpl`.
 
 While held, `buildWindow` skips the underfill alignments and loaded-top pin; `heldWindowSlack` turns their
 gaps into scroll room (`holdSlack`, both edges, ≥0, measured against the unfolded edges), folded into
@@ -236,7 +384,8 @@ release/retire path is unchecked on device.
 
 For TelegramUI's `CoreListChatHistoryBackend` and the News feeds:
 - `onVisibleWindowChanged` (after each rebalance); `onLoadedEdgeReached`; `willBeginDragging`/
-  `didEndDragging` (the finger-down interval); `shouldStopScrolling` → `shouldStopScrollingOnRelease`.
+  `didEndDragging` (the finger-down interval); `shouldStopScrolling` → `shouldStopScrollingOnRelease`;
+  `scrollPanShouldBegin` → `panShouldBegin` (the chat backend: `CoreListChatHistoryBackend.touchTakesHorizontalDrag`).
 - `scroll(by:)`: a user-driven scroll with no drag (the chat's two-finger selection auto-scroll, via
   `scrollWithDirection`). A drag frame without the finger: if the step can move (judged at the presented
   position, clamped to the declared edges, never pulled back from overscroll), it releases the pin latch and
@@ -247,11 +396,18 @@ For TelegramUI's `CoreListChatHistoryBackend` and the News feeds:
   pass, which after the latch's release re-anchors on the natural newest edge and drops a short reply's pin
   slack in one jump. `ScrollByTests`.
 - `lastTouchCaughtMovingContent` (`PhysicsScrollEngine` only): whether the latest touch landed on a flight or a
-  deceleration and stopped it; set at touch-down, kept until the next. A host's tap selection reads it at the lift, as
-  the drag's `.began` can be held until then by an ancestor's pop recognizer.
+  deceleration and stopped it; set at touch-down, kept until the next, and cleared when scrolling is turned off
+  (`isScrollEnabled = false`: no touch reaches the disabled pan, and a kept catch dropped every tap of a profile grid
+  locked below the pin; `CatchWithoutDragTests`). A host's tap selection reads it at the lift, as the drag's `.began`
+  can be held until then by an ancestor's pop recognizer.
 - `viewportAnimationOffset`: what a pass's viewport track still adds to the content host's `bounds.origin.y` (model
   clock), a flight's motion excluded; a view on a content motion mirror reads its mirror's presented motion less this
   as the flight's part, which a later pass does not fold into its own track (`ViewportAnimationOffsetTests`).
+- `onScrollFlightChanged` (a flight starts, re-bakes, splices or ends; `.keyframe` only) and
+  `ScrollFlight.edgeArrival` (when and how fast a bouncing flight reaches its edge: its first sample past its
+  resting place): the chat's companion bump (`CoreListChatHistoryBackend.edgeBumped`). `ScrollFlight.stopArrival` is
+  the exact crossing of a stopping edge (see "Host primitives"), and `ScrollFlight.timeline` the flight as a
+  `MotionTimeline` (offset with `coordinateShift`, own vertices and begin time) for baked followers.
 - `isScrollDecelerating` (at `didEndDragging`, every mode); `isScrollFlightActive` (`.keyframe` only);
   `didEndScrolling` fires when a flight ends AND when `.stepped`/UIKit deceleration rests
   (`onDidEndDecelerating`; `SteppedDecelerationEndTests`).
@@ -266,11 +422,13 @@ For TelegramUI's `CoreListChatHistoryBackend` and the News feeds:
 - `addContentMotionMirror(_:)` (`ContentMotionMirror.swift`; `PhysicsScrollEngine` only, false otherwise): the content
   host's layer repeats on registered mirror layers every model write of its `bounds.origin.y` and every
   `bounds.origin.y` animation added or removed (a drag's writes, a flight, its brake and re-emit, a pass's viewport
-  track), without their completions, so a view outside the list rides the content's motion; it places its own content
+  track), without their completions and with an explicit begin time in each mirror's own time, so a view outside the list rides the content's motion; it places its own content
   at `contentFrame(of:)`, a row's frame in the content's coordinates. A survivor's own slide in a pass (its additive
   `position.y` track, while the offset jumps) is the row's, not the content's: a view that must follow a row copies it
   from the row's layer (the inline results panel's glass does). A follower placed from per-frame callbacks trails a render-server flight by
-  the commit's frame or two (measured up to 60 pt, the inline results panel's glass). `ContentMotionMirrorTests`.
+  the commit's frame or two (measured up to 60 pt, the inline results panel's glass). The seam is the engine's
+  (`PhysicsScrollEngine.addContentMotionMirror(_:)` / `removeContentMotionMirror(_:)`, public), so a host without a list
+  uses it too (SparseItemGrid's panes); the list's methods call through. `ContentMotionMirrorTests`.
 - **Row geometry is a pair, and picking the wrong half is silent.** `presentedFrame(of:)` is where a row IS
   — the default, used instead of `convert(_:from:)`. `settledFrame(of:)` is where it WILL BE; only for
   reporting a just-submitted pass's outcome alongside its transition. Both are ancestor-path-agnostic. See "Content offsets" in
@@ -278,8 +436,10 @@ For TelegramUI's `CoreListChatHistoryBackend` and the News feeds:
 - `CoreListItemView.visibleRectUpdated(_:)`: the row's part of the FULL viewport (insets count; `visibleRectInsets`
   ends the band sooner, for a list running on under the keyboard), in its own coordinates, or `nil`; fired after the final offset is installed in `applyChanges`/`rebuildFromScratch`
   and at the end of `handleUserScroll` (settled frames at the live offset; an animated move reports the
-  destination). Don't publish from `render()` (old offset). Departures get `nil` via weak refs to the
-  last-visible views. Default no-op; `CoreListNodeHostView` maps it to `ListViewItemNode.visibility`.
+  destination). Don't publish from `render()` (old offset). An unloaded row gets `nil` at once; a departure still on
+  screen (a ghost member fading, a carry) keeps its last report until it leaves the list's view tree, then gets `nil`
+  (`ListViewImpl` keeps a removed node's visibility through its removal animation; a widget in a deleted row must not
+  go blank while it fades). Weak refs throughout. Default no-op; `CoreListNodeHostView` maps it to `ListViewItemNode.visibility`.
 
 📖 **Read before changing:** `Window`, `buildWindow`, `render`, `rebalanceActiveWindow`, `loadedEdgeRange`;
 `docs/plans/2026-03-21-virtual-list-rewrite-design.md`.
@@ -341,9 +501,24 @@ immutable start time, duration and its own curve.
   write final frames immediately first. Moves keep view and identity.
 - Inserts install at full final geometry, seed the model, and fade 0→1 with no geometry animation.
 - Membership is the union of old rendered survivors and the new viewport+preload window. A one-endpoint
-  survivor keeps/gets one live view and inherits only the nearest unmoved shared survivor's displacement;
-  old-only ones stay under the crossing overlay until position-generation completion, new-only ones animate in
-  the live container. Nothing outside the
+  survivor keeps/gets one live view and inherits only the nearest unmoved shared survivor's displacement, taken at
+  the survivor's edge that faces it (a shared row that grew or shrank moves the rows after it by its bottom edge:
+  `CrossingDisplacementSample.delta(forEndpointAt:on:)`); old-only ones stay under the crossing overlay until
+  position-generation completion, new-only ones animate in the live container. Crossing applies to structural
+  passes, viewport displacements and every animated pass that changes a loaded row's content
+  (`reconcilesRowsAnimated`: a streamed reply's last chunk can push the rows above it past the window in one pass
+  while they are still on screen). When only that moves them (no `scrollTo` either), a row is carried only while its
+  presented frame is on screen or within `preloadMargin` of it, and a carry that has left that band is released: such passes come every frame of a stream, faster than their
+  animation, and a carry retargeted by each would never end (`testAGrowingRowCarriesTheRowsItPushesOutOfTheWindow`,
+  `testAShrinkingRowSlidesInTheRowsItPullsIntoTheWindow`, `testARowGrowingEveryFrameCarriesOnlyRowsOnScreen`). An
+  attachment run that leaves the loaded window with carried rows (a day's date pushed out with its messages) is carried with
+  the member row it lies over (`carryAttachments(of:…)`, in `exitOverlay` on its own `.attachment` owner): that row's
+  settled shift and track, released with that row's carry. Outside a carousel only; otherwise it drops with the window,
+  in one frame. The other way, a run that comes into the window with rows sliding in (a shrink pulled them in) gets the
+  track of the incoming row it lies over, so it arrives with them. A run a pass or a scroll brings back into the window
+  while its attachment is carried takes over from it (`takeReturningAttachmentCarries`): the carried one is dropped and
+  the window's goes on from its screen position, over the pass's transition, or after a scroll (which has none) over the
+  time the carried move had left (`CrossingAttachmentCarryTests`). Nothing outside the
   union is loaded or measured. With no eligible witness, contiguous unmoved survivors of one region share a
   boundary translation (the anchorward run edge clears both the retention threshold and the settled window
   extent; spacing preserved; per-identity ownership; never expands the window).
@@ -401,7 +576,8 @@ height/opacity untouched.
   CA through the tail. `Curve.custom` carries `Float` and is inexact; payload-free curves are exact `Double`.
 
 CoreList uses **no `CATransaction`**: it writes only UIView-backed layers (null actions outside animation
-blocks), and completions attach via `CAAnimation.setCoreListCompletion`.
+blocks), and completions attach via `CAAnimation.setCoreListCompletion`. The one exception is `MotionFollowerSet`,
+whose followers are usually standalone layers: it writes their models with actions disabled.
 
 #### Resuming from the screen
 
@@ -613,6 +789,11 @@ clock); `TestScrollEngine` has no render server.
   `convertTime(CACurrentMediaTime(), from: nil)`, never raw media time, so model and CA agree under Slow
   Animations; per-row sampling skews cross-property guarantees. Physics flights use layer-local time too
   (`localNow()`).
+- **A begin time played on another layer is converted to that layer's time** (`MotionClock`). A flight's timeline is
+  on its engine host's clock; `MotionFollowerSet.install(_:clock:)`, `MotionRecording(timeline:clock:)`, `MotionBake`,
+  `ProfileHeaderBake` and the content motion mirror give each layer they animate the begin time in its own time
+  (`target.convertTime(time, from: clock)`), which differs under any superlayer's `speed`, `timeOffset` or
+  `beginTime`. Core Animation clamps a time before a layer's own start to 0, so such tests take real times (now).
 - Layer properties hold settled endpoints during animation; analytic queries go to `ListAnimationModel`.
 - **`beginTime` stays IMPLICIT, so the commit resolves it**, on the clock of everything a host writes; one
   runloop turn shares one origin. The model's phase rides `CoreListAnimation.startTime` (an off-tree layer
@@ -627,6 +808,12 @@ clock); `TestScrollEngine` has no render server.
     `isComplete`, `beginTick`, `braked(stoppingAt:)` and `multiplierResetTime` use. Implicit would drift with
     the release turn's cost. `localNow()` from the top of the touch turn is vsync-locked, and right because
     the trajectory's `t = 0` (last drag update) and first presentation are each one frame off and cancel.
+    **So the release turn must commit within its frame**: the first frame shows the path at that frame's time
+    whenever the turn commits, so every frame it overruns is a frame of travel the content jumps at the lift
+    (2026-11-21: a header recorded on the whole flight held Settings v2's release turn 35–65 ms; chat history,
+    recording nothing, commits in about 1 ms). A host that records onto a launch (`MotionBake`,
+    `ProfileHeaderBake`) records its head in that turn and the whole timeline after the commit
+    (`MotionBakeStaging`, `MotionBakeStagingTests`).
   - **Accepted residual:** the model LEADS the screen by the commit delay δ (unbounded, measured only on the
     demo) for model-vs-screen queries (`presentedFrame(of:)`); unresumed properties lose
     `velocity × (δ_new − δ_old)` per retarget, and an equal-endpoint track finishes δ early. Don't "fix" it by
@@ -670,8 +857,9 @@ clock); `TestScrollEngine` has no render server.
 - **A touch-down catch idles the physics too** (`core.cancelDeceleration()` in `catchMotionForFingerRest`): the drag
   that would rebuild it may never begin (an ancestor's pop recognizer wins, a tracking `UIControl` refuses it), and a core
   left `.decelerating` with no driver reported `isScrollDecelerating` until the next drag and took the next tap for
-  another catch (`lastTouchCaughtMovingContent`). The streak is decided before it (`beginTouchTracking`).
-  `CatchWithoutDragTests`.
+  another catch (`lastTouchCaughtMovingContent`). The streak is decided before it (`beginTouchTracking`). It idles
+  before `catchFlight`, so the flight's end (`onFlightChanged(nil)` → `didEndScrolling`) is reported with
+  `isScrollDecelerating` already false. `CatchWithoutDragTests`.
 - **UIScrollView's one-frame release hand-off is a model-write driver's compensation; a baked deceleration
   must NOT keep it.** (`-[UIScrollView _endPanNormal:]` steps once synchronously from
   `now − 1/maxFPS`; `.stepped` inherits it.) A baked `Trajectory` played from an explicit `beginTime` is
@@ -743,9 +931,15 @@ clock); `TestScrollEngine` has no render server.
     pan cannot recognize until the interactive-pop recognizer fails (~2pt off-axis, or at lift) — fine for a
     drag (~10pt hysteresis), unresolved at the forced `.began`. Nothing time-critical may ride `.began`
     (derived from source, not observed): the flight catch lives in `noteTouchDown`, `.began` keeps an
-    idempotent catch for trackpad. Absorption still degrades meanwhile; the candidate cure
-    (`disablesInteractiveTransitionGestureRecognizerNow` while content moves) kills the edge swipe during a
-    fling and needs a device pass. Don't answer it from the engine's own delegate.
+    idempotent catch for trackpad. The stopping tap is kept from the rows by the content host's hit test instead
+    (above); recognizers on the host or its ancestors read `lastTouchCaughtMovingContent`. Don't answer it from the
+    engine's own delegate.
+  - **UIKit asks the `UIEvent` delegate about touches too, before the touch reaches the pan**
+    (`-[UIGestureRecognizer _shouldReceiveTouch:forEvent:recognizerView:]` calls `_delegateShouldReceiveEvent:` first,
+    UIKitCore 27). The engine's `gestureRecognizer(_:shouldReceive: UIEvent)` is the trackpad's and the wheel's catch and
+    returns at once for `.touches`: catching there stopped the flight before `noteTouchDown`, which then recorded no
+    catch, and a tap on a fling opened the row under it (`testATouchEventAskedBeforeTheTouchDown_isStillACatch`). Tests
+    that call `noteTouchDown` alone skip this order; drive both.
   - **A pan that FAILS reports the lift from `reset()`**: `PhysicsPanGestureRecognizer` reports it once (`PhysicsPanTouchUpTests`), or content caught
     overscrolled stays off its edge.
   - **`delaysTouchesEnded` must stay `false`** (the recognizer default is `true`; match
@@ -763,6 +957,16 @@ clock); `TestScrollEngine` has no render server.
     this handler (dispatched to the next turn), so a drag still ends here, at rest, and the window lets go of the rest.
 
 ### Attachments
+
+- **Where top attachments stick** (`updateAttachmentDisplayTop(_:)`, `CoreListAttachmentDisplayTop`): `.insets` (the
+  display insets' top, as always) or `.followsFirstRow(minimum:)`, for a host whose header's bottom edge folds with the
+  list (News): the anchor rides the content's top and never sits above `minimum`, and is `minimum` while row 0 is not in
+  the window. It is one frame-space floor on the map (`AttachmentOffsetMap.anchorFloor`: row 0's frame top less its
+  reserved space; row 0's own top pushed a reserving first run's attachment down over the row), so the solve at rest
+  and the flight tracks composed from it agree, and offsets re-based deep in the list cannot reach it. Every run's band
+  starts at or below that floor, so it never binds: `.followsFirstRow(minimum:)` places every attachment, at rest and
+  along flights, exactly as a display top fixed at `minimum` does (pinned for overlaid and reserving attachments). Set it
+  once per layout, not per frame. `AttachmentDisplayTopTests`; the demo's `-ridingAttachmentTop`.
 
 - **Every view in the attachment chain must be a passthrough.** `AttachmentContainerView` answers
   `point(inside:)` by asking its subviews (never bounds); a host asks its hosted content's `hitTest`, not its

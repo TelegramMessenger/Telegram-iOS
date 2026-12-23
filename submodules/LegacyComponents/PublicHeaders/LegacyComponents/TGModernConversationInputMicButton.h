@@ -45,6 +45,13 @@
 - (UIView<TGModernConversationInputMicButtonDecoration> *)micButtonDecoration;
 - (UIView<TGModernConversationInputMicButtonLock> *)micButtonLock;
 
+// A third target for the recording, up and to the left of the button, between locking (up) and cancelling (left).
+// Asked for on every recording; nil offers none. Its lockness follows a drag towards it, and a drag past it (or a
+// flick towards it) calls -micButtonInteractionDictate, which returns whether the host took the recording over
+// (if not, the recording is locked instead).
+- (UIView<TGModernConversationInputMicButtonLock> *)micButtonDictationTarget;
+- (bool)micButtonInteractionDictate;
+
 @end
 
 @interface TGModernConversationInputMicPallete : NSObject
@@ -85,16 +92,30 @@
 // Set while the host animates the decoration out itself (flying it into the sent message): -animateOut: then
 // leaves the decoration alone and does not dismiss the presentation; the host calls -dismiss when it is done.
 @property (nonatomic) bool decorationAnimatesOutExternally;
+// How fast the finger was going (points per second, in this button) when the drag reached the dictation target: the
+// target's circle flies on with it.
+@property (nonatomic, readonly) CGPoint dictationCommitVelocity;
+// The icon on the recording's circle (the send glyph once the recording is locked) and the view it is in, nil while no
+// recording is shown: a host may show something of its own in that view instead of the icon.
+@property (nonatomic, readonly) UIView *innerIconWrapperView;
+@property (nonatomic, readonly) UIImageView *innerIconView;
 
 - (void)animateIn;
 - (void)animateOut:(BOOL)toSmallSize;
 - (void)addMicLevel:(CGFloat)level;
 - (void)dismiss;
 - (void)reset;
+// Drops the current interaction, as if the button had never been pressed: stops responding to the touch it tracks,
+// clears a lock and stops the lock that a cancelled touch commits a second later. The delegate hears nothing of it.
+// For a press the host could not turn into a recording (a system prompt took the touch).
+- (void)cancelInteraction;
 
 - (void)updateOverlay;
 
 - (void)_commitLocked;
+// Locks as a drag to the lock does, also for the touch still down: its release then sends nothing (a drag to the lock
+// ends its touch; `_commitLocked` alone leaves it processed, so lifting the finger completed the recording).
+- (void)_commitLockedEndingTouch;
 
 - (void)setHidesPanelOnLock;
 - (UIView<TGModernConversationInputMicButtonLockPanelView> *)createLockPanelView;

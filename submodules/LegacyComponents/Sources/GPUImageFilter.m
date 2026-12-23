@@ -60,6 +60,9 @@ NSString *const kGPUImagePassthroughFragmentShaderString = SHADER_STRING
     imageCaptureSemaphore = dispatch_semaphore_create(0);
     dispatch_semaphore_signal(imageCaptureSemaphore);
 
+#if TARGET_OS_MACCATALYST
+    // Catalyst: OpenGL ES is unavailable on Mac Catalyst; this GL code path is compiled out.
+#else
     runSynchronouslyOnVideoProcessingQueue(^{
         [GPUImageContext useImageProcessingContext];
 
@@ -91,6 +94,7 @@ NSString *const kGPUImagePassthroughFragmentShaderString = SHADER_STRING
         glEnableVertexAttribArray(filterPositionAttribute);
         glEnableVertexAttribArray(filterTextureCoordinateAttribute);    
     });
+#endif
     
     return self;
 }
@@ -310,6 +314,9 @@ NSString *const kGPUImagePassthroughFragmentShaderString = SHADER_STRING
 
 - (void)renderToTextureWithVertices:(const GLfloat *)vertices textureCoordinates:(const GLfloat *)textureCoordinates
 {
+#if TARGET_OS_MACCATALYST
+    // Catalyst: OpenGL ES is unavailable on Mac Catalyst; this GL code path is compiled out.
+#else
     if (self.preventRendering)
     {
         [firstInputFramebuffer unlock];
@@ -346,6 +353,7 @@ NSString *const kGPUImagePassthroughFragmentShaderString = SHADER_STRING
     {
         dispatch_semaphore_signal(imageCaptureSemaphore);
     }
+#endif
 }
 
 - (void)informTargetsAboutNewFrameAtTime:(CMTime)frameTime
@@ -453,36 +461,51 @@ NSString *const kGPUImagePassthroughFragmentShaderString = SHADER_STRING
 
 - (void)setMatrix3f:(GPUMatrix3x3)matrix forUniform:(GLint)uniform program:(GLProgram *)shaderProgram
 {
+#if TARGET_OS_MACCATALYST
+    // Catalyst: OpenGL ES is unavailable on Mac Catalyst; this GL code path is compiled out.
+#else
     runAsynchronouslyOnVideoProcessingQueue(^{
         [GPUImageContext setActiveShaderProgram:shaderProgram];
         [self setAndExecuteUniformStateCallbackAtIndex:uniform forProgram:shaderProgram toBlock:^{
             glUniformMatrix3fv(uniform, 1, GL_FALSE, (GLfloat *)&matrix);
         }];
     });
+#endif
 }
 
 - (void)setMatrix4f:(GPUMatrix4x4)matrix forUniform:(GLint)uniform program:(GLProgram *)shaderProgram
 {
+#if TARGET_OS_MACCATALYST
+    // Catalyst: OpenGL ES is unavailable on Mac Catalyst; this GL code path is compiled out.
+#else
     runAsynchronouslyOnVideoProcessingQueue(^{
         [GPUImageContext setActiveShaderProgram:shaderProgram];
         [self setAndExecuteUniformStateCallbackAtIndex:uniform forProgram:shaderProgram toBlock:^{
             glUniformMatrix4fv(uniform, 1, GL_FALSE, (GLfloat *)&matrix);
         }];
     });
+#endif
 }
 
 - (void)setFloat:(GLfloat)floatValue forUniform:(GLint)uniform program:(GLProgram *)shaderProgram
 {
+#if TARGET_OS_MACCATALYST
+    // Catalyst: OpenGL ES is unavailable on Mac Catalyst; this GL code path is compiled out.
+#else
     runAsynchronouslyOnVideoProcessingQueue(^{
         [GPUImageContext setActiveShaderProgram:shaderProgram];
         [self setAndExecuteUniformStateCallbackAtIndex:uniform forProgram:shaderProgram toBlock:^{
             glUniform1f(uniform, floatValue);
         }];
     });
+#endif
 }
 
 - (void)setPoint:(CGPoint)pointValue forUniform:(GLint)uniform program:(GLProgram *)shaderProgram
 {
+#if TARGET_OS_MACCATALYST
+    // Catalyst: OpenGL ES is unavailable on Mac Catalyst; this GL code path is compiled out.
+#else
     runAsynchronouslyOnVideoProcessingQueue(^{
         [GPUImageContext setActiveShaderProgram:shaderProgram];
         [self setAndExecuteUniformStateCallbackAtIndex:uniform forProgram:shaderProgram toBlock:^{
@@ -493,10 +516,14 @@ NSString *const kGPUImagePassthroughFragmentShaderString = SHADER_STRING
             glUniform2fv(uniform, 1, positionArray);
         }];
     });
+#endif
 }
 
 - (void)setSize:(CGSize)sizeValue forUniform:(GLint)uniform program:(GLProgram *)shaderProgram
 {
+#if TARGET_OS_MACCATALYST
+    // Catalyst: OpenGL ES is unavailable on Mac Catalyst; this GL code path is compiled out.
+#else
     runAsynchronouslyOnVideoProcessingQueue(^{
         [GPUImageContext setActiveShaderProgram:shaderProgram];
         
@@ -508,10 +535,14 @@ NSString *const kGPUImagePassthroughFragmentShaderString = SHADER_STRING
             glUniform2fv(uniform, 1, sizeArray);
         }];
     });
+#endif
 }
 
 - (void)setVec3:(GPUVector3)vectorValue forUniform:(GLint)uniform program:(GLProgram *)shaderProgram
 {
+#if TARGET_OS_MACCATALYST
+    // Catalyst: OpenGL ES is unavailable on Mac Catalyst; this GL code path is compiled out.
+#else
     runAsynchronouslyOnVideoProcessingQueue(^{
         [GPUImageContext setActiveShaderProgram:shaderProgram];
 
@@ -519,10 +550,14 @@ NSString *const kGPUImagePassthroughFragmentShaderString = SHADER_STRING
             glUniform3fv(uniform, 1, (GLfloat *)&vectorValue);
         }];
     });
+#endif
 }
 
 - (void)setVec4:(GPUVector4)vectorValue forUniform:(GLint)uniform program:(GLProgram *)shaderProgram
 {
+#if TARGET_OS_MACCATALYST
+    // Catalyst: OpenGL ES is unavailable on Mac Catalyst; this GL code path is compiled out.
+#else
     runAsynchronouslyOnVideoProcessingQueue(^{
         [GPUImageContext setActiveShaderProgram:shaderProgram];
         
@@ -530,10 +565,14 @@ NSString *const kGPUImagePassthroughFragmentShaderString = SHADER_STRING
             glUniform4fv(uniform, 1, (GLfloat *)&vectorValue);
         }];
     });
+#endif
 }
 
 - (void)setFloatArray:(GLfloat *)arrayValue length:(GLsizei)arrayLength forUniform:(GLint)uniform program:(GLProgram *)shaderProgram
 {
+#if TARGET_OS_MACCATALYST
+    // Catalyst: OpenGL ES is unavailable on Mac Catalyst; this GL code path is compiled out.
+#else
     // Make a copy of the data, so it doesn't get overwritten before async call executes
     NSData* arrayData = [NSData dataWithBytes:arrayValue length:arrayLength * sizeof(arrayValue[0])];
 
@@ -544,10 +583,14 @@ NSString *const kGPUImagePassthroughFragmentShaderString = SHADER_STRING
             glUniform1fv(uniform, arrayLength, [arrayData bytes]);
         }];
     });
+#endif
 }
 
 - (void)setInteger:(GLint)intValue forUniform:(GLint)uniform program:(GLProgram *)shaderProgram
 {
+#if TARGET_OS_MACCATALYST
+    // Catalyst: OpenGL ES is unavailable on Mac Catalyst; this GL code path is compiled out.
+#else
     runAsynchronouslyOnVideoProcessingQueue(^{
         [GPUImageContext setActiveShaderProgram:shaderProgram];
 
@@ -555,6 +598,7 @@ NSString *const kGPUImagePassthroughFragmentShaderString = SHADER_STRING
             glUniform1i(uniform, intValue);
         }];
     });
+#endif
 }
 
 - (void)setAndExecuteUniformStateCallbackAtIndex:(GLint)uniform forProgram:(GLProgram *)__unused shaderProgram toBlock:(dispatch_block_t)uniformStateBlock

@@ -1,0 +1,379 @@
+{
+ "availabilityDelayMs": 300,
+ "cell": {
+  "events": "",
+  "profile": "3g",
+  "scenario": "tiles"
+ },
+ "durationS": 25,
+ "implementation": "player",
+ "metrics": {
+  "audio.heardBlocks.1000": {
+   "median": 65.0,
+   "n": 5,
+   "p10": 28.6,
+   "p90": 90.80000000000001
+  },
+  "audio.heardBlocks.2300": {
+   "median": 2460.0,
+   "n": 5,
+   "p10": 2457.8,
+   "p90": 2462.0
+  },
+  "audio.heardBlocks.2900": {
+   "median": 2460.0,
+   "n": 5,
+   "p10": 2457.8,
+   "p90": 2462.0
+  },
+  "audio.heardBlocks.marker": {
+   "median": 2453.0,
+   "n": 5,
+   "p10": 2449.0,
+   "p90": 2456.8
+  },
+  "audio.latencyMaxMs": {
+   "median": 3926.0,
+   "n": 5,
+   "p10": 3909.0,
+   "p90": 3939.6
+  },
+  "audio.latencyMedianMs": {
+   "median": 3917.0,
+   "n": 5,
+   "p10": 3894.4,
+   "p90": 3934.4
+  },
+  "audio.stallCount": {
+   "median": 0.0,
+   "n": 5,
+   "p10": 0.0,
+   "p90": 0.0
+  },
+  "audio.stallMs": {
+   "median": 0.0,
+   "n": 5,
+   "p10": 0.0,
+   "p90": 0.0
+  },
+  "audio.startMs": {
+   "median": 424.0,
+   "n": 5,
+   "p10": 405.8,
+   "p90": 441.6
+  },
+  "levels.speaker0.meanLevel": {
+   "median": 0.8715558963093332,
+   "n": 5,
+   "p10": 0.8460824356929469,
+   "p90": 0.9099632097938196
+  },
+  "levels.speaker0.speakingFraction": {
+   "median": 0.5528455284552846,
+   "n": 5,
+   "p10": 0.4813008130081301,
+   "p90": 0.6058062604917547
+  },
+  "levels.speaker0.updates": {
+   "median": 246.0,
+   "n": 5,
+   "p10": 246.0,
+   "p90": 246.6
+  },
+  "levels.speaker1.meanLevel": {
+   "median": 0.7699705282362496,
+   "n": 5,
+   "p10": 0.7646906516345657,
+   "p90": 0.7797733727024823
+  },
+  "levels.speaker1.speakingFraction": {
+   "median": 0.08943089430894309,
+   "n": 5,
+   "p10": 0.02764227642276423,
+   "p90": 0.27071524966261806
+  },
+  "levels.speaker1.updates": {
+   "median": 246.0,
+   "n": 5,
+   "p10": 246.0,
+   "p90": 246.6
+  },
+  "levels.speaker2.meanLevel": {
+   "median": 0.7685809712178311,
+   "n": 5,
+   "p10": 0.7671577249116045,
+   "p90": 0.769749388655996
+  },
+  "levels.speaker2.speakingFraction": {
+   "median": 0.2926829268292683,
+   "n": 5,
+   "p10": 0.08617886178861789,
+   "p90": 0.46838155426088673
+  },
+  "levels.speaker2.updates": {
+   "median": 246.0,
+   "n": 5,
+   "p10": 246.0,
+   "p90": 246.6
+  },
+  "server.bytes.audio": {
+   "median": 342861.0,
+   "n": 5,
+   "p10": 339087.2,
+   "p90": 356481.6
+  },
+  "server.bytes.video_q0": {
+   "median": 1465899.0,
+   "n": 5,
+   "p10": 1461103.8,
+   "p90": 1497448.8
+  },
+  "server.requests.audio.joinMissing": {
+   "median": 0.0,
+   "n": 5,
+   "p10": 0.0,
+   "p90": 0.0
+  },
+  "server.requests.audio.notReady": {
+   "median": 25.0,
+   "n": 5,
+   "p10": 24.0,
+   "p90": 25.0
+  },
+  "server.requests.audio.resync": {
+   "median": 0.0,
+   "n": 5,
+   "p10": 0.0,
+   "p90": 0.0
+  },
+  "server.requests.audio.success": {
+   "median": 27.0,
+   "n": 5,
+   "p10": 27.0,
+   "p90": 27.0
+  },
+  "server.requests.video_q0.joinMissing": {
+   "median": 0.0,
+   "n": 5,
+   "p10": 0.0,
+   "p90": 0.0
+  },
+  "server.requests.video_q0.notReady": {
+   "median": 75.0,
+   "n": 5,
+   "p10": 72.0,
+   "p90": 75.0
+  },
+  "server.requests.video_q0.resync": {
+   "median": 0.0,
+   "n": 5,
+   "p10": 0.0,
+   "p90": 0.0
+  },
+  "server.requests.video_q0.success": {
+   "median": 75.0,
+   "n": 5,
+   "p10": 75.0,
+   "p90": 75.6
+  },
+  "video.ep-0.droppedFrames": {
+   "median": 1.0,
+   "n": 5,
+   "p10": 1.0,
+   "p90": 1.0
+  },
+  "video.ep-0.frames": {
+   "median": 691.0,
+   "n": 5,
+   "p10": 681.4,
+   "p90": 701.6
+  },
+  "video.ep-0.latencyMaxMs": {
+   "median": 3494.0,
+   "n": 5,
+   "p10": 3486.2,
+   "p90": 3533.0
+  },
+  "video.ep-0.latencyMedianMs": {
+   "median": 3428.0,
+   "n": 5,
+   "p10": 3406.4,
+   "p90": 3443.0
+  },
+  "video.ep-0.outOfOrderFrames": {
+   "median": 0.0,
+   "n": 5,
+   "p10": 0.0,
+   "p90": 0.0
+  },
+  "video.ep-0.repeatedFrames": {
+   "median": 0.0,
+   "n": 5,
+   "p10": 0.0,
+   "p90": 0.0
+  },
+  "video.ep-0.stallCount": {
+   "median": 0.0,
+   "n": 5,
+   "p10": 0.0,
+   "p90": 0.0
+  },
+  "video.ep-0.stallMs": {
+   "median": 0.0,
+   "n": 5,
+   "p10": 0.0,
+   "p90": 0.0
+  },
+  "video.ep-0.startMs": {
+   "median": 2060.0,
+   "n": 5,
+   "p10": 1694.2,
+   "p90": 2391.2
+  },
+  "video.ep-0.unplacedFrames": {
+   "median": 0.0,
+   "n": 5,
+   "p10": 0.0,
+   "p90": 0.0
+  },
+  "video.ep-0.widths.320": {
+   "median": 691.0,
+   "n": 5,
+   "p10": 681.4,
+   "p90": 701.6
+  },
+  "video.ep-1.droppedFrames": {
+   "median": 1.0,
+   "n": 5,
+   "p10": 1.0,
+   "p90": 1.0
+  },
+  "video.ep-1.frames": {
+   "median": 691.0,
+   "n": 5,
+   "p10": 681.4,
+   "p90": 701.6
+  },
+  "video.ep-1.latencyMaxMs": {
+   "median": 3494.0,
+   "n": 5,
+   "p10": 3486.2,
+   "p90": 3533.0
+  },
+  "video.ep-1.latencyMedianMs": {
+   "median": 3428.0,
+   "n": 5,
+   "p10": 3405.8,
+   "p90": 3443.0
+  },
+  "video.ep-1.outOfOrderFrames": {
+   "median": 0.0,
+   "n": 5,
+   "p10": 0.0,
+   "p90": 0.0
+  },
+  "video.ep-1.repeatedFrames": {
+   "median": 0.0,
+   "n": 5,
+   "p10": 0.0,
+   "p90": 0.0
+  },
+  "video.ep-1.stallCount": {
+   "median": 0.0,
+   "n": 5,
+   "p10": 0.0,
+   "p90": 0.0
+  },
+  "video.ep-1.stallMs": {
+   "median": 0.0,
+   "n": 5,
+   "p10": 0.0,
+   "p90": 0.0
+  },
+  "video.ep-1.startMs": {
+   "median": 2060.0,
+   "n": 5,
+   "p10": 1694.2,
+   "p90": 2391.2
+  },
+  "video.ep-1.unplacedFrames": {
+   "median": 0.0,
+   "n": 5,
+   "p10": 0.0,
+   "p90": 0.0
+  },
+  "video.ep-1.widths.320": {
+   "median": 691.0,
+   "n": 5,
+   "p10": 681.4,
+   "p90": 701.6
+  },
+  "video.ep-2.droppedFrames": {
+   "median": 1.0,
+   "n": 5,
+   "p10": 1.0,
+   "p90": 1.6
+  },
+  "video.ep-2.frames": {
+   "median": 691.0,
+   "n": 5,
+   "p10": 681.0,
+   "p90": 701.6
+  },
+  "video.ep-2.latencyMaxMs": {
+   "median": 3494.0,
+   "n": 5,
+   "p10": 3486.6,
+   "p90": 3534.0
+  },
+  "video.ep-2.latencyMedianMs": {
+   "median": 3428.0,
+   "n": 5,
+   "p10": 3406.4,
+   "p90": 3443.6
+  },
+  "video.ep-2.outOfOrderFrames": {
+   "median": 0.0,
+   "n": 5,
+   "p10": 0.0,
+   "p90": 0.0
+  },
+  "video.ep-2.repeatedFrames": {
+   "median": 0.0,
+   "n": 5,
+   "p10": 0.0,
+   "p90": 0.0
+  },
+  "video.ep-2.stallCount": {
+   "median": 0.0,
+   "n": 5,
+   "p10": 0.0,
+   "p90": 0.0
+  },
+  "video.ep-2.stallMs": {
+   "median": 0.0,
+   "n": 5,
+   "p10": 0.0,
+   "p90": 0.0
+  },
+  "video.ep-2.startMs": {
+   "median": 2060.0,
+   "n": 5,
+   "p10": 1694.6,
+   "p90": 2392.2
+  },
+  "video.ep-2.unplacedFrames": {
+   "median": 0.0,
+   "n": 5,
+   "p10": 0.0,
+   "p90": 0.0
+  },
+  "video.ep-2.widths.320": {
+   "median": 691.0,
+   "n": 5,
+   "p10": 681.0,
+   "p90": 701.6
+  }
+ },
+ "repetitions": 5
+}

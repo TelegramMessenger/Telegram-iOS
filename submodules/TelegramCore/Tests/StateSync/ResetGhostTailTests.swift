@@ -10,7 +10,10 @@ import TelegramApi
 /// server's `top_message` is the chat's newest message when the dialogs answer is built, so such a message was
 /// deleted during the gap, or is newer than that answer. A newer one comes back: the reset moves pts to the one
 /// differenceTooLong carried, which precedes the answer, so the follow-up getDifference delivers it again. Until the
-/// fix such a message stayed outside every hole, visible at once and the chat-list preview.
+/// fix such a message stayed outside every hole, visible at once and the chat-list preview. A chat another writer moved
+/// past the answer keeps them, since nothing would deliver them again (`HiddenGapTests`' `testAnAccountResetKeeps…`),
+/// and so does every channel (owner decision 2026-11-20): a post above its top may be one a history fill stored after
+/// the answer, and its history's validation removes one deleted during the gap.
 final class ResetGhostTailTests: StateSyncTestCase {
     /// The reset's dialogs page: one chat with user `userId` whose top message is `topMessage`.
     private func userDialogs(_ userId: Int64, topMessage: Int32) -> Api.messages.Dialogs {
@@ -96,10 +99,11 @@ final class ResetGhostTailTests: StateSyncTestCase {
         XCTAssertEqual(self.fixture.accountState()?.state?.pts, 1000)
     }
 
-    /// A channel post above the top is deleted the same way, with no channels.getMessages.
-    func testResetDeletesAChannelPostAboveTheTopWithoutAsking() {
+    /// A channel keeps a post above the top, asking nothing (no channels.getMessages): the channel's pts is the answer's,
+    /// so it has seen every deletion up to the answer, and 21 is newer than the answer.
+    func testResetKeepsAChannelPostAboveTheTopWithoutAsking() {
         let channel = self.seedChannel(300, pts: 50, storedMessageId: 20)
-        self.fixture.storeMessage(peerId: channel, id: 21, timestamp: self.baseDate + 21, authorId: nil, text: "deleted during the gap")
+        self.fixture.storeMessage(peerId: channel, id: 21, timestamp: self.baseDate + 21, authorId: nil, text: "newer than the answer")
         self.fixture.seedAccount(state: self.state(pts: 100))
         self.startAccountReset(dialogs: self.channelDialogs(300, topMessage: 20, pts: 50))
 
@@ -108,8 +112,42 @@ final class ResetGhostTailTests: StateSyncTestCase {
         let names = self.server.requestNames
         XCTAssertEqual(names.count, 4, "log: \(names)")
         XCTAssertFalse(names.contains(Name.channelsGetMessages), "log: \(names)")
-        XCTAssertNil(self.fixture.message(self.messageId(channel, 21)))
+        XCTAssertNotNil(self.fixture.message(self.messageId(channel, 21)), "the channel's post above its top went as a ghost tail")
         XCTAssertNotNil(self.fixture.message(self.messageId(channel, 20)))
+    }
+
+    /// The top of a chat whose ghost tail the reset deletes is left out of the reset's hole, as a top with nothing above
+    /// it is (the final review's M-2): stored before its tail went, its `.UpperHistoryBlock` cleared no hole above it, so
+    /// the chat opened to a loading row and asked for its history again, and a send there waited for that fill.
+    func testAResetLeavesATopWithAGhostTailOutOfItsHole() {
+        let user = self.seedUserChat(200)
+        self.fixture.storeMessage(peerId: user, id: 10, timestamp: self.baseDate + 10, authorId: user, text: "top")
+        self.fixture.storeMessage(peerId: user, id: 11, timestamp: self.baseDate + 11, authorId: user, text: "deleted during the gap")
+        self.fixture.seedAccount(state: self.state(pts: 100))
+        self.startAccountReset(dialogs: self.userDialogs(200, topMessage: 10))
+        self.drainOperationQueue()
+
+        XCTAssertNil(self.fixture.message(self.messageId(user, 11)))
+        XCTAssertNotNil(self.fixture.message(self.messageId(user, 10)))
+        let holes = self.fixture.holes(peerId: user).intersection(IndexSet(integersIn: 1 ... 20))
+        XCTAssertFalse(holes.contains(10), "the top stayed under the reset's hole: \(holes)")
+        XCTAssertTrue(holes.contains(integersIn: 1 ... 9), "the history below the top is no longer holed: \(holes)")
+    }
+
+    /// A channel keeping a post above its dialog's top keeps the reset's hole over both: nothing clears above a top with a
+    /// post kept above it (`clearHolesAboveStoredTops` clears only where the top is the newest stored message), so the
+    /// channel's next fill shows them, and its history's validation removes the post if it was deleted.
+    func testAResetKeepsAChannelsPostAboveItsTopUnderItsHole() {
+        let channel = self.seedChannel(300, pts: 50, storedMessageId: 20)
+        self.fixture.storeMessage(peerId: channel, id: 21, timestamp: self.baseDate + 21, authorId: nil, text: "newer than the answer")
+        self.fixture.seedAccount(state: self.state(pts: 100))
+        self.startAccountReset(dialogs: self.channelDialogs(300, topMessage: 20, pts: 50))
+        self.drainOperationQueue()
+
+        XCTAssertNotNil(self.fixture.message(self.messageId(channel, 21)), "the channel's post above its top went as a ghost tail")
+        XCTAssertNotNil(self.fixture.message(self.messageId(channel, 20)))
+        let holes = self.fixture.holes(peerId: channel).intersection(IndexSet(integersIn: 1 ... 30))
+        XCTAssertTrue(holes.contains(integersIn: 20 ... 21), "a hole above the top went with a post kept above it: \(holes)")
     }
 
     /// A dialog whose top_message is 0 (its history cleared on another device, the chat kept) has top 0: every

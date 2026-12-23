@@ -192,11 +192,20 @@ public final class ChatTextInputMediaRecordingButton: TGModernConversationInputM
     public var statusBarHost: StatusBarHost?
     public let presentController: (ViewController) -> Void
     public var recordingDisabled: () -> Void = { }
+    /// Only dictation is recorded here: a chat whose user doesn't accept voice (or video) messages, where the composer
+    /// can dictate. The button looks enabled (the user, 2026-11-26: "keep the mic button in the 'enabled' state"); a press
+    /// held past the mode timeout records (pinned at once, its words written out for a text), and a tap calls
+    /// `recordingDisabled` (why no voice) instead of switching to video messages.
+    public var restrictsToDictation = false
     public var beginRecording: () -> Void = { }
     public var endRecording: (Bool) -> Void = { _ in }
     public var stopRecording: () -> Void = { }
     public var offsetRecordingControls: () -> Void = { }
     public var switchMode: () -> Void = { }
+    /// Set to offer turning a voice recording into dictation: a drag up and to the left, towards the target that
+    /// appears there, calls it. The recording goes on; the caller takes it over.
+    /// Turns the recording into dictation; returns whether it was taken over.
+    public var dictate: (() -> Bool)?
     public var updateLocked: (Bool) -> Void = { _ in }
     public var updateCancelTranslation: () -> Void = { }
     public var doneAction: (() -> Void)? {
@@ -363,6 +372,30 @@ public final class ChatTextInputMediaRecordingButton: TGModernConversationInputM
         return decoration
     }
     
+    /// A locked recording is written out live by the input panel (`ChatInputDictationLiveCard`), so the dictation
+    /// target does not turn into a round button then.
+    public var transcribesWhenLocked = false
+
+    private var dictationTargetValue: ChatTextInputDictationTargetView?
+    /// The locked recording's round button was tapped, rather than the target reached by a drag.
+    private var dictatesFromTap = false
+    private var dictationTarget: ChatTextInputDictationTargetView {
+        if let current = self.dictationTargetValue {
+            return current
+        }
+        let view = ChatTextInputDictationTargetView(theme: self.theme, strings: self.strings)
+        view.accessibilityLabel = self.strings.Chat_Dictation_ConvertToText
+        view.buttonAction = { [weak self] in
+            guard let self, self.dictate != nil else {
+                return
+            }
+            self.dictatesFromTap = true
+            let _ = self.dictate?()
+        }
+        self.dictationTargetValue = view
+        return view
+    }
+    
     private var micLockValue: (UIView & TGModernConversationInputMicButtonLock)?
     private var micLock: UIView & TGModernConversationInputMicButtonLock {
         if let current = self.micLockValue {
@@ -502,6 +535,7 @@ public final class ChatTextInputMediaRecordingButton: TGModernConversationInputM
         self.micDecorationValue?.setColor(decorationTheme.chat.inputPanel.actionControlFillColor)
         (self.micDecorationValue as? ChatRecordingBlobView)?.isDarkAppearance = decorationTheme.overallDarkAppearance
         (self.micLockValue as? LockView)?.updateTheme(theme)
+        self.dictationTargetValue?.updateTheme(theme)
     }
     
     public override func createLockPanelView() -> (UIView & TGModernConversationInputMicButtonLockPanelView)! {
@@ -516,9 +550,89 @@ public final class ChatTextInputMediaRecordingButton: TGModernConversationInputM
         }
         
         let view = WrapperBlurrredBackgroundView(size: CGSize(width: 40.0, height: 72.0), isDark: isDark, tintColor: tintColor)
+        self.lockPanelValue = view
+        if self.holdsLockPanel {
+            view.isHidden = true
+        }
         return view
     }
-    
+
+    // MARK: - The pause button, carried by the host
+
+    /// The lock's panel, which turns into the pause button once the recording is locked.
+    private weak var lockPanelValue: UIView?
+
+    /// While set, the pause button of a recording that goes on is hidden (the host brings one into its place) until
+    /// `revealLockPanel()`.
+    public var holdsLockPanel = false
+
+    /// The locked recording's pause button, where it is now (its glass circle, in `view`); it is hidden from here on, the
+    /// host carrying it on. Nil when there is none in sight.
+    public func takePauseButton(in view: UIView) -> CGRect? {
+        guard self.locked, let panel = self.lockPanelValue, panel.window != nil, !panel.isHidden, let wrapper = panel.superview, wrapper.alpha > 0.5 else {
+            return nil
+        }
+        let frame = panel.convertAcrossWindows(panel.bounds, to: view)
+        panel.isHidden = true
+        return frame
+    }
+
+    /// The pause button held hidden (`holdsLockPanel`) shows, where it is going: the host's has just got there.
+    public func revealLockPanel() {
+        self.holdsLockPanel = false
+        guard let panel = self.lockPanelValue else {
+            return
+        }
+        // Its own way in is cut short: it is in its place.
+        panel.superview?.layer.removeAllAnimations()
+        panel.layer.removeAllAnimations()
+        panel.isHidden = false
+    }
+
+    /// Where a locked recording's pause button is (its glass circle), in `view`: as the overlay lays the lock's panel
+    /// out once it has closed up into the button, 98 points over the recording circle's centre.
+    public func lockedPauseFrame(in view: UIView) -> CGRect {
+        let center = CGPoint(x: self.bounds.midX + self.centerOffset.x, y: self.bounds.midY + self.centerOffset.y - 98.0)
+        return self.convertAcrossWindows(CGRect(x: center.x - 20.0, y: center.y - 20.0, width: 40.0, height: 40.0), to: view)
+    }
+
+    // MARK: - The recording circle's face
+
+    private var lockedIconFace: UIView?
+
+    /// While the recording is locked: a view of the host's own on the recording's circle instead of its icon (the send
+    /// glyph), centred on it, put there once the circle's lock animation has set its icon. Nil: the next recording has
+    /// its icon again (a face on a circle going away stays and goes with it).
+    public func setLockedIconFace(_ face: UIView?, animated: Bool) {
+        self.lockedIconFace = face
+        guard let face else {
+            return
+        }
+        DispatchQueue.main.async { [weak self, weak face] in
+            guard let self, let face, self.lockedIconFace === face else {
+                return
+            }
+            self.installLockedIconFace(face, animated: animated)
+        }
+    }
+
+    private func installLockedIconFace(_ face: UIView, animated: Bool) {
+        guard let wrapper = self.innerIconWrapperView else {
+            return
+        }
+        let isNew = face.superview !== wrapper
+        if isNew {
+            wrapper.addSubview(face)
+        }
+        face.center = CGPoint(x: wrapper.bounds.midX, y: wrapper.bounds.midY)
+        self.innerIconView?.isHidden = true
+        if isNew && animated {
+            // It grows in as the circle's own icon does when the recording locks.
+            face.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.2)
+            face.layer.animateSpring(from: 0.3 as NSNumber, to: 1.0 as NSNumber, keyPath: "transform.scale", duration: 0.5, damping: 88.0)
+        }
+    }
+
     public func cancelRecording() {
         self.isEnabled = false
         self.isEnabled = true
@@ -619,6 +733,9 @@ public final class ChatTextInputMediaRecordingButton: TGModernConversationInputM
             self.modeTimeoutTimer = nil
             if let doneAction = self.doneAction {
                 doneAction()
+            } else if self.restrictsToDictation {
+                // A tap where only dictation records: why no voice, not video messages (refused as well).
+                self.recordingDisabled()
             } else {
                 self.switchMode()
             }
@@ -638,6 +755,15 @@ public final class ChatTextInputMediaRecordingButton: TGModernConversationInputM
     
     public func micButtonInteractionLocked() {
         self.updateLocked(true)
+        if let target = self.dictationTargetValue, target.window != nil, target.alpha > 0.0, self.dictate != nil {
+            if self.transcribesWhenLocked {
+                // Its words are written out over the chat from here on, with their own ways into the field.
+                target.fadeAway()
+            } else {
+                // A locked recording can still turn into dictation: the target stays as a round button.
+                target.turnIntoButton()
+            }
+        }
     }
     
     public func micButtonInteractionRequestedLockedAction() {
@@ -666,12 +792,53 @@ public final class ChatTextInputMediaRecordingButton: TGModernConversationInputM
         return micLock
     }
     
+    /// Whether a drag up and to the left offers dictation (the tilted capsule beside the lock). Off: a locked recording
+    /// writes its words out live over the composer instead (the input panel's live card), with its own ways into the
+    /// field.
+    public static var offersDictationDrag = false
+
+    public func micButtonDictationTarget() -> (UIView & TGModernConversationInputMicButtonLock)! {
+        guard ChatTextInputMediaRecordingButton.offersDictationDrag, self.dictate != nil, self.mode == .audio, !self.hidesOnLock else {
+            return nil
+        }
+        let target = self.dictationTarget
+        self.dictatesFromTap = false
+        // Both arrows bob together.
+        (self.micLockValue as? LockView)?.restartIdleAnimation()
+        target.reset()
+        return target
+    }
+    
+    public func micButtonInteractionDictate() -> Bool {
+        return self.dictate?() ?? false
+    }
+
+    /// The dictation target's circle where the drag has just closed it up, in `view`, and how fast the finger was going
+    /// then, for the field's stop button to take over (see `ChatTextInputDictationDropIsland`); the target itself goes
+    /// at once. Nil if it is not on screen.
+    public func takeDictationTarget(in view: UIView) -> (frame: CGRect, velocity: CGPoint)? {
+        guard let target = self.dictationTargetValue, target.window != nil, target.alpha > 0.0 else {
+            return nil
+        }
+        let frame = target.convertAcrossWindows(target.closedCircleFrame, to: view)
+        target.layer.removeAllAnimations()
+        target.alpha = 0.0
+        // A tapped button sets off from rest; a drag throws it on.
+        return (frame, self.dictatesFromTap ? CGPoint() : self.dictationCommitVelocity)
+    }
+    
     @objc private func handleStopTap() {
         micButtonInteractionStopped()
     }
     
     public func lock() {
         super._commitLocked()
+    }
+
+    /// Locks a recording whose press may still be down (a long press on the greyed mic in a chat that doesn't accept
+    /// voice): lifting the finger then neither sends nor stops it, as after a drag to the lock.
+    public func lockEndingTouch() {
+        super._commitLockedEndingTouch()
     }
     
     override public func animateIn() {
@@ -680,9 +847,21 @@ public final class ChatTextInputMediaRecordingButton: TGModernConversationInputM
             self.finishDecorationFlight(flightId: self.decorationFlightId)
         }
         self.isAnimatingOut = false
-        
+
         super.animateIn()
-        
+        if let face = self.lockedIconFace {
+            // A circle made anew (the recording goes on after a pause) gets the face too, growing in with it.
+            if face.superview !== self.innerIconWrapperView {
+                self.installLockedIconFace(face, animated: true)
+            }
+        } else if let wrapper = self.innerIconWrapperView {
+            // A recording without one has its own icon (a face left on a circle still going away goes now).
+            self.innerIconView?.isHidden = false
+            for view in wrapper.subviews where view !== self.innerIconView {
+                view.removeFromSuperview()
+            }
+        }
+
         (micDecoration as? ChatRecordingBlobView)?.isFlat = !self.context.sharedContext.energyUsageSettings.fullTranslucency
         if self.context.sharedContext.energyUsageSettings.fullTranslucency {
             micDecoration.isHidden = false
@@ -703,6 +882,12 @@ public final class ChatTextInputMediaRecordingButton: TGModernConversationInputM
 
     override public func animateOut(_ toSmallSize: Bool) {
         self.isAnimatingOut = true
+        // A hold of the pause button is for the recording that goes on (the next `animateIn`, which makes the panel and
+        // reads it, follows the host setting it in the same layout): one the host never let go of (its record more was
+        // gone before it got there) ends with this recording.
+        self.holdsLockPanel = false
+        // Its glass goes the way glass does, with the target fading around it.
+        self.dictationTargetValue?.recordingWillEnd()
         super.animateOut(toSmallSize)
         
         micDecoration.stopAnimating()
@@ -768,6 +953,47 @@ public final class ChatTextInputMediaRecordingButton: TGModernConversationInputM
         // blob fades as one group.
         decoration.layer.allowsGroupOpacity = true
         decoration.layer.animateAlpha(from: 1.0, to: 0.0, duration: fadeDuration, removeOnCompletion: false, completion: { [weak self] _ in
+            self?.finishDecorationFlight(flightId: flightId)
+        })
+        return true
+    }
+    
+    /// Shrinks the recording blob into `targetRect` in `targetView` (the send button that takes the microphone's place
+    /// when a recording turns into dictation) and fades it out as it lands. As with the flight into a sent message,
+    /// `animateOut` then leaves the blob alone and the collapse dismisses the recording UI when it is done.
+    public func animateDecorationCollapse(into targetRect: CGRect, in targetView: UIView) -> Bool {
+        guard !self.isAnimatingOut, !self.isDecorationFlying, let decoration = self.micDecorationValue, let container = decoration.superview, decoration.window != nil else {
+            return false
+        }
+        let target = targetView.convertAcrossWindows(targetRect, to: container)
+        let centreDiameter = decoration.bounds.width * CGFloat(ChatRecordingBlobAppearance.centreScale)
+        guard centreDiameter > 0.0, target.width > 0.0, target.midX.isFinite, target.midY.isFinite else {
+            return false
+        }
+        
+        self.isDecorationFlying = true
+        self.decorationAnimatesOutExternally = true
+        self.decorationFlightId += 1
+        let flightId = self.decorationFlightId
+        
+        // The display link moves the blob with its transform (it leans after the finger), so that offset is part of
+        // where it starts from.
+        let currentTransform = decoration.layer.presentation()?.affineTransform() ?? decoration.transform
+        let basePosition = decoration.layer.presentation()?.position ?? decoration.layer.position
+        let fromPosition = CGPoint(x: basePosition.x + currentTransform.tx, y: basePosition.y + currentTransform.ty)
+        let toPosition = CGPoint(x: target.midX, y: target.midY)
+        let fromScale = sqrt(currentTransform.a * currentTransform.a + currentTransform.c * currentTransform.c)
+        let toScale = target.width / centreDiameter
+        
+        decoration.layer.removeAnimation(forKey: "position")
+        decoration.layer.position = toPosition
+        decoration.layer.animateSpring(from: NSValue(cgPoint: CGPoint(x: fromPosition.x - toPosition.x, y: fromPosition.y - toPosition.y)), to: NSValue(cgPoint: CGPoint()), keyPath: "position", duration: 0.5, damping: 92.0, additive: true)
+        decoration.transform = CGAffineTransform(scaleX: toScale, y: toScale)
+        decoration.layer.animateSpring(from: fromScale as NSNumber, to: toScale as NSNumber, keyPath: "transform.scale", duration: 0.5, damping: 92.0)
+        
+        // The blob's look is several layers composited together, so it fades as one group (see the flight above).
+        decoration.layer.allowsGroupOpacity = true
+        decoration.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.14, delay: 0.16, removeOnCompletion: false, completion: { [weak self] _ in
             self?.finishDecorationFlight(flightId: flightId)
         })
         return true

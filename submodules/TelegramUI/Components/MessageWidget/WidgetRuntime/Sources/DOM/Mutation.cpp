@@ -35,7 +35,7 @@ static bool elementPrecedes(const Document& parent, const Node& child) {
     return element && element->indexInParent() < child.indexInParent();
 }
 
-static void fragmentCounts(JSContext* ctx, const Node& fragment, int* elements, bool* text) {
+static void fragmentCounts(Cx* ctx, const Node& fragment, int* elements, bool* text) {
     *elements = 0;
     *text = false;
     for (size_t i = 0; i < fragment.childCount(); i++) {
@@ -54,7 +54,7 @@ static void fragmentCounts(JSContext* ctx, const Node& fragment, int* elements, 
 
 /// Steps 1 to 5 of "ensure pre-insert validity", which "replace" shares, in the standard's order: when several fail,
 /// the order decides which error the call gets.
-static void checkInsertableKinds(JSContext* ctx, Node& node, Node& parent, Node* child, const char* notAChild) {
+static void checkInsertableKinds(Cx* ctx, Node& node, Node& parent, Node* child, const char* notAChild) {
     if (!isContainerForChildren(parent)) {
         hierarchyError("The parent cannot have children.");
     }
@@ -73,7 +73,7 @@ static void checkInsertableKinds(JSContext* ctx, Node& node, Node& parent, Node*
     }
 }
 
-void ensurePreInsertValidity(JSContext* ctx, Node& node, Node& parent, Node* child) {
+void ensurePreInsertValidity(Cx* ctx, Node& node, Node& parent, Node* child) {
     checkInsertableKinds(ctx, node, parent, child, "The node before which the new node is to be inserted is not a child of this node.");
     if (parent.type() != NodeType::Document) {
         return;
@@ -107,7 +107,7 @@ void ensurePreInsertValidity(JSContext* ctx, Node& node, Node& parent, Node* chi
     }
 }
 
-Node& preInsert(JSContext* ctx, Node& node, Node& parent, Node* child) {
+Node& preInsert(Cx* ctx, Node& node, Node& parent, Node* child) {
     ensurePreInsertValidity(ctx, node, parent, child);
     Node* referenceChild = child;
     if (referenceChild == &node) {
@@ -118,8 +118,8 @@ Node& preInsert(JSContext* ctx, Node& node, Node& parent, Node* child) {
 }
 
 /// Refs to `parent`'s children, in tree order.
-static Vector<Ref<Node>> childrenOf(JSContext* ctx, Node& parent) {
-    Vector<Ref<Node>> children{JSAllocator<Ref<Node>>(JS_GetRuntime(ctx))};
+static Vector<Ref<Node>> childrenOf(Cx* ctx, Node& parent) {
+    Vector<Ref<Node>> children{Allocator<Ref<Node>>(ctx)};
     children.reserve(parent.childCount());
     for (size_t i = 0; i < parent.childCount(); i++) {
         children.push_back(Ref<Node>::retain(ctx, parent.childAt(i)));
@@ -131,7 +131,7 @@ static Vector<Ref<Node>> childrenOf(JSContext* ctx, Node& parent) {
 /// `children` holds them, in order (childrenOf). One detach, Node::removeAllChildren, instead of a removal per child
 /// from the front, which moved and renumbered every later sibling each time. Listeners hear what removeNode would
 /// tell them for each child, in tree order, once all of them are out: a listener finds the parent already empty.
-static void removeAllChildNodes(JSContext* ctx, Node& parent, Vector<Ref<Node>>& children) {
+static void removeAllChildNodes(Cx* ctx, Node& parent, Vector<Ref<Node>>& children) {
     if (children.empty()) {
         return;
     }
@@ -144,8 +144,8 @@ static void removeAllChildNodes(JSContext* ctx, Node& parent, Vector<Ref<Node>>&
     }
 }
 
-void insertNode(JSContext* ctx, Node& node, Node& parent, Node* child, bool suppressObservers) {
-    Vector<Ref<Node>> nodes{JSAllocator<Ref<Node>>(JS_GetRuntime(ctx))};
+void insertNode(Cx* ctx, Node& node, Node& parent, Node* child, bool suppressObservers) {
+    Vector<Ref<Node>> nodes{Allocator<Ref<Node>>(ctx)};
     if (node.type() == NodeType::DocumentFragment) {
         nodes = childrenOf(ctx, node);
         if (nodes.empty()) {
@@ -166,7 +166,7 @@ void insertNode(JSContext* ctx, Node& node, Node& parent, Node* child, bool supp
     document.forEachMutationListener([&](MutationListener& listener) { listener.childrenChanged(parent); });
 }
 
-void adoptNodeInto(JSContext* ctx, Node& node, Document& document) {
+void adoptNodeInto(Cx* ctx, Node& node, Document& document) {
     Ref<Node> keep = Ref<Node>::retain(ctx, &node);
     if (node.parent()) {
         removeNode(ctx, node);
@@ -180,7 +180,7 @@ void adoptNodeInto(JSContext* ctx, Node& node, Document& document) {
     }
 }
 
-void removeNode(JSContext* ctx, Node& node, bool suppressObservers) {
+void removeNode(Cx* ctx, Node& node, bool suppressObservers) {
     Node* parent = node.parent();
     if (!parent) {
         return;
@@ -193,7 +193,7 @@ void removeNode(JSContext* ctx, Node& node, bool suppressObservers) {
     document.forEachMutationListener([&](MutationListener& listener) { listener.childrenChanged(*parent); });
 }
 
-Node& replaceChildNode(JSContext* ctx, Node& child, Node& node, Node& parent) {
+Node& replaceChildNode(Cx* ctx, Node& child, Node& node, Node& parent) {
     checkInsertableKinds(ctx, node, parent, &child, "The node to be replaced is not a child of this node.");
     if (parent.type() == NodeType::Document) {
         const auto& document = static_cast<const Document&>(parent);
@@ -234,7 +234,7 @@ Node& replaceChildNode(JSContext* ctx, Node& child, Node& node, Node& parent) {
     return child;
 }
 
-void replaceAllChildren(JSContext* ctx, Node* node, Node& parent) {
+void replaceAllChildren(Cx* ctx, Node* node, Node& parent) {
     Ref<Node> keep = Ref<Node>::retain(ctx, node);
     Vector<Ref<Node>> removed = childrenOf(ctx, parent);
     // limit.batch (widget-sandbox v0.3.0): a sole Text child replaced by a new Text (textContent, innerText, replaceChildren
@@ -261,7 +261,7 @@ void replaceAllChildren(JSContext* ctx, Node* node, Node& parent) {
     }
 }
 
-Node& preRemove(JSContext* ctx, Node& child, Node& parent) {
+Node& preRemove(Cx* ctx, Node& child, Node& parent) {
     if (child.parent() != &parent) {
         throw DOMError{"NotFoundError", "The node to be removed is not a child of this node."};
     }
@@ -269,8 +269,8 @@ Node& preRemove(JSContext* ctx, Node& child, Node& parent) {
     return child;
 }
 
-Ref<Node> convertNodesIntoNode(JSContext* ctx, std::vector<std::variant<Node*, String>>& nodes, Document& document) {
-    Vector<Ref<Node>> converted{JSAllocator<Ref<Node>>(JS_GetRuntime(ctx))};
+Ref<Node> convertNodesIntoNode(Cx* ctx, std::vector<std::variant<Node*, String>>& nodes, Document& document) {
+    Vector<Ref<Node>> converted{Allocator<Ref<Node>>(ctx)};
     converted.reserve(nodes.size());
     for (auto& item : nodes) {
         if (Node** node = std::get_if<Node*>(&item)) {
@@ -292,7 +292,7 @@ Ref<Node> convertNodesIntoNode(JSContext* ctx, std::vector<std::variant<Node*, S
 /// Copies `root`'s descendants into `rootCopy`, a copy of `root` without children, in `childDocument`: in tree order,
 /// without recursion (a tree is as deep as memory allows, the native stack is not). `to` is the copy of `from`, and
 /// since the copy mirrors the source, climbing one climbs the other.
-static void cloneDescendants(JSContext* ctx, Node& root, Node& rootCopy, Document& childDocument, CloneQueue& pending) {
+static void cloneDescendants(Cx* ctx, Node& root, Node& rootCopy, Document& childDocument, CloneQueue& pending) {
     Node* from = &root;
     Node* to = &rootCopy;
     for (;;) {
@@ -317,9 +317,9 @@ static void cloneDescendants(JSContext* ctx, Node& root, Node& rootCopy, Documen
     }
 }
 
-Ref<Node> cloneNodeInto(JSContext* ctx, Node& node, Document& document, bool subtree) {
+Ref<Node> cloneNodeInto(Cx* ctx, Node& node, Document& document, bool subtree) {
     Ref<Node> copy = node.cloneShallow(ctx, document);
-    CloneQueue pending{JSAllocator<CloneQueue::value_type>(JS_GetRuntime(ctx))};
+    CloneQueue pending{Allocator<CloneQueue::value_type>(ctx)};
     node.cloneSteps(ctx, *copy, subtree, pending);
     if (!subtree) {
         return copy;
@@ -338,7 +338,7 @@ Ref<Node> cloneNodeInto(JSContext* ctx, Node& node, Document& document, bool sub
 }
 
 void appendCodeUnits(Vector<char16_t>& out, const String& data) {
-    JSStringView v = data.view();
+    StringView v = data.view();
     if (v.latin1) {
         out.insert(out.end(), v.latin1, v.latin1 + v.length);
     } else if (v.utf16) {
@@ -346,8 +346,8 @@ void appendCodeUnits(Vector<char16_t>& out, const String& data) {
     }
 }
 
-String descendantTextContent(JSContext* ctx, Node& node) {
-    Vector<char16_t> out{JSAllocator<char16_t>(JS_GetRuntime(ctx))};
+String descendantTextContent(Cx* ctx, Node& node) {
+    Vector<char16_t> out{Allocator<char16_t>(ctx)};
     for (Node* n = node.nextInTreeOrder(&node); n; n = n->nextInTreeOrder(&node)) {
         if (n->type() == NodeType::Text) {
             appendCodeUnits(out, static_cast<CharacterData*>(n)->dataString(ctx));
@@ -356,7 +356,7 @@ String descendantTextContent(JSContext* ctx, Node& node) {
     return String::fromUTF16(ctx, out.data(), out.size());
 }
 
-void stringReplaceAll(JSContext* ctx, const String& string, Node& parent) {
+void stringReplaceAll(Cx* ctx, const String& string, Node& parent) {
     Ref<Node> node;
     if (!string.empty()) {
         node = Ref<Node>(parent.nodeDocument().createTextNode(ctx, string));

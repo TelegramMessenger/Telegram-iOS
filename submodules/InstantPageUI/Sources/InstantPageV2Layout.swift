@@ -149,8 +149,8 @@ public enum InstantPageV2LaidOutItem {
         case var .details(item):          item.frame = item.frame.offsetBy(dx: delta.x, dy: delta.y); return .details(item)
         case var .table(item):            item.frame = item.frame.offsetBy(dx: delta.x, dy: delta.y); return .table(item)
         case var .anchor(item):           item.frame = item.frame.offsetBy(dx: delta.x, dy: delta.y); return .anchor(item)
-        case var .mediaImage(item):        item.frame = item.frame.offsetBy(dx: delta.x, dy: delta.y); return .mediaImage(item)
-        case var .mediaVideo(item):        item.frame = item.frame.offsetBy(dx: delta.x, dy: delta.y); return .mediaVideo(item)
+        case var .mediaImage(item):        item.frame = item.frame.offsetBy(dx: delta.x, dy: delta.y); item.collageCentering = item.collageCentering?.offsetBy(dx: delta.x, dy: delta.y); return .mediaImage(item)
+        case var .mediaVideo(item):        item.frame = item.frame.offsetBy(dx: delta.x, dy: delta.y); item.collageCentering = item.collageCentering?.offsetBy(dx: delta.x, dy: delta.y); return .mediaVideo(item)
         case var .mediaMap(item):          item.frame = item.frame.offsetBy(dx: delta.x, dy: delta.y); return .mediaMap(item)
         case var .mediaCoverImage(item):   item.frame = item.frame.offsetBy(dx: delta.x, dy: delta.y); return .mediaCoverImage(item)
         case var .mediaAudio(item):        item.frame = item.frame.offsetBy(dx: delta.x, dy: delta.y); return .mediaAudio(item)
@@ -164,9 +164,72 @@ public enum InstantPageV2LaidOutItem {
         case var .unsupportedContent(item): item.frame = item.frame.offsetBy(dx: delta.x, dy: delta.y); return .unsupportedContent(item)
         }
     }
+
+    /// The item belongs to a block the page marks `noAnimatePaths` (a `pageBlockGroup` with `no_animate`): a streamed
+    /// reveal shows it whole, unanimated, once the cursor reaches it, and spends no reveal time on it
+    /// (`computeRevealCostMap`). Set by `layoutBlock`; nested layouts (details body, table cells) are covered by their
+    /// container item's flag.
+    public var revealsInstantly: Bool {
+        switch self {
+        case let .text(item):              return item.revealsInstantly
+        case let .codeBlock(item):         return item.revealsInstantly
+        case let .divider(item):           return item.revealsInstantly
+        case let .listMarker(item):        return item.revealsInstantly
+        case let .blockQuoteBar(item):     return item.revealsInstantly
+        case let .shape(item):             return item.revealsInstantly
+        case let .imageOrnament(item):     return item.revealsInstantly
+        case let .mediaPlaceholder(item):  return item.revealsInstantly
+        case let .details(item):           return item.revealsInstantly
+        case let .table(item):             return item.revealsInstantly
+        case let .anchor(item):            return item.revealsInstantly
+        case let .mediaImage(item):        return item.revealsInstantly
+        case let .mediaVideo(item):        return item.revealsInstantly
+        case let .mediaMap(item):          return item.revealsInstantly
+        case let .mediaCoverImage(item):   return item.revealsInstantly
+        case let .mediaAudio(item):        return item.revealsInstantly
+        case let .formula(item):           return item.revealsInstantly
+        case let .inlineButton(item):      return item.revealsInstantly
+        case let .buttonRow(item):         return item.revealsInstantly
+        case let .document(item):          return item.revealsInstantly
+        case let .thinking(item):          return item.revealsInstantly
+        case let .slideshow(item):         return item.revealsInstantly
+        case let .quoteFrame(item):        return item.revealsInstantly
+        case let .unsupportedContent(item): return item.revealsInstantly
+        }
+    }
+
+    func revealingInstantly() -> InstantPageV2LaidOutItem {
+        switch self {
+        case var .text(item):              item.revealsInstantly = true; return .text(item)
+        case var .codeBlock(item):         item.revealsInstantly = true; return .codeBlock(item)
+        case var .divider(item):           item.revealsInstantly = true; return .divider(item)
+        case var .listMarker(item):        item.revealsInstantly = true; return .listMarker(item)
+        case var .blockQuoteBar(item):     item.revealsInstantly = true; return .blockQuoteBar(item)
+        case var .shape(item):             item.revealsInstantly = true; return .shape(item)
+        case var .imageOrnament(item):     item.revealsInstantly = true; return .imageOrnament(item)
+        case var .mediaPlaceholder(item):  item.revealsInstantly = true; return .mediaPlaceholder(item)
+        case var .details(item):           item.revealsInstantly = true; return .details(item)
+        case var .table(item):             item.revealsInstantly = true; return .table(item)
+        case var .anchor(item):            item.revealsInstantly = true; return .anchor(item)
+        case var .mediaImage(item):        item.revealsInstantly = true; return .mediaImage(item)
+        case var .mediaVideo(item):        item.revealsInstantly = true; return .mediaVideo(item)
+        case var .mediaMap(item):          item.revealsInstantly = true; return .mediaMap(item)
+        case var .mediaCoverImage(item):   item.revealsInstantly = true; return .mediaCoverImage(item)
+        case var .mediaAudio(item):        item.revealsInstantly = true; return .mediaAudio(item)
+        case var .formula(item):           item.revealsInstantly = true; return .formula(item)
+        case var .inlineButton(item):      item.revealsInstantly = true; return .inlineButton(item)
+        case var .buttonRow(item):         item.revealsInstantly = true; return .buttonRow(item)
+        case var .document(item):          item.revealsInstantly = true; return .document(item)
+        case var .thinking(item):          item.revealsInstantly = true; return .thinking(item)
+        case var .slideshow(item):         item.revealsInstantly = true; return .slideshow(item)
+        case var .quoteFrame(item):        item.revealsInstantly = true; return .quoteFrame(item)
+        case var .unsupportedContent(item): item.revealsInstantly = true; return .unsupportedContent(item)
+        }
+    }
 }
 
 public struct InstantPageV2TextItem {
+    public var revealsInstantly: Bool = false
     public var frame: CGRect
     public let textItem: InstantPageTextItem   // V1 type reused as payload
     /// Height DRAWN below `frame` that the layout does not reserve — normally zero.
@@ -181,6 +244,7 @@ public struct InstantPageV2TextItem {
 }
 
 public struct InstantPageV2CodeBlockItem {
+    public var revealsInstantly: Bool = false
     public var frame: CGRect
     /// Plain, flat band fill. Sourced from `InstantPageTheme.codeBlockBackgroundColor`, which the
     /// message hosts set to the same value they give `tableHeaderColor` — a code block reads as a
@@ -202,6 +266,7 @@ public struct InstantPageV2CodeBlockItem {
 }
 
 public struct InstantPageV2ThinkingItem {
+    public var revealsInstantly: Bool = false
     public var frame: CGRect
     /// The dimmed thinking text, laid out in block-local coordinates. Drawn fully (never
     /// char-reveal-masked); the shimmer + whole-block fade are the only animations.
@@ -209,6 +274,7 @@ public struct InstantPageV2ThinkingItem {
 }
 
 public struct InstantPageV2DividerItem {
+    public var revealsInstantly: Bool = false
     public var frame: CGRect
     public let color: UIColor
 }
@@ -239,6 +305,7 @@ public enum InstantPageV2ListMarkerKind {
 }
 
 public struct InstantPageV2ListMarkerItem {
+    public var revealsInstantly: Bool = false
     public var frame: CGRect
     public let kind: InstantPageV2ListMarkerKind
     public let color: UIColor
@@ -247,12 +314,14 @@ public struct InstantPageV2ListMarkerItem {
 }
 
 public struct InstantPageV2BarItem {
+    public var revealsInstantly: Bool = false
     public var frame: CGRect
     public let color: UIColor
     public let cornerRadius: CGFloat
 }
 
 public struct InstantPageV2QuoteFrameItem {
+    public var revealsInstantly: Bool = false
     public var frame: CGRect
     public let accentColor: UIColor
     public let barWidth: CGFloat
@@ -274,12 +343,14 @@ public enum InstantPageV2ShapeKind {
 }
 
 public struct InstantPageV2ShapeItem {
+    public var revealsInstantly: Bool = false
     public var frame: CGRect
     public let kind: InstantPageV2ShapeKind
     public let color: UIColor
 }
 
 public struct InstantPageV2ImageOrnamentItem {
+    public var revealsInstantly: Bool = false
     public var frame: CGRect
     public let imageName: String   // e.g. "Chat/Message/ReplyQuoteIcon"
     public let color: UIColor      // tint
@@ -287,6 +358,7 @@ public struct InstantPageV2ImageOrnamentItem {
 }
 
 public struct InstantPageV2FormulaItem {
+    public var revealsInstantly: Bool = false
     public var frame: CGRect                          // outer frame in parent coords
     public let attachment: InstantPageMathAttachment  // rendered image + dimensions (theme-baked)
     public let isScrollable: Bool                     // true only for block formulas wider than bounds
@@ -308,6 +380,7 @@ public struct InstantPageV2FormulaItem {
 /// An inline `RichText.textButton`. Emitted as a top-level item next to the text item it visually
 /// sits inside, exactly as inline formulas are.
 public struct InstantPageV2InlineButtonItem {
+    public var revealsInstantly: Bool = false
     public var frame: CGRect                                  // parent coords
     public let attachment: InstantPageInlineButtonAttachment   // model + laid-out label + metrics
 }
@@ -315,6 +388,7 @@ public struct InstantPageV2InlineButtonItem {
 /// A block-level `pageBlockButtonRow`. One item per block (which may wrap onto several visual rows);
 /// each entry's frame is local to the item.
 public struct InstantPageV2ButtonRowItem {
+    public var revealsInstantly: Bool = false
     public var frame: CGRect
     public let buttons: [(attachment: InstantPageInlineButtonAttachment, frame: CGRect)]
 }
@@ -322,6 +396,7 @@ public struct InstantPageV2ButtonRowItem {
 /// A generic file row (`InstantPageBlock.document`). Same shape as `InstantPageV2MediaAudioItem`,
 /// deliberately: it is the same kind of thing minus playback.
 public struct InstantPageV2DocumentItem {
+    public var revealsInstantly: Bool = false
     public var frame: CGRect
     public let media: InstantPageMedia
     public let webPage: TelegramMediaWebpage
@@ -347,6 +422,7 @@ public enum InstantPageV2MediaPlaceholderKind {
 }
 
 public struct InstantPageV2MediaImageItem {
+    public var revealsInstantly: Bool = false
     public var frame: CGRect
     public let cornerRadius: CGFloat
     /// The corners `cornerRadius` rounds: a collage cell without a container around it rounds only those on the
@@ -359,8 +435,10 @@ public struct InstantPageV2MediaImageItem {
     /// Aspect-FIT + blurred backdrop (single media, whose frame is height-capped) vs the default
     /// aspect-FILL crop (collage cells). See `InstantPageImageNode.fit`. Default false = crop.
     public let fit: Bool
+    /// Set on the cells of a collage a host's media height limit shrank; see `InstantPageV2CollageCentering`.
+    public var collageCentering: InstantPageV2CollageCentering?
 
-    public init(frame: CGRect, cornerRadius: CGFloat, roundedCorners: CACornerMask = [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMaxYCorner], media: InstantPageMedia, webPage: TelegramMediaWebpage, attributes: [InstantPageImageAttribute], spoiler: Bool = false, fit: Bool = false) {
+    public init(frame: CGRect, cornerRadius: CGFloat, roundedCorners: CACornerMask = [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMaxYCorner], media: InstantPageMedia, webPage: TelegramMediaWebpage, attributes: [InstantPageImageAttribute], spoiler: Bool = false, fit: Bool = false, collageCentering: InstantPageV2CollageCentering? = nil) {
         self.frame = frame
         self.cornerRadius = cornerRadius
         self.roundedCorners = roundedCorners
@@ -369,10 +447,35 @@ public struct InstantPageV2MediaImageItem {
         self.attributes = attributes
         self.spoiler = spoiler
         self.fit = fit
+        self.collageCentering = collageCentering
+    }
+}
+
+/// A collage that a host's media height limit made narrower than the column it is laid out in
+/// (`instantPageV2CollageMosaic`). Its cells are laid out from the column's leading edge and centred
+/// by `layoutBlockSequence` once the page's width is known (`instantPageV2CenterShrunkCollages`), the
+/// way block formulas are (`InstantPageV2FormulaItem.centeringBounds`): under `fitToWidth` the page
+/// shrinks below the width the collage was laid out against, and centring before that left it off to
+/// the right. Every cell of one collage carries the same value, so they all move by one distance.
+/// Both rects are in the item's coordinate space and are translated with it by `offsetBy`.
+public struct InstantPageV2CollageCentering: Equatable {
+    /// The column the collage was laid out in (only its horizontal extent is read).
+    public var band: CGRect
+    /// The frame the collage's cells fill together, without the right-edge bleed.
+    public var mosaic: CGRect
+
+    public init(band: CGRect, mosaic: CGRect) {
+        self.band = band
+        self.mosaic = mosaic
+    }
+
+    public func offsetBy(dx: CGFloat, dy: CGFloat) -> InstantPageV2CollageCentering {
+        return InstantPageV2CollageCentering(band: self.band.offsetBy(dx: dx, dy: dy), mosaic: self.mosaic.offsetBy(dx: dx, dy: dy))
     }
 }
 
 public struct InstantPageV2MediaAudioItem {
+    public var revealsInstantly: Bool = false
     public var frame: CGRect
     public let media: InstantPageMedia
     public let webPage: TelegramMediaWebpage
@@ -385,6 +488,7 @@ public struct InstantPageV2MediaAudioItem {
 }
 
 public struct InstantPageV2MediaVideoItem {
+    public var revealsInstantly: Bool = false
     public var frame: CGRect
     public let cornerRadius: CGFloat
     /// The corners `cornerRadius` rounds: a collage cell without a container around it rounds only those on the
@@ -397,8 +501,10 @@ public struct InstantPageV2MediaVideoItem {
     /// Aspect-FIT + blurred backdrop (single media, whose frame is height-capped) vs the default
     /// aspect-FILL crop (collage cells). See `InstantPageImageNode.fit`. Default false = crop.
     public let fit: Bool
+    /// Set on the cells of a collage a host's media height limit shrank; see `InstantPageV2CollageCentering`.
+    public var collageCentering: InstantPageV2CollageCentering?
 
-    public init(frame: CGRect, cornerRadius: CGFloat, roundedCorners: CACornerMask = [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMaxYCorner], media: InstantPageMedia, webPage: TelegramMediaWebpage, attributes: [InstantPageImageAttribute], spoiler: Bool = false, fit: Bool = false) {
+    public init(frame: CGRect, cornerRadius: CGFloat, roundedCorners: CACornerMask = [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMaxYCorner], media: InstantPageMedia, webPage: TelegramMediaWebpage, attributes: [InstantPageImageAttribute], spoiler: Bool = false, fit: Bool = false, collageCentering: InstantPageV2CollageCentering? = nil) {
         self.frame = frame
         self.cornerRadius = cornerRadius
         self.roundedCorners = roundedCorners
@@ -407,10 +513,12 @@ public struct InstantPageV2MediaVideoItem {
         self.attributes = attributes
         self.spoiler = spoiler
         self.fit = fit
+        self.collageCentering = collageCentering
     }
 }
 
 public struct InstantPageV2MediaMapItem {
+    public var revealsInstantly: Bool = false
     public var frame: CGRect
     public let cornerRadius: CGFloat
     public let media: InstantPageMedia
@@ -427,6 +535,7 @@ public struct InstantPageV2MediaMapItem {
 }
 
 public struct InstantPageV2MediaCoverImageItem {
+    public var revealsInstantly: Bool = false
     public var frame: CGRect
     public let cornerRadius: CGFloat
     public let media: InstantPageMedia                   // media.media == .webpage(synthesized fake webpage with cover image)
@@ -443,12 +552,14 @@ public struct InstantPageV2MediaCoverImageItem {
 }
 
 public struct InstantPageV2MediaPlaceholderItem {
+    public var revealsInstantly: Bool = false
     public var frame: CGRect
     public let kind: InstantPageV2MediaPlaceholderKind
     public let cornerRadius: CGFloat
 }
 
 public struct InstantPageV2SlideshowItem {
+    public var revealsInstantly: Bool = false
     public var frame: CGRect
     public let medias: [InstantPageMedia]
     public let webPage: TelegramMediaWebpage
@@ -464,6 +575,7 @@ public struct InstantPageV2SlideshowItem {
 }
 
 public struct InstantPageV2DetailsItem {
+    public var revealsInstantly: Bool = false
     public var frame: CGRect
     public let index: Int
     public let sideInset: CGFloat
@@ -490,6 +602,7 @@ public struct InstantPageV2TableCell {
 }
 
 public struct InstantPageV2TableItem {
+    public var revealsInstantly: Bool = false
     public var frame: CGRect
     public let titleSubLayout: InstantPageV2Layout?
     public let titleFrame: CGRect?
@@ -504,6 +617,7 @@ public struct InstantPageV2TableItem {
 }
 
 public struct InstantPageV2AnchorItem {
+    public var revealsInstantly: Bool = false
     public var frame: CGRect                 // zero-height
     public let name: String
 }
@@ -540,7 +654,12 @@ public func layoutInstantPageV2(
     contentScale: CGFloat = 1.0,
     /// What surrounds the page. A chat message without a bubble has no rounded container to clip full-width media,
     /// code bands and quotes, so it passes `.bubbleless(…)`. Default `.bubble`: every other V2 surface is unchanged.
-    containerStyle: InstantPageV2ContainerStyle = .bubble
+    containerStyle: InstantPageV2ContainerStyle = .bubble,
+    /// The tallest a media block (a photo, a video, a carousel) may be drawn, beside its own cap at its width. A chat
+    /// bubble on an iPad passes the height a photo message may take (`instantPageV2ChatMaxMediaHeight`): a channel post
+    /// spans the chat, and there a carousel as tall as that width pushed its caption off screen (issue #270). Default
+    /// nil, which a phone passes too: every other V2 surface is unchanged.
+    maxMediaHeight: CGFloat? = nil
 ) -> InstantPageV2Layout {
     guard case let .Loaded(loadedContent) = webpage.content else {
         return InstantPageV2Layout(contentSize: .zero, items: [], detailsIndices: [])
@@ -594,7 +713,9 @@ public func layoutInstantPageV2(
         detailsIndexCounter: 0,
         expandedDetails: expandedDetails,
         expandedQuotePaths: expandedQuotePaths,
-        containerStyle: containerStyle
+        containerStyle: containerStyle,
+        noAnimatePaths: instantPage.noAnimatePaths,
+        maxMediaHeight: maxMediaHeight
     )
 
     var result = layoutBlockSequence(
@@ -687,6 +808,21 @@ public func lastTextLineFrameIfLastItemIsText(in layout: InstantPageV2Layout) ->
     _ = CTLineGetTypographicBounds(last.line, &ascent, &descent, &leading)
     let isInflatedByAttachment = lineFrame.height > ascent + descent + 1.0
     return (lineFrame, isInflatedByAttachment ? 0.0 : 5.0)
+}
+
+/// Whether the page ends on an audio row with nothing below it. The page adds no spacing after one
+/// (`.audio` is flush below) and the row draws its 40pt cover only 2pt short of its 44pt frame, so a
+/// host that stacks reactions directly under the page has to leave the gap itself, as a music message
+/// does (`ChatMessageInteractiveFileNode`'s `preferAdditionalInset`). A row that ends a list item is
+/// not flush: the list's own closing padding is already below it. A file row needs none either: its
+/// icon keeps 6pt clear of its own frame's bottom.
+public func instantPageV2EndsWithAudioRow(_ layout: InstantPageV2Layout) -> Bool {
+    guard let bottomItem = layout.items.max(by: { $0.frame.maxY < $1.frame.maxY }), case .mediaAudio = bottomItem else {
+        return false
+    }
+    // A flush row ends exactly at the content height; the smallest padding a list leaves below one is
+    // 1pt (extra-small text, less the bubble's 2pt edge trim), so half a point tells the two apart.
+    return bottomItem.frame.maxY > layout.contentSize.height - 0.5
 }
 
 /// Returns the frame of the bottom-most laid-out item when that item is full-width visual media
@@ -792,6 +928,10 @@ private struct LayoutContext {
     let expandedQuotePaths: Set<[Int]>
     /// See `layoutInstantPageV2(containerStyle:)`.
     let containerStyle: InstantPageV2ContainerStyle
+    /// `InstantPage.noAnimatePaths`: every item of a block at one of these paths reveals instantly.
+    let noAnimatePaths: Set<[Int]>
+    /// See `layoutInstantPageV2(maxMediaHeight:)`.
+    let maxMediaHeight: CGFloat?
 
     /// The path of the block being laid out when the rich-quote spec lists it as a quote source
     /// (`InstantPageBlock.isRichQuoteSource`), else nil: its text then carries no quote stamps.
@@ -910,17 +1050,22 @@ private func layoutBlockSequence(
         // dropping the band outright would drop the code text from the shrink too — and a message
         // whose widest content is its code would get a bubble narrower than the width that text was
         // laid out against, clipping it. See `instantPageV2FitWidthMaxX`.
-        var maxX: CGFloat = 0.0
-        for item in items {
-            maxX = max(maxX, ceil(instantPageV2FitWidthMaxX(item)) + horizontalInset)
-        }
-        contentSize.width = min(maxX, boundingWidth)
+        contentSize.width = instantPageV2FitContentWidth(items, boundingWidth: boundingWidth, horizontalInset: horizontalInset)
         // Then re-widen the bands to the width that SURVIVED the shrink — the same reason
         // `centerBlockFormulas` below runs after `contentSize` rather than before it.
         instantPageV2StretchCodeBands(in: &items, contentWidth: contentSize.width)
     }
 
     centerBlockFormulas(in: &items, contentWidth: contentSize.width, horizontalInset: horizontalInset)
+    // A details body is drawn in its block's full width (`layoutDetails` sizes the item to `boundingWidth`), whatever
+    // width its content shrank to, so its collages centre in that; a table cell's sub-layout is placed by its content
+    // width, so its collages centre in that.
+    let centeredCollage = instantPageV2CenterShrunkCollages(in: &items, contentWidth: kind == .detail ? boundingWidth : contentSize.width, isPage: kind == .topLevel)
+    if kind == .detail && centeredCollage {
+        // The body's view is as wide as its content: one that stopped short of a collage centred past it would leave that
+        // part of the collage outside the view, where taps never reach the cells.
+        contentSize.width = boundingWidth
+    }
 
     return InstantPageV2Layout(contentSize: contentSize, items: items, detailsIndices: detailsIndices, media: context.media, webpage: context.webpage)
 }
@@ -946,6 +1091,80 @@ private func centerBlockFormulas(in items: inout [InstantPageV2LaidOutItem], con
         item.frame.origin.x = x
         items[i] = .formula(item)
     }
+}
+
+/// The width `layoutBlockSequence`'s `fitToWidth` shrink keeps: every item's reach plus a right
+/// margin equal to the leading inset (see the shrink), at most `boundingWidth`. The cells of a shrunk
+/// collage (`InstantPageV2CollageCentering`) reach as far as their mosaic and add no margin: they are
+/// flush media, as a full-width photo is, so a page whose widest item is such a collage is exactly as
+/// wide as it, the way a chat album's bubble is, and the collage keeps the bubble's rounded clip.
+func instantPageV2FitContentWidth(_ items: [InstantPageV2LaidOutItem], boundingWidth: CGFloat, horizontalInset: CGFloat) -> CGFloat {
+    var maxX: CGFloat = 0.0
+    for item in items {
+        if let centering = instantPageV2CollageCentering(of: item) {
+            maxX = max(maxX, ceil(centering.mosaic.maxX))
+        } else {
+            maxX = max(maxX, ceil(instantPageV2FitWidthMaxX(item)) + horizontalInset)
+        }
+    }
+    return min(maxX, boundingWidth)
+}
+
+private func instantPageV2CollageCentering(of item: InstantPageV2LaidOutItem) -> InstantPageV2CollageCentering? {
+    switch item {
+    case let .mediaImage(image):
+        return image.collageCentering
+    case let .mediaVideo(video):
+        return video.collageCentering
+    default:
+        return nil
+    }
+}
+
+/// Centres every shrunk collage (`InstantPageV2CollageCentering`) in its column, cut down to the width
+/// the sequence is drawn in (`contentWidth`; for the page, the width that survived the `fitToWidth`
+/// shrink). This runs after `contentSize` for the reason `centerBlockFormulas` does: centred in the
+/// width it was laid out against, a collage in a page that then shrank sat off to the right (issue
+/// #270). All cells of a collage move by the distance their
+/// common mosaic does. The right-edge cells' bleed is there only for the bubble's rounded clip, so a
+/// collage keeps it only where its right edge comes to rest on the page's own trailing edge
+/// (`isPage`: the top-level sequence, whose content width is the bubble's; a page as wide as the
+/// collage) and gives it back everywhere else: centred in a wider page, or inside a details body or a
+/// table cell, whose edge is not the bubble's. The marker is cleared once applied, so a sequence that
+/// encloses this one leaves the cells where this one put them.
+@discardableResult
+func instantPageV2CenterShrunkCollages(in items: inout [InstantPageV2LaidOutItem], contentWidth: CGFloat, isPage: Bool) -> Bool {
+    var centeredAny = false
+    for i in items.indices {
+        guard let centering = instantPageV2CollageCentering(of: items[i]) else {
+            continue
+        }
+        let band = centering.band
+        let mosaic = centering.mosaic
+        let trailingEdge = min(band.maxX, contentWidth)
+        let x = band.minX + max(0.0, floor((trailingEdge - band.minX - mosaic.width) / 2.0))
+        let dx = x - mosaic.minX
+        var frame = items[i].frame.offsetBy(dx: dx, dy: 0.0)
+        let reachesPageEdge = isPage && mosaic.maxX + dx >= contentWidth - 1.0
+        if !reachesPageEdge {
+            frame.size.width = min(frame.width, mosaic.maxX + dx - frame.minX)
+        }
+        switch items[i] {
+        case var .mediaImage(image):
+            image.frame = frame
+            image.collageCentering = nil
+            items[i] = .mediaImage(image)
+            centeredAny = true
+        case var .mediaVideo(video):
+            video.frame = frame
+            video.collageCentering = nil
+            items[i] = .mediaVideo(video)
+            centeredAny = true
+        default:
+            break
+        }
+    }
+    return centeredAny
 }
 
 // MARK: - Markdown block context stamping helpers
@@ -987,6 +1206,11 @@ private func bumpQuoteDepth(_ items: [InstantPageV2LaidOutItem]) {
     }
 }
 
+/// Every block is laid out through here, at its structural path (`pathPrefix`), so this is where the items of a block
+/// the page marks in `noAnimatePaths` are flagged. The flag travels with each item through offsets, a container's
+/// concatenation and a collapsed quote's cut. Not inside a table cell or title (`kind == .cell`): those sequences
+/// start again at `[0]` rather than at an absolute path (see the checkbox note in `layoutList`), and a table in a
+/// marked block is covered by the table item's own flag.
 private func layoutBlock(
     _ block: InstantPageBlock,
     boundingWidth: CGFloat,
@@ -996,6 +1220,24 @@ private func layoutBlock(
     previousItems: [InstantPageV2LaidOutItem],
     isLast: Bool,
     pathPrefix: [Int] = [],
+    context: inout LayoutContext
+) -> [InstantPageV2LaidOutItem] {
+    let items = layoutBlockItems(block, boundingWidth: boundingWidth, horizontalInset: horizontalInset, kind: kind, isCover: isCover, previousItems: previousItems, isLast: isLast, pathPrefix: pathPrefix, context: &context)
+    if kind != .cell && context.noAnimatePaths.contains(pathPrefix) {
+        return items.map { $0.revealingInstantly() }
+    }
+    return items
+}
+
+private func layoutBlockItems(
+    _ block: InstantPageBlock,
+    boundingWidth: CGFloat,
+    horizontalInset: CGFloat,
+    kind: BlockSequenceKind,
+    isCover: Bool,
+    previousItems: [InstantPageV2LaidOutItem],
+    isLast: Bool,
+    pathPrefix: [Int],
     context: inout LayoutContext
 ) -> [InstantPageV2LaidOutItem] {
     let _ = isLast  // reserved for Tasks 7–9
@@ -2440,7 +2682,90 @@ private func layoutCaptionAndCredit(
 // trailing edge so the rounded `containerNode` clip (see ChatMessageRichDataBubbleContentNode) rounds
 // the trailing corners with no 1px background sliver. Harmless: the
 // `contentSize.width = min(maxX, boundingWidth)` clamp keeps it from widening the bubble.
-private let instantPageV2MediaEdgeBleed: CGFloat = 4.0
+let instantPageV2MediaEdgeBleed: CGFloat = 4.0
+
+/// The media height limit a chat message's page is laid out with (`layoutInstantPageV2(maxMediaHeight:)`). On an iPad it
+/// is the height a photo message may take (`photoMaxHeight`, `ChatMessageItemLayoutConstants.image.maxDimensions`): a
+/// channel post's bubble spans the chat there, and media capped at its width alone pushed the caption off screen (issue
+/// #270). A phone passes none, so every phone layout (portrait and landscape, with or without a share button, News rows)
+/// stays capped at the page's width alone, as before.
+public func instantPageV2ChatMaxMediaHeight(isPad: Bool, photoMaxHeight: CGFloat) -> CGFloat? {
+    return isPad ? photoMaxHeight : nil
+}
+
+/// The tallest a media block is drawn: never taller than its display width, up to 1000pt (the RichText editor's
+/// `MediaBlockBox` sizes), and never taller than the host allows (`layoutInstantPageV2(maxMediaHeight:)`).
+func instantPageV2MediaHeightCap(availableWidth: CGFloat, maxMediaHeight: CGFloat?) -> CGFloat {
+    var heightCap = min(1000.0, availableWidth)
+    if let maxMediaHeight {
+        heightCap = min(heightCap, maxMediaHeight)
+    }
+    return heightCap
+}
+
+/// A carousel's height: its tallest page fitted into the bounding width and the media height cap. Every page renders
+/// aspect-fit + blurred backdrop within this box (the slideshow's `makeMediaWrapper` passes `fit: true`), so a shorter
+/// page shows whole.
+func instantPageV2SlideshowHeight(mediaSizes: [CGSize], boundingWidth: CGFloat, maxMediaHeight: CGFloat?) -> CGFloat {
+    let heightCap = instantPageV2MediaHeightCap(availableWidth: boundingWidth, maxMediaHeight: maxMediaHeight)
+    var height: CGFloat = 0.0
+    for size in mediaSizes {
+        height = max(height, size.fitted(CGSize(width: boundingWidth, height: heightCap)).height)
+    }
+    return height
+}
+
+/// The scale a collage's mosaic is drawn at under a host's media height limit. It shrinks just enough to keep within
+/// the limit, but never below an album as wide as a photo may be (`maxMediaHeight` wide, as the chat's own albums are
+/// bounded), and never grows. A mosaic no wider than the limit (an iPad's narrow split-view window) is never scaled,
+/// however tall: for five items or more the mosaic engine sizes rows from the width alone.
+func instantPageV2CollageScale(mosaicSize: CGSize, maxMediaHeight: CGFloat) -> CGFloat {
+    guard mosaicSize.width > 0.0, mosaicSize.height > 0.0 else {
+        return 1.0
+    }
+    return min(1.0, max(maxMediaHeight / mosaicSize.height, maxMediaHeight / mosaicSize.width))
+}
+
+/// A collage's cells in a page `boundingWidth` wide: the album mosaic over the page's width (V1's), or, when a host's
+/// media height limit makes it smaller (`instantPageV2CollageScale`), the mosaic laid out again at that width, so its
+/// cells keep their crop and its gaps their 1pt, as the RichText editor's `MosaicCellFrames` fits one. A shrunk mosaic
+/// (`shrunk`) is centred later, once the page's width is known (`InstantPageV2CollageCentering`).
+func instantPageV2CollageMosaic(itemSizes: [CGSize], boundingWidth: CGFloat, maxMediaHeight: CGFloat?) -> (cells: [(CGRect, MosaicItemPosition)], size: CGSize, shrunk: Bool) {
+    let (mosaic, mosaicSize) = chatMessageBubbleMosaicLayout(maxSize: CGSize(width: boundingWidth, height: boundingWidth), itemSizes: itemSizes)
+    guard let maxMediaHeight else {
+        return (mosaic, mosaicSize, false)
+    }
+    let scale = instantPageV2CollageScale(mosaicSize: mosaicSize, maxMediaHeight: maxMediaHeight)
+    if scale >= 1.0 {
+        return (mosaic, mosaicSize, false)
+    }
+    let width = floor(mosaicSize.width * scale)
+    let (scaledMosaic, scaledSize) = chatMessageBubbleMosaicLayout(maxSize: CGSize(width: width, height: width), itemSizes: itemSizes)
+    return (scaledMosaic, scaledSize, true)
+}
+
+/// The frames of a collage's cells in its column (`boundingWidth` wide, block-local) and, for a shrunk mosaic, the
+/// marker that centres them once the page's width is known (`InstantPageV2CollageCentering`). Right-edge cells bleed
+/// 4pt so the bubble's rounded clip leaves no trailing sliver (`bleeds`, the container style's); a shrunk collage that
+/// ends up centred away from that edge gives the bleed back then (`instantPageV2CenterShrunkCollages`).
+func instantPageV2CollageCellFrames(cells: [(CGRect, MosaicItemPosition)], size: CGSize, shrunk: Bool, boundingWidth: CGFloat, bleeds: Bool) -> (frames: [CGRect], centering: InstantPageV2CollageCentering?) {
+    var frames: [CGRect] = []
+    for (cellFrame, position) in cells {
+        var frame = cellFrame
+        if position.contains(.right) && bleeds {
+            frame.size.width += instantPageV2MediaEdgeBleed
+        }
+        frames.append(frame)
+    }
+    guard shrunk else {
+        return (frames, nil)
+    }
+    let centering = InstantPageV2CollageCentering(
+        band: CGRect(x: 0.0, y: 0.0, width: boundingWidth, height: size.height),
+        mosaic: CGRect(origin: CGPoint(), size: size)
+    )
+    return (frames, centering)
+}
 
 // Computes the laid-out frame for a block-media item.
 //
@@ -2460,14 +2785,15 @@ private let instantPageV2MediaEdgeBleed: CGFloat = 4.0
 //
 // Returns the frame, the un-bled scaled content size (the caption is offset by
 // `scaledSize.height`), and the effective corner radius to stamp on the item.
-private func instantPageV2MediaFrame(
+func instantPageV2MediaFrame(
     naturalSize: CGSize,
     flush: Bool,
     cornerRadius: CGFloat,
     boundingWidth: CGFloat,
     horizontalInset: CGFloat,
     capHeight: Bool = false,
-    bleeds: Bool = true
+    bleeds: Bool = true,
+    maxMediaHeight: CGFloat? = nil
 ) -> (frame: CGRect, scaledSize: CGSize, cornerRadius: CGFloat) {
     let availableWidth = flush ? boundingWidth : (boundingWidth - horizontalInset * 2.0)
     var scaledSize: CGSize
@@ -2478,14 +2804,15 @@ private func instantPageV2MediaFrame(
         scaledSize = CGSize(width: availableWidth, height: naturalSize.height)
     }
 
-    // Cap the displayed height at `min(1000, availableWidth)` — "media is never taller than its display
-    // width, up to 1000pt" — matching the RichText editor (`MediaBlockBox.imageDisplaySize`). A capped
-    // (portrait) box no longer matches the image aspect; the media view renders it aspect-fit + blurred
-    // backdrop (the single `.image`/`.video` items pass `fit: true`). The returned `scaledSize.height`
-    // is the capped value, so the caption offsets below the capped box. `capHeight` is opt-in so cover
-    // images / embed placeholders keep their prior (uncapped) sizing.
+    // Cap the displayed height at `instantPageV2MediaHeightCap` — "media is never taller than its display
+    // width, up to 1000pt", matching the RichText editor (`MediaBlockBox.imageDisplaySize`), nor than the
+    // host's `maxMediaHeight`. A capped (portrait) box keeps its width and no longer matches the image
+    // aspect; the media view renders it aspect-fit + blurred backdrop (the single `.image`/`.video` items
+    // pass `fit: true`). The returned `scaledSize.height` is the capped value, so the caption offsets below
+    // the capped box. `capHeight` is opt-in so cover images / embed placeholders keep their prior
+    // (uncapped) sizing.
     if capHeight {
-        let heightCap = min(1000.0, availableWidth)
+        let heightCap = instantPageV2MediaHeightCap(availableWidth: availableWidth, maxMediaHeight: maxMediaHeight)
         if scaledSize.height > heightCap {
             scaledSize.height = heightCap
         }
@@ -2527,7 +2854,8 @@ private func layoutTypedMediaWithCaption(
         boundingWidth: boundingWidth,
         horizontalInset: horizontalInset,
         capHeight: capHeight,
-        bleeds: context.containerStyle.mediaBleeds
+        bleeds: context.containerStyle.mediaBleeds,
+        maxMediaHeight: context.maxMediaHeight
     )
     var result: [InstantPageV2LaidOutItem] = [produceItem(mediaFrame, instantPageV2MediaCornerRadius(effectiveCornerRadius, style: context.containerStyle))]
 
@@ -2592,23 +2920,21 @@ private func layoutCollage(
         }
     }
 
-    // 2. Mosaic geometry — the same engine V1 uses.
-    let (mosaic, mosaicSize) = chatMessageBubbleMosaicLayout(maxSize: CGSize(width: boundingWidth, height: boundingWidth), itemSizes: itemSizes)
+    // 2. Mosaic geometry — the same engine V1 uses, made smaller under a host's media height limit and then centred by
+    // `layoutBlockSequence` once the page's width is known.
+    let (mosaic, mosaicSize, mosaicShrunk) = instantPageV2CollageMosaic(itemSizes: itemSizes, boundingWidth: boundingWidth, maxMediaHeight: context.maxMediaHeight)
+    let (cellFrames, collageCentering) = instantPageV2CollageCellFrames(cells: mosaic, size: mosaicSize, shrunk: mosaicShrunk, boundingWidth: boundingWidth, bleeds: context.containerStyle.mediaBleeds)
 
     // 3. One typed media item per resolvable cell, at its mosaic frame.
     var result: [InstantPageV2LaidOutItem] = []
     let webpage = context.webpage
     for (i, block) in innerBlocks.enumerated() {
         guard i < mosaic.count else { break }
-        let (cellFrame, position) = mosaic[i]
+        let position = mosaic[i].1
         // With no rounded container around the page, the collage is rounded like an album in the chat: its outline as
         // much as any other media block, the corners between its cells square, nothing bleeding past the right edge.
         let cellRoundedCorners = instantPageV2CollageCellRoundedCorners(top: position.contains(.top), bottom: position.contains(.bottom), left: position.contains(.left), right: position.contains(.right))
-        // Right-edge cells bleed 4pt so the bubble's rounded clip leaves no trailing sliver.
-        var frame = cellFrame
-        if position.contains(.right) && context.containerStyle.mediaBleeds {
-            frame.size.width += instantPageV2MediaEdgeBleed
-        }
+        let frame = cellFrames[i]
         switch block {
         case let .image(id, blockCaption, url, webpageId, spoiler):
             guard case let .image(image) = context.media[id] else { continue }
@@ -2616,13 +2942,13 @@ private func layoutCollage(
             context.mediaIndexCounter += 1
             let mediaUrl: InstantPageUrlItem? = url.flatMap { InstantPageUrlItem(url: $0, webpageId: webpageId) }
             let media = InstantPageMedia(index: mediaIndex, media: .image(image), url: mediaUrl, caption: blockCaption.text, credit: blockCaption.credit)
-            result.append(.mediaImage(InstantPageV2MediaImageItem(frame: frame, cornerRadius: context.containerStyle.minimumMediaCornerRadius, roundedCorners: cellRoundedCorners, media: media, webPage: webpage, attributes: [], spoiler: spoiler)))
+            result.append(.mediaImage(InstantPageV2MediaImageItem(frame: frame, cornerRadius: context.containerStyle.minimumMediaCornerRadius, roundedCorners: cellRoundedCorners, media: media, webPage: webpage, attributes: [], spoiler: spoiler, collageCentering: collageCentering)))
         case let .video(id, blockCaption, _, _, spoiler):
             guard case let .file(file) = context.media[id] else { continue }
             let mediaIndex = context.mediaIndexCounter
             context.mediaIndexCounter += 1
             let media = InstantPageMedia(index: mediaIndex, media: .file(file), url: nil, caption: blockCaption.text, credit: blockCaption.credit)
-            result.append(.mediaVideo(InstantPageV2MediaVideoItem(frame: frame, cornerRadius: context.containerStyle.minimumMediaCornerRadius, roundedCorners: cellRoundedCorners, media: media, webPage: webpage, attributes: [], spoiler: spoiler)))
+            result.append(.mediaVideo(InstantPageV2MediaVideoItem(frame: frame, cornerRadius: context.containerStyle.minimumMediaCornerRadius, roundedCorners: cellRoundedCorners, media: media, webPage: webpage, attributes: [], spoiler: spoiler, collageCentering: collageCentering)))
         default:
             continue
         }
@@ -2658,19 +2984,16 @@ private func layoutSlideshow(
     context: inout LayoutContext
 ) -> [InstantPageV2LaidOutItem] {
     var medias: [InstantPageMedia] = []
-    var height: CGFloat = 0.0
-    // Cap the block height at `min(1000, boundingWidth)` — matching the RichText editor's
-    // `MediaBlockBox.slideshowSize` (was 1200). Each page renders aspect-fit + blurred backdrop within
-    // this box (the slideshow's `makeMediaWrapper` passes `fit: true`), so a shorter page shows whole.
-    let heightCap = min(1000.0, boundingWidth)
+    // The block height is capped by `instantPageV2MediaHeightCap`: at `min(1000, boundingWidth)`, matching the
+    // RichText editor's `MediaBlockBox.slideshowSize` (was 1200), and at the host's `maxMediaHeight`.
+    var mediaSizes: [CGSize] = []
     for block in innerBlocks {
         switch block {
         case let .image(id, blockCaption, url, webpageId, _):
             if case let .image(image) = context.media[id], let imageSize = largestImageRepresentation(image.representations)?.dimensions {
                 let mediaIndex = context.mediaIndexCounter
                 context.mediaIndexCounter += 1
-                let filledSize = imageSize.cgSize.fitted(CGSize(width: boundingWidth, height: heightCap))
-                height = max(height, filledSize.height)
+                mediaSizes.append(imageSize.cgSize)
                 let mediaUrl: InstantPageUrlItem? = url.flatMap { InstantPageUrlItem(url: $0, webpageId: webpageId) }
                 medias.append(InstantPageMedia(index: mediaIndex, media: .image(image), url: mediaUrl, caption: blockCaption.text, credit: blockCaption.credit))
             }
@@ -2682,8 +3005,7 @@ private func layoutSlideshow(
             if case let .file(file) = context.media[id], let dimensions = file.dimensions {
                 let mediaIndex = context.mediaIndexCounter
                 context.mediaIndexCounter += 1
-                let filledSize = dimensions.cgSize.fitted(CGSize(width: boundingWidth, height: heightCap))
-                height = max(height, filledSize.height)
+                mediaSizes.append(dimensions.cgSize)
                 medias.append(InstantPageMedia(index: mediaIndex, media: .file(file), url: nil, caption: blockCaption.text, credit: blockCaption.credit))
             }
         default:
@@ -2691,6 +3013,7 @@ private func layoutSlideshow(
         }
     }
 
+    let height = instantPageV2SlideshowHeight(mediaSizes: mediaSizes, boundingWidth: boundingWidth, maxMediaHeight: context.maxMediaHeight)
     var result: [InstantPageV2LaidOutItem] = []
     result.append(.slideshow(InstantPageV2SlideshowItem(
         frame: CGRect(x: 0.0, y: 0.0, width: boundingWidth, height: height),
@@ -2970,7 +3293,8 @@ private func layoutCodeBlock(
     // context — and read by nothing — since V2 was written, so V2 code blocks rendered plain while V1's
     // (`attributedStringForPreformattedText`) highlighted. A miss changes nothing.
     applyInstantPageSyntaxHighlight(to: highlightedString, language: language,
-                                    cache: context.cachedMessageSyntaxHighlight)
+                                    cache: context.cachedMessageSyntaxHighlight,
+                                    palette: context.theme.codeSyntaxPalette)
     let attributedString: NSAttributedString = highlightedString
 
     // The code text's x is the PARAGRAPH inset measured from the band's leading edge, which the

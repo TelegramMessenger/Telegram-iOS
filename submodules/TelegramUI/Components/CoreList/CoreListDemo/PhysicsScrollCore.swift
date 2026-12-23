@@ -35,6 +35,39 @@ final class PhysicsScrollCore {
     private var release = ReleaseDecision()
     private var minEdge: CGFloat?
     private var maxEdge: CGFloat?
+    /// What a deceleration does at each finite edge (`ScrollEdgeBehavior`); `.bounce` unless the host says otherwise.
+    private(set) var edgeBehavior: (min: ScrollEdgeBehavior, max: ScrollEdgeBehavior) = (.bounce, .bounce)
+    /// A host-owned drag mapping (`ScrollDragMapping`), carried onto every rebuilt physics; nil: the rubber band.
+    var dragMapping: ScrollDragMapping? {
+        didSet { physics.y.dragMapping = dragMapping }
+    }
+    /// A deceleration from `offset` at `velocity` (points per ms; this release's multiplier kept) between `min` and `max`
+    /// with `behavior` (a scroll chain's combined coordinate), the content left where it is.
+    func bakeDeceleration(from offset: CGFloat, velocity: CGFloat, min: CGFloat, max: CGFloat,
+                          behavior: (min: ScrollEdgeBehavior, max: ScrollEdgeBehavior)) -> Trajectory {
+        var axis = physics.y
+        axis.setBounds(min: min, max: max)
+        axis.setEdgeBehavior(min: behavior.min, max: behavior.max)
+        axis.reseedDeceleration(offset: offset, velocity: velocity)
+        return Trajectory.build(from: axis)
+    }
+
+    /// `proposed` through this axis's rubber band (an offset a scroll chain shows on a trailer).
+    func rubberBanded(_ proposed: CGFloat) -> CGFloat {
+        let y = physics.y
+        return RubberBand.offset(proposed, min: y.min, max: y.max, range: y.range, c: y.c)
+    }
+
+    /// A scroll chain's ceiling (`ScrollAxis.dragCeiling`), carried onto every rebuilt physics.
+    var dragCeiling: CGFloat? {
+        didSet { physics.y.dragCeiling = dragCeiling }
+    }
+
+    /// Moves a drag's proposal by `dy`, the content staying where it is (a chain's leader held at its ceiling: the
+    /// trailer's part moved). No-op outside a drag.
+    func shiftDragProposal(by dy: CGFloat) {
+        physics.y.shiftProposal(by: dy)
+    }
 
     init(contentHost: UIView, scale: CGFloat = 1) {
         self.contentHost = contentHost
@@ -83,6 +116,16 @@ final class PhysicsScrollCore {
     /// Read by `KeyframeFlight`, which bakes against them and needs to know when a declared change can
     /// actually reach the path it has in flight.
     var edges: (min: CGFloat?, max: CGFloat?) { (minEdge, maxEdge) }
+
+    /// The edges as a scroll range: a maximum below the minimum (content that fits, as a short list declares it:
+    /// `ListViewportGeometry.maximumOffset`) is the minimum, as the physics reads it (`ScrollPhysics`'s out-of-bounds
+    /// test). Every motion bounded by both edges (a chained release, a programmatic motion's clamp) reads these.
+    var rangeEdges: (min: CGFloat?, max: CGFloat?) {
+        guard let lo = minEdge, let hi = maxEdge else {
+            return (minEdge, maxEdge)
+        }
+        return (lo, Swift.max(lo, hi))
+    }
 
     /// Set the pixel-rounding scale used by the NEXT `makePhysics` (i.e. the next `beginDrag`/resume/
     /// reseed). The owning engine refreshes this from the host's real display scale before a gesture so
@@ -141,6 +184,24 @@ final class PhysicsScrollCore {
     /// sides get room via the far sentinel), so it parks in a natural small coordinate rather than a
     /// 10M canvas: top-loaded glues to 0, bottom-only glues the bottom just below 0, neither centres on
     /// 0. The wrapping engines (`PhysicsScrollEngine`, `TestScrollEngine`) delegate here.
+    /// A deceleration started without a drag (`PhysicsScrollEngine.play(.deceleration)`): fresh physics at `offset`
+    /// moving at `velocity` (pts/ms, offset-signed, as shown: no repeated-flick multiplier on top).
+    func beginProgrammaticDeceleration(offset: CGFloat, velocity: CGFloat) {
+        physics = makePhysics(offset: offset)
+        physics.y.vScale = 1
+        physics.applyRelease(velocity: CGPoint(x: 0, y: velocity))
+        refreshBounds()
+    }
+
+    /// Returns whether anything changed, as `setEdges` does (a change during a flight may re-bake it).
+    @discardableResult
+    func setEdgeBehavior(min: ScrollEdgeBehavior, max: ScrollEdgeBehavior) -> Bool {
+        let changed = edgeBehavior.min != min || edgeBehavior.max != max
+        edgeBehavior = (min, max)
+        physics.y.setEdgeBehavior(min: min, max: max)
+        return changed
+    }
+
     func containerOrigin(windowHeight h: CGFloat, topLoaded: Bool, bottomLoaded: Bool) -> CGFloat {
         if topLoaded { return 0 }
         if bottomLoaded { return -h }
@@ -162,6 +223,12 @@ final class PhysicsScrollCore {
         physics = makePhysics(offset: physics.y.offset)
         physics.beginDrag()
         release.beginGesture()          // handlePan: case 1 zeroes both velocity pairs
+    }
+
+    /// `beginDrag` with the drag's proposed offset starting at `rawStart` (a scroll chain's combined offset).
+    func beginDrag(from rawStart: CGFloat) {
+        beginDrag()
+        physics.y.beginDrag(from: rawStart)
     }
 
     /// `translation`/`velocity` are the pan recognizer's vertical values (points, points/**second**).
@@ -261,11 +328,42 @@ final class PhysicsScrollCore {
     /// `.decelerate`, or after `reseedDeceleration` — both leave the axis `.decelerating`.
     func bakeTrajectory() -> Trajectory { Trajectory.build(from: physics.y) }
 
+    /// The bake of the current deceleration against other edges (a linked flight's combined coordinate), leaving
+    /// the core's own edges untouched.
+    func bakeTrajectory(min: CGFloat, max: CGFloat,
+                        behavior: (min: ScrollEdgeBehavior, max: ScrollEdgeBehavior)) -> Trajectory {
+        var axis = physics.y
+        axis.setBounds(min: min, max: max)
+        axis.setEdgeBehavior(min: behavior.min, max: behavior.max)
+        return Trajectory.build(from: axis)
+    }
+
     /// Re-anchor the y-axis deceleration at a live (offset, velocity) under the current edges, then
     /// refresh the open-edge sentinel relative to the new offset. The keyframe rebake's substrate.
+    /// The probe or step that just ran ended the deceleration on a stopping edge (`ScrollEdgeBehavior.stop`).
+    var lastStepStoppedOnEdge: Bool { physics.y.lastStopArrival != nil }
+
+    /// The host drag mapping's slope where the drag last was (1 without a mapping).
+    var dragMappingSlope: CGFloat { physics.y.dragMappingSlope }
+
+    var proposedDragOffset: CGFloat? { physics.y.proposedDragOffset }
+
+    /// `reseedDeceleration` with the repeated-flick multiplier set too (a release rewound after a probe that ended
+    /// on a stopping edge, which resets it; a linked trailer taking the leader's).
+    func reseedDeceleration(offset: CGFloat, velocity: CGFloat, vScale: CGFloat) {
+        physics.y.vScale = vScale
+        reseedDeceleration(offset: offset, velocity: velocity)
+    }
+
     func reseedDeceleration(offset: CGFloat, velocity: CGFloat) {
         physics.y.reseedDeceleration(offset: offset, velocity: velocity)
         refreshBounds()
+    }
+
+    /// The physics rebuilt at rest for the current viewport (the rubber band's range), as `beginDrag` does, without
+    /// starting a drag: a scroll chain's trailer is driven by its leader's drag and never begins one of its own.
+    func refreshViewport() {
+        physics = makePhysics(offset: physics.y.offset)
     }
 
     // MARK: - Internals
@@ -273,12 +371,16 @@ final class PhysicsScrollCore {
     private func makePhysics(offset: CGFloat) -> ScrollPhysics {
         let lo = minEdge ?? (offset - PhysicsScrollCore.sentinelDistance)
         let hi = maxEdge ?? (offset + PhysicsScrollCore.sentinelDistance)
-        return ScrollPhysics(
+        var made = ScrollPhysics(
             x: ScrollAxis(offset: 0, min: 0, max: 0,
                           range: Swift.max(1, contentHost.bounds.width), rate: 0.998, scale: scale, c: coefficient),
             y: ScrollAxis(offset: offset, min: lo, max: hi,
                           range: Swift.max(1, contentHost.bounds.height), rate: 0.998, scale: scale,
                           vScale: release.multiplier, c: coefficient))
+        made.y.setEdgeBehavior(min: edgeBehavior.min, max: edgeBehavior.max)
+        made.y.dragMapping = dragMapping
+        made.y.dragCeiling = dragCeiling
+        return made
     }
 
     /// Re-point the y-axis bounds: a finite edge stays put; an open edge re-centres on the current

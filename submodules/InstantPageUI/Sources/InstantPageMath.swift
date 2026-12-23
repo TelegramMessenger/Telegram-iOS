@@ -41,7 +41,40 @@ public final class InstantPageMathAttachment: NSObject {
     }
 }
 
+/// The longest formula source handed to SwiftMath, in UTF-16 code units: the server's cut for a block formula.
+let instantPageMathMaxSourceLength = 16 * 1024
+/// Scalars allowed in one grapheme cluster of a formula source. The longest emoji sequences have 10; SwiftMath reads
+/// a formula one cluster at a time, and a cluster of thousands of combining marks once trapped in it.
+let instantPageMathMaxScalarsPerCharacter = 32
+
+/// Whether a formula source from a message is within the limits SwiftMath is given input under. A source outside them
+/// gets no attachment, so it is drawn as its plain source text, like one that does not parse.
+func instantPageMathSourceIsAcceptable(_ latex: String) -> Bool {
+    if latex.utf16.count > instantPageMathMaxSourceLength {
+        return false
+    }
+    for character in latex {
+        if character.unicodeScalars.count > instantPageMathMaxScalarsPerCharacter {
+            return false
+        }
+    }
+    return true
+}
+
+/// The most pixels a formula's image may have (32 MiB of bitmap); a larger formula is drawn as its source text. Within the
+/// length limit a matrix or a `\text` can still be wide and tall enough for hundreds of MB.
+let instantPageMathMaxPixelCount: CGFloat = 8 * 1024 * 1024
+
+/// The tallest formula drawn, in points (some 175 matrix rows); a taller one is drawn as its source text. A narrow
+/// formula can be hundreds of thousands of points tall within the pixel limit, and an inline one makes its whole line
+/// that tall.
+let instantPageMathMaxHeight: CGFloat = 4096
+
 public func instantPageMathAttachment(latex: String, fontSize: CGFloat, textColor: UIColor, mode: InstantPageMathMode) -> InstantPageMathAttachment? {
+    if !instantPageMathSourceIsAcceptable(latex) {
+        return nil
+    }
+
     let effectiveFontSize: CGFloat
     let multiplier: CGFloat = 1.12
     switch mode {
@@ -66,7 +99,7 @@ private func instantPageRenderMath(latex: String, fontSize: CGFloat, textColor: 
         renderMode = .display
     }
 
-    guard let rendered = MTMathRenderer.render(latex: latex, fontSize: fontSize, textColor: textColor, mode: renderMode) else {
+    guard let rendered = MTMathRenderer.render(latex: latex, fontSize: fontSize, textColor: textColor, mode: renderMode, maxPixelCount: instantPageMathMaxPixelCount, maxHeight: instantPageMathMaxHeight) else {
         return nil
     }
     return InstantPageMathRenderResult(

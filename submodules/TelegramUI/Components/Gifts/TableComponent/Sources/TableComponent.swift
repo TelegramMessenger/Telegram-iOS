@@ -141,8 +141,10 @@ public final class TableComponent: CombinedComponent {
                     continue
                 }
                 let titleChild = titleChildren[item.id].update(
+                    // Two lines for a title that a translation breaks in two; one line would cut it at the break.
                     component: AnyComponent(MultilineTextComponent(
-                        text: .plain(NSAttributedString(string: title, font: item.titleFont == .bold ? Font.semibold(15.0) : Font.regular(15.0), textColor: context.component.theme.list.itemPrimaryTextColor))
+                        text: .plain(NSAttributedString(string: title, font: item.titleFont == .bold ? Font.semibold(15.0) : Font.regular(15.0), textColor: context.component.theme.list.itemPrimaryTextColor)),
+                        maximumNumberOfLines: 2
                     )),
                     availableSize: context.availableSize,
                     transition: context.transition

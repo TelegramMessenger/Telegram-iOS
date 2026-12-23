@@ -1,6 +1,8 @@
 import Foundation
 import SwiftSignalKit
 import CoreMedia
+// UnsafeMutableAudioBufferListPointer is the CoreAudio overlay's: AVFoundation re-exports it on iOS but not on Mac Catalyst.
+import CoreAudio
 import AVFoundation
 import TelegramCore
 import TelegramAudio
@@ -231,6 +233,10 @@ private final class AudioPlayerRendererContext {
     var baseRate: Double
     
     let audioLevelPipe: ValuePipe<Float>
+    /// The on-demand analysis tap (the profile's beat analysis): fed every decoded frame while someone listens.
+    let audioFeatureTap: MediaPlayerAudioFeatureTap?
+    /// The tap's start of listening the held audio was handed to.
+    private var audioFeatureTapPrimedActivation = -1
     
     var audioGraph: AUGraph?
     var timePitchAudioUnit: AudioComponentInstance?
@@ -245,6 +251,9 @@ private final class AudioPlayerRendererContext {
     
     let audioSessionDisposable = MetaDisposable()
     var audioSessionControl: ManagedAudioSessionControl?
+    /// The session deactivated this renderer temporarily (a recording that mixes with others joined), and it
+    /// kept its graph running on purpose. The next activation must not restart that graph.
+    private var keptRenderingThroughTemporaryDeactivation = false
     let playAndRecord: Bool
     var soundMuted: Bool
     var ambient: Bool
@@ -263,7 +272,7 @@ private final class AudioPlayerRendererContext {
         }
     }
     
-    init(controlTimebase: CMTimebase, audioSession: MediaPlayerAudioSessionControl, forAudioVideoMessage: Bool, playAndRecord: Bool, useVoiceProcessingMode: Bool, soundMuted: Bool, ambient: Bool, mixWithOthers: Bool, forceAudioToSpeaker: Bool, baseRate: Double, audioLevelPipe: ValuePipe<Float>, updatedRate: @escaping () -> Void, audioPaused: @escaping () -> Void) {
+    init(controlTimebase: CMTimebase, audioSession: MediaPlayerAudioSessionControl, forAudioVideoMessage: Bool, playAndRecord: Bool, useVoiceProcessingMode: Bool, soundMuted: Bool, ambient: Bool, mixWithOthers: Bool, forceAudioToSpeaker: Bool, baseRate: Double, audioLevelPipe: ValuePipe<Float>, audioFeatureTap: MediaPlayerAudioFeatureTap?, updatedRate: @escaping () -> Void, audioPaused: @escaping () -> Void) {
         assert(audioPlayerRendererQueue.isCurrent())
         
         self.audioSession = audioSession
@@ -271,6 +280,7 @@ private final class AudioPlayerRendererContext {
         self.forceAudioToSpeaker = forceAudioToSpeaker
         self.baseRate = baseRate
         self.audioLevelPipe = audioLevelPipe
+        self.audioFeatureTap = audioFeatureTap
         
         self.controlTimebase = controlTimebase
         self.updatedRate = updatedRate
@@ -433,7 +443,7 @@ private final class AudioPlayerRendererContext {
     private func acquireAudioSession() {
         switch self.audioSession {
             case let .manager(manager):
-                self.audioSessionDisposable.set(manager.push(audioSessionType: self.ambient ? .ambient : (self.playAndRecord ? .playWithPossiblePortOverride : .play(mixWithOthers: self.mixWithOthers)), outputMode: self.forceAudioToSpeaker ? .speakerIfNoHeadphones : .system, once: self.ambient, manualActivate: { [weak self] control in
+                self.audioSessionDisposable.set(manager.push(audioSessionType: self.ambient ? .ambient : (self.playAndRecord ? .playWithPossiblePortOverride : .play(mixWithOthers: self.mixWithOthers)), outputMode: self.forceAudioToSpeaker ? .speakerIfNoHeadphones : .system, once: self.ambient, restartsAudioOnActivation: true, manualActivate: { [weak self] control in
                     audioPlayerRendererQueue.async {
                         if let strongSelf = self {
                             strongSelf.audioSessionControl = control
@@ -455,6 +465,7 @@ private final class AudioPlayerRendererContext {
                         audioPlayerRendererQueue.async {
                             if let strongSelf = self {
                                 strongSelf.audioSessionControl = nil
+                                strongSelf.keptRenderingThroughTemporaryDeactivation = temporary
                                 if !temporary {
                                     strongSelf.audioPaused()
                                     strongSelf.stop()
@@ -658,8 +669,30 @@ private final class AudioPlayerRendererContext {
         
         self.startAudioUnit()
         
+        let keptRenderingThroughTemporaryDeactivation = self.keptRenderingThroughTemporaryDeactivation
+        self.keptRenderingThroughTemporaryDeactivation = false
+        
         if let audioGraph = self.audioGraph {
             let startTime = CFAbsoluteTimeGetCurrent()
+            
+            // The graph thinks it is running, but the system may have stopped its I/O with the session
+            // (CallKit's deactivation at a call's end), and starting a running graph does nothing. Restart
+            // it, unless it kept rendering through a temporary deactivation on purpose.
+            var isRunning: DarwinBoolean = false
+            if !keptRenderingThroughTemporaryDeactivation, AUGraphIsRunning(audioGraph, &isRunning) == noErr, isRunning.boolValue {
+                let status = AUGraphStop(audioGraph)
+                if status != noErr {
+                    Logger.shared.log("AudioPlayerRenderer", "AUGraphStop before restart error \(status)")
+                }
+                // While the I/O was stopped the timebase ran on without audio. Have the first render after
+                // the restart anchor it to the audio again (as flushBuffers does), or video and the end of
+                // the track would run ahead of the sound.
+                self.bufferContext.with { context in
+                    if case let .playing(rate, _) = context.state {
+                        context.state = .playing(rate: rate, didSetRate: false)
+                    }
+                }
+            }
             
             guard AUGraphStart(audioGraph) == noErr else {
                 self.closeAudioUnit()
@@ -763,6 +796,33 @@ private final class AudioPlayerRendererContext {
                                     
                                     let pts = CMSampleBufferGetPresentationTimeStamp(frame.sampleBuffer)
                                     let bufferSampleIndex = CMTimeConvertScale(pts, timescale: 44100, method: .roundAwayFromZero).value
+
+                                    // A new start of listening first gets the audio already held and not yet heard (the
+                                    // ring buffer from its tail, then the overflow): without it the analysis waited for
+                                    // the buffer's lead to drain, about 2.5 s on returning to the profile (the live beat
+                                    // review's I1).
+                                    if let tap = strongSelf.audioFeatureTap, tap.isActive, tap.activation != strongSelf.audioFeatureTapPrimedActivation {
+                                        strongSelf.audioFeatureTapPrimedActivation = tap.activation
+                                        // Only the span and its index under the lock the render callback takes; the copy
+                                        // after it: this queue is the only writer, so the span is not overwritten meanwhile
+                                        // (the real-time thread never waits for the copy). The overflow is always drained
+                                        // before a frame is taken.
+                                        var span: (bytes: UnsafeRawPointer?, count: Int) = (nil, 0)
+                                        var tailIndex: Int64 = 0
+                                        strongSelf.bufferContext.with { context in
+                                            span = context.buffer.tailSpan()
+                                            tailIndex = context.bufferMaxChannelSampleIndex - Int64(span.count / (2 * 2))
+                                        }
+                                        if let bytes = span.bytes, span.count > 0 {
+                                            tap.feed(Data(bytes: bytes, count: span.count), sampleIndex: tailIndex, restart: true)
+                                        }
+                                    }
+                                    // The whole frame, once (its overflow is enqueued later), while someone analyses it.
+                                    if let tap = strongSelf.audioFeatureTap, tap.isActive, dataLength > 0 {
+                                        let tapBytes = malloc(dataLength)!
+                                        CMBlockBufferCopyDataBytes(dataBuffer, atOffset: 0, dataLength: dataLength, destination: tapBytes)
+                                        tap.feed(Data(bytesNoCopy: tapBytes.assumingMemoryBound(to: UInt8.self), count: dataLength, deallocator: .free), sampleIndex: bufferSampleIndex)
+                                    }
                                     
                                     let bytes = malloc(takeLength)!
                                     CMBlockBufferCopyDataBytes(dataBuffer, atOffset: 0, dataLength: takeLength, destination: bytes)
@@ -875,7 +935,7 @@ public final class MediaPlayerAudioRenderer {
     private let audioClock: CMClock
     public let audioTimebase: CMTimebase
     
-    public init(audioSession: MediaPlayerAudioSessionControl, forAudioVideoMessage: Bool = false, playAndRecord: Bool, useVoiceProcessingMode: Bool = false, soundMuted: Bool, ambient: Bool, mixWithOthers: Bool, forceAudioToSpeaker: Bool, baseRate: Double, audioLevelPipe: ValuePipe<Float>, updatedRate: @escaping () -> Void, audioPaused: @escaping () -> Void) {
+    public init(audioSession: MediaPlayerAudioSessionControl, forAudioVideoMessage: Bool = false, playAndRecord: Bool, useVoiceProcessingMode: Bool = false, soundMuted: Bool, ambient: Bool, mixWithOthers: Bool, forceAudioToSpeaker: Bool, baseRate: Double, audioLevelPipe: ValuePipe<Float>, audioFeatureTap: MediaPlayerAudioFeatureTap? = nil, updatedRate: @escaping () -> Void, audioPaused: @escaping () -> Void) {
         var audioClock: CMClock?
         CMAudioClockCreate(allocator: nil, clockOut: &audioClock)
         if audioClock == nil {
@@ -892,7 +952,7 @@ public final class MediaPlayerAudioRenderer {
         self.audioTimebase = audioTimebase!
         
         audioPlayerRendererQueue.async {
-            let context = AudioPlayerRendererContext(controlTimebase: audioTimebase!, audioSession: audioSession, forAudioVideoMessage: forAudioVideoMessage, playAndRecord: playAndRecord, useVoiceProcessingMode: useVoiceProcessingMode, soundMuted: soundMuted, ambient: ambient, mixWithOthers: mixWithOthers, forceAudioToSpeaker: forceAudioToSpeaker, baseRate: baseRate, audioLevelPipe: audioLevelPipe, updatedRate: updatedRate, audioPaused: audioPaused)
+            let context = AudioPlayerRendererContext(controlTimebase: audioTimebase!, audioSession: audioSession, forAudioVideoMessage: forAudioVideoMessage, playAndRecord: playAndRecord, useVoiceProcessingMode: useVoiceProcessingMode, soundMuted: soundMuted, ambient: ambient, mixWithOthers: mixWithOthers, forceAudioToSpeaker: forceAudioToSpeaker, baseRate: baseRate, audioLevelPipe: audioLevelPipe, audioFeatureTap: audioFeatureTap, updatedRate: updatedRate, audioPaused: audioPaused)
             self.contextRef = Unmanaged.passRetained(context)
         }
     }

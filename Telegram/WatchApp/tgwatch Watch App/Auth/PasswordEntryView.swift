@@ -37,16 +37,19 @@ struct PasswordEntryView: View {
                     Button(action: submit) {
                         Group {
                             if submitting {
-                                ProgressView()
+                                ProgressView().tint(.white)
                             } else {
-                                Text("Continue")
+                                Text("Continue").font(.body.weight(.semibold))
                             }
                         }
-                        .frame(maxWidth: .infinity, minHeight: 36)
-                        .padding(.vertical, 6)
-                        .background(.fill.tertiary, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                        .frame(maxWidth: .infinity, minHeight: 40)
+                        .background(password.isEmpty ? AnyShapeStyle(.fill.tertiary) : AnyShapeStyle(Color.accentColor), in: Capsule())
+                        .foregroundStyle(password.isEmpty ? AnyShapeStyle(.secondary) : AnyShapeStyle(.white))
+                        .animation(.easeInOut(duration: 0.2), value: password.isEmpty)
+                        .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
+                    .padding(.top, 4)
                     .accessibilityIdentifier("passwordContinue")
                 }
                 .padding()

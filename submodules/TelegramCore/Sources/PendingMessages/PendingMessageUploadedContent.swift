@@ -718,7 +718,7 @@ func maybePredownloadedImageResource(postbox: Postbox, peerId: PeerId, resource:
     return Signal<Signal<PredownloadedResource, PendingMessageUploadError>, PendingMessageUploadError> { subscriber in
         let data = postbox.mediaBox.resourceData(resource, option: .complete(waitUntilFetchStatus: false)).start(next: { data in
             if data.complete {
-                if data.size < 5 * 1024 * 1024, let fileData = try? Data(contentsOf: URL(fileURLWithPath: data.path), options: .mappedRead) {
+                if data.size < 5 * 1024 * 1024, let fileData = data.read() {
                     let md5 = IncrementalMD5()
                     fileData.withUnsafeBytes { rawBytes -> Void in
                         let bytes = rawBytes.baseAddress!.assumingMemoryBound(to: Int8.self)

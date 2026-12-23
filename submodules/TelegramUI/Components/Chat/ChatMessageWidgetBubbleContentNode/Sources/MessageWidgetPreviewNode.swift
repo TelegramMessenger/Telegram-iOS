@@ -45,6 +45,10 @@ public final class MessageWidgetPreviewNode: ASDisplayNode {
     /// show parses again.
     private var failedOwnerId: AnyHashable?
     private var failedSource: String?
+    /// Where the failed widget ran: under another placement it is tried again.
+    private var failedPlacement: MessageWidgetIsolation.Placement?
+    private var failedEngine: MessageWidgetEngineKind?
+    private var availabilityObserver: NSObjectProtocol?
 
     /// The running widget's view, nil when there is none.
     public var widgetView: MessageWidgetView? {
@@ -62,6 +66,17 @@ public final class MessageWidgetPreviewNode: ASDisplayNode {
             DispatchQueue.main.async {
                 self?.runPass()
             }
+        }
+        // The kill switch or the isolation switch changed: the preview stops, shows nothing, or boots again where widgets
+        // run now (the registry's key holds it), as the sent bubble does.
+        self.availabilityObserver = NotificationCenter.default.addObserver(forName: MessageWidgetAvailability.didChangeNotification, object: nil, queue: .main, using: { [weak self] _ in
+            self?.runPass()
+        })
+    }
+
+    deinit {
+        if let availabilityObserver = self.availabilityObserver {
+            NotificationCenter.default.removeObserver(availabilityObserver)
         }
     }
 
@@ -106,7 +121,8 @@ public final class MessageWidgetPreviewNode: ASDisplayNode {
         guard let arguments = self.arguments else {
             return
         }
-        guard self.widgetVisible, !(self.failedOwnerId == arguments.ownerId && self.failedSource == self.source) else {
+        let failedHere = self.failedOwnerId == arguments.ownerId && self.failedSource == self.source && self.failedPlacement == MessageWidgetIsolation.placement && self.failedEngine == MessageWidgetEngine.engine(for: MessageWidgetIsolation.placement)
+        guard self.widgetVisible, chatMessageWidgetRenderingEnabled(), !failedHere else {
             self.registry.destroyAll()
             for subview in self.scaleView.subviews {
                 subview.removeFromSuperview()
@@ -126,6 +142,8 @@ public final class MessageWidgetPreviewNode: ASDisplayNode {
         if self.registry.runState(path: path, source: self.source)?.failedToStart == true {
             self.failedOwnerId = arguments.ownerId
             self.failedSource = self.source
+            self.failedPlacement = MessageWidgetIsolation.placement
+            self.failedEngine = MessageWidgetEngine.engine(for: MessageWidgetIsolation.placement)
         }
         // A boot done within the pass's wait has reported already, and no late snapshot will say so.
         self.noteReportedHeight()

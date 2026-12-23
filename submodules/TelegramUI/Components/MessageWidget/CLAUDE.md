@@ -9,18 +9,23 @@ TL `string`s since the 2026-10-27 schema), `ph` (`public_data_hash`) and `wi` (`
 compressed as the server does, zlib at level 9, through the SDK's `zlib`, never Compression's `COMPRESSION_ZLIB`, which
 is raw deflate);
 `ChatMessageWidgetBubbleContentNode` draws it as a live widget in a bubble of its own, the message's text as its
-caption below. The authority is widget-sandbox, vendored at tag v0.5.0 in `third-party/widget-sandbox` (`corpus/`,
+caption below. The authority is widget-sandbox, vendored at tag v0.6.5 in `third-party/widget-sandbox` (`corpus/`,
 `conformance/`, `stress/`; v0.3.0 brought strict limits, the finger rule, held requests, `openTelegramLink` and the
-stress kit, v0.4.0 the time over the widget, the content safe area, v0.5.0 the wallet); the client's spec is
+stress kit, v0.4.0 the time over the widget, the content safe area, v0.5.0 the wallet, v0.6.0 the launch's limits and
+the heavy-box paint limit, v0.6.1 to v0.6.4 QuickJS's security fixes, which `third-party/quickjs-ng` is merged with,
+v0.6.3's and v0.6.4's renderer exhaustion attacks, answered in the litehtml fork's edits 200 to 205, and v0.6.5 the
+nesting-depth cap); the client's spec is
 `docs/superpowers/specs/2026-10-19-message-widgets-v0.1.0-client-design.md` (milestones V1–V6; §8, §9 and §10 hold this client's v0.1.1, v0.1.2 and v0.1.3 decisions), and v0.2's (the bot's
 state, the message context, requests) is `docs/superpowers/specs/2026-10-26-message-widgets-v0.2-design.md`. The runtime, `WidgetRuntime`, has its own record:
 [`docs/message-widgets-native-runtime.md`](../../../../docs/message-widgets-native-runtime.md). Code:
 `submodules/TelegramUI/Components/MessageWidget/{MessageWidget,MessageWidgetRendering,WidgetRuntimeIOS,WidgetRuntime}`
 and `…/Chat/ChatMessageWidgetBubbleContentNode`.
 
-On by default, by user decision, with no Debug Settings flag. `chatMessageWidgetRenderingEnabled()` is false only
-while the app config carries `ios_killswitch_disable_message_widgets` (`MessageWidgetKillSwitch.isEngaged`, set once
-per app configuration by `AccountContextImpl`, because `getAppConfigValue` is expensive). Then, or when the payload
+On by default, by user decision, with no Debug Settings flag. `chatMessageWidgetRenderingEnabled()`
+(`MessageWidgetAvailability.renderingEnabled`) is false only while the app config carries
+`ios_killswitch_disable_message_widgets` (`MessageWidgetKillSwitch.isEngaged`, set once per app configuration by
+`AccountContextImpl`, because `getAppConfigValue` is expensive), or carries `ios_widgets_isolation` =
+`isolate-or-disable` where the runtime extension is missing (below). Then, or when the payload
 does not decode or the widget fails to start, the bubble shows the shared "please update" pill
 (`UnsupportedContentPill`) inside a normal bubble (so the caption keeps its bubble) and no date. When the kill switch
 flips with a chat open, its setter posts `MessageWidgetAvailability`'s change and a bubble whose last pass answered
@@ -91,7 +96,22 @@ the gate differently asks for its own relayout, because nothing else lays out a 
   `WidgetFrame.bottomLeftColor`/`bottomRightColor`) through `chatBubbleMediaCorner`'s mask, as a photo's does; a
   transparent corner leaves the bubble's own. The date sits where a photo's does, 8 pt from the edges. Check in the
   widget harness with `-widget-caption off` and `-harness-side incoming`: the harness draws no outgoing gradient
-  bubble (it has no wallpaper backdrop).
+  bubble (it has no wallpaper backdrop). **Except directly under the bubble's header** (a forward's "Forwarded from",
+  "via @bot", a reply; issue #179), with or without a caption below: there the widget sits inside the bubble as a photo
+  does, padded by a photo's insets (`underHeaderInsets`), its radii the bubble's less that padding (concentric), its
+  tail corner at a photo's padding. Filling the bubble, the widget spans its whole frame, a point past its outline on
+  each side: with the bubble's own colour showing above it, under the header, that reads as a card of its own over a
+  bubble that ends at the header. A caption above the widget (`invert_media`) leaves it filling the bubble, and so does
+  bubble-free mode, whose card outline is drawn outside the content. Harness: `-harness-forwarded on`,
+  `testUnderAForwardHeaderTheWidgetSitsInsideItsBubble`.
+- **A bubble with a gradient is one colour** (sdk-v1 §5.1, widget-sandbox v0.6.2): a bubble whose theme fill has more
+  than one colour, none translucent (the outgoing bubble of many themes), is painted over its whole size (header,
+  caption, reactions) in the `bg_color` the widget is told, the gradient's average, so a widget that paints its own
+  background in it meets the bubble with no edge as the chat scrolls. The widget node declares the colour
+  (`messageWidgetBubbleFill`, `ChatMessageBubbleContentProperties.bubbleFill`) and the bubble's backdrop paints it in
+  place of the wallpaper's portal (`ChatMessageBubbleBackdrop.solidFill`), under the bubble's mask, outline and
+  highlight. A translucent fill, a bubble of one colour and the pill of a widget that may not run keep the theme's
+  drawing. Check on the simulator with Debug Settings ▸ "Insert widget conformance set" under a gradient theme.
 - **The time over the widget is its content safe area** (widget-sandbox v0.4.0, sdk-v1 §2.17, §5.12). With no caption
   below the widget (none, or one shown above it, `invert_media`) the bubble draws the date over its bottom right corner,
   as on a photo, and tells the widget what it covers (`MessageWidgetContentSafeArea`, through the registry each pass):
@@ -105,7 +125,7 @@ the gate differently asks for its own relayout, because nothing else lays out a 
   above or below, "edited", a wider views count; `testACaptionEditChangesTheBandOnce`). The widget sees
   it as `env(safe-area-inset-*)`, the `--tg-content-safe-area-*` root variables, the UA layer's body padding (an
   unstyled widget is that much taller; a full-bleed one sets `body { padding: 0 }`) and `TelegramWidget.contentSafeAreaInset`
-  with `contentSafeAreaChanged` (runtime record, "The content safe area"; `env()` in an SVG attribute that is no CSS
+  with `contentSafeAreaChanged` (runtime record, "The safe areas and the profile page"; `env()` in an SVG attribute that is no CSS
   value, a `stroke-width`, is the renderer's own, as upstream keeps it). The date, and the box around it (`timeCorner`:
   the pill with its margins on both sides, within the widget), are the bubble's, never the widget's: the content node
   takes touches there (`hitTest`), its tap action is `.none` (a reaction button of the date keeps `.ignore`) and it
@@ -118,9 +138,70 @@ the gate differently asks for its own relayout, because nothing else lays out a 
   can still drift out of it under the shrink when the pill is wide against the widget (an incoming 200 pt widget with
   views and "edited", or on iPad; computed 2–5 pt, not measured, not reproducible in the harness). The harness:
   `WidgetHarnessSafeAreaTests`, posts with `captionAbove`, `WidgetHarnessListHost.replaceCaption`.
+- **The bot's profile page is a surface of the same runtime** (widget-sandbox's `bot-profile` branch `733594c`, vendored
+  before a tag; sdk-v1 §2.17, §2.19, §5.15; the client design is
+  `docs/superpowers/specs/2026-11-16-bot-profile-widget-design.md`). `MessageWidgetContext.surface` (`.message`, the
+  default, or `.profile`) reaches the runtime through `-[WRSession setContextCopy:…surface:]`; the runtime's surface table
+  is generated from `profile.json`'s `tables.surfaces` (`wr::profile::surfaceGeometry`). On a page:
+  `TelegramWidget.surface` is `'profile'`, the widget has no chat type whatever is passed, `setResizeAnchor` checks its
+  argument and does nothing, both safe-area layers keep any finite value >= 0 (two decimals; the content corners 0),
+  and `--tg-viewport-height` is the page's whole area (0 < h <= 4000). **The device's edges are a second layer**
+  (`MessageWidgetInstance.safeArea`, `.setSafeArea`, `-[WRSession setSafeAreaTop:right:bottom:left:]`): the root's
+  `--tg-safe-area-inset-*` (always set, `0px` in a bubble), `TelegramWidget.safeAreaInset` and `safeAreaChanged`, applied as
+  the content layer is (`HostState::setSafeArea`). `env(safe-area-inset-X[, fb])` is the sum,
+  `calc(var(--tg-safe-area-inset-X,0px) + var(--tg-content-safe-area-inset-X[, fb]))` (a unitless 0 fallback written `0px`,
+  an empty one left out; `CSSPolicy.cpp` `rewriteEnv`), and the UA layer pads the body by the sum on all four sides, so a
+  bubble draws as before. **The context goes in before either layer and the viewport** (`MessageWidgetCore.boot`): each is
+  checked against the surface, so a page's header past a bubble's 64 is kept
+  (`PageSurfaceTests.testAPageHeaderPastABubblesRangeSurvivesTheBoot`). `--tg-viewport-height` is a root declaration, not
+  the renderer's viewport (`RenderOptions::viewportHeight` stays 0). The conformance cases `auto/46`–`48` run on a page:
+  the DEBUG channel insertion and the harness's automatic set leave them out (`MessageWidgetMessageKind.isProfile`,
+  `ConformanceManifest.loadProfileSet`). Tests: the runtime's `ProfilePageTests`, `DeviceSafeAreaTests`,
+  `SafeAreaCSSTests`; `PageSurfaceTests`; the equality gate's page pass over `corpus/safe-area`.
+- **The widget's API can be parked** (`TELEGRAM_BOT_PROFILE_WIDGET_API`, on at layer 235;
+  `submodules/TelegramApi/CLAUDE.md`, "Parking an API"). While `botProfileWidgetApiIsAvailable` is false no bot opens on
+  its page; Debug Settings ▸ "Open widget profile page" still shows one, and the page's queries fail.
+- **The page's host is the profile screen** (`ProfileScreen/Sources/ProfileWidgetPage.swift`, made and kept by
+  `ProfileScreen.updateWidgetPage` while the bot's `CachedUserData.botProfileWidget` is there; the normal profile's view
+  stays laid out under it, hidden, and gives the ⋯ menu its facts). It is made in `displayNodeDidLoad` with the first
+  data, after its stored area is read (the push's `ready` waits for that read), so a push opens on it and the chat's
+  expansion lands on it (`ProfileWidgetPageExpansionDestination`: the chat's title and status cross into the page's;
+  the chat's avatar button stays in the bar, whose own morph turns its capsule into ⋯ and back, `keepsCompanionInBar`).
+  **It opens painted**: its first layout waits on main, past the turn's cap, for the boot and the first tiles, up to 1 s
+  in all (`MessageWidgetInstance.layoutPainted`, `ProfileWidgetPage.firstFrameTimeout`; the user's call, 2026-11-17), so
+  the transition that shows it starts with the widget laid out and painted (8–28 ms on the simulator, either engine);
+  past the timeout it opens on the placeholder and lays out again when the widget lands. A widget missing from the first
+  data still opens the normal profile, which switches to the page when the data lands. Its header is a chat's: the
+  profile's soft top edge, and a glass island on the bar's row with the name and the status, the chat title pill's size,
+  glass and type (the user's ask), between the bar's back and ⋯. The loan says so (`holdsHeader`): the chat's pill and
+  the island coincide, so the expansion holds the labels at their places through the flight with no knock, and where
+  the pill is alone (a press at the open's start, the close's landing) the pill and its labels lift and land as the
+  regular profile's do (`ExpansionHeldHeaderTests`). The island's glass fades with the page's background, so it is gone
+  whenever the pill moves on its own: labels moving against the island's still glass read as the header jerking.
+  Under a swipe the chat's labels ride the card with the page's. A payload or flags change
+  makes it again; state reaches the running widget (`update(state:publicDataHash:)`). Its renderer ceiling is
+  `WidgetTreeRenderer.pageMaximumHeight` (4000), and it draws all of its tiles as a bubble does, up to ~60 MB for a full
+  page at 3x. Storage is keyed by (account, bot) (`MessageWidgetStorageStore.Key.Owner.botProfile`), one preference entry
+  per bot (`messageWidgetBotProfileStorage(botId:)`) with an index for Clear Cache; the store keeps a page's area from
+  its first preload, so a page made again after a Clear Cache starts empty though its screen read the area once.
+  Polling of the bot's shared state (`requestBotProfileWidgetPublicData`) runs in the page while the widget wants it;
+  shown again, the page polls when the last answer's poll is due (on a clock that counts sleep), not at once. A widget
+  that fails (no decode, a failed start, a stop) leaves the normal profile for that (account, bot, payload, flags) on
+  every screen until the app restarts or the payload, the flags, the placement or the engine change
+  (`ProfileWidgetFailureMemory`, ProfileModel); a placement or engine switch remakes an open page in place, as the
+  registry boots its widgets again (`ProfileWidgetPageHost`). Touches: a sideways drag the press claims fails the back
+  swipe and the page's scroll (`ProfileWidgetPageScrollView`); while a page is shown the screen's view carries the
+  chat's lock (`MessageWidgetChatLockRecognizer`), so a held control leaves the header, the button and the rest of the
+  page inert but the page's scroll; the rest is the bubble's policy without a message menu. The wallet is the bubble's
+  (`MessageWidgetWalletCalls`, `MessageWidgetWallet.perform`, public in ChatMessageWidgetBubbleContentNode), its window
+  pushed over the profile. The page's edges are a full-screen Mini App's (`navigationBarStatusBarHeight`,
+  the safe sides, the home indicator); its button spans `bottomEdgeSideInsets()`. **Debug path** (DEBUG builds): Debug
+  Settings ▸ "Open widget profile page" picks `auto/46`–`48` (`widgetProfilePageDebugCases`), and the next bot profile
+  opened shows it before Start in place of the server's widget, its button inert, its storage in memory
+  (`MessageWidgetProfilePageDebug`).
 - **Widgets exist only where the bubble lays out on main.** A widget's instance and the height cache are main-thread
   only, so the node boots and queries a widget only in a main-thread pass. The chat history's CoreList backend lays
-  out on main; `ListViewImpl` (other lists, and the chat under `ios_killswitch_disable_corelist_chat_backend`) lays
+  out on main; `ListViewImpl` (other lists, an embedded chat's among them) lays
   out off main except in a `.Synchronous` transaction, so there the bubble keeps its placeholder or cached height and
   shows no widget until a main-thread pass. The widget harness hosts the chat's CoreList backend
   (`makeCoreListChatHistoryBackend`), never `ListViewImpl`.
@@ -135,7 +216,9 @@ the gate differently asks for its own relayout, because nothing else lays out a 
   result behind the ones still to apply.
   **Only the size is on the critical path** (by user decision): a snapshot carries size and state, never tiles;
   applying one with `needsDraw` queues a `.draw` task main never waits for, which draws the changed 128 pt tiles in
-  parallel (`WidgetTileDrawer`), so a size change can show the old tiles for a frame. A boot not done is the offered
+  parallel (`WidgetTileDrawer`), so a size change can show the old tiles for a frame. The one exception is a profile
+  page's first layout (`layoutPainted`: its waits end at a deadline of their own, not the turn's cap, and it waits for
+  a draw too; `LayoutPassTests`' painted-layout tests). A boot not done is the offered
   width × 160 pt (`MessageWidgetInstance.placeholderHeight`); its late snapshot moves `layoutVersion` so the bubble
   lays out again (a late start failure too, which then shows the pill). Taps always wait and carry their permission;
   timer ticks and frames wait unless the widget is hidden or demoted (a timer, wake or frame task whose steps spend more
@@ -147,14 +230,178 @@ the gate differently asks for its own relayout, because nothing else lays out a 
   queued, and one frame task is in flight at a time. Tests run each widget on a pool of its
   own with `.unbounded` (each wait ends with its task); background-path tests pass a capped policy and hold a task
   with `gateNextTaskForTesting()` (never with `.unbounded`: main would wait for a task that waits for main).
+- **The layer-tree codec** (`WidgetRuntime/Sources/Render/LayerTreeCodec.h`; the runtime extension's wire format for
+  what a session publishes, which `ExtensionWidgetCoreTransport` decodes). One `TreeEncoder` per session
+  (`-[WRSession encodePublishWithChangedRects:error:]`, given the rects the core took: `changedRects` takes them)
+  and one `TreeDecoder` per widget (`WRTreeDecoder`). A message carries the flattened tree whole, or "unchanged"; text as
+  UTF-8 with its `font_description` (the decoder makes the font again after `css::policy::reduceFontFamilyText`); the
+  glyph runs as recorded (only the dump and `samePaint` read them); `calc()` lengths as their trees; images and canvas
+  snapshots as BGRA pixels, sent once (both sides hold exactly the images the last tree referred to). **The decoder is
+  the trust boundary**: every read is bounded by `CodecLimits`, any violation refuses the whole message, and numbers are
+  finite except a rect's ±infinity, never NaN. It also bounds what a tree costs the painter, the paint cost the runtime
+  bounds in the app: the pixels a widget's images hold across messages (`heldPixelBytes`, 112 MiB), Isolated layers
+  nested (`isolatedDepth`, 4), a `calc()`'s largest value (`calcMagnitude`, 10⁷ px), and the paint limit, at twice the
+  runtime's, each category against its own count (`filters` 32, `blurredShadows` 256, `backdrops` 4; Groups are not
+  counted: a disabled button's dimming and an SVG shape's opacity are Groups the runtime does not count), which a tree
+  past is decoded without its effects, `DecodedPublish::overPaintLimit` / `WRDecodedPublish.overPaintLimit` set for good
+  (the app is to stop the widget, as the runtime stops its own). A new field in the tree goes into the writer, the
+  reader and `Tests/TreeEquality.h`, and a new count gets a limit with its test in `LayerTreeCodecLimitsTests`. Tests:
+  `WidgetRuntime:WidgetRuntimeCodecTests` (every kind, every limit), `:WidgetRuntimeCorpusCodecTests` (every corpus
+  publish round-trips exactly), `:WidgetRuntimeCodecFuzzTests` (run it with its header's sanitizer flags) and
+  `WidgetRuntimeIOS`'s `LayerTreeCodecIOSTests` (decoded trees paint identical pixels) and `HostileTreeTests` (trees
+  a compromised extension could send, painted).
+- **The core's transport.** `MessageWidgetInstance` reaches its core only through `WidgetCoreTransport`
+  (`WidgetCoreTransport.swift`): a `WidgetCoreTask` value per task and a `WidgetSnapshot` back, with a touch's press and
+  a test's evaluation in it. A read with no snapshot (`documentElementAttribute`, `documentImage`, `stressStats`) is a
+  protocol query. The core's wakes arrive on main as a key and a token (`onWakeDue`) and run as `.wake` tasks. A task's
+  storage commits are posted to the transport's `commitSink` before its snapshot is returned, so they reach the host
+  ahead of the snapshot's bridge calls. Something new the instance asks of the core is a new task case or protocol
+  query, never a closure, and a value that crosses is `Codable` in `WidgetCoreValues`.
+  - **The core lives outside this module**, in two UIKit-free modules of `WidgetRuntimeFramework` that the runtime
+    extension links too: `WidgetCoreValues` (the tasks, setup, snapshot, theme, context, state, storage, bridge calls,
+    press: Foundation and CoreGraphics only, so the protocol's host test builds on macOS) and `WidgetCoreKit`
+    (`MessageWidgetCore` with its task switch, `execute`, the drawer, the pool, `WidgetWakeScheduling`).
+    `MessageWidget` re-exports both (`MessageWidgetCoreExports.swift`) and keeps the old names as typealiases
+    (`MessageWidgetInstance.Theme`, `BridgeCall`, `StorageCommit`).
+  - **Two transports.** `InProcessWidgetCoreTransport` runs the core on the pool; `ExtensionWidgetCoreTransport` runs
+    it in the runtime extension over a `WidgetExtensionChannel` (`XPCWidgetExtensionChannel`: the host's session,
+    awaited on the widget's pool queue, never main) and keeps what main needs itself: the tree decoded from each reply's
+    publish into its own `WidgetTreeRenderer` (an "unchanged" message republishes the held tree, dropping its effects at a
+    paint stop), the tiles its own drawer makes, the size, `needsDraw`, the frozen badge, the kind and sequence, and the
+    core's wakes timed on main's run loop from the reply's list (at most one, keyed `wake`: anything else ends the
+    widget). The width and the frame are the app's; the height is the publish's content height, clamped as in the app.
+    A live reply without a publish (the extension could not encode its tree) ends the widget (`render-internal`), and main
+    waits at most 2 s for a query's answer from the extension (`extensionQueryTimeout`). A widget ends on the app's side
+    (frozen with its badge, failed to start before its first publish) when a publish is refused (`render-internal`) or
+    the decoder's paint limit is passed on a widget the extension calls live.
+  - **Where a widget runs is the server's** (`MessageWidgetIsolation.placement`, any thread): the app configuration's
+    `ios_widgets_isolation`. The widget switches are process-wide and each account has its own configuration, so every
+    live non-temporary `AccountContextImpl` sets its own (`MessageWidgetAppConfiguration`, removed with the context) and
+    the strictest applies: the kill switch if any account engages it, the strictest mode, the log if any asks; a
+    temporary context's default configuration set them all off. `off`, absent or a value this build does not know, the
+    app; `isolate`, the extension where there is one, else the app; `isolate-or-disable`, the
+    extension where there is one, else the pill. There is one on iOS 26 and later when the app embeds
+    `<bundle id>.WidgetRuntime` (`Extensions/*.appex`), and not for an iPhone app on a Mac or (from iOS 26.1) on
+    visionOS. Debug Settings ▸ "Widgets in the runtime extension" (`usesExtension`) puts widgets there whatever the
+    server says, only where it exists. Under `extension` nothing falls back to the app: an extension that cannot start
+    or is stopped for the session shows the pill; under `disabled` a widget's transport never starts
+    (`UnavailableWidgetExtensionChannel`), whoever makes it. The registry's key holds the placement (read once per pass),
+    so a change boots each running widget again once under the new one; the bubble lays out again when its last
+    main-thread pass's placement is not the current one (`laidOutPlacement`), and an inline result's preview
+    (`MessageWidgetPreviewNode`) runs its pass again and checks the gate. `MessageWidgetAvailability.noteChange` always
+    posts on a later main-queue turn, so a configuration's settings all land before any bubble lays out (a pass between
+    the kill switch and the mode booted widgets in the app). **Telemetry**: while the configuration carries `ios_widgets_isolation_log`, the extension
+    path's deaths and verdicts, hangs, held boots, evictions, failed starts and refusals go to the app's log
+    (`MessageWidgetIsolationLog.sink`, `Logger` tag "MessageWidget"): a held boot once a hold, refusals as one line a
+    reply, the extension's own text cut at 200 UTF-16 units. Tests: `IsolationTests`, `RegistryTests`' flips,
+    `ExtensionLogTests`, the harness's `WidgetHarnessIsolationTests`.
+  - **The extension's limits, budget and deaths** (`MessageWidgetExtensionSupervisor`, a lock-guarded state machine the
+    transports consult on their queues; it never waits). The extension's cores run every slice, quota and window on
+    `CLOCK_UPTIME_RAW` (`MessageWidgetCore`'s `cpuClock: .uptime`, `-[WRSession useUptimeClockForCpu]`: the thread's
+    CPU clock reads 0 there on a device), and the app's demotion reads a task's round trip as it measured it, the boot's
+    claimed exemption capped at that and at two slices in all. **The budget**: every reply carries the extension's
+    `phys_footprint` (a close's once its widget is gone and its pages returned; clamped to 2⁴⁰ on arrival, so a forged
+    one cannot overflow the sums); a boot goes when the footprint, plus
+    8 MB for each admitted boot whose widget has not reported yet and 8 MB for it, fits 28 MB, else it is held (the
+    bubble keeps its placeholder) until a close or a report makes room; past 28 MB the off-screen widget seen longest ago
+    whose extension widget runs is evicted, one at a time (an eviction that cannot act, or whose widget goes, is over),
+    never one on screen. **A death** is the session ending under a request (that widget is the death's
+    suspect: the host resends only `ping`, `selfTest` and `open` to a new process) or a reply from another process than
+    the widget's; each dead pid counts once, and a new one wakes every widget. A process last heard from before the app
+    last became active may have died while it was not: found after, it is counted for nothing and blames no one. An open
+    that finds no process that answers (`interrupted`, `timedOut`) is a failed launch, counted as a death is, so an
+    extension that cannot start ends in the pill after the third. **A hang** is a task past 5 s
+    (`taskTimeout`): the app sends `.exit` (answered on the session's queue; the extension `_exit`s after the reply) and
+    pings until another process answers (`exitTimeout`, 3 s); the hung widget is the suspect. Verdicts: innocents reboot
+    at once; suspects one at a time, on probation until their first reply (a later death meanwhile is the suspect's
+    alone); a suspect a second time is frozen with "The widget stopped the widget runtime"; three deaths in 60 s of
+    activity, or an extension that ignored `.exit`, give every widget the pill for the session and launch nothing again; a
+    death while the app is inactive blames no one and boots nothing until it is active
+    (`MessageWidgetApplicationState.isActiveOnAnyThread`). A death empties the budget. A reboot always runs on a wake of
+    the transport's own, never inside the task that found the death. A widget its runtime stopped (or that failed to
+    start) is ended for good, its extension widget closed: no death or eviction boots it again. The host never launches
+    the extension for a `.close`, an `.exit` or a query. **While held, evicted or dead a
+    transport is parked**: it answers every task itself, `.live` (never `.frozen`, which the instance latches with the
+    badge), its tiles stay, and it boots again on a wake of its own (`extension-boot`; `extension-evict` closes),
+    replaying the boot with the current width, theme, visibility, reduced motion, safe area, state and maximum height and
+    the storage as committed, under a new extension widget id with a fresh decoder, drawer and call guard. Tests:
+    `ExtensionSupervisorTests`, `ExtensionBudgetTests`, `ExtensionDeathTests` (the in-memory channel's `kill`, `footprint`,
+    its replies' pids), the harness's `WidgetRuntimeExtensionTests` on the real extension (DEBUG probes: a widget whose
+    source holds `WidgetExtensionService.abortWidgetMarker` or `hangWidgetMarker` aborts or hangs it at a touch;
+    `ignoreExitInput` as a self-test makes it ignore `.exit`). Measured on the simulator: 14–19 MB with the harness's
+    widgets. **The renderer's process-wide caches outlive every widget** (LiteHTML's fonts with up to 4,096 laid-out
+    lines a size and weight, its raster cache): the fork empties them on memory pressure or a second after its last
+    container goes, neither of which comes in the extension, where widgets close and open one after another, so they
+    grew with every widget it ever laid out (10.8 MB idle to 30 MB with one widget at a time over the corpus). A close
+    that leaves the footprint past 9 MB empties them (`WRSession.purgeSharedCaches`, twidget edit 207); the corpus then
+    stays at 15–19 MB. **Each widget in the extension holds a share of its 35 MiB** (`WRLimitPolicyExtension`, which the
+    extension's cores take: `MessageWidgetCore`'s `cpuClock: .uptime`): canvases of 777,600 pixels together
+    (`wr::Limits::extensionShare`: 1080×720, a full-width 240 pt canvas at 3x, the corpus's charts included; past it the widget stops, "Canvas limit
+    exceeded", as the app's strict 2048² does) and 4 MiB of decoded images (`CoreTextRenderHost`'s cap; past it an image
+    is not decoded), where the app allows 2048² and 24 MiB. A canvas costs the extension about three times its pixels
+    (its bitmap, its snapshot, the encoder's copy) and two more while a publish crosses XPC, so one 2048² canvas was far
+    past the limit, and two 1024² ones killed it on a device. The equality gate takes the same canvas stop at either max
+    as one outcome. **The release check** (`MessageWidgetExtensionReleaseCheck`), through the real extension: (1)
+    every document booted (its hold waited out), drawn, run for real frames and timers, tapped on a 3×3 grid, drawn
+    again and hidden, eight alive, a sample also in the app for the cost; (2) more 1024²-canvas widgets than the budget
+    holds, which must evict and boot again when shown; (3) on a device, a write through a freed block that must end the
+    process (`WidgetExtensionProtocol.useAfterFreeWidgetMarker`, hard mode's positive control). It passes with every
+    document read and run, one process from first to last (a closing ping included), no death under any request, none
+    failed to start, never booted or stopped by the app, evictions made and undone, and the tag fault seen when asked;
+    a document its own runtime stopped is reported, not failed. `ExtensionReleaseCheckTests` (the in-memory extension,
+    killed or forged) show it can fail; the harness runs it over its corpus (`WidgetExtensionReleaseCheckTests`); a
+    DEBUG build runs it at launch over a corpus copied into Documents, with widgets in the app (it shares the
+    extension): `xcrun devicectl device copy to --device <udid> --domain-type appDataContainer --domain-identifier
+    ph.telegra.Telegraph --source third-party/widget-sandbox/corpus --destination Documents/widget-corpus`, then
+    `xcrun devicectl device process launch --console --terminate-existing --device <udid> ph.telegra.Telegraph --
+    -widget-extension-release-check` (the `--`: devicectl reads a dash argument before it as its own); the report is
+    printed and written to `Documents/widget-release-check.json`. Keep the phone unlocked and its screen on for the ~8
+    minutes it takes: a locked screen suspends the app, and the check with it, until the phone is unlocked again. It is
+    DEBUG-only: a release candidate is checked with a debug build of its commit.
+  - **The app checks every reply again** (`WidgetCallGuard`; the runtime's own checks through `WRPolicy`, widget-sandbox's
+    vendored `sdk_policy.h`): a privileged call (`openLink`, `openTelegramLink`, `copyText`, a request or wallet call on
+    a press) spends one press the app delivered (a finger's at its release, a mouse's at its down) within 10 s; requests
+    and wallet calls pass the request gate as the policy decides on what the app knows, timed at the start of the task
+    that made them, as the runtime times them (slack for the XPC trip: 4.5 s for the background interval, 11 s for the
+    wallet grant); a hide applies after that task's own calls (the runtime hides in a task of its own behind what it had
+    queued), and a background request that could also take a press leaves the press to a call that needs one. Links
+    (as the runtime normalised them), request data, a wallet call's JSON and label, copy text, haptics, storage commits
+    (4 KB, every byte counted, no key twice) and the selection (runs inside the text, `length + 1` carets, node offsets
+    bounded, every coordinate, caret and transform component finite and within 10⁷) keep their shapes, each string checked whole (`WRPolicy` takes its UTF-8 bytes: a NUL
+    inside does not end it); a preview passes no call; diagnostics are cut at 8,192 UTF-16 units, above the runtime's own.
+    What fails is dropped with an `extension-refused` diagnostic, and a refused request or wallet call is answered to the
+    extension at once (failed, a wallet call rejected), since the runtime holds every later one of the widget's until it
+    is. A reply with more than one request or wallet call ends the widget (`extension-error`): the runtime's gate keeps one
+    in flight until its answer task. `ExtensionGuardTests` plays a forging extension; the equality gate counts the honest
+    calls it passes.
+  - **The equality gate**, `MessageWidgetCorpusTests`' `TransportEqualityTests`: every corpus document through both
+    transports (the in-memory channel, `ExtensionTestSupport.swift`) on one virtual clock
+    (`MessageWidgetCore.mediaTimeForTesting`, which a session's timers follow too; a pinned page clock,
+    `WidgetCoreSetup.pinnedPageClock`; `cpuClockFactoryForTesting`, a clock per session) gives the same snapshots,
+    trees, tiles (with the frame's colours), wakes and storage commits, over a script of 30 frames, 4 finger taps and a
+    mouse click, a background poll's interval, hiding, a width, the theme, the safe area, reduced motion, a maximum
+    height, a state change and a request's outcome, with every gate of the context open and each request and wallet call
+    answered (24 cross the guard, none refused). A tile drawn differently is painted again serially from each side's tree,
+    and those must be equal: a draw paints its tiles in parallel, and a tile so drawn was seen to differ from the same
+    tree painted serially (the cause is open; the tiles share process-wide caches such as LiteHTML's raster cache). The tree
+    dump prints numbers to 6 significant digits (`%g`), so equal dumps are not exactly equal trees; the serial paints are
+    the comparison. A pinned clock pins the time origins too (`HostState::rebaseTimeOriginForTesting`, from
+    `setMonotonicClockForTesting:` and `pinClockForSelfTest:`): read with the session from the real clocks, they put two
+    runs' `performance.now()`, animations, canvases and countdowns milliseconds apart. A difference prints the first tree
+    line that differs, with the control's.
 - **A hostile message must not crash, freeze or exhaust the app, and its limits are widget-sandbox's, on the widget
-  thread's CPU clock** (the user, 2026-10-30: "move closer to the upstream", exact parity; the spec is
+  thread's CPU clock** (the user, 2026-10-30: "move closer to the upstream", exact parity; **on JSC, the default engine,
+  only where script calls a binding**: a runaway that calls none holds a pool thread for good, which the user accepted
+  on 2026-11-18 with JSC's public API; it never stops, so the restart policy never counts it, and its bubble scrolled
+  away and back boots it on the other thread: one such message freezes every widget until a relaunch, though main goes
+  on; the spec is
   `docs/superpowers/specs/2026-10-29-message-widgets-cpu-clock-limits-design.md`). The values are upstream's
   `LIMIT_DEFAULTS` (`wr::CpuLimits`, `MessageWidgetCpuLimits.product`), in every build and under both limit policies:
-  - **a task's slice, up to 500 ms of CPU.** Every runtime step (an event, a timer, a frame, each boot script and the
-    load, a width or theme change's task) runs in one: 500 ms for a boot task, otherwise min(500 ms, what the JS quota
-    has left, at least 50 ms) (`CpuBudget::decide`). Past it the widget stops, uncatchably, with upstream's "CPU limit
-    exceeded: more than <slice> ms of continuous execution (<where>)" (`StopReason::Cpu`). A wall-clock backstop,
+  - **a task's slice, 500 ms of CPU.** Every runtime step (an event, a timer, a frame, each boot script and the
+    load, a width or theme change's task) runs in one, whatever the JS quota has left (widget-sandbox v0.6.0,
+    `CpuBudget::decide`; time a task spends past the quota is a debt, at most one more quota, that holds the next
+    deferrable tasks). Past it the widget stops, uncatchably, with upstream's "CPU limit exceeded: more than 500 ms of
+    continuous execution (<where>)" (`StopReason::Cpu`). A wall-clock backstop,
     max(10 × slice, 5 s), stops a step whose thread is starved;
   - **the JS quota, 300 ms per 1000 ms window, and the main-thread window, 100 ms per window** (the host's work for
     the widget: its layout queries' time and upstream's modelled cost of its operations, 0.025 ms an op and 0.002 ms a
@@ -162,7 +409,13 @@ the gate differently asks for its own relayout, because nothing else lays out a 
     the retry time, which `nextTimerDeadline` includes; events and taps still run, and the `cpu-throttled` diagnostic
     says so in upstream's words. Our renderer's other flushes are measured but charged to no window: upstream's
     renderer is the browser's (the plan's Task 6 ruling; `EventLoop::endStep` is the one line to revert);
-  - **layout queries, 100 ms per task**: past it the widget stops ("Layout query limit exceeded: …").
+  - **layout queries, 128 per task and 1000 ms of their time** (v0.6.0): past either the widget stops ("Layout query
+    limit exceeded: more than 128 layout queries in one <kind> task" / "… blocked the renderer for more than 1000 ms …").
+    A query counts as upstream's shim counts its round trips (`Runtime::countQuery`): an answer is cached by its
+    question (an element's box metrics, its rect, rects, computed style or one custom property, an SVG method, a point)
+    until the next operation, box answers surviving operations that are all box-neutral inline properties; a host
+    change drops them all; `getAnimations()` always counts; an element outside the document and `innerWidth` ask
+    nothing; `matchMedia` and canvas measuring are native here and count nothing.
 
   The parse is ours: it runs outside any slice, bounded by gumbo's count limits (`wr::ParseLimits`), and the client
   adds no source-size check of its own (the server bounds the payload, widget-sandbox integration.md). The slice is
@@ -170,7 +423,7 @@ the gate differently asks for its own relayout, because nothing else lays out a 
   not the slice's). **Native code is not interruptible** (the user's call: exact parity): a builtin that does not poll
   (a `trim` of 4 MB, BigInt division, a generic `join` of `{length: 2**40}`) runs to its end, and the stop lands at the
   next poll, so one hostile message can hold one of the pool's two threads for as long as that call takes. Once a stop
-  latches nothing is catchable by script (quickjs-ng change 10), so no `try`/`catch` keeps a loop going. A session's
+  latches on QuickJS nothing is catchable by script (quickjs-ng change 10), so no `try`/`catch` keeps a loop going. A session's
   memory limit is 8 MiB under the strict policy, 64 MiB under compat (`WRSession`, from `wr::Limits`); a memory stop is
   fatal. One core task's drain runs at most 256 steps (`maximumStepsPerTask`) and stops once its steps have spent a
   slice of CPU (`cpuLimitMs`; the step that crosses it runs to its own end), and so does the boot's own loop in
@@ -180,8 +433,8 @@ the gate differently asks for its own relayout, because nothing else lays out a 
   is, too. A down whose task the touch's drains do not reach is `.unanswered` (`WRSession.pressDownPending`), as
   when main's wait ends first, never the claim of the press before it (the fix waves' I-B); a widget the drains stopped
   answers none, the bubble's. `getAnimations()` flushes
-  as a layout query does (`layoutForQuery`): its time is the query's, and past the 100 ms it stops at that flush
-  (upstream's is a host query too, `query({q: 'anims'}, false)`, and ends the operations batch as ours does). The CPU
+  as a layout query does (`layoutForQuery`): its time is the query's, it always counts, and past the limits it stops at
+  that flush (upstream's is a host query too, `query({q: 'anims'}, false)`, and ends the operations batch as ours does). The CPU
   windows read the host's clock at a step's admission and record the step at its end, as upstream does
   (`EventLoop::quotaNow`). **Script our renderer runs is the widget's**: the
   style-change step settles CSS animations' promises, which reads a `then` a widget may define, so it runs in a
@@ -204,7 +457,9 @@ the gate differently asks for its own relayout, because nothing else lays out a 
   exempt: the Hang button (`11-live-scripts/15-pixel-bare`, a runaway, stopped) and the Buggy button (`17-pixel-bare`,
   throws on purpose), per widget-sandbox's README; upstream's throttling demo (`16-pixel-bare`) and
   `12-motion-lab/09-mo-bare` (the grid's 24 taps a second of layout queries pass the main-thread window, as upstream
-  charges them), from the throttle checks only. `knownGaps` lists, by message, the uncaught errors that are APIs not
+  charges them), from the throttle checks only. Three are expected stopped by v0.6.0's paint limit once the grid has
+  pressed them (`CorpusTests.pastThePaintLimitOnceTapped`: the palette's shadowed chips, the shop's opacity fade, the
+  analytics bars' dimming; the runtime record's v0.6.0 note 7). `knownGaps` lists, by message, the uncaught errors that are APIs not
   built yet.
   **Bounds:** the render limits (elements, form controls, `<style>` and text bytes, …) are `WidgetRuntime`'s, in the
   runtime record's "Limits". A message has one widget (registry path `[]`).
@@ -216,35 +471,65 @@ the gate differently asks for its own relayout, because nothing else lays out a 
   attribute or a text changed in a batch 1 however often, a property of an inline style that predates the batch 1 each
   (a new style 1 in all), nothing for a node inserted in the same batch or removed from a tree outside the document (a
   fragment's), a sole text replaced by `textContent` 1, a canvas drawn on 1; a batch is a task, a frame, or what a layout query flushes), 400 CSS
-  rules and 32 `@keyframes`, and canvases of 2048² pixels
-  together stop the widget (`StopReason::Limit`), its reason upstream's text ("Ops limit exceeded: …"), which
+  rules and 32 `@keyframes`, canvases of 2048² pixels together, (v0.6.0) 2000 nodes in the document (elements,
+  Texts, Comments) and (v0.6.5) 1024 levels of nesting (`<html>` 1, `<body>` 2, each of those nodes a level), both
+  counted in one walk when a batch is applied, whatever it changed, before the journal is asked
+  (`RenderTree::checkDocumentNodes`), stop the widget (`StopReason::Limit`), its reason upstream's text ("Ops limit
+  exceeded: …", "Node limit exceeded: …", "Nesting depth limit exceeded: …"), which
   `WRSession.stopDetail` carries to the badge's dead reason; a stop before the first publish freezes with the badge
-  alone, never the pill. 10,000 commands to one canvas in a task throw a `RangeError`; 64 timers, 64 live script
+  alone, never the pill. A renderer call (`scrollTo`, `scrollBy`, `scroll`, the scroll offsets' setters, pointer
+  capture, ResizeObserver's observe and unobserve) is one operation (v0.6.0; nothing scrolls here, the calls change
+  nothing else). 4,000 commands to one canvas in a task throw a `RangeError` (10,000 before v0.6.0); 64 timers, 64 live script
   animations (CSS animations are not counted), 4 KB of storage and an 8 MiB heap are the other strict counts, and a
   `data:` image claiming more than 1024² pixels (its header read, `Host/DataImageSize.cpp`) is the placeholder under
   either policy. `compat` keeps the old values and never stops; the stress kit's measure pass and tests of the
   renderer's worst case run under it (`wr_test::ScopedLimits`). The time limits are upstream's too (above).
+- **At most 16 heavy boxes, 2 of them with backdrop-filter** (widget-sandbox v0.6.0, `limit.paint-heavy` and
+  `limit.paint-backdrop`, strict only). A box is heavy with a blurred box-shadow, a filter, a backdrop-filter or opacity
+  below 1 (but a disabled or pressed `<button>`'s: its own dimming), or while an animation of one of them runs. Our
+  renderer counts on its computed style (`Render/PaintPolicy`, a port of upstream's `paint-policy.ts` run against its
+  fixture; `RenderTree::countPaint` with a `PaintLedger`): at the end of every flush that restyled something (the
+  restyled elements' subtrees, what the style-change step's own script changed and what a Text's change restyles
+  included), after a theme, width, safe-area or reduced-motion change (every box), and when an animation of the rule
+  starts or ends (CSS animations and transitions by their events, script animations while they run, synced while any
+  is tracked or still counted); a frame that only moves animated values counts nothing. Only elements in the document
+  enter the ledger (removal purges a subtree from it), and a box hidden by `display: none` keeps its running animations' count for when it is
+  shown again (ours run on through `display: none`, where a browser cancels and restarts them). Past either the widget stops with upstream's reason
+  ("Paint limit exceeded: 17 boxes with shadows, filters or transparency (max 16)" / "… boxes with backdrop-filter
+  (max 2)") and the `paint-limit` / `backdrop-limit` diagnostic (`Runtime::stopForPaint`); the frame that passed the
+  limit is its frozen frame, drawn without the effects (`WRTree.drawsEffects` false: `LayerTreePainter` draws no
+  transparency, a box at opacity 0 not at all, no filter, no backdrop, no blurred shadow and no pseudo-element's
+  shadow: twidget edit 119 marks a `::before`'s or an `::after`'s). An `<svg>` is one box here: its shapes have no box
+  of their own and count nothing (a divergence). `HeavyBoxTests`, `PaintPolicyTests`,
+  `LayerTreePainterTests.testAFrameWithoutEffectsDrawsNone` and `testAFrameWithoutEffectsDrawsNoPseudoElementShadow`.
 - **The stress kit** (`MessageWidgetStress`, widget-sandbox `stress/`, CLIENTS.md): the widget harness's `-widget-stress
   measure|production` and DEBUG builds' Debug Settings ▸ "Run widget stress kit (measure)" and "(production)" run its
   127 widgets in a stand-in bubble and write a run file (`run.schema.json`) into the app's Documents (the Debug Settings
   entry shares it). The run files the maintainers ask for come from devices: no debugger, low power mode off, the device
   cool.
 - **The master sheet ends in the renderer's UA layer** (widget-sandbox `profile.json` `tables.uaStylesheet`, generated
-  into `ProfileTables.inc` with each `:where(X)` written as X and its `@layer tw-ua{…}` kept): root font and colour
-  from the theme and text tokens, the body margin as the padding token, defaults for headings, lists, tables, quotes,
-  `pre`, links (no underline) and `<button>`. Its `user-select: none` on the root makes text unselectable until the
-  widget writes `user-select: text` (D18; profile 1's value sets, `css.values`, hold for every property that has one);
-  such text selects in the lifted bubble ("Text selection" below). The bubble passes text tokens from the chat's message text (`messageWidgetTheme`: Text Size,
-  line height 1.3, the text bubble's insets as padding), so a Text Size change alone is a theme change that lays the
-  widget out again. In the master a `@layer` is an origin above litehtml's own rules whatever their specificity, and
-  `revert` skips it (twidget edit 41), as a browser rolls an author layer back to its UA sheet; author rules win over
-  all of it. Then comes the host sheet, the spec renderer's root CSS (`RenderOptions::hostCSS`, `RenderHost.h`):
-  `html { display: flow-root; position: relative; min-height: 0 } head { display: none } body { display: block }`. The
-  layer puts positional rules (`body>:first-child`, `td:last-child`) and a fractional line height (1.35) into every
-  document; patching stays cheap and exact because a rule positional in its subject alone re-matches only the touched
-  parent's other children (twidget edit 42), and the layer mirror repaints content moved by a fraction of a pixel
-  rather than framing it (`LayerMirror::moved`). Test oracles that build a document beside the env read
-  `env.render().options()` (its root declarations, which the layer's `var()`s need), never the construction's.
+  into `ProfileTables.inc` with each `:where(X)` written as X and its `@layer tw-ua{…}` kept): root font and colour from
+  the theme and text tokens, the body margin as the padding token, defaults for headings, lists, tables, quotes, `pre`,
+  links (no underline) and `<button>`. Its `user-select: none` on the root makes text unselectable until the widget
+  writes `user-select: text` (D18; profile 1's value sets, `css.values`, hold for every property that has one); such
+  text selects in the lifted bubble ("Text selection" below). The bubble passes text tokens from the chat's message text
+  (`messageWidgetTheme`: Text Size, line height 1.3, the text bubble's insets as padding), so a Text Size change alone
+  is a theme change that lays the widget out again. In the master a `@layer` is an origin above litehtml's own rules
+  whatever their specificity, and `revert` skips it (twidget edit 41), as a browser rolls an author layer back to its UA
+  sheet; author rules win over all of it. Then comes the host sheet, the spec renderer's root CSS
+  (`RenderOptions::hostCSS`, `RenderHost.h`): `html { display: flow-root; position: relative; min-height: 0 } head {
+  display: none } body { display: block }`. The layer puts positional rules (`body>:first-child`, `td:last-child`) and a
+  fractional line height (1.35) into every document; patching stays cheap and exact because a rule positional in its
+  subject alone re-matches only the touched parent's other children, or those of an element whose `::before` or
+  `::after` comes or goes, each sheet counting what its pass of a build would (twidget edits 42, 120), and the touched
+  parent itself only when it has a `::before` or `::after` whose place such a rule with a type-less subject reads under
+  a parent of its tag (edit 124: the layer's `body>:first-child` and `body>:last-child` reach only a `<body>` owner); a
+  `::before` or `::after` matched with its owner in place counts the owner's children as a build's pass does (edit 122),
+  a subtree inserted under an element whose generated content comes or goes in the commit is matched again (edit 123),
+  and an attribute's or a pseudo-class's reach compares an element's `::before` and `::after` with it (edit 125); and
+  the layer mirror repaints content moved by a fraction of a pixel rather than framing it (`LayerMirror::moved`). Test
+  oracles that build a document beside the env read `env.render().options()` (its root declarations, which the layer's
+  `var()`s need), never the construction's.
 - **Visible = bubble visible ∧ view in a window ∧ app active.** The list's visibility is geometric (a chat under a
   pushed screen keeps it) and the app stays alive in the background during calls and audio, so the instance also
   follows its view's `didMoveToWindow` and `MessageWidgetApplicationState`, fed by one subscription to
@@ -295,28 +580,60 @@ the gate differently asks for its own relayout, because nothing else lays out a 
   base CTM, which a layer backing context at 2x/3x lacks (shadows vanish). Tile memory follows the widget's area
   (≤ ~8 MB for 360×600 pt at 3x), whatever the CSS. The view's own layer has transparent 1x1 contents so touches
   arrive on iOS 26/27 (see "iOS 26/27 windows and touch delivery" in the root `CLAUDE.md`).
-  A tile paints the whole tree clipped to its rect. **A draw's tiles share one `WREffectStore`** (twidget edit 64):
+  A tile paints the whole tree clipped to its rect, on a GCD worker (`concurrentPerform`), whose stack is 512 KB:
+  `LayerTreePainter` enters nested layers on an explicit stack, recursing only into a filter drawn with its effects and an
+  Isolated layer (the container's callbacks), so a tree 1,024 layers deep paints (`testADepth1024TreePaintsOnASmallStack`);
+  a recursion per layer is 576 B or more in a debug build. It opens at most 16 transparency layers at once
+  (`kMaxTransparencyLayers`, the runtime's heavy boxes): deeper Groups paint at full opacity, or not at all at 0, since
+  an SVG's `<g opacity>` counts nothing against the paint limit and each level inside an `<svg>` composites its whole
+  raster. A background's tiles stop at 10,000, and at 10,000 rows (twidget edit 206). **A draw's tiles share one `WREffectStore`** (twidget edit 64):
   each filter and backdrop result is made once per draw, only for the tiles it touches, and the bottom corners'
   colours are read from the drawn tiles (`WidgetTileDrawer.draw`); a store kept past its draw keeps its images. A box
   shadow with a blur past 24 device pixels is one low-resolution raster, whatever its sub-pixel position or rotation
   (edit 65); a smaller one is painted by every tile its ink reaches. On an animated widget, blurred effects are still
   the frame's cost (the runtime record's "Measured", paint cost per frame). **Measure paint cost in the widget
   harness's app process**: the hostless test processes have no Metal device and paint no CSS filter.
-- **Every flush after the boot is incremental**: a patch of litehtml's render tree published as mirror operations.
-  The runtime builds its litehtml document once, at the boot (`RenderTree::build`), and has no other build: a path that
+- **Every flush after the boot is incremental**: a patch of litehtml's render tree published as mirror operations. The
+  runtime builds its litehtml document once, at the boot (`RenderTree::build`), and has no other build: a path that
   cannot patch hands the change to the next (the text and attribute path, the structure path, its walk of the cut), and
   a refusal at the last is an inconsistency that stops the widget with a `render-internal` diagnostic
   (`RenderTree::stopInternally`), as is a report the mirror cannot place (`LayerMirror::Inconsistent`). The fork never
   re-creates its render tree after the boot: a block-level child of a block formatting context inserted or removed is
-  linked or unlinked alone (twidget edit 89), any other patch replaces the render subtree of its nearest boundary in
-  place (edit 74), and the mirror re-places what they bring (`LayerMirror`'s file comment). A patch's time is the
-  renderer's, never the widget's slice (above).
-  `:WidgetRuntimeCorpusIncrementalTests` runs every corpus document and fixture (one build each, no inconsistency), and
-  the randomized oracles (`testRandomEditsMatchARebuild`, `testOpsMatchAFreshMirror`) fail on any flush that builds or
-  stops the widget. A fork predicate's refusal names its reason (twidget edit 76). A patch equals a
-  fresh build in its style bytes too, and the elements it restyled reach the style-change step (CSS transitions) as a
-  build's elements do. A patch near a cap cuts where a fresh build would: both hand the caps out in one order,
-  counting only what renders (the runtime record's "A patch cuts where a build cuts").
+  linked or unlinked alone (twidget edit 89), and so is a child of an inline context or of an inline (a paragraph's
+  text, a `<span>`, a decorated block's `textContent`: edit 95) and a floated or positioned one (edit 96), or restyled
+  to another box (shown, hidden, made a flex box, floated or positioned: edits 92, 101; a paragraph's or a `<span>`'s
+  child too, a `<span>` shown or made an inline-block: edit 116), a table's row inserted into or removed from a row
+  group (the grid made again in place: edit 100) and a row group or a caption into or from a table (edit 113), a block
+  context's other children beside an unchanged run of table parts outside a table, whose anonymous table is kept (edit
+  112), and a flex container's child inserted, removed or restyled to another box (an anonymous wrapper made or dropped
+  with it: edit 102), a run of a block formatting context that changes gets a new anonymous block around its kept pieces
+  (edit 109: a span inserted, a block made inline), a child moved within its parent keeps its element, render items and
+  layers (edit 110: a list re-sorted by `appendChild`; `RenderTree::flushStructure` keeps its entry), and a block
+  container whose children flip its formatting context gets a new item holding its children's items as they were (edit
+  106), a restyle, text or structure change inside a `display: none` subtree that no id reaches (an SVG-named element
+  bearing one at or above it, or below a restyled element, an element bearing one brought, taken or moved, or an id the
+  session changed: an `<svg>` draws by reference only through an id) replaces nothing (edits 97, 117), a restyle that
+  changes no box keeps every item (paint, geometry, text metrics, an animation, a background longhand: edits 63, 93; a
+  corner radius, whose overflow clip and backdrop the mirror computes again throughout the restyled subtree: edit 104),
+  the element's `::before` and `::after` included when they print and match as they did (edit 98), each that does not
+  made again and linked alone (edit 114; a counted element's compared once the counter run has printed it: edit 118),
+  and so does an attribute only selectors read (a data attribute, `title`, `role`, `aria-*`, `hidden`'s value, …) set,
+  changed or removed, which reaches the render only through the rules that match on it and `attr()` (edits 103, 107),
+  and a restyle whose refused properties are only the outer box's (`display`, `float`, `position`) when the box comes
+  out as it was (edit 108), a `<table>`'s own restyle on those terms (edit 111); under a theme or a custom property
+  changed on its declarer, what an element reads through `var()` keeps it only where a kept restyle would (edits 99,
+  105), a change inside an `<svg>` changes none (a shape's attributes or style, structure or text there, and the svg's
+  own attributes unless they change its box; an `<a>` there, or a `::before` that comes, goes or prints otherwise, still
+  replaces: edits 94, 98; the svg is one leaf item that paints what it holds), any other patch replaces the render
+  subtree of its nearest boundary in place (edit 74), and the mirror re-places what they bring, a re-placement keeping
+  the layers of every render item it keeps (`LayerMirror`'s file comment). A patch's time is the renderer's, never the
+  widget's slice (above). `:WidgetRuntimeCorpusIncrementalTests` runs every corpus document and fixture (one build each,
+  no inconsistency), and the randomized oracles (`testRandomEditsMatchARebuild`, `testOpsMatchAFreshMirror`) fail on any
+  flush that builds or stops the widget. A fork predicate's refusal names its reason (twidget edit 76). A patch equals a
+  fresh build in its style bytes too (what the session removed charges nothing at the commit, twidget edit 121; the
+  runtime oracles' totals, `totalsMismatch`, compare them), and the elements it restyled reach the style-change step
+  (CSS transitions) as a build's elements do. A patch near a cap cuts where a fresh build would: both hand the caps out
+  in one order, counting only what renders (the runtime record's "A patch cuts where a build cuts").
 - **The runtime opens nothing; the app asks Telegram's server for a widget in exactly two ways** (widget-sandbox v0.2;
   the user's decision, `docs/superpowers/specs/2026-10-26-message-widgets-v0.2-design.md` §4.A). Both requests go only
   to Telegram's server, carry only the bot's data and never a URL, and `openLink` always prompts.
@@ -452,7 +769,11 @@ the gate differently asks for its own relayout, because nothing else lays out a 
   - **A transaction goes out the wallet's own way** (the user: `wallet.sendTransfer`): `WalletContext.prepareWidgetTransaction`
     checks it against the wallet as a TON Connect wallet would, emulates it (`previewSend`) and registers a prepared
     transfer of all its messages (no gasless); `submitWidgetTransaction` sends it with `submitTransfer`, and the bot's
-    query carries the server's message hash (`updateSentWalletTransaction`), never a local one. A signature is the TON
+    query carries the server's message hash (`updateSentWalletTransaction`), never a local one, with the device's
+    wallet that sent it (`userWallet`: address, balance, and since v0.6.0 its public key and StateInit, as a
+    signature's: with the wallet's backup off it can be another wallet than the profile's card). The hash goes as the
+    wallet's API returns it; sdk-v1 §5.13 says 64 hex digits while the Android team reports the server takes base64
+    only (upstream's known issue, to settle with the server). A signature is the TON
     Connect signing path's, for `bot<bot_id>`, and the query carries TON Connect's `SignDataResponse` with the card's
     public key and StateInit (`userWallet.state_init`).
   - **Outcomes:** a decline (or a cancelled passcode) `REJECTED`; the wallet's refusal before the window (expiry, another
@@ -548,8 +869,18 @@ the gate differently asks for its own relayout, because nothing else lays out a 
   - **Layout off main.** The gallery strip lays out off main (the vertical list on main, in CoreList's pass), so a row's
     layout uses only the anchors and the height passed in, and the widget boots in the item's apply. A height report arrives one main-queue turn after the pass, never inside
     a list's apply.
-  - **Elsewhere.** With the kill switch engaged, a widget result draws as any other result. The Mini App share preview
-    shows its text.
+  - **Elsewhere.** With the kill switch engaged, a widget result draws as any other result.
+  - **The Mini App share preview** (`WebAppMessagePreviewScreen`) draws the message the result sends, in the chat's
+    widget bubble with its text and buttons. The bubble runs any widget under `ChatPresentationData.isPreview` as a
+    preview: context `MessageWidgetContext(isPreview: true)` (the runtime lets it post only `ready`, gives it no input
+    and an empty storage it never keeps), no storage sink and no height cache, since every standalone preview message
+    has the same made-up id. A taller widget is cut off at `MessageWidgetPreviewLayout.maximumBubbleHeight` (240 pt),
+    never scaled (the user's call): the limit is the widget's `maximumHeight` too, so its document ends at the cut
+    (`bubbleHeightLimit`, `testAStandalonePreviewCutsATallWidgetOffAt240`). Its standalone item is outside any list, so
+    it marks its message node visible itself and passes `makeChatMessagePreviewItem(requestUpdate:)`, which the
+    bubble's `requestMessageUpdate` (a new height) reaches; the screen then lays the preview out again (a version bump
+    makes the item unequal) and the sheet follows its content's size (`followContentSizeChanges`). With the kill switch
+    engaged the bubble shows the pill.
   - **Tests.** Pinned by `ChatContextResultWidgetTests` (TelegramCore), `MessageWidgetPreviewLayoutTests` and
     `WidgetHarnessPreviewTests` (`Fixtures/preview/widget-preview.html`). The two panels live in TelegramUI, which has no
     test target.
@@ -564,11 +895,43 @@ the gate differently asks for its own relayout, because nothing else lays out a 
   state. A widget keeps the commit sink it was made with, so a recycled node cannot store its areas under the next
   message; the sink is per stable id and follows the message's id, because a sent or forwarded message renders under
   its local id first and its widget keeps running when the cloud id replaces it.
-- **The runtime is `WidgetRuntime`**: a C++ DOM built into our QuickJS fork (nodes are QuickJS objects, bindings
+- **The runtime is `WidgetRuntime`**: a C++ DOM over a JavaScript engine (nodes are the engine's objects, bindings
   generated from WebIDL by `build-system/WidgetIDL`), parsed by our gumbo fork (`third-party/gumbo`, changes 1–13),
   rendered by feeding litehtml the DOM and published as a `LayerTree`, plain data that outlives its document and the
   runtime. `MessageWidgetCore` drives it inside the widget's tasks. What SDK v1 still needs (the release checks, V6)
   is in the client spec's milestones. Its sharpest facts:
+  - **The engine is replaceable, and QuickJS stays in its backend.** The runtime reaches its engine only through the
+    engine layer, `WidgetRuntime/Sources/Engine/` (`Cx` and the value API, `Value`/`Local`/`Held`/`Root`, the
+    `MemoryAccount`, the runtime's own `String` and name table, `EngineHooks`); our QuickJS fork is the backend every
+    widget runs on, `Sources/Engine/QuickJS/` (Bazel: `WidgetRuntimeQuickJS`, the only target that depends on
+    quickjs-ng), and JavaScriptCore the second, `Sources/Engine/JSC/`, compiled into every build Make.py makes,
+    the uploaded ones too (`--define=wr_engine_jsc=1`: JSC ships, the user's decision of 2026-11-17), **on public API
+    only** (the user, 2026-11-18: no execution time limit, no rejection callback; `build-system/Make/JSCImportCheck.py`
+    fails a release build importing anything the SDK's JavaScriptCore headers do not declare),
+    each by `EngineKind` (`Engines.cpp`); its differences are `WidgetRuntime/Tests/JSC/Expectations.md`. **Which engine a widget
+    runs** (`MessageWidgetEngine`, any thread): in the app, JSC by default (the user, 2026-11-17), QuickJS when the app
+    configuration's `ios_widgets_engine` is `quickjs` for any live account (the server's override, so a rollback takes
+    effect; `jsc`, absent or unknown is the default) or Debug Settings ▸ "Widget engine" says QuickJS, and nothing else
+    changes it (the user): a widget on JSC where JSC cannot run (`WRSession.jscAvailable`: a build without it, or a debug
+    build without its test-only private function) fails to start, never runs QuickJS instead. Isolation decides first:
+    the extension always runs QuickJS (`ExtensionWidget` passes it whatever the setup says). The registry's key holds
+    the engine with the placement, so a flip re-boots each widget in the app once on the new engine and leaves those in
+    the extension alone; the bubble lays out again when its last pass's engine is not the current one (`laidOutEngine`).
+    `WidgetCoreSetup.engine` carries it to the core and `WRSession`'s `engine:`; a widget's stop and an in-app widget's
+    failed start reach the isolation log with it. Each account's vote comes from the one builder its tests use too
+    (`MessageWidgetAppConfiguration.Switches(lookup:)`). **On JSC a stop is cooperative and rejections are untracked**:
+    the runtime's check runs only at a binding call, a native job or an entry's return, so a runaway that calls no
+    binding (`for (;;) {}`) is never stopped and holds its pool thread for good, and `unhandledrejection` never fires
+    (the runtime record's "The JSC backend"; `WidgetRuntime/Tests/JSC/Expectations.md`). A test whose widget runs away
+    so pins QuickJS (`MessageWidgetTestCase.runsOnQuickJS`; the corpus and attack scans skip such files on JSC). Tests:
+    `EngineTests`, `WRSessionJSCTests` (every session case on JSC, a collection's lifetime among them) and the matrix,
+    all manual:
+    `WidgetRuntimeIOS:WidgetRuntimeIOSTests_iOS<version>` for each installed iOS from 18.6,
+    `MessageWidget:MessageWidgetCorpusTests_JSC` (the corpus check on JSC, iOS 27.0: `WR_TEST_ENGINE=jsc`, budgets
+    printed, D12) and `MessageWidgetCorpusBootTests_JSC_iOS<version>` (its boot on the others). `build-system/Make/QuickJSImportCheck.py` fails, on every `Make.py build` and `test`,
+    any file under `MessageWidget/` outside `Sources/Engine/QuickJS/` and `Tests/QuickJS/` that includes QuickJS or
+    names its API (`JS_*`, `JSValue`, `qjs::`, …), with no allowlist; JavaScriptCore is held to `Sources/Engine/JSC/`
+    the same way. New runtime code and tests use `Cx`; the runtime record's "The engine layer" has the rest.
   - **gumbo's reconstruction re-clones attribute values**, so parse memory is bounded by attribute *bytes* (8 MiB);
     counting attributes alone lets a 256 KB document peak at 486 MB.
   - **A stop is final.** A CPU or layout-query stop, a count cap, out-of-memory or an internal failure latches the
@@ -591,7 +954,7 @@ the gate differently asks for its own relayout, because nothing else lays out a 
     that never ends still leaves the parsed markup laid out. Its only script is the style-change step's (a `then` a
     widget defined, read as animations' promises settle), run in the step's slice (above).
 - **Lifetime.** A widget lives as long as its bubble shows the same message (`MessageWidgetRegistry`, keyed by path +
-  source + the message context, never its state; a new message stable id destroys it; a widget that failed to start
+  source + the message context + where it runs, never its state; a new message stable id destroys it; a widget that failed to start
   is remembered, not re-booted). Height changes ride the layout (`reportedHeight`, then the height cache) and
   `requestMessageUpdate`.
 - **Touches** follow widget-sandbox's shared gesture policy (sdk-v1 §5.5; the C++ copy, `twidget/gesture_policy.h`
@@ -720,7 +1083,15 @@ the gate differently asks for its own relayout, because nothing else lays out a 
   (`testAHoldOnPanYAfterASmallSidewaysDriftOpensTheMenu`). **4 pt, not the policy's 10:** the list's
   pan begins at about 10 pt and took a claimed drag whose decision came there too
   (`testAClaimedHorizontalDragIsTheWidgets`); the runtime still tells a tap from a drag by the 10 px slop, whoever holds
-  the touch. **The back swipe and swipe-to-reply ask in their own `touchesBegan`, before the widget's recognizer has the
+  the touch. **The head start alone is not enough, so the list's pan asks too**: a fast swipe, or a main thread that
+  stalled, delivers the first move past both 4 and 10 pt, the pan begins in that event before the recognizer has seen
+  the move, and the recognizer, finding the chat dragging, cancels its press. The CoreList chat backend's
+  `scrollPanShouldBegin` stays off a mostly sideways move (`dx >= dy`, the recognizer's own test) whose touch a view
+  under its starting point takes (`takesHorizontalDragTest`, set on the widget view to
+  `MessageWidgetView.takesHorizontalDrag(at:)`: the press claims `x` and its finger is undecided or taken sideways; it
+  starts nothing, unlike `claimsHorizontalDrag(at:)`). A finger decided vertical answers false: the chat always scrolls
+  (`testAFastClaimedHorizontalDragIsTheWidgets`, `TouchRecognizerTests`).
+  **The back swipe and swipe-to-reply ask in their own `touchesBegan`, before the widget's recognizer has the
   touch**: `interactiveTransitionGestureRecognizerTest` and swipe-to-reply's `shouldBegin`
   (`ChatMessageBubbleContentNode.claimsHorizontalDrag(at:)`) start the press themselves
   (`MessageWidgetView.claimsHorizontalDrag(at:)`) and the recognizer adopts it; a claimed press keeps the back swipe to
@@ -735,6 +1106,39 @@ the gate differently asks for its own relayout, because nothing else lays out a 
   pictures are tagged like sent ones). "Insert widget games" posts the client's game examples
   (`Fixtures/11-tetris` to `14-pacman`, `WidgetGamesBundle`), to play with several fingers. Replying to or forwarding
   such a message is not supported (its local id and local media mean nothing to the server).
+- **The runtime extension (iOS 26+; runs widgets while the server's switch or Debug Settings' says so).** `WidgetRuntimeExtension/` is an ExtensionKit
+  extension, `<app bundle id>.WidgetRuntime`, with the Enhanced Security entitlements (memory tagging enforced: no
+  `soft-mode`, which only reports) that boots widgets in a sandboxed process of its own (design:
+  `docs/superpowers/specs/2026-11-12-message-widgets-enhanced-security-extension-design.md`). The app reaches it through
+  `MessageWidgetExtensionHost` (async, never waited on from main: launched on first use, one XPC session; after the
+  extension dies a `ping`, `selfTest` or `open` is resent once to a new process, any other request fails `interrupted`)
+  with the requests of `WidgetExtensionProtocol`. `widget_runtime_extension`
+  (`extension.bzl`) makes it for a host: the bundle, its entry point bound to `<host>.widgetRuntime`, and the host's
+  `Extensions/<app>.appexpt`, a structured resource the host lists in `resources` (Xcode's extension-point generator is
+  not used; the extension's Info.plist names the point by hand). The extension is arm64 (no pointer authentication), and
+  its Info.plist must say so (`UIRequiredDeviceCapabilities` `arm64`, in `extension.bzl`) and carry a
+  `CFBundleDisplayName` (`display_name`; Telegram's is "Telegram"), or App Store validation refuses the whole upload.
+  **In Telegram the runtime is `WidgetRuntimeFramework`** (`Telegram/BUILD`): `TelegramUIFramework` links it for the
+  in-app widgets and the extension links it and nothing else of Telegram, since `TelegramUIFramework`'s data alone would
+  take ~7 MB of the extension's ~35 MB limit. Its export list and the extension's pattern list: `Telegram/CLAUDE.md`.
+  The widget harness's extension carries its own copy (`widget_runtime_extension` without `frameworks`). Telegram embeds
+  the extension only when the build configuration has `WidgetRuntime.mobileprovision`
+  (`telegram_has_widget_runtime_extension`, written by Make.py); the match repository has it (development, ad hoc, App
+  Store), the enterprise and open-source configurations do not, and their builds are the in-app path. The harness always
+  embeds it. ExtensionFoundation and XPC's Swift overlay are weak-linked (`MessageWidget`'s `linkopts`), so iOS 15 still
+  launches. Its service (`WidgetExtensionService`, protocol version 3) hosts widgets by id (`open`, `task`, `wake`,
+  `close`, two queries, and `exit`, which ends the process): each the app's `MessageWidgetCore` on its own queue in the extension's pool (two 8 MB threads),
+  answered from that queue (the entry point accepts `XPCReceivedMessage`s and replies later), with its wakes recorded
+  for the app to time and its storage commits collected into the reply. Debug Settings ▸ "Widgets in the runtime
+  extension", `WidgetRuntimeExtensionTests` (harness, Tier 1: fixtures through the real XPC, a boot while it starts) and
+  DEBUG Debug Settings ▸ "Widget extension self-test" (or the DEBUG launch argument `-widget-extension-self-test`, which
+  prints its result) use it; widgets run in the app unless the server's switch says otherwise. To build without the extension where the profile exists: set
+  `telegram_has_widget_runtime_extension = False` in `build-input/configuration-repository/variables.bzl` (put it back
+  after) and run bazel with Make.py's command line, since Make.py rewrites that file. The self-test pins the page's
+  clock and `Math.random` (`WRSession.pinClockForSelfTest:seed:`), so the extension's boot and the app's compare equal.
+  Traps: rules_apple writes `<name>_entitlements.entitlements`, so an entitlements target named `<name>_Entitlements`
+  is the same file on APFS; the simulator neither sandboxes the extension nor enforces its ~35 MB memory limit, and
+  its CPU clocks read 0 only on a device: check those on hardware.
 - **The widget harness** (`Tests/WidgetHarness`, its own [`CLAUDE.md`](../../../../Tests/WidgetHarness/CLAUDE.md))
   hosts the real chat bubbles (`ChatMessageItemImpl` → `ChatMessageWidgetBubbleContentNode`) over the composer
   harness's loginless app context, with the conformance set, the corpus or its fixtures, and a readout

@@ -31,8 +31,10 @@ public final class NewsFeedPostExpandedContent {
     public let openInstantPage: (EngineMessage) -> Void
     /// A tap on the bubble's reply header: the post it replies to.
     public let openMessage: (EngineMessage.Id) -> Void
+    /// The post's text can be selected (its long press's card): the selection's menu and actions. Nil in the feed.
+    public let textSelection: ChatMessageFeedTextSelection?
 
-    public init(presentationData: PresentationData, accountPeer: EnginePeer?, isTextExpanded: Bool, toggleTextExpanded: @escaping () -> Void, openUrl: @escaping (String) -> Void, openMedia: @escaping (EngineMessage, EngineMedia?, NewsGalleryTransition?) -> Bool, openPeer: @escaping (EnginePeer) -> Void, openInstantPage: @escaping (EngineMessage) -> Void, openMessage: @escaping (EngineMessage.Id) -> Void) {
+    public init(presentationData: PresentationData, accountPeer: EnginePeer?, isTextExpanded: Bool, toggleTextExpanded: @escaping () -> Void, openUrl: @escaping (String) -> Void, openMedia: @escaping (EngineMessage, EngineMedia?, NewsGalleryTransition?) -> Bool, openPeer: @escaping (EnginePeer) -> Void, openInstantPage: @escaping (EngineMessage) -> Void, openMessage: @escaping (EngineMessage.Id) -> Void, textSelection: ChatMessageFeedTextSelection? = nil) {
         self.presentationData = presentationData
         self.accountPeer = accountPeer
         self.isTextExpanded = isTextExpanded
@@ -42,6 +44,7 @@ public final class NewsFeedPostExpandedContent {
         self.openPeer = openPeer
         self.openInstantPage = openInstantPage
         self.openMessage = openMessage
+        self.textSelection = textSelection
     }
 
     static func isEqual(_ lhs: NewsFeedPostExpandedContent?, _ rhs: NewsFeedPostExpandedContent?) -> Bool {
@@ -58,6 +61,9 @@ public final class NewsFeedPostExpandedContent {
             return false
         }
         if lhs.isTextExpanded != rhs.isTextExpanded {
+            return false
+        }
+        if (lhs.textSelection == nil) != (rhs.textSelection == nil) {
             return false
         }
         return true
@@ -123,7 +129,8 @@ private func newsExpandedPostParts(messages: [EngineMessage]) -> (bubble: [Engin
 /// must show what the whole text shows.
 private func newsBubbleMessage(_ message: EngineMessage, cutLength: Int?) -> EngineMessage {
     var attributes = message.attributes.filter { attribute in
-        if attribute is ReactionsMessageAttribute || attribute is ReplyThreadMessageAttribute {
+        // A sponsored post's attribute too: with it the chat draws its own ad (title, button) rather than the post.
+        if attribute is ReactionsMessageAttribute || attribute is ReplyThreadMessageAttribute || attribute is AdMessageAttribute {
             return false
         }
         return true
@@ -141,12 +148,13 @@ private func newsBubbleMessage(_ message: EngineMessage, cutLength: Int?) -> Eng
 
 /// A collapsed message split around Show more: its cut text without the link preview, and the preview on its own,
 /// so Show more stands between the text and the preview rather than under it. nil when the message has no preview.
+/// The buttons under the message (its inline keyboard) go with the preview, the end of the post, as in a chat.
 private func newsCollapsedMessageParts(_ message: EngineMessage, cutLength: Int) -> (text: EngineMessage, preview: EngineMessage)? {
     let raw = message._asMessage()
     guard let webpage = raw.media.first(where: { $0 is TelegramMediaWebpage }) else {
         return nil
     }
-    let text = newsBubbleMessage(EngineMessage(raw.withUpdatedMedia(raw.media.filter { !($0 is TelegramMediaWebpage) })), cutLength: cutLength)
+    let text = newsBubbleMessage(EngineMessage(raw.withUpdatedMedia(raw.media.filter { !($0 is TelegramMediaWebpage) }).withUpdatedAttributes(raw.attributes.filter { !($0 is ReplyMarkupMessageAttribute) })), cutLength: cutLength)
     let preview = newsBubbleMessage(EngineMessage(raw.withUpdatedText("").withUpdatedMedia([webpage]).withUpdatedAttributes(raw.attributes.filter { !($0 is TextEntitiesMessageAttribute) })), cutLength: nil)
     return (text, preview)
 }
@@ -212,6 +220,10 @@ private final class NewsGalleryItemView: UIView {
     private let durationLabel = UILabel()
     private(set) var mediaId: EngineMedia.Id?
     var action: (() -> Void)?
+    /// A concealed spoiler's blur and dust, over the photo (beside it, so the media viewer's snapshot and hiding of the
+    /// photo stay the photo's); kept through its reveal until the dust's reveal ends.
+    private var spoiler: NewsMediaSpoilerOverlayNode?
+    private var spoilerReveal: (() -> Void)?
     /// The photo this view shows, for the media viewer's hidden media: while the viewer shows it, the photo here is
     /// hidden, as the chat hides its own (the viewer zooms out of a copy).
     private var shownMedia: (accountId: AccountRecordId, messageId: EngineMessage.Id, media: EngineMedia)?
@@ -229,7 +241,7 @@ private final class NewsGalleryItemView: UIView {
         self.addSubview(self.imageNode.view)
         self.durationLabel.isHidden = true
         self.addSubview(self.durationLabel)
-        self.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(self.tapped)))
+        self.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(self.tapped(_:))))
     }
 
     required init?(coder: NSCoder) {
@@ -240,7 +252,13 @@ private final class NewsGalleryItemView: UIView {
         self.hiddenMediaDisposable?.dispose()
     }
 
-    @objc private func tapped() {
+    @objc private func tapped(_ recognizer: UITapGestureRecognizer) {
+        // A concealed spoiler's first tap reveals it; the viewer opens on the next.
+        if let spoiler = self.spoiler, !spoiler.isRevealing {
+            self.spoilerReveal?()
+            spoiler.reveal(at: recognizer.location(in: spoiler.view))
+            return
+        }
         self.action?()
     }
 
@@ -259,7 +277,7 @@ private final class NewsGalleryItemView: UIView {
         self.durationLabel.alpha = isHidden ? 0.0 : 1.0
     }
 
-    func update(context: AccountContext, item: NewsGalleryMedia, size: CGSize) {
+    func update(context: AccountContext, item: NewsGalleryMedia, size: CGSize, spoilerReveals: NewsSpoilerReveals?) {
         if self.hiddenMediaDisposable == nil {
             self.hiddenMediaDisposable = (context.sharedContext.mediaManager.galleryHiddenMediaManager.hiddenIds()
             |> deliverOnMainQueue).start(next: { [weak self] ids in
@@ -286,6 +304,7 @@ private final class NewsGalleryItemView: UIView {
         }
         let apply = self.imageNode.asyncLayout()(TransformImageArguments(corners: ImageCorners(), imageSize: item.dimensions.aspectFilled(size), boundingSize: size, intrinsicInsets: UIEdgeInsets()))
         apply()
+        self.updateSpoiler(context: context, item: item, size: size, spoilerReveals: spoilerReveals)
         if let duration = item.videoDuration {
             // A text shadow, not a layer shadow: no offscreen pass for every video while scrolling.
             self.durationLabel.attributedText = newsVideoDurationString(duration: duration)
@@ -295,6 +314,42 @@ private final class NewsGalleryItemView: UIView {
         } else {
             self.durationLabel.isHidden = true
         }
+    }
+
+    /// A spoiler photo or video stays concealed until revealed on the screen: blurred, under the chat's dust.
+    private func updateSpoiler(context: AccountContext, item: NewsGalleryMedia, size: CGSize, spoilerReveals: NewsSpoilerReveals?) {
+        let messageId = item.message.id
+        let isConcealed = spoilerReveals?.isMediaConcealed(messageId: messageId, hasSpoiler: item.message.attributes.contains(where: { $0 is MediaSpoilerMessageAttribute })) ?? false
+        if isConcealed {
+            let spoiler: NewsMediaSpoilerOverlayNode
+            if let current = self.spoiler {
+                spoiler = current
+            } else {
+                spoiler = NewsMediaSpoilerOverlayNode(enableAnimations: context.sharedContext.energyUsageSettings.fullTranslucency)
+                spoiler.revealed = { [weak self, weak spoiler] in
+                    guard let self, let spoiler, self.spoiler === spoiler else {
+                        return
+                    }
+                    self.removeSpoiler()
+                }
+                // Under "▶ 0:12", over the photo.
+                self.insertSubview(spoiler.view, aboveSubview: self.imageNode.view)
+                self.spoiler = spoiler
+            }
+            self.spoilerReveal = { [weak spoilerReveals] in
+                spoilerReveals?.revealMedia(messageId: messageId)
+            }
+            spoiler.frame = self.imageNode.frame
+            spoiler.update(context: context, message: item.message, media: item.media, dimensions: item.dimensions, size: size, cornerRadius: NewsExpandedPostMetrics.galleryCornerRadius)
+        } else if let spoiler = self.spoiler, !spoiler.isRevealing {
+            self.removeSpoiler()
+        }
+    }
+
+    private func removeSpoiler() {
+        self.spoiler?.view.removeFromSuperview()
+        self.spoiler = nil
+        self.spoilerReveal = nil
     }
 
     /// A mode morph: the photo travels into its place from `rect` (in this view) on `transition`, on the path the row's
@@ -334,6 +389,16 @@ private final class NewsHorizontalStripView: UIScrollView {
         self.contentInsetAdjustmentBehavior = .never
         self.delaysContentTouches = false
         self.canCancelContentTouches = true
+        if #available(iOS 26.0, *) {
+            // UIKit's automatic edge effects: the only scroll view in the feed's rows, the strip slides under the header's
+            // and the tab bar's glass as the list scrolls, where UIKit would draw a soft blur at its edges that rides with
+            // the row (a haze at a list position while scrolling). The feed draws its own edges, as the app's other helper
+            // scroll views do (`ScrollToTopView`, `NavigationModalContainer`, `MinimizedContainer`).
+            self.topEdgeEffect.isHidden = true
+            self.bottomEdgeEffect.isHidden = true
+            self.leftEdgeEffect.isHidden = true
+            self.rightEdgeEffect.isHidden = true
+        }
     }
 
     required init?(coder: NSCoder) {
@@ -362,6 +427,9 @@ private final class NewsBubbleSlot {
     private(set) var itemNode: ListViewItemNode?
     /// Where the item's content lies in it, from the last layout.
     private(set) var contentFrame = CGRect()
+    /// The bottom of everything the item draws (in it), from the last layout: lower than the content's when buttons
+    /// hang under the bubble.
+    private var contentBottom: CGFloat = 0.0
     private(set) var size = CGSize()
     /// The row is in a window (the News screen is on screen): media in the bubble play only then.
     var isInWindow = false {
@@ -381,7 +449,11 @@ private final class NewsBubbleSlot {
         return self.itemNode?.supernode != nil
     }
 
+    /// The item and width of the last layout, for `relayoutInPlace`.
+    private var lastItem: (item: ListViewItem, width: CGFloat)?
+
     func update(item: ListViewItem, width: CGFloat, synchronousLoad: Bool) {
+        self.lastItem = (item, width)
         let params = ListViewItemLayoutParams(width: width, leftInset: 0.0, rightInset: 0.0, availableHeight: 10000.0, isStandalone: true)
         let neighbors = ListViewItemNeighbors(previous: nil, next: nil)
         if let itemNode = self.itemNode {
@@ -410,8 +482,36 @@ private final class NewsBubbleSlot {
         if let itemNode = self.itemNode {
             // Where the bubble's content lies in its item: the text starts a fixed distance into it.
             self.contentFrame = (itemNode as? ChatMessageItemView)?.contentFrame() ?? CGRect(origin: CGPoint(x: 3.0, y: itemNode.insets.top), size: self.size)
+            self.contentBottom = (itemNode as? ChatMessageItemView)?.contentBottom() ?? self.contentFrame.maxY
             self.updateVisibility()
         }
+    }
+
+    /// The item asked to be laid out again (`ChatMessageFeedItemActions.requestUpdate`: a spoiler revealed, and whatever
+    /// else of the chat's asks it). Laid out in place on the chat's animated update, which plays a spoiler's reveal from
+    /// the tap, when its size holds (`newsBubbleRelayout`). Otherwise nothing is applied here and the answer is
+    /// `.rowLayout`: the row lays itself out again, since its height is the list's. Nothing the layout's measure reads is
+    /// consumed before its apply. Nil: no bubble shown.
+    func relayoutInPlace() -> NewsBubbleRelayout? {
+        guard let (item, width) = self.lastItem, let itemNode = self.itemNode, itemNode.supernode != nil else {
+            return nil
+        }
+        let params = ListViewItemLayoutParams(width: width, leftInset: 0.0, rightInset: 0.0, availableHeight: 10000.0, isStandalone: true)
+        let size = self.size
+        var result: NewsBubbleRelayout?
+        item.updateNode(async: { $0() }, node: {
+            return itemNode
+        }, params: params, neighbors: ListViewItemNeighbors(previous: nil, next: nil), animation: .System(duration: 0.3, transition: ControlledTransition(duration: 0.3, curve: .easeInOut, interactive: false)), completion: { layout, apply in
+            let relayout = newsBubbleRelayout(currentSize: size, measuredSize: layout.size)
+            result = relayout
+            guard case .inPlace = relayout else {
+                return
+            }
+            itemNode.contentSize = layout.contentSize
+            itemNode.insets = layout.insets
+            apply(ListViewItemApply())
+        })
+        return result
     }
 
     /// In a window, the whole bubble counts as on screen for the chat's media: a video plays as it would in the
@@ -423,16 +523,20 @@ private final class NewsBubbleSlot {
         itemNode.visibility = self.isInWindow ? .visible(1.0, CGRect(origin: CGPoint(), size: self.size)) : .none
     }
 
-    /// Places the container so the content's text starts at `textOrigin`, and returns the content's bottom. Never
-    /// animated: the item inside is turned by π about the container's centre, so a height that animates shows the
-    /// item above its place by the growth at first (Show more pushed the text up). The origin never changes between
-    /// layouts, so the content stays put and the rows below move.
+    /// Places the container so the content's text starts at `textOrigin`, and returns the content's bottom: the
+    /// text's last line, or the bottom of the buttons under the bubble (the inline keyboard), which the bubble draws
+    /// below its content's frame. Never animated: the item inside is turned by π about the container's centre, so a
+    /// height that animates shows the item above its place by the growth at first (Show more pushed the text up). The
+    /// origin never changes between layouts, so the content stays put and the rows below move.
     func place(textOrigin: CGPoint) -> CGFloat {
         let metrics = NewsExpandedPostMetrics.self
         let textLeading = self.contentFrame.minX + metrics.bubbleTextLeadingInset - 3.0
         let containerFrame = CGRect(origin: CGPoint(x: textOrigin.x - textLeading, y: textOrigin.y - metrics.bubbleTextTopInset - self.contentFrame.minY), size: self.size)
         self.containerNode.view.frame = containerFrame
         self.containerNode.view.isHidden = false
+        if self.contentBottom > self.contentFrame.maxY {
+            return containerFrame.minY + self.contentBottom
+        }
         return containerFrame.minY + self.contentFrame.maxY - metrics.bubbleTextTopInset
     }
 
@@ -443,6 +547,11 @@ private final class NewsBubbleSlot {
             self.itemNode = nil
         }
         self.containerNode.view.isHidden = true
+    }
+
+    /// The item's text can be selected as in a chat's message menu (`ChatMessageItemView.setTextSelectionAvailable`).
+    func setTextSelectionAvailable(_ value: Bool) {
+        (self.itemNode as? ChatMessageItemView)?.setTextSelectionAvailable(value)
     }
 
     /// Draws the item now: the chat's text draws asynchronously, a frame after its layout.
@@ -497,6 +606,11 @@ final class NewsExpandedPostContentView: UIView {
     private var isRevealing = false
     /// A collapsed post's link preview, after Show more.
     private let previewBubble = NewsBubbleSlot()
+    /// A bubble asked to be laid out again; the next main-queue turn does it once (a request may come from inside the
+    /// bubble's own layout).
+    private var isBubbleRelayoutScheduled = false
+    /// A bubble's size changes with what it asked for: the row lays itself out again (its height is the list's).
+    var requestRowLayout: (() -> Void)?
     private let showMoreView = ComponentView<Empty>()
     private let galleryView = NewsHorizontalStripView()
     private var galleryItemViews: [NewsGalleryItemView] = []
@@ -606,9 +720,26 @@ final class NewsExpandedPostContentView: UIView {
         preconditionFailure()
     }
 
+    private func scheduleBubbleRelayout() {
+        guard !self.isBubbleRelayoutScheduled else {
+            return
+        }
+        self.isBubbleRelayoutScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else {
+                return
+            }
+            self.isBubbleRelayoutScheduled = false
+            let relayouts = [self.bubble.relayoutInPlace(), self.previewBubble.relayoutInPlace()]
+            if relayouts.contains(.rowLayout) {
+                self.requestRowLayout?()
+            }
+        }
+    }
+
     /// Whether `gesture` at `point` (in this view) belongs to the content: a bubble's link or media (the bubble's
-    /// plain text is the row's, as the space beside it), a gallery item or Show more. The row's tap, highlight and
-    /// long press leave those alone.
+    /// plain text is the row's, as the space beside it), a gallery item or Show more. The row's tap and long press
+    /// leave those alone.
     func ownsGesture(_ gesture: TapLongTapOrDoubleTapGesture, at point: CGPoint) -> Bool {
         for slot in [self.bubble, self.previewBubble] where slot.ownsGesture(gesture, at: point, in: self) {
             return true
@@ -716,12 +847,21 @@ final class NewsExpandedPostContentView: UIView {
             return CGRect(origin: CGPoint(x: maxX - size.width, y: floorToScreenPixels(headerMidY - size.height * 0.5)), size: size)
         }
         var metaMaxX = contentMaxX
+        // A sponsored post shows none of it: its badge follows the name (the row's).
+        let showsMeta = !component.isAd
+        // A preview opens nothing: no chevron.
+        let showsChevron = showsMeta && !component.isPreview
+        self.chevronView.isHidden = !showsChevron
         frameTransition.setFrame(view: self.chevronView, frame: centred(maxX: metaMaxX, size: chevronSize))
-        metaMaxX -= chevronSize.width + 6.0
+        if showsChevron {
+            metaMaxX -= chevronSize.width + 6.0
+        }
         let timeFrame = centred(maxX: metaMaxX, size: timeSize)
-        metaMaxX -= timeSize.width
+        if showsMeta {
+            metaMaxX -= timeSize.width
+        }
         var viewCount: Int?
-        for message in component.messages {
+        for message in component.messages where showsMeta {
             for attribute in message.attributes {
                 if let attribute = attribute as? ViewCountMessageAttribute {
                     viewCount = max(viewCount ?? 0, attribute.count)
@@ -787,7 +927,9 @@ final class NewsExpandedPostContentView: UIView {
             content.openInstantPage(message)
         }, navigateToMessage: { id in
             content.openMessage(id)
-        })
+        }, requestUpdate: { [weak self] in
+            self?.scheduleBubbleRelayout()
+        }, textSelection: content.textSelection, searchTextHighlight: component.searchQuery)
         let bubbleWidth = contentWidth + metrics.bubbleWidthOverhead
         // Show more toggled: the rows and the gallery below ride the pass's spring, and the rest of the text is
         // revealed. The cut is drawn as the start of the whole text, so the text stays put while a clip around it grows
@@ -820,6 +962,7 @@ final class NewsExpandedPostContentView: UIView {
         }
         if !bubbleMessages.isEmpty {
             self.bubble.update(item: context.sharedContext.makeChatMessageFeedItem(context: context, messages: bubbleMessages, presentationData: content.presentationData, accountPeer: content.accountPeer, actions: actions), width: bubbleWidth, synchronousLoad: synchronousLoad)
+            self.bubble.setTextSelectionAvailable(content.textSelection != nil)
             self.bubbleTextOrigin = CGPoint(x: contentX, y: nextY)
             nextY = self.bubble.place(textOrigin: CGPoint(x: contentX, y: nextY))
             if reveals {
@@ -867,6 +1010,7 @@ final class NewsExpandedPostContentView: UIView {
 
         if !previewMessages.isEmpty {
             self.previewBubble.update(item: context.sharedContext.makeChatMessageFeedItem(context: context, messages: previewMessages, presentationData: content.presentationData, accountPeer: content.accountPeer, actions: actions), width: bubbleWidth, synchronousLoad: synchronousLoad)
+            self.previewBubble.setTextSelectionAvailable(content.textSelection != nil)
             nextY += metrics.showMoreTopSpacing
             nextY = self.previewBubble.place(textOrigin: CGPoint(x: contentX, y: nextY))
             if crossfades {
@@ -899,7 +1043,7 @@ final class NewsExpandedPostContentView: UIView {
             for (index, media) in parts.gallery.enumerated() {
                 let view = self.galleryItemViews[index]
                 frameTransition.setFrame(view: view, frame: layout.items[index])
-                view.update(context: context, item: media, size: layout.items[index].size)
+                view.update(context: context, item: media, size: layout.items[index].size, spoilerReveals: component.spoilerReveals)
                 view.action = { [weak view] in
                     let _ = content.openMedia(media.message, media.media, view?.transition)
                 }

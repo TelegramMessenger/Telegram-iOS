@@ -1,10 +1,28 @@
 import Foundation
 
 public enum RTFImport {
-    public static func document(fromRTF data: Data) -> Document? {
+    /// What a gap between two top-level paragraphs that exists only as paragraph spacing (`\saN` after the first,
+    /// `\sbN` before the second) of at least `RTFDocumentParser.blankLineSpacingTwips` becomes. WebKit writes a copied
+    /// page's paragraph margins that way (a ChatGPT or Claude reply: `<p>`, `<h3>`, `<li>`). Items of one list stay
+    /// on consecutive lines, and a gap that already is an empty paragraph gains no second one (#70).
+    public enum ParagraphSpacing {
+        /// Paragraphs follow each other.
+        case ignored
+        /// Every such gap is an empty paragraph: a paste that flattens to text (the legacy composer).
+        /// Both modes then tidy the pasted blank lines: none right under a heading or a bold label line ("Комплектация:"),
+        /// never two in a row, none at either end (`normalizeBlankLines`).
+        case blankLines
+        /// As `blankLines`, but only between two body paragraphs, list items included: a heading or a code block is
+        /// already set apart by the rich renderer's block spacing, which a blank line beside it would double.
+        case blankLinesBetweenBodyParagraphs
+    }
+
+    public static func document(fromRTF data: Data, paragraphSpacing: ParagraphSpacing = .ignored) -> Document? {
         // Cheap guard: must look like RTF.
         guard data.starts(with: Array("{\\rtf".utf8)) || String(decoding: data.prefix(16), as: UTF8.self).contains("{\\rtf") else { return nil }
-        let blocks = RTFDocumentParser().parse(RTFTokenizer.tokenize(data))
+        let parser = RTFDocumentParser()
+        parser.paragraphSpacing = paragraphSpacing
+        let blocks = parser.parse(RTFTokenizer.tokenize(data))
         return blocks.isEmpty ? nil : Document(blocks: blocks)
     }
 }
@@ -25,6 +43,12 @@ private struct RTFState {
 }
 
 final class RTFDocumentParser {
+    /// 8pt: WebKit's paragraph margins (≥ 12pt) and Word's default 8pt after a paragraph read as a blank line,
+    /// Google Docs' 6pt after a heading does not.
+    static let blankLineSpacingTwips = 160
+
+    var paragraphSpacing: RTFImport.ParagraphSpacing = .ignored
+
     private var stack: [RTFState] = [RTFState()]
     private var state: RTFState {
         get { stack[stack.count - 1] }
@@ -40,6 +64,27 @@ final class RTFDocumentParser {
     private var curListMarkerText = ""       // text captured inside \listtext / \pntext
     private var curSawListText = false       // a \listtext/\pntext marker group was seen this paragraph
 
+    // Paragraph spacing in twips (paragraph formatting: kept across \par, reset by \pard).
+    private var curSpaceBefore = 0           // \sbN
+    private var curSpaceAfter = 0            // \saN
+    // The last top-level text block's spacing after it and whether it was a list item; nil after an empty
+    // paragraph or a table, or before the first block (no blank line goes there).
+    private var previousBlockGap: (spaceAfter: Int, isListItem: Bool)? = nil
+    // The blank lines `paragraphSpacing` inserted, by block index.
+    private var gapBlankLineIndices: [Int] = []
+    // Each top-level text paragraph's point size (at its end, which its style is read from) and how much of its
+    // text is set in each size, by block index (`readHeadingsAgainstBodySize`).
+    private var paragraphPointSizes: [Int: (pt: Int, lengthBySize: [Int: Int])] = [:]
+    // Label lines ("Комплектация:"), and the main size of each paragraph bold throughout (`normalizeBlankLines`).
+    private var labelParagraphIDs: Set<BlockID> = []
+    private var boldParagraphSizes: [BlockID: Int] = [:]
+    // The body size `readHeadingsAgainstBodySize` read headings against, when it did.
+    private var scaledBodySize: Int?
+    // How much of the current paragraph's text is set in each point size; cleared whenever `runs` is emptied.
+    private var curLengthBySize: [Int: Int] = [:]
+    // `\cocoatextscaling1`: the sizes are iOS-scaled (UIKit's and WebKit's RTF on iOS).
+    private var textIsScaled = false
+
     // Field handling state (parser-level, not group-scoped).
     private var fldInstText = ""             // accumulates \fldinst text
     private var fldInstDepth = 0            // stack.count when \fldinst was entered
@@ -51,7 +96,11 @@ final class RTFDocumentParser {
     private static let emojiPrefix = "tg://emoji?id="
 
     // Current paragraph being built.
-    private var runs: [TextRun] = []
+    private var runs: [TextRun] = [] {
+        didSet {
+            if runs.isEmpty { curLengthBySize = [:] }
+        }
+    }
     private var curText = ""
     private var curAttrs = CharacterAttributes()
     var blocks: [Block] = []
@@ -64,6 +113,13 @@ final class RTFDocumentParser {
     private var inTable = false
     private var currentParagraphInTable = false
     private var rowIsHeader = false
+    /// The paragraph's table nesting level (`\itapN`; `\pard` resets it). A nested table's row definition
+    /// (Cocoa writes `\itap2\trowd\cellx…` inside the outer row, after the outer row's own `\cellx`es) is
+    /// not the outer table's: nested tables are flattened into their cell's text, so their `\trowd`,
+    /// `\trhdr` and `\cellx` are ignored rather than replacing the outer row's edges.
+    /// Producers (Cocoa, Word) start every outer row and cell with `\pard` or `\itap1`; one that did not
+    /// would reuse the previous row's edges (never fewer columns than cells: `flushRowInTable` adds them).
+    private var tableNestingLevel = 0
     private var cellEdges: [Int] = []
     private var curCellBlocks: [Block] = []
     private var curRowCells: [Cell] = []
@@ -74,7 +130,120 @@ final class RTFDocumentParser {
         for tok in tokens { handle(tok) }
         flushTableIfAny()
         flushParagraph()
+        readHeadingsAgainstBodySize()
+        if paragraphSpacing == .blankLinesBetweenBodyParagraphs {
+            dropGapBlankLinesBesideNonBodyBlocks()
+        }
+        if paragraphSpacing != .ignored {
+            normalizeBlankLines()
+        }
         return blocks
+    }
+
+    /// A pasted fragment's blank lines (#70): none right under a heading or label, which its content follows directly
+    /// (as WhatsApp shows a reply), never two in a row, none at either end. A blank line is an empty or whitespace-only
+    /// body paragraph, the page's spacer included. Keep in step with TextFormat's `pastedMarkdownContentResolvingBlankLines`
+    /// and `attributedStringWithParagraphSpacingAsBlankLines`.
+    private func normalizeBlankLines() {
+        func isBlankLine(_ block: Block) -> Bool {
+            guard case .paragraph(let paragraph) = block, paragraph.style == .body, paragraph.list == nil else { return false }
+            return paragraph.runs.allSatisfy { $0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        }
+        func isHeadingLike(_ block: Block) -> Bool {
+            guard case .paragraph(let paragraph) = block, paragraph.list == nil else { return false }
+            if paragraph.style != .body || labelParagraphIDs.contains(paragraph.id) {
+                return true
+            }
+            // A bold paragraph that is body text only because of the body-size reading (a Safari `<h3>`, smaller than
+            // the page's body) is still a heading; one at the body size itself is a bold sentence.
+            if let scaledBodySize, let size = boldParagraphSizes[paragraph.id] {
+                return size >= 18 && size != scaledBodySize
+            }
+            return false
+        }
+        var result: [Block] = []
+        for block in blocks {
+            if isBlankLine(block) {
+                guard let previous = result.last, !isBlankLine(previous), !isHeadingLike(previous) else { continue }
+            }
+            result.append(block)
+        }
+        while let last = result.last, isBlankLine(last) {
+            result.removeLast()
+        }
+        blocks = result
+    }
+
+    /// One line of text that ends with ":" and is bold throughout: "**Комплектация:**", "**Position:**" — a label its
+    /// content follows. A plain line that ends with ":", however short, is the author's text and keeps the blank line
+    /// under it. Keep in step with TextFormat's `pastedParagraphIsLabelLine`.
+    static func isLabelLine(_ runs: [TextRun]) -> Bool {
+        let text = runs.map(\.text).joined()
+        guard !text.contains("\n"), !text.contains("\u{2028}") else { return false }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count > 1, trimmed.hasSuffix(":") else { return false }
+        return isBoldThroughout(runs)
+    }
+
+    static func isBoldThroughout(_ runs: [TextRun]) -> Bool {
+        return runs.allSatisfy { $0.attributes.bold || $0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    }
+
+    /// RTF sizes are absolute, and a paragraph of 18pt or more reads as a heading (against RTF's 12pt default). iOS
+    /// scales them (`\cocoatextscaling1`): Safari writes a copied page's body at 20–23pt and its `<h3>` smaller, which
+    /// would read as headings throughout. In scaled text, a paragraph no larger than the body size is body text. The
+    /// body size is the size most of the text is set in, run by run (WebKit ends a list item at a smaller size than
+    /// its text), and must be at least 18pt and either hold half the text in two paragraphs or more (with no text
+    /// paragraph below 18pt), or sit right
+    /// under a smaller paragraph of 18pt or more, or be larger than list items of 18pt or more (a heading, or a list,
+    /// smaller than its body only happens on a scaled-up page). So a copy that is mostly headings keeps them, and so
+    /// does a lone paragraph; unscaled RTF keeps the absolute reading.
+    private func readHeadingsAgainstBodySize() {
+        guard textIsScaled, paragraphPointSizes.count >= 2 else { return }
+        func largestShare(_ lengthBySize: [Int: Int]) -> Int? {
+            // The most text; on a tie, the smaller size.
+            return lengthBySize.max(by: { $0.value < $1.value || ($0.value == $1.value && $0.key > $1.key) })?.key
+        }
+        var lengthBySize: [Int: Int] = [:]
+        for entry in paragraphPointSizes.values {
+            lengthBySize.merge(entry.lengthBySize, uniquingKeysWith: +)
+        }
+        guard let bodySize = largestShare(lengthBySize), bodySize >= 18 else { return }
+        // Each text paragraph's main size, in document order, and whether it is a list item.
+        let paragraphs: [(size: Int, isListItem: Bool)] = paragraphPointSizes.keys.sorted().compactMap { index in
+            guard let size = largestShare(paragraphPointSizes[index]?.lengthBySize ?? [:]) else { return nil }
+            if case .paragraph(let paragraph) = blocks[index] {
+                return (size, paragraph.list != nil)
+            }
+            return (size, false)
+        }
+        // A page with a text paragraph below 18pt is not scaled up: its large paragraphs are headings, however much
+        // text they hold.
+        let holdsTheBody = (lengthBySize[bodySize] ?? 0) * 2 >= lengthBySize.values.reduce(0, +) && paragraphs.filter({ $0.size == bodySize }).count >= 2 && !paragraphs.contains(where: { $0.size < 18 })
+        let hasASmallerHeadingOrList = paragraphs.indices.contains { i in
+            guard paragraphs[i].size >= 18, paragraphs[i].size < bodySize else { return false }
+            return paragraphs[i].isListItem || (i + 1 < paragraphs.count && paragraphs[i + 1].size == bodySize)
+        }
+        guard holdsTheBody || hasASmallerHeadingOrList else { return }
+        scaledBodySize = bodySize
+        for (index, entry) in paragraphPointSizes where entry.pt <= bodySize {
+            if case .paragraph(var paragraph) = blocks[index], paragraph.style != .body {
+                paragraph.style = .body
+                blocks[index] = .paragraph(paragraph)
+            }
+        }
+    }
+
+    /// `.blankLinesBetweenBodyParagraphs`: an inserted blank line stays only between two body paragraphs (list items
+    /// included), once headings are known.
+    private func dropGapBlankLinesBesideNonBodyBlocks() {
+        func isBodyParagraph(_ index: Int) -> Bool {
+            guard index >= 0, index < blocks.count, case .paragraph(let paragraph) = blocks[index] else { return false }
+            return paragraph.style == .body
+        }
+        for index in gapBlankLineIndices.reversed() where !(isBodyParagraph(index - 1) && isBodyParagraph(index + 1)) {
+            blocks.remove(at: index)
+        }
     }
 
     private func attrsForState() -> CharacterAttributes {
@@ -98,6 +267,7 @@ final class RTFDocumentParser {
     }
 
     private func appendText(_ s: String) {
+        curLengthBySize[state.fontSizeHalfPoints / 2, default: 0] += s.count
         let a = attrsForState()
         if a != curAttrs { flushRun(); curAttrs = a }
         curText += s
@@ -113,6 +283,7 @@ final class RTFDocumentParser {
         guard !runs.isEmpty else {
             if allowEmpty {
                 blocks.append(.paragraph(ParagraphBlock(id: .generate(), style: .body, runs: [])))
+                previousBlockGap = nil
             }
             runs = []
             curListLevel = nil
@@ -120,6 +291,9 @@ final class RTFDocumentParser {
             curSawListText = false
             return
         }
+        // A paragraph of nothing but whitespace (a page's `<p>&nbsp;</p>` or `<p><br></p>` spacer) already is the
+        // blank line between its neighbours: none is added beside it.
+        let isBlankLine = runs.allSatisfy { $0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         // Code: every run mono → merge into a trailing code block.
         if runs.allSatisfy({ $0.attributes.inlineCode }) {
             let stripped = runs.map { TextRun(text: $0.text, attributes: CharacterAttributes()) }
@@ -127,12 +301,15 @@ final class RTFDocumentParser {
                 last.runs.append(TextRun(text: "\n")); last.runs.append(contentsOf: stripped)
                 blocks[blocks.count - 1] = .code(last)
             } else {
+                if !isBlankLine { appendBlankLineForParagraphGap(isListItem: false) }
                 blocks.append(.code(CodeBlock(id: .generate(), runs: stripped)))
             }
+            previousBlockGap = isBlankLine ? nil : (curSpaceAfter, false)
             runs = []; return
         }
         let pt = state.fontSizeHalfPoints / 2
-        let style: ParagraphStyleName = pt >= 23 ? .heading1 : pt >= 20 ? .heading2 : pt >= 18 ? .heading3 : .body
+        // A whitespace-only spacer is a blank line, whatever size it is set in: never a heading.
+        let style: ParagraphStyleName = isBlankLine ? .body : pt >= 23 ? .heading1 : pt >= 20 ? .heading2 : pt >= 18 ? .heading3 : .body
         var list: ListMembership? = nil
         if curListLevel != nil || curSawListText {
             let lvl = curListLevel ?? 0
@@ -152,11 +329,40 @@ final class RTFDocumentParser {
                 runs[0] = TextRun(text: det.remainder, attributes: first.attributes)
             }
         }
-        blocks.append(.paragraph(ParagraphBlock(id: .generate(), style: style, list: list, runs: runs)))
+        if !isBlankLine {
+            appendBlankLineForParagraphGap(isListItem: list != nil)
+            paragraphPointSizes[blocks.count] = (pt, curLengthBySize)
+        }
+        let paragraph = ParagraphBlock(id: .generate(), style: style, list: list, runs: runs)
+        if list == nil {
+            if RTFDocumentParser.isLabelLine(runs) {
+                labelParagraphIDs.insert(paragraph.id)
+            }
+            if RTFDocumentParser.isBoldThroughout(runs) {
+                // The size most of its text is set in (on a tie, the smaller), or the size at its end.
+                boldParagraphSizes[paragraph.id] = curLengthBySize.max(by: { $0.value < $1.value || ($0.value == $1.value && $0.key > $1.key) })?.key ?? pt
+            }
+        }
+        blocks.append(.paragraph(paragraph))
+        previousBlockGap = isBlankLine ? nil : (curSpaceAfter, list != nil)
         runs = []
         curListLevel = nil
         curListMarkerText = ""
         curSawListText = false
+    }
+
+    /// `paragraphSpacing`: an empty paragraph before the block being appended when the spacing between it and the
+    /// previous one reads as a blank line (see `RTFImport.ParagraphSpacing`). After a list the paragraph's own space
+    /// after counts too: WebKit keeps an `<li>`'s margins but drops the list's, so the paragraph after a list of plain
+    /// items has no space before it, only the spacing every paragraph of the page has after it.
+    private func appendBlankLineForParagraphGap(isListItem: Bool) {
+        guard paragraphSpacing != .ignored, let previous = previousBlockGap else { return }
+        if previous.isListItem && isListItem { return }
+        var spacing = max(previous.spaceAfter, curSpaceBefore)
+        if previous.isListItem { spacing = max(spacing, curSpaceAfter) }
+        guard spacing >= RTFDocumentParser.blankLineSpacingTwips else { return }
+        gapBlankLineIndices.append(blocks.count)
+        blocks.append(.paragraph(ParagraphBlock(id: .generate(), style: .body, runs: [])))
     }
 
     private func handle(_ tok: RTFToken) {
@@ -266,6 +472,10 @@ final class RTFDocumentParser {
             state.underline = false
             state.strike = false
             flushRunBoundary()
+        case "itap":
+            tableNestingLevel = param ?? 1
+        case "trowd" where tableNestingLevel > 1, "trhdr" where tableNestingLevel > 1, "cellx" where tableNestingLevel > 1:
+            break
         case "trowd":
             // A pre-table paragraph (Cocoa/TextEdit emits NO \par before \trowd) must be flushed as its own
             // top-level block BEFORE the table starts, else its pending runs leak into the first cell.
@@ -303,6 +513,7 @@ final class RTFDocumentParser {
             // \pard resets paragraph formatting. Clear the per-paragraph in-cell flag.
             let wasInCellParagraph = currentParagraphInTable
             currentParagraphInTable = false
+            tableNestingLevel = 0
             if wasInCellParagraph {
                 // \pard inside a cell: flush any accumulated in-cell runs but remain in the table.
                 // The next \intbl will re-establish the cell context.
@@ -318,11 +529,22 @@ final class RTFDocumentParser {
             // else: inTable is true but currentParagraphInTable was already false — this is a \pard
             // at the start of a new cell (Word's \pard\intbl pattern). The next \intbl will restore
             // currentParagraphInTable. Do NOT flush the table here; let \par handle it.
+
+            // Read by the flushes above (the paragraph \pard ends); the new paragraph sets its own.
+            curSpaceBefore = 0
+            curSpaceAfter = 0
         case "tab":
             // \tab inside a \listtext / \pntext group is a marker separator — suppress it.
             if !state.inListText { appendText("\t") }
         case "line":
             appendText("\n")
+        case "cocoatextscaling":
+            textIsScaled = (param ?? 0) == 1
+        case "sa":
+            // Not a stylesheet entry's or another skipped destination's spacing: only the body's.
+            if !state.skipDestination { curSpaceAfter = max(0, param ?? 0) }
+        case "sb":
+            if !state.skipDestination { curSpaceBefore = max(0, param ?? 0) }
         default:
             break        // unknown control word → no-op
         }
@@ -383,12 +605,14 @@ final class RTFDocumentParser {
     }
 
     private func flushRowInTable() {
-        if tableColumns.isEmpty && !cellEdges.isEmpty {
-            var prev = 0
-            for e in cellEdges {
-                tableColumns.append(ColumnSpec(width: Double(e - prev) / 20.0))
-                prev = e
-            }
+        // A column per `\cellx` edge, and one for every cell beyond them: a later row with more edges, a cell
+        // without its `\cellx`, or a nested table's `\cellx`es replacing its outer row's (Cocoa writes the
+        // nested row's definition after the outer one's) would leave a row with more cells than columns,
+        // which the editor cannot lay out (#295). A column with no edge of its own gets the default width.
+        while tableColumns.count < max(cellEdges.count, curRowCells.count) {
+            let i = tableColumns.count
+            let width = i < cellEdges.count ? Double(cellEdges[i] - (i > 0 ? cellEdges[i - 1] : 0)) / 20.0 : 0.0
+            tableColumns.append(ColumnSpec(width: width))
         }
         if !curRowCells.isEmpty {
             tableRows.append(Row(id: .generate(), isHeader: rowIsHeader, cells: curRowCells))
@@ -410,6 +634,7 @@ final class RTFDocumentParser {
             return
         }
         blocks.append(.table(TableBlock(id: .generate(), columns: tableColumns, rows: tableRows)))
+        previousBlockGap = nil
         // Reset ALL table accumulators so a following \trowd starts clean.
         tableRows = []
         tableColumns = []

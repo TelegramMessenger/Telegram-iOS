@@ -96,13 +96,7 @@ submodules/SettingsUI/Sources/ReactionNotificationSettingsController.swift
 submodules/SettingsUI/Sources/Search/SettingsSearchableItems.swift
 submodules/SettingsUI/Sources/Text Size/TextSizeSelectionController.swift
 submodules/SettingsUI/Sources/ThemePickerGridItem.swift
-submodules/SettingsUI/Sources/Themes/ThemePreviewControllerNode.swift
 submodules/SettingsUI/Sources/Themes/ThemeSettingsController.swift
-submodules/ShareController/Sources/ShareController.swift
-submodules/ShareController/Sources/ShareControllerNode.swift
-submodules/ShareController/Sources/SharePeersContainerNode.swift
-submodules/ShareController/Sources/ShareSearchContainerNode.swift
-submodules/ShareController/Sources/ShareTopicGridItem.swift
 submodules/StatisticsUI/Sources/ChannelStatsController.swift
 submodules/StatisticsUI/Sources/GroupStatsController.swift
 submodules/StatisticsUI/Sources/StatsMessageItem.swift
@@ -144,7 +138,6 @@ submodules/TelegramUI/Components/ChatThemeScreen/Sources/ChatThemeScreen.swift
 submodules/TelegramUI/Components/Communities/CommunityEditScreen/Sources/CommunityEditScreen.swift
 submodules/TelegramUI/Components/Communities/CommunityViewScreen/Sources/CommunityViewScreen.swift
 submodules/TelegramUI/Components/ComposePollScreen/Sources/ComposePollScreen.swift
-submodules/TelegramUI/Components/DebugCompanionScreen/Sources/DebugCompanionScreen.swift
 submodules/TelegramUI/Components/EmojiStatusComponent/Sources/EmojiStatusComponent.swift
 submodules/TelegramUI/Components/EmojiSuggestionsComponent/Sources/EmojiSuggestionsComponent.swift
 submodules/TelegramUI/Components/EmojiTextAttachmentView/Sources/EmojiTextAttachmentView.swift
@@ -169,15 +162,15 @@ submodules/TelegramUI/Components/MediaManager/PeerMessagesMediaPlaylist/Sources/
 submodules/TelegramUI/Components/MessageInputPanelComponent/Sources/InputContextQueries.swift
 submodules/TelegramUI/Components/MessageInputPanelComponent/Sources/MediaPreviewPanelComponent.swift
 submodules/TelegramUI/Components/MultiplexedVideoNode/Sources/SoftwareVideoThumbnailLayer.swift
+submodules/TelegramUI/Components/PeerInfo/PeerInfoCommon/Sources/PresentAddMembers.swift
 submodules/TelegramUI/Components/PeerInfo/PeerInfoCoverComponent/Sources/PeerInfoCoverComponent.swift
-submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/Panes/PeerInfoGifPaneNode.swift
+submodules/TelegramUI/Components/PeerInfo/PeerInfoData/Sources/PeerInfoData.swift
+submodules/TelegramUI/Components/PeerInfo/PeerInfoData/Sources/PeerInfoMembers.swift
+submodules/TelegramUI/Components/PeerInfo/PeerInfoPanes/Sources/Panes/PeerInfoGifPaneNode.swift
 submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoAvatarTransformContainerNode.swift
-submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoData.swift
 submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoEditingAvatarNode.swift
-submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoMembers.swift
 submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift
 submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenAvatarSetup.swift
-submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PresentAddMembers.swift
 submodules/TelegramUI/Components/PeerInfo/PeerInfoVisualMediaPaneNode/Sources/PeerInfoVisualMediaPaneNode.swift
 submodules/TelegramUI/Components/PeerSelectionController/Sources/PeerSelectionController.swift
 submodules/TelegramUI/Components/PeerSelectionController/Sources/PeerSelectionControllerNode.swift

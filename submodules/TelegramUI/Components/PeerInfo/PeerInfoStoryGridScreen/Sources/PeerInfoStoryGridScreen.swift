@@ -88,7 +88,7 @@ final class PeerInfoStoryGridScreenComponent: Component {
         }
         
         func morePressed(source: UIView) {
-            guard let component = self.component, let controller = self.environment?.controller(), let pane = self.paneNode else {
+            guard let component = self.component, let controller = self.environment?.controller(), self.paneNode != nil else {
                 return
             }
 
@@ -135,34 +135,7 @@ final class PeerInfoStoryGridScreenComponent: Component {
                     
                     paneNode.clearSelection()
                 })))
-            } else if let paneNode = self.paneNode {
-                if !paneNode.isEmpty {
-                    var recurseGenerateAction: ((Bool) -> ContextMenuActionItem)?
-                    let generateAction: (Bool) -> ContextMenuActionItem = { [weak pane] isZoomIn in
-                        let nextZoomLevel = isZoomIn ? pane?.availableZoomLevels().increment : pane?.availableZoomLevels().decrement
-                        let canZoom: Bool = nextZoomLevel != nil
-                        
-                        return ContextMenuActionItem(id: isZoomIn ? 0 : 1, text: isZoomIn ? strings.SharedMedia_ZoomIn : strings.SharedMedia_ZoomOut, textColor: canZoom ? .primary : .disabled, icon: { theme in
-                            return generateTintedImage(image: UIImage(bundleImageName: isZoomIn ? "Chat/Context Menu/ZoomIn" : "Chat/Context Menu/ZoomOut"), color: canZoom ? theme.contextMenu.primaryColor : theme.contextMenu.primaryColor.withMultipliedAlpha(0.4))
-                        }, action: canZoom ? { action in
-                            guard let pane = pane, let zoomLevel = isZoomIn ? pane.availableZoomLevels().increment : pane.availableZoomLevels().decrement else {
-                                return
-                            }
-                            pane.updateZoomLevel(level: zoomLevel)
-                            if let recurseGenerateAction = recurseGenerateAction {
-                                action.updateAction(0, recurseGenerateAction(true))
-                                action.updateAction(1, recurseGenerateAction(false))
-                            }
-                        } : nil)
-                    }
-                    recurseGenerateAction = { isZoomIn in
-                        return generateAction(isZoomIn)
-                    }
-                    
-                    items.append(.action(generateAction(true)))
-                    items.append(.action(generateAction(false)))
-                }
-                
+            } else if self.paneNode != nil {
                 if component.peerId == component.context.account.peerId, case .saved = component.scope {
                     var ignoreNextActions = false
                     items.append(.action(ContextMenuActionItem(text: presentationData.strings.StoryList_ContextShowArchive, icon: { theme in
@@ -717,12 +690,9 @@ public class PeerInfoStoryGridScreen: ViewControllerComponentContainer {
                 }
                 self.titleView?.titleContent = .custom(title: [ChatTitleContent.TitleTextItem(id: AnyHashable(0), content: .text(title))], subtitle: nil, isEnabled: false)
                 
-                var hasMenu = false
-                if componentView.selectedCount != 0 {
-                    hasMenu = true
-                } else if let paneNode = componentView.paneNode, !paneNode.isEmpty {
-                    hasMenu = true
-                }
+                // The archive's menu holds only the selection's actions since its zoom items went (2026-11-16): with nothing
+                // selected there is no menu.
+                let hasMenu = componentView.selectedCount != 0
                 
                 if hasMenu {
                     self.navigationItem.setRightBarButton(self.moreBarButtonItem, animated: false)

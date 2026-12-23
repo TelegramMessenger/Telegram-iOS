@@ -8,11 +8,11 @@
 
 namespace wr {
 
-Node::Node(JSContext* ctx, NodeType type, Document* document)
-    : m_type(type), m_children(JSAllocator<JSValue>(JS_GetRuntime(ctx))) {
+Node::Node(Cx* ctx, NodeType type, Document* document)
+    : m_type(type), m_children(Allocator<Held>(ctx)) {
     if (document) {
         m_document = document;
-        m_documentRef.value = JS_DupValue(ctx, document->object());
+        m_documentRef.set(*this, document->object(ctx));
     }
 }
 
@@ -20,7 +20,7 @@ Document& Node::nodeDocument() const {
     return m_document ? *m_document : static_cast<Document&>(const_cast<Node&>(*this));
 }
 
-Node& Node::rootNode(JSContext* ctx) const {
+Node& Node::rootNode(Cx* ctx) const {
     const Node* n = this;
     while (n->m_parent) {
         n = n->m_parent;
@@ -28,11 +28,11 @@ Node& Node::rootNode(JSContext* ctx) const {
     return const_cast<Node&>(*n);
 }
 
-bool Node::connected(JSContext* ctx) const {
+bool Node::connected(Cx* ctx) const {
     return this->rootNode(ctx).type() == NodeType::Document;
 }
 
-bool Node::isInclusiveAncestorOf(JSContext* ctx, const Node& other) const {
+bool Node::isInclusiveAncestorOf(Cx* ctx, const Node& other) const {
     if (m_children.empty()) {
         return this == &other;
     }
@@ -44,7 +44,7 @@ bool Node::isInclusiveAncestorOf(JSContext* ctx, const Node& other) const {
     return false;
 }
 
-bool Node::isHostIncludingInclusiveAncestorOf(JSContext* ctx, const Node& other) const {
+bool Node::isHostIncludingInclusiveAncestorOf(Cx* ctx, const Node& other) const {
     // Without children and hosting no contents, this node has no host-including descendants.
     if (m_children.empty() && !this->hostsContents()) {
         return this == &other;
@@ -85,8 +85,7 @@ Node* Node::nextSkippingChildren(const Node* stayWithin) const {
     return nullptr;
 }
 
-void Node::insertChildAt(JSContext* ctx, size_t index, Node& child) {
-    JSRuntime* rt = JS_GetRuntime(ctx);
+void Node::insertChildAt(Cx* ctx, size_t index, Node& child) {
     // limit.batch (widget-sandbox v0.3.0): an insertion is one operation, a node's first two (it is made and inserted),
     // and none more for a node whose two this batch paid (put in a fragment first) or that left the document in this
     // batch (a move: its removal counted upstream's one `ins`); counted before anything changes, as a stop past the cap
@@ -97,11 +96,11 @@ void Node::insertChildAt(JSContext* ctx, size_t index, Node& child) {
     if (child.m_announcedBatch == 0) {
         child.m_announcedBatch = batch;
     }
-    // The insert can fail at the memory limit (JSAllocator throws bad_alloc): the reference is taken once it is in.
-    m_children.insert(m_children.begin() + ptrdiff_t(index), child.object());
-    JS_DupValue(ctx, child.object());
+    // The insert can fail at the memory limit (Allocator throws bad_alloc): the reference is taken once it is in.
+    m_children.insert(m_children.begin() + ptrdiff_t(index), Held{});
+    m_children[index].set(*this, child.object(ctx));
     child.m_parent = this;
-    child.m_parentRef.set(rt, JS_DupValue(ctx, this->object()));
+    child.m_parentRef.set(child, this->object(ctx));
     for (size_t i = index; i < m_children.size(); i++) {
         this->childAt(i)->m_index = i;
     }
@@ -111,8 +110,7 @@ void Node::insertChildAt(JSContext* ctx, size_t index, Node& child) {
     this->nodeDocument().noteMutation();
 }
 
-void Node::removeChildAt(JSContext* ctx, size_t index) {
-    JSRuntime* rt = JS_GetRuntime(ctx);
+void Node::removeChildAt(Cx* ctx, size_t index) {
     // limit.batch: a removal from the document is one operation, and an insertion in the same batch is then a move; from
     // a tree outside it (a fragment, a detached element) none, as upstream's shim never sees such trees.
     Runtime& runtime = Runtime::from(ctx);
@@ -122,7 +120,7 @@ void Node::removeChildAt(JSContext* ctx, size_t index) {
     if (fromDocument) {
         child->m_removedBatch = runtime.batchSerial();
     }
-    JSValue childValue = m_children[index];
+    Held childEdge = m_children[index];
     m_children.erase(m_children.begin() + ptrdiff_t(index));
     for (size_t i = index; i < m_children.size(); i++) {
         this->childAt(i)->m_index = i;
@@ -133,12 +131,11 @@ void Node::removeChildAt(JSContext* ctx, size_t index) {
     this->nodeDocument().noteMutation();
     child->m_parent = nullptr;
     child->m_index = 0;
-    child->m_parentRef.clear(rt);
-    JS_FreeValueRT(rt, childValue);
+    child->m_parentRef.clear(*child);
+    childEdge.clear(*this);
 }
 
-void Node::removeAllChildren(JSContext* ctx) {
-    JSRuntime* rt = JS_GetRuntime(ctx);
+void Node::removeAllChildren(Cx* ctx) {
     Runtime& runtime = Runtime::from(ctx);
     const bool fromDocument = !m_children.empty() && this->connected(ctx);
     runtime.addOps(fromDocument ? m_children.size() : 0);
@@ -146,7 +143,7 @@ void Node::removeAllChildren(JSContext* ctx) {
         this->childAt(i)->m_removedBatch = runtime.batchSerial();
     }
     // The children's references to this node may be all that holds it: keep it alive until the end.
-    JSValue self = JS_DupValue(ctx, this->object());
+    const Local self = this->object(ctx);
     // Each child's own fields first, in tree order, as removeChildAt does them. Nothing else runs meanwhile: nothing is
     // allocated, and the only references released are to this node, which `self` holds. So for this loop alone the
     // list may hold children that are already detached.
@@ -157,62 +154,61 @@ void Node::removeAllChildren(JSContext* ctx) {
         }
         child->m_parent = nullptr;
         child->m_index = 0;
-        child->m_parentRef.clear(rt);
+        child->m_parentRef.clear(*child);
     }
     // The list, emptied once; then the children's references, released in tree order. A finalizer those releases run
     // sees this node without children.
-    Vector<JSValue> released(std::move(m_children));
+    Vector<Held> released(std::move(m_children));
     m_children.clear();
     this->nodeDocument().noteMutation();
-    for (JSValue child : released) {
-        JS_FreeValueRT(rt, child);
+    for (Held& child : released) {
+        child.clear(*this);
     }
-    JS_FreeValueRT(rt, self);
 }
 
-void Node::setNodeDocument(JSContext* ctx, Document& document) {
+void Node::setNodeDocument(Cx* ctx, Document& document) {
     if (m_type == NodeType::Document || m_document == &document) {
         return;
     }
     m_document = &document;
-    m_documentRef.set(JS_GetRuntime(ctx), JS_DupValue(ctx, document.object()));
+    m_documentRef.set(*this, document.object(ctx));
     // A tree moving in changes the document: a collection whose root went to another document, changed there and came
     // back must not find the version it recorded (Collections.h, LiveElements).
     document.noteMutation();
 }
 
-USVString Node::baseURI(JSContext* ctx) {
+USVString Node::baseURI(Cx* ctx) {
     return this->nodeDocument().URL(ctx);
 }
 
-Document* Node::ownerDocument(JSContext*) {
+Document* Node::ownerDocument(Cx*) {
     return m_type == NodeType::Document ? nullptr : m_document;
 }
 
-void Node::trace(JSRuntime* rt, JS_MarkFunc* mark) const {
-    m_parentRef.mark(rt, mark);
-    m_documentRef.mark(rt, mark);
-    for (JSValue child : m_children) {
-        JS_MarkValue(rt, child, mark);
+void Node::trace(Tracer& t) const {
+    m_parentRef.mark(t);
+    m_documentRef.mark(t);
+    for (const Held& child : m_children) {
+        child.mark(t);
     }
-    m_childNodes.mark(rt, mark);
-    m_childElements.mark(rt, mark);
-    EventTarget::trace(rt, mark);
+    m_childNodes.mark(t);
+    m_childElements.mark(t);
+    EventTarget::trace(t);
 }
 
-void Node::dispose(JSRuntime* rt) {
-    m_parentRef.clear(rt);
-    m_documentRef.clear(rt);
-    for (JSValue child : m_children) {
-        JS_FreeValueRT(rt, child);
+void Node::dispose() {
+    m_parentRef.clear(*this);
+    m_documentRef.clear(*this);
+    for (Held& child : m_children) {
+        child.clear(*this);
     }
     m_children.clear();
-    m_childNodes.clear(rt);
-    m_childElements.clear(rt);
-    EventTarget::dispose(rt);
+    m_childNodes.clear(*this);
+    m_childElements.clear(*this);
+    EventTarget::dispose();
 }
 
-bool Node::defaultPassive(JSContext* ctx, JSAtom type) {
+bool Node::defaultPassive(Cx* ctx, AtomId type) {
     DOMState& state = DOMState::of(ctx);
     if (type != state.name(Name::touchstart) && type != state.name(Name::touchmove) && type != state.name(Name::wheel) &&
         type != state.name(Name::mousewheel)) {
@@ -225,26 +221,26 @@ bool Node::defaultPassive(JSContext* ctx, JSAtom type) {
     return this == document.documentElementNode() || this == static_cast<Node*>(document.body(ctx));
 }
 
-NodeList* Node::childNodes(JSContext* ctx) {
+NodeList* Node::childNodes(Cx* ctx) {
     if (m_childNodes.isUndefined()) {
-        m_childNodes.value = create<ChildNodeList>(ctx, idl::kNodeList, ctx, *this).release();
+        m_childNodes.set(*this, create<ChildNodeList>(ctx, idl::kNodeList, ctx, *this)->object(ctx));
     }
-    return static_cast<NodeList*>(payloadOfKnown(m_childNodes.value));
+    return m_childNodes.as<NodeList>(this->heap());
 }
 
-HTMLCollection* Node::children(JSContext* ctx) {
+HTMLCollection* Node::children(Cx* ctx) {
     if (m_childElements.isUndefined()) {
-        m_childElements.value = create<HTMLCollection>(ctx, idl::kHTMLCollection, ctx, *this, HTMLCollection::Kind::Children).release();
+        m_childElements.set(*this, create<HTMLCollection>(ctx, idl::kHTMLCollection, ctx, *this, HTMLCollection::Kind::Children)->object(ctx));
     }
-    return static_cast<HTMLCollection*>(payloadOfKnown(m_childElements.value));
+    return m_childElements.as<HTMLCollection>(this->heap());
 }
 
-Element* Node::getElementById(JSContext* ctx, String elementId) {
+Element* Node::getElementById(Cx* ctx, String elementId) {
     // An element whose id attribute is empty has no ID (DOM, "unset element's ID"), so '' finds nothing.
     if (elementId.empty()) {
         return nullptr;
     }
-    JSAtom id = DOMState::of(ctx).name(Name::id);
+    AtomId id = DOMState::of(ctx).name(Name::id);
     for (Node* n = this->nextInTreeOrder(this); n; n = n->nextInTreeOrder(this)) {
         if (n->isElement()) {
             std::optional<String> value = static_cast<Element*>(n)->attributeValue(ctx, id);
@@ -256,59 +252,59 @@ Element* Node::getElementById(JSContext* ctx, String elementId) {
     return nullptr;
 }
 
-Ref<HTMLCollection> Node::getElementsByTagName(JSContext* ctx, String qualifiedName) {
+Ref<HTMLCollection> Node::getElementsByTagName(Cx* ctx, String qualifiedName) {
     Ref<HTMLCollection> c = create<HTMLCollection>(ctx, idl::kHTMLCollection, ctx, *this, HTMLCollection::Kind::TagName);
     c->setQualifiedName(ctx, qualifiedName);
     return c;
 }
 
-Ref<HTMLCollection> Node::getElementsByTagNameNS(JSContext* ctx, std::optional<String> ns, String localName) {
+Ref<HTMLCollection> Node::getElementsByTagNameNS(Cx* ctx, std::optional<String> ns, String localName) {
     Ref<HTMLCollection> c = create<HTMLCollection>(ctx, idl::kHTMLCollection, ctx, *this, HTMLCollection::Kind::TagNameNS);
     c->setNamespaceAndLocalName(ctx, ns, localName);
     return c;
 }
 
-Ref<HTMLCollection> Node::getElementsByClassName(JSContext* ctx, String classNames) {
+Ref<HTMLCollection> Node::getElementsByClassName(Cx* ctx, String classNames) {
     Ref<HTMLCollection> c = create<HTMLCollection>(ctx, idl::kHTMLCollection, ctx, *this, HTMLCollection::Kind::ClassName);
     c->setClassNames(ctx, classNames);
     return c;
 }
 
-Node* Node::insertBefore(JSContext* ctx, Node* node, OrNull<Node> child) {
+Node* Node::insertBefore(Cx* ctx, Node* node, OrNull<Node> child) {
     return &preInsert(ctx, *node, *this, child.ptr);
 }
 
-Node* Node::appendChild(JSContext* ctx, Node* node) {
+Node* Node::appendChild(Cx* ctx, Node* node) {
     return &preInsert(ctx, *node, *this, nullptr);
 }
 
-Node* Node::replaceChild(JSContext* ctx, Node* node, Node* child) {
+Node* Node::replaceChild(Cx* ctx, Node* node, Node* child) {
     return &replaceChildNode(ctx, *child, *node, *this);
 }
 
-Node* Node::removeChild(JSContext* ctx, Node* child) {
+Node* Node::removeChild(Cx* ctx, Node* child) {
     return &preRemove(ctx, *child, *this);
 }
 
-void Node::remove(JSContext* ctx) {
+void Node::remove(Cx* ctx) {
     removeNode(ctx, *this);
 }
 
-static std::optional<String> characterDataOf(JSContext* ctx, Node& node) {
+static std::optional<String> characterDataOf(Cx* ctx, Node& node) {
     if (node.isCharacterData()) {
         return static_cast<CharacterData&>(node).dataString(ctx);
     }
     return std::nullopt;
 }
 
-std::optional<String> Node::nodeValue(JSContext* ctx) {
+std::optional<String> Node::nodeValue(Cx* ctx) {
     if (m_type == NodeType::Attribute) {
         return static_cast<Attr*>(this)->currentValue(ctx);
     }
     return characterDataOf(ctx, *this);
 }
 
-void Node::setNodeValue(JSContext* ctx, std::optional<String> value) {
+void Node::setNodeValue(Cx* ctx, std::optional<String> value) {
     if (m_type == NodeType::Attribute) {
         static_cast<Attr*>(this)->setValue(ctx, value ? std::move(*value) : String());
     } else if (this->isCharacterData()) {
@@ -316,7 +312,7 @@ void Node::setNodeValue(JSContext* ctx, std::optional<String> value) {
     }
 }
 
-std::optional<String> Node::textContent(JSContext* ctx) {
+std::optional<String> Node::textContent(Cx* ctx) {
     if (m_type == NodeType::Element || m_type == NodeType::DocumentFragment) {
         return descendantTextContent(ctx, *this);
     }
@@ -326,7 +322,7 @@ std::optional<String> Node::textContent(JSContext* ctx) {
     return characterDataOf(ctx, *this);
 }
 
-void Node::setTextContent(JSContext* ctx, std::optional<String> value) {
+void Node::setTextContent(Cx* ctx, std::optional<String> value) {
     String string = value ? std::move(*value) : String();
     if (m_type == NodeType::Element || m_type == NodeType::DocumentFragment) {
         stringReplaceAll(ctx, string, *this);
@@ -341,9 +337,9 @@ static bool isExclusiveText(const Node* n) {
     return n && n->type() == NodeType::Text;
 }
 
-void Node::normalize(JSContext* ctx) {
-    JSRuntime* rt = JS_GetRuntime(ctx);
-    Vector<Ref<Node>> texts{JSAllocator<Ref<Node>>(rt)};
+void Node::normalize(Cx* ctx) {
+    MemoryAccount& memory = memoryOf(ctx);
+    Vector<Ref<Node>> texts{Allocator<Ref<Node>>(memory)};
     for (Node* n = this->nextInTreeOrder(this); n; n = n->nextInTreeOrder(this)) {
         if (n->type() == NodeType::Text) {
             texts.push_back(Ref<Node>::retain(ctx, n));
@@ -360,7 +356,7 @@ void Node::normalize(JSContext* ctx) {
             continue;
         }
         String data = text.dataString(ctx);
-        Vector<Ref<Node>> following{JSAllocator<Ref<Node>>(rt)};
+        Vector<Ref<Node>> following{Allocator<Ref<Node>>(memory)};
         for (Node* next = node.nextSiblingNode(); isExclusiveText(next); next = next->nextSiblingNode()) {
             following.push_back(Ref<Node>::retain(ctx, next));
             data = data.concat(ctx, static_cast<CharacterData*>(next)->dataString(ctx));
@@ -374,11 +370,11 @@ void Node::normalize(JSContext* ctx) {
     }
 }
 
-Ref<Node> Node::cloneNode(JSContext* ctx, bool subtree) {
+Ref<Node> Node::cloneNode(Cx* ctx, bool subtree) {
     return cloneNodeInto(ctx, *this, this->nodeDocument(), subtree);
 }
 
-bool Node::isEqualNode(JSContext* ctx, OrNull<Node> other) {
+bool Node::isEqualNode(Cx* ctx, OrNull<Node> other) {
     if (!other.ptr) {
         return false;
     }
@@ -407,8 +403,8 @@ bool Node::isEqualNode(JSContext* ctx, OrNull<Node> other) {
     }
 }
 
-static Vector<const Node*> ancestorChain(JSContext* ctx, const Node* n) {
-    Vector<const Node*> chain{JSAllocator<const Node*>(JS_GetRuntime(ctx))};
+static Vector<const Node*> ancestorChain(Cx* ctx, const Node* n) {
+    Vector<const Node*> chain{Allocator<const Node*>(ctx)};
     for (; n; n = n->parent()) {
         chain.push_back(n);
     }
@@ -416,7 +412,7 @@ static Vector<const Node*> ancestorChain(JSContext* ctx, const Node* n) {
     return chain;
 }
 
-uint16_t Node::compareDocumentPosition(JSContext* ctx, Node* other) {
+uint16_t Node::compareDocumentPosition(Cx* ctx, Node* other) {
     constexpr uint16_t kDisconnected = 0x01, kPreceding = 0x02, kFollowing = 0x04, kContains = 0x08, kContainedBy = 0x10, kImplementationSpecific = 0x20;
     if (other == this) {
         return 0;
@@ -438,7 +434,7 @@ uint16_t Node::compareDocumentPosition(JSContext* ctx, Node* other) {
             auto* element = static_cast<Element*>(node2);
             for (size_t i = 0; i < element->attributeCount(); i++) {
                 const Attribute& a = element->attributeAt(i);
-                PlatformObject* p = a.node.isUndefined() ? nullptr : payloadOfKnown(a.node.value);
+                PlatformObject* p = a.node.as<Attr>(element->heap());
                 if (p == attr1) {
                     return kImplementationSpecific | kPreceding;
                 }
@@ -477,7 +473,7 @@ uint16_t Node::compareDocumentPosition(JSContext* ctx, Node* other) {
     return a[i]->indexInParent() < b[i]->indexInParent() ? kPreceding : kFollowing;
 }
 
-Element* Node::firstElementChild(JSContext* ctx) {
+Element* Node::firstElementChild(Cx* ctx) {
     for (size_t i = 0; i < this->childCount(); i++) {
         if (this->childAt(i)->isElement()) {
             return static_cast<Element*>(this->childAt(i));
@@ -486,7 +482,7 @@ Element* Node::firstElementChild(JSContext* ctx) {
     return nullptr;
 }
 
-Element* Node::lastElementChild(JSContext* ctx) {
+Element* Node::lastElementChild(Cx* ctx) {
     for (size_t i = this->childCount(); i > 0; i--) {
         if (this->childAt(i - 1)->isElement()) {
             return static_cast<Element*>(this->childAt(i - 1));
@@ -495,7 +491,7 @@ Element* Node::lastElementChild(JSContext* ctx) {
     return nullptr;
 }
 
-uint32_t Node::childElementCount(JSContext* ctx) {
+uint32_t Node::childElementCount(Cx* ctx) {
     uint32_t count = 0;
     for (size_t i = 0; i < this->childCount(); i++) {
         count += this->childAt(i)->isElement() ? 1 : 0;
@@ -503,23 +499,23 @@ uint32_t Node::childElementCount(JSContext* ctx) {
     return count;
 }
 
-void Node::prepend(JSContext* ctx, std::vector<std::variant<Node*, String>> nodes) {
+void Node::prepend(Cx* ctx, std::vector<std::variant<Node*, String>> nodes) {
     Ref<Node> node = convertNodesIntoNode(ctx, nodes, this->nodeDocument());
     preInsert(ctx, *node, *this, this->firstChildNode());
 }
 
-void Node::append(JSContext* ctx, std::vector<std::variant<Node*, String>> nodes) {
+void Node::append(Cx* ctx, std::vector<std::variant<Node*, String>> nodes) {
     Ref<Node> node = convertNodesIntoNode(ctx, nodes, this->nodeDocument());
     preInsert(ctx, *node, *this, nullptr);
 }
 
-void Node::replaceChildren(JSContext* ctx, std::vector<std::variant<Node*, String>> nodes) {
+void Node::replaceChildren(Cx* ctx, std::vector<std::variant<Node*, String>> nodes) {
     Ref<Node> node = convertNodesIntoNode(ctx, nodes, this->nodeDocument());
     ensurePreInsertValidity(ctx, *node, *this, nullptr);
     replaceAllChildren(ctx, node.get(), *this);
 }
 
-Element* Node::previousElementSibling(JSContext* ctx) {
+Element* Node::previousElementSibling(Cx* ctx) {
     for (Node* n = this->previousSiblingNode(); n; n = n->previousSiblingNode()) {
         if (n->isElement()) {
             return static_cast<Element*>(n);
@@ -528,7 +524,7 @@ Element* Node::previousElementSibling(JSContext* ctx) {
     return nullptr;
 }
 
-Element* Node::nextElementSibling(JSContext* ctx) {
+Element* Node::nextElementSibling(Cx* ctx) {
     for (Node* n = this->nextSiblingNode(); n; n = n->nextSiblingNode()) {
         if (n->isElement()) {
             return static_cast<Element*>(n);
@@ -541,12 +537,12 @@ Element* Node::nextElementSibling(JSContext* ctx) {
 /// its first sibling on that side that is not in `nodes`, or nullptr. Only siblings in `nodes` are stepped over, so
 /// at most nodes.size() of them: the nearest ones are marked first, and the walk costs a step per sibling it passes,
 /// not a scan of the arguments for each (script controls their number, up to QuickJS's 65,535).
-static Node* viableSibling(JSContext* ctx, Node& self, Node& parent, const std::vector<std::variant<Node*, String>>& nodes, bool following) {
+static Node* viableSibling(Cx* ctx, Node& self, Node& parent, const std::vector<std::variant<Node*, String>>& nodes, bool following) {
     size_t at = self.indexInParent();
     size_t available = following ? parent.childCount() - at - 1 : at;
     size_t span = std::min(available, nodes.size());
     // listed[d - 1]: the sibling at distance d is in `nodes`.
-    Vector<uint8_t> listed(span, 0, JSAllocator<uint8_t>(JS_GetRuntime(ctx)));
+    Vector<uint8_t> listed(span, 0, Allocator<uint8_t>(ctx));
     for (const auto& item : nodes) {
         Node* const* p = std::get_if<Node*>(&item);
         if (!p || (*p)->parent() != &parent) {
@@ -571,7 +567,7 @@ static Node* viableSibling(JSContext* ctx, Node& self, Node& parent, const std::
     return parent.childAt(following ? at + distance : at - distance);
 }
 
-void Node::before(JSContext* ctx, std::vector<std::variant<Node*, String>> nodes) {
+void Node::before(Cx* ctx, std::vector<std::variant<Node*, String>> nodes) {
     Node* parent = this->parent();
     if (!parent) {
         return;
@@ -584,7 +580,7 @@ void Node::before(JSContext* ctx, std::vector<std::variant<Node*, String>> nodes
     preInsert(ctx, *node, *parent, reference);
 }
 
-void Node::after(JSContext* ctx, std::vector<std::variant<Node*, String>> nodes) {
+void Node::after(Cx* ctx, std::vector<std::variant<Node*, String>> nodes) {
     Node* parent = this->parent();
     if (!parent) {
         return;
@@ -596,7 +592,7 @@ void Node::after(JSContext* ctx, std::vector<std::variant<Node*, String>> nodes)
     preInsert(ctx, *node, *parent, viableNext);
 }
 
-void Node::replaceWith(JSContext* ctx, std::vector<std::variant<Node*, String>> nodes) {
+void Node::replaceWith(Cx* ctx, std::vector<std::variant<Node*, String>> nodes) {
     Node* parent = this->parent();
     if (!parent) {
         return;
@@ -612,7 +608,7 @@ void Node::replaceWith(JSContext* ctx, std::vector<std::variant<Node*, String>> 
     }
 }
 
-Node* nodeOf(JSContext* ctx, JSValueConst v) {
+Node* nodeOf(Cx* ctx, const Local& v) {
     return static_cast<Node*>(payloadImplementing(ctx, v, idl::kNode));
 }
 

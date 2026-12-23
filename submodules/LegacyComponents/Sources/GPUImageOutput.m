@@ -129,6 +129,9 @@ void reportAvailableMemoryForGPUImage(NSString *tag)
     usingNextFrameForImageCapture = NO;
     
     // set default texture options
+#if TARGET_OS_MACCATALYST
+    // Catalyst: OpenGL ES is unavailable on Mac Catalyst; this GL code path is compiled out.
+#else
     _outputTextureOptions.minFilter = GL_LINEAR;
     _outputTextureOptions.magFilter = GL_LINEAR;
     _outputTextureOptions.wrapS = GL_CLAMP_TO_EDGE;
@@ -136,6 +139,7 @@ void reportAvailableMemoryForGPUImage(NSString *tag)
     _outputTextureOptions.internalFormat = GL_RGBA;
     _outputTextureOptions.format = GL_BGRA;
     _outputTextureOptions.type = GL_UNSIGNED_BYTE;
+#endif
 
     return self;
 }

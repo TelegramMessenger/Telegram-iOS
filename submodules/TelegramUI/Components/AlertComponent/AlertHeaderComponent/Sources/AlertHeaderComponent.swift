@@ -10,15 +10,21 @@ public final class AlertHeaderComponent: Component {
     public typealias EnvironmentType = AlertComponentEnvironment
     
     let component: AnyComponentWithIdentity<Empty>
+    let size: CGSize
     
     public init(
-        component: AnyComponentWithIdentity<Empty>
+        component: AnyComponentWithIdentity<Empty>,
+        size: CGSize = CGSize(width: 80.0, height: 80.0)
     ) {
         self.component = component
+        self.size = size
     }
     
     public static func ==(lhs: AlertHeaderComponent, rhs: AlertHeaderComponent) -> Bool {
         if lhs.component != rhs.component {
+            return false
+        }
+        if lhs.size != rhs.size {
             return false
         }
         return true
@@ -34,7 +40,7 @@ public final class AlertHeaderComponent: Component {
             self.component = component
             self.state = state
             
-            let size: CGSize = CGSize(width: 80.0, height: 80.0)
+            let size = component.size
             
             let componentSize = self.componentView.update(
                 transition: transition,

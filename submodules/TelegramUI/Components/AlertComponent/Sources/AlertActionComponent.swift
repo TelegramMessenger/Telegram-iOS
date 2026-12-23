@@ -137,10 +137,12 @@ final class AlertActionComponent: Component {
             self.component = component
             self.state = state
             
-            let attributedString = NSMutableAttributedString(string: component.title, font: component.theme.font == .bold ? boldTitleFont : titleFont, textColor: .white, paragraphAlignment: .center)
+            // The title is drawn in the button's colour rather than tinted as a layer: a layer tint would recolour emoji
+            // too. The Premium icon attachment takes its range's foreground colour.
+            let attributedString = NSMutableAttributedString(string: component.title, font: component.theme.font == .bold ? boldTitleFont : titleFont, textColor: component.theme.foreground, paragraphAlignment: .center)
             if let range = attributedString.string.range(of: "$") {
                 attributedString.addAttribute(.attachment, value: UIImage(bundleImageName: "Item List/PremiumIcon")!, range: NSRange(range, in: attributedString.string))
-                attributedString.addAttribute(.foregroundColor, value: UIColor.white, range: NSRange(range, in: attributedString.string))
+                attributedString.addAttribute(.foregroundColor, value: component.theme.foreground, range: NSRange(range, in: attributedString.string))
                 attributedString.addAttribute(.baselineOffset, value: 2.0, range: NSRange(range, in: attributedString.string))
             }
                   
@@ -155,8 +157,7 @@ final class AlertActionComponent: Component {
                 component: AnyComponent(MultilineTextComponent(
                     text: .plain(attributedString),
                     horizontalAlignment: .center,
-                    maximumNumberOfLines: 1,
-                    tintColor: component.theme.foreground
+                    maximumNumberOfLines: 1
                 )),
                 environment: {},
                 containerSize: CGSize(width: availableSize.width - titlePadding * 2.0, height: availableSize.height)

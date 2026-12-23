@@ -20,24 +20,26 @@ private struct FeedAlbumKey: Hashable {
     let groupingKey: Int64
 }
 
-private func makeFeedEntry(messages: [FeedPageMessage], groupingKey: Int64?) -> EngineFeedEntry {
+private func makeFeedEntry(messages: [FeedPageMessage], groupingKey: Int64?, recommendations: [MessageId: EngineFeedRecommendation]) -> EngineFeedEntry {
     var newest = messages[0]
     for message in messages.dropFirst() {
         if message.timestamp > newest.timestamp || (message.timestamp == newest.timestamp && message.id.id > newest.id.id) {
             newest = message
         }
     }
+    let attribution = messages.compactMap { recommendations[$0.id] }
     return EngineFeedEntry(
         position: EngineFeedPosition(date: newest.timestamp, peerId: newest.id.peerId, id: newest.id.id),
         messageIds: messages.map(\.id).sorted(),
-        groupingKey: groupingKey
+        groupingKey: groupingKey,
+        recommendations: attribution.isEmpty ? nil : attribution
     )
 }
 
 /// Builds items from one batch in the order given: an album's messages (same peer and grouping key) join
 /// the entry of its first message, a server group is one entry and joins the entry of any of its messages or
 /// albums already placed; repeated message ids are skipped.
-func forYouItems(from batch: [ForYouBatchElement]) -> [EngineForYouItem] {
+func forYouItems(from batch: [ForYouBatchElement], recommendations: [MessageId: EngineFeedRecommendation] = [:]) -> [EngineForYouItem] {
     enum Slot {
         case interests
         case group(Int)
@@ -95,7 +97,7 @@ func forYouItems(from batch: [ForYouBatchElement]) -> [EngineForYouItem] {
         case .interests:
             return .interests
         case let .group(index):
-            return .post(makeFeedEntry(messages: groups[index].messages, groupingKey: groups[index].groupingKey))
+            return .post(makeFeedEntry(messages: groups[index].messages, groupingKey: groups[index].groupingKey, recommendations: recommendations))
         }
     }
 }
@@ -119,10 +121,13 @@ private func feedEntriesOverlap(_ lhs: EngineFeedEntry, _ rhs: EngineFeedEntry) 
 }
 
 private func unionFeedEntries(_ lhs: EngineFeedEntry, _ rhs: EngineFeedEntry) -> EngineFeedEntry {
+    let existingIds = Set(lhs.recommendations?.map(\.messageId) ?? [])
+    let recommendations = (lhs.recommendations ?? []) + (rhs.recommendations ?? []).filter { !existingIds.contains($0.messageId) }
     return EngineFeedEntry(
         position: max(lhs.position, rhs.position),
         messageIds: Array(Set(lhs.messageIds).union(rhs.messageIds)).sorted(),
-        groupingKey: lhs.groupingKey ?? rhs.groupingKey
+        groupingKey: lhs.groupingKey ?? rhs.groupingKey,
+        recommendations: recommendations.isEmpty ? nil : recommendations
     )
 }
 
@@ -225,9 +230,22 @@ func appendingForYouBatch(_ list: [EngineForYouItem], _ batch: [EngineForYouItem
     return mergingForYouBatch(into: list, batch: batch, atTop: false)
 }
 
-/// Puts a `refresh()` batch on top, with the same rules as `appendingForYouBatch`.
+/// Puts new posts on top and uses the fresh response attribution for repeated posts.
 func prependingForYouBatch(_ list: [EngineForYouItem], _ batch: [EngineForYouItem]) -> [EngineForYouItem] {
-    return mergingForYouBatch(into: list, batch: batch, atTop: true)
+    var incoming: [MessageId: EngineFeedRecommendation] = [:]
+    for case let .post(entry) in batch {
+        for recommendation in entry.recommendations ?? [] {
+            incoming[recommendation.messageId] = recommendation
+        }
+    }
+    let merged = mergingForYouBatch(into: list, batch: batch, atTop: true)
+    guard !incoming.isEmpty else { return merged }
+    return merged.map { item in
+        guard case let .post(entry) = item, entry.messageIds.contains(where: { incoming[$0] != nil }) else { return item }
+        let previous = Dictionary(uniqueKeysWithValues: (entry.recommendations ?? []).map { ($0.messageId, $0) })
+        let recommendations = entry.messageIds.compactMap { incoming[$0] ?? previous[$0] }
+        return .post(EngineFeedEntry(position: entry.position, messageIds: entry.messageIds, groupingKey: entry.groupingKey, recommendations: recommendations))
+    }
 }
 
 func forYouPostCount(_ items: [EngineForYouItem]) -> Int {
@@ -244,6 +262,10 @@ func forYouPostCount(_ items: [EngineForYouItem]) -> Int {
 func forYouBatchLimit(for items: [EngineForYouItem]) -> Int32 {
     return forYouPostCount(items) == 0 ? 100 : 40
 }
+
+/// The `feed.getForYou` limit for a `refresh()` (a pull to refresh, the refresh on opening News, Reload Feed): as many
+/// as a first load, whatever the feed holds. Load-more keeps `forYouBatchLimit`.
+let forYouRefreshBatchLimit: Int32 = 100
 
 /// What is persisted: the top `maxItems` items, so a relaunch shows the same posts.
 func forYouSnapshotItems(_ list: [EngineForYouItem], maxItems: Int) -> [EngineForYouItem] {

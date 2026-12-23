@@ -1135,14 +1135,12 @@ private final class GiftUpgradeVariantsScreenComponent: Component {
                 environment: {},
                 containerSize: CGSize(width: 40.0, height: 40.0)
             )
-            let closeButtonFrame = CGRect(origin: CGPoint(x: 16.0, y: 16.0), size: closeButtonSize)
             if let closeButtonView = self.closeButton.view {
                 if closeButtonView.superview == nil {
                     self.navigationBarContainer.addSubview(self.playbackGlassContainerView)
                     self.navigationBarContainer.addSubview(self.closeGlassContainerView)
                     self.closeGlassContainerView.contentView.addSubview(closeButtonView)
                 }
-                transition.setFrame(view: closeButtonView, frame: closeButtonFrame)
             }
     
             let playbackButtonSize = self.playbackButton.update(
@@ -1195,6 +1193,15 @@ private final class GiftUpgradeVariantsScreenComponent: Component {
             // unfolded screen in portrait `updateScrolling` moves it clear of the status island while the sheet's
             // top is beside it, rather than by the island's full width wherever the sheet is.
             let playbackButtonFrame = CGRect(origin: CGPoint(x: fillingSize - 16.0 - max(0.0, environment.safeInsets.right - rawSideInset) - playbackButtonSize.width, y: 16.0), size: playbackButtonSize)
+            #if targetEnvironment(macCatalyst)
+            let closeButtonX = playbackButtonFrame.minX - 12.0 - closeButtonSize.width
+            #else
+            let closeButtonX = 16.0
+            #endif
+            let closeButtonFrame = CGRect(origin: CGPoint(x: closeButtonX, y: 16.0), size: closeButtonSize)
+            if let view = self.closeButton.view {
+                transition.setFrame(view: view, frame: closeButtonFrame)
+            }
             if environment.navigationBarTrailingButtonsInset > 0.0, let island = environment.reservedCorners.topRight {
                 let islandInset = max(0.0, environment.safeInsets.right + environment.navigationBarTrailingButtonsInset - rawSideInset) - max(0.0, environment.safeInsets.right - rawSideInset)
                 self.playbackButtonIslandLayout = (playbackButtonFrame, islandInset, island.height)

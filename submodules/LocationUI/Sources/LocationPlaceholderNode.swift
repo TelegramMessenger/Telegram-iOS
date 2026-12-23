@@ -5,8 +5,9 @@ import Display
 import TelegramPresentationData
 import AnimatedStickerNode
 import TelegramAnimatedStickerNode
-import SolidRoundedButtonNode
 import PresentationDataUtils
+import ComponentFlow
+import ButtonComponent
 
 final class LocationPlaceholderNode: ASDisplayNode {
     enum Content {
@@ -18,7 +19,7 @@ final class LocationPlaceholderNode: ASDisplayNode {
     private var animationNode: AnimatedStickerNode
     private let titleNode: ImmediateTextNode
     private let textNode: ImmediateTextNode
-    private let buttonNode: SolidRoundedButtonNode
+    private let button = ComponentView<Empty>()
     private var validLayout: ContainerViewLayout?
     
     private var cameraTextNode: ImmediateTextNode
@@ -52,8 +53,6 @@ final class LocationPlaceholderNode: ASDisplayNode {
         self.textNode.textAlignment = .center
         self.textNode.maximumNumberOfLines = 0
         
-        self.buttonNode = SolidRoundedButtonNode(theme: SolidRoundedButtonTheme(backgroundColor: .black, foregroundColor: .white), height: 50.0, cornerRadius: 11.0, isShimmering: true)
-        
         self.cameraTextNode = ImmediateTextNode()
         self.cameraTextNode.isUserInteractionEnabled = false
                  
@@ -64,18 +63,12 @@ final class LocationPlaceholderNode: ASDisplayNode {
         
         if case .intro = self.content {
             self.addSubnode(self.titleNode)
-            self.addSubnode(self.buttonNode)
-                        
-            self.buttonNode.pressed = { [weak self] in
-                self?.settingsPressed()
-            }
         }
     }
     
     private var theme: PresentationTheme?
     func update(layout: ContainerViewLayout, theme: PresentationTheme, strings: PresentationStrings, transition: ContainedViewLayoutTransition) {
         self.validLayout = layout
-        let themeUpdated = self.theme != theme
         self.theme = theme
         
         var imageSize = CGSize(width: 144.0, height: 144.0)
@@ -94,12 +87,36 @@ final class LocationPlaceholderNode: ASDisplayNode {
         
         let imageHeight = layout.size.width < layout.size.height ? imageSize.height + imageSpacing : 0.0
         
-        if themeUpdated {
-            self.buttonNode.updateTheme(SolidRoundedButtonTheme(theme: theme))
-        }
-        self.buttonNode.title = strings.Attachment_OpenSettings
         let buttonWidth: CGFloat = 248.0
-        let buttonHeight = self.buttonNode.updateLayout(width: buttonWidth, transition: transition)
+        let buttonHeight: CGFloat = 52.0
+        let _ = self.button.update(
+            transition: ComponentTransition(transition),
+            component: AnyComponent(
+                ButtonComponent(
+                    background: ButtonComponent.Background(
+                        style: .glass,
+                        color: theme.list.itemCheckColors.fillColor,
+                        foreground: theme.list.itemCheckColors.foregroundColor,
+                        pressedColor: theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.9)
+                    ),
+                    content: AnyComponentWithIdentity(
+                        id: AnyHashable(0),
+                        component: AnyComponent(ButtonTextContentComponent(
+                            text: strings.Attachment_OpenSettings,
+                            badge: 0,
+                            textColor: theme.list.itemCheckColors.foregroundColor,
+                            badgeBackground: theme.list.itemCheckColors.foregroundColor,
+                            badgeForeground: theme.list.itemCheckColors.fillColor
+                        ))
+                    ),
+                    action: { [weak self] in
+                        self?.settingsPressed()
+                    }
+                )
+            ),
+            environment: {},
+            containerSize: CGSize(width: buttonWidth, height: buttonHeight)
+        )
         
         let title: String
         let text: String
@@ -127,7 +144,12 @@ final class LocationPlaceholderNode: ASDisplayNode {
         transition.updateFrame(node: self.titleNode, frame: CGRect(origin: CGPoint(x: layout.safeInsets.left + floor((layout.size.width - titleSize.width - layout.safeInsets.left - layout.safeInsets.right) / 2.0), y: topOffset + imageHeight), size: titleSize))
         transition.updateFrame(node: self.textNode, frame: CGRect(origin: CGPoint(x: layout.safeInsets.left + floor((layout.size.width - textSize.width - layout.safeInsets.left - layout.safeInsets.right) / 2.0), y: self.titleNode.frame.maxY + textSpacing), size: textSize))
         
-        transition.updateFrame(node: self.buttonNode, frame: CGRect(origin: CGPoint(x: layout.safeInsets.left + floor((layout.size.width - buttonWidth - layout.safeInsets.left - layout.safeInsets.right) / 2.0), y: self.textNode.frame.maxY + buttonSpacing), size: CGSize(width: buttonWidth, height: buttonHeight)))
+        if case .intro = self.content, let buttonView = self.button.view {
+            if buttonView.superview == nil {
+                self.view.addSubview(buttonView)
+            }
+            transition.updateFrame(view: buttonView, frame: CGRect(origin: CGPoint(x: layout.safeInsets.left + floor((layout.size.width - buttonWidth - layout.safeInsets.left - layout.safeInsets.right) / 2.0), y: self.textNode.frame.maxY + buttonSpacing), size: CGSize(width: buttonWidth, height: buttonHeight)))
+        }
     }
 }
 

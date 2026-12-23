@@ -146,7 +146,7 @@ public func updateInfoController(context: AccountContext, appUpdateInfo: AppUpda
     let controller = UpdateInfoController(sharedContext: context.sharedContext, state: signal)
     linkActionImpl = { [weak controller, weak context] action, itemLink in
         if let strongController = controller, let context = context {
-            context.sharedContext.handleTextLinkAction(context: context, peerId: nil, navigateDisposable: navigateDisposable, controller: strongController, action: action, itemLink: itemLink)
+            context.sharedContext.handleTextLinkAction(context: context, peerId: nil, navigateDisposable: navigateDisposable, controller: strongController, action: action, itemLink: itemLink, sourceView: nil, sourceRect: nil)
         }
     }
     dismissImpl = { [weak controller] in

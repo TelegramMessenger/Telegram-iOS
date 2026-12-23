@@ -11,6 +11,63 @@ import SwiftSignalKit
 import AvatarNode
 import TelegramVoip
 import ComponentDisplayAdapters
+import UniversalMediaPlayer
+
+// The stream sheet's video aspect (width over height). With the stream player it is the player's own, 16:9 until its first
+// frame is enqueued: the video view only shows the backdrop's copies, released on the player's clock after the player has
+// shown the frame, and until its first copy its aspect is a default 1.0 (the first frame was drawn square, then resized).
+enum MediaStreamVideoAspect {
+    // The stream player's view is shown only once the stream's aspect has been applied: in the layout pass that sizes
+    // it, so its first frame is never drawn at the sheet's default size and then resized. Every frame the player
+    // displays gives an aspect (`GroupCallStreamPlayer.displayedAspect`), so the view always appears.
+    static func showsStreamPlayer(streamAspect: CGFloat?) -> Bool {
+        return streamAspect != nil
+    }
+
+    static func resolve(hasStreamPlayer: Bool, streamAspect: CGFloat?, viewAspect: CGFloat, hadVideo: Bool, isFullscreen: Bool) -> CGFloat {
+        if hasStreamPlayer {
+            return streamAspect ?? 16.0 / 9
+        }
+        var aspect = viewAspect
+        if isFullscreen && hadVideo {
+            if aspect <= 0.01 {
+                aspect = 16.0 / 9
+            }
+        } else if !hadVideo {
+            aspect = 16.0 / 9
+        }
+        return aspect
+    }
+}
+
+// A live stream's picture-in-picture playback: no range, never paused, no skipping (the frame view's and the stream
+// player's alike).
+private final class MediaStreamPictureInPicturePlaybackDelegate: NSObject, AVPictureInPictureSampleBufferPlaybackDelegate {
+    var onTransitionFinished: (() -> Void)?
+    func pictureInPictureController(_ pictureInPictureController: AVPictureInPictureController, setPlaying playing: Bool) {
+        
+    }
+    
+    func pictureInPictureControllerTimeRangeForPlayback(_ pictureInPictureController: AVPictureInPictureController) -> CMTimeRange {
+        return CMTimeRange(start: .zero, duration: .positiveInfinity)
+    }
+    
+    func pictureInPictureControllerIsPlaybackPaused(_ pictureInPictureController: AVPictureInPictureController) -> Bool {
+        return false
+    }
+    
+    func pictureInPictureController(_ pictureInPictureController: AVPictureInPictureController, didTransitionToRenderSize newRenderSize: CMVideoDimensions) {
+        onTransitionFinished?()
+    }
+    
+    func pictureInPictureController(_ pictureInPictureController: AVPictureInPictureController, skipByInterval skipInterval: CMTime, completion completionHandler: @escaping () -> Void) {
+        completionHandler()
+    }
+    
+    public func pictureInPictureControllerShouldProhibitBackgroundAudioPlayback(_ pictureInPictureController: AVPictureInPictureController) -> Bool {
+        return false
+    }
+}
 
 public final class MediaStreamVideoComponent: Component {
     let call: PresentationGroupCallImpl
@@ -165,11 +222,20 @@ public final class MediaStreamVideoComponent: Component {
         private var didRequestBringBack = false
         
         private weak var state: State?
+        private var isUpdating: Bool = false
         
         private var lastPresentation: UIView?
         private var pipTrackDisplayLink: CADisplayLink?
         
-        private var livestreamVideoView: LivestreamVideoViewV1?
+        // An RTMP stream through the app's player (broadcast Plan 6): its node in place of the frame view, its status for
+        // the stall indicator, its display layer for picture-in-picture.
+        private var streamPlayer: GroupCallStreamPlayer?
+        private var streamPlayerView: GroupCallStreamPlayerView?
+        private var streamPlayerDisposable: Disposable?
+        private var streamPlayerStatusDisposable: Disposable?
+        private var streamPlayerAspectDisposable: Disposable?
+        private var streamVideoAspect: CGFloat?
+        private var streamPictureInPictureDelegate: AnyObject?
         
         override init(frame: CGRect) {
             self.blurTintView = UIView()
@@ -189,10 +255,29 @@ public final class MediaStreamVideoComponent: Component {
         deinit {
             avatarDisposable?.dispose()
             frameInputDisposable?.dispose()
+            self.streamPlayerDisposable?.dispose()
+            self.streamPlayerStatusDisposable?.dispose()
+            self.streamPlayerAspectDisposable?.dispose()
             self.pipTrackDisplayLink?.invalidate()
             self.pipTrackDisplayLink = nil
         }
         
+        private func setUpStreamPictureInPicture(_ streamPlayer: GroupCallStreamPlayer) {
+            guard #available(iOS 15.0, *), let videoLayer = streamPlayer.playerNode.videoLayer else {
+                return
+            }
+            videoLayer.preventsDisplaySleepDuringVideoPlayback = true
+            let delegate = MediaStreamPictureInPicturePlaybackDelegate()
+            self.streamPictureInPictureDelegate = delegate
+            let pictureInPictureController = AVPictureInPictureController(contentSource: AVPictureInPictureController.ContentSource(sampleBufferDisplayLayer: videoLayer, playbackDelegate: delegate))
+            pictureInPictureController.playerLayer.masksToBounds = false
+            pictureInPictureController.playerLayer.cornerRadius = 10
+            pictureInPictureController.delegate = self
+            pictureInPictureController.canStartPictureInPictureAutomaticallyFromInline = true
+            pictureInPictureController.requiresLinearPlayback = true
+            self.pictureInPictureController = pictureInPictureController
+        }
+
         public func matches(tag: Any) -> Bool {
             if let _ = tag as? Tag {
                 return true
@@ -297,6 +382,11 @@ public final class MediaStreamVideoComponent: Component {
         }
         
         func update(component: MediaStreamVideoComponent, availableSize: CGSize, state: State, transition: ComponentTransition) -> CGSize {
+            self.isUpdating = true
+            defer {
+                self.isUpdating = false
+            }
+            
             self.state = state
             self.component = component
             self.onVideoPlaybackChange = component.onVideoPlaybackLiveChange
@@ -313,6 +403,46 @@ public final class MediaStreamVideoComponent: Component {
                 })
             }
             
+            // A call that already has its stream player (a live story opened by its link) and a stream whose aspect is
+            // already known deliver at once, inside this update: the values are read below, and an update requested
+            // from inside this one would re-enter its host view and trap there (#277).
+            if self.streamPlayerDisposable == nil {
+                self.streamPlayerDisposable = (component.call.streamPlayer
+                |> deliverOnMainQueue).start(next: { [weak self] streamPlayer in
+                    guard let self, let streamPlayer, self.streamPlayer == nil else {
+                        return
+                    }
+                    self.streamPlayer = streamPlayer
+                    self.streamPlayerAspectDisposable = (streamPlayer.videoAspect
+                    |> deliverOnMainQueue).start(next: { [weak self] aspect in
+                        guard let self else {
+                            return
+                        }
+                        self.streamVideoAspect = aspect
+                        if !self.isUpdating {
+                            self.state?.updated(transition: .immediate)
+                        }
+                    })
+                    self.streamPlayerStatusDisposable = (streamPlayer.status
+                    |> deliverOnMainQueue).start(next: { [weak self] status in
+                        guard let self else {
+                            return
+                        }
+                        // The stall indicator follows the player's buffering, not frame arrival.
+                        self.videoLoadingThrottler.publish(GroupCallStreamPlayer.isStalled(status), includingLatest: true) { [weak self] isStalled in
+                            guard let self else {
+                                return
+                            }
+                            self.videoStalled = isStalled
+                            self.onVideoPlaybackChange(!isStalled)
+                        }
+                    })
+                    if !self.isUpdating {
+                        self.state?.updated(transition: .immediate)
+                    }
+                })
+            }
+
             if component.videoEndpointId == nil || component.videoLoading || self.videoStalled {
                 updateVideoStalled(isStalled: true, transition: transition)
             } else {
@@ -361,36 +491,10 @@ public final class MediaStreamVideoComponent: Component {
                                 sampleBufferVideoView.sampleBufferLayer.preventsDisplaySleepDuringVideoPlayback = true
                             }
                             
-                            final class PlaybackDelegateImpl: NSObject, AVPictureInPictureSampleBufferPlaybackDelegate {
-                                var onTransitionFinished: (() -> Void)?
-                                func pictureInPictureController(_ pictureInPictureController: AVPictureInPictureController, setPlaying playing: Bool) {
-                                    
-                                }
-                                
-                                func pictureInPictureControllerTimeRangeForPlayback(_ pictureInPictureController: AVPictureInPictureController) -> CMTimeRange {
-                                    return CMTimeRange(start: .zero, duration: .positiveInfinity)
-                                }
-                                
-                                func pictureInPictureControllerIsPlaybackPaused(_ pictureInPictureController: AVPictureInPictureController) -> Bool {
-                                    return false
-                                }
-                                
-                                func pictureInPictureController(_ pictureInPictureController: AVPictureInPictureController, didTransitionToRenderSize newRenderSize: CMVideoDimensions) {
-                                    onTransitionFinished?()
-                                }
-                                
-                                func pictureInPictureController(_ pictureInPictureController: AVPictureInPictureController, skipByInterval skipInterval: CMTime, completion completionHandler: @escaping () -> Void) {
-                                    completionHandler()
-                                }
-                                
-                                public func pictureInPictureControllerShouldProhibitBackgroundAudioPlayback(_ pictureInPictureController: AVPictureInPictureController) -> Bool {
-                                    return false
-                                }
-                            }
                             var pictureInPictureController: AVPictureInPictureController? = nil
                             if #available(iOS 15.0, *) {
                                 pictureInPictureController = AVPictureInPictureController(contentSource: AVPictureInPictureController.ContentSource(sampleBufferDisplayLayer: sampleBufferVideoView.sampleBufferLayer, playbackDelegate: {
-                                    let delegate = PlaybackDelegateImpl()
+                                    let delegate = MediaStreamPictureInPicturePlaybackDelegate()
                                     delegate.onTransitionFinished = {
                                     }
                                     return delegate
@@ -488,15 +592,7 @@ public final class MediaStreamVideoComponent: Component {
                     lastFrame[peerId.id.description] = snapshot
                 }
                 
-                var aspect = videoView.getAspect()
-                
-                if component.isFullscreen && self.hadVideo {
-                    if aspect <= 0.01 {
-                        aspect = 16.0 / 9
-                    }
-                } else if !self.hadVideo {
-                    aspect = 16.0 / 9
-                }
+                let aspect = MediaStreamVideoAspect.resolve(hasStreamPlayer: self.streamPlayer != nil, streamAspect: self.streamVideoAspect, viewAspect: videoView.getAspect(), hadVideo: self.hadVideo, isFullscreen: component.isFullscreen)
                 
                 if component.isFullscreen || !component.addInset {
                     videoSize = CGSize(width: aspect * 100.0, height: 100.0).aspectFitted(.init(width: availableSize.width - videoInset * 2, height: availableSize.height))
@@ -557,38 +653,33 @@ public final class MediaStreamVideoComponent: Component {
                     videoFrameUpdateTransition.setFrame(layer: self.videoBlurSolidMask, frame: self.videoBlurGradientMask.bounds)
                 }
                 
-                if component.call.accountContext.sharedContext.immediateExperimentalUISettings.liveStreamV2 && self.livestreamVideoView == nil {
-                    let livestreamVideoView = LivestreamVideoViewV1(context: component.call.accountContext, audioSessionManager: component.call.accountContext.sharedContext.mediaManager.audioSession, call: component.call)
-                    self.livestreamVideoView = livestreamVideoView
-                    livestreamVideoView.layer.masksToBounds = true
-                    self.addSubview(livestreamVideoView)
-                    livestreamVideoView.frame = newVideoFrame
-                    livestreamVideoView.layer.cornerRadius = videoCornerRadius
-                    livestreamVideoView.update(size: newVideoFrame.size, transition: .immediate)
-                    
-                    /*var pictureInPictureController: AVPictureInPictureController? = nil
-                    if #available(iOS 15.0, *) {
-                        pictureInPictureController = AVPictureInPictureController(contentSource: AVPictureInPictureController.ContentSource(playerLayer: livePlayerView.playerLayer))
-                        pictureInPictureController?.playerLayer.masksToBounds = false
-                        pictureInPictureController?.playerLayer.cornerRadius = 10
-                    } else if AVPictureInPictureController.isPictureInPictureSupported() {
-                        pictureInPictureController = AVPictureInPictureController.init(playerLayer: AVPlayerLayer(player: AVPlayer()))
+                if let streamPlayer = self.streamPlayer {
+                    if self.streamPlayerView == nil {
+                        let streamPlayerView = GroupCallStreamPlayerView(player: streamPlayer)
+                        streamPlayerView.firstFrameDisplayed = { [weak self] in
+                            guard let self, !self.hadVideo else {
+                                return
+                            }
+                            self.hadVideo = true
+                            self.state?.updated(transition: .immediate)
+                        }
+                        self.streamPlayerView = streamPlayerView
+                        streamPlayerView.isHidden = !MediaStreamVideoAspect.showsStreamPlayer(streamAspect: self.streamVideoAspect)
+                        streamPlayerView.layer.masksToBounds = true
+                        self.addSubview(streamPlayerView)
+                        streamPlayerView.frame = newVideoFrame
+                        streamPlayerView.layer.cornerRadius = videoCornerRadius
+                        streamPlayerView.update(size: newVideoFrame.size)
+                        if component.enablePictureInPicture {
+                            self.setUpStreamPictureInPicture(streamPlayer)
+                        }
                     }
-                    
-                    pictureInPictureController?.delegate = self
-                    if #available(iOS 14.2, *) {
-                        pictureInPictureController?.canStartPictureInPictureAutomaticallyFromInline = true
-                    }
-                    if #available(iOS 14.0, *) {
-                        pictureInPictureController?.requiresLinearPlayback = true
-                    }
-                    self.pictureInPictureController = pictureInPictureController*/
                 }
-                if let livestreamVideoView = self.livestreamVideoView {
-                    videoFrameUpdateTransition.setFrame(view: livestreamVideoView, frame: newVideoFrame, completion: nil)
-                    videoFrameUpdateTransition.setCornerRadius(layer: livestreamVideoView.layer, cornerRadius: videoCornerRadius)
-                    livestreamVideoView.update(size: newVideoFrame.size, transition: transition.containedViewLayoutTransition)
-                    
+                if let streamPlayerView = self.streamPlayerView {
+                    streamPlayerView.isHidden = !MediaStreamVideoAspect.showsStreamPlayer(streamAspect: self.streamVideoAspect)
+                    videoFrameUpdateTransition.setFrame(view: streamPlayerView, frame: newVideoFrame, completion: nil)
+                    videoFrameUpdateTransition.setCornerRadius(layer: streamPlayerView.layer, cornerRadius: videoCornerRadius)
+                    streamPlayerView.update(size: newVideoFrame.size)
                     videoView.isHidden = true
                 }
             } else {
@@ -639,7 +730,7 @@ public final class MediaStreamVideoComponent: Component {
             self.shimmerBorderLayer.mask = borderMask
             self.shimmerBorderLayer.cornerRadius = videoCornerRadius
             
-            if !self.hadVideo && !component.call.accountContext.sharedContext.immediateExperimentalUISettings.liveStreamV2 {
+            if !self.hadVideo && self.streamPlayer == nil {
                 if self.noSignalTimer == nil {
                     let noSignalTimer = Timer(timeInterval: 20.0, repeats: false, block: { [weak self] _ in
                         guard let strongSelf = self else {

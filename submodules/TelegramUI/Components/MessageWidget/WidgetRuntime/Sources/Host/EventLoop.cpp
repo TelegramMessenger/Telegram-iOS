@@ -27,11 +27,6 @@ bool dueLater(const T& a, const T& b) {
     return a.sequence > b.sequence;
 }
 
-/// QuickJS's HostPromiseRejectionTracker. track() is noexcept: nothing crosses into QuickJS.
-void trackRejection(JSContext* ctx, JSValueConst promise, JSValueConst reason, bool isHandled, void* opaque) noexcept {
-    static_cast<EventLoop*>(opaque)->rejections().track(ctx, promise, reason, isHandled);
-}
-
 /// Resize Observer: the rounds of delivery one rendering update makes (deliver, lay out, gather) before it reports
 /// "ResizeObserver loop completed with undelivered notifications." and leaves the rest for the next one (V3b, Task 2).
 constexpr uint64_t kResizeObserverRounds = 4;
@@ -67,29 +62,44 @@ std::string_view kindName(TaskKind kind) {
     return "boot";
 }
 
-EventLoop::EventLoop(JSContext* ctx)
+EventLoop::EventLoop(Cx* ctx)
     : m_ctx(ctx),
-      m_tasks(JSAllocator<QueuedTask>(JS_GetRuntime(ctx))),
-      m_deferred(JSAllocator<QueuedTask>(JS_GetRuntime(ctx))),
+      m_tasks(Allocator<QueuedTask>(ctx)),
+      m_deferred(Allocator<QueuedTask>(ctx)),
       m_jsBudget(Runtime::from(ctx).cpuLimits().cpuLimitMs, Runtime::from(ctx).cpuLimits().cpuQuotaMs,
                  Runtime::from(ctx).cpuLimits().cpuQuotaWindowMs, Runtime::from(ctx).cpuLimits().cpuKillAfterMs),
       m_hostBudget(Runtime::from(ctx).cpuLimits().cpuLimitMs, Runtime::from(ctx).cpuLimits().mainThreadQuotaMs,
                    Runtime::from(ctx).cpuLimits().cpuQuotaWindowMs, 0),
-      m_scheduled(JSAllocator<ScheduledTask>(JS_GetRuntime(ctx))),
+      m_scheduled(Allocator<ScheduledTask>(ctx)),
       m_rejections(ctx),
       m_timers(ctx),
       m_frames(ctx) {
-    JS_SetHostPromiseRejectionTracker(JS_GetRuntime(ctx), &trackRejection, this);
-    Runtime::from(ctx).setQuotaLeft([this] { return Runtime::from(m_ctx).cpuLimits().cpuQuotaMs - m_jsBudget.used(this->quotaNow()); });
+    Runtime::from(ctx).setPromiseRejectionTracker(&m_rejections);
+    Runtime::from(ctx).setJobFailureReporter(this);
 }
 
 EventLoop::~EventLoop() {
-    JS_SetHostPromiseRejectionTracker(JS_GetRuntime(m_ctx), nullptr, nullptr);
-    Runtime::from(m_ctx).setQuotaLeft(nullptr);
+    Runtime::from(m_ctx).setPromiseRejectionTracker(nullptr);
+    Runtime::from(m_ctx).setJobFailureReporter(nullptr);
 }
 
-EventLoop& EventLoop::of(JSContext* ctx) {
-    return HostState::of(ctx).loop();
+void EventLoop::reportJobFailure(Cx* ctx, const Local& exception) noexcept {
+    // As performMicrotaskCheckpoint reports a job that threw. A stop it meets (a fatal exception, a listener's runaway)
+    // has latched: the engine refuses what the script does next.
+    try {
+        reportTheException(ctx, Value(exception));
+    } catch (...) {
+    }
+}
+
+EventLoop& EventLoop::of(Cx* ctx) {
+    return *static_cast<EventLoop*>(Runtime::from(ctx).extension(ExtensionSlot::EventLoop));
+}
+
+EventLoop& installEventLoop(Cx* ctx) {
+    Runtime& runtime = Runtime::from(ctx);
+    runtime.setExtension(ExtensionSlot::EventLoop, std::make_unique<EventLoop>(ctx));
+    return EventLoop::of(ctx);
 }
 
 template <class F>
@@ -102,7 +112,7 @@ bool EventLoop::guarded(F&& body) {
         // Native code a task ran threw with a JS exception pending (a failed conversion or call into JS, an allocation
         // QuickJS refused).
         try {
-            reportTheException(m_ctx, JS_GetException(m_ctx));
+            reportTheException(m_ctx, m_ctx->takeException());
         } catch (const Aborted&) {
         }
     } catch (const std::bad_alloc&) {
@@ -220,12 +230,16 @@ void EventLoop::endStep() {
 
 void EventLoop::flushForHostChange(TaskKind kind) {
     Runtime& runtime = Runtime::from(m_ctx);
-    RenderTree* render = HostState::of(m_ctx).render();
+    // The renderer's answers change with the theme, the width, the viewport and the safe area (upstream's shim drops
+    // its cached ones then: globals.ts).
+    runtime.forgetQueryAnswers();
+    HostState* host = HostState::find(m_ctx);
+    RenderTree* render = host ? host->render() : nullptr;
     if (!render || runtime.stopReason() != StopReason::None) {
         return;
     }
     // A host entry, as a step is: it may run on another thread than the one that made the runtime.
-    JS_UpdateStackTop(JS_GetRuntime(m_ctx));
+    m_ctx->enterThread();
     if (runtime.inSlice()) {
         // Inside a step (a test's script): the step's slice governs.
         render->flush(m_ctx);
@@ -248,7 +262,7 @@ bool EventLoop::runNow(TaskKind kind, double now, const std::function<void()>& b
         return false;
     }
     runtime.startBatch();
-    JS_UpdateStackTop(JS_GetRuntime(m_ctx));
+    m_ctx->enterThread();
     this->beginTurn(now);
     std::optional<Admission> admission;
     this->guarded([&] { admission = this->admit(kind); });
@@ -271,7 +285,7 @@ StepResult EventLoop::runNextTask(double now) {
     }
     // limit.batch (widget-sandbox v0.3.0): a task's DOM changes are one batch.
     runtime.startBatch();
-    JS_UpdateStackTop(JS_GetRuntime(m_ctx));
+    m_ctx->enterThread();
     this->beginTurn(now);
     std::optional<QueuedTask> next;
     std::optional<Admission> admission;
@@ -306,24 +320,38 @@ StepResult EventLoop::runNextTask(double now) {
         next.reset();
         task.run(m_ctx);
         // A native task that mutated outside a binding call left its scripts pending (Ruling 6).
-        HostState::of(m_ctx).scripts().preparePending(m_ctx);
+        if (HostState* host = HostState::find(m_ctx)) {
+            host->scripts().preparePending(m_ctx);
+        }
     });
     this->guarded([&] { this->performMicrotaskCheckpoint(m_ctx); });
     // CSSOM View: evaluate media queries and report changes, then what the change listeners queued.
-    this->guarded([&] { HostState::of(m_ctx).window().reportMediaChanges(m_ctx); });
+    this->guarded([&] {
+        if (HostState* host = HostState::find(m_ctx)) {
+            host->window().reportMediaChanges(m_ctx);
+        }
+    });
     this->guarded([&] { this->performMicrotaskCheckpoint(m_ctx); });
     // Ruling 13: what the task and its microtasks changed is built, laid out, recorded and published. A stopped
     // widget's flush does nothing: the last published tree stays.
     this->guarded([&] {
-        if (RenderTree* r = HostState::of(m_ctx).render()) {
+        if (RenderTree* r = HostState::find(m_ctx) ? HostState::find(m_ctx)->render() : nullptr) {
             r->flush(m_ctx);
         }
     });
     this->deliverResizeObservations();
-    this->guarded([&] { HostState::of(m_ctx).window().updateIntersectionObservations(m_ctx); });
+    this->guarded([&] {
+        if (HostState* host = HostState::find(m_ctx)) {
+            host->window().updateIntersectionObservations(m_ctx);
+        }
+    });
     // SDK v1 §2.8: an area the step changed is committed to the host, last, so a write in the rendering update (a
     // media query's change listener, a ResizeObserver callback) is in it.
-    this->guarded([&] { HostState::of(m_ctx).window().commitStorage(m_ctx); });
+    this->guarded([&] {
+        if (HostState* host = HostState::find(m_ctx)) {
+            host->window().commitStorage(m_ctx);
+        }
+    });
     this->endStep();
     if (runtime.stopReason() != StopReason::None) {
         return StepResult::Stopped;
@@ -332,7 +360,11 @@ StepResult EventLoop::runNextTask(double now) {
 }
 
 void EventLoop::deliverResizeObservations() {
-    Window& window = HostState::of(m_ctx).window();
+    HostState* host = HostState::find(m_ctx);
+    if (!host) {
+        return;
+    }
+    Window& window = host->window();
     for (uint64_t round = 0;; round++) {
         bool active = false;
         if (!this->guarded([&] { active = window.gatherResizeObservations(m_ctx); }) || !active) {
@@ -349,7 +381,7 @@ void EventLoop::deliverResizeObservations() {
             return;
         }
         const bool flushed = this->guarded([&] {
-            if (RenderTree* r = HostState::of(m_ctx).render()) {
+            if (RenderTree* r = HostState::find(m_ctx) ? HostState::find(m_ctx)->render() : nullptr) {
                 r->flush(m_ctx);
             }
         });
@@ -374,7 +406,7 @@ StepResult EventLoop::runAnimationFrame(double now) {
     }
     // limit.batch (widget-sandbox v0.3.0): a task's DOM changes are one batch.
     runtime.startBatch();
-    JS_UpdateStackTop(JS_GetRuntime(m_ctx));
+    m_ctx->enterThread();
     this->beginTurn(now);
     if (m_frameDeferred) {
         return StepResult::Deferred;
@@ -391,7 +423,8 @@ StepResult EventLoop::runAnimationFrame(double now) {
     }
     this->beginStep(TaskKind::Frame, TaskSource::Rendering, *admission);
     // HTML: every callback of the frame gets the same timestamp, on the window's time origin.
-    double timestamp = now - HostState::of(m_ctx).timeOrigin();
+    const HostState* host = HostState::find(m_ctx);
+    double timestamp = now - (host ? host->timeOrigin() : 0);
     bool ran = false;
     // HTML "update animations and send events" (Web Animations Level 1 §4.2.1), before the frame's callbacks: the
     // timelines take the frame's time, pending tasks and finished states settle, their promise reactions run, then the
@@ -406,17 +439,29 @@ StepResult EventLoop::runAnimationFrame(double now) {
         ran = m_frames.run(m_ctx, timestamp);
     });
     this->guarded([&] { this->performMicrotaskCheckpoint(m_ctx); });
-    this->guarded([&] { HostState::of(m_ctx).window().reportMediaChanges(m_ctx); });
+    this->guarded([&] {
+        if (HostState* host = HostState::find(m_ctx)) {
+            host->window().reportMediaChanges(m_ctx);
+        }
+    });
     this->guarded([&] { this->performMicrotaskCheckpoint(m_ctx); });
     // Ruling 13: HTML's "update the rendering" comes after the frame's callbacks and their microtasks.
     this->guarded([&] {
-        if (RenderTree* r = HostState::of(m_ctx).render()) {
+        if (RenderTree* r = HostState::find(m_ctx) ? HostState::find(m_ctx)->render() : nullptr) {
             r->flush(m_ctx);
         }
     });
     this->deliverResizeObservations();
-    this->guarded([&] { HostState::of(m_ctx).window().updateIntersectionObservations(m_ctx); });
-    this->guarded([&] { HostState::of(m_ctx).window().commitStorage(m_ctx); });
+    this->guarded([&] {
+        if (HostState* host = HostState::find(m_ctx)) {
+            host->window().updateIntersectionObservations(m_ctx);
+        }
+    });
+    this->guarded([&] {
+        if (HostState* host = HostState::find(m_ctx)) {
+            host->window().commitStorage(m_ctx);
+        }
+    });
     this->endStep();
     if (runtime.stopReason() != StopReason::None) {
         return StepResult::Stopped;
@@ -479,7 +524,7 @@ bool EventLoop::cancelScheduled(uint64_t id) {
     return false;
 }
 
-void EventLoop::performMicrotaskCheckpoint(JSContext* ctx) {
+void EventLoop::performMicrotaskCheckpoint(Cx* ctx) {
     Runtime& runtime = Runtime::from(ctx);
     if (runtime.stopReason() != StopReason::None) {
         throw Aborted{};
@@ -499,12 +544,10 @@ void EventLoop::performMicrotaskCheckpoint(JSContext* ctx) {
             loop.m_timerNestingLevel = nesting;
         }
     } restore{*this, nesting};
-    JSRuntime* rt = JS_GetRuntime(ctx);
-    while (JS_IsJobPending(rt)) {
-        JSContext* jobContext = ctx;
-        if (JS_ExecutePendingJob(rt, &jobContext) < 0) {
+    while (ctx->hasPendingJobs()) {
+        if (!ctx->runOneJob()) {
             // A microtask (or a promise job) threw: report it and go on; a fatal one aborts the step.
-            reportTheException(jobContext, JS_GetException(jobContext));
+            reportTheException(ctx, ctx->takeException());
         }
         if (runtime.stopReason() != StopReason::None) {
             // A job can return normally on a runtime it stopped: QuickJS turns some stops into a promise rejection

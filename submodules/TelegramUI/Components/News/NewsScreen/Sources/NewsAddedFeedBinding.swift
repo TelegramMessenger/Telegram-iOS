@@ -32,8 +32,18 @@ final class NewsAddedFeedBinding {
     }
 
     let feed: AddedFeedContext
+    /// Added's sponsored posts (`feed.getSponsoredMessages` without `for_you`), placed among the posts.
+    private let ads: NewsFeedAdsModel
+    /// The ads the last rows showed, by row identity (`NewsAdIdentity`).
+    var shownAds: [NewsAdIdentity: NewsFeedAd] {
+        return self.ads.placedAds
+    }
     private(set) var state: AddedFeedContext.State?
     private var messages: [EngineMessage.Id: EngineMessage] = [:]
+    /// The loaded messages are the window's own (`newsWindowIsResolved`): a window first arrives with the previous one's.
+    private var isWindowResolved = false
+    /// The last rows handed out were the skeleton: a window whose messages are still loading keeps what the list shows.
+    private var lastRowsWereLoading = false
     /// The read mark when the current window opened: the list opens there, and it stays put while reading.
     private var readMarkPosition: EngineFeedPosition?
     private var appliedGeneration = -1
@@ -51,13 +61,22 @@ final class NewsAddedFeedBinding {
     private var freshReveal: (keys: Set<AnyHashable>, time: Double)?
     var onPullRefreshEnded: ((NewsRefreshOutcome) -> Void)?
 
+    /// What the list starts with is known: the stored window is read and, when it has posts, so are their messages. Its
+    /// posts, or the skeleton when nothing is stored.
+    var hasDecidedFirstContent: Bool {
+        guard let state = self.state, state.didLoadSnapshot else {
+            return false
+        }
+        return state.entries.isEmpty || self.isWindowResolved
+    }
+
     /// `windowReplaced` is true when the window was replaced wholesale and the list must be repositioned.
     var updated: ((_ windowReplaced: Bool) -> Void)?
 
     init(context: AccountContext) {
-        // Without the server's feed (not a dev account) the page is built on the device from the subscribed channels.
-        let serverAvailable = isNewsFeedServerAvailable(appConfiguration: context.currentAppConfiguration.with { $0 })
-        self.feed = context.engine.feed.addedFeedContext(filterId: 0, source: serverAvailable ? .server : .localChannels)
+        // Held until News is first shown (`releaseRequests()`): loading News sends nothing.
+        self.feed = context.engine.feed.addedFeedContext(filterId: 0, requestsHeld: true)
+        self.ads = NewsFeedAdsModel(engine: context.engine, feed: .added)
         let engine = context.engine
         let state = self.feed.state
         let ids = state
@@ -71,6 +90,7 @@ final class NewsAddedFeedBinding {
             }
             self.state = state
             self.messages = loaded.messages
+            self.isWindowResolved = newsWindowIsResolved(entries: state.entries, loadedIds: loaded.ids)
             if var pull = self.pullRefresh {
                 let ended = pull.request.observe(isLoadingNewer: state.isLoadingNewer, isLoadingInitial: state.isLoadingInitial)
                 self.pullRefresh = pull
@@ -96,10 +116,34 @@ final class NewsAddedFeedBinding {
             }
             self.updated?(windowReplaced)
         })
+        // Added's passes keep the visible content (live posts), so an ad arriving in a slot on screen moves nothing
+        // above it.
+        self.ads.updated = { [weak self] in
+            self?.updated?(false)
+        }
     }
 
     deinit {
         self.stateDisposable?.dispose()
+    }
+
+    /// News is shown for the first time: the feed's held requests go out.
+    func releaseRequests() {
+        self.feed.releaseRequests()
+        self.ads.releaseRequests()
+    }
+
+    /// A sponsored post reported (or hidden by the report's answer): it leaves the feed for the screen's lifetime.
+    func removeAd(opaqueId: Data) {
+        guard self.ads.remove(opaqueId: opaqueId) else {
+            return
+        }
+        self.updated?(false)
+    }
+
+    /// A sponsored post was seen (half on screen while Added is shown and read): it keeps its post from now on.
+    func markAdShown(opaqueId: Data) {
+        self.ads.markShown(opaqueId: opaqueId)
     }
 
     /// Reload Feed: the skeleton stands in until the first page replaces the window; the list then opens where Added
@@ -115,6 +159,9 @@ final class NewsAddedFeedBinding {
         self.reloadGeneration += 1
         let generation = self.reloadGeneration
         self.feed.reload()
+        // The reload shows the feed anew: its ads are asked for again, and none keeps a post.
+        self.ads.clearShown()
+        self.ads.refresh()
         self.updated?(false)
         // Offline the request waits for the connection instead of failing: give the rows back meanwhile.
         Queue.mainQueue().after(NewsReloadTracker.timeout, { [weak self] in
@@ -133,6 +180,9 @@ final class NewsAddedFeedBinding {
             return false
         }
         self.jump = .loading
+        // The jump replaces the rows: its ads are asked for again, and none keeps a post.
+        self.ads.clearShown()
+        self.ads.refresh()
         let generation = self.jumpGeneration.begin()
         self.feed.jumpToNewest(completion: { [weak self] success in
             guard let self, !success, self.jumpGeneration.isCurrent(generation), self.jump == .loading else {
@@ -159,6 +209,7 @@ final class NewsAddedFeedBinding {
         }
         self.pullRefresh = (top, NewsAddedPullRequest(isLoadingNewer: state.isLoadingNewer, isLoadingInitial: state.isLoadingInitial))
         self.feed.loadNewer(force: true)
+        self.ads.refresh()
     }
 
     /// The refresh's result may be shown: the held-back posts become rows, marked fresh. A later reveal replaces these
@@ -179,10 +230,18 @@ final class NewsAddedFeedBinding {
     }
 
     func rows(environment: NewsFeedItemEnvironment) -> Rows {
+        let rows = self.makeRows(environment: environment)
+        self.lastRowsWereLoading = rows.isLoading
+        return rows
+    }
+
+    private func makeRows(environment: NewsFeedItemEnvironment) -> Rows {
         let presentationData = environment.presentationData
         let theme = presentationData.theme
-        guard let state = self.state else {
-            return Rows(items: [], positions: [:], firstUnreadItemIndex: nil, isLoading: true)
+        // Nothing at all, not even the skeleton, until the stored window is read: stored posts appear without an
+        // animation (the skeleton's fade and the rows' cascade are for a load from the network).
+        guard let state = self.state, state.didLoadSnapshot else {
+            return Rows(items: [], positions: [:], firstUnreadItemIndex: nil)
         }
         if self.isReloading {
             return Rows(items: [], positions: [:], firstUnreadItemIndex: nil, isLoading: true)
@@ -192,6 +251,12 @@ final class NewsAddedFeedBinding {
             return Rows(items: [], positions: [:], firstUnreadItemIndex: nil, isLoading: true)
         }
         let entries = newsResolvedEntries(state.entries, availableMessageIds: Set(self.messages.keys)).filter { !self.heldBack.contains(newsPostIdentity($0)) }
+        if entries.isEmpty, !state.entries.isEmpty, !self.isWindowResolved {
+            // The window's messages are still loading: the list keeps what it shows. Blank before the stored window,
+            // whose posts then appear still; the skeleton during a load from the network, which they then cascade out
+            // of. Falling through would show the skeleton (the first load is still under way) over stored posts.
+            return Rows(items: [], positions: [:], firstUnreadItemIndex: nil, isLoading: self.lastRowsWereLoading)
+        }
         if entries.isEmpty {
             if state.isLoadingInitial {
                 return Rows(items: [], positions: [:], firstUnreadItemIndex: nil, isLoading: true)
@@ -212,6 +277,15 @@ final class NewsAddedFeedBinding {
         var usedIdentities = Set<AnyHashable>()
         let freshKeys = self.freshReveal?.keys ?? []
         let segments = newsFreshSegments(isFresh: entries.map { freshKeys.contains(newsPostIdentity($0)) }, revealTime: self.freshReveal?.time ?? 0.0)
+        // The sponsored posts after their posts (`NewsFeedAdsModel`); they take no read position.
+        let adsAfterPost = self.ads.ads(posts: entries.map { newsPostIdentity($0) }, debugFixture: {
+            #if DEBUG
+            if let source = entries.lazy.flatMap({ $0.messageIds }).compactMap({ self.messages[$0] }).first(where: { message in message.media.contains(where: { $0 is TelegramMediaImage }) }) {
+                return newsDebugAd(source: source)
+            }
+            #endif
+            return nil
+        })
         for (entryIndex, entry) in entries.enumerated() {
             if let item = newsPostItem(entry: entry, messages: self.messages, environment: environment, fresh: segments[entryIndex]), usedIdentities.insert(item.identity).inserted {
                 if entryIndex == firstUnreadEntryIndex {
@@ -219,6 +293,9 @@ final class NewsAddedFeedBinding {
                 }
                 positions[items.count] = entry.position
                 items.append(item)
+                if let ad = adsAfterPost[newsPostIdentity(entry)], let adItem = newsAdItem(ad: ad, environment: environment), usedIdentities.insert(adItem.identity).inserted {
+                    items.append(adItem)
+                }
             }
         }
         return Rows(items: items, positions: positions, firstUnreadItemIndex: firstUnreadItemIndex, hasPostRows: !items.isEmpty)

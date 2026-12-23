@@ -27,6 +27,15 @@ func navigationBarRightButtonsExtent(_ pills: [NavigationBarRightPillMetrics]) -
     return pills.reduce(0.0, { $0 + $1.extent })
 }
 
+/// The space taken by the action capsules on each side of the title. A moved leading capsule
+/// keeps its own container and the same spacing as two trailing capsules.
+func navigationBarRowActionWidths(leading: CGFloat, trailing: CGFloat, placesLeadingButtonsOnRight: Bool) -> (left: CGFloat, right: CGFloat) {
+    guard placesLeadingButtonsOnRight, leading > 0.0 else {
+        return (leading, trailing)
+    }
+    return (0.0, trailing + (trailing > 0.0 ? navigationBarInterSectionSpacing : 0.0) + max(44.0, leading))
+}
+
 /// The slots two contents' pills share while one slides over the other (an inline forum over Chats), outermost first,
 /// paired from the inner end: each slot's pill index in either content, nil where that content has no pill there.
 func navigationBarRightPillSlots(primaryCount: Int, secondaryCount: Int) -> [(primary: Int?, secondary: Int?)] {

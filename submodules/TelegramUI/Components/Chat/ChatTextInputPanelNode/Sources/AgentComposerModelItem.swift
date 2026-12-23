@@ -5,18 +5,19 @@ import AsyncDisplayKit
 import ContextUI
 import TelegramPresentationData
 import AccountContext
+import TelegramCore
 
-/// A model row of the agent composer's menu: the model's title over its description and a check at the trailing edge. The standard action item puts the check in front and cuts the
+/// A model row of the agent composer's menu: the model's name over its description and a check at the trailing edge. The standard action item puts the check in front and cuts the
 /// description at the standard menu width.
 final class AgentComposerModelItem: ContextMenuCustomItem {
-    private let model: AgentChatPlaceholderOptions.Model
+    private let model: EngineAgentModel
     private let isSelected: Bool
     private let action: () -> Void
     /// How long the menu stays open after a pick: the menu must not fold back sooner after opening than its morph can
     /// follow (`ContextMenuCooldown`).
     private let dismissDelay: () -> Double
 
-    init(model: AgentChatPlaceholderOptions.Model, isSelected: Bool, action: @escaping () -> Void, dismissDelay: @escaping () -> Double) {
+    init(model: EngineAgentModel, isSelected: Bool, action: @escaping () -> Void, dismissDelay: @escaping () -> Double) {
         self.model = model
         self.isSelected = isSelected
         self.action = action
@@ -36,11 +37,13 @@ final class AgentComposerModelItem: ContextMenuCustomItem {
 private final class AgentComposerModelItemNode: ASDisplayNode, ContextMenuCustomNode {
     private static let width: CGFloat = 300.0
     private static let height: CGFloat = 61.0
+    /// A model without a description: the name alone, at the menu's row height.
+    private static let compactHeight: CGFloat = 44.0
     private static let sideInset: CGFloat = 18.0
     private static let checkSize: CGFloat = 18.0
 
     private var presentationData: PresentationData
-    private let model: AgentChatPlaceholderOptions.Model
+    private let model: EngineAgentModel
     private let isSelected: Bool
     private let action: () -> Void
 
@@ -52,7 +55,7 @@ private final class AgentComposerModelItemNode: ASDisplayNode, ContextMenuCustom
         return false
     }
 
-    init(presentationData: PresentationData, model: AgentChatPlaceholderOptions.Model, isSelected: Bool, action: @escaping () -> Void) {
+    init(presentationData: PresentationData, model: EngineAgentModel, isSelected: Bool, action: @escaping () -> Void) {
         self.presentationData = presentationData
         self.model = model
         self.isSelected = isSelected
@@ -61,8 +64,8 @@ private final class AgentComposerModelItemNode: ASDisplayNode, ContextMenuCustom
         super.init()
 
         self.isAccessibilityElement = true
-        self.accessibilityLabel = model.title
-        self.accessibilityValue = model.subtitle
+        self.accessibilityLabel = model.name
+        self.accessibilityValue = model.description
         self.accessibilityTraits = isSelected ? [.button, .selected] : .button
 
         self.updateColors()
@@ -78,8 +81,8 @@ private final class AgentComposerModelItemNode: ASDisplayNode, ContextMenuCustom
 
     private func updateColors() {
         let theme = self.presentationData.theme
-        self.titleLabel.attributedText = NSAttributedString(string: self.model.title, font: Font.regular(17.0), textColor: theme.contextMenu.primaryColor)
-        self.subtitleLabel.attributedText = NSAttributedString(string: self.model.subtitle, font: Font.regular(13.0), textColor: theme.contextMenu.secondaryColor)
+        self.titleLabel.attributedText = NSAttributedString(string: self.model.name, font: Font.regular(17.0), textColor: theme.contextMenu.primaryColor)
+        self.subtitleLabel.attributedText = NSAttributedString(string: self.model.description ?? "", font: Font.regular(13.0), textColor: theme.contextMenu.secondaryColor)
         self.checkView.image = self.isSelected ? generateCheckImage(color: theme.contextMenu.primaryColor) : nil
     }
 
@@ -89,7 +92,8 @@ private final class AgentComposerModelItemNode: ASDisplayNode, ContextMenuCustom
     }
 
     func updateLayout(constrainedWidth: CGFloat, constrainedHeight: CGFloat) -> (CGSize, (CGSize, ContainedViewLayoutTransition) -> Void) {
-        return (CGSize(width: Self.width, height: Self.height), { [weak self] size, transition in
+        let hasDescription = !(self.model.description ?? "").isEmpty
+        return (CGSize(width: Self.width, height: hasDescription ? Self.height : Self.compactHeight), { [weak self] size, transition in
             guard let self else {
                 return
             }
@@ -97,8 +101,13 @@ private final class AgentComposerModelItemNode: ASDisplayNode, ContextMenuCustom
             transition.updateFrame(view: self.checkView, frame: CGRect(x: checkX, y: floor((size.height - Self.checkSize) * 0.5), width: Self.checkSize, height: Self.checkSize))
 
             let textWidth = checkX - 12.0 - Self.sideInset
-            transition.updateFrame(view: self.titleLabel, frame: CGRect(x: Self.sideInset, y: 10.0, width: textWidth, height: 22.0))
-            transition.updateFrame(view: self.subtitleLabel, frame: CGRect(x: Self.sideInset, y: 33.0, width: textWidth, height: 18.0))
+            if hasDescription {
+                transition.updateFrame(view: self.titleLabel, frame: CGRect(x: Self.sideInset, y: 10.0, width: textWidth, height: 22.0))
+                transition.updateFrame(view: self.subtitleLabel, frame: CGRect(x: Self.sideInset, y: 33.0, width: textWidth, height: 18.0))
+            } else {
+                transition.updateFrame(view: self.titleLabel, frame: CGRect(x: Self.sideInset, y: floor((size.height - 22.0) * 0.5), width: textWidth, height: 22.0))
+                transition.updateFrame(view: self.subtitleLabel, frame: CGRect())
+            }
         })
     }
 

@@ -6,6 +6,10 @@
 // DOM as it now is would cut.
 #pragma once
 
+#include "Sources/Engine/Atom.h"
+#include "Sources/Engine/Cx.h"
+#include "Sources/Engine/String.h"
+#include "Sources/Engine/Value.h"
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -79,11 +83,11 @@ private:
 
 /// The dry walk's answer, against a published build.
 struct RenderCutDiff {
-    explicit RenderCutDiff(JSRuntime* rt) : nodes(JSAllocator<RenderCutNode>(rt)) {}
+    explicit RenderCutDiff(MemoryAccount& memory) : nodes(Allocator<RenderCutNode>(memory)) {}
     /// Every node whose fate, pieces, bytes or units differ from `published`'s entries, and every node of `wanted` (every
     /// node visited, with `all`), in tree order; then the published entries the walk did not reach (past a stop, or out of
     /// the document) that hold an element, pieces or a place in the render input, Stopped, with the end state as theirs.
-    std::vector<RenderCutNode, JSAllocator<RenderCutNode>> nodes;
+    std::vector<RenderCutNode, Allocator<RenderCutNode>> nodes;
     /// The limits a build of the DOM as it now is would post during its walk, in the order first hit.
     std::vector<std::string> limits;
     RenderCutState end;
@@ -93,7 +97,7 @@ struct RenderCutDiff {
 /// deciding and making nothing. An entry differs when a Rendered node has none, an entry with an element, pieces or a
 /// place in the render input is not Rendered, or a Rendered node's pieces, bytes or units are not its entry's. Throws
 /// Thrown (a conversion at the memory limit), std::bad_alloc or Aborted (a strict cap).
-RenderCutDiff renderCutDiff(JSContext* ctx, WidgetContainer& container, const RenderBuild& published,
+RenderCutDiff renderCutDiff(Cx* ctx, WidgetContainer& container, const RenderBuild& published,
                             const std::unordered_set<const Node*>& wanted, bool all = false);
 
 } // namespace wr

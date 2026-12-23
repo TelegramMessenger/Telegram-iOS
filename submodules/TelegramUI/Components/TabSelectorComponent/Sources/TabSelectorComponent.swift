@@ -148,7 +148,11 @@ public final class TabSelectorComponent: Component {
     public let reorderItem: ((AnyHashable, AnyHashable) -> Void)?
     public let setSelectedId: (AnyHashable) -> Void
     public let transitionFraction: CGFloat?
-    
+    /// The colours (the titles', the selection's) animate as layer properties through the update's transition: the titles
+    /// white and tinted, the selection the layer's own background colour, rounded. For a theme update that must not
+    /// cross-fade (Profile v2's look switch). Off: as it always drew.
+    public let tintsColors: Bool
+
     public init(
         context: AccountContext? = nil,
         colors: Colors,
@@ -159,8 +163,10 @@ public final class TabSelectorComponent: Component {
         selectedId: AnyHashable?,
         reorderItem: ((AnyHashable, AnyHashable) -> Void)? = nil,
         setSelectedId: @escaping (AnyHashable) -> Void,
-        transitionFraction: CGFloat? = nil
+        transitionFraction: CGFloat? = nil,
+        tintsColors: Bool = false
     ) {
+        self.tintsColors = tintsColors
         self.context = context
         self.colors = colors
         self.theme = theme
@@ -196,6 +202,9 @@ public final class TabSelectorComponent: Component {
             return false
         }
         if (lhs.reorderItem == nil) != (rhs.reorderItem == nil) {
+            return false
+        }
+        if lhs.tintsColors != rhs.tintsColors {
             return false
         }
         if lhs.transitionFraction != rhs.transitionFraction {
@@ -611,7 +620,9 @@ public final class TabSelectorComponent: Component {
         }
         
         func update(component: TabSelectorComponent, availableSize: CGSize, state: EmptyComponentState, environment: Environment<Empty>, transition: ComponentTransition) -> CGSize {
-            let selectionColorUpdated = component.colors.selection != self.component?.colors.selection
+            // `tintsColors`: the selection has no image (its colour is the layer's background colour); entering the mode
+            // drops it, leaving it draws it again.
+            let selectionColorUpdated = component.tintsColors ? (self.component?.tintsColors != true) : (component.colors.selection != self.component?.colors.selection || self.component?.tintsColors == true)
            
             self.component = component
             self.state = state
@@ -650,7 +661,22 @@ public final class TabSelectorComponent: Component {
                 allowScroll = true
             }
             
-            if selectionColorUpdated {
+            if component.tintsColors {
+                // `tintsColors`: the selection is the layer's own background colour, rounded (in the layout below), so its
+                // colour animates through the transition. Not a white image tinted: the image is stretchable, and a
+                // multiply colour's alpha is lost on nine-sliced contents (a 5% selection showed opaque).
+                if selectionColorUpdated {
+                    self.selectionView.image = nil
+                }
+                (self.selectionView.layer.backgroundColor == nil ? .immediate : transition).setBackgroundColor(layer: self.selectionView.layer, color: component.colors.selection)
+            } else if selectionColorUpdated {
+                if self.selectionView.layer.backgroundColor != nil {
+                    // Out of `tintsColors`: the image again.
+                    self.selectionView.layer.removeAnimation(forKey: "backgroundColor")
+                    self.selectionView.layer.backgroundColor = nil
+                    self.selectionView.layer.cornerRadius = 0.0
+                    self.selectionView.layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMaxYCorner]
+                }
                 if isLineSelection {
                     self.selectionView.image = generateImage(CGSize(width: 5.0, height: 3.0), rotatedContext: { size, context in
                         context.clear(CGRect(origin: CGPoint(), size: size))
@@ -736,7 +762,8 @@ public final class TabSelectorComponent: Component {
                         color: component.colors.foreground,
                         normalColor: component.colors.normal,
                         selectedColor: component.colors.selection,
-                        selectionFraction: useSelectionFraction ? selectionFraction : 0.0
+                        selectionFraction: useSelectionFraction ? selectionFraction : 0.0,
+                        tintsColors: component.tintsColors
                     )),
                     environment: {},
                     containerSize: CGSize(width: 200.0, height: 100.0)
@@ -862,9 +889,21 @@ public final class TabSelectorComponent: Component {
                     transition.setPosition(view: self.selectionView, position: mappedSelectionFrame.center)
                     transition.setBounds(view: self.selectionView, bounds: CGRect(origin: CGPoint(), size: mappedSelectionFrame.size))
                     transition.setTransform(view: self.selectionView, transform: CATransform3DIdentity)
+                    if component.tintsColors {
+                        // The line image's shape: the top corners rounded (radius 2), the bottom straight.
+                        self.selectionView.layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
+                        // Constant in the mode: set, not animated (a first animated layout would grow it from 0).
+                        self.selectionView.layer.cornerRadius = 2.0
+                    }
                 } else {
                     transition.setPosition(view: self.selectionView, position: selectedBackgroundRect.center)
                     transition.setBounds(view: self.selectionView, bounds: CGRect(origin: CGPoint(), size: selectedBackgroundRect.size))
+                    if component.tintsColors {
+                        // The capsule the stretchable circle image draws.
+                        self.selectionView.layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMaxYCorner]
+                        // Constant in the mode (the height is the base height): set, not animated.
+                        self.selectionView.layer.cornerRadius = selectedBackgroundRect.height / 2.0
+                    }
                     if selectedItemIsReordering {
                         transition.setTransform(view: self.selectionView, transform: CATransform3DMakeScale(1.1, 1.1, 1.0))
                     } else {
@@ -925,7 +964,8 @@ private final class ItemComponent: CombinedComponent {
     let normalColor: UIColor?
     let selectedColor: UIColor
     let selectionFraction: CGFloat
-    
+    let tintsColors: Bool
+
     init(
         context: AccountContext?,
         content: TabSelectorComponent.Item.Content,
@@ -933,8 +973,10 @@ private final class ItemComponent: CombinedComponent {
         color: UIColor,
         normalColor: UIColor?,
         selectedColor: UIColor,
-        selectionFraction: CGFloat
+        selectionFraction: CGFloat,
+        tintsColors: Bool
     ) {
+        self.tintsColors = tintsColors
         self.context = context
         self.content = content
         self.font = font
@@ -966,6 +1008,9 @@ private final class ItemComponent: CombinedComponent {
         if lhs.selectionFraction != rhs.selectionFraction {
             return false
         }
+        if lhs.tintsColors != rhs.tintsColors {
+            return false
+        }
         return true
     }
     
@@ -992,10 +1037,11 @@ private final class ItemComponent: CombinedComponent {
                         animationRenderer: component.context?.animationRenderer,
                         placeholderColor: .white,
                         text: .plain(attributedTitle),
-                        displaysAsynchronously: false
+                        displaysAsynchronously: false,
+                        tintColors: component.tintsColors ? [component.normalColor ?? component.color] : nil
                     ),
                     availableSize: context.availableSize,
-                    transition: .immediate
+                    transition: component.tintsColors ? context.transition : .immediate
                 )
                 context.add(title
                     .position(CGPoint(x: title.size.width / 2.0, y: title.size.height / 2.0))
@@ -1020,10 +1066,11 @@ private final class ItemComponent: CombinedComponent {
                         animationRenderer: nil,
                         placeholderColor: .white,
                         text: .plain(selectedAttributedTitle),
-                        displaysAsynchronously: false
+                        displaysAsynchronously: false,
+                        tintColors: component.tintsColors ? [selectedColor] : nil
                     ),
                     availableSize: context.availableSize,
-                    transition: .immediate
+                    transition: component.tintsColors ? context.transition : .immediate
                 )
                 context.add(selectedTitle
                     .position(CGPoint(x: selectedTitle.size.width / 2.0, y: selectedTitle.size.height / 2.0))

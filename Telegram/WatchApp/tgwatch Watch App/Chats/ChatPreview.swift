@@ -7,8 +7,9 @@ import TDShim
 /// 1. Draft (any `draftText`, even empty) -> "Draft: <text>".
 /// 2. Recognized service content -> formatted service line (omits actor for private/secret chats).
 /// 3. Last message text content -> "<senderPrefix><text>".
-/// 4. Last message recognized non-text content -> short type label ("Photo", "Voice message", ...).
-/// 5. Anything else -> "".
+/// 4. Last message self-destructing media -> its placeholder label ("Disappearing photo", ...).
+/// 5. Last message recognized non-text content -> short type label ("Photo", "Voice message", ...).
+/// 6. Anything else -> "".
 func chatPreview(_ chat: CachedChat, userNames: [Int64: String], selfUserId: Int64?) -> String {
     if let draftText = chat.draftText {
         return "Draft: \(draftText)"
@@ -24,6 +25,10 @@ func chatPreview(_ chat: CachedChat, userNames: [Int64: String], selfUserId: Int
         chatType: chat.type
     ) {
         return service
+    }
+
+    if last.isPhoneOnly {
+        return phoneOnlyLabel(last.content)
     }
 
     switch last.content {

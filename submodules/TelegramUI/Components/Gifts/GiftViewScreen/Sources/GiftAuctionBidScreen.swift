@@ -2730,12 +2730,8 @@ private final class GiftAuctionBidScreenComponent: Component {
                 environment: {},
                 containerSize: CGSize(width: 44.0, height: 44.0)
             )
-            let closeButtonFrame = CGRect(origin: CGPoint(x: rawSideInset + 16.0, y: 16.0), size: closeButtonSize)
-            if let closeButtonView = self.closeButton.view {
-                if closeButtonView.superview == nil {
-                    self.navigationBarContainer.addSubview(closeButtonView)
-                }
-                transition.setFrame(view: closeButtonView, frame: closeButtonFrame)
+            if let view = self.closeButton.view, view.superview == nil {
+                self.navigationBarContainer.addSubview(view)
             }
             
             let moreButtonSize = self.moreButton.update(
@@ -2770,6 +2766,15 @@ private final class GiftAuctionBidScreenComponent: Component {
             // unfolded screen in portrait `updateScrolling` moves it clear of the status island while the sheet's top
             // is beside it.
             let infoButtonFrame = CGRect(origin: CGPoint(x: availableSize.width - rawSideInset - 16.0 - max(0.0, environment.safeInsets.right - rawSideInset) - moreButtonSize.width, y: 16.0), size: moreButtonSize)
+            #if targetEnvironment(macCatalyst)
+            let closeButtonX = infoButtonFrame.minX - 12.0 - closeButtonSize.width
+            #else
+            let closeButtonX = rawSideInset + 16.0
+            #endif
+            let closeButtonFrame = CGRect(origin: CGPoint(x: closeButtonX, y: 16.0), size: closeButtonSize)
+            if let view = self.closeButton.view {
+                transition.setFrame(view: view, frame: closeButtonFrame)
+            }
             if environment.navigationBarTrailingButtonsInset > 0.0, let island = environment.reservedCorners.topRight {
                 let islandInset = max(0.0, environment.safeInsets.right + environment.navigationBarTrailingButtonsInset - rawSideInset) - max(0.0, environment.safeInsets.right - rawSideInset)
                 self.moreButtonIslandLayout = (infoButtonFrame, islandInset, island.height)
@@ -2795,13 +2800,18 @@ private final class GiftAuctionBidScreenComponent: Component {
                 titleString = environment.strings.Gift_AuctionBid_Title
             }
             
+            #if targetEnvironment(macCatalyst)
+            let navigationTitleWidth = max(0.0, min(availableSize.width - 2.0 * sideInset, 2.0 * (closeButtonFrame.minX - 8.0) - availableSize.width))
+            #else
+            let navigationTitleWidth = availableSize.width - 2.0 * sideInset
+            #endif
             let titleSize = self.title.update(
                 transition: .immediate,
                 component: AnyComponent(MultilineTextComponent(
                     text: .plain(NSAttributedString(string: titleString, font: Font.semibold(17.0), textColor: environment.theme.list.itemPrimaryTextColor))
                 )),
                 environment: {},
-                containerSize: CGSize(width: availableSize.width - sideInset * 2.0, height: 100.0)
+                containerSize: CGSize(width: navigationTitleWidth, height: 100.0)
             )
             
             var subtitleString = environment.strings.Gift_AuctionBid_Subtitle("\(giftsPerRound)").string
@@ -2818,7 +2828,7 @@ private final class GiftAuctionBidScreenComponent: Component {
                     text: .plain(NSAttributedString(string: isUpcoming ? "" : subtitleString, font: Font.regular(13.0), textColor: environment.theme.list.itemSecondaryTextColor))
                 )),
                 environment: {},
-                containerSize: CGSize(width: availableSize.width - sideInset * 2.0, height: 100.0)
+                containerSize: CGSize(width: navigationTitleWidth, height: 100.0)
             )
             
             let titleFrame = CGRect(origin: CGPoint(x: floor((availableSize.width - titleSize.width) * 0.5), y: isUpcoming ? 29.0 : 21.0), size: titleSize)

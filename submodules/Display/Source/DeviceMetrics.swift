@@ -488,27 +488,101 @@ public enum DeviceMetrics: CaseIterable, Equatable {
         return self.keyboardHeight(inLandscape: inLandscape) + predictiveInputHeight(inLandscape: inLandscape)
     }
     
+    /// A screen's top cutout: its frame in the screen's points and the radius of its bottom corners.
+    public struct Cutout: Equatable {
+        public let frame: CGRect
+        /// Half the height for a Dynamic Island (a capsule). A notch's bottom corners are larger than that: its sides run
+        /// straight up into the screen's edge.
+        public let bottomCornerRadius: CGFloat
+
+        public init(frame: CGRect, bottomCornerRadius: CGFloat) {
+            self.frame = frame
+            self.bottomCornerRadius = bottomCornerRadius
+        }
+    }
+
+    /// The top cutout of the phone this runs on (`cutout(modelIdentifier:)` for the running model).
+    public var cutout: Cutout? {
+        return self.cutout(modelIdentifier: DeviceMetrics.currentModelIdentifier)
+    }
+
+    /// The top cutout of the model `modelIdentifier` on a screen of this profile's size. Display Zoom shrinks a phone's
+    /// screen to another model's, and the profile matched by size can have another kind of cutout: a zoomed iPhone 16e
+    /// (320 × 693) matches the zoomed iPhone 14 Pro, whose Dynamic Island would be drawn below the 16e's notch. So a model
+    /// whose own profiles do not include this one has its own cutout, scaled to this screen's width; a model not known
+    /// here has this profile's.
+    func cutout(modelIdentifier: String?) -> Cutout? {
+        let modelProfiles = modelIdentifier.map { DeviceMetrics.profiles(for: $0) } ?? []
+        if let standardDevice = modelProfiles.first, !modelProfiles.contains(self) {
+            guard let frame = standardDevice.cutoutFrame, let radius = standardDevice.cutoutBottomCornerRadius else {
+                return nil
+            }
+            let factor = self.profileScreenSize.width / standardDevice.profileScreenSize.width
+            return Cutout(frame: CGRect(x: frame.minX * factor, y: frame.minY * factor, width: frame.width * factor, height: frame.height * factor), bottomCornerRadius: radius * factor)
+        }
+        guard let frame = self.cutoutFrame, let radius = self.cutoutBottomCornerRadius else {
+            return nil
+        }
+        return Cutout(frame: frame, bottomCornerRadius: radius)
+    }
+
+    /// The radius of the cutout's bottom corners (`Cutout.bottomCornerRadius`). A notch's, fitted to the simulators' screen
+    /// masks (iOS 27, 2026-11-26), rounded up: within 0.2 pt RMS of the outline.
+    var cutoutBottomCornerRadius: CGFloat? {
+        switch self {
+        case .iPhoneX, .iPhoneXSMax, .iPhone12, .iPhone12ProMax:
+            return 22.5
+        case .iPhone13, .iPhone13Pro, .iPhone13ProMax:
+            return 23.0
+        case .iPhone12Mini:
+            return 24.0
+        case .iPhone13Mini:
+            return 25.0
+        case .iPhoneXr:
+            return 26.5
+        default:
+            return self.cutoutFrame.map { $0.height / 2.0 }
+        }
+    }
+
+    /// A notch's frame is its body, below the flare where it meets the screen's edge: the simulators' `UIScreen._exclusionArea`
+    /// (iOS 27, 2026-11-26), which matches their screen masks within 0.2 pt, except where noted. The widths before were
+    /// the flare's, about 7 pt wider on each side than the body: the profile's island drawn there stuck out beside the
+    /// notch.
     public var cutoutFrame: CGRect? {
         let size: CGSize
         let top: CGFloat
         switch self {
-        case .iPhoneX, .iPhoneXSMax:
-            size = CGSize(width: 223.0, height: 30.0)
+        case .iPhoneX:
+            // iPhone X, XS, 11 Pro.
+            size = CGSize(width: 209.0, height: 30.0)
+            top = 0.0
+        case .iPhoneXSMax:
+            // iPhone XS Max, 11 Pro Max.
+            size = CGSize(width: 628.0 / 3.0, height: 30.0)
             top = 0.0
         case .iPhoneXr:
-            size = CGSize(width: 246.0, height: 33.0)
+            // iPhone XR, 11. The exclusion area is 2 pt narrower than the mask's notch: the narrower, so it stays inside.
+            size = CGSize(width: 227.0, height: 32.0)
             top = 0.0
         case .iPhone12Mini:
-            size = CGSize(width: 242.0, height: 34.0)
+            // The screen mask's (the exclusion area reads the 13 mini's).
+            size = CGSize(width: 226.0, height: 103.0 / 3.0)
             top = 0.0
-        case .iPhone12, .iPhone12ProMax:
-            size = CGSize(width: 222.0, height: 32.0)
+        case .iPhone12:
+            // iPhone 12, 12 Pro. The screen mask's (the exclusion area reads the 13's).
+            size = CGSize(width: 210.0, height: 32.0)
+            top = 0.0
+        case .iPhone12ProMax:
+            // The screen mask's (the exclusion area reads the 13 Pro Max's).
+            size = CGSize(width: 628.0 / 3.0, height: 32.0)
             top = 0.0
         case .iPhone13Mini:
-            size = CGSize(width: 189.0, height: 38.0)
+            size = CGSize(width: 174.0, height: 112.0 / 3.0)
             top = 0.0
         case .iPhone13, .iPhone13Pro, .iPhone13ProMax:
-            size = CGSize(width: 176.0, height: 34.0)
+            // iPhone 13, 13 Pro, 13 Pro Max, 14, 14 Plus, 16e, 17e.
+            size = CGSize(width: 484.0 / 3.0, height: 101.0 / 3.0)
             top = 0.0
         case .iPhone14Pro, .iPhone14ProMax:
             size = CGSize(width: 126.0, height: 112.0 / 3.0)
@@ -516,8 +590,12 @@ public enum DeviceMetrics: CaseIterable, Equatable {
         case .iPhone16Pro, .iPhone16ProMax:
             size = CGSize(width: 126.0, height: 112.0 / 3.0)
             top = 41.0 / 3.0
-        case .iPhone18Pro, .iPhone18ProMax:
-            // Temporarily use the iPhone 16 Pro / Pro Max cutout geometry.
+        case .iPhone18Pro:
+            // The simulator's `UIScreen._exclusionArea` (read in lldb, 2026-11-11): {153.667, 14, 94.667, 36.667}.
+            size = CGSize(width: 284.0 / 3.0, height: 110.0 / 3.0)
+            top = 14.0
+        case .iPhone18ProMax:
+            // Temporarily use the iPhone 16 Pro Max cutout geometry (not measured: no simulator).
             size = CGSize(width: 126.0, height: 112.0 / 3.0)
             top = 41.0 / 3.0
         case .iPhoneAir:

@@ -15,12 +15,15 @@ import UIKit
 struct ReplyHeaderView: View {
     let header: ReplyHeader
     let style: BubbleStyle
+    /// Radius of the quote block. Hosts pass `bubble radius − inset` so the quote's corners
+    /// are concentric with the bubble's; the default matches the text bubble (16 − 7).
+    var cornerRadius: CGFloat = BubbleShape.cornerRadius - 8
 
     var body: some View {
-        HStack(alignment: .top, spacing: 6) {
+        HStack(alignment: .top, spacing: 7) {
             Rectangle()
                 .fill(barColor)
-                .frame(width: 2)
+                .frame(width: 3)
 
             if let data = header.minithumbnail, let img = UIImage(data: data) {
                 Image(uiImage: img)
@@ -29,6 +32,7 @@ struct ReplyHeaderView: View {
                     .frame(width: 22, height: 22)
                     .blur(radius: 1)
                     .clipShape(RoundedRectangle(cornerRadius: 4))
+                    .padding(.vertical, 5)
             }
 
             VStack(alignment: .leading, spacing: 0) {
@@ -42,20 +46,27 @@ struct ReplyHeaderView: View {
                 }
                 Text(header.snippet)
                     .font(.caption2)
-                    .italic()
                     .foregroundStyle(snippetColor)
                     .lineLimit(1)
                     .truncationMode(.tail)
             }
+            .padding(.trailing, 8)
+            .padding(.vertical, 5)
         }
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(barColor.opacity(header.isOutgoing ? 0.22 : 0.14))
+        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
     }
 
-    private var barColor: Color { style.replyBar }
-    private var primaryColor: Color {
-        if let idx = header.senderColorIndex { return avatarPalette[idx] }
-        return style.content
+    /// Author colour on incoming chrome, white on the accent surface — shared by the bar,
+    /// the name and the quote's tint, as in the iOS client.
+    private var barColor: Color {
+        if let idx = header.senderColorIndex, !header.isOutgoing { return avatarPalette[idx] }
+        return style.replyBar
     }
-    private var snippetColor: Color { style.secondary }
+    private var primaryColor: Color { barColor }
+    private var snippetColor: Color { style.content }
 }
 
 #if DEBUG

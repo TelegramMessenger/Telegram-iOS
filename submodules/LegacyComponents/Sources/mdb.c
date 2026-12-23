@@ -630,6 +630,13 @@ typedef struct MDB_txninfo {
  * Overflow records occupy a number of contiguous pages with no
  * headers on any page after the first.
  */
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#if TARGET_OS_MACCATALYST
+/* Catalyst: the macOS <sys/proc.h> pulled in by the system headers also defines P_DIRTY; LMDB's page flag below shadows it. */
+#undef P_DIRTY
+#endif
+#endif
 typedef struct MDB_page {
 #define	mp_pgno	mp_p.p_pgno
 #define	mp_next	mp_p.p_next

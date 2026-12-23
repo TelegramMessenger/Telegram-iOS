@@ -551,11 +551,13 @@ public class StickerPickerScreen: ViewController {
             self.wrappingView.addSubview(self.containerView)
             self.containerView.addSubview(self.hostView)
             
-            if controller.hasInteractiveStickers {
+            // Without the story tiles (the chat media editor's picker) the block holds the Captions tile alone.
+            if controller.hasInteractiveStickers || controller.hasCaptions {
                 self.storyStickersContentView = StoryStickersContentView(
                     context: context,
                     weather: controller.weather
                 )
+                self.storyStickersContentView?.isCaptionsOnly = !controller.hasInteractiveStickers
                 self.storyStickersContentView?.locationAction = { [weak self] in
                     self?.controller?.presentLocationPicker()
                 }
@@ -580,6 +582,10 @@ public class StickerPickerScreen: ViewController {
                 }
                 self.storyStickersContentView?.imageAction = { [weak self] in
                     self?.controller?.addImage()
+                }
+                self.storyStickersContentView?.hasCaptions = controller.hasCaptions
+                self.storyStickersContentView?.captionsAction = { [weak self] in
+                    self?.controller?.addCaptions()
                 }
             }
             
@@ -1001,24 +1007,15 @@ public class StickerPickerScreen: ViewController {
                         })
                         context.sharedContext.mainWindow?.presentInGlobalOverlay(contextController)
                     } else if groupId == AnyHashable("popular") {
-                        let actionSheet = ActionSheetController(theme: ActionSheetControllerTheme(presentationTheme: presentationData.theme, fontSize: presentationData.listsFontSize))
-                        var items: [ActionSheetItem] = []
-                        items.append(ActionSheetTextItem(title: presentationData.strings.Chat_ClearReactionsAlertText, parseMarkdown: true))
-                        items.append(ActionSheetButtonItem(title: presentationData.strings.Chat_ClearReactionsAlertAction, color: .destructive, action: { [weak actionSheet] in
-                            actionSheet?.dismissAnimated()
+                        let contextController = makeEmojiClearGroupContextController(presentationData: presentationData, title: presentationData.strings.Chat_ClearReactionsAlertAction, sourceView: sourceView, sourceRect: sourceRect, action: {
                             guard let strongSelf = self else {
                                 return
                             }
                             
                             strongSelf.scheduledEmojiContentAnimationHint = EmojiPagerContentComponent.ContentAnimation(type: .groupRemoved(id: "popular"))
                             let _ = context.engine.stickers.clearRecentlyUsedReactions().start()
-                        }))
-                        actionSheet.setItemGroups([ActionSheetItemGroup(items: items), ActionSheetItemGroup(items: [
-                            ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak actionSheet] in
-                                actionSheet?.dismissAnimated()
-                            })
-                        ])])
-                        context.sharedContext.mainWindow?.presentInGlobalOverlay(actionSheet)
+                        })
+                        context.sharedContext.mainWindow?.presentInGlobalOverlay(contextController)
                     }
                 },
                 editAction: { _ in },
@@ -2090,6 +2087,9 @@ public class StickerPickerScreen: ViewController {
     public var addLink: () -> Void = { }
     public var addWeather: () -> Void = { }
     public var addImage: () -> Void = { }
+    /// Whether the "Captions" tile is shown: the editor's subject is a video with sound it can transcribe.
+    public var hasCaptions: Bool = false
+    public var addCaptions: () -> Void = { }
     
     public init(context: AccountContext, inputData: Signal<StickerPickerInput, NoError>, forceDark: Bool = false, expanded: Bool = false, defaultToEmoji: Bool = false, hasEmoji: Bool = true, hasGifs: Bool = false, hasInteractiveStickers: Bool = true, weather: Signal<StickerPickerScreen.Weather, NoError> = .single(.none)) {
         self.context = context
@@ -2654,6 +2654,10 @@ final class StoryStickersContentView: UIView, EmojiCustomContentView {
     var linkAction: () -> Void = {}
     var weatherAction: () -> Void = {}
     var imageAction: () -> Void = {}
+    var captionsAction: () -> Void = {}
+    var hasCaptions = false
+    /// Only the Captions tile: the picker of an editor without the story tiles.
+    var isCaptionsOnly = false
         
     private var params: (theme: PresentationTheme, strings: PresentationStrings, useOpaqueTheme: Bool, availableSize: CGSize)?
     
@@ -2832,6 +2836,39 @@ final class StoryStickersContentView: UIView, EmojiCustomContentView {
             )
         )
         
+        if self.hasCaptions {
+            // A fifth tile at two per row makes a third row, and only when there is no weather tile: the block's
+            // height would then change when the weather signal resolves, which the keyboard does not re-lay out
+            // (the reaction button ended up over the first section's header). Three per row keeps two rows either way.
+            maxHorizontalItems = 3
+            items.append(
+                AnyComponentWithIdentity(
+                    id: "captions",
+                    component: AnyComponent(
+                        CameraButton(
+                            content: AnyComponentWithIdentity(
+                                id: "captions",
+                                component: AnyComponent(
+                                    InteractiveStickerButtonContent(
+                                        context: self.context,
+                                        theme: theme,
+                                        title: strings.Story_Editor_Captions_Title,
+                                        iconName: "Media Editor/Captions",
+                                        useOpaqueTheme: useOpaqueTheme,
+                                        tintContainerView: self.tintContainerView
+                                    )
+                                )
+                            ),
+                            action: { [weak self] in
+                                if let self {
+                                    self.captionsAction()
+                                }
+                            })
+                    )
+                )
+            )
+        }
+        
         if #available(iOS 18.1, *), ImagePlaygroundViewController.isAvailable {
             maxHorizontalItems = 3
             items.append(
@@ -2881,6 +2918,10 @@ final class StoryStickersContentView: UIView, EmojiCustomContentView {
                 )
             )
         )
+        
+        if self.isCaptionsOnly {
+            items = items.filter { $0.id == AnyHashable("captions") }
+        }
         
         let size = self.container.update(
             transition: transition,

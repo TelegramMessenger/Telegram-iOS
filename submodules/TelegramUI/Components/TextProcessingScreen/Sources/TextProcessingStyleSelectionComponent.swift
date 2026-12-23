@@ -696,7 +696,8 @@ private final class ServiceItemComponent: Component {
 
             let contentWidth = max(iconSize.width, titleSize.width)
 
-            let iconFrame = CGRect(origin: CGPoint(x: floor((contentWidth - iconSize.width) * 0.5), y: -3.0), size: iconSize)
+            // Centered in the 34pt slot the styles' emoji fill.
+            let iconFrame = CGRect(origin: CGPoint(x: floor((contentWidth - iconSize.width) * 0.5), y: -3.0 + floor((34.0 - iconSize.height) * 0.5)), size: iconSize)
             if let iconView = self.icon.view {
                 if iconView.superview == nil {
                     self.addSubview(iconView)

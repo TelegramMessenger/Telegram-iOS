@@ -9,21 +9,21 @@ namespace wr {
 
 namespace {
 
-// A counted reference to `payload`'s object in `held`, or none.
-void hold(JSContext* ctx, Held& held, PlatformObject* payload) {
-    held.set(JS_GetRuntime(ctx), payload ? JS_DupValue(ctx, payload->object()) : JS_UNDEFINED);
+// A counted reference to `payload`'s object in `held`, an edge of `owner`, or none.
+void hold(Cx* ctx, PlatformObject& owner, Held& held, PlatformObject* payload) {
+    held.set(owner, payload ? payload->object(ctx) : ctx->undefined());
 }
 
 template <class T>
-T* heldPayload(const Held& held) {
-    return held.isUndefined() ? nullptr : static_cast<T*>(payloadOfKnown(held.value));
+T* heldPayload(const PlatformObject& owner, const Held& held) {
+    return held.as<T>(owner.heap());
 }
 
 } // namespace
 
 // UIEvent
 
-Ref<UIEvent> UIEvent::construct(JSContext* ctx, String type, idl::UIEventInit init) {
+Ref<UIEvent> UIEvent::construct(Cx* ctx, String type, idl::UIEventInit init) {
     Ref<UIEvent> event = create<UIEvent>(ctx, idl::kUIEvent, ctx);
     event->constructWith(ctx, type, init.bubbles, init.cancelable, init.composed);
     event->setView(ctx, init.view);
@@ -31,27 +31,27 @@ Ref<UIEvent> UIEvent::construct(JSContext* ctx, String type, idl::UIEventInit in
     return event;
 }
 
-Window* UIEvent::view(JSContext*) {
-    return heldPayload<Window>(m_view);
+Window* UIEvent::view(Cx*) {
+    return heldPayload<Window>(*this, m_view);
 }
 
-void UIEvent::setView(JSContext* ctx, Window* view) {
-    hold(ctx, m_view, view);
+void UIEvent::setView(Cx* ctx, Window* view) {
+    hold(ctx, *this, m_view, view);
 }
 
-void UIEvent::trace(JSRuntime* rt, JS_MarkFunc* mark) const {
-    m_view.mark(rt, mark);
-    Event::trace(rt, mark);
+void UIEvent::trace(Tracer& t) const {
+    m_view.mark(t);
+    Event::trace(t);
 }
 
-void UIEvent::dispose(JSRuntime* rt) {
-    m_view.clear(rt);
-    Event::dispose(rt);
+void UIEvent::dispose() {
+    m_view.clear(*this);
+    Event::dispose();
 }
 
 // FocusEvent
 
-Ref<FocusEvent> FocusEvent::construct(JSContext* ctx, String type, idl::FocusEventInit init) {
+Ref<FocusEvent> FocusEvent::construct(Cx* ctx, String type, idl::FocusEventInit init) {
     Ref<FocusEvent> event = create<FocusEvent>(ctx, idl::kFocusEvent, ctx);
     event->constructWith(ctx, type, init.bubbles, init.cancelable, init.composed);
     event->setView(ctx, init.view);
@@ -60,41 +60,41 @@ Ref<FocusEvent> FocusEvent::construct(JSContext* ctx, String type, idl::FocusEve
     return event;
 }
 
-EventTarget* FocusEvent::relatedTarget(JSContext*) {
-    return heldPayload<EventTarget>(m_relatedTarget);
+EventTarget* FocusEvent::relatedTarget(Cx*) {
+    return heldPayload<EventTarget>(*this, m_relatedTarget);
 }
 
-void FocusEvent::setRelatedTarget(JSContext* ctx, EventTarget* target) {
-    hold(ctx, m_relatedTarget, target);
+void FocusEvent::setRelatedTarget(Cx* ctx, EventTarget* target) {
+    hold(ctx, *this, m_relatedTarget, target);
 }
 
-void FocusEvent::trace(JSRuntime* rt, JS_MarkFunc* mark) const {
-    m_relatedTarget.mark(rt, mark);
-    UIEvent::trace(rt, mark);
+void FocusEvent::trace(Tracer& t) const {
+    m_relatedTarget.mark(t);
+    UIEvent::trace(t);
 }
 
-void FocusEvent::dispose(JSRuntime* rt) {
-    m_relatedTarget.clear(rt);
-    UIEvent::dispose(rt);
+void FocusEvent::dispose() {
+    m_relatedTarget.clear(*this);
+    UIEvent::dispose();
 }
 
 // Modifiers
 
-bool Modifiers::state(JSContext*, const String& key) const {
+bool Modifiers::state(Cx*, const String& key) const {
     return (key.equalsASCII("Control") && ctrl) || (key.equalsASCII("Shift") && shift) ||
            (key.equalsASCII("Alt") && alt) || (key.equalsASCII("Meta") && meta);
 }
 
 // MouseEvent
 
-Ref<MouseEvent> MouseEvent::construct(JSContext* ctx, String type, idl::MouseEventInit init) {
+Ref<MouseEvent> MouseEvent::construct(Cx* ctx, String type, idl::MouseEventInit init) {
     Ref<MouseEvent> event = create<MouseEvent>(ctx, idl::kMouseEvent, ctx);
     event->constructWith(ctx, type, init.bubbles, init.cancelable, init.composed);
     event->initMouse(ctx, init);
     return event;
 }
 
-void MouseEvent::initMouse(JSContext* ctx, const idl::MouseEventInit& init) {
+void MouseEvent::initMouse(Cx* ctx, const idl::MouseEventInit& init) {
     this->setView(ctx, init.view);
     this->setDetail(init.detail);
     m_screenX = init.screenX;
@@ -106,30 +106,30 @@ void MouseEvent::initMouse(JSContext* ctx, const idl::MouseEventInit& init) {
     m_buttons = init.buttons;
     m_movementX = init.movementX;
     m_movementY = init.movementY;
-    hold(ctx, m_relatedTarget, init.relatedTarget);
+    hold(ctx, *this, m_relatedTarget, init.relatedTarget);
 }
 
-EventTarget* MouseEvent::relatedTarget(JSContext*) {
-    return heldPayload<EventTarget>(m_relatedTarget);
+EventTarget* MouseEvent::relatedTarget(Cx*) {
+    return heldPayload<EventTarget>(*this, m_relatedTarget);
 }
 
-bool MouseEvent::isActivationClick(JSContext* ctx) const {
+bool MouseEvent::isActivationClick(Cx* ctx) const {
     return const_cast<MouseEvent*>(this)->type(ctx).equalsASCII("click");
 }
 
-void MouseEvent::trace(JSRuntime* rt, JS_MarkFunc* mark) const {
-    m_relatedTarget.mark(rt, mark);
-    UIEvent::trace(rt, mark);
+void MouseEvent::trace(Tracer& t) const {
+    m_relatedTarget.mark(t);
+    UIEvent::trace(t);
 }
 
-void MouseEvent::dispose(JSRuntime* rt) {
-    m_relatedTarget.clear(rt);
-    UIEvent::dispose(rt);
+void MouseEvent::dispose() {
+    m_relatedTarget.clear(*this);
+    UIEvent::dispose();
 }
 
 // PointerEvent
 
-Ref<PointerEvent> PointerEvent::construct(JSContext* ctx, String type, idl::PointerEventInit init) {
+Ref<PointerEvent> PointerEvent::construct(Cx* ctx, String type, idl::PointerEventInit init) {
     Ref<PointerEvent> event = create<PointerEvent>(ctx, idl::kPointerEvent, ctx);
     event->constructWith(ctx, type, init.bubbles, init.cancelable, init.composed);
     idl::MouseEventInit mouse;
@@ -157,40 +157,40 @@ Ref<PointerEvent> PointerEvent::construct(JSContext* ctx, String type, idl::Poin
     event->m_twist = init.twist;
     event->m_altitudeAngle = init.altitudeAngle;
     event->m_azimuthAngle = init.azimuthAngle;
-    event->m_pointerType.set(JS_GetRuntime(ctx), JS_DupValue(ctx, init.pointerType.value()));
+    event->m_pointerType.set(*event, ctx->string(init.pointerType));
     event->m_isPrimary = init.isPrimary;
     event->m_persistentDeviceId = init.persistentDeviceId;
     return event;
 }
 
-String PointerEvent::pointerType(JSContext* ctx) {
+String PointerEvent::pointerType(Cx* ctx) {
     return m_pointerType.isUndefined() ? String::fromUTF8(ctx, "")
-                                       : String::adopt(ctx, JS_DupValue(ctx, m_pointerType.value));
+                                       : ctx->toString(m_pointerType.get(ctx));
 }
 
-void PointerEvent::setPointer(JSContext* ctx, int32_t pointerId, bool primary, double pressure, std::string_view pointerType) {
+void PointerEvent::setPointer(Cx* ctx, int32_t pointerId, bool primary, double pressure, std::string_view pointerType) {
     m_pointerId = pointerId;
     m_isPrimary = primary;
     m_pressure = pressure;
-    m_pointerType.set(JS_GetRuntime(ctx), JS_NewStringLen(ctx, pointerType.data(), pointerType.size()));
+    m_pointerType.set(*this, ctx->string(String::fromUTF8(ctx, pointerType)));
 }
 
-void PointerEvent::trace(JSRuntime* rt, JS_MarkFunc* mark) const {
-    m_pointerType.mark(rt, mark);
-    MouseEvent::trace(rt, mark);
+void PointerEvent::trace(Tracer& t) const {
+    m_pointerType.mark(t);
+    MouseEvent::trace(t);
 }
 
-void PointerEvent::dispose(JSRuntime* rt) {
-    m_pointerType.clear(rt);
-    MouseEvent::dispose(rt);
+void PointerEvent::dispose() {
+    m_pointerType.clear(*this);
+    MouseEvent::dispose();
 }
 
 // Touch
 
-Ref<Touch> Touch::construct(JSContext* ctx, idl::TouchInit init) {
+Ref<Touch> Touch::construct(Cx* ctx, idl::TouchInit init) {
     Ref<Touch> touch = create<Touch>(ctx, idl::kTouch, ctx);
     touch->m_identifier = init.identifier;
-    hold(ctx, touch->m_target, init.target);
+    hold(ctx, *touch, touch->m_target, init.target);
     touch->m_screenX = init.screenX;
     touch->m_screenY = init.screenY;
     touch->m_clientX = init.clientX;
@@ -207,68 +207,69 @@ Ref<Touch> Touch::construct(JSContext* ctx, idl::TouchInit init) {
     return touch;
 }
 
-Ref<Touch> Touch::make(JSContext* ctx, int32_t identifier, EventTarget& target, double x, double y) {
+Ref<Touch> Touch::make(Cx* ctx, int32_t identifier, EventTarget& target, double x, double y) {
     Ref<Touch> touch = create<Touch>(ctx, idl::kTouch, ctx);
     touch->m_identifier = identifier;
-    hold(ctx, touch->m_target, &target);
+    hold(ctx, *touch, touch->m_target, &target);
     touch->m_screenX = touch->m_clientX = touch->m_pageX = x;
     touch->m_screenY = touch->m_clientY = touch->m_pageY = y;
     touch->m_force = 0.5;
     return touch;
 }
 
-EventTarget* Touch::target(JSContext*) {
-    return heldPayload<EventTarget>(m_target);
+EventTarget* Touch::target(Cx*) {
+    return heldPayload<EventTarget>(*this, m_target);
 }
 
-String Touch::touchType(JSContext* ctx) {
+String Touch::touchType(Cx* ctx) {
     return String::fromUTF8(ctx, m_stylus ? "stylus" : "direct");
 }
 
-void Touch::trace(JSRuntime* rt, JS_MarkFunc* mark) const {
-    m_target.mark(rt, mark);
+void Touch::trace(Tracer& t) const {
+    m_target.mark(t);
 }
 
-void Touch::dispose(JSRuntime* rt) {
-    m_target.clear(rt);
+void Touch::dispose() {
+    m_target.clear(*this);
 }
 
 // TouchList
 
-TouchList::TouchList(JSContext* ctx) : m_touches(JSAllocator<JSValue>(JS_GetRuntime(ctx))) {}
+TouchList::TouchList(Cx* ctx) : m_touches(Allocator<Held>(ctx)) {}
 
-Ref<TouchList> TouchList::make(JSContext* ctx, Touch* touch) {
+Ref<TouchList> TouchList::make(Cx* ctx, Touch* touch) {
     Ref<TouchList> list = create<TouchList>(ctx, idl::kTouchList, ctx);
     if (touch) {
-        list->m_touches.push_back(JS_DupValue(ctx, touch->object()));
+        list->m_touches.push_back(Held{});
+        list->m_touches.back().set(*list, touch->object(ctx));
     }
     return list;
 }
 
-Touch* TouchList::item(JSContext*, uint32_t index) {
-    return index < m_touches.size() ? static_cast<Touch*>(payloadOfKnown(m_touches[index])) : nullptr;
+Touch* TouchList::item(Cx*, uint32_t index) {
+    return index < m_touches.size() ? m_touches[index].as<Touch>(this->heap()) : nullptr;
 }
 
-JSValue TouchList::indexedValue(JSContext* ctx, uint32_t index) {
-    return index < m_touches.size() ? JS_DupValue(ctx, m_touches[index]) : JS_UNDEFINED;
+Value TouchList::indexedValue(Cx* ctx, uint32_t index) {
+    return index < m_touches.size() ? Value(m_touches[index].get(ctx)) : Value(ctx->undefined());
 }
 
-void TouchList::trace(JSRuntime* rt, JS_MarkFunc* mark) const {
-    for (JSValue value : m_touches) {
-        JS_MarkValue(rt, value, mark);
+void TouchList::trace(Tracer& t) const {
+    for (const Held& value : m_touches) {
+        value.mark(t);
     }
 }
 
-void TouchList::dispose(JSRuntime* rt) {
-    for (JSValue value : m_touches) {
-        JS_FreeValueRT(rt, value);
+void TouchList::dispose() {
+    for (Held& value : m_touches) {
+        value.clear(*this);
     }
     m_touches.clear();
 }
 
 // TouchEvent
 
-Ref<TouchEvent> TouchEvent::construct(JSContext* ctx, String type, idl::TouchEventInit init) {
+Ref<TouchEvent> TouchEvent::construct(Cx* ctx, String type, idl::TouchEventInit init) {
     Ref<TouchEvent> event = create<TouchEvent>(ctx, idl::kTouchEvent, ctx);
     event->constructWith(ctx, type, init.bubbles, init.cancelable, init.composed);
     event->setView(ctx, init.view);
@@ -277,44 +278,44 @@ Ref<TouchEvent> TouchEvent::construct(JSContext* ctx, String type, idl::TouchEve
     return event;
 }
 
-TouchList* TouchEvent::list(JSContext* ctx, Held& held) {
+TouchList* TouchEvent::list(Cx* ctx, Held& held) {
     if (held.isUndefined()) {
         Ref<TouchList> empty = TouchList::make(ctx, nullptr);
-        held.set(JS_GetRuntime(ctx), empty.release());
+        held.set(*this, empty->object(ctx));
     }
-    return heldPayload<TouchList>(held);
+    return heldPayload<TouchList>(*this, held);
 }
 
-TouchList* TouchEvent::touches(JSContext* ctx) {
+TouchList* TouchEvent::touches(Cx* ctx) {
     return this->list(ctx, m_touches);
 }
 
-TouchList* TouchEvent::targetTouches(JSContext* ctx) {
+TouchList* TouchEvent::targetTouches(Cx* ctx) {
     return this->list(ctx, m_targetTouches);
 }
 
-TouchList* TouchEvent::changedTouches(JSContext* ctx) {
+TouchList* TouchEvent::changedTouches(Cx* ctx) {
     return this->list(ctx, m_changedTouches);
 }
 
-void TouchEvent::setLists(JSContext* ctx, TouchList& touches, TouchList& targetTouches, TouchList& changedTouches) {
-    hold(ctx, m_touches, &touches);
-    hold(ctx, m_targetTouches, &targetTouches);
-    hold(ctx, m_changedTouches, &changedTouches);
+void TouchEvent::setLists(Cx* ctx, TouchList& touches, TouchList& targetTouches, TouchList& changedTouches) {
+    hold(ctx, *this, m_touches, &touches);
+    hold(ctx, *this, m_targetTouches, &targetTouches);
+    hold(ctx, *this, m_changedTouches, &changedTouches);
 }
 
-void TouchEvent::trace(JSRuntime* rt, JS_MarkFunc* mark) const {
-    m_touches.mark(rt, mark);
-    m_targetTouches.mark(rt, mark);
-    m_changedTouches.mark(rt, mark);
-    UIEvent::trace(rt, mark);
+void TouchEvent::trace(Tracer& t) const {
+    m_touches.mark(t);
+    m_targetTouches.mark(t);
+    m_changedTouches.mark(t);
+    UIEvent::trace(t);
 }
 
-void TouchEvent::dispose(JSRuntime* rt) {
-    m_touches.clear(rt);
-    m_targetTouches.clear(rt);
-    m_changedTouches.clear(rt);
-    UIEvent::dispose(rt);
+void TouchEvent::dispose() {
+    m_touches.clear(*this);
+    m_targetTouches.clear(*this);
+    m_changedTouches.clear(*this);
+    UIEvent::dispose();
 }
 
 } // namespace wr

@@ -9,6 +9,7 @@ import PresentationDataUtils
 import TelegramStringFormatting
 import OverlayStatusController
 import AccountContext
+import AlertComponent
 import AlertUI
 import PresentationDataUtils
 import ItemListAvatarAndNameInfoItem
@@ -620,6 +621,7 @@ public func channelBannedMemberController(context: AccountContext, updatedPresen
     var presentControllerImpl: ((ViewController, Any?) -> Void)?
     var presentInGlobalOverlayImpl: ((ViewController) -> Void)?
     var pushControllerImpl: ((ViewController) -> Void)?
+    var getControllerImpl: (() -> ViewController?)?
     var dismissInputImpl: (() -> Void)?
     var errorImpl: (() -> Void)?
     var scrollToRankImpl: (() -> Void)?
@@ -819,37 +821,40 @@ public func channelBannedMemberController(context: AccountContext, updatedPresen
         presentInGlobalOverlayImpl?(contextController)
     }, delete: {
         let presentationData = updatedPresentationData?.initial ?? context.sharedContext.currentPresentationData.with { $0 }
-        let actionSheet = ActionSheetController(presentationData: presentationData)
-        var items: [ActionSheetItem] = []
-        items.append(ActionSheetButtonItem(title: presentationData.strings.GroupPermission_Delete, color: .destructive, font: .default, enabled: true, action: { [weak actionSheet] in
-            actionSheet?.dismissAnimated()
-            updateState { state in
-                var state = state
-                state.updating = true
-                return state
-            }
-            updateRightsDisposable.set((context.peerChannelMemberCategoriesContextsManager.updateMemberBannedRights(engine: context.engine, peerId: peerId, memberId: memberId, bannedRights: nil)
-                |> deliverOnMainQueue).start(error: { _ in
+        let alertScreen = AlertScreen(
+            context: context,
+            title: presentationData.strings.GroupPermission_DeleteAlert_Title,
+            text: presentationData.strings.GroupPermission_DeleteAlert_Text,
+            actions: [
+                AlertScreen.Action(title: presentationData.strings.Common_Cancel),
+                AlertScreen.Action(title: presentationData.strings.Common_Delete, type: .defaultDestructive, action: {
+                    updateState { state in
+                        var state = state
+                        state.updating = true
+                        return state
+                    }
+                    updateRightsDisposable.set((context.peerChannelMemberCategoriesContextsManager.updateMemberBannedRights(engine: context.engine, peerId: peerId, memberId: memberId, bannedRights: nil)
+                        |> deliverOnMainQueue).start(error: { _ in
                     
-                }, completed: {
-                    updated(nil)
-                    dismissImpl?()
-                }))
-        }))
-        actionSheet.setItemGroups([ActionSheetItemGroup(items: items), ActionSheetItemGroup(items: [
-            ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak actionSheet] in
-                actionSheet?.dismissAnimated()
-            })
-        ])])
-        presentControllerImpl?(actionSheet, nil)
+                        }, completed: {
+                            updated(nil)
+                            dismissImpl?()
+                        }))
+                })
+            ]
+        )
+        presentControllerImpl?(alertScreen, nil)
     }, openPeer: {
         let _ = (context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: memberId))
         |> deliverOnMainQueue).start(next: { peer in
             guard let peer else {
                 return
             }
-            if let controller = context.sharedContext.makePeerInfoController(context: context, updatedPresentationData: updatedPresentationData, peer: peer, mode: .generic, avatarInitiallyExpanded: false, fromChat: false, requestsContext: nil) {
-                pushControllerImpl?(controller)
+            // Not on the main actor.
+            Task { @MainActor in
+                context.sharedContext.pushPeerInfoController(context: context, updatedPresentationData: updatedPresentationData, peer: peer, source: getControllerImpl?(), push: { controller in
+                    pushControllerImpl?(controller)
+                })
             }
         })
     }, updateRank: { previousRank, updatedRank in
@@ -1156,6 +1161,9 @@ public func channelBannedMemberController(context: AccountContext, updatedPresen
     }
     pushControllerImpl = { [weak controller] c in
         controller?.push(c)
+    }
+    getControllerImpl = { [weak controller] in
+        return controller
     }
     findTimeoutReferenceNode = { [weak controller] in
         return controller?.itemNode(forTag: ChannelBannedMemberEntryTag.timeout) as? ItemListDisclosureItemNode

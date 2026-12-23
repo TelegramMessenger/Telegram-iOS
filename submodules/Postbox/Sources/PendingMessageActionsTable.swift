@@ -161,15 +161,19 @@ final class PendingMessageActionsTable: Table {
         }
     }
     
-    func getActions(type: PendingMessageActionType) -> [PendingMessageActionsEntry] {
+    /// The messages with an action of `type` pending, without decoding the actions.
+    func actionIds(type: PendingMessageActionType) -> [MessageId] {
         var ids: [MessageId] = []
         self.valueBox.range(self.table, start: self.lowerBoundReverse(type: type), end: self.upperBoundReverse(type: type), keys: { key in
             ids.append(getReverseId(key))
             return true
         }, limit: 0)
-        
+        return ids
+    }
+
+    func getActions(type: PendingMessageActionType) -> [PendingMessageActionsEntry] {
         var entries: [PendingMessageActionsEntry] = []
-        for id in ids {
+        for id in self.actionIds(type: type) {
             if let action = self.getAction(id: id, type: type) {
                 entries.append(PendingMessageActionsEntry(id: id, action: action))
             } else {

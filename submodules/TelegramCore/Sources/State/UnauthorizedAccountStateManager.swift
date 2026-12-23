@@ -11,7 +11,7 @@ private final class UnauthorizedUpdateMessageService: NSObject, NetworkEngineUpd
         super.init()
     }
     
-    func networkSessionDidReset() {
+    func networkSessionDidReset(valid: NetworkSessionResetValidRequests) {
     }
     
     func putNext(_ updates: [Api.Update]) {

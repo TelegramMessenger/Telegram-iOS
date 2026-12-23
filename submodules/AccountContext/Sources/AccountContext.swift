@@ -52,6 +52,9 @@ public final class TelegramApplicationBindings {
     public let displayNotification: (String) -> Void
     public let applicationInForeground: Signal<Bool, NoError>
     public let applicationIsActive: Signal<Bool, NoError>
+    /// True while the app comes to the foreground or opens a tapped notification: a chat on screen must not read its
+    /// history meanwhile, since the notification may be for another chat.
+    public let chatReadsHeld: Signal<Bool, NoError>
     public let clearMessageNotifications: ([EngineMessage.Id]) -> Void
     public let pushIdleTimerExtension: () -> Disposable
     public let openSettings: () -> Void
@@ -68,7 +71,7 @@ public final class TelegramApplicationBindings {
     public let requestSetAlternateIconName: (String?, @escaping (Bool) -> Void) -> Void
     public let forceOrientation: (UIInterfaceOrientation) -> Void
     
-    public init(isMainApp: Bool, appBundleId: String, appBuildType: TelegramAppBuildType, containerPath: String, appSpecificScheme: String, openUrl: @escaping (String) -> Void, openUniversalUrl: @escaping (String, TelegramApplicationOpenUrlCompletion) -> Void, canOpenUrl: @escaping (String) -> Bool, getTopWindow: @escaping () -> UIWindow?, displayNotification: @escaping (String) -> Void, applicationInForeground: Signal<Bool, NoError>, applicationIsActive: Signal<Bool, NoError>, clearMessageNotifications: @escaping ([EngineMessage.Id]) -> Void, pushIdleTimerExtension: @escaping () -> Disposable, openSettings: @escaping () -> Void, openAppStorePage: @escaping () -> Void, openSubscriptions: @escaping () -> Void, registerForNotifications: @escaping (@escaping (Bool) -> Void) -> Void, requestSiriAuthorization: @escaping (@escaping (Bool) -> Void) -> Void, siriAuthorization: @escaping () -> AccessType, getWindowHost: @escaping () -> WindowHost?, presentNativeController: @escaping (UIViewController) -> Void, dismissNativeController: @escaping () -> Void, getAvailableAlternateIcons: @escaping () -> [PresentationAppIcon], getAlternateIconName: @escaping () -> String?, requestSetAlternateIconName: @escaping (String?, @escaping (Bool) -> Void) -> Void, forceOrientation: @escaping (UIInterfaceOrientation) -> Void) {
+    public init(isMainApp: Bool, appBundleId: String, appBuildType: TelegramAppBuildType, containerPath: String, appSpecificScheme: String, openUrl: @escaping (String) -> Void, openUniversalUrl: @escaping (String, TelegramApplicationOpenUrlCompletion) -> Void, canOpenUrl: @escaping (String) -> Bool, getTopWindow: @escaping () -> UIWindow?, displayNotification: @escaping (String) -> Void, applicationInForeground: Signal<Bool, NoError>, applicationIsActive: Signal<Bool, NoError>, clearMessageNotifications: @escaping ([EngineMessage.Id]) -> Void, pushIdleTimerExtension: @escaping () -> Disposable, openSettings: @escaping () -> Void, openAppStorePage: @escaping () -> Void, openSubscriptions: @escaping () -> Void, registerForNotifications: @escaping (@escaping (Bool) -> Void) -> Void, requestSiriAuthorization: @escaping (@escaping (Bool) -> Void) -> Void, siriAuthorization: @escaping () -> AccessType, getWindowHost: @escaping () -> WindowHost?, presentNativeController: @escaping (UIViewController) -> Void, dismissNativeController: @escaping () -> Void, getAvailableAlternateIcons: @escaping () -> [PresentationAppIcon], getAlternateIconName: @escaping () -> String?, requestSetAlternateIconName: @escaping (String?, @escaping (Bool) -> Void) -> Void, forceOrientation: @escaping (UIInterfaceOrientation) -> Void, chatReadsHeld: Signal<Bool, NoError> = .single(false)) {
         self.isMainApp = isMainApp
         self.appBundleId = appBundleId
         self.appBuildType = appBuildType
@@ -81,6 +84,7 @@ public final class TelegramApplicationBindings {
         self.displayNotification = displayNotification
         self.applicationInForeground = applicationInForeground
         self.applicationIsActive = applicationIsActive
+        self.chatReadsHeld = chatReadsHeld
         self.clearMessageNotifications = clearMessageNotifications
         self.pushIdleTimerExtension = pushIdleTimerExtension
         self.openSettings = openSettings
@@ -381,6 +385,8 @@ public enum ResolvedUrl {
     case unknownDeepLink(path: String)
     case oauth(url: String)
     case createBot(parentBot: EnginePeer.Id, username: String?, title: String?)
+    /// `t.me/botinvite/<username>`: the bot's owner picks users to invite; anyone else gets the bot's chat.
+    case botInvite(peerId: EnginePeer.Id)
     case textStyle(style: TelegramComposeAIMessageMode.CloudStyle.Custom, initialPreview: AIMessageStylePreview?)
     
     public enum ResolvedCollectible {
@@ -652,6 +658,9 @@ public final class NavigateToChatControllerParams {
     /// Whether the chat's back button shows the unread chats Back returns to. Off for a chat opened from
     /// News, whose Back returns to the feed.
     public let showsUnreadChatsBackBadge: Bool
+    /// A channel opened from a recommended post: its reads carry the recommendation. Any other way into the chat
+    /// (nil) ends a visit it had.
+    public let feedRecommendationVisit: EngineFeedRecommendationVisit?
 
     public init(
         navigationController: NavigationController,
@@ -687,7 +696,8 @@ public final class NavigateToChatControllerParams {
         forceOpenChat: Bool = false,
         customChatNavigationStack: [EnginePeer.Id]? = nil,
         skipAgeVerification: Bool = false,
-        showsUnreadChatsBackBadge: Bool = true
+        showsUnreadChatsBackBadge: Bool = true,
+        feedRecommendationVisit: EngineFeedRecommendationVisit? = nil
     ) {
         self.navigationController = navigationController
         self.chatController = chatController
@@ -723,6 +733,7 @@ public final class NavigateToChatControllerParams {
         self.customChatNavigationStack = customChatNavigationStack
         self.skipAgeVerification = skipAgeVerification
         self.showsUnreadChatsBackBadge = showsUnreadChatsBackBadge
+        self.feedRecommendationVisit = feedRecommendationVisit
     }
     
     public func withSkipAgeVerification(_ skipAgeVerification: Bool) -> NavigateToChatControllerParams {
@@ -760,7 +771,8 @@ public final class NavigateToChatControllerParams {
             forceOpenChat: self.forceOpenChat,
             customChatNavigationStack: self.customChatNavigationStack,
             skipAgeVerification: skipAgeVerification,
-            showsUnreadChatsBackBadge: self.showsUnreadChatsBackBadge
+            showsUnreadChatsBackBadge: self.showsUnreadChatsBackBadge,
+            feedRecommendationVisit: self.feedRecommendationVisit
         )
     }
 }
@@ -928,7 +940,6 @@ public let defaultContactLabel: String = "_$!<Mobile>!$_"
 public enum CreateGroupMode {
     case generic
     case supergroup
-    case locatedGroup(latitude: Double, longitude: Double, address: String?)
     case requestPeer(ReplyMarkupButtonRequestPeerType.Group)
 }
 
@@ -1204,22 +1215,45 @@ public enum StorySearchControllerScope {
     case location(coordinates: MediaArea.Coordinates, venue: MediaArea.Venue)
 }
 
+/// A wallpaper a chat shows without drawing it (Profile v2's chat tabs, Saved and Polls):
+/// its host owns, lays out and updates it; the chat takes its look from `look` and makes its bubble and service
+/// backgrounds from `backgroundNode`, and never inserts, lays out, retints or animates it.
+public final class ChatExternalWallpaper {
+    /// A `WallpaperBackgroundNode` (which depends on this module, so it cannot be named here).
+    public let backgroundNode: ASDisplayNode
+    /// The look the chat shows (its theme, the wallpaper's, its bubbles' corners); the chat waits for the first one.
+    public let look: Signal<ChatLook, NoError>
+    /// A portal of the whole wallpaper, drawn at the wallpaper's own position on the screen (a profile's chat tab shows the
+    /// part of the profile's wallpaper under its area below the tab strip).
+    public let makeContentPortal: () -> PortalView?
+
+    public init(backgroundNode: ASDisplayNode, look: Signal<ChatLook, NoError>, makeContentPortal: @escaping () -> PortalView?) {
+        self.backgroundNode = backgroundNode
+        self.look = look
+        self.makeContentPortal = makeContentPortal
+    }
+}
+
 public struct ChatControllerParams {
     public let forcedTheme: PresentationTheme?
     public let forcedNavigationBarTheme: PresentationTheme?
     public let forcedWallpaper: TelegramWallpaper?
     public let hideTopPanels: Bool
-    
+    /// An embedded chat's wallpaper, owned by its host (`ChatExternalWallpaper`).
+    public let externalWallpaper: ChatExternalWallpaper?
+
     public init(
         forcedTheme: PresentationTheme? = nil,
         forcedNavigationBarTheme: PresentationTheme? = nil,
         forcedWallpaper: TelegramWallpaper? = nil,
-        hideTopPanels: Bool = false
+        hideTopPanels: Bool = false,
+        externalWallpaper: ChatExternalWallpaper? = nil
     ) {
         self.forcedTheme = forcedTheme
         self.forcedNavigationBarTheme = forcedNavigationBarTheme
         self.forcedWallpaper = forcedWallpaper
         self.hideTopPanels = hideTopPanels
+        self.externalWallpaper = externalWallpaper
     }
 }
 
@@ -1369,6 +1403,9 @@ public enum StarsWithdrawalScreenSubject {
     case postSuggestion(channel: EnginePeer, isFromAdmin: Bool, current: CurrencyAmount, timestamp: Int32?, completion: (CurrencyAmount, Int32?) -> Void)
     case postSuggestionModification(current: CurrencyAmount, timestamp: Int32?, completion: (CurrencyAmount, Int32?) -> Void)
     case starGiftOffer(peer: EnginePeer, gift: StarGift.UniqueGift, completion: (CurrencyAmount, Int32) -> Void)
+    /// `completion` gets the amount, the duration and `done`, which the caller calls once the next step is ready
+    /// (`true`: the screen closes) or has failed (`false`: it stays, for another attempt); the button shows progress until then.
+    case starGiftOnchainOffer(gift: StarGift.UniqueGift, completion: (Int64, Int32, @escaping (Bool) -> Void) -> Void)
 }
 
 public enum ChannelMembersSearchControllerMode {
@@ -1464,6 +1501,32 @@ public enum WalletWordsScreenMode: Equatable {
     case backupDisable(updateSecretPhrase: Bool)
 }
 
+/// What a feed bubble's text selection asks its host to do (the selection's menu: Copy, Share, Look Up, Speak,
+/// Translate; a feed bubble offers no Quote).
+public enum ChatMessageFeedTextSelectionAction {
+    case copy(NSAttributedString)
+    case share(String)
+    case lookUp(String)
+    case speak(String)
+    case translate(String, [MessageTextEntity], canCopy: Bool)
+}
+
+/// A feed bubble whose text can be selected (a post on its long press's card): where the selection's menu goes and
+/// who performs its actions.
+public final class ChatMessageFeedTextSelection {
+    /// The node the selection's menu converts its rects into.
+    public let rootNode: () -> ASDisplayNode?
+    /// Presents the selection's menu above the context menu the bubble is in.
+    public let presentInGlobalOverlay: (ViewController, Any?) -> Void
+    public let perform: (ChatMessageFeedTextSelectionAction) -> Void
+
+    public init(rootNode: @escaping () -> ASDisplayNode?, presentInGlobalOverlay: @escaping (ViewController, Any?) -> Void, perform: @escaping (ChatMessageFeedTextSelectionAction) -> Void) {
+        self.rootNode = rootNode
+        self.presentInGlobalOverlay = presentInGlobalOverlay
+        self.perform = perform
+    }
+}
+
 /// What a feed row's message bubble does on a tap in its content.
 public final class ChatMessageFeedItemActions {
     public let openUrl: (String) -> Void
@@ -1473,13 +1536,24 @@ public final class ChatMessageFeedItemActions {
     public let openInstantPage: (EngineMessage) -> Void
     /// A tap on a reply header: the message it replies to.
     public let navigateToMessage: (EngineMessage.Id) -> Void
+    /// The bubble asks to be laid out again (`ChatControllerInteraction.requestMessageUpdate`: a spoiler revealed, a
+    /// quote toggled, a widget resized). The host decides what it applies.
+    public let requestUpdate: () -> Void
+    /// Set for a bubble whose text can be selected (`ChatMessageItemView.setTextSelectionAvailable`); nil, the
+    /// feed's rows, keeps the selection's hooks inert.
+    public let textSelection: ChatMessageFeedTextSelection?
+    /// A search's query, highlighted in the bubble's text as a chat's in-message search highlights it.
+    public let searchTextHighlight: String?
 
-    public init(openUrl: @escaping (String) -> Void, openMessage: @escaping (EngineMessage) -> Bool, openPeer: @escaping (EnginePeer) -> Void, openInstantPage: @escaping (EngineMessage) -> Void, navigateToMessage: @escaping (EngineMessage.Id) -> Void) {
+    public init(openUrl: @escaping (String) -> Void, openMessage: @escaping (EngineMessage) -> Bool, openPeer: @escaping (EnginePeer) -> Void, openInstantPage: @escaping (EngineMessage) -> Void, navigateToMessage: @escaping (EngineMessage.Id) -> Void, requestUpdate: @escaping () -> Void = {}, textSelection: ChatMessageFeedTextSelection? = nil, searchTextHighlight: String? = nil) {
         self.openUrl = openUrl
         self.openMessage = openMessage
         self.openPeer = openPeer
         self.openInstantPage = openInstantPage
         self.navigateToMessage = navigateToMessage
+        self.requestUpdate = requestUpdate
+        self.textSelection = textSelection
+        self.searchTextHighlight = searchTextHighlight
     }
 }
 
@@ -1517,6 +1591,10 @@ public protocol SharedAccountContext: AnyObject {
     var contactDataManager: DeviceContactDataManager? { get }
     
     var activeAccountContexts: Signal<(primary: AccountContext?, accounts: [(AccountRecordId, AccountContext, Int32)], currentAuth: UnauthorizedAccount?), NoError> { get }
+    /// On a cold start with several accounts, the primary account's context as soon as it is ready, before
+    /// `activeAccountContexts` publishes it together with the others; it emits nothing in any other case, nor once
+    /// `activeAccountContexts` has been published. Use it only for what may appear before the other accounts open.
+    var launchPrimaryAccountContext: Signal<AccountContext?, NoError> { get }
     var activeAccountsWithInfo: Signal<(primary: AccountRecordId?, accounts: [AccountWithInfo]), NoError> { get }
         
     var presentGlobalController: (ViewController, Any?) -> Void { get }
@@ -1526,18 +1604,28 @@ public protocol SharedAccountContext: AnyObject {
     
     func updateNotificationTokensRegistration()
     func setAccountUserInterfaceInUse(_ id: AccountRecordId) -> Disposable
-    func handleTextLinkAction(context: AccountContext, peerId: EnginePeer.Id?, navigateDisposable: MetaDisposable, controller: ViewController, action: TextLinkItemActionType, itemLink: TextLinkItem)
+    func handleTextLinkAction(context: AccountContext, peerId: EnginePeer.Id?, navigateDisposable: MetaDisposable, controller: ViewController, action: TextLinkItemActionType, itemLink: TextLinkItem, sourceView: UIView?, sourceRect: CGRect?)
     func openSearch(filter: ChatListSearchFilter, query: String?)
     func navigateToChat(accountId: AccountRecordId, peerId: EnginePeer.Id, messageId: EngineMessage.Id?)
     func openChatMessage(_ params: OpenChatMessageParams) -> Bool
     func messageFromPreloadedChatHistoryViewForLocation(id: EngineMessage.Id, location: ChatHistoryLocationInput, context: AccountContext, chatLocation: ChatLocation, subject: ChatControllerSubject?, chatLocationContextHolder: Atomic<ChatLocationContextHolder?>, tag: EngineHistoryViewInputTag?) -> Signal<(EngineMessage.Index?, Bool), NoError>
     
     func makeOverlayAudioPlayerController(context: AccountContext, chatLocation: ChatLocation, type: MediaManagerPlayerType, initialMessageId: EngineMessage.Id, initialOrder: MusicPlaybackSettingsOrder, playlistLocation: SharedMediaPlaylistLocation?, parentNavigationController: NavigationController?) -> ViewController & OverlayAudioPlayerController
-    func makePeerInfoController(context: AccountContext, updatedPresentationData: (initial: PresentationData, signal: Signal<PresentationData, NoError>)?, peer: EnginePeer, mode: PeerInfoControllerMode, avatarInitiallyExpanded: Bool, fromChat: Bool, requestsContext: PeerInvitationImportersContext?) -> ViewController?
+    /// A peer's profile, built from what the device already has (the async opening, 2026-11-12): v2's profile awaits its
+    /// local data only, so its tabs, story ring and chat theme are on the first frame; today's screen returns at once.
+    /// Most opens go through `pushPeerInfoController`, which keeps only the latest one.
+    @MainActor
+    func makePeerInfoController(context: AccountContext, updatedPresentationData: (initial: PresentationData, signal: Signal<PresentationData, NoError>)?, peer: EnginePeer, mode: PeerInfoControllerMode, avatarInitiallyExpanded: Bool, fromChat: Bool, requestsContext: PeerInvitationImportersContext?) async -> ViewController?
+    /// Whether `peer` has a profile screen: a community has none (its chat opens instead).
+    func peerHasInfoController(_ peer: EnginePeer) -> Bool
+    /// Opens `peer`'s profile through `push` once its local data is read (`makePeerInfoController`). Only the latest
+    /// open pushes: a newer open supersedes this one, and so does `source`, when given, leaving its window.
+    @MainActor
+    func pushPeerInfoController(context: AccountContext, updatedPresentationData: (initial: PresentationData, signal: Signal<PresentationData, NoError>)?, peer: EnginePeer, mode: PeerInfoControllerMode, avatarInitiallyExpanded: Bool, fromChat: Bool, requestsContext: PeerInvitationImportersContext?, source: ViewController?, push: @escaping (ViewController) -> Void)
     func makeChannelAdminController(context: AccountContext, peerId: EnginePeer.Id, adminId: EnginePeer.Id, initialParticipant: ChannelParticipant) -> ViewController?
     func makeDeviceContactInfoController(context: ShareControllerAccountContext, environment: ShareControllerEnvironment, subject: DeviceContactInfoSubject, completed: (() -> Void)?, cancelled: (() -> Void)?) -> ViewController
     func makeComposeController(context: AccountContext) -> ViewController
-    func makeChatListController(context: AccountContext, location: ChatListControllerLocation, controlsHistoryPreload: Bool, hideNetworkActivityStatus: Bool, previewing: Bool, enableDebugActions: Bool) -> ChatListController
+    func makeChatListController(context: AccountContext, location: ChatListControllerLocation, controlsHistoryPreload: Bool, hideNetworkActivityStatus: Bool, previewing: Bool, enableDebugActions: Bool, isSideList: Bool) -> ChatListController
     func makeChatController(context: AccountContext, chatLocation: ChatLocation, subject: ChatControllerSubject?, botStart: ChatControllerInitialBotStart?, mode: ChatControllerPresentationMode, params: ChatControllerParams?) -> ChatController
     func makeChatHistoryListNode(
         context: AccountContext,
@@ -1552,7 +1640,7 @@ public protocol SharedAccountContext: AnyObject {
         mode: ChatHistoryListMode
     ) -> ChatHistoryListNode
     func subscribeChatListData(context: AccountContext, location: ChatListControllerLocation) -> Signal<EngineChatList, NoError>
-    func makeChatMessagePreviewItem(context: AccountContext, messages: [EngineMessage], theme: PresentationTheme, strings: PresentationStrings, wallpaper: TelegramWallpaper, fontSize: PresentationFontSize, chatBubbleCorners: PresentationChatBubbleCorners, dateTimeFormat: PresentationDateTimeFormat, nameOrder: PresentationPersonNameOrder, forcedResourceStatus: FileMediaResourceStatus?, tapMessage: ((EngineMessage) -> Void)?, clickThroughMessage: ((UIView?, CGPoint?) -> Void)?, backgroundNode: ASDisplayNode?, availableReactions: AvailableReactions?, accountPeer: EnginePeer?, isCentered: Bool, isPreview: Bool, isStandalone: Bool, rank: String?, rankRole: ChatRankInfoScreenRole?, isGiftMessageComposerPreview: Bool, activateGiftMessageInput: (() -> Void)?) -> ListViewItem
+    func makeChatMessagePreviewItem(context: AccountContext, messages: [EngineMessage], theme: PresentationTheme, strings: PresentationStrings, wallpaper: TelegramWallpaper, fontSize: PresentationFontSize, chatBubbleCorners: PresentationChatBubbleCorners, dateTimeFormat: PresentationDateTimeFormat, nameOrder: PresentationPersonNameOrder, forcedResourceStatus: FileMediaResourceStatus?, tapMessage: ((EngineMessage) -> Void)?, clickThroughMessage: ((UIView?, CGPoint?) -> Void)?, backgroundNode: ASDisplayNode?, availableReactions: AvailableReactions?, accountPeer: EnginePeer?, isCentered: Bool, isPreview: Bool, isStandalone: Bool, rank: String?, rankRole: ChatRankInfoScreenRole?, isGiftMessageComposerPreview: Bool, activateGiftMessageInput: (() -> Void)?, requestUpdate: (() -> Void)?) -> ListViewItem
     /// A message bubble's content for a feed row (the News tab's expanded post): the bubble's text, link preview and
     /// other content, drawn without the bubble's background and author line. The host draws the channel line and the
     /// photos and videos (the item never shows them).
@@ -1567,6 +1655,7 @@ public protocol SharedAccountContext: AnyObject {
     func makeLocalizationListController(context: AccountContext) -> ViewController
     func makeCreateGroupController(context: AccountContext, peerIds: [EnginePeer.Id], initialTitle: String?, mode: CreateGroupMode, completion: ((EnginePeer.Id, @escaping () -> Void) -> Void)?) -> ViewController
     func makeCreateChannelController(context: AccountContext, completion: @escaping (EnginePeer.Id, @escaping () -> Void) -> Void) -> ViewController
+    func openRequestedPeerSelection(context: AccountContext, botId: EnginePeer.Id?, botName: String, peerType: ReplyMarkupButtonRequestPeerType, maxQuantity: Int32, push: @escaping (ViewController) -> Void, present: @escaping (ViewController) -> Void, completion: @escaping ([EnginePeer.Id]) -> Void)
     func makeChatRecentActionsController(context: AccountContext, peer: EnginePeer, adminPeerId: EnginePeer.Id?, starsState: StarsRevenueStats?) -> ViewController
     func makePrivacyAndSecurityController(context: AccountContext) -> ViewController
     func makeBioPrivacyController(context: AccountContext, settings: Promise<AccountPrivacySettings?>, present: @escaping (ViewController) -> Void)
@@ -1653,7 +1742,7 @@ public protocol SharedAccountContext: AnyObject {
     func makePremiumDemoController(context: AccountContext, subject: PremiumDemoSubject, forceDark: Bool, action: @escaping () -> Void, dismissed: (() -> Void)?) -> ViewController
     func makePremiumLimitController(context: AccountContext, subject: PremiumLimitSubject, count: Int32, forceDark: Bool, cancel: @escaping () -> Void, action: @escaping () -> Bool) -> ViewController
     func makeStarsGiftController(context: AccountContext, birthdays: [EnginePeer.Id: TelegramBirthday]?, completion: @escaping (([EnginePeer.Id]) -> Void)) -> ViewController
-    func makePremiumGiftController(context: AccountContext, source: PremiumGiftSource, completion: (([EnginePeer.Id]) -> Signal<Never, TransferStarGiftError>)?, withdraw: ((StarGiftReference, String?) -> Signal<Never, WithdrawStarGiftError>)?) -> ViewController
+    func makePremiumGiftController(context: AccountContext, source: PremiumGiftSource, completion: (([EnginePeer.Id]) -> Signal<Never, TransferStarGiftError>)?, withdraw: ((StarGiftReference, Bool, String?) -> Signal<Never, WithdrawStarGiftError>)?) -> ViewController
     func makeGiftOptionsController(context: AccountContext, peerId: EnginePeer.Id, premiumOptions: [CachedPremiumGiftOption], hasBirthday: Bool, completion: (() -> Void)?) -> ViewController
     func makeGiftCollectiblesController(context: AccountContext, peerId: EnginePeer.Id) -> ViewController
     func makeGiftStoreController(context: AccountContext, peerId: EnginePeer.Id, gift: StarGift.Gift) -> ViewController
@@ -1671,6 +1760,7 @@ public protocol SharedAccountContext: AnyObject {
     func makeBotPreviewEditorScreen(context: AccountContext, source: Any?, target: Stories.PendingTarget, transitionArguments: (UIView, CGRect, UIImage?)?, transitionOut: @escaping () -> BotPreviewEditorTransitionOut?, externalState: MediaEditorTransitionOutExternalState, completion: @escaping (MediaEditorScreenResult, @escaping (@escaping () -> Void) -> Void) -> Void, cancelled: @escaping () -> Void) -> ViewController
     func makeStickerEditorScreen(context: AccountContext, source: Any?, mode: StickerEditorMode, transitionArguments: (UIView, CGRect, UIImage?)?, completion: @escaping (TelegramMediaFile, [String], @escaping () -> Void) -> Void, cancelled: @escaping () -> Void) -> ViewController
     func makeStickerMediaPickerScreen(context: AccountContext, getSourceRect: @escaping () -> CGRect?, completion: @escaping (Any?, UIView?, CGRect, UIImage?, Bool, @escaping (Bool?) -> (UIView, CGRect)?, @escaping () -> Void) -> Void, dismissed: @escaping () -> Void) -> ViewController
+    func makeEmojiClearGroupContextController(presentationData: PresentationData, title: String, sourceView: UIView, sourceRect: CGRect, action: @escaping () -> Void) -> ViewController
     func makeAvatarMediaPickerScreen(context: AccountContext, peerType: PeerType, getSourceRect: @escaping () -> CGRect?, canDelete: Bool, performDelete: @escaping () -> Void, completion: @escaping (Any?, UIView?, CGRect, UIImage?, Bool, @escaping (Bool?) -> (UIView, CGRect)?, @escaping () -> Void) -> Void, dismissed: @escaping () -> Void) -> (ViewController?, Any?)
     func makeStoryMediaPickerScreen(context: AccountContext, isDark: Bool, forCollage: Bool, selectionLimit: Int?, getSourceRect: @escaping () -> CGRect, completion: @escaping (Any, UIView, CGRect, UIImage?, @escaping (Bool?) -> (UIView, CGRect)?, @escaping () -> Void) -> Void, multipleCompletion: @escaping ([Any], Bool) -> Void, dismissed: @escaping () -> Void, groupsPresented: @escaping () -> Void) -> ViewController
     func makeStickerPickerScreen(context: AccountContext, inputData: Promise<StickerPickerInput>, completion: @escaping (FileMediaReference) -> Void) -> ViewController
@@ -1719,10 +1809,11 @@ public protocol SharedAccountContext: AnyObject {
     func makeWalletTransactionPreviewScreen(context: AccountContext, walletContext: WalletContext, address: String, amount: Int64, sendAll: Bool, comment: String?, initialFee: Int64?, dismissSendScreen: @escaping () -> Void) -> ViewController
     func makeWalletTransactionPreviewScreen(context: AccountContext, updatedPresentationData: (initial: PresentationData, signal: Signal<PresentationData, NoError>), walletContext: WalletContext, address: String, amount: Int64, sendAll: Bool, comment: String?, initialFee: Int64?, dismissSendScreen: @escaping () -> Void) -> ViewController
     func makeWalletTransactionPreviewScreen(context: AccountContext, walletContext: WalletContext, address: String, recipientPeer: EnginePeer?, collectible: WalletContext.Collectible, comment: String?, dismissSendScreen: @escaping () -> Void) -> ViewController
-    func makeWalletCollectibleScreen(context: AccountContext, walletContext: WalletContext, collectible: WalletContext.Collectible, stickerHost: WalletCollectibleStickerHost?, collectibleSent: @escaping (String) -> Void) -> ViewController
+    func makeWalletCollectibleScreen(context: AccountContext, walletContext: WalletContext, collectible: WalletContext.Collectible, stickerHost: WalletCollectibleStickerHost?, collectibleSent: @escaping (String) -> Void, giftUpdated: @escaping (StarGift.UniqueGift) -> Void) -> ViewController
     func authorizeWalletAccess(context: AccountContext, completion: @escaping (Bool) -> Void)
     func makeGiftViewScreen(context: AccountContext, message: EngineMessage, shareStory: ((StarGift.UniqueGift) -> Void)?) -> ViewController
     func makeGiftViewScreen(context: AccountContext, gift: StarGift.UniqueGift, shareStory: ((StarGift.UniqueGift) -> Void)?, openChatTheme: (() -> Void)?, dismissed: (() -> Void)?) -> ViewController
+    func makeGiftViewScreen(context: AccountContext, profileGift: ProfileGiftsContext.State.StarGift, profileGiftsContext: ProfileGiftsContext?, dismissed: (() -> Void)?) -> ViewController
     func makeGiftWearPreviewScreen(context: AccountContext, gift: StarGift, attributes: [StarGift.UniqueGift.Attribute]?) -> ViewController
     func makeGiftUpgradePreviewScreen(context: AccountContext, gift: StarGift.Gift, attributes: [StarGift.UniqueGift.Attribute], peerName: String) -> ViewController
     func makeGiftAuctionInfoScreen(context: AccountContext, auctionContext: GiftAuctionContext, completion: (() -> Void)?) -> ViewController
@@ -1736,7 +1827,7 @@ public protocol SharedAccountContext: AnyObject {
     func makeGiftDemoScreen(context: AccountContext) -> ViewController
     func makeStorySharingScreen(context: AccountContext, subject: StorySharingSubject, parentController: ViewController) -> ViewController
     func makeContentReportScreen(context: AccountContext, subject: ReportContentSubject, forceDark: Bool, present: @escaping (ViewController) -> Void, completion: @escaping () -> Void, requestSelectMessages: ((String, Data, String?) -> Void)?)
-    func makeShareController(context: AccountContext, params: ShareControllerParams) -> ViewController
+    func presentExternalShare(context: AccountContext, subject: ShareControllerSubject, shareAsLink: Bool)
     func makeShareScreen(context: AccountContext, params: ShareControllerParams) -> ViewController
     func makeMiniAppListScreenInitialData(context: AccountContext) -> Signal<MiniAppListScreenInitialData, NoError>
     func makeMiniAppListScreen(context: AccountContext, initialData: MiniAppListScreenInitialData) -> ViewController
@@ -1779,7 +1870,7 @@ public protocol SharedAccountContext: AnyObject {
     
     func openCreateGroupCallUI(context: AccountContext, peerIds: [EnginePeer.Id], parentController: ViewController)
     
-    func makeNewContactScreen(context: AccountContext, peer: EnginePeer?, firstName: String?, lastName: String?, phoneNumber: String?, shareViaException: Bool, completion: @escaping (EnginePeer?, DeviceContactStableId?, DeviceContactExtendedData?) -> Void) -> ViewController
+    func makeNewContactScreen(context: AccountContext, peer: EnginePeer?, firstName: String?, lastName: String?, phoneNumber: String?, shareViaException: Bool, contactData: DeviceContactExtendedData?, completion: @escaping (EnginePeer?, DeviceContactStableId?, DeviceContactExtendedData?) -> Void) -> ViewController
     
     func makeLoginEmailSetupController(context: AccountContext, blocking: Bool, emailPattern: String?, canAutoDismissIfNeeded: Bool, navigationController: NavigationController?, completion: @escaping () -> Void, dismiss: @escaping () -> Void) -> ViewController
     func makePasskeySetupController(context: AccountContext, displaySkip: Bool, navigationController: NavigationController?, completion: @escaping () -> Void, dismiss: @escaping () -> Void) -> ViewController
@@ -1868,6 +1959,9 @@ public protocol ChatSendMessageActionSheetControllerSourceSendButtonNode: ASDisp
     var sendButtonGlassTintColor: UIColor? { get }
     /// Where that glass is, in the node's own coordinates, so the copy keeps its size and place.
     var sendButtonGlassFrame: CGRect? { get }
+    /// The scale the button is drawn at now (a long press presses it in), so the copy starts from the size it has; nil
+    /// for a source that does not report it, whose copy starts pressed in.
+    var sendButtonDisplayScale: CGFloat? { get }
 }
 
 public extension ChatSendMessageActionSheetControllerSourceSendButtonNode {
@@ -1876,6 +1970,10 @@ public extension ChatSendMessageActionSheetControllerSourceSendButtonNode {
     }
     
     var sendButtonGlassFrame: CGRect? {
+        return nil
+    }
+    
+    var sendButtonDisplayScale: CGFloat? {
         return nil
     }
 }
@@ -2127,6 +2225,28 @@ public struct CommunitiesConfiguration {
     }
 }
 
+/// How the resale catalog offers one listing category in its filter menu.
+public enum StarGiftResaleFilterMode: Equatable {
+    /// Shown and selected when the catalog opens.
+    case `default`
+    /// Shown, not selected when the catalog opens.
+    case visible
+    /// Not offered.
+    case hidden
+
+    /// A missing or unknown value is `default`.
+    init(configValue: Any?) {
+        switch configValue as? String {
+        case "visible":
+            self = .visible
+        case "hidden":
+            self = .hidden
+        default:
+            self = .default
+        }
+    }
+}
+
 public struct StarsSubscriptionConfiguration {
     static var defaultValue: StarsSubscriptionConfiguration {
         return StarsSubscriptionConfiguration(
@@ -2142,6 +2262,9 @@ public struct StarsSubscriptionConfiguration {
             starGiftResaleMinTonAmount: 10000000,
             starGiftResaleMaxTonAmount: 1000000000000000,
             starGiftCommissionTonPermille: 800,
+            starGiftFragmentResaleEnabled: false,
+            starGiftStarsResaleFilter: .default,
+            starGiftTonResaleFilter: .default,
             channelMessageSuggestionStarsCommissionPermille: 850,
             channelMessageSuggestionTonCommissionPermille: 850,
             channelMessageSuggestionMaxStarsAmount: 10000,
@@ -2162,6 +2285,12 @@ public struct StarsSubscriptionConfiguration {
     public let starGiftResaleMinTonAmount: Int64
     public let starGiftResaleMaxTonAmount: Int64
     public let starGiftCommissionTonPermille: Int32
+    /// `stargifts_fragment_resale_enabled`: the resale catalog may offer the "From Fragment" filter.
+    public let starGiftFragmentResaleEnabled: Bool
+    /// `stargifts_stars_resale`: the resale catalog's "for Stars" filter item.
+    public let starGiftStarsResaleFilter: StarGiftResaleFilterMode
+    /// `stargifts_ton_resale`: the resale catalog's "for Grams" filter item.
+    public let starGiftTonResaleFilter: StarGiftResaleFilterMode
     public let channelMessageSuggestionStarsCommissionPermille: Int32
     public let channelMessageSuggestionTonCommissionPermille: Int32
     public let channelMessageSuggestionMaxStarsAmount: Int64
@@ -2181,6 +2310,9 @@ public struct StarsSubscriptionConfiguration {
         starGiftResaleMinTonAmount: Int64,
         starGiftResaleMaxTonAmount: Int64,
         starGiftCommissionTonPermille: Int32,
+        starGiftFragmentResaleEnabled: Bool,
+        starGiftStarsResaleFilter: StarGiftResaleFilterMode,
+        starGiftTonResaleFilter: StarGiftResaleFilterMode,
         channelMessageSuggestionStarsCommissionPermille: Int32,
         channelMessageSuggestionTonCommissionPermille: Int32,
         channelMessageSuggestionMaxStarsAmount: Int64,
@@ -2199,6 +2331,9 @@ public struct StarsSubscriptionConfiguration {
         self.starGiftResaleMinTonAmount = starGiftResaleMinTonAmount
         self.starGiftResaleMaxTonAmount = starGiftResaleMaxTonAmount
         self.starGiftCommissionTonPermille = starGiftCommissionTonPermille
+        self.starGiftFragmentResaleEnabled = starGiftFragmentResaleEnabled
+        self.starGiftStarsResaleFilter = starGiftStarsResaleFilter
+        self.starGiftTonResaleFilter = starGiftTonResaleFilter
         self.channelMessageSuggestionStarsCommissionPermille = channelMessageSuggestionStarsCommissionPermille
         self.channelMessageSuggestionTonCommissionPermille = channelMessageSuggestionTonCommissionPermille
         self.channelMessageSuggestionMaxStarsAmount = channelMessageSuggestionMaxStarsAmount
@@ -2222,6 +2357,9 @@ public struct StarsSubscriptionConfiguration {
             let starGiftResaleMinTonAmount = (data["ton_stargift_resale_amount_min"] as? Double).flatMap(Int64.init) ?? StarsSubscriptionConfiguration.defaultValue.starGiftResaleMinTonAmount
             let starGiftResaleMaxTonAmount = (data["ton_stargift_resale_amount_max"] as? Double).flatMap(Int64.init) ?? StarsSubscriptionConfiguration.defaultValue.starGiftResaleMaxTonAmount
             let starGiftCommissionTonPermille = (data["ton_stargift_resale_commission_permille"] as? Double).flatMap(Int32.init) ?? StarsSubscriptionConfiguration.defaultValue.starGiftCommissionTonPermille
+            let starGiftFragmentResaleEnabled = (data["stargifts_fragment_resale_enabled"] as? Bool) ?? StarsSubscriptionConfiguration.defaultValue.starGiftFragmentResaleEnabled
+            let starGiftStarsResaleFilter = StarGiftResaleFilterMode(configValue: data["stargifts_stars_resale"])
+            let starGiftTonResaleFilter = StarGiftResaleFilterMode(configValue: data["stargifts_ton_resale"])
             
             let channelMessageSuggestionStarsCommissionPermille = (data["stars_suggested_post_commission_permille"] as? Double).flatMap(Int32.init) ?? StarsSubscriptionConfiguration.defaultValue.channelMessageSuggestionStarsCommissionPermille
             let channelMessageSuggestionTonCommissionPermille = (data["ton_suggested_post_commission_permille"] as? Double).flatMap(Int32.init) ?? StarsSubscriptionConfiguration.defaultValue.channelMessageSuggestionTonCommissionPermille
@@ -2243,6 +2381,9 @@ public struct StarsSubscriptionConfiguration {
                 starGiftResaleMinTonAmount: starGiftResaleMinTonAmount,
                 starGiftResaleMaxTonAmount: starGiftResaleMaxTonAmount,
                 starGiftCommissionTonPermille: starGiftCommissionTonPermille,
+                starGiftFragmentResaleEnabled: starGiftFragmentResaleEnabled,
+                starGiftStarsResaleFilter: starGiftStarsResaleFilter,
+                starGiftTonResaleFilter: starGiftTonResaleFilter,
                 channelMessageSuggestionStarsCommissionPermille: channelMessageSuggestionStarsCommissionPermille,
                 channelMessageSuggestionTonCommissionPermille: channelMessageSuggestionTonCommissionPermille,
                 channelMessageSuggestionMaxStarsAmount: channelMessageSuggestionMaxStarsAmount,
@@ -2357,8 +2498,30 @@ public protocol WalletCollectibleStickerHost: AnyObject {
 }
 
 public extension SharedAccountContext {
+    /// A message preview whose content never asks to be laid out again.
+    func makeChatMessagePreviewItem(context: AccountContext, messages: [EngineMessage], theme: PresentationTheme, strings: PresentationStrings, wallpaper: TelegramWallpaper, fontSize: PresentationFontSize, chatBubbleCorners: PresentationChatBubbleCorners, dateTimeFormat: PresentationDateTimeFormat, nameOrder: PresentationPersonNameOrder, forcedResourceStatus: FileMediaResourceStatus?, tapMessage: ((EngineMessage) -> Void)?, clickThroughMessage: ((UIView?, CGPoint?) -> Void)?, backgroundNode: ASDisplayNode?, availableReactions: AvailableReactions?, accountPeer: EnginePeer?, isCentered: Bool, isPreview: Bool, isStandalone: Bool, rank: String?, rankRole: ChatRankInfoScreenRole?, isGiftMessageComposerPreview: Bool, activateGiftMessageInput: (() -> Void)?) -> ListViewItem {
+        return self.makeChatMessagePreviewItem(context: context, messages: messages, theme: theme, strings: strings, wallpaper: wallpaper, fontSize: fontSize, chatBubbleCorners: chatBubbleCorners, dateTimeFormat: dateTimeFormat, nameOrder: nameOrder, forcedResourceStatus: forcedResourceStatus, tapMessage: tapMessage, clickThroughMessage: clickThroughMessage, backgroundNode: backgroundNode, availableReactions: availableReactions, accountPeer: accountPeer, isCentered: isCentered, isPreview: isPreview, isStandalone: isStandalone, rank: rank, rankRole: rankRole, isGiftMessageComposerPreview: isGiftMessageComposerPreview, activateGiftMessageInput: activateGiftMessageInput, requestUpdate: nil)
+    }
+}
+
+public extension SharedAccountContext {
+    func makeNewContactScreen(context: AccountContext, peer: EnginePeer?, firstName: String?, lastName: String?, phoneNumber: String?, shareViaException: Bool, completion: @escaping (EnginePeer?, DeviceContactStableId?, DeviceContactExtendedData?) -> Void) -> ViewController {
+        return self.makeNewContactScreen(context: context, peer: peer, firstName: firstName, lastName: lastName, phoneNumber: phoneNumber, shareViaException: shareViaException, contactData: nil, completion: completion)
+    }
+}
+
+public extension SharedAccountContext {
     func makePremiumGiftController(context: AccountContext, source: PremiumGiftSource, completion: (([EnginePeer.Id]) -> Signal<Never, TransferStarGiftError>)?) -> ViewController {
         return self.makePremiumGiftController(context: context, source: source, completion: completion, withdraw: nil)
+    }
+}
+
+public extension SharedAccountContext {
+    /// `pushPeerInfoController` with its defaults: the generic mode, the app's presentation data, not from a chat, no
+    /// requests context and no source. A call that passes a requests context gives every argument.
+    @MainActor
+    func pushPeerInfoController(context: AccountContext, updatedPresentationData: (initial: PresentationData, signal: Signal<PresentationData, NoError>)? = nil, peer: EnginePeer, mode: PeerInfoControllerMode = .generic, avatarInitiallyExpanded: Bool = false, fromChat: Bool = false, source: ViewController? = nil, push: @escaping (ViewController) -> Void) {
+        self.pushPeerInfoController(context: context, updatedPresentationData: updatedPresentationData, peer: peer, mode: mode, avatarInitiallyExpanded: avatarInitiallyExpanded, fromChat: fromChat, requestsContext: nil, source: source, push: push)
     }
 }
 

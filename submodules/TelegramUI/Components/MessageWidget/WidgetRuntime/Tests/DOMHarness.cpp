@@ -4,9 +4,9 @@
 
 namespace wr_test {
 
-static JSValue runGC(JSContext* ctx, JSValueConst, int, JSValueConst*) {
-    JS_RunGC(JS_GetRuntime(ctx));
-    return JS_UNDEFINED;
+static wr::Local runGC(wr::Cx* ctx, const wr::Local&, std::span<const wr::Local>, int) {
+    ctx->collectGarbage();
+    return ctx->undefined();
 }
 
 namespace {
@@ -14,34 +14,34 @@ namespace {
 // `doc` stays valid after installDOM took the reference: the DOM state and the global `document` hold the document
 // alive.
 void buildSkeleton(JSEnv& env) {
-    JSContext* ctx = env.ctx();
+    wr::Cx* ctx = env.ctx();
     wr::Ref<wr::Document> document = wr::Document::createHTML(ctx);
     wr::Document* doc = document.get();
     wr::installDOM(ctx, std::move(document));
     // No Window here: the DOM-only harness gives the global a plain `document`, as M1a had.
-    env.runtime().setFixedGlobal("document", JS_DupValue(ctx, doc->object()));
+    ctx->setGlobal("document", doc->object(ctx), true);
     wr::Atom html = wr::Atom::fromUTF8(ctx, "html");
     wr::Atom head = wr::Atom::fromUTF8(ctx, "head");
     wr::Atom body = wr::Atom::fromUTF8(ctx, "body");
-    wr::Ref<wr::Element> htmlElement = wr::createElementNode(ctx, *doc, wr::Namespace::HTML, html.get(), JS_ATOM_NULL, JS_ATOM_NULL);
-    wr::Ref<wr::Element> headElement = wr::createElementNode(ctx, *doc, wr::Namespace::HTML, head.get(), JS_ATOM_NULL, JS_ATOM_NULL);
-    wr::Ref<wr::Element> bodyElement = wr::createElementNode(ctx, *doc, wr::Namespace::HTML, body.get(), JS_ATOM_NULL, JS_ATOM_NULL);
+    wr::Ref<wr::Element> htmlElement = wr::createElementNode(ctx, *doc, wr::Namespace::HTML, html.id(), wr::kNullAtom, wr::kNullAtom);
+    wr::Ref<wr::Element> headElement = wr::createElementNode(ctx, *doc, wr::Namespace::HTML, head.id(), wr::kNullAtom, wr::kNullAtom);
+    wr::Ref<wr::Element> bodyElement = wr::createElementNode(ctx, *doc, wr::Namespace::HTML, body.id(), wr::kNullAtom, wr::kNullAtom);
     doc->insertChildAt(ctx, 0, *htmlElement);
     htmlElement->insertChildAt(ctx, 0, *headElement);
     htmlElement->insertChildAt(ctx, 1, *bodyElement);
-    env.runtime().setGlobal("gc", JS_NewCFunction(ctx, runGC, "gc", 0));
+    ctx->setGlobal("gc", ctx->newFunction(runGC, "gc", 0), false);
 }
 
 // installDOM first: the element factory reads the DOM state's interned names.
 void buildParsed(JSEnv& env, std::string_view html) {
-    JSContext* ctx = env.ctx();
+    wr::Cx* ctx = env.ctx();
     wr::Ref<wr::Document> document = wr::Document::createHTML(ctx);
     wr::Document* doc = document.get();
     wr::installDOM(ctx, std::move(document));
     // No Window here: the DOM-only harness gives the global a plain `document`, as M1a had.
-    env.runtime().setFixedGlobal("document", JS_DupValue(ctx, doc->object()));
+    ctx->setGlobal("document", doc->object(ctx), true);
     wr::parseDocumentInto(ctx, *doc, html);
-    env.runtime().setGlobal("gc", JS_NewCFunction(ctx, runGC, "gc", 0));
+    ctx->setGlobal("gc", ctx->newFunction(runGC, "gc", 0), false);
 }
 
 } // namespace

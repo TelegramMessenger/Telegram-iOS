@@ -9,6 +9,7 @@ import ItemListUI
 import PresentationDataUtils
 import TextFormat
 import AccountContext
+import AlertComponent
 import StickerPackPreviewUI
 import ItemListStickerPackItem
 import ItemListPeerActionItem
@@ -703,10 +704,6 @@ public func installedStickerPacksController(context: AccountContext, mode: Insta
             }
         }
     }, removePack: { archivedItem in
-        let controller = ActionSheetController(presentationData: presentationData)
-        let dismissAction: () -> Void = { [weak controller] in
-            controller?.dismissAnimated()
-        }
         let removeAction: (RemoveStickerPackOption) -> Void = { action in
             let _ = (context.engine.stickers.removeStickerPackInteractively(id: archivedItem.info.id, option: action)
             |> deliverOnMainQueue).start(next: { indexAndItems in
@@ -746,21 +743,21 @@ public func installedStickerPacksController(context: AccountContext, mode: Insta
             })
         }
         
-        let title: String
+        let text: String
         if archivedItem.info.id.namespace == Namespaces.ItemCollection.CloudEmojiPacks {
-            title = presentationData.strings.StickerSettings_EmojiContextInfo
+            text = presentationData.strings.StickerSettings_EmojiContextInfo
         } else if archivedItem.info.id.namespace == Namespaces.ItemCollection.CloudMaskPacks {
-            title = presentationData.strings.StickerSettings_MaskContextInfo
+            text = presentationData.strings.StickerSettings_MaskContextInfo
         } else {
-            title = presentationData.strings.StickerSettings_ContextInfo
+            text = presentationData.strings.StickerSettings_ContextInfo
         }
         
-        controller.setItemGroups([
-            ActionSheetItemGroup(items: [
-                ActionSheetTextItem(title: title),
-                ActionSheetButtonItem(title: presentationData.strings.StickerSettings_ContextHide, color: .accent, action: {
-                    dismissAction()
-                    
+        let alertController = AlertScreen(
+            configuration: AlertScreen.Configuration(actionAlignment: .vertical),
+            title: archivedItem.info.title,
+            text: text,
+            actions: [
+                AlertScreen.Action(title: presentationData.strings.StickerSettings_ContextHide, type: .default, action: {
                     let archivedSignal = archivedPromise.get() |> take(1) |> map { packs -> [ArchivedStickerPackItem]? in
                         return (packs ?? []) + [archivedItem]
                     }
@@ -771,14 +768,14 @@ public func installedStickerPacksController(context: AccountContext, mode: Insta
                     
                     removeAction(.archive)
                 }),
-                ActionSheetButtonItem(title: presentationData.strings.Common_Delete, color: .destructive, action: {
-                    dismissAction()
+                AlertScreen.Action(title: presentationData.strings.Common_Delete, type: .destructive, action: {
                     removeAction(.delete)
-                })
-            ]),
-            ActionSheetItemGroup(items: [ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, action: { dismissAction() })])
-        ])
-        presentControllerImpl?(controller, ViewControllerPresentationArguments(presentationAnimation: .modalSheet))
+                }),
+                AlertScreen.Action(title: presentationData.strings.Common_Cancel)
+            ],
+            updatedPresentationData: (initial: presentationData, signal: .single(presentationData))
+        )
+        presentControllerImpl?(alertController, nil)
     }, openStickersBot: {
         resolveDisposable.set((context.engine.peers.resolvePeerByName(name: "stickers", referrer: nil)
         |> mapToSignal { result -> Signal<EnginePeer?, NoError> in
@@ -994,19 +991,15 @@ public func installedStickerPacksController(context: AccountContext, mode: Insta
                 
                 let selectedCount = Int32(state.selectedPackIds?.count ?? 0)
                 toolbarItem = StickersToolbarItem(selectedCount: selectedCount, actions: [.init(title: presentationData.strings.StickerPacks_ActionDelete, isEnabled: selectedCount > 0, action: {
-                    let actionSheet = ActionSheetController(presentationData: presentationData)
-                    var items: [ActionSheetItem] = []
-                    
                     let title: String
                     switch mode {
                     case .emoji:
-                        title = presentationData.strings.StickerPacks_DeleteEmojiPacksConfirmation(selectedCount)
+                        title = presentationData.strings.StickerPacks_DeleteEmojiPacksAlert_Title(selectedCount)
                     default:
-                        title = presentationData.strings.StickerPacks_DeleteStickerPacksConfirmation(selectedCount)
+                        title = presentationData.strings.StickerPacks_DeleteStickerPacksAlert_Title(selectedCount)
                     }
                     
-                    items.append(ActionSheetButtonItem(title: title, color: .destructive, action: { [weak actionSheet] in
-                        actionSheet?.dismissAnimated()
+                    let commit: () -> Void = {
                        
                         if case .modal = mode {
                             updateState {
@@ -1026,18 +1019,19 @@ public func installedStickerPacksController(context: AccountContext, mode: Insta
                         }
                                                     
                         let _ = context.engine.stickers.removeStickerPacksInteractively(ids: packIds, option: .delete).start()
-                    }))
-                    actionSheet.setItemGroups([ActionSheetItemGroup(items: items), ActionSheetItemGroup(items: [
-                        ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak actionSheet] in
-                            actionSheet?.dismissAnimated()
-                        })
-                    ])])
-                    presentControllerImpl?(actionSheet, nil)
+                    }
+                    let alertController = AlertScreen(
+                        title: title,
+                        text: presentationData.strings.StickerPacks_DeletePacksAlert_Text(selectedCount),
+                        actions: [
+                            AlertScreen.Action(title: presentationData.strings.Common_Cancel),
+                            AlertScreen.Action(title: presentationData.strings.Common_Delete, type: .defaultDestructive, action: commit)
+                        ],
+                        updatedPresentationData: (initial: presentationData, signal: .single(presentationData))
+                    )
+                    presentControllerImpl?(alertController, nil)
                 }), .init(title: presentationData.strings.StickerPacks_ActionArchive, isEnabled: selectedCount > 0, action: {
-                    let actionSheet = ActionSheetController(presentationData: presentationData)
-                    var items: [ActionSheetItem] = []
-                    items.append(ActionSheetButtonItem(title: presentationData.strings.StickerPacks_ArchiveStickerPacksConfirmation(selectedCount), color: .destructive, action: { [weak actionSheet] in
-                        actionSheet?.dismissAnimated()
+                    let commit: () -> Void = {
                        
                         if case .modal = mode {
                             updateState {
@@ -1057,13 +1051,17 @@ public func installedStickerPacksController(context: AccountContext, mode: Insta
                         }
                                                     
                         let _ = context.engine.stickers.removeStickerPacksInteractively(ids: packIds, option: .archive).start()
-                    }))
-                    actionSheet.setItemGroups([ActionSheetItemGroup(items: items), ActionSheetItemGroup(items: [
-                        ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak actionSheet] in
-                            actionSheet?.dismissAnimated()
-                        })
-                    ])])
-                    presentControllerImpl?(actionSheet, nil)
+                    }
+                    let alertController = AlertScreen(
+                        title: presentationData.strings.StickerPacks_ArchivePacksAlert_Title(selectedCount),
+                        text: presentationData.strings.StickerPacks_ArchivePacksAlert_Text(selectedCount),
+                        actions: [
+                            AlertScreen.Action(title: presentationData.strings.Common_Cancel),
+                            AlertScreen.Action(title: presentationData.strings.StickerPacks_ActionArchive, type: .defaultDestructive, action: commit)
+                        ],
+                        updatedPresentationData: (initial: presentationData, signal: .single(presentationData))
+                    )
+                    presentControllerImpl?(alertController, nil)
                 }), .init(title: presentationData.strings.StickerPacks_ActionShare, isEnabled: selectedCount > 0, action: {
                     if case .modal = mode {
                         updateState {

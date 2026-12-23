@@ -105,6 +105,35 @@ private func storeAccountWebBrowserSettings(postbox: Postbox, settings: AccountW
     }
 }
 
+/// One refresh of the account's web browser settings (launch sync time, Part 4b): `account.getWebBrowserSettings` with
+/// the stored hash when `sendsHash`, a changed answer stored as the loop stores it, then the outcome; an error stores
+/// nothing. The loop (`_internal_getAccountWebBrowserSettings`) keeps its own retry.
+func synchronizeWebBrowserSettingsOnce(postbox: Postbox, network: Network, sendsHash: Bool) -> Signal<RefreshOutcome, NoError> {
+    return postbox.transaction { transaction -> AccountWebBrowserSettings in
+        return transaction.getPreferencesEntry(key: PreferencesKeys.webBrowserSettings)?.get(AccountWebBrowserSettings.self) ?? AccountWebBrowserSettings.defaultSettings
+    }
+    |> mapToSignal { current -> Signal<RefreshOutcome, NoError> in
+        return refreshAnswer(network.request(Api.functions.account.getWebBrowserSettings(hash: sendsHash ? current.hash : 0)))
+        |> mapToSignal { answer -> Signal<RefreshOutcome, NoError> in
+            switch answer {
+            case let .error(error):
+                return .single(refreshOutcome(failure: error))
+            case .value(.webBrowserSettingsNotModified):
+                return .single(.answered(nextMillis: nil))
+            case let .value(result):
+                let settings = AccountWebBrowserSettings(apiWebBrowserSettings: result, current: current)
+                if settings == current {
+                    return .single(.answered(nextMillis: nil))
+                }
+                return storeAccountWebBrowserSettings(postbox: postbox, settings: settings)
+                |> map { _ -> RefreshOutcome in
+                    return .answered(nextMillis: nil)
+                }
+            }
+        }
+    }
+}
+
 func _internal_getAccountWebBrowserSettings(postbox: Postbox, network: Network, forceUpdate: Bool = false) -> Signal<AccountWebBrowserSettings, NoError> {
     let fetch: (AccountWebBrowserSettings?, Int64) -> Signal<AccountWebBrowserSettings, NoError> = { current, hash in
         return network.request(Api.functions.account.getWebBrowserSettings(hash: hash))

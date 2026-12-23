@@ -57,6 +57,11 @@ public struct ExpansionGeometry: Equatable {
     public var avatarCornerFraction: CGFloat = 0.5
     public var backgroundOpening: ClosedRange<CGFloat> = 0.06 ... 0.45
     public var backgroundClosing: ClosedRange<CGFloat> = 0.30 ... 0.85
+    /// The upper screen's header is the lower screen's (a bot's profile page under the chat's island): the labels hold
+    /// their places through the flight and the card is never knocked; where the pill is alone (a press at the open's
+    /// start, the close's landing) the pill and its labels move as the regular profile's do
+    /// (`NavigationExpansionDestinationLoan.holdsHeader`).
+    public var holdsHeader: Bool = false
 
     /// The glass ring around the companion's photo: 3 pt in the bar's row (44 around 38), 5 pt in the side column.
     public var companionRing: CGFloat {

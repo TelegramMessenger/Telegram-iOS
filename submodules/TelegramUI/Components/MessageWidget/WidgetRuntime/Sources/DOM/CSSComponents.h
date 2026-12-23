@@ -3,6 +3,7 @@
 // parser and CSS.supports.
 #pragma once
 
+#include "Sources/Engine/Cx.h"
 #include <array>
 #include <climits>
 #include <cstdint>
@@ -12,7 +13,9 @@
 #include <litehtml/css_parser.h>
 #include <litehtml/css_tokenizer.h>
 
-#include "Sources/Support/Values.h"
+#include "Sources/Engine/Atom.h"
+#include "Sources/Engine/String.h"
+#include "Sources/Engine/Value.h"
 
 namespace wr::css {
 
@@ -45,6 +48,6 @@ BlockShape blockShape(const litehtml::css_token_vector& tokens);
 
 /// `text`'s component values: nullopt past kMaxSelectorUnits (refused on the length alone, before anything is
 /// converted or allocated) or kMaxBracketDepth.
-std::optional<litehtml::css_token_vector> componentValues(JSContext* ctx, const String& text);
+std::optional<litehtml::css_token_vector> componentValues(Cx* ctx, const String& text);
 
 } // namespace wr::css

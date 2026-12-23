@@ -156,3 +156,15 @@ public func tonAmountAttributedString(_ string: String, integralFont: UIFont, fr
     }
     return result
 }
+
+/// A wallet history line for an on-chain gift sale's price: "Put on sale for X Grams", or "Repriced to X Grams" when
+/// the sale already had a price.
+public func walletCollectiblePriceChangeText(oldPrice: Int64?, newPrice: Int64, strings: PresentationStrings, dateTimeFormat: PresentationDateTimeFormat) -> String {
+    let format: (Int64) -> String = { value in
+        return formatTonAmountText(value, dateTimeFormat: dateTimeFormat, maxDecimalPositions: 2, formatString: strings.Currency_Grams)
+    }
+    if oldPrice != nil {
+        return strings.Wallet_Transaction_CollectibleRepricedTo(format(newPrice)).string
+    }
+    return strings.Wallet_Transaction_CollectiblePutOnSaleFor(format(newPrice)).string
+}

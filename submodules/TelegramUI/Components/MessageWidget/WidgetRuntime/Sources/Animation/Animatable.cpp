@@ -32,7 +32,7 @@ idl::KeyframeEffectOptions effectOptions(const idl::KeyframeAnimationOptions& o)
 
 } // namespace
 
-Ref<Animation> Element::animate(JSContext* ctx, std::optional<Object> keyframes, std::variant<Unrestricted, idl::KeyframeAnimationOptions> options) {
+Ref<Animation> Element::animate(Cx* ctx, std::optional<Object> keyframes, std::variant<Unrestricted, idl::KeyframeAnimationOptions> options) {
     std::variant<Unrestricted, idl::KeyframeEffectOptions> forEffect = Unrestricted{0};
     AnimationTimeline* timeline = &AnimationState::of(ctx).documentTimeline(ctx);
     std::optional<String> id;
@@ -45,8 +45,8 @@ Ref<Animation> Element::animate(JSContext* ctx, std::optional<Object> keyframes,
     } else {
         forEffect = std::get<Unrestricted>(options);
     }
-    std::optional<Value> keyframeValue = keyframes ? Value(*keyframes) : Value::adopt(ctx, JS_NULL);
-    Ref<KeyframeEffect> effect = KeyframeEffect::construct(ctx, Value::dup(ctx, this->object()), std::move(keyframeValue), std::move(forEffect));
+    std::optional<Value> keyframeValue = keyframes ? Value(*keyframes) : Value(ctx->null());
+    Ref<KeyframeEffect> effect = KeyframeEffect::construct(ctx, this->object(ctx), std::move(keyframeValue), std::move(forEffect));
     Ref<Animation> animation = Animation::make(ctx, effect.get(), timeline);
     if (id) {
         animation->setId(ctx, *id);
@@ -58,24 +58,24 @@ Ref<Animation> Element::animate(JSContext* ctx, std::optional<Object> keyframes,
 namespace {
 
 /// getAnimations sees the CSS animations and transitions of the styles as they are now (CSS Animations 2): the
-/// render tree is flushed first, as a layout query flushes it: its time is the query's, and past the 100 ms per task the
-/// widget stops at that flush (the fix waves' review: a plain flush's time moved the slice's deadline on, so a loop of
-/// them ran unchecked).
-void flushStyle(JSContext* ctx) {
-    layoutForQuery(ctx);
+/// render tree is flushed first, as a layout query flushes it: its time is the query's, and it is a query of the task's
+/// that is never cached (upstream's `query({q: 'anims'}, false)`), so past the per-task limits the widget stops at that
+/// flush (the fix waves' review: a plain flush's time moved the slice's deadline on, so a loop of them ran unchecked).
+void flushStyle(Cx* ctx, std::optional<QueryKey> query) {
+    layoutForQuery(ctx, query);
 }
 
 } // namespace
 
-std::vector<Ref<Animation>> Element::getAnimations(JSContext* ctx, const idl::GetAnimationsOptions& options) {
-    flushStyle(ctx);
+std::vector<Ref<Animation>> Element::getAnimations(Cx* ctx, const idl::GetAnimationsOptions& options) {
+    flushStyle(ctx, elementQuery(ctx, *this, QueryKind::Animations));
     return AnimationState::of(ctx).animationsOf(ctx, *this, options.subtree);
 }
 
-DocumentTimeline* Document::timeline(JSContext* ctx) { return &AnimationState::of(ctx).documentTimeline(ctx); }
+DocumentTimeline* Document::timeline(Cx* ctx) { return &AnimationState::of(ctx).documentTimeline(ctx); }
 
-std::vector<Ref<Animation>> Document::getAnimations(JSContext* ctx) {
-    flushStyle(ctx);
+std::vector<Ref<Animation>> Document::getAnimations(Cx* ctx) {
+    flushStyle(ctx, QueryKey{QueryKind::Animations, this});
     return AnimationState::of(ctx).documentAnimations(ctx);
 }
 

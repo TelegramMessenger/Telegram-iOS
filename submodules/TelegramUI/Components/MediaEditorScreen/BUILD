@@ -76,6 +76,9 @@ swift_library(
         "//submodules/SaveToCameraRoll",
         "//submodules/TelegramUI/Components/ContextControllerImpl",
         "//submodules/TelegramUI/Components/SliderComponent",
+        "//submodules/TelegramUI/Components/Chat/ChatInputDictation",
+        "//submodules/TelegramUI/Components/Chat/ChatInputDictationEngine",
+        "//submodules/TelegramUI/Components/MediaEditor/StoryCaptionsModel",
     ],
     visibility = [
         "//visibility:public",

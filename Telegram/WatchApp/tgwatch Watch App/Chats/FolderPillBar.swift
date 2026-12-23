@@ -24,42 +24,46 @@ struct FolderPillBar: View {
     let onUserInteraction: () -> Void
 
     var body: some View {
+        ScrollViewReader { proxy in
+            pillScroller
+                // Keep the selected folder on screen: a pill past the trailing edge (e.g. a third
+                // folder restored from state) scrolls into view.
+                .onChange(of: pills.first(where: \.isActive)?.id, initial: true) { _, activeId in
+                    guard let activeId else { return }
+                    withAnimation(.easeInOut(duration: 0.3)) { proxy.scrollTo(activeId, anchor: .center) }
+                }
+        }
+    }
+
+    private var pillScroller: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
                 ForEach(pills) { pill in
                     Button {
                         onSelect(pill)
                     } label: {
-                        HStack(spacing: 4) {
+                        HStack(spacing: 5) {
                             Text(pill.name)
-                                .font(.caption2.weight(.semibold))
+                                .font(.system(size: 13, weight: .semibold))
                                 .lineLimit(1)
                             if pill.unreadCount > 0 {
-                                let badgeFill: AnyShapeStyle = pill.isActive
-                                    ? AnyShapeStyle(Color.black.opacity(0.25))
-                                    : AnyShapeStyle(Color.accentColor.opacity(0.85))
-                                let badgeFore: AnyShapeStyle = pill.isActive
-                                    ? AnyShapeStyle(.primary)
-                                    : AnyShapeStyle(Color.black)
-                                Text("\(pill.unreadCount)")
-                                    .font(.caption2.weight(.semibold))
-                                    .padding(.horizontal, 4)
-                                    .background(Capsule().fill(badgeFill))
-                                    .foregroundStyle(badgeFore)
+                                Text(pill.unreadCount > 999 ? "999+" : "\(pill.unreadCount)")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .monospacedDigit()
+                                    .padding(.horizontal, 5)
+                                    .frame(minWidth: 17, minHeight: 17)
+                                    .background(Capsule().fill(pill.isActive ? Color.white.opacity(0.28) : Color.accentColor))
+                                    .foregroundStyle(.white)
                             }
                         }
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
+                        .padding(.leading, 11)
+                        .padding(.trailing, pill.unreadCount > 0 ? 6 : 11)
+                        .padding(.vertical, 5)
                         .background(
-                            Capsule().fill(pill.isActive ? Color.accentColor.opacity(0.85) : .clear)
+                            Capsule().fill(pill.isActive ? Color.accentColor : Color.white.opacity(0.12))
                         )
-                        .overlay(
-                            Capsule().stroke(
-                                pill.isActive ? .clear : Color.secondary.opacity(0.5),
-                                lineWidth: 1
-                            )
-                        )
-                        .contentShape(Rectangle())
+                        .foregroundStyle(pill.isActive ? .white : .primary)
+                        .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
                     // watchOS: List + ScrollView(.horizontal) gesture system can swallow
@@ -67,6 +71,7 @@ struct FolderPillBar: View {
                     // ensures the tap reaches the pill even when the outer gestures are
                     // competing. The Button action still fires for visual-feedback purposes.
                     .highPriorityGesture(TapGesture().onEnded { onSelect(pill) })
+                    .id(pill.id)
                     .accessibilityIdentifier("folderPill-\(pill.id)")
                 }
             }

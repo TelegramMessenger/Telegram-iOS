@@ -25,10 +25,8 @@ const char* const kPage =
 
 /// Limits the JS heap to what it holds now plus `extra` bytes.
 void limitTo(RenderEnv& env, size_t extra) {
-    JSRuntime* rt = env.env().runtime().jsRuntime();
-    JSMemoryUsage usage;
-    JS_ComputeMemoryUsage(rt, &usage);
-    JS_SetMemoryLimit(rt, size_t(usage.malloc_size) + extra);
+    wr::Runtime& runtime = env.env().runtime();
+    runtime.setMemoryLimitForTesting(runtime.memoryUsedForTesting() + extra);
 }
 
 } // namespace
@@ -108,14 +106,12 @@ WR_TEST(testASaveAtTheLimitLeaksNothing) {
 /// saved from, so a save costs only counted bytes: the heap outside the JS heap does not grow with the saves.
 WR_TEST(testSavedStatesShareTheirStrings) {
     RenderEnv env(kPage);
-    JSRuntime* rt = env.env().runtime().jsRuntime();
+    wr::Runtime& runtime = env.env().runtime();
     // malloc's bytes in use that the JS heap does not count.
     auto uncounted = [&] {
         malloc_statistics_t stats;
         malloc_zone_statistics(nullptr, &stats);
-        JSMemoryUsage usage;
-        JS_ComputeMemoryUsage(rt, &usage);
-        return int64_t(stats.size_in_use) - int64_t(usage.malloc_size);
+        return int64_t(stats.size_in_use) - int64_t(runtime.memoryUsedForTesting());
     };
     const int64_t before = uncounted();
     CHECK_EQ(env.env().eval("var keep = []; for (let k = 0; k < 20; k++) { const c = document.createElement('canvas').getContext('2d');"

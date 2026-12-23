@@ -47,6 +47,14 @@ final class ShareScreenState {
     private(set) var presences: [EnginePeer.Id: EnginePeer.Presence] = [:]
     private(set) var participantCounts: [EnginePeer.Id: Int] = [:]
     private(set) var isLoading = true
+    // The query `peers` answer, and whether that query's search is still running (local or remote):
+    // the search field shows progress meanwhile, and `peers` may still hold the previous query's results.
+    private(set) var peersQuery = ""
+    private(set) var isQueryInProgress = false
+    // `isQueryInProgress` turns on only once a search has taken a moment, so that searches that end at
+    // once (a folder tab's, local only) do not make the loupe pulse.
+    private var isQueryPending = false
+    private let queryProgressDisposable = MetaDisposable()
     private(set) var createdGroup: EnginePeer?
     private(set) var foundPeers: [EnginePeer] = []
     var didPlayRepostAnimation = false
@@ -150,15 +158,33 @@ final class ShareScreenState {
     struct FolderPage {
         var peers: [EnginePeer]
         var isLoading: Bool
+        // The query `peers` answer: while a new query runs, the page keeps the previous one's results.
+        var query: String
+
+        // Partial results (the remote search still running) never replace the shown ones with
+        // nothing: "no results" is shown only once the search is complete (#145).
+        mutating func apply(peers: [EnginePeer], isComplete: Bool, query: String) -> Bool {
+            if !isComplete && peers.isEmpty {
+                return false
+            }
+            self.peers = peers
+            self.isLoading = false
+            self.query = query
+            return true
+        }
     }
     private var folderCache: [Int32: FolderPage] = [:]
     private var emptyQueryPeers: [Int32: [EnginePeer]] = [:]
     private var folderDisposables: [Int32: MetaDisposable] = [:]
     private var folderDetailsDisposables: [Int32: MetaDisposable] = [:]
 
+    private var currentPage: FolderPage {
+        return FolderPage(peers: self.peers, isLoading: self.isLoading, query: self.peersQuery)
+    }
+
     func folderPage(_ id: Int32) -> FolderPage {
-        if id == self.filterId { return FolderPage(peers: self.peers, isLoading: self.isLoading) }
-        return self.folderCache[id] ?? FolderPage(peers: [], isLoading: true)
+        if id == self.filterId { return self.currentPage }
+        return self.folderCache[id] ?? FolderPage(peers: [], isLoading: true, query: self.query)
     }
 
     private func reloadFolderPages() {
@@ -166,33 +192,40 @@ final class ShareScreenState {
         for disposable in self.folderDetailsDisposables.values { disposable.dispose() }
         self.folderDisposables.removeAll()
         self.folderDetailsDisposables.removeAll()
+        let previousPages = self.folderCache
         self.folderCache.removeAll()
         guard self.isSearching else { return }
+        var loadedIds = Set<Int32>()
         if self.query.isEmpty {
             for (id, peers) in self.emptyQueryPeers {
-                self.folderCache[id] = FolderPage(peers: peers, isLoading: false)
+                self.folderCache[id] = FolderPage(peers: peers, isLoading: false, query: "")
+                loadedIds.insert(id)
             }
         }
-        self.loadFolderPages()
-    }
-
-    private func loadFolderPages() {
-        guard self.isSearching else { return }
-        for id in [Int32(0)] + self.filters.map(\.id).filter({ $0 != 0 }) {
+        // Each page keeps its previous results until the new query's are in (#144).
+        for (id, page) in previousPages where self.folderCache[id] == nil {
+            self.folderCache[id] = page
+        }
+        for id in [Int32(0)] + self.filters.map(\.id).filter({ $0 != 0 }) where !loadedIds.contains(id) {
             self.loadFolderPage(id)
         }
     }
 
     private func loadFolderPage(_ id: Int32) {
-        guard id != self.filterId, self.folderDisposables[id] == nil, self.folderCache[id] == nil else { return }
+        guard id != self.filterId, self.folderDisposables[id] == nil else { return }
         let disposable = MetaDisposable()
         let detailsDisposable = MetaDisposable()
         self.folderDisposables[id] = disposable
         self.folderDetailsDisposables[id] = detailsDisposable
-        disposable.set((self.peersSignal(filterId: id) |> deliverOnMainQueue).start(next: { [weak self] peers, _ in
+        let query = self.query
+        disposable.set(shareScreenSearchResults(self.peersSignal(filterId: id) |> deliverOnMainQueue, delaysPartialResults: { [weak self] in
+            return self?.folderCache[id]?.peers.isEmpty == false
+        }).start(next: { [weak self] peers, isComplete in
             guard let self else { return }
             let peers = self.filteredPeers(peers, filterId: id)
-            self.folderCache[id] = FolderPage(peers: peers, isLoading: false)
+            var page = self.folderCache[id] ?? FolderPage(peers: [], isLoading: true, query: query)
+            guard page.apply(peers: peers, isComplete: isComplete, query: query) else { return }
+            self.folderCache[id] = page
             if self.query.isEmpty {
                 self.emptyQueryPeers[id] = peers
             }
@@ -287,6 +320,7 @@ final class ShareScreenState {
         self.topicsDisposable.dispose()
         self.pendingForumTimer.dispose()
         self.peersDisposable.dispose()
+        self.queryProgressDisposable.dispose()
         self.detailsDisposable.dispose()
         self.filtersDisposable.dispose()
         self.recommendationsDisposable.dispose()
@@ -478,6 +512,7 @@ final class ShareScreenState {
         self.filterId = 0
         self.peers.removeAll(where: { $0.id == peer.id })
         self.peers.insert(peer, at: 0)
+        self.reloadFolderPages()
         self.reload(keepPeers: true, animated: true)
     }
 
@@ -504,9 +539,11 @@ final class ShareScreenState {
         self.reloadFolderPages()
         if query.isEmpty, let peers = self.emptyQueryPeers[self.filterId] {
             self.peers = peers
+            self.peersQuery = query
             self.reload(keepPeers: true)
         } else {
-            self.reload()
+            // The shown results stay, unchanged, until the new query's are complete (#144, #145).
+            self.reload(keepsResults: true)
         }
     }
 
@@ -520,7 +557,15 @@ final class ShareScreenState {
         if !value && (!self.query.isEmpty || self.filterId != 0) {
             self.query = ""
             self.filterId = 0
-            self.reload(animated: true)
+            if let peers = self.emptyQueryPeers[self.filterId] {
+                // The grid comes back whole, in search's closing transition: with no peers until the reload
+                // completes, the chats after the leading ones would pop in a moment later (#282).
+                self.peers = peers
+                self.peersQuery = ""
+                self.reload(keepPeers: true, animated: true)
+            } else {
+                self.reload(animated: true)
+            }
         } else {
             self.changed(animated: true)
         }
@@ -528,11 +573,21 @@ final class ShareScreenState {
 
     func selectFilter(_ id: Int32) {
         guard self.filterId != id else { return }
+        let previousFilterId = self.filterId
         self.filterId = id
-        self.peers = self.folderCache[id]?.peers ?? []
-        self.reload(keepPeers: true)
+        let page = self.folderCache[id] ?? FolderPage(peers: [], isLoading: true, query: self.query)
+        self.peers = page.peers
+        self.isLoading = page.isLoading
+        self.peersQuery = page.query
+        self.reload(keepsResults: true)
+        // The tab left behind may not have its results for the query yet: its search was this one.
+        if self.isSearching && self.folderCache[previousFilterId]?.query != self.query {
+            self.loadFolderPage(previousFilterId)
+        }
     }
 
+    // `(peers, isComplete)`: a query's local results arrive first, with `isComplete` false while the
+    // remote search runs.
     private func peersSignal(filterId: Int32) -> Signal<([EnginePeer], Bool), NoError> {
         let context = self.context
         let filterData: ChatListFilterData? = self.filters.compactMap { filter in
@@ -546,16 +601,20 @@ final class ShareScreenState {
         let signal: Signal<([EnginePeer], Bool), NoError>
         if query.isEmpty {
             signal = context.engine.messages.chatListPeers(group: .root, filterPredicate: predicate, count: 150) |> take(1)
+            |> map { peers, _ in
+                return (peers, true)
+            }
         } else {
-            let remote: Signal<([FoundPeer], [FoundPeer]), NoError>
+            let remote: Signal<([FoundPeer], [FoundPeer])?, NoError>
             if predicate == nil {
-                remote = .single(([], [])) |> then(context.engine.contacts.searchRemotePeers(query: query) |> delay(0.2, queue: Queue.mainQueue()))
+                remote = .single(nil) |> then(context.engine.contacts.searchRemotePeers(query: query) |> delay(0.2, queue: Queue.mainQueue()) |> map(Optional.init))
             } else {
                 remote = .single(([], []))
             }
             signal = combineLatest(context.engine.contacts.searchLocalPeers(query: query, predicate: predicate), remote)
             |> map { local, remote in
-                return (local.compactMap(\.peer) + (remote.0 + remote.1).map(\.peer), false)
+                let remotePeers = remote.flatMap { $0.0 + $0.1 } ?? []
+                return (local.compactMap(\.peer) + remotePeers.map(\.peer), remote != nil)
             }
         }
         return signal
@@ -576,18 +635,41 @@ final class ShareScreenState {
         return result
     }
 
-    private func reload(keepPeers: Bool = false, animated: Bool = false) {
+    // `keepsResults`: `peers` (and `isLoading`, `peersQuery`) stay as they are until the new results.
+    private func reload(keepPeers: Bool = false, keepsResults: Bool = false, animated: Bool = false) {
         self.generation += 1
         let generation = self.generation
         let context = self.context
-        self.isLoading = true
-        if !keepPeers { self.peers = [] }
+        let query = self.query
+        if !keepsResults {
+            self.isLoading = true
+            self.peersQuery = query
+            if !keepPeers { self.peers = [] }
+        }
+        self.isQueryPending = true
+        if !self.isQueryInProgress {
+            self.queryProgressDisposable.set((Signal<Never, NoError>.complete() |> delay(0.15, queue: Queue.mainQueue())).start(completed: { [weak self] in
+                guard let self, self.generation == generation, self.isQueryPending else { return }
+                self.isQueryInProgress = true
+                self.changed()
+            }))
+        }
         self.changed(animated: animated)
-        let signal = self.peersSignal(filterId: self.filterId)
-        self.peersDisposable.set((signal |> deliverOnMainQueue).start(next: { [weak self] peers, _ in
+        let signal = shareScreenSearchResults(self.peersSignal(filterId: self.filterId) |> deliverOnMainQueue, delaysPartialResults: { [weak self] in
+            return self?.peers.isEmpty == false
+        })
+        self.peersDisposable.set(signal.start(next: { [weak self] peers, isComplete in
             guard let self, self.generation == generation else { return }
-            self.peers = self.filteredPeers(peers, filterId: self.filterId)
-            self.folderCache[self.filterId] = FolderPage(peers: self.peers, isLoading: false)
+            if isComplete {
+                self.isQueryPending = false
+                self.isQueryInProgress = false
+                self.queryProgressDisposable.set(nil)
+            }
+            var page = self.currentPage
+            guard page.apply(peers: self.filteredPeers(peers, filterId: self.filterId), isComplete: isComplete, query: query) else { return }
+            self.peers = page.peers
+            self.peersQuery = page.query
+            self.folderCache[self.filterId] = page
             DispatchQueue.main.async { [weak self] in
                 self?.startSearchDataIfNeeded()
             }

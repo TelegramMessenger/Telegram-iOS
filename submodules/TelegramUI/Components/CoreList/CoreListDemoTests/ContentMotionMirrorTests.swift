@@ -81,6 +81,33 @@ final class ContentMotionMirrorTests: XCTestCase {
         XCTAssertEqual(mirror.bounds.origin.y, engine.contentHost.bounds.origin.y)
     }
 
+    /// A flight's begin time is the content host's time: a mirror under a superlayer with a clock of its own (1000 s
+    /// ahead) gets it in its own time, whether it was there at the launch or joins the flight.
+    func testAMirrorOnAnotherClockGetsTheFlightInItsOwnTime() {
+        let (engine, layer) = self.engine()
+        let parent = CALayer()
+        parent.timeOffset = 1000.0
+        let early = self.mirror()
+        parent.addSublayer(early.layer)
+        layer.addMirror(early.layer)
+        self.flick(engine)
+        let late = self.mirror()
+        parent.addSublayer(late.layer)
+        layer.addMirror(late.layer)
+        let keys = engine.contentHost.layer.animationKeys() ?? []
+        XCTAssertFalse(keys.isEmpty, "non-vacuity: a flight was launched")
+        for key in keys {
+            guard let flight = engine.contentHost.layer.animation(forKey: key) else {
+                continue
+            }
+            XCTAssertNotEqual(flight.beginTime, 0.0, "non-vacuity: a flight's begin time is explicit")
+            for mirror in [early, late] {
+                XCTAssertEqual(mirror.layer.animation(forKey: key)?.beginTime ?? 0.0, flight.beginTime + 1000.0, accuracy: 1e-6)
+            }
+        }
+        engine.tearDown()
+    }
+
     func testAMirrorAddedDuringAFlightJoinsIt() {
         let (engine, layer) = self.engine()
         self.flick(engine)
@@ -176,6 +203,20 @@ final class ContentMotionMirrorTests: XCTestCase {
         XCTAssertEqual(list.contentFrame(of: after).minY - mirror.bounds.origin.y, list.settledFrame(of: after).minY, accuracy: 1e-6,
                        "a view at the row's content frame on the mirror is not on the row")
         XCTAssertEqual(list.contentFrame(of: after).height, contentFrame.height)
+    }
+
+    /// The engine's own seam (a host without a list: SparseItemGrid's panes): the mirror repeats a flight, and once
+    /// removed it holds none.
+    func testAnEngineMirrorRepeatsAFlight() {
+        let (engine, _) = self.engine()
+        let mirror = self.mirror()
+        XCTAssertTrue(engine.addContentMotionMirror(mirror))
+        self.flick(engine)
+        XCTAssertNotNil(engine.contentHost.layer.animation(forKey: PhysicsScrollEngine.flightKey), "non-vacuity: a flight was launched")
+        self.assertSameAnimations(engine.contentHost.layer, mirror.layer)
+        engine.removeContentMotionMirror(mirror)
+        XCTAssertTrue((mirror.layer.animationKeys() ?? []).isEmpty, "a removed mirror keeps the flight")
+        engine.tearDown()
     }
 
     /// The UIKit engine has no such host: nothing is registered.

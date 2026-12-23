@@ -19,12 +19,11 @@ namespace {
 /// task, with a catchable error pending. Any other URL it serves from `sources`.
 class FailingLoader : public wr_test::MapScriptLoader {
 public:
-    JSContext* ctx = nullptr;
+    wr::Cx* ctx = nullptr;
     std::string failing;
     std::optional<wr::ScriptSource> load(std::string_view url) override {
         if (url == failing) {
-            JS_ThrowRangeError(ctx, "invalid string length");
-            throw wr::Thrown{};
+            ctx->throwError(wr::ErrorKind::RangeError, "invalid string length");
         }
         return MapScriptLoader::load(url);
     }
@@ -172,7 +171,7 @@ WR_TEST(testBootReportsTheParseLimits) {
     CHECK_JS(limited, "n > 0 && n < 50");
 }
 
-WR_TEST(testAHangingBootScriptStopsTheRuntime) {
+WR_QUICKJS_ONLY(testAHangingBootScriptStopsTheRuntime) {
     wr_test::ScopedProductSlices slices;
     wr_test::HostEnv env(wr_test::BootTag{}, "<!doctype html><script>for (;;) {}</script><script>var ran = true</script>");
     env.drain();
@@ -214,7 +213,7 @@ WR_TEST(testABootTaskThatThrowsStillQueuesTheNext) {
 }
 
 // K4: a runtime that stopped before the boot (here in the hook) boots nothing.
-WR_TEST(testBootingAStoppedRuntimeDoesNothing) {
+WR_QUICKJS_ONLY(testBootingAStoppedRuntimeDoesNothing) {
     wr::BootOptions options{"<!doctype html><script>var ran = true</script>", "https://example.test/s.html", {}};
     std::unique_ptr<wr_test::HostEnv> env = wr_test::HostEnv::booted(options, 1, [](wr_test::HostEnv& e) {
         wr_test::stopAfter(e.runtime());
@@ -256,10 +255,7 @@ WR_TEST(testABootThatHitsTheMemoryLimitStops) {
     bool threw = false;
     try {
         env = wr_test::HostEnv::booted(options, 1, [](wr_test::HostEnv& e) {
-            JSRuntime* rt = e.runtime().jsRuntime();
-            JSMemoryUsage usage;
-            JS_ComputeMemoryUsage(rt, &usage);
-            JS_SetMemoryLimit(rt, size_t(usage.malloc_size) + 256 * 1024);
+            e.runtime().setMemoryLimitForTesting(e.runtime().memoryUsedForTesting() + 256 * 1024);
         });
     } catch (...) {
         threw = true;

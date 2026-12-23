@@ -26,6 +26,9 @@ IDENTIFIERS = [
     ('RunAnimations', 'performAllAnimations'),
     ('RunCompletions', 'performAllCompletions'),
     ('Visibility', '_vendAssertionForOverrideAlpha:'),
+    ('MorphContainer', 'UIKit._UIMorphAnimationContainerView'),
+    ('MorphView', 'UIKit.MagicMorphView'),
+    ('MorphViewLegacy', '_UIMagicMorphView'),
 ]
 TABLE = Path(__file__).resolve().parents[3] / "submodules/TelegramUI/Components/LensTransition/Bridge/Sources/Identifiers.inc"
 

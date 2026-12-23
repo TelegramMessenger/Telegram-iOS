@@ -3,6 +3,8 @@
 // DataCloneError, and a depth cap instead of a native stack overflow.
 #include <string>
 
+#include "Sources/Engine/AtomTable.h"
+#include "Sources/Runtime/Runtime.h"
 #include "Tests/HostHarness.h"
 
 using wr_test::HostEnv;
@@ -67,13 +69,23 @@ WR_TEST(testPropertySemantics) {
 WR_TEST(testWhatCannotBeCloned) {
     HostEnv env;
     env.eval(kErr);
+    // A proxy is cloned through its traps on JSC, whose API cannot tell one (Tests/JSC/Expectations.md).
+    const std::string proxy = env.ctx()->kind() == wr::EngineKind::QuickJS ? "DOMException:DataCloneError" : "ok";
     CHECK_EQ(env.eval("[() => 1, Symbol(), document.body, Promise.resolve(), new WeakMap(), new DataView(new ArrayBuffer(1)),"
                       " new Proxy({}, {}), { f() {} }].map(v => err(() => structuredClone(v))).join()"),
              std::string("DOMException:DataCloneError,DOMException:DataCloneError,DOMException:DataCloneError,DOMException:DataCloneError,"
-                         "DOMException:DataCloneError,DOMException:DataCloneError,DOMException:DataCloneError,DOMException:DataCloneError"));
+                         "DOMException:DataCloneError,DOMException:DataCloneError,") + proxy + ",DOMException:DataCloneError");
+    // A platform object is not cloneable whatever shape the engine gives it (on JSC a named exotic one is a Proxy).
+    CHECK_EQ(env.eval("document.body.dataset.k = 'v'; [document.body.dataset, document.body.classList, document.body.attributes,"
+                      " document.body.childNodes, document.body.style].map(v => err(() => structuredClone(v))).join()"),
+             std::string("DOMException:DataCloneError,DOMException:DataCloneError,DOMException:DataCloneError,DOMException:DataCloneError,"
+                         "DOMException:DataCloneError"));
     CHECK_EQ(env.eval("[err(() => structuredClone(1, { transfer: [new ArrayBuffer(1)] })), err(() => structuredClone(1, { transfer: [] })),"
                       " err(() => structuredClone(1, {}))].join()"),
              std::string("DOMException:DataCloneError,ok,ok"));
+    // transfer's length is ToLength: Infinity and 2 ** 64 are long, so they transfer (and are refused); NaN and -1 are 0.
+    CHECK_EQ(env.eval("[Infinity, 2 ** 64, 2 ** 63, NaN, -1, 0.5].map(n => err(() => structuredClone(1, { transfer: { length: n } }))).join()"),
+             std::string("DOMException:DataCloneError,DOMException:DataCloneError,DOMException:DataCloneError,ok,ok,ok"));
     // A getter's own exception passes through.
     CHECK_EQ(env.eval("err(() => structuredClone({ get x() { throw new RangeError('g') } }))"), std::string("RangeError"));
 }
@@ -137,4 +149,57 @@ WR_TEST(testADetachedBufferIsADataCloneError) {
     HostEnv env;
     env.eval(kErr);
     CHECK_EQ(env.eval("const d = new ArrayBuffer(2); d.transfer(); err(() => structuredClone(d))"), std::string("DOMException:DataCloneError"));
+}
+
+/// Each error kind's clone (pinned before structuredClone moved onto the value API, M1 Task 13): the four with their own
+/// constructor keep it; EvalError and URIError come back as Error, a difference from HTML kept as it was.
+WR_TEST(testErrorKindsClone) {
+    HostEnv env;
+    CHECK_EQ(env.eval("[RangeError, ReferenceError, SyntaxError, TypeError].map(E => { const c = structuredClone(new E('m'));"
+                      " return [c instanceof E, c.name, c.message].join('/') }).join()"),
+             std::string("true/RangeError/m,true/ReferenceError/m,true/SyntaxError/m,true/TypeError/m"));
+    CHECK_EQ(env.eval("[EvalError, URIError].map(E => { const c = structuredClone(new E('m'));"
+                      " return [c instanceof E, Object.getPrototypeOf(c) === Error.prototype, c.name, c.message].join('/') }).join()"),
+             std::string("false/true/Error/m,false/true/Error/m"));
+    // A name that is not a standard one is Error; a message that is not a string is converted.
+    CHECK_EQ(env.eval("const n = new Error('m'); n.name = 'Custom'; const nc = structuredClone(n);"
+                      "const o = new Error(); o.message = 42; const oc = structuredClone(o);"
+                      "[nc.name, Object.getPrototypeOf(nc) === Error.prototype, typeof oc.message, oc.message].join()"),
+             std::string("Error,true,string,42"));
+}
+
+namespace {
+
+/// The runtime's live names when the clone of testCloningInternsNoNames read its object's last key.
+size_t g_namesDuringClone = 0;
+
+wr::Local recordNamesDuringClone(wr::Cx* ctx, const wr::Local&, std::span<const wr::Local>, int) {
+    g_namesDuringClone = wr::Runtime::from(ctx).atoms().count();
+    return ctx->undefined();
+}
+
+} // namespace
+
+// A clone's keys are the engine's, never names of the runtime's table (the M1 final review's I3): cloning a large array
+// or a many-keyed object under the strict 8 MiB heap neither stops nor leaves the table larger. Each clone has the heap
+// to itself: its source and copy are gone before the next is made. Kept alive together, the two arrays and the object with
+// its copy came to 7.9 to 8.7 MB on QuickJS, which counts a large block at the system allocator's size, so what the
+// process had allocated before decided whether the object's step stopped for memory. With that room, names held for the
+// object's walk would fit the heap and be released before the count after it, so the table is also counted from the
+// object's last key, a getter the clone reads after every other key.
+WR_TEST(testCloningInternsNoNames) {
+    wr_test::HostEnv env;
+    env.runtime().setMemoryLimitForTesting(size_t(8) << 20);
+    env.ctx()->setGlobal("recordNames", env.ctx()->newFunction(recordNamesDuringClone, "recordNames", 0), false);
+    const size_t names = env.runtime().atoms().count();
+    g_namesDuringClone = 0;
+    CHECK_EQ(env.eval("(() => { const a = new Array(100000).fill(0), b = structuredClone(a); return b.length + ':' + b[99999] })()"),
+             std::string("100000:0"));
+    CHECK_EQ(env.eval("(() => { const o = {}; for (let i = 0; i < 19999; i++) o['k' + i] = i;"
+                      " Object.defineProperty(o, 'k19999', { get() { recordNames(); return 19999 }, enumerable: true });"
+                      " const c = structuredClone(o); return Object.keys(c).length + ':' + c.k19999 })()"),
+             std::string("20000:19999"));
+    CHECK(env.runtime().stopReason() == wr::StopReason::None);
+    CHECK(g_namesDuringClone >= names && g_namesDuringClone < names + 16);
+    CHECK(env.runtime().atoms().count() < names + 16);
 }

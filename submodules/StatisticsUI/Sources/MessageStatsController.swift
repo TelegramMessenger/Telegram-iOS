@@ -600,8 +600,12 @@ public func messageStatsController(context: AccountContext, updatedPresentationD
                         return
                     }
                     if case .user = peer {
-                        if let controller = context.sharedContext.makePeerInfoController(context: context, updatedPresentationData: nil, peer: peer, mode: .generic, avatarInitiallyExpanded: peer.largeProfileImage != nil, fromChat: false, requestsContext: nil) {
-                            navigationController.pushViewController(controller)
+                        // Not on the main actor.
+                        let avatarInitiallyExpanded = peer.largeProfileImage != nil
+                        Task { @MainActor in
+                            context.sharedContext.pushPeerInfoController(context: context, peer: peer, avatarInitiallyExpanded: avatarInitiallyExpanded, source: controller, push: { peerController in
+                                navigationController.pushViewController(peerController)
+                            })
                         }
                     } else {
                         context.sharedContext.navigateToChatController(NavigateToChatControllerParams(navigationController: navigationController, context: context, chatLocation: .peer(peer), subject: nil))

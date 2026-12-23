@@ -114,6 +114,12 @@ func confirmRevenueWithdrawalController(
 
 
 public func revenueWithdrawalController(context: AccountContext, updatedPresentationData: (initial: PresentationData, signal: Signal<PresentationData, NoError>)? = nil, peerId: EnginePeer.Id, initialError: RequestStarsRevenueWithdrawalError, present: @escaping (ViewController, Any?) -> Void, completion: @escaping (String) -> Void) -> ViewController {
+    return revenueWithdrawalErrorController(context: context, updatedPresentationData: updatedPresentationData, initialError: initialError, present: present, passwordController: {
+        return confirmRevenueWithdrawalController(context: context, updatedPresentationData: updatedPresentationData, peerId: peerId, present: present, completion: completion)
+    })
+}
+
+func revenueWithdrawalErrorController(context: AccountContext, updatedPresentationData: (initial: PresentationData, signal: Signal<PresentationData, NoError>)?, initialError: RequestStarsRevenueWithdrawalError, present: @escaping (ViewController, Any?) -> Void, passwordController: () -> ViewController) -> ViewController {
     let presentationData = updatedPresentationData?.initial ?? context.sharedContext.currentPresentationData.with { $0 }
     let strings = presentationData.strings
     
@@ -125,7 +131,7 @@ public func revenueWithdrawalController(context: AccountContext, updatedPresenta
     ]
     switch initialError {
     case .requestPassword:
-        return confirmRevenueWithdrawalController(context: context, updatedPresentationData: updatedPresentationData, peerId: peerId, present: present, completion: completion)
+        return passwordController()
     case .twoStepAuthTooFresh, .authSessionTooFresh:
         text = text + strings.Monetization_Withdraw_ComeBackLater
     case .twoStepAuthMissing:

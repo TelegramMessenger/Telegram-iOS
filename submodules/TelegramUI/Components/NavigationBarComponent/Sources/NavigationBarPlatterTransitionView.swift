@@ -40,6 +40,7 @@ public final class NavigationBarPlatterTransitionView: UIView {
         public var leftInset: CGFloat
         public var rightInset: CGFloat
         public var trailingButtonsInset: CGFloat
+        public var placesLeadingButtonsOnRight: Bool
         /// The bar's row in this view.
         public var rowFrame: CGRect
         /// The press UIKit was drawing on the leading capsule when the bar gave its capsules to the transition (1: none), as
@@ -59,7 +60,7 @@ public final class NavigationBarPlatterTransitionView: UIView {
         /// The title's glass pill (the chat header), its frame in this view: the bar's second right platter.
         public var titlePill: NavigationBarTransitionTitlePill?
 
-        public init(content: NavigationBarComponent.Content, theme: NavigationBarTheme, strings: NavigationBarStrings, leftInset: CGFloat, rightInset: CGFloat, trailingButtonsInset: CGFloat, rowFrame: CGRect, leadingPressScale: CGFloat = 1.0, leadingPressGlow: CGFloat = 0.0, trailingPressScales: [CGFloat] = [], trailingPressGlows: [CGFloat] = [], columnFrame: CGRect? = nil, hidesColumnButtons: Bool = false, titlePill: NavigationBarTransitionTitlePill? = nil) {
+        public init(content: NavigationBarComponent.Content, theme: NavigationBarTheme, strings: NavigationBarStrings, leftInset: CGFloat, rightInset: CGFloat, trailingButtonsInset: CGFloat, placesLeadingButtonsOnRight: Bool = false, rowFrame: CGRect, leadingPressScale: CGFloat = 1.0, leadingPressGlow: CGFloat = 0.0, trailingPressScales: [CGFloat] = [], trailingPressGlows: [CGFloat] = [], columnFrame: CGRect? = nil, hidesColumnButtons: Bool = false, titlePill: NavigationBarTransitionTitlePill? = nil) {
             self.titlePill = titlePill
             self.content = content
             self.theme = theme
@@ -67,6 +68,7 @@ public final class NavigationBarPlatterTransitionView: UIView {
             self.leftInset = leftInset
             self.rightInset = rightInset
             self.trailingButtonsInset = trailingButtonsInset
+            self.placesLeadingButtonsOnRight = placesLeadingButtonsOnRight
             self.rowFrame = rowFrame
             self.leadingPressScale = leadingPressScale
             self.leadingPressGlow = leadingPressGlow
@@ -468,19 +470,20 @@ public final class NavigationBarPlatterTransitionView: UIView {
         let size = side.rowFrame.size
         let symmetricInset = min(side.leftInset, side.rightInset)
         let bandSize = CGSize(width: size.width - (side.leftInset - symmetricInset) - (side.rightInset - symmetricInset), height: size.height)
-        contentView.update(theme: side.theme, strings: side.strings, content: side.content, leftInset: symmetricInset, rightInset: symmetricInset + side.trailingButtonsInset, size: bandSize, columnLength: side.columnFrame?.height, openOverflow: nil, transition: .immediate)
+        contentView.update(theme: side.theme, strings: side.strings, content: side.content, leftInset: symmetricInset, rightInset: symmetricInset + side.trailingButtonsInset, placesLeadingButtonsOnRight: side.placesLeadingButtonsOnRight, size: bandSize, columnLength: side.columnFrame?.height, openOverflow: nil, transition: .immediate)
 
         var layout = SideLayout()
         layout.isDark = side.theme.overallDarkAppearance
+        let rowMaxX = side.rowFrame.minX + size.width - side.rightInset - side.trailingButtonsInset
         if contentView.leftButtonsWidth > 0.0 {
             let width = max(44.0, contentView.leftButtonsWidth)
-            layout.frames[.leading] = CGRect(x: side.rowFrame.minX + side.leftInset, y: side.rowFrame.minY, width: width, height: 44.0)
+            let x = side.placesLeadingButtonsOnRight ? rowMaxX - contentView.rowActionWidths.right : side.rowFrame.minX + side.leftInset
+            layout.frames[.leading] = CGRect(x: x, y: side.rowFrame.minY, width: width, height: 44.0)
             contentView.leftButtonsContainer.frame = CGRect(origin: CGPoint(), size: CGSize(width: width, height: 44.0))
             layout.itemViews[.leading] = contentView.leftButtonsContainer
             layout.tints[.leading] = navigationBarGlassTintColor(contentView.leftCapsuleTint, theme: side.theme)
             layout.signatures[.leading] = navigationBarCapsuleSignature(side.content, role: .leading, columnLength: side.columnFrame?.height, hidesColumnButtons: side.hidesColumnButtons)
         }
-        let rowMaxX = side.rowFrame.minX + size.width - side.rightInset - side.trailingButtonsInset
         // Every pill is a right platter, by UIKit's section index from the edge.
         let rightPills = navigationBarRightPillMetrics(widths: contentView.rightPillWidths)
         var outerExtent: CGFloat = 0.0

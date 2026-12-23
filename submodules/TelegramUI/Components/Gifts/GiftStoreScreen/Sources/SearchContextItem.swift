@@ -79,7 +79,8 @@ private final class SearchContextItemNode: ASDisplayNode, ContextMenuCustomNode,
             environment: {},
             containerSize: size
         )
-        let iconFrame = CGRect(origin: CGPoint(x: 23.0, y: floorToScreenPixels((size.height - iconSize.height) / 2.0)), size: iconSize)
+        // The standard menu item's columns: a 32pt icon column at 20, the title at 60.
+        let iconFrame = CGRect(origin: CGPoint(x: 20.0 + floorToScreenPixels((32.0 - iconSize.width) / 2.0), y: floorToScreenPixels((size.height - iconSize.height) / 2.0)), size: iconSize)
         if let iconView = self.icon.view {
             if iconView.superview == nil {
                 self.view.addSubview(iconView)
@@ -87,7 +88,7 @@ private final class SearchContextItemNode: ASDisplayNode, ContextMenuCustomNode,
             transition.setFrame(view: iconView, frame: iconFrame)
         }
         
-        let inputInset: CGFloat = 46.0
+        let inputInset: CGFloat = 50.0
         
         self.inputField.parentState = self.state
         let inputFieldSize = self.inputField.update(
@@ -175,7 +176,7 @@ private final class SearchContextItemNode: ASDisplayNode, ContextMenuCustomNode,
             environment: {},
             containerSize: CGSize(width: 30.0, height: 30.0)
         )
-        let inputClearFrame = CGRect(origin: CGPoint(x: size.width - inputClearSize.width - 16.0, y: floorToScreenPixels(inputFieldFrame.midY - inputClearSize.height / 2.0)), size: inputClearSize)
+        let inputClearFrame = CGRect(origin: CGPoint(x: size.width - inputClearSize.width - 17.0, y: floorToScreenPixels(inputFieldFrame.midY - inputClearSize.height / 2.0)), size: inputClearSize)
         if let inputClearView = self.inputClear.view {
             if inputClearView.superview == nil {
                 self.view.addSubview(inputClearView)
@@ -187,7 +188,7 @@ private final class SearchContextItemNode: ASDisplayNode, ContextMenuCustomNode,
     
     func updateLayout(constrainedWidth: CGFloat, constrainedHeight: CGFloat) -> (CGSize, (CGSize, ContainedViewLayoutTransition) -> Void) {
         let maxWidth: CGFloat = 220.0
-        let height: CGFloat = 42.0
+        let height: CGFloat = 44.0
         
         return (CGSize(width: maxWidth, height: height), { size, transition in
             self.validLayout = size

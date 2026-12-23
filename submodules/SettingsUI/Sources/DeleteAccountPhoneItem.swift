@@ -224,10 +224,17 @@ final class DeleteAccountPhoneItemNode: ListViewItemNode, ItemListItemNode {
                 
                 if processNumberChange(strongSelf.phoneInputNode.number) {
                 } else if let code = Int(code), let name = name, let countryName = countryCodeAndIdToName[CountryCodeAndId(code: code, id: name)] {
-                    let localizedName: String = AuthorizationSequenceCountrySelectionController.lookupCountryNameById(name, strings: item.strings) ?? countryName
-                    strongSelf.countryButton.setTitle(localizedName, with: Font.regular(17.0), with: item.theme.list.itemPrimaryTextColor, for: [])
-                } else if let code = Int(code), let (_, countryName) = countryCodeToIdAndName[code] {
-                    strongSelf.countryButton.setTitle(countryName, with: Font.regular(17.0), with: item.theme.list.itemPrimaryTextColor, for: [])
+                    var localizedName: String = AuthorizationSequenceCountrySelectionController.lookupCountryNameById(name, strings: item.strings) ?? countryName
+                    if name == "FT" {
+                        localizedName = item.strings.Login_AnonymousNumbers
+                    }
+                    strongSelf.countryButton.setCountryTitle(countryId: name, name: localizedName, font: Font.regular(17.0), color: item.theme.list.itemPrimaryTextColor)
+                } else if let code = Int(code), let (countryId, countryName) = countryCodeToIdAndName[code] {
+                    var localizedName: String = AuthorizationSequenceCountrySelectionController.lookupCountryNameById(countryId, strings: item.strings) ?? countryName
+                    if countryId == "FT" {
+                        localizedName = item.strings.Login_AnonymousNumbers
+                    }
+                    strongSelf.countryButton.setCountryTitle(countryId: countryId, name: localizedName, font: Font.regular(17.0), color: item.theme.list.itemPrimaryTextColor)
                 } else {
                     strongSelf.countryButton.setTitle(item.strings.Login_CountryCode, with: Font.regular(17.0), with: item.theme.list.itemPrimaryTextColor, for: [])
                 }

@@ -164,6 +164,20 @@ final class CameraCaptureModeTests: XCTestCase {
         XCTAssertEqual(cameraRecordedDimensions(captureMode: nil, videoSettings: wide, isLandscape: true), CGSize(width: 1920, height: 1080))
     }
 
+    func testPhotoPaddingRows() {
+        // 17 Pro Max, zoomed photo mode capture: two green rows above the 4:3 image.
+        XCTAssertEqual(cameraPhotoPaddingRows(width: 3664, height: 2750), 2)
+        XCTAssertEqual(cameraPhotoPaddingRows(width: 4032, height: 3024), 0)
+        XCTAssertEqual(cameraPhotoPaddingRows(width: 1920, height: 1440), 0)
+        // Not this artifact: other aspects are left alone.
+        XCTAssertEqual(cameraPhotoPaddingRows(width: 4224, height: 2376), 0)
+        XCTAssertEqual(cameraPhotoPaddingRows(width: 3696, height: 3024), 0)
+        XCTAssertEqual(cameraPhotoPaddingRows(width: 4032, height: 3034), 0)
+        // Portrait buffers are never sensor-oriented here.
+        XCTAssertEqual(cameraPhotoPaddingRows(width: 2750, height: 3664), 0)
+        XCTAssertEqual(cameraPhotoPaddingRows(width: 0, height: 0), 0)
+    }
+
     func testRecordedDimsFromSettings() {
         let wide: [String: Any] = [AVVideoWidthKey: 1920, AVVideoHeightKey: 1440]
         XCTAssertEqual(cameraRecordedDimensions(captureMode: .video, videoSettings: wide, isLandscape: false), CGSize(width: 1440, height: 1920))

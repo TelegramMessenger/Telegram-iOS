@@ -220,6 +220,17 @@ public func sideColumnBandInsets(layout: ContainerViewLayout, bandMinY: CGFloat,
     return insets
 }
 
+/// The side insets of a keyboard-like panel at the bottom (the chat's emoji / stickers / GIFs keyboard) `height` tall,
+/// which can expand to `expandedHeight`: `sideColumnBandInsets` for its rows, as the input panel above it takes for
+/// its own. Beside iPhone Duo's strip it spans the strip where neither a corner block nor the side column reaches
+/// them (#175). While it expands (`isExpanding`, any expansion short of collapsed) it keeps the insets of its expanded
+/// height, so its content never passes under the status corner; its content re-flows once as a drag begins and once
+/// after it collapses, accepted for a gesture this rare. Without corner blocks or a column, the safe insets.
+public func expandableBottomPanelSideInsets(layout: ContainerViewLayout, height: CGFloat, expandedHeight: CGFloat, isExpanding: Bool, column: (edge: ContainerViewLayoutSideEdge, maxY: CGFloat)?) -> (left: CGFloat, right: CGFloat) {
+    let bandHeight = isExpanding ? max(height, expandedHeight) : height
+    return sideColumnBandInsets(layout: layout, bandMinY: layout.size.height - bandHeight, bandMaxY: layout.size.height, column: column)
+}
+
 /// The region for a pushed screen that hosts its own chat-list-style header (`ChatListNavigationBar`): the strip
 /// below the status corner, with no tab bar below it. Nil without a layout, in a form sheet, or without a strip, so
 /// the header keeps its buttons in the row.

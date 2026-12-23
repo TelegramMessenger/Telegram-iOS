@@ -17,6 +17,7 @@ import AccountContext
 import PremiumUI
 import LegacyChatHeaderPanelComponent
 import AppBundle
+import AvatarNode
 
 private enum ChatReportPeerTitleButton: Equatable {
     case block
@@ -24,7 +25,11 @@ private enum ChatReportPeerTitleButton: Equatable {
     case shareMyPhoneNumber
     case reportSpam
     case reportUserSpam
+    /// A bot the account was invited to (`peerSettings.bot_inviter_id`): reports the inviter, blocks the bot.
+    case reportBotInviteSpam
     case unarchive
+    /// The spam bar (`PeerStatusSettings.Flags.spam`): clears the server's mark and moves the chat to the main list.
+    case notSpam
     case addMembers
     case restartTopic
     case setPhoto
@@ -49,8 +54,12 @@ private enum ChatReportPeerTitleButton: Equatable {
             return strings.Conversation_ReportSpamAndLeave
         case .reportUserSpam:
             return strings.Conversation_ReportSpam
+        case .reportBotInviteSpam:
+            return strings.Conversation_BotInvite_ReportSpamAndBlock
         case .unarchive:
             return strings.Conversation_Unarchive
+        case .notSpam:
+            return strings.Conversation_NotSpam
         case .addMembers:
             return strings.Conversation_AddMembers
         case .restartTopic:
@@ -66,7 +75,19 @@ private func peerButtons(_ state: ChatPresentationInterfaceState) -> [ChatReport
     if let _ = state.renderedPeer?.chatMainPeer as? TelegramUser, state.isManagedBot {
         buttons.append(.setPhoto)
     } else if let peer = state.renderedPeer?.chatMainPeer as? TelegramUser, let contactStatus = state.contactStatus, let peerStatusSettings = contactStatus.peerStatusSettings {
-        if peerStatusSettings.contains(.autoArchived) {
+        if peer.botInfo != nil, peerStatusSettings.botInviterId != nil, peerStatusSettings.contains(.canBlock) || peerStatusSettings.contains(.canReport) {
+            if !state.peerIsBlocked {
+                buttons.append(.reportBotInviteSpam)
+            }
+        } else if peerStatusSettings.contains(.spam) {
+            // The server marked the chat as spam: Block User / Not Spam under the info line.
+            if peer.isDeleted {
+                buttons.append(.reportUserSpam)
+            } else if !state.peerIsBlocked {
+                buttons.append(.block)
+            }
+            buttons.append(.notSpam)
+        } else if peerStatusSettings.contains(.autoArchived) {
             if peerStatusSettings.contains(.canBlock) || peerStatusSettings.contains(.canReport) {
                 if peer.isDeleted {
                     buttons.append(.reportUserSpam)
@@ -266,6 +287,16 @@ final class ChatReportPeerTitlePanelNode: ChatTitleAccessoryPanelNode {
     
     private var inviteInfoNode: ChatInfoTitlePanelInviteInfoNode?
     
+    /// A bot the account was invited to: who invited, above the button (`Conversation_BotInvite_InvitedBy`).
+    private var botInviteTextNode: ImmediateTextNode?
+    private var botInviteAvatarNode: AvatarNode?
+    private var botInviteSeparatorNode: ASDisplayNode?
+    /// The spam bar's info line above the buttons (`Conversation_AutoSpamInfo`).
+    private var spamInfoTextNode: ImmediateTextNode?
+    private var spamInfoSeparatorNode: ASDisplayNode?
+    /// The bottom of the panel's own rows, below which taps pass through.
+    private var contentHeight: CGFloat = 40.0
+    
     private var cachedChevronImage: (UIImage, PresentationTheme)?
     
     private var emojiStatusPackDisposable = MetaDisposable()
@@ -383,7 +414,8 @@ final class ChatReportPeerTitlePanelNode: ChatTitleAccessoryPanelNode {
             }
         }
         
-        if buttonsUpdated {
+        // The buttons are coloured when they are made: a theme change remakes them.
+        if buttonsUpdated || themeUpdated {
             for (_, view) in self.buttons {
                 view.removeFromSuperview()
             }
@@ -411,7 +443,7 @@ final class ChatReportPeerTitlePanelNode: ChatTitleAccessoryPanelNode {
                 view.setTitle(button.title(strings: interfaceState.strings), for: [])
                 view.titleLabel?.font = Font.regular(17.0)
                 switch button {
-                case .block, .reportSpam, .reportUserSpam:
+                case .block, .reportSpam, .reportUserSpam, .reportBotInviteSpam:
                     view.setTitleColor(interfaceState.theme.chat.inputPanel.panelControlDestructiveColor, for: [])
                     view.setTitleColor(interfaceState.theme.chat.inputPanel.panelControlDestructiveColor.withAlphaComponent(0.7), for: [.highlighted])
                 default:
@@ -424,6 +456,127 @@ final class ChatReportPeerTitlePanelNode: ChatTitleAccessoryPanelNode {
             }
         }
         
+        var buttonsTopOffset: CGFloat = 0.0
+        if updatedButtons.contains(.reportBotInviteSpam), let invitedByPeer = interfaceState.contactStatus?.invitedBy {
+            let invitedBy = EnginePeer(invitedByPeer)
+            let headerHeight: CGFloat = 40.0
+            
+            let textNode: ImmediateTextNode
+            let avatarNode: AvatarNode
+            let separatorNode: ASDisplayNode
+            if let currentTextNode = self.botInviteTextNode, let currentAvatarNode = self.botInviteAvatarNode, let currentSeparatorNode = self.botInviteSeparatorNode {
+                textNode = currentTextNode
+                avatarNode = currentAvatarNode
+                separatorNode = currentSeparatorNode
+            } else {
+                textNode = ImmediateTextNode()
+                textNode.maximumNumberOfLines = 1
+                textNode.truncationType = .end
+                textNode.highlightAttributeAction = { attributes in
+                    for (key, _) in attributes {
+                        if key.rawValue == "_Link" {
+                            return key
+                        }
+                    }
+                    return nil
+                }
+                textNode.tapAttributeAction = { [weak self] attributes, _ in
+                    guard let self, attributes.keys.contains(where: { $0.rawValue == "_Link" }) else {
+                        return
+                    }
+                    if let inviterId = self.presentationInterfaceState?.contactStatus?.invitedBy?.id {
+                        self.interfaceInteraction?.navigateToProfile(inviterId)
+                    }
+                }
+                self.addSubnode(textNode)
+                self.botInviteTextNode = textNode
+                
+                avatarNode = AvatarNode(font: avatarPlaceholderFont(size: 8.0))
+                avatarNode.isUserInteractionEnabled = false
+                self.addSubnode(avatarNode)
+                self.botInviteAvatarNode = avatarNode
+                
+                separatorNode = ASDisplayNode()
+                separatorNode.isLayerBacked = true
+                self.addSubnode(separatorNode)
+                self.botInviteSeparatorNode = separatorNode
+            }
+            separatorNode.backgroundColor = interfaceState.theme.rootController.navigationBar.separatorColor
+            
+            let stringAndRanges = interfaceState.strings.Conversation_BotInvite_InvitedBy(invitedBy.compactDisplayTitle)
+            let attributedString = NSMutableAttributedString(string: stringAndRanges.string, font: Font.regular(13.0), textColor: interfaceState.theme.rootController.navigationBar.secondaryTextColor)
+            for range in stringAndRanges.ranges {
+                attributedString.addAttributes([
+                    .font: Font.medium(13.0),
+                    .foregroundColor: interfaceState.theme.rootController.navigationBar.accentTextColor,
+                    NSAttributedString.Key(rawValue: "_Link"): true as NSNumber
+                ], range: range.range)
+            }
+            textNode.attributedText = attributedString
+            textNode.linkHighlightColor = interfaceState.theme.rootController.navigationBar.accentTextColor.withAlphaComponent(0.1)
+            
+            let avatarSize = CGSize(width: 18.0, height: 18.0)
+            let avatarSpacing: CGFloat = 5.0
+            let sideInset: CGFloat = max(leftInset, rightInset) + 16.0
+            let textSize = textNode.updateLayout(CGSize(width: width - sideInset * 2.0 - avatarSize.width - avatarSpacing, height: headerHeight))
+            let contentWidth = avatarSize.width + avatarSpacing + textSize.width
+            let contentOriginX = floorToScreenPixels((width - contentWidth) / 2.0)
+            
+            avatarNode.frame = CGRect(origin: CGPoint(x: contentOriginX, y: floorToScreenPixels((headerHeight - avatarSize.height) / 2.0)), size: avatarSize)
+            avatarNode.updateSize(size: avatarSize)
+            avatarNode.setPeer(context: self.context, theme: interfaceState.theme, peer: invitedBy)
+            textNode.frame = CGRect(origin: CGPoint(x: contentOriginX + avatarSize.width + avatarSpacing, y: floorToScreenPixels((headerHeight - textSize.height) / 2.0)), size: textSize)
+            separatorNode.frame = CGRect(origin: CGPoint(x: leftInset + 16.0, y: headerHeight - UIScreenPixel), size: CGSize(width: width - leftInset - rightInset - 32.0, height: UIScreenPixel))
+            
+            buttonsTopOffset = headerHeight
+            panelHeight += headerHeight
+        } else if let textNode = self.botInviteTextNode {
+            self.botInviteTextNode = nil
+            textNode.removeFromSupernode()
+            self.botInviteAvatarNode?.removeFromSupernode()
+            self.botInviteAvatarNode = nil
+            self.botInviteSeparatorNode?.removeFromSupernode()
+            self.botInviteSeparatorNode = nil
+        }
+        if updatedButtons.contains(.notSpam) {
+            let headerHeight: CGFloat = 40.0
+            
+            let textNode: ImmediateTextNode
+            let separatorNode: ASDisplayNode
+            if let currentTextNode = self.spamInfoTextNode, let currentSeparatorNode = self.spamInfoSeparatorNode {
+                textNode = currentTextNode
+                separatorNode = currentSeparatorNode
+            } else {
+                textNode = ImmediateTextNode()
+                textNode.maximumNumberOfLines = 1
+                textNode.truncationType = .end
+                textNode.isUserInteractionEnabled = false
+                self.addSubnode(textNode)
+                self.spamInfoTextNode = textNode
+                
+                separatorNode = ASDisplayNode()
+                separatorNode.isLayerBacked = true
+                self.addSubnode(separatorNode)
+                self.spamInfoSeparatorNode = separatorNode
+            }
+            separatorNode.backgroundColor = interfaceState.theme.rootController.navigationBar.separatorColor
+            textNode.attributedText = NSAttributedString(string: interfaceState.strings.Conversation_AutoSpamInfo, font: Font.regular(13.0), textColor: interfaceState.theme.rootController.navigationBar.secondaryTextColor)
+            
+            let sideInset: CGFloat = max(leftInset, rightInset) + 16.0
+            let textSize = textNode.updateLayout(CGSize(width: width - sideInset * 2.0, height: headerHeight))
+            textNode.frame = CGRect(origin: CGPoint(x: floorToScreenPixels((width - textSize.width) / 2.0), y: floorToScreenPixels((headerHeight - textSize.height) / 2.0)), size: textSize)
+            separatorNode.frame = CGRect(origin: CGPoint(x: leftInset + 16.0, y: headerHeight - UIScreenPixel), size: CGSize(width: width - leftInset - rightInset - 32.0, height: UIScreenPixel))
+            
+            buttonsTopOffset = headerHeight
+            panelHeight += headerHeight
+        } else if let textNode = self.spamInfoTextNode {
+            self.spamInfoTextNode = nil
+            textNode.removeFromSupernode()
+            self.spamInfoSeparatorNode?.removeFromSupernode()
+            self.spamInfoSeparatorNode = nil
+        }
+        let buttonRowHeight: CGFloat = 40.0
+        
         let additionalRightInset: CGFloat = 36.0
         if !self.buttons.isEmpty {
             let maxInset = max(contentRightInset, leftInset)
@@ -431,7 +584,7 @@ final class ChatReportPeerTitlePanelNode: ChatTitleAccessoryPanelNode {
                 let buttonWidth = floor((width - maxInset * 2.0 - additionalRightInset) / CGFloat(self.buttons.count))
                 var nextButtonOrigin: CGFloat = maxInset
                 for (_, view) in self.buttons {
-                    view.frame = CGRect(origin: CGPoint(x: floorToScreenPixels((width - buttonWidth) / 2.0), y: 0.0), size: CGSize(width: buttonWidth, height: panelHeight))
+                    view.frame = CGRect(origin: CGPoint(x: floorToScreenPixels((width - buttonWidth) / 2.0), y: buttonsTopOffset), size: CGSize(width: buttonWidth, height: buttonRowHeight))
                     nextButtonOrigin += buttonWidth
                 }
             } else {
@@ -453,7 +606,7 @@ final class ChatReportPeerTitlePanelNode: ChatTitleAccessoryPanelNode {
                 
                 var buttonFrames: [CGRect] = []
                 for _ in 0 ..< self.buttons.count {
-                    buttonFrames.append(CGRect(origin: CGPoint(x: nextButtonOrigin, y: 0.0), size: CGSize(width: buttonWidth, height: panelHeight)))
+                    buttonFrames.append(CGRect(origin: CGPoint(x: nextButtonOrigin, y: buttonsTopOffset), size: CGSize(width: buttonWidth, height: buttonRowHeight)))
                     nextButtonOrigin += buttonWidth
                 }
                 
@@ -504,7 +657,7 @@ final class ChatReportPeerTitlePanelNode: ChatTitleAccessoryPanelNode {
         }
         
         let closeButtonSize = self.closeButton.measure(CGSize(width: 100.0, height: 100.0))
-        transition.updateFrame(node: self.closeButton, frame: CGRect(origin: CGPoint(x: width - contentRightInset - closeButtonSize.width, y: floorToScreenPixels((panelHeight - closeButtonSize.height) / 2.0)), size: closeButtonSize))
+        transition.updateFrame(node: self.closeButton, frame: CGRect(origin: CGPoint(x: width - contentRightInset - closeButtonSize.width, y: buttonsTopOffset + floorToScreenPixels((panelHeight - buttonsTopOffset - closeButtonSize.height) / 2.0)), size: closeButtonSize))
         if updatedButtons.contains(.restartTopic) {
             self.closeButton.isHidden = true
         } else {
@@ -559,7 +712,7 @@ final class ChatReportPeerTitlePanelNode: ChatTitleAccessoryPanelNode {
 
             self.emojiSeparatorNode.isHidden = false
             
-            transition.updateFrame(node: self.emojiSeparatorNode, frame: CGRect(origin: CGPoint(x: leftInset + 12.0, y: 40.0), size: CGSize(width: width - leftInset - rightInset - 24.0, height: UIScreenPixel)))
+            transition.updateFrame(node: self.emojiSeparatorNode, frame: CGRect(origin: CGPoint(x: leftInset + 12.0, y: buttonsTopOffset + 40.0), size: CGSize(width: width - leftInset - rightInset - 24.0, height: UIScreenPixel)))
             
             let emojiStatusTextNode: ImmediateTextNodeWithEntities
             if let current = self.emojiStatusTextNode {
@@ -625,6 +778,7 @@ final class ChatReportPeerTitlePanelNode: ChatTitleAccessoryPanelNode {
         }
 
         let initialPanelHeight = panelHeight
+        self.contentHeight = panelHeight
         transition.updateFrame(node: self.separatorNode, frame: CGRect(origin: CGPoint(x: 0.0, y: 0.0), size: CGSize(width: width, height: UIScreenPixel)))
         
         var panelInset: CGFloat = 0.0
@@ -675,10 +829,12 @@ final class ChatReportPeerTitlePanelNode: ChatTitleAccessoryPanelNode {
                 switch button {
                 case .shareMyPhoneNumber:
                     self.interfaceInteraction?.shareAccountContact()
-                case .block, .reportSpam, .reportUserSpam:
+                case .block, .reportSpam, .reportUserSpam, .reportBotInviteSpam:
                     self.interfaceInteraction?.reportPeer()
                 case .unarchive:
                     self.interfaceInteraction?.unarchivePeer()
+                case .notSpam:
+                    self.interfaceInteraction?.reportPeerNotSpam()
                 case .addMembers:
                     self.interfaceInteraction?.presentInviteMembers()
                 case .addContact:
@@ -708,7 +864,7 @@ final class ChatReportPeerTitlePanelNode: ChatTitleAccessoryPanelNode {
         }
         if let _ = self.emojiStatusTextNode {
             
-        } else if point.y > 40.0 {
+        } else if point.y > self.contentHeight {
             return nil
         }
         return super.hitTest(point, with: event)

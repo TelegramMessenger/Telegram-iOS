@@ -7,6 +7,8 @@ quickjs_copts = [
     "-w",
     "-D_GNU_SOURCE",
     "-DQUICKJS_NG_BUILD",
+    # Fork change 12 (VENDOR.md): no dumps, in every configuration.
+    "-DQJS_DISABLE_DUMPS",
     "-Ithird-party/quickjs-ng/include",
     "-Ithird-party/quickjs-ng/quickjs",
 ]
@@ -49,13 +51,15 @@ cc_test(
     deps = [":quickjs"],
 )
 
-# Fork changes 3-10 and 12 (VENDOR.md): host auto-init properties, class prototypes on first use, string access, a
+# Fork changes 3-10, 12 and 13 (VENDOR.md): host auto-init properties, class prototypes on first use, string access, a
 # host-class global object, host time and randomness, an uncatchable error through a Promise executor, a host hook at the
-# memory limit, the host's stop, no dumps without an explicit opt-in.
+# memory limit, the host's stop, no dumps without an explicit opt-in, a class constructor patched only into reserved
+# bytecode; and upstream's regression programs (tests/upstream/, run as modules from the runfiles).
 cc_test(
     name = "QuickJSHostTests",
     srcs = ["tests/quickjs_host_test.c"],
     copts = quickjs_copts,
+    data = glob(["tests/upstream/*.js"]),
     deps = [":quickjs"],
 )
 

@@ -82,6 +82,7 @@ configurations). v2 mirrors legacy's code shape, so `ReleaseOrderTests` and the 
 | `Multicast.get` | never disposes the upstream subscription | disposes it when its last subscriber leaves |
 | `feedbackLoop` | retain cycle: every subscription leaks its subscriber and loop state | cycle broken on dispose and termination |
 | `runOn(Queue)` cancellation flag | unsynchronized `var` shared across threads (TSan race) | lock-protected flag |
+| `ThreadPool` threads | all `threadCount` threads start in `init` and never exit; every task broadcasts to all of them | threads start on demand up to `threadCount` and exit after 10 s without work; a task wakes one idle thread. `isCurrentThreadInPool()` reads a per-thread marker. `V2Tests/ThreadPoolLifecycleTests` covers it: the app's six pools kept 19 idle threads, now none once idle; a serial `ThreadPoolQueue` on a 5-thread pool takes 5x less CPU |
 
 `Timer.start()` called twice cancels the previous dispatch source explicitly; legacy relies on the source being
 deallocated when it is replaced. No observable difference.

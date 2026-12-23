@@ -1,7 +1,11 @@
 #import <LegacyComponents/TGVideoCameraGLView.h>
+#if !TARGET_OS_MACCATALYST // Catalyst: no OpenGL ES headers on Mac Catalyst
 #import <OpenGLES/EAGL.h>
 #import <OpenGLES/ES2/glext.h>
+#endif
+#if !TARGET_OS_MACCATALYST // Catalyst: CAEAGLLayer is not available on Mac Catalyst
 #import <QuartzCore/CAEAGLLayer.h>
+#endif
 
 #import <LegacyComponents/TGPaintShader.h>
 
@@ -29,7 +33,12 @@
 
 + (Class)layerClass
 {
+#if TARGET_OS_MACCATALYST
+    // Catalyst: CAEAGLLayer does not exist on Mac Catalyst; use a plain CALayer (nothing is rendered into it).
+    return [CALayer class];
+#else
 	return [CAEAGLLayer class];
+#endif
 }
 
 - (instancetype)initWithFrame:(CGRect)frame
@@ -42,6 +51,9 @@
 		else
 			self.contentScaleFactor = [UIScreen mainScreen].scale;
 		
+#if TARGET_OS_MACCATALYST
+		// Catalyst: OpenGL ES is unavailable on Mac Catalyst; this GL code path is compiled out.
+#else
 		CAEAGLLayer *eaglLayer = (CAEAGLLayer *)self.layer;
 		eaglLayer.opaque = true;
 		eaglLayer.drawableProperties = @{ kEAGLDrawablePropertyRetainedBacking : @false, kEAGLDrawablePropertyColorFormat : kEAGLColorFormatRGBA8 };
@@ -49,12 +61,17 @@
 		_context = [[EAGLContext alloc] initWithAPI:kEAGLRenderingAPIOpenGLES2];
 		if (!_context)
 			return nil;
+#endif
 	}
 	return self;
 }
 
 - (bool)initializeBuffers
 {
+#if TARGET_OS_MACCATALYST
+    // Catalyst: OpenGL ES is unavailable on Mac Catalyst; this GL code path is compiled out.
+    return false;
+#else
 	bool success = YES;
 	
 	glDisable(GL_DEPTH_TEST);
@@ -94,10 +111,14 @@ bail:
 		[self reset];
 	}
 	return success;
+#endif
 }
 
 - (void)reset
 {
+#if TARGET_OS_MACCATALYST
+    // Catalyst: OpenGL ES is unavailable on Mac Catalyst; this GL code path is compiled out.
+#else
 	EAGLContext *oldContext = [EAGLContext currentContext];
 	if (oldContext != _context)
     {
@@ -131,6 +152,7 @@ bail:
     
 	if (oldContext != _context)
 		[EAGLContext setCurrentContext:oldContext];
+#endif
 }
 
 - (void)dealloc
@@ -140,6 +162,9 @@ bail:
 
 - (void)displayPixelBuffer:(TGVideoCameraRendererBuffer *)pixelBuffer
 {
+#if TARGET_OS_MACCATALYST
+    // Catalyst: OpenGL ES is unavailable on Mac Catalyst; this GL code path is compiled out.
+#else
 	static const GLfloat squareVertices[] =
     {
 		-1.0f, -1.0f, // bottom left
@@ -224,12 +249,17 @@ bail:
 	
 	if (oldContext != _context)
 		[EAGLContext setCurrentContext:oldContext];
+#endif
 }
 
 - (void)flushPixelBufferCache
 {
+#if TARGET_OS_MACCATALYST
+    // Catalyst: OpenGL ES is unavailable on Mac Catalyst; this GL code path is compiled out.
+#else
 	if (_textureCache)
 		CVOpenGLESTextureCacheFlush(_textureCache, 0);
+#endif
 }
 
 @end

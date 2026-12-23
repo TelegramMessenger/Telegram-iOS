@@ -8,6 +8,7 @@ import TelegramPresentationData
 import TelegramStringFormatting
 import TextFormat
 import ChatMessagePaymentAlertController
+import AlertComponent
 
 final class ShareScreenSendCoordinator {
     private enum SendError { case unavailable }
@@ -17,6 +18,7 @@ final class ShareScreenSendCoordinator {
     private let disposable = MetaDisposable()
     private(set) var isSending = false
     private var silently = false
+    private var hidesSenderNames = false
     var updated: (() -> Void)?
     var externalStatusUpdated: ((ShareControllerExternalStatus) -> Void)?
     var present: ((ViewController) -> Void)?
@@ -26,7 +28,6 @@ final class ShareScreenSendCoordinator {
     var enqueued: (([EnginePeer.Id], [Int64]) -> Void)?
     var mediaStartTimestamp: Int32?
     var willEnqueue: (([EnginePeer.Id]) -> Void)?
-    var hidesSenderNames = false
 
     init(context: AccountContext, subject: ShareScreen.Subject) {
         self.context = context
@@ -80,6 +81,77 @@ final class ShareScreenSendCoordinator {
         return nil
     }
 
+    /// The messages one recipient gets. The share sheet's send options travel as attributes: "Hide Sender's Name"
+    /// as `ForwardOptionsMessageAttribute`, which TelegramCore sends as `drop_author` on the forward.
+    static func outgoingMessages(subject: ShareScreen.Subject, peerId: EnginePeer.Id, threadId: Int64?, caption: NSAttributedString, stars: StarsAmount?, silently: Bool, hidesSenderNames: Bool, mediaStartTimestamp: Int32?, correlationIds: inout [Int64]) -> [EnqueueMessage] {
+        var attributes: [EngineMessage.Attribute] = []
+        if let amount = stars {
+            attributes.append(PaidStarsMessageAttribute(stars: amount, postponeSending: false))
+        }
+        if silently {
+            attributes.append(NotificationInfoMessageAttribute(flags: .muted))
+        }
+        if hidesSenderNames {
+            attributes.append(ForwardOptionsMessageAttribute(hideNames: true, hideCaptions: false))
+        }
+        func textMessage(_ text: NSAttributedString, mediaReference: AnyMediaReference? = nil) -> EnqueueMessage {
+            let correlationId = Int64.random(in: Int64.min ... Int64.max)
+            correlationIds.append(correlationId)
+            var inlineStickers: [EngineMedia.Id: EngineRawMedia] = [:]
+            text.enumerateAttribute(ChatTextInputAttributes.customEmoji, in: NSRange(location: 0, length: text.length), options: []) { value, _, _ in
+                if let emoji = value as? ChatTextInputTextCustomEmojiAttribute, let file = emoji.file { inlineStickers[file.fileId] = file }
+            }
+            return .message(text: text.string, attributes: attributes + [TextEntitiesMessageAttribute(entities: generateChatInputTextEntities(text))], inlineStickers: inlineStickers, mediaReference: mediaReference, threadId: threadId, replyToMessageId: threadId.map { EngineMessageReplySubject(messageId: EngineMessage.Id(peerId: peerId, namespace: Namespaces.Message.Cloud, id: Int32(clamping: $0)), quote: nil, innerSubject: nil) }, replyToStoryId: nil, localGroupingKey: nil, correlationId: correlationId, bubbleUpEmojiOrStickersets: [])
+        }
+        var messages: [EnqueueMessage] = []
+        switch subject {
+        case .fromExternal:
+            break
+        case let .image(representations):
+            let image = TelegramMediaImage(imageId: EngineMedia.Id(namespace: Namespaces.Media.LocalImage, id: Int64.random(in: Int64.min ... Int64.max)), representations: representations.map { $0.representation }, immediateThumbnailData: nil, reference: nil, partialReference: nil, flags: [])
+            messages.append(textMessage(caption, mediaReference: .standalone(media: image)))
+        case let .media(reference):
+            if let source = Self.forwardSource(reference) {
+                if caption.length > 0 { messages.append(textMessage(caption)) }
+                let correlationId = Int64.random(in: Int64.min ... Int64.max)
+                correlationIds.append(correlationId)
+                var forwardAttributes = attributes
+                if let timestamp = mediaStartTimestamp {
+                    forwardAttributes.append(ForwardVideoTimestampAttribute(timestamp: timestamp))
+                }
+                messages.append(.forward(source: source, threadId: threadId, grouping: .auto, attributes: forwardAttributes, correlationId: correlationId))
+            } else {
+                messages.append(textMessage(caption, mediaReference: reference))
+            }
+        case let .url(url):
+            let text = NSMutableAttributedString(string: url)
+            if caption.length > 0 {
+                text.append(NSAttributedString(string: "\n\n"))
+                text.append(caption)
+            }
+            messages.append(textMessage(text))
+        case let .text(text):
+            if caption.length > 0 { messages.append(textMessage(caption)) }
+            messages.append(textMessage(NSAttributedString(string: text)))
+        case let .quote(text, url):
+            if caption.length > 0 { messages.append(textMessage(caption)) }
+            let quote = NSMutableAttributedString(string: text, attributes: [ChatTextInputAttributes.italic: true as NSNumber])
+            quote.append(NSAttributedString(string: "\n\n\(url)"))
+            messages.append(textMessage(quote))
+        case let .mapMedia(media):
+            if caption.length > 0 { messages.append(textMessage(caption)) }
+            messages.append(textMessage(NSAttributedString(string: ""), mediaReference: .standalone(media: media)))
+        case let .messages(source):
+            if caption.length > 0 { messages.append(textMessage(caption)) }
+            for message in source {
+                let correlationId = Int64.random(in: Int64.min ... Int64.max)
+                correlationIds.append(correlationId)
+                messages.append(.forward(source: message.id, threadId: threadId, grouping: .auto, attributes: attributes, correlationId: correlationId))
+            }
+        }
+        return messages
+    }
+
     private func isMultipleSlowmodeMessages(caption: NSAttributedString) -> Bool {
         if case let .messages(messages) = self.subject,
            let groupingKey = messages.first?.groupingKey,
@@ -89,9 +161,12 @@ final class ShareScreenSendCoordinator {
         return Self.messageCount(subject: self.subject, caption: caption) > 1
     }
 
-    func send(peers: [EnginePeer], topics: [EnginePeer.Id: Int64], caption: NSAttributedString, silently: Bool = false) {
+    func send(peers: [EnginePeer], topics: [EnginePeer.Id: Int64], caption: NSAttributedString, silently: Bool = false, hidesSenderNames: Bool) {
+        // Return types new lines in the caption, so leading and trailing ones are trimmed as the chat composer does.
+        let caption = trimChatInputText(caption)
         guard !self.isSending, !peers.isEmpty, Self.messageCount(subject: self.subject, caption: caption) > 0 else { return }
         self.silently = silently
+        self.hidesSenderNames = hidesSenderNames
         self.isSending = true
         self.updated?()
         let context = self.context
@@ -168,7 +243,7 @@ final class ShareScreenSendCoordinator {
         self.isSending = false
         self.updated?()
         let data = self.context.sharedContext.currentPresentationData.with { $0 }
-        self.present?(standardTextAlertController(theme: AlertControllerTheme(presentationData: data), title: peer.compactDisplayTitle, text: text, actions: [TextAlertAction(type: .defaultAction, title: data.strings.Common_OK, action: {})]))
+        self.present?(AlertScreen(context: self.context, title: peer.compactDisplayTitle, text: text, actions: [.init(title: data.strings.Common_OK, type: .default)]))
     }
 
     private func isRestricted(peer: EnginePeer, caption: NSAttributedString) -> Bool {
@@ -250,72 +325,7 @@ final class ShareScreenSendCoordinator {
         var correlationIds: [Int64] = []
         var signals: [Signal<[EngineMessage.Id?], NoError>] = []
         for peer in peers {
-            let threadId = topics[peer.id]
-            var attributes: [EngineMessage.Attribute] = []
-            if let amount = stars[peer.id] {
-                attributes.append(PaidStarsMessageAttribute(stars: amount, postponeSending: false))
-            }
-            if self.silently {
-                attributes.append(NotificationInfoMessageAttribute(flags: .muted))
-            }
-            if self.hidesSenderNames {
-                attributes.append(ForwardOptionsMessageAttribute(hideNames: true, hideCaptions: false))
-            }
-            func textMessage(_ text: NSAttributedString, mediaReference: AnyMediaReference? = nil) -> EnqueueMessage {
-                let correlationId = Int64.random(in: Int64.min ... Int64.max)
-                correlationIds.append(correlationId)
-                var inlineStickers: [EngineMedia.Id: EngineRawMedia] = [:]
-                text.enumerateAttribute(ChatTextInputAttributes.customEmoji, in: NSRange(location: 0, length: text.length), options: []) { value, _, _ in
-                    if let emoji = value as? ChatTextInputTextCustomEmojiAttribute, let file = emoji.file { inlineStickers[file.fileId] = file }
-                }
-                return .message(text: text.string, attributes: attributes + [TextEntitiesMessageAttribute(entities: generateChatInputTextEntities(text))], inlineStickers: inlineStickers, mediaReference: mediaReference, threadId: threadId, replyToMessageId: threadId.map { EngineMessageReplySubject(messageId: EngineMessage.Id(peerId: peer.id, namespace: Namespaces.Message.Cloud, id: Int32(clamping: $0)), quote: nil, innerSubject: nil) }, replyToStoryId: nil, localGroupingKey: nil, correlationId: correlationId, bubbleUpEmojiOrStickersets: [])
-            }
-            var messages: [EnqueueMessage] = []
-            switch self.subject {
-            case .fromExternal:
-                return
-            case let .image(representations):
-                let image = TelegramMediaImage(imageId: EngineMedia.Id(namespace: Namespaces.Media.LocalImage, id: Int64.random(in: Int64.min ... Int64.max)), representations: representations.map { $0.representation }, immediateThumbnailData: nil, reference: nil, partialReference: nil, flags: [])
-                messages.append(textMessage(caption, mediaReference: .standalone(media: image)))
-            case let .media(reference):
-                if let source = Self.forwardSource(reference) {
-                    if caption.length > 0 { messages.append(textMessage(caption)) }
-                    let correlationId = Int64.random(in: Int64.min ... Int64.max)
-                    correlationIds.append(correlationId)
-                    var forwardAttributes = attributes
-                    if let timestamp = self.mediaStartTimestamp {
-                        forwardAttributes.append(ForwardVideoTimestampAttribute(timestamp: timestamp))
-                    }
-                    messages.append(.forward(source: source, threadId: threadId, grouping: .auto, attributes: forwardAttributes, correlationId: correlationId))
-                } else {
-                    messages.append(textMessage(caption, mediaReference: reference))
-                }
-            case let .url(url):
-                let text = NSMutableAttributedString(string: url)
-                if caption.length > 0 {
-                    text.append(NSAttributedString(string: "\n\n"))
-                    text.append(caption)
-                }
-                messages.append(textMessage(text))
-            case let .text(text):
-                if caption.length > 0 { messages.append(textMessage(caption)) }
-                messages.append(textMessage(NSAttributedString(string: text)))
-            case let .quote(text, url):
-                if caption.length > 0 { messages.append(textMessage(caption)) }
-                let quote = NSMutableAttributedString(string: text, attributes: [ChatTextInputAttributes.italic: true as NSNumber])
-                quote.append(NSAttributedString(string: "\n\n\(url)"))
-                messages.append(textMessage(quote))
-            case let .mapMedia(media):
-                if caption.length > 0 { messages.append(textMessage(caption)) }
-                messages.append(textMessage(NSAttributedString(string: ""), mediaReference: .standalone(media: media)))
-            case let .messages(source):
-                if caption.length > 0 { messages.append(textMessage(caption)) }
-                for message in source {
-                    let correlationId = Int64.random(in: Int64.min ... Int64.max)
-                    correlationIds.append(correlationId)
-                    messages.append(.forward(source: message.id, threadId: threadId, grouping: .auto, attributes: attributes, correlationId: correlationId))
-                }
-            }
+            let messages = Self.outgoingMessages(subject: self.subject, peerId: peer.id, threadId: topics[peer.id], caption: caption, stars: stars[peer.id], silently: self.silently, hidesSenderNames: self.hidesSenderNames, mediaStartTimestamp: self.mediaStartTimestamp, correlationIds: &correlationIds)
             signals.append(enqueueMessages(account: self.context.account, peerId: peer.id, messages: messages))
         }
         self.disposable.set((combineLatest(signals) |> deliverOnMainQueue).start(next: { [weak self] messageIds in
@@ -373,7 +383,7 @@ final class ShareScreenSendCoordinator {
             default:
                 text = data.strings.Chat_SendNotAllowedPeerText(peer.compactDisplayTitle).string
             }
-            present(standardTextAlertController(theme: AlertControllerTheme(presentationData: data), title: peer.compactDisplayTitle, text: text, actions: [TextAlertAction(type: .defaultAction, title: data.strings.Common_OK, action: {})]))
+            present(AlertScreen(context: context, title: peer.compactDisplayTitle, text: text, actions: [.init(title: data.strings.Common_OK, type: .default)]))
         })
     }
 }

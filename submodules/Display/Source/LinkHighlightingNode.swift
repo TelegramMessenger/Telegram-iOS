@@ -30,6 +30,14 @@ private func drawFullCorner(context: CGContext, color: UIColor, at point: CGPoin
     }
 }
 
+private func isNextLineClosedByInset(last: CGRect, rect: CGRect, inset: CGFloat) -> Bool {
+    let gap = rect.minY - last.maxY
+    if gap < 0.0 || gap > inset * 2.0 {
+        return false
+    }
+    return rect.minX <= last.maxX + 1.0 && rect.maxX >= last.minX - 1.0
+}
+
 private func drawRectsImageContent(size: CGSize, context: CGContext, color: UIColor, rects: [CGRect], inset: CGFloat, outerRadius: CGFloat, innerRadius: CGFloat, stroke: Bool, strokeWidth: CGFloat, useModernPathCalculation: Bool, topLeft: CGPoint) {
     context.clear(CGRect(origin: CGPoint(), size: size))
     context.setFillColor(color.cgColor)
@@ -72,7 +80,13 @@ private func drawRectsImageContent(size: CGSize, context: CGContext, color: UICo
                 // diagonal bridge across empty space. Split groups whenever the next
                 // rect doesn't intersect the last one (1pt slop in both axes matches
                 // the snap loop's adjacency test).
-                if let last = currentRects.last, !last.insetBy(dx: -1.0, dy: -1.0).intersects(rect) {
+                //
+                // A rect on the next line down is adjacent while its gap to the last
+                // one is closed by `inset`, which the loop below applies to both:
+                // text layouts report lines `ascent + descent` tall with a
+                // line-spacing gap between them, and splitting on that gap drew every
+                // line of a highlight or translation shimmer as its own pill.
+                if let last = currentRects.last, !last.insetBy(dx: -1.0, dy: -1.0).intersects(rect), !isNextLineClosedByInset(last: last, rect: rect, inset: inset) {
                     combinedRects.append(currentRects)
                     currentRects.removeAll()
                 }

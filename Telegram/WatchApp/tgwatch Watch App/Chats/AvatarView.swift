@@ -35,9 +35,12 @@ struct AvatarView: View {
         switch avatar.kind {
         case .savedMessages:
             ZStack {
-                Circle().fill(Color.accentColor)
-                Image(systemName: "bookmark.fill")
-                    .font(.system(size: size * 0.42))
+                Circle().fill(gradient(savedMessagesGradient))
+                Image("SavedMessagesGlyph")
+                    .renderingMode(.template)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: size * 0.56, height: size * 0.56)
                     .foregroundStyle(.white)
             }
         case .normal:
@@ -47,13 +50,17 @@ struct AvatarView: View {
                 Image(uiImage: img).resizable().scaledToFill().blur(radius: 1.5)
             } else {
                 ZStack {
-                    Circle().fill(avatarPalette[avatar.colorIndex])
+                    Circle().fill(gradient(avatarGradients[avatar.colorIndex]))
                     Text(avatar.initials)
-                        .font(.system(size: size * 0.4, weight: .semibold))
+                        .font(.system(size: size * 0.42, weight: .semibold, design: .rounded))
                         .foregroundStyle(.white)
                 }
             }
         }
+    }
+
+    private func gradient(_ stops: (top: Color, bottom: Color)) -> LinearGradient {
+        LinearGradient(colors: [stops.top, stops.bottom], startPoint: .top, endPoint: .bottom)
     }
 }
 

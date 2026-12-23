@@ -9,7 +9,7 @@
 
 #include "Generated/Bindings.h"
 #include "Sources/Events/Event.h"
-#include "Sources/Support/Bindings.h"
+#include "Sources/Support/PlatformObject.h"
 
 namespace wr {
 
@@ -18,16 +18,16 @@ class Window;
 
 class UIEvent : public Event {
 public:
-    explicit UIEvent(JSContext* ctx) : Event(ctx) {}
-    static Ref<UIEvent> construct(JSContext* ctx, String type, idl::UIEventInit init);
-    Window* view(JSContext*);
-    int32_t detail(JSContext*) { return m_detail; }
+    explicit UIEvent(Cx* ctx) : Event(ctx) {}
+    static Ref<UIEvent> construct(Cx* ctx, String type, idl::UIEventInit init);
+    Window* view(Cx*);
+    int32_t detail(Cx*) { return m_detail; }
 
     // Native
-    void setView(JSContext* ctx, Window* view);
+    void setView(Cx* ctx, Window* view);
     void setDetail(int32_t detail) { m_detail = detail; }
-    void trace(JSRuntime* rt, JS_MarkFunc* mark) const override;
-    void dispose(JSRuntime* rt) override;
+    void trace(Tracer& t) const override;
+    void dispose() override;
 
 private:
     Held m_view;
@@ -36,14 +36,14 @@ private:
 
 class FocusEvent : public UIEvent {
 public:
-    explicit FocusEvent(JSContext* ctx) : UIEvent(ctx) {}
-    static Ref<FocusEvent> construct(JSContext* ctx, String type, idl::FocusEventInit init);
-    EventTarget* relatedTarget(JSContext*);
+    explicit FocusEvent(Cx* ctx) : UIEvent(ctx) {}
+    static Ref<FocusEvent> construct(Cx* ctx, String type, idl::FocusEventInit init);
+    EventTarget* relatedTarget(Cx*);
 
     // Native
-    void setRelatedTarget(JSContext* ctx, EventTarget* target);
-    void trace(JSRuntime* rt, JS_MarkFunc* mark) const override;
-    void dispose(JSRuntime* rt) override;
+    void setRelatedTarget(Cx* ctx, EventTarget* target);
+    void trace(Tracer& t) const override;
+    void dispose() override;
 
 private:
     Held m_relatedTarget;
@@ -56,35 +56,35 @@ struct Modifiers {
     bool alt = false;
     bool meta = false;
     /// UI Events' getModifierState for the four keys the dictionary sets; false for every other key.
-    bool state(JSContext* ctx, const String& key) const;
+    bool state(Cx* ctx, const String& key) const;
 };
 
 class MouseEvent : public UIEvent {
 public:
-    explicit MouseEvent(JSContext* ctx) : UIEvent(ctx) {}
-    static Ref<MouseEvent> construct(JSContext* ctx, String type, idl::MouseEventInit init);
-    double screenX(JSContext*) { return m_screenX; }
-    double screenY(JSContext*) { return m_screenY; }
-    double clientX(JSContext*) { return m_clientX; }
-    double clientY(JSContext*) { return m_clientY; }
+    explicit MouseEvent(Cx* ctx) : UIEvent(ctx) {}
+    static Ref<MouseEvent> construct(Cx* ctx, String type, idl::MouseEventInit init);
+    double screenX(Cx*) { return m_screenX; }
+    double screenY(Cx*) { return m_screenY; }
+    double clientX(Cx*) { return m_clientX; }
+    double clientY(Cx*) { return m_clientY; }
     /// The widget has no scroll viewport: page coordinates are client coordinates.
-    double pageX(JSContext*) { return m_clientX; }
-    double pageY(JSContext*) { return m_clientY; }
-    double x(JSContext*) { return m_clientX; }
-    double y(JSContext*) { return m_clientY; }
+    double pageX(Cx*) { return m_clientX; }
+    double pageY(Cx*) { return m_clientY; }
+    double x(Cx*) { return m_clientX; }
+    double y(Cx*) { return m_clientY; }
     /// Relative to the target's padding edge in CSSOM View. No layout query exists until M2, so the client point.
-    double offsetX(JSContext*) { return m_clientX; }
-    double offsetY(JSContext*) { return m_clientY; }
-    bool ctrlKey(JSContext*) { return m_modifiers.ctrl; }
-    bool shiftKey(JSContext*) { return m_modifiers.shift; }
-    bool altKey(JSContext*) { return m_modifiers.alt; }
-    bool metaKey(JSContext*) { return m_modifiers.meta; }
-    int16_t button(JSContext*) { return m_button; }
-    uint16_t buttons(JSContext*) { return m_buttons; }
-    EventTarget* relatedTarget(JSContext*);
-    bool getModifierState(JSContext* ctx, String key) { return m_modifiers.state(ctx, key); }
-    double movementX(JSContext*) { return m_movementX; }
-    double movementY(JSContext*) { return m_movementY; }
+    double offsetX(Cx*) { return m_clientX; }
+    double offsetY(Cx*) { return m_clientY; }
+    bool ctrlKey(Cx*) { return m_modifiers.ctrl; }
+    bool shiftKey(Cx*) { return m_modifiers.shift; }
+    bool altKey(Cx*) { return m_modifiers.alt; }
+    bool metaKey(Cx*) { return m_modifiers.meta; }
+    int16_t button(Cx*) { return m_button; }
+    uint16_t buttons(Cx*) { return m_buttons; }
+    EventTarget* relatedTarget(Cx*);
+    bool getModifierState(Cx* ctx, String key) { return m_modifiers.state(ctx, key); }
+    double movementX(Cx*) { return m_movementX; }
+    double movementY(Cx*) { return m_movementY; }
 
     // Native
     void setPoint(double x, double y) {
@@ -100,12 +100,12 @@ public:
         m_movementY = y;
     }
     /// DOM "dispatch": a click has activation behaviour to look for (Task 3).
-    bool isActivationClick(JSContext* ctx) const override;
-    void trace(JSRuntime* rt, JS_MarkFunc* mark) const override;
-    void dispose(JSRuntime* rt) override;
+    bool isActivationClick(Cx* ctx) const override;
+    void trace(Tracer& t) const override;
+    void dispose() override;
 
 protected:
-    void initMouse(JSContext* ctx, const idl::MouseEventInit& init);
+    void initMouse(Cx* ctx, const idl::MouseEventInit& init);
 
 private:
     double m_screenX = 0;
@@ -122,28 +122,28 @@ private:
 
 class PointerEvent : public MouseEvent {
 public:
-    explicit PointerEvent(JSContext* ctx) : MouseEvent(ctx) {}
-    static Ref<PointerEvent> construct(JSContext* ctx, String type, idl::PointerEventInit init);
-    int32_t pointerId(JSContext*) { return m_pointerId; }
-    double width(JSContext*) { return m_width; }
-    double height(JSContext*) { return m_height; }
-    double pressure(JSContext*) { return m_pressure; }
-    double tangentialPressure(JSContext*) { return m_tangentialPressure; }
-    int32_t tiltX(JSContext*) { return m_tiltX; }
-    int32_t tiltY(JSContext*) { return m_tiltY; }
-    int32_t twist(JSContext*) { return m_twist; }
-    double altitudeAngle(JSContext*) { return m_altitudeAngle; }
-    double azimuthAngle(JSContext*) { return m_azimuthAngle; }
-    String pointerType(JSContext* ctx);
-    bool isPrimary(JSContext*) { return m_isPrimary; }
-    int32_t persistentDeviceId(JSContext*) { return m_persistentDeviceId; }
+    explicit PointerEvent(Cx* ctx) : MouseEvent(ctx) {}
+    static Ref<PointerEvent> construct(Cx* ctx, String type, idl::PointerEventInit init);
+    int32_t pointerId(Cx*) { return m_pointerId; }
+    double width(Cx*) { return m_width; }
+    double height(Cx*) { return m_height; }
+    double pressure(Cx*) { return m_pressure; }
+    double tangentialPressure(Cx*) { return m_tangentialPressure; }
+    int32_t tiltX(Cx*) { return m_tiltX; }
+    int32_t tiltY(Cx*) { return m_tiltY; }
+    int32_t twist(Cx*) { return m_twist; }
+    double altitudeAngle(Cx*) { return m_altitudeAngle; }
+    double azimuthAngle(Cx*) { return m_azimuthAngle; }
+    String pointerType(Cx* ctx);
+    bool isPrimary(Cx*) { return m_isPrimary; }
+    int32_t persistentDeviceId(Cx*) { return m_persistentDeviceId; }
 
     // Native: a touch pointer, as a tap makes it.
     /// A trusted pointer event's pointer: its id, whether it is primary, its pressure and its type ("touch", "pen",
     /// "mouse").
-    void setPointer(JSContext* ctx, int32_t pointerId, bool primary, double pressure, std::string_view pointerType);
-    void trace(JSRuntime* rt, JS_MarkFunc* mark) const override;
-    void dispose(JSRuntime* rt) override;
+    void setPointer(Cx* ctx, int32_t pointerId, bool primary, double pressure, std::string_view pointerType);
+    void trace(Tracer& t) const override;
+    void dispose() override;
 
 private:
     int32_t m_pointerId = 0;
@@ -163,27 +163,27 @@ private:
 
 class Touch : public PlatformObject {
 public:
-    explicit Touch(JSContext*) {}
-    static Ref<Touch> construct(JSContext* ctx, idl::TouchInit init);
+    explicit Touch(Cx*) {}
+    static Ref<Touch> construct(Cx* ctx, idl::TouchInit init);
     /// A tap's touch point: `identifier` is the host's pointer id; client, page and screen points are the same.
-    static Ref<Touch> make(JSContext* ctx, int32_t identifier, EventTarget& target, double x, double y);
-    int32_t identifier(JSContext*) { return m_identifier; }
-    EventTarget* target(JSContext*);
-    double screenX(JSContext*) { return m_screenX; }
-    double screenY(JSContext*) { return m_screenY; }
-    double clientX(JSContext*) { return m_clientX; }
-    double clientY(JSContext*) { return m_clientY; }
-    double pageX(JSContext*) { return m_pageX; }
-    double pageY(JSContext*) { return m_pageY; }
-    double radiusX(JSContext*) { return m_radiusX; }
-    double radiusY(JSContext*) { return m_radiusY; }
-    double rotationAngle(JSContext*) { return m_rotationAngle; }
-    double force(JSContext*) { return m_force; }
-    double altitudeAngle(JSContext*) { return m_altitudeAngle; }
-    double azimuthAngle(JSContext*) { return m_azimuthAngle; }
-    String touchType(JSContext* ctx);
-    void trace(JSRuntime* rt, JS_MarkFunc* mark) const override;
-    void dispose(JSRuntime* rt) override;
+    static Ref<Touch> make(Cx* ctx, int32_t identifier, EventTarget& target, double x, double y);
+    int32_t identifier(Cx*) { return m_identifier; }
+    EventTarget* target(Cx*);
+    double screenX(Cx*) { return m_screenX; }
+    double screenY(Cx*) { return m_screenY; }
+    double clientX(Cx*) { return m_clientX; }
+    double clientY(Cx*) { return m_clientY; }
+    double pageX(Cx*) { return m_pageX; }
+    double pageY(Cx*) { return m_pageY; }
+    double radiusX(Cx*) { return m_radiusX; }
+    double radiusY(Cx*) { return m_radiusY; }
+    double rotationAngle(Cx*) { return m_rotationAngle; }
+    double force(Cx*) { return m_force; }
+    double altitudeAngle(Cx*) { return m_altitudeAngle; }
+    double azimuthAngle(Cx*) { return m_azimuthAngle; }
+    String touchType(Cx* ctx);
+    void trace(Tracer& t) const override;
+    void dispose() override;
 
 private:
     int32_t m_identifier = 0;
@@ -206,39 +206,39 @@ private:
 /// A fixed list of touches (a tap has at most one).
 class TouchList : public PlatformObject {
 public:
-    explicit TouchList(JSContext* ctx);
-    static Ref<TouchList> make(JSContext* ctx, Touch* touch);
-    uint32_t length(JSContext*) { return uint32_t(m_touches.size()); }
-    Touch* item(JSContext*, uint32_t index);
-    JSValue indexedValue(JSContext* ctx, uint32_t index);
-    void trace(JSRuntime* rt, JS_MarkFunc* mark) const override;
-    void dispose(JSRuntime* rt) override;
+    explicit TouchList(Cx* ctx);
+    static Ref<TouchList> make(Cx* ctx, Touch* touch);
+    uint32_t length(Cx*) { return uint32_t(m_touches.size()); }
+    Touch* item(Cx*, uint32_t index);
+    Value indexedValue(Cx* ctx, uint32_t index);
+    void trace(Tracer& t) const override;
+    void dispose() override;
 
 private:
-    Vector<JSValue> m_touches;
+    Vector<Held> m_touches;
 };
 
 class TouchEvent : public UIEvent {
 public:
-    explicit TouchEvent(JSContext* ctx) : UIEvent(ctx) {}
-    static Ref<TouchEvent> construct(JSContext* ctx, String type, idl::TouchEventInit init);
-    TouchList* touches(JSContext* ctx);
-    TouchList* targetTouches(JSContext* ctx);
-    TouchList* changedTouches(JSContext* ctx);
-    bool altKey(JSContext*) { return m_modifiers.alt; }
-    bool metaKey(JSContext*) { return m_modifiers.meta; }
-    bool ctrlKey(JSContext*) { return m_modifiers.ctrl; }
-    bool shiftKey(JSContext*) { return m_modifiers.shift; }
-    bool getModifierState(JSContext* ctx, String key) { return m_modifiers.state(ctx, key); }
+    explicit TouchEvent(Cx* ctx) : UIEvent(ctx) {}
+    static Ref<TouchEvent> construct(Cx* ctx, String type, idl::TouchEventInit init);
+    TouchList* touches(Cx* ctx);
+    TouchList* targetTouches(Cx* ctx);
+    TouchList* changedTouches(Cx* ctx);
+    bool altKey(Cx*) { return m_modifiers.alt; }
+    bool metaKey(Cx*) { return m_modifiers.meta; }
+    bool ctrlKey(Cx*) { return m_modifiers.ctrl; }
+    bool shiftKey(Cx*) { return m_modifiers.shift; }
+    bool getModifierState(Cx* ctx, String key) { return m_modifiers.state(ctx, key); }
 
     // Native: the lists a tap's phase gives. `touches` and `targetTouches` hold the touch while it is down.
-    void setLists(JSContext* ctx, TouchList& touches, TouchList& targetTouches, TouchList& changedTouches);
-    void trace(JSRuntime* rt, JS_MarkFunc* mark) const override;
-    void dispose(JSRuntime* rt) override;
+    void setLists(Cx* ctx, TouchList& touches, TouchList& targetTouches, TouchList& changedTouches);
+    void trace(Tracer& t) const override;
+    void dispose() override;
 
 private:
     /// The lists, made empty on first read when nothing set them (a constructed event's).
-    TouchList* list(JSContext* ctx, Held& held);
+    TouchList* list(Cx* ctx, Held& held);
     Held m_touches;
     Held m_targetTouches;
     Held m_changedTouches;

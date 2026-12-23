@@ -147,7 +147,7 @@ public final class EngineMediaResource: Equatable {
     }
 
     public final class ResourceData {
-        public let path: String
+        public let storagePath: String
         public let availableSize: Int64
         public let isComplete: Bool
 
@@ -156,9 +156,35 @@ public final class EngineMediaResource: Equatable {
             availableSize: Int64,
             isComplete: Bool
         ) {
-            self.path = path
+            self.storagePath = path
             self.availableSize = availableSize
             self.isComplete = isComplete
+        }
+
+        @available(macOS, deprecated, message: "The file may be encrypted: use read(), reader(), lease(fileName:) or export(to:), or storagePath for file management")
+        public var path: String {
+            return self.storagePath
+        }
+
+        public var mediaResourceData: MediaResourceData {
+            return MediaResourceData(path: self.storagePath, offset: 0, size: self.availableSize, complete: self.isComplete)
+        }
+
+        public func read() -> Data? {
+            return self.mediaResourceData.read()
+        }
+
+        public func reader() -> MediaBoxFileReader? {
+            return self.mediaResourceData.reader()
+        }
+
+        public func lease(fileName: String) -> MediaBoxPlaintextLease? {
+            return self.mediaResourceData.lease(fileName: fileName)
+        }
+
+        @discardableResult
+        public func export(to destinationPath: String) -> Bool {
+            return self.mediaResourceData.export(to: destinationPath)
         }
     }
 
@@ -208,7 +234,7 @@ public protocol EngineMediaResourceRepresentation: CachedMediaResourceRepresenta
 
 public extension EngineMediaResource.ResourceData {
     convenience init(_ data: MediaResourceData) {
-        self.init(path: data.path, availableSize: data.size, isComplete: data.complete)
+        self.init(path: data.storagePath, availableSize: data.size, isComplete: data.complete)
     }
 }
 
@@ -524,16 +550,26 @@ public extension TelegramEngine {
             |> map { EngineMediaResource.ResourceData($0) }
         }
 
+        @available(macOS, deprecated, message: "The file may be encrypted: read it with MediaBoxContent, or use the StoragePath variant for file management")
         public func cachedRepresentationCompletePath(id: EngineMediaResource.Id, representation: EngineMediaResourceRepresentation) -> String {
-            return self.account.postbox.mediaBox.cachedRepresentationCompletePath(MediaResourceId(id.stringRepresentation), representation: representation)
+            return self.cachedRepresentationStoragePath(id: id, representation: representation)
+        }
+
+        public func cachedRepresentationStoragePath(id: EngineMediaResource.Id, representation: EngineMediaResourceRepresentation) -> String {
+            return self.account.postbox.mediaBox.cachedRepresentationStoragePath(MediaResourceId(id.stringRepresentation), representation: representation)
         }
 
         public func storeCachedRepresentation(resource: EngineMediaResource, representation: EngineMediaResourceRepresentation, data: Data) {
             self.account.postbox.mediaBox.storeCachedResourceRepresentation(resource._asResource(), representation: representation, data: data)
         }
 
+        @available(macOS, deprecated, message: "The file may be encrypted: read it with MediaBoxContent, or use the StoragePath variant for file management")
         public func cachedRepresentationPath(id: String, representationId: String, keepDuration: EngineCachedMediaRepresentationKeepDuration) -> String {
-            return self.account.postbox.mediaBox.cachedRepresentationPathForId(id, representationId: representationId, keepDuration: keepDuration)
+            return self.cachedRepresentationStoragePath(id: id, representationId: representationId, keepDuration: keepDuration)
+        }
+
+        public func cachedRepresentationStoragePath(id: String, representationId: String, keepDuration: EngineCachedMediaRepresentationKeepDuration) -> String {
+            return self.account.postbox.mediaBox.cachedRepresentationStoragePathForId(id, representationId: representationId, keepDuration: keepDuration)
         }
 
         public func fetchedResource(resource: EngineMediaResource) -> Signal<FetchResourceSourceType, FetchResourceError> {
@@ -556,16 +592,26 @@ public extension TelegramEngine {
             return self.account.postbox.mediaBox.basePath
         }
 
+        @available(macOS, deprecated, message: "The file may be encrypted: read it with MediaBoxContent, or use the StoragePath variant for file management")
         public func resourcePath(resource: EngineMediaResource) -> String {
-            return self.account.postbox.mediaBox.resourcePath(resource._asResource())
+            return self.resourceStoragePath(resource: resource)
+        }
+
+        public func resourceStoragePath(resource: EngineMediaResource) -> String {
+            return self.account.postbox.mediaBox.resourceStoragePath(resource._asResource())
         }
 
         public func shortLivedResourceCachePathPrefix(id: EngineMediaResource.Id) -> String {
-            return self.account.postbox.mediaBox.shortLivedResourceCachePathPrefix(MediaResourceId(id.stringRepresentation))
+            return self.account.postbox.mediaBox.shortLivedResourceCacheStoragePathPrefix(MediaResourceId(id.stringRepresentation))
         }
 
+        @available(macOS, deprecated, message: "The file may be encrypted: read it with MediaBoxContent, or use the StoragePath variant for file management")
         public func completedResourcePath(id: EngineMediaResource.Id, pathExtension: String? = nil) -> String? {
-            return self.account.postbox.mediaBox.completedResourcePath(id: MediaResourceId(id.stringRepresentation), pathExtension: pathExtension)
+            return self.completedResourceStoragePath(id: id, pathExtension: pathExtension)
+        }
+
+        public func completedResourceStoragePath(id: EngineMediaResource.Id, pathExtension: String? = nil) -> String? {
+            return self.account.postbox.mediaBox.completedResourceStoragePath(id: MediaResourceId(id.stringRepresentation), pathExtension: pathExtension)
         }
 
         public func storeResourceData(id: EngineMediaResource.Id, data: Data, synchronous: Bool = false) {

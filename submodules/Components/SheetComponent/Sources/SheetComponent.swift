@@ -273,15 +273,14 @@ public final class SheetComponent<ChildEnvironmentType: Sendable & Equatable>: C
         private var scrollingOut = false
         public func scrollViewWillEndDragging(_ scrollView: UIScrollView, withVelocity velocity: CGPoint, targetContentOffset: UnsafeMutablePointer<CGPoint>) {
             let contentOffset = (scrollView.contentOffset.y + scrollView.contentInset.top - scrollView.contentSize.height) * -1.0
-            let dismissalOffset = scrollView.contentSize.height - scrollView.contentInset.top  + scrollView.contentSize.height
-            let delta = dismissalOffset - contentOffset
-            
+
             // UIKit reports the release velocity in points per millisecond, positive while the content moves up. The
             // dismissal reads it as a pan gesture's (points per second, positive down), as AttachmentContainer's does:
-            // a fling down dismisses, and the dismissal starts at the finger's speed.
+            // a fling down dismisses, and the dismissal starts at the finger's speed. `animateOut` turns it into the
+            // spring's velocity over the distance it actually animates.
             let downwardVelocity = -velocity.y * 1000.0
-            let initialVelocity = !delta.isZero ? max(0.0, downwardVelocity) / delta : 0.0
-            
+            let initialVelocity = max(0.0, downwardVelocity)
+
             let currentContentOffset = scrollView.contentOffset
             // Scrolled within a sheet taller than the screen, resting on its top: it decelerates, no further down than
             // that rest.
@@ -359,6 +358,7 @@ public final class SheetComponent<ChildEnvironmentType: Sendable & Equatable>: C
             }
         }
         
+        /// `initialVelocity`: the release velocity of a drag, in points per second, positive down.
         private func animateOut(initialVelocity: CGFloat? = nil, completion: @escaping () -> Void) {
             if self.isAnimatingOut {
                 completion()
@@ -377,8 +377,6 @@ public final class SheetComponent<ChildEnvironmentType: Sendable & Equatable>: C
                 return
             }
             if let initialVelocity = initialVelocity {
-                let transition = ContainedViewLayoutTransition.animated(duration: 0.35, curve: .customSpring(damping: 124.0, initialVelocity: initialVelocity))
-                
                 let contentOffset = (self.scrollView.contentOffset.y + self.scrollView.contentInset.top - self.scrollView.contentSize.height) * -1.0
                 let dismissalOffset = self.scrollView.contentSize.height + abs(contentView.frame.minY)
                 let delta = dismissalOffset - contentOffset
@@ -386,7 +384,13 @@ public final class SheetComponent<ChildEnvironmentType: Sendable & Equatable>: C
                 if self.isCentered {
                     targetPosition = self.frame.height + self.scrollView.frame.height * 0.5
                 }
-                
+                // The spring's velocity is in units of the distance it animates. Normalizing by any other distance
+                // (as the release handler once did, by `2 * contentHeight - containerHeight`, which a long drag passes)
+                // made it huge, or negative: the sheet then vanished above the screen and came back down through it.
+                let distance = targetPosition - self.scrollView.center.y
+                let normalizedVelocity = distance > 1.0 ? initialVelocity / distance : 0.0
+                let transition = ContainedViewLayoutTransition.animated(duration: 0.35, curve: .customSpring(damping: 124.0, initialVelocity: normalizedVelocity))
+
                 transition.updatePosition(layer: self.scrollView.layer, position: CGPoint(x: self.scrollView.center.x, y: targetPosition), completion: { _ in
                     completion()
                 })
@@ -471,8 +475,8 @@ public final class SheetComponent<ChildEnvironmentType: Sendable & Equatable>: C
                         
             transition.setFrame(view: self.dimView, frame: CGRect(origin: CGPoint(), size: availableSize), completion: nil)
             
-            // Beside iPhone Duo's side strip in landscape the sheet keeps to the band between the side insets, clear
-            // of the strip and its corner block, and its content's environment has no side insets to keep.
+            // Beside iPhone Duo's side strip in landscape the sheet keeps clear of the strip and its corner block, and
+            // as far from the other edge, centred on the screen; its content's environment has no side insets to keep.
             var sheetMinX: CGFloat = 0.0
             var sheetWidth = availableSize.width
             let contentEnvironment: ChildEnvironmentType

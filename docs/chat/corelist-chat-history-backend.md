@@ -1,36 +1,62 @@
 # CoreList chat-history backend
 
-`CoreListChatHistoryBackend` (`submodules/TelegramUI/Components/Chat/ChatHistoryListViewBackend/Sources/CoreListChatHistoryBackend.swift`) is an
-alternative chat-history list backend built on the vendored `CoreList` module's `CoreVirtualListView`
+`CoreListChatHistoryBackend` (`submodules/TelegramUI/Components/Chat/ChatHistoryListViewBackend/Sources/CoreListChatHistoryBackend.swift`) is the chat
+history's list backend, built on the vendored `CoreList` module's `CoreVirtualListView`
 (a from-scratch UIKit virtualized list — see `submodules/TelegramUI/Components/CoreList/CLAUDE.md`).
 
 ## Selection
 
 Chosen in `ChatHistoryListNodeImpl.init` and applied by
-`makeListView(rotated:useCoreListBackend:)` (`submodules/TelegramUI/Sources/ChatHistoryListNode.swift`),
-in this order:
+`makeListView(rotated:useCoreListBackend:)` (`submodules/TelegramUI/Sources/ChatHistoryListNode.swift`):
 
-1. **`rotated` is the default.** CoreList backs the rotated history — the bottom-up chat proper, the
-   only surface it has been built and verified against. `rotated` defaults to `false` on that
-   initializer, so every list that does not name it (the overlay audio player's playlist, the
+1. **A rotated list is always CoreList's.** CoreList backs the rotated history — the bottom-up chat
+   proper, the only surface it has been built and verified against. `rotated` defaults to `false` on
+   that initializer, so every list that does not name it (the overlay audio player's playlist, the
    shared-context message list, an embedded chat preview) stays on `ListViewImpl` without saying so.
-2. **`coreListChatBackend`** (Debug Settings) keeps its original meaning — force CoreList on — which
-   after the default flip is only reachable for those non-rotated lists.
-3. **`ios_killswitch_disable_corelist_chat_backend`** (server app config) forces `ListViewImpl`. It
-   outranks the debug switch deliberately: setting it must guarantee no CoreList in the field, and a
-   device-local opt-out for the switch already exists (turn it off).
+2. **A profile tab's embedded chat is CoreList's** (`ChatHistoryListNodeImpl(forcesCoreListBackend:)`, from
+   `ChatControllerNode.historyForcesCoreListBackend`: `.standard(.embedded(invertDirection: true))`, the profile's
+   Saved and Polls tabs, a top-down history), so its engine can join the profile page's scroll chain (below).
+3. **`coreListChatBackend`** (Debug Settings) forces CoreList on for the other non-rotated lists too.
 
 The chosen backend is published as `ChatHistoryListNodeImpl.usesCoreListBackend`. **Chat-layer code
-that is deliberately CoreList-only must read that**, not re-derive the policy — one site already
-drifted when the default moved and the Debug Settings switch stopped being the whole answer.
+that is deliberately CoreList-only must read that**, not re-derive the policy: a chat controller's history is not
+always rotated (an embedded chat's is not), and the Debug Settings switch moves the non-rotated ones.
 
 See the "ChatHistoryListNode composition" section of `submodules/TelegramUI/Sources/CLAUDE.md` for the backend seam
 (`ChatHistoryListViewBackend`) this conforms to.
 
+### In a profile tab: the page's scroll chain
+
+The Saved and Polls tabs link the history's engine (`ChatHistoryListViewBackend.scrollEngine`, nil on `ListViewImpl`;
+`ChatController.historyScrollEngine`) under the profile page, which drives both as one drag and one flight
+(`submodules/TelegramUI/Components/CoreList/CLAUDE.md`, "The scroll chain";
+`submodules/TelegramUI/Components/PeerInfo/ProfileScreen/CLAUDE.md`).
+- **`scrollEnabled`** writes the engine's wish (`PhysicsScrollEngine.isScrollEnabled`) for a non-rotated history, on a
+  change only: on the chain a wish turned off ends the page's drag, so a write of the same value must not reach it
+  (`CoreListChatHistoryScrollEnabledTests`). A rotated history is untouched.
+- **The lock** (the page below the pin) is `ScrollChainLockState` in `ChatControllerNode.updateHistoryScrollLock()`:
+  unchained the history returns to its top and is blocked; chained it returns only as the lock begins (or the history
+  rejoins the chain) at rest. A focused poll add-option field holds the history (`historyScrollIsHeld`): the pane then
+  offers no engine, the page unlinks it, and the lock never moves it (the jump to the poll stays).
+- **A jump with the page below the pin** (a reply, a search result, a poll's add-option field) pins the page first
+  (`ChatController.embeddedHistoryWillJump`, from `navigateToMessage`), so the jump lands in a history that can scroll.
+- **The chain's top is the newest message, only when it is loaded**: the list's first row is the newest LOADED message,
+  so `chainTopIsFinal` is `laterId == nil && !holeLater` of each applied view. Otherwise the history bounces on its
+  loaded top (newer messages load as it nears it) and the chain does not cross into the page.
+- **The wallpaper is the profile's** (`ProfileScreen/CLAUDE.md`, "The chat tabs' wallpaper"). Profile v2 hands both
+  tabs one `WallpaperBackgroundNode` and the look to show (`ChatControllerParams.externalWallpaper`,
+  `ChatExternalWallpaper`). The chat makes its bubble and service backgrounds from that node and takes its theme and
+  wallpaper from the look, but never inserts, lays out, retints, fades or animates the node (`ChatControllerNode`'s
+  `ownsBackgroundNode`), nor takes its one `contentStatsUpdated` callback. The chat spans its whole pane, and its
+  history's top inset is the pane's (the bar and the tab strip), so messages pass under the strip as other tabs'
+  content does. At rest at its top, the first message sits at the inset and `visibleContentOffset()` is `.known(0)`
+  (`CoreListChatHistoryTopInsetTests`). Today's profile screen passes no wallpaper: its chats draw their own, cut
+  below the strip.
+
 ## Scroll trace
 
 Debug Settings ▸ "Chat: CoreList scroll trace" (`ExperimentalUISettings.coreListScrollTrace`) switches CoreList's
-`FlightTrace` on for the app whenever a chat's list is made (`makeCoreListChatHistoryBackend(rotated:scrollTrace:)`), so
+`FlightTrace` on for the app whenever a chat's list is made (`makeCoreListChatHistoryBackend(rotated:scrollTrace:scrollHoldLog:)`), so
 reopen the chat after toggling it. Lines go to the app's log (tag `CoreListScroll`, so they arrive with Send Logs) and
 to `Documents/flight-trace.txt` in the app's own container (moved to `flight-trace.1.txt` past 8 MB), each starting with
 the media time, the clock touch timestamps share:
@@ -106,6 +132,11 @@ via `CoreVirtualListView.applyChanges`:
 - `transition:` — derived once and reused as both the applied animation and the reported transition, in
   ListViewImpl's own precedence: an animated `scrollToItem` (its own `.curve`, mapped case-for-case),
   then a size/inset update's curve, then `.AnimateInsertion` (`.spring(0.4)`), else `.immediate`.
+
+An update replaces the row with its `stableId`. Its index can be stale (the chat's `requestMessageUpdate` asked
+from inside a row's apply, while a newer transaction is still applied, #275), and written there it would give two rows
+one identity, which `applyChanges` traps on; a row no longer listed is skipped. `requestMessageUpdate` takes its index
+from the view the list holds (`opaqueTransactionState`), not `historyView`.
 
 `applyChanges` fires when *any* of structural / size / scroll / displacement changed.
 
@@ -536,13 +567,21 @@ owns the touch.
 `UIControl` that is already tracking. The second is live here — `ChatMessageActionButtonsNode` puts
 real `UIButton`s inside the list for inline bot keyboards.
 
+Before either, it asks the host (`CoreVirtualListView.scrollPanShouldBegin`), and this backend stays off a
+mostly sideways move whose touch a view under its starting point takes
+(`CoreListChatHistoryBackend.touchTakesHorizontalDrag`, the views' `takesHorizontalDragTest`): a message
+widget's claimed horizontal drag. The widget takes such a drag 4pt in, ahead of the pan's 10pt, but a fast
+swipe or a stalled main thread delivers the first move past both, and the pan began first in that event
+(the widget guide, "Drags are decided per press"). `ListViewImpl` has no such question.
+
 `ListViewScroller`'s one exception (`ListViewTapGestureRecognizer` keeps simultaneity) is **not**
 reproduced. Under `ListViewImpl` it defeats the stopping-tap absorption so the date-header pill and
 gutter avatars (`ChatMessageDateHeader.swift:676,1220`) stay tappable while the list coasts; under
 this backend they are absorbed like any other tap. That has never worked here, so it is not a
 regression — it needs a host-supplied predicate seam, deferred deliberately. Not runtime-confirmed.
 
-What stays is the 0.3s after content stops, while a parked date pill is still flashing and hittable. A
+What stays is the delay after content stops (0.3s for a date pill; 2s for a header stacked under one, a forum's
+topic pill, so it can be tapped: `listViewHeaderFlashDelay`), while a parked pill is still flashing and hittable. A
 touch there that slides less than the scroll pan's 10pt hysteresis never begins the pan, so a plain
 `UITapGestureRecognizer` (which tolerates far more movement) took a slight swipe off the pill as a tap and
 `navigateToFirstDateMessage` jumped the chat to that date. `ListViewTapGestureRecognizer` therefore fails a
@@ -731,9 +770,16 @@ chat reads `abs(offset) <= 0.9` as "pinned to the newest message"
   `minOffsetForNavigation` threshold in `ChatControllerLoadDisplayNode.swift:5393`. Both are single-shot
   errors that persist until the user drags.
 
-  Settled is self-correcting in the one case where the two disagree for a reason — a transaction landing
-  mid-fling, where settled is the flight's destination — because the next scroll frame re-reports
-  presented, and the consumer's own alpha change is animated anyway.
+  **Except while the engine still moves the content after the pass** (a fling, a programmatic motion, a
+  profile tab's chained flight: `PhysicsScrollEngine.isMoving`): then settled is that motion's destination,
+  the scroll path reports presented every frame anyway, and the transaction point reports `.presented` too.
+  Settled there was meant to be corrected by the next scroll frame, which holds for one transaction; a
+  host that lays the chat out on every frame of a flight made the two alternate. A profile's Saved or
+  Polls tab is laid out on every step of the page's scroll, and a flick from the page into the chat is one
+  flight whose chat half waits at the chat's top until the page reaches the pin: the go-down button
+  flickered before the pin and went and came back at it (2026-11-18, logged on K2: settled 48pt and
+  presented 0 every frame). `CoreListChatHistoryFlightOffsetTests`. The profile also stopped passing the
+  chat an unchanged layout (`PeerInfoChatLayoutGate`).
 - **A third emission point: when the last animated pass in flight lands, `.presented`.** The chat
   reads the messages it finds on screen inside `visibleContentOffsetChanged` (the max visible message
   index, through `forEachVisibleItemNode` and `itemNodeFrame`, both presented geometry), so the
@@ -771,6 +817,15 @@ Swiping up past the newest message raises the next-channel-to-read control
 it — so it is entirely downstream of the section above. Releasing at full expansion either navigates
 (and the node dies with its controller) or, when there is no next channel, holds the control on
 screen for a beat and ramps it away.
+
+**Only the drag that pulled the control to full carries it out** (`ChatOverscrollActionDrag`, made at the drag's begin
+in `beganInteractiveDragging` and fed every expansion while the finger is down by `currentOverscrollExpandProgress`'s
+observer). Content standing past the newest edge with no finger down reports the control at
+full too, so a drag begun there would release at full without having pulled anything. A drag begun inside the landing
+below still fires (the
+landing is an earlier release's own hold, and a new pull restarts it). A drag begun at full is armed once the expansion
+drops below full under the finger; until then it does not hold the newest edge open at full either, since only a firing
+release or the landing ever takes that hold over.
 
 That hold is `holdOverscrollAction(distance:)` on the backend protocol. **It displaces the newest
 edge; it is not an inset**, and the distinction is the whole reason the member is named for its
@@ -975,8 +1030,10 @@ Four things are load-bearing:
   `flashingOnScrolling || stickDistanceFactor < 0.5`, so reporting the factor without driving the
   flashing hides the pill for exactly as long as it is parked at the display edge — strictly worse
   than reporting neither. Flashing needs no CoreList seam: `onVisibleWindowChanged` is the
-  `engine.onScroll` sink and ticks through momentum, so "no content movement for 0.3s" is the
-  predicate `ListViewImpl`'s timer expresses (`ListView.swift:859`).
+  `engine.onScroll` sink and ticks through momentum, so "no content movement for the delay" is the
+  predicate `ListViewImpl`'s timer expresses (`ListView.swift:859`); its `isDragging` term is kept by
+  not hiding while `isTracking` and restarting the delay at `didEndDragging`. Stacked headers (topic
+  pills) have their own flag and longer timer (`isFlashingStackedHeaders`), so they outlast the dates.
 - **`attachedItems` is built once per entry**, not computed per access: `AttachmentRuns.pendingRuns`
   consults it per row during stacking as well as once per window build. It depends only on the item's
   headers, so a geometry-only pass cannot invalidate it.
@@ -1249,9 +1306,12 @@ released-state defect, and the three approaches already known not to fix it are 
 slack-only mechanism.
 
 **The chat arms the latch exactly once per streamed answer.**
-`ChatHistoryListNode.swift:2238-2253` watches the view for a `TypingDraftMessageAttribute`, names the
+`ChatHistoryListNode`'s view update watches the view for a `TypingDraftMessageAttribute`, names the
 last outgoing Cloud message before it as `pinToTopStableId`, and sets `scrollToPinToTopStableId` **only
-when that stableId changes**. `:2521-2530` turns that into a `.top(0.0)` scroll, and
+when that stableId changes**. In an agent's chat (`chatIsAgentChat`: the server's `agent_bot_ids` or the hardcoded
+Agent bot) the newest outgoing message is pinned as soon as it is being sent from here (`.Unsent`), without waiting for
+the first draft; the send transition's scroll to the newest row then arms the latch on it, or the held latch moves to
+it. The pin only moves to a newer message, so a draft of an earlier answer still streaming does not take it back. `:2521-2530` turns that into a `.top(0.0)` scroll, and
 `pointOffset(for:index:height:view:)` (`:369-372`) replaces the requested position wholesale for a
 lowest-pin-to-edge index — `ListViewImpl` does the same at `ListView.swift:3146-3170`, and the chat
 relies on the list to know better. CoreList engages `holdsPinnedRow` when a `scrollTo` names
@@ -1267,6 +1327,12 @@ new pinned message does. That is `ListViewImpl`'s behaviour, and it is why nothi
 The held jump is not: `ListViewImpl` keeps no jump (the chat never sets `experimentalSnapScrollToItem`), so there the
 next pass after any jump re-snaps to the pin. Here a held jump ends it (the user, 2026-10-29: while a scrolled-to
 message is held, a widget resizing keeps its own edge, which a pin pulling the list back would undo).
+
+**A streaming message grows below the screen, not by pushing the screen up.** While a message is a draft or its reveal
+runs (`ChatMessageItemView.isStreamingContent`), the host view reports `growsTowardTopEdge`, so a pass anchored on it
+keeps its far (older) edge: once the content is taller than the screen, what the reader sees holds still and the new
+text extends past the newest edge, with the scroll-to-bottom button showing; content that still fits stays on the
+newest edge. With the prompt pinned, the latch already holds it.
 
 **The slack still has to be computed inside the pass, and that is why it lives in CoreList.** It
 depends on the measured heights of the rows above the pin, which change on every streamed token — and
@@ -1373,9 +1439,13 @@ the bottom, so a message arriving pushes it up, and a message under the line tha
 grows upward instead of sinking the newest messages under the input panel, which also made the
 context menu's close animation land the message somewhere it had not grown towards. Nothing is lost
 at the keyboard: an unheld list resting on the newest edge follows it the same way. An unread line
-that lands off the newest edge still holds. Jumps to a message and position restoration still hold at
-the newest edge, and so does the feed's cached post, whose sponsored-message fix depends on it.
-Node-issued scrolls never
+that lands off the newest edge (one clamped against the oldest edge included, #249) still holds, until a pass would
+hold it on the newest edge or leave a gap under the newest row (the space under the newest messages growing, as when
+the input edge drops): that pass places the list on the newest edge and the hold ends. Held there, the line would keep
+the newest messages above the input panel with empty space under them, which in a channel reads as an overscroll
+offering the next channel.
+Jumps to a message and position restoration still hold at the newest edge, and so does the feed's cached post, whose
+sponsored-message fix depends on it. Node-issued scrolls never
 hold (the first sponsored message, a join, the bot-reply pin), scroll to either end releases explicitly
 (`releaseScrollHold()`, because scroll-to-end issues no scroll at the newest edge), and three scrolls
 are skipped while `isHoldingScrollTarget`: keep-in-place, the first-sponsored-message tuck, and the
@@ -1386,6 +1456,27 @@ panel. Its cue is the scroll-to-bottom button, so while held its threshold in `c
 shows the button, an ad alone does not. A released hold's slack retires on drag frames and once when
 a fling ends, never on the fling's own frames, where it rebaked the `KeyframeFlight` every frame.
 `ListViewImpl` ignores the flag.
+
+**Logged under the tag `ChatScrollHold`** (#249, a chat opened from a notification with empty space under its newest
+messages, which no simulator run reproduced). Once per initial transition (a chat opening, or the history reloaded at
+another location by a jump; `ChatHistoryListNodeImpl`, in its completion):
+
+    open peer=… thread=… scroll=<unread|positionRestoration|message|pinnedAnchor|keepInPlace|index|none>
+      target=<index position hold|none> | <unheld|held(yields)|held(strict)> holdSlack=… overscrollHold=… offset=…
+      insets=<input side>,<bars side> height=… entries=…
+
+and when a strict hold keeps empty space under the newest row (`holdDidOpenGapBeyondNewestEdge`; a yielding hold gives
+way instead):
+
+    gap <points> under the newest row, kept by <the holding scroll>, after <the transaction> | <the same fields>
+
+The backend writes the gap line through `scrollHoldLog`, which only the chat passes to `makeCoreListChatHistoryBackend`
+(the app's log). The widget harness hosts the same backend in a test process with no shared `Logger`, where
+`Logger.shared` asserts, so it passes none and nothing is logged there.
+
+`offset` is the newest row's settled `visibleContentOffset` (negative: empty space under it, whatever keeps it), so a
+gap that `holdSlack` does not explain (the overscroll hold, anything else) shows there.
+
 The engine half is `submodules/TelegramUI/Components/CoreList/CLAUDE.md`, "The scroll hold".
 
 ## Trailing item space
@@ -1570,10 +1661,20 @@ defers itself onto the same FIFO scheduler, behind the deferred pass. `InsertedB
 the geometry, the rigidity, the direction, the unloaded-row skip, the deferral, and the mid-slide
 composition, each with its own non-vacuity control.
 
+**The arriving rows are also told they arrived** (`ChatMessageItemView.animateArrival()`, only on a
+pass with `.AnimateInsertion`, as `ListViewImpl` calls `animateInsertion` only there). Not on every
+animated pass: going down to the newest messages from further up the chat can qualify as an arrival
+too, on an animated scroll, and what it brings in was already in the chat. Not calling `animateInsertion` drops
+more than its slide: a message's own content can start there, and a received dice (🎲 🎯 🏀 ⚽ 🎳 🎰)
+rolls to its value from it, showing its final face on every other path (`setupItem` sets it
+immediate). The rows are found by
+`stableId` among the loaded views right after the pass; a pass CoreList deferred for re-entrancy has not
+built them yet, so its rows are not told and show their final face. `CoreListChatHistoryArrivalTests`
+(`ChatHistoryListViewBackendTests`) pins which rows are told.
+
 ## Deferred items / known limitations
 
-These are still open with the backend now default for the rotated history, and are what
-`ios_killswitch_disable_corelist_chat_backend` exists to roll back if one of them bites:
+These are still open:
 
 1. **Per-item animation selectivity.** The pass transition is now derived from `scrollToItem` /
    `updateSizeAndInsets` / `options` (see Transaction flow), but it applies to the pass as a whole:

@@ -28,6 +28,7 @@ import GiftViewScreen
 import UndoUI
 import EdgeEffect
 import GlassBarButtonComponent
+import AlertComponent
 
 final class GiftOptionsScreenComponent: Component {
     typealias EnvironmentType = ViewControllerComponentContainer.Environment
@@ -392,25 +393,22 @@ final class GiftOptionsScreenComponent: Component {
                             case .available:
                                 self.openGift(gift: starGift, skipDateCheck: true)
                             case let .unavailable(text, entities):
-                                let theme = AlertControllerTheme(presentationData: component.context.sharedContext.currentPresentationData.with { $0 })
-                                let font = Font.regular(floor(theme.baseFontSize * 13.0 / 17.0))
-                                let boldFont = Font.semibold(floor(theme.baseFontSize * 13.0 / 17.0))
-                                let attributedText = stringWithAppliedEntities(text, entities: entities, baseColor: theme.primaryColor, linkColor: theme.accentColor, baseFont: font, linkFont: font, boldFont: boldFont, italicFont: font, boldItalicFont: font, fixedFont: font, blockQuoteFont: font, message: nil, paragraphAlignment: .center)
-                                
-                                var dismissImpl: (() -> Void)?
-                                let alertController = textAlertController(theme: theme, title: NSAttributedString(string: strings.Gift_Options_GiftLocked_Title, font: Font.semibold(theme.baseFontSize), textColor: theme.primaryColor, paragraphAlignment: .center), text: attributedText, actions: [TextAlertAction(type: .defaultAction, title: strings.Common_OK, action: {
-                                    dismissImpl?()
-                                })], actionLayout: .horizontal, dismissOnOutsideTap: true, linkAction: { [weak controller] attributes, _ in
-                                    if let value = attributes[NSAttributedString.Key(rawValue: TelegramTextAttributes.URL)] as? String {
-                                        dismissImpl?()
-                                        if let navigationController = controller?.navigationController as? NavigationController {
-                                            context.sharedContext.openExternalUrl(context: context, urlContext: .generic, url: value, forceExternal: false, presentationData: context.sharedContext.currentPresentationData.with { $0 }, navigationController: navigationController, dismissInput: {})
-                                        }
-                                    }
-                                })
-                                dismissImpl = { [weak alertController] in
-                                    alertController?.dismissAnimated()
-                                }
+                                let alertController = AlertScreen(
+                                    context: context,
+                                    content: [
+                                        AnyComponentWithIdentity(id: "title", component: AnyComponent(AlertTitleComponent(title: strings.Gift_Options_GiftLocked_Title))),
+                                        AnyComponentWithIdentity(id: "text", component: AnyComponent(AlertTextComponent(content: .textWithEntities(context, text, entities), action: { [weak controller] attributes in
+                                            if let value = attributes[NSAttributedString.Key(rawValue: TelegramTextAttributes.URL)] as? String {
+                                                if let navigationController = controller?.navigationController as? NavigationController {
+                                                    context.sharedContext.openExternalUrl(context: context, urlContext: .generic, url: value, forceExternal: false, presentationData: context.sharedContext.currentPresentationData.with { $0 }, navigationController: navigationController, dismissInput: {})
+                                                }
+                                            }
+                                        })))
+                                    ],
+                                    actions: [
+                                        .init(title: strings.Common_OK, type: .default)
+                                    ]
+                                )
                                 controller.present(alertController, in: .window(.root))
                             case .failed:
                                 break
@@ -464,6 +462,10 @@ final class GiftOptionsScreenComponent: Component {
                                         }
                                         
                                         let alertController = giftAuctionTransferController(context: context, fromPeer: fromPeer, toPeer: toPeer, commit: {
+                                            if component.peerId == context.account.peerId {
+                                                buyStarGiftForSelf(context: context, gift: gift, forceUnique: nil, controller: mainController)
+                                                return
+                                            }
                                             let controller = GiftSetupScreen(
                                                 context: context,
                                                 peerId: component.peerId,
@@ -498,6 +500,10 @@ final class GiftOptionsScreenComponent: Component {
                                                         navigationController.pushViewController(controller)
                                                     })
                                                     mainController?.push(controller)
+                                                } else if component.peerId == context.account.peerId {
+                                                    if let mainController {
+                                                        buyStarGiftForSelf(context: context, gift: gift, forceUnique: nil, auctionAcquiredGifts: acquiredGifts, controller: mainController)
+                                                    }
                                                 } else {
                                                     let controller = GiftSetupScreen(
                                                         context: context,
@@ -555,6 +561,10 @@ final class GiftOptionsScreenComponent: Component {
                                 }
                             }
                             
+                            if component.peerId == component.context.account.peerId {
+                                buyStarGiftForSelf(context: component.context, gift: gift, forceUnique: forceUnique, controller: mainController, completion: component.completion)
+                                return
+                            }
                             let giftController = GiftSetupScreen(
                                 context: component.context,
                                 peerId: component.peerId,
@@ -980,31 +990,46 @@ final class GiftOptionsScreenComponent: Component {
                             dismissAlertImpl?()
                             
                             if peer.id.namespace == Namespaces.Peer.CloudChannel {
-                                var controllers = navigationController.viewControllers
-                                controllers = controllers.filter { !($0 is GiftSetupScreen) && !($0 is GiftOptionsScreenProtocol) }
+                                // The stack edit. When the channel's profile (its Gifts) is appended, it waits for the
+                                // profile: the stack is read again then (the edit filters it by type, as before), and nothing
+                                // happens if the gift screen is gone. The screen may sit in a container, so its being alive
+                                // is the test, not its place in the stack.
+                                func editStack(profileController: ViewController?) {
+                                    var controllers = navigationController.viewControllers
+                                    controllers = controllers.filter { !($0 is GiftSetupScreen) && !($0 is GiftOptionsScreenProtocol) }
+                                    if let profileController {
+                                        controllers.append(profileController)
+                                    }
+                                    navigationController.setViewControllers(controllers, animated: true)
+                                    if let completion = component.completion {
+                                        completion()
+                                    }
+                                }
                                 var foundController = false
-                                for controller in controllers.reversed() {
+                                for controller in navigationController.viewControllers.reversed() {
                                     if let controller = controller as? PeerInfoScreen, controller.peerId == component.peerId {
                                         foundController = true
                                         break
                                     }
                                 }
-                                if !foundController {
-                                    if let controller = context.sharedContext.makePeerInfoController(
-                                        context: context,
-                                        updatedPresentationData: nil,
-                                        peer: peer,
-                                        mode: .gifts,
-                                        avatarInitiallyExpanded: false,
-                                        fromChat: false,
-                                        requestsContext: nil
-                                    ) {
-                                        controllers.append(controller)
+                                if foundController {
+                                    editStack(profileController: nil)
+                                } else {
+                                    Task { @MainActor in
+                                        let profileController = await context.sharedContext.makePeerInfoController(
+                                            context: context,
+                                            updatedPresentationData: nil,
+                                            peer: peer,
+                                            mode: .gifts,
+                                            avatarInitiallyExpanded: false,
+                                            fromChat: false,
+                                            requestsContext: nil
+                                        )
+                                        guard mainController != nil else {
+                                            return
+                                        }
+                                        editStack(profileController: profileController)
                                     }
-                                }
-                                navigationController.setViewControllers(controllers, animated: true)
-                                if let completion = component.completion {
-                                    completion()
                                 }
                             } else {
                                 let navigateToChat = {
@@ -1235,6 +1260,7 @@ final class GiftOptionsScreenComponent: Component {
                 isGlass = true
             }
             
+            let cancelButtonFrame: CGRect
             if isGlass {
                 let barButtonSize = CGSize(width: 44.0, height: 44.0)
                 let cancelButtonSize = self.cancelButton.update(
@@ -1259,17 +1285,10 @@ final class GiftOptionsScreenComponent: Component {
                 )
                 // iPhone Duo: with a side strip the screen's own Close leaves the header row for the strip, centred where a
                 // standard bar's back or close goes.
-                let cancelButtonFrame: CGRect
                 if let sideColumnButtonFrame = environment.sideColumnNavigationButtonFrame {
                     cancelButtonFrame = CGRect(origin: CGPoint(x: floorToScreenPixels(sideColumnButtonFrame.midX - cancelButtonSize.width * 0.5), y: floorToScreenPixels(sideColumnButtonFrame.midY - cancelButtonSize.height * 0.5)), size: cancelButtonSize)
                 } else {
                     cancelButtonFrame = CGRect(origin: CGPoint(x: environment.safeInsets.left + 16.0, y: 16.0), size: cancelButtonSize)
-                }
-                if let cancelButtonView = self.cancelButton.view {
-                    if cancelButtonView.superview == nil {
-                        self.addSubview(cancelButtonView)
-                    }
-                    transition.setFrame(view: cancelButtonView, frame: cancelButtonFrame)
                 }
             } else {
                 let cancelButtonSize = self.cancelButton.update(
@@ -1292,15 +1311,12 @@ final class GiftOptionsScreenComponent: Component {
                     environment: {},
                     containerSize: CGSize(width: availableSize.width, height: 100.0)
                 )
-                let cancelButtonFrame = CGRect(origin: CGPoint(x: environment.safeInsets.left + 16.0, y: environment.statusBarHeight + (environment.navigationHeight - environment.statusBarHeight) / 2.0 - cancelButtonSize.height / 2.0), size: cancelButtonSize)
-                if let cancelButtonView = self.cancelButton.view {
-                    if cancelButtonView.superview == nil {
-                        self.addSubview(cancelButtonView)
-                    }
-                    transition.setFrame(view: cancelButtonView, frame: cancelButtonFrame)
-                }
+                cancelButtonFrame = CGRect(origin: CGPoint(x: environment.safeInsets.left + 16.0, y: environment.statusBarHeight + (environment.navigationHeight - environment.statusBarHeight) / 2.0 - cancelButtonSize.height / 2.0), size: cancelButtonSize)
             }
             
+            if let view = self.cancelButton.view, view.superview == nil {
+                self.addSubview(view)
+            }
             let balanceTitleSize = self.balanceTitle.update(
                 transition: .immediate,
                 component: AnyComponent(MultilineTextComponent(
@@ -1360,6 +1376,18 @@ final class GiftOptionsScreenComponent: Component {
                 balanceIconView.bounds = CGRect(origin: .zero, size: balanceIconSize)
             }
             
+            #if targetEnvironment(macCatalyst)
+            let balanceWidth = max(balanceTitleSize.width, balanceIconSize.width + 2.0 + balanceValueSize.width)
+            let balanceLeft = availableSize.width - environment.safeInsets.right - balanceInset - balanceWidth
+            let cancelButtonX = max(environment.safeInsets.left, balanceLeft - 12.0 - cancelButtonFrame.width)
+            let headerButtonFrame = CGRect(x: cancelButtonX, y: cancelButtonFrame.minY, width: cancelButtonFrame.width, height: cancelButtonFrame.height)
+            #else
+            let headerButtonFrame = cancelButtonFrame
+            #endif
+            if let view = self.cancelButton.view {
+                transition.setFrame(view: view, frame: headerButtonFrame)
+            }
+
             let premiumTitleString: String
             if isSelfGift {
                 premiumTitleString = strings.Gift_Options_GiftSelf_Title
@@ -1551,7 +1579,8 @@ final class GiftOptionsScreenComponent: Component {
                                     color: .purple
                                 )
                             },
-                            isLoading: false
+                            isLoading: false,
+                            showsLastAnimationFrame: true
                         )
                         
                         let _ = visibleItem.update(

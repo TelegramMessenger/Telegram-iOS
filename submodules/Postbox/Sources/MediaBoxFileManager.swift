@@ -77,6 +77,13 @@ public final class MediaBoxFileManager {
                 context.sync()
             }
         }
+        
+        func closeFile() {
+            if let manager = self.manager, let context = self.context {
+                manager.discardItemContext(context: context)
+            }
+            self.context = nil
+        }
     }
     
     final class ItemContext {

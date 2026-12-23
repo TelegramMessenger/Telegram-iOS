@@ -234,11 +234,16 @@ public final class EmojiPagerContentComponent: Component {
     
     public final class ExternalBackground {
         public let effectContainerView: UIView?
+        /// The host shows the tint layers (`effectContainerView`) as vibrancy in the dark theme as well, so there the
+        /// group titles and the search field draw only a faint base over it. Otherwise they are opaque in the dark theme.
+        public let isVibrantInDarkTheme: Bool
         
         public init(
-            effectContainerView: UIView?
+            effectContainerView: UIView?,
+            isVibrantInDarkTheme: Bool = false
         ) {
             self.effectContainerView = effectContainerView
+            self.isVibrantInDarkTheme = isVibrantInDarkTheme
         }
     }
     
@@ -3549,7 +3554,7 @@ public final class EmojiPagerContentComponent: Component {
                     let (groupHeaderSize, centralContentWidth) = groupHeaderView.update(
                         context: component.context,
                         theme: keyboardChildEnvironment.theme,
-                        forceNeedsVibrancy: false,
+                        forceNeedsVibrancy: component.inputInteractionHolder.inputInteraction?.externalBackground?.isVibrantInDarkTheme ?? false,
                         layoutType: itemLayout.layoutType,
                         hasTopSeparator: hasTopSeparator,
                         actionButtonTitle: actionButtonTitle,
@@ -5196,7 +5201,7 @@ public final class EmojiPagerContentComponent: Component {
                 }
                 
                 let searchHeaderFrame = CGRect(origin: CGPoint(x: itemLayout.searchInsets.left, y: itemLayout.searchInsets.top), size: CGSize(width: itemLayout.width - itemLayout.searchInsets.left - itemLayout.searchInsets.right, height: itemLayout.searchHeight))
-                visibleSearchHeader.update(context: component.context, theme: keyboardChildEnvironment.theme, forceNeedsVibrancy: false, strings: keyboardChildEnvironment.strings, text: displaySearchWithPlaceholder, useOpaqueTheme: useOpaqueTheme, isActive: self.isSearchActivated, size: searchHeaderFrame.size, canFocus: !component.searchIsPlaceholderOnly, searchCategories: component.searchCategories, searchState: component.searchState, transition: transition)
+                visibleSearchHeader.update(context: component.context, theme: keyboardChildEnvironment.theme, forceNeedsVibrancy: component.inputInteractionHolder.inputInteraction?.externalBackground?.isVibrantInDarkTheme ?? false, strings: keyboardChildEnvironment.strings, text: displaySearchWithPlaceholder, useOpaqueTheme: useOpaqueTheme, isActive: self.isSearchActivated, size: searchHeaderFrame.size, canFocus: !component.searchIsPlaceholderOnly, searchCategories: component.searchCategories, searchState: component.searchState, transition: transition)
        
                 transition.setFrame(view: visibleSearchHeader, frame: searchHeaderFrame)
                 // Temporary workaround for status selection; use a separate search container (see GIF)

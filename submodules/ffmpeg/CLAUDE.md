@@ -14,8 +14,8 @@ When surveying for breakage:
 
 - **App consumers are guarded lower-bound only** (`#if LIBAVFORMAT_VERSION_MAJOR >= 59`, and its `< 59` complement),
   so removed APIs sit in dead branches and majors can climb freely. That is why `avcodec_close`, `swr_alloc_set_opts`
-  and `av_get_default_channel_layout` still appear in `FFMpegBinding/Sources/*.m` and
-  `tgcalls/group/{AudioStreamingPart*,VideoStreamingPart}.*` although FFmpeg 8 removed them.
+  and `av_get_default_channel_layout` still appear in `FFMpegBinding/Sources/*.m` and in the old engine's decoders'
+  test-only copy (`submodules/TgVoipWebrtc/BroadcastMedia/Tests/EngineReference/`) although FFmpeg 8 removed them.
 - **Don't validate configure component names by grepping `configure`** — it derives them at runtime from
   `libavformat/allformats.c` and `libavcodec/{allcodecs,parsers,bitstream_filters}.c` / `hwaccels.h`
   (`extern const FFOutputFormat ff_<name>_muxer;`). Always control-diff the result against the outgoing version,

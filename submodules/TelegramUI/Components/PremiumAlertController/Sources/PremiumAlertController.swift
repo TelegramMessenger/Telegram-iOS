@@ -19,6 +19,28 @@ public func premiumAlertController(
     let presentationData = context.sharedContext.currentPresentationData.with { $0 }
     let strings = presentationData.strings
     
+    return premiumAlertController(
+        context: context,
+        title: strings.PremiumNeeded_Title,
+        text: text,
+        actions: [
+            .init(title: strings.Common_Cancel),
+            .init(title: strings.PremiumNeeded_Subscribe, type: .default, action: { [weak parentController] in
+                let controller = context.sharedContext.makePremiumIntroController(context: context, source: .nameColor, forceDark: false, dismissed: nil)
+                parentController?.push(controller)
+            })
+        ]
+    )
+}
+
+/// The alert with the 3D premium star over its title, with the caller's own buttons.
+public func premiumAlertController(
+    context: AccountContext,
+    title: String,
+    text: String,
+    actions: [AlertScreen.Action],
+    actionAlignment: AlertScreen.ActionAligmnent = .default
+) -> ViewController {
     var content: [AnyComponentWithIdentity<AlertComponentEnvironment>] = []
     content.append(AnyComponentWithIdentity(
         id: "header",
@@ -27,7 +49,6 @@ public func premiumAlertController(
         )
     ))
     
-    let title = strings.PremiumNeeded_Title
     content.append(AnyComponentWithIdentity(
         id: "title",
         component: AnyComponent(
@@ -41,18 +62,12 @@ public func premiumAlertController(
         )
     ))
     
-    let alertController = AlertScreen(
+    return AlertScreen(
         context: context,
+        configuration: AlertScreen.Configuration(actionAlignment: actionAlignment),
         content: content,
-        actions: [
-            .init(title: strings.Common_Cancel),
-            .init(title: strings.PremiumNeeded_Subscribe, type: .default, action: { [weak parentController] in
-                let controller = context.sharedContext.makePremiumIntroController(context: context, source: .nameColor, forceDark: false, dismissed: nil)
-                parentController?.push(controller)
-            })
-        ]
+        actions: actions
     )
-    return alertController
 }
 
 private final class AlertPremiumStarComponent: Component {

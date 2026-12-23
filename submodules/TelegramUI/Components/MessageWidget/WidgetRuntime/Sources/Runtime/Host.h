@@ -66,7 +66,7 @@ public:
     /// (arc4random_buf). It must not throw.
     virtual void randomBytes(uint8_t* out, size_t count) { arc4random_buf(out, count); }
     /// widget-sandbox's `intl` capability: a request as its shim sends one (`{"kind":…,"locale":…,"opts":{…},…}`,
-    /// Sources/Host/Intl.h) and the answer as its glue gives it: the formatted text, or JSON for the parts and options
+    /// Sources/Engine/QuickJS/Intl/Intl.h) and the answer as its glue gives it: the formatted text, or JSON for the parts and options
     /// kinds. All of Intl's locale data comes from here; the app's is widget-sandbox's iOS glue, Foundation's
     /// formatters. Synchronous, on the widget's queue, inside a step. It must not throw. The default has no locale data
     /// and answers "".

@@ -1161,7 +1161,7 @@ private final class CommunityEditScreenComponent: Component {
                         navigationController.setViewControllers(viewControllers, animated: false)
                     }
                 }
-                if mainController is ActionSheetController {
+                if mainController is AlertScreen {
                     self.environment?.controller()?.present(mainController, in: .window(.root))
                 } else {
                     mainController.navigationPresentation = .flatModal
@@ -1180,21 +1180,18 @@ private final class CommunityEditScreenComponent: Component {
             }
 
             let presentationData = component.context.sharedContext.currentPresentationData.with { $0 }
-            let actionSheet = ActionSheetController(presentationData: presentationData)
-            actionSheet.setItemGroups([
-                ActionSheetItemGroup(items: [
-                    ActionSheetButtonItem(title: presentationData.strings.Settings_RemoveConfirmation, color: .destructive, action: { [weak self, weak actionSheet] in
-                        actionSheet?.dismissAnimated()
+            let alertController = AlertScreen(
+                context: component.context,
+                title: presentationData.strings.Avatar_RemovePhotoConfirmation_Title,
+                text: "",
+                actions: [
+                    .init(title: environment.strings.Common_Cancel),
+                    .init(title: presentationData.strings.Settings_RemoveConfirmation, type: .defaultDestructive, action: { [weak self] in
                         self?.removeAvatar()
                     })
-                ]),
-                ActionSheetItemGroup(items: [
-                    ActionSheetButtonItem(title: environment.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak actionSheet] in
-                        actionSheet?.dismissAnimated()
-                    })
-                ])
-            ])
-            environment.controller()?.present(actionSheet, in: .window(.root))
+                ]
+            )
+            environment.controller()?.present(alertController, in: .window(.root))
         }
 
         private func removeAvatar() {

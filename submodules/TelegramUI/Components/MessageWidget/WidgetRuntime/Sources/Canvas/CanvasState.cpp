@@ -12,7 +12,7 @@
 
 namespace wr::canvas {
 
-CanvasState::CanvasState(JSContext* ctx) : m_ctx(ctx), m_dom(DOMState::of(ctx)) {
+CanvasState::CanvasState(Cx* ctx) : m_ctx(ctx), m_dom(DOMState::of(ctx)) {
     m_dom.attributeListeners().push_back(this);
 }
 
@@ -21,7 +21,7 @@ CanvasState::~CanvasState() {
     listeners.erase(std::remove(listeners.begin(), listeners.end(), this), listeners.end());
 }
 
-CanvasState& CanvasState::of(JSContext* ctx) {
+CanvasState& CanvasState::of(Cx* ctx) {
     std::unique_ptr<CanvasState>& slot = HostState::of(ctx).canvasSlot();
     if (!slot) {
         slot = std::make_unique<CanvasState>(ctx);
@@ -143,7 +143,7 @@ std::optional<DecodedImage> CanvasState::snapshot(uint64_t serial) const {
     return DecodedImage{std::move(image), double(width), double(height)};
 }
 
-void CanvasState::attributeChanged(Element& element, JSAtom localName, Namespace ns) {
+void CanvasState::attributeChanged(Element& element, AtomId localName, Namespace ns) {
     if (ns != Namespace::None || element.ns() != Namespace::HTML) {
         return;
     }

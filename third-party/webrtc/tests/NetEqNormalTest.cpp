@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <vector>
 
+#include "api/environment/environment_factory.h"
 #include "api/neteq/neteq.h"
 #include "modules/audio_coding/neteq/audio_multi_vector.h"
 #include "modules/audio_coding/neteq/background_noise.h"
@@ -31,7 +32,7 @@ int g_failures = 0;
 // A decoded frame of `frames` samples after comfort noise, with no comfort noise decoder active (the crossfade then
 // runs over the decoded audio itself), as upstream's `Normal.LastModeRfc3389CngSmallInput`.
 void testShortFrameAfterComfortNoise(int fsHz, size_t frames) {
-    webrtc::DecoderDatabase db(rtc::scoped_refptr<webrtc::AudioDecoderFactory>(), absl::nullopt);
+    webrtc::DecoderDatabase db(webrtc::CreateEnvironment(), webrtc::scoped_refptr<webrtc::AudioDecoderFactory>());
     webrtc::BackgroundNoise bgn(1);
     webrtc::Normal normal(fsHz, &db, bgn, /*expand=*/nullptr, /*statistics=*/nullptr);
     webrtc::AudioMultiVector output(1);

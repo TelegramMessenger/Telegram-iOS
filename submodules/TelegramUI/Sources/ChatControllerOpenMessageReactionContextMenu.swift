@@ -413,7 +413,9 @@ extension ChatControllerImpl {
             }
         
             let reactionsAttribute = mergedMessageReactions(attributes: message.attributes, isTags: false)
-            let _ = (ChatSendStarsScreen.initialData(context: self.context, peerId: message.id.peerId, reactSubject: .message(message.id), topPeers: reactionsAttribute?.topPeers ?? [], completion: { [weak self] amount, privacy, isBecomingTop, transitionOut in
+            // Loading may wait for a refetch of the message's reactions (a top sender not stored): a second tap meanwhile
+            // replaces the pending open rather than pushing a second sheet.
+            self.sendStarsScreenInitialDataDisposable.set((ChatSendStarsScreen.initialData(context: self.context, peerId: message.id.peerId, reactSubject: .message(message.id), topPeers: reactionsAttribute?.topPeers ?? [], completion: { [weak self] amount, privacy, isBecomingTop, transitionOut in
                 guard let self, amount > 0 else {
                     return
                 }
@@ -516,7 +518,7 @@ extension ChatControllerImpl {
                 }
                 HapticFeedback().tap()
                 self.push(ChatSendStarsScreen(context: self.context, initialData: initialData))
-            })
+            }))
         })
     }
     

@@ -51,6 +51,8 @@ public final class ListViewItemCoreListItem: CoreListItem {
 
 /// Hosts a `ListViewItemNode` in a CoreList row. CoreList owns this view's frame; the node fills it.
 public final class ListViewItemCoreListView: UIView, CoreListItemView {
+    /// The row's item's identity (what a selection reports, `ListViewItemCoreListSelectionRecognizer.onSelected`).
+    public private(set) var identity: AnyHashable
     public private(set) var listItem: ListViewItem
     public private(set) var itemNode: ListViewItemNode?
     private var neighbors: ListViewItemNeighbors
@@ -67,6 +69,7 @@ public final class ListViewItemCoreListView: UIView, CoreListItemView {
     public var onContentDidChange: ((_ animated: Bool) -> Void)?
 
     init(item: ListViewItemCoreListItem) {
+        self.identity = item.identity
         self.listItem = item.listItem
         self.neighbors = item.neighbors
         self.leftInset = item.leftInset
@@ -79,6 +82,7 @@ public final class ListViewItemCoreListView: UIView, CoreListItemView {
     }
 
     func setItem(_ item: ListViewItemCoreListItem, transition: CoreListTransition) {
+        self.identity = item.identity
         self.listItem = item.listItem
         self.neighbors = item.neighbors
         self.leftInset = item.leftInset
@@ -99,6 +103,17 @@ public final class ListViewItemCoreListView: UIView, CoreListItemView {
             itemNode.frame = frame
         }
         return self.lastHeight
+    }
+
+    /// Lays the hosted node out again with the same item, through `transition`, at once: ListView's `.ForceUpdate` of a
+    /// visible node, for state the item reads while it lays out that its content does not carry (the chat list's inline
+    /// forum). The node's height must not change: the list is not told.
+    public func relayout(transition: CoreListTransition) {
+        guard self.itemNode != nil, self.lastWidth > 0.0 else {
+            return
+        }
+        self.pendingTransition = transition
+        self.rebuild(width: self.lastWidth)
     }
 
     public func visibleRectUpdated(_ visibleRect: CGRect?) {

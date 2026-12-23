@@ -63,13 +63,16 @@ public func resizableSheetHorizontalPlacement(containerSize: CGSize, safeInsets:
 /// Only a landscape layout beside a side strip has one: there the strip runs the full height and carries a corner
 /// block at one end (the unfolded screen's status corner at the top, folded landscape-left's block at the bottom),
 /// which a sheet spanning the container would run under, with its content kept to the band off the sheet's centre.
-/// The whole sheet keeps to the band instead, clear of the strip and its block, and its content has no side inset
-/// to keep. In portrait the sheet stays a bottom panel across the strip, below the status corner.
+/// The whole sheet keeps clear of the strip and its block instead, and its content has no side inset to keep. It
+/// keeps as far from the other edge, centred on the screen: kept to the band, it ran flush into the edge opposite the
+/// strip with an empty strip beside it (#182). In portrait the sheet stays a bottom panel across the strip, below the
+/// status corner.
 public func sheetBandPlacement(containerSize: CGSize, safeInsets: UIEdgeInsets) -> SheetHorizontalPlacement? {
     if containerSize.width <= containerSize.height || safeInsets.left == safeInsets.right {
         return nil
     }
-    return SheetHorizontalPlacement(minX: safeInsets.left, width: containerSize.width - safeInsets.left - safeInsets.right, contentSideInsets: UIEdgeInsets())
+    let sideInset = max(safeInsets.left, safeInsets.right)
+    return SheetHorizontalPlacement(minX: sideInset, width: containerSize.width - sideInset * 2.0, contentSideInsets: UIEdgeInsets())
 }
 
 /// The frame of a sheet shown as a centered card (where the layout `presentsFloatingPanels`) whose content is
@@ -101,8 +104,9 @@ public func centeredSheetFrame(containerSize: CGSize, contentHeight: CGFloat, ma
 /// In portrait, where sheets span iPhone Duo's side strip below the status corner, a strip side counts only where the
 /// screen-centered alert would reach one of its corner blocks (lifted by the keyboard in folded portrait), overlapping
 /// it by more than 1pt (a 300pt alert on the 466pt folded screen ends 1pt inside the 84pt block), so the alert centers
-/// on the screen whatever is behind it. In landscape, where sheets keep to the band (`resizableSheetHorizontalPlacement`,
-/// `sheetBandPlacement`), the safe insets. Without corner blocks (every other device) the safe insets.
+/// on the screen whatever is behind it. In landscape, where resizable sheets keep to the band
+/// (`resizableSheetHorizontalPlacement`; full-width ones keep clear of the strip on both sides, `sheetBandPlacement`),
+/// the safe insets. Without corner blocks (every other device) the safe insets.
 public func centeredAlertSideInsets(alertWidth: CGFloat, alertMinY: CGFloat, alertMaxY: CGFloat, containerSize: CGSize, safeInsets: UIEdgeInsets, reservedCorners: ContainerViewLayoutCorners) -> (left: CGFloat, right: CGFloat) {
     if containerSize.width > containerSize.height {
         return (safeInsets.left, safeInsets.right)

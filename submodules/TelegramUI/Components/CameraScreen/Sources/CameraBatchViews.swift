@@ -90,6 +90,7 @@ private let cellGradientImage: UIImage = {
 
 final class CameraBatchCounterView: UIControl {
     static let size = CGSize(width: 38.0, height: 38.0)
+    static let circleCenterX: CGFloat = 18.5
 
     private let wrapperView = UIView()
     private let backgroundView = UIImageView(image: counterBackgroundImage)
@@ -114,9 +115,8 @@ final class CameraBatchCounterView: UIControl {
 
         self.wrapperView.addSubview(self.backgroundView)
 
-        self.countLabel.font = Font.with(size: 18.0, design: .round)
+        self.countLabel.font = Font.with(size: 18.0, design: .round, weight: .bold)
         self.countLabel.textColor = .white
-        self.countLabel.textAlignment = .center
         self.wrapperView.addSubview(self.countLabel)
 
         self.crossView.alpha = 0.0
@@ -149,7 +149,9 @@ final class CameraBatchCounterView: UIControl {
         self.wrapperView.transform = transform
         self.backgroundView.frame = CGRect(origin: CGPoint(x: floor((self.bounds.width - 38.0) / 2.0), y: floor((self.bounds.height - 38.0) / 2.0) + 2.0), size: CGSize(width: 38.0, height: 38.0))
         let circleCenter = CGPoint(x: self.backgroundView.frame.minX + 19.0, y: self.backgroundView.frame.minY + 16.5)
-        self.countLabel.frame = CGRect(x: circleCenter.x - 19.0, y: circleCenter.y - 12.0 + UIScreenPixel, width: 38.0, height: 24.0)
+        self.countLabel.sizeToFit()
+        let labelWidth = ceil(self.countLabel.frame.width)
+        self.countLabel.frame = CGRect(x: self.backgroundView.frame.minX - 1.0 + UIScreenPixel + (38.0 - labelWidth) / 2.0, y: self.backgroundView.frame.minY + 5.0 + UIScreenPixel, width: labelWidth, height: self.countLabel.frame.height)
         self.crossView.frame = CGRect(origin: CGPoint(x: circleCenter.x - 5.5, y: circleCenter.y - 5.5), size: CGSize(width: 11.0, height: 11.0))
     }
 
@@ -184,6 +186,7 @@ final class CameraBatchCounterView: UIControl {
         let increasing = count > self.count
         self.count = count
         self.countLabel.text = "\(count)"
+        self.setNeedsLayout()
         guard animated, self.isShown, !self.isToggled else {
             return
         }

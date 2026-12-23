@@ -4,24 +4,33 @@ import XCTest
 final class WebIDLExtendedAttributeTests: XCTestCase {
     private let options = EmitterOptions(implNamespace: "wr::testidl", tableNamespace: "wr::testidl", headerName: "TestBindings.h")
 
+    /// The neutral output followed by the QuickJS back end's.
     private func emit(_ source: String) throws -> (header: String, source: String) {
-        return try emitCpp(try resolve([try parseIDL(source, file: "t.webidl")]), options: self.options)
+        let out = try emitCpp(try resolve([try parseIDL(source, file: "t.webidl")]), options: self.options)
+        let glue = try XCTUnwrap(out.engines[.quickjs])
+        return (out.header + glue.header, out.source + glue.source)
     }
 
     func testLegacyUnforgeableMarksTheMember() throws {
         let out = try emit("""
         interface T { [LegacyUnforgeable] readonly attribute DOMString serial; [LegacyUnforgeable] DOMString stamp(); readonly attribute DOMString plain; const long K = 1; };
         """)
-        XCTAssertTrue(out.source.contains("{\"serial\", wr::MemberKind::Attribute, nullptr, T_get_serial, nullptr, 0, 0, false, false, true},"), out.source)
-        XCTAssertTrue(out.source.contains("{\"stamp\", wr::MemberKind::Method, T_stamp, nullptr, nullptr, 0, 0, false, false, true},"), out.source)
-        XCTAssertTrue(out.source.contains("{\"plain\", wr::MemberKind::Attribute, nullptr, T_get_plain, nullptr, 0, 0, false, false, false},"), out.source)
-        XCTAssertTrue(out.source.contains("{\"K\", wr::MemberKind::Constant, nullptr, nullptr, nullptr, 0, 1, false, false, false},"), out.source)
-        XCTAssertTrue(out.source.contains("{nullptr, wr::MemberKind::Method, nullptr, nullptr, nullptr, 0, 0, false, false, false},"), out.source)
+        XCTAssertTrue(out.source.contains("{\"serial\", wr::MemberKind::Attribute, /* setter */ false, 0, 0, false, false, true},"), out.source)
+        XCTAssertTrue(out.source.contains("{nullptr, T_get_serial, nullptr},"), out.source)
+        XCTAssertTrue(out.source.contains("{\"stamp\", wr::MemberKind::Method, /* setter */ false, 0, 0, false, false, true},"), out.source)
+        XCTAssertTrue(out.source.contains("{T_stamp, nullptr, nullptr},"), out.source)
+        XCTAssertTrue(out.source.contains("{\"plain\", wr::MemberKind::Attribute, /* setter */ false, 0, 0, false, false, false},"), out.source)
+        XCTAssertTrue(out.source.contains("{nullptr, T_get_plain, nullptr},"), out.source)
+        XCTAssertTrue(out.source.contains("{\"K\", wr::MemberKind::Constant, /* setter */ false, 0, 1, false, false, false},"), out.source)
+        XCTAssertTrue(out.source.contains("{nullptr, nullptr, nullptr},"), out.source)
+        XCTAssertTrue(out.source.contains("{nullptr, wr::MemberKind::Method, false, 0, 0, false, false, false},"), out.source)
+        XCTAssertTrue(out.source.contains("{nullptr, nullptr, nullptr},"), out.source)
     }
 
     func testAnUnforgeableStringifierMakesAnUnforgeableToString() throws {
         let out = try emit("interface L { [LegacyUnforgeable] stringifier attribute DOMString href; };")
-        XCTAssertTrue(out.source.contains("{\"toString\", wr::MemberKind::Method, L_toString, nullptr, nullptr, 0, 0, false, false, true},"), out.source)
+        XCTAssertTrue(out.source.contains("{\"toString\", wr::MemberKind::Method, /* setter */ false, 0, 0, false, false, true},"), out.source)
+        XCTAssertTrue(out.source.contains("{L_toString, nullptr, nullptr},"), out.source)
     }
 
     func testGlobalIsInTheTable() throws {
@@ -41,9 +50,10 @@ final class WebIDLExtendedAttributeTests: XCTestCase {
 
     func testReplaceableGetsADataPropertySetter() throws {
         let out = try emit("interface W { [Replaceable] readonly attribute W self; };")
-        XCTAssertTrue(out.source.contains("static JSValue W_set_self(JSContext* ctx, JSValueConst thisVal, JSValueConst value)"), out.source)
+        XCTAssertTrue(out.source.contains("static JSValue W_set_self(JSContext* jsctx, JSValueConst thisVal, JSValueConst value)"), out.source)
         XCTAssertTrue(out.source.contains("wr::replaceAttribute(ctx, thisVal, \"self\", value);"), out.source)
-        XCTAssertTrue(out.source.contains("{\"self\", wr::MemberKind::Attribute, nullptr, W_get_self, W_set_self, 0, 0, false, false, false},"), out.source)
+        XCTAssertTrue(out.source.contains("{\"self\", wr::MemberKind::Attribute, /* setter */ true, 0, 0, false, false, false},"), out.source)
+        XCTAssertTrue(out.source.contains("{nullptr, W_get_self, W_set_self},"), out.source)
     }
 
     func testEventHandlerAttributesCallTheHandlerHooks() throws {
@@ -54,11 +64,12 @@ final class WebIDLExtendedAttributeTests: XCTestCase {
         typedef OnErrorEventHandlerNonNull? OnErrorEventHandler;
         interface T { attribute EventHandler onclick; attribute OnErrorEventHandler onerror; };
         """)
-        XCTAssertTrue(out.source.contains("return wr::getEventHandler(ctx, self, wr::tableAtom(ctx, 0));"), out.source)
-        XCTAssertTrue(out.source.contains("wr::setEventHandler(ctx, self, wr::tableAtom(ctx, 0), value);"), out.source)
-        XCTAssertTrue(out.source.contains("wr::setEventHandler(ctx, self, wr::tableAtom(ctx, 1), value);"), out.source)
+        XCTAssertTrue(out.source.contains("return wr::qjs::release(wr::getEventHandler(ctx, self, wr::tableAtom(ctx, 0)));"), out.source)
+        XCTAssertTrue(out.source.contains("wr::setEventHandler(ctx, self, wr::tableAtom(ctx, 0), wr::qjs::dup(ctx, value));"), out.source)
+        XCTAssertTrue(out.source.contains("wr::setEventHandler(ctx, self, wr::tableAtom(ctx, 1), wr::qjs::dup(ctx, value));"), out.source)
         XCTAssertTrue(out.source.contains("    \"click\",\n    \"error\","), out.source)
-        XCTAssertTrue(out.source.contains("{\"onclick\", wr::MemberKind::Attribute, nullptr, T_get_onclick, T_set_onclick, 0, 0, false, false, false},"), out.source)
+        XCTAssertTrue(out.source.contains("{\"onclick\", wr::MemberKind::Attribute, /* setter */ true, 0, 0, false, false, false},"), out.source)
+        XCTAssertTrue(out.source.contains("{nullptr, T_get_onclick, T_set_onclick},"), out.source)
     }
 
     func testEventHandlerAttributesMustBeWritableAndNamedOn() {

@@ -220,6 +220,20 @@ final class ContactsControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
             }*/
         }
         
+        self.contactListNode.hasContactsUpdated = { [weak self] isFirstContents in
+            guard let self, let (layout, _) = self.containerLayout else {
+                return
+            }
+            // The sort button waits for the first contact (`contactsNavigationButtons`). The bar applies its content
+            // with a scroll, as `containerLayoutUpdated` ends.
+            let transition: ContainedViewLayoutTransition = isFirstContents ? .immediate : .animated(duration: 0.2, curve: .easeInOut)
+            let _ = self.updateNavigationBar(layout: layout, transition: transition)
+            if let navigationBarComponentView = self.navigationBarView.view as? ChatListNavigationBar.View {
+                navigationBarComponentView.deferScrollApplication = false
+                navigationBarComponentView.applyCurrentScroll(transition: ComponentTransition(transition))
+            }
+        }
+
         self.contactListNode.contentScrollingEnded = { [weak self] listView in
             guard let self else {
                 return false
@@ -302,53 +316,61 @@ final class ContactsControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
         let tabsNodeIsSearch = false
         
         let title: String
-        let leftButton: NavigationBarComponent.Button?
-        let rightButtons: [NavigationBarComponent.Button]
-        
         if let selectionState = self.contactListNode.selectionState {
             title = self.presentationData.strings.Contacts_SelectedContacts(Int32(selectionState.selectedPeerIndices.count))
-            leftButton = NavigationBarComponent.Button(id: "done",
-                content: .text(title: self.presentationData.strings.Common_Done, isBold: true),
-                action: { [weak self] sourceView in
-                    guard let self else {
-                        return
-                    }
-                    self.contactListNode.updateSelectionState { _ in
-                        return nil
-                    }
-                }
-            )
-            rightButtons = []
         } else {
             title = self.presentationData.strings.Contacts_Title
-            let sortButton = NavigationBarComponent.Button(id: "sort",
-                content: .text(title: self.presentationData.strings.Contacts_Sort, isBold: false),
-                action: { [weak self] sourceView in
-                    guard let self else {
-                        return
-                    }
-                    
-                    self.controller?.presentSortMenu(sourceView: sourceView, gesture: nil)
-                }
-            )
-            let addButton = NavigationBarComponent.Button(id: "add",
-                content: .icon(imageName: "Chat List/AddIcon"),
-                overflow: NavigationBarComponent.OverflowInfo(title: self.presentationData.strings.Contacts_VoiceOver_AddContact, iconName: nil, priority: nil),
-                action: { [weak self] _ in
-                    guard let self else {
-                        return
-                    }
-                    self.controller?.addPressed()
-                }
-            )
-            // The left is the back button's: Sort stands on the right, its own capsule beside Add.
-            leftButton = nil
-            rightButtons = [sortButton, addButton]
         }
         
-        // Pushed (from Settings) the header has a back button.
-        let backPressed: (() -> Void)? = { [weak self] in
-            self?.controller?.navigationController?.popViewController(animated: true)
+        let buttons = contactsNavigationButtons(mode: self.controller?.mode ?? .tab, isSelecting: self.contactListNode.selectionState != nil, hasContacts: self.contactListNode.hasContacts)
+        let strings = self.presentationData.strings
+        let makeButton: (ContactsNavigationButton) -> NavigationBarComponent.Button = { [self] button in
+            switch button {
+            case .done:
+                return NavigationBarComponent.Button(id: "done",
+                    content: .text(title: strings.Common_Done, isBold: true),
+                    action: { [weak self] sourceView in
+                        guard let self else {
+                            return
+                        }
+                        self.contactListNode.updateSelectionState { _ in
+                            return nil
+                        }
+                    }
+                )
+            case .sort:
+                return NavigationBarComponent.Button(id: "sort",
+                    content: .icon(imageName: "Navigation/Sort"),
+                    overflow: NavigationBarComponent.OverflowInfo(title: strings.Contacts_Sort, iconName: nil, priority: nil),
+                    action: { [weak self] sourceView in
+                        guard let self else {
+                            return
+                        }
+                        
+                        self.controller?.presentSortMenu(sourceView: sourceView, gesture: nil)
+                    }
+                )
+            case .add:
+                return NavigationBarComponent.Button(id: "add",
+                    content: .icon(imageName: "Chat List/AddIcon"),
+                    overflow: NavigationBarComponent.OverflowInfo(title: strings.Contacts_VoiceOver_AddContact, iconName: nil, priority: nil),
+                    action: { [weak self] _ in
+                        guard let self else {
+                            return
+                        }
+                        self.controller?.addPressed()
+                    }
+                )
+            }
+        }
+        let leftButton = buttons.left.map(makeButton)
+        let rightButtons = buttons.right.map(makeButton)
+        
+        var backPressed: (() -> Void)?
+        if self.controller?.mode == .navigation {
+            backPressed = { [weak self] in
+                self?.controller?.navigationController?.popViewController(animated: true)
+            }
         }
         let primaryContent = ChatListHeaderComponent.Content(
             title: self.presentationData.strings.Contacts_Title,
@@ -569,6 +591,7 @@ private final class ContactContextExtractedContentSource: ContextExtractedConten
 }
 
 public func presentContactAccessPicker(context: AccountContext) {
+    #if !targetEnvironment(macCatalyst)   // the limited-access contacts picker (contactAccessPicker) is iOS 18's; macOS has no limited contacts access
     if #available(iOS 18.0, *), let rootViewController = context.sharedContext.mainWindow?.viewController?.view.window?.rootViewController {
         var dismissImpl: (() -> Void)?
         let pickerView = ContactAccessPickerHostingView(completionHandler: { [weak rootViewController] ids in
@@ -587,8 +610,10 @@ public func presentContactAccessPicker(context: AccountContext) {
             })
         }
     }
+    #endif
 }
 
+#if !targetEnvironment(macCatalyst)
 @available(iOS 18.0, *)
 struct ContactAccessPickerHostingView: View {
     @State var presented = true
@@ -608,3 +633,4 @@ struct ContactAccessPickerHostingView: View {
             }
     }
 }
+#endif

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Sources/Engine/Cx.h"
 #include <string>
 
 #include "Sources/DOM/Element.h"
@@ -14,28 +15,28 @@ public:
 
     // HTMLElement's focus and activation members (M1d plan, Task 3; Sources/Events/UserActions.h).
     /// HTML's click(): a synthetic, untrusted click at this element, unless it is a disabled form control.
-    void click(JSContext* ctx);
+    void click(Cx* ctx);
     // CSSOM View (V3 plan, Task 3; Sources/DOM/Geometry.cpp): layout queries.
-    Element* offsetParent(JSContext* ctx);
-    int32_t offsetTop(JSContext* ctx);
-    int32_t offsetLeft(JSContext* ctx);
-    int32_t offsetWidth(JSContext* ctx);
-    int32_t offsetHeight(JSContext* ctx);
-    void focus(JSContext* ctx);
-    void blur(JSContext* ctx);
-    int32_t tabIndex(JSContext* ctx);
-    void setTabIndex(JSContext* ctx, int32_t value);
-    bool hasActivationBehavior(JSContext* ctx) override;
-    void legacyPreActivationBehavior(JSContext* ctx) override;
-    void activationBehavior(JSContext* ctx, Event& event) override;
-    void legacyCanceledActivationBehavior(JSContext* ctx) override;
+    Element* offsetParent(Cx* ctx);
+    int32_t offsetTop(Cx* ctx);
+    int32_t offsetLeft(Cx* ctx);
+    int32_t offsetWidth(Cx* ctx);
+    int32_t offsetHeight(Cx* ctx);
+    void focus(Cx* ctx);
+    void blur(Cx* ctx);
+    int32_t tabIndex(Cx* ctx);
+    void setTabIndex(Cx* ctx, int32_t value);
+    bool hasActivationBehavior(Cx* ctx) override;
+    void legacyPreActivationBehavior(Cx* ctx) override;
+    void activationBehavior(Cx* ctx, Event& event) override;
+    void legacyCanceledActivationBehavior(Cx* ctx) override;
     /// A checkbox's or radio's state from its legacy-pre-activation steps to the end of its click's dispatch.
-    void saveActivation(JSContext* ctx, bool checked, Element* previousRadio);
+    void saveActivation(Cx* ctx, bool checked, Element* previousRadio);
     bool savedChecked() const { return m_savedChecked; }
     Element* savedRadio() const;
-    void clearActivation(JSContext* ctx);
-    void trace(JSRuntime* rt, JS_MarkFunc* mark) const override;
-    void dispose(JSRuntime* rt) override;
+    void clearActivation(Cx* ctx);
+    void trace(Tracer& t) const override;
+    void dispose() override;
 
 private:
     bool m_savedChecked = false;
@@ -46,8 +47,8 @@ private:
 class HTMLInputElement : public HTMLElement {
 public:
     using HTMLElement::HTMLElement;
-    void select(JSContext*) {}
-    void setSelectionRange(JSContext*, uint32_t, uint32_t, std::optional<String>) {}
+    void select(Cx*) {}
+    void setSelectionRange(Cx*, uint32_t, uint32_t, std::optional<String>) {}
 };
 
 /// A dialog as profile 1's sandbox has it (V4 plan, Task 8; RB §8.2): show() and showModal() set open; close() sets the
@@ -56,12 +57,12 @@ public:
 class HTMLDialogElement : public HTMLElement {
 public:
     using HTMLElement::HTMLElement;
-    String returnValue(JSContext* ctx) const;
-    void setReturnValue(JSContext* ctx, String value);
-    void show(JSContext* ctx);
-    void showModal(JSContext* ctx);
-    void close(JSContext* ctx, std::optional<String> returnValue);
-    void dispose(JSRuntime* rt) override;
+    String returnValue(Cx* ctx) const;
+    void setReturnValue(Cx* ctx, String value);
+    void show(Cx* ctx);
+    void showModal(Cx* ctx);
+    void close(Cx* ctx, std::optional<String> returnValue);
+    void dispose() override;
 
 private:
     Held m_returnValue;
@@ -77,19 +78,19 @@ class HTMLTemplateElement : public HTMLElement {
 public:
     using HTMLElement::HTMLElement;
     /// Made on first use, in the node document's template contents owner document, with this element as its host.
-    DocumentFragment* content(JSContext* ctx);
+    DocumentFragment* content(Cx* ctx);
     bool hostsContents() const override { return !m_content.isUndefined(); }
     /// HTML's cloning steps: a deep clone copies the contents (queued, for cloneNodeInto's loop).
-    void cloneSteps(JSContext* ctx, Node& copy, bool subtree, CloneQueue& pending) override;
-    void trace(JSRuntime* rt, JS_MarkFunc* mark) const override;
-    void dispose(JSRuntime* rt) override;
+    void cloneSteps(Cx* ctx, Node& copy, bool subtree, CloneQueue& pending) override;
+    void trace(Tracer& t) const override;
+    void dispose() override;
 
 private:
     Held m_content;
 };
 
 /// HTML's "child text content": the data of the Text children, in order (not of the descendants).
-String childTextContent(JSContext* ctx, Node& node);
+String childTextContent(Cx* ctx, Node& node);
 
 /// The script element (https://html.spec.whatwg.org/multipage/scripting.html#the-script-element). Its state is HTML's;
 /// "prepare the script element" and "execute the script element" are Host/Scripts.cpp.
@@ -104,7 +105,7 @@ public:
     /// The parser document: the document whose parser made this element (HTML's parser sets it; the fragment parser
     /// does not). A counted reference, traced.
     Document* parserDocument() const;
-    void setParserDocument(JSContext* ctx, Document* document);
+    void setParserDocument(Cx* ctx, Document* document);
     bool parserInserted() const { return !m_parserDocument.isUndefined(); }
     bool alreadyStarted() const { return m_alreadyStarted; }
     void setAlreadyStarted(bool value) { m_alreadyStarted = value; }
@@ -118,28 +119,28 @@ public:
     Kind scriptKind() const { return m_kind; }
     void setScriptKind(Kind kind) { m_kind = kind; }
     Document* preparationTimeDocument() const;
-    void setPreparationTimeDocument(JSContext* ctx, Document& document);
+    void setPreparationTimeDocument(Cx* ctx, Document& document);
     Result result() const { return m_result; }
-    void setNullResult(JSRuntime* rt);
-    void setResult(JSContext* ctx, const String& source, const String& url);
-    String resultSource(JSContext* ctx) const;
+    void setNullResult();
+    void setResult(Cx* ctx, const String& source, const String& url);
+    String resultSource(Cx* ctx) const;
     /// The result's URL, converted to UTF-8.
-    std::string resultURL(JSContext* ctx) const;
+    std::string resultURL(Cx* ctx) const;
 
     // HTMLScriptElement
-    bool async(JSContext* ctx);
-    void setAsync(JSContext* ctx, bool value);
-    String text(JSContext* ctx) { return childTextContent(ctx, *this); }
-    void setText(JSContext* ctx, String value);
-    static bool supports(JSContext* ctx, String type);
+    bool async(Cx* ctx);
+    void setAsync(Cx* ctx, bool value);
+    String text(Cx* ctx) { return childTextContent(ctx, *this); }
+    void setText(Cx* ctx, String value);
+    static bool supports(Cx* ctx, String type);
 
     /// HTML's cloning steps: the copy is already started when this element is (a clone of an inert script stays
     /// inert). A copy has no parser document.
-    void cloneSteps(JSContext* ctx, Node& copy, bool subtree, CloneQueue& pending) override {
+    void cloneSteps(Cx* ctx, Node& copy, bool subtree, CloneQueue& pending) override {
         static_cast<HTMLScriptElement&>(copy).setAlreadyStarted(m_alreadyStarted);
     }
-    void trace(JSRuntime* rt, JS_MarkFunc* mark) const override;
-    void dispose(JSRuntime* rt) override;
+    void trace(Tracer& t) const override;
+    void dispose() override;
 
 private:
     Held m_parserDocument;
@@ -167,16 +168,16 @@ class SVGGraphicsElement : public SVGElement {
 public:
     using SVGElement::SVGElement;
     /// The user-unit box of the shape, or of the shapes a container holds; all zero when not rendered.
-    Ref<DOMRect> getBBox(JSContext* ctx, idl::SVGBoundingBoxOptions options);
+    Ref<DOMRect> getBBox(Cx* ctx, idl::SVGBoundingBoxOptions options);
 };
 
 /// rect, circle, ellipse, line, polyline, polygon, path.
 class SVGGeometryElement final : public SVGGraphicsElement {
 public:
     using SVGGraphicsElement::SVGGraphicsElement;
-    double getTotalLength(JSContext* ctx);
+    double getTotalLength(Cx* ctx);
     /// Clamped to [0, the length].
-    Ref<DOMPoint> getPointAtLength(JSContext* ctx, Unrestricted distance);
+    Ref<DOMPoint> getPointAtLength(Cx* ctx, Unrestricted distance);
 };
 
 /// text, tspan, textPath.
@@ -184,9 +185,9 @@ class SVGTextContentElement final : public SVGGraphicsElement {
 public:
     using SVGGraphicsElement::SVGGraphicsElement;
     /// UTF-16 code units of the text.
-    int32_t getNumberOfChars(JSContext* ctx);
+    int32_t getNumberOfChars(Cx* ctx);
     /// The text's advance in its font, in user units.
-    double getComputedTextLength(JSContext* ctx);
+    double getComputedTextLength(Cx* ctx);
 };
 
 } // namespace wr

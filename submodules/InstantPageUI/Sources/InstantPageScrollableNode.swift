@@ -11,6 +11,17 @@ public protocol InstantPageScrollableItem: AnyObject, InstantPageItem {
     var isRTL: Bool { get }
     
     func textItemAtLocation(_ location: CGPoint) -> (InstantPageTextItem, CGPoint)?
+    /// Every text item the item draws, each with the offset of its frame in the item's content where it is drawn.
+    func textItemsWithOffsets() -> [(InstantPageTextItem, CGPoint)]
+}
+
+/// Where a scrollable block starts scrolled: at its leading edge, the far end for right-to-left content. Also what a
+/// host assumes for a block whose node is not loaded.
+public func instantPageScrollableInitialContentOffset(_ item: InstantPageScrollableItem) -> CGPoint {
+    if item.isRTL {
+        return CGPoint(x: item.contentSize.width + item.horizontalInset * 2.0 - item.frame.width, y: 0.0)
+    }
+    return CGPoint()
 }
 
 private final class InstantPageScrollableContentNodeParameters: NSObject {
@@ -50,13 +61,16 @@ public final class InstantPageScrollableContentNode: ASDisplayNode {
     }
 }
 
-public final class InstantPageScrollableNode: ASScrollNode, InstantPageNode {
+public final class InstantPageScrollableNode: ASScrollNode, InstantPageNode, UIScrollViewDelegate {
     public let item: InstantPageScrollableItem
     let contentNode: InstantPageScrollableContentNode
     
     public var contentOffset: CGPoint {
         return self.view.contentOffset
     }
+    
+    /// Called whenever the content scrolls horizontally.
+    public var contentOffsetUpdated: (() -> Void)?
     
     init(item: InstantPageScrollableItem, additionalNodes: [InstantPageNode]) {
         self.item = item
@@ -66,16 +80,16 @@ public final class InstantPageScrollableNode: ASScrollNode, InstantPageNode {
         self.isOpaque = false
         self.contentNode.frame = CGRect(origin: CGPoint(x: item.horizontalInset, y: 0.0), size: item.contentSize)
         self.view.contentSize = CGSize(width: item.contentSize.width + item.horizontalInset * 2.0, height: item.contentSize.height)
-        if item.isRTL {
-            self.view.contentOffset = CGPoint(x: self.view.contentSize.width - item.frame.width, y: 0.0)
-        }
+        self.view.contentOffset = instantPageScrollableInitialContentOffset(item)
         self.view.alwaysBounceVertical = false
         self.view.showsHorizontalScrollIndicator = false
         self.view.showsVerticalScrollIndicator = false
         if #available(iOSApplicationExtension 11.0, iOS 11.0, *) {
             self.view.contentInsetAdjustmentBehavior = .never
         }
+        instantPageHideAutomaticEdgeEffects(self.view)
         self.addSubnode(self.contentNode)
+        self.view.delegate = self
         
         self.view.interactiveTransitionGestureRecognizerTest = { [weak self] point -> Bool in
             if let strongSelf = self {
@@ -88,6 +102,15 @@ public final class InstantPageScrollableNode: ASScrollNode, InstantPageNode {
                 return false
             }
         }
+    }
+    
+    public func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        self.contentOffsetUpdated?()
+    }
+    
+    /// Scrolls horizontally so that `rect`, in this node's bounds coordinates, is visible with the item's inset around it.
+    public func scrollRectToVisible(_ rect: CGRect, animated: Bool) {
+        self.view.scrollRectToVisible(rect.insetBy(dx: -self.item.horizontalInset, dy: 0.0), animated: animated)
     }
     
     public func updateIsVisible(_ isVisible: Bool) {

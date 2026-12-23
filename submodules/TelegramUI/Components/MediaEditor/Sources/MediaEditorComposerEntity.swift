@@ -117,7 +117,7 @@ func mediaEditorAnimatedStickerDurations(entities: [DrawingEntity], fileDuration
     }
 }
 
-func composerEntitiesForDrawingEntity(postbox: Postbox, textScale: CGFloat, entity: DrawingEntity, colorSpace: CGColorSpace, tintColor: UIColor? = nil) -> [MediaEditorComposerEntity] {
+func composerEntitiesForDrawingEntity(postbox: Postbox, textScale: CGFloat, entity: DrawingEntity, colorSpace: CGColorSpace, tintColor: UIColor? = nil, trimRange: Range<Double>? = nil) -> [MediaEditorComposerEntity] {
     if entity is DrawingWeatherEntity {
         return []
     } else if let entity = entity as? DrawingStickerEntity {
@@ -158,6 +158,12 @@ func composerEntitiesForDrawingEntity(postbox: Postbox, textScale: CGFloat, enti
             }
             return [MediaEditorComposerStickerEntity(postbox: postbox, content: content, position: entity.position, scale: scale, rotation: entity.rotation, baseSize: entity.baseSize, mirrored: entity.mirrored, colorSpace: colorSpace, tintColor: tintColor, isStatic: entity.isExplicitlyStatic)]
         }
+    } else if let entity = entity as? DrawingCaptionsEntity {
+        if entity.isPending {
+            // Transcription still running: nothing to draw into the video.
+            return []
+        }
+        return [MediaEditorComposerCaptionsEntity(entity: entity, trimRange: trimRange, textScale: textScale, colorSpace: colorSpace)]
     } else if let renderImage = entity.renderImage, let image = composerEntityImage(renderImage, colorSpace: colorSpace) {
         if let entity = entity as? DrawingBubbleEntity {
             return [MediaEditorComposerStaticEntity(image: image, position: entity.position, scale: 1.0, rotation: entity.rotation, baseSize: entity.size, mirrored: false)]

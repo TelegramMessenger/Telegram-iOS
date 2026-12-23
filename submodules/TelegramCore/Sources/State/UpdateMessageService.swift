@@ -19,8 +19,8 @@ class UpdateMessageService: NSObject, NetworkEngineUpdateSink {
         self.ignoresShortSentMessages = ignoresShortSentMessages
     }
     
-    func networkSessionDidReset() {
-        self.pipe.putNext([.reset])
+    func networkSessionDidReset(valid: NetworkSessionResetValidRequests) {
+        self.pipe.putNext([.reset(valid)])
     }
     
     func putNext(_ groups: [UpdateGroup]) {
@@ -70,7 +70,7 @@ class UpdateMessageService: NSObject, NetworkEngineUpdateSink {
                 let groups = groupUpdates([update], users: [], chats: [], date: date, seqRange: nil)
                 self.putNext(groups)
             case .updatesTooLong:
-                self.pipe.putNext([.reset])
+                self.pipe.putNext([.reset(.none)])
             case let .updateShortSentMessage(updateShortSentMessageData):
                 if self.ignoresShortSentMessages {
                     return

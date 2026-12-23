@@ -214,6 +214,21 @@ final class ChatMediaEditorCheckButton: UIControl {
         }
     }
 
+    // VoiceOver, for a button its owner makes an element: picked or not, and the position among the picked items.
+    override var accessibilityTraits: UIAccessibilityTraits {
+        get {
+            return self.isChecked ? [.button, .selected] : .button
+        } set(value) {
+        }
+    }
+
+    override var accessibilityValue: String? {
+        get {
+            return self.isChecked && self.number > 0 ? "\(self.number)" : nil
+        } set(value) {
+        }
+    }
+
     private func setWrapperScale(_ scale: CGFloat) {
         UIView.animate(withDuration: 0.12, delay: 0.0, options: [.allowAnimatedContent], animations: {
             self.wrapperView.transform = CGAffineTransform(scaleX: scale, y: scale)

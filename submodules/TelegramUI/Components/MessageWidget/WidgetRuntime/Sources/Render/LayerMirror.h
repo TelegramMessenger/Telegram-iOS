@@ -1,7 +1,8 @@
 // The layer mirror (M1c plan, Task 10b; twidget edit 20): the published tree mirrors litehtml's painting, with stable
 // identity, and is kept current by operations the fork reports at its own mutation points. Nothing in the update path
-// compares anything: no tree diff, no placement comparison outside the fork's write sites; the one walk after the build
-// is a re-placement's (below).
+// diffs trees: the one walk after the build is a re-placement's, and its one comparison is of each node it builds for a
+// kept item with the node that stood for that item (matched by the item: parent, place, origin, clips, content, group;
+// below).
 //
 // The model (litehtml's, read in the fork): a render item's own paint happens exactly once, in one pass of one painting
 // context. The contexts are the root, a positioned item's stacking context, a float's or an inline-block's pseudo-context
@@ -27,31 +28,49 @@
 // Updating: the mirror is the document's render_observer. What the fork reports between two publishes is applied at the
 // next publish(), as operations:
 // - a text replacement (edit 16) re-captures its inline context's runs (Content), an inline element's through
-//   ItemInfo::runOf; the pieces it added and removed belong to those runs. A line that changed (text, a restyle, a
-//   reflow) and holds an inline element's paint group, whose run is its own context's, is re-placed whole (below), and
-//   so is that inline element when its own text changes;
+//   ItemInfo::runOf; the pieces it added (which join the tables) and removed belong to those runs. A line that changed
+//   (text, a restyle, a reflow, a child linked or unlinked) and holds an inline element's paint group, whose run is its
+//   own context's, or a positioned inline element's stacking context, is re-placed whole (below), and so is that inline
+//   element when its own text changes;
 // - layout's changed boxes (reported at the write, edit 20): a move gives a Frame to every node whose origin depends on
 //   the item in its context (its own nodes, its descendants' up to the sub-contexts, the sub-contexts themselves) and a
 //   Clip to those a moved clipper clips; a resize re-captures its Box (Content) and gives a Clip to what it clips; an
 //   inline context's re-flowed content re-captures its runs. Nodes that merely moved are re-captured only when they moved
 //   by a fraction of a pixel, any fraction (painting rounds to the pixel and the snap grid in document coordinates);
-// - a restyle with the render tree kept (edit 17): its subtree's Boxes and runs are re-captured (Content); a plain
+// - a restyle with the render tree kept (edit 17): its subtree's Boxes and runs are re-captured (Content), what its
+//   subtree's items clip gets its clips again (Clip, where they changed: a clipper's corners, twidget edit 104), and a
+//   group of its subtree with a backdrop its parameters (Group: a backdrop's corners); a change of paint order is read
+//   on the element's items and on its ::before's and ::after's, whose rules are the element's (edit 98); a plain
 //   in-flow block that becomes or stops being a paint group gets a Context inserted or removed and its subtree's nodes
-//   moved (Move, Frame, Clip), placed by the placement rule below; any other change of paint order or visibility (a group
-//   on anything else, a group holding groups that stops being one, a visibility change, an item rendered but never
-//   painted) is re-placed, below; a group whose parameters changed gets Group;
+//   moved (Move, Frame, Clip), placed by the placement rule below; any other change of paint order or visibility (a
+//   group on anything else, a group holding groups that stops being one, a visibility change, an item rendered but
+//   never painted, the root's, whose group is only a clip path's) is re-placed, below; a group whose parameters changed
+//   gets Group;
 // - a group whose subtree changed, moved or was re-captured has its parameters computed again (Group), since its bounds
 //   follow its ink;
 // - a render subtree the fork replaced (subtree_replaced, twidget edit 74: a structural patch it does not link, any
-//   attribute patch apply_retag does not call neutral, text pieces it cannot place), linked or unlinked
-//   (subtree_linked, subtree_unlinked, edit 89: a block-level child of a block formatting context inserted or removed),
-//   and a restyled subtree the rules above do not place, are re-placed: the old items' nodes go (Remove), and a build walk that captures only the new
-//   subtree's items and the runs of the inline contexts they paint in (and of those whose text this publish replaced)
-//   builds their nodes, each put in its context by the placement rule (Insert). An inline context whose line holds an
-//   inline paint group is built again whole, since the group moves with the text before it and nothing reports that.
-//   The root's Box is re-captured when the body is replaced (it paints the body's background), and so is every other
-//   <svg>'s (a <use> or a url(#…) paint draws by id from anywhere in the document). A root that goes
-//   (`display: none` on the document element) leaves the root Context empty; one that appears is built under it.
+//   attribute patch apply_retag does not call neutral that it does not relink, text pieces it cannot place), linked or
+//   unlinked (subtree_linked, subtree_unlinked: a block-level child of a block formatting context inserted, removed or
+//   restyled to another box, edits 89, 92; a child of an inline context or an inline, a floated or positioned child, a
+//   table's row, edits 95, 96, 100; a formatting context that flips, its children kept, a block context's run made
+//   again in a new anonymous block, and a kept child moved within its parent, edits 106, 109, 110), and a restyled
+//   subtree the rules above do not place, are re-placed: a build walk that captures only the subtree's items and the
+//   runs of the inline contexts they paint in (and of those whose text this publish replaced) builds their nodes. A
+//   node built for an item the re-placement keeps (the same render item, alive: never one the fork replaced, whose
+//   address a new item may have taken) takes the id of the node that stood for it (its Box, its own Context, whose kind
+//   changes with its group, an inline context's runs by their index) and gets Move, Frame, Clip, Content or Group for
+//   what changed about it, or nothing; the other old nodes go (Remove: among them a kept item's Box, own Context or
+//   runs that the walk did not match, as when its runs moved to a new anonymous block, all of them when the walk
+//   captures it no more (it paints nothing now, and the mirror holds it no more than a build would), and an inline
+//   context's lost runs; a node holding a kept one once that has moved out), and the other new ones are put in their
+//   context by the placement rule (Insert), a kept one's clipper keeping its id; the nodes it places at the top of a
+//   context go in the order they paint, each past the kept ones still to be placed (a moved item brings several: its
+//   Box, its descendants' Boxes, a generated item's Context, its runs), and an item it builds is listed with its
+//   element once. An inline context whose line holds an inline paint group or a positioned inline's stacking context is
+//   built again whole, since that context moves with the text before it and nothing reports that. The root's Box is
+//   re-captured when the body is replaced (it paints the body's background), and so is every other <svg>'s (a <use> or
+//   a url(#…) paint draws by id from anywhere in the document). A root that goes (`display: none` on the document
+//   element) leaves the root Context empty; one that appears is built under it.
 // The placement rule: a node goes into its context, in the pass its item's style gives, after the nearest earlier node
 // in tree order in that pass (tree order: the render tree's pre-order, a table's captions before its other children as
 // render_item_table paints them, numbered at build and again at every re-placement; a run's is its first piece's, which
@@ -102,7 +121,8 @@ struct LayerOp {
         Content,
         /// `node`'s clips changed.
         Clip,
-        /// `node` (a Context)'s group parameters changed.
+        /// `node` (a Context)'s group parameters changed, and with them its kind (a float's, an inline-block's or a
+        /// positioned item's context that becomes or stops being a paint group keeps its id).
         Group,
     };
     Kind kind = Insert;
@@ -146,6 +166,16 @@ public:
     Publish publish();
     /// walk_paint_order runs (tests): one per build.
     uint64_t walks() const { return m_walks; }
+    /// The side tables' sizes (tests): the render items with an entry, the elements with a row of painting items, those
+    /// rows' entries, the rows with none, and the entries whose item has no entry naming that row's element.
+    struct TableSizes {
+        size_t items = 0;
+        size_t rows = 0;
+        size_t rowEntries = 0;
+        size_t emptyRows = 0;
+        size_t strayEntries = 0;
+    };
+    TableSizes tableSizesForTesting() const;
     std::shared_ptr<const LayerTree> tree() const { return m_tree; }
 
     // litehtml::render_observer: record only. Never throws (a failure to record makes the next publish throw

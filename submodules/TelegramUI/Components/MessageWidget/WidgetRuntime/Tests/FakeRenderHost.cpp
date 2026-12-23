@@ -35,13 +35,42 @@ private:
     double m_size;
 };
 
+/// Its pixels (the layer-tree codec's): `pixels` when it was made from some, else made up from `seed` on demand.
 class FakeImage final : public wr::HostImage {
 public:
-    FakeImage() { liveImageCount()++; }
+    FakeImage(int width = 1, int height = 1, uint32_t seed = 0) : width(width), height(height), seed(seed) { liveImageCount()++; }
     ~FakeImage() override { liveImageCount()--; }
     FakeImage(const FakeImage&) = delete;
     FakeImage& operator=(const FakeImage&) = delete;
+
+    const int width, height;
+    const uint32_t seed;
+    std::vector<uint8_t> pixels;
+
+    std::vector<uint8_t> copy() const {
+        if (!pixels.empty()) {
+            return pixels;
+        }
+        std::vector<uint8_t> made(size_t(width) * size_t(height) * 4);
+        for (size_t i = 0; i < made.size(); i++) {
+            made[i] = uint8_t((seed * 131 + i * 31 + (i >> 9)) & 0xff);
+        }
+        return made;
+    }
 };
+
+/// A fake image's pixel size: its CSS size, kept within the codec's bounds (a fake host decodes any header).
+int pixelSide(double css) {
+    return int(std::clamp(css, 1.0, 1024.0));
+}
+
+uint32_t seedOf(std::span<const uint8_t> bytes) {
+    uint32_t hash = 2166136261u;
+    for (const uint8_t b : bytes) {
+        hash = (hash ^ b) * 16777619u;
+    }
+    return hash;
+}
 
 uint32_t bigEndian32(std::span<const uint8_t> bytes, size_t offset) {
     return (uint32_t(bytes[offset]) << 24) | (uint32_t(bytes[offset + 1]) << 16) | (uint32_t(bytes[offset + 2]) << 8) |
@@ -229,7 +258,7 @@ std::optional<wr::DecodedImage> FakeRenderHost::decodeImage(std::string_view mim
     } else {
         return std::nullopt;
     }
-    return wr::DecodedImage{std::make_shared<FakeImage>(), width, height};
+    return wr::DecodedImage{std::make_shared<FakeImage>(pixelSide(width), pixelSide(height), seedOf(bytes)), width, height};
 }
 
 bool FakeRenderHost::pathContains(const litehtml::vector_path& path, double x, double y) {
@@ -350,7 +379,7 @@ void FakeCanvas::run(std::span<const wr::canvas::CanvasOp> ops) {
 
 std::shared_ptr<const wr::HostImage> FakeCanvas::snapshot() {
     if (!m_snapshot) {
-        m_snapshot = std::make_shared<FakeImage>();
+        m_snapshot = std::make_shared<FakeImage>(width, height, uint32_t(runs));
     }
     return m_snapshot;
 }
@@ -360,6 +389,23 @@ std::unique_ptr<wr::HostCanvas> FakeRenderHost::createCanvas(int width, int heig
         return nullptr;
     }
     return std::make_unique<FakeCanvas>(width, height);
+}
+
+bool FakeRenderHost::copyPixels(const wr::HostImage& image, std::vector<uint8_t>& pixels, int& width, int& height) const {
+    const auto* fake = dynamic_cast<const FakeImage*>(&image);
+    if (!fake) {
+        return false;
+    }
+    pixels = fake->copy();
+    width = fake->width;
+    height = fake->height;
+    return true;
+}
+
+std::shared_ptr<const wr::HostImage> FakeRenderHost::makeImage(const uint8_t* pixels, int width, int height) {
+    auto image = std::make_shared<FakeImage>(width, height);
+    image->pixels.assign(pixels, pixels + size_t(width) * size_t(height) * 4);
+    return image;
 }
 
 } // namespace wr_test

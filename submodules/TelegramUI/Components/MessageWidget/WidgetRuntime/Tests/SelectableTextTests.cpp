@@ -7,7 +7,6 @@
 #include <optional>
 #include <string>
 
-#include <quickjs.h>
 
 #include "Sources/DOM/DOM.h"
 #include "Sources/Render/RenderTree.h"

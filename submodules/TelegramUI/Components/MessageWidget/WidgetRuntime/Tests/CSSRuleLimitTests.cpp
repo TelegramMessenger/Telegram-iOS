@@ -52,6 +52,22 @@ WR_TEST(testTheRuleCount) {
     CHECK_EQ(counted(""), std::string("0,0"));
 }
 
+/// widget-sandbox v0.6.0 (the tweb team's fourth finding): a backslash outside a string escapes the next character, so an
+/// escaped brace opens or closes no block. 201 rules like `.a\{x0{…}` are 201, not 402; 40 `@keyframes k\}0{…}` are 40.
+WR_TEST(testAnEscapedBraceIsNoBlock) {
+    CHECK_EQ(counted(".a\\{x0{color:red}"), std::string("1,0"));
+    std::string rules201, keyframes40;
+    for (int i = 0; i < 201; i++) {
+        rules201 += ".a\\{x" + std::to_string(i) + "{color:red}";
+    }
+    for (int i = 0; i < 40; i++) {
+        keyframes40 += "@keyframes k\\}" + std::to_string(i) + "{0%{opacity:0}100%{opacity:1}}";
+    }
+    CHECK_EQ(counted(rules201), std::string("201,0"));
+    CHECK_EQ(counted(keyframes40), std::string("0,40"));
+    CHECK_EQ(counted("a{} \\"), std::string("1,0"));
+}
+
 /// 400 rules apply; one more in the document's sheets stops the widget, and the tree from before stays.
 WR_TEST(testRulesPastTheCapStop) {
     RenderEnv env("<!doctype html><html><head><style>" + rules(399) + "</style></head><body><p id=p>t</p></body></html>");

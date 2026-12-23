@@ -12,6 +12,7 @@ import TelegramUIPreferences
 import TelegramStringFormatting
 import TextFormat
 import PhotoResources
+import InvisibleInkDustNode
 import AvatarComponent
 import EmojiStatusComponent
 import MultilineTextComponent
@@ -67,11 +68,38 @@ private func newsPostText(component: NewsFeedPostComponent, maxLength: Int) -> N
                 entities = chatListPreviewTextEntities(attribute.entities)
             }
         }
-        let prefix = newsPreviewTextPrefix(message.text, entities: entities, maxLength: maxLength)
+        // A search's result starts near its first match, as the chat list's do, so the match is on the row's lines.
+        var source = (text: message.text, entities: entities)
+        var startsLater = false
+        if let searchQuery = component.searchQuery, !searchQuery.isEmpty {
+            let (ranges, lowercased) = findSubstringRanges(in: message.text, query: searchQuery)
+            if let first = ranges.first {
+                let start = newsSearchSnippetStart(message.text, firstMatchOffset: NSRange(first, in: lowercased).location)
+                if start > 0 {
+                    source = newsPreviewTextSuffix(message.text, entities: entities, from: start)
+                    startsLater = true
+                }
+            }
+        }
+        let prefix = newsPreviewTextPrefix(source.text, entities: source.entities, maxLength: maxLength)
         // One character for one, so the entity ranges stay valid.
         let text = prefix.text.replacingOccurrences(of: "\n", with: " ")
         // Secondary: a compact row's text is a preview, read in full once the post is expanded.
-        return chatListPreviewAttributedString(text, entities: prefix.entities, strings: component.strings, dateTimeFormat: component.dateTimeFormat, font: font, italicFont: font, textColor: theme.list.itemSecondaryTextColor, message: message._asMessage())
+        let result = NSMutableAttributedString(attributedString: chatListPreviewAttributedString(text, entities: prefix.entities, strings: component.strings, dateTimeFormat: component.dateTimeFormat, font: font, italicFont: font, textColor: theme.list.itemSecondaryTextColor, message: message._asMessage()))
+        if startsLater {
+            result.insert(NSAttributedString(string: "\u{2026}", font: font, textColor: theme.list.itemSecondaryTextColor), at: 0)
+        }
+        if let searchQuery = component.searchQuery, !searchQuery.isEmpty {
+            // The matches in the chat list's colour (`ChatListItem`).
+            let (ranges, lowercased) = findSubstringRanges(in: result.string, query: searchQuery)
+            for range in ranges {
+                let stringRange = NSRange(range, in: lowercased)
+                if stringRange.location >= 0 && stringRange.upperBound <= result.length {
+                    result.addAttribute(.foregroundColor, value: theme.chatList.messageHighlightedTextColor, range: stringRange)
+                }
+            }
+        }
+        return result
     }
     guard let message = component.messages.first else {
         return NSAttributedString()
@@ -79,6 +107,18 @@ private func newsPostText(component: NewsFeedPostComponent, maxLength: Int) -> N
     // A rich message keeps its text in the attribute, so it arrives here as a preview: text, not a label.
     let (summary, _, _) = descriptionStringForMessage(contentSettings: component.context.currentContentSettings.with { $0 }, message: message, strings: component.strings, nameDisplayOrder: component.nameDisplayOrder, dateTimeFormat: component.dateTimeFormat, accountPeerId: component.context.account.peerId)
     return NSAttributedString(string: summary.string, font: font, textColor: theme.list.itemSecondaryTextColor)
+}
+
+/// Whether a post's preview text has a spoiler (`TelegramTextAttributes.Spoiler`, the entity's attribute).
+private func newsTextHasSpoiler(_ text: NSAttributedString) -> Bool {
+    var result = false
+    text.enumerateAttribute(NSAttributedString.Key(rawValue: TelegramTextAttributes.Spoiler), in: NSRange(location: 0, length: text.length), options: []) { value, _, stop in
+        if value != nil {
+            result = true
+            stop.pointee = true
+        }
+    }
+    return result
 }
 
 /// The time a post row shows now.
@@ -107,19 +147,38 @@ public final class NewsFeedPostComponent: Component {
     public let fading: Bool
     /// When Undo brought the post back: a row created right after fades in and rises.
     public let appearTime: Double?
-    /// The row's swipe actions; nil for rows that do not swipe (search results).
+    /// The row's swipe actions (For you's); nil for rows that do not swipe (Added's, search results).
     public let swipe: NewsPostSwipe?
     /// Compact (the default) or the expanded post; `expanded` carries what the expanded row needs.
     public let displayMode: NewsFeedDisplayMode
     public let expanded: NewsFeedPostExpandedContent?
+    /// The spoiler photos and videos revealed on the screen: a spoiler picture not in it is drawn concealed, and a tap
+    /// on it reveals it. Nil (the skeleton's measuring row): pictures are drawn as they are.
+    public let spoilerReveals: NewsSpoilerReveals?
     /// A long press on the row (its context gesture): the post's context menu, lifting the row's content
     /// (`contextContentView`). nil for rows without one.
     public let contextMenu: ((View, ContextGesture) -> Void)?
-    /// A floating avatar over this row moved (`floatingAvatarFrames`).
-    public let floatingAvatarsChanged: (() -> Void)?
+    /// The row above a block that is not a post (the interests block): an expanded row's separator then runs from the
+    /// row's 16 pt inset, as a compact row's does, rather than under the content column (the design of 2026-11-27).
+    public let separatorFromEdge: Bool
+    /// A sponsored post's "Ad ⋮" badge tapped (the badge is its source view): the ad's menu. A sponsored post is a
+    /// message with an `AdMessageAttribute` (`isAd`).
+    public let adBadgeAction: ((UIView) -> Void)?
+    /// The post as a long press's preview shows it (the design of 2026-11-27): the expanded layout on its own card, its
+    /// own avatar drawn (no list floats one), no chevron and no separator.
+    public let isPreview: Bool
+    /// The query a search's result answers (the search list only): its matches are highlighted, as the chat list's
+    /// search results highlight theirs.
+    public let searchQuery: String?
     public let action: () -> Void
 
-    public init(context: AccountContext, theme: PresentationTheme, strings: PresentationStrings, dateTimeFormat: PresentationDateTimeFormat, nameDisplayOrder: PresentationPersonNameOrder, peer: EnginePeer, messages: [EngineMessage], timestamp: Int32, loading: NewsFeedRowLoading, fresh: NewsFreshSegment? = nil, reduceMotion: Bool = false, fading: Bool = false, appearTime: Double? = nil, swipe: NewsPostSwipe? = nil, displayMode: NewsFeedDisplayMode = .compact, expanded: NewsFeedPostExpandedContent? = nil, contextMenu: ((View, ContextGesture) -> Void)? = nil, floatingAvatarsChanged: (() -> Void)? = nil, action: @escaping () -> Void) {
+    /// A sponsored post (the design of 2026-11-27): "Ad ⋮" where a post shows its badge and time, or its views, time
+    /// and chevron; its name in the text colour. It is not swiped and not counted as read (the caller leaves those out).
+    public var isAd: Bool {
+        return self.messages.first?.adAttribute != nil
+    }
+
+    public init(context: AccountContext, theme: PresentationTheme, strings: PresentationStrings, dateTimeFormat: PresentationDateTimeFormat, nameDisplayOrder: PresentationPersonNameOrder, peer: EnginePeer, messages: [EngineMessage], timestamp: Int32, loading: NewsFeedRowLoading, fresh: NewsFreshSegment? = nil, reduceMotion: Bool = false, fading: Bool = false, appearTime: Double? = nil, swipe: NewsPostSwipe? = nil, displayMode: NewsFeedDisplayMode = .compact, expanded: NewsFeedPostExpandedContent? = nil, spoilerReveals: NewsSpoilerReveals? = nil, contextMenu: ((View, ContextGesture) -> Void)? = nil, separatorFromEdge: Bool = false, adBadgeAction: ((UIView) -> Void)? = nil, isPreview: Bool = false, searchQuery: String? = nil, action: @escaping () -> Void) {
         self.context = context
         self.theme = theme
         self.strings = strings
@@ -136,8 +195,12 @@ public final class NewsFeedPostComponent: Component {
         self.swipe = swipe
         self.displayMode = displayMode
         self.expanded = expanded
+        self.spoilerReveals = spoilerReveals
         self.contextMenu = contextMenu
-        self.floatingAvatarsChanged = floatingAvatarsChanged
+        self.separatorFromEdge = separatorFromEdge
+        self.adBadgeAction = adBadgeAction
+        self.isPreview = isPreview
+        self.searchQuery = searchQuery
         self.action = action
     }
 
@@ -181,8 +244,8 @@ public final class NewsFeedPostComponent: Component {
         if lhs.appearTime != rhs.appearTime {
             return false
         }
-        // The closures are per post and the list's; only whether and which way the row swipes changes how it looks.
-        if (lhs.swipe == nil) != (rhs.swipe == nil) || lhs.swipe?.hasFeedbackActions != rhs.swipe?.hasFeedbackActions {
+        // The closures are per post and the list's; only whether the row swipes changes how it looks.
+        if (lhs.swipe == nil) != (rhs.swipe == nil) {
             return false
         }
         if lhs.displayMode != rhs.displayMode {
@@ -191,7 +254,22 @@ public final class NewsFeedPostComponent: Component {
         if !NewsFeedPostExpandedContent.isEqual(lhs.expanded, rhs.expanded) {
             return false
         }
+        if lhs.spoilerReveals !== rhs.spoilerReveals {
+            return false
+        }
         if (lhs.contextMenu == nil) != (rhs.contextMenu == nil) {
+            return false
+        }
+        if lhs.separatorFromEdge != rhs.separatorFromEdge {
+            return false
+        }
+        if (lhs.adBadgeAction == nil) != (rhs.adBadgeAction == nil) {
+            return false
+        }
+        if lhs.isPreview != rhs.isPreview {
+            return false
+        }
+        if lhs.searchQuery != rhs.searchQuery {
             return false
         }
         return true
@@ -202,8 +280,16 @@ public final class NewsFeedPostComponent: Component {
         private let title = ComponentView<Empty>()
         private let credibilityIcon = ComponentView<Empty>()
         private let time = ComponentView<Empty>()
+        /// A sponsored post's "Ad ⋮", where a post's time is.
+        private let adBadge = NewsAdBadgeView()
         private let text = ComponentView<Empty>()
         private let thumbnailView = TransformImageView()
+        /// A concealed spoiler thumbnail's blur and dust, inside the thumbnail (so it rides its frame, alpha and
+        /// hiding), over the clear picture; kept through its reveal (`isRevealing`) until the dust's reveal ends.
+        private var thumbnailSpoiler: NewsMediaSpoilerOverlayNode?
+        private var thumbnailSpoilerMessageId: EngineMessage.Id?
+        /// The press in progress began on a concealed spoiler (`touchesBegan`).
+        private var pressStartedOnSpoiler = false
         private let videoLabel = UILabel()
         private let separatorLayer = SimpleLayer()
         /// The swipe (spec §1). It holds the content, which slides, and the full-width press highlight, which it turns
@@ -243,11 +329,10 @@ public final class NewsFeedPostComponent: Component {
         private let createdAt = CACurrentMediaTime()
         private var freshBlockView: NewsFreshBlockView?
         private var lensRevealTime: Double?
+        /// The lens and the return's appear begin at a time on the list's clock, so they wait for the row to be in it.
+        private let inWindowAnimations = NewsInWindowAnimations()
         private var highlightTimer: SwiftSignalKit.Timer?
         private var isHighlighted = false
-        /// The row's tap is running its action. UIKit delivers `touchesEnded`, where the tap's highlight flashes, only
-        /// after the action, so a Show more pass the tap runs finds no highlight yet although one is about to show.
-        private var isRunningTap = false
         /// In a window and the app in the foreground: only then does the time need checking.
         private let hierarchyTrackingLayer = HierarchyTrackingLayer()
 
@@ -401,7 +486,7 @@ public final class NewsFeedPostComponent: Component {
             self.hierarchyTrackingLayer.isInHierarchyUpdated = { [weak self] _ in
                 self?.updateTimeTimer()
             }
-            let tapRecognizer = UITapGestureRecognizer(target: self, action: #selector(self.tapped))
+            let tapRecognizer = UITapGestureRecognizer(target: self, action: #selector(self.tapped(_:)))
             // The row still gets `touchesEnded`, so a quick tap flashes its highlight.
             tapRecognizer.cancelsTouchesInView = false
             tapRecognizer.delegate = self
@@ -461,6 +546,9 @@ public final class NewsFeedPostComponent: Component {
         /// An expanded row's content takes its own taps (links, media, Show more): the row's tap leaves them. A tap
         /// on the bubble's plain text is the row's, as one beside it.
         public func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            if self.adBadge.superview != nil, !self.adBadge.isHidden, self.adBadge.point(inside: touch.location(in: self.adBadge), with: nil) {
+                return false
+            }
             return !self.contentOwnsGesture(.tap, at: touch.location(in: self))
         }
 
@@ -480,6 +568,18 @@ public final class NewsFeedPostComponent: Component {
         /// The row's content as the context menu takes it: lifted with the list's background behind it.
         public var contextContentView: ContextExtractedContentContainingView {
             return self.extractedContainerView
+        }
+
+        /// The press's menu showed a preview of its own rather than lifting this row's content (the design of
+        /// 2026-11-27), and is gone: no put-back comes to end the press's avatar hand-off, so it ends here.
+        public func contextMenuEnded() {
+            guard self.pressActivated, !self.isExtracted, !self.extractedContainerView.isExtractedToContextPreview else {
+                return
+            }
+            self.pressActivated = false
+            if !self.isPressing {
+                self.restoreAvatar()
+            }
         }
 
         /// A pinch took the touches: the long press in progress, if any, ends without a menu.
@@ -671,9 +771,6 @@ public final class NewsFeedPostComponent: Component {
                     }
                     return (contentView.convert(galleryFrame, to: view), contentView.galleryScrolledDistance)
                 }, for: self)
-                view.frameChanged = { [weak self] in
-                    self?.component?.floatingAvatarsChanged?()
-                }
                 view.obstacleChanged()
             }
             self.updateFloatingAvatarSwipe(self.revealView.revealOffset)
@@ -695,7 +792,7 @@ public final class NewsFeedPostComponent: Component {
             }
         }
 
-        @objc private func tapped() {
+        @objc private func tapped(_ recognizer: UITapGestureRecognizer) {
             // A row landing a morph opens nothing (`suspendInteractionWhileMorphing`).
             guard !self.isMorphInFlight else {
                 return
@@ -706,11 +803,69 @@ public final class NewsFeedPostComponent: Component {
                 self.closeSwipe(animated: true)
                 return
             }
-            self.isRunningTap = true
-            defer {
-                self.isRunningTap = false
+            // A tap on a concealed spoiler reveals it and opens nothing.
+            if let reveal = self.concealedSpoilerReveal(at: recognizer.location(in: self)) {
+                reveal()
+                return
             }
             self.open()
+        }
+
+        /// The thumbnail's blur and dust while its picture is a concealed spoiler. One revealing stays until the dust's
+        /// reveal ends, though the screen already counts the picture revealed.
+        private func updateThumbnailSpoiler(isConcealed: Bool, context: AccountContext, message: EngineMessage, media: EngineMedia, dimensions: CGSize) {
+            if isConcealed {
+                let overlay: NewsMediaSpoilerOverlayNode
+                if let current = self.thumbnailSpoiler {
+                    overlay = current
+                } else {
+                    overlay = NewsMediaSpoilerOverlayNode(enableAnimations: context.sharedContext.energyUsageSettings.fullTranslucency)
+                    overlay.revealed = { [weak self, weak overlay] in
+                        guard let self, let overlay, self.thumbnailSpoiler === overlay else {
+                            return
+                        }
+                        self.removeThumbnailSpoiler()
+                    }
+                    // Inside the thumbnail, which clips it to its corners: it rides the thumbnail's frame and alpha.
+                    overlay.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+                    self.thumbnailView.addSubview(overlay.view)
+                    self.thumbnailSpoiler = overlay
+                }
+                self.thumbnailSpoilerMessageId = message.id
+                let size = self.thumbnailView.bounds.size
+                overlay.frame = CGRect(origin: CGPoint(), size: size)
+                overlay.update(context: context, message: message, media: media, dimensions: dimensions, size: size, cornerRadius: 0.0)
+            } else if let overlay = self.thumbnailSpoiler, !overlay.isRevealing {
+                self.removeThumbnailSpoiler()
+            }
+        }
+
+        private func removeThumbnailSpoiler() {
+            self.thumbnailSpoiler?.view.removeFromSuperview()
+            self.thumbnailSpoiler = nil
+            self.thumbnailSpoilerMessageId = nil
+        }
+
+        /// A compact row's concealed spoiler under `point` (in this row), as the reveal its tap starts: the text's dust,
+        /// or the thumbnail's (a spoiler photo or video, whose reveal is kept on the screen). An expanded row's spoilers
+        /// take their own taps: the bubble's text (`contentOwnsGesture`) and the gallery's items.
+        private func concealedSpoilerReveal(at point: CGPoint) -> (() -> Void)? {
+            if let textView = self.text.view as? MultilineTextWithEntitiesComponent.View, !textView.isHidden, textView.alpha > 0.0, let dustNode = textView.textNode.dustNode, !dustNode.isRevealed {
+                let dustPoint = self.convert(point, to: dustNode.view)
+                if dustNode.view.point(inside: dustPoint, with: nil) {
+                    return { [weak dustNode] in
+                        dustNode?.revealAtLocation(dustPoint)
+                    }
+                }
+            }
+            if let overlay = self.thumbnailSpoiler, !overlay.isRevealing, let messageId = self.thumbnailSpoilerMessageId, !self.thumbnailView.isHidden, self.thumbnailView.alpha > 0.0, self.thumbnailView.frame.contains(self.convert(point, to: self.thumbnailView.superview)) {
+                let overlayPoint = self.convert(point, to: overlay.view)
+                return { [weak self, weak overlay] in
+                    self?.component?.spoilerReveals?.revealMedia(messageId: messageId)
+                    overlay?.reveal(at: overlayPoint)
+                }
+            }
+            return nil
         }
 
         /// The row was tapped, anywhere or on the bubble's plain text: a cut post shows the rest first; a whole one
@@ -721,6 +876,19 @@ public final class NewsFeedPostComponent: Component {
                 return
             }
             self.component?.action()
+        }
+
+        /// What News' read metrics measure of this row (`NewsReadMetricsRow`): the post's first message, and its layout:
+        /// a compact `card`, an expanded post `cut` before Show more, or the `whole` post.
+        public var readMetricsSubject: (messageId: EngineMessage.Id, layout: EngineFeedRecommendationRole)? {
+            guard let component = self.component, let first = component.messages.first, !component.isAd else {
+                return nil
+            }
+            guard component.displayMode == .expanded else {
+                return (first.id, .card)
+            }
+            let isCut = self.expandedContentView.map { $0.superview != nil && $0.hasShowMore } ?? false
+            return (first.id, isCut ? .cut : .whole)
         }
 
         /// How much taller this post grows once Show more is tapped, for the list to keep the rows under it loaded while
@@ -734,13 +902,8 @@ public final class NewsFeedPostComponent: Component {
 
         // MARK: Swipe (spec §1, §5)
 
-        /// The right side's actions (For you's Interesting / Not Interested), for the pager's right-edge rule.
+        /// Whether the row swipes (For you's Interesting / Not Interested), for the tab bar's swipe's edge rule.
         public var hasSwipeActions: Bool {
-            return self.component?.swipe?.hasFeedbackActions == true
-        }
-
-        /// The left side's Expand / Collapse, for the pager's left-edge rule in Added.
-        public var hasLeftSwipeAction: Bool {
             return self.component?.swipe != nil
         }
 
@@ -762,16 +925,10 @@ public final class NewsFeedPostComponent: Component {
             self.revealView.setRevealOptionsOpened(false, animated: animated)
         }
 
-        /// A switch of the feed's mode to `displayMode` with this row open: a row the switch morphs closes at once, its
-        /// content springing back on the morph's spring (`NewsPostRevealView.closeForMorph`). One already in that mode
-        /// (its own Expand / Collapse, which the switch clears) does not morph and slides closed as any row does, so a
-        /// floating avatar on it, which follows the control's offset, slides back with it.
-        public func closeSwipeForMorph(to displayMode: NewsFeedDisplayMode) {
-            if self.component?.displayMode == displayMode {
-                self.closeSwipe(animated: true)
-            } else {
-                self.revealView.closeForMorph()
-            }
+        /// A switch of the feed's mode with this row open: the switch morphs the row, so it closes at once, its content
+        /// springing back on the morph's spring (`NewsPostRevealView.closeForMorph`).
+        public func closeSwipeForMorph() {
+            self.revealView.closeForMorph()
         }
 
         private func updateSeparatorAlpha() {
@@ -815,12 +972,18 @@ public final class NewsFeedPostComponent: Component {
         private func playReturnAppear(appearTime: Double, rises: Bool) {
             let delay = max(0.0, appearTime + NewsFeedbackTiming.appearDelay - CACurrentMediaTime())
             let spring = NewsSpring.appear
-            self.layer.add(spring.makeAnimation(keyPath: "opacity", from: 0.0 as NSNumber, to: 1.0 as NSNumber, delay: delay), forKey: "newsReturnAlpha")
+            self.layer.add(spring.makeAnimation(keyPath: "opacity", from: 0.0 as NSNumber, to: 1.0 as NSNumber, delay: delay, on: self.layer), forKey: "newsReturnAlpha")
             if rises {
-                let rise = spring.makeAnimation(keyPath: "position.y", from: 12.0 as NSNumber, to: 0.0 as NSNumber, delay: delay)
+                let rise = spring.makeAnimation(keyPath: "position.y", from: 12.0 as NSNumber, to: 0.0 as NSNumber, delay: delay, on: self.layer)
                 rise.isAdditive = true
                 self.layer.add(rise, forKey: "newsReturnRise")
             }
+        }
+
+        /// Whether a press highlights the row: a compact row only. An expanded post is read in place, as a feed of
+        /// posts, and its row does not light up under the finger.
+        private var highlightsOnPress: Bool {
+            return self.component?.displayMode != .expanded
         }
 
         /// As our lists highlight (`ListView`: shown 0.08 s after touch-down unless a scroll starts first;
@@ -835,8 +998,15 @@ public final class NewsFeedPostComponent: Component {
             self.revealView.updateRevealOptionsHighlightedBackgroundNode(self.revealView.highlightView, isHighlighted: highlighted, transition: transition, aboveNodes: [])
         }
 
+        override public func didMoveToWindow() {
+            super.didMoveToWindow()
+            self.inWindowAnimations.viewDidMoveToWindow(self)
+        }
+
         override public func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
             super.touchesBegan(touches, with: event)
+            // A press on a concealed spoiler reveals it: no highlight, now or at the release (by then the reveal has run).
+            self.pressStartedOnSpoiler = touches.first.flatMap { self.concealedSpoilerReveal(at: $0.location(in: self)) } != nil
             // Two fingers: a pinch, never a long press.
             if let event, (event.allTouches?.count ?? 0) > 1 {
                 self.cancelContextGesture()
@@ -850,7 +1020,10 @@ public final class NewsFeedPostComponent: Component {
             if self.revealView.isRevealOptionsActive {
                 return
             }
-            if let touch = touches.first, self.contentOwnsGesture(.tap, at: touch.location(in: self)) {
+            if !self.highlightsOnPress {
+                return
+            }
+            if let touch = touches.first, self.contentOwnsGesture(.tap, at: touch.location(in: self)) || self.pressStartedOnSpoiler {
                 return
             }
             self.highlightTimer?.invalidate()
@@ -869,12 +1042,12 @@ public final class NewsFeedPostComponent: Component {
             }
             self.highlightTimer?.invalidate()
             self.highlightTimer = nil
-            // Nor a tap's flash, and a highlight from before the morph goes.
-            if self.isMorphInFlight {
+            // Nor a tap's flash, and a highlight from before the morph (or the switch to expanded) goes.
+            if self.isMorphInFlight || !self.highlightsOnPress {
                 self.setHighlighted(false, animated: true)
                 return
             }
-            if let touch = touches.first, self.contentOwnsGesture(.tap, at: touch.location(in: self)) {
+            if let touch = touches.first, self.contentOwnsGesture(.tap, at: touch.location(in: self)) || self.pressStartedOnSpoiler {
                 return
             }
             // A quick tap still flashes, as in the chat list.
@@ -912,6 +1085,33 @@ public final class NewsFeedPostComponent: Component {
         }
 
         /// The compact row (Feed2's): the channel line, up to three lines of text and a thumbnail on the right.
+        /// The "Ad ⋮" badge laid out for `component`; its size.
+        private func updateAdBadge(component: NewsFeedPostComponent) -> CGSize {
+            let action = component.adBadgeAction
+            self.adBadge.action = { [weak self] in
+                guard let self else {
+                    return
+                }
+                action?(self.adBadge)
+            }
+            return self.adBadge.update(title: component.strings.Chat_BotAd_Title, theme: component.theme)
+        }
+
+        /// The badge in the header line of a sponsored post; hidden on any other.
+        private func placeAdBadge(isAd: Bool, frame: CGRect, transition: ComponentTransition) {
+            guard isAd else {
+                self.adBadge.isHidden = true
+                return
+            }
+            if self.adBadge.superview == nil {
+                self.lensView.addSubview(self.adBadge)
+                self.adBadge.frame = frame
+            }
+            let appears = self.adBadge.isHidden
+            self.adBadge.isHidden = false
+            (appears ? ComponentTransition.immediate : transition).setFrame(view: self.adBadge, frame: frame)
+        }
+
         private func updateCompact(component: NewsFeedPostComponent, availableSize: CGSize, timeText: String, transition: ComponentTransition) -> (CGSize, CGRect, NSAttributedString) {
             let theme = component.theme
             if let expandedContentView = self.expandedContentView {
@@ -949,15 +1149,22 @@ public final class NewsFeedPostComponent: Component {
             let thumbnail = newsPostThumbnail(component.messages)
             let textWidth = newsPostTextWidth(width: availableSize.width, hasThumbnail: thumbnail != nil)
 
-            let timeSize = self.time.update(
-                transition: .immediate,
-                component: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: timeText, font: Font.regular(13.0), textColor: theme.list.itemSecondaryTextColor)))),
-                environment: {},
-                containerSize: CGSize(width: 100.0, height: 100.0)
-            )
+            // A sponsored post's badge takes the time's place in the header line.
+            let isAd = component.isAd
+            let timeSize: CGSize
+            if isAd {
+                timeSize = self.updateAdBadge(component: component)
+            } else {
+                timeSize = self.time.update(
+                    transition: .immediate,
+                    component: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: timeText, font: Font.regular(13.0), textColor: theme.list.itemSecondaryTextColor)))),
+                    environment: {},
+                    containerSize: CGSize(width: 100.0, height: 100.0)
+                )
+            }
 
             var credibilitySize = CGSize()
-            if component.peer.isVerified {
+            if component.peer.isVerified && !isAd {
                 credibilitySize = self.credibilityIcon.update(
                     transition: .immediate,
                     component: AnyComponent(EmojiStatusComponent(
@@ -986,6 +1193,7 @@ public final class NewsFeedPostComponent: Component {
             // Three lines hold under one character per point of width (the narrowest glyphs are 3.5 pt wide); twice
             // the width leaves room for characters of several UTF-16 units.
             let postText = newsPostText(component: component, maxLength: Int(textWidth * 2.0))
+            let postTextHasSpoiler = newsTextHasSpoiler(postText)
             let textSize = self.text.update(
                 transition: .immediate,
                 component: AnyComponent(MultilineTextWithEntitiesComponent(
@@ -995,7 +1203,12 @@ public final class NewsFeedPostComponent: Component {
                     placeholderColor: theme.list.mediaPlaceholderColor,
                     text: .plain(postText),
                     maximumNumberOfLines: 3,
-                    lineSpacing: 0.12,
+                    // 15 pt on 20 pt lines (17 + 3: `TextNode` floors the font's line height times this).
+                    lineSpacing: 0.18,
+                    spoilerColor: theme.list.itemSecondaryTextColor,
+                    // Its dust and the revealed text's node only for a text with a spoiler: a second layout otherwise.
+                    handleSpoilers: postTextHasSpoiler,
+                    spoilerDust: postTextHasSpoiler,
                     displaysAsynchronously: false
                 )),
                 environment: {},
@@ -1042,10 +1255,15 @@ public final class NewsFeedPostComponent: Component {
                 if timeView.superview == nil {
                     self.lensView.addSubview(timeView)
                 }
+                timeView.isHidden = isAd
                 transition.setFrame(view: timeView, frame: layout.time)
             }
+            self.placeAdBadge(isAd: isAd, frame: layout.time, transition: transition)
             if let textView = self.text.view {
                 if textView.superview == nil {
+                    // A tap on its spoiler's dust is the row's (`tapped`), under the row's rules: no reveal on an open
+                    // row or one landing a morph.
+                    textView.isUserInteractionEnabled = false
                     self.lensView.addSubview(textView)
                 }
                 transition.setFrame(view: textView, frame: layout.text)
@@ -1095,6 +1313,17 @@ public final class NewsFeedPostComponent: Component {
                 let apply = makeLayout(TransformImageArguments(corners: ImageCorners(), imageSize: dimensions.aspectFilled(drawingSize), boundingSize: drawingSize, intrinsicInsets: UIEdgeInsets()))
                 apply()
 
+                // A spoiler photo or video stays concealed until revealed on the screen: blurred, under the chat's dust.
+                let engineMedia: EngineMedia
+                switch media {
+                case let .image(image):
+                    engineMedia = .image(image)
+                case let .video(file):
+                    engineMedia = .file(file)
+                }
+                let isConcealed = component.spoilerReveals?.isMediaConcealed(messageId: message.id, hasSpoiler: message.attributes.contains(where: { $0 is MediaSpoilerMessageAttribute })) ?? false
+                self.updateThumbnailSpoiler(isConcealed: isConcealed, context: component.context, message: message, media: engineMedia, dimensions: dimensions)
+
                 if let videoDuration {
                     // A text shadow, not a layer shadow: no offscreen pass for every video row while scrolling.
                     self.videoLabel.attributedText = newsVideoDurationString(duration: videoDuration)
@@ -1109,6 +1338,7 @@ public final class NewsFeedPostComponent: Component {
                 self.thumbnailMediaId = nil
                 self.thumbnailDrawsWholePicture = false
                 self.videoLabel.isHidden = true
+                self.removeThumbnailSpoiler()
             }
 
             return (CGSize(width: availableSize.width, height: layout.height), layout.separator, postText)
@@ -1136,6 +1366,12 @@ public final class NewsFeedPostComponent: Component {
                 contentView.alpha = 0.0
                 self.lensView.insertSubview(contentView, at: 0)
                 self.expandedContentView = contentView
+                // A bubble whose size changes with what it asked for (a quote, a widget's height, a spoiler's reveal
+                // behind one of those): the list measures the row again, which lays the bubble out with it. Animated, so
+                // a pass in flight (a mode morph, Show more's spring) is taken up from where it is, not cut short.
+                contentView.requestRowLayout = { [weak self] in
+                    self?.state?.updated(transition: .spring(duration: 0.4))
+                }
                 contentView.galleryScrolled = { [weak self] in
                     guard let self else {
                         return
@@ -1152,21 +1388,23 @@ public final class NewsFeedPostComponent: Component {
                 }
             }
 
+            let isAd = component.isAd
             let timeSize = self.time.update(
                 transition: .immediate,
                 component: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: timeText, font: Font.medium(11.0), textColor: theme.list.itemSecondaryTextColor)))),
                 environment: {},
                 containerSize: CGSize(width: 100.0, height: 100.0)
             )
+            let adBadgeSize = isAd ? self.updateAdBadge(component: component) : CGSize()
             // Show more's reveal crossfades the cut's last lines on the list's colour, which is what lies under the row
-            // except on a fresh row's tint and under the row's highlight: shown, still fading, or about to flash for
-            // the tap on the text that shows the rest (`isRunningTap`).
-            let revealBacking = component.fresh == nil && !self.isRunningTap && self.revealView.highlightView.superview == nil ? theme.list.plainBackgroundColor : nil
+            // except on a fresh row's tint and under the highlight view: the swipe's surface, or a compact row's
+            // highlight still fading after a switch to expanded (an expanded row is not highlighted).
+            let revealBacking = component.fresh == nil && self.revealView.highlightView.superview == nil ? theme.list.plainBackgroundColor : nil
             let layout = contentView.update(component: component, content: content, width: width, timeSize: timeSize, synchronousLoad: component.loading.isSynchronous, revealBacking: revealBacking, transition: transition)
             contentFrameTransition.setFrame(view: contentView, frame: CGRect(origin: CGPoint(), size: CGSize(width: width, height: layout.height)))
 
             var credibilitySize = CGSize()
-            if component.peer.isVerified {
+            if component.peer.isVerified && !isAd {
                 credibilitySize = self.credibilityIcon.update(
                     transition: .immediate,
                     component: AnyComponent(EmojiStatusComponent(
@@ -1185,10 +1423,15 @@ public final class NewsFeedPostComponent: Component {
             if credibilitySize.width > 0.0 {
                 titleMaxWidth -= credibilitySize.width + metrics.headerSpacing
             }
+            if isAd {
+                titleMaxWidth -= adBadgeSize.width + metrics.headerSpacing
+            }
+            // A sponsored post's name is in the text colour: the sponsor has no channel colour of its own here.
+            let titleColor = isAd ? theme.list.itemPrimaryTextColor : newsChannelNameColor(peer: component.peer, context: component.context, theme: theme)
             let titleSize = self.title.update(
                 transition: .immediate,
                 component: AnyComponent(MultilineTextComponent(
-                    text: .plain(NSAttributedString(string: component.peer.compactDisplayTitle, font: Font.semibold(14.0), textColor: newsChannelNameColor(peer: component.peer, context: component.context, theme: theme))),
+                    text: .plain(NSAttributedString(string: component.peer.compactDisplayTitle, font: Font.semibold(14.0), textColor: titleColor)),
                     maximumNumberOfLines: 1
                 )),
                 environment: {},
@@ -1221,8 +1464,9 @@ public final class NewsFeedPostComponent: Component {
                     avatarView.isHidden = false
                     avatarView.frame = handOff.target ?? avatarFrame
                 } else {
-                    // Shown for the morph from compact, whose flight `morph` starts; hidden otherwise.
-                    avatarView.isHidden = !self.isMorphing
+                    // Shown for the morph from compact, whose flight `morph` starts; hidden otherwise. A preview has no
+                    // list to float one: it draws its own.
+                    avatarView.isHidden = !self.isMorphing && !component.isPreview
                     avatarView.frame = avatarFrame
                 }
             }
@@ -1248,12 +1492,16 @@ public final class NewsFeedPostComponent: Component {
                 if timeView.superview == nil {
                     self.lensView.addSubview(timeView)
                 }
+                timeView.isHidden = isAd
                 transition.setFrame(view: timeView, frame: layout.timeFrame)
             }
+            self.placeAdBadge(isAd: isAd, frame: centred(x: titleFrame.maxX + metrics.headerSpacing, size: adBadgeSize), transition: transition)
 
-            // The separator runs under the content column, from its left edge to the right inset.
+            // The separator runs under the content column, from its left edge to the right inset; above a block that is
+            // not a post, from the row's inset.
             let pixel = 1.0 / UIScreenScale
-            let separator = CGRect(x: contentX, y: layout.height - pixel, width: max(0.0, width - contentX - metrics.rightInset), height: pixel)
+            let separatorX = component.separatorFromEdge ? NewsPostRowMetrics.sideInset : contentX
+            let separator = CGRect(x: separatorX, y: layout.height - pixel, width: max(0.0, width - separatorX - metrics.rightInset), height: pixel)
             let postText = newsPostText(component: component, maxLength: Int(contentWidth * 2.0))
             return (CGSize(width: width, height: layout.height), separator, postText)
         }
@@ -1534,7 +1782,8 @@ public final class NewsFeedPostComponent: Component {
                     textView.alpha = 0.0
                 }
                 let target = contentView.firstGalleryItemFrame.map { contentView.convert($0, to: self.lensView) }
-                if let thumbnail = origin.thumbnail, let target, self.thumbnailDrawsWholePicture, self.thumbnailView.layer.contents != nil, let thumbnailMediaId = self.thumbnailMediaId, contentView.firstGalleryMediaId == thumbnailMediaId {
+                // A concealed spoiler's blur and dust do not travel: it fades (`newsThumbnailSharesPicture`).
+                if let thumbnail = origin.thumbnail, let target, self.thumbnailView.layer.contents != nil, let thumbnailMediaId = self.thumbnailMediaId, newsThumbnailSharesPicture(drawsWholePicture: self.thumbnailDrawsWholePicture, isSameMedia: contentView.firstGalleryMediaId == thumbnailMediaId, isConcealedSpoiler: self.thumbnailSpoiler != nil) {
                     // One picture travels. The thumbnail (above) and the gallery's first photo (beneath) take one path
                     // on one spring, from its compact frame or from wherever an interrupted morph back has it
                     // (`setFrame` resumes a frame in flight), each drawing the whole picture covering its frame, so
@@ -1614,7 +1863,7 @@ public final class NewsFeedPostComponent: Component {
                 if !self.thumbnailView.isHidden {
                     let thumbnailFrame = self.thumbnailView.frame
                     let leaving = origin.expandedContentView
-                    var sharesPicture = self.thumbnailDrawsWholePicture && self.thumbnailMediaId != nil && leaving?.firstGalleryMediaId == self.thumbnailMediaId
+                    var sharesPicture = newsThumbnailSharesPicture(drawsWholePicture: self.thumbnailDrawsWholePicture, isSameMedia: self.thumbnailMediaId != nil && leaving?.firstGalleryMediaId == self.thumbnailMediaId, isConcealedSpoiler: self.thumbnailSpoiler != nil)
                     // Where the picture is: the thumbnail still in flight (a morph out turned around), else the
                     // gallery's first photo while it is this picture and in sight. A gallery scrolled away gets a fade
                     // at home, and so does a thumbnail the morph out left fading where it was, over no photo.
@@ -1692,7 +1941,7 @@ public final class NewsFeedPostComponent: Component {
 
         /// A mode morph is landing: the row takes no tap, highlight, long press or new swipe until it has. Its content may be drawn far from its model
         /// frame meanwhile (a swipe's slide back), and a press would hand the avatar over mid-flight. The list's scroll
-        /// and the pager still begin on it (`NewsPostRevealView` refuses only its own recognizers). Whatever stops the
+        /// and the tab bar's swipe still begin on it (`NewsPostRevealView` refuses only its own recognizers). Whatever stops the
         /// animation lifts the gate, a newer morph excepted: a row taken off screen loses its animations at once and
         /// is never left untouchable.
         private func suspendInteractionWhileMorphing(transition: ComponentTransition) {
@@ -1749,8 +1998,8 @@ public final class NewsFeedPostComponent: Component {
             // The row places the view; the view lays out inside it (a swipe still closing keeps sliding: the control
             // takes the new size and options once the row is back in place, and the row takes no swipe meanwhile).
             self.revealView.frame = CGRect(origin: CGPoint(), size: rowSize)
-            let leftOptions = component.swipe != nil ? newsPostLeftRevealOptions(isExpanded: component.displayMode == .expanded, theme: theme, strings: component.strings) : []
-            let rightOptions = component.swipe?.hasFeedbackActions == true ? newsPostRevealOptions(theme: theme, strings: component.strings) : []
+            let leftOptions = component.swipe != nil ? newsPostLeftRevealOptions(theme: theme, strings: component.strings) : []
+            let rightOptions = component.swipe != nil ? newsPostRightRevealOptions(theme: theme, strings: component.strings) : []
             self.revealView.update(size: rowSize, leftOptions: leftOptions, rightOptions: rightOptions, highlightColor: theme.list.itemHighlightedBackgroundColor)
             let rowBounds = CGRect(origin: CGPoint(), size: rowSize)
             self.contextSourceView.frame = rowBounds
@@ -1766,9 +2015,23 @@ public final class NewsFeedPostComponent: Component {
             self.lensView.frame = self.contentView.bounds
 
             self.accessibilityLabel = component.peer.compactDisplayTitle
-            self.accessibilityValue = postText.string.isEmpty ? timeText : "\(timeText), \(postText.string)"
-            if let swipe = component.swipe {
-                let actions: [NewsPostSwipeAction] = (swipe.hasFeedbackActions ? newsPostSwipeActions : []) + [component.displayMode == .expanded ? .collapse : .expand]
+            if component.isAd {
+                // "Ad" where a post reads its time; the badge's menu as an action (the row is one element).
+                let adTitle = component.strings.Chat_BotAd_Title
+                self.accessibilityValue = postText.string.isEmpty ? adTitle : "\(adTitle), \(postText.string)"
+            } else {
+                self.accessibilityValue = postText.string.isEmpty ? timeText : "\(timeText), \(postText.string)"
+            }
+            if component.isAd, component.adBadgeAction != nil {
+                self.accessibilityCustomActions = [UIAccessibilityCustomAction(name: component.strings.Common_More, actionHandler: { [weak self] _ in
+                    guard let self else {
+                        return false
+                    }
+                    self.component?.adBadgeAction?(self.adBadge)
+                    return true
+                })]
+            } else if component.swipe != nil {
+                let actions: [NewsPostSwipeAction] = newsPostLeftSwipeActions + newsPostRightSwipeActions
                 self.accessibilityCustomActions = actions.map { action in
                     return UIAccessibilityCustomAction(name: newsPostSwipeTitle(action, strings: component.strings), actionHandler: { [weak self] _ in
                         self?.component?.swipe?.action(action)
@@ -1810,7 +2073,13 @@ public final class NewsFeedPostComponent: Component {
                 if self.lensRevealTime != fresh.revealTime {
                     self.lensRevealTime = fresh.revealTime
                     if NewsFreshBlock.runsLens(createdAt: self.createdAt, segment: fresh) {
-                        self.playLens(segment: fresh, scales: !component.reduceMotion)
+                        let scales = !component.reduceMotion
+                        self.inWindowAnimations.run(in: self, until: fresh.revealTime + NewsFreshBlock.lensWindow) { [weak self] in
+                            guard let self, self.lensRevealTime == fresh.revealTime else {
+                                return
+                            }
+                            self.playLens(segment: fresh, scales: scales)
+                        }
                     }
                 }
             } else {
@@ -1819,10 +2088,13 @@ public final class NewsFeedPostComponent: Component {
                 self.contentView.layer.mask = nil
                 self.lensRevealTime = nil
             }
-            self.separatorLayer.isHidden = component.fresh?.isLast == true
+            self.separatorLayer.isHidden = component.fresh?.isLast == true || component.isPreview
             self.updateFading(component.fading, animated: !isFirstUpdate)
             if isFirstUpdate, let appearTime = component.appearTime, NewsFeedbackTiming.playsAppear(appearTime: appearTime, now: CACurrentMediaTime()) {
-                self.playReturnAppear(appearTime: appearTime, rises: !component.reduceMotion)
+                let rises = !component.reduceMotion
+                self.inWindowAnimations.run(in: self, until: appearTime + NewsFeedbackTiming.appearWindow) { [weak self] in
+                    self?.playReturnAppear(appearTime: appearTime, rises: rises)
+                }
             }
             return rowSize
         }
@@ -1847,8 +2119,7 @@ public final class NewsFeedPostComponent: Component {
                 animation.values = values
                 animation.duration = NewsFreshBlock.lensSettle
                 animation.calculationMode = .linear
-                animation.beginTime = CACurrentMediaTime() + delay
-                animation.fillMode = .backwards
+                animation.newsBegin(after: delay, on: layer)
                 animation.isRemovedOnCompletion = true
                 return animation
             }

@@ -4,10 +4,12 @@
 #import <Security/Security.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <exception>
 #include <memory>
 #include <mutex>
+#include <functional>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -18,10 +20,12 @@
 #include "third-party/twidget/LiteHTML/LHHostSupport.h"
 #include "Generated/Bindings.h"
 #include "Sources/DOM/DOM.h"
+#include "Sources/Engine/Engines.h"
 #include "Sources/Host/Boot.h"
 #include "Sources/Host/EventLoop.h"
 #include "Sources/Host/HostState.h"
 #include "Sources/Render/LayerTree.h"
+#include "Sources/Render/LayerTreeCodec.h"
 #include "Sources/Render/RenderTree.h"
 #include "Sources/Runtime/Host.h"
 #include "Sources/Runtime/Runtime.h"
@@ -106,8 +110,14 @@ std::vector<std::pair<std::string, std::string>> pairs(NSArray<NSArray<NSString*
 class WRProductionHost final : public wr::Host {
 public:
     explicit WRProductionHost(WRSession* session) : m_session(session) {}
-    double monotonicNow() override { return CACurrentMediaTime() * 1000; }
-    double wallClockNow() override { return [NSDate date].timeIntervalSince1970 * 1000; }
+    double monotonicNow() override { return m_monotonicForTesting ? m_monotonicForTesting() : CACurrentMediaTime() * 1000; }
+    /// Tests only: the monotonic clock (ms), so two sessions run in step on one virtual clock.
+    std::function<double()> m_monotonicForTesting;
+    double wallClockNow() override {
+        return m_pinnedWallClock ? *m_pinnedWallClock : [NSDate date].timeIntervalSince1970 * 1000;
+    }
+    /// The runtime extension's self-test: the page's clock (Date) stands still at `ms`.
+    void pinWallClock(double ms) { m_pinnedWallClock = ms; }
     void log(wr::LogLevel level, std::string_view line) override;
     void diagnostic(std::string_view kind, std::string_view detail) override;
     void bridgeCall(std::string_view method, std::string_view argsJson) override;
@@ -120,6 +130,7 @@ public:
     std::vector<std::pair<std::string, std::string>> m_localPreload;
     std::vector<std::pair<std::string, std::string>> m_sessionPreload;
     __weak WRSession* m_session;
+    std::optional<double> m_pinnedWallClock;
     __weak id<WRSessionDelegate> delegate;
 };
 
@@ -130,8 +141,10 @@ public:
 @interface WRTree () {
 @public
     std::shared_ptr<const wr::LayerTree> _tree;
+    std::atomic<bool> _drawsEffects;
 }
 - (instancetype)initWithTree:(std::shared_ptr<const wr::LayerTree>)tree;
+/// The widget stopped at the paint limit: from now on this tree draws without its effects.
 @end
 
 @interface WRSelectableText ()
@@ -177,6 +190,7 @@ public:
 - (instancetype)initWithTree:(std::shared_ptr<const wr::LayerTree>)tree {
     if ((self = [super init])) {
         _tree = std::move(tree);
+        _drawsEffects = true;
     }
     return self;
 }
@@ -190,9 +204,26 @@ public:
     return uint32_t(color.red) << 24 | uint32_t(color.green) << 16 | uint32_t(color.blue) << 8 | uint32_t(color.alpha);
 }
 
+- (NSString *)dump {
+    try {
+        const std::string text = _tree->dump();
+        return [[NSString alloc] initWithBytes:text.data() length:text.size() encoding:NSUTF8StringEncoding] ?: @"";
+    } catch (...) {
+        return @"";
+    }
+}
+
+- (BOOL)drawsEffects {
+    return _drawsEffects.load();
+}
+
+- (void)dropEffects {
+    _drawsEffects = false;
+}
+
 - (CGImageRef)copyImageOfRect:(CGRect)rect scale:(CGFloat)scale effects:(WREffectStore*)effects {
     try {
-        return wr::ios::LayerTreePainter::copyImage(*_tree, rect, scale, [effects store]);
+        return wr::ios::LayerTreePainter::copyImage(*_tree, rect, scale, [effects store], _drawsEffects.load());
     } catch (...) {
         return nullptr;
     }
@@ -260,10 +291,41 @@ public:
 @implementation WRSessionStats
 @end
 
+static NSError* codecError(NSInteger code, const std::string& what) {
+    return [NSError errorWithDomain:@"WRTreeCodec"
+                               code:code
+                           userInfo:@{NSLocalizedDescriptionKey: [NSString stringWithUTF8String:what.c_str()] ?: @"layer-tree codec"}];
+}
+
+@interface WRDecodedPublish ()
+- (instancetype)initWithTree:(WRTree*)tree changedRects:(NSArray<NSValue*>*)changedRects contentSize:(CGSize)contentSize pixelBytes:(NSUInteger)pixelBytes drawsEffects:(BOOL)drawsEffects overPaintLimit:(BOOL)overPaintLimit;
+@end
+
+@implementation WRDecodedPublish
+- (instancetype)initWithTree:(WRTree*)tree changedRects:(NSArray<NSValue*>*)changedRects contentSize:(CGSize)contentSize pixelBytes:(NSUInteger)pixelBytes drawsEffects:(BOOL)drawsEffects overPaintLimit:(BOOL)overPaintLimit {
+    if ((self = [super init])) {
+        _tree = tree;
+        _changedRects = [changedRects copy];
+        _contentSize = contentSize;
+        _pixelBytes = pixelBytes;
+        _drawsEffects = drawsEffects;
+        _overPaintLimit = overPaintLimit;
+    }
+    return self;
+}
+@end
+
+namespace {
+std::atomic<WREngine> gDefaultEngineForTesting{WREngineQuickJS};
+}
+
 @implementation WRSession {
     std::recursive_mutex _lock;
     std::unique_ptr<WRProductionHost> _host;
     std::unique_ptr<wr::ios::CoreTextRenderHost> _render;
+    /// The layer-tree codec's encoder (encodePublish:), on _render: it goes first. The tree it sent last.
+    std::unique_ptr<wr::TreeEncoder> _encoder;
+    std::shared_ptr<const wr::LayerTree> _encodedTree;
     std::unique_ptr<wr::Runtime> _runtime;
     BOOL _failed;
     BOOL _booted;
@@ -272,6 +334,7 @@ public:
     WRStopReason _latchedStop;
     NSString* _latchedDetail;
     NSUInteger _memoryLimitBytes;
+    WREngine _engine;
     uint64_t _refusedLoads;
     /// The last tree published, kept after the runtime goes, and the object that hands it out.
     std::shared_ptr<const wr::LayerTree> _lastTree;
@@ -351,17 +414,36 @@ struct Depth {
                      delegate:(id<WRSessionDelegate>)delegate
                        policy:(WRLimitPolicy)policy
                     cpuLimits:(WRCpuLimits*)cpuLimits {
+    return [self initWithWidth:width dark:dark themeParams:themeParams buttonTokens:tokens textTokens:text scale:scale delegate:delegate
+                        policy:policy
+                     cpuLimits:cpuLimits
+                        engine:WRSession.defaultEngineForTesting];
+}
+
+- (instancetype)initWithWidth:(CGFloat)width
+                         dark:(BOOL)dark
+                  themeParams:(NSDictionary<NSString*, NSString*>*)themeParams
+                 buttonTokens:(NSDictionary<NSString*, id>*)tokens
+                   textTokens:(NSDictionary<NSString*, id>*)text
+                        scale:(CGFloat)scale
+                     delegate:(id<WRSessionDelegate>)delegate
+                       policy:(WRLimitPolicy)policy
+                    cpuLimits:(WRCpuLimits*)cpuLimits
+                       engine:(WREngine)engine {
     if (!(self = [super init])) {
         return nil;
     }
     try {
         _host = std::make_unique<WRProductionHost>(self);
         _host->delegate = delegate;
-        _render = std::make_unique<wr::ios::CoreTextRenderHost>();
+        _render = std::make_unique<wr::ios::CoreTextRenderHost>(policy == WRLimitPolicyExtension ? wr::ios::CoreTextRenderHost::kExtensionDecodedImageBytes
+                                                                                                : wr::ios::CoreTextRenderHost::kMaxDecodedImageBytes);
         wr::Runtime::Options options;
         options.interfaces = &wr::idl::kTable;
         options.host = _host.get();
-        options.limits = policy == WRLimitPolicyCompat ? wr::Limits::compat() : wr::Limits::strict();
+        options.limits = policy == WRLimitPolicyCompat ? wr::Limits::compat()
+                         : policy == WRLimitPolicyExtension ? wr::Limits::extensionShare()
+                                                             : wr::Limits::strict();
         options.memoryLimitBytes = options.limits.memoryBytes;
         _memoryLimitBytes = options.memoryLimitBytes;
         options.maxStackBytes = size_t(1) << 20;
@@ -374,9 +456,12 @@ struct Depth {
         if (SecRandomCopyBytes(kSecRandomDefault, sizeof(seed), &seed) != errSecSuccess) {
             seed = uint64_t(CACurrentMediaTime() * 1e6);
         }
+        // Math.random's seed on QuickJS; JSC's own Math.random ignores it (spec D5).
         options.randomSeed = seed;
+        options.engine = engine == WREngineJSC ? wr::EngineKind::JSC : wr::EngineKind::QuickJS;
         _runtime = wr::Runtime::create(options);
-        JSContext* ctx = _runtime->context();
+        wr::Cx* ctx = _runtime->context();
+        _engine = ctx->kind() == wr::EngineKind::JSC ? WREngineJSC : WREngineQuickJS;
         wr::installDOM(ctx, wr::Document::createHTML(ctx));
         // TelegramWidget.theme reads the host's theme, the scheme the render tree folds into the CSS its own.
         wr::installHost(ctx).setInitialTheme(dark ? wr::Theme::Dark : wr::Theme::Light, palette(themeParams), buttonTokens(tokens),
@@ -491,6 +576,13 @@ static WRStepResult stepOf(wr::StepResult result) {
         _lastTreeObject = [[WRTree alloc] initWithTree:tree];
         _contentSize = size;
     }
+    // widget-sandbox v0.6.0's paint limit: the frozen frame (this publish's tree, or the last one) draws without the
+    // effects that cost, as upstream's renderer draws its stopped widget.
+    if (_runtime->paintStopped()) {
+        [_lastTreeObject dropEffects];
+        // Every tile is drawn again without the effects, not only what the stopping batch changed (the final review's I1).
+        _pending.reset();
+    }
     _refusedLoads = render->refusedLoads();
     if (_runtime->stopReason() == wr::StopReason::Memory && !_failed) {
         _latchedStop = WRStopReasonMemory;
@@ -509,7 +601,7 @@ static WRStepResult stepOf(wr::StepResult result) {
         if (!utf8) {
             return NO;
         }
-        JSContext* ctx = _runtime->context();
+        wr::Cx* ctx = _runtime->context();
         wr::boot(ctx, wr::BootOptions{std::string_view(static_cast<const char*>(utf8.bytes), utf8.length)});
         // The boot's scripts and lifecycle, each task on a slice of its own, up to the task that makes the document
         // complete (its load and pageshow run in it), and one slice of CPU in all, as a core drain: a chain of
@@ -589,10 +681,51 @@ static WRStepResult stepOf(wr::StepResult result) {
     });
 }
 
+- (void)pinClockForSelfTest:(double)epochMs seed:(uint64_t)seed {
+    WR_GUARD(, {
+        if (_runtime && _host) {
+            _host->pinWallClock(epochMs);
+            // Date and Math.random as the host pins them, on either engine (JSC's are its own until pinned, D5).
+            _runtime->context()->pinHostClock();
+            _runtime->context()->setRandomSeed(seed);
+            wr::HostState::of(_runtime->context()).rebaseTimeOriginForTesting();
+        }
+    });
+}
+
+- (void)setMonotonicClockForTesting:(double (^)(void))now {
+    WR_GUARD(, {
+        if (_host) {
+            _host->m_monotonicForTesting = [now] { return now(); };
+            if (_runtime) {
+                wr::HostState::of(_runtime->context()).rebaseTimeOriginForTesting();
+            }
+        }
+    });
+}
+
 - (void)setCpuClockForTesting:(double (^)(void))cpu wall:(double (^)(void))wall {
     WR_GUARD(, {
         if (_runtime) {
             _runtime->setCpuClock(wr::CpuClock{[cpu] { return cpu(); }, [wall] { return wall(); }, {}});
+            _usesUptimeClockForCpu = NO;
+        }
+    });
+}
+
++ (void)purgeSharedCaches {
+    LHHostContainer::purgeSharedCaches();
+}
+
++ (NSUInteger)sharedCachedFontCount {
+    return LHHostContainer::sharedCachedFontCount();
+}
+
+- (void)useUptimeClockForCpu {
+    WR_GUARD(, {
+        if (_runtime) {
+            _runtime->setCpuClock(wr::CpuClock::uptime());
+            _usesUptimeClockForCpu = YES;
         }
     });
 }
@@ -600,7 +733,7 @@ static WRStepResult stepOf(wr::StepResult result) {
 - (void)setWidth:(CGFloat)width {
     WR_GUARD(, {
         if ([self renderTree]) {
-            JSContext* ctx = _runtime->context();
+            wr::Cx* ctx = _runtime->context();
             // Also queues the rendering update's task (media changes, observers), which the host's drain runs.
             wr::HostState::of(ctx).setWidth(ctx, width);
             wr::HostState::of(ctx).flushRender(ctx);
@@ -612,7 +745,7 @@ static WRStepResult stepOf(wr::StepResult result) {
 - (void)setDark:(BOOL)dark {
     WR_GUARD(, {
         if (_runtime) {
-            JSContext* ctx = _runtime->context();
+            wr::Cx* ctx = _runtime->context();
             wr::HostState::of(ctx).themeChanged(ctx, dark ? wr::Theme::Dark : wr::Theme::Light);
             wr::HostState::of(ctx).flushRender(ctx);
             [self noteTree];
@@ -623,7 +756,7 @@ static WRStepResult stepOf(wr::StepResult result) {
 - (void)setReducedMotion:(BOOL)reduced {
     WR_GUARD(, {
         if (_runtime) {
-            JSContext* ctx = _runtime->context();
+            wr::Cx* ctx = _runtime->context();
             if (!_booted) {
                 // The first build's option: nothing is built yet to flush, nor listening to report to.
                 if (wr::RenderTree* render = wr::HostState::of(ctx).render()) {
@@ -644,7 +777,7 @@ static WRStepResult stepOf(wr::StepResult result) {
       textTokens:(NSDictionary<NSString*, id>*)text {
     WR_GUARD(, {
         if (_runtime) {
-            JSContext* ctx = _runtime->context();
+            wr::Cx* ctx = _runtime->context();
             wr::HostState::of(ctx).setTheme(ctx, dark ? wr::Theme::Dark : wr::Theme::Light, palette(themeParams), buttonTokens(tokens),
                                             textTokens(text));
             wr::HostState::of(ctx).flushRender(ctx);
@@ -668,7 +801,7 @@ static WRStepResult stepOf(wr::StepResult result) {
     });
 }
 
-- (void)setContextCopy:(BOOL)isCopy canQuery:(BOOL)canQuery backgroundQuery:(BOOL)backgroundQuery chatType:(NSString*)chatType viewer:(WRWidgetViewer*)viewer preview:(BOOL)preview wallet:(BOOL)wallet {
+- (void)setContextCopy:(BOOL)isCopy canQuery:(BOOL)canQuery backgroundQuery:(BOOL)backgroundQuery chatType:(NSString*)chatType viewer:(WRWidgetViewer*)viewer preview:(BOOL)preview wallet:(BOOL)wallet surface:(WRWidgetSurface)surface {
     WR_GUARD(, {
         if (_runtime) {
             twidget::WidgetContext context;
@@ -678,6 +811,7 @@ static WRStepResult stepOf(wr::StepResult result) {
             context.chatType = chatType.UTF8String ?: "";
             context.preview = preview;
             context.wallet = wallet;
+            context.surface = surface == WRWidgetSurfaceProfile ? twidget::WidgetSurface::Profile : twidget::WidgetSurface::Message;
             if (viewer) {
                 twidget::WidgetViewer checked;
                 checked.id = viewer.userId;
@@ -693,7 +827,7 @@ static WRStepResult stepOf(wr::StepResult result) {
                 checked.isPremium = viewer.isPremium;
                 context.viewer = checked;
             }
-            JSContext* ctx = _runtime->context();
+            wr::Cx* ctx = _runtime->context();
             wr::HostState::of(ctx).setContext(ctx, context);
         }
     });
@@ -713,7 +847,7 @@ static std::optional<std::string> bytesOf(NSData* data) {
             twidget::WidgetData data;
             data.chatData = bytesOf(chatData);
             data.publicData = bytesOf(publicData);
-            JSContext* ctx = _runtime->context();
+            wr::Cx* ctx = _runtime->context();
             if (_booted) {
                 wr::HostState::of(ctx).setData(ctx, data);
                 // Queuing the task can latch a memory stop, which drops the runtime as a step's does.
@@ -735,13 +869,48 @@ static std::optional<std::string> bytesOf(NSData* data) {
             area.left = left;
             area.cornerLeft = cornerLeft;
             area.cornerRight = cornerRight;
-            JSContext* ctx = _runtime->context();
+            wr::Cx* ctx = _runtime->context();
             if (_booted) {
                 wr::HostState::of(ctx).setContentSafeArea(ctx, area);
                 // The layout changed at the call, and queuing the task can latch a memory stop.
                 [self noteTree];
             } else {
                 wr::HostState::of(ctx).setInitialContentSafeArea(ctx, area);
+            }
+        }
+    });
+}
+
+- (void)setSafeAreaTop:(double)top right:(double)right bottom:(double)bottom left:(double)left {
+    WR_GUARD(, {
+        if (_runtime) {
+            wr::SafeAreaInset area;
+            area.top = top;
+            area.right = right;
+            area.bottom = bottom;
+            area.left = left;
+            wr::Cx* ctx = _runtime->context();
+            if (_booted) {
+                wr::HostState::of(ctx).setSafeArea(ctx, area);
+                // The layout changed at the call, and queuing the task can latch a memory stop.
+                [self noteTree];
+            } else {
+                wr::HostState::of(ctx).setInitialSafeArea(ctx, area);
+            }
+        }
+    });
+}
+
+- (void)setViewportHeight:(double)height {
+    WR_GUARD(, {
+        if (_runtime) {
+            wr::Cx* ctx = _runtime->context();
+            if (_booted) {
+                wr::HostState::of(ctx).setViewportHeight(ctx, height);
+                // The layout changed at the call.
+                [self noteTree];
+            } else {
+                wr::HostState::of(ctx).setInitialViewportHeight(ctx, height);
             }
         }
     });
@@ -772,7 +941,7 @@ static std::optional<std::string> bytesOf(NSData* data) {
                 outcome.failure = twidget::WidgetRequestFailure::BadRequest;
                 break;
             }
-            JSContext* ctx = _runtime->context();
+            wr::Cx* ctx = _runtime->context();
             wr::HostState::of(ctx).completeRequest(ctx, requestId, outcome);
             [self noteTree];
         }
@@ -798,7 +967,7 @@ static std::optional<std::string> bytesOf(NSData* data) {
             static const wr::PointerPhase kPhases[] = {wr::PointerPhase::Down, wr::PointerPhase::Move,
                                                        wr::PointerPhase::Up, wr::PointerPhase::Cancel,
                                                        wr::PointerPhase::Retract};
-            JSContext* ctx = _runtime->context();
+            wr::Cx* ctx = _runtime->context();
             wr::HostState::of(ctx).pointer(ctx, kPhases[std::clamp<NSInteger>(phase, 0, 4)], point.x, point.y,
                                            pointerId, primary, mouse ? twidget::PointerKind::Mouse : twidget::PointerKind::Touch,
                                            int16_t(std::clamp<NSInteger>(button, 0, 4)));
@@ -849,6 +1018,22 @@ static std::optional<std::string> bytesOf(NSData* data) {
     return stopOf(_runtime->stopReason());
 }
 
++ (BOOL)jscAvailable {
+    return wr::engineAvailable(wr::EngineKind::JSC);
+}
+
++ (WREngine)defaultEngineForTesting {
+    return gDefaultEngineForTesting.load();
+}
+
++ (void)setDefaultEngineForTesting:(WREngine)engine {
+    gDefaultEngineForTesting.store(engine);
+}
+
+- (WREngine)engine {
+    return _engine;
+}
+
 - (NSUInteger)memoryLimitBytes {
     return _memoryLimitBytes;
 }
@@ -863,9 +1048,7 @@ static std::optional<std::string> bytesOf(NSData* data) {
         stats.maxBatchOps = _runtime->maxBatchOps();
         stats.layoutQueries = _runtime->layoutQueries();
         stats.flushMilliseconds = _runtime->flushMilliseconds();
-        JSMemoryUsage usage;
-        JS_ComputeMemoryUsage(_runtime->jsRuntime(), &usage);
-        stats.heapBytes = uint64_t(std::max<int64_t>(0, usage.malloc_size));
+        stats.heapBytes = _runtime->context()->heapBytes();
         // Statistics only: a walk the widget is never charged for.
         wr::Document& document = wr::DOMState::of(_runtime->context()).document();
         uint64_t nodes = 1;
@@ -932,6 +1115,51 @@ static std::optional<std::string> bytesOf(NSData* data) {
     return out;
 }
 
+- (NSData*)encodePublish:(NSError**)error {
+    return [self encodePublishWithChangedRects:[self changedRects] error:error];
+}
+
+- (NSData*)encodePublishWithChangedRects:(NSArray<NSValue*>*)rects error:(NSError**)error {
+    WRTree* treeObject = [self tree];
+    std::lock_guard<std::recursive_mutex> guard(_lock);
+    try {
+        if (!_encoder) {
+            _encoder = std::make_unique<wr::TreeEncoder>(*_render);
+        }
+        const std::shared_ptr<const wr::LayerTree> tree = treeObject ? treeObject->_tree : nullptr;
+        wr::PublishInfo info;
+        const CGSize content = self.contentSize;
+        info.contentWidth = content.width;
+        info.contentHeight = content.height;
+        info.drawsEffects = treeObject ? treeObject.drawsEffects : true;
+        if (rects) {
+            std::vector<litehtml::position> list;
+            list.reserve(rects.count);
+            for (NSValue* value in rects) {
+                CGRect rect = CGRectZero;
+                [value getValue:&rect size:sizeof(CGRect)];
+                list.emplace_back(float(rect.origin.x), float(rect.origin.y), float(rect.size.width), float(rect.size.height));
+            }
+            info.changedRects = std::move(list);
+        }
+        auto encoded = _encoder->encode(tree == _encodedTree ? nullptr : tree, info);
+        if (const auto* failure = std::get_if<wr::EncodeFailure>(&encoded)) {
+            if (error) {
+                *error = codecError(1, "the tree passes a limit: " + failure->limit);
+            }
+            return nil;
+        }
+        _encodedTree = tree;
+        const auto& bytes = std::get<std::vector<uint8_t>>(encoded);
+        return [NSData dataWithBytes:bytes.data() length:bytes.size()];
+    } catch (...) {
+        if (error) {
+            *error = codecError(3, "the encoder failed");
+        }
+        return nil;
+    }
+}
+
 - (void)teardown {
     std::lock_guard<std::recursive_mutex> guard(_lock);
     if (_depth > 0) {
@@ -952,8 +1180,8 @@ static std::optional<std::string> bytesOf(NSData* data) {
         if (!_runtime) {
             return nil;
         }
-        JSContext* ctx = _runtime->context();
-        JS_UpdateStackTop(_runtime->jsRuntime());
+        wr::Cx* ctx = _runtime->context();
+        _runtime->context()->enterThread();
         std::optional<std::string> result;
         std::string source = code.UTF8String ?: "";
         // One event-kind step: the script runs on its CPU slice, as the widget's own events do.
@@ -968,6 +1196,15 @@ static std::optional<std::string> bytesOf(NSData* data) {
         });
         [self noteTree];
         return result ? text(*result) : nil;
+    });
+}
+
+- (void)collectGarbageForTesting {
+    WR_GUARD(, {
+        if (_runtime) {
+            _runtime->context()->enterThread();
+            _runtime->context()->collectGarbage();
+        }
     });
 }
 
@@ -1007,8 +1244,8 @@ static std::optional<std::string> bytesOf(NSData* data) {
         if (!_runtime) {
             return nil;
         }
-        JSContext* ctx = _runtime->context();
-        JS_UpdateStackTop(_runtime->jsRuntime());
+        wr::Cx* ctx = _runtime->context();
+        _runtime->context()->enterThread();
         wr::Element* element = wr::DOMState::of(ctx).document().documentElementNode();
         if (!element) {
             return nil;
@@ -1024,8 +1261,8 @@ static std::optional<std::string> bytesOf(NSData* data) {
         if (!render) {
             return CGRectNull;
         }
-        JSContext* ctx = _runtime->context();
-        JS_UpdateStackTop(_runtime->jsRuntime());
+        wr::Cx* ctx = _runtime->context();
+        _runtime->context()->enterThread();
         wr::HostState::of(ctx).flushRender(ctx);
         [self noteTree];
         if (!_runtime) {
@@ -1112,3 +1349,58 @@ void WRProductionHost::storageCommit(std::string_view area, const std::vector<st
     }
     [d session:session storageCommit:text(area) entries:list];
 }
+
+@implementation WRTreeDecoder {
+    std::unique_ptr<wr::ios::CoreTextRenderHost> _host;
+    /// On _host: it goes first.
+    std::unique_ptr<wr::TreeDecoder> _decoder;
+}
+
+- (instancetype)init {
+    if ((self = [super init])) {
+        _host = std::make_unique<wr::ios::CoreTextRenderHost>();
+        _decoder = std::make_unique<wr::TreeDecoder>(*_host);
+    }
+    return self;
+}
+
+- (WRDecodedPublish*)decode:(NSData*)data error:(NSError**)error {
+    try {
+        auto result = _decoder->decode(static_cast<const uint8_t*>(data.bytes), data.length);
+        if (const auto* refused = std::get_if<wr::DecodeError>(&result)) {
+            if (error) {
+                *error = codecError(2, refused->what + " at byte " + std::to_string(refused->offset));
+            }
+            return nil;
+        }
+        const auto& publish = std::get<wr::DecodedPublish>(result);
+        WRTree* tree = nil;
+        if (publish.tree) {
+            tree = [[WRTree alloc] initWithTree:publish.tree];
+            if (!publish.info.drawsEffects) {
+                [tree dropEffects];
+            }
+        }
+        NSMutableArray<NSValue*>* rects = nil;
+        if (publish.info.changedRects) {
+            rects = [NSMutableArray arrayWithCapacity:publish.info.changedRects->size()];
+            for (const auto& r : *publish.info.changedRects) {
+                const CGRect rect = CGRectMake(float(r.x), float(r.y), float(r.width), float(r.height));
+                [rects addObject:[NSValue valueWithBytes:&rect objCType:@encode(CGRect)]];
+            }
+        }
+        return [[WRDecodedPublish alloc] initWithTree:tree
+                                         changedRects:rects
+                                          contentSize:CGSizeMake(publish.info.contentWidth, publish.info.contentHeight)
+                                           pixelBytes:publish.pixelBytes
+                                         drawsEffects:publish.info.drawsEffects
+                                       overPaintLimit:publish.overPaintLimit];
+    } catch (...) {
+        if (error) {
+            *error = codecError(3, "the decoder failed");
+        }
+        return nil;
+    }
+}
+
+@end

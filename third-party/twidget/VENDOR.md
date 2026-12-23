@@ -645,8 +645,8 @@ These eleven are the whole edit set as of 2026-10-14; edits 12 and 13 follow the
        raw-text parent (`<style>`, `<script>`), a parent inside a `select`, `option`, `optgroup`, `datalist`,
        `textarea`, `input`, `progress` or `meter` (their generated content reads the text; a `<button>`'s does not:
        `el_button` draws its bezel around its children, `testButtonTextIsReplacedInPlace`; an `<svg>` draws its subtree
-       itself from its render item, an image, so text under it replaces the svg's render subtree through edit 74's
-       boundary, `testStructureInsideAnSvg`), a
+       itself from its render item, an image, so text under it changes no render item and the svg is told to draw again,
+       edit 94, `testStructureInsideAnSvg`), a
        run that is not `count` `el_text`/`el_space` pieces in range, and a text that would take the document
        past `max_text_elements` (+ the allowance of edit 10). The cap counts logically: `m_text_elements` at the start
        of a session plus the net growth of the session, and a caller's `pending_growth` for replacements planned and
@@ -688,8 +688,10 @@ These eleven are the whole edit set as of 2026-10-14; edits 12 and 13 follow the
     1. **`can_set_element_attributes`** is the single predicate, so a caller plans before it changes anything. `attrs` is
        the element's complete new attribute map (lowercased names). False for: an element outside the types `apply_retag`
        re-reads completely (`attribute_patch_kind`'s `html_tag`, `el_div`, `el_para`, `el_td`, `el_tr`, `el_body`,
-       `el_break` (it reads none of its own) and `el_button`, which reads `disabled` again when restyled, and `el_image`, `el_anchor`, `el_input`, `el_svg` and
-       `el_table`, whose `parse_attributes` maps its presentational attributes, checked against a fresh build; a select,
+       `el_break` (it reads none of its own), `el_button`, which reads `disabled` again when restyled, `el_svg`, whose
+       `parse_attributes` (which `apply_matching` runs again) maps its width and height (edit 94), and `el_table`, which
+       maps its presentational attributes into its own style (edit 111), and `el_image`, `el_anchor` and `el_input`,
+       whose `parse_attributes` or pseudo-classes were checked against a fresh build and never keep the tree; a select,
        option, textarea, font, style, link and the rest are seeds of a replacement, edit 74); one not under the document
        root or inside a `<select>` (a changed `id`, `class` or attribute name that a selector names in an ancestor
        position, or sibling selectors in the sheets, is matched over its reach: edit 77; counters run again in a build's
@@ -749,22 +751,22 @@ These eleven are the whole edit set as of 2026-10-14; edits 12 and 13 follow the
     `m_patch_custom_tops`, `commit_patch`). A restyle substitutes no `var()` again: `subst_vars` replaces an element's
     `var()`s in its style with what they resolved to. So an element that declares custom properties (in its matched
     style, or its inline or animated style) before or after `rematch` matches it again is a custom-property top, and
-    `commit_patch`, before its restyle, matches again each element below the tops whose style read a `var()` when it
-    was computed (`reads_var`, kept by `compute_styles` and `compute_background_style`, counted by the document so that
-    `var_readers` walks nothing in a document where no style reads one), and the owner of a `::before` or `::after`
-    that read one (matching the owner again makes its pseudo-elements again), as a pseudo-class reach is matched
-    (`set_pseudo_classes`); the commit takes the session's seeds, boxes and kept-tree verdict (edit 74) only after those
-    matches, so a reader whose pseudo-elements are made again has its render subtree replaced even when nothing else of
-    the session gave up the kept tree (a paint-only hover on an element declaring a custom property). An inline `style`
-    or animated style is patched whatever it holds (a custom property, `var()`, or a counter, which litehtml reads from
-    matched rules alone: `handle_counter_properties` runs in `add_style`, never for the inline style
-    `compute_styles` adds). WidgetRuntime lists `var_readers` of what a flush
-    matches again in its selector step plan. Pinned by `external_test.cpp` `testCustomPropertiesInInlineStyle` (a
-    parent's custom property under a child's `var()`, a child's own `var()`, a property and its `var()` on one element,
-    a `display` from a `var()`, each also through the animated style, a hover declaring the parent's custom property,
-    and a paint-only hover over readers with `::before` content, alone and beside a structure change),
-    `testPseudoElementsReadingVar` (a class, an inline style and a hover declaring the custom property a
-    `::before` reads) and WidgetRuntime's render oracle group "custom properties".
+    `commit_patch`, before its restyle, matches again each element below the tops whose style read a `var()` when it was
+    computed (`reads_var`, kept by `compute_styles` and `compute_background_style`, counted by the document so that
+    `var_readers` walks nothing in a document where no style reads one), and the owner of a `::before` or `::after` that
+    read one (the match puts its pseudo-elements back when they print as they did and makes them again otherwise, edit
+    98; what they and the element read through `var()` under a changed root declaration is edit 99's), as a pseudo-class
+    reach is matched (`set_pseudo_classes`); the commit takes the session's seeds, boxes and kept-tree verdict (edit 74)
+    only after those matches, so a reader whose pseudo-elements are made again has its render subtree replaced even when
+    nothing else of the session gave up the kept tree. An inline `style` or animated style is patched whatever it holds
+    (a custom property, `var()`, or a counter, which litehtml reads from matched rules alone:
+    `handle_counter_properties` runs in `add_style`, never for the inline style `compute_styles` adds). WidgetRuntime
+    lists `var_readers` of what a flush matches again in its selector step plan. Pinned by `external_test.cpp`
+    `testCustomPropertiesInInlineStyle` (a parent's custom property under a child's `var()`, a child's own `var()`, a
+    property and its `var()` on one element, a `display` from a `var()`, each also through the animated style, a hover
+    declaring the parent's custom property, and a paint-only hover over readers with `::before` content, alone and
+    beside a structure change), `testPseudoElementsReadingVar` (a class, an inline style and a hover declaring the
+    custom property a `::before` reads) and WidgetRuntime's render oracle group "custom properties".
 
 18. **Structure patched in place** (2026-10-18, M1c Task 9 and its fix rounds; both platforms, insertions plus five lines
     set aside under `#if 0`/`#else`: four in `html_tag.cpp`, one in `render_table.cpp`; items 6 and 7 change output on
@@ -786,8 +788,9 @@ These eleven are the whole edit set as of 2026-10-14; edits 12 and 13 follow the
        inserted; a parent that is
        not in the document, is raw text (`<style>`, `<script>`), is generated content, or is inside a select, option,
        optgroup, datalist, textarea, input, progress or meter (edit 16's list: their generated content reads their
-       children; a `<button>` is not on it, `testStructureInsideAButton`, nor an `<svg>`, whose render subtree a change
-       under it replaces through edit 74's boundary, `testStructureInsideAnSvg`); a parent's own `appendChild` refusal, which a build leaves out (`el_table` takes
+       children; a `<button>` is not on it, `testStructureInsideAButton`, nor an `<svg>`, under which a change changes no
+       render item, edit 94, `testStructureInsideAnSvg`); a parent's own `appendChild` refusal, which a build leaves out
+       (`el_table` takes
        tbody, thead, tfoot and caption only; WidgetRuntime asks `accepts_child` first and never builds one, edit 83).
        Sheets with sibling combinators or positional pseudo-classes refuse nothing: the commit matches again the other
        children a rule can reach (edit 90). The commit's match makes an inserted element's
@@ -974,12 +977,13 @@ These eleven are the whole edit set as of 2026-10-14; edits 12 and 13 follow the
          matching declares `opacity`, `transform`, `transform-origin`, `filter`, `visibility` or `-lh-anim`;
        - layout reports each box it changed, `item_geometry_changed(item, moved | resized | reflowed)`, compared at the
          write: an item saves its box (position, size, padding, borders; an inline context also its inline content's
-         boxes, inline boxes and fragments, which layout writes without `render()`; a table its parts' and rows') the first
-         time the running layout writes it (`render()`'s entry, `forget_positions` before it zeroes them, a table's
-         `render()` for its rows), and `document::render` compares those, and only those, with what it leaves, exactly
-         (`observed_change`'s `same`: not within litehtml's pixel epsilon, since a layout on a kept render tree can move
-         a box by less than 0.0001 px, and the mirror must hold what a fresh walk records; on macOS, which registers no
-         render observer, nothing changes). The layout cache's dirty roots bound what is written.
+         boxes, inline boxes and fragments, which layout writes without `render()`; a table its parts' and rows') the
+         first time the running layout writes it (`render()`'s entry, `forget_positions` before it zeroes them, a
+         table's `render()` for its rows, `render_positioned` before it writes a positioned child: edit 102), and
+         `document::render` compares those, and only those, with what it leaves, exactly (`observed_change`'s `same`:
+         not within litehtml's pixel epsilon, since a layout on a kept render tree can move a box by less than 0.0001
+         px, and the mirror must hold what a fresh walk records; on macOS, which registers no render observer, nothing
+         changes). The layout cache's dirty roots bound what is written.
     Pinned by `tests/external_test.cpp`: `testWalkVisitsWhatDrawPaints` (for Task 4's fixture and a second one with
     floats, positioned items at -1 and 2, an inline-block and a table: a walk that paints every visit makes draw()'s calls
     in draw()'s order, one that paints none makes only the traversal's own calls, every paint call is a visit's, in visit
@@ -987,7 +991,8 @@ These eleven are the whole edit set as of 2026-10-14; edits 12 and 13 follow the
     `testObserverReportsEveryRenderTreeChange` (after a text patch and a neutral class patch the items reported added and
     removed are exactly the difference of the render trees, every box layout changed is reported (an inline item's
     through its inline context's reflow) and nothing unchanged is; an opacity class change is reported with paint order; a
-    structural patch and a `style` patch report `subtree_replaced`). Both failed to compile before the edit.
+    block appended and a block made inline are linked and unlinked, edits 89 and 109, with no per-item report). Both
+    failed to compile before the edit.
     **macOS and today's iOS:** nothing changes. Neither sets a visitor or an observer, every hook falls through to the
     upstream call, and the observer's bookkeeping (a few fields per render item) is never written.
     litehtml's block pass does not enter an inline-flex or inline-grid (edit 86), so each item's own paint happens once.
@@ -1156,15 +1161,17 @@ These eleven are the whole edit set as of 2026-10-14; edits 12 and 13 follow the
     the element never shares a style (only `class`, `id` and `data-*` attributes allow sharing). Pinned by WidgetRuntime's
     `AnimationRenderTests`.
     Second part (Task 7, `document.cpp`): the attribute changes on every frame of a running animation, so
-    `apply_retag` treats it as it treats `class` rather than as any other attribute, which always replaces the
-    element's render subtree (edit 74). It sets the two texts aside before comparing the rest, and keeps the tree when
-    every property whose declaration differs between them (`changed_declarations`) is a `paint_only_property`: so
-    `transform`, `opacity`, colours and the rest of that list are restyled in place and republished as mirror operations
-    (and, since edit 63, a box's geometry), while a property that shapes the render tree (`display`, `position`, …)
-    still replaces it (edit 74). The changed properties feed the region as a changed rule's do, and
-    one of `paint_order_property`'s six (the list edit 20 tests a rule against, now one helper) tells the render
-    observer that paint order may have changed. Pinned by `AnimationRenderTests` (`testAPaintOnlyFrameKeepsTheTree`:
-    the render tree kept on every frame, on an in-flow block and on a positioned element).
+    `apply_retag` treats it as it treats `class`: the attributes it compares leave it out, as they leave out `style`
+    (edit 62) and the attributes only selectors read (edits 103, 107), where any other that differs replaces the
+    element's render subtree (edit 74) but inside an `<svg>` (edit 94). It sets the two texts aside before comparing
+    the rest, and keeps the tree when every property whose declaration differs between them (`changed_declarations`)
+    is a `paint_only_property`: so `transform`, `opacity`, colours and the rest of that list are restyled in place and
+    republished as mirror operations (and the geometry, text and unrendered properties of edits 63 and 93), while a
+    property that shapes the render tree (`display`, `position`, …) still replaces it (edit 74) where the box it
+    leaves differs (edit 108). The changed properties feed the region as a changed rule's do, and one of
+    `paint_order_property`'s six (the list edit 20 tests a rule against, now one helper) tells the render observer
+    that paint order may have changed. Pinned by `AnimationRenderTests` (`testAPaintOnlyFrameKeepsTheTree`: the render
+    tree kept on every frame, on an in-flow block and on a positioned element).
 28. **A rounded border's sides cover its ring** (2026-10-21, V5f plan, Task 8; iOS only: `LHContainer.mm`'s
     `draw_borders`). A border whose sides differ is painted side by side, each a polygon clipped to the ring (the
     outer rounded rect less the inner one). Each polygon ended at the inner rect, so where the inner corners are
@@ -1362,13 +1369,15 @@ These eleven are the whole edit set as of 2026-10-14; edits 12 and 13 follow the
       or with a sibling combinator or `of S`, the bits are as before.
     - **42.2** An attribute patch refuses only on bits 1 and 4 (`can_set_element_attributes`): a position is read from an
       element's place, which no attribute changes, and `:empty` (8) from its children.
-    - **42.3** An insertion or a removal is allowed under bit 16 (and under bits 1 and 2, edit 90) (`can_insert_subtree`, `can_remove_subtree`); a parent it
-      touches whose element children such a rule can match (`positions_reach`: the parent's tag, a child's tag) is noted
-      (`note_position_parent`), and `commit_patch` matches its other element children again in place (`apply_retag` with
-      their own attributes, checked: one whose box or more than its paint changes is a seed, edit 89) once the fresh
-      subtrees are styled, adding them to the restyle. A parent is asked once in a
-      session however many of its children it changes: one noted stays noted, and one no rule reaches stays so while
-      its children only go (`m_patch_position_unreached`), until an element a rule names is inserted under it. Pinned by
+    - **42.3** An insertion or a removal is allowed under bit 16 (and under bits 1 and 2, edit 90)
+      (`can_insert_subtree`, `can_remove_subtree`); a parent it touches whose element children such a rule can match
+      (`positions_reach`: the parent's tag, a child's tag) is noted (`note_position_parent`), and `commit_patch` matches
+      its other element children again in place (`apply_retag` with their own attributes, checked: one whose box or more
+      than its paint changes is a seed, edit 89) once the fresh subtrees are styled, adding them to the restyle. A
+      `::before` or `::after` that a match makes come or go notes its owner too, and the commit takes the noted parents
+      round by round, once more after edit 88's matches (edit 120). A parent is asked once while it is pending however
+      many of its children the session changes: one noted stays noted, and one no rule reaches stays so while its
+      children only go (`m_patch_position_unreached`), until an element a rule names is inserted under it. Pinned by
       `testPositionParentsAreAskedOncePerSession`. `update_structure` (the HTML path) treats bit 16 as bit 2.
 43. **A rule's declarations in their written order** (2026-10-22, widget-sandbox v0.1.1 plan, Task 2; `style::combine`
     and `combine_fixed`, the replaced loops under `#if 0`). The upstream copied a rule's properties onto an element in
@@ -1569,30 +1578,33 @@ These eleven are the whole edit set as of 2026-10-14; edits 12 and 13 follow the
     `changed_declarations`). A script that animates by writing `el.style.transform` on every frame changed the `style`
     attribute, which `apply_retag` never called neutral, so every frame re-created the render tree. `apply_retag` now
     sets the `style` texts aside as it does the animated declarations (edit 27; the old comparison under `#if 0`), and
-    their changed properties join the animated ones: the tree is kept when every one is a `paint_only_property`, with
-    their regions and paint order told as a changed rule's, and a property that shapes the tree still replaces it.
-    `changed_declarations` compares values without the whitespace around them, since CSSOM writes the whole attribute
-    again (`width: 40px;` for `width:40px`) the first time a script sets one property. Pinned by WidgetRuntime's
-    `testAPaintOnlyInlineStyleKeepsTheTree` (`transform`, `opacity` and `color` frames keep the tree from the first;
-    `display`, and `float` beside `transform`, replace it; each equal to a fresh build); comparing the style texts as
-    before, and comparing untrimmed values, each fail it. **macOS effect:** the template path (`update_document` →
-    `apply_retag`) keeps the render tree for a patch whose inline style changes only paint-only properties, where it
-    re-created it; the restyle and layout are the same code, but no macOS test covers it in this repo.
-63. **A change of a box's geometry alone keeps the render tree** (`document.cpp` `geometry_only_property`, read by
-    `apply_retag` beside `paint_only_property` for an inline style's, an animated declarations' and a changed rule's
-    properties; the two `paint_only_property` tests it joins). Creating and initialising render items reads `display`,
-    `position`, `float`, `list-style-type`, `white-space` and `flex-direction`; a box's size (`width`, `height` and
-    their `min-`/`max-`), margins, padding, offsets (`top` … `left`, `inset`), gaps and flex sizes (`flex-grow`,
-    `-shrink`, `-basis`) only layout reads, so a change of only those and paint-only properties keeps the tree for a box
-    that is not `display: inline` (an inline element's geometry is its line's, which a kept tree did not lay out again:
-    the padding of a `<span>` left the line as it was; it is replaced): the restyle marks the box's layout dirty up to
-    its relayout boundary (`compute_styles` → `mark_layout_dirty`), the caller lays the document out again after every
-    `commit_patch`, and edit 20 reports every box that moved or resized, exactly. A progress bar whose script sets
-    `style.width` on every frame no longer re-creates the tree. Pinned by `external_test.cpp` (a `padding` style patch
-    keeps the tree and reports what it moved; `float` replaces it) and WidgetRuntime's `testAGeometryChangeKeepsTheTree`
-    (widths, a relative box's `left`, margin and padding, `gap` and `flex-grow`, a class whose rule sets `width` and
-    `padding`, and a resize below the pixel epsilon kept; `display`, `position`, and `width` beside `float` replaced;
-    each equal to a fresh build). Comparing geometry within the epsilon fails the resize below it; not testing
+    their changed properties join the animated ones: the tree is kept when every one is a property it is kept for
+    (paint-only; geometry, edit 63; text and unrendered, edit 93), with their regions and paint order told as a
+    changed rule's, and a property that shapes the tree still replaces it (edit 108: where the outer box it leaves
+    differs). `changed_declarations` compares values without the whitespace around them, since CSSOM writes the whole
+    attribute again (`width: 40px;` for `width:40px`) the first time a script sets one property. Pinned by
+    WidgetRuntime's `testAPaintOnlyInlineStyleKeepsTheTree` (`transform`, `opacity` and `color` frames keep the tree
+    from the first; `display`, and `float` beside `transform`, replace it; each equal to a fresh build); comparing the
+    style texts as before, and comparing untrimmed values, each fail it. **macOS effect:** the template path
+    (`update_document` → `apply_retag`) keeps the render tree for a patch whose inline style changes only paint-only
+    properties, where it re-created it; the restyle and layout are the same code, but no macOS test covers it in this
+    repo.
+63. **A change of a box's geometry alone keeps the render tree** (`document.cpp` `geometry_only_property`, one of
+    `rematch_settle`'s `kept` tests for an inline style's, an animated declarations' and a changed rule's properties).
+    Making a render item reads `display`, `position`, `float`, `list-style-type`, `white-space` and `flex-direction` to
+    choose and shape it; a box's size (`width`, `height` and their `min-`/`max-`), margins, padding, offsets (`top` …
+    `left`, `inset`), gaps, flex sizes (`flex-grow`, `-shrink`, `-basis`) and border widths and styles (and the `border`
+    shorthands) only layout reads, or the restyle reads again where making an item took them (edit 93: an item's
+    outlines, a table's cell borders and widths). So a change of only those and the other kept properties keeps the tree
+    on any box, an inline one included: the restyle marks the box's layout dirty up to its relayout boundary
+    (`compute_styles` → `mark_layout_dirty`), the caller lays the document out again after every `commit_patch`, and
+    edit 20 reports every box that moved or resized, exactly. A progress bar whose script sets `style.width` on every
+    frame does not re-create the tree. Pinned by `external_test.cpp` (a `padding` style patch keeps the tree and reports
+    what it moved; `float` replaces it; `testAGeometryRestyleOfAnInlineKeepsTheTree`, edit 93's) and WidgetRuntime's
+    `testAGeometryChangeKeepsTheTree` (widths, a relative box's `left`, margin and padding, `gap` and `flex-grow`, a
+    class whose rule sets `width` and `padding`, a resize below the pixel epsilon and an inline element's padding before
+    a paint group kept; a class whose rule hides a block relinked, edit 92; `position`, and `width` beside `float`
+    replaced; each equal to a fresh build). Comparing geometry within the epsilon fails the resize below it; not testing
     `geometry_only_property` fails every kept step.
 64. **A filter's and a backdrop's result: made only where it shows, and once for a host's paints** (`LHContainer.mm`
     `draw_filtered`, `draw_backdrop`, `allow_backdrops`, `EffectKey`; `LHHostSupport.h` `LHEffectStore`,
@@ -1678,57 +1690,63 @@ These eleven are the whole edit set as of 2026-10-14; edits 12 and 13 follow the
     every place a patch session gives up its kept render tree; `document.cpp` `apply_retag`, `media_changed`,
     `viewport_changed`). `rebuild_reason()` names why the last `commit_patch`, `media_changed` or `viewport_changed`
     replaced render subtrees (edit 74), and is empty when it replaced none (a session whose every seed renders nothing
-    included); it is set before the first replacement: `structure: <op>: <why>` (edit 89's refusals),
-    `text: pieces not placeable`, `media`, `viewport`, and from `apply_retag` `element: <tag>` (an
-    element it does not check: an image, an anchor, an input, an svg, or one it does not know), `pseudo-element
-    children` (an element with a `::before` or `::after` before or after the match whose old ones do not go back: edit
-    91), `attribute: <name>` (the first attribute other than `class`, `style` and the animated declarations whose
-    value changed), `property: <name>` (the first changed inline or animated property neither paint-only nor
-    geometry-only) and `rule: <property>` (of the such properties the rules that started or stopped matching declare,
-    the smallest by name: the rules come sorted by address, which a first one would follow). The first reason of a
-    session is kept. Tests read it to tell which change replaced subtrees. Pinned by `external_test.cpp`'s
-    `testRebuildReasonsNameTheChange` (an insert, a removal, a circle's `cx`, an inline `display`, a class whose rule
-    sets `position`, two rules at once (`rule: float` of `position`, `z-index` and `float`), a class change beside a
-    `::before`, a paint-only inline style that keeps the tree, a media query that flips).
+    included); it is set before the first replacement: `structure: <op>: <why>` (edit 89's refusals), `text: pieces
+    not placeable`, `media`, `viewport`, and from `apply_retag` `element: <tag>` (an element it does not check: an
+    image, an anchor, an input, or one it does not know), `pseudo-element children` (an element with a `::before` or
+    `::after` before or after the match whose old ones do not go back: edit 91; edit 114 makes the changed ones again
+    while its window is open, so it now names a replayed commit's owners and a change inside an `<svg>`), `attribute:
+    <name>` (the first attribute other than `class`, `style`, the animated declarations and an attribute only selectors
+    read, edits 103 and 107, whose value changed), `property: <name>` (the first changed inline or animated property the
+    tree is not kept for: not paint-only, geometry, text or unrendered, edits 63 and 93) and `rule: <property>` (of the
+    such properties the rules that started or stopped matching declare, the smallest by name: the rules come sorted by
+    address, which a first one would follow). The first reason of a session is kept. Tests read it to tell which
+    change replaced subtrees. Pinned by `external_test.cpp`'s `testRebuildReasonsNameTheChange` (an insert, a removal,
+    a circle's `cx`, an inline `display`, a class whose rule sets `position`, two rules at once (`rule: float` of
+    `position`, `z-index` and `float`), a class change beside a `::before`, a paint-only inline style that keeps the
+    tree, a media query that flips).
 74. **A patch replaces the render subtree of its nearest boundary** (`document.h`/`document.cpp`
     `replace_render_subtrees`, `replace_root_render`, `replacement_boundaries`, `inside_any`, `outer_box`,
     `record_boxes`, `note_replacement`, `live_item`, `m_replaced_hold`, `replacement_steps`; `telegram_external.cpp` at
     the sites edit 73 names and in `commit_patch`; `element.h`/`.cpp` `remove_render`; `table.h`/`table.cpp` and
     `render_table.h`/`.cpp` `cells_taken`). After the boot litehtml's render tree is never re-created. Each site that
     gives up the kept tree names the element it changed (a seed: an insertion's, a removal's or new children's parent
-    that edit 89 does not link,
-    the owner of text pieces `replace_text_renderers` cannot place, which it now tries whatever else the session
-    replaces, an element `apply_retag` does not call neutral) and records, as its first statement, the outer box
-    (`display`, `float`, `position`: what a parent's `init` reads of a child) of it and its ancestors as they were.
-    After the restyle, `commit_patch` walks each seed in the document up to its boundary: the first element whose outer
-    box is what it was, that stands alone (`block`, `list-item`, `inline-block`, `table`, `inline-table`, `flex`,
-    `inline-flex`, `grid`, `inline-grid`, or a replaced element) and has one live render item (`live_item`: registered,
-    reachable from the root, outermost, distinct). Not `inline` (its block parent splits it around block children), nor
-    a table part whatever it is (the table's grid holds its item: an `<img>` displayed as a cell), nor an item in an
-    anonymous block made from it (`render_item_flex::init` wraps a flex item that is not a block box, an `inline-grid`,
-    in a block that inherits from it and is outside its subtree). A seed under an element that rendered nothing and
-    still does not is dropped, unless the document has had an `<svg>` (`has_svg`): a `<use>` or a `url(#…)` paint
-    resolves ids anywhere in the document (`svg_element_by_id`), so the walk goes on to a boundary. A walk that reaches
-    the root, or a document the table-cell cap has cut, replaces the root (which counts cells in tree order, as a build
-    does); of nested boundaries the outer one is replaced. Every walk is memoised (each element a walk passes keeps
-    where it led; `inside_any`), so a commit steps through each element once whatever its number of seeds: a thousand
-    seeds under a 200-deep chain took 7,404 steps, where pairwise checks took 203 million. The boundaries' old subtrees
-    leave `m_layout_marked`, `m_relayout_roots` and `m_observed` in one pass and their elements (`remove_render`, so
-    `get_render_item`, which answers the first entry, answers the new item), and give back their tables' granted cells
-    (summed over every `init` of a table: the flex wrapper inits its item twice and a build counts both; a grid sums its
-    grants, not its asks). Each subtree is made as a build makes it (`create_render_item`, `fix_tables_layout` over its
-    own tabular items, `init`), each parent's children are swapped in one pass, the new items are marked dirty up to
-    their relayout boundary, and the old ones are kept alive until the next full layout (line boxes, flex lines and
-    positioned lists can point at them until then). The root's replacement is a build's, and `media_changed` and
-    `viewport_changed` make it too (so they now run `fix_tables_layout`). The render observer hears, within one
-    `commit_patch`: the in-place piece replacements' `item_removed`, `item_added` and `text_replaced` as they happen;
-    then one `subtree_replaced(old, new)` per boundary, told at the end of the commit (`report_replacements`, the old
-    items kept alive until then) with each new one linked under `new->parent()`; a commit that replaced the root (a
-    replacement that moved the table-cell cap's cut makes the root's too) tells the root's alone, from the root as it
-    was; a root that appears or goes (`display: none` on the document element) is told too, its missing side null, and
-    a root that goes leaves no size, as a fresh document's (`replace_root_render`); then `element_restyled` for each
-    restyled element outside every replaced subtree; geometry at the next layout.
-    Pinned by `external_test.cpp` (`testAfterTheBootSubtreesAreReplaced`,
+    that edit 89 does not link, the owner of text pieces `replace_text_renderers` cannot place, which it now tries
+    whatever else the session replaces, an element `apply_retag` does not call neutral) and records, as its first
+    statement, the outer box (`display`, `float`, `position`: what a parent's `init` reads of a child) of it and its
+    ancestors as they were. After the restyle, `commit_patch` walks each seed in the document that edit 92 does not
+    relink up to its boundary: the first element whose outer box is what it was, that stands alone (`block`,
+    `list-item`, `inline-block`, `table`, `inline-table`, `flex`, `inline-flex`, `grid`, `inline-grid`, or a replaced
+    element) and has one live render item (`live_item`: registered, reachable from the root, outermost, distinct). Not
+    `inline` (its block parent splits it around block children), nor an inline-level box (`inline-block`,
+    `inline-table`, `inline-flex`, `inline-grid`) or a float (edit 116) that an inline ancestor's split reaches with no
+    block box between them and that now holds a block box or a table part `fix_tables_layout` wraps in an anonymous
+    table (edit 95: `split_inlines` steps into it and splits that inline; one that held one already was split, several
+    items), nor a table part whatever it is (the table's grid holds its item: an `<img>` displayed as a cell), nor an
+    item in an anonymous block made from it (`render_item_flex::init` wraps a flex item that is not a block box, an
+    `inline-grid`, in a block that inherits from it and is outside its subtree). A seed under an element that rendered
+    nothing and still does not is dropped, unless the document has had an `<svg>` (`has_svg`): a `<use>` or a `url(#…)`
+    paint resolves ids anywhere in the document (`svg_element_by_id`), so the walk goes on to a boundary (the seeds an
+    id reaches: edit 117 drops the others under a `display: none` ancestor first). A walk that
+    reaches the root, or a document the table-cell cap has cut, replaces the root (which counts cells in tree order, as
+    a build does); of nested boundaries the outer one is replaced. Every walk is memoised (each element a walk passes
+    keeps where it led; `inside_any`), so a commit steps through each element once whatever its number of seeds: a
+    thousand seeds under a 200-deep chain took 7,404 steps, where pairwise checks took 203 million. The boundaries' old
+    subtrees leave `m_layout_marked`, `m_relayout_roots` and `m_observed` in one pass and their elements
+    (`remove_render`, so `get_render_item`, which answers the first entry, answers the new item), and give back their
+    tables' granted cells (summed over every `init` of a table: the flex wrapper inits its item twice and a build counts
+    both; a grid sums its grants, not its asks). Each subtree is made as a build makes it (`create_render_item`,
+    `fix_tables_layout` over its own tabular items, `init`), each parent's children are swapped in one pass, the new
+    items are marked dirty up to their relayout boundary, and the old ones are kept alive until the next full layout
+    (line boxes, flex lines and positioned lists can point at them until then). The root's replacement is a build's, and
+    `media_changed` and `viewport_changed` make it too (so they now run `fix_tables_layout`). The render observer hears,
+    within one `commit_patch`: the in-place piece replacements' `item_removed`, `item_added` and `text_replaced` as they
+    happen; then one `subtree_replaced(old, new)` per boundary, told at the end of the commit (`report_replacements`,
+    the old items kept alive until then) with each new one linked under `new->parent()`; a commit that replaced the root
+    (a replacement that moved the table-cell cap's cut makes the root's too) tells the root's alone, from the root as it
+    was; a root that appears or goes (`display: none` on the document element) is told too, its missing side null, and a
+    root that goes leaves no size, as a fresh document's (`replace_root_render`); then `element_restyled` for each
+    restyled element outside every replaced subtree (and every linked or relinked one, edits 89, 92); geometry at the
+    next layout. Pinned by `external_test.cpp` (`testAfterTheBootSubtreesAreReplaced`,
     `testStructurePatchKeepsTheTreeOutsideItsBoundary`, `testReplacementBoundaries`: an inline parent, a display flip, a
     table part, an svg child, a circle in a hidden svg, an `<img>` as a table cell, an `inline-grid` flex item, a hidden
     subtree with and without an svg in the document, media; `testReplacedItemsLeaveTheirElements`,
@@ -1737,12 +1755,12 @@ These eleven are the whole edit set as of 2026-10-14; edits 12 and 13 follow the
     `testACapCrossingReplacementReportsTheRootAlone`, `testAnInlineBoxInALineIsReplacedInPlace`,
     `testAPositionedDescendantFollowsItsContainingBlock`, `testListItemsAreNumberedAgain`, `testSeedsInOneSession`) and
     WidgetRuntime's `testAStructurePatchKeepsTheRenderTreeOutsideItsSubtree`, `testEditsNoOracleGeneratesPatch` (the
-    document element hidden and shown, by its style and by a class),
-    `testAHiddenSvgReferenceTargetRepaintsItsUsers` and `testAHiddenSpriteChangeRepaintsItsUsers` (a dropped seed leaves
-    the `<use>` and the gradient that draw a hidden target stale), besides the render oracle, which holds every flush to
-    a fresh build. Replacing the root every time fails the identity checks; not unregistering the old items fails
-    `get_render_item` on the elements they belonged to; without the wrapper rule an `inline-grid` flex item is its own
-    boundary; giving back one grid's cells drifts the count by a table per replacement.
+    document element hidden and shown, by its style and by a class), `testAHiddenSvgReferenceTargetRepaintsItsUsers` and
+    `testAHiddenSpriteChangeRepaintsItsUsers` (a dropped seed leaves the `<use>` and the gradient that draw a hidden
+    target stale), besides the render oracle, which holds every flush to a fresh build. Replacing the root every time
+    fails the identity checks; not unregistering the old items fails `get_render_item` on the elements they belonged to;
+    without the wrapper rule an `inline-grid` flex item is its own boundary; giving back one grid's cells drifts the
+    count by a table per replacement.
 75. **Elements' pseudo-classes change in place** (`document.h`/`document.cpp` `rematch`, `collect_ancestor_names`'s
     `m_left_pseudo`; `telegram_external.cpp` `pseudo_reach`, `can_set_pseudo_classes`, `set_pseudo_classes`;
     `element.h`/`html_tag.h` `has_pseudo_class`). WidgetRuntime sets `:hover` and `:active` on a tap's chain; the change
@@ -1824,37 +1842,37 @@ These eleven are the whole edit set as of 2026-10-14; edits 12 and 13 follow the
     runs the master pass, the attributes and the author pass, and the user pass, each over the tree in order. A patch
     matches an element out of that order, so an element is counted (`html_tag::counted`: its style declares
     `counter-reset` or `counter-increment`, it holds counter values, or a `::before`/`::after` of it reads a counter or
-    is counted itself) when
-    the session matches it again, counted before or after (`rematch_finish`), removes a subtree holding one
-    (`unlink_subtree`) or inserts one (`commit_patch`'s styling of the new subtrees); then `commit_patch`, after every
-    other match of the commit and before its seeds are taken, runs `rerun_counters`: one walk collects the counted
-    elements in tree order and clears every element's counter values, and each counted element is matched again
+    is counted itself) when the session matches it again, counted before or after (`rematch_finish`), removes a subtree
+    holding one (`unlink_subtree`) or inserts one (`commit_patch`'s styling of the new subtrees); then `commit_patch`,
+    after every other match of the commit and before its seeds are taken, runs `rerun_counters`: one walk collects the
+    counted elements in tree order and clears every element's counter values, and each counted element is matched again
     (`rematch_begin`, its pieces released and an `<a>`'s `:link` dropped, as `rematch_reach` does), pass by pass over
-    them in tree order (`rematch_pass` → `apply_matching_pass`: the element's selectors alone, its children left in place
-    so that a counter's sibling lookups read what a build's read, set aside only for `parse_attributes`, which
+    them in tree order (`rematch_pass` → `apply_matching_pass`: the element's selectors alone, its children left in
+    place so that a counter's sibling lookups read what a build's read, set aside only for `parse_attributes`, which
     recurses; `:link` added per pass as `el_anchor::apply_stylesheet` adds it; then the pass's rules applied to its
     generated children where a build's recursion reaches them, `apply_matching_pass_generated`: its `::before` and
     `lh-*` parts at once, its `::after` once the counted elements below it have had the pass, so a `*` or `li > *` rule
-    reaches them, and in a build's order), then each kept or replaced
-    (`rematch_finish`) and the tops restyled. The custom-property tops the replay notes are dropped (the elements are
-    matched with what they were matched with). `rematch` is `rematch_begin`, the three passes through the match memo
-    (`apply_matching`) and `rematch_finish`, as before. Nothing runs when the sheets use no counters (`selector_scope() &
-    4`): an inline style's counters are inert in litehtml (`compute_styles` adds the `style` attribute with
-    `style::add`, never `add_style`), so the predicates' counter refusals are gone (edits 17, 18, 75, 76, 77).
-    `find_counter`'s search (the element, then the siblings before it, nearest first, at every
-    level up to the root) reads the siblings in place, and every element it visits is a selector step of the matching
-    pass (`counter_lookup_step`, in builds and patches alike: past the pass's budget the counter is not found, as a
-    selector past it matches nothing); `get_counters_value`'s walk up counts a step per level. So a numbered list's
-    quadratic lookups are counted and cut by the steps' budget. Pinned by
-    `external_test.cpp` `testCountersRunAgainInBuildOrder` (a hover on a numbered item, an item that stops counting, one
-    inserted first, the third removed, the first moved last; `li > *` and a `*` reset reaching the `::before`, an
+    reaches them, and in a build's order), then each kept or replaced (`rematch_finish`) and the tops restyled. The run
+    also matches each element whose `::before` or `::after` an earlier match put back though it printed otherwise (edit
+    118: a counted element's count is a build's only here), and its settle compares their prints with those the render
+    tree holds. The custom-property tops the replay notes are dropped (the elements are matched with what they were
+    matched with). `rematch` is `rematch_begin`, the three passes through the match memo (`apply_matching`) and
+    `rematch_finish`, as before. Nothing runs when the sheets use no counters (`selector_scope() & 4`): an inline
+    style's counters are inert in litehtml (`compute_styles` adds the `style` attribute with `style::add`, never
+    `add_style`), so the predicates' counter refusals are gone (edits 17, 18, 75, 76, 77). `find_counter`'s search (the
+    element, then the siblings before it, nearest first, at every level up to the root) reads the siblings in place, and
+    every element it visits is a selector step of the matching pass (`counter_lookup_step`, in builds and patches alike:
+    past the pass's budget the counter is not found, as a selector past it matches nothing); `get_counters_value`'s walk
+    up counts a step per level. So a numbered list's quadratic lookups are counted and cut by the steps' budget. Pinned
+    by `external_test.cpp` `testCountersRunAgainInBuildOrder` (a hover on a numbered item, an item that stops counting,
+    one inserted first, the third removed, the first moved last; `li > *` and a `*` reset reaching the `::before`, an
     `::after` that counts reached by `*` after its owner's nested list, a `::before` that counts and reads nothing,
-    hovered beside and inserted), the counter cases of `testRefusalsSayWhy`,
-    `testSetAttributeRefusals`, `testStructureRefusals`, `testReplaceChildrenUnderPositionalSelectors` and
-    `testPseudoClassStateRematchesItsReach`, and WidgetRuntime's `testCountersPatch` (02-weekly-bare's tap, a story
-    appended and removed, a tap under a `*` reset, a counter reset on `<body>`), `testCounterLookupsCountAsSelectorSteps` (300
-    numbered items patch within their bound, counting their lookups; 2,000 cut at the boot and patched, replayed uncut) and the
-    render oracle's "counters" groups.
+    hovered beside and inserted), the counter cases of `testRefusalsSayWhy`, `testSetAttributeRefusals`,
+    `testStructureRefusals`, `testReplaceChildrenUnderPositionalSelectors` and `testPseudoClassStateRematchesItsReach`,
+    and WidgetRuntime's `testCountersPatch` (02-weekly-bare's tap, a story appended and removed, a tap under a `*`
+    reset, a counter reset on `<body>`), `testCounterLookupsCountAsSelectorSteps` (300 numbered items patch within their
+    bound, counting their lookups; 2,000 cut at the boot and patched, replayed uncut) and the render oracle's "counters"
+    groups.
 
 79. **The environment changes in place** (`media_query.h`/`.cpp` `would_flip`; `style.h`/`style.cpp` `environment`,
     `environment_viewport`, `environment_scheme`, `note_environment`, `text_may_hold_viewport_unit`, the declaration
@@ -2003,15 +2021,16 @@ These eleven are the whole edit set as of 2026-10-14; edits 12 and 13 follow the
       `pseudo_element_allowed` leaves the released pseudo-elements out.
     - `generated_cut_in_play()`, asked by `commit_patch` after `rerun_counters`, answers whether the session changed what
       the cut reads (generated content made or dropped and not made again equal, which `rematch_finish` judges by
-      `generated_fingerprint`; the document's text; the style bytes) while the style budget or the pseudo-element cap
-      was reached, or the text-piece cap was with content rules in the sheets, or the generated pieces could reach it:
-      the document's text, the generated pieces and the most a pseudo-element held while it made its next content (one
-      rule's content after another's: `note_generated_transient`) reach `max_text_elements`. A build's master pass gives
-      every element a master content rule names (`summary`) its content before the author pass can drop it, all of it at
-      once, so those elements count at their most toward both caps: `m_master_content_elements` (counted at finalize and
-      by `link_subtree`, `unlink_subtree` and `replace_root` through `shape_of`) times the most pieces one such rule
-      makes (`master_content_pieces`, read from the master sheet when first asked; content that is not literal strings
-      counts as `max_text_elements`).
+      `generated_fingerprint`, or cut by a cap differently from a build, edit 115; the document's text; the style
+      bytes) while the style budget or the pseudo-element cap was reached, or the text-piece cap was with content rules
+      in the sheets, or the generated pieces could reach it: the document's text, the generated pieces and the most a
+      pseudo-element held while it made its next content (one rule's content after another's:
+      `note_generated_transient`) reach `max_text_elements`. A build's master pass gives every element a master content
+      rule names (`summary`) its content before the author pass can drop it, all of it at once, so those elements count
+      at their most toward both caps: `m_master_content_elements` (counted at finalize and by `link_subtree`,
+      `unlink_subtree` and `replace_root` through `shape_of`) times the most pieces one such rule makes
+      (`master_content_pieces`, read from the master sheet when first asked; content that is not literal strings counts
+      as `max_text_elements`).
     - `replay_generated_content()` then sets every element's generated content aside (held to the commit), counts the
       document's own pieces in the tree (replaced render items can keep others alive until a layout), resets the caps'
       flags and the style budget (`m_style_budget_epoch++`), and matches every element again pass by pass in a build's
@@ -2090,49 +2109,52 @@ These eleven are the whole edit set as of 2026-10-14; edits 12 and 13 follow the
 89. **A block-level child links into and unlinks from a block formatting context** (`document.h`/`document.cpp`
     `render_observer::subtree_linked`, `subtree_unlinked`, `plan_link`, `link_render_children`,
     `release_render_subtrees`, `make_render_subtree`, `report_replacements`, `m_patch_structure`, `m_pending_links`,
-    `m_pending_unlinks`; `telegram_external.cpp` `note_structure`, `insert_subtree`, `remove_subtree`, `commit_patch`).
-    An insertion or a removal no longer seeds its parent (edit 74): each notes the parent once, with its first
-    operation (`insert`, `remove`). After the restyle and
-    the style-budget replay, `commit_patch` asks of each such parent in the document and outside a subtree the session
-    inserted whether its render children follow by links alone (`plan_link`): its one live item is a
-    `render_item_block_context`, and the children `render_item_block::init` would make from its children now (each
-    child that is not inline alone, each run of inline children an anonymous block when it holds more than white space,
-    a run of white space alone dropped, a child with `display: none` or a comment nothing) are its render children,
-    position by position, but the fresh block-level ones and the items of the children it lost. Otherwise the parent is
-    a seed (edit 74) under `structure: <op>: <why>`, the first of: `at the table-cell cap` (the document is cut there),
-    `renders nothing` (no render item: a seed the walk drops, unless the document has an `<svg>`), `several render
-    items` (an inline split around a block), `in a replaced element`, `in an inline context`, `in an inline`, `in a flex container`, `in a
-    grid`, `in a table` (a table, row or part), `elsewhere` (any other item class), `in a closed details`, `a table
-    part outside a table` (a rendered child that is one, an anonymous table among the render children, or a removed one:
-    `fix_table_parent` wraps it with its like siblings in an anonymous table, which a link does not follow), `the
-    formatting context flips` (no rendered child left that is a non-float block box), `an inline holding blocks` (a
-    render child that is neither a child's item, nor an anonymous block made from the parent, nor a removed child's: a
-    block `split_inlines` put there), `a float or an out-of-flow box` (a child linked or unlinked floats or is absolutely
-    or fixed positioned), `inline content` (any other difference: an inline child inserted or removed, a run split or
-    merged). A parent whose `:empty` answer flipped (edit 88) is matched again with the check, so one whose box or more
-    than its paint the flip changes is a seed, and its boundary holds its links (an empty parent holding a block-level
-    `::before` is a block formatting context, and a flip to `display: flex` must not link into it). The refusals' seeds
-    join the session's.
-    After the boundaries are replaced, each linkable parent outside every boundary links (`link_render_children`): the
-    removed children's render subtrees leave the parent's item (their tables' cells given back, out of the layout's
-    lists and their elements, kept alive until the next layout), each fresh block-level child's is made as a build
-    makes it and put where it goes, the new items and a parent that lost one are marked dirty, and the parent's list
-    items are numbered again as `render_item_block::init` numbers them (from its `start`, every list item counted, the
-    number in `list_index`). A replacement swaps a child's item where it was, so the plan holds; one that did not would
-    replace the root (no known change does). A link that moves the table-cell cap's cut replaces the root, as a
-    replacement does. Edit 74's positional re-match (edit 42) now checks: a child whose box or more than its paint the
-    match changes is a seed, its box recorded before any match, since its parent's render tree is kept. The observer
-    hears, at the end of the commit, the replacements, then `subtree_unlinked(old)` for each unlinked item (alive until
-    then), then `subtree_linked(item)` for each linked one; a commit that replaced the root tells the root's alone. A
-    commit that only linked or unlinked has an empty `rebuild_reason()`. `element_restyled` leaves out the elements of a
-    linked subtree, and is told for each list item whose number changed. The classification and the link step through
-    the parent's children once each (and an anonymous block's children). Pinned by `external_test.cpp`
+    `m_pending_unlinks`; `telegram_external.cpp` `note_structure`, `insert_subtree`, `remove_subtree`,
+    `commit_patch`). An insertion or a removal no longer seeds its parent (edit 74): each notes the parent once, with
+    its first operation (`insert`, `remove`). After the restyle and the style-budget replay, `commit_patch` asks of
+    each such parent in the document and outside a subtree the session inserted or relinked (edit 92, whose plan with
+    the relinked children a parent that has them keeps) whether its render children follow by links alone
+    (`plan_link`): its one live item is a `render_item_block_context`, and the children `render_item_block::init`
+    would make from its children now (each child that is not inline alone, each run of inline children an anonymous
+    block when it holds more than white space, a run of white space alone dropped, a comment nothing, and a child with
+    `display: none` nothing but an image, a canvas or an svg, which `el_image` and `el_svg` make an item for whatever
+    its display) are its render children, position by position, but the fresh block-level ones and the items of the
+    children it lost. A parent that is an `<svg>` or inside one is not planned (edit 94: nothing inside an svg has a
+    render item). Otherwise the parent is a seed (edit 74) under `structure: <op>: <why>`, the first of: `at the
+    table-cell cap` (the document is cut there), `renders nothing` (no render item: a seed the walk drops, unless the
+    document has an `<svg>`; a row group's goes to edit 100's plan), `several render items` (an inline split around a
+    block), `in a replaced element`, `in a closed details`, `in a grid`, `in a table` (a table, row or part; a table's
+    row groups and captions go to edit 113's plan), `elsewhere` (any other item class; an inline context's and an
+    inline's are edit 95's plan, a flex container's edit 102's), `a table part outside a table` (a rendered child that
+    is one, an anonymous table among the render children, or a removed one: `fix_table_parent` wraps it with its like
+    siblings in an anonymous table, which a link does not make; a block context keeps one whose run is unchanged, edit
+    112), a parent left with no rendered child that is a non-float block box flips its formatting context (edit 106's
+    `plan_flip`, under whose reasons it refuses), `an inline holding blocks` (a render child that is neither a child's
+    item, nor an anonymous block made from the parent, nor a removed child's: a block `split_inlines` put there), a run
+    that changes (an inline child inserted or removed, a run split or merged) gets a new anonymous block (edit 109), and
+    `inline content` is what else differs (a kept child's or piece's item missing). A parent whose `:empty` answer
+    flipped (edit 88) is matched again with the check, so one whose box or more than its paint the flip changes is a
+    seed, and its boundary holds its links (an empty parent holding a block-level `::before` is a block formatting
+    context, and a flip to `display: flex` must not link into it). The refusals' seeds join the session's. After the
+    boundaries are replaced, each linkable parent outside every boundary links (`link_render_children`): the removed
+    children's render subtrees leave the parent's item (their tables' cells given back, out of the layout's lists and
+    their elements, kept alive until the next layout), each fresh block-level child's is made as a build makes it and
+    put where it goes, the new items and a parent that lost one are marked dirty, and the parent's list items are
+    numbered again as `render_item_block::init` numbers them (from its `start`, every list item counted, the number in
+    `list_index`). A replacement swaps a child's item where it was, so the plan holds; one that did not would replace
+    the root (no known change does). A link that moves the table-cell cap's cut replaces the root, as a replacement
+    does. Edit 74's positional re-match (edit 42) now checks: a child whose box or more than its paint the match changes
+    is a seed, its box recorded before any match, since its parent's render tree is kept. The observer hears, at the end
+    of the commit, the replacements, then `subtree_unlinked(old)` for each unlinked item (alive until then), then
+    `subtree_linked(item)` for each linked one; a commit that replaced the root tells the root's alone. A commit that
+    only linked or unlinked has an empty `rebuild_reason()`. `element_restyled` leaves out the elements of a linked
+    subtree, and is told for each list item whose number changed. The classification and the link step through the
+    parent's children once each (and an anonymous block's children). Pinned by `external_test.cpp`
     (`testBlockChildrenLinkAndUnlink`, `testStructureRefusalsNameTheirCase`, `testAPositionalChangeBesideALink`,
-    `testAnEmptyParentsFlipBesideALink`,
-    `testALinkedTableTakesAndGivesBackItsCells`, `testALinkBesideAReplacement`, `testListItemsAreNumberedAgain`,
-    `testRebuildReasonsNameTheChange`) and WidgetRuntime's `LayerChurnTests` (an appended, removed or inserted list item
-    and a child of `<html>` re-create no other layer; a moved item only its own),
-    `testAnOrderedListRenumbersInPlace` and randomized oracles.
+    `testAnEmptyParentsFlipBesideALink`, `testALinkedTableTakesAndGivesBackItsCells`, `testALinkBesideAReplacement`,
+    `testListItemsAreNumberedAgain`, `testRebuildReasonsNameTheChange`) and WidgetRuntime's `LayerChurnTests` (an
+    appended, removed or inserted list item and a child of `<html>` re-create no other layer; a moved item only its
+    own), `testAnOrderedListRenumbersInPlace` and randomized oracles.
 
 90. **Structure beside sibling and positional selectors matches the reached siblings again in place**
     (`document.h`/`document.cpp` `backward_positions`, `m_backward_positions`, `scan_positions`, `selector_scope`;
@@ -2173,30 +2195,1357 @@ These eleven are the whole edit set as of 2026-10-14; edits 12 and 13 follow the
     `testAnEmptyFlipThroughOfSReachesEarlierSiblings` and the randomized oracles' sibling groups (one with the
     environment).
 91. **A match that changes nothing keeps its element's `::before` and `::after`** (`document.h` `rematch_state`'s
-    `generated_aside` and `generated_reads_var`, `take_back_generated`, `unrelease_pieces`; `document.cpp`
-    `rematch_begin`, `rematch_settle`; `telegram_external.cpp`). `rematch_begin` keeps the element's `::before` and
-    `::after` (and whether one's style read a `var()`) before `forget_matched_styles` drops them and gives their charges
-    back; the match makes new ones. `rematch_settle` puts the old ones back in the new ones' places, so the element is
-    matched again in place (`m_rematch_changed` false, no replacement seed), only when the match changes nothing: the
-    element was matched checked; its attributes other than `class` are the same; no inline or animated declaration
-    changed; no rule started or stopped matching (`::before` and `::after` rules are the element's own used rules); the
-    match made the same sides; each side prints as it did (`print_generated`, as `generated_fingerprint`: tags, text,
-    `src`, which holds what a rule change cannot show: `counter()` values, `attr()`); each element of an old one is
-    matched by the same rules as its counterpart (`used_rules`); and no old one's style read a `var()` (it held what the
-    custom properties were). Every side goes back or none; otherwise the element is a seed with the reason
-    `pseudo-element children`, as before. This is the style replay's put-back (edit 84) on a re-match: the old ones take
-    the new ones' styles, charges and counter values (`html_tag::adopt_matched`, pair by pair over `pair_subtrees`), so
-    the restyle computes them as a build's and the style budget holds what a build's would (a match charges only what
-    it makes, as before). Every re-match path releases the old ones' pieces before the match (`release_pieces`), so what
-    it makes counts within the caps; a put-back releases the new ones (held to the commit) and takes the old ones'
-    pieces back (`unrelease_pieces`, the inverse of `release_pieces`'s three counts; the hold keeps its reference).
-    Pinned by `external_test.cpp` (`testAnUnchangedPseudoElementKeepsItsIdentity`: an item inserted under `li + li`, the
-    later items' `::before` the same elements with the same render items and nothing replaced;
-    `testGeneratedContentFollowsItsPrint`: renumbered by a counter, an `attr()` whose attribute changed, a `::before`
-    appearing and going, all made again or dropped as a fresh build has them, and one kept under `li:first-child`;
-    `testAKeptPseudoElementNeedsNoStyleRoom`: with room for one more `::before` and not two, the insertion replays
-    nothing; `testPseudoElementsReadingVar`, which a put-back of a `var()` reader fails) and WidgetRuntime's
+    `generated_aside`, `take_back_generated`, `unrelease_pieces`; `document.cpp` `rematch_begin`, `rematch_settle`;
+    `telegram_external.cpp`). `rematch_begin` keeps the element's `::before` and `::after` before
+    `forget_matched_styles` drops them and gives their charges back; the match makes new ones. `rematch_settle` puts the
+    old ones back in the new ones' places, so the element keeps its tree (no replacement seed), when the match keeps it
+    as any element's (edit 98: it was matched checked, and every attribute, inline or animated declaration and rule it
+    changed is one a kept restyle takes; `::before` and `::after` rules are the element's own used rules, checked with
+    the rest) and: the match made the same sides; each side prints as it did (`print_generated`, as
+    `generated_fingerprint`: tags, text, `src`, which holds what a rule change cannot show: `counter()` values,
+    `attr()`); and each element of an old one is matched by the same rules as its counterpart (`used_rules`). A style
+    that read a `var()` goes back too (edit 98; what it then reads through `var()` under a changed root declaration is
+    edit 99's). Every side goes back or none; otherwise the element is a seed with the reason `pseudo-element children`
+    (edit 114: while its window is open each side goes back or is made again alone).
+    This is the style replay's put-back (edit 84) on a re-match: the old ones take the new ones' styles, charges and
+    counter values (`html_tag::adopt_matched`, pair by pair over `pair_subtrees`), so the restyle computes them as a
+    build's and the style budget holds what a build's would (a match charges only what it makes, as before). Every
+    re-match path releases the old ones' pieces before the match (`release_pieces`), so what it makes counts within the
+    caps; a put-back releases the new ones (held to the commit) and takes the old ones' pieces back (`unrelease_pieces`,
+    the inverse of `release_pieces`'s three counts; the hold keeps its reference). Pinned by `external_test.cpp`
+    (`testAnUnchangedPseudoElementKeepsItsIdentity`: an item inserted under `li + li`, the later items' `::before` the
+    same elements with the same render items and nothing replaced; `testGeneratedContentFollowsItsPrint`: renumbered by
+    a counter, an `attr()` whose attribute changed, a `::before` appearing and going, all made again or dropped as a
+    fresh build has them, and one kept under `li:first-child`; `testAKeptPseudoElementNeedsNoStyleRoom`: with room for
+    one more `::before` and not two, the insertion replays nothing) and WidgetRuntime's
     `testAnUnchangedReMatchKeepsPseudoLayers` (the `::before` layers stay).
+92. **A block-level child restyled to another box links alone** (`document.h` `patch_seed`, `m_patch_seeds`,
+    `plan_link`'s and `link_render_children`'s `relinked`; `document.cpp` `note_replacement`, `plan_link`,
+    `link_render_children`, `replacement_boundaries`; `telegram_external.cpp` `commit_patch`). A seed keeps the reason
+    its site gave (`patch_seed`). After the style-budget replay and before the structure parents are planned,
+    `commit_patch` offers each seed whose outer box (edit 74) the session changed (it starts or stops rendering, or its
+    `display`, `float` or `position` changed) to its parent's link as a relinked child, when the seed is in the
+    document, outside a subtree the session inserted, and under a parent other than the root (whose item paints the
+    body's background: a restyle of the body or the head replaces the root, as before), each ancestor walked once
+    whatever the number of seeds (`inside_any`: a thousand relinked siblings under a 200-deep chain take 19,214 steps,
+    the link step's look at the parent's children among them, where a walk per seed took 215,810). `plan_link` makes a
+    relinked child as a fresh one (where it goes) and unlinks its item as a removed child's; a relinked child that is
+    inline-level after the change joins its run, made in the run's new anonymous block, as does one whose item was in
+    one of the parent's anonymous blocks (edit 109); one split around a block, or rendered elsewhere, refuses (`a
+    restyled inline`); a float or an out-of-flow box, before or after, links as any other (edit 101). A parent whose
+    plan holds is a link parent (op `restyle`, or its structure op when it is also a structure parent: the one plan
+    takes both). Its relinked children leave the seeds with every seed inside them, and the link parents and structure
+    parents inside them go too (an element relinked inside one relinked with it: the outer one is linked), since their
+    new subtrees are made from the document as it is. A plan that does not hold leaves its seeds to edit 74's walk,
+    under the restyle's own reason: a block made inline holding a block box, which `split_inlines` would split (one
+    holding none joins a run, edit 109), a parent that is a grid or a table, one whose formatting context flips where
+    `plan_flip` refuses (edit 106), or an inline context's or an inline's child made what splits it (they link
+    otherwise, edit 116; a flex container's plan is edit 102's). `rebuild_reason()` is the first remaining seed's
+    reason, empty when none remains (the commit only links). The link step plans and links each link parent with its
+    relinked set (`link_render_children`: a relinked child's old subtree unlinked, its new one made, whose `init`
+    numbers it when it is a list item, and the parent's other list items numbered again). `element_restyled` leaves out
+    the relinked elements and their subtrees, made or not (a hidden one's items are gone). Pinned by `external_test.cpp`
+    (`testABoxChangingRestyleLinksAlone`: hidden, shown, made a flex box, a block image hidden (which keeps an item, as
+    edit 89 now expects of an image, a canvas or an svg), into and out of a list, the other children's and the parent's
+    render items kept and the later list item renumbered and told; `testBoxChangingRestyleRefusals`: made inline holding
+    a block box; `testARelinkedElementTakesItsSubtree`: a seed inside, hidden with a seed inside (neither told
+    restyled), its own children changed, a replacement elsewhere naming its own reason, beside a sibling inserted, under
+    a replaced parent, nested; `testRelinkWalksAreLinear`; `testRebuildReasonsNameTheChange`;
+    `testPseudoClassStateRematchesItsReach`: a sibling `:hover` shows relinks; `testBlockChildrenLinkAndUnlink`: a
+    hidden `<img>` inserted links its item) and WidgetRuntime's `testABoxChangingRestyleKeepsItsSiblingsLayers` (hidden,
+    shown, made a flex box, hidden beside an append: no other layer re-created).
+
+93. **A restyle that changes no box keeps the render tree** (`document.cpp` `text_property`, `unrendered_property`,
+    `paint_only_property`'s background longhands, `geometry_only_property`'s borders, `rematch_settle`'s `kept`,
+    `read_kept_items` and its call in `restyle_after_patch`; `render_item.cpp` `read_outlines`, `style_borders`;
+    `render_table.cpp` `read_grid`, `read_border_spacing`, `restart_percent_cells`; `table.cpp` `read_cells`;
+    `html_tag.h` `anonymous_box`). Three more classes of property keep the tree when every changed one is kept for (an
+    inline style's, an animated declarations' or a changed rule's), on any box: text properties, which text measurement
+    and layout read (`font` and its `-family`, `-size`, `-style`, `-variant` (parsed, read nowhere), `-weight`,
+    `line-height`, `letter-spacing`, `word-spacing`, `text-align`, `-indent`, `-transform`, `text-decoration` and its
+    `-line`, `-style` and `-thickness`, `vertical-align`: the text below measures again when its font changes,
+    `el_text::compute_styles`); properties nothing renders (the `animation` and `transition` families, and since edit 99
+    the logical box properties, which litehtml keeps only as raw declarations for the runtime's style-change step); and
+    the `background` shorthand's other longhands (`-attachment`, `-clip`, `-origin`, `-size`, `-position-x`,
+    `-position-y`, the image's base URL), which only `draw_background` reads; edit 63's geometry stops excluding inline
+    boxes and gains border widths and styles. A kept item holds what its making took of style, so `restyle_after_patch`
+    reads it again for each restyled root (`read_kept_items`, after the styles are computed, kept tree or not): every
+    item's margins, padding and borders under the root's items (the constructor's, `read_outlines`: an inline item's are
+    read nowhere else), and under each block split out of an inline below the root (`render_item_block::init`,
+    `split_inlines`: its item sits beside the inline's items, under none of them; the elements below the root find it);
+    every anonymous box's style there (computed once by its constructor from the element it is made from, in no
+    element's children), and that of an anonymous block made from the root above its item (a flex item that stays
+    inline-level, an `inline-grid`, is wrapped in one: `render_flex.cpp`); the grid and border spacing of each table
+    there, or of the table around a restyled table part (`read_grid`: each cell's borders from its style, as its
+    constructor reads them (`style_borders`; the cell's own outlines are left as its layout left them), each row's
+    height, then `table_grid::finish` again, which sets each cell's width from its column's, its rows' borders taken
+    from zero; the cells, their spans and the cells the cap granted stay), the table marked dirty; and in every table
+    laid out again, around the restyled items or inside them, each cell whose padding is a percentage reads its outlines
+    again and is measured afresh (`restart_percent_cells`: `render_item_table::_render` reads a cell's outlines before
+    measuring it, so a layout of a kept table read the padding the last layout left, a first layout the constructor's).
+    A table's rows and row groups are no element's registered items (`render_item_table::init` inits only the cells and
+    captions): a restyled one is found under the nearest ancestor's live item. A root the commit replaces later is read
+    in vain. The added work follows the restyled subtrees (the element walk is as long as the restyle's own) and the
+    tables they hold or sit in. This also closed a gap edit 63 left: a cell's width restyled in place kept the grid's
+    copy. Pinned by `external_test.cpp` (`testATextRestyleKeepsTheTree`, on fonts scaled by size, weight, style, family
+    and letter spacing (`scaledFonts`): a block holding an anonymous block, an anonymous block's inherited indent, an
+    inline-grid flex item's wrapper's, a span's em padding, a span, an inline-block in a cell, a table in em, a cell, a
+    row group holding text (a shrinking font under a ratio line height, which the stale anonymous cell's would stand
+    above), a row in em, a flex item, a cell's width: every render item kept and each equal to a fresh build; each of
+    the refresh's parts fails a case when taken out; `testWhatASplitInlineHoldsIsReadAgain`: a block split out of a
+    restyled span with an em border, a span in it with em padding, an anonymous block in it, a table in it, a nested
+    split, a card's `text-align` and `line-height`, and the split span's own em outlines;
+    `testACellRestyledBesideAPercentPaddedCell`: a cell, a span in a cell, and a span's colour (which diverged before
+    this edit too) beside a cell with percentage padding; `testEveryTextPropertyKeepsTheTree`: each text property set
+    and removed, inline and by a class, on a block holding an anonymous block, a span and a cell;
+    `testAnUnrenderedRestyleKeepsTheTree`; `testAGeometryRestyleOfAnInlineKeepsTheTree`; `testTextRestyleRefusals`:
+    `white-space` beside `font-size` replaces under its own reason) and WidgetRuntime's
+    `testATextRestyleKeepsEveryLayer`, `testAnAnimationStartedByAClassKeepsTheLayers` (no layer re-created, and the
+    animation runs), the randomized oracles' "text styles" group (`IncrementalEdits.cpp` kind 32), which fails without
+    the refresh.
+94. **Nothing inside an `<svg>` changes the render tree** (`document.cpp` `rematch_settle`'s `in_svg`;
+    `telegram_external.cpp` `attribute_patch_kind`, `commit_patch`'s structure loop and report block, `replace_text`;
+    `document.h` `m_patch_svgs`). An `<svg>` is one leaf render item (`el_svg::create_render_item`: a
+    `render_item_image`, no children), and its painter reads the DOM below it at draw time (`el_svg::draw`,
+    `svg_painter`); its paint caches key on every subtree element's attributes and style (`html_tag::paint_signature`)
+    and, like `svg_element_by_id`'s index, are recomputed with the paint generation, which every commit moves. So: an
+    element with an `el_svg` ancestor keeps the tree whatever its attributes, its rules or its inline and animated
+    properties change (`rematch_settle`; an element the attribute path never re-reads, an `<a>` inside an svg, still
+    says `element: a`, and one whose `::before` or `::after` comes, goes or prints otherwise says `pseudo-element
+    children` (edit 98); no paint order is
+    noted for it, since nothing there has an item); the `<svg>` element is re-read completely (`attribute_patch_kind`'s
+    first group: `apply_matching` runs its `parse_attributes` again, which maps `width` and `height` to its style) and
+    its own attribute changes keep the tree (its intrinsic size reads `width`, `height` and the viewBox at layout, its
+    painter the rest), its properties checked as any box's (a `hidden` svg is unlinked, its run made again without it,
+    and one a class makes absolute is relinked, a block-level child of its own: edits 92, 109); a parent that is an svg or inside one, whose children the session
+    changes, is neither planned nor seeded, and text replaced inside one seeds nothing: each svg whose content changed
+    so (`m_patch_svgs`) is told restyled at the commit (`element_restyled`), once, outside every replaced, linked or
+    relinked subtree. WidgetRuntime's mirror needs nothing more: `LayerMirror::restyled` walks up from an element no
+    item paints to the svg that does, and once an svg or what one holds is restyled captures every svg's box again
+    (`svgsAgain`), so a `<use>` drawing a hidden sprite's changed symbol repaints. The added work is the walk up to the
+    nearest svg per change. Pinned by `external_test.cpp` (`testAnSvgShapesChangeKeepsTheTree`: a circle's `cx`, `r`,
+    `fill`, `stroke`, `stroke-dasharray`, `transform`, an inline `r`, a class hiding it or painting it, a polyline's
+    `points`, a path's `d`, a `<text>`'s `font-size` and class, each with every render item kept and equal to a fresh
+    build, whose paint log now records each path's points and stroke; `testAnSvgsOwnAttributesKeepTheTree`: `width`,
+    `height`, `width` removed, `viewBox`, `preserveAspectRatio`, `fill`, a paint-only class;
+    `testAnSvgsOwnBoxChangeLinksAlone`: hidden and made absolute, nothing replaced; `testStructureInsideAnSvgKeepsTheTree`: a circle appended, removed, the children
+    replaced, a circle inserted into a `<g>`, a `<text>`'s words replaced as structure and by `replace_text`, a hidden
+    sprite's symbol grown, the svg told each time; `testStructureInsideAnSvg`; `testReplacementBoundaries`' shapes in a
+    shown and a hidden svg replacing nothing; `testInsideAnSvgRefusalsAndReports`: an `<a>` and a `::before` a class makes
+    inside an svg refused, a shape's opacity class telling no paint order, an svg whose parent the commit replaced or
+    that the session inserted not told) and WidgetRuntime's `testAnSvgShapesFrameKeepsEveryLayer`,
+    `testAnSvgChildAppendedKeepsEveryLayer` and `testAChangeInsideAHiddenSpriteRepaintsItsUsers` (equal to a rebuild
+    after a shape appended, changed and removed in a hidden sprite another svg's `<use>` draws; it fails when the svgs
+    are not told).
+95. **A child of an inline context or of an inline links and unlinks alone** (`document.h`/`document.cpp`
+    `plan_inline_link`, `is_table_part`, `plan_link`; `render_inline_context.cpp` `_render_content`'s skipped space).
+    `plan_link` plans a parent whose one live item is a `render_item_inline_context` (a paragraph, a block holding only
+    inline content) or a `render_item_inline` (a `<span>`) by `plan_inline_link`: `render_item_block::init` makes an
+    inline context's render children the items its children make, in order, wrapping and dropping nothing (white space
+    and floats included), and `element::create_render_item` an inline's likewise, so the plan is each child that makes
+    an item (as edit 89 counts them), kept (its item the next render child) or fresh (or relinked, edit 116), and the
+    removed children's items (their element out of the tree). It is refused, under `structure: <op>: <why>`, by the
+    first of: `in a closed details` (a closed `<details>` renders its first `<summary>` alone, whatever its item class;
+    checked before either plan), `a table part outside a table`, `an inline holding blocks` (a block-level child under
+    an inline (under an inline context it flips the formatting context: edit 106's plan, asked first), which
+    `split_inlines` splits around it; also a fresh or relinked child holding a non-float block box at any depth, where
+    `split_inlines` finds it, or a table part `fix_tables_layout` wraps up to an anonymous `display: table`, a block box
+    (`wrapped_in_a_table`: a cell whose parent is not a row, a row group or a table, a row whose parent is not a row
+    group or a table, a row group not in a table; never a caption or a column), `holds_block_box`: a `display: inline`
+    child, or any child of a parent an inline's split reaches, the inline itself or an inline-block inside a `<span>`,
+    `under_inline_split`), `inline content` (a render child that is no child's item nor a removed child's, a kept child
+    with no item or with two, a relinked child with two (edit 116); kept items are found by element, in any order, as
+    edit 110's reorder needs). The link is edit 89's (`link_render_children`): the removed children's subtrees unlinked,
+    the fresh ones made as a build makes them and marked dirty, which marks the parent and its inline context up to
+    their relayout boundary, so the lines are laid out again. A space that a change leaves after another space
+    (`_render_content`) or first on a line or after a kept space (`line_box::add_item`) is skipped by that layout as a
+    fresh one is (`skip(true)`), and keeps the place a fresh one has, which no layout set (`pos()` reset, its size this
+    layout's on the second path), not the one a layout before the change gave it. WidgetRuntime's mirror re-places a
+    linked inline item with the runs of the inline context it paints in, the kept items' nodes keeping their ids
+    (`LayerMirror::Update::keepAt`), and places a line holding a positioned inline element again whole when it changes,
+    since that element's stacking context moves with the line unreported, as an inline paint group's does
+    (`ItemInfo::subContexts`, entered at the context when a negative z-index paints it before its line). The plan steps
+    through each child once and the subtree of each made child it asks `holds_block_box` about (once in a commit, edit
+    116). Pinned by `external_test.cpp` (`testInlineChildrenLinkAndUnlink`: a `<b>` appended to a `<p>`, a text between
+    two spans, a `<span>` removed from a line, a decorated `<div>`'s text replaced, an inline-block appended, an `<img>`
+    removed, a `<b>` beside white space, the last child but white space removed, a `<span>` beside a float, a `<b>`
+    appended to a `<span>`, a text removed from a `<span>`, a `<span>`'s text replaced, each linked or unlinked alone
+    with the parent's and every other child's items kept and equal to a fresh build; `testInlineEdgesMatchAFreshBuild`:
+    an inline-block and an inline-table holding a `<div>` into a `<span>`, one into an inline-block inside a `<span>`, a
+    `<div>` there (the boundary above the `<span>`), a text into a closed `<details>` and beside its inline summary, a
+    space left first on a line by a removal and by a wrap, an inline-table of rows into a `<span>` linked and a row
+    inside a `<b>` inside one refused; `testReplacementBoundaries`'s caption into an inline-block inside a `<span>` (no
+    anonymous table: the inline-block is the boundary); `testStructureRefusalsNameTheirCase`: a `<div>` into a `<p>`, a
+    `<span>` holding a `<div>` into a `<p>`, a `<div>` into a `<span>`; `testReplacementBoundaries`: a `<div>` inside a
+    `<span>` replaces the paragraph, a `dir` inside an inline-block inside a `<span>` the inline-block) and
+    WidgetRuntime's `testATextSetOnADecoratedBlockKeepsItsBox`, `testALineKeepsItsInlineBlockWhenASpanIsAppended` and
+    `testAPositionedInlineMovesWithItsLine`.
+
+96. **A floated or positioned child links and unlinks alone** (`document.cpp` `plan_link`, `plan_inline_link`). Edits
+    89 and 95 refused a fresh or removed child that floats or is absolutely or fixed positioned (`a float or an
+    out-of-flow box`), so a confetti of positioned bits appended to a widget's root and removed every frame replaced
+    the root's subtree. Such a child now links as any other, under the same plans (an absolutely or fixed positioned
+    child is a block box, so under an inline context it flips the formatting context, edit 106, and under a block
+    formatting context it is a block-level token): the render after a link refetches every containing block's
+    positioned list (`fetch_positioned`, the render tree's serial moved), which also sets `m_out_of_flow` on every
+    ancestor of an absolutely or fixed positioned box; such an item is neither a relayout boundary
+    (`relayout_boundary`) nor layout-cacheable (`layout_cacheable`), so the root's pass lays the whole chain out again
+    and the parent's flow pass gives the box its layout at its static position (`render_item_block_context`), even
+    under a `contain: size` boundary below its containing block (where the link's dirty marks, climbing before the
+    refetch, stop); `render_positioned` then places it, laying it out again only when its size changes. A float's
+    formatting context root is at or below any relayout boundary above it (a boundary is a block formatting context),
+    up to which the marks climb. A relinked one (edit 92) links as well (edit 101). WidgetRuntime's mirror places a
+    linked positioned item's own Context in its stacking context and a float's in its pass by the placement rule (a
+    re-placement's walk), as before. Pinned by `external_test.cpp` (`testOutOfFlowChildrenLinkAndUnlink`, through
+    `linksAlone`, edit 89's checks shared: an absolutely positioned box appended to and removed from a positioned
+    container, a float inserted before two paragraphs and removed, a float appended to and removed from a `<p>`, a
+    fixed box appended, a positioned box with a `z-index` holding a positioned child, a positioned box under a
+    `contain: size` `flow-root` block whose containing block is above it, an auto-sized one at its static position
+    there, a positioned box removed beside a sibling's insertion) and WidgetRuntime's
+    `testConfettiKeepsItsSiblingsLayers` (ten frames of a bit appended to a positioned root and the oldest removed: no
+    churn, the root's and its children's items kept).
+
+97. **A change inside what renders nothing replaces nothing** (`document.h`/`document.cpp` `svg_named`,
+    `under_display_none`, `holds_id_bearer`, `structure_change::id_content`; `telegram_external.cpp` `replace_text`,
+    `insert_subtree`, `remove_subtree`, `move_children`, `commit_patch`'s structure loop). A text replaced, or a child
+    inserted or removed, under a `display: none` element (a hidden panel: as the last commit styled it for a text, which
+    `replace_text` meets mid-session, as this commit styled it for structure, which the commit's loop meets after the
+    restyle) seeded its parent (`text: pieces not placeable`, `structure: <op>: renders nothing`), and in a document
+    that ever had an `<svg>` (`m_has_svg`) the boundary walk went past the hidden element to a visible boundary and
+    replaced it, since a `<use>` or a `url(#…)` paint draws an element by id from anywhere (`svg_element_by_id`). But
+    the svg painter (`el_svg.cpp`) draws only elements by SVG names: the containers, the shapes, a `<text>` and its
+    `<tspan>`s with their text, a `<use>`'s target, a paint server and its stops (`svg_named`'s list, which adds
+    `<image>`, `<foreignObject>`, masks and clip paths); it recurses into an `<a>` as a group, drawing its SVG-named
+    children and text under a `<text>` (so an `<a>` is in the list since edit 117's review: a `<use>` aimed at one draws
+    them), but not into an `<img>` or a `<canvas>`; and it skips a `display: none` child. It draws one by reference only
+    through an id (edit 117's rule). So such a change seeds nothing when no SVG-named element bearing an id is the
+    parent or an ancestor of it (`drawn_by_id_in_chain`, edit 117) and, for structure, no inserted, removed or moved
+    subtree holds an element bearing an id (`holds_id_bearer`, scanned at `insert_subtree`, `remove_subtree` and
+    `move_children` into the parent's `structure_change::id_content`, the change's own cost, and only in a document that
+    has had an `<svg>`: a `<use>` and a `url(#…)` resolve an id to the first element in tree order bearing it, so an
+    element with an id put before the element they draw, or taken from before it, changes what they draw though it may
+    be drawn by nothing): the change is drawn by nothing, as in a document without an `<svg>`, which already left it so.
+    Text inside an `<svg>` keeps edit 94's report; a hidden ancestor the session shows makes its subtree with the
+    change, and an element the session inserted is not styled yet when its text changes, so neither is taken; "the
+    parent has no render item" is not the test, since a parent's text can render through anonymous structure the parent
+    has no item in (a `<b>` in a `<tbody>`). Pinned by `external_test.cpp` (`testChangesInWhatRendersNothing`: a hidden
+    span's text replaced, a `<b>` appended to it, it removed, each with nothing replaced and equal to a fresh build; an
+    `<svg>` holding a `<circle id=dot>` inserted into the hidden panel, a hidden `<svg id=s>` removed, a `<span id=dot>`
+    inserted before the svg's `<circle id=dot>` and removed, and a hidden `<text id=s>`'s text replaced, each seeded as
+    before, and edit 117's id-less cases; `testReplacementBoundaries` and `testStructureRefusalsNameTheirCase`: a `<p>`
+    and an id-less `<svg>` under `display: none` beside an svg replace nothing, an `<svg>` holding a `<circle id=c>`
+    there still walks to the visible boundary) and WidgetRuntime's `testAHiddenCounterKeepsEveryLayer`,
+    `testAHiddenListKeepsEveryLayer`, `testAnIdShadowingAUseTargetFromAHiddenPanelMatchesARebuild`,
+    `testAnIdShadowingAGradientFromAHiddenPanelMatchesARebuild` and `testHiddenTextAndAShowInOneFlushMatchARebuild`.
+98. **A restyle that keeps its element's tree keeps the element's `::before` and `::after`** (`document.cpp`
+    `rematch_begin`, `rematch_settle`; `document.h` `rematch_state`'s `generated_reads_var`,
+    `render_observer::element_restyled`'s comment; `telegram_external.cpp` `take_back_generated`). Edit 91 put the old
+    generated elements back only when the match changed nothing, so any other match of an element holding one refused
+    under `pseudo-element children` though the element's own change kept its tree: an animation's frame (its animated
+    declarations), a paint-only, geometry or text class. Once the kept checks pass (edits 27, 62, 63, 93, 94: every
+    changed inline, animated or rule property is one a kept restyle takes), the tree is kept, `restyle_after_patch`
+    computes the element's subtree's styles again and re-reads what its items took of style (`read_kept_items`), and the
+    generated elements are children like any other. So the put-back runs whenever those checks pass, refused only by its
+    own conditions (the same sides, each printing as it did, each pair matched by the same rules), which still say
+    `pseudo-element children`. A generated element whose style read a `var()` goes back too, which edit 91 refused (from
+    edit 84's replay, where the old style held the substituted values): the old ones take the new ones' styles, whose
+    `var()`s the restyle substitutes afresh (edit 17's `subst_vars`); what they then resolve to, in a session that
+    changes the root's declarations or parses the environment again, is edit 99's to judge. A `::before` or `::after`
+    rule that started or stopped matching is the element's own used rule, so `kept` checks its declarations with the
+    rest (a `content` rule refuses under `rule: content`, a `display` one under `rule: display`), and `adopt_matched`
+    gives the old elements the new ones' styles, which hold it. A refusal before the put-back names its own reason, no
+    longer relabelled `pseudo-element children`, which now means the generated content came, went or printed otherwise,
+    or a pair matched by other rules of its own (a rule whose subject is the generated element itself, `.on *`). Edit
+    114 makes such generated elements again, and a `::before`'s or `::after`'s rule's refused property with them, while
+    its window is open; the pins of those refusals moved to it. Edit
+    20's paint-order mark set by such a rule is the element's, and `element_restyled`'s `paint_order` covers its
+    `::before` and `::after`: WidgetRuntime's `LayerMirror::restyled` takes their items' groups with the element's. The
+    added work is the put-back's print and pair walk, as edit 91's. Pinned by `external_test.cpp`
+    (`testAKeptRestyleKeepsGeneratedContent`: a paint-only inline style, an animated transform, a geometry inline style,
+    a text class, a `::before` rule's background and opacity, each with every render item kept and equal to a fresh
+    build, and the same generated elements over three animation frames; a `::before` rule's `content`, a display edit 92
+    refuses and an `::after` rule's `display` refused under their own reasons; a paint-only class whose rule counts an
+    item's counter again (litehtml increments a counter once per matched rule) under `pseudo-element children`; a
+    `var()` reader with a fallback and one of a custom property the body declares kept; a custom property changed above
+    a kept reader in the same session, equal to a fresh build; `testRebuildReasonsNameTheChange`: a paint-only class
+    beside a `::before` keeps the tree) and WidgetRuntime's `testASpinningDiscKeepsItsGeneratedLayers` (a disc set
+    spinning by its card's class, its positioned `::before` and `::after` inside it, the `::after` reading a custom
+    property: no layer re-created over its frames, a colour and a `::before` opacity class) and
+    `testKeptGeneratedContentMatchesTheOracles` (every mirror oracle over a `::before` opacity class, a transform, a
+    colour, a font size, and a custom property the `::after` reads changed on the body; it fails when the mirror leaves
+    the generated items' groups out).
+99. **A `var()` read under a changed root declaration keeps the tree only where a kept restyle would** (`document.cpp`
+    `check_var_readers`, `note_changed_customs`, `rematch_begin`, `rematch_settle`; `document.h` `rematch_state`'s
+    `reads_var_before`, `m_patch_var_matched`, `m_patch_changed_customs`; `telegram_external.cpp` `commit_patch`,
+    `begin_patch_session`, `change_root_declarations`, `reparse_environment`; `html_tag.h`/`html_tag.cpp`
+    `matched_var_uses`; `style.h` `for_each_var_property`; `document.cpp` `unrendered_property`,
+    `paint_only_property`, `geometry_only_property`). Edit 17 matches again the elements below a custom-property top
+    whose styles read a `var()`, but `rematch_settle`'s kept checks compare rules, attributes and declarations, never
+    what a `var()` resolves to (`subst_vars` substitutes it at the next compute): when the root's declarations changed
+    (a theme, edit 80), a reader's rules stayed the same, so `#x{display:var(--d)}` kept a stale item under
+    `--d:none`, and an `opacity:var(--o)` that started a group was told without `paint_order` (edits 17, 20, 80; a
+    `::before`'s too since edit 98, as Step 3d's final review found). A custom property's value changes without a
+    refusal of its declarer through its declarer's own change (edit 105: `rematch_settle` notes the names), through
+    the root's declarations, which `change_root_declarations` diffs (`note_changed_customs`, into
+    `m_patch_changed_customs`: the custom properties the new declarations declare otherwise than the old; all of
+    theirs when an environment change parses them again, edit 79), and through an environment change under a custom
+    property whose value holds `light-dark()` or a viewport unit: a custom property's declaration is never parsed
+    again (`style::add_property` notes no environment for a `--` name), its text resolves afresh at each reader's
+    compute, and its readers, reached as the environment's users, keep their trees unjudged, which holds for the
+    colours and lengths such values are wherever a kept property reads them (a `border-radius` too since edit 104).
+    Each match kept whose element read a `var()` before it, or whose generated elements did (`reads_var_before`,
+    `generated_reads_var`, read before `forget_matched_styles` clears `reads_var` until the next compute, so that the
+    commit's `var_readers` misses an element the session matched earlier), is noted (`m_patch_var_matched`).
+    `commit_patch`, after the commit's `var()` readers are matched, has `check_var_readers` judge each noted element
+    in the document and outside an `<svg>`, when the session changed any: the properties whose `var()`s name a changed
+    custom property, or one a noted declarer chains from one (`--k2: var(--d)`, closed over first, wherever it is
+    declared; custom property names keep their case, as CSS compares them), are checked with `rematch_settle`'s kept
+    sets, from its matched style (`matched_var_uses`: each `m_has_var` property, a raw one's name without `-lh-raw-`,
+    with the names its tokens' `var()`s take, fallbacks' included), its inline and animated declarations (the name
+    after each `var(`) and its `::before`'s and `::after`'s matched styles (a put-back's adopted); custom properties
+    are left to their readers, and a reader naming no changed one is left as the reach left it (a theme's unchanged
+    `--tg-button-radius` under every `<button>`'s `border-radius`). Not read: a chain written in the root's
+    declarations themselves (the root's matched style lacks them before its compute; the host writes none) and a
+    `var(` the inline scan cannot read (one split by a comment). Three kinds of property join the kept sets for every
+    restyle, since a theme reaches them through the UA layer and widgets: the logical box properties (`border-`,
+    `margin-`, `padding-` and `inset-` with `-inline` or `-block`, and their longhands), which litehtml parses into
+    nothing (`unrendered_property`; the UA layer's `blockquote` border reads the theme's accent, which every
+    light-dark flip changes); `accent-color`, which only a form control's paint reads (`paint_only_property`); and
+    `flex`, the shorthand of geometry longhands, as a declaration holding a `var()` keeps it
+    (`geometry_only_property`). One not kept makes the element a seed under `var(): <the smallest>` (edit 92 relinks
+    one whose own box changed where it can, edit 74 replaces the rest); a paint-order one marks it
+    (`m_patch_paint_order`, which edit 98's mirror reads on its generated items too); and each is taken out of edit
+    90's quiet set and told restyled. In a session that changed none the noted list is dropped. Pinned by
+    `external_test.cpp` (`testVarReadsUnderAChangedRootDeclaration`: an element's display through `var()` by a rule
+    and by its inline style, relinked; made inline, relinked into a run (edit 109); its position, replaced; its
+    opacity, told with paint order; its colour, told without; a paint-only class matched before the change, relinked;
+    a `::before`'s colour kept, the same element; its display and position replaced; its opacity told with paint
+    order; a paint-only class before and after the change; a custom property the owner chains under a display,
+    replaced, and under a colour, kept; a list-style-type read through a variable the change leaves, kept beside a
+    changed colour; a display read through a custom property the root chains, relinked; a list-style-type whose
+    `var()` fallback names the changed one, replaced; a mixed-case custom property chained by the owner, the root and
+    the owner's style under a display, and by the owner under a `::before`'s opacity, told with paint order; a logical
+    border, an accent colour and a flex shorthand through a changed variable, kept; each equal to a fresh build;
+    `testLogicalBoxPropertiesAndAccentColourKeepTheTree`: a logical border, logical margins and padding, and an accent
+    colour set by a class, every render item kept) and WidgetRuntime's
+    `testAThemeVarStartingAnElementsGroupMatchesAFreshMirror` (an element's opacity group starting and its display
+    hidden under the root's declarations: equal to a fresh mirror, flattened as recorded) and
+    `testAThemeFlipUnderAVarReadingPseudoElementMatchesAFreshMirror` (a theme flip under a `::before`'s colour, and
+    the root's declarations under its opacity, which starts its group, directly and through a mixed-case custom
+    property its owner chains) and LayerChurnTests' `testAThemeFlipKeepsABlockquotesLayers` (a light-dark flip under
+    the UA layer's blockquote: no layer re-created).
+100. **A table's rows link and unlink alone** (`document.h`/`document.cpp` `table_link`, `plan_table_link`,
+     `link_table_rows`; `render_table.h`/`render_table.cpp` `render_item_table::regrid`; `telegram_external.cpp`
+     `commit_patch`'s structure loop and link step, `link_parent::table`). A table's rows and row groups are no
+     element's registered items (`render_item_table::init` inits only the cells and the captions), so `plan_link`
+     refused a row group (`renders nothing`) and edit 74's walk replaced the table: a code review's note row inserted
+     after a line row and removed again replaced its whole table on every tap. `commit_patch` now offers a row group
+     (`display: table-row-group`, `-header-group`, `-footer-group`; litehtml's master sheet gives `tbody`, `thead` and
+     `tfoot` the first) that `plan_link` refuses so to `plan_table_link`, which holds when its parent is a table
+     (`display: table` or `inline-table`) with a live item and the group a render child of that item (else `in a table`:
+     an author's `table-header-group` or `-footer-group` is wrapped in an anonymous row group, `fix_table_children`, so
+     it never links), not at the table-cell cap (`at the table-cell cap`), and when its render children (found under the
+     table's item by element) are each a row made from one of its element children, an inert item made from one (white
+     space between rows, which `fix_table_children` leaves where it is) or the item of a row the session removed (put
+     back or not: one put back is made afresh, its old item unlinked), and every child the session inserted into it is a
+     `display: table-row` element or a table-skip item (white space, a comment, a `display:none` element, made where it
+     goes; one removed is unlinked: edit 113). Anything else refuses under `a row group holding what is not a row` (a
+     text or a `div` straight in a row group is wrapped in an anonymous row, whose element names the group its parent
+     though it is no child of it). `link_table_rows` unlinks each removed row's item (`release_render_subtrees`), makes
+     each inserted row's subtree as a build makes a table's row (`create_render_item` under the row group's item, the
+     parent set before `fix_tables_layout`, which wraps a row's non-cell children in anonymous cells; the row itself not
+     inited, as a table's rows are not), places the render children in element order, and has the table make its grid
+     again (`regrid`: init's walk over the rows as they are, `init` for the new rows' cells alone, the kept cells as
+     they were, the captions kept; the table's cells given back and taken again in it, `m_cells_taken`), its layout and
+     the new rows' marked dirty; and each kept cell whose padding is a percentage reads its outlines again
+     (`restart_percent_cells`, as edit 93's restyle does: `_render` reads a cell's outlines before measuring it, so a
+     kept table would read what its last layout left). The observer hears `subtree_unlinked` and `subtree_linked`, which
+     WidgetRuntime's mirror places as edit 89's (the table's item, its row groups, its other rows and every kept cell
+     keep their nodes). A link that moves the cap's cut replaces the root, as edit 89's does; a row straight under a
+     table renders nothing (edit 83). The added work is the row group's children and the table's rows and cells. Pinned
+     by `external_test.cpp` (`testTableRowsLinkAndUnlink`: a row inserted first, in the middle and last, one removed,
+     into a `thead` and a `tfoot`, under a `rowspan` and removed from under one, between collapsed borders, holding a
+     text and a `div` beside a cell, two inserted and one removed across row groups, one into each of two tables, a row
+     taken out and put back last, a row inserted and one removed beside a percent-padded cell, a row holding a table
+     inserted and one removed, each equal to a fresh build with the tables' items and every kept cell's item kept;
+     refused: a `div` inserted into a `tbody`, a row inserted into a `table-header-group`, a row inserted beside an
+     anonymous row; a row crossing the cell cap replaces the root; `testReplacementBoundaries`: a row appended to a
+     `tbody` replaces nothing) and WidgetRuntime's `testATableRowInsertedKeepsItsTablesLayers` (a note row inserted
+     after a line row and removed, three times: no layer re-created) and every mirror oracle over rows inserted and
+     removed: `testTableRowLinksMatchTheOracles` (beside a `rowspan`, between collapsed borders, beside a fostered
+     text), `testATableRowBesideAPercentPaddedCellMatchesTheOracles`, `testATableRowsBackgroundMatchesTheOracles` and
+     `testAPositionedRowHoldingATableMatchesTheOracles`.
+101. **A float or an out-of-flow box restyled to another box links alone** (`document.cpp` `plan_link`). Edit 96
+     linked fresh and removed floats and absolutely or fixed positioned children, but kept the refusal (`a float or an
+     out-of-flow box`) for one edit 92 relinks (shown, hidden, floated, made positioned or static), reading an
+     unlinked one by its box before the session (`boxes`). A relink is an unlink of the old item and a fresh make of
+     the element's subtree, which is what edit 96 already does for a removed and a fresh child: the render after the
+     link refetches the positioned lists, which marks every ancestor of an out-of-flow box so that no relayout
+     boundary or layout cache skips it, and a float's formatting context root is at or below the boundary the link's
+     marks climb to. So the refusal and the `boxes` parameter go: such a child links under the same plan. A
+     leaderboard's absolutely positioned rows shown and hidden as its list grows and shrinks replaced the list on
+     every frame. A relinked inline joins its run (edit 109); a grid's child refuses (a flex container's links: edit
+     102). Pinned by `external_test.cpp` (`testABoxChangingRestyleLinksAlone`: made a float, out of a float, made
+     absolute, a float hidden, an absolute box made static, an absolute row hidden and shown in a positioned list, a
+     float shown beside wrapping text, a `z-index` box holding a positioned child shown, an absolute box shown under a
+     `contain: size` block below its containing block, a fixed box shown in a transformed parent, each linked alone
+     and equal to a fresh build; `testRebuildReasonsNameTheChange`: a class whose rule positions links;
+     `testStructureSessionsUnderPositionalSelectors`: a sibling floated by a `+` rule links;
+     `testVarReadsUnderAChangedRootDeclaration`: a position read through `var()` under a theme links;
+     `testObserverReportsEveryRenderTreeChange` and `testAPositionalChangeBesideALink`: a block made inline links into
+     a run (edit 109); `testABoxChangingRestyleLinksAlone` also the hidden sides of those cases; a box made absolute and
+     static again in one session beside an insertion equals a fresh build, its first restyle's seed replacing the
+     box's own subtree, since its final box is its first and no relink takes it) and WidgetRuntime's
+     `testAPositionedRowShownAndHiddenKeepsItsSiblingsLayers` (a positioned row hidden and shown three times: no
+     churn), `testOutOfFlowRelinksMatchTheOracles` (every mirror oracle) and `testAGeometryChangeKeepsTheTree`
+     (position and float changes link, and so does a block made inline, into a run).
+102. **A flex container's children link and unlink alone** (`document.h` `plan_flex_link`, `child_link::wrap`;
+     `document.cpp` `plan_link`, `plan_flex_link`, `link_render_children`; `render_item.cpp` `render_positioned`).
+     `plan_link` refused a parent whose item is a `render_item_flex` (`in a flex container`), so a child inserted,
+     removed or shown in a flex row (a request button and its busy spinner swapped) replaced the row. `plan_flex_link`
+     now plans it as `render_item_flex::init` makes flex items from the children now: a block box (`is_block_box`; a
+     flex item is blockified, `css_properties::compute_flex`: an inline or inline-block computes block, an inline-table
+     table, an inline-flex flex, but an inline-grid stays) is its own item; any other element is wrapped in an anonymous
+     block made from it (`html_tag(el)`), holding its item; and a run of text pieces (leading white space skipped,
+     trailing spaces dropped once another piece is no space, so a `pre` run of spaces stays) is one anonymous block made
+     from the container. A kept element's item or wrapper and a kept run's block (the same pieces) must be the render
+     children, one each, found by element and by a run's first piece in any order (edit 110's reorder); fresh and
+     relinked children (edit 92) are made, a wrapped one as `init` wraps it (`child_link::wrap`: its item made under the
+     container and inited, then held by an anonymous block inited in turn), and removed and relinked ones' items or
+     wrappers unlinked. A text piece inserted refuses (`text in a flex container`), as does a run that changes otherwise
+     (a piece removed from it; a run gone, `elsewhere`; a leading or trailing space removed changes no run), a table
+     part `fix_tables_layout` wraps in an anonymous table which `init` makes a flex item (`wrapped_in_a_table`, a cell,
+     a row or a row group, inserted, kept or restyled to one; an anonymous table among the render children: `a table
+     part outside a table`; a caption is not wrapped and links), and a render child the tokens do not match
+     (`elsewhere`). Where an inline's split reaches the container (an inline-flex or a floated one under a `<span>`), a
+     made item, which flex blockifies, refuses too (`an inline holding blocks`, edit 116). Each child is stepped through
+     once (a set of them names a run's block). A flex container lays out no positioned child
+     (`render_item_flex::_render_content` skips them), so `render_positioned` is its first write: it now saves the
+     child's box before writing it (`observe_geometry`, edit 20), or a kept container that grows (a pill filled by its
+     children) left its `inset: 0` `::before`'s resize unreported. The container's layout lays its flex lines out from
+     its children (`order`, wrapping, gaps). A change of `display` that a flex item's blockification makes no change of
+     box (`inline` to `block`) keeps the tree (edit 108: the computed outer box comes out as it was). Pinned by
+     `external_test.cpp` (`testFlexChildrenLinkAndUnlink`, through `flexLinksAlone`, which takes a removed child's flex
+     item as its own or its wrapper: a block inserted first and last and removed, a `span` and a `button` inserted and
+     removed, a block hidden and shown, an inline-grid inserted, removed, made from a block and made a block (the
+     wrapper made and unlinked), a block inserted before an `order`ed child, into a wrapping row, an absolute child
+     shown, a block appended beside a text run, a caption inserted, a hidden image inserted (wrapped), a block appended
+     beside a `pre` run of spaces; refused: text inserted, a table cell, row and row group inserted and a block restyled
+     to a table cell, each equal to a fresh build) and WidgetRuntime's
+     `testAFlexRowsChildShownAndHiddenKeepsItsSiblingsLayers` (a button and a spinner swapped three times in a flex row:
+     no churn), `testFlexLinksMatchTheOracles` (every mirror oracle, a table cell inserted among them) and
+     `testAPositionedChildOfAGrowingFlexContainerMatchesTheOracles` (tic-tac-toe's player pills filled by their
+     children: the positioned `::before` follows, which the render corpus's mirror check caught).
+103. **A data attribute changes no render tree by itself** (`document.cpp` `rematch_settle`). `rematch_settle` refused
+     any attribute change but `class`, `style` and the animated declarations (`attribute: <name>`), so a data
+     attribute set beside the inline style it mirrors (12-fuzz's `setCss`: `el.dataset.css`, then `el.style.cssText`)
+     replaced the element's subtree at every change. litehtml reads no data attribute itself (its style sharing
+     already counts them neutral, `html_tag::compute_styles`): one reaches the render only through the rules that
+     match on it, which the re-match compares as a class's, and through `attr()` in generated content, whose print the
+     put-back compares (edits 91, 98). Of the host's markers (WidgetRuntime's `Builder.cpp`) only `data-tg-dir` is
+     read, by the UA's `[data-tg-dir=…]{direction:…}`, so one that flips still refuses (`rule: direction`); `-link`
+     and `-placeholder` sit on an anchor and an image, which refuse anyway, and an element's `-tag` never changes. So
+     the compared attributes leave `data-*` out (and, edit 107, the others only selectors read). The types
+     `apply_retag` does not check still refuse (`element: <tag>`: an image, an anchor, an input), and those
+     with no attribute patch before it (`can_set_element_attributes`: a `textarea`, a `select`, …). Pinned by
+     `external_test.cpp`'s `testADataAttributeKeepsTheTree` (set, changed and removed; under a paint-only and a
+     geometry rule on it; a table cell's; beside an unchanged `title`; beside a style and a class in one change: each
+     kept, equal to a fresh build; a `direction` rule on it: `rule: direction`; `attr()` printing it: its `::before`
+     made again (edit 114); a rule hiding the element: unlinked alone, edit 92) and WidgetRuntime's
+     `testADataAttributeBesideAStyleKeepsEveryLayer` (12-fuzz's `setCss` with paint-only styles four times: no churn).
+     `testReplacementWalksAreLinear` seeds its replacements with a `title`.
+104. **A corner radius changes paint only** (`document.cpp` `paint_only_property`; WidgetRuntime's `LayerMirror.cpp`
+     `restyled`, `reclip`). A change of `border-radius` refused (`property: border-radius`, or `rule:
+     border-…-radius-x`: a rule stores the shorthand as each corner's `-x` and `-y` halves), so 12-fuzz's highlight (a
+     background with 3 px corners set and cleared) replaced its element. `css_properties` keeps the corners in
+     `m_css_borders.radius`, which paint reads (`draw_background`, the border and box-shadow painters, a list item's
+     marker clip, `draw_children`'s overflow clip and `paint_clip`, WidgetRuntime's, and `draw_group`'s backdrop), and
+     a form control's choice of its native look (`el_form.cpp`'s `authored_box`), whose padding the restyle's relayout
+     reads (`compute_styles` marks the layout dirty); no render item's making reads them. So the shorthand, each
+     corner's longhand and the stored halves join `paint_only_property`. A kept restyle repaints its subtree's paint
+     (the mirror's `restyled`, from the top the fork tells); what reaches past paint is an overflow clip's corners on
+     the clipper's descendants, which the mirror chained again only for a resized clipper (`m_clipperSet`, from the
+     geometry reports), and a backdrop's, a group's parameters, computed again only for a group whose subtree an op
+     names (one that paints nothing gets none): every item of the restyled subtree joins `m_clipperSet`, and one whose
+     group has a backdrop `m_groupItems`; `reclip` leaves a node whose chain comes out identical (`identicalClips`, to
+     the bit: `pixel_t`'s `==` allows litehtml's epsilon, and a resize below it still moves a clip). It also corrects
+     `em` and `rem` corners under a font size the restyle changes, which the mirror left stale before. It also closes
+     edit 99's gap (a `border-radius` reading a custom property under a `light-dark()` flip). The fork tests'
+     `PaintContainer` logs every paint's corners and the clips (` r=…` after a rounded `fill`, `borders` or `shadow`;
+     `clip`, `unclip`), which the fresh-build comparisons read. Pinned by `external_test.cpp`'s
+     `testACornerRadiusKeepsTheTree` (set, changed and removed; a corner's longhand; 50%; by a class and its removal;
+     an overflow clipper over a block and an inline-block; a table cell: each kept, painted as a fresh build), edit
+     99's cases (moved to `list-style-type`), and WidgetRuntime's `testACornerRadiusMatchesTheOracles` (an overflow
+     clipper over text, an inline-block, a block and a positioned child: 12 px, 50%, 30% beside a resize, back to its
+     sheet's; a backdrop's; an inline's: every mirror oracle), `testCornersBelowARestyleMatchTheOracles` (a descendant
+     clipper's corners by an ancestor's class and back, a `::before`'s and an `::after`'s, a backdrop that paints
+     nothing, `em` corners under a font size) and `testAHighlightWithCornersKeepsEveryLayer` (12-fuzz's highlight
+     beside its data attribute, and a clipper's corners: no churn).
+105. **A custom property changed on its declarer keeps the tree where its readers' would** (`document.cpp`
+     `rematch_settle`). `rematch_settle` refused an element's own change of a custom property (`property: --dc` from
+     an inline style, `rule: --fx-from` from a rule that started or stopped matching), so 06-dana-bare's and
+     03-bot-bare's root timing variables (read by their cells' transitions) and 08-priya-bare's keyframe variable by a
+     class replaced the declarer's whole subtree. A custom property is read only through the `var()`s that name it:
+     edit 17's reach already matches the readers below a custom-property top again (`var_readers`, `rematch_reach`),
+     and edit 99's `check_var_readers` judges each reader the session matched with its tree kept (the declarer's own
+     among them, `reads_var_before`), for its properties whose `var()`s name a changed custom property (its matched
+     style's, its inline and animated declarations', which hold the keyframes a CSS animation samples, and its
+     `::before`'s and `::after`'s). So in `rematch_settle` a changed `--` declaration counts as kept and its name
+     joins `m_patch_changed_customs` on the kept path; a reader whose property is not kept is a seed under `var():
+     <property>` (edit 92 linking one whose own box changed), a `::before` whose content reads one too (put back by
+     edit 98, then judged). An element whose inline or animated declarations held a custom property before the change
+     is a top too, so a removal reaches its readers (`declares_custom_properties` reads the new declarations and the
+     old matched style). Readers are judged by name: one below a descendant that declares the same property again is
+     judged though its value did not change. The judge finds `var(` in inline and animated declarations in any case,
+     as litehtml substitutes it (`VAR(` from a widget's CSSOM); a declaration a comment holding a quote hides from
+     `split_style_declarations` is not read (edit 62's split, as edit 99 notes). Pinned by `external_test.cpp`'s
+     `testADeclarersCustomPropertyKeepsTheTree` (set, changed and removed inline; by a class and its removal; the
+     declarer's own colour and padding; readers' colour, width and transition timing: each kept; a reader's display
+     hidden and a chain to it, mixed case by a style and by a class: linked alone; one made inline: linked;
+     a reader's and the declarer's `::before` content: `var(): content`; a child declaring it again (its colour reads
+     its own) and its sibling's colour: kept; an upper-case `VAR(` in a reader's inline style and a `Var(` in the
+     declarer's own: linked; beside a list style: `property: list-style-type`; each equal to a fresh build) and
+     WidgetRuntime's `testACustomPropertyOnItsDeclarerKeepsEveryLayer` (06-dana-bare's colour wave: no churn) and
+     `testDeclaredCustomPropertiesMatchTheOracles` (readers' colour, width, display, `::before` content, keyframes by
+     a class, a removal, the whole style cleared: every mirror oracle).
+106. **A formatting context that flips keeps its children's items** (`document.h` `plan_flip`, `flip_render_item`,
+     `release_render_items`, `child_link::run`, `link_plan::flip`; `document.cpp` `plan_link`, `plan_flip`,
+     `flip_render_item`, `plan_inline_link`; `telegram_external.cpp` the link step). A block container whose children a
+     session changes from inline content to holding a block-level child (07-leo-bare's cell: its hidden block shown) or
+     back (its last block removed or hidden) was refused (`the formatting context flips`, `a restyled inline` for a
+     relinked block under an inline context), and its subtree replaced. `plan_link` now plans it with `plan_flip` (for a
+     block context left with no non-float block box, and, before `plan_inline_link`, for an inline context with one):
+     the new item's children as `render_item_block::init` makes them from the children now, out of the current items. To
+     a block context: each run of inline children holding more than white space an anonymous
+     `render_item_inline_context` (from `html_tag(parent)`, `add_render`ed as `init` does), holding the run's kept items
+     as they are and its fresh children's made ones; each other child its kept item, or one made (`make_render_subtree`)
+     when fresh or relinked; a white-space run's items unlinked. To an inline context: every child's item in order, the
+     kept ones out of the anonymous blocks, a white-space piece the block context dropped made. No kept item is `init`ed
+     again (`render_item_block_context` and `render_item_inline_context` inherit `render_item_block::init`, which makes
+     a new item). Refused: the root, an inline child holding a block box, which `init` splits (a relinked inline child
+     is made, edit 116), and a block box under an inline-block a `<span>` holds, which a fresh build's `split_inlines`
+     reaches (`an inline holding blocks`), an element with several items, a table part, an item the plan does not
+     account for (`elsewhere`). `flip_render_item` makes the new item, releases what it drops as an unlinked subtree and
+     the old item and its anonymous blocks alone (`release_render_items`, edit 74's tail), and puts the new item in the
+     old one's place: its parent item's children (any kind) and its element's renders, marking the layout dirty; the
+     table it is a cell or a caption of (whose grid holds both) makes its grid again once after the commit's links
+     (`regrid_flipped_tables`: `m_table_cells -= cells_taken()`, `regrid({})`, `restart_percent_cells`, as
+     `link_table_rows`), not once a cell (an "expand all" over 1,600 rows took 3.2 s so). Its kept list items (a floated
+     one, the only kind a flip keeps) are numbered again as a link numbers them (`number_list_items`,
+     `link_render_children`'s loop). The replacement is told at the commit's end (`m_pending_replacements`) with the old
+     item holding only what goes (its anonymous blocks with what of their runs goes, the unlinked items) and held until
+     then: LayerMirror keeps the nodes of every item no report names old (`keptItem`), so the kept items keep theirs,
+     the container's own included in practice (07-leo-bare's shape churns no layer). The container joins the commit's
+     link boundaries, so nothing inside it is told restyled (the mirror's re-placement captures it). A flex container's
+     lines and an inline context's line boxes are made again at layout, so no other container holds the old item. Pinned
+     by `external_test.cpp`'s `testAFormattingContextFlipKeepsItsChildren` (through `flipsAlone`: one replacement, the
+     containers', every element with an item before and after keeping it, equal to a fresh build: a block inserted,
+     shown, removed and hidden among text, a `<b>`, an inline-block and an image; a table cell's block shown and hidden;
+     a caption's shown; every block hidden among white space and shown again; a float beside; a floated list item
+     numbered again, a sibling removed and one inserted first; a list item; a flex item; an inline-block; `white-space:
+     pre`; both ways in one session) `testCellFlipsMakeTheGridOnce` (sixty cells' blocks shown in one commit: one grid
+     made, `table_regrids()`), and edit 95's refusal case moved (`an inline holding blocks`), and WidgetRuntime's
+     `testACellsBlockShownKeepsItsTextsLayers` (07-leo-bare's row: no churn, every other element's item kept) and
+     `testFormattingContextFlipsMatchTheOracles` (a cell, a caption's `innerHTML` a block and a span and back, a list's
+     rows all hidden and shown, a block appended and removed beside an inline-block and a float, a list item, a flex
+     item and an inline-block given a block: every mirror oracle).
+107. **Attributes only selectors read change no render tree by themselves** (`document.cpp` `rematch_settle`). Edit
+     103 left the data attributes out of `rematch_settle`'s comparison. The other attributes the runtime passes on
+     (`kHTMLAttributes`, `aria-*`) that no element type reads by name, `hidden`, `title`, `role`, `alt`, `datetime`,
+     `reversed`, `span` and `aria-*`, reach the render only through the rules that match on them and `attr()` too (the
+     fork's `get_attr` callers name `style`, `id`, the presentational attributes of `td`, `tr`, `div`, `p` and
+     `table`, `colspan`, `rowspan`, `start`, `list_index`, `open`, `lang`, `href`, `rel` and `media` (`<a>`, `<base>`,
+     `<link>`), an `<img>`'s `src`, `width` and `height`, a `<font>`'s, the form controls' and the svg's; the runtime
+     reads `display`, `viewbox` and `src` off litehtml's elements), so they join `data-*` (`selector_only`). An
+     allow-list, not a deny-list: an attribute a later change reads by name keeps refusing. `lang` stays out
+     (`:lang()` reads an ancestor's, which the re-match's reach does not follow), and so do `dir` and `id`. A `hidden`
+     set or removed starts or stops the master sheet's `[hidden]{display:none}` matching, which changes the element's
+     box (a seed under `rule: display`, edit 108): it is linked alone where a link applies (edit 92: a block, a flex
+     item, a float, a list item) and replaced otherwise (an inline, a `<br>`, a `<button>`, a table part, a closed
+     `<details>`'s `<summary>`); only its value changed keeps the tree; under an author rule that wins
+     (09-filter-chips' `.t{display:flex}` after its `[hidden]`), the rule that starts matching declares a display,
+     which edit 108 judges by the box it leaves (kept). Pinned by `external_test.cpp`'s
+     `testSelectorOnlyAttributesKeepTheTree` (each set, changed and removed: kept; `hidden` changed: kept, set under
+     `[hidden]{display:none}`: unlinked alone, under a rule that wins: kept (edit 108); a paint rule on a `role`:
+     kept; `attr(title)`: its `::before` made again (edit 114); an `aria-expanded` sibling's rule: as a class's; `lang`
+     and `dir`: refused) and WidgetRuntime's `testSelectorOnlyAttributesKeepEveryLayer` (an `aria-expanded` under a
+     paint rule, a `title` and a `role` changed: no churn).
+108. **A box property restyled to the same box keeps the tree** (`document.h` `m_patch_box_checks`; `document.cpp`
+     `rematch_settle`; `telegram_external.cpp` `commit_patch`). `rematch_settle` refused a restyle at the first
+     property no kept set holds, by name, whatever box it left: 09-filter-chips' author `[hidden]{display:none}`,
+     which its `.t{display:flex}` after it overrides, started matching with every row's `hidden` set (`rule:
+     display`), though no row changed its box; so did an inline `display` set to the value it had, or a class whose
+     rule declares it. A restyle whose only refused properties are the outer box's (`display`, `float`, `position`:
+     `outer_box_of`'s), from the element's inline or animated declarations or its own rules, now keeps the tree, the
+     element noted with the reason it would have had (`m_patch_box_checks`); a pseudo-element's rule (one of the
+     element's own, edit 98) still refuses, since it sets the `::before`'s or `::after`'s box, which the element's
+     does not show (inside edit 114's window a `::before`'s or `::after`'s is made again instead). `commit_patch`, after
+     `restyle_after_patch` computes the new styles (and the style budget's replay), compares each noted element's outer
+     box with the one recorded before the session (`boxes`, edit 74's `record_boxes`): the same, nothing; changed, a
+     seed under its reason (the commit's tree no longer kept, its reason the first seed's, `m_layout_before_valid`
+     false), which edit 92's relink offer takes where the parent's plan holds; an element out of the document is
+     skipped. `read_kept_items` reads a refused element's items in vain, as before. A refusal names the first refused
+     inline property and the smallest refused rule property, a box property among them (edit 73), unless a check after
+     the inline ones refuses the element first (a rule's other property beside a deferred inline display names its own,
+     `rule: list-style-type`; the put-back, `pseudo-element children`). Pinned by `external_test.cpp`'s
+     `testABoxPropertyRestyledToTheSameBoxKeepsTheTree` (`display:block` set on a block and removed, `position:static`,
+     `float:none`, a class whose rule declares the display the element has, `hidden` under a winning rule: kept; beside
+     a list style: `property: display`; `display:flex`: linked alone) and edit 107's winning-rule case (kept now), and
+     WidgetRuntime's `testAHiddenRowUnderAWinningRuleKeepsEveryLayer` (09-filter-chips' rows hidden and shown: no churn)
+     and `testBoxPropertiesToTheSameBoxMatchTheOracles` (the same boxes and changed ones: every mirror oracle).
+109. **A block context's run that changes gets a new anonymous block** (`document.cpp` `plan_link`,
+     `link_render_children`; WidgetRuntime's `LayerMirror.cpp` `replace`). `plan_link` matched each run of a block
+     formatting context's inline children to an anonymous block holding exactly its pieces and refused otherwise
+     (`inline content`: a span inserted into or removed from a run, a block inserted in one or removed between two),
+     and refused a relinked inline child (`a restyled inline`: a block made inline, an inline made an inline-block).
+     Now it gathers the anonymous blocks and each kept piece's item in them (one each: a piece split around a block
+     refuses, `an inline holding blocks`) and plans each run token: the anonymous block holding exactly its pieces,
+     none made, is kept; any other run gets a new anonymous `render_item_inline_context` (as `render_item_block::init`
+     makes one, from `html_tag(parent)`, `add_render`ed) holding its kept pieces' items as they are and items made for
+     its fresh and relinked pieces and for a white-space piece a run of white space alone left without one
+     (`child_link::run`, edit 106's). An anonymous block no run keeps whole is unlinked, holding only what goes at the
+     report (its pieces no new run keeps), since LayerMirror keeps the nodes of the items no report names old (edit
+     106). A relinked inline child whose item was in one of the parent's anonymous blocks goes with that block; a
+     fresh or relinked `display: inline` child holding a block box refuses (`split_inlines` would split it). The new blocks are told
+     linked, the dropped ones unlinked. The mirror, for its part, kept a kept item's matched nodes under a new subtree
+     but left the others it had (an inline context's runs it lost, a Box it no longer paints) in no `going` set, so
+     they stayed: they go now (the ops oracle's move of a button's text into the run that holds the button). Pinned by
+     `external_test.cpp`'s `testABlockContextsRunsRemadeAlone` (through `runsRemadeAlone`: nothing replaced, the
+     parent's item and every element's that has one before and after kept, a relinked element and its subtree aside,
+     equal to a fresh build: a span inserted into and removed from a run, inserted between two blocks; a block
+     inserted in a run's middle and removed between two runs; a block made inline between runs and among blocks; an
+     inline made a block and an inline-block; a run left with white space alone; a removal that joins a space to a
+     run; a run beside an inline-block and an image), the earlier refusal pins moved to it (edits 20, 73, 74, 89, 92,
+     94, 99, 105, 108's), and WidgetRuntime's `testARunsSpanInsertedKeepsItsTextsLayers` (no churn) and
+     `testRunsRemadeMatchTheOracles` (the runs' shapes and the button's text moved out: every mirror oracle).
+110. **A parent's children reordered keep their render items** (`document.h`/`telegram_external.cpp` `move_children`,
+     `can_move_children`, `m_patch_moved`; `document.cpp` `link_render_children`, `link_table_rows`, `plan_inline_link`,
+     `plan_flex_link`). A node the runtime moved within its parent (`appendChild` or `insertBefore` of a child it
+     already has: 04-live-poll re-sorts its options so every tick, the order often unchanged) went as a removal and came
+     as a fresh subtree, its render items made again. `move_children(parent, order, moved)` now puts the children in
+     `order` (each child once but the generated ones, a `::before` staying first and an `::after` last) in the patch
+     session: one pass over them and list splices, the children off a longest run kept in its old order (patience
+     sorting, every step of it and of the passes counted in `replacement_steps`) moving, none when the order is the one
+     they have, which changes nothing. The parent becomes a structure parent (`note_structure`'s `move`, from the first
+     place that changed, which edit 90's sibling match starts at; edit 42's positional parent noted) a moved child's
+     counted elements count in a new order (edit 78), one holding an element bearing an id marks the change for edit
+     97's check under a `display: none` parent (edit 117), and the session notes a generated change, so that near the
+     text-piece or the pseudo-element cap the commit replays the style pass in the new order (edit 84: a reorder moves
+     generated content past the cut while no count changes). `can_move_children` refuses the document element and a
+     parent a structure change refuses (`structure_parent_allowed`); no cap refuses a reorder: the replay above cuts
+     generated content as a build does, and a link that moves the table-cell cap's cut replaces the root. At the commit
+     a moved child is a kept child: matched again where the sheets reach siblings (edit 90), found by its parent's plan
+     at its new place (`plan_link` finds a kept block by element; `plan_inline_link` and `plan_flex_link` now find kept
+     items, wrappers and runs by element and by a run's first piece rather than in order; a run whose pieces change
+     order is made again, edit 109), and told linked, as is a kept anonymous block holding one, the parent's layout
+     marked dirty (`link_render_children`; a kept row, `link_table_rows`, its grid made again). WidgetRuntime keeps a
+     node moved within its parent (its entry, element or pieces and NodeKey: `RenderTree::flushStructure`) but a
+     `<style>` or a node holding one, whose sheet goes and is read again in tree order (edit 81), and its mirror
+     re-places a kept item told linked with its node ids kept: the nodes it places at the top of a context in the order
+     they paint, each past the kept ones still to be placed, and the item listed with its element once (`LayerMirror`
+     `replace`, `placement`). Pinned by `external_test.cpp`'s `testAMovedChildKeepsItsItems` (through `runsRemadeAlone`,
+     the subtrees told linked and unlinked counted: a block moved first to last, last to first and to the middle; every
+     child appended again in its order, nothing told; a re-sort; a list item; a flex item; a span in an inline context,
+     within a run (its block made again) and across a block into a run (two blocks dropped, one made); a run moved past
+     two blocks (its block kept, told linked); a child holding a float and a positioned box; under `:first-child`, `+`
+     and `:nth-child` rules; a row in a tbody; a child a positional rule makes a flex box, relinked; counters, equal to
+     a fresh build; a Text's pieces moved among elements), `testMoveRefusals` (a `<select>`'s options, the `<html>`
+     element's children, an order that is not the children's, a generated element),
+     `testAReorderAtTheGeneratedCapsCutsInABuildsOrder` (at and near the text-piece cap and the pseudo-element cap,
+     equal to a build) and `testReorderWalksAreLinear` (a thousand children reversed: 13,011 steps), and WidgetRuntime's
+     `testMovingAListItemKeepsItsLayers` and `testAReSortKeepsEveryLayer` (no churn, nothing removed, every render item
+     kept), `testMovesWithinAParentPatch` (a rebuild's dumps, the render input with them, for each of nine moves, under
+     counters, in a flex row and in an inline context), `testMovesThatReorderSheetsAndDefinitionsPatch` (a `<style>`
+     moved in the body and in the head, a wrapper holding one, hidden `<svg>` definitions sharing an id),
+     `testMovesWithinAParentMatchTheOracles`, `testMovedItemsTakeTheirContexts` (a group moved, then another made one
+     and moved; a block whose `::before` is its own Context; an open `<details>`' summary; a flex run moved beside
+     another child) and `testRandomMovesWithinParentsMatchTheOracles` (random moves, re-sorts, insertions, removals and
+     class toggles in a block context, a flex row, a list and an inline context: every mirror oracle and a rebuild's
+     dumps).
+111. **A table's own restyle keeps its tree** (`telegram_external.cpp` `attribute_patch_kind`; `render_table.cpp`
+     `_render`). A `<table>` was one of
+     the types whose attribute patch never keeps the render tree (`apply_retag`'s `check` false): a class, id, data
+     attribute or inline style changed on it replaced it (`element: table`: 05-sam-bare's and 06-nora-bare's boards,
+     213 layers of the corpus). Its `parse_attributes` maps `width`, `height`, `cellspacing`, `border` and `bgcolor`
+     into the table's own style, which `forget_matched_styles` clears and `apply_matching` makes again, and which no
+     cell reads; `render_item_table::init` takes of it only the border spacing (`read_border_spacing`, in the font's
+     units), which `read_kept_items` reads again for a restyled table (`read_grid`), and its captions' display, a
+     caption's own box; the rest (`border-collapse`, `table-layout`, its widths and borders) is read at layout, which
+     the restyle marks dirty. Layout wrote the grid's top-caption offset (`top_captions_height`, which the table's
+     background and borders and a row's or row group's place read) only while the top captions had height, so a kept
+     table whose caption came to have none kept the old offset (its background drawn with a negative height, its rows'
+     reads 20 px low; a caption's own class reached it before this edit): `_render` now starts it at a fresh grid's 0.
+     So the table is now among the types `apply_retag` re-reads completely: `rematch_settle` judges it as any element, a
+     changed presentational attribute refusing (`attribute: border`), a rule declaring a property no kept set holds
+     refusing (`rule: border-collapse`, `rule: -litehtml-border-spacing-x`, `rule: table-layout`), a changed box judged
+     at the commit (edit 108) and relinked (edit 92). `<img>`, `<a>` and `<input>` still never keep it. Pinned by
+     `external_test.cpp`'s `testATableRestyleKeepsItsTree` (a background, a width under a fixed layout, a collapsed
+     table's border, a font size under `em` spacing, an inline colour, a data attribute and a class only a descendant
+     rule names: kept; `border-collapse`, `border-spacing`, `table-layout`, the `border` attribute: refused;
+     `display:block`: relinked alone; a caption made empty by the table's font size and by a descendant rule: kept, all
+     equal to a fresh build) and WidgetRuntime's `testATableClassChangeKeepsEveryLayer` (06-nora-bare's board: no churn,
+     every render item kept) and `testATableWhoseCaptionEmptiesMatchesARebuild` (every oracle, a rebuild's dumps and
+     reads).
+112. **A block context's unchanged table run keeps its anonymous table** (`document.cpp` `plan_link`). A block
+     formatting context holding a table part outside a table (a row script moved into the body, a `display:table-cell`
+     div) refused every change of its children (`a table part outside a table`), since `fix_table_parent` wraps each
+     run of parts, with the table-skip items beside and between them (`is_table_skip`: white space, and a `display:none`
+     image, canvas or svg, which make an item whatever their display; a comment or another `display:none` element makes
+     none), in an anonymous table (`html_tag(parent, "display:table")`, with anonymous row groups and
+     rows inside as the parts need) that the plan did not follow: every later insertion or removal beside the part
+     replaced the parent (3,363 layers of the random oracle). `plan_link` now reads each anonymous table among the
+     render children (`anonymous_box()`, made from the parent) for the elements it covers: a walk down through the items
+     made from no child of the parent to each item made from one, in order (`read_tables`, once the children reach a
+     table part or a table-skip item, which a run starts with, so a parent holding neither takes no more steps; each
+     table found by its item through a map, so a thousand tables are read and placed in linear steps). Such a table
+     is one block-level token at its place, kept as it is, when its covered elements are, in order, a run of the
+     parent's rendering children, none fresh, relinked or moved (edit 110), and the rendering children just before and
+     after the run are neither a table part nor table-skip (a build would wrap them with it). Anything else refuses as
+     before: a part inserted beside the run, a child put inside it, a table-skip item beside it, a covered part removed,
+     restyled or moved, a table one of whose items is neither, an unplaced table. Nothing is made: a run that changes is
+     replaced with its parent. Pinned by `external_test.cpp`'s `testAnUnchangedTableRunKeepsItsAnonymousTable` (through
+     `runsRemadeAlone`: blocks inserted before, after and beside a row, a `display:table-cell` div and a `<tbody>`, a
+     block removed, an inline appended, a run with white space around and between its rows, two runs, a cell beside a
+     row, a `<p>` before a `<tr>`: nothing replaced, every item kept, equal to a fresh build),
+     `testTableRunWalksAreLinear` (a block inserted beside a thousand runs: 24,017 steps) and
+     `testStructureRefusalsNameTheirCase`'s table cases (a `<p>` between two `<tr>`s, a `<tr>` beside one, white
+     space beside one, a `<tr>` removed and moved: `a table part outside a table`), and WidgetRuntime's
+     `testABodyHoldingARowKeepsItsLayers` (the body's other children inserted and removed: no churn) and
+     `testTableRunsOutsideATableMatchTheOracles` (rows moved into the body and the refused shapes: every oracle, a
+     rebuild's dumps).
+113. **A table's row groups and captions link alone** (`document.h`/`document.cpp` `plan_table_link`, `link_table_rows`;
+     `telegram_external.cpp` `commit_patch`'s structure loop). A row group or a caption inserted into or removed from a
+     table reached `plan_link`, which refused `in a table`, so edit 74's walk replaced the table (about 2,700 layers of
+     the random oracle), and white space inserted into or removed from a row group refused under edit 100's `a row group
+     holding what is not a row`. `commit_patch` now offers a table that `plan_link` refuses so to `plan_table_link`,
+     which holds for a parent displayed `table` or `inline-table` whose live item is a `render_item_table`, not at the
+     table-cell cap, when the table's render children are each a row group's or a caption's item made from one of its
+     element children (`el_table` takes no other) or a removed or put-back child's item (unlinked, the child made
+     afresh), and every child the session inserted is displayed `table-row-group` or `table-caption` (or renders
+     nothing). A child displayed otherwise (`table-header-group` and `table-footer-group` too, which a sheet or a style
+     can set: `fix_table_children` wraps them in an anonymous row group, so a group linked under the table would have
+     its rows wrapped in an anonymous table the grid never enters), an anonymous row group among the render children, or
+     anything else refuses (`in a table`). Where an inline's split reaches the table (an inline-table under a `<span>`),
+     a made row, row group or caption holding a block box refuses, for a row group's rows too (`an inline holding
+     blocks`, edit 116). `link_table_rows` sets the table's children as it sets a group's: a fresh row group made under
+     the table's item as a build makes it (`create_render_item`, then `fix_tables_layout` for its anonymous rows), its
+     rows (anonymous ones too) the grid's fresh rows, whose cells `regrid` inits; a fresh caption made and inited as
+     `render_item_table::init` inits one (`regrid` does not); the removed children's subtrees released and unlinked. A
+     row group's table-skip child (`is_table_skip`: white space, a comment, a `display:none` element), which
+     `fix_table_children` leaves where it is while its other children are rows, inserted is made in place (if it makes
+     an item) and removed is unlinked; the grid reads rows only. Pinned by `external_test.cpp`'s
+     `testATablesRowGroupsAndCaptionsLinkAlone` (through `tableLinksAlone`: a row group inserted first, between groups
+     and last, a `thead` before a `tbody`, a group removed, a caption inserted and removed, a bottom caption inserted, a
+     group and a caption in one flush, a group holding a loose block, white space inserted between a group's rows and
+     removed: nothing replaced, the table's item and every kept cell's kept, equal to a fresh build) and
+     `testStructureRefusalsNameTheirCase`'s `<tbody>` displayed as a block, as a header group and as a footer group (`in
+     a table`), and WidgetRuntime's `testATablesRowGroupsLinkAlone` (a group and a caption inserted and removed: no
+     churn, the kept cells' items kept) and `testTableChildrenMatchTheOracles` (groups and captions top and bottom
+     inserted and removed, a `tfoot` holding a loose block, white space among a group's rows, under collapsed borders
+     and spans, a group displayed as a header group: every oracle, a rebuild's dumps).
+114. **A changed `::before` or `::after` links alone** (`document.h` `m_patch_generated`, `m_patch_generated_owners`,
+     `m_generated_window`, `take_back_each_generated`; `document.cpp` `rematch_settle`; `telegram_external.cpp`
+     `begin_patch_session`, which `replace_text` now calls too, `commit_patch`, `take_back_each_generated`). An element
+     whose `::before` or `::after` came, went, printed or matched otherwise after a match (a sort arrow set by a
+     header's class, a counter renumbered, `attr()` of a changed attribute) was replaced under `pseudo-element children`
+     (edits 91, 98), and one whose `::before` or `::after` rule declared a property no kept set holds under that
+     property (`rule: content`, edit 108's pseudo box properties): 125 and about 75 layers of the corpus. While a window
+     is open (`m_generated_window`: from the session's start until `commit_patch`, its own matches done, decides its
+     replay, so the session's attribute patches and every match of the commit, the reaches, the `var()` readers and edit
+     78's counter run among them) and outside an `<svg>`, `rematch_settle` keeps the element's tree as a structure
+     parent instead: each new `::before` and `::after` that prints and is matched as its old one (and that no rule of
+     its forced) goes back (before the commit's counter run, a counted element's of the same shape whatever its text
+     prints: edit 118), as edit 98 puts them back (`take_back_each_generated`, alone, where edit 91's put-back takes
+     every side or none); the others are made again: noted (`m_patch_generated`), the element noted a structure parent
+     (`note_structure`, `restyle`), and the old ones, released before the match (edit 91) and out of the tree, left for
+     the plan to unlink as removed children's items. One that comes or goes makes the element a position parent too
+     (edit 120). A `::before`'s or `::after`'s rule declaring a property no kept set holds forces that one. The commit,
+     its matches done, adds the remade elements still in the document to `fresh_roots` (made as a build makes them; the
+     match styled them) and closes the window; when it replays the style pass (edit 84), which makes every `::before`
+     and `::after` again in a build's order, it seeds each owner under `pseudo-element children` instead and plans
+     nothing for it. The owner's plan (edits 89, 95, 96, 102, 106, 109) then places the fresh generated elements as it
+     places any fresh child, refusing as it would. Pinned by `external_test.cpp`'s `testAChangedPseudoElementLinksAlone`
+     (through `pseudoRemadeB`: nothing replaced, every other element's item kept, the generated subtrees told linked and
+     unlinked counted: a `::after`'s content on a block, a `::before` appearing and going, made a block and absolute in
+     a block context, a sort arrow on a `th`, a `::after` on a paragraph's span and on a flex item, an ancestor's class
+     naming a `::after`, a positional `::before` after an insertion; a colour on a `::before`, put back: nothing told),
+     `testAPseudoElementRemadeAtTheCapIsReplayed` (under the text-piece cap: linked; past it: replayed, the owner
+     seeded), the earlier pins of edits 98, 103, 107 and 108 (a counter renumbered beside a class, `attr()` of a data
+     attribute and of a `title`, a `::before` rule's `content`, an `::after` rule's `display`: made again, linked
+     alone), and WidgetRuntime's `testAChangedPseudoElementKeepsItsOwnersLayers` (table-sort's arrows and a counted
+     list's colour: no churn) and `testPseudoElementRemakesMatchTheOracles` (content, appearing and going, made a block
+     and positioned, counters renumbered by an insertion, `attr()`, beside a kept `::after`: every oracle, a rebuild's
+     dumps). Its review found `replace_text` opening its session with a copy of `begin_patch_session` that left the
+     window shut, so a flush changing text and a class refused (the runtime replaces text first): it calls
+     `begin_patch_session` now (pinned by a text replacement before the class, and the churn test's cell text and arrow
+     in one flush).
+115. **What a cap cut in the session differently from a build replays the style pass** (`document.h`
+     `m_text_refusals`, `m_pseudo_refusals`, `rematch_state`'s `text_refusals`, `pseudo_refusals`,
+     `generated_cut_in_play`'s comment; `el_before_after.h`/`.cpp` `requested_content`; `document.cpp`
+     `text_element_allowed`, `pseudo_element_allowed`, `rematch_begin`, `rematch_finish`). Near a cap a patch makes an
+     element's content while the later elements' content is alive, which a build makes after it, so a cap can cut it
+     where a build does not, and nothing edit 84 reads may change: a second content rule's text refused and `add_style`
+     keeping the first rule's children (the patch kept `a1 a2 a3 a4`, 10,000 pieces and limited, where a build has `a1`,
+     9,994); content grown through `attr()` or `counters()` cut back to exactly its old pieces (the same print and
+     rules, the later element keeping content a build cuts); an inserted element's `::before` refused at the
+     pseudo-element cap in the commit's styling, which no match finishes. Step 3m's review found the first, this step's
+     the others, all older than edit 114. The caps now count what they refuse (`m_text_refusals`, `m_pseudo_refusals`);
+     each `::before` and `::after` records what its last content declaration asked for before a cap cut it
+     (`requested_content`: each text `add_text` was handed, `attr()`, `counter()` and `counters()` resolved, and each
+     function, a keyword its own); and `rematch_finish` marks the generated content changed (`m_generated_changed`)
+     when, during the match, the text-piece cap refused something and a new `::before` or `::after` asked for other
+     content than its old one (or one came or went), or the pseudo-element cap refused one and, besides, the element's
+     rules changed (`used_rules` against `rules_before`) or its match is unchecked (a refused pseudo-element leaves
+     nothing to compare). A refusal while the session watches outside every match (`m_rematching` zero) marks it too.
+     Near the cap the commit then replays the style pass in a build's order (edit 84). Content asked for as before under
+     the same rules is cut the same and replays nothing (a paint-only re-match, a rule change beside content already
+     cut). Pinned by `external_test.cpp`'s `testAContentRuleCutInAMatchReplays` (a class adding a shorter content rule
+     at 4,990 and 4,992 filler words, a longer one at 4,994 and 4,995), `testGrownContentCutAtACapReplays` (`attr()`
+     grown at 4,993 to 4,996 and from one word at 4,995 and 4,996, `counters()` nesting through an ancestor's class at
+     4,995 and 4,996, an inserted element's `::before` at the pseudo-element cap, a class adding an `::after` there, a
+     content rule cut on an `<a>`), each equal to a build in pieces, caps and dumps, and edit 84's
+     `testPaintOnlyChangeDoesNotReplay` (no replay); WidgetRuntime's `testContentGrownAtTheTextCapIsARebuilds` (the
+     `attr()` case as a widget: a rebuild's dumps, counts and limits).
+116. **A relinked inline child links alone** (`document.h` `m_block_box_memo`, `splits_an_inline`, `split_reaches`;
+     `document.cpp` `plan_inline_link`, `plan_flip`, `holds_block_box`, `under_inline_split`, `replacement_boundaries`,
+     `plan_flex_link`, `plan_table_link`; `telegram_external.cpp` `commit_patch`). Edit 92 offers a child whose outer
+     box the session changed to its parent's plan as relinked, and `plan_inline_link` refused any (`a restyled inline`),
+     so a `<span>` shown or hidden, or an inline made an inline-block, in a paragraph or a `<span>` replaced the whole
+     inline context: 07-weekly's verse lines (each line's English and CSS spans swapped by a class on the poem),
+     11-nora's pair of spans swapped inside a `<span>`, 02-guide's close chip shown and hidden among inline-block chips.
+     `plan_flip` refused a relinked inline child too (the last block child made inline). Now `plan_inline_link` makes a
+     relinked child where it goes, as a fresh one, and unlinks its render child as a removed child's: with no anonymous
+     block among an inline context's or an inline's render children, every live item of a child is one of them (a split
+     makes the parent a block formatting context, or gives an inline parent several items, refused before the plan), so
+     a relinked child with none among them rendered nothing, and no walk is needed. A made child holding what
+     `split_inlines` splits around where an inline's split reaches it still refuses (`an inline holding blocks`, edit
+     95's rule for a fresh one), as does a block-level child of an inline. `plan_flip` makes a relinked inline child as
+     it makes a relinked block: its old item, a render child or a piece of a block context's anonymous block, goes; one
+     split around a block has several items, which the plan refuses. In a block formatting context a relinked inline
+     split around a block, or rendered elsewhere than a render child or one of the parent's anonymous blocks, still
+     refuses (`a restyled inline`, edit 92: the inline split again is not followed). The link is edit 95's, and so is
+     the mirror's re-placement of the context's runs (a line holding a positioned inline placed again whole). Pinned by
+     `external_test.cpp`'s `testARelinkedInlineLinksAlone` (through `runsRemadeAlone`, the linked and unlinked subtrees
+     counted: 07-weekly's, 11-nora's and 02-guide's shapes, a `<b>` made an inline-block and back, a span hidden and
+     shown between two spaces, first on a line and at a wrap, an inline-table and an inline-flex shown, a float, a
+     relatively positioned, a z-indexed and an opacity span shown and hidden, a span with a `::before` shown and one
+     shown as its `::before` changes, two contexts' spans hidden in one session, a span shown inside a span shown, a
+     span shown in a table cell, a `<button>`, a list item and an inline-block in a `<p>`, and a span shown beside an
+     insertion, a removal and a reorder), `testARelinkedInlineFlipsItsParent` (through `flipsAlone`, which now leaves
+     the relinked elements out of its kept check: the last block made inline, an inline shown with a block, a block made
+     inline as the other is hidden, a run's piece made an inline-block as the last block is hidden),
+     `testRelinkedInlineStepsAreLinear` (1,000 and 2,000 spans made inline-blocks in one commit: 20,014 and 40,014
+     steps) and `testBoxChangingRestyleRefusals`' split cases (a span holding a `<div>` shown in a `<p>`, an
+     inline-block holding one shown inside a `<span>`, a span in a `<span>` made a block: the `<p>` made again), and
+     WidgetRuntime's `testARelinkedInlineKeepsItsSiblingsLayers` (07-weekly's lines, 11-nora's pair and 02-guide's chips
+     toggled six times: no churn, 18 layers before) and `testInlineRelinksMatchTheOracles` (positioned, z-indexed and
+     opacity spans, an inline-block made inline and back, a float, a span between two spaces, a `<div>`'s last block
+     made inline and back, a span shown in a cell: every mirror oracle). Against Step 4a's run: corpus 607 → 555
+     (02-guide 36, 07-weekly 12 and 11-nora-bare 4 → 0; 02-guide's other seed, under a parent that renders nothing in a
+     page without an `<svg>`, is dropped by the walk), random edits 36,320 → 36,053, ops oracle 19,782 → 19,616, no
+     flush churning more. Its review found nested relinked spans planned in steps of their depth times their subtree:
+     `commit_patch` plans every link parent before it drops those inside a relinked child, and each nested span's plan
+     asked `holds_block_box` about its made child's subtree (2,495,268 steps for 250 levels, where 22,028 were taken
+     before this edit). `holds_block_box` now keeps each element's answer while `commit_patch` plans and links
+     (`m_block_box_memo`, from edit 108's box checks to `report_replacements`, the styles and the tree settled), and
+     `under_inline_split` counts its steps. It found two older gaps too, which a relinked sibling's link reaches where
+     its seed used to replace the paragraph: the boundary walk took a float an inline's split reaches as a boundary,
+     though `split_inlines` steps into a float as into an inline-block (a span made a block in a float inside a
+     `<span>`: the float made again, where a build splits the `<span>`), and now passes it as edit 95's rule passes an
+     inline-level box; and `plan_flex_link` and `plan_table_link` linked a made flex item (which flex blockifies) or a
+     row, row group or caption holding a block box into a container an inline's split reaches (an inline-flex inside a
+     `<b>`), which a build splits that inline around: they refuse it now (`an inline holding blocks`; `split_reaches`:
+     `under_inline_split`, unless the container is itself the non-float block box a split is made around;
+     `splits_an_inline`). Pinned by `testNestedRelinkedInlinesAreLinear` (nested spans each positioned, and with the
+     innermost made a block, 64 and 256 deep with as many elements: 114,405 and 118,635 steps, and 95,422 and 99,235;
+     1,326,083 and 5,047,529 for the first before), `testStructureRefusalsNameTheirCase`'s split cases (a block and an
+     absolute box made in a float inside a `<span>`, one with an image beside made relative; a flex item shown in an
+     inline-flex inside a `<b>`, a span inserted there and into an empty floated flex container inside a `<span>`; a row
+     holding a block inserted into an inline-table inside a `<b>`: the paragraph made again, equal to a build) and
+     WidgetRuntime's `testSplitReachingChangesMatchTheOracles` (every oracle and a rebuild's dumps, which
+     `testInlineRelinksMatchTheOracles` checks now too).
+
+117. **A change under a hidden ancestor reaches a painter only through an id** (`document.h` `m_patch_ids_changed`,
+     `drawn_by_id` (public: WidgetRuntime's layer mirror asks it too), `drawn_by_id_in_chain`, `holds_drawn_id`,
+     `hidden_above`; `document.cpp` those, edit 97's `holds_id_bearer`, `replacement_boundaries`' comment;
+     `telegram_external.cpp` `set_element_attributes`, `commit_patch`, `replace_text`). In a document that has had an
+     `<svg>`, a restyle's seed under a `display: none` ancestor walked past it to a visible boundary and replaced that
+     (edit 74: a `<use>` or a `url(#…)` paint draws by id from anywhere), and edit 97 kept seeding a text or structure
+     change there whenever SVG-named content was its parent, an ancestor or in the change: 02-ana-bare's gate badge
+     shown in its hidden details view, 01-bot-bare's live marker in its hidden log, 04-shop-bare's checkout button,
+     06-music-player's playlist rows restyled by a theme (`rule: color-scheme`), 01-order-status's five rating stars put
+     into its hidden rate panel, 05-recipe's step cards, 16-fuzz's and 01-guide-bare's icons. But the svg painter draws
+     an element by reference only through an id: a `<use>`'s target (`svg_element_by_id`) and a gradient paint's
+     (`select_one`), each the first element in tree order bearing the id, drawn with its subtree when SVG-named (CSS
+     `clip-path` takes basic shapes only; no other `url(#…)` is honoured). So under a `display: none` ancestor, in a
+     document that has had an `<svg>`, a change reaches a painter only through an id: an SVG-named element bearing one
+     at or above it (`drawn_by_id_in_chain`; an `<a>` among them, which the painter draws as a group) or, for a restyle,
+     below it (`holds_drawn_id`: what a `<use>` draws of it inherits the restyle's computed `visibility` and a
+     `<text>`'s font; inside the instance `currentColor` and the SVG properties inherit along the instance's chain, edit
+     58), an element bearing an id inserted, removed or moved (`holds_id_bearer`: which element the id resolves to; one
+     whose id the session changed counts), or an id the session set, changed or removed on it (`m_patch_ids_changed`,
+     recorded at `set_element_attributes`, the single attribute entry; the seed's reason, `attribute: <name>`, names one
+     changed attribute only). `commit_patch` drops every other seed with a `display: none` ancestor as the commit styled
+     it (`hidden_above`, not the element itself: one its own display hides now may have changed its box, which its
+     parent's relink or the walk covers, and one its own display hid before and after walks on; an ancestor the session
+     hid is a seed of its own, which holds it), after edit 84's replay and edit 108's box checks and before edit 92's
+     relink offer, and takes the commit's reason from the first seed left; the element is still told restyled (the
+     runtime's mirror captures every `<svg>` again when the told element is one, is in one or holds one, or when it, an
+     ancestor or an element below it is drawn by id: `drawn_by_id`), and in a document that never had an `<svg>` the
+     walk drops such seeds as before. Edit 97's exceptions are the same rule (`drawn_by_id_in_chain` for text and
+     structure, `holds_id_bearer` for structure). The answers are kept for the commit, the ancestors' as `inside_any`
+     keeps them and the subtrees' as edit 116's `holds_block_box` memo, and every step is counted. Pinned by
+     `external_test.cpp`'s `testHiddenRestylesReplaceNothing` (through `hiddenCasesHold`: nothing replaced, linked or
+     unlinked, every item kept, the restyle told, equal to a fresh build: 02-ana-bare's, 01-bot-bare's,
+     06-music-player's and 04-shop-bare's shapes, an id-less `<svg>` icon shown and hidden in the panel, a box changed
+     two levels down, ten siblings shown in one session), `testHiddenRestylesReachedByAnIdAreSeeded` (seeded as before
+     and equal to a build, painted output included: a `<span>` in the panel given, losing and renamed `id=dot` before
+     the visible `<circle id=dot>` a `<use>` draws, the same id in two panels, a hidden holder of a `<linearGradient
+     id=g>` a visible rect fills with made a block, a circle under an `<a id=x>` a visible `<use>` draws shown and the
+     `<a>` hidden (`element: a`), an `<svg id=s>` shown there, a seed dropped beside one kept by its id; the panel
+     shown, hidden, or hidden by a wrapper's class in the session that shows a badge in it, and a `visibility: hidden`
+     panel: relinked), `testHiddenRestyleChecksAreLinear` (1,000 and 2,000 sibling seeds: 10,010 and 20,010 steps; a
+     chain of nested seeds 64 and 256 deep, each element a seed: 151,715 and 155,051, and 1,344,431 and 5,064,566 with a
+     subtree scan per seed), `testChangesInWhatRendersNothing`'s id-less cases (an `<svg>` of stars inserted into the
+     hidden panel, one removed, one moved, one inserted under an id-less `<g>`, a `<text>`'s text replaced in the panel
+     and with the `<text>` itself hidden: nothing replaced; an id-less `<path>` inserted under an HTML-parsed `<symbol
+     id=s>`, an id-less `<circle>` under an `<a id=x>`, an id taken off a hidden `<span id=dot>` the session then
+     removes: seeded), `testReplacementBoundaries`' and `testStructureRefusalsNameTheirCase`'s id-less `<svg>` under
+     `display: none` beside an svg (nothing replaced; one holding a `<circle id=c>`: the visible boundary), and
+     WidgetRuntime's `testARestyleInAHiddenPanelKeepsEveryLayer` (02-ana-bare's badge and 01-bot-bare's marker toggled
+     six times: no churn, 4 layers a flush before), `testStarsInAHiddenPanelKeepEveryLayer` (01-order-status's stars,
+     four frames: nothing removed, 4 layers a frame before) and `testHiddenRestylesMatchTheOracles` (an id given,
+     renamed, given again and taken under a visible `<use>`, the holder of a gradient and of a `<symbol>` a visible
+     `<use>` draws made a block and hidden by `visibility`, a fill changed in its `<svg>`, an id-less `<svg>` shown,
+     three restyles and then the panel shown: every mirror oracle and a rebuild's dumps; the told recapture disabled,
+     the holder's `visibility` and the fill fail them) and `testAnAnchorAUseDrawsMatchesTheOracles` (a circle put into a
+     hidden `<a id=x>` a visible `<use>` draws, hidden and shown, the `<a>` hidden and shown: every oracle and a
+     rebuild's dumps). Against Step 3n's run: corpus 555 → 344 (02-ana-bare 61, 01-bot-bare 38, 05-recipe 22, 16-fuzz
+     14, 04-shop-bare 8 and 01-guide-bare 3 → 0; 01-order-status 56 → 4, 06-music-player 15 → 3, its theme's visible
+     rows; bot-demos/01-order 3 → 2, its flush's other seed; 09-mo-bare's 7 stay, its digit roll coming into the hidden
+     panel with a `<span id="ampm">`), random edits 36,053 → 28,403, ops oracle 19,616 → 18,370, no flush churning more.
+     Its review found an `<a>` bearing an id left out: the painter draws an `<a>` as a group, so a `<use>` aimed at a
+     hidden `<a id=x>` draws what is put into it, which this edit had dropped and the mirror never captured again
+     (`svg_named` now names `<a>`); and an id taken off an element the session then removes: its seed is out of the
+     document and the removal held no id (`holds_id_bearer` counts an element whose id the session changed). The churn
+     is unchanged by both. Left as they were: a seed its own display hid before and after still walks on; and under the
+     table-cell cap a commit whose every seed was dropped still replaces the root, with an empty reason.
+118. **A counted element's print waits for the counter run** (`document.h` `m_patch_print_deferred`,
+     `m_counters_running`, `take_back_each_generated`'s `print_waits`; `document.cpp` `rematch_settle`;
+     `telegram_external.cpp` `print_generated`, `take_back_each_generated`, `rerun_counters`, `begin_patch_session`,
+     `commit_patch`). litehtml adds to a counter's holder in place (`element::increment_counter` through
+     `find_counter`), so after a build the holder holds the last count, and a counted element matched again in a session
+     counts once more: a story built printing `02` printed `04` after its match, so edit 114 made its `::before` again,
+     and the commit's counter run (edit 78), printing `02`, compared its print with that one's and made a third; the
+     original, whose items the render tree holds, never went back (02-weekly-bare's stories, 2 layers a hover). Now, in
+     a match before the run (`m_counters_running` false) of an element counted before or after it, in a document with
+     counters (where `rematch_settle` sets `m_patch_counters`), a `::before` or `::after` matched as its old one (not
+     forced, each pair's rules equal) and of the same shape (`print_generated` with each text's characters left out)
+     goes back whatever it prints, adopting the new styles as edit 98's put-back does, and the element is noted in
+     `m_patch_print_deferred` when the print differed; it is no structure parent, and nothing joins `m_patch_generated`.
+     `rerun_counters` matches every such element with the counted ones, counted or not (the put-back can change what
+     `counted()` reads), and its settle compares the print: equal, the old one stays with its items; otherwise it is
+     made again once, linked alone (edit 114). What comes, goes or is forced, and a shape that changes, is decided in
+     the session as before: edit 90's sibling reach reads the session's structure notes before the run. A rule that
+     starts matching a counted element counts it again in a build too (`handle_counter_properties` after every
+     `add_style`), so the later counted elements renumber and are made again at the run: hovering the first of six
+     stories still makes the other five again, as a build prints them. Pinned by `external_test.cpp`'s
+     `testACountedPrintWaitsForTheRun` (through `printWaitsB`, the old generated elements and items held weakly: the
+     last story hovered and classed, a middle one hovered and classed, its later stories made again, a counted item's
+     `::before` coloured: kept, the same element with the same item; the guards: a `::before` made a block on a counted
+     owner, made again once; one coming beside `:first-child` and a sibling combinator; an owner that stops counting
+     while its `attr()` changes, replaced under `rule: counter-increment`; a classed story removed, the stories
+     reordered after a class, and a class on the last story at ten fills around the text-piece cap: each equal to a
+     build, counts and caps included), and WidgetRuntime's `testACountedStoryKeepsItsMarkersLayers` (02-weekly-bare's
+     shape: a class set and taken off, and a tap's down on the last story, keep every layer; 2 layers a flush before)
+     and `testCountedPrintsMatchTheOracles` (a class on the last story and on a middle one, a story prepended beside a
+     class, the first removed: every oracle, a rebuild's dumps). Against Step 3o's run: corpus 344 → 332 (02-weekly-bare
+     12 → 0), random edits 28,403 → 28,394 (`rule: counter-reset` 735 → 728, `pseudo-element children` 422 → 420), ops
+     oracle 18,370 unchanged, no flush churning more.
+119. **A box shadow says whether a `::before` or an `::after` drew it** (`css_effects.h` `shadow_paint::generated`;
+     `html_tag.cpp` `draw_background`, `shadow_paint_for`). Each of `draw_background`'s `draw_box_shadow` calls (outset
+     and inset, a block's box and an inline's boxes) passes `generated`, true when the drawing element is a `::before`
+     or an `::after` (`__tag_before_`, `__tag_after_`); every other shadow, a form control's knob (`el_form.cpp`)
+     included, keeps false. WidgetRuntime's painter reads it from the recorded paint: a widget stopped at widget-sandbox
+     v0.6.0's paint limit is drawn without any pseudo-element's box shadow, as upstream's `::before, ::after {
+     box-shadow: none }` (an element keeps its layers without blur). `LHContainer` ignores it. Pinned by
+     `external_test.cpp` (`testAPseudoElementsShadowSaysSo`) and WidgetRuntime's
+     `testAShadowSaysWhetherAPseudoElementDrewIt` (the published tree and the recorder's, before and after a patch).
+120. **A `::before` or `::after` that comes or goes matches its owner's children again** (`document.cpp`
+     `rematch_settle`; `telegram_external.cpp` `match_position_children`, its two calls in `commit_patch`,
+     `note_position_parent`; `document.h` both; `el_before_after.h` `made_in_sheet`; `html_tag.cpp` `counts_in_pass`,
+     `get_element_before`, `get_element_after`, `is_nth_child`, `is_nth_last_child`, `is_only_child`). litehtml counts a
+     `::before` and an `::after` among their owner's children (`is_nth_child` and `is_nth_last_child` skip only
+     `display_inline_text`), so one that a patch made come or go (edit 114) moved the other children's places, and under
+     rules positional in their subject alone (edit 42) nothing matched them again: they kept their old styles (a class
+     bringing a `::before` beside `p:first-child`: painted output, and style bytes 264 against a build's 176).
+     `rematch_settle` notes the owner as a position parent when the generated tags among its children (a `::before`
+     first, an `::after` last) differ from those it set aside. `commit_patch`'s re-match of position parents is
+     `match_position_children`, which takes the noted parents round by round until none is pending, since a match there
+     that makes a child's `::before` or `::after` come or go notes that child (a removal making a `<p>` first gives it
+     its `:first-child` `::before`, which shifts its spans), and which runs again after edit 88's matches (an insertion
+     making a `:not(:empty)` `::before` come after the fresh child was styled) and after edit 90's reach (a sibling
+     combinator's match making it come or go on an element whose children the drains had matched). A parent noted in the
+     session leaves its fresh children to their own styling, which followed the session's changes; one noted in the
+     commit matches them too, unchecked, since they were styled before its generated content changed: never
+     box-recorded, seeds or restyled ones, and one whose own `::before` or `::after` came or went is noted in turn. Each
+     child visited counts a step. A build passes over the tree sheet by sheet (master, author, user), so a `::before` an
+     author rule makes did not exist when the master pass matched its owner's children (an author
+     `body::before{display:block}` beside the UA layer's `body>:first-child{margin-top:0}`), while a match in place runs
+     every sheet with it present. So a generated element keeps the sheet whose pass made it (`made_in_sheet`, set where
+     `get_element_before` and `get_element_after` make it), and those pseudo-classes count it only from that sheet's
+     pass on (`counts_in_pass`). The pass under way is `g_sheet_pass`, which a live `style_charge_scope` sets (a build's
+     pass over a sheet, a match in place, a match memo's replay, a media refresh's per rule) and restores; it is -1
+     outside one (`differing_matches`' candidate tests, a query), where every child counts and what is made counts as
+     the master's. Builds are unchanged, since what a later pass makes does not exist in an earlier one; matches in
+     place, edit 42's structural ones included, see what each pass saw. Sibling combinators (`find_adjacent_sibling`)
+     still count every generated child. Against the merged tree's run (corpus 338, random edits 28,394, ops oracle
+     18,370): unchanged, no flush churning more. Pinned by `external_test.cpp` `testPositionsFollowGeneratedContent` (a
+     class bringing and taking a `::before` beside `p:first-child`, an `::after` coming beside `p:last-child` and one
+     going beside `p:nth-last-child(2)`, `p:nth-child(2)`, a descendant `p:first-child`, `p:only-child`, a hover; in the
+     commit, a removal making a `<p>` first, the same with a span inserted under it, and an insertion bringing a
+     `:not(:empty)` `::before`; guards: a sibling combinator beside them, an `:empty` `::before` coming and going, a
+     `var()` read making a `::before` come and go; a `::before` or `::after` there all along beside a rule a class or a
+     hover starts matching: `p:nth-child(2)`, `p:nth-last-child(2)`, a clearfix `::after` beside `:not(:last-child)`, an
+     overlay `::before` beside `:not(:first-child)` and beside a hover's `p:nth-child(2)`; edit 90's reach taking and
+     bringing a `::before` after the drains) and WidgetRuntime's `testGeneratedContentMovingPositionsMatchesTheOracles`
+     (the same through classes, a block `::before` on `<body>` beside the UA layer's rule, a paragraph prepended beside
+     it, and in one flush the `::before` coming and the first paragraph's class (a memo replay): every oracle, a
+     rebuild's dumps) and `testGeneratedContentMovingPositionsKeepsLayers` (churn 0).
+121. **What the session removed is neither matched again, restyled nor a seed at the commit**
+     (`document.h`/`document.cpp` `in_document`; `telegram_external.cpp` `commit_patch`, `match_attribute_reach`). An
+     element the session removed, itself or with an ancestor, gives its style charges back as it leaves
+     (`remove_child`'s `release_style_charges`), but two commit paths took it after that and charged it again for good.
+     The restyle list (`m_patch_restyle`) held what the session had matched and then removed (a `style` set, a hover),
+     so `restyle_after_patch` computed it again and `subst_vars` charged its `var()` splice
+     (`.i::before{content:'a';color:var(--c,#000)}`: 1,232 bytes against a build's 968). And `match_attribute_reach`
+     matched the reach of an attribute change on an element whose parent the session then removed: under `.i + .i`,
+     `.i:first-child` and `.i:nth-child(2n)` together, the class taken off a child reached it and its later sibling,
+     whose match charged 88 bytes (352 against 264). `in_document` says whether an element's ancestors reach the root,
+     each answer kept for the commit (`any_in_chain`), each step counted; `commit_patch` drops what is out of the
+     document from the restyle list (and the replay's, edit 84) before `m_last_restyled` and `restyle_after_patch` see
+     it, and the commit's `match_attribute_reach` drops the changes on elements out of the document, whose reach (their
+     later siblings and their descendants) was removed with them. A pseudo-class flip's call before it
+     (`set_pseudo_classes`, `at_commit` false) leaves such a change to the commit's, with its attributes before the
+     session, since the session can put the element back: dropped there, a subtree put back kept its children's old
+     positional matches (the class taken off, its parent taken out, a hover elsewhere, the parent put back: 352 bytes
+     against 440, the dump and paint a build's no longer). And a seed out of the document seeds nothing (`commit_patch`,
+     before `replacement_boundaries`): the replay's owners at a cap (edit 84) and a match that keeps no tree (a
+     `white-space` change) make an element a seed at once, before its removal, and it keeps its old render item under
+     its old ancestors' until the commit, so its boundary was that item, made again under a parent another boundary's
+     replacement released; the new item's layout marks walked the released items back into `m_layout_marked`, and
+     `forget_positions` into `m_observed`, which `render` read after freeing them (a heap use-after-free in
+     `render_item::observed_change`). The commit's restyle of the removed element had marked the chain dirty first, so
+     the later marks stopped short until the restyle list was filtered. An element removed and inserted again in the
+     session is in the document at the commit and is restyled. WidgetRuntime's flush removes first and plans attributes
+     only for the nodes it keeps, so it never produced any of these. Its `totalsMismatch` compares the style bytes with
+     a fresh build's now, in every oracle that checks totals. Left as they were: an element removed and inserted again
+     in one session is charged less than a build charges it (removal gives its charges back but keeps its declarations,
+     so styling it again charges no growth: 88 against 176 under `.i{color:#000}`), and it keeps a positional `::before`
+     or `::after` it held (a `:first-child` one when it is inserted again last); the runtime never does either (it
+     builds an element again for a node moved to another parent, and moves one within its parent with `move_children`).
+     Against Step 3q's run: corpus 338, random edits 28,394, ops oracle 18,370, unchanged. Pinned by `external_test.cpp`
+     `testARemovedElementChargesNoStyleBytes` (a `var()` reader's `::before` and a reader styled then removed, one
+     hovered then removed, one whose grandparent is removed, the class under positional and sibling rules; guards: no
+     `var()`, no positional rules, no removal, a removal alone, removed and inserted again (restyled, style bytes
+     aside), the class case with the parent put back, and with a hover between; 20 readers styled and removed near the
+     style budget; 1,000 elements under a 100-deep chain, each chain walked once), `testWhatTheSessionRemovedIsNoSeed`
+     (an owner remade and taken out with its parent at the text-piece cap, and under a match that keeps no tree: nothing
+     out of the document replaced, equal to a build) and `testRelinkWalksAreLinear` (24,000 steps), and WidgetRuntime's
+     `testARemovedElementsStyleChargesGoWithIt` (the same shapes as widget scripts, and a toast styled, removed and
+     replaced ten times, equal to a build's style bytes).
+
+122. **A `::before` or `::after` matched in place counts its owner's children** (`html_tag.h`
+     `visit_children_for_matching`; `html_tag.cpp` `is_nth_child`, `is_nth_last_child`, `is_only_child`,
+     `find_adjacent_sibling`, `find_sibling`). A match in place sets the element's children aside (`document::rematch`:
+     `apply_matching` would recurse into them; edit 31.5), and the `::before` and `::after` it makes are matched while
+     they are its only children. litehtml counts generated elements among an element's children, so positional and
+     sibling rules answered for them as no build does. With `div.e > p` and a class no rule reads set on `div.e`:
+     `.e::after` matched `div > *:first-child` (176 style bytes against a build's 88), `.e::before` `div > *:last-child`
+     (176/88) and `.e::after` `div > :only-child` (88/0); `.e::after` missed `div > :nth-child(2)`, `div > p + *` and
+     `div > p ~ *`, `.e::before` `div > :nth-last-child(2)` (each 0/88); a hover did the same (264/176). The five
+     predicates read the children through `visit_children_for_matching`: `m_children`, or while the element is matched
+     in place (`m_children_for_matching` set), the order `rematch` puts them back in: the `::before` at the front of
+     `m_children`, the children set aside, then the rest of `m_children`. `find_adjacent_sibling`'s sibling index lists
+     `m_children` alone and is not entered while the pointer is set (an in-place match holds at most its generated
+     elements there, under the index's 16 anyway); `counts_in_pass` (edit 120) applies as in a build. A build never sets
+     the pointer. WidgetRuntime reached it from a class change on the owner (the flush differed from a rebuild). Pinned
+     by `external_test.cpp` `testAMatchInPlaceCountsTheChildrenSetAside` (the eight shapes, `:nth-child(2 of *)`, 20
+     `<p>`, a hover; guards: no positional rule, no generated content, a `::before` that is first in a build too) and
+     WidgetRuntime's `testGeneratedContentMatchedInPlaceMatchesARebuild` (four shapes as widget scripts; a guard: a body
+     class beside the body's `::before`, which never meets the UA layer's `body>:first-child`).
+
+123. **A fresh subtree its parent's generated content moves in the commit is matched again** (`document.h`
+     `m_patch_moved_owners`, `m_moved_watch`; `document.cpp` `rematch_settle`; `telegram_external.cpp` `commit_patch`,
+     `match_moved_fresh`). `commit_patch` styles the subtrees the session inserted before its own matches (edit 18). A
+     `::before` or `::after` that one of those makes come or go (edit 88's, for a parent no longer `:empty`; edit 90's
+     reach, for a sibling rule; the drains') moves its owner's children, and a rule positional outside its subject reads
+     their places from anywhere below them: a fresh subtree under such an owner, a direct child or below a kept one, was
+     matched with the old places. Edit 90's reach skips fresh subtrees, and the drain matches a fresh child again at its
+     root only (edit 120). With `.o:not(:empty)::before{content:'-'}` and a `<p><span>` inserted into an empty `.o`, `.o
+     > p:first-child > span` stayed red (88 bytes against 0); so did `p:first-child span`, the span under an `.a +
+     .o::before` an inserted `.a` brings, a nested move (the fresh `div` losing its own `::before`, which makes its `p`
+     first again), and a `<p><span>` inserted into a kept `.k` under `.o > .k:first-child > p > span` (88/0 under an `.a
+     + .o::before`, 0/88 when the drain takes `.w > .o:first-child::before` away). `rematch_settle` records an owner
+     whose generated presence changes while `m_moved_watch` is set (from the end of the fresh styling to the walk).
+     After the `var()` readers and before the counter run (which counts final styles in a build's order),
+     `match_moved_fresh` walks each fresh subtree (one not inside another) in tree order and matches again every element
+     in it below a recorded owner still in the document that a positional or sibling rule reaches
+     (`structure_reaches_siblings`), at any depth: unchecked, as the drain matches a fresh child (its pieces released
+     first, edit 91; no box record, seed or restyle push, since a fresh subtree is linked whole), a step per element
+     visited. Kept elements stay edit 90's reach's and the drain's. The `var()` readers move nothing: `content:var()`
+     makes its element in the build whatever the property holds. WidgetRuntime reached it from an append (the flush
+     differed from a rebuild). Against Step 3r's run, with edit 122: corpus 338, random edits 28,394, ops oracle 18,370,
+     unchanged, no flush churning more. Pinned by `external_test.cpp` `testAFreshSubtreeMovedInTheCommitIsMatchedAgain`
+     (the four shapes; three below a kept `.k`; a `<div>` of 1,000 `<p>` under a moved owner, under 4,000 steps; guards:
+     a class bringing the `::before` in the session, a rule positional in its subject alone, two `var()` readers) and
+     WidgetRuntime's `testAFreshSubtreeMovedInTheCommitMatchesARebuild` (an append, the nested move, the sibling rule's
+     reach, and two below a kept `.k`, as widget scripts).
+
+124. **An element whose children change is matched again when a rule reads its generated content's place** (`document.h`
+     `m_generated_siblings`, `generated_places_reach`; `document.cpp` `scan_positions`, `selector_scope`;
+     `telegram_external.cpp` `has_generated_ends`, `commit_patch`). A `::before`'s or an `::after`'s own match (a rule
+     matching it as an element: `div > :first-child`, `p + *`) is made only by its owner's match, which remakes it
+     (`document::rematch`; edits 91, 98 put back what prints and matches as it did, edit 114 links the rest). Edit 90's
+     reach matches a changed parent's children and their subtrees, never the parent; the drains (edits 42, 120) match
+     real children only; and edit 88's walk of a flipped element's later siblings skipped generated content. So a child
+     inserted, removed or moved under an owner kept its generated content's old match where a build makes a new one.
+     With `.w > .o` and `.o::after{content:'a'}`: a `<p>` into an empty `.o` under `div > :first-child` (264 style bytes
+     against a build's 176); `.o`'s only `<p>` removed under `.o::before` and `div > :last-child` (88/176) or
+     `:only-child` (88/176); a `<p>` appended after a `<span>` under `div > p + *` (0/88) or after a `<p>` under `div >
+     :nth-child(2)` (176/88); `[p, span]` reordered by `move_children` (0/88); `.w::after` under `.o:not(:empty) + *`, a
+     `<p>` into `.o` (0/88), and `.o:empty ~ *`, its `<p>` removed (0/88). `generated_places_reach(owner)` holds when
+     the owner's first child is a `::before` or its last an `::after`, and a rule with a type-less subject reads that
+     place: a sibling combinator just left of a subject with no type and no pseudo-element, at the top or in a selector
+     list inside the subject (`div > :is(span + *)`, `.o > :not(p ~ *)`; `m_generated_siblings`, set by
+     `scan_positions`), or a positional pseudo-class in the subject under a parent the owner can be (an
+     `m_subject_positions` entry with tag `star_id` and parent `star_id` or the owner's tag; one position scan each).
+     The gate is per owner because the UA layer's `body>:first-child` and `body>:last-child` (`ProfileTables.inc`) are
+     in every runtime document: a sheet-wide gate would always be on. After edit 90's reach and before the last drain,
+     each structure parent still in the document, outside the fresh subtrees, not matched in the commit yet and passing
+     the gate is matched again, checked, as edit 90's reach matches (every box recorded first, a seed where more than
+     paint changed, quiet when neutral), a replacement step per structure entry; one the commit's attribute reach
+     matched (`rematch_reach`, which notes no `matchedHere`) can be matched again there. An owner matched there whose
+     generated content comes or goes is noted by `rematch_settle` (edit 120), so the last drain and `match_moved_fresh`
+     (edit 123) take its children. Edit 88's walk takes the walk's parent into its reach, on the same gate, when a later
+     sibling is a `::before` or `::after`, without marking its subtree walked: edit 90's reach still walks it when the
+     parent's own parent's children changed. A rule with a type-less subject and a pseudo-element
+     (`:first-child::before`) also lands in `m_subject_positions`: it costs an owner match and changes nothing.
+     **Cost:** a common star-subject sibling rule (`* + *`) opens the gate for every owner with generated content, so
+     each structure change under one matches it once. A `<p>` appended to 1,000 under `.o::after` and `div >
+     :nth-child(1001)` costs 12,048 replacement steps (12,032 before). Re-inserting one removed element into another
+     parent records its rules twice (style bytes 176 against 264), a fork-API-only shape: WidgetRuntime builds a moved
+     node again (`RenderTree.cpp`). WidgetRuntime reached it from an append, a removal and a reorder (each flush
+     differed from a rebuild). Pinned by `external_test.cpp` `testAnOwnerWhoseChildrenChangeMatchesItsGeneratedContent`
+     (the shapes above, a block `::after`'s margin, the 1,000 `<p>` under 16,000 steps; sibling combinators inside
+     `:is()`, `:where()` and `:not()`; guards: `:first-of-type`, an owner moved by an insertion before it, a real next
+     sibling, `section > :first-child` with a `<div>` owner; an `::after` edit 88 brings, an owner removed later in the
+     session, a fresh owner, a counted owner, a `var()` reader; an owner that walk takes whose parent's children changed
+     too, its `::after` unchanged) and WidgetRuntime's `testAnOwnersGeneratedContentFollowsItsChildren` (an append, a
+     removal, a move within the parent, a sibling no longer `:empty`, that walk's owner under a changed parent, `div >
+     :is(span + *)`, as widget scripts).
+
+125. **An attribute's or a pseudo-class's reach compares a `::before` and an `::after` with their owner**
+     (`telegram_external.cpp` `differing_matches`, `attribute_reach`, `pseudo_reach`, `take_reach`'s comment). A class,
+     an attribute or a pseudo-class matches again only the candidates of its reach whose match by a rule naming the
+     changed name differs (edits 75, 77). Generated content is never a candidate (`take_reach`), so an owner whose own
+     match is unchanged kept its `::after`'s old match where a rule matches the `::after` as an element. With `.w > .o >
+     p` and `.o::after{content:'a'}`: a class on `.w` under `.w.on > div > *:first-of-type` or `.w.on .o > *` (88 style
+     bytes against a build's 176), a hover on `.o` under `div:hover > *` or on `.w` under `.w:hover > div > *` (88/176),
+     a class on an outer ancestor or the body (`body.t > div > div > *`, 88/176), a class on `.o`'s sibling under `.a.on
+     + div > *` (88/176), `.w.on > div > :last-child{display:block}` (the layout); and through a sibling: a class on
+     `.o`'s `<p>` under `.a.on ~ *` or `.on + *`, a hover on it under `p:hover + *` (0/88 each). `differing_matches`
+     compares, after each candidate's own results, those of its first child if a `::before` and its last if an
+     `::after`, under the same rules and in its counted pass; the sibling branches of `attribute_reach` and
+     `pseudo_reach` take the changed element's parent, shallow, when it has a `::before` or `::after`. A class on `.w`
+     over 1,000 `.o > p` owners under `.w.on > div > *:last-child` costs 38,016 replacement steps (10 before, which left
+     all 1,000 `::after`s stale). WidgetRuntime reached it from a class on an ancestor, the body or a sibling, and from
+     a press (each differed from a rebuild). With edit 124, Step 3q's fuzz (3,000 documents) differs in 3 sessions (47
+     before): a class changed in the session that a later ancestor class's reach misses. Its rule pool has no type-less
+     subject after a sibling combinator; with them (`p + *`, `.k ~ *`, `* + *`, `:nth-child(n of S)`, `*:hover + *`),
+     and with them inside `:is()`, the same seeds differ in 127 and 139 sessions before these edits, in 1 and 2 after: a
+     `var()` reader's `::before` put back on a fresh root after the fresh styling, and a class set inside a subtree
+     inserted in the same session (fork-API only). Against Step 3s's run, with edit 124: corpus 338, random edits
+     28,394, ops oracle 18,370, unchanged, every flush's churn and reason as before. Pinned by `external_test.cpp`
+     `testAReachComparesGeneratedContent` (the shapes above; 1,000 owners under 64,000 steps; guards: an attribute or a
+     class on the owner itself, no generated content, a class that brings the owner's `::before`, `:nth-child(2 of
+     .on)`), WidgetRuntime's `testGeneratedContentFollowsAnAttributesReach` (an ancestor's class, the body's, a
+     sibling's, as widget scripts) and `testAHoverReachesGeneratedContent` (a press under `.o:hover > *` and `p:hover +
+     *`).
+
+126. **An element set in the session is matched again after a later reaching change** (`document.h`
+     `m_patch_set_matched`, `m_patch_reaching_changes`; `telegram_external.cpp` `set_element_attributes`,
+     `match_attribute_reach`, `begin_patch_session`, `rematch_reach`, `drop_input_parts`). `set_element_attributes`
+     matches the element at once (`apply_retag`), with the other elements' attributes of that moment, and the commit's
+     attribute reach (edit 77) compares each candidate under two states only: every recorded element's attributes before
+     the session and after it. An element matched between them kept a match no build makes when a later change netted to
+     nothing (a class toggled off and on, whose names before and after are equal, so it has no reach) or when a rule
+     reading two changed elements answered otherwise in between; its own change did not save it when its names reach no
+     other element, since such a change is not even recorded. With `.w > .o > p#x.e` and `.w.on .k::after{content:'o'}`:
+     `.w` on, `x` given `k`, `.w` off (the dump and paint); with `.a > .b > p#x` and `.a.on > .b:not(.on)
+     .k{color:#c00}`: `a` on, `x` `k`, `b` on, the order a script setting them so gives (88 style bytes against a
+     build's 0), and the same with `.k::after{content:'o'}`; `.e::after{content:'a'} .w.on > div >
+     p:first-of-type{padding-left:2px}`, `.w` off, `x` `k e`, `.w` on; `x` set before and after `a`'s change (88/0).
+     WidgetRuntime sets each element's final attributes once a flush, in the order the script first changed them
+     (`Journal`, `RenderTree`'s attribute plans), so a toggle never reaches the fork but `a`, `x`, `b` does. The session
+     counts its reaching changes (`m_patch_reaching_changes`, under the condition that records a change in
+     `m_patch_attribute_changes`, whether or not the element is recorded already) and stamps each element
+     `set_element_attributes` matches with the count after its own change (`m_patch_set_matched`). At the commit, when
+     any change reached, `match_attribute_reach(true)` takes every element whose last stamp is below the final count,
+     still in the document and outside a subtree the session inserted, into its reach once (alone when no change is
+     pending), a predicate step per record read; with no reaching change the records are dropped unread. Matched there
+     through `rematch_reach`, an `<input>` loses its `lh-*` parts first (`drop_input_parts`, which
+     `set_element_attributes` shares) and is matched unchecked, as `set_element_attributes` matches it: with its
+     children swapped out, `parse_attributes` did not see the old parts and appended a second set (the review; fork-API
+     only, since profile 1 drops `<input>`; a reach over an input had it already). A pseudo-class flip in between needs
+     no count: it compares and matches its reach at once and consumes the pending changes. **Cost:** 1,000 `<p>` set,
+     then an ancestor class no item rule reads: 14,014 replacement steps (7,010 before), each matched a second time; the
+     ancestor set first: 7,010. Pinned by `external_test.cpp` `testAMatchAtTheSetIsMadeAgainAfterALaterChange` (the
+     shapes above, the 1,000 `<p>` under 20,000 steps; guards: `x` set first or last, `x`'s own change reaching others,
+     `x` removed later, a sibling chain, a hover between, `x`'s `::before` going or coming under a positional rule on
+     its children, a sheet change in the session), `testARematchedInputMakesItsPartsOnce` (an input's value or class set
+     before `.w` on, a reach over it; a guard: the value alone) and WidgetRuntime's
+     `testAClassSetBeforeAnotherChangeMatchesARebuild` (`a`, `x`, `b` as a script, a colour and an `::after`).
+
+127. **A reach leaves a subtree inserted in the session to the commit's styling** (`telegram_external.cpp`
+     `rematch_reach`, `commit_patch`'s edit 18 comment). `commit_patch` styles the subtrees the session inserted after
+     its attribute reach (edit 18), and a pseudo-class flip matches its reach at once. A reach taking an inserted
+     subtree (a class or a hover on an ancestor in the flush that inserts it) matched it unstyled, before its root's
+     `::before` existed, so a rule positional in its subject answered for the wrong child, and the styling then recorded
+     its rules again. With `.w > .o` and a `div.v > [span, p]` inserted as `.w`'s first child under
+     `.v::before{content:'v'} .w.on > div > :first-child{color:#0c0}`: the insert and `.w` on in either order, or a
+     hover on `.w` under `.w:hover > div > :first-child`, or a hover elsewhere after them (each 176 style bytes against
+     a build's 88: the `span` green); with `.w{--c:none} .w.on{--c:'v'} .v::before{content:var(--c)}` (Step 3t's fuzz3t
+     902.0, 528/440), so it is not `var()`'s. `rematch_reach`, which every reach before the commit's styling goes
+     through (the attribute reach, a pseudo-class flip, a sheet change, the environment's), leaves out an element inside
+     an `m_patch_inserted` subtree that was never matched (no used rule), a predicate step each, none when the session
+     inserted nothing; after the styling `m_patch_inserted` is empty. A subtree removed and inserted again, which the
+     fork's API allows and WidgetRuntime never does (it builds a moved node again), keeps its old match, which the
+     styling does not redo, so the reach still matches it (edit 121's re-insertion case). An attribute set on a node
+     inserted in the same session (fork-API only: WidgetRuntime builds an inserted node with its final attributes) still
+     differs, as before; a hover on one alone no longer does. **Cost:** the `div.v` inserted beside 1,000 `div.o > p`
+     with `.w` on: 16,030 replacement and 4,010 predicate steps (16,040 and 3,007 before, which left the span stale,
+     88,176/88,088). Pinned by `external_test.cpp` `testAReachLeavesAFreshSubtreeToItsStyling` (the shapes above, the
+     1,000 owners under 30,000 and 8,000 steps; guards: no generated content, the subtree removed again, the reach
+     matching its parent whose `::before` comes) and WidgetRuntime's `testAFreshSubtreeUnderAReachMatchesARebuild`
+     (`w.prepend(d); w.className = 'w on'` with a plain and a `var()` `::before`, and a press whose listener inserts
+     under `.w:hover`). With both edits, Step 3q's fuzz differs in no session (3 before), the review's fuzz3t in none
+     and, with `:is` wraps, in 1 (2 before: a class set inside a subtree inserted in the same session, fork-API only).
+     Against Step 3t's run: corpus 319 (338: 03-kai-bare's 16 under `rule: align-items` and 06-music-player's 3 under
+     `rule: color-scheme` no longer churn), random edits 28,394, ops oracle 18,370; no flush churning more (one random
+     flush's 12 under another reason, its first seed another).
+128. **AddressSanitizer builds poison a destroyed render item** (`render_item.h` `destroyed_poison`, `render_item.cpp`).
+     `make_shared` keeps a render item's memory after its destructor while a `weak_ptr` to it lives (WidgetRuntime's
+     `LayerMirror` keeps one per mirrored item), so a read through a stale pointer read the old members quietly, and
+     ASan saw nothing. Under ASan only (`__has_feature(address_sanitizer)` or `__SANITIZE_ADDRESS__`), the item's first
+     data member, the last of its own to be destroyed, poisons itself and every member after it, so such a read is a
+     `use-after-poison` report. The vptr and the `enable_shared_from_this` base sit before it and stay readable for the
+     rest of the teardown. Other builds have no such member. Pinned by WidgetRuntime's
+     `testAnSvgRestyleBesideARemovalReadsNoRemovedItem` and `testAnSvgRestyleBesideAnAfterThatGoesReadsNoRemovedItem`
+     (issue #247), which fail under ASan when `LayerMirror::Update::svgsAgain` reads a re-placement's old items through
+     their keys; the runtime record's "Tests" has the command.
+129. **The declaration cache has a byte budget, and an animation's samples stay out of it** (`style.h` `style::add`'s
+     `cache`, `max_declaration_cache_key_bytes`, `declaration_cache_entries`, `declaration_cache_key_bytes`;
+     `style.cpp`; `html_tag.cpp` `add_animated_style`). `style::add`'s text overload caches each declaration's parsed
+     ops in a process-wide map keyed by its text (edit 11's key), which upstream clears only past 50,000 entries, a
+     count with no byte bound. Edit 27 hands it an element's animated style, a new text every frame, so a widget
+     animating a continuous value added an entry per sample: the corpus countdown's 40 twinkling stars added ~4,700
+     entries, 8.3 MB, in 6 s (~1.8 KB an entry, ~40 bytes per byte of key), counted against no widget's limit. Now an
+     animated style is parsed uncached (`add(…, cache = false)`), and the cache starts again when its keys would pass
+     64 KiB, as it does past 50,000 entries; a declaration longer than an eighth of that (8 KiB, the strict policy's
+     longest inline style) is parsed uncached, so no one text takes most of it. Every inline declaration of the 420 corpus documents together is 49.8 KB of keys in 1,821
+     entries. Pinned by `tests/fork_test.cpp` (the budget, the uncached path and `add_animated_style`) and
+     WidgetRuntime's `testAnAnimationsSamplesStayOutOfTheDeclarationCache`, both failing without it.
+
+Edits 200 to 205 answer widget-sandbox's `corpus/attacks/render-*` pages, markup alone that exhausted or crashed a
+renderer: v0.6.3's (200 to 203) and v0.6.4's (204, 205; numbered from 200, apart from the fine-grained patches' edits).
+
+200. **A repeating gradient that cannot be drawn is its average colour** (`background.cpp` `prepare_color_points`,
+     `average_color`, `kMaxRepeatedColorPoints`). A repeat whose period is zero or not finite, or whose repeats would make
+     more than 4,096 colour points (a period far below a pixel), is drawn as two points of one colour: css-images-3's
+     average of the same stops with the first moved to 0 and the last to 1 (spaced evenly when all sit at one offset),
+     integrated in premultiplied colour, hints not followed. Before, `repeat_color_points` added periods until the last
+     offset reached 1, so a zero period (`repeating-linear-gradient(red 50%, blue 50%)`) never ended: past 2 GB in a
+     second (61 GB before it was killed). `fork_test.cpp` checks the page's boxes: the four that cannot be drawn are
+     `#800080`, 10 px and 1 px stripes stay stripes.
+201. **A list marker outside its counter style's range is decimal** (`html_tag.cpp` `get_list_marker_text`):
+     css-counter-styles gives lower-roman and upper-roman 1 to 3999 and the alphabetic styles (latin, alpha, greek) 1
+     and up. Roman numerals repeated `m` per thousand, so `<ol start=2000000000>` made markers of two million letters,
+     measured and drawn on every layout; the alphabetic styles drew nothing for 0 or below. `fork_test.cpp` checks
+     `2000000000.`, `mmmcmxcix.`, `4000.`, `0.`, `-2.` and `AB.`.
+202. **A layout budget** (`document.h` `set_layout_budget`, `charge_layout`, `layouts_fresh`, `layout_over_budget`;
+     `document.cpp` `render`; `render_item.cpp` `render`, `measure`). Each `render()` counts the boxes laid out afresh
+     (`render_item::render` past its cache, a measurement included); past the budget every further box returns at
+     once, laid out by nothing, and no box finished past it keeps a layout or a measurement (its children returned
+     nothing), until the next `render()`. 0 (the default) is no budget.
+     WidgetRuntime sets 100,000 + 50 per element, upstream's bound (`RenderTree::layOut`), and stops the widget past it.
+     A box that measures its children several times and caches two measurements repeats the work at every level of
+     nested flex, grid or table boxes: 40 nested flex boxes, 2^40 layouts, never ended. The heaviest corpus document
+     lays out 5,163 boxes, 4.5% of its budget (`RenderCorpusTests` prints it and requires under 10%). `fork_test.cpp`:
+     10 nested flex boxes lay out 800,515 boxes with no budget and stop in 0.2 ms at a budget of 1,000.
+203. **A value past 16,384 tokens after `var()` substitution is invalid at computed-value time** (`style.cpp`
+     `resolve_vars`, `kMaxSubstitutedTokens`, `substituted_tokens`; `style::subst_vars`), css-variables' long variables,
+     upstream's cap. The count covers nested blocks and is checked before each splice is copied, so a value that would
+     pass it is never built. A custom property whose `var()` does not resolve (past the cap, none and no fallback, a
+     cycle) is the guaranteed-invalid value, stored as `initial` (edit 33), so a `var()` reading it takes its fallback
+     at once: edit 57 kept its tokens, and each reader repeated the failing substitution. A refusal of the style-byte
+     budget still drops the declaration (edit 21). Before, nine properties each referring to the one before ten times
+     (10^9 tokens) were spliced until the document's 16 MB style budget refused, which dropped the declaration instead
+     of taking its fallback and cut the whole document. `fork_test.cpp` checks the page's `#fallback` (120 px) and
+     `#unset` (margin 0), a reader of an invalid property taking its fallback, and no style-budget hit; the doubling
+     chains of `testVarSplicesAreBudgeted` and WidgetRuntime's `testDeclarationAmplificationIsMeasured` are now invalid
+     at `--a1` and reach no budget.
+204. **SVG path data ends at its first error** (`el_svg.cpp`, the path parser's `parse`), as twidget upstream's
+     `3e25003` and `7249ce7` do, in SVG 2's words ("Error handling in path data"): data that does not start with a
+     moveto draws nothing, and closepath, which takes no arguments, never repeats as the implicit command, so a number
+     after `z` is an error and the path ends there with what came before it; a `z` followed by a command starts the
+     next subpath. Before, `M0 0z4` read the `4` as one more `z`, which consumed nothing: a close per turn, forever,
+     until the host ran out of memory (upstream measured 17 GB in 20 s; `Z0` did the same). `fork_test.cpp` checks
+     widget-sandbox v0.6.4's `render-svg-path-closepath` paths (`MZ`, `MLZ`, `MLZMLZ`), two paths without a moveto that
+     draw nothing, and a relative moveto's implicit lines.
+205. **`font-weight: bolder` and `lighter` on the root resolve against the initial 400** (`css_properties.cpp`
+     `compute_font`), as browsers take them (CSS Fonts 4) and as twidget upstream's `7249ce7` does: they read the
+     parent's weight, and the root has no parent, a null dereference (widget-sandbox v0.6.4's
+     `render-root-font-weight-bolder`; the fork test crashes without the edit). `fork_test.cpp` checks the page's
+     weights (root and `#b` 700, `#n` 400) and `lighter` on the root (100).
+206. **A background's tile loop stops after 10,000 rows** (`LHContainer.mm`, `for_each_tile`), beside its 10,000 tiles: the
+     tile guard counted only tiles drawn, so a row that draws nothing never moved it. A repeating gradient across a clip
+     of no width, or an image repeated down from an x so large that adding its width does not change it (1e17 + 1 ==
+     1e17), down a clip 3e38 tall, looped forever in the tile thread. A tree from the Enhanced Security runtime extension
+     can carry such boxes (`WidgetRuntimeIOS`'s `HostileTreeTests`); an honest repeat is unchanged, since every row that
+     draws counts a tile already (`testAnHonestRepeatIsNotCut`: 10 × 1,000 tiles, the last one drawn).
+207. **A host can empty the process-wide caches** (`LHHostSupport.h`, `LHHostContainer::purgeSharedCaches`, which calls
+     `LHContainer::purge_caches`): the fonts no container holds, every font's line and width caches (up to 4,096
+     `CTLine`s a font size and weight) and the raster cache. The fork purges on a memory-pressure event and a second after
+     its last container goes; in the Enhanced Security runtime extension containers come and go one after another, so
+     neither came and the caches grew with every widget the process ever laid out (10.8 MB idle to 30 MB with one widget
+     at a time, 279 corpus documents, on the simulator), past the extension's budget. The extension purges when a widget's
+     close leaves it above a third of its budget (`WidgetExtensionService`).
+208. **An SVG's raster covers only what the tile shows, and its groups hold at most 16 transparency layers open**
+     (`LHContainer::draw_cached`, `draw_isolated`: the raster rect is the box's device rect intersected with the clip,
+     `VisibleIntegralDeviceRect`; `begin_group`: `kMaxRasterTransparencyLayers`). Each layer a group opens is a bitmap
+     of the raster's size, which iOS 18.6 and 26.0 allocate at once (26.5 and later did not): a widget's 360 × 600 SVG
+     nesting 240 `<g opacity>` (an SVG's shapes count nothing against the paint limit) took 119 MB to paint one 128 pt
+     tile at 3x, the whole SVG rasterized for each tile. Past the cap a group gets no layer: it paints at full opacity,
+     or not at all at 0, as the host's `LayerTreePainter` does past its own 16 (`HostileTreeTests`, on the matrix's
+     simulators). The cached SVG raster is now one per visible region, its key the region's offset and size.
+
+Edits 204 and 205 answer widget-sandbox v0.6.4's `corpus/attacks/render-*` pages, markup that exhausted or crashed a
+renderer; they keep master's numbers (master's other edits past 91 are not on this branch).
+
+204. **SVG path data ends at its first error** (`el_svg.cpp`, the path parser's `parse`), as twidget upstream's
+     `3e25003` and `7249ce7` do, in SVG 2's words ("Error handling in path data"): data that does not start with a
+     moveto draws nothing, and closepath, which takes no arguments, never repeats as the implicit command, so a number
+     after `z` is an error and the path ends there with what came before it; a `z` followed by a command starts the
+     next subpath. Before, `M0 0z4` read the `4` as one more `z`, which consumed nothing: a close per turn, forever,
+     until the host ran out of memory (upstream measured 17 GB in 20 s; `Z0` did the same). `fork_test.cpp` checks
+     widget-sandbox v0.6.4's `render-svg-path-closepath` paths (`MZ`, `MLZ`, `MLZMLZ`), two paths without a moveto that
+     draw nothing, and a relative moveto's implicit lines.
+205. **`font-weight: bolder` and `lighter` on the root resolve against the initial 400** (`css_properties.cpp`
+     `compute_font`), as browsers take them (CSS Fonts 4) and as twidget upstream's `7249ce7` does: they read the
+     parent's weight, and the root has no parent, a null dereference (widget-sandbox v0.6.4's
+     `render-root-font-weight-bolder`; the fork test crashes without the edit). `fork_test.cpp` checks the page's
+     weights (root and `#b` 700, `#n` 400) and `lighter` on the root (100).
 
 ## The iOS font resolver
 

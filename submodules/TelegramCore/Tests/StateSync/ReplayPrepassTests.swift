@@ -79,7 +79,10 @@ final class ReplayPrepassTests: StateSyncTestCase {
         XCTAssertEqual(prepass?.peerActivityTimestamps, [user: self.baseDate + 3])
     }
 
-    func testPrepareStartsEachPreviousStateHoleAboveTheSynchronizedOrStoredTop() {
+    /// A channel's hole starts above its anchor (`synchronizedUntilMessageId`), at 1 without one, never above its newest
+    /// stored message, which another fill may have written above messages the channel missed (F-1); any other chat's
+    /// above its stored top.
+    func testPrepareStartsEachPreviousStateHoleAboveTheAnchorOrAtOne() {
         let synchronizedChannel = StateSyncFixture.channelPeerId(300)
         self.fixture.seedChannel(StateSyncFixture.makeChannel(id: synchronizedChannel, accessHash: 1, title: "C300"), state: ChannelState(pts: 50, invalidatedPts: nil, synchronizedUntilMessageId: 20))
         self.fixture.storeMessage(peerId: synchronizedChannel, id: 10, timestamp: self.baseDate, authorId: nil, text: "stored")
@@ -93,7 +96,7 @@ final class ReplayPrepassTests: StateSyncTestCase {
         XCTAssertEqual(prepass?.holesFromPreviousStateMessageIds.count, 3)
         XCTAssertEqual(prepass.map { Set($0.holesFromPreviousStateMessageIds) }, Set([
             self.messageId(synchronizedChannel, 21),
-            self.messageId(storedTopChannel, 11),
+            self.messageId(storedTopChannel, 1),
             self.messageId(emptyUserChat, 1)
         ]))
     }

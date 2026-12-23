@@ -48,12 +48,86 @@ enum DifferencePolicy {
     }
 }
 
+/// The validity marker of an `invalidatedChannels` record a refused difference replay leaves (`recordRefusedInlineChannelResets`;
+/// old seed 1 of the iterate gate, owner, 2026-11-04: "Record invalidated (Recommended)"). The main app's poll reads every
+/// record whose marker is not its launch's (`currentValidityMarker`, never this one): the launch's own records are the
+/// channel resets it has under way, an earlier launch's are left over. This one is neither: the extension, which writes
+/// most of them, has no launch marker of the app's, and the app's next poll in the same launch must read them.
+let refusedReplayChannelResetMarker: Int64 = 0
+
+/// What the main app's poll reads before its request, in one transaction (`fetchAndApplyDifference(.mainApp)`, and the
+/// core path's `readPollInputs`): the stored state, `ios_disable_parallel_channel_reset_v2`, the `pts_total_limit` it
+/// sends (audit Q14) and the channels an earlier launch left invalidated (none read while the key is set), or, while it
+/// is set, only those a refused replay recorded (`recordedChannels`), which the poll resets in a step of its own.
+struct MainAppPollRead {
+    let state: AuthorizedAccountState?
+    let disablesParallelChannelReset: Bool
+    let ptsTotalLimit: Int32?
+    let invalidatedChannels: [(peer: Peer, pts: Int32?)]
+    let recordedChannels: [(peer: Peer, pts: Int32?)]
+
+    init(transaction: Transaction, currentValidityMarker: Int64) {
+        let state = transaction.getState() as? AuthorizedAccountState
+
+        var disableParallelChannelReset = false
+        if let appConfig = transaction.getPreferencesEntry(key: PreferencesKeys.appConfiguration)?.get(AppConfiguration.self), let data = appConfig.data {
+            if let _ = data["ios_disable_parallel_channel_reset_v2"] {
+                disableParallelChannelReset = true
+            }
+        }
+
+        let ptsTotalLimit = currentPtsTotalLimit(transaction: transaction)
+
+        var invalidatedChannels: [(peer: Peer, pts: Int32?)] = []
+        var recordedChannels: [(peer: Peer, pts: Int32?)] = []
+        if let state = state {
+            for record in state.invalidatedChannels {
+                if !disableParallelChannelReset {
+                    if record.validityMarker != currentValidityMarker {
+                        if let peer = transaction.getPeer(record.peerId) {
+                            invalidatedChannels.append((peer, record.pts))
+                        }
+                    }
+                } else if record.validityMarker == refusedReplayChannelResetMarker {
+                    if let peer = transaction.getPeer(record.peerId) {
+                        recordedChannels.append((peer, record.pts))
+                    }
+                }
+            }
+        }
+
+        self.state = state
+        self.disablesParallelChannelReset = disableParallelChannelReset
+        self.ptsTotalLimit = ptsTotalLimit
+        self.invalidatedChannels = invalidatedChannels
+        self.recordedChannels = recordedChannels
+    }
+}
+
 /// updates.getDifference from `state`, with the `date` `policy` sends and `pts_total_limit` when there is one: flags.0
 /// marks it present (audit Q14); a set bit with no value cannot be serialized, and a value without the bit is not
-/// sent. Builds the request; nothing is sent before the signal is started.
-func requestDifference(network: Network, from state: AuthorizedAccountState.State, ptsTotalLimit: Int32?, policy: DifferencePolicy) -> Signal<Api.updates.Difference, MTRpcError> {
+/// sent. Builds the request; nothing is sent before the signal is started. The main app's account network notes each
+/// start and its first answer or error in its launch timeline (`LaunchSyncTimeline`; a retry is a poll of its own).
+/// `started` gets the request's id when it is handed to the network (`Network.request`), in the signal's start.
+func requestDifference(network: Network, from state: AuthorizedAccountState.State, ptsTotalLimit: Int32?, policy: DifferencePolicy, started: ((NetworkRequestId) -> Void)? = nil) -> Signal<Api.updates.Difference, MTRpcError> {
     let flags: Int32 = ptsTotalLimit != nil ? (1 << 0) : 0
-    return network.request(Api.functions.updates.getDifference(flags: flags, pts: state.pts, ptsLimit: nil, ptsTotalLimit: ptsTotalLimit, date: policy.requestDate(storedDate: state.date), qts: state.qts, qtsLimit: nil))
+    // The account's first poll of the process is the main session's launch lead (launch sync time, Part 3).
+    let request = network.request(Api.functions.updates.getDifference(flags: flags, pts: state.pts, ptsLimit: nil, ptsTotalLimit: ptsTotalLimit, date: policy.requestDate(storedDate: state.date), qts: state.qts, qtsLimit: nil), asLaunchLead: true, started: started)
+    guard let launchTimeline = network.launchTimeline else {
+        return request
+    }
+    return Signal { subscriber in
+        launchTimeline.notePollQueued()
+        return request.start(next: { value in
+            launchTimeline.notePollAnswered()
+            subscriber.putNext(value)
+        }, error: { error in
+            launchTimeline.notePollAnswered()
+            subscriber.putError(error)
+        }, completed: {
+            subscriber.putCompletion()
+        })
+    }
 }
 
 /// `request` with 406 AUTH_KEY_DUPLICATED as nil and every other error retried (`retryRequest`, which never gives up),
@@ -117,13 +191,79 @@ func applyDifferenceAnswer(_ answer: Api.updates.Difference?, requestedFrom auth
                         let replayedState = replayer.applyReplay(finalState, policy: policy.replayPolicy, removePossiblyDeliveredMessagesUniqueIds: removePossiblyDeliveredMessagesUniqueIds, transaction: transaction)
 
                         if let replayedState = replayedState {
+                            // The channels it reset inline were recorded ahead of the reset; applied, they are done.
+                            dropInlineChannelResetRecords(transaction: transaction, peerIds: finalState.inlineChannelResets.map { $0.peerId })
                             return .applied(replayedState, isSlice: isSlice)
                         } else {
                             return .replayRejected
                         }
                     }
+                    |> mapToSignal { outcome -> Signal<DifferenceOutcome, NoError> in
+                        // A refused replay drops the channels it reset inline with it, and the next poll, from a moved
+                        // state, may no longer name them: they are recorded for it, in a transaction of their own.
+                        guard case .replayRejected = outcome, !finalState.inlineChannelResets.isEmpty else {
+                            return .single(outcome)
+                        }
+                        return recordRefusedInlineChannelResets(postbox: postbox, channels: finalState.inlineChannelResets)
+                        |> map { _ -> DifferenceOutcome in
+                            return outcome
+                        }
+                    }
                 }
             }
         }
+    }
+}
+
+/// Records the channels a refused difference replay had reset inline (`AccountFinalState.inlineChannelResets`) in the
+/// stored account state's `invalidatedChannels`, marked `refusedReplayChannelResetMarker`, so that the main app's next
+/// poll resets them: through `ChannelResetCoordinator`, or with `ios_disable_parallel_channel_reset_v2` in a step of its
+/// own (`resetRecordedChannelsInline`). A channel that already has a record keeps it: it is reset either way. Not an
+/// account reset (the extension never resets the account), and nothing else of the state changes.
+func recordRefusedInlineChannelResets(postbox: Postbox, channels: [(peerId: PeerId, pts: Int32?)]) -> Signal<Void, NoError> {
+    return postbox.transaction { transaction -> Void in
+        recordInlineChannelResets(transaction: transaction, channels: channels, what: "difference replay refused: channels reset inline")
+    }
+}
+
+/// The extension's budget gap (M7 ledger; the owner, 2026-11-06: "Let's resolve The extension's budget gap"): the
+/// channels a difference resets inline (the extension's poll; the app's with `ios_disable_parallel_channel_reset_v2`),
+/// recorded as `recordRefusedInlineChannelResets` records them, in a transaction of their own before the reset's request.
+/// A poll that ends before its replay (the extension's time budget disposes it once `getPeerDialogs` is in flight)
+/// leaves them for the app's next poll, which, from a state another writer moved past the update, is no longer told of
+/// them. The replay that applies the reset drops them (`dropInlineChannelResetRecords`); a refused one keeps them.
+func recordInlineChannelResetsAhead(postbox: Postbox, channels: [(peerId: PeerId, pts: Int32?)]) -> Signal<Void, NoError> {
+    return postbox.transaction { transaction -> Void in
+        recordInlineChannelResets(transaction: transaction, channels: channels, what: "channels to reset inline")
+    }
+}
+
+private func recordInlineChannelResets(transaction: Transaction, channels: [(peerId: PeerId, pts: Int32?)], what: String) {
+    guard let state = transaction.getState() as? AuthorizedAccountState else {
+        return
+    }
+    var invalidatedChannels = state.invalidatedChannels
+    var added: [PeerId] = []
+    for channel in channels where !invalidatedChannels.contains(where: { $0.peerId == channel.peerId }) {
+        invalidatedChannels.append(AuthorizedAccountState.InvalidatedChannel(peerId: channel.peerId, pts: channel.pts, validityMarker: refusedReplayChannelResetMarker))
+        added.append(channel.peerId)
+    }
+    Logger.shared.log("State", "\(what) recorded for the next poll \(added), already recorded \(channels.map { $0.peerId }.filter { !added.contains($0) })")
+    if !added.isEmpty {
+        transaction.setState(state.withInvalidatedChannels(invalidatedChannels))
+    }
+}
+
+/// Drops the `refusedReplayChannelResetMarker` records of `peerIds`, in the transaction of the replay that applied their
+/// inline reset (`recordInlineChannelResetsAhead`). Records with another marker stay with their own reset.
+func dropInlineChannelResetRecords(transaction: Transaction, peerIds: [PeerId]) {
+    guard !peerIds.isEmpty, let state = transaction.getState() as? AuthorizedAccountState else {
+        return
+    }
+    let remaining = state.invalidatedChannels.filter { record in
+        return !(record.validityMarker == refusedReplayChannelResetMarker && peerIds.contains(record.peerId))
+    }
+    if remaining.count != state.invalidatedChannels.count {
+        transaction.setState(state.withInvalidatedChannels(remaining))
     }
 }

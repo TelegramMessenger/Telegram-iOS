@@ -55,10 +55,8 @@ std::set<std::string> failuresOf(const char* file, const char* script) {
     HostEnv env;
     const std::string text = dataFile(file);
     CHECK(!text.empty());
-    JSContext* ctx = env.ctx();
-    JSValue global = JS_GetGlobalObject(ctx);
-    JS_SetPropertyStr(ctx, global, "wptData", JS_NewStringLen(ctx, text.data(), text.size()));
-    JS_FreeValue(ctx, global);
+    wr::Cx* ctx = env.ctx();
+    ctx->set(ctx->globalObject(), "wptData", ctx->string(wr::String::fromUTF8(ctx, text)));
     const std::string result = env.eval(script);
     std::set<std::string> out;
     std::istringstream lines(result);

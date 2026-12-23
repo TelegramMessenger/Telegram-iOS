@@ -1,6 +1,11 @@
 #import <MtProtoKit/MTTimer.h>
 
+#import <os/lock.h>
+
 @interface MTTimer ()
+{
+    os_unfair_lock _lock;
+}
 
 #if OS_OBJECT_USE_OBJC
 @property (nonatomic, strong) dispatch_source_t timer;
@@ -64,10 +69,10 @@
 {
     _timeoutDate = CFAbsoluteTimeGetCurrent() + kCFAbsoluteTimeIntervalSince1970 + _timeout;
     
-    _timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, _queue);
-    dispatch_source_set_timer(_timer, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(_timeout * NSEC_PER_SEC)), _repeat ? (int64_t)(_timeout * NSEC_PER_SEC) : DISPATCH_TIME_FOREVER, 0);
+    dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, _queue);
+    dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(_timeout * NSEC_PER_SEC)), _repeat ? (int64_t)(_timeout * NSEC_PER_SEC) : DISPATCH_TIME_FOREVER, 0);
     
-    dispatch_source_set_event_handler(_timer, ^
+    dispatch_source_set_event_handler(timer, ^
     {
         if (self.completion)
             self.completion();
@@ -76,7 +81,12 @@
             [self invalidate];
         }
     });
-    dispatch_resume(_timer);
+    
+    os_unfair_lock_lock(&_lock);
+    _timer = timer;
+    os_unfair_lock_unlock(&_lock);
+    
+    dispatch_resume(timer);
 }
 
 - (void)fireAndInvalidate
@@ -91,19 +101,26 @@
 {
     _timeoutDate = 0;
     
-    if (_timer != nil)
+    os_unfair_lock_lock(&_lock);
+    dispatch_source_t timer = _timer;
+    _timer = nil;
+    os_unfair_lock_unlock(&_lock);
+    
+    if (timer != nil)
     {
-        dispatch_source_cancel(_timer);
+        dispatch_source_cancel(timer);
 #if !OS_OBJECT_USE_OBJC
-        dispatch_release(_timer);
+        dispatch_release(timer);
 #endif
-        _timer = nil;
     }
 }
 
 - (bool)isScheduled
 {
-    return _timer != nil;
+    os_unfair_lock_lock(&_lock);
+    bool isScheduled = _timer != nil;
+    os_unfair_lock_unlock(&_lock);
+    return isScheduled;
 }
 
 - (void)resetTimeout:(NSTimeInterval)timeout

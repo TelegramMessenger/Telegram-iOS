@@ -256,11 +256,15 @@ private final class PeerWalletOverlayComponent: Component {
                 frame = source.convert(source.bounds, to: self)
             }
             guard !frame.isEmpty, self.bounds.intersects(frame), let source = self.sourceView else { return false }
-            if self.sourceClipped == nil {
+            // The source is clipped only to hide its label as it lifts out (a button's). A source without one keeps its
+            // shape: clipped, profile v2's Balance pill showed its glass rectangular during the flight (the user,
+            // 2026-11-26).
+            let label = (source as? PlainButtonComponent.View)?.contentView
+            if label != nil, self.sourceClipped == nil {
                 self.sourceClipped = source.clipsToBounds
                 source.clipsToBounds = true
             }
-            self.sourceLabel = (source as? PlainButtonComponent.View)?.contentView
+            self.sourceLabel = label
             self.sourceFrame = frame
             return true
         }

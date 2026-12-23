@@ -110,8 +110,9 @@ WR_TEST(testDevicePixelRatioIsTheDrawingScale) {
     CHECK_EQ(three.env().eval("devicePixelRatio"), std::string("3"));
 }
 
-/// widget-sandbox's layout queries per task: a loop of style writes and queries in one task stops once its queries took
-/// 100 ms (each flush 1 ms on the fake clock), with upstream's message.
+/// widget-sandbox's layout queries per task: a loop of style writes and queries in one task stops at its 129th query
+/// (each write makes the next query count again; each flush 1 ms on the fake clock, so the 1000 ms guard is not reached),
+/// with upstream's message.
 WR_TEST(testAQueryLoopStopsAtTheLayoutQueryLimit) {
     // Each query's flush takes 1 ms; the loop's own JS nothing.
     wr_test::ScopedFakeClock clock(0.0);
@@ -122,7 +123,7 @@ WR_TEST(testAQueryLoopStopsAtTheLayoutQueryLimit) {
     std::string result = env.env().eval("var i = 0; for (;;) { a.style.width = (i++ % 300) + 'px'; a.offsetHeight; }");
     CHECK(result == "ABORTED" || result == "STOPPED");
     CHECK(env.env().runtime().stopReason() == wr::StopReason::LayoutQuery);
-    CHECK_EQ(env.env().runtime().stopDetail(), std::string("Layout query limit exceeded: host queries blocked the renderer for more than "
-                                                           "100 ms in one timer task (timer)"));
+    CHECK_EQ(env.env().runtime().stopDetail(), std::string("Layout query limit exceeded: more than 128 layout queries in one timer task "
+                                                           "(timer)"));
 }
 

@@ -589,15 +589,15 @@ public final class ChatBotInfoItemNode: ListViewItemNode {
                                 case .none, .ignore:
                                     break
                                 case let .url(url):
-                                    item.controllerInteraction.longTap(.url(url.url), ChatControllerInteraction.LongTapParams())
+                                    item.controllerInteraction.longTap(.url(url.url), ChatControllerInteraction.LongTapParams(messageNode: self.backgroundNode, gesture: recognizer))
                                 case let .peerMention(peerId, mention, _):
-                                    item.controllerInteraction.longTap(.peerMention(peerId, mention), ChatControllerInteraction.LongTapParams())
+                                    item.controllerInteraction.longTap(.peerMention(peerId, mention), ChatControllerInteraction.LongTapParams(messageNode: self.backgroundNode, gesture: recognizer))
                                 case let .textMention(name):
-                                    item.controllerInteraction.longTap(.mention(name), ChatControllerInteraction.LongTapParams())
+                                    item.controllerInteraction.longTap(.mention(name), ChatControllerInteraction.LongTapParams(messageNode: self.backgroundNode, gesture: recognizer))
                                 case let .botCommand(command):
-                                    item.controllerInteraction.longTap(.command(command), ChatControllerInteraction.LongTapParams())
+                                    item.controllerInteraction.longTap(.command(command), ChatControllerInteraction.LongTapParams(messageNode: self.backgroundNode, gesture: recognizer))
                                 case let .hashtag(_, hashtag):
-                                    item.controllerInteraction.longTap(.hashtag(hashtag), ChatControllerInteraction.LongTapParams())
+                                    item.controllerInteraction.longTap(.hashtag(hashtag), ChatControllerInteraction.LongTapParams(messageNode: self.backgroundNode, gesture: recognizer))
                                 default:
                                     break
                                 }

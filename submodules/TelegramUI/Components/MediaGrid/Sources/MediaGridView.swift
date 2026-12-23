@@ -252,18 +252,43 @@ public final class MediaGridView: UIView {
         }
     }
 
+    /// The grid's scroll engine (a host may link it to its own: `ScrollFlightLink`).
+    public var scrollEngine: PhysicsScrollEngine {
+        return self.engine
+    }
+
+    /// The lock turns the grid's scrolling off, except under a scroll chain (`ScrollFlightLink.sharesDrag`), which keeps
+    /// the grid at its top while the page is below the pin by itself.
+    private var lockBlocksScroll: Bool {
+        return self.isScrollingLockedAtTop && !self.engine.isChainedTrailer
+    }
+
+    /// The grid joined or left a scroll chain: the lock, set before the page linked the grid (the pane container locks
+    /// it while the page is below the pin), turns the grid's scrolling off only unchained.
+    private func chainMembershipChanged() {
+        self.engine.isScrollEnabled = self.transition == nil && self.pinch == nil && !self.isSelecting && !self.lockBlocksScroll
+    }
+
     public var isScrollingLockedAtTop: Bool = false {
         didSet {
             if self.isScrollingLockedAtTop == oldValue {
                 return
             }
             if self.isScrollingLockedAtTop {
+                if self.engine.isChainedTrailer && self.engine.isMoving {
+                    // The chain's motion (one flight over the page and the grid) brings the grid to its top below the
+                    // pin by itself; its offset may still read the frame before. Zeroing it would halt the pair, the
+                    // page with it.
+                    return
+                }
                 self.stopScrollAnimation()
-                self.engine.isScrollEnabled = false
+                if !self.engine.isChainedTrailer {
+                    self.engine.isScrollEnabled = false
+                }
                 if self.engine.offset != 0.0 {
                     self.setContentOffset(0.0)
                 }
-            } else {
+            } else if !self.engine.isChainedTrailer {
                 self.engine.isScrollEnabled = self.transition == nil && self.pinch == nil && !self.isSelecting
             }
         }
@@ -333,6 +358,9 @@ public final class MediaGridView: UIView {
 
         self.clipsToBounds = true
         self.addSubview(self.engine.contentHost)
+        self.engine.onChainMembershipChanged = { [weak self] in
+            self?.chainMembershipChanged()
+        }
         self.engine.contentHost.layer.addSublayer(self.activeLayoutLayer)
         self.overlayView.isUserInteractionEnabled = false
         self.engine.contentHost.addSubview(self.overlayView)
@@ -365,7 +393,7 @@ public final class MediaGridView: UIView {
             if began {
                 self.stopScrollAnimation()
             }
-            self.engine.isScrollEnabled = isEnabled && self.transition == nil && self.pinch == nil && !self.isScrollingLockedAtTop
+            self.engine.isScrollEnabled = isEnabled && self.transition == nil && self.pinch == nil && !self.lockBlocksScroll
             if began {
                 self.onSelectionPanBegan?()
             }
@@ -383,6 +411,9 @@ public final class MediaGridView: UIView {
             guard let self else {
                 return false
             }
+            // The grid's own pan only. Under a scroll chain the page's pan drives the grid, and the two never recognize
+            // together (the user's call, 2026-11-16): a pinch that begins first keeps the page still, and a pinch cannot
+            // join the page's drag.
             return other.view === self.engine.contentHost && other is UIPanGestureRecognizer
         }
         self.pinchRecognizer.delegate = self.pinchDelegate
@@ -484,6 +515,9 @@ public final class MediaGridView: UIView {
     }
 
     public func reloadData() {
+        self.accessibilityItemElements.removeAll()
+        self.accessibilityElementsCache = nil
+        self.lastAccessibilityFocusedIndex = nil
         self.stopScrollAnimation()
         self.endInteraction()
         self.rotationAnchor = nil
@@ -948,6 +982,11 @@ public final class MediaGridView: UIView {
     }
 
     private func handleTap(at point: CGPoint) {
+        // A tap that landed on a fling or a deceleration stopped it and is the scroll's (as on a `UIScrollView`): this
+        // recognizer sits above the engine's content host, whose hit test keeps such a touch from the cells only.
+        guard !self.engine.lastTouchCaughtMovingContent else {
+            return
+        }
         guard self.transition == nil, self.pinch == nil, let index = self.index(at: point) else {
             return
         }
@@ -1404,7 +1443,7 @@ public final class MediaGridView: UIView {
             self.resetPrefetch()
             self.prefetchLayout = layout
         }
-        self.engine.isScrollEnabled = !self.isScrollingLockedAtTop
+        self.engine.isScrollEnabled = !self.lockBlocksScroll
         self.updateGestureAvailability()
         self.applyAspects(notify: false)
         self.scrolled(to: self.engine.offset)
@@ -2271,6 +2310,161 @@ public final class MediaGridView: UIView {
         self.onVisibleRangeChanged?(range)
     }
 
+    // MARK: - Accessibility
+
+    /// VoiceOver description of one item (`accessibilityItem`).
+    public struct AccessibilityItem {
+        public var label: String
+        public var value: String?
+        public var traits: UIAccessibilityTraits
+        public var customActions: [UIAccessibilityCustomAction]
+        public var activate: () -> Bool
+
+        public init(label: String, value: String? = nil, traits: UIAccessibilityTraits = .button, customActions: [UIAccessibilityCustomAction] = [], activate: @escaping () -> Bool) {
+            self.label = label
+            self.value = value
+            self.traits = traits
+            self.customActions = customActions
+            self.activate = activate
+        }
+    }
+
+    /// VoiceOver: how the item at an index reads, or nil to leave it out. The cells are layers, so without it the grid's
+    /// items are not in the accessibility tree at all.
+    public var accessibilityItem: ((Int) -> AccessibilityItem?)? {
+        didSet {
+            self.accessibilityElementsCache = nil
+        }
+    }
+    private var accessibilityItemElements: [Int: MediaGridAccessibilityElement] = [:]
+    private var lastAccessibilityFocusedIndex: Int?
+    /// The last answer, for the rest of the run loop turn at the same offset and size: UIKit asks for the whole list
+    /// once per `accessibilityElementCount` / `accessibilityElementAtIndex:`.
+    private var accessibilityElementsCache: (offset: CGFloat, size: CGSize, elements: [Any])?
+
+    /// The part of the grid VoiceOver reads, in view coordinates: inside the insets the host covers, and on screen.
+    private func accessibilityVisibleRect(_ layout: MediaGridLayout) -> CGRect? {
+        guard let window = self.window else {
+            return nil
+        }
+        // `geometryInsets.top`, not the layout's top inset: that one also holds the header, which scrolls with the content.
+        let uncovered = CGRect(x: 0.0, y: self.geometryInsets.top, width: self.bounds.width, height: self.bounds.height - self.geometryInsets.top - layout.geometry.bottomInset)
+        let rect = uncovered.intersection(self.convert(window.bounds, from: window))
+        if rect.isNull || rect.isEmpty {
+            return nil
+        }
+        return rect
+    }
+
+    /// The items on screen plus one row beyond each edge (so the swipe reaches the next row; focusing an item scrolls it
+    /// in with the row after it showing), in reading order, among the header, camera and accessory views. Elements are
+    /// kept per index so focus survives the next query.
+    override public var accessibilityElements: [Any]? {
+        get {
+            guard let accessibilityItem = self.accessibilityItem, let layout = self.gridLayout, self.transition == nil, layout.count > 0, let visibleRect = self.accessibilityVisibleRect(layout) else {
+                self.accessibilityItemElements.removeAll()
+                self.accessibilityElementsCache = nil
+                return super.accessibilityElements
+            }
+            if let cache = self.accessibilityElementsCache, cache.offset == self.engine.offset, cache.size == self.bounds.size {
+                return cache.elements
+            }
+            let host = self.engine.contentHost.frame
+            var contentRect = visibleRect.offsetBy(dx: -host.minX, dy: self.engine.offset - host.minY)
+            let onScreenRange = layout.indexRange(intersecting: contentRect)
+            if !onScreenRange.isEmpty {
+                contentRect = contentRect.insetBy(dx: 0.0, dy: -(layout.frame(at: onScreenRange.lowerBound).height + layout.geometry.spacing))
+            }
+
+            var elements: [(frame: CGRect, element: Any)] = []
+            for view in [self.headerView, self.cameraView, self.accessoryView] {
+                if let view, !view.isHidden, view.alpha >= 0.01 {
+                    elements.append((view.convert(view.bounds, to: self), view))
+                }
+            }
+            var validIndices = Set<Int>()
+            for index in layout.indexRange(intersecting: contentRect) {
+                guard let frame = self.frameForItem(at: index), accessibilityItem(index) != nil else {
+                    continue
+                }
+                validIndices.insert(index)
+                let element: MediaGridAccessibilityElement
+                if let current = self.accessibilityItemElements[index] {
+                    element = current
+                } else {
+                    element = MediaGridAccessibilityElement(grid: self, index: index)
+                    self.accessibilityItemElements[index] = element
+                }
+                elements.append((frame, element))
+            }
+            for index in Array(self.accessibilityItemElements.keys) where !validIndices.contains(index) {
+                self.accessibilityItemElements.removeValue(forKey: index)
+            }
+            elements.sort(by: { lhs, rhs in
+                if lhs.frame.minY != rhs.frame.minY {
+                    return lhs.frame.minY < rhs.frame.minY
+                }
+                return lhs.frame.minX < rhs.frame.minX
+            })
+            let result = elements.map(\.element)
+            self.accessibilityElementsCache = (self.engine.offset, self.bounds.size, result)
+            RunLoop.main.perform { [weak self] in
+                self?.accessibilityElementsCache = nil
+            }
+            return result
+        } set(value) {
+            super.accessibilityElements = value
+        }
+    }
+
+    /// VoiceOver focused an item: its row comes fully into view with the row after it, in the direction VoiceOver is
+    /// moving, showing at the edge, so the next swipe has an element on screen to move to.
+    fileprivate func accessibilityItemDidBecomeFocused(_ index: Int) {
+        guard let layout = self.gridLayout, !self.isZooming, let visibleRect = self.accessibilityVisibleRect(layout), let viewFrame = self.frameForItem(at: index) else {
+            return
+        }
+        let forward = self.lastAccessibilityFocusedIndex.flatMap({ index >= $0 }) ?? true
+        self.lastAccessibilityFocusedIndex = index
+        let peek: CGFloat = 22.0
+        let minY = visibleRect.minY + (forward ? 0.0 : peek)
+        let maxY = visibleRect.maxY - (forward ? peek : 0.0)
+        if viewFrame.minY < minY {
+            self.setContentOffset(self.engine.offset + viewFrame.minY - (visibleRect.minY + peek))
+        } else if viewFrame.maxY > maxY {
+            self.setContentOffset(self.engine.offset + viewFrame.maxY - (visibleRect.maxY - peek))
+        }
+    }
+
+    /// VoiceOver's three-finger swipe: a page of the uncovered part; focus moves to the first item now on screen.
+    override public func accessibilityScroll(_ direction: UIAccessibilityScrollDirection) -> Bool {
+        guard let layout = self.gridLayout, !self.isZooming, let visibleRect = self.accessibilityVisibleRect(layout) else {
+            return false
+        }
+        let distance: CGFloat
+        switch direction {
+        case .down:
+            distance = visibleRect.height
+        case .up:
+            distance = -visibleRect.height
+        default:
+            return false
+        }
+        let previousOffset = self.engine.offset
+        self.setContentOffset(previousOffset + distance)
+        if abs(self.engine.offset - previousOffset) < 1.0 {
+            return false
+        }
+        let first = self.accessibilityElements?.first(where: { element in
+            guard let element = element as? MediaGridAccessibilityElement else {
+                return false
+            }
+            let frame = element.accessibilityFrameInContainerSpace
+            return visibleRect.contains(CGPoint(x: frame.midX, y: frame.midY))
+        })
+        UIAccessibility.post(notification: .layoutChanged, argument: first)
+        return true
+    }
+
     private func scheduleCellBinding() {
         guard !self.isCellBindingScheduled else {
             return
@@ -2335,5 +2529,79 @@ private final class MediaGridPinchDelegate: NSObject, UIGestureRecognizerDelegat
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
         return self.recognizesSimultaneously(otherGestureRecognizer)
+    }
+}
+
+/// One grid item for VoiceOver. Everything is read from the grid when asked, so the element follows the item: its
+/// selection right after an activation picks it, its frame right after a focus scroll.
+private final class MediaGridAccessibilityElement: UIAccessibilityElement {
+    private weak var grid: MediaGridView?
+    private let index: Int
+
+    init(grid: MediaGridView, index: Int) {
+        self.grid = grid
+        self.index = index
+        super.init(accessibilityContainer: grid)
+    }
+
+    private var item: MediaGridView.AccessibilityItem? {
+        return self.grid?.accessibilityItem?(self.index)
+    }
+
+    override var accessibilityLabel: String? {
+        get {
+            return self.item?.label
+        } set(value) {
+        }
+    }
+
+    override var accessibilityValue: String? {
+        get {
+            return self.item?.value
+        } set(value) {
+        }
+    }
+
+    override var accessibilityTraits: UIAccessibilityTraits {
+        get {
+            return self.item?.traits ?? .none
+        } set(value) {
+        }
+    }
+
+    override var accessibilityCustomActions: [UIAccessibilityCustomAction]? {
+        get {
+            guard let actions = self.item?.customActions, !actions.isEmpty else {
+                return nil
+            }
+            return actions
+        } set(value) {
+        }
+    }
+
+    override var accessibilityFrameInContainerSpace: CGRect {
+        get {
+            return self.grid?.frameForItem(at: self.index) ?? .zero
+        } set(value) {
+        }
+    }
+
+    override var accessibilityFrame: CGRect {
+        get {
+            guard let grid = self.grid, let frame = grid.frameForItem(at: self.index) else {
+                return .zero
+            }
+            return UIAccessibility.convertToScreenCoordinates(frame, in: grid)
+        } set(value) {
+        }
+    }
+
+    override func accessibilityActivate() -> Bool {
+        return self.item?.activate() ?? false
+    }
+
+    override func accessibilityElementDidBecomeFocused() {
+        super.accessibilityElementDidBecomeFocused()
+        self.grid?.accessibilityItemDidBecomeFocused(self.index)
     }
 }

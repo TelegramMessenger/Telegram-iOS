@@ -57,6 +57,16 @@ final class CachedActiveCallCodingTests: XCTestCase {
         XCTAssertNil(call.isStream)
     }
 
+    // A scheduled call that ended and a new one that started: until the new call's own update arrives, the chat must not
+    // show the old call's title or start time, or keep the user subscribed to a reminder for a call they never chose.
+    func testFullPeerCallDropsAnotherCallsTitleAndSchedule() {
+        let previous = CachedChannelData.ActiveCall(id: 1, accessHash: 2, title: "Weekly sync", scheduleTimestamp: 1_800_000_000, subscribedToScheduled: true, isStream: false)
+        let call = CachedChannelData.ActiveCall(fullPeerCallId: 3, accessHash: 4, previous: previous)
+        XCTAssertNil(call.title)
+        XCTAssertNil(call.scheduleTimestamp)
+        XCTAssertFalse(call.subscribedToScheduled)
+    }
+
     func testFullPeerCallWithoutAPreviousCall() {
         let call = CachedChannelData.ActiveCall(fullPeerCallId: 3, accessHash: 4, previous: nil)
         XCTAssertNil(call.isStream)

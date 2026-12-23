@@ -1,8 +1,9 @@
 # Rust MTProto engine on iOS
 
 The Rust MTProto engine (`third-party/mtproto-engine`, Swift wrapper `submodules/MTProtoRustEngine`) is linked into
-every iOS build and selected at runtime; MtProtoKit stays the iOS default. Debug Settings ▸ `Rust MTProto [Restart App]`
-writes `networkEngineSettings` (applies at the next launch); the `Engine:` row under it shows what the account actually
+every iOS build and selected at runtime; it is the default since 2026-11-24 (`NetworkEngineSettings.defaultSettings`, as
+on macOS), so an install without a stored choice runs it. Debug Settings ▸ `Rust MTProto [Restart App]`
+writes `networkEngineSettings` (applies at the next launch; off stores MtProtoKit); the `Engine:` row under it shows what the account actually
 runs, because the factory still declines (extensions, DC address overrides) and the `mtproto_engine_rust_disabled` app
 config forces MtProtoKit.
 
@@ -77,6 +78,24 @@ Load-bearing, and none of it shows up as a build error:
   `Network.switchEngine`/`disableRustEngine` have nothing to act on, and the network runs the engine resolved at
   launch directly, so with the switch off it is exactly a build without the factory. Even on macOS the wrapper exists
   only while Rust is in play.
+- **`MTEventKindUpdatesReset` names the requests a session change leaves pending** (`MTUpdatesResetPending`, the
+  engine ids as little-endian `u64`s in the payload; `RpcEvent::UpdatesReset { pending }`): for `ServerSessionReset`
+  and `LocalSessionReset`, every request the RPC client still holds, binds excluded (they are not in its table); none
+  for `updatesTooLong` and lost updates. An answer the notice's own packet carries to a send the notice invalidated
+  (below its first valid message) completes the request (S16) but takes it off that reset's list
+  (`SessionEvent::Result.invalidated`): it may have been computed before the old session was lost. `RustNetworkSession` maps them through `pendingById` to the requests'
+  `NetworkRequestId`s for the sink (`rustEngineUpdatesResetPendingIds`; `submodules/TelegramCore/Sources/Network/CLAUDE.md`,
+  "Request ids and session resets").
+- **The launch gate** (launch sync time, Part 3; the owner: "getDifference should be sent as the first and only
+  request on launch, and the answer should come in one roundtrip, provably"). `RustNetworkSession.awaitLaunchLead`
+  calls `mt_session_await_lead` on the session's queue, before any request; a request with `isLaunchLead` carries
+  `MTRequestFlagLead`. In the engine (`mtproto-core`'s `Session`, beside the bind gate) only the bind and the lead go
+  until the lead's round ends (its result or an error the host sees, or a cancel; never an error the RPC layer resends at
+  once, nor a salt, time, key or connection resend), 10 s after it first went out, or 5 s after the await with no lead.
+  The rule is TelegramCore's `SyncCore/Model/LaunchGate.lean` with four theorems, checked on every packet by the
+  engine's seeded `rpc/launch_gate_tests.rs` and on real sockets by its explorer (`LeadInterfered`); the engine logs
+  `launch gate opened: …`, `salt corrected`, `time corrected`. Don't send anything on a lead-awaiting session that must
+  bypass it: there is no bypass.
 - `Network.isUserOnline` (from `Account.shouldKeepOnlinePresence`, wired on iOS only) reaches every session through
   `NetworkEngineSession.setOnline`; the Rust engine then uses tdlib's online keepalive timing. macOS, where Rust is the
   default, stays offline-timed until that cadence is measured there.

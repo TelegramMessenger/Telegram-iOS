@@ -50,6 +50,7 @@ final class NavigationBarContentView: UIView {
     private(set) var centerContentRightInset: CGFloat = 0.0
 
     private(set) var leftButtonsWidth: CGFloat = 0.0
+    private(set) var rowActionWidths: (left: CGFloat, right: CGFloat) = (0.0, 0.0)
 
     var leftButtonCount: Int {
         var count = self.leftButtonViews.values.filter { $0.view?.superview === self.leftButtonsContainer }.count
@@ -115,6 +116,11 @@ final class NavigationBarContentView: UIView {
                 return result
             }
         }
+        // A title faded out by the in-bar slide stays near its place (the views are asked directly, past UIKit's
+        // alpha check): it takes no touches.
+        if self.titleOffsetContainer.alpha < 0.01 {
+            return nil
+        }
         if let view = self.titleContentView?.view, let result = view.hitTest(self.convert(point, to: view), with: event) {
             return result
         }
@@ -145,8 +151,9 @@ final class NavigationBarContentView: UIView {
         return extracted
     }
 
-    /// The in-bar slide, as the content being covered: its buttons fade and blur, its title slides out left.
-    func updateTransitionAsPrevious(width: CGFloat, fraction: CGFloat, transition: ComponentTransition, completion: @escaping () -> Void) {
+    /// The in-bar slide, as the content being covered: its buttons fade and blur, its title drifts left as it fades
+    /// (`secondarySlideTitleDrift`).
+    func updateTransitionAsPrevious(fraction: CGFloat, transition: ComponentTransition, completion: @escaping () -> Void) {
         let alphaTransition: ComponentTransition = transition.animation.isImmediate ? .immediate : .easeInOut(duration: 0.3)
         alphaTransition.setAlpha(view: self.leftButtonsContainer, alpha: pow(1.0 - fraction, 2.0))
         alphaTransition.setBlur(layer: self.leftButtonsContainer.layer, radius: fraction * 10.0)
@@ -166,17 +173,19 @@ final class NavigationBarContentView: UIView {
             })
         }
 
-        let totalOffset = -width * fraction
-
-        transition.setBounds(view: self.titleOffsetContainer, bounds: CGRect(origin: CGPoint(x: totalOffset * fraction, y: 0.0), size: self.titleOffsetContainer.bounds.size))
+        // A bounds origin moves the content the other way: right by this, the title drifts left.
+        let drift = NavigationBarComponent.secondarySlideTitleDrift(width: self.bounds.width)
+        transition.setBounds(view: self.titleOffsetContainer, bounds: CGRect(origin: CGPoint(x: drift * fraction, y: 0.0), size: self.titleOffsetContainer.bounds.size))
         transition.setAlpha(view: self.titleOffsetContainer, alpha: pow(1.0 - fraction, 2.0))
     }
 
-    /// The in-bar slide, as the content sliding in: its title comes in from the right, its buttons fade in.
+    /// The in-bar slide, as the content sliding in: its title fades in at its place, as a push's new title does (moving,
+    /// it crossed the buttons on the right), its buttons fade in. `completion` follows the title's fade.
     func updateTransitionAsNext(fraction: CGFloat, transition: ComponentTransition, completion: @escaping () -> Void) {
         let alphaTransition: ComponentTransition = transition.animation.isImmediate ? .immediate : .easeInOut(duration: 0.3)
 
-        transition.setBounds(view: self.titleOffsetContainer, bounds: CGRect(origin: CGPoint(x: -(1.0 - fraction) * self.bounds.width, y: 0.0), size: self.titleOffsetContainer.bounds.size), completion: { _ in
+        transition.setBounds(view: self.titleOffsetContainer, bounds: CGRect(origin: CGPoint(), size: self.titleOffsetContainer.bounds.size))
+        transition.setAlpha(view: self.titleOffsetContainer, alpha: pow(fraction, 2.0), completion: { _ in
             completion()
         })
         for container in self.rightPillContainers {
@@ -233,6 +242,12 @@ final class NavigationBarContentView: UIView {
             if let accessibilityLabel = button.overflow?.title ?? button.accessibilityLabel ?? navigationButtonTextLabel(button.content) ?? self.currentStrings.flatMap({ navigationButtonIconLabel(button.content, strings: $0) }) {
                 buttonComponentView.accessibilityLabel = accessibilityLabel
             }
+            buttonComponentView.accessibilityCustomActions = button.accessibilityActions.isEmpty ? nil : button.accessibilityActions.map { action in
+                return UIAccessibilityCustomAction(name: action.name, actionHandler: { _ in
+                    action.perform()
+                    return true
+                })
+            }
             if case let .node(nodeValue) = button.content, button.accessibilityValue == nil {
                 // A custom node button (a toggle drawn by the screen) carries its own state.
                 buttonComponentView.accessibilityValue = nodeValue.accessibilityValue
@@ -250,7 +265,7 @@ final class NavigationBarContentView: UIView {
 
     /// `itemsTransition` (default: `transition`) places the back button and the buttons: the bar passes `.immediate`
     /// while it animates a change of its capsules' items itself (`startInPlaceChange`).
-    func update(theme: NavigationBarTheme, strings: NavigationBarStrings, content: NavigationBarComponent.Content, leftInset: CGFloat, rightInset: CGFloat, size: CGSize, columnLength: CGFloat?, openOverflow: ((UIView, [NavigationBarComponent.OverflowItem]) -> Void)?, transition: ComponentTransition, itemsTransition: ComponentTransition? = nil) {
+    func update(theme: NavigationBarTheme, strings: NavigationBarStrings, content: NavigationBarComponent.Content, leftInset: CGFloat, rightInset: CGFloat, placesLeadingButtonsOnRight: Bool = false, size: CGSize, columnLength: CGFloat?, openOverflow: ((UIView, [NavigationBarComponent.OverflowItem]) -> Void)?, transition: ComponentTransition, itemsTransition: ComponentTransition? = nil) {
         let itemsTransition = itemsTransition ?? transition
         let alphaTransition: ComponentTransition = itemsTransition.animation.isImmediate ? .immediate : .easeInOut(duration: 0.3)
         self.currentStrings = strings
@@ -463,16 +478,30 @@ final class NavigationBarContentView: UIView {
         let backInRow = displayBackButton && columnLayout?.backFrame == nil
         self.leftCapsuleTint = backInRow ? .generic : navigationBarCapsuleTint(placement.rowLeftButton.map { [$0] } ?? [])
 
-        let leftExtent = leftInset + nextLeftButtonX
-        let rightExtent = rightInset + navigationBarRightButtonsExtent(navigationBarRightPillMetrics(widths: rightPillWidths))
-        let remainingWidth = navigationBarTitleAvailableWidth(rowWidth: size.width, leftExtent: leftExtent, rightExtent: rightExtent)
+        self.rowActionWidths = navigationBarRowActionWidths(leading: nextLeftButtonX, trailing: navigationBarRightButtonsExtent(navigationBarRightPillMetrics(widths: rightPillWidths)), placesLeadingButtonsOnRight: placesLeadingButtonsOnRight)
+        let leftExtent = leftInset + self.rowActionWidths.left
+        let rightExtent = rightInset + self.rowActionWidths.right
+        let remainingWidth: CGFloat
+        if placesLeadingButtonsOnRight {
+            remainingWidth = max(0.0, size.width - leftExtent - rightExtent - 16.0)
+        } else {
+            remainingWidth = navigationBarTitleAvailableWidth(rowWidth: size.width, leftExtent: leftExtent, rightExtent: rightExtent)
+        }
+        func titleFrame(for measured: CGSize) -> CGRect {
+            var frame = navigationBarCenteredFrame(size: measured, rowSize: size)
+            if placesLeadingButtonsOnRight {
+                frame.size.width = min(frame.width, remainingWidth)
+                frame.origin.x = max(leftExtent + 8.0, min(frame.minX, size.width - rightExtent - 8.0 - frame.width))
+            }
+            return frame
+        }
 
         let titleTextSize = self.titleTextView.updateLayout(CGSize(width: remainingWidth, height: size.height))
-        let titleFrame = navigationBarCenteredFrame(size: titleTextSize, rowSize: size)
+        let textFrame = titleFrame(for: titleTextSize)
         if titleTextUpdated {
-            self.titleTextView.frame = titleFrame
+            self.titleTextView.frame = textFrame
         } else {
-            transition.setFrame(view: self.titleTextView, frame: titleFrame)
+            transition.setFrame(view: self.titleTextView, frame: textFrame)
         }
 
         if case let .component(titleComponent) = content.title {
@@ -496,7 +525,7 @@ final class NavigationBarContentView: UIView {
                 if titleContentComponentView.superview == nil {
                     self.titleScaleContainer.addSubview(titleContentComponentView)
                 }
-                titleContentTransition.setFrame(view: titleContentComponentView, frame: navigationBarCenteredFrame(size: titleContentSize, rowSize: size))
+                titleContentTransition.setFrame(view: titleContentComponentView, frame: titleFrame(for: titleContentSize))
             }
         } else if let titleContentView = self.titleContentView {
             self.titleContentView = nil

@@ -1246,6 +1246,28 @@ final class NavigationBarNodeTests: XCTestCase {
         XCTAssertEqual(node.glassReadaptationCountForTesting, 1)
     }
 
+    // A screen that changes the backdrop under the bar by hand (the profile's look switch) has the glass adapt at once,
+    // while a capsule still animates in place: the bar's own re-adaptation waits for it to settle, and the profile's Edit,
+    // appearing as its tabs unpinned, showed light over the cover for 0.35 s, then stepped (measured on K2).
+    func test_readaptGlassToBackdrop_readaptsAtOnce_whileACapsuleAnimatesInPlace() {
+        let item = UINavigationItem(title: "Profile")
+        item.rightBarButtonItem = UIBarButtonItem(title: "Edit", style: .plain, target: nil, action: nil)
+        let node = self.makeNode()
+        node.item = item
+        node.previousItem = .item(UINavigationItem())
+        self.layout(node)
+        item.setRightBarButton(UIBarButtonItem(title: "Done", style: .done, target: nil, action: nil), animated: true)
+        node.layout()
+        guard let rowView = node.rowViewForTesting, rowView.inPlaceStateForTesting(isLeft: false) != nil else {
+            XCTFail("no in-place animation")
+            return
+        }
+        let count = node.glassReadaptationCountForTesting
+        node.readaptGlassToBackdrop()
+        XCTAssertEqual(node.glassReadaptationCountForTesting, count + 1)
+        XCTAssertNotNil(rowView.inPlaceStateForTesting(isLeft: false))
+    }
+
     // A new theme that keeps the glass (a colour of the buttons) leaves the glass as it adapted.
     func test_themeChangeKeepingTheGlass_doesNotReadapt() {
         let node = self.makeLaidOutNode(title: "Profile", rightItem: UIBarButtonItem(title: "Edit", style: .plain, target: nil, action: nil))

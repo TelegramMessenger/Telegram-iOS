@@ -17,7 +17,9 @@ import RemoteBuild
 import TartBuild
 import GenerateProfiles
 import ICUImportCheck
+import JSCImportCheck
 import PostboxImportCheck
+import QuickJSImportCheck
 
 
 class ResolvedCodesigningData:
@@ -199,6 +201,10 @@ class BazelCommandLine:
             ] + self.common_release_args
         else:
             raise Exception('Unknown configuration {}'.format(configuration))
+        # The message-widget runtime's JSC backend, in every configuration: JSC ships (spec D11, the user's decision of
+        # 2026-11-17); the server's ios_widgets_engine selects it. JSCImportCheck.py checks the built .ipa.
+        if JSCImportCheck.switch_set(configuration):
+            self.configuration_args.append(JSCImportCheck.SWITCH_DEFINE)
 
     def set_watch_app(self, api_id, api_hash, signing_identity, provisioning_profile):
         self.embed_watch_app = True
@@ -327,7 +333,10 @@ class BazelCommandLine:
         print(subprocess.list2cmdline(combined_arguments))
         call_executable(combined_arguments)
 
-    def invoke_test(self, test_target='Tests/AllTests', test_filter=None):
+    def invoke_test(self, test_patterns, test_filter=None, test_jobs=None):
+        """Runs the tests `test_patterns` match (bazel target patterns; a `-` one subtracts), iOS and host (macOS) tests
+        in one run: only tests are built, and every test runs even after one failed to build or pass. `test_jobs`: at
+        most that many tests at once (bazel's default: one per core)."""
         combined_arguments = [
             self.build_environment.bazel_path
         ]
@@ -336,8 +345,11 @@ class BazelCommandLine:
 
         combined_arguments += ['--cache_test_results=no']
         combined_arguments += ['--test_output=errors']
+        combined_arguments += ['--build_tests_only']
+        combined_arguments += ['--keep_going']
+        if test_jobs is not None:
+            combined_arguments += ['--local_test_jobs={}'.format(test_jobs)]
 
-        combined_arguments += [test_target]
         if test_filter:
             combined_arguments += ['--test_filter={}'.format(test_filter)]
 
@@ -357,6 +369,9 @@ class BazelCommandLine:
             ]
 
         combined_arguments += self.configuration_args
+
+        # After `--`, so a subtracting pattern is not read as an option.
+        combined_arguments += ['--'] + list(test_patterns)
 
         print('TelegramBuild: running')
         print(subprocess.list2cmdline(combined_arguments))
@@ -488,7 +503,7 @@ def resolve_configuration(base_path, bazel_command_line: BazelCommandLine, argum
         sys.exit(1)
 
     if bazel_command_line is not None:
-        build_configuration.write_to_variables_file(bazel_path=bazel_command_line.bazel, use_xcode_managed_codesigning=codesigning_data.use_xcode_managed_codesigning, aps_environment=codesigning_data.aps_environment, path=configuration_repository_path + '/variables.bzl')
+        build_configuration.write_to_variables_file(bazel_path=bazel_command_line.bazel, use_xcode_managed_codesigning=codesigning_data.use_xcode_managed_codesigning, aps_environment=codesigning_data.aps_environment, path=configuration_repository_path + '/variables.bzl', has_widget_runtime_profile=os.path.exists(provisioning_path + '/WidgetRuntime.mobileprovision'))
 
     provisioning_profile_files = []
     for file_name in os.listdir(provisioning_path):
@@ -610,6 +625,8 @@ def resolve_watch_provisioning_profile(arguments, base_path):
 def build(bazel, arguments):
     if PostboxImportCheck.run(os.getcwd()) != 0:
         sys.exit(1)
+    if QuickJSImportCheck.run(os.getcwd()) != 0:
+        sys.exit(1)
 
     bazel_command_line = BazelCommandLine(
         bazel=bazel,
@@ -663,6 +680,9 @@ def build(bazel, arguments):
     built_ipa_path = 'bazel-bin/Telegram/Telegram.ipa'
     if os.path.exists(built_ipa_path) and ICUImportCheck.run([built_ipa_path]) != 0:
         sys.exit(1)
+    # JavaScriptCore only where the JSC switch is set, and the backend's private functions weak there (spec D11).
+    if os.path.exists(built_ipa_path) and JSCImportCheck.run(arguments.configuration, [built_ipa_path]) != 0:
+        sys.exit(1)
 
     if arguments.outputBuildArtifactsPath is not None:
         artifacts_path = os.path.abspath(arguments.outputBuildArtifactsPath)
@@ -698,8 +718,28 @@ def build(bazel, arguments):
         shutil.rmtree(artifacts_path + '/DSYMs')
 
 
+# What `Make.py test --suite` runs: bazel target patterns, iOS and host (macOS) tests together (`invoke_test`).
+TEST_SUITES = {
+    # Every test of the workspace (`.bazelignore` keeps vendored trees with Bazel files of their own out of `//...`).
+    # Wildcards skip `manual` tests.
+    'all': ['//...'],
+    # State sync: TelegramCore's tests on both paths (`Tests/StateSync`, the truth server's sessions), the Lean sync
+    # core's proofs (the world theorems, `ModelProofsTest`, which app builds do not check) and `#guard`s, and the Lean
+    # runtime. Run for every change to the core, `TelegramCore/Sources/State/`, `Tests/StateSync/` or the runtime.
+    'sync': [
+        '//submodules/TelegramCore:TelegramCoreTests',
+        '//submodules/TelegramCore:TelegramCoreTestsLeanSyncCore',
+        '//submodules/TelegramCore/SyncCore/...',
+        '//third-party/lean-runtime/...',
+    ],
+}
+TEST_SUITE_JOBS = 4
+
+
 def test(bazel, arguments):
     if PostboxImportCheck.run(os.getcwd()) != 0:
+        sys.exit(1)
+    if QuickJSImportCheck.run(os.getcwd()) != 0:
         sys.exit(1)
 
     bazel_command_line = BazelCommandLine(
@@ -724,7 +764,13 @@ def test(bazel, arguments):
     bazel_command_line.set_configuration('debug_sim_arm64')
     bazel_command_line.set_build_number('10000')
 
-    bazel_command_line.invoke_test(test_target=arguments.target, test_filter=arguments.testFilter)
+    if arguments.target is not None:
+        # Several targets go to one bazel invocation, which runs them in parallel.
+        bazel_command_line.invoke_test(test_patterns=arguments.target, test_filter=arguments.testFilter)
+    else:
+        # A suite runs four tests at a time: each iOS test boots a simulator of its own, and at bazel's default (one per
+        # core) the simulators starve each other into timeouts.
+        bazel_command_line.invoke_test(test_patterns=TEST_SUITES[arguments.suite], test_filter=arguments.testFilter, test_jobs=TEST_SUITE_JOBS)
 
 
 def query(bazel, arguments):
@@ -952,15 +998,23 @@ if __name__ == '__main__':
 
     testParser = subparsers.add_parser(
         'test', help='''
-            Run all tests.
+            Run tests: a suite (default: every test), or one target.
             '''
     )
     add_project_and_build_common_arguments(testParser)
     testParser.add_argument(
+        '--suite',
+        choices=sorted(TEST_SUITES.keys()),
+        default='all',
+        help='The tests to run: all (default; every iOS and host test) or sync (state sync and the Lean sync core, for '
+             'any change to them).'
+    )
+    testParser.add_argument(
         '--target',
         type=str,
-        default='Tests/AllTests',
-        help='Bazel test target to run (default: Tests/AllTests, the full suite).'
+        action='append',
+        default=None,
+        help='A bazel test target to run instead of a suite; repeat it to run several in one invocation, in parallel.'
     )
     testParser.add_argument(
         '--testFilter',

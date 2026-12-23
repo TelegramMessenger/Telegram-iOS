@@ -39,6 +39,9 @@ import ButtonComponent
 import BundleIconComponent
 import AnimatedTextComponent
 import TextFormat
+import AlertComponent
+import AlertHeaderComponent
+import LottieComponent
 
 private func isIncludedCommunityContainer(_ peer: EnginePeer?, filter: ChatListNodePeersFilter) -> Bool {
     if filter.contains(.includeCommunities), case .community = peer {
@@ -449,6 +452,67 @@ private enum ChatListRecentEntry: Comparable, Identifiable {
     }
 }
 
+/// What a peer result says beyond its title where the search asks for it (`ChatListNodePeersFilter.displaySearchPeerDetails`,
+/// the forward picker): the presence or member count of its second line, and the query whose match its title highlights.
+public struct ChatListSearchPeerDetails: Equatable {
+    public var presence: EnginePeer.Presence?
+    public var memberCount: Int?
+    public var query: String
+
+    public init(presence: EnginePeer.Presence?, memberCount: Int?, query: String) {
+        self.presence = presence
+        self.memberCount = memberCount
+        self.query = query
+    }
+}
+
+/// The second line of a peer result with `ChatListSearchPeerDetails`: a user's presence (a bot's or support account's
+/// line as in the recent list), a group's or channel's username and member count.
+func chatListSearchPeerDetailsStatus(peer: EnginePeer, details: ChatListSearchPeerDetails, accountPeerId: EnginePeer.Id, strings: PresentationStrings, dateTimeFormat: PresentationDateTimeFormat) -> ContactsPeerItemStatus {
+    if peer.id.isRepliesOrVerificationCodes {
+        return .none
+    }
+    let countString: String?
+    let fallbackString: String
+    switch peer {
+    case let .user(user):
+        let servicePeer = isServicePeer(peer._asPeer())
+        if user.flags.contains(.isSupport) && !servicePeer {
+            return .custom(string: NSAttributedString(string: strings.Bot_GenericSupportStatus), multiline: false, isActive: false, icon: nil)
+        } else if let _ = user.botInfo {
+            if let subscriberCount = user.subscriberCount {
+                return .custom(string: NSAttributedString(string: strings.Conversation_StatusBotSubscribers(subscriberCount)), multiline: false, isActive: false, icon: nil)
+            } else {
+                return .custom(string: NSAttributedString(string: strings.Bot_GenericBotStatus), multiline: false, isActive: false, icon: nil)
+            }
+        } else if user.id != accountPeerId && !servicePeer {
+            return .presence(details.presence ?? EnginePeer.Presence(status: .longTimeAgo, lastActivity: 0), dateTimeFormat)
+        } else {
+            return .none
+        }
+    case let .legacyGroup(group):
+        let count = details.memberCount ?? group.participantCount
+        countString = count > 0 ? strings.Conversation_StatusMembers(Int32(count)) : nil
+        fallbackString = strings.Group_Status
+    case let .channel(channel):
+        let count = details.memberCount ?? 0
+        if case .broadcast = channel.info {
+            countString = count > 0 ? strings.Conversation_StatusSubscribers(Int32(count)) : nil
+            fallbackString = strings.Channel_Status
+        } else {
+            countString = count > 0 ? strings.Conversation_StatusMembers(Int32(count)) : nil
+            fallbackString = strings.Group_Status
+        }
+    default:
+        return .none
+    }
+    if peer.addressName != nil {
+        return .addressName(countString.flatMap { ", " + $0 } ?? "")
+    } else {
+        return .custom(string: NSAttributedString(string: countString ?? fallbackString), multiline: false, isActive: false, icon: nil)
+    }
+}
+
 public enum ChatListSearchEntryStableId: Hashable {
     case threadId(Int64)
     case localPeerId(EnginePeer.Id)
@@ -515,9 +579,9 @@ public enum ChatListSearchEntry: Comparable, Identifiable {
     }
 
     case topic(EnginePeer, ChatListItemContent.ThreadInfo, Int, PresentationTheme, PresentationStrings, ChatListSearchSectionExpandType)
-    case recentlySearchedPeer(EnginePeer, EnginePeer?, (Int32, Bool)?, Int, PresentationTheme, PresentationStrings, PresentationPersonNameOrder, PresentationPersonNameOrder, PeerStoryStats?, Bool)
+    case recentlySearchedPeer(EnginePeer, EnginePeer?, (Int32, Bool)?, Int, PresentationTheme, PresentationStrings, PresentationPersonNameOrder, PresentationPersonNameOrder, PeerStoryStats?, Bool, ChatListSearchPeerDetails?)
     case adPeer(AdPeer, Int, PresentationTheme, PresentationStrings, PresentationPersonNameOrder, PresentationPersonNameOrder, ChatListSearchSectionExpandType, String?)
-    case localPeer(EnginePeer, EnginePeer?, (Int32, Bool)?, Int, PresentationTheme, PresentationStrings, PresentationPersonNameOrder, PresentationPersonNameOrder, ChatListSearchSectionExpandType, PeerStoryStats?, Bool, Bool)
+    case localPeer(EnginePeer, EnginePeer?, (Int32, Bool)?, Int, PresentationTheme, PresentationStrings, PresentationPersonNameOrder, PresentationPersonNameOrder, ChatListSearchSectionExpandType, PeerStoryStats?, Bool, Bool, ChatListSearchPeerDetails?)
     case globalPeer(FoundPeer, (Int32, Bool)?, Int, PresentationTheme, PresentationStrings, PresentationPersonNameOrder, PresentationPersonNameOrder, ChatListSearchSectionExpandType, PeerStoryStats?, Bool, String?)
     case message(EngineMessage, EngineRenderedPeer, EnginePeerReadCounters?, EngineMessageHistoryThread.Info?, ChatListPresentationData, Int32, Bool?, Bool, MessageOrderingKey, (id: String, size: Int64, isFirstInList: Bool)?, MessageSection, Bool, PeerStoryStats?, Bool, TelegramSearchPeersScope, Bool)
     case messagePlaceholder(Int32, ChatListPresentationData, TelegramSearchPeersScope)
@@ -531,9 +595,9 @@ public enum ChatListSearchEntry: Comparable, Identifiable {
             return .supportRecentHashtag(hashtag)
         case let .topic(_, threadInfo, _, _, _, _):
             return .threadId(threadInfo.id)
-        case let .recentlySearchedPeer(peer, _, _, _, _, _, _, _, _, _):
+        case let .recentlySearchedPeer(peer, _, _, _, _, _, _, _, _, _, _):
             return .localPeerId(peer.id)
-        case let .localPeer(peer, _, _, _, _, _, _, _, _, _, _, _):
+        case let .localPeer(peer, _, _, _, _, _, _, _, _, _, _, _, _):
             return .localPeerId(peer.id)
         case let .adPeer(peer, _, _, _, _, _, _, _):
             return .globalPeerId(peer.peer.id)
@@ -564,14 +628,14 @@ public enum ChatListSearchEntry: Comparable, Identifiable {
             } else {
                 return false
             }
-        case let .recentlySearchedPeer(lhsPeer, lhsAssociatedPeer, lhsUnreadBadge, lhsIndex, lhsTheme, lhsStrings, lhsSortOrder, lhsDisplayOrder, lhsStoryStats, lhsRequiresPremiumForMessaging):
-            if case let .recentlySearchedPeer(rhsPeer, rhsAssociatedPeer, rhsUnreadBadge, rhsIndex, rhsTheme, rhsStrings, rhsSortOrder, rhsDisplayOrder, rhsStoryStats, rhsRequiresPremiumForMessaging) = rhs, lhsPeer == rhsPeer && lhsAssociatedPeer == rhsAssociatedPeer && lhsIndex == rhsIndex && lhsTheme === rhsTheme && lhsStrings === rhsStrings && lhsSortOrder == rhsSortOrder && lhsDisplayOrder == rhsDisplayOrder && lhsUnreadBadge?.0 == rhsUnreadBadge?.0 && lhsUnreadBadge?.1 == rhsUnreadBadge?.1 && lhsStoryStats == rhsStoryStats && lhsRequiresPremiumForMessaging == rhsRequiresPremiumForMessaging {
+        case let .recentlySearchedPeer(lhsPeer, lhsAssociatedPeer, lhsUnreadBadge, lhsIndex, lhsTheme, lhsStrings, lhsSortOrder, lhsDisplayOrder, lhsStoryStats, lhsRequiresPremiumForMessaging, lhsDetails):
+            if case let .recentlySearchedPeer(rhsPeer, rhsAssociatedPeer, rhsUnreadBadge, rhsIndex, rhsTheme, rhsStrings, rhsSortOrder, rhsDisplayOrder, rhsStoryStats, rhsRequiresPremiumForMessaging, rhsDetails) = rhs, lhsPeer == rhsPeer && lhsAssociatedPeer == rhsAssociatedPeer && lhsIndex == rhsIndex && lhsTheme === rhsTheme && lhsStrings === rhsStrings && lhsSortOrder == rhsSortOrder && lhsDisplayOrder == rhsDisplayOrder && lhsUnreadBadge?.0 == rhsUnreadBadge?.0 && lhsUnreadBadge?.1 == rhsUnreadBadge?.1 && lhsStoryStats == rhsStoryStats && lhsRequiresPremiumForMessaging == rhsRequiresPremiumForMessaging && lhsDetails == rhsDetails {
                 return true
             } else {
                 return false
             }
-        case let .localPeer(lhsPeer, lhsAssociatedPeer, lhsUnreadBadge, lhsIndex, lhsTheme, lhsStrings, lhsSortOrder, lhsDisplayOrder, lhsExpandType, lhsStoryStats, lhsRequiresPremiumForMessaging, lhsIsSelf):
-            if case let .localPeer(rhsPeer, rhsAssociatedPeer, rhsUnreadBadge, rhsIndex, rhsTheme, rhsStrings, rhsSortOrder, rhsDisplayOrder, rhsExpandType, rhsStoryStats, rhsRequiresPremiumForMessaging, rhsIsSelf) = rhs, lhsPeer == rhsPeer && lhsAssociatedPeer == rhsAssociatedPeer && lhsIndex == rhsIndex && lhsTheme === rhsTheme && lhsStrings === rhsStrings && lhsSortOrder == rhsSortOrder && lhsDisplayOrder == rhsDisplayOrder && lhsUnreadBadge?.0 == rhsUnreadBadge?.0 && lhsUnreadBadge?.1 == rhsUnreadBadge?.1 && lhsExpandType == rhsExpandType && lhsStoryStats == rhsStoryStats && lhsRequiresPremiumForMessaging == rhsRequiresPremiumForMessaging && lhsIsSelf == rhsIsSelf {
+        case let .localPeer(lhsPeer, lhsAssociatedPeer, lhsUnreadBadge, lhsIndex, lhsTheme, lhsStrings, lhsSortOrder, lhsDisplayOrder, lhsExpandType, lhsStoryStats, lhsRequiresPremiumForMessaging, lhsIsSelf, lhsDetails):
+            if case let .localPeer(rhsPeer, rhsAssociatedPeer, rhsUnreadBadge, rhsIndex, rhsTheme, rhsStrings, rhsSortOrder, rhsDisplayOrder, rhsExpandType, rhsStoryStats, rhsRequiresPremiumForMessaging, rhsIsSelf, rhsDetails) = rhs, lhsPeer == rhsPeer && lhsAssociatedPeer == rhsAssociatedPeer && lhsIndex == rhsIndex && lhsTheme === rhsTheme && lhsStrings === rhsStrings && lhsSortOrder == rhsSortOrder && lhsDisplayOrder == rhsDisplayOrder && lhsUnreadBadge?.0 == rhsUnreadBadge?.0 && lhsUnreadBadge?.1 == rhsUnreadBadge?.1 && lhsExpandType == rhsExpandType && lhsStoryStats == rhsStoryStats && lhsRequiresPremiumForMessaging == rhsRequiresPremiumForMessaging && lhsIsSelf == rhsIsSelf && lhsDetails == rhsDetails {
                 return true
             } else {
                 return false
@@ -712,21 +776,21 @@ public enum ChatListSearchEntry: Comparable, Identifiable {
             } else {
                 return true
             }
-        case let .recentlySearchedPeer(_, _, _, lhsIndex, _, _, _, _, _, _):
+        case let .recentlySearchedPeer(_, _, _, lhsIndex, _, _, _, _, _, _, _):
             if case .supportRecentHashtag = rhs {
                 return false
             } else if case .topic = rhs {
                 return false
-            } else if case let .recentlySearchedPeer(_, _, _, rhsIndex, _, _, _, _, _, _) = rhs {
+            } else if case let .recentlySearchedPeer(_, _, _, rhsIndex, _, _, _, _, _, _, _) = rhs {
                 return lhsIndex <= rhsIndex
             } else {
                 return true
             }
-        case let .localPeer(_, _, _, lhsIndex, _, _, _, _, _, _, _, _):
+        case let .localPeer(_, _, _, lhsIndex, _, _, _, _, _, _, _, _, _):
             switch rhs {
             case .supportRecentHashtag, .topic, .recentlySearchedPeer:
                 return false
-            case let .localPeer(_, _, _, rhsIndex, _, _, _, _, _, _, _, _):
+            case let .localPeer(_, _, _, rhsIndex, _, _, _, _, _, _, _, _, _):
                 return lhsIndex <= rhsIndex
             case .adPeer, .globalPeer, .message, .messagePlaceholder, .emptyMessagesFooter, .addContact:
                 return true
@@ -836,7 +900,7 @@ public enum ChatListSearchEntry: Comparable, Identifiable {
                 return ContactsPeerItem(presentationData: ItemListPresentationData(presentationData), sortOrder: .firstLast, displayOrder: .firstLast, context: context, peerMode: .generalSearch(isSavedMessages: false), peer: .thread(peer: peer, title: threadInfo.info.title, icon: threadInfo.info.icon, color: threadInfo.info.iconColor), status: .none, badge: nil, enabled: true, selection: .none, editing: ContactsPeerItemEditing(editable: false, editing: false, revealed: false), index: nil, header: header, isSideListStyle: filter.contains(.onlyLocationResults), action: { _ in
                     interaction.peerSelected(peer, nil, threadInfo.id, nil, false)
                 }, contextAction: nil, animationCache: interaction.animationCache, animationRenderer: interaction.animationRenderer)
-            case let .recentlySearchedPeer(peer, associatedPeer, unreadBadge, _, theme, strings, nameSortOrder, nameDisplayOrder, storyStats, requiresPremiumForMessaging):
+            case let .recentlySearchedPeer(peer, associatedPeer, unreadBadge, _, theme, strings, nameSortOrder, nameDisplayOrder, storyStats, requiresPremiumForMessaging, details):
                 let primaryPeer: EnginePeer
                 var chatPeer: EnginePeer?
                 if let associatedPeer = associatedPeer {
@@ -916,7 +980,12 @@ public enum ChatListSearchEntry: Comparable, Identifiable {
                     return supportNarrowSearchPeerItem(context: context, presentationData: narrowPresentationData, peer: chatPeer ?? primaryPeer, header: header, interaction: interaction)
                 }
 
-                return ContactsPeerItem(presentationData: ItemListPresentationData(presentationData), sortOrder: nameSortOrder, displayOrder: nameDisplayOrder, context: context, peerMode: .generalSearch(isSavedMessages: false), peer: .peer(peer: primaryPeer, chatPeer: chatPeer), status: .none, badge: badge, requiresPremiumForMessaging: requiresPremiumForMessaging, enabled: enabled, selection: .none, editing: ContactsPeerItemEditing(editable: false, editing: false, revealed: false), buttonAction: buttonAction, index: nil, header: header, action: { contactPeer in
+                var status: ContactsPeerItemStatus = .none
+                if let details {
+                    status = chatListSearchPeerDetailsStatus(peer: primaryPeer, details: details, accountPeerId: context.account.peerId, strings: strings, dateTimeFormat: presentationData.dateTimeFormat)
+                }
+
+                return ContactsPeerItem(presentationData: ItemListPresentationData(presentationData), sortOrder: nameSortOrder, displayOrder: nameDisplayOrder, context: context, peerMode: .generalSearch(isSavedMessages: false), peer: .peer(peer: primaryPeer, chatPeer: chatPeer), status: status, badge: badge, requiresPremiumForMessaging: requiresPremiumForMessaging, enabled: enabled, selection: .none, editing: ContactsPeerItemEditing(editable: false, editing: false, revealed: false), buttonAction: buttonAction, index: nil, header: header, searchQuery: details?.query, titleHighlightQuery: details?.query, action: { contactPeer in
                     if case let .peer(maybePeer, maybeChatPeer) = contactPeer, let peer = maybePeer, let chatPeer = maybeChatPeer {
                         interaction.peerSelected(chatPeer, peer, nil, nil, false)
                     } else {
@@ -981,7 +1050,7 @@ public enum ChatListSearchEntry: Comparable, Identifiable {
                         context.engine.messages.markAdAsSeen(opaqueId: peer.opaqueId)
                     }
                 })
-            case let .localPeer(peer, associatedPeer, unreadBadge, _, theme, strings, nameSortOrder, nameDisplayOrder, expandType, storyStats, requiresPremiumForMessaging, isSelf):
+            case let .localPeer(peer, associatedPeer, unreadBadge, _, theme, strings, nameSortOrder, nameDisplayOrder, expandType, storyStats, requiresPremiumForMessaging, isSelf, details):
                 let primaryPeer: EnginePeer
                 var chatPeer: EnginePeer?
                 if let associatedPeer = associatedPeer {
@@ -1080,6 +1149,10 @@ public enum ChatListSearchEntry: Comparable, Identifiable {
                     }
                 }
 
+                if let details {
+                    status = chatListSearchPeerDetailsStatus(peer: primaryPeer, details: details, accountPeerId: context.account.peerId, strings: strings, dateTimeFormat: presentationData.dateTimeFormat)
+                }
+
                 var buttonAction: ContactsPeerItemButtonAction?
                 if case .chats = key, case let .user(user) = primaryPeer, let botInfo = user.botInfo, botInfo.flags.contains(.hasWebApp) {
                     buttonAction = ContactsPeerItemButtonAction(
@@ -1095,7 +1168,7 @@ public enum ChatListSearchEntry: Comparable, Identifiable {
                     return supportNarrowSearchPeerItem(context: context, presentationData: narrowPresentationData, peer: chatPeer ?? primaryPeer, header: header, interaction: interaction)
                 }
 
-                return ContactsPeerItem(presentationData: ItemListPresentationData(presentationData), sortOrder: nameSortOrder, displayOrder: nameDisplayOrder, context: context, peerMode: .generalSearch(isSavedMessages: isSavedMessages), aliasHandling: isSelf ? .standard : .treatSelfAsSaved, peer: .peer(peer: primaryPeer, chatPeer: chatPeer), status: status, badge: badge, requiresPremiumForMessaging: requiresPremiumForMessaging, enabled: enabled, selection: .none, editing: ContactsPeerItemEditing(editable: false, editing: false, revealed: false), buttonAction: buttonAction, index: nil, header: header, isSideListStyle: filter.contains(.onlyLocationResults), action: { contactPeer in
+                return ContactsPeerItem(presentationData: ItemListPresentationData(presentationData), sortOrder: nameSortOrder, displayOrder: nameDisplayOrder, context: context, peerMode: .generalSearch(isSavedMessages: isSavedMessages), aliasHandling: isSelf ? .standard : .treatSelfAsSaved, peer: .peer(peer: primaryPeer, chatPeer: chatPeer), status: status, badge: badge, requiresPremiumForMessaging: requiresPremiumForMessaging, enabled: enabled, selection: .none, editing: ContactsPeerItemEditing(editable: false, editing: false, revealed: false), buttonAction: buttonAction, index: nil, header: header, searchQuery: details?.query, titleHighlightQuery: details?.query, isSideListStyle: filter.contains(.onlyLocationResults), action: { contactPeer in
                     if case let .peer(maybePeer, maybeChatPeer) = contactPeer, let peer = maybePeer, let chatPeer = maybeChatPeer {
                         interaction.peerSelected(chatPeer, peer, nil, nil, false)
                     } else {
@@ -1185,7 +1258,7 @@ public enum ChatListSearchEntry: Comparable, Identifiable {
                     isSavedMessages = true
                 }
 
-                return ContactsPeerItem(presentationData: ItemListPresentationData(presentationData), sortOrder: nameSortOrder, displayOrder: nameDisplayOrder, context: context, peerMode: .generalSearch(isSavedMessages: isSavedMessages), peer: .peer(peer: peer.peer, chatPeer: peer.peer), status: .addressName(suffixString), badge: badge, requiresPremiumForMessaging: requiresPremiumForMessaging, enabled: enabled, selection: .none, editing: ContactsPeerItemEditing(editable: false, editing: false, revealed: false), index: nil, header: header, searchQuery: query, isAd: false, action: { _ in
+                return ContactsPeerItem(presentationData: ItemListPresentationData(presentationData), sortOrder: nameSortOrder, displayOrder: nameDisplayOrder, context: context, peerMode: .generalSearch(isSavedMessages: isSavedMessages), peer: .peer(peer: peer.peer, chatPeer: peer.peer), status: .addressName(suffixString), badge: badge, requiresPremiumForMessaging: requiresPremiumForMessaging, enabled: enabled, selection: .none, editing: ContactsPeerItemEditing(editable: false, editing: false, revealed: false), index: nil, header: header, searchQuery: query, titleHighlightQuery: filter.contains(.displaySearchPeerDetails) ? query : nil, isAd: false, action: { _ in
                     interaction.peerSelected(peer.peer, nil, nil, nil, false)
                 }, disabledAction: { _ in
                     interaction.disabledPeerSelected(peer.peer, nil, requiresPremiumForMessaging ? .premiumRequired : .generic)
@@ -1588,21 +1661,34 @@ public struct ChatListSearchOptions {
     let peer: (EnginePeer.Id, Bool, String)?
     let date: (Int32?, Int32, String)?
     let folder: (Int32, String)?
+    /// A forum's topic icon (`ChatListTopicIconTagsComponent`): only the topics with it, with or without a query.
+    let topicIconFileId: Int64?
+
+    init(peer: (EnginePeer.Id, Bool, String)?, date: (Int32?, Int32, String)?, folder: (Int32, String)?, topicIconFileId: Int64? = nil) {
+        self.peer = peer
+        self.date = date
+        self.folder = folder
+        self.topicIconFileId = topicIconFileId
+    }
 
     var isEmpty: Bool {
-        return self.peer == nil && self.date == nil && self.folder == nil
+        return self.peer == nil && self.date == nil && self.folder == nil && self.topicIconFileId == nil
     }
 
     func withUpdatedPeer(_ peerIdIsGroupAndName: (EnginePeer.Id, Bool, String)?) -> ChatListSearchOptions {
-        return ChatListSearchOptions(peer: peerIdIsGroupAndName, date: self.date, folder: self.folder)
+        return ChatListSearchOptions(peer: peerIdIsGroupAndName, date: self.date, folder: self.folder, topicIconFileId: self.topicIconFileId)
     }
 
     func withUpdatedDate(_ minDateMaxDateAndTitle: (Int32?, Int32, String)?) -> ChatListSearchOptions {
-        return ChatListSearchOptions(peer: self.peer, date: minDateMaxDateAndTitle, folder: self.folder)
+        return ChatListSearchOptions(peer: self.peer, date: minDateMaxDateAndTitle, folder: self.folder, topicIconFileId: self.topicIconFileId)
     }
 
     func withUpdatedFolder(_ folder: (Int32, String)?) -> ChatListSearchOptions {
-        return ChatListSearchOptions(peer: self.peer, date: self.date, folder: folder)
+        return ChatListSearchOptions(peer: self.peer, date: self.date, folder: folder, topicIconFileId: self.topicIconFileId)
+    }
+
+    func withUpdatedTopicIconFileId(_ topicIconFileId: Int64?) -> ChatListSearchOptions {
+        return ChatListSearchOptions(peer: self.peer, date: self.date, folder: self.folder, topicIconFileId: topicIconFileId)
     }
 }
 
@@ -2996,7 +3082,8 @@ final class ChatListSearchListPaneNode: ASDisplayNode, ChatListSearchPaneNode {
                 foundRemoteMessages = .single(([FoundRemoteMessages(messages: [], readCounters: [:], threadsData: [:], totalCount: 0)], false))
             } else if peersFilter.contains(.doNotSearchMessages) {
                 foundRemoteMessages = .single(([FoundRemoteMessages(messages: [], readCounters: [:], threadsData: [:], totalCount: 0)], false))
-            } else if key == .apps {
+            } else if key == .apps || options?.topicIconFileId != nil {
+                // A topic icon filters the forum's topics, not its messages.
                 foundRemoteMessages = .single(([FoundRemoteMessages(messages: [], readCounters: [:], threadsData: [:], totalCount: 0)], false))
             } else if key == .globalPosts && (cleanFinalQuery.isEmpty || approvedGlobalPostQueryState?.query != finalQuery) {
                 if cleanFinalQuery.isEmpty {
@@ -3117,7 +3204,11 @@ final class ChatListSearchListPaneNode: ASDisplayNode, ChatListSearchPaneNode {
             }
 
             let foundThreads: Signal<[EngineChatList.Item], NoError>
-            if case let .forum(peerId) = location, (key == .topics || key == .chats) {
+            if case let .forum(peerId) = location, (key == .topics || key == .chats), let topicIconFileId = options?.topicIconFileId {
+                // The server filters by icon (layer 234), with the query if there is one; the local list would only
+                // show the topics loaded so far. No empty first value: it would flash "no results" until the answer.
+                foundThreads = context.engine.messages.searchForumTopics(peerId: peerId, query: cleanFinalQuery.isEmpty ? nil : cleanFinalQuery, iconEmojiId: topicIconFileId)
+            } else if case let .forum(peerId) = location, (key == .topics || key == .chats) {
                 foundThreads = chatListViewForLocation(chatListLocation: location, location: .initial(count: 1000, filter: nil), account: context.account, shouldLoadCanMessagePeer: true)
                 |> map { view -> [EngineChatList.Item] in
                     var filteredItems: [EngineChatList.Item] = []
@@ -3475,7 +3566,7 @@ final class ChatListSearchListPaneNode: ASDisplayNode, ChatListSearchPaneNode {
                 if lowercasedQuery.count > 1 && (presentationData.strings.DialogList_SavedMessages.lowercased().hasPrefix(lowercasedQuery) || "saved messages".hasPrefix(lowercasedQuery)) {
                     if !existingPeerIds.contains(accountPeer.id), filteredPeer(EnginePeer(accountPeer), EnginePeer(accountPeer)) {
                         existingPeerIds.insert(accountPeer.id)
-                        entries.append(.localPeer(EnginePeer(accountPeer), nil, nil, index, presentationData.theme, presentationData.strings, presentationData.nameSortOrder, presentationData.nameDisplayOrder, localExpandType, nil, false, false))
+                        entries.append(.localPeer(EnginePeer(accountPeer), nil, nil, index, presentationData.theme, presentationData.strings, presentationData.nameSortOrder, presentationData.nameDisplayOrder, localExpandType, nil, false, false, nil))
                         index += 1
                     }
                 }
@@ -3485,7 +3576,7 @@ final class ChatListSearchListPaneNode: ASDisplayNode, ChatListSearchPaneNode {
                         if renderedPeer.peerId == context.account.peerId, let peer = renderedPeer.peers[renderedPeer.peerId], filteredPeer(peer, EnginePeer(accountPeer)) {
                             if !existingPeerIds.contains(peer.id) {
                                 existingPeerIds.insert(peer.id)
-                                entries.append(.localPeer(peer, nil, nil, index, presentationData.theme, presentationData.strings, presentationData.nameSortOrder, presentationData.nameDisplayOrder, localExpandType, nil, false, true))
+                                entries.append(.localPeer(peer, nil, nil, index, presentationData.theme, presentationData.strings, presentationData.nameSortOrder, presentationData.nameDisplayOrder, localExpandType, nil, false, true, nil))
                             }
                             break
                         }
@@ -3507,7 +3598,7 @@ final class ChatListSearchListPaneNode: ASDisplayNode, ChatListSearchPaneNode {
                                 associatedPeer = renderedPeer.chatOrMonoforumMainPeer
                             }
 
-                            entries.append(.recentlySearchedPeer(peer, associatedPeer, foundLocalPeers.unread[peer.id], index, presentationData.theme, presentationData.strings, presentationData.nameSortOrder, presentationData.nameDisplayOrder, nil, false))
+                            entries.append(.recentlySearchedPeer(peer, associatedPeer, foundLocalPeers.unread[peer.id], index, presentationData.theme, presentationData.strings, presentationData.nameSortOrder, presentationData.nameDisplayOrder, nil, false, nil))
 
                             index += 1
                         }
@@ -3537,7 +3628,7 @@ final class ChatListSearchListPaneNode: ASDisplayNode, ChatListSearchPaneNode {
 
                             if matches {
                                 existingPeerIds.insert(peer.id)
-                                entries.append(.localPeer(peer, associatedPeer, nil, index, presentationData.theme, presentationData.strings, presentationData.nameSortOrder, presentationData.nameDisplayOrder, localExpandType, nil, false, false))
+                                entries.append(.localPeer(peer, associatedPeer, nil, index, presentationData.theme, presentationData.strings, presentationData.nameSortOrder, presentationData.nameDisplayOrder, localExpandType, nil, false, false, nil))
                             }
                         }
                     }
@@ -3562,7 +3653,7 @@ final class ChatListSearchListPaneNode: ASDisplayNode, ChatListSearchPaneNode {
                                 associatedPeer = renderedPeer.chatOrMonoforumMainPeer
                             }
 
-                            entries.append(.localPeer(peer, associatedPeer, foundLocalPeers.unread[peer.id], index, presentationData.theme, presentationData.strings, presentationData.nameSortOrder, presentationData.nameDisplayOrder, localExpandType, nil, false, false))
+                            entries.append(.localPeer(peer, associatedPeer, foundLocalPeers.unread[peer.id], index, presentationData.theme, presentationData.strings, presentationData.nameSortOrder, presentationData.nameDisplayOrder, localExpandType, nil, false, false, nil))
                             index += 1
                             numberOfLocalPeers += 1
                         }
@@ -3576,7 +3667,7 @@ final class ChatListSearchListPaneNode: ASDisplayNode, ChatListSearchPaneNode {
 
                     if !existingPeerIds.contains(peer.peer.id), filteredPeer(peer.peer, EnginePeer(accountPeer)) {
                         existingPeerIds.insert(peer.peer.id)
-                        entries.append(.localPeer(peer.peer, nil, nil, index, presentationData.theme, presentationData.strings, presentationData.nameSortOrder, presentationData.nameDisplayOrder, localExpandType, nil, false, false))
+                        entries.append(.localPeer(peer.peer, nil, nil, index, presentationData.theme, presentationData.strings, presentationData.nameSortOrder, presentationData.nameDisplayOrder, localExpandType, nil, false, false, nil))
                         index += 1
                         numberOfLocalPeers += 1
                     }
@@ -4121,15 +4212,24 @@ final class ChatListSearchListPaneNode: ASDisplayNode, ChatListSearchPaneNode {
             }
             var storyStatsIds: [EnginePeer.Id] = []
             var requiresPremiumForMessagingPeerIds: [EnginePeer.Id] = []
+            // With `.displaySearchPeerDetails`: the peers whose presence and member count the second line shows.
+            var detailsPeerIds: [EnginePeer.Id] = []
+            let displayDetails = peersFilter.contains(.displaySearchPeerDetails)
             for item in items {
                 switch item {
-                case let .recentlySearchedPeer(peer, _, _, _, _, _, _, _, _, _):
+                case let .recentlySearchedPeer(peer, associatedPeer, _, _, _, _, _, _, _, _, _):
                     storyStatsIds.append(peer.id)
+                    if displayDetails {
+                        detailsPeerIds.append((associatedPeer ?? peer).id)
+                    }
                     if case let .user(user) = peer, user.flags.contains(.requirePremium) {
                         requiresPremiumForMessagingPeerIds.append(peer.id)
                     }
-                case let .localPeer(peer, _, _, _, _, _, _, _, _, _, _, _):
+                case let .localPeer(peer, associatedPeer, _, _, _, _, _, _, _, _, _, _, _):
                     storyStatsIds.append(peer.id)
+                    if displayDetails {
+                        detailsPeerIds.append((associatedPeer ?? peer).id)
+                    }
                     if case let .user(user) = peer, user.flags.contains(.requirePremium) {
                         requiresPremiumForMessagingPeerIds.append(peer.id)
                     }
@@ -4157,9 +4257,15 @@ final class ChatListSearchListPaneNode: ASDisplayNode, ChatListSearchPaneNode {
                 ),
                 EngineDataMap(
                     requiresPremiumForMessagingPeerIds.map(TelegramEngine.EngineData.Item.Peer.IsPremiumRequiredForMessaging.init(id:))
+                ),
+                EngineDataMap(
+                    detailsPeerIds.map(TelegramEngine.EngineData.Item.Peer.Presence.init(id:))
+                ),
+                EngineDataMap(
+                    detailsPeerIds.map(TelegramEngine.EngineData.Item.Peer.ParticipantCount.init(id:))
                 )
             )
-            |> map { stats, requiresPremiumForMessaging -> ([ChatListSearchEntry], Bool, String?)? in
+            |> map { stats, requiresPremiumForMessaging, presences, participantCounts -> ([ChatListSearchEntry], Bool, String?)? in
                 var requiresPremiumForMessaging = requiresPremiumForMessaging
                 if !peersFilter.contains(.onlyWriteable) {
                     requiresPremiumForMessaging = [:]
@@ -4167,13 +4273,24 @@ final class ChatListSearchListPaneNode: ASDisplayNode, ChatListSearchPaneNode {
                     context.account.viewTracker.refreshCanSendMessagesForPeerIds(peerIds: requiresPremiumForMessagingPeerIds)
                 }
 
+                let details: (EnginePeer) -> ChatListSearchPeerDetails? = { primaryPeer in
+                    guard displayDetails else {
+                        return nil
+                    }
+                    return ChatListSearchPeerDetails(
+                        presence: presences[primaryPeer.id] ?? nil,
+                        memberCount: participantCounts[primaryPeer.id] ?? nil,
+                        query: query ?? ""
+                    )
+                }
+
                 var mappedItems = items
                 for i in 0 ..< mappedItems.count {
                     switch mappedItems[i] {
-                    case let .recentlySearchedPeer(peer, associatedPeer, unreadBadge, index, theme, strings, sortOrder, displayOrder, _, _):
-                        mappedItems[i] = .recentlySearchedPeer(peer, associatedPeer, unreadBadge, index, theme, strings, sortOrder, displayOrder, stats[peer.id] ?? nil, requiresPremiumForMessaging[peer.id] ?? false)
-                    case let .localPeer(peer, associatedPeer, unreadBadge, index, theme, strings, sortOrder, displayOrder, expandType, _, _, isSelf):
-                        mappedItems[i] = .localPeer(peer, associatedPeer, unreadBadge, index, theme, strings, sortOrder, displayOrder, expandType, stats[peer.id] ?? nil, requiresPremiumForMessaging[peer.id] ?? false, isSelf)
+                    case let .recentlySearchedPeer(peer, associatedPeer, unreadBadge, index, theme, strings, sortOrder, displayOrder, _, _, _):
+                        mappedItems[i] = .recentlySearchedPeer(peer, associatedPeer, unreadBadge, index, theme, strings, sortOrder, displayOrder, stats[peer.id] ?? nil, requiresPremiumForMessaging[peer.id] ?? false, details(associatedPeer ?? peer))
+                    case let .localPeer(peer, associatedPeer, unreadBadge, index, theme, strings, sortOrder, displayOrder, expandType, _, _, isSelf, _):
+                        mappedItems[i] = .localPeer(peer, associatedPeer, unreadBadge, index, theme, strings, sortOrder, displayOrder, expandType, stats[peer.id] ?? nil, requiresPremiumForMessaging[peer.id] ?? false, isSelf, details(associatedPeer ?? peer))
                     case let .globalPeer(peer, unreadBadge, index, theme, strings, sortOrder, displayOrder, expandType, _, _, searchQuery):
                         mappedItems[i] = .globalPeer(peer, unreadBadge, index, theme, strings, sortOrder, displayOrder, expandType, stats[peer.peer.id] ?? nil, requiresPremiumForMessaging[peer.peer.id] ?? false, searchQuery)
                     case let .message(message, peer, combinedPeerReadState, threadInfo, presentationData, totalCount, selected, displayCustomHeader, key, resourceId, section, allPaused, _, _, searchScope, supportUniqueResult):
@@ -4219,7 +4336,7 @@ final class ChatListSearchListPaneNode: ASDisplayNode, ChatListSearchPaneNode {
                 if let entries = entriesAndFlags {
                     var filteredEntries: [ChatListSearchEntry] = []
                     for entry in entries {
-                        if case let .localPeer(peer, _, _, _, _, _, _, _, _, _, _, _) = entry {
+                        if case let .localPeer(peer, _, _, _, _, _, _, _, _, _, _, _, _) = entry {
                             peers.append(peer)
                         } else if case .globalPeer = entry {
                         } else {
@@ -4275,36 +4392,42 @@ final class ChatListSearchListPaneNode: ASDisplayNode, ChatListSearchPaneNode {
                         return
                     }
 
-                    let actionSheet = ActionSheetController(presentationData: strongSelf.presentationData)
-                    var items: [ActionSheetItem] = []
-
-                    items.append(ActionSheetAnimationAndTextItem(title: strongSelf.presentationData.strings.DownloadList_ClearAlertTitle, text: strongSelf.presentationData.strings.DownloadList_ClearAlertText))
-
-                    items.append(ActionSheetButtonItem(title: strongSelf.presentationData.strings.DownloadList_OptionManageDeviceStorage, color: .accent, action: { [weak actionSheet] in
-                        actionSheet?.dismissAnimated()
-                        guard let strongSelf = self else {
-                            return
-                        }
-
-                        strongSelf.context.sharedContext.openStorageUsage(context: strongSelf.context)
-                    }))
-
-                    items.append(ActionSheetButtonItem(title: strongSelf.presentationData.strings.DownloadList_ClearDownloadList, color: .destructive, action: { [weak actionSheet] in
-                        actionSheet?.dismissAnimated()
-                        guard let strongSelf = self else {
-                            return
-                        }
-
-                        let _ = clearRecentDownloadList(postbox: strongSelf.context.account.postbox).startStandalone()
-                    }))
-
-                    actionSheet.setItemGroups([ActionSheetItemGroup(items: items), ActionSheetItemGroup(items: [
-                        ActionSheetButtonItem(title: strongSelf.presentationData.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak actionSheet] in
-                            actionSheet?.dismissAnimated()
-                        })
-                    ])])
+                    let context = strongSelf.context
+                    let strings = strongSelf.presentationData.strings
+                    let alertController = AlertScreen(
+                        context: context,
+                        configuration: AlertScreen.Configuration(actionAlignment: .vertical),
+                        content: [
+                            AnyComponentWithIdentity(id: "header", component: AnyComponent(AlertHeaderComponent(
+                                component: AnyComponentWithIdentity(id: "animation", component: AnyComponent(LottieComponent(
+                                    content: LottieComponent.AppBundleContent(name: "ClearDownloadList"),
+                                    startingPosition: .begin,
+                                    size: CGSize(width: 140.0, height: 140.0),
+                                    loop: true
+                                ))),
+                                size: CGSize(width: 140.0, height: 140.0)
+                            ))),
+                            AnyComponentWithIdentity(id: "title", component: AnyComponent(AlertTitleComponent(title: strings.DownloadList_ClearAlertTitle))),
+                            AnyComponentWithIdentity(id: "text", component: AnyComponent(AlertTextComponent(content: .plain(strings.DownloadList_ClearAlertText))))
+                        ],
+                        actions: [
+                            .init(title: strings.DownloadList_OptionManageDeviceStorage, type: .default, action: {
+                                guard let strongSelf = self else {
+                                    return
+                                }
+                                strongSelf.context.sharedContext.openStorageUsage(context: strongSelf.context)
+                            }),
+                            .init(title: strings.DownloadList_ClearDownloadList, type: .destructive, action: {
+                                guard let strongSelf = self else {
+                                    return
+                                }
+                                let _ = clearRecentDownloadList(postbox: strongSelf.context.account.postbox).startStandalone()
+                            }),
+                            .init(title: strings.Common_Cancel)
+                        ]
+                    )
                     strongSelf.interaction.dismissInput()
-                    strongSelf.interaction.present(actionSheet, nil)
+                    strongSelf.interaction.present(alertController, nil)
                 }, toggleAllPaused: {
                     guard let strongSelf = self else {
                         return
@@ -4528,9 +4651,10 @@ final class ChatListSearchListPaneNode: ASDisplayNode, ChatListSearchPaneNode {
 
             recentItems = combineLatest(
                 localChannels,
-                remoteChannels
+                remoteChannels,
+                presentationDataPromise.get()
             )
-            |> mapToSignal { localChannels, remoteChannels -> Signal<RecentItems, NoError> in
+            |> mapToSignal { localChannels, remoteChannels, presentationData -> Signal<RecentItems, NoError> in
                 var allChannelIds = localChannels.peerIds
                 let isChannelsTabExpanded = localChannels.isExpanded
 
@@ -4712,9 +4836,10 @@ final class ChatListSearchListPaneNode: ASDisplayNode, ChatListSearchPaneNode {
 
             recentItems = combineLatest(
                 localApps,
-                remoteApps
+                remoteApps,
+                presentationDataPromise.get()
             )
-            |> mapToSignal { localApps, remoteApps -> Signal<RecentItems, NoError> in
+            |> mapToSignal { localApps, remoteApps, presentationData -> Signal<RecentItems, NoError> in
                 var allAppIds = localApps.peerIds
 
                 var recommendedAppOrder: [EnginePeer.Id] = []
@@ -4935,8 +5060,12 @@ final class ChatListSearchListPaneNode: ASDisplayNode, ChatListSearchPaneNode {
                                     keepStack: .always
                                 ))
                             case .info:
-                                if let peerInfoScreen = self.context.sharedContext.makePeerInfoController(context: self.context, updatedPresentationData: nil, peer: peer, mode: .generic, avatarInitiallyExpanded: false, fromChat: false, requestsContext: nil) {
-                                    navigationController.pushViewController(peerInfoScreen)
+                                let context = self.context
+                                let parentController = self.parentController
+                                Task { @MainActor [weak parentController, weak navigationController] in
+                                    context.sharedContext.pushPeerInfoController(context: context, peer: peer, source: parentController, push: { peerInfoScreen in
+                                        navigationController?.pushViewController(peerInfoScreen)
+                                    })
                                 }
                             case .openApp:
                                 if let parentController = self.parentController {
@@ -5087,6 +5216,17 @@ final class ChatListSearchListPaneNode: ASDisplayNode, ChatListSearchPaneNode {
                         itemHeaderNode.updateTheme(theme: presentationData.theme)
                     }
                 })
+                
+                if let emptyRecentTitleNode = strongSelf.emptyRecentTitleNode, let text = emptyRecentTitleNode.attributedText?.string {
+                    emptyRecentTitleNode.attributedText = NSAttributedString(string: text, font: Font.semibold(17.0), textColor: presentationData.theme.list.freeTextColor)
+                }
+                if let emptyRecentTextNode = strongSelf.emptyRecentTextNode, let text = emptyRecentTextNode.attributedText?.string {
+                    emptyRecentTextNode.attributedText = NSAttributedString(string: text, font: Font.regular(15.0), textColor: presentationData.theme.list.freeTextColor)
+                }
+                // The empty-state texts and the media player bar take the new colours in a layout pass.
+                if let (size, sideInsets, topInset, bottomInset, visibleHeight, _) = strongSelf.currentParams {
+                    strongSelf.update(size: size, sideInsets: sideInsets, topInset: topInset, bottomInset: bottomInset, visibleHeight: visibleHeight, presentationData: presentationData, synchronous: false, transition: .immediate)
+                }
             }
         }).strict()
 
@@ -5311,7 +5451,7 @@ final class ChatListSearchListPaneNode: ASDisplayNode, ChatListSearchPaneNode {
         self.supportApplySelection()
         self.supportScrollToEntry(index: index)
         switch entries[index] {
-        case let .localPeer(peer, associatedPeer, _, _, _, _, _, _, _, _, _, _):
+        case let .localPeer(peer, associatedPeer, _, _, _, _, _, _, _, _, _, _, _):
             self.interaction.openPeer(peer, associatedPeer ?? peer, nil, false)
         case let .message(message, peer, _, _, _, _, _, _, _, _, _, _, _, _, _, _):
             if self.supportShowsOneRowPerChat {
@@ -5425,6 +5565,7 @@ final class ChatListSearchListPaneNode: ASDisplayNode, ChatListSearchPaneNode {
             topPanelHeight = panelHeight
             let panelFrame = CGRect(origin: CGPoint(x: 0.0, y: topPanelHeight - panelHeight), size: CGSize(width: size.width, height: panelHeight))
             if let (mediaAccessoryPanel, mediaType) = self.mediaAccessoryPanel, mediaType == type {
+                mediaAccessoryPanel.containerNode.updatePresentationData(self.presentationData)
                 transition.updateFrame(layer: mediaAccessoryPanel.layer, frame: panelFrame)
                 mediaAccessoryPanel.updateLayout(size: panelFrame.size, leftInset: sideInsets.left, rightInset: sideInsets.right, isHidden: false, transition: transition)
                 switch order {
@@ -6813,7 +6954,7 @@ public final class ChatListSearchShimmerNode: ASDisplayNode {
 
 private func supportSearchEntryRow(_ entry: ChatListSearchEntry) -> (SupportSearchRow, EnginePeer?)? {
     switch entry {
-    case let .localPeer(peer, _, _, _, _, _, _, _, _, _, _, _):
+    case let .localPeer(peer, _, _, _, _, _, _, _, _, _, _, _, _):
         return (SupportSearchRow(peerId: peer.id, messageId: nil), peer)
     case let .message(message, peer, _, _, _, _, _, _, _, _, section, _, _, _, _, _):
         if case .generic = section {
@@ -6871,7 +7012,7 @@ private func supportSearchWalkPeerIds(_ entries: [ChatListSearchEntry]) -> [Engi
     var rowPeerIds: [EnginePeer.Id] = []
     for entry in entries {
         switch entry {
-        case let .localPeer(peer, _, _, _, _, _, _, _, _, _, _, _):
+        case let .localPeer(peer, _, _, _, _, _, _, _, _, _, _, _, _):
             rowPeerIds.append(peer.id)
         case let .globalPeer(foundPeer, _, _, _, _, _, _, _, _, _, _):
             rowPeerIds.append(foundPeer.peer.id)

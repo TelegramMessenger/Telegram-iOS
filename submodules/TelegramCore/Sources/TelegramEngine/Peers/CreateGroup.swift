@@ -9,7 +9,6 @@ public enum CreateGroupError {
     case privacy
     case restricted
     case tooMuchJoined
-    case tooMuchLocationBasedGroups
     case serverProvided(String)
 }
 

@@ -60,7 +60,7 @@ final class PeerNotificationSettingsTable: Table {
     private let sharedEncoder = PostboxEncoder()
     private let sharedKey = ValueBoxKey(length: 8)
     
-    private var cachedSettings: [PeerId: PeerNotificationSettingsTableEntry] = [:]
+    private let cachedSettings = GenerationalCache<PeerId, PeerNotificationSettingsTableEntry>()
     private var updatedInitialSettings: [PeerId: PeerNotificationSettingsTableEntry] = [:]
     
     init(valueBox: ValueBox, table: ValueBoxTable, useCaches: Bool, pendingIndexTable: PendingPeerNotificationSettingsIndexTable, behaviorTable: PeerNotificationSettingsBehaviorTable) {
@@ -190,6 +190,14 @@ final class PeerNotificationSettingsTable: Table {
         return allSettings
     }
     
+    override var memoryCacheEntryCount: Int {
+        return self.cachedSettings.count
+    }
+
+    override func ageMemoryCache() {
+        self.cachedSettings.age()
+    }
+
     override func clearMemoryCache() {
         self.cachedSettings.removeAll()
         self.updatedInitialSettings.removeAll()

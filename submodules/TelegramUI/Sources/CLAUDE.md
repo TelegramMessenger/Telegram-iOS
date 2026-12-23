@@ -16,11 +16,17 @@ widget harness hosts the chat's own list. Two implementations:
   `Display` free of chat concepts.
 - `CoreListChatHistoryBackend` (`CoreListChatHistoryBackend.swift` in that module), on `CoreVirtualListView` in
   `submodules/TelegramUI/Components/CoreList/` (engine, animation model, demo/test project: its
-  [`CLAUDE.md`](../Components/CoreList/CLAUDE.md)). Keyed on message `stableId`, it is the **default for the rotated
-  history** (`makeListView(rotated:useCoreListBackend:)`); the `rotated: false` lists that share the initializer keep
-  `ListViewImpl`. Debug Settings `coreListChatBackend` forces it on; app config
-  `ios_killswitch_disable_corelist_chat_backend` turns it off from the server. Read the choice from
+  [`CLAUDE.md`](../Components/CoreList/CLAUDE.md)). Keyed on message `stableId`, it **always backs the rotated
+  history** (`makeListView(rotated:useCoreListBackend:)`), and a profile tab's embedded chat (Saved, Polls: top-down,
+  linked under the profile page's scroll chain); the other `rotated: false` lists that share the initializer keep
+  `ListViewImpl` unless Debug Settings `coreListChatBackend` forces it on. Read the choice from
   `ChatHistoryListNodeImpl.usesCoreListBackend`; don't re-derive the policy.
+
+**A chat's look is one rule**: `resolveChatLook` (TelegramPresentationData's `ChatLook.swift`), which covers chat themes,
+the chat's own wallpaper, the bubble-free mode, forced values and the theme picker's previews. The chat screen and
+Profile v2's chat tabs both call it. An embedded chat can show a wallpaper its host owns
+(`ChatControllerParams.externalWallpaper`). It then never inserts, lays out, retints, fades or animates that node
+(`ChatControllerNode.ownsBackgroundNode`): bubble and service backgrounds are its only use of it.
 
 Its architecture, the identity-rotation invariant and its open items (per-item animation selectivity,
 `stationaryItemRange` bounds; topic-header stacking is implemented but not runtime-verified) are in
@@ -94,6 +100,42 @@ Under `.spring` the vertical axis, the horizontal axis and the bubble scale each
   button's sent-message decoration is one such consumer). For a bezier the non-nil `mediaTimingFunction` wins, so the
   same call serves both presets.
 
+**A sent message flies under the navigation bar and the header panels below it** (pinned message, translation, the
+topics strip), past its first frames when its source is drawn over them. The line is the top of
+`getContentAreaInScreenSpace`, which `ChatControllerNode.sendTransitionContentAreaInScreenSpace()` puts below the panels
+(both transition nodes it makes, the first and the one an in-place topic switch makes, use it).
+- Text, stickers and voice fly inside their item node, under those panels; the portal that mirrors them above the input
+  panel at the start (`portalClippingView`, in `overlayContainerNode`) is clipped at the line. A source above that line
+  (a tall input field under two or more panels, a sticker high in the expanded sticker panel) is drawn over the panels
+  where the message takes off: the edge starts at the source's top, the reply panel's while one flies too, and moves
+  down to the line on the message's vertical curve (`animateClipping(fromSourceMinY:)`), so the first frame is not cut
+  flat. That top is read in window space from the source itself: a rect inside the item node is where the message
+  renders while the list scrolls, which model geometry (`convert(_:to: nil)`) cannot map back to the screen.
+- Media and round videos fly among the chat's history, in the transition node itself (above the history, below the
+  panels, in window coordinates: their sources' frames are), and a portal of them in a global overlay shows them above
+  everything, the screen they are sent from included, clipped at the line (`overlayPortalClippingView`). Above the line
+  the message is under the panels' glass, as it is once it lands; clipping a copy in the overlay alone would have it pop
+  in under the glass as it lands. **A portal renders nothing of a source drawn above it** (measured: a `_UIPortalView`
+  below its source in the same window stays empty), so the message cannot fly in the overlay with its portal in the
+  chat; every portal in the transition is above its source. The overlay portal fades in at 0.12 s as the overlay copy
+  used to; the copy in the chat does not fade, so under the glass the message shows from the first frame. Media starts
+  at the line: the media editor has closed by the time its preview takes off, and the attachment sheet has slid below
+  the panels (a cell in its top row loses only what the panel covers). A round video's camera starts at its own top,
+  as above (not recorded: the simulator has no camera).
+
+**A sent text of more than one line is drawn once, from the first frame of the flight**
+(`ChatMessageTextBubbleContentNode.animateFrom`). The input field and the bubble wrap the text at different widths, so a
+crossfade of the two shows the text over itself: past one line the bubble's text replaces the input field's snapshot
+at once. Its text node draws off the main thread, after the frame it first appears in, so the transition draws it on
+the spot (`InteractiveTextNode.displayContentsImmediately()`), or a tall text flies in an empty bubble. A text of one
+line in the bubble still crossfades from the snapshot as it always has, also when the narrower input field wrapped it.
+The portal mirror above the input panel shows the same bubble at the same place, so it adds no copy of its own.
+Past one line the bubble's text also starts with its **last** line on the input field's last line (the bottom of the
+field, which a tall text is scrolled to), not its first on the field's first: the bubble's wider lines are fewer, so
+first lines kept together leave an empty band under the text, lines high for a tall text, that it slides down to
+close over the flight (`ChatMessageTextBubbleContentNode.sendTransitionTextOffsetY`). The one-line crossfade keeps the
+first lines together.
+
 **Invariant: the history list scrolls on the bubble's vertical curve**, or the new bubble drifts against its neighbours.
 - `ChatControllerLoadDisplayNode` passes the preset's `verticalListCurve` to `ListViewScrollToItem` (`.Custom` with the
   bubble's control points under `.bezier`, `ListViewAnimationCurve.CustomSpring` under `.spring`);
@@ -111,6 +153,32 @@ Under `.spring` the vertical axis, the horizontal axis and the bubble scale each
   ratio above 1 as critically damped.
 - The reverse bridge (CoreList curve → ComponentFlow `Curve`, for item internals) degrades `.customSpring` to `.spring`:
   ComponentFlow has no custom spring.
+
+## Reads while the app opens a tapped notification
+
+The chat left open when the app went to the background must not read what arrived meanwhile when a notification for
+another chat brings the app back (it is on screen only until that chat replaces it). `ApplicationChatReadHold`
+(`ChatControllerInteraction`, driven by `AppDelegate`) holds every chat's reads, app-wide, as
+`TelegramApplicationBindings.chatReadsHeld` in `ChatController`'s `canReadHistory` combine:
+
+- from `sceneWillEnterForeground` until a main-queue turn after `sceneDidBecomeActive`;
+- from the notification response, when a chat is on screen (`ChatControllerImpl.isOnScreen`: viewDidAppear until
+  viewWillDisappear has switched the history's reads off), until every such chat has left the screen, the open lands on
+  one of them showing the notification's chat and topic, or opens nothing (`openChatWithPeerId`'s completion), a newer
+  open supersedes it, or 15 s pass (`NotificationOpenChatReadHold`, beside `ApplicationChatReadHold`).
+
+**Not the navigation's completion:** a push reports synchronously, before the pushed chat is ready, so the chat left
+open would read in between. The chat that replaces it reads only from its own viewDidAppear anyway. Screens that cover
+the chat rather than replace it (the story viewer, a sheet) do not make it disappear, only lose focus: while held, that
+counts as leaving, and its history stops reading until it is in focus again (`setHeldByNotificationOpen`), so it does not
+read behind them once the hold ends. A topic switch in place unbinds the old thread's history node
+(`ChatControllerNode`); its landing releases the hold only if the notification's topic is on screen when it reports,
+otherwise the chat leaving or the timeout does. A history node is bound to the chat's reads only while the chat is on
+screen (`isOnScreen`): at the swap and in `setupChatHistoryNode`, which runs after a synchronous swap; otherwise
+viewDidAppear or the return of focus binds it.
+
+It relies on iOS handing the response over before activation or in the same turn, unverified on a device when written;
+the `chatReadsHeld` / `notification open` log lines next to `isActive` show the order.
 
 ## A non-contact's chat before it is accepted (suspicious peer)
 
@@ -138,3 +206,16 @@ Non-obvious:
   Removing an inline pill drops its label from its node's text, so such a message cannot be partially quoted
   while the state lasts.
 - Private chats only. Chat list rows, search, and groups or channels with a report panel are unchanged.
+
+## A chat the server marked as spam (layer 235)
+
+`PeerStatusSettings.Flags.spam` is one mark with two sources: `peerSettings.spam` (the chat's settings) and
+`dialog.spam` (`applyFetchedDialogSpamMarks`, so a chat list row has it before the settings were ever fetched). It
+shows the SPAM badge in chat list rows (`EngineChatList.Item.isSpam`) and the chat title, and turns the report panel
+into the spam bar (info line, Block User / Not Spam).
+
+- **The bar needs another flag as well** (`canReport`, `canBlock` or `autoArchived`; the server sets `autoarchived`
+  with `spam`): the close button (`dismissPeerStatusOptions`) clears every flag but `spam`, so the badge stays and the
+  bar does not come back. Only Not Spam (`reportPeerNotSpam`, `messages.reportNotSpam`) clears the mark.
+- Not Spam applies the server's effect locally at once (main list, default notification settings, no mark) and then
+  fetches the user's settings again for the bar the server leaves.

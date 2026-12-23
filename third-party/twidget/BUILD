@@ -120,8 +120,10 @@ cc_test(
 )
 
 # Host test of Telegram's fork changes (VENDOR.md): tabular-nums, the wrapped-row gap width,
-# non-finite transform/box-shadow values parsing as unset, the flex hit test, unfloored line heights and
-# the text-piece cap.
+# non-finite transform/box-shadow values parsing as unset, the flex hit test, unfloored line heights,
+# the text-piece cap, widget-sandbox's render-* attacks (edits 200 to 205: undrawable repeating gradients,
+# out-of-range markers, the layout budget, over-long var() values, path data after an error, bolder on the root) and
+# the declaration cache's byte budget (edit 129).
 cc_test(
     name = "TwidgetForkTests",
     srcs = ["tests/fork_test.cpp", "tests/test_container.h"],

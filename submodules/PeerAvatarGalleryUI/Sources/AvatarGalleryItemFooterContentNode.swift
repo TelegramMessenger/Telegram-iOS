@@ -46,6 +46,8 @@ final class AvatarGalleryItemFooterContentNode: GalleryFooterContentNode {
         
         self.setMainButton = HighlightableButtonNode()
         self.setMainButton.isHidden = true
+        self.setMainButton.isAccessibilityElement = true
+        self.setMainButton.accessibilityTraits = .button
         
         self.mainNode = ASTextNode()
         self.mainNode.maximumNumberOfLines = 1
@@ -86,6 +88,7 @@ final class AvatarGalleryItemFooterContentNode: GalleryFooterContentNode {
             
             self.mainNode.attributedText = NSAttributedString(string: typeText ?? "", font: Font.regular(17.0), textColor: UIColor(rgb: 0x808080))
             self.setMainButton.setAttributedTitle(NSAttributedString(string: buttonText ?? "", font: Font.regular(17.0), textColor: .white), for: .normal)
+            self.setMainButton.accessibilityLabel = buttonText
             
             if let validLayout = self.validLayout {
                 let _ = self.updateLayout(size: validLayout.0, metrics: validLayout.1, leftInset: validLayout.2, rightInset: validLayout.3, bottomInset: validLayout.4, contentInset: validLayout.5, transition: .immediate)
@@ -151,7 +154,8 @@ final class AvatarGalleryItemFooterContentNode: GalleryFooterContentNode {
                         return
                     }
                     self.actionButtonPressed()
-                }
+                },
+                accessibilityLabel: self.strings.Gallery_VoiceOver_Share
             ))
         }
 
@@ -164,7 +168,8 @@ final class AvatarGalleryItemFooterContentNode: GalleryFooterContentNode {
                         return
                     }
                     self.deleteButtonPressed()
-                }
+                },
+                accessibilityLabel: self.strings.Gallery_VoiceOver_Delete
             ))
         }
 

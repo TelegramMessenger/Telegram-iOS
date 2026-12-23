@@ -117,6 +117,8 @@ struct WalletStoredTransaction: Codable, Equatable, Sendable {
     let commentEncrypted: Bool?
     let currency: WalletContext.Transaction.Currency
     let collectible: WalletContext.Transaction.CollectibleTransfer?
+    let onchainGiftAction: WalletOnchainGiftAction?
+    let stakingAction: WalletStakingAction?
     let status: WalletContext.Transaction.Status
 
     init(_ transaction: WalletContext.Transaction) {
@@ -160,6 +162,8 @@ struct WalletStoredTransaction: Codable, Equatable, Sendable {
         self.commentEncrypted = transaction.commentEncrypted
         self.currency = transaction.currency
         self.collectible = transaction.collectible
+        self.onchainGiftAction = transaction.onchainGiftAction
+        self.stakingAction = transaction.stakingAction
         self.status = transaction.status
     }
 
@@ -207,7 +211,9 @@ struct WalletStoredTransaction: Codable, Equatable, Sendable {
             currency: self.currency,
             collectible: self.collectible,
             status: self.status,
-            kind: self.kind
+            kind: self.kind,
+            onchainGiftAction: self.onchainGiftAction,
+            stakingAction: self.stakingAction
         )
     }
 }

@@ -30,6 +30,7 @@ func openWebAppImpl(
     payload: String?,
     verifyAgeCompletion: ((Int) -> Void)?,
     isOnramp: Bool = false,
+    startAppMode: ResolvedStartAppMode = .generic,
     willOpen: @escaping () -> Void = {},
     opened: @escaping () -> Void = {},
     /// When supplied, the caller renders the loading state itself (an InstantPage V2 button pill
@@ -272,7 +273,7 @@ func openWebAppImpl(
                     webViewSource = .generic
                 }
                 if url.isEmpty {
-                    webViewSignal = context.engine.messages.requestMainWebView(peerId: chatPeer?.id ?? botId, botId: botId, source: webViewSource, themeParams: generateWebAppThemeParams(presentationData.theme))
+                    webViewSignal = context.engine.messages.requestMainWebView(peerId: chatPeer?.id ?? botId, botId: botId, source: webViewSource, themeParams: generateWebAppThemeParams(presentationData.theme), compact: startAppMode == .compact, fullscreen: startAppMode == .fullscreen)
                 } else {
                     webViewSignal = context.engine.messages.requestSimpleWebView(botId: botId, url: url, source: webViewSource, themeParams: generateWebAppThemeParams(presentationData.theme))
                 }
@@ -688,8 +689,11 @@ public extension ChatControllerImpl {
                 context.sharedContext.navigateToChatController(NavigateToChatControllerParams(navigationController: navigationController, context: context, chatLocation: .peer(peer), subject: subject, keepStack: .always, peekData: peekData))
             case .info:
                 if peer.restrictionText(platform: "ios", contentSettings: context.currentContentSettings.with { $0 }) == nil {
-                    if let infoController = context.sharedContext.makePeerInfoController(context: context, updatedPresentationData: nil, peer: peer, mode: .generic, avatarInitiallyExpanded: false, fromChat: false, requestsContext: nil) {
-                        navigationController.pushViewController(infoController)
+                    // A strong capture, as the enclosing closure's: the task lives only until the local read finishes.
+                    Task { @MainActor in
+                        context.sharedContext.pushPeerInfoController(context: context, peer: peer, push: { infoController in
+                            navigationController.pushViewController(infoController)
+                        })
                     }
                 }
             case let .withBotStartPayload(startPayload):
@@ -918,13 +922,21 @@ public extension ChatControllerImpl {
                 }
             })
         } else {
+            // The Main Mini App reports the chat the link was opened in, as a Direct Link App does
+            // above (`requestAppWebView(peerId:)`): the server derives the init data's `chat_type` and
+            // `chat_instance` from it. With no chat (or a secret chat, which has no input peer) the
+            // bot itself is sent.
+            var chatPeer: EnginePeer?
+            if let chatController, let peer = chatController.presentationInterfaceState.renderedPeer?.peer, peer.id == peerId, !(peer is TelegramSecretChat) {
+                chatPeer = EnginePeer(peer)
+            }
             openWebAppImpl(
                 context: context,
                 parentController: parentController,
                 updatedPresentationData: updatedPresentationData,
                 botPeer: botPeer,
-                chatPeer: nil,
-                threadId: nil,
+                chatPeer: chatPeer,
+                threadId: chatPeer != nil ? threadId : nil,
                 buttonText: "",
                 url: "",
                 simple: true,
@@ -933,6 +945,7 @@ public extension ChatControllerImpl {
                 payload: payload,
                 verifyAgeCompletion: nil,
                 isOnramp: isOnramp,
+                startAppMode: mode,
                 willOpen: willOpen,
                 opened: opened
             )

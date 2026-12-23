@@ -13,11 +13,12 @@ import ChatListUI
 import AnimationCache
 import MultiAnimationRenderer
 import EditableTokenListNode
-import SolidRoundedButtonNode
 import ContextUI
 import ComponentFlow
 import MultilineTextComponent
 import CheckComponent
+import ButtonComponent
+import EdgeEffect
 
 private struct SearchResultEntry: Identifiable {
     let index: Int
@@ -506,21 +507,23 @@ final class ContactMultiselectionControllerNode: ASDisplayNode {
                     } else {
                         callTitle = self.presentationData.strings.NewCall_ActionCallMultiple
                     }
-                    footerPanelNode.content = FooterPanelNode.Content(title: callTitle, badge: "")
+                    footerPanelNode.content = FooterPanelNode.Content(title: callTitle, badge: 0)
                 } else {
-                    footerPanelNode.content = FooterPanelNode.Content(title: self.presentationData.strings.NewCall_ActionCallMultiple, badge: "\(count)")
+                    footerPanelNode.content = FooterPanelNode.Content(title: self.presentationData.strings.NewCall_ActionCallMultiple, badge: count)
                 }
             } else {
-                footerPanelNode.content = FooterPanelNode.Content(title: self.presentationData.strings.Premium_Gift_ContactSelection_Proceed, badge: count == 0 ? "" : "\(count)")
+                footerPanelNode.content = FooterPanelNode.Content(title: self.presentationData.strings.Premium_Gift_ContactSelection_Proceed, badge: count)
             }
-            // The bottom footer panel spans iPhone Duo's side strip; it keeps clear only of a corner block at the bottom.
+            // The bottom button spans iPhone Duo's side strip; it keeps clear only of a corner block at the bottom.
+            // The panel node's frame covers the edge effect above the button too: the list scrolls under it, and only
+            // `panelHeight` (the button, the check option row and the bottom inset) is added to the list's inset.
             let bottomInsets = layout.bottomEdgeSideInsets()
-            let panelHeight = footerPanelNode.updateLayout(width: layout.size.width, leftInset: bottomInsets.left, rightInset: bottomInsets.right, bottomInset: headerInsets.bottom, transition: transition)
+            let (panelHeight, panelFrameHeight) = footerPanelNode.updateLayout(width: layout.size.width, leftInset: bottomInsets.left, rightInset: bottomInsets.right, bottomInset: headerInsets.bottom, transition: transition)
             if count == 0 {
-                transition.updateFrame(node: footerPanelNode, frame: CGRect(origin: CGPoint(x: 0.0, y: layout.size.height), size: CGSize(width: layout.size.width, height: panelHeight)))
+                transition.updateFrame(node: footerPanelNode, frame: CGRect(origin: CGPoint(x: 0.0, y: layout.size.height), size: CGSize(width: layout.size.width, height: panelFrameHeight)))
             } else {
-                insets.bottom += panelHeight
-                transition.updateFrame(node: footerPanelNode, frame: CGRect(origin: CGPoint(x: 0.0, y: layout.size.height - panelHeight), size: CGSize(width: layout.size.width, height: panelHeight)))
+                insets.bottom = panelHeight + 8.0
+                transition.updateFrame(node: footerPanelNode, frame: CGRect(origin: CGPoint(x: 0.0, y: layout.size.height - panelFrameHeight), size: CGSize(width: layout.size.width, height: panelFrameHeight)))
             }
         }
         
@@ -563,9 +566,9 @@ final class ContactMultiselectionControllerNode: ASDisplayNode {
 private final class FooterPanelNode: ASDisplayNode {
     struct Content: Equatable {
         let title: String
-        let badge: String
+        let badge: Int
 
-        init(title: String, badge: String) {
+        init(title: String, badge: Int) {
             self.title = title
             self.badge = badge
         }
@@ -573,25 +576,29 @@ private final class FooterPanelNode: ASDisplayNode {
     
     private let theme: PresentationTheme
     private let strings: PresentationStrings
+    private let action: () -> Void
 
     private let checkOptionTitle: String?
     private var checkOptionButton: HighlightTrackingButton?
     private var checkOptionText: ComponentView<Empty>?
     private var checkOptionControl: ComponentView<Empty>?
     
-    private let separatorNode: ASDisplayNode
-    private let button: SolidRoundedButtonView
+    private let edgeEffectView: EdgeEffectView
+    /// Under the edge effect when it is raised above the check option row: the row's height, filled solid (as the share
+    /// sheet's `bottomEdgeEffectExtension` does).
+    private let edgeEffectFillView: UIView
+    private let button = ComponentView<Empty>()
 
     private(set) var isCheckOptionSelected: Bool = false
     
     private var validLayout: (CGFloat, CGFloat, CGFloat, CGFloat)?
+    // The top of the interactive part (check option row or button), in this node's coordinates; above it is the
+    // edge effect, which passes touches through to the list.
+    private var interactiveMinY: CGFloat = 0.0
     
     var content: Content {
         didSet {
             if self.content != oldValue {
-                self.button.title = content.title
-                self.button.badge = content.badge.isEmpty ? nil : content.badge
-                
                 if let (width, leftInset, rightInset, bottomInset) = self.validLayout {
                     let _ = self.updateLayout(width: width, leftInset: leftInset, rightInset: rightInset, bottomInset: bottomInset, transition: .immediate)
                 }
@@ -602,29 +609,23 @@ private final class FooterPanelNode: ASDisplayNode {
     init(theme: PresentationTheme, strings: PresentationStrings, action: @escaping () -> Void, checkOptionTitle: String?) {
         self.theme = theme
         self.strings = strings
+        self.action = action
         self.checkOptionTitle = checkOptionTitle
 
-        self.separatorNode = ASDisplayNode()
-        self.separatorNode.backgroundColor = theme.rootController.navigationBar.separatorColor
-        
-        self.button = SolidRoundedButtonView(theme: SolidRoundedButtonTheme(theme: theme), height: 50.0, cornerRadius: 10.0)
+        self.edgeEffectView = EdgeEffectView()
+        self.edgeEffectView.isUserInteractionEnabled = false
+        self.edgeEffectFillView = UIView()
+        self.edgeEffectFillView.isUserInteractionEnabled = false
 
-        self.content = Content(title: self.strings.Premium_Gift_ContactSelection_Proceed, badge: "")
+        self.content = Content(title: self.strings.Premium_Gift_ContactSelection_Proceed, badge: 0)
         
         super.init()
-        
-        self.backgroundColor = theme.rootController.navigationBar.opaqueBackgroundColor
-        
-        self.addSubnode(self.separatorNode)
-        
-        self.button.pressed = {
-            action()
-        }
     }
     
     override func didLoad() {
         super.didLoad()
-        self.view.addSubview(self.button)
+        self.view.insertSubview(self.edgeEffectView, at: 0)
+        self.view.insertSubview(self.edgeEffectFillView, at: 0)
     }
 
     @objc private func checkOptionButtonPressed() {
@@ -634,20 +635,21 @@ private final class FooterPanelNode: ASDisplayNode {
         }
     }
     
-    func updateLayout(width: CGFloat, leftInset: CGFloat, rightInset: CGFloat, bottomInset: CGFloat, transition: ContainedViewLayoutTransition) -> CGFloat {
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        return point.y >= self.interactiveMinY && self.bounds.contains(point)
+    }
+    
+    /// Returns the height the panel occupies above the screen's bottom edge (`panelHeight`, for the list's bottom
+    /// inset) and the height of this node's frame (`frameHeight`), which adds the edge effect's fade above it.
+    func updateLayout(width: CGFloat, leftInset: CGFloat, rightInset: CGFloat, bottomInset: CGFloat, transition: ContainedViewLayoutTransition) -> (panelHeight: CGFloat, frameHeight: CGFloat) {
+        let hadLayout = self.validLayout != nil
         self.validLayout = (width, leftInset, rightInset, bottomInset)
 
-        let topInset: CGFloat = 9.0
-        var bottomInset = bottomInset
-        bottomInset += topInset - (bottomInset.isZero ? 0.0 : 4.0)
+        let buttonHeight: CGFloat = 52.0
+        let edgeEffectSpacing: CGFloat = 36.0
+        let buttonInsets = ContainerViewLayout.concentricInsets(bottomInset: bottomInset, innerDiameter: buttonHeight, sideInset: 30.0)
         
-        let buttonInset: CGFloat = 16.0 + leftInset
-        let buttonWidth = width - buttonInset - 16.0 - rightInset
-        let buttonHeight = self.button.updateLayout(width: buttonWidth, transition: transition)
-        
-        transition.updateFrame(node: self.separatorNode, frame: CGRect(origin: CGPoint(x: 0.0, y: 0.0), size: CGSize(width: width, height: UIScreenPixel)))
-        
-        var height = topInset + buttonHeight + bottomInset
+        var height = buttonHeight + buttonInsets.bottom
 
         var buttonOffset: CGFloat = 0.0
         if let checkOptionTitle = self.checkOptionTitle {
@@ -729,7 +731,7 @@ private final class FooterPanelNode: ASDisplayNode {
                 checkOptionTextView.frame = checkOptionTextFrame
             }
 
-            checkOptionButton.frame = CGRect(origin: CGPoint(x: 0.0, y: 0.0), size: CGSize(width: width, height: checkContentHeight))
+            checkOptionButton.frame = CGRect(origin: CGPoint(x: 0.0, y: edgeEffectSpacing), size: CGSize(width: width, height: checkContentHeight))
 
             height += checkContentHeight
             buttonOffset += checkContentHeight
@@ -740,8 +742,65 @@ private final class FooterPanelNode: ASDisplayNode {
             }
         }
 
-        transition.updateFrame(view: self.button, frame: CGRect(x: buttonInset, y: topInset + buttonOffset, width: buttonWidth, height: buttonHeight))
+        let frameHeight = edgeEffectSpacing + height
+        
+        let fillColor = self.theme.list.itemCheckColors.fillColor
+        let foregroundColor = self.theme.list.itemCheckColors.foregroundColor
+        let buttonWidth = width - leftInset - rightInset - buttonInsets.left - buttonInsets.right
+        let buttonSize = self.button.update(
+            transition: hadLayout ? .easeInOut(duration: 0.2) : .immediate,
+            component: AnyComponent(ButtonComponent(
+                background: ButtonComponent.Background(
+                    style: .glass,
+                    color: fillColor,
+                    foreground: foregroundColor,
+                    pressedColor: fillColor.withMultipliedAlpha(0.9)
+                ),
+                content: AnyComponentWithIdentity(
+                    id: AnyHashable(self.content.title),
+                    component: AnyComponent(ButtonTextContentComponent(
+                        text: self.content.title,
+                        badge: self.content.badge,
+                        textColor: foregroundColor,
+                        badgeBackground: foregroundColor,
+                        badgeForeground: fillColor
+                    ))
+                ),
+                isEnabled: true,
+                action: { [weak self] in
+                    self?.action()
+                }
+            )),
+            environment: {},
+            containerSize: CGSize(width: buttonWidth, height: buttonHeight)
+        )
+        let buttonFrame = CGRect(origin: CGPoint(x: leftInset + buttonInsets.left, y: edgeEffectSpacing + buttonOffset), size: buttonSize)
+        if let buttonView = self.button.view {
+            if buttonView.superview == nil {
+                self.view.addSubview(buttonView)
+            }
+            transition.updateFrame(view: buttonView, frame: buttonFrame)
+        }
+        
+        self.interactiveMinY = edgeEffectSpacing
+        
+        // The edge effect is the button's (its height plus the spacing above it), raised by the check option row so it
+        // starts above the row; the row's height under it is filled solid.
+        let edgeEffectExtension = buttonOffset
+        let edgeEffectFrame = CGRect(origin: CGPoint(), size: CGSize(width: width, height: frameHeight - edgeEffectExtension))
+        transition.updateFrame(view: self.edgeEffectView, frame: edgeEffectFrame)
+        self.edgeEffectView.update(
+            content: self.theme.chatList.backgroundColor,
+            blur: true,
+            alpha: 1.0,
+            rect: edgeEffectFrame,
+            edge: .bottom,
+            edgeSize: buttonHeight + edgeEffectSpacing,
+            transition: ComponentTransition(transition)
+        )
+        transition.updateFrame(view: self.edgeEffectFillView, frame: CGRect(origin: CGPoint(x: 0.0, y: edgeEffectFrame.maxY), size: CGSize(width: width, height: edgeEffectExtension)))
+        self.edgeEffectFillView.backgroundColor = self.theme.chatList.backgroundColor
 
-        return height
+        return (height, frameHeight)
     }
 }

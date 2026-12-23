@@ -13,6 +13,7 @@ import MultilineTextComponent
 import EmojiStatusComponent
 import Markdown
 import ContextUI
+import AlertComponent
 import AnimatedAvatarSetNode
 import AvatarNode
 import RadialStatusNode
@@ -41,6 +42,7 @@ final class DataUsageScreenComponent: Component {
     let overNavigationContainer: UIView
     let statsSet: StatsSet
     let mediaAutoDownloadSettings: MediaAutoDownloadSettings
+    let showsCellularAutoDownloadSettings: Bool
     let makeAutodownloadSettingsController: (Bool) -> ViewController
     
     init(
@@ -48,12 +50,14 @@ final class DataUsageScreenComponent: Component {
         overNavigationContainer: UIView,
         statsSet: StatsSet,
         mediaAutoDownloadSettings: MediaAutoDownloadSettings,
+        showsCellularAutoDownloadSettings: Bool,
         makeAutodownloadSettingsController: @escaping (Bool) -> ViewController
     ) {
         self.context = context
         self.overNavigationContainer = overNavigationContainer
         self.statsSet = statsSet
         self.mediaAutoDownloadSettings = mediaAutoDownloadSettings
+        self.showsCellularAutoDownloadSettings = showsCellularAutoDownloadSettings
         self.makeAutodownloadSettingsController = makeAutodownloadSettingsController
     }
     
@@ -65,6 +69,9 @@ final class DataUsageScreenComponent: Component {
             return false
         }
         if lhs.mediaAutoDownloadSettings != rhs.mediaAutoDownloadSettings {
+            return false
+        }
+        if lhs.showsCellularAutoDownloadSettings != rhs.showsCellularAutoDownloadSettings {
             return false
         }
         return true
@@ -1031,9 +1038,20 @@ final class DataUsageScreenComponent: Component {
             contentHeight += totalCategoriesSize.height
             contentHeight += 40.0
             
+            // The Mobile tab links to cellular auto-download only on a device that has cellular.
+            let showsAutoDownloadSettings: Bool
+            switch self.selectedStats {
+            case .all:
+                showsAutoDownloadSettings = false
+            case .mobile:
+                showsAutoDownloadSettings = component.showsCellularAutoDownloadSettings
+            case .wifi:
+                showsAutoDownloadSettings = true
+            }
+            
             var autoDownloadSettingsContentHeight: CGFloat = 0.0
             let autoDownloadSettingsSize: CGSize
-            if case .all = self.selectedStats, let autoDownloadSettingsComponentView = self.autoDownloadSettingsView.view {
+            if !showsAutoDownloadSettings, let autoDownloadSettingsComponentView = self.autoDownloadSettingsView.view {
                 autoDownloadSettingsSize = autoDownloadSettingsComponentView.bounds.size
             } else {
                 autoDownloadSettingsSize = self.autoDownloadSettingsView.update(
@@ -1068,7 +1086,7 @@ final class DataUsageScreenComponent: Component {
             transition.setFrame(view: self.autoDownloadSettingsContainerView, frame: CGRect(origin: CGPoint(x: sideInset, y: contentHeight), size: CGSize(width: availableSize.width - sideInset - rightSideInset, height: autoDownloadSettingsContentHeight)))
             
             let autoDownloadSettingsDescriptionSize: CGSize
-            if case .all = self.selectedStats, let autoDownloadSettingsDescriptionComponentView = self.autoDownloadSettingsDescriptionView.view {
+            if !showsAutoDownloadSettings, let autoDownloadSettingsDescriptionComponentView = self.autoDownloadSettingsDescriptionView.view {
                 autoDownloadSettingsDescriptionSize = autoDownloadSettingsDescriptionComponentView.bounds.size
             } else {
                 autoDownloadSettingsDescriptionSize = self.autoDownloadSettingsDescriptionView.update(
@@ -1094,13 +1112,13 @@ final class DataUsageScreenComponent: Component {
                     self.scrollContainerView.addSubview(autoDownloadSettingsDescriptionComponentView)
                 }
                 transition.setFrame(view: autoDownloadSettingsDescriptionComponentView, frame: autoDownloadSettingsDescriptionFrame)
-                transition.setAlpha(view: autoDownloadSettingsDescriptionComponentView, alpha: self.selectedStats == .all ? 0.0 : 1.0)
+                transition.setAlpha(view: autoDownloadSettingsDescriptionComponentView, alpha: showsAutoDownloadSettings ? 1.0 : 0.0)
             }
             
-            transition.setAlpha(view: self.autoDownloadSettingsContainerView, alpha: self.selectedStats == .all ? 0.0 : 1.0)
+            transition.setAlpha(view: self.autoDownloadSettingsContainerView, alpha: showsAutoDownloadSettings ? 1.0 : 0.0)
             
             let combinedAutoDownloadSettingsContentHeight = autoDownloadSettingsContentHeight + 8.0 + autoDownloadSettingsDescriptionSize.height + 40.0
-            if self.selectedStats != .all {
+            if showsAutoDownloadSettings {
                 contentHeight += combinedAutoDownloadSettingsContentHeight
             }
             
@@ -1192,20 +1210,13 @@ final class DataUsageScreenComponent: Component {
             let context = component.context
             
             let presentationData = context.sharedContext.currentPresentationData.with { $0 }
-            let actionSheet = ActionSheetController(presentationData: presentationData)
-            
-            actionSheet.setItemGroups([ActionSheetItemGroup(items: [
-                ActionSheetButtonItem(title: presentationData.strings.NetworkUsageSettings_ResetStats, color: .destructive, action: { [weak self, weak actionSheet] in
-                    actionSheet?.dismissAnimated()
-                    
+            let alertController = AlertScreen(context: context, title: presentationData.strings.DataUsage_ResetAlert_Title, text: presentationData.strings.NetworkUsageSettings_ResetStatsConfirmation, actions: [
+                AlertScreen.Action(title: presentationData.strings.Common_Cancel),
+                AlertScreen.Action(title: presentationData.strings.DataUsage_ResetAlert_Action, type: .defaultDestructive, action: { [weak self] in
                     self?.commitClear()
                 })
-            ]), ActionSheetItemGroup(items: [
-                ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak actionSheet] in
-                    actionSheet?.dismissAnimated()
-                })
-            ])])
-            self.controller?()?.present(actionSheet, in: .window(.root))
+            ])
+            self.controller?()?.present(alertController, in: .window(.root))
         }
         
         private func commitClear() {
@@ -1244,14 +1255,14 @@ public final class DataUsageScreen: ViewControllerComponentContainer {
         return self.readyValue
     }
     
-    public init(context: AccountContext, stats: NetworkUsageStats, mediaAutoDownloadSettings: MediaAutoDownloadSettings, makeAutodownloadSettingsController: @escaping (Bool) -> ViewController, focusOnItemTag: DataUsageEntryTag? = nil) {
+    public init(context: AccountContext, stats: NetworkUsageStats, mediaAutoDownloadSettings: MediaAutoDownloadSettings, showsCellularAutoDownloadSettings: Bool, makeAutodownloadSettingsController: @escaping (Bool) -> ViewController, focusOnItemTag: DataUsageEntryTag? = nil) {
         self.context = context
         self.focusOnItemTag = focusOnItemTag
         
         self.overNavigationContainer = SparseContainerView()
         
         //let componentReady = Promise<Bool>()
-        super.init(context: context, component: DataUsageScreenComponent(context: context, overNavigationContainer: self.overNavigationContainer, statsSet: DataUsageScreenComponent.StatsSet(stats: stats), mediaAutoDownloadSettings: mediaAutoDownloadSettings, makeAutodownloadSettingsController: makeAutodownloadSettingsController), navigationBarAppearance: .default)
+        super.init(context: context, component: DataUsageScreenComponent(context: context, overNavigationContainer: self.overNavigationContainer, statsSet: DataUsageScreenComponent.StatsSet(stats: stats), mediaAutoDownloadSettings: mediaAutoDownloadSettings, showsCellularAutoDownloadSettings: showsCellularAutoDownloadSettings, makeAutodownloadSettingsController: makeAutodownloadSettingsController), navigationBarAppearance: .default)
         
         if let navigationBar = self.navigationBar {
             navigationBar.customOverBackgroundContentView.insertSubview(self.overNavigationContainer, at: 0)

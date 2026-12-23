@@ -58,8 +58,13 @@ final class PeerNameColorChatPreviewItem: ListViewItem, ItemListItem, ListItemCo
     let dateTimeFormat: PresentationDateTimeFormat
     let nameDisplayOrder: PresentationPersonNameOrder
     let messageItems: [MessageItem]
+    /// Bumped by the host each time a message's content asked to be laid out again (a widget reporting its height), so
+    /// the item differs and the adaptor lays it out anew.
+    let layoutVersion: Int
+    /// A message's content changed its size: the host bumps `layoutVersion` and updates.
+    let requestLayout: (() -> Void)?
     
-    init(context: AccountContext, theme: PresentationTheme, componentTheme: PresentationTheme, strings: PresentationStrings, sectionId: ItemListSectionId, fontSize: PresentationFontSize, chatBubbleCorners: PresentationChatBubbleCorners, wallpaper: TelegramWallpaper, dateTimeFormat: PresentationDateTimeFormat, nameDisplayOrder: PresentationPersonNameOrder, messageItems: [MessageItem]) {
+    init(context: AccountContext, theme: PresentationTheme, componentTheme: PresentationTheme, strings: PresentationStrings, sectionId: ItemListSectionId, fontSize: PresentationFontSize, chatBubbleCorners: PresentationChatBubbleCorners, wallpaper: TelegramWallpaper, dateTimeFormat: PresentationDateTimeFormat, nameDisplayOrder: PresentationPersonNameOrder, messageItems: [MessageItem], layoutVersion: Int = 0, requestLayout: (() -> Void)? = nil) {
         self.context = context
         self.theme = theme
         self.componentTheme = componentTheme
@@ -71,6 +76,8 @@ final class PeerNameColorChatPreviewItem: ListViewItem, ItemListItem, ListItemCo
         self.dateTimeFormat = dateTimeFormat
         self.nameDisplayOrder = nameDisplayOrder
         self.messageItems = messageItems
+        self.layoutVersion = layoutVersion
+        self.requestLayout = requestLayout
     }
     
     func nodeConfiguredForParams(async: @escaping (@escaping () -> Void) -> Void, params: ListViewItemLayoutParams, synchronousLoads: Bool, neighbors: ListViewItemNeighbors, completion: @escaping (ListViewItemNode, @escaping () -> (Signal<Void, NoError>?, (ListViewItemApply) -> Void)) -> Void) {
@@ -135,6 +142,9 @@ final class PeerNameColorChatPreviewItem: ListViewItem, ItemListItem, ListItemCo
         if lhs.messageItems != rhs.messageItems {
             return false
         }
+        if lhs.layoutVersion != rhs.layoutVersion {
+            return false
+        }
         return true
     }
 }
@@ -176,7 +186,13 @@ final class PeerNameColorChatPreviewItemNode: ListViewItemNode {
     deinit {
         self.disposable.dispose()
     }
-    
+
+    // The preview takes no touches, a message's widget included: `ListItemComponentAdaptor` turns the node's
+    // `isUserInteractionEnabled` back on, so it is not enough on its own.
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        return nil
+    }
+
     func asyncLayout() -> (_ item: PeerNameColorChatPreviewItem, _ params: ListViewItemLayoutParams, _ neighbors: ItemListNeighbors) -> (ListViewItemNodeLayout, () -> Void) {
         let currentNodes = self.messageNodes
 
@@ -218,7 +234,7 @@ final class PeerNameColorChatPreviewItemNode: ListViewItemNode {
                 attributes.append(InlineBotMessageAttribute(peerId: botPeerId, title: nil))
                                 
                 let message = EngineRawMessage(stableId: 1, stableVersion: 0, id: EngineMessage.Id(peerId: authorPeerId, namespace: 0, id: 1), globallyUniqueId: nil, groupingKey: nil, groupInfo: nil, threadId: nil, timestamp: 66000, flags: [.Incoming], tags: [], globalTags: [], localTags: [], customTags: [], forwardInfo: nil, author: peers[authorPeerId], text: messageItem.text, attributes: attributes, media: media, peers: peers, associatedMessages: messages, associatedMessageIds: [], associatedMedia: [:], associatedThreadInfo: nil, associatedStories: [:])
-                items.append(item.context.sharedContext.makeChatMessagePreviewItem(context: item.context, messages: [EngineMessage(message)], theme: item.componentTheme, strings: item.strings, wallpaper: item.wallpaper, fontSize: item.fontSize, chatBubbleCorners: item.chatBubbleCorners, dateTimeFormat: item.dateTimeFormat, nameOrder: item.nameDisplayOrder, forcedResourceStatus: nil, tapMessage: nil, clickThroughMessage: nil, backgroundNode: currentBackgroundNode, availableReactions: nil, accountPeer: nil, isCentered: false, isPreview: true, isStandalone: false, rank: nil, rankRole: nil, isGiftMessageComposerPreview: false, activateGiftMessageInput: nil))
+                items.append(item.context.sharedContext.makeChatMessagePreviewItem(context: item.context, messages: [EngineMessage(message)], theme: item.componentTheme, strings: item.strings, wallpaper: item.wallpaper, fontSize: item.fontSize, chatBubbleCorners: item.chatBubbleCorners, dateTimeFormat: item.dateTimeFormat, nameOrder: item.nameDisplayOrder, forcedResourceStatus: nil, tapMessage: nil, clickThroughMessage: nil, backgroundNode: currentBackgroundNode, availableReactions: nil, accountPeer: nil, isCentered: false, isPreview: true, isStandalone: false, rank: nil, rankRole: nil, isGiftMessageComposerPreview: false, activateGiftMessageInput: nil, requestUpdate: item.requestLayout))
             }
             
             var nodes: [ListViewItemNode] = []
@@ -235,6 +251,7 @@ final class PeerNameColorChatPreviewItemNode: ListViewItemNode {
                         itemNode.insets = layout.insets
                         itemNode.frame = nodeFrame
                         itemNode.isUserInteractionEnabled = false
+                        itemNode.visibility = .visible(1.0, .infinite)
                         
                         Queue.mainQueue().after(0.01) {
                             apply(ListViewItemApply())
@@ -250,6 +267,9 @@ final class PeerNameColorChatPreviewItemNode: ListViewItemNode {
                         apply().1(ListViewItemApply())
                     })
                     itemNode!.isUserInteractionEnabled = false
+                    // Outside a list nothing sets a node's visibility, and a message's widget runs only while visible: the
+                    // preview is on screen for as long as it exists.
+                    itemNode!.visibility = .visible(1.0, .infinite)
                     messageNodes.append(itemNode!)
                 }
                 nodes = messageNodes

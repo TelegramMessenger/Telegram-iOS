@@ -61,7 +61,7 @@ WR_TEST(testDriveEndsWhenDoneHolds) {
     CHECK(env.host().now == 30);
 }
 
-WR_TEST(testDriveReportsTheStopLatch) {
+WR_QUICKJS_ONLY(testDriveReportsTheStopLatch) {
     wr_test::ScopedProductSlices slices;
     wr_test::HostEnv env;
     wr_test::stopAfter(env.runtime());

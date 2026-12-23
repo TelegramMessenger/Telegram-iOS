@@ -214,6 +214,9 @@ func scanFiles(at path: String, olderThan minTimestamp: Int32, includeSubdirecto
             if strncmp(&dirp.pointee.d_name.0, "..", 1024) == 0 {
                 continue
             }
+            if strncmp(&dirp.pointee.d_name.0, ".encryption-configured", 1024) == 0 || strncmp(&dirp.pointee.d_name.0, ".purge-journal", 1024) == 0 {
+                continue
+            }
             strncpy(pathBuffer, path, 1024)
             strncat(pathBuffer, "/", 1024)
             strncat(pathBuffer, &dirp.pointee.d_name.0, 1024)

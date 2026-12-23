@@ -15,6 +15,16 @@
 #include "element.h"
 #include "scroll_view.h"
 
+// Telegram (VENDOR.md edit 128): AddressSanitizer builds poison a destroyed render item (render_item::destroyed_poison).
+#if defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define LITEHTML_POISON_DESTROYED_ITEMS 1
+#endif
+#endif
+#if !defined(LITEHTML_POISON_DESTROYED_ITEMS) && defined(__SANITIZE_ADDRESS__)
+#define LITEHTML_POISON_DESTROYED_ITEMS 1
+#endif
+
 namespace litehtml
 {
     class render_item;
@@ -74,6 +84,15 @@ namespace litehtml
 
     class render_item : public std::enable_shared_from_this<render_item>
     {
+#if LITEHTML_POISON_DESTROYED_ITEMS
+        // Telegram (VENDOR.md edit 128): the first member, so the last of render_item's own to go. Its destructor
+        // poisons itself and every member after it: make_shared keeps a destroyed item's memory while a weak_ptr to
+        // it lives, so a read through a stale pointer is a use after destroy that ASan reports instead of a quiet read.
+        struct destroyed_poison
+        {
+            ~destroyed_poison();
+        } m_destroyed_poison;
+#endif
       protected:
         std::shared_ptr<element>                  m_element;
         std::weak_ptr<render_item>                m_parent;
@@ -556,6 +575,11 @@ namespace litehtml
         pixel_t measure_height(pixel_t x, pixel_t y, const containing_block_context& containing_block_size,
                                formatting_context* fmt_ctx, bool second_pass = false);
         void           mark_layout_dirty();
+        // Telegram (VENDOR.md edit 93): the margins, padding and borders the constructor reads from the element's style
+        // (an inline item's are read nowhere else; layout reads a box's again), read again for a restyle that kept the item.
+        void           read_outlines();
+        // Telegram (VENDOR.md edit 93): the borders the constructor reads, without setting them (table_grid::read_cells).
+        margins        style_borders() const;
         // Telegram (VENDOR.md edit 40).
         int            ellipsis_bytes() const { return m_ellipsis_bytes; }
         bool           ellipsis_hidden() const { return m_ellipsis_hidden; }

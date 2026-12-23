@@ -9,7 +9,10 @@ import CoreMedia
 private func FFMpegLookaheadReader_readPacketCallback(userData: UnsafeMutableRawPointer?, buffer: UnsafeMutablePointer<UInt8>?, bufferSize: Int32) -> Int32 {
     let context = Unmanaged<FFMpegLookaheadReader>.fromOpaque(userData!).takeUnretainedValue()
     
-    let readCount = min(256 * 1024, Int64(bufferSize))
+    guard let buffer, bufferSize > 0, context.readingOffset < context.params.size else {
+        return FFMPEG_CONSTANT_AVERROR_EOF
+    }
+    let readCount = min(256 * 1024, Int64(bufferSize), context.params.size - context.readingOffset)
     let requestRange: Range<Int64> = context.readingOffset ..< (context.readingOffset + readCount)
     
     var fetchedData: Data?
@@ -37,34 +40,24 @@ private func FFMpegLookaheadReader_readPacketCallback(userData: UnsafeMutableRaw
     cancelDisposable.dispose()
     fetchDisposable.dispose()
     
-    if let fetchedData = fetchedData {
-        fetchedData.withUnsafeBytes { byteBuffer -> Void in
-            guard let bytes = byteBuffer.baseAddress?.assumingMemoryBound(to: UInt8.self) else {
-                return
-            }
-            memcpy(buffer, bytes, fetchedData.count)
-        }
-        let fetchedCount = Int32(fetchedData.count)
-        //print("Fetched from \(context.readingOffset) (\(fetchedCount) bytes)")
-        context.setReadingOffset(offset: context.readingOffset + Int64(fetchedCount))
-        if fetchedCount == 0 {
-            return FFMPEG_CONSTANT_AVERROR_EOF
-        }
-        return fetchedCount
-    } else {
+    guard let fetchedData, !fetchedData.isEmpty, fetchedData.count <= readCount else {
         return FFMPEG_CONSTANT_AVERROR_EOF
     }
+    fetchedData.copyBytes(to: buffer, count: fetchedData.count)
+    context.setReadingOffset(offset: context.readingOffset + Int64(fetchedData.count))
+    return Int32(fetchedData.count)
 }
 
 private func FFMpegLookaheadReader_seekCallback(userData: UnsafeMutableRawPointer?, offset: Int64, whence: Int32) -> Int64 {
     let context = Unmanaged<FFMpegLookaheadReader>.fromOpaque(userData!).takeUnretainedValue()
     if (whence & FFMPEG_AVSEEK_SIZE) != 0 {
         return context.params.size
-    } else {
-        context.setReadingOffset(offset: offset)
-        
-        return offset
     }
+    guard let target = ffmpegIOSeekTarget(offset: offset, whence: whence, position: context.readingOffset, size: context.params.size) else {
+        return -Int64(EINVAL)
+    }
+    context.setReadingOffset(offset: target)
+    return target
 }
 
 private func range(_ outer: Range<Int64>, fullyContains inner: Range<Int64>) -> Bool {
@@ -186,23 +179,26 @@ private final class FFMpegLookaheadReader {
     
     func setReadingOffset(offset: Int64) {
         self.readingOffset = offset
-        
-        let readRange: Range<Int64> = offset ..< (offset + 512 * 1024)
+        let size = self.params.size
+        guard offset < size else {
+            return
+        }
+
+        let readEnd = offset + min(512 * 1024, size - offset)
+        let readRange = offset ..< readEnd
         if !self.params.isDataCachedInRange(readRange) {
-            if let currentFetchRange = self.currentFetchRange {
-                if currentFetchRange.overlaps(readRange) {
-                    if !range(currentFetchRange, fullyContains: readRange) {
-                        self.setFetchRange(range: currentFetchRange.lowerBound ..< max(currentFetchRange.upperBound, readRange.upperBound + 2 * 1024 * 1024))
-                    }
-                } else {
-                    self.setFetchRange(range: offset ..< (offset + 2 * 1024 * 1024))
+            if let currentFetchRange = self.currentFetchRange, currentFetchRange.overlaps(readRange) {
+                if !range(currentFetchRange, fullyContains: readRange) {
+                    let fetchEnd = readEnd + min(2 * 1024 * 1024, size - readEnd)
+                    self.setFetchRange(range: currentFetchRange.lowerBound ..< max(currentFetchRange.upperBound, fetchEnd))
                 }
             } else {
-                self.setFetchRange(range: offset ..< (offset + 2 * 1024 * 1024))
+                let fetchEnd = offset + min(2 * 1024 * 1024, size - offset)
+                self.setFetchRange(range: offset ..< fetchEnd)
             }
         }
     }
-    
+
     private func setFetchRange(range: Range<Int64>) {
         if self.currentFetchRange != range {
             self.currentFetchRange = range

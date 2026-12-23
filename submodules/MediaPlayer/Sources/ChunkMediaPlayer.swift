@@ -123,11 +123,16 @@ public final class ChunkMediaPlayerPartsState {
     // (`CACurrentMediaTime()`), so that a short run ahead does not drain before the next part lands. Nil: the clock
     // starts as soon as 1 s is ahead.
     public let startNotBefore: Double?
+    // `.parts` only: the clock moves while at least this much is playable ahead of the playhead. 1 s keeps every
+    // source's behaviour; a live source (a group call's RTMP stream) plays down to 0.2 s, as the engine it replaces
+    // played its buffer to the end (broadcast Plan 6).
+    public let minimumPlayableDuration: Double
     
-    public init(duration: Double?, content: Content, startNotBefore: Double? = nil) {
+    public init(duration: Double?, content: Content, startNotBefore: Double? = nil, minimumPlayableDuration: Double = 1.0) {
         self.duration = duration
         self.content = content
         self.startNotBefore = startNotBefore
+        self.minimumPlayableDuration = minimumPlayableDuration
     }
 }
 

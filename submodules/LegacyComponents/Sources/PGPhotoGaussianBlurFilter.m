@@ -204,6 +204,9 @@
     
     _secondProgramUniformStateRestorationBlocks = [NSMutableDictionary dictionaryWithCapacity:10];
     
+#if TARGET_OS_MACCATALYST
+    // Catalyst: OpenGL ES is unavailable on Mac Catalyst; this GL code path is compiled out.
+#else
     runSynchronouslyOnVideoProcessingQueue(^{
         [GPUImageContext useImageProcessingContext];
         
@@ -241,6 +244,7 @@
         glEnableVertexAttribArray(_secondFilterPositionAttribute);
         glEnableVertexAttribArray(_secondFilterTextureCoordinateAttribute);
     });
+#endif
     
     _verticalTexelSpacing = 1.0f;
     _horizontalTexelSpacing = 1.0f;
@@ -294,6 +298,9 @@
 
 - (void)switchToVertexShader:(NSString *)newVertexShader fragmentShader:(NSString *)newFragmentShader
 {
+#if TARGET_OS_MACCATALYST
+    // Catalyst: OpenGL ES is unavailable on Mac Catalyst; this GL code path is compiled out.
+#else
     runSynchronouslyOnVideoProcessingQueue(^{
         [GPUImageContext useImageProcessingContext];
         
@@ -363,6 +370,7 @@
         [self setupFilterForSize:[self sizeOfFBO]];
         glFinish();
     });
+#endif
 }
 
 - (GPUImageFramebuffer *)framebufferForOutput
@@ -377,6 +385,9 @@
 
 - (void)renderToTextureWithVertices:(const GLfloat *)vertices textureCoordinates:(const GLfloat *)textureCoordinates
 {
+#if TARGET_OS_MACCATALYST
+    // Catalyst: OpenGL ES is unavailable on Mac Catalyst; this GL code path is compiled out.
+#else
     if (self.preventRendering)
     {
         [firstInputFramebuffer unlock];
@@ -435,6 +446,7 @@
     
     if (usingNextFrameForImageCapture)
         dispatch_semaphore_signal(imageCaptureSemaphore);
+#endif
 }
 
 - (void)setAndExecuteUniformStateCallbackAtIndex:(GLint)uniform forProgram:(GLProgram *)shaderProgram toBlock:(dispatch_block_t)uniformStateBlock
@@ -449,6 +461,9 @@
 
 - (void)setUniformsForProgramAtIndex:(NSUInteger)programIndex
 {
+#if TARGET_OS_MACCATALYST
+    // Catalyst: OpenGL ES is unavailable on Mac Catalyst; this GL code path is compiled out.
+#else
     if (programIndex == 0)
     {
         [uniformStateRestorationBlocks enumerateKeysAndObjectsUsingBlock:^(__unused id key, id obj, __unused BOOL *stop)
@@ -476,6 +491,7 @@
         glUniform1f(_horizontalPassTexelWidthOffsetUniform, _horizontalPassTexelWidthOffset);
         glUniform1f(_horizontalPassTexelHeightOffsetUniform, _horizontalPassTexelHeightOffset);
     }
+#endif
 }
 
 - (void)setupFilterForSize:(CGSize)filterFrameSize

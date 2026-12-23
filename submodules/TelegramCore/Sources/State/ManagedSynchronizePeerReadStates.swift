@@ -30,6 +30,8 @@ private final class SynchronizePeerReadStatesContextImpl {
     private var currentState: [PeerId : PeerReadStateSynchronizationOperation] = [:]
     private var activeOperations: [PeerId: Operation] = [:]
     private var pendingOperations: [PeerId: PeerReadStateSynchronizationOperation] = [:]
+    /// Each chat's failures in a row, for the backoff before its operation runs again (R-4).
+    private var failures: [PeerId: Int] = [:]
     
     init(queue: Queue, network: Network, postbox: Postbox, stateManager: AccountStateManager) {
         self.queue = queue
@@ -93,16 +95,30 @@ private final class SynchronizePeerReadStatesContextImpl {
                         signal = synchronizePeerReadState(network: self.network, postbox: self.postbox, stateManager: stateManager, peerId: peerId, push: true, validate: thenSync)
                         |> ignoreValues
                     }
+                    let queue = self.queue
                     operationDisposable.set((signal
-                    |> deliverOn(self.queue)).start(error: { [weak self, weak activeOperation] _ in
+                    |> deliverOn(self.queue)).start(error: { [weak self, weak activeOperation, weak operationDisposable] _ in
                         guard let strongSelf = self else {
                             return
                         }
                         if let activeOperation = activeOperation {
                             if let current = strongSelf.activeOperations[peerId], current === activeOperation {
-                                Logger.shared.log("SynchronizePeerReadStates", "\(peerId): operation retry \(operation)")
-                                strongSelf.activeOperations.removeValue(forKey: peerId)
-                                strongSelf.update()
+                                // Run again after the account's backoff, not at once (R-4): the chat stays busy
+                                // meanwhile, and a newer operation waits as pending.
+                                let failures = (strongSelf.failures[peerId] ?? 0) + 1
+                                strongSelf.failures[peerId] = failures
+                                let retryDelay = readStateRetryDelay(failures: failures)
+                                Logger.shared.log("SynchronizePeerReadStates", "\(peerId): operation retry \(operation) in \(retryDelay) s (failure \(failures))")
+                                operationDisposable?.set((Signal<Void, NoError>.single(Void())
+                                |> delay(retryDelay, queue: queue)).start(completed: { [weak self, weak activeOperation] in
+                                    guard let strongSelf = self, let activeOperation = activeOperation else {
+                                        return
+                                    }
+                                    if let current = strongSelf.activeOperations[peerId], current === activeOperation {
+                                        strongSelf.activeOperations.removeValue(forKey: peerId)
+                                        strongSelf.update()
+                                    }
+                                }))
                             }
                         }
                     }, completed: { [weak self, weak activeOperation] in
@@ -112,6 +128,7 @@ private final class SynchronizePeerReadStatesContextImpl {
                         if let activeOperation = activeOperation {
                             if let current = strongSelf.activeOperations[peerId], current === activeOperation {
                                 Logger.shared.log("SynchronizePeerReadStates", "\(peerId): operation completed \(operation)")
+                                strongSelf.failures.removeValue(forKey: peerId)
                                 strongSelf.activeOperations.removeValue(forKey: peerId)
                                 strongSelf.update()
                             }
@@ -142,12 +159,40 @@ private final class SynchronizePeerReadStatesStatesContext {
     }
 }
 
+/// On the core path (the Lean sync core on) the stored operations go to the read state's machine, which runs them (M6a,
+/// `syncCoreReadStateOperations`); otherwise each runs here.
 func managedSynchronizePeerReadStates(network: Network, postbox: Postbox, stateManager: AccountStateManager) -> Signal<Void, NoError> {
+    if stateManager.usesLeanSyncCore {
+        return syncCoreReadStateOperations(postbox: postbox, stateManager: stateManager)
+    }
     return Signal { _ in
         let context = SynchronizePeerReadStatesStatesContext(network: network, postbox: postbox, stateManager: stateManager)
         
         return ActionDisposable {
             context.dispose()
+        }
+    }
+}
+
+/// The core path's feed: each state of the synchronize-read-state table, every operation with the chat's local mark,
+/// handed to the read state's machine (`AccountStateManager.showReadStates`).
+private func syncCoreReadStateOperations(postbox: Postbox, stateManager: AccountStateManager) -> Signal<Void, NoError> {
+    return Signal { _ in
+        let disposable = (postbox.synchronizePeerReadStatesView()
+        |> mapToSignal { view -> Signal<[SyncCoreReadStateSlot: SyncCoreReadStateStored], NoError> in
+            let operations = view.operations
+            return postbox.transaction { transaction -> [SyncCoreReadStateSlot: SyncCoreReadStateStored] in
+                var stored: [SyncCoreReadStateSlot: SyncCoreReadStateStored] = [:]
+                for (peerId, operation) in operations {
+                    stored[SyncCoreReadStateSlot(peerId: peerId, threadId: nil)] = syncCoreStoredReadState(transaction: transaction, peerId: peerId, operation: operation)
+                }
+                return stored
+            }
+        }).start(next: { stored in
+            stateManager.showReadStates(stored, threads: false)
+        })
+        return ActionDisposable {
+            disposable.dispose()
         }
     }
 }

@@ -25,8 +25,19 @@ func replyPreview(
         // Resolve content: prefer TDLib's inline snippet (set when source is foreign/uncached);
         // fall back to the in-chat cached source's content (TDLib omits inline content for
         // in-chat replies by design).
-        let resolvedContent: MessageContent? = r.content
-            ?? (r.chatId == inChatId ? cache[r.messageId]?.content : nil)
+        let cachedSource = r.chatId == inChatId ? cache[r.messageId] : nil
+        let resolvedContent: MessageContent? = r.content ?? cachedSource?.content
+        // Self-destructing media: its label only, never its caption, a quote or a thumbnail.
+        if let content = resolvedContent,
+           cachedSource?.isPhoneOnly == true || isPhoneOnlyContent(content, hasSelfDestructType: false) {
+            return ReplyHeader(
+                senderName: sender?.name,
+                snippet: phoneOnlyLabel(content),
+                minithumbnail: nil,
+                isOutgoing: isOutgoing,
+                senderColorIndex: sender?.colorIndex
+            )
+        }
         let snippet: String = {
             if let quote = r.quote, !quote.text.text.isEmpty {
                 return quote.text.text

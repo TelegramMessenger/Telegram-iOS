@@ -43,6 +43,10 @@ public final class PermissionContentNode: ASDisplayNode {
     private let subtitleNode: ImmediateTextNode
     private let textNode: ImmediateTextNode
     private let actionButton = ComponentView<Empty>()
+    /// The second action (e.g. "Leave as regular group"), a tinted button under the main one; screens without it show the
+    /// privacy policy link instead.
+    private var secondaryButton: ComponentView<Empty>?
+    private let secondaryButtonTitle: String?
     private let footerNode: ImmediateTextNode
     private let privacyPolicyButton: HighlightableButtonNode
     
@@ -68,6 +72,10 @@ public final class PermissionContentNode: ASDisplayNode {
         self.title = title
         self.text = text
         self.buttonTitle = buttonTitle
+        self.secondaryButtonTitle = secondaryButtonTitle
+        if secondaryButtonTitle != nil {
+            self.secondaryButton = ComponentView()
+        }
         
         self.iconNode = ASImageNode()
         self.iconNode.isLayerBacked = true
@@ -133,7 +141,7 @@ public final class PermissionContentNode: ASDisplayNode {
         self.textNode.attributedText = parseMarkdownIntoAttributedString(text.replacingOccurrences(of: "]", with: "]()"), attributes: MarkdownAttributes(body: body, bold: body, link: link, linkAttribute: { _ in nil }), textAlignment: secondaryText ? .natural : .center)
         self.textNode.accessibilityLabel = self.textNode.attributedText?.string
         
-        self.privacyPolicyButton.isHidden = openPrivacyPolicy == nil
+        self.privacyPolicyButton.isHidden = openPrivacyPolicy == nil || secondaryButtonTitle != nil
         
         if let subtitle = subtitle {
             self.subtitleNode.attributedText = NSAttributedString(string: subtitle, font: Font.regular(13.0), textColor: theme.list.freeTextColor, paragraphAlignment: .center)
@@ -232,7 +240,14 @@ public final class PermissionContentNode: ASDisplayNode {
         let subtitleSize = self.subtitleNode.updateLayout(CGSize(width: smallerTextWidth, height: .greatestFiniteMagnitude))
         let textSize = self.textNode.updateLayout(CGSize(width: textWidth, height: .greatestFiniteMagnitude))
         let buttonInset: CGFloat = 16.0
-        let buttonWidth = min(size.width, size.height) - buttonInset * 2.0 - insets.left - insets.right
+        // With a second action the two buttons sit at the bottom, concentric with the screen's corners.
+        let bottomButtonInsets = ContainerViewLayout.concentricInsets(bottomInset: insets.bottom, innerDiameter: 52.0, sideInset: 30.0)
+        let buttonWidth: CGFloat
+        if self.secondaryButton != nil {
+            buttonWidth = size.width - bottomButtonInsets.left - bottomButtonInsets.right - insets.left - insets.right
+        } else {
+            buttonWidth = min(size.width, size.height) - buttonInset * 2.0 - insets.left - insets.right
+        }
         let buttonSize = self.actionButton.update(
             transition: ComponentTransition(transition),
             component: AnyComponent(ButtonComponent(
@@ -260,6 +275,35 @@ public final class PermissionContentNode: ASDisplayNode {
             containerSize: CGSize(width: buttonWidth, height: 52.0)
         )
         let buttonHeight = buttonSize.height
+        let secondaryButtonSpacing: CGFloat = 10.0
+        var secondaryButtonSize = CGSize()
+        if let secondaryButton = self.secondaryButton, let secondaryButtonTitle = self.secondaryButtonTitle {
+            let accentColor = self.theme.list.itemAccentColor
+            secondaryButtonSize = secondaryButton.update(
+                transition: ComponentTransition(transition),
+                component: AnyComponent(ButtonComponent(
+                    background: ButtonComponent.Background(
+                        style: .glass,
+                        color: accentColor.withMultipliedAlpha(0.1),
+                        foreground: accentColor,
+                        pressedColor: accentColor.withMultipliedAlpha(0.2)
+                    ),
+                    content: AnyComponentWithIdentity(
+                        id: AnyHashable(0),
+                        component: AnyComponent(Text(
+                            text: secondaryButtonTitle,
+                            font: Font.semibold(17.0),
+                            color: accentColor
+                        ))
+                    ),
+                    action: { [weak self] in
+                        self?.openPrivacyPolicy?()
+                    }
+                )),
+                environment: {},
+                containerSize: CGSize(width: buttonWidth, height: 52.0)
+            )
+        }
         let footerSize = self.footerNode.updateLayout(CGSize(width: smallerTextWidth, height: .greatestFiniteMagnitude))
         let privacyButtonSize = self.privacyPolicyButton.measure(CGSize(width: textWidth, height: .greatestFiniteMagnitude))
         
@@ -293,7 +337,14 @@ public final class PermissionContentNode: ASDisplayNode {
             verticalOffset = availableHeight * 0.05
         }
         
-        let contentOrigin = insets.top + floor((size.height - insets.top - insets.bottom - contentHeight) / 2.0) - verticalOffset
+        var contentOrigin = insets.top + floor((size.height - insets.top - insets.bottom - contentHeight) / 2.0) - verticalOffset
+        if self.secondaryButton != nil {
+            // The buttons are pinned to the bottom: the icon, title and text centre in the space above them.
+            let buttonsHeight = buttonHeight + secondaryButtonSpacing + secondaryButtonSize.height
+            let topContentHeight = contentHeight - buttonHeight - buttonSpacing
+            let topAreaHeight = size.height - insets.top - bottomButtonInsets.bottom - buttonsHeight - buttonSpacing
+            contentOrigin = insets.top + max(0.0, floor((topAreaHeight - topContentHeight) / 2.0))
+        }
         let iconFrame = CGRect(origin: CGPoint(x: centeredX(imageSize.width), y: contentOrigin), size: imageSize)
         let animationFrame = CGRect(origin: CGPoint(x: centeredX(imageSize.width), y: contentOrigin), size: imageSize)
         let titleFrame = CGRect(origin: CGPoint(x: centeredX(titleSize.width), y: iconFrame.maxY + imageSpacing), size: titleSize)
@@ -310,7 +361,12 @@ public final class PermissionContentNode: ASDisplayNode {
         
         let buttonFrame: CGRect
         let privacyButtonFrame: CGRect
-        if self.textNode.textAlignment == .natural {
+        var secondaryButtonFrame = CGRect()
+        if self.secondaryButton != nil {
+            secondaryButtonFrame = CGRect(origin: CGPoint(x: centeredX(buttonWidth), y: max(textFrame.maxY + buttonSpacing + buttonHeight + secondaryButtonSpacing, size.height - bottomButtonInsets.bottom - secondaryButtonSize.height)), size: CGSize(width: buttonWidth, height: secondaryButtonSize.height))
+            buttonFrame = CGRect(origin: CGPoint(x: centeredX(buttonWidth), y: secondaryButtonFrame.minY - secondaryButtonSpacing - buttonHeight), size: CGSize(width: buttonWidth, height: buttonHeight))
+            privacyButtonFrame = CGRect(origin: CGPoint(x: centeredX(privacyButtonSize.width), y: secondaryButtonFrame.minY), size: privacyButtonSize)
+        } else if self.textNode.textAlignment == .natural {
             buttonFrame = CGRect(origin: CGPoint(x: centeredX(buttonWidth), y: max(textFrame.maxY + buttonSpacing ,size.height - buttonHeight - insets.bottom - 70.0)), size: CGSize(width: buttonWidth, height: buttonHeight))
             privacyButtonFrame = CGRect(origin: CGPoint(x: centeredX(privacyButtonSize.width), y: buttonFrame.maxY + 29.0), size: privacyButtonSize)
         } else {
@@ -334,6 +390,15 @@ public final class PermissionContentNode: ASDisplayNode {
             buttonView.accessibilityLabel = self.buttonTitle
             buttonView.accessibilityTraits = [.button]
             transition.updateFrame(view: buttonView, frame: buttonFrame)
+        }
+        if let secondaryButtonView = self.secondaryButton?.view {
+            if secondaryButtonView.superview == nil {
+                self.view.addSubview(secondaryButtonView)
+            }
+            secondaryButtonView.isAccessibilityElement = true
+            secondaryButtonView.accessibilityLabel = self.secondaryButtonTitle
+            secondaryButtonView.accessibilityTraits = [.button]
+            transition.updateFrame(view: secondaryButtonView, frame: secondaryButtonFrame)
         }
         transition.updateFrame(node: self.footerNode, frame: footerFrame)
         transition.updateFrame(node: self.privacyPolicyButton, frame: privacyButtonFrame)

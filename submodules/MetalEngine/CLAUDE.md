@@ -1,5 +1,20 @@
 # MetalEngine — agent notes
 
+## Keep a subject layer at one size; scale it as a layer
+
+**Resizing a `MetalEngineSubjectLayer` is expensive** (the user, 2026-11-18). A render spec whose size differs from
+the layer's current allocation:
+- frees that allocation, two slots in a shared surface (`scheduledClearAllocations`, `refreshLayerAllocation`);
+- searches the shared 2048 × 2048 atlases for room for a new one, or creates a new `IOSurface` (`addSurface`);
+- swaps the layer's `contents` and `contentsRect`.
+
+A dedicated surface (`prefersDedicatedSurface`) resizes inside itself only while the new size fits.
+
+So a subject whose size changes over time (a growing blob, a shrinking or springing drop) keeps one render size for its
+life and changes its on-screen size through the layer's `transform` (a scale), which costs the render server nothing
+and can be keyframed. Sizing the layer per frame (or in steps as its content grows, as the profile's gift drops once
+did) reallocates on every step.
+
 ## `MetalPipelineCacheTests`
 
 `//submodules/MetalEngine:MetalPipelineCacheTests` is a host `swift_test`

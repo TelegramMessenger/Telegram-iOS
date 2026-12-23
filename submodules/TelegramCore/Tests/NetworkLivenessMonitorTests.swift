@@ -286,6 +286,9 @@ final class NetworkLivenessMonitorTests: XCTestCase {
             func setOnline(_ online: Bool) {
             }
 
+            func awaitLaunchLead() {
+            }
+
             func addUpdateSink(_ sink: NetworkEngineUpdateSink) {
             }
 

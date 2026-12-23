@@ -376,8 +376,14 @@ public func inviteRequestsController(context: AccountContext, updatedPresentatio
         }
     }
     navigateToProfileImpl = { [weak controller] peer in
-        if let navigationController = controller?.navigationController as? NavigationController, let controller = context.sharedContext.makePeerInfoController(context: context, updatedPresentationData: nil, peer: peer, mode: .generic, avatarInitiallyExpanded: peer.largeProfileImage != nil, fromChat: false, requestsContext: nil) {
-            navigationController.pushViewController(controller)
+        if let navigationController = controller?.navigationController as? NavigationController {
+            // Not on the main actor.
+            let avatarInitiallyExpanded = peer.largeProfileImage != nil
+            Task { @MainActor in
+                context.sharedContext.pushPeerInfoController(context: context, peer: peer, avatarInitiallyExpanded: avatarInitiallyExpanded, source: controller, push: { peerController in
+                    navigationController.pushViewController(peerController)
+                })
+            }
         }
     }
     navigateToChatImpl = { [weak controller] peer in

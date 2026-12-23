@@ -47,7 +47,7 @@ final class EngineMessageReplyQuoteTests: XCTestCase {
         let peerId = PeerId(namespace: Namespaces.Peer.CloudUser, id: ._internalFromInt64Value(1))
         let richText: [RichText] = [.bold(.plain("draft quote")), .formula(latex: "x^2")]
         let replyTo = Api.InputReplyTo.inputReplyToMessage(.init(flags: 1 << 8, replyToMsgId: 42, topMsgId: nil, replyToPeerId: nil, quoteText: nil, quoteEntities: nil, quoteOffset: nil, monoforumPeerId: nil, todoItemId: nil, pollOption: nil, quoteRich: richText.map { $0.apiRichText() }))
-        let draft = Api.DraftMessage.draftMessage(.init(flags: 1 << 4, replyTo: replyTo, message: "reply", entities: nil, media: nil, date: 1, effect: nil, suggestedPost: nil, richMessage: nil))
+        let draft = Api.DraftMessage.draftMessage(.init(flags: 1 << 4, replyTo: replyTo, message: "reply", entities: nil, media: nil, date: 1, effect: nil, suggestedPost: nil, richMessage: nil, aiStyle: nil))
         let state = try XCTUnwrap(_internal_synchronizeableChatInputState(accountPeerId: peerId, peerId: peerId, apiDraft: draft))
         let quote = try XCTUnwrap(state.replySubject?.quote)
         XCTAssertEqual(quote.richText, richText)

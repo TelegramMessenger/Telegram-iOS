@@ -193,63 +193,63 @@ func requestNotificationSoundList(network: Network, hash: Int64) -> Signal<Notif
     }
 }
 
-private func pollNotificationSoundList(postbox: Postbox, network: Network) -> Signal<Never, NoError> {
-    return Signal<Never, NoError> { subscriber in
-        let signal: Signal<Never, NoError> = _internal_cachedNotificationSoundList(postbox: postbox)
-        |> mapToSignal { current in
-            return (network.request(Api.functions.account.getSavedRingtones(hash: current?.hash ?? 0))
-            |> map(Optional.init)
-            |> `catch` { _ -> Signal<Api.account.SavedRingtones?, NoError> in
-                return .single(nil)
+/// One refresh of the saved notification sounds (launch sync time, Part 4b): `account.getSavedRingtones` with the stored
+/// hash when `sendsHash`, the answer stored, then the outcome; every stored sound's file is fetched after it in the same
+/// signal (a not-modified answer too). An error stores and fetches nothing.
+func synchronizeNotificationSoundListOnce(postbox: Postbox, network: Network, sendsHash: Bool) -> Signal<RefreshOutcome, NoError> {
+    return _internal_cachedNotificationSoundList(postbox: postbox)
+    |> mapToSignal { current -> Signal<RefreshAnswer<Api.account.SavedRingtones>, NoError> in
+        return refreshAnswer(network.request(Api.functions.account.getSavedRingtones(hash: sendsHash ? (current?.hash ?? 0) : 0)))
+    }
+    |> mapToSignal { answer -> Signal<RefreshOutcome, NoError> in
+        let result: Api.account.SavedRingtones
+        switch answer {
+        case let .error(error):
+            return .single(refreshOutcome(failure: error))
+        case let .value(value):
+            result = value
+        }
+        return postbox.transaction { transaction -> [MediaResource] in
+            switch result {
+            case let .savedRingtones(savedRingtonesData):
+                let (hash, ringtones) = (savedRingtonesData.hash, savedRingtonesData.ringtones)
+                let notificationSoundList = NotificationSoundList(
+                    hash: hash,
+                    sounds: ringtones.compactMap(NotificationSoundList.NotificationSound.init(apiDocument:))
+                )
+                _internal_setCachedNotificationSoundList(transaction: transaction, notificationSoundList: notificationSoundList)
+            case .savedRingtonesNotModified:
+                break
             }
-            |> mapToSignal { result -> Signal<Never, NoError> in
-                return postbox.transaction { transaction -> Signal<Never, NoError> in
-                    guard let result = result else {
+            
+            var resources: [MediaResource] = []
+            if let notificationSoundList = _internal_cachedNotificationSoundList(transaction: transaction) {
+                for sound in notificationSoundList.sounds {
+                    resources.append(sound.file.resource)
+                }
+            }
+            return resources
+        }
+        |> mapToSignal { resources -> Signal<RefreshOutcome, NoError> in
+            var signals: [Signal<Never, NoError>] = []
+            for resource in resources {
+                signals.append(
+                    fetchedMediaResource(mediaBox: postbox.mediaBox, userLocation: .other, userContentType: .file, reference: .soundList(resource: resource))
+                    |> ignoreValues
+                    |> `catch` { _ -> Signal<Never, NoError> in
                         return .complete()
                     }
-                    switch result {
-                    case let .savedRingtones(savedRingtonesData):
-                        let (hash, ringtones) = (savedRingtonesData.hash, savedRingtonesData.ringtones)
-                        let notificationSoundList = NotificationSoundList(
-                            hash: hash,
-                            sounds: ringtones.compactMap(NotificationSoundList.NotificationSound.init(apiDocument:))
-                        )
-                        _internal_setCachedNotificationSoundList(transaction: transaction, notificationSoundList: notificationSoundList)
-                    case .savedRingtonesNotModified:
-                        break
-                    }
-                    
-                    var signals: [Signal<Never, NoError>] = []
-                    
-                    if let notificationSoundList = _internal_cachedNotificationSoundList(transaction: transaction) {
-                        var resources: [MediaResource] = []
-                        
-                        for sound in notificationSoundList.sounds {
-                            resources.append(sound.file.resource)
-                        }
-                        
-                        for resource in resources {
-                            signals.append(
-                                fetchedMediaResource(mediaBox: postbox.mediaBox, userLocation: .other, userContentType: .file, reference: .soundList(resource: resource))
-                                |> ignoreValues
-                                |> `catch` { _ -> Signal<Never, NoError> in
-                                    return .complete()
-                                }
-                            )
-                        }
-                    }
-                    
-                    return combineLatest(signals)
-                    |> ignoreValues
-                }
-                |> switchToLatest
-            })
+                )
+            }
+            return .single(.answered(nextMillis: nil))
+            |> then(refreshQuiet(combineLatest(signals) |> ignoreValues))
         }
-                
-        return signal.start(completed: {
-            subscriber.putCompletion()
-        })
     }
+}
+
+private func pollNotificationSoundList(postbox: Postbox, network: Network) -> Signal<Never, NoError> {
+    return synchronizeNotificationSoundListOnce(postbox: postbox, network: network, sendsHash: true)
+    |> ignoreValues
 }
 
 func managedSynchronizeNotificationSoundList(postbox: Postbox, network: Network) -> Signal<Never, NoError> {

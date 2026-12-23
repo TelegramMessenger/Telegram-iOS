@@ -1714,6 +1714,11 @@ private final class StarsTransactionSheetContent: CombinedComponent {
             )
             
             let effectiveBottomInset: CGFloat = environment.metrics.isTablet ? 0.0 : environment.safeInsets.bottom
+            if buttonText != nil {
+                // Below the bottom button: the concentric inset (30pt on phones without a bottom safe area).
+                let buttonBottomInset: CGFloat = environment.metrics.isTablet ? 12.0 : ContainerViewLayout.concentricInsets(bottomInset: environment.safeInsets.bottom, innerDiameter: 52.0, sideInset: 30.0).bottom
+                return CGSize(width: context.availableSize.width, height: originY - 7.0 + buttonBottomInset)
+            }
             return CGSize(width: context.availableSize.width, height: originY + 5.0 + effectiveBottomInset)
         }
     }
@@ -1957,14 +1962,14 @@ public class StarsTransactionScreen: ViewControllerComponentContainer {
             let _ = (context.engine.data.get(
                 TelegramEngine.EngineData.Item.Peer.Peer(id: peer.id)
             )
-            |> deliverOnMainQueue).start(next: { peer in
+            |> deliverOnMainQueue).start(next: { [weak self] peer in
                 guard let peer else {
                     return
                 }
                 if isProfile {
-                    if let controller = context.sharedContext.makePeerInfoController(context: context, updatedPresentationData: nil, peer: peer, mode: .generic, avatarInitiallyExpanded: false, fromChat: false, requestsContext: nil) {
+                    context.sharedContext.pushPeerInfoController(context: context, peer: peer, source: self, push: { controller in
                         navigationController.pushViewController(controller)
-                    }
+                    })
                 } else {
                     context.sharedContext.navigateToChatController(NavigateToChatControllerParams(navigationController: navigationController, chatController: nil, context: context, chatLocation: .peer(peer), subject: nil, botStart: nil, updateTextInputState: nil, keepStack: .always, useExisting: true, purposefulAction: nil, scrollToEndIfExists: false, activateMessageSearch: nil, animated: true))
                 }

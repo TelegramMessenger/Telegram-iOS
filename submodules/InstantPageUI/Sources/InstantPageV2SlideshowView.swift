@@ -44,6 +44,7 @@ final class InstantPageV2SlideshowView: UIView, InstantPageItemView, UIScrollVie
         }
 
         self.scrollView.disablesInteractiveTransitionGestureRecognizer = true
+        instantPageHideAutomaticEdgeEffects(self.scrollView)
         
         self.scrollView.isPagingEnabled = true
         self.scrollView.showsHorizontalScrollIndicator = false

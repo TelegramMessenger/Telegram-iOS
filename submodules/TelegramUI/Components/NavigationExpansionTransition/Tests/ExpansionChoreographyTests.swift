@@ -290,6 +290,53 @@ final class ExpansionChoreographyTests: XCTestCase {
         }
     }
 
+    // A chat title of only invisible characters lays out zero wide (issue #25), while the profile's may not (its fallback
+    // for one of only fillers or whitespace): the labels were scaled to a common width, so the chat's title, and the
+    // emoji status riding it, grew to the profile title's width in points over the first frames. Where a label is zero
+    // wide they share a height instead; zero high too, neither scales.
+    func test_labels_aZeroWideTitle_isNotScaledByItsWidth() {
+        for (sourceSize, maxScale) in [(CGSize(width: 0.0, height: 20.0), 34.0 / 20.0 * 1.5), (CGSize(), 1.5)] {
+            for path in [ExpansionPath.origin, .photo] {
+                for holdsHeader in [false, true] {
+                    var g = makeExpansionGeometry()
+                    g.labels[0].sourceSize = sourceSize
+                    g.holdsHeader = holdsHeader
+                    let c = ExpansionChoreography(geometry: g, path: path, duration: 0.55)
+                    for isOpening in [true, false] {
+                        for step in 0 ... 40 {
+                            let time = CGFloat(step) / 40.0
+                            let label = c.frame(ExpansionClock(time: time, isOpening: isOpening), press: .none).labels[0]
+                            let message = "\(sourceSize) \(path) holdsHeader \(holdsHeader) opening \(isOpening) at \(time)"
+                            XCTAssertLessThan(label.sourceScale, maxScale, message)
+                            XCTAssertLessThan(label.destinationScale, maxScale, message)
+                            XCTAssertGreaterThan(label.destinationScale, 0.0, message)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // The pair's scales: by width as they always were where both have one; by height where one is zero wide; none where
+    // one is zero high too.
+    func test_labelScales_byWidth_elseByHeight_elseNone() {
+        let source = CGSize(width: 96.0, height: 20.0)
+        let destination = CGSize(width: 158.0, height: 34.0)
+        for t: CGFloat in [0.0, 0.3, 1.0, 1.2] {
+            let width = ExpansionCurve.mix(source.width, destination.width, t)
+            let byWidth = ExpansionChoreography.labelScales(source: source, destination: destination, t: t)
+            XCTAssertEqual(byWidth.source, width / source.width, accuracy: 1e-9)
+            XCTAssertEqual(byWidth.destination, width / destination.width, accuracy: 1e-9)
+            let height = ExpansionCurve.mix(source.height, destination.height, t)
+            let byHeight = ExpansionChoreography.labelScales(source: CGSize(width: 0.0, height: 20.0), destination: destination, t: t)
+            XCTAssertEqual(byHeight.source, height / source.height, accuracy: 1e-9)
+            XCTAssertEqual(byHeight.destination, height / destination.height, accuracy: 1e-9)
+            let none = ExpansionChoreography.labelScales(source: CGSize(), destination: destination, t: t)
+            XCTAssertEqual(none.source, 1.0)
+            XCTAssertEqual(none.destination, 1.0)
+        }
+    }
+
     // The windows (ProfileMorph.swift:1273-1278, 1311, 1343, 1350, 1560).
     func test_windows_openingAndClosing() {
         let c = self.choreography()
@@ -378,6 +425,31 @@ final class ExpansionChoreographyTests: XCTestCase {
         let circle: CGFloat = 38.0 + (100.0 - 38.0) * 0.525
         let growth = ExpansionCurve.geometric(0.5, ratio: 6.0)
         XCTAssertEqual(half.photo?.width ?? 0.0, circle + (g.photo!.width - circle) * growth, accuracy: 0.5)
+    }
+
+    // The photo path's tail (the expanded photo's fade, blur band and reflection; the prototype's `tail`,
+    // ProfileMorph.swift:758): none on the flying circle, all of it on the expanded photo, rising as the circle grows into
+    // it; none on the circle path.
+    func test_photoTail_appearsAsTheCircleGrowsIntoThePhoto() {
+        let photo = self.choreography(.photo)
+        for isOpening in [true, false] {
+            XCTAssertEqual(photo.frame(ExpansionClock(time: 0.0, isOpening: isOpening), press: .none).photoTail, 0.0, accuracy: 1e-9)
+            XCTAssertEqual(photo.frame(ExpansionClock(time: 1.0, isOpening: isOpening), press: .none).photoTail, 1.0, accuracy: 1e-9)
+        }
+        XCTAssertEqual(photo.frame(ExpansionClock(time: 0.05, isOpening: true), press: .none).photoTail, 0.0, accuracy: 1e-9, "the gate is shut: still the circle")
+        var last: CGFloat = 0.0
+        var sawMiddle = false
+        for i in 0 ... 100 {
+            let tail = photo.frame(ExpansionClock(time: CGFloat(i) / 100.0, isOpening: true), press: .none).photoTail
+            XCTAssertGreaterThanOrEqual(tail, last - 1e-9)
+            sawMiddle = sawMiddle || (tail > 0.1 && tail < 0.9)
+            last = tail
+        }
+        XCTAssertTrue(sawMiddle)
+        let circle = self.choreography(.origin)
+        for i in 0 ... 20 {
+            XCTAssertEqual(circle.frame(ExpansionClock(time: CGFloat(i) / 20.0, isOpening: true), press: .none).photoTail, 0.0)
+        }
     }
 
     // No wobble on the photo path.

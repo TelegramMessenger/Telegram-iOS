@@ -1,4 +1,6 @@
 load("@build_bazel_rules_swift//swift:swift.bzl", "swift_library")
+load("@build_bazel_rules_apple//apple:ios.bzl", "ios_unit_test")
+load("@build_bazel_rules_apple//apple/testing/default_runner:ios_test_runner.bzl", "ios_test_runner")
 
 swift_library(
     name = "WebUI",
@@ -39,7 +41,6 @@ swift_library(
         "//submodules/OpenInExternalAppUI",
         "//submodules/ComponentFlow",
         "//submodules/TelegramUI/Components/EmojiStatusComponent",
-        "//submodules/ShareController",
         "//submodules/UndoUI",
         "//submodules/OverlayStatusController",
         "//submodules/TelegramUIPreferences",
@@ -62,6 +63,36 @@ swift_library(
         "//submodules/TelegramUI/Components/AvatarComponent",
         "//submodules/TelegramUI/Components/AlertComponent/AlertCheckComponent",
         "//submodules/TelegramUI/Components/AlertComponent/AlertTransferHeaderComponent",
+    ],
+    visibility = [
+        "//visibility:public",
+    ],
+)
+
+swift_library(
+    name = "WebUITestsLib",
+    testonly = True,
+    srcs = glob([
+        "Tests/**/*.swift",
+    ]),
+    deps = [
+        ":WebUI",
+        "//submodules/Display:Display",
+    ],
+)
+
+ios_test_runner(
+    name = "WebUITestRunner",
+    device_type = "iPhone 17",
+    os_version = "26.5",
+)
+
+ios_unit_test(
+    name = "WebUITests",
+    minimum_os_version = "15.0",
+    runner = ":WebUITestRunner",
+    deps = [
+        ":WebUITestsLib",
     ],
     visibility = [
         "//visibility:public",

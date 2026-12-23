@@ -10,6 +10,10 @@
 // still run. A step that runs gets the JS quota's slice (Runtime::beginSlice) and its times are recorded after it.
 #pragma once
 
+#include "Sources/Engine/Atom.h"
+#include "Sources/Engine/Cx.h"
+#include "Sources/Engine/String.h"
+#include "Sources/Engine/Value.h"
 #include <array>
 #include <cstdint>
 #include <deque>
@@ -40,14 +44,18 @@ enum class TaskKind : uint8_t { Boot, Event, Visibility, Timer, Frame, Viewport,
 /// Upstream's string for `kind` ("boot", "event", …).
 std::string_view kindName(TaskKind kind);
 
-class EventLoop {
+/// The runtime's ExtensionSlot::EventLoop (installEventLoop). Without the host layer (no window, G4) it runs tasks,
+/// timers, jobs and stops alike; the rendering steps and the window's events are the host layer's, skipped then.
+class EventLoop final : public RuntimeExtension, public JobFailureReporter {
 public:
-    explicit EventLoop(JSContext* ctx);
-    ~EventLoop();
+    explicit EventLoop(Cx* ctx);
+    ~EventLoop() override;
     EventLoop(const EventLoop&) = delete;
     EventLoop& operator=(const EventLoop&) = delete;
+    /// A job the engine ran in its own microtask run failed (JSC): reported as the checkpoint reports one.
+    void reportJobFailure(Cx* ctx, const Local& exception) noexcept override;
 
-    static EventLoop& of(JSContext* ctx);
+    static EventLoop& of(Cx* ctx);
 
     // The host's steps. A stopped runtime runs nothing and answers Stopped.
     /// Returns the deferred tasks to the FIFO's front once `now` reaches their retry time, promotes every scheduled task
@@ -115,7 +123,7 @@ public:
     /// notifies about rejected promises. Re-entry is a no-op (HTML's flag). Throws only Aborted, and always once the
     /// runtime has stopped: on entry, after a job that stopped it, and for a native failure in its own work (C1: it never
     /// returns normally after a latch, so a script's caller sees the stop).
-    void performMicrotaskCheckpoint(JSContext* ctx);
+    void performMicrotaskCheckpoint(Cx* ctx);
 
     /// HTML's timer nesting level of the task running: set by timer tasks (Task 10), 0 inside a microtask.
     int timerNestingLevel() const { return m_timerNestingLevel; }
@@ -174,10 +182,10 @@ private:
     template <class F>
     bool guarded(F&& body);
 
-    JSContext* m_ctx;
-    std::deque<QueuedTask, JSAllocator<QueuedTask>> m_tasks;
+    Cx* m_ctx;
+    std::deque<QueuedTask, Allocator<QueuedTask>> m_tasks;
     /// Tasks a window deferred, in their order.
-    std::deque<QueuedTask, JSAllocator<QueuedTask>> m_deferred;
+    std::deque<QueuedTask, Allocator<QueuedTask>> m_deferred;
     bool m_frameDeferred = false;
     std::optional<double> m_retryAt;
     twidget::CpuBudget m_jsBudget;
@@ -209,5 +217,10 @@ private:
     bool m_performingCheckpoint = false;
     bool m_reportingError = false;
 };
+
+
+/// Makes the runtime's event loop (ExtensionSlot::EventLoop); the host layer's installHost does, and a runtime without
+/// the DOM may (G4).
+EventLoop& installEventLoop(Cx* ctx);
 
 } // namespace wr

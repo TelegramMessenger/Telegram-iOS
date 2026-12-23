@@ -7,6 +7,7 @@ import TextSelectionNode
 import TelegramCore
 import SwiftSignalKit
 import ReactionSelectionNode
+import ReactionContextGeometry
 import UndoUI
 import AccountContext
 import ContextUI
@@ -124,7 +125,7 @@ private extension ContextControllerTakeViewInfo.ContainingItem {
     }
 }
 
-private final class PortalTransitionStaging {
+final class PortalTransitionStaging {
     enum SettleDestination {
         case offsetContainer(ASDisplayNode)
         case original
@@ -215,7 +216,7 @@ private final class PortalTransitionStaging {
         case let .offsetContainer(offsetContainerNode):
             switch containingItem {
             case let .node(containingNode):
-                offsetContainerNode.addSubnode(containingNode.contentNode)
+                PortalTransitionStaging.reparent(containingNode.contentNode, into: offsetContainerNode)
             case let .view(containingView):
                 offsetContainerNode.view.addSubview(containingView.contentView)
             }
@@ -227,7 +228,7 @@ private final class PortalTransitionStaging {
             // which gets torn down with CCEPN — leaving the bubble parentless.
             switch containingItem {
             case let .node(containingNode):
-                containingNode.addSubnode(containingNode.contentNode)
+                PortalTransitionStaging.reparent(containingNode.contentNode, into: containingNode)
             case let .view(containingView):
                 containingView.addSubview(containingView.contentView)
             }
@@ -243,6 +244,18 @@ private final class PortalTransitionStaging {
         self.wrapper = nil
         self.clone = nil
         self.containingItem = nil
+    }
+
+    /// `enter` moves only the content's view into the wrapper, so the node tree still names the content's previous
+    /// parent: the chat's containing node when the content was staged from the chat. When `parent` is that node,
+    /// `addSubnode` is a no-op (ASDK skips a node that is already its subnode) and would leave the view in the wrapper
+    /// that `settle` then removes, taking the message out of the chat (#290). Move the view back instead.
+    private static func reparent(_ node: ASDisplayNode, into parent: ASDisplayNode) {
+        if node.supernode === parent {
+            parent.view.addSubview(node.view)
+        } else {
+            parent.addSubnode(node)
+        }
     }
 }
 
@@ -675,6 +688,7 @@ final class ContextControllerExtractedPresentationNode: ASDisplayNode, ContextCo
         self.actionsStackNode.usesClearGlass = items.usesClearGlass
         self.actionsStackNode.glassBlurRadius = items.glassBlurRadius
         self.actionsStackNode.minimumListWidth = items.minimumListWidth
+        self.actionsStackNode.listWidthIncrease = items.listWidthIncrease
         if case .twoLists = items.content {
             let stackItems = makeContextControllerActionsStackItem(items: items)
             self.actionsStackNode.replace(item: stackItems.first!, animated: animated)
@@ -756,7 +770,11 @@ final class ContextControllerExtractedPresentationNode: ASDisplayNode, ContextCo
         }
         
         switch self.source {
-        case .location, .reference:
+        case .location:
+            // The long-press menu's side margin, kept from the safe area.
+            actionsEdgeInset = 12.0
+            actionsSideInset = 6.0
+        case .reference:
             actionsEdgeInset = 16.0
             actionsSideInset = 6.0
         case .extracted:
@@ -936,6 +954,10 @@ final class ContextControllerExtractedPresentationNode: ASDisplayNode, ContextCo
                 reactionContextNode.updateLayout(size: layout.size, insets: UIEdgeInsets(top: topInset, left: layout.safeInsets.left, bottom: 0.0, right: layout.safeInsets.right), anchorRect: CGRect(origin: CGPoint(x: 0.0, y: layout.size.height), size: CGSize(width: 1.0, height: 1.0)), isCoveredByInput: false, isAnimatingOut: false, transition: .immediate)
             }
             contentTopInset += reactionContextNode.contentHeight + 18.0
+            if case .location = self.source, reactionContextNode.displayTail {
+                // The bar's tail points at the point, and its small circle ends 11pt below it: open the menu below that.
+                contentActionsSpacing += 4.0
+            }
         } else if let reactionContextNode = self.reactionContextNode {
             self.reactionContextNode = nil
             removedReactionContextNode = reactionContextNode
@@ -990,6 +1012,10 @@ final class ContextControllerExtractedPresentationNode: ASDisplayNode, ContextCo
         case let .location(location):
             if let transitionInfo = location.transitionInfo() {
                 contentRect = CGRect(origin: transitionInfo.location, size: CGSize(width: 1.0, height: 1.0))
+                if case .animateOut = stateTransition {
+                    // The point the menu was laid out against (moved with the menu below), not the pointer's.
+                    contentRect.origin.y = self.contentRectDebugNode.frame.minY
+                }
                 contentParentGlobalFrame = CGRect(origin: CGPoint(x: 0.0, y: contentRect.minY), size: CGSize(width: layout.size.width, height: contentRect.height))
             } else {
                 return
@@ -1157,6 +1183,15 @@ final class ContextControllerExtractedPresentationNode: ASDisplayNode, ContextCo
                 )
             }
             
+            // A menu opened at a point keeps below the reaction bar: the point stays low enough for the bar to hang above
+            // it at its full distance, as the bar's top clamp (deeper than contentTopInset leaves room for) would hold it
+            // down onto the menu.
+            var pointMenuMinY = contentTopInset
+            if case .location = self.source, let reactionContextNode = self.reactionContextNode {
+                pointMenuMinY = max(pointMenuMinY, reactionContextNode.minAnchorY(insets: UIEdgeInsets(top: topInset, left: layout.safeInsets.left, bottom: 0.0, right: layout.safeInsets.right)))
+            }
+            let pointMenuMaxY = layout.size.height - bottomInset - layout.intrinsicInsets.bottom
+            
             let actionsConstrainedHeight: CGFloat
             if let actionsPositionLock = self.actionsStackNode.topPositionLock {
                 actionsConstrainedHeight = layout.size.height - bottomInset - layout.intrinsicInsets.bottom - actionsPositionLock
@@ -1169,6 +1204,8 @@ final class ContextControllerExtractedPresentationNode: ASDisplayNode, ContextCo
             } else {
                 if case let .reference(reference) = self.source, reference.keepInPlace {
                     actionsConstrainedHeight = layout.size.height - contentRect.maxY - contentActionsSpacing - bottomInset - layout.intrinsicInsets.bottom
+                } else if case .location = self.source {
+                    actionsConstrainedHeight = contextMenuPointMenuMaxHeight(spacing: contentActionsSpacing, minY: pointMenuMinY, maxY: pointMenuMaxY)
                 } else {
                     actionsConstrainedHeight = layout.size.height - contentTopInset - contentRect.height - contentActionsSpacing - bottomInset - layout.intrinsicInsets.bottom
                 }
@@ -1194,12 +1231,46 @@ final class ContextControllerExtractedPresentationNode: ASDisplayNode, ContextCo
             )
             self.additionalActionsStackNode.isHidden = additionalActionsSize.height.isZero
             
+            var mainActionsConstrainedHeight = actionsConstrainedHeight
+            if case .location = self.source, additionalActionsSize.height > 0.0 {
+                // The additional actions stack above the menu, in the same room below the reaction bar.
+                mainActionsConstrainedHeight -= additionalActionsSize.height + 10.0
+            }
+            if case .location = self.source {
+                // A menu opened at a point stays on screen: a taller one scrolls inside its room.
+                self.actionsStackNode.maxHeight = mainActionsConstrainedHeight
+            } else {
+                self.actionsStackNode.maxHeight = nil
+            }
+            // A row that cannot show its content whole in the menu's standard width (the message menu's sent, edited or
+            // author row) may widen the menu as far as it fits between the side margins the menu keeps below.
+            self.actionsStackNode.maximumListWidth = max(0.0, layout.size.width - layout.safeInsets.left - layout.safeInsets.right - actionsEdgeInset * 2.0)
+            
             let actionsSize = self.actionsStackNode.update(
                 presentationData: presentationData,
-                constrainedSize: CGSize(width: layout.size.width, height: actionsConstrainedHeight),
+                constrainedSize: CGSize(width: layout.size.width, height: mainActionsConstrainedHeight),
                 presentation: actionsStackPresentation,
                 transition: transition
             )
+            
+            var totalActionsHeight: CGFloat = actionsSize.height
+            if additionalActionsSize.height != 0.0 {
+                totalActionsHeight += 10.0 + additionalActionsSize.height
+            }
+            
+            var pointMenuLayout: (anchorY: CGFloat, menuFrame: CGRect)?
+            if case .location = self.source {
+                pointMenuLayout = contextMenuPointLayout(
+                    pointY: contentRect.minY,
+                    menuX: contentParentGlobalFrame.minX + contentRect.minX + actionsSideInset - 4.0,
+                    menuSize: CGSize(width: max(actionsSize.width, additionalActionsSize.width), height: totalActionsHeight),
+                    spacing: contentActionsSpacing,
+                    minX: layout.safeInsets.left + actionsEdgeInset,
+                    maxX: layout.size.width - layout.safeInsets.right - actionsEdgeInset,
+                    minY: pointMenuMinY,
+                    maxY: pointMenuMaxY
+                )
+            }
             
             if isContentResizeableVertically && self.actionsStackNode.topPositionLock == nil {
                 var contentHeight = layout.size.height - contentTopInset - contentActionsSpacing - bottomInset - layout.intrinsicInsets.bottom - actionsSize.height
@@ -1221,6 +1292,10 @@ final class ContextControllerExtractedPresentationNode: ASDisplayNode, ContextCo
                     contentRect.origin.y = currentReactionsPositionLock + reactionContextNode.contentHeight + 18.0 + reactionContextNode.visibleExtensionDistance
                 } else if let topPositionLock = self.actionsStackNode.topPositionLock {
                     contentRect.origin.y = topPositionLock - contentActionsSpacing - contentRect.height
+                } else if let pointMenuLayout {
+                    // The reaction bar is not in the scroller: a menu running past the bottom, which the scroller
+                    // brought up into view, ended under the bar left at the pointer. Move the point with the menu.
+                    contentRect.origin.y = pointMenuLayout.anchorY
                 } else if keepInPlace {
                 } else {
                     if contentRect.minY < contentTopInset {
@@ -1294,11 +1369,6 @@ final class ContextControllerExtractedPresentationNode: ASDisplayNode, ContextCo
             
             transition.updateFrame(node: self.contentRectDebugNode, frame: contentRect, beginWithCurrentState: true)
             
-            var totalActionsHeight: CGFloat = actionsSize.height
-            if additionalActionsSize.height != 0.0 {
-                totalActionsHeight += 10.0 + additionalActionsSize.height
-            }
-            
             var actionsAboveReference = false
             if case let .reference(source) = self.source, let actionsPosition = (source.transitionInfo() ?? self.liquidMorphReferenceInfo)?.actionsPosition, case .top = actionsPosition {
                 actionsAboveReference = true
@@ -1341,8 +1411,8 @@ final class ContextControllerExtractedPresentationNode: ASDisplayNode, ContextCo
                 if case .left = actionsHorizontalAlignment {
                     actionsMinX = min(actionsEdgeInset, max(0.0, contentParentGlobalFrame.minX + contentRect.minX))
                 }
-                if case .location = self.source {
-                    actionsFrame.origin.x = contentParentGlobalFrame.minX + contentRect.minX + actionsSideInset - 4.0
+                if let pointMenuLayout {
+                    actionsFrame.origin.x = pointMenuLayout.menuFrame.minX
                 } else if case .left = actionsHorizontalAlignment {
                     actionsFrame.origin.x = contentParentGlobalFrame.minX + contentRect.minX
                 } else if case .right = actionsHorizontalAlignment {
@@ -1368,11 +1438,13 @@ final class ContextControllerExtractedPresentationNode: ASDisplayNode, ContextCo
                         }
                     }
                 }
-                if actionsFrame.maxX > layout.size.width - actionsEdgeInset {
-                    actionsFrame.origin.x = layout.size.width - actionsEdgeInset - actionsFrame.width
-                }
-                if actionsFrame.minX < actionsMinX {
-                    actionsFrame.origin.x = actionsMinX
+                if pointMenuLayout == nil {
+                    if actionsFrame.maxX > layout.size.width - actionsEdgeInset {
+                        actionsFrame.origin.x = layout.size.width - actionsEdgeInset - actionsFrame.width
+                    }
+                    if actionsFrame.minX < actionsMinX {
+                        actionsFrame.origin.x = actionsMinX
+                    }
                 }
             }
             
@@ -1693,6 +1765,10 @@ final class ContextControllerExtractedPresentationNode: ASDisplayNode, ContextCo
                     )
                 }
 
+                // Settle the staging this open entered, not whichever is current: a dismiss that begins before this
+                // travel ends restages the content for its own travel (see `animateOut`), and settling that one here
+                // would pull the content into the closing menu mid-dismiss.
+                let enteredPortalStaging = contentNode.portalStaging
                 animateLayer.animateSpring(
                     from: -animationInContentYDistance as NSNumber, to: 0.0 as NSNumber,
                     keyPath: "position.y",
@@ -1702,9 +1778,9 @@ final class ContextControllerExtractedPresentationNode: ASDisplayNode, ContextCo
                     damping: springDamping,
                     additive: true,
                     completion: { [weak contentNode] _ in
-                        guard let contentNode else { return }
-                        if let staging = contentNode.portalStaging {
-                            staging.settle(into: .offsetContainer(contentNode.offsetContainerNode))
+                        guard let contentNode, let enteredPortalStaging else { return }
+                        enteredPortalStaging.settle(into: .offsetContainer(contentNode.offsetContainerNode))
+                        if contentNode.portalStaging === enteredPortalStaging {
                             contentNode.portalStaging = nil
                         }
                     }
@@ -1900,7 +1976,10 @@ final class ContextControllerExtractedPresentationNode: ASDisplayNode, ContextCo
                     self.clippingNode.layer.animateFrame(from: CGRect(origin: CGPoint(), size: layout.size), to: CGRect(origin: CGPoint(x: 0.0, y: putBackInfo.contentAreaInScreenSpace.minY), size: CGSize(width: layout.size.width, height: putBackInfo.contentAreaInScreenSpace.height)), duration: duration, timingFunction: timingFunction, removeOnCompletion: false)
                     self.clippingNode.layer.animateBoundsOriginYAdditive(from: 0.0, to: putBackInfo.contentAreaInScreenSpace.minY, duration: duration, timingFunction: timingFunction, removeOnCompletion: false)
                     
-                    currentContentScreenFrame = CGRect(origin: putBackInfo.location, size: CGSize(width: 1.0, height: 1.0))
+                    // The point the menu opened from: the pointer's, moved with the menu where it did not fit, so the
+                    // menu and the reaction bar shrink back to where they grew from rather than across each other. It is
+                    // where the bar hangs from, unscrolled, as the bar is not in the scroller.
+                    currentContentScreenFrame = contentRect
                 } else {
                     return
                 }
@@ -1918,6 +1997,14 @@ final class ContextControllerExtractedPresentationNode: ASDisplayNode, ContextCo
                     return
                 }
             case let .extracted(source):
+                // A dismiss during the open: finish the open's hand-over first, so that the dismiss starts from the
+                // content in the menu, as after a completed open. The open's own completion then has nothing left to
+                // settle. Only the open's: a staging current when a dismiss is already running is that dismiss's own.
+                if self.animatingOutState == nil, let contentNode = itemContentNode, let openPortalStaging = contentNode.portalStaging {
+                    openPortalStaging.settle(into: .offsetContainer(contentNode.offsetContainerNode))
+                    contentNode.portalStaging = nil
+                }
+
                 let putBackInfo = source.putBack()
 
                 if let putBackInfo = putBackInfo,
@@ -1940,12 +2027,17 @@ final class ContextControllerExtractedPresentationNode: ASDisplayNode, ContextCo
                         // Mid-dismiss crossfade: clone (overlay portal target, above chrome)
                         // is visible at the menu position; final (chat-tree wrapper, behind
                         // chrome) is visible once the bubble settles at the chat-bubble
-                        // slot. Late handoff — clone carries the bubble through most of the
-                        // dismiss; final picks up only as the bubble lands. Source fade-out
-                        // is anchored at 80% of the spring duration; final fade-in starts
-                        // `crossfadeOverlap` seconds earlier. Each fade runs for 0.1s.
+                        // slot. Source fade-out starts when the bubble has covered half of its
+                        // travel; final fade-in starts `crossfadeOverlap` seconds earlier
+                        // (at once, in practice). Each fade runs for 0.12s.
+                        //
+                        // Half of the travel, not half of the duration: the two are the same
+                        // moment on the plain dismiss's ease-in-out, but "Reply", "Select" and
+                        // "Edit" dismiss on the chat's 0.4s `.spring`, which has covered 93% of its
+                        // travel at half its duration, so the clone stayed opaque over the
+                        // header and the pinned panel with the bubble already in its slot.
                         if let wrapper = staging.wrapper, let clone = staging.clone {
-                            let sourceFadeDelay = 0.5 * duration
+                            let sourceFadeDelay = layerAnimationTimeFraction(reachingProgress: 0.5, timingFunction: timingFunction, duration: duration) * duration
                             let crossfadeOverlap: Double = 0.3
                             let crossfadeDuration: Double = 0.12
                             let finalFadeDelay = max(0.0, sourceFadeDelay - crossfadeOverlap)

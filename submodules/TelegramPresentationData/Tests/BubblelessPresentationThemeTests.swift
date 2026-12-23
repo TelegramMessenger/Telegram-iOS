@@ -159,4 +159,25 @@ final class BubblelessPresentationThemeTests: XCTestCase {
         XCTAssertEqual(message.outgoing.linkTextColor.hsb.h, UIColor(rgb: 0x0088ff).hsb.h, accuracy: 0.01)
         XCTAssertNotEqual(message.outgoing.linkTextColor.rgb, message.incoming.linkTextColor.rgb)
     }
+
+    // A light coloured bubble gets black text and reactions from the night themes, but turns dark here and takes white
+    // text: its reactions are white with it, not black on the dark bubble.
+    func testBubblelessDarkSoftBubbleReactionsFollowItsText() {
+        for (reference, inactiveAlpha) in [(PresentationBuiltinThemeReference.night, 0.12), (.nightAccent, 0.1)] as [(PresentationBuiltinThemeReference, CGFloat)] {
+            var settings = self.off
+            settings.chatBubbleSettings.bubblelessAutomaticTheme = .builtin(reference)
+            settings.themeSpecificAccentColors[PresentationThemeReference.builtin(reference).index] = PresentationThemeAccentColor(index: 10, baseColor: .blue, accentColor: nil, bubbleColors: [0xffe680])
+            let theme = self.build(settings, autoNight: true)
+            let outgoing = theme.chat.message.outgoing
+            let ink = outgoing.primaryTextColor
+            XCTAssertEqual(ink.argb, 0xffffffff)
+            for bubble in [outgoing.bubble.withWallpaper, outgoing.bubble.withoutWallpaper] {
+                XCTAssertEqual(bubble.fill.map(\.rgb), bubblelessOutgoingBubbleColors([UIColor(rgb: 0xffe680)], dark: true).map(\.rgb))
+                XCTAssertEqual(bubble.reactionInactiveBackground.argb, ink.withAlphaComponent(inactiveAlpha).argb)
+                XCTAssertEqual(bubble.reactionInactiveForeground.argb, ink.argb)
+                XCTAssertEqual(bubble.reactionActiveBackground.argb, ink.argb)
+                XCTAssertEqual(bubble.reactionActiveForeground.argb, UIColor.clear.argb)
+            }
+        }
+    }
 }

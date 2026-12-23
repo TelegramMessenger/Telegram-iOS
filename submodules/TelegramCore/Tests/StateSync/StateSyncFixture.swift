@@ -75,7 +75,7 @@ final class StateSyncFixture {
     /// opens. A replaced shared logger must outlive every queue that may still log through it, so
     /// it is a process-lifetime constant, as in `NetworkEngineStateStoreTests`. Set
     /// `STATE_SYNC_LOG=1` in the test environment to see TelegramCore's log on the console.
-    private static let logger: Logger = {
+    static let logger: Logger = {
         let path = NSTemporaryDirectory() + "state-sync-fixture-logs-\(getpid())"
         try? FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true)
         let logger = Logger(rootPath: path, basePath: path)
@@ -342,8 +342,8 @@ final class StateSyncFixture {
 
     /// A stored cloud message. Channel posts carry `threadId = 1`, as every channel message the
     /// server sends is stored (StoreMessage_Telegram.swift:1207-1209). `.UpperHistoryBlock` also
-    /// removes the hole from `id` upward, as a live sync leaves it (Postbox.swift:2204-2219);
-    /// `.Random` leaves the holes alone.
+    /// removes the holes from `id` upward when nothing is stored above it and it lies above the
+    /// anchor (Postbox's `storeKeepingHistoryAnchor`); `.Random` leaves the holes alone.
     func storeMessage(peerId: PeerId, id: Int32, timestamp: Int32, authorId: PeerId?, text: String, incoming: Bool = true, location: AddMessagesLocation = .UpperHistoryBlock, media: [Media] = []) {
         let threadId: Int64? = peerId.namespace == Namespaces.Peer.CloudChannel ? 1 : nil
         let flags: StoreMessageFlags = incoming ? [.Incoming] : []
@@ -414,14 +414,19 @@ final class StateSyncFixture {
 
     // MARK: - The manager
 
+    /// Whether managers take the Lean sync core's path: on `TelegramCoreTestsLeanSyncCore` (`LEAN_SYNC_CORE=1`).
+    static let useLeanSyncCore: Bool = ProcessInfo.processInfo.environment["LEAN_SYNC_CORE"] == "1"
+
     /// Builds the real manager with what `standaloneStateManager` passes to `AccountStateManager(...)` (Account.swift)
     /// but the given network and, unless asked, `ignoresShortSentMessages: false`, as the app's own account has it
     /// (`Account` passes `supplementary`). `MessagesRemovedContext` is owned by the manager itself.
     /// `shouldKeepOnlinePresence: true` makes `reset()` send `messages.receivedQueue` acks
     /// (the applied-qts pipeline in `AccountStateManager.Impl`); the default keeps the request log free of them.
-    /// Does not call `reset()`: updates added before it are dropped (Q8), which a test checks.
+    /// Does not call `reset()`: updates added before it are dropped (Q8), which a test checks. `useLeanSyncCore` picks
+    /// the path (default: the target's, `StateSyncFixture.useLeanSyncCore`); the truth server's flip between launches
+    /// passes it.
     @discardableResult
-    func makeStateManager(network: Network, shouldKeepOnlinePresence: Signal<Bool, NoError> = .single(false), ignoresShortSentMessages: Bool = false) -> AccountStateManager {
+    func makeStateManager(network: Network, shouldKeepOnlinePresence: Signal<Bool, NoError> = .single(false), applicationInForeground: Signal<Bool, NoError>? = nil, ignoresShortSentMessages: Bool = false, useLeanSyncCore: Bool = StateSyncFixture.useLeanSyncCore) -> AccountStateManager {
         precondition(self.stateManager == nil)
         let stateManager = AccountStateManager(
             accountPeerId: StateSyncFixture.accountPeerId,
@@ -430,10 +435,12 @@ final class StateSyncFixture {
             network: network,
             callSessionManager: nil,
             shouldKeepOnlinePresence: shouldKeepOnlinePresence,
+            applicationInForeground: applicationInForeground,
             peerInputActivityManager: nil,
             auxiliaryMethods: StateSyncFixture.makeAuxiliaryMethods(),
             ignoresShortSentMessages: ignoresShortSentMessages,
-            gapWaitTimeout: StateSyncFixture.gapWaitTimeout
+            gapWaitTimeout: StateSyncFixture.gapWaitTimeout,
+            useLeanSyncCore: useLeanSyncCore
         )
         self.stateManager = stateManager
         return stateManager
@@ -496,6 +503,14 @@ final class StateSyncFixture {
         Postbox.sharedQueue.sync {
         }
 
+        // The account manager's queue can still hold a write into this directory: its own initialization
+        // (QueueLocalObject builds it asynchronously) or a transaction nobody waited for. One that runs after the
+        // removal fails, and AccountManagerImpl.syncAtomicStateToFile traps on that, so a round trip on the queue
+        // comes first (StateSyncFixtureTests.testCloseWaitsForTheAccountManagersQueue).
+        if let accountManager = self.accountManager {
+            let _ = self.wait(accountManager.transaction { _ -> Void in
+            })
+        }
         self.accountManager = nil
         let _ = try? FileManager.default.removeItem(atPath: self.basePath)
         return released

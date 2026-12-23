@@ -61,13 +61,26 @@ public struct ExperimentalUISettings: Codable, Equatable {
     public var dustEffect: Bool
     public var disableCallV2: Bool
     public var experimentalCallMute: Bool
-    // Group calls: use the PeerConnection-based GroupInstanceReferenceImpl instead of
-    // GroupInstanceCustomImpl (the ios_calls_group_reference_impl app-config flag can
-    // also turn it on; live streams always use the custom engine).
-    public var groupCallReferenceEngine: Bool
+    // Group calls: use GroupInstanceCustomImpl instead of the default, the PeerConnection-based
+    // GroupInstanceReferenceImpl (the ios_calls_group_custom_impl app-config killswitch can turn it on too;
+    // live streams always use the custom engine).
+    public var groupCallCustomEngine: Bool
+    // 1:1 calls: an overlay on the call screen that switches the camera's codec and bitrate cap live and shows the
+    // engine's latest video stats (call versions 10.0.0 and 11.0.0).
+    public var callVideoDebugControls: Bool
+    /// A group call's in-app screen share goes out as the camera video of the main connection, on the reference engine.
+    public var groupCallScreenShareAsCamera: Bool
+    /// A group call's in-app screen share may send its top simulcast layer in AV1 when the SFU lists AV1 (the custom
+    /// engine; GroupInstanceDescriptor::allowAv1ScreencastSending).
+    public var groupCallAv1ScreenSharing: Bool
+    /// Debug Settings ▸ "Group calls: DRED loss": the Opus DRED loss figure group calls send with, replacing the
+    /// server's `group_call_dred_loss` (0: no DRED); nil: the server's (TelegramCallsUI `GroupCallDredSettings`).
+    public var groupCallDredLossOverride: Int32?
+    /// Debug Settings ▸ "Calls: DRED": Opus DRED in 1:1 calls on (true) or off (false) whatever the server's
+    /// `audio_dred` says; nil: the server's (TelegramCallsUI `CallDredSettings`).
+    public var callDredOverride: Bool?
     public var allowWebViewInspection: Bool
     public var disableReloginTokens: Bool
-    public var liveStreamV2: Bool
     public var dynamicStreaming: Bool
     public var enableLocalTranslation: Bool
     public var autoBenchmarkReflectors: Bool?
@@ -83,6 +96,12 @@ public struct ExperimentalUISettings: Codable, Equatable {
     public var forceClearGlass: Bool
     public var debugRipple: Bool
     public var useInputDecEngine: Bool
+    /// Debug Settings ▸ "Widgets in the runtime extension": message widgets booted from now on run in the Enhanced
+    /// Security extension (iOS 26 and later, a build that embeds it), not in the app.
+    public var widgetsInExtension: Bool
+    /// Debug Settings ▸ "Widget engine": 0 the server's key (`ios_widgets_engine`), 1 QuickJS, 2 JavaScriptCore where it
+    /// is available (MessageWidgetEngine.Override's raw values).
+    public var widgetEngine: Int32
     public var coreListChatBackend: Bool
     public var coreListScrollTrace: Bool
     public var chatMediaEditorLegacy: Bool
@@ -94,12 +113,37 @@ public struct ExperimentalUISettings: Codable, Equatable {
     public var inputDecTextBackend: Bool
     public var respectSystemMicrophone: Bool
     public var springSendAnimation: Bool
+    public var chatCompanion: Bool
     /// Debug Settings ▸ "Wallet: fake transfers", offered to dev accounts only (and only honoured for them): a send
     /// from the transfer form sends nothing and closes as a registered transfer would, against a fixed balance.
     public var fakeWalletTransfers: Bool
+    /// Debug Settings ▸ "Profile v2": profiles open on the v2 screen (`ProfileScreen`), off by default
+    /// (`ProfileV2Killswitch.opensProfileV2`). Read at every open.
+    public var profileV2: Bool
+    /// Debug Settings ▸ "Chat list: legacy screen [Restart App]": this device keeps the old chat list
+    /// (`ChatListControllerImpl`) instead of `ChatListV2Screen`, the default since 2026-11-25. Read once per process at
+    /// launch (`SharedAccountContextImpl.latchChatListV2`); the server killswitch `ios_killswitch_disable_chat_list_v2`
+    /// keeps the old screen for everybody (`ChatListV2Switch`). Stored under its own key: the old opt-in flag
+    /// (`chatListV2`, false on nearly every install) is no longer read.
+    public var chatListLegacy: Bool
+    /// Debug Settings ▸ "Settings v2 [Restart App]": the Settings tab opens on `SettingsScreen`, off by default. Read once
+    /// per process at launch (`SharedAccountContextImpl.latchSettingsV2`); the server killswitch
+    /// `ios_killswitch_disable_settings_v2` overrides it (`SettingsV2Switch`).
+    public var settingsV2: Bool
+    /// The group call screen's Captions toggle, remembered across calls (`GroupCallCaptionsController`).
+    public var groupCallCaptionsEnabled: Bool
+    /// The captions language; nil until one is chosen or defaulted.
+    public var groupCallCaptionsLocale: String?
     public var showCrashReportAlerts: Bool?
     public var useModernVideoMessagePipeline: Bool?
     public var videoMessageCameraMode: VideoMessageCameraMode
+    /// Debug Settings ▸ "Concurrent Audio Session [Restart App]": `ConcurrentManagedAudioSession`, on by default; off
+    /// selects the stack (`ManagedAudioSessionImpl`) at the next launch. The server's killswitch overrides it
+    /// (`ConcurrentAudioSessionSwitch`). Mirrored to `UserDefaults` (`concurrentAudioSessionDefaultsKey`, on when absent)
+    /// because the audio session is created before these settings load.
+    public var concurrentAudioSession: Bool
+    
+    public static let concurrentAudioSessionDefaultsKey = "telegram.experimental.concurrentAudioSession"
 
     public static var defaultSettings: ExperimentalUISettings {
         return ExperimentalUISettings(
@@ -132,10 +176,14 @@ public struct ExperimentalUISettings: Codable, Equatable {
             dustEffect: false,
             disableCallV2: false,
             experimentalCallMute: false,
-            groupCallReferenceEngine: false,
+            groupCallCustomEngine: false,
+            callVideoDebugControls: false,
+            groupCallScreenShareAsCamera: false,
+            groupCallAv1ScreenSharing: false,
+            groupCallDredLossOverride: nil,
+            callDredOverride: nil,
             allowWebViewInspection: false,
             disableReloginTokens: false,
-            liveStreamV2: false,
             dynamicStreaming: false,
             enableLocalTranslation: false,
             autoBenchmarkReflectors: nil,
@@ -151,6 +199,8 @@ public struct ExperimentalUISettings: Codable, Equatable {
             forceClearGlass: false,
             debugRipple: false,
             useInputDecEngine: false,
+            widgetsInExtension: false,
+            widgetEngine: 0,
             coreListChatBackend: false,
             coreListScrollTrace: false,
             chatMediaEditorLegacy: false,
@@ -162,9 +212,14 @@ public struct ExperimentalUISettings: Codable, Equatable {
             inputDecTextBackend: false,
             respectSystemMicrophone: false,
             springSendAnimation: false,
+            chatCompanion: false,
             fakeWalletTransfers: false,
+            profileV2: false,
+            chatListLegacy: false,
+            settingsV2: false,
             useModernVideoMessagePipeline: nil,
-            showCrashReportAlerts: nil
+            showCrashReportAlerts: nil,
+            concurrentAudioSession: true
         )
     }
     
@@ -198,10 +253,14 @@ public struct ExperimentalUISettings: Codable, Equatable {
         dustEffect: Bool,
         disableCallV2: Bool,
         experimentalCallMute: Bool,
-        groupCallReferenceEngine: Bool,
+        groupCallCustomEngine: Bool,
+        callVideoDebugControls: Bool,
+        groupCallScreenShareAsCamera: Bool,
+        groupCallAv1ScreenSharing: Bool,
+        groupCallDredLossOverride: Int32?,
+        callDredOverride: Bool?,
         allowWebViewInspection: Bool,
         disableReloginTokens: Bool,
-        liveStreamV2: Bool,
         dynamicStreaming: Bool,
         enableLocalTranslation: Bool,
         autoBenchmarkReflectors: Bool?,
@@ -217,6 +276,8 @@ public struct ExperimentalUISettings: Codable, Equatable {
         forceClearGlass: Bool,
         debugRipple: Bool,
         useInputDecEngine: Bool,
+        widgetsInExtension: Bool,
+        widgetEngine: Int32,
         coreListChatBackend: Bool,
         coreListScrollTrace: Bool,
         chatMediaEditorLegacy: Bool,
@@ -228,10 +289,17 @@ public struct ExperimentalUISettings: Codable, Equatable {
         inputDecTextBackend: Bool,
         respectSystemMicrophone: Bool,
         springSendAnimation: Bool,
+        chatCompanion: Bool,
         fakeWalletTransfers: Bool,
+        profileV2: Bool,
+        chatListLegacy: Bool,
+        settingsV2: Bool = false,
         useModernVideoMessagePipeline: Bool? = nil,
         videoMessageCameraMode: VideoMessageCameraMode = .hdBilinear,
-        showCrashReportAlerts: Bool? = nil
+        showCrashReportAlerts: Bool? = nil,
+        groupCallCaptionsEnabled: Bool = false,
+        groupCallCaptionsLocale: String? = nil,
+        concurrentAudioSession: Bool = true
     ) {
         self.keepChatNavigationStack = keepChatNavigationStack
         self.skipReadHistory = skipReadHistory
@@ -262,10 +330,14 @@ public struct ExperimentalUISettings: Codable, Equatable {
         self.dustEffect = dustEffect
         self.disableCallV2 = disableCallV2
         self.experimentalCallMute = experimentalCallMute
-        self.groupCallReferenceEngine = groupCallReferenceEngine
+        self.groupCallCustomEngine = groupCallCustomEngine
+        self.callVideoDebugControls = callVideoDebugControls
+        self.groupCallScreenShareAsCamera = groupCallScreenShareAsCamera
+        self.groupCallAv1ScreenSharing = groupCallAv1ScreenSharing
+        self.groupCallDredLossOverride = groupCallDredLossOverride
+        self.callDredOverride = callDredOverride
         self.allowWebViewInspection = allowWebViewInspection
         self.disableReloginTokens = disableReloginTokens
-        self.liveStreamV2 = liveStreamV2
         self.dynamicStreaming = dynamicStreaming
         self.enableLocalTranslation = enableLocalTranslation
         self.autoBenchmarkReflectors = autoBenchmarkReflectors
@@ -281,6 +353,8 @@ public struct ExperimentalUISettings: Codable, Equatable {
         self.forceClearGlass = forceClearGlass
         self.debugRipple = debugRipple
         self.useInputDecEngine = useInputDecEngine
+        self.widgetsInExtension = widgetsInExtension
+        self.widgetEngine = widgetEngine
         self.coreListChatBackend = coreListChatBackend
         self.coreListScrollTrace = coreListScrollTrace
         self.chatMediaEditorLegacy = chatMediaEditorLegacy
@@ -292,10 +366,17 @@ public struct ExperimentalUISettings: Codable, Equatable {
         self.inputDecTextBackend = inputDecTextBackend
         self.respectSystemMicrophone = respectSystemMicrophone
         self.springSendAnimation = springSendAnimation
+        self.chatCompanion = chatCompanion
         self.fakeWalletTransfers = fakeWalletTransfers
+        self.profileV2 = profileV2
+        self.chatListLegacy = chatListLegacy
+        self.settingsV2 = settingsV2
         self.showCrashReportAlerts = showCrashReportAlerts
         self.useModernVideoMessagePipeline = useModernVideoMessagePipeline
         self.videoMessageCameraMode = videoMessageCameraMode
+        self.groupCallCaptionsEnabled = groupCallCaptionsEnabled
+        self.groupCallCaptionsLocale = groupCallCaptionsLocale
+        self.concurrentAudioSession = concurrentAudioSession
     }
     
     public init(from decoder: Decoder) throws {
@@ -330,12 +411,17 @@ public struct ExperimentalUISettings: Codable, Equatable {
         self.dustEffect = try container.decodeIfPresent(Bool.self, forKey: "dustEffect") ?? false
         self.disableCallV2 = try container.decodeIfPresent(Bool.self, forKey: "disableCallV2") ?? false
         self.experimentalCallMute = try container.decodeIfPresent(Bool.self, forKey: "experimentalCallMute") ?? false
-        self.groupCallReferenceEngine = try container.decodeIfPresent(Bool.self, forKey: "groupCallReferenceEngine") ?? false
+        self.groupCallCustomEngine = try container.decodeIfPresent(Bool.self, forKey: "groupCallCustomEngine") ?? false
+        self.callVideoDebugControls = try container.decodeIfPresent(Bool.self, forKey: "callVideoDebugControls") ?? false
+        self.groupCallScreenShareAsCamera = try container.decodeIfPresent(Bool.self, forKey: "groupCallScreenShareAsCamera") ?? false
+        self.groupCallAv1ScreenSharing = try container.decodeIfPresent(Bool.self, forKey: "groupCallAv1ScreenSharing") ?? false
+        self.groupCallDredLossOverride = try container.decodeIfPresent(Int32.self, forKey: "groupCallDredLossOverride")
+        self.callDredOverride = try container.decodeIfPresent(Bool.self, forKey: "callDredOverride")
         self.allowWebViewInspection = try container.decodeIfPresent(Bool.self, forKey: "allowWebViewInspection") ?? false
         self.disableReloginTokens = try container.decodeIfPresent(Bool.self, forKey: "disableReloginTokens") ?? false
-        self.liveStreamV2 = try container.decodeIfPresent(Bool.self, forKey: "liveStreamV2") ?? false
         self.dynamicStreaming = try container.decodeIfPresent(Bool.self, forKey: "dynamicStreaming_v2") ?? false
         self.enableLocalTranslation = try container.decodeIfPresent(Bool.self, forKey: "enableLocalTranslation") ?? false
+        // "forceSpeechAnalyzer" (Debug Settings ▸ "Force SpeechAnalyzer", removed 2026-11-25) may still be stored: not read.
         self.autoBenchmarkReflectors = try container.decodeIfPresent(Bool.self, forKey: "autoBenchmarkReflectors")
         self.playerV2 = try container.decodeIfPresent(Bool.self, forKey: "playerV2") ?? false
         self.devRequests = try container.decodeIfPresent(Bool.self, forKey: "devRequests") ?? false
@@ -351,6 +437,8 @@ public struct ExperimentalUISettings: Codable, Equatable {
         // `?? false` like its neighbours: an existing settings blob predates this key, and a
         // decode failure here would reset every other experimental flag the user has set.
         self.useInputDecEngine = try container.decodeIfPresent(Bool.self, forKey: "useInputDecEngine") ?? false
+        self.widgetsInExtension = try container.decodeIfPresent(Bool.self, forKey: "widgetsInExtension") ?? false
+        self.widgetEngine = try container.decodeIfPresent(Int32.self, forKey: "widgetEngine") ?? 0
         self.coreListChatBackend = try container.decodeIfPresent(Bool.self, forKey: "coreListChatBackend") ?? false
         self.coreListScrollTrace = try container.decodeIfPresent(Bool.self, forKey: "coreListScrollTrace") ?? false
         self.chatMediaEditorLegacy = try container.decodeIfPresent(Bool.self, forKey: "chatMediaEditorLegacy") ?? false
@@ -362,10 +450,17 @@ public struct ExperimentalUISettings: Codable, Equatable {
         self.inputDecTextBackend = try container.decodeIfPresent(Bool.self, forKey: "inputDecTextBackend") ?? false
         self.respectSystemMicrophone = try container.decodeIfPresent(Bool.self, forKey: "respectSystemMicrophone") ?? false
         self.springSendAnimation = try container.decodeIfPresent(Bool.self, forKey: "springSendAnimation") ?? false
+        self.chatCompanion = try container.decodeIfPresent(Bool.self, forKey: "chatCompanion") ?? false
         self.fakeWalletTransfers = try container.decodeIfPresent(Bool.self, forKey: "fakeWalletTransfers") ?? false
+        self.profileV2 = try container.decodeIfPresent(Bool.self, forKey: "profileV2") ?? false
+        self.chatListLegacy = try container.decodeIfPresent(Bool.self, forKey: "chatListLegacy") ?? false
+        self.settingsV2 = try container.decodeIfPresent(Bool.self, forKey: "settingsV2") ?? false
         self.showCrashReportAlerts = try container.decodeIfPresent(Bool.self, forKey: "showCrashReportAlerts")
         self.useModernVideoMessagePipeline = try container.decodeIfPresent(Bool.self, forKey: "useModernVideoMessagePipeline")
         self.videoMessageCameraMode = (try container.decodeIfPresent(String.self, forKey: "videoMessageCameraMode")).flatMap(VideoMessageCameraMode.init(rawValue:)) ?? .hdBilinear
+        self.groupCallCaptionsEnabled = try container.decodeIfPresent(Bool.self, forKey: "groupCallCaptionsEnabled") ?? false
+        self.groupCallCaptionsLocale = try container.decodeIfPresent(String.self, forKey: "groupCallCaptionsLocale")
+        self.concurrentAudioSession = try container.decodeIfPresent(Bool.self, forKey: "concurrentAudioSession") ?? true
     }
     
     public func encode(to encoder: Encoder) throws {
@@ -400,10 +495,14 @@ public struct ExperimentalUISettings: Codable, Equatable {
         try container.encode(self.dustEffect, forKey: "dustEffect")
         try container.encode(self.disableCallV2, forKey: "disableCallV2")
         try container.encode(self.experimentalCallMute, forKey: "experimentalCallMute")
-        try container.encode(self.groupCallReferenceEngine, forKey: "groupCallReferenceEngine")
+        try container.encode(self.groupCallCustomEngine, forKey: "groupCallCustomEngine")
+        try container.encode(self.callVideoDebugControls, forKey: "callVideoDebugControls")
+        try container.encode(self.groupCallScreenShareAsCamera, forKey: "groupCallScreenShareAsCamera")
+        try container.encode(self.groupCallAv1ScreenSharing, forKey: "groupCallAv1ScreenSharing")
+        try container.encodeIfPresent(self.groupCallDredLossOverride, forKey: "groupCallDredLossOverride")
+        try container.encodeIfPresent(self.callDredOverride, forKey: "callDredOverride")
         try container.encode(self.allowWebViewInspection, forKey: "allowWebViewInspection")
         try container.encode(self.disableReloginTokens, forKey: "disableReloginTokens")
-        try container.encode(self.liveStreamV2, forKey: "liveStreamV2")
         try container.encode(self.dynamicStreaming, forKey: "dynamicStreaming")
         try container.encode(self.enableLocalTranslation, forKey: "enableLocalTranslation")
         try container.encodeIfPresent(self.autoBenchmarkReflectors, forKey: "autoBenchmarkReflectors")
@@ -419,6 +518,8 @@ public struct ExperimentalUISettings: Codable, Equatable {
         try container.encodeIfPresent(self.forceClearGlass, forKey: "forceClearGlass")
         try container.encodeIfPresent(self.debugRipple, forKey: "debugRipple")
         try container.encodeIfPresent(self.useInputDecEngine, forKey: "useInputDecEngine")
+        try container.encodeIfPresent(self.widgetsInExtension, forKey: "widgetsInExtension")
+        try container.encodeIfPresent(self.widgetEngine, forKey: "widgetEngine")
         try container.encodeIfPresent(self.coreListChatBackend, forKey: "coreListChatBackend")
         try container.encodeIfPresent(self.coreListScrollTrace, forKey: "coreListScrollTrace")
         try container.encodeIfPresent(self.chatMediaEditorLegacy, forKey: "chatMediaEditorLegacy")
@@ -430,10 +531,17 @@ public struct ExperimentalUISettings: Codable, Equatable {
         try container.encodeIfPresent(self.inputDecTextBackend, forKey: "inputDecTextBackend")
         try container.encodeIfPresent(self.respectSystemMicrophone, forKey: "respectSystemMicrophone")
         try container.encodeIfPresent(self.springSendAnimation, forKey: "springSendAnimation")
+        try container.encodeIfPresent(self.chatCompanion, forKey: "chatCompanion")
         try container.encodeIfPresent(self.fakeWalletTransfers, forKey: "fakeWalletTransfers")
+        try container.encode(self.profileV2, forKey: "profileV2")
+        try container.encode(self.chatListLegacy, forKey: "chatListLegacy")
+        try container.encode(self.settingsV2, forKey: "settingsV2")
         try container.encodeIfPresent(self.showCrashReportAlerts, forKey: "showCrashReportAlerts")
         try container.encodeIfPresent(self.useModernVideoMessagePipeline, forKey: "useModernVideoMessagePipeline")
         try container.encode(self.videoMessageCameraMode.rawValue, forKey: "videoMessageCameraMode")
+        try container.encode(self.groupCallCaptionsEnabled, forKey: "groupCallCaptionsEnabled")
+        try container.encodeIfPresent(self.groupCallCaptionsLocale, forKey: "groupCallCaptionsLocale")
+        try container.encode(self.concurrentAudioSession, forKey: "concurrentAudioSession")
     }
 }
 

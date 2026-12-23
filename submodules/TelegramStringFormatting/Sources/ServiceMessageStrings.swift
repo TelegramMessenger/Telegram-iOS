@@ -1330,7 +1330,19 @@ public func universalServiceMessageString(presentationData: (PresentationTheme, 
                                 }
                             }
                         } else {
-                            if fromOffer, let resaleStars {
+                            if message.id.peerId == accountPeerId, assigned, let resaleStars {
+                                // An on-chain purchase (a fixed sale, or an accepted on-chain offer, `from_offer`): the
+                                // gift is assigned to the profile and carries what it was bought for. Without the
+                                // amount, `assigned` is only the gift being attached to the profile.
+                                let starsString: String
+                                switch resaleStars.currency {
+                                case .stars:
+                                    starsString = strings.Notification_StarsGift_Bought_Stars(Int32(clamping: resaleStars.amount.value))
+                                case .ton:
+                                    starsString = formatTonAmountText(resaleStars.amount.value, dateTimeFormat: dateTimeFormat, formatString: strings.Currency_Grams)
+                                }
+                                attributedString = addAttributesToStringWithRanges(strings.Notification_StarsGift_BoughtForYouself(starsString)._tuple, body: bodyAttributes, argumentAttributes: [0: boldAttributes])
+                            } else if fromOffer, let resaleStars {
                                 let starsString: String
                                 switch resaleStars.currency {
                                 case .stars:
@@ -1699,7 +1711,7 @@ public func universalServiceMessageString(presentationData: (PresentationTheme, 
                     text = dappName.map { "Wallet request from \($0)" } ?? "Wallet request"
                 }
                 attributedString = NSAttributedString(string: text, font: titleFont, textColor: primaryTextColor)
-            case let .gramTransfer(amount, _, _, _, _):
+            case let .gramTransfer(amount, _, _, _, _, onrampProviderName):
                 let amountText = formatTonAmountText(
                     amount,
                     dateTimeFormat: dateTimeFormat,
@@ -1709,7 +1721,11 @@ public func universalServiceMessageString(presentationData: (PresentationTheme, 
                 let text: String
                 if message.effectivelyIncoming(accountPeerId) {
                     if message.id.peerId.isTelegramNotifications {
-                        text = strings.Notification_GramTransferUnknown(amountText).string
+                        if let onrampProviderName, !onrampProviderName.isEmpty {
+                            text = strings.Notification_GramTransferReceived(amountText).string
+                        } else {
+                            text = strings.Notification_GramTransferUnknown(amountText).string
+                        }
                     } else {
                         text = strings.Notification_GramTransfer(compactAuthorName, amountText).string
                     }
@@ -1852,6 +1868,16 @@ public func universalServiceMessageString(presentationData: (PresentationTheme, 
                 } else {
                     attributedString = NSAttributedString(string: strings.Notification_CopyProtection_Request(peerName).string, font: titleFont, textColor: primaryTextColor)
                 }
+            case let .botInvite(inviterId):
+                let inviter = message.peers[inviterId].map { EnginePeer($0).compactDisplayTitle }
+                let isBotChat = (message.peers[message.id.peerId] as? TelegramUser)?.botInfo != nil
+                if let inviter {
+                    let attributes = peerMentionsAttributes(primaryTextColor: primaryTextColor, peerIds: [(0, inviterId)])
+                    let resultString = isBotChat ? strings.Notification_BotInvite_Invited(inviter) : strings.Notification_BotInvite_UserInvited(inviter)
+                    attributedString = addAttributesToStringWithRanges(resultString._tuple, body: bodyAttributes, argumentAttributes: attributes)
+                } else {
+                    attributedString = NSAttributedString(string: isBotChat ? strings.Notification_BotInvite_InvitedUnknown : strings.Notification_BotInvite_UserInvitedUnknown, font: titleFont, textColor: primaryTextColor)
+                }
             case let .managedBotCreated(botId):
                 let peerName = message.peers[botId].flatMap { EnginePeer($0) }?.compactDisplayTitle ?? ""
                 let peerIds: [(Int, EnginePeer.Id?)] = [(0, botId)]
@@ -1993,6 +2019,42 @@ public func universalServiceMessageString(presentationData: (PresentationTheme, 
                 } else {
                     attributedString = addAttributesToStringWithRanges(strings.Notification_NoPaidMessagesTokenUsed(peerName)._tuple, body: bodyAttributes, argumentAttributes: peerMentionsAttributes(primaryTextColor: primaryTextColor, peerIds: [(0, message.id.peerId)]))
                 }
+            case let .starGiftOnchainOffer(offer):
+                // The buyer reads what they offered, the owner what they get: the offer less the fee, as on the card.
+                let isBuyer = offer.flags.contains(.buyer)
+                let priceString = formatTonAmountText(isBuyer ? offer.amount : offer.ownerAmount, dateTimeFormat: dateTimeFormat, formatString: strings.Currency_Grams)
+                let giftTitle: String
+                if case let .unique(gift) = offer.gift {
+                    giftTitle = "\(gift.title) #\(formatCollectibleNumber(gift.number, dateTimeFormat: dateTimeFormat))"
+                } else {
+                    giftTitle = ""
+                }
+                var attributes: [Int: MarkdownAttributeSet] = [:]
+                attributes[0] = boldAttributes
+                attributes[1] = boldAttributes
+                // A finished offer reads as its outcome: the chat shows this line for the status message the server
+                // sends in reply to the offer's own one, and the chat list for either. An open one reads as the offer.
+                let outcomeString: String?
+                if offer.flags.contains(.accepted) {
+                    outcomeString = isBuyer ? strings.Notification_StarGiftOnchainOffer_Outcome_AcceptedYou(priceString, giftTitle).string : strings.Notification_StarGiftOnchainOffer_Outcome_Sold(giftTitle, priceString).string
+                } else if offer.flags.contains(.settled) {
+                    outcomeString = nil
+                } else if offer.flags.contains(.declined) {
+                    outcomeString = isBuyer ? strings.Notification_StarGiftOnchainOffer_Outcome_DeclinedYou(priceString, giftTitle).string : strings.Notification_StarGiftOnchainOffer_Outcome_Declined
+                } else if offer.flags.contains(.cancelled) {
+                    outcomeString = isBuyer ? strings.Notification_StarGiftOnchainOffer_Outcome_WithdrawnYou(priceString, giftTitle).string : strings.Notification_StarGiftOnchainOffer_Outcome_Withdrawn(priceString, giftTitle).string
+                } else if offer.flags.contains(.expired) {
+                    outcomeString = isBuyer ? strings.Notification_StarGiftOnchainOffer_Outcome_ExpiredYou(priceString, giftTitle).string : strings.Notification_StarGiftOnchainOffer_Outcome_Expired(priceString, giftTitle).string
+                } else {
+                    outcomeString = nil
+                }
+                if let outcomeString {
+                    attributedString = parseMarkdownIntoAttributedString(outcomeString, attributes: MarkdownAttributes(body: bodyAttributes, bold: boldAttributes, link: bodyAttributes, linkAttribute: { _ in return nil }))
+                } else if isBuyer {
+                    attributedString = addAttributesToStringWithRanges(strings.Notification_StarGiftOnchainOffer_ListOfferYou(priceString, giftTitle)._tuple, body: bodyAttributes, argumentAttributes: attributes)
+                } else {
+                    attributedString = addAttributesToStringWithRanges(strings.Notification_StarGiftOnchainOffer_ListOffer(priceString, giftTitle)._tuple, body: bodyAttributes, argumentAttributes: attributes)
+                }
             case .unknown:
                 attributedString = nil
             }
@@ -2085,14 +2147,18 @@ public func incomingGramTransferPreview(message: EngineMessage, accountPeerId: E
         return nil
     }
     for media in message.media {
-        guard let media = media as? TelegramMediaAction, case let .gramTransfer(amount, _, _, _, _) = media.action else {
+        guard let media = media as? TelegramMediaAction, case let .gramTransfer(amount, _, _, _, _, onrampProviderName) = media.action else {
             continue
         }
         let amountText = formatTonAmountText(amount, dateTimeFormat: dateTimeFormat, maxDecimalPositions: 3, formatString: strings.Currency_Grams)
         let prefix = includeDiamond ? "💎" : ""
         let formatted: PresentationStrings.FormattedString
         if message.id.peerId.isTelegramNotifications {
-            formatted = strings.Notification_GramTransferUnknown(prefix + amountText)
+            if let onrampProviderName, !onrampProviderName.isEmpty {
+                formatted = strings.Notification_GramTransferReceived(prefix + amountText)
+            } else {
+                formatted = strings.Notification_GramTransferUnknown(prefix + amountText)
+            }
         } else {
             formatted = strings.Notification_GramTransfer_Compact(prefix + amountText)
         }

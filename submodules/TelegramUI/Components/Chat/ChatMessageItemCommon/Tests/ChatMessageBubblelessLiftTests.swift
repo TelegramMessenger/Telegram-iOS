@@ -99,4 +99,52 @@ final class ChatMessageBubblelessLiftTests: XCTestCase {
         XCTAssertTrue(chatReadReportRowUsesCompactMetrics(isCloudUserChat: true, isBubblelessInfoRow: false))
         XCTAssertTrue(chatReadReportRowUsesCompactMetrics(isCloudUserChat: false, isBubblelessInfoRow: true))
     }
+
+    // The menu's sent, edited or author row (#268): its text starts 60pt into the 240pt standard row and master lays it
+    // out in 144pt in groups and channels (room kept for readers' avatars) and 190pt in private chats. A phone's menu may
+    // be as wide as 378pt (402pt less 12pt margins).
+    private func assertInfoRow(masterTextWidth: CGFloat, text: CGFloat, maximumWidth: CGFloat = 378.0, rowWidth: CGFloat, textWidth: CGFloat, file: StaticString = #filePath, line: UInt = #line) {
+        let widths = chatReadReportInfoRowWidths(standardWidth: 240.0, maximumWidth: maximumWidth, textOriginX: 60.0, masterTextWidth: masterTextWidth, naturalTextWidth: text)
+        XCTAssertEqual(widths.rowWidth, rowWidth, "row width", file: file, line: line)
+        XCTAssertEqual(widths.textWidth, textWidth, "text width", file: file, line: line)
+    }
+
+    // Text master shows whole keeps master's row and text width exactly, in either chat.
+    func testAnInfoRowMasterShowsWholeKeepsMastersLayout() {
+        self.assertInfoRow(masterTextWidth: 144.0, text: 140.0, rowWidth: 240.0, textWidth: 144.0)
+        self.assertInfoRow(masterTextWidth: 144.0, text: 144.0, rowWidth: 240.0, textWidth: 144.0)
+        // "отправлено 09.11.26 в 16:53" (about 176pt) in a private chat: it ends at 236pt, inside the row.
+        self.assertInfoRow(masterTextWidth: 190.0, text: 176.0, rowWidth: 240.0, textWidth: 190.0)
+        self.assertInfoRow(masterTextWidth: 190.0, text: 180.0, rowWidth: 240.0, textWidth: 190.0)
+    }
+
+    // "sent 14/11/26 at 11:03 AM" in a group was cut at 144pt with room to spare: it takes the room up to the row's 8pt
+    // trailing inset, and the menu stays 240pt wide.
+    func testAnInfoRowTakesTheRoomInItsRowFirst() {
+        self.assertInfoRow(masterTextWidth: 144.0, text: 150.0, rowWidth: 240.0, textWidth: 172.0)
+        self.assertInfoRow(masterTextWidth: 144.0, text: 150.4, rowWidth: 240.0, textWidth: 172.0)
+        self.assertInfoRow(masterTextWidth: 140.0, text: 172.0, rowWidth: 240.0, textWidth: 172.0)
+    }
+
+    // Longer text widens the menu just enough to show it whole: the reported Russian date in a group, and a private chat's
+    // date that master ran past the row's edge.
+    func testALongerInfoRowWidensTheMenu() {
+        self.assertInfoRow(masterTextWidth: 144.0, text: 176.0, rowWidth: 244.0, textWidth: 176.0)
+        self.assertInfoRow(masterTextWidth: 190.0, text: 185.0, rowWidth: 253.0, textWidth: 185.0)
+        self.assertInfoRow(masterTextWidth: 144.0, text: 290.0, rowWidth: 358.0, textWidth: 290.0)
+        self.assertInfoRow(masterTextWidth: 144.0, text: 292.0, rowWidth: 360.0, textWidth: 292.0)
+    }
+
+    // Text even the widest menu cannot show whole (a very long author's name) takes that widest menu, 360pt at most however
+    // wide the screen, and ends in an ellipsis there, never in less room than master gave it; with no room to grow, the
+    // row stays at the standard width with all of the room the row has.
+    func testAnInfoRowTooLongForTheScreenTakesTheWidestMenu() {
+        self.assertInfoRow(masterTextWidth: 144.0, text: 293.0, rowWidth: 360.0, textWidth: 292.0)
+        self.assertInfoRow(masterTextWidth: 144.0, text: 311.0, rowWidth: 360.0, textWidth: 292.0)
+        self.assertInfoRow(masterTextWidth: 190.0, text: 500.0, rowWidth: 360.0, textWidth: 292.0)
+        self.assertInfoRow(masterTextWidth: 144.0, text: 400.0, maximumWidth: 1000.0, rowWidth: 360.0, textWidth: 292.0)
+        self.assertInfoRow(masterTextWidth: 144.0, text: 340.0, maximumWidth: 350.0, rowWidth: 350.0, textWidth: 282.0)
+        self.assertInfoRow(masterTextWidth: 144.0, text: 176.0, maximumWidth: 240.0, rowWidth: 240.0, textWidth: 172.0)
+        self.assertInfoRow(masterTextWidth: 190.0, text: 500.0, maximumWidth: 200.0, rowWidth: 240.0, textWidth: 190.0)
+    }
 }

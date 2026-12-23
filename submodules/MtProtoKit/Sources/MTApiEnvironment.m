@@ -774,7 +774,14 @@ NSString *suffix = @"";
     if ([platform isEqualToString:@"iPad17,3"] ||
         [platform isEqualToString:@"iPad17,4"])
         return @"iPad Pro 13 inch (M5)";
+
+    if ([platform isEqualToString:@"iPad19,1"] ||
+        [platform isEqualToString:@"iPad19,2"])
+        return @"iPad Mini";
         
+    if ([platform hasPrefix:@"RealityDevice"])
+        return @"Apple Vision Pro";
+    
     if ([platform hasPrefix:@"iPhone"])
         return @"Unknown iPhone";
     if ([platform hasPrefix:@"iPod"])

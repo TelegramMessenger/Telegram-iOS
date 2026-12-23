@@ -1,0 +1,27 @@
+[
+ {
+  "id": "M1",
+  "title": "One method per replayed operation, in StateReplay+<Family>.swift (move_M1.py first, then these edits)",
+  "moveScript": "move_M1.py",
+  "testReplacements": [],
+  "newTestFiles": [],
+  "prod": [
+   {
+    "file": "submodules/TelegramCore/Sources/State/Sync/StateReplay.swift",
+    "old": "private func reactionGeneratedEvent(_ previousReactions: ReactionsMessageAttribute?, _ updatedReactions: ReactionsMessageAttribute?, message: Message, transaction: Transaction) -> (reactionAuthor: Peer, reaction: MessageReaction.Reaction, message: Message, timestamp: Int32)? {\n",
+    "new": "func reactionGeneratedEvent(_ previousReactions: ReactionsMessageAttribute?, _ updatedReactions: ReactionsMessageAttribute?, message: Message, transaction: Transaction) -> (reactionAuthor: Peer, reaction: MessageReaction.Reaction, message: Message, timestamp: Int32)? {\n"
+   },
+   {
+    "file": "submodules/TelegramCore/Sources/State/Sync/StateReplay.swift",
+    "old": "private func upsertEphemeralReplacement(transaction: Transaction, anchorMessageId: MessageId, message: StoreMessage) {\n",
+    "new": "func upsertEphemeralReplacement(transaction: Transaction, anchorMessageId: MessageId, message: StoreMessage) {\n"
+   },
+   {
+    "file": "submodules/TelegramCore/Sources/State/Sync/StateReplay.swift",
+    "old": "private func deleteEphemeralMessages(transaction: Transaction, peerId: PeerId, ids: [Int32]) {\n",
+    "new": "func deleteEphemeralMessages(transaction: Transaction, peerId: PeerId, ids: [Int32]) {\n"
+   }
+  ],
+  "newProdFiles": []
+ }
+]

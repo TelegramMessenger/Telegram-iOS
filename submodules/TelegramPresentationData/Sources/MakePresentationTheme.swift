@@ -171,6 +171,16 @@ public func makePresentationTheme(mediaBox: MediaBox, themeReference: Presentati
     return theme
 }
 
+/// Where the chat's look rule (`resolveChatLook`, `ChatLook.swift`) loads themes' files from: the account manager's
+/// media box, held here so the rule and its callers (the profile is Postbox-free) need not import Postbox.
+public struct ChatLookThemeResources {
+    let mediaBox: MediaBox
+
+    public init(mediaBox: MediaBox) {
+        self.mediaBox = mediaBox
+    }
+}
+
 /// The theme with bubble mode off, built once from the mode's own theme choice and recoloured for the plain page. Both
 /// presentation-data entry points call it, so the first frame and every later update show the same theme.
 public func makeBubblelessPresentationTheme(mediaBox: MediaBox, themeSettings: PresentationThemeSettings, autoNightModeTriggered: Bool) -> PresentationTheme {

@@ -42,7 +42,8 @@
 namespace wr {
 
 /// draw_text. The text is shaped when it is recorded, with the font that measured it (Ruling 19): `shaped` has one
-/// glyph and one advance per glyph, and the app never re-shapes.
+/// glyph and one advance per glyph. The dump and samePaint read it; the painter shapes `text` again with `font`
+/// (LayerTreePainter, LHContainer::draw_text), so the layer-tree codec sends the text and its description.
 struct TextItem {
     std::string text;
     std::shared_ptr<const HostFont> font;

@@ -10,13 +10,12 @@
 namespace {
 
 /// The EventTarget a global names (the global holds it alive).
-wr::EventTarget* targetNamed(JSContext* ctx, const char* name) {
-    wr::Value g = wr::Value::adopt(ctx, JS_GetGlobalObject(ctx));
-    wr::Value v = wr::Value::adopt(ctx, JS_GetPropertyStr(ctx, g.get(), name));
-    return static_cast<wr::EventTarget*>(wr::payloadImplementing(ctx, v.get(), wr::idl::kEventTarget));
+wr::EventTarget* targetNamed(wr::Cx* ctx, const char* name) {
+    const wr::Local v = ctx->get(ctx->globalObject(), name);
+    return static_cast<wr::EventTarget*>(wr::payloadImplementing(ctx, v, wr::idl::kEventTarget));
 }
 
-size_t listenerCount(JSContext* ctx, const char* name) {
+size_t listenerCount(wr::Cx* ctx, const char* name) {
     const wr::Vector<wr::ListenerRef>* list = targetNamed(ctx, name)->listeners();
     return list ? list->size() : 0;
 }
@@ -115,7 +114,7 @@ WR_TEST(testTimeStampReadsTheHostClock) {
 
 WR_TEST(testListenerListsFollowDOM) {
     wr_test::DOMEnv env;
-    JSContext* ctx = env.ctx();
+    wr::Cx* ctx = env.ctx();
     env.eval("var t = new EventTarget(); function f() {} function g() {}");
     CHECK_EQ(listenerCount(ctx, "t"), size_t(0));
     CHECK(targetNamed(ctx, "t")->listeners() == nullptr);  // allocated on the first add
@@ -153,7 +152,7 @@ WR_TEST(testListenerCyclesAreCollected) {
              "const t = new EventTarget(); t.addEventListener('x', { handleEvent() { return t } }); } })()");
     CHECK(runtime.liveObjects() > before);
     env.eval("gc()");
-    CHECK_EQ(runtime.liveObjects(), before);
+    CHECK(wr_test::countsMatch(env.ctx(), runtime.liveObjects(), before));
     // A connected node keeps its listener, and so its closure, alive.
     env.eval("(() => { const d = document.body.appendChild(document.createElement('div')); d.addEventListener('click', () => d); })(); gc()");
     wr::Node* div = wr::globalDocument(env.ctx()).body(env.ctx())->lastChildNode();

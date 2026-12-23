@@ -106,8 +106,16 @@ final class PeerInfoExpansionDestination: NavigationExpansionDestinationProvidin
         // Each button's platter is a shape in the buttons' blur mask, so it appears with its button.
         let buttons = header.orderedButtonNodes
         let key: AnyHashable = self.expansionPath == .photo ? TitleNodeStateExpanded : TitleNodeStateRegular
-        // The decorations around the status (level, badge, username, balance) move with it, fading with the list.
-        let lent = [self.label(header.titleNode, key: key, in: screenView), self.label(header.subtitleNode, key: key, in: screenView, followers: header.expansionStatusFollowerViews)].compactMap { $0 }
+        // The decorations around the status (level, badge, username, balance) move with it, fading with the list. The
+        // labels pair with the chat's by position (title, status): without a title to lend (one that lays out empty) the
+        // status is not lent either, so it never flies to the chat's title as if it were the title.
+        var lent: [(label: NavigationExpansionLabel, color: UIColor)] = []
+        if let title = self.label(header.titleNode, key: key, in: screenView) {
+            lent.append(title)
+            if let status = self.label(header.subtitleNode, key: key, in: screenView, followers: header.expansionStatusFollowerViews) {
+                lent.append(status)
+            }
+        }
 
         // On the photo path the header's content (buttons, badges, balance) lies on the expanded photo, which is drawn
         // above the card: it is lifted above the photo for the transition.

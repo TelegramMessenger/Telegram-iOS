@@ -118,3 +118,12 @@ WR_TEST(testEveryInProfilePropertyComputes) {
         CHECK_EQ(empty, std::string());
     }
 }
+
+/// What the sandbox leaves out is absent on every engine: widget-sandbox's own probe (corpus
+/// htmlbubbles-ported/11-live-scripts/18-pixel-bare, `ABSENT = ['require', 'process', 'WebAssembly']`, "green = the
+/// sandbox's intended answer"). JSC's realm has WebAssembly (its interpreter, a surface no widget is given).
+WR_TEST(testWhatTheSandboxLeavesOutIsAbsent) {
+    RenderEnv env("<!doctype html><html><head></head><body></body></html>");
+    CHECK_EQ(env.env().eval("['require', 'process', 'WebAssembly'].map(n => n + ':' + typeof globalThis[n] + ':' + (n in globalThis)).join()"),
+             std::string("require:undefined:false,process:undefined:false,WebAssembly:undefined:false"));
+}

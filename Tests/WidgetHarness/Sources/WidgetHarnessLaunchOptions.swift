@@ -36,6 +36,8 @@ public struct WidgetHarnessLaunchOptions: Equatable {
     public var backgroundQuery: Bool = false
     /// `-harness-chat bot`: the chat is with a bot.
     public var botChat: Bool = false
+    /// `-harness-forwarded on`: every widget message is a forward from a bot ("Forwarded from Widget Bot" over it).
+    public var forwarded: Bool = false
     /// `-harness-text-size <n>`: Settings ▸ Appearance ▸ Text Size, `PresentationFontSize`'s raw value (0 extra small …
     /// 5 extra large ×2, 6 medium).
     public var textSize: Int32?
@@ -46,7 +48,7 @@ public struct WidgetHarnessLaunchOptions: Equatable {
         return lhs.set == rhs.set && lhs.postFilter == rhs.postFilter && lhs.posts == rhs.posts && lhs.killSwitch == rhs.killSwitch
             && lhs.anchors?.width == rhs.anchors?.width && lhs.anchors?.height == rhs.anchors?.height && lhs.useDarkTheme == rhs.useDarkTheme
             && lhs.incoming == rhs.incoming && lhs.captions == rhs.captions && lhs.holdsMenu == rhs.holdsMenu
-            && lhs.copyProtected == rhs.copyProtected && lhs.canQuery == rhs.canQuery && lhs.backgroundQuery == rhs.backgroundQuery && lhs.botChat == rhs.botChat && lhs.textSize == rhs.textSize
+            && lhs.copyProtected == rhs.copyProtected && lhs.canQuery == rhs.canQuery && lhs.backgroundQuery == rhs.backgroundQuery && lhs.botChat == rhs.botChat && lhs.forwarded == rhs.forwarded && lhs.textSize == rhs.textSize
     }
 
     /// `-widget-set conformance|corpus|fixture`, `-widget-post <part of a path>`, `-widget-posts <path>,<path>,…`,
@@ -80,6 +82,7 @@ public struct WidgetHarnessLaunchOptions: Equatable {
         options.canQuery = value("-harness-can-query") == "on"
         options.backgroundQuery = value("-harness-background-query") == "on"
         options.botChat = value("-harness-chat") == "bot"
+        options.forwarded = value("-harness-forwarded") == "on"
         options.textSize = value("-harness-text-size").flatMap { Int32($0) }
         return options
     }

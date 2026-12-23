@@ -13,288 +13,6 @@ func managedAudioSessionLog(_ what: @autoclosure () -> String) {
     managedAudioSessionLogger(what())
 }
 
-private func describeAudioPort(_ port: AVAudioSessionPortDescription) -> String {
-    return "\(port.portName) [\(port.portType.rawValue)]"
-}
-
-/// Everything needed to tell "the app pinned this input" apart from "the system chose this input".
-func audioInputStateDescription() -> String {
-    let session = AVAudioSession.sharedInstance()
-    let preferred = session.preferredInput.map(describeAudioPort) ?? "<none>"
-    let current = session.currentRoute.inputs.map(describeAudioPort).joined(separator: ", ")
-    let available = (session.availableInputs ?? []).map(describeAudioPort).joined(separator: ", ")
-    return "preferredInput=\(preferred) route.inputs=[\(current)] available=[\(available)]"
-}
-
-
-public enum ManagedAudioSessionType: Equatable {
-    case ambient
-    case play(mixWithOthers: Bool)
-    case playWithPossiblePortOverride
-    case record(speaker: Bool, video: Bool, withOthers: Bool)
-    case voiceCall
-    case videoCall
-    
-    var isPlay: Bool {
-        switch self {
-        case .play, .ambient, .playWithPossiblePortOverride:
-            return true
-        default:
-            return false
-        }
-    }
-    
-    var isRecord: Bool {
-        switch self {
-        case .record:
-            return true
-        default:
-            return false
-        }
-    }
-    
-    /// The session a voice-message recording asks for.
-    ///
-    /// `pauseMusicOnRecording` is the Data & Storage "Pause Music While Recording" toggle. When it is
-    /// off the session mixes with other apps' audio instead of interrupting it, the same mapping the
-    /// round-video recorder (`VideoMessageCameraScreen`) and the legacy camera bridge
-    /// (`TelegramInitializeLegacyComponents`) apply; the story camera and media editor always mix
-    /// (bugs.telegram.org/c/24902).
-    public static func voiceMessageRecording(beginWithTone: Bool, pauseMusicOnRecording: Bool) -> ManagedAudioSessionType {
-        return .record(speaker: beginWithTone, video: false, withOthers: !pauseMusicOnRecording)
-    }
-}
-
-private func nativeCategoryForType(_ type: ManagedAudioSessionType, headphones: Bool, outputMode: AudioSessionOutputMode) -> AVAudioSession.Category {
-    switch type {
-    case .ambient:
-        return .ambient
-    case .play:
-        return .playback
-    case .record, .voiceCall, .videoCall:
-        return .playAndRecord
-    case .playWithPossiblePortOverride:
-        if headphones {
-            return .playback
-        } else {
-            switch outputMode {
-            case .custom(.speaker), .system:
-                return .playAndRecord
-            default:
-                return .playback
-            }
-        }
-    }
-}
-
-public enum AudioSessionPortType {
-    case generic
-    case bluetooth
-    case wired
-}
-
-public struct AudioSessionPort: Equatable {
-    fileprivate let uid: String
-    public let name: String
-    public let type: AudioSessionPortType
-}
-
-public enum AudioSessionOutput: Equatable {
-    case builtin
-    case speaker
-    case headphones
-    case port(AudioSessionPort)
-}
-
-private let bluetoothPortTypes = Set<AVAudioSession.Port>([.bluetoothA2DP, .bluetoothLE, .bluetoothHFP])
-
-private extension AudioSessionOutput {
-    init(description: AudioSessionRoutePort) {
-        var type: AudioSessionPortType = .generic
-        if bluetoothPortTypes.contains(description.portType) {
-            type = .bluetooth
-        } else if description.uid == "Wired Headphones" || description.uid == "Wired Microphone" {
-            type = .wired
-        }
-
-        self = .port(AudioSessionPort(uid: description.uid, name: description.name, type: type))
-    }
-}
-
-/// The fields of an `AVAudioSessionPortDescription` that route classification reads. The system
-/// type cannot be constructed, so this is what tests describe a route with.
-public struct AudioSessionRoutePort: Equatable {
-    public let portType: AVAudioSession.Port
-    public let uid: String
-    public let name: String
-
-    public init(portType: AVAudioSession.Port, uid: String, name: String) {
-        self.portType = portType
-        self.uid = uid
-        self.name = name
-    }
-
-    init(_ description: AVAudioSessionPortDescription) {
-        self.init(portType: description.portType, uid: description.uid, name: description.portName)
-    }
-}
-
-/// A snapshot of `AVAudioSession`'s route: `currentRoute.outputs`, `currentRoute.inputs` and `availableInputs`.
-public struct AudioSessionRoute: Equatable {
-    public let outputs: [AudioSessionRoutePort]
-    public let inputs: [AudioSessionRoutePort]
-    public let availableInputs: [AudioSessionRoutePort]?
-
-    public init(outputs: [AudioSessionRoutePort], inputs: [AudioSessionRoutePort], availableInputs: [AudioSessionRoutePort]?) {
-        self.outputs = outputs
-        self.inputs = inputs
-        self.availableInputs = availableInputs
-    }
-
-    init(_ session: AVAudioSession) {
-        self.init(
-            outputs: session.currentRoute.outputs.map(AudioSessionRoutePort.init),
-            inputs: session.currentRoute.inputs.map(AudioSessionRoutePort.init),
-            availableInputs: session.availableInputs?.map(AudioSessionRoutePort.init)
-        )
-    }
-}
-
-/// The outputs a call offers in its audio menu, and the one it shows as current, for `route`.
-/// `hasLoudspeaker` is whether the device has a receiver besides its speaker (an iPhone). A device without one (an iPad)
-/// offers its speaker as `.speaker`, not `.builtin`: it has no other built-in route, `.builtin` only resets the output
-/// override (which leaves the sound in wired headphones), and `.speaker` is what its route reports as current, so a
-/// two-item toggle can always go back.
-public func audioSessionOutputs(route: AudioSessionRoute, hasLoudspeaker: Bool) -> (available: [AudioSessionOutput], current: AudioSessionOutput) {
-    var availableOutputs: [AudioSessionOutput] = []
-    var activeOutput: AudioSessionOutput = .builtin
-
-    if let availableInputs = route.availableInputs {
-        var hasHeadphones = false
-        var hasBluetoothHeadphones = false
-
-        var headphonesAreActive = false
-        loop: for currentOutput in route.outputs {
-            switch currentOutput.portType {
-            case .headphones, .bluetoothA2DP, .bluetoothHFP, .bluetoothLE:
-                headphonesAreActive = true
-                hasHeadphones = true
-                hasBluetoothHeadphones = [.bluetoothA2DP, .bluetoothHFP, .bluetoothLE].contains(currentOutput.portType)
-                activeOutput = .headphones
-                break loop
-            default:
-                break
-            }
-        }
-
-        // While the sound is in wired headphones but the built-in microphone is in use (`.builtin` applied on a
-        // device without a receiver, as at a call's start), the headset's microphone stays an item of its own, as
-        // before: it is the way back to it.
-        let keepsWiredHeadsetInputSeparate = headphonesAreActive && route.inputs.contains(where: { $0.portType == .builtInMic })
-
-        for input in availableInputs {
-            var isActive = false
-            for currentInput in route.inputs {
-                if currentInput.uid == input.uid {
-                    isActive = true
-                }
-            }
-
-            if input.portType == .builtInMic {
-                if isActive && !headphonesAreActive {
-                    activeOutput = .builtin
-                    inner: for currentOutput in route.outputs {
-                        if currentOutput.portType == .builtInSpeaker {
-                            activeOutput = .speaker
-                            break inner
-                        }
-                    }
-                }
-                continue
-            }
-            if !keepsWiredHeadsetInputSeparate && isWiredHeadsetInput(input, route: route) {
-                // The microphone of the wired headset is the "Headphones" route, not an output of its own.
-                if isActive {
-                    activeOutput = .headphones
-                }
-                hasHeadphones = true
-                continue
-            }
-            let output = AudioSessionOutput(description: input)
-            availableOutputs.append(output)
-            if isActive {
-                activeOutput = output
-            }
-        }
-
-        if hasLoudspeaker {
-            availableOutputs.insert(.speaker, at: 0)
-        }
-
-        if hasHeadphones && !hasBluetoothHeadphones {
-            availableOutputs.insert(.headphones, at: 0)
-        }
-        availableOutputs.insert(hasLoudspeaker ? .builtin : .speaker, at: 0)
-    }
-    
-    return (availableOutputs, activeOutput)
-}
-
-/// The microphone of a wired headset: a headset microphone, or a USB audio input while wired
-/// headphones are the output (USB-C EarPods; a separate USB microphone next to wired headphones is taken
-/// for one too). A USB input without them is a microphone of its own.
-///
-/// Not while a Bluetooth device is the output: an A2DP-only device reads as "Headphones" too, so the
-/// wired headset is then offered, and selected, by its microphone port, as before.
-private func isWiredHeadsetInput(_ input: AudioSessionRoutePort, route: AudioSessionRoute) -> Bool {
-    if route.outputs.contains(where: { bluetoothPortTypes.contains($0.portType) }) {
-        return false
-    }
-    switch input.portType {
-    case .headsetMic:
-        return true
-    case .usbAudio:
-        return route.outputs.contains(where: { $0.portType == .headphones })
-    default:
-        return false
-    }
-}
-
-/// The input to prefer when the user picks "Headphones": the wired headset's microphone, which takes
-/// the call's output to the headset as well. Nil when no wired headset microphone is available.
-public func audioSessionWiredHeadsetInput(route: AudioSessionRoute) -> AudioSessionRoutePort? {
-    return route.availableInputs?.first(where: { isWiredHeadsetInput($0, route: route) })
-}
-
-public enum AudioSessionOutputMode: Equatable {
-    case system
-    case speakerIfNoHeadphones
-    case custom(AudioSessionOutput)
-    
-    public static func ==(lhs: AudioSessionOutputMode, rhs: AudioSessionOutputMode) -> Bool {
-        switch lhs {
-            case .system:
-                if case .system = rhs {
-                    return true
-                } else {
-                    return false
-                }
-            case .speakerIfNoHeadphones:
-                if case .speakerIfNoHeadphones = rhs {
-                    return true
-                } else {
-                    return false
-                }
-            case let .custom(output):
-                if case .custom(output) = rhs {
-                    return true
-                } else {
-                    return false
-                }
-        }
-    }
-}
-
 private final class HolderRecord {
     let id: Int32
     var audioSessionType: ManagedAudioSessionType
@@ -397,6 +115,14 @@ public final class ManagedAudioSessionClientParams {
     public let outputMode: AudioSessionOutputMode
     public let once: Bool
     public let activateImmediately: Bool
+    /// Re-running `manualActivate` while this client is already active is safe and restarts its audio.
+    /// `ConcurrentManagedAudioSession` then hands the session straight back when CallKit deactivates its
+    /// session at a call's end, instead of deactivating the client (which would pause it).
+    public let restartsAudioOnActivation: Bool
+    /// The client records voice messages, which may record during a call: `ConcurrentManagedAudioSession` admits
+    /// it next to a call instead of making it wait (the call mutes itself meanwhile, `isRecordingDuringCall`).
+    /// A video message pushes the same type and does not set it.
+    public let recordsDuringCalls: Bool
     public let manualActivate: (ManagedAudioSessionControl) -> Void
     public let deactivate: (Bool) -> Signal<Void, NoError>
     public let headsetConnectionStatusChanged: (Bool) -> Void
@@ -407,6 +133,8 @@ public final class ManagedAudioSessionClientParams {
         outputMode: AudioSessionOutputMode = .system,
         once: Bool = false,
         activateImmediately: Bool = false,
+        restartsAudioOnActivation: Bool = false,
+        recordsDuringCalls: Bool = false,
         manualActivate: @escaping (ManagedAudioSessionControl) -> Void,
         deactivate: @escaping (Bool) -> Signal<Void, NoError>,
         headsetConnectionStatusChanged: @escaping (Bool) -> Void,
@@ -416,6 +144,8 @@ public final class ManagedAudioSessionClientParams {
         self.outputMode = outputMode
         self.once = once
         self.activateImmediately = activateImmediately
+        self.restartsAudioOnActivation = restartsAudioOnActivation
+        self.recordsDuringCalls = recordsDuringCalls
         self.manualActivate = manualActivate
         self.deactivate = deactivate
         self.headsetConnectionStatusChanged = headsetConnectionStatusChanged
@@ -440,17 +170,32 @@ public protocol ManagedAudioSession: AnyObject {
     func applyVoiceChatOutputModeInCurrentAudioSession(outputMode: AudioSessionOutputMode)
     func callKitActivatedAudioSession()
     func callKitDeactivatedAudioSession()
+    /// True while a recorder that records during calls runs next to a call (concurrent session only). Calls mute
+    /// themselves meanwhile.
+    func isRecordingDuringCall() -> Signal<Bool, NoError>
+    /// Whether a voice message may record during a call (`recordsDuringCalls`): only the concurrent session admits
+    /// one next to a call. The chat asks before it refuses a recording because a call is in progress.
+    var admitsVoiceMessagesDuringCalls: Bool { get }
 }
 
 public extension ManagedAudioSession {
+    func isRecordingDuringCall() -> Signal<Bool, NoError> {
+        return .single(false)
+    }
+
+    var admitsVoiceMessagesDuringCalls: Bool {
+        return false
+    }
+
     func push(
         audioSessionType: ManagedAudioSessionType,
         outputMode: AudioSessionOutputMode = .system,
         once: Bool = false,
+        recordsDuringCalls: Bool = false,
         activate: @escaping (AudioSessionActivationState) -> Void,
         deactivate: @escaping (Bool) -> Signal<Void, NoError>
     ) -> Disposable {
-        return self.push(audioSessionType: audioSessionType, once: once, manualActivate: { control in
+        return self.push(audioSessionType: audioSessionType, once: once, recordsDuringCalls: recordsDuringCalls, manualActivate: { control in
             control.setupAndActivate(synchronous: false, { state in
                 activate(state)
             })
@@ -461,7 +206,9 @@ public extension ManagedAudioSession {
         audioSessionType: ManagedAudioSessionType,
         outputMode: AudioSessionOutputMode = .system,
         once: Bool = false,
+        recordsDuringCalls: Bool = false,
         activateImmediately: Bool = false,
+        restartsAudioOnActivation: Bool = false,
         manualActivate: @escaping (ManagedAudioSessionControl) -> Void,
         deactivate: @escaping (Bool) -> Signal<Void, NoError>,
         headsetConnectionStatusChanged: @escaping (Bool) -> Void = { _ in },
@@ -472,6 +219,8 @@ public extension ManagedAudioSession {
             outputMode: outputMode,
             once: once,
             activateImmediately: activateImmediately,
+            restartsAudioOnActivation: restartsAudioOnActivation,
+            recordsDuringCalls: recordsDuringCalls,
             manualActivate: manualActivate,
             deactivate: deactivate,
             headsetConnectionStatusChanged: headsetConnectionStatusChanged,
@@ -480,7 +229,7 @@ public extension ManagedAudioSession {
     }
 }
 
-private var sharedManagedAudioSessionValue: ManagedAudioSession?
+var sharedManagedAudioSessionValue: ManagedAudioSession?
 public var sharedManagedAudioSession: ManagedAudioSession? {
     return sharedManagedAudioSessionValue
 }
@@ -532,6 +281,10 @@ public final class ManagedAudioSessionImpl: NSObject, ManagedAudioSession {
     private var isActiveValue: Bool = false
     private var callKitAudioSessionIsActive: Bool = false
     
+    private var outputVolumeObservation: NSKeyValueObservation?
+    // Coalesces a burst of volume changes (a Control Center slider drag) into one log line with the level it settles at.
+    private var outputVolumeLogTimer: SwiftSignalKit.Timer?
+
     private let zeroVolumeEvents = ValuePipe<Void>()
     public func didActivateWithZeroVolume() -> Signal<Void, NoError> {
         return self.zeroVolumeEvents.signal()
@@ -545,9 +298,47 @@ public final class ManagedAudioSessionImpl: NSObject, ManagedAudioSession {
         super.init()
         
         let queue = self.queue
-        NotificationCenter.default.addObserver(forName: AVAudioSession.routeChangeNotification, object: AVAudioSession.sharedInstance(), queue: nil, using: { [weak self] _ in
+        NotificationCenter.default.addObserver(forName: AVAudioSession.routeChangeNotification, object: AVAudioSession.sharedInstance(), queue: nil, using: { [weak self] notification in
+            let reason = (notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt).flatMap(AVAudioSession.RouteChangeReason.init(rawValue:))
             queue.async {
+                if let reason {
+                    managedAudioSessionLog("ManagedAudioSession route change: \(audioSessionRouteChangeReasonDescription(reason))")
+                }
                 self?.updateCurrentAudioRouteInfo()
+            }
+        })
+
+        // The hardware volume buttons during a call: whether they reach the session at all, and the level they leave
+        // the call at, which a call log otherwise never shows.
+        self.outputVolumeObservation = AVAudioSession.sharedInstance().observe(\.outputVolume, options: [.new], changeHandler: { [weak self] _, _ in
+            queue.async {
+                guard let self, let (type, _) = self.currentTypeAndOutputMode else {
+                    return
+                }
+                switch type {
+                case .voiceCall, .videoCall:
+                    break
+                default:
+                    return
+                }
+                self.outputVolumeLogTimer?.invalidate()
+                let outputVolumeLogTimer = SwiftSignalKit.Timer(timeout: 0.5, repeat: false, completion: { [weak self] in
+                    guard let self else {
+                        return
+                    }
+                    self.outputVolumeLogTimer = nil
+                    guard let (type, _) = self.currentTypeAndOutputMode else {
+                        return
+                    }
+                    switch type {
+                    case .voiceCall, .videoCall:
+                        managedAudioSessionLog("ManagedAudioSession output volume changed during \(type): \(audioOutputStateDescription())")
+                    default:
+                        break
+                    }
+                }, queue: queue)
+                self.outputVolumeLogTimer = outputVolumeLogTimer
+                outputVolumeLogTimer.start()
             }
         })
         
@@ -595,7 +386,7 @@ public final class ManagedAudioSessionImpl: NSObject, ManagedAudioSession {
     }
     
     private func updateCurrentAudioRouteInfo() {
-        managedAudioSessionLog("ManagedAudioSession current route: \(audioInputStateDescription())")
+        managedAudioSessionLog("ManagedAudioSession current route: \(audioInputStateDescription()) \(audioOutputStateDescription())")
 
         let value = self.isHeadsetPluggedIn()
         if self.isHeadsetPluggedInValue != value {
@@ -616,7 +407,7 @@ public final class ManagedAudioSessionImpl: NSObject, ManagedAudioSession {
             }
         }
         
-        let (availableOutputs, activeOutput) = audioSessionOutputs(route: AudioSessionRoute(AVAudioSession.sharedInstance()), hasLoudspeaker: self.hasLoudspeaker)
+        let (availableOutputs, activeOutput) = readAudioSessionOutputs(hasLoudspeaker: self.hasLoudspeaker)
         
         if self.availableOutputsValue != availableOutputs || self.currentOutputValue != activeOutput {
             self.availableOutputsValue = availableOutputs
@@ -895,9 +686,17 @@ public final class ManagedAudioSessionImpl: NSObject, ManagedAudioSession {
                     }
                     
                     if deactivate {
-                        self.holders[activeIndex].active = false
-                        let id = self.holders[activeIndex].id
-                        self.holders[activeIndex].deactivatingDisposable = (self.holders[activeIndex].deactivate(temporary)
+                        let record = self.holders[activeIndex]
+                        record.active = false
+                        let id = record.id
+                        // Bookkept before the client's signal starts: `deliverOn(self.queue)` runs
+                        // inline on this queue, so a `.complete()` / `.single(Void())` deactivation
+                        // finishes inside `start()`. Storing the disposable afterwards left a stale
+                        // "deactivating" marker that blocked every later activation, and for a
+                        // `once` holder (removed by the completion) wrote through a shifted index.
+                        let disposable = MetaDisposable()
+                        record.deactivatingDisposable = disposable
+                        disposable.set((record.deactivate(temporary)
                         |> deliverOn(self.queue)).start(completed: { [weak self] in
                             guard let strongSelf = self else {
                                 return
@@ -914,7 +713,7 @@ public final class ManagedAudioSessionImpl: NSObject, ManagedAudioSession {
                                 index += 1
                             }
                             strongSelf.updateHolders()
-                        })
+                        }))
                     }
                 } else if activeIndex == nil {
                     let lastIndex = self.holders.count - 1
@@ -960,15 +759,7 @@ public final class ManagedAudioSessionImpl: NSObject, ManagedAudioSession {
     private func isHeadsetPluggedIn() -> Bool {
         assert(self.queue.isCurrent())
         
-        let route = AVAudioSession.sharedInstance().currentRoute
-        //managedAudioSessionLog("\(route)")
-        for desc in route.outputs {
-            if desc.portType == .headphones || desc.portType == .bluetoothA2DP || desc.portType == .bluetoothHFP || desc.portType == .bluetoothLE {
-                return true
-            }
-        }
-        
-        return false
+        return isAudioSessionHeadsetConnected()
     }
     
     private func applyNone() {
@@ -1018,84 +809,28 @@ public final class ManagedAudioSessionImpl: NSObject, ManagedAudioSession {
             self.currentTypeAndOutputMode = (type, outputMode)
             
             do {
-                let nativeCategory = nativeCategoryForType(type, headphones: self.isHeadsetPluggedInValue, outputMode: outputMode)
+                let configuration = audioSessionConfiguration(for: type, outputMode: outputMode, headphones: self.isHeadsetPluggedInValue)
+                let nativeCategory = nativeAudioSessionCategory(configuration.category)
                 
                 managedAudioSessionLog("ManagedAudioSession setting category for \(type) (native: \(nativeCategory)) activateNow: \(activateNow)")
-                var options: AVAudioSession.CategoryOptions = []
-                switch type {
-                case let .play(mixWithOthers):
-                    if mixWithOthers {
-                        options.insert(.mixWithOthers)
-                    }
-                case .ambient:
-                    options.insert(.mixWithOthers)
-                case .playWithPossiblePortOverride:
-                    if case .playAndRecord = nativeCategory {
-                        options.insert(.allowBluetoothA2DP)
-                    }
-                case .voiceCall, .videoCall:
-                    #if canImport(AlarmKit) //Xcode 26
-                    options.insert(.allowBluetoothHFP)
-                    #else
-                    options.insert(.allowBluetooth)
-                    #endif
-                    options.insert(.allowBluetoothA2DP)
-                    options.insert(.mixWithOthers)
-                case let .record(_, video, mixWithOthers):
-                    #if canImport(AlarmKit) //Xcode 26
-                    options.insert(.allowBluetoothHFP)
-                    #else
-                    options.insert(.allowBluetooth)
-                    #endif
-                    if video {
-                        options.insert(.allowBluetoothA2DP)
-                    }
-                    if mixWithOthers {
-                        options.insert(.mixWithOthers)
-                    }
-                }
+                let options = nativeAudioSessionCategoryOptions(configuration.options)
                 managedAudioSessionLog("ManagedAudioSession setting category and options")
-                let mode: AVAudioSession.Mode
-                switch type {
-                    case .voiceCall:
-                        mode = .voiceChat
-                    case .videoCall:
-                        mode = .videoChat
-                    case .record(_, true, _):
-                        mode = .videoRecording
-                    default:
-                        mode = .default
-                }
+                let mode = nativeAudioSessionMode(configuration.mode)
                 
-                switch type {
-                case .play(mixWithOthers: true), .ambient:
+                if configuration.bouncesBeforeApplying {
                     do {
                         try AVAudioSession.sharedInstance().setActive(false)
                     } catch let error {
                         managedAudioSessionLog("ManagedAudioSession setActive error \(error)")
                     }
-                default:
-                    break
                 }
                 
-                if #available(iOS 13.0, *) {
-                    #if DEBUG && false
-                    try AVAudioSession.sharedInstance().setCategory(nativeCategory, mode: mode, policy: .longFormVideo, options: options)
-                    #else
-                    try AVAudioSession.sharedInstance().setCategory(nativeCategory, options: options)
-                    try AVAudioSession.sharedInstance().setMode(mode)
-                    #endif
-                } else {
-                    try AVAudioSession.sharedInstance().setCategory(nativeCategory, options: options)
-                    try AVAudioSession.sharedInstance().setMode(mode)
-                }
+                try AVAudioSession.sharedInstance().setCategory(nativeCategory, options: options)
+                try AVAudioSession.sharedInstance().setMode(mode)
                 if AVAudioSession.sharedInstance().categoryOptions != options {
-                    switch type {
-                    case .voiceCall, .videoCall:
+                    if configuration.isCall {
                         managedAudioSessionLog("ManagedAudioSession resetting options")
                         try AVAudioSession.sharedInstance().setCategory(nativeCategory, options: options)
-                    default:
-                        break
                     }
                 }
             } catch let error {
@@ -1119,189 +854,11 @@ public final class ManagedAudioSessionImpl: NSObject, ManagedAudioSession {
     }
     
     public func applyVoiceChatOutputModeInCurrentAudioSession(outputMode: AudioSessionOutputMode) {
-        managedAudioSessionLog("applyVoiceChatOutputModeInCurrentAudioSession \(outputMode)")
-        
-        do {
-            var resetToBuiltin = false
-            switch outputMode {
-            case .system:
-                resetToBuiltin = true
-            case let .custom(output):
-                switch output {
-                case .builtin:
-                    resetToBuiltin = true
-                case .speaker:
-                    if let routes = AVAudioSession.sharedInstance().availableInputs {
-                        for route in routes {
-                            if route.portType == .builtInMic {
-                                let _ = try? AVAudioSession.sharedInstance().setPreferredInput(route)
-                                break
-                            }
-                        }
-                    }
-                    try AVAudioSession.sharedInstance().overrideOutputAudioPort(.speaker)
-                case .headphones:
-                    self.preferWiredHeadsetInput()
-                case let .port(port):
-                    try AVAudioSession.sharedInstance().overrideOutputAudioPort(.none)
-                    if let routes = AVAudioSession.sharedInstance().availableInputs {
-                        for route in routes {
-                            if route.uid == port.uid {
-                                let _ = try? AVAudioSession.sharedInstance().setPreferredInput(route)
-                                break
-                            }
-                        }
-                    }
-                }
-            case .speakerIfNoHeadphones:
-                try AVAudioSession.sharedInstance().overrideOutputAudioPort(.none)
-            }
-            
-            if resetToBuiltin {
-                try AVAudioSession.sharedInstance().overrideOutputAudioPort(.none)
-                if let routes = AVAudioSession.sharedInstance().availableInputs {
-                    for route in routes {
-                        if route.portType == .builtInMic {
-                            let _ = try? AVAudioSession.sharedInstance().setPreferredInput(route)
-                            break
-                        }
-                    }
-                }
-            }
-        } catch let e {
-            managedAudioSessionLog("applyVoiceChatOutputModeInCurrentAudioSession error: \(e)")
-        }
-    }
-    
-    /// "Headphones" includes a wired headset's microphone (see `audioSessionOutputs`), so choosing it
-    /// pins that microphone, which also moves the output to the headset. Without a headset microphone
-    /// the route is left as it is.
-    private func preferWiredHeadsetInput() {
-        let session = AVAudioSession.sharedInstance()
-        guard let input = audioSessionWiredHeadsetInput(route: AudioSessionRoute(session)), let route = session.availableInputs?.first(where: { $0.uid == input.uid }) else {
-            return
-        }
-        managedAudioSessionLog("ManagedAudioSession pinning preferred input -> \(describeAudioPort(route)) for headphones")
-        do {
-            try session.overrideOutputAudioPort(.none)
-        } catch let e {
-            managedAudioSessionLog("ManagedAudioSession clearing the output override for headphones failed: \(e)")
-        }
-        do {
-            try session.setPreferredInput(route)
-        } catch let e {
-            managedAudioSessionLog("ManagedAudioSession pinning the headset input failed: \(e)")
-        }
+        applyVoiceChatOutputModeToAudioSession(outputMode: outputMode)
     }
     
     private func setupOutputMode(_ outputMode: AudioSessionOutputMode, type: ManagedAudioSessionType) throws {
-        managedAudioSessionLog("ManagedAudioSession setup \(outputMode) for \(type)")
-        managedAudioSessionLog("ManagedAudioSession input before setupOutputMode: \(audioInputStateDescription()) headset=\(self.isHeadsetPluggedInValue) options=\(AVAudioSession.sharedInstance().categoryOptions.rawValue)")
-        defer {
-            managedAudioSessionLog("ManagedAudioSession input after setupOutputMode: \(audioInputStateDescription())")
-        }
-        var resetToBuiltin = false
-        switch outputMode {
-        case .system:
-            resetToBuiltin = true
-        case let .custom(output):
-            switch output {
-                case .builtin:
-                    resetToBuiltin = true
-                case .speaker:
-                    if type == .voiceCall {
-                        if let routes = AVAudioSession.sharedInstance().availableInputs {
-                            for route in routes {
-                                if route.portType == .builtInMic {
-                                    let _ = try?  AVAudioSession.sharedInstance().setInputDataSource(route.selectedDataSource)
-                                    let _ = try? AVAudioSession.sharedInstance().setPreferredInput(route)
-                                    break
-                                }
-                            }
-                        }
-                    }
-                    try AVAudioSession.sharedInstance().overrideOutputAudioPort(.speaker)
-                case .headphones:
-                    self.preferWiredHeadsetInput()
-                case let .port(port):
-                    try AVAudioSession.sharedInstance().overrideOutputAudioPort(.none)
-                    if let routes = AVAudioSession.sharedInstance().availableInputs {
-                        for route in routes {
-                            if route.uid == port.uid {
-                                let _ = try? AVAudioSession.sharedInstance().setPreferredInput(route)
-                                break
-                            }
-                        }
-                    }
-            }
-        case .speakerIfNoHeadphones:
-            try AVAudioSession.sharedInstance().overrideOutputAudioPort(.none)
-        }
-        
-        if case let .record(_, video, _) = type, video, let input = AVAudioSession.sharedInstance().availableInputs?.first {
-            managedAudioSessionLog("ManagedAudioSession picking a data source on the first available input \(describeAudioPort(input))")
-            if let dataSources = input.dataSources {
-                for source in dataSources {
-                    if source.dataSourceName.contains("Bottom") {
-                        try? input.setPreferredDataSource(source)
-                        break
-                    }
-                }
-            }
-        }
-        
-        if resetToBuiltin {
-            var updatedType = type
-            if case .record(false, let video, let withOthers) = updatedType, self.isHeadsetPluggedInValue {
-                updatedType = .record(speaker: true, video: video, withOthers: withOthers)
-            }
-            switch updatedType {
-                case .record(false, _, _):
-                    try AVAudioSession.sharedInstance().overrideOutputAudioPort(.speaker)
-                case .voiceCall, .playWithPossiblePortOverride, .record(true, _, _):
-                    try AVAudioSession.sharedInstance().overrideOutputAudioPort(.none)
-                    if ManagedAudioSessionImpl.respectsSystemRecordingInput, updatedType.isRecord {
-                        // Recording follows the system-wide microphone selection. Pinning a preferred
-                        // input here would override the user's choice (Settings ▸ Sounds & Haptics ▸
-                        // Input, or the Control Center input picker), so clear any preference this
-                        // app set earlier instead.
-                        managedAudioSessionLog("ManagedAudioSession following the system input selection for \(updatedType), clearing the preferred input")
-                        let _ = try? AVAudioSession.sharedInstance().setPreferredInput(nil)
-                    } else if let routes = AVAudioSession.sharedInstance().availableInputs {
-                        var alreadySet = false
-                        if self.isHeadsetPluggedInValue {
-                            if case .voiceCall = updatedType, case .custom(.builtin) = outputMode {
-                            } else {
-                                loop: for route in routes {
-                                    switch route.portType {
-                                    case .headphones, .bluetoothA2DP, .bluetoothHFP, .bluetoothLE:
-                                        managedAudioSessionLog("ManagedAudioSession pinning preferred input -> \(describeAudioPort(route)) for \(updatedType)")
-                                        let _ = try? AVAudioSession.sharedInstance().setPreferredInput(route)
-                                        alreadySet = true
-                                        break loop
-                                    default:
-                                        break
-                                    }
-                                }
-                            }
-                        }
-                        if !alreadySet {
-                            for route in routes {
-                                if route.portType == .builtInMic {
-                                    if case .record = updatedType, self.isHeadsetPluggedInValue {
-                                    } else {
-                                        //let _ = try? AVAudioSession.sharedInstance().setPreferredInput(route)
-                                        let _ = try? AVAudioSession.sharedInstance().setInputDataSource(nil)
-                                    }
-                                    break
-                                }
-                            }
-                        }
-                    }
-                default:
-                    try AVAudioSession.sharedInstance().overrideOutputAudioPort(.none)
-            }
-        }
+        try applyAudioSessionOutputMode(outputMode, type: type, isHeadsetPluggedIn: self.isHeadsetPluggedInValue)
     }
     
     private func activate() {

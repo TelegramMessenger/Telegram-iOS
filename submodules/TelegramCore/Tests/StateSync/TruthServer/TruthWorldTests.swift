@@ -267,6 +267,49 @@ final class TruthWorldTests: XCTestCase {
         }
     }
 
+    /// M4: an archived chat is listed only in folder 1 (its dialog naming it), the root list's first page starts with
+    /// its pinned chats in their order (flagged pinned), and getPinnedDialogs lists those.
+    func testArchiveAndPinnedChatsAreAnsweredWhereTheyAreListed() {
+        let world = self.emptyWorld()
+        world.archived = [.user(202)]
+        world.pinned = [.chat(801), .user(203)]
+        let _ = world.receive(in: .user(203), from: nil, text: "a")
+        let _ = world.receive(in: .chat(801), from: nil, text: "b")
+        let _ = world.receive(in: .user(201), from: nil, text: "c")
+        let _ = world.receive(in: .user(202), from: nil, text: "d")
+
+        func dialogs(_ answer: Any?) -> [(TruthPeer, Bool, Int32?)] {
+            var result: [(TruthPeer, Bool, Int32?)] = []
+            var list: [Api.Dialog] = []
+            if let answer = answer as? Api.messages.Dialogs {
+                switch answer {
+                case let .dialogs(data):
+                    list = data.dialogs
+                case let .dialogsSlice(data):
+                    list = data.dialogs
+                case .dialogsNotModified:
+                    break
+                }
+            } else if let answer = answer as? Api.messages.PeerDialogs, case let .peerDialogs(data) = answer {
+                list = data.dialogs
+            }
+            for dialog in list {
+                if case let .dialog(data) = dialog {
+                    result.append((self.truthPeer(data.peer), (data.flags & (1 << 2)) != 0, data.folderId))
+                }
+            }
+            return result
+        }
+        let root = dialogs(self.answer(.getDialogs(folderId: 0, offsetDate: 0, offsetId: 0, offsetPeer: nil, limit: 100), world))
+        XCTAssertEqual(root.map { $0.0 }, [.chat(801), .user(203), .user(201)])
+        XCTAssertEqual(root.map { $0.1 }, [true, true, false])
+        let archive = dialogs(self.answer(.getDialogs(folderId: 1, offsetDate: 0, offsetId: 0, offsetPeer: nil, limit: 100), world))
+        XCTAssertEqual(archive.map { $0.0 }, [.user(202)])
+        XCTAssertEqual(archive.map { $0.2 }, [1])
+        XCTAssertEqual(dialogs(self.answer(.getPinnedDialogs(folderId: 0), world)).map { $0.0 }, [.chat(801), .user(203)])
+        XCTAssertTrue(dialogs(self.answer(.getPinnedDialogs(folderId: 1), world)).isEmpty)
+    }
+
     /// The large shape: 129 chats, every quiet chat's messages older than any other chat's, and two long histories.
     func testTheLargeShapeHasMoreThanAPageOfChatsAndLongHistories() {
         let world = TruthWorld(seed: 1, initialMessagesPerChat: 3 ... 8, baseDate: self.baseDate, shape: .large)
@@ -353,5 +396,625 @@ final class TruthWorldTests: XCTestCase {
             return XCTFail("not dialogs")
         }
         XCTAssertEqual(archive.dialogs.count, 0)
+    }
+
+    /// Monoforums (decision 8 of the truth-server plan; owner, 2026-11-03: "All of them", "Approve as written
+    /// (Recommended)"): a monoforum's saved dialogs are its users', each by its newest message, answered as
+    /// `monoForumDialog` by `getSavedDialogs` and `getSavedDialogsByID` with the parent peer; a dialog emptied is a deleted
+    /// topic; a parent peer that is no monoforum is refused with a definite error, never held.
+    func testAMonoforumListsItsUsersDialogs() throws {
+        let world = TruthWorld(seed: 1, initialMessagesPerChat: 0 ... 0, baseDate: self.baseDate, shape: TruthShape.small.withMonoforums)
+        let monoforum = TruthPeer.channel(306)
+        XCTAssertTrue(world.isMonoforum(monoforum))
+        XCTAssertTrue(world.channels.contains(306))
+        XCTAssertTrue(world.topicLists.contains(monoforum))
+        XCTAssertTrue(world.chats().contains(monoforum))
+        XCTAssertTrue(world.existing(monoforum).allSatisfy { $0.savedPeer != nil }, "a monoforum message outside a dialog")
+        XCTAssertFalse(world.existing(monoforum).isEmpty, "the monoforum started empty")
+        // Its own messages: in the users' dialogs; an answer only in a dialog that has a message.
+        for message in world.existing(monoforum) {
+            world.delete(monoforum, [message.id])
+        }
+        XCTAssertNil(world.answerInMonoforum(monoforum, to: 201))
+        world.receiveInMonoforum(monoforum, from: 201)
+        world.receiveInMonoforum(monoforum, from: 202)
+        let answer = try XCTUnwrap(world.answerInMonoforum(monoforum, to: 201))
+        guard case let .newMessage(answered) = answer.event else {
+            return XCTFail("not a new message")
+        }
+        XCTAssertTrue(answered.outgoing)
+        XCTAssertEqual(answered.savedPeer, 201)
+        XCTAssertEqual(world.savedTops(monoforum).map { $0.peer }, [201, 202])
+        XCTAssertEqual(world.savedTops(monoforum).first?.top.id, answered.id)
+        XCTAssertNil(world.receiveInMonoforum(.channel(302), from: 201), "a megagroup is no monoforum")
+
+        func monoforumDialogs(_ answer: Any?) -> [(peer: Int64, top: Int32)] {
+            guard let answer = answer as? Api.messages.SavedDialogs else {
+                return []
+            }
+            let dialogs: [Api.SavedDialog]
+            switch answer {
+            case let .savedDialogs(data):
+                dialogs = data.dialogs
+            case let .savedDialogsSlice(data):
+                dialogs = data.dialogs
+            case .savedDialogsNotModified:
+                dialogs = []
+            }
+            return dialogs.compactMap { dialog in
+                if case let .monoForumDialog(data) = dialog, case let .peerUser(user) = data.peer {
+                    return (user.userId, data.topMessage)
+                }
+                return nil
+            }
+        }
+        let page = monoforumDialogs(self.answer(.getSavedDialogs(parentPeer: monoforum, offsetDate: 0, offsetId: 0, offsetPeer: nil, limit: 100), world))
+        XCTAssertEqual(page.map { $0.peer }, [201, 202])
+        XCTAssertEqual(page.first?.top, answered.id)
+        let byId = monoforumDialogs(self.answer(.getSavedDialogsByID(parentPeer: monoforum, ids: [.user(202), .user(203)]), world))
+        XCTAssertEqual(byId.map { $0.peer }, [202])
+        // The account's saved messages are not the monoforum's.
+        XCTAssertTrue(world.savedTops().isEmpty)
+
+        // A dialog emptied is a deleted topic; written in again, it is not.
+        let before = world.topicListEventCount
+        world.delete(monoforum, world.existing(monoforum).filter { $0.savedPeer == 202 }.map { $0.id })
+        XCTAssertEqual(world.deletedTopics[monoforum]?[202], before + 1)
+        world.receiveInMonoforum(monoforum, from: 202)
+        XCTAssertNil(world.deletedTopics[monoforum]?[202])
+
+        // Another parent peer: a definite error.
+        XCTAssertEqual(truthError(.getSavedDialogs(parentPeer: .channel(302), offsetDate: 0, offsetId: 0, offsetPeer: nil, limit: 100), world: world)?.code, 400)
+        XCTAssertEqual(truthError(.getSavedDialogsByID(parentPeer: .channel(302), ids: [.user(201)]), world: world)?.code, 400)
+        XCTAssertNil(truthError(.getSavedDialogs(parentPeer: monoforum, offsetDate: 0, offsetId: 0, offsetPeer: nil, limit: 100), world: world))
+        XCTAssertNil(truthError(.getSavedDialogs(parentPeer: nil, offsetDate: 0, offsetId: 0, offsetPeer: nil, limit: 100), world: world))
+    }
+
+    // The streams' tests below draw without the open views' steps (`viewSteps: false`): that stream draws last, over every
+    // other stream's steps, so a stream turned on moves it, as it does the counters' (off by default).
+
+    /// Decision 1: monoforums draw from streams of their own, so a world and a session without them are the ones they
+    /// always were, and a shape without monoforums draws no monoforum step even with the switch on.
+    func testMonoforumsLeaveOtherSeedsAsTheyWere() {
+        for seed in UInt64(1) ... 20 {
+            let shape = TruthShape.small.withTopicLists.withReadStates.withOutbox
+            let plain = makeTruthSession(seed: seed, shape: shape, monoforumSteps: false, viewSteps: false)
+            let drawn = makeTruthSession(seed: seed, shape: shape, monoforumSteps: true, viewSteps: false)
+            XCTAssertEqual(plain.steps.map { $0.description }, drawn.steps.map { $0.description }, "seed \(seed)")
+            // Without topic lists no other step fails a saved-dialogs request, so the monoforum's steps can be told apart.
+            let noLists = TruthShape.small.withReadStates.withOutbox
+            let without = makeTruthSession(seed: seed, shape: noLists, monoforumSteps: true, viewSteps: false)
+            let with = makeTruthSession(seed: seed, shape: noLists.withMonoforums, monoforumSteps: true, viewSteps: false)
+            XCTAssertEqual(with.steps.filter { !Self.isMonoforumStep($0) }.map { $0.description }, without.steps.map { $0.description }, "seed \(seed): the monoforum steps moved the others")
+            XCTAssertEqual(with.ptsTotalLimit, without.ptsTotalLimit)
+            // The other chats of a world with a monoforum start as they always did.
+            let old = TruthWorld(seed: seed, initialMessagesPerChat: 3 ... 8, baseDate: self.baseDate, shape: shape)
+            let new = TruthWorld(seed: seed, initialMessagesPerChat: 3 ... 8, baseDate: self.baseDate, shape: shape.withMonoforums)
+            for chat in old.chats() {
+                XCTAssertEqual(old.existing(chat), new.existing(chat), "seed \(seed): \(chat)")
+            }
+        }
+    }
+
+    /// Chat folders (decision 4 of the truth-server plan; owner, 2026-11-03: "All of them", "Approve as written
+    /// (Recommended)"): a world with folders starts with one to three of them, answers them (`getDialogFilters`), sets,
+    /// deletes and reorders them by the app's requests, and changes them elsewhere with a push; nothing changed pushes
+    /// nothing.
+    func testChatFoldersAreTheServersAndItsAnswers() throws {
+        let world = TruthWorld(seed: 1, initialMessagesPerChat: 0 ... 0, baseDate: self.baseDate, shape: TruthShape.small.withFolders)
+        XCTAssertTrue((1 ... 3).contains(world.chatFolders.count), "\(world.chatFolders)")
+        XCTAssertEqual(world.chatFolders.map { $0.id }, Array(Int32(2) ..< 2 + Int32(world.chatFolders.count)))
+        for folder in world.chatFolders {
+            XCTAssertFalse(folder.included.isEmpty && folder.pinned.isEmpty, "\(folder)")
+            XCTAssertTrue((folder.included + folder.excluded + folder.pinned).allSatisfy { TruthShape.small.folderChats.contains($0) })
+        }
+        let answered = try XCTUnwrap(self.answer(.getDialogFilters, world) as? Api.messages.DialogFilters)
+        guard case let .dialogFilters(data) = answered else {
+            return XCTFail("not dialogFilters")
+        }
+        XCTAssertEqual(data.filters.compactMap(truthChatFolder), world.chatFolders)
+
+        let made = TruthChatFolder(id: 200, title: "L200", included: [.user(202), .channel(301)], excluded: [], pinned: [.user(201)], flags: 0)
+        XCTAssertEqual(self.answer(.updateDialogFilter(id: 200, folder: made), world) as? Api.Bool, .boolTrue)
+        XCTAssertEqual(world.chatFolders.last, made)
+        let firstId = world.chatFolders[0].id
+        let _ = self.answer(.updateDialogFiltersOrder(order: [200]), world)
+        XCTAssertEqual(world.chatFolders.first?.id, 200)
+        XCTAssertEqual(world.chatFolders.dropFirst().first?.id, firstId, "the folders the order leaves out keep theirs")
+        let _ = self.answer(.updateDialogFilter(id: 200, folder: nil), world)
+        XCTAssertFalse(world.chatFolders.contains(where: { $0.id == 200 }))
+        XCTAssertEqual((self.answer(.getSuggestedDialogFilters, world) as? [Api.DialogFilterSuggested])?.count, 0)
+
+        // Elsewhere: a change is a push; the same folder again, or one order again, pushes nothing.
+        var changed = world.chatFolders[0]
+        changed.title = "R1"
+        let entry = try XCTUnwrap(world.chatFolderElsewhere(id: changed.id, changed, asChanged: false))
+        guard case .chatFolders(.folder(changed.id, changed)) = entry.event else {
+            return XCTFail("\(entry.event)")
+        }
+        XCTAssertEqual(entry.pts, 0)
+        XCTAssertNil(world.chatFolderElsewhere(id: changed.id, changed, asChanged: false))
+        var random = TruthRandom(seed: 9)
+        let made2 = try XCTUnwrap(world.newChatFolderElsewhere(random: &random, asChanged: true))
+        guard case .chatFolders(.changed) = made2.event else {
+            return XCTFail("\(made2.event)")
+        }
+        let order = world.chatFolders.map { $0.id }
+        XCTAssertNil(world.chatFolderOrderElsewhere(order))
+        let reordered = try XCTUnwrap(world.chatFolderOrderElsewhere(Array(order.reversed())))
+        guard case .chatFolders(.order(Array(order.reversed()))) = reordered.event else {
+            return XCTFail("\(reordered.event)")
+        }
+        // A world without folders has none.
+        XCTAssertTrue(TruthWorld(seed: 1, initialMessagesPerChat: 0 ... 0, baseDate: self.baseDate).chatFolders.isEmpty)
+    }
+
+    /// Decision 1: chat folders draw from streams of their own, so a world and a session without them are the ones they
+    /// always were (with a monoforum too), and a shape without folders draws no folder step even with the switch on.
+    func testChatFoldersLeaveOtherSeedsAsTheyWere() {
+        for seed in UInt64(1) ... 20 {
+            for base in [TruthShape.small.withTopicLists.withReadStates.withOutbox, TruthShape.small.withTopicLists.withReadStates.withOutbox.withMonoforums] {
+                let plain = makeTruthSession(seed: seed, shape: base, monoforumSteps: true, folderSteps: false, viewSteps: false)
+                let drawn = makeTruthSession(seed: seed, shape: base, monoforumSteps: true, folderSteps: true, viewSteps: false)
+                XCTAssertEqual(plain.steps.map { $0.description }, drawn.steps.map { $0.description }, "seed \(seed)")
+                let with = makeTruthSession(seed: seed, shape: base.withFolders, monoforumSteps: true, folderSteps: true, viewSteps: false)
+                XCTAssertEqual(with.steps.filter { !Self.isChatFolderStep($0) }.map { $0.description }, plain.steps.map { $0.description }, "seed \(seed): the folder steps moved the others")
+                XCTAssertEqual(with.ptsTotalLimit, plain.ptsTotalLimit)
+                let old = TruthWorld(seed: seed, initialMessagesPerChat: 3 ... 8, baseDate: self.baseDate, shape: base)
+                let new = TruthWorld(seed: seed, initialMessagesPerChat: 3 ... 8, baseDate: self.baseDate, shape: base.withFolders)
+                for chat in old.chats() {
+                    XCTAssertEqual(old.existing(chat), new.existing(chat), "seed \(seed): \(chat)")
+                }
+                XCTAssertEqual(old.pts, new.pts)
+                XCTAssertEqual(old.date, new.date)
+            }
+        }
+    }
+
+    /// Stickers and custom emoji (decision 6 of the truth-server plan; owner, 2026-11-03: "All of them", "Approve as written
+    /// (Recommended)"): a world with stickers starts with two to four sticker sets and one to three custom-emoji sets
+    /// installed, answers them and the catalog's sets and documents, installs, uninstalls and reorders them by the app's
+    /// requests, changes them elsewhere with a push, and about one message in four carries a custom emoji of the catalog.
+    func testStickerSetsAreTheServersAndItsAnswers() throws {
+        let world = TruthWorld(seed: 1, initialMessagesPerChat: 3 ... 8, baseDate: self.baseDate, shape: TruthShape.small.withStickers)
+        XCTAssertTrue((2 ... 4).contains(world.installedStickerSets(.stickers).count), "\(world.installedStickerSets(.stickers))")
+        XCTAssertTrue((1 ... 3).contains(world.installedStickerSets(.emoji).count), "\(world.installedStickerSets(.emoji))")
+        XCTAssertTrue(world.installedStickerSets(.stickers).allSatisfy { TruthWorld.stickerSet($0)?.kind == .stickers })
+        XCTAssertTrue(world.installedStickerSets(.emoji).allSatisfy { TruthWorld.stickerSet($0)?.kind == .emoji })
+        func ids(_ answer: Any?) -> [Int64]? {
+            guard let answer = answer as? Api.messages.AllStickers, case let .allStickers(data) = answer else {
+                return nil
+            }
+            return data.sets.map { set -> Int64 in
+                guard case let .stickerSet(setData) = set else {
+                    return 0
+                }
+                return setData.id
+            }
+        }
+        XCTAssertEqual(ids(self.answer(.getAllStickers, world)), world.installedStickerSets(.stickers))
+        XCTAssertEqual(ids(self.answer(.getEmojiStickers, world)), world.installedStickerSets(.emoji))
+        XCTAssertEqual(ids(self.answer(.getMaskStickers, world)), [])
+
+        let notInstalled = try XCTUnwrap(TruthWorld.stickerCatalog.first(where: { $0.kind == .stickers && !world.installedStickerSets(.stickers).contains($0.id) }))
+        let set = try XCTUnwrap(self.answer(.getStickerSet(id: notInstalled.id), world) as? Api.messages.StickerSet)
+        guard case let .stickerSet(setData) = set else {
+            return XCTFail("not stickerSet")
+        }
+        XCTAssertEqual(setData.documents.count, 2)
+        XCTAssertEqual(truthError(.getStickerSet(id: 1), world: world)?.text, "STICKERSET_INVALID")
+        let _ = self.answer(.installStickerSet(id: notInstalled.id, archived: false), world)
+        XCTAssertEqual(world.installedStickerSets(.stickers).first, notInstalled.id, "an installed set goes first")
+        let order = world.installedStickerSets(.stickers)
+        let _ = self.answer(.reorderStickerSets(masks: false, emoji: false, order: [order.last!]), world)
+        XCTAssertEqual(world.installedStickerSets(.stickers), [order.last!] + order.dropLast(), "the sets the order leaves out keep theirs")
+        let _ = self.answer(.uninstallStickerSet(id: notInstalled.id), world)
+        XCTAssertFalse(world.installedStickerSets(.stickers).contains(notInstalled.id))
+        let emoji = world.installedStickerSets(.emoji)[0]
+        let _ = self.answer(.toggleStickerSets(ids: [emoji], uninstall: false, archive: true, unarchive: false), world)
+        XCTAssertFalse(world.installedStickerSets(.emoji).contains(emoji), "an archived set is no longer installed")
+        let documents = TruthWorld.stickerSet(emoji)!.documents
+        XCTAssertEqual((self.answer(.getCustomEmojiDocuments(ids: documents + [5]), world) as? [Api.Document])?.count, 2)
+
+        // Elsewhere: a push, never logged.
+        var random = TruthRandom(seed: 9)
+        let installed = try XCTUnwrap(world.stickerSetsChangedElsewhere(.emoji, install: true, random: &random))
+        guard case .stickerSets(.changed(.emoji)) = installed.entry.event else {
+            return XCTFail("\(installed.entry.event)")
+        }
+        XCTAssertEqual(installed.entry.pts, 0)
+        XCTAssertEqual(world.installedStickerSets(.emoji).first, installed.id)
+        let before = world.installedStickerSets(.stickers)
+        let reordered = try XCTUnwrap(world.stickerSetsReorderedElsewhere(.stickers))
+        guard case let .stickerSets(.order(.stickers, newOrder)) = reordered.event else {
+            return XCTFail("\(reordered.event)")
+        }
+        XCTAssertEqual(newOrder, [before.last!] + before.dropLast())
+
+        // Custom emoji: some messages carry one, a document of the catalog's emoji sets, as an entity of their text.
+        let carrying = world.chats().flatMap { world.existing($0) }.filter { !$0.customEmoji.isEmpty }
+        XCTAssertFalse(carrying.isEmpty, "no message with a custom emoji")
+        XCTAssertTrue(carrying.allSatisfy { $0.customEmoji.allSatisfy { TruthWorld.stickerSet(ofDocument: $0)?.kind == .emoji } })
+        guard case let .message(messageData) = TruthApi.message(carrying[0]) else {
+            return XCTFail("not a message")
+        }
+        guard case let .messageEntityCustomEmoji(entity)? = messageData.entities?.first else {
+            return XCTFail("no custom emoji entity: \(String(describing: messageData.entities))")
+        }
+        XCTAssertEqual(entity.documentId, carrying[0].customEmoji[0])
+
+        // A world without stickers has none, and no message carries a custom emoji.
+        let plain = TruthWorld(seed: 1, initialMessagesPerChat: 3 ... 8, baseDate: self.baseDate)
+        XCTAssertTrue(plain.installedStickerSets(.stickers).isEmpty && plain.installedStickerSets(.emoji).isEmpty)
+        XCTAssertTrue(plain.chats().flatMap { plain.existing($0) }.allSatisfy { $0.customEmoji.isEmpty })
+    }
+
+    /// Decision 1: stickers draw from streams of their own, so a world and a session without them are the ones they always
+    /// were (with a monoforum and folders too), and a shape without stickers draws no sticker step even with the switch on.
+    /// A world with them has the same messages, some with a custom emoji added.
+    func testStickersLeaveOtherSeedsAsTheyWere() {
+        for seed in UInt64(1) ... 20 {
+            for base in [TruthShape.small.withTopicLists.withReadStates.withOutbox, TruthShape.small.withTopicLists.withReadStates.withOutbox.withMonoforums.withFolders] {
+                let plain = makeTruthSession(seed: seed, shape: base, monoforumSteps: true, folderSteps: true, stickerSteps: false, viewSteps: false)
+                let drawn = makeTruthSession(seed: seed, shape: base, monoforumSteps: true, folderSteps: true, stickerSteps: true, viewSteps: false)
+                XCTAssertEqual(plain.steps.map { $0.description }, drawn.steps.map { $0.description }, "seed \(seed)")
+                let with = makeTruthSession(seed: seed, shape: base.withStickers, monoforumSteps: true, folderSteps: true, stickerSteps: true, viewSteps: false)
+                XCTAssertEqual(with.steps.filter { !Self.isStickerStep($0) }.map { $0.description }, plain.steps.map { $0.description }, "seed \(seed): the sticker steps moved the others")
+                XCTAssertEqual(with.ptsTotalLimit, plain.ptsTotalLimit)
+                let old = TruthWorld(seed: seed, initialMessagesPerChat: 3 ... 8, baseDate: self.baseDate, shape: base)
+                let new = TruthWorld(seed: seed, initialMessagesPerChat: 3 ... 8, baseDate: self.baseDate, shape: base.withStickers)
+                for chat in old.chats() {
+                    XCTAssertEqual(old.existing(chat).map { [$0.id, $0.date] }, new.existing(chat).map { [$0.id, $0.date] }, "seed \(seed): \(chat)")
+                    XCTAssertEqual(old.existing(chat).map { $0.text }, new.existing(chat).map { $0.text }, "seed \(seed): \(chat)")
+                    XCTAssertEqual(old.existing(chat), new.existing(chat).map { message -> TruthMessage in
+                        var message = message
+                        message.customEmoji = []
+                        return message
+                    }, "seed \(seed): \(chat)")
+                }
+                XCTAssertEqual(old.pts, new.pts)
+                XCTAssertEqual(old.date, new.date)
+                XCTAssertEqual(old.chatFolders, new.chatFolders)
+            }
+        }
+    }
+
+    /// Stories (decision 5): a world with them has one to three stories for each of the first three users, and some
+    /// messages are a story's media (`messageMediaStory`, by reference); `getStoriesByID` answers only the live ones, and
+    /// a deleted or expired story is no longer live. A world without them has none.
+    func testAWorldWithStoriesHasThemAndMessagesCarryThem() {
+        let world = TruthWorld(seed: 1, initialMessagesPerChat: 3 ... 8, baseDate: self.baseDate, shape: TruthShape.small.withStoryReplies)
+        for peer in TruthShape.small.storyPeers {
+            XCTAssertTrue((1 ... 3).contains(world.stories[peer]?.count ?? 0), "\(peer): \(world.stories[peer] ?? [])")
+        }
+        let carrying = world.chats().flatMap { world.existing($0) }.filter { $0.story != nil }
+        XCTAssertFalse(carrying.isEmpty, "no message is a story's media")
+        guard case let .message(data) = TruthApi.message(carrying[0]), case let .messageMediaStory(media)? = data.media else {
+            return XCTFail("the message carries no messageMediaStory")
+        }
+        XCTAssertEqual(media.id, carrying[0].story?.id)
+        let replying = world.chats().flatMap { world.existing($0) }.filter { $0.replyStory != nil }
+        XCTAssertFalse(replying.isEmpty, "no message replies to a story")
+        guard case let .message(replyData) = TruthApi.message(replying[0]), case let .messageReplyStoryHeader(header)? = replyData.replyTo else {
+            return XCTFail("the reply carries no messageReplyStoryHeader")
+        }
+        XCTAssertEqual(header.storyId, replying[0].replyStory?.id)
+        let key = TruthStoryKey(peer: 201, id: 1)
+        func answered(_ ids: [Int32]) -> [Int32] {
+            guard case let .stories(data)? = truthAnswer(.getStoriesByID(peer: .user(201), ids: ids), world: world, limits: TruthLimits()) as? Api.stories.Stories else {
+                return [-1]
+            }
+            return data.stories.compactMap { item -> Int32? in
+                if case let .storyItem(item) = item {
+                    return item.id
+                }
+                return nil
+            }
+        }
+        XCTAssertEqual(answered([1]), [1])
+        XCTAssertTrue(world.endStory(key, deleted: true))
+        XCTAssertFalse(world.endStory(key, deleted: false), "a deleted story expired")
+        XCTAssertEqual(answered([1]), [])
+        let plain = TruthWorld(seed: 1, initialMessagesPerChat: 3 ... 8, baseDate: self.baseDate)
+        XCTAssertTrue(plain.stories.isEmpty)
+        XCTAssertTrue(plain.chats().flatMap { plain.existing($0) }.allSatisfy { $0.story == nil })
+    }
+
+    /// Decision 1: stories draw from streams of their own, so a world and a session without them are the ones they always
+    /// were (with a monoforum, folders and stickers too), and a shape without stories draws no story step even with the
+    /// switch on. A world with them has the same messages, some a story's media.
+    func testStoriesLeaveOtherSeedsAsTheyWere() {
+        for seed in UInt64(1) ... 20 {
+            for base in [TruthShape.small.withTopicLists.withReadStates.withOutbox, TruthShape.small.withTopicLists.withReadStates.withOutbox.withMonoforums.withFolders.withStickers] {
+                let plain = makeTruthSession(seed: seed, shape: base, monoforumSteps: true, folderSteps: true, stickerSteps: true, storySteps: false, viewSteps: false)
+                let drawn = makeTruthSession(seed: seed, shape: base, monoforumSteps: true, folderSteps: true, stickerSteps: true, storySteps: true, viewSteps: false)
+                XCTAssertEqual(plain.steps.map { $0.description }, drawn.steps.map { $0.description }, "seed \(seed)")
+                let with = makeTruthSession(seed: seed, shape: base.withStoryReplies, monoforumSteps: true, folderSteps: true, stickerSteps: true, storySteps: true, viewSteps: false)
+                XCTAssertEqual(with.steps.filter { !Self.isStoryStep($0) }.map { $0.description }, plain.steps.map { $0.description }, "seed \(seed): the story steps moved the others")
+                XCTAssertEqual(with.ptsTotalLimit, plain.ptsTotalLimit)
+                let old = TruthWorld(seed: seed, initialMessagesPerChat: 3 ... 8, baseDate: self.baseDate, shape: base)
+                let new = TruthWorld(seed: seed, initialMessagesPerChat: 3 ... 8, baseDate: self.baseDate, shape: base.withStoryReplies)
+                for chat in old.chats() {
+                    XCTAssertEqual(old.existing(chat), new.existing(chat).map { message -> TruthMessage in
+                        var message = message
+                        message.story = nil
+                        message.replyStory = nil
+                        return message
+                    }, "seed \(seed): \(chat)")
+                }
+                XCTAssertEqual(old.pts, new.pts)
+                XCTAssertEqual(old.date, new.date)
+                XCTAssertEqual(old.chatFolders, new.chatFolders)
+                XCTAssertEqual(old.installedStickerSets(.stickers), new.installedStickerSets(.stickers))
+            }
+        }
+    }
+
+    /// Drafts made elsewhere (decision 9): the drafts' stream adds steps and moves no other, with the other switches on or
+    /// off, and the world starts as it did.
+    func testDraftsLeaveOtherSeedsAsTheyWere() {
+        for seed in UInt64(1) ... 20 {
+            for base in [TruthShape.small.withTopicLists.withReadStates.withOutbox, TruthShape.small.withTopicLists.withReadStates.withOutbox.withMonoforums.withFolders.withStickers.withStoryReplies] {
+                let plain = makeTruthSession(seed: seed, shape: base, monoforumSteps: true, folderSteps: true, stickerSteps: true, storySteps: true, draftSteps: false, viewSteps: false)
+                let drawn = makeTruthSession(seed: seed, shape: base, monoforumSteps: true, folderSteps: true, stickerSteps: true, storySteps: true, draftSteps: true, viewSteps: false)
+                XCTAssertEqual(plain.steps.map { $0.description }, drawn.steps.map { $0.description }, "seed \(seed): a shape without drafts drew draft steps")
+                let with = makeTruthSession(seed: seed, shape: base.withDrafts, monoforumSteps: true, folderSteps: true, stickerSteps: true, storySteps: true, draftSteps: true, viewSteps: false)
+                XCTAssertEqual(with.ptsTotalLimit, plain.ptsTotalLimit)
+                // `plain` is `with` without the drafts' own steps: a subsequence, every other step a draft's.
+                var index = 0
+                for step in with.steps {
+                    if index < plain.steps.count && step.description == plain.steps[index].description {
+                        index += 1
+                    } else {
+                        XCTAssertTrue(Self.isDraftStep(step), "seed \(seed): \(step) is no draft step")
+                    }
+                }
+                XCTAssertEqual(index, plain.steps.count, "seed \(seed): the draft steps moved the others")
+                let old = TruthWorld(seed: seed, initialMessagesPerChat: 3 ... 8, baseDate: self.baseDate, shape: base)
+                let new = TruthWorld(seed: seed, initialMessagesPerChat: 3 ... 8, baseDate: self.baseDate, shape: base.withDrafts.withDifferenceCarries)
+                for chat in old.chats() {
+                    XCTAssertEqual(old.existing(chat), new.existing(chat), "seed \(seed): \(chat)")
+                }
+                XCTAssertEqual(old.pts, new.pts)
+                XCTAssertEqual(old.date, new.date)
+                XCTAssertEqual(old.seq, new.seq)
+            }
+        }
+    }
+
+    /// The refresh machine's entries (launch sync time, Part 4a) off: every session and world is the one it was, with the
+    /// view steps and the counters on (as the long runs draw them); on, their steps are drawn over the others without
+    /// moving them, and the world starts as it did.
+    func testRefreshLeavesOtherSeedsAsTheyWere() {
+        for seed in UInt64(1) ... 20 {
+            for base in [TruthShape.small.withTopicLists.withReadStates.withOutbox, TruthShape.small.withTopicLists.withReadStates.withOutbox.withCounters.withDifferenceCarries] {
+                let plain = makeTruthSession(seed: seed, shape: base, counterSteps: true, viewSteps: true, refreshSteps: false)
+                let drawn = makeTruthSession(seed: seed, shape: base, counterSteps: true, viewSteps: true, refreshSteps: true)
+                XCTAssertEqual(plain.steps.map { $0.description }, drawn.steps.map { $0.description }, "seed \(seed): a shape without the refresh entries drew their steps")
+                let with = makeTruthSession(seed: seed, shape: base.withRefresh, counterSteps: true, viewSteps: true, refreshSteps: true)
+                XCTAssertEqual(with.ptsTotalLimit, plain.ptsTotalLimit)
+                var index = 0
+                var drawnRefresh = 0
+                for step in with.steps {
+                    if index < plain.steps.count && step.description == plain.steps[index].description {
+                        index += 1
+                    } else if case .refreshChange = step {
+                        drawnRefresh += 1
+                    } else {
+                        XCTFail("seed \(seed): \(step) is no refresh step")
+                    }
+                }
+                XCTAssertEqual(index, plain.steps.count, "seed \(seed): the refresh steps moved the others")
+                XCTAssertGreaterThan(drawnRefresh, 0, "seed \(seed): no refresh step drawn")
+                let old = TruthWorld(seed: seed, initialMessagesPerChat: 3 ... 8, baseDate: self.baseDate, shape: base)
+                let new = TruthWorld(seed: seed, initialMessagesPerChat: 3 ... 8, baseDate: self.baseDate, shape: base.withRefresh)
+                for chat in old.chats() {
+                    XCTAssertEqual(old.existing(chat), new.existing(chat), "seed \(seed): \(chat)")
+                }
+                XCTAssertEqual(old.pts, new.pts)
+                XCTAssertEqual(old.date, new.date)
+                XCTAssertEqual(old.seq, new.seq)
+            }
+        }
+    }
+
+    /// The refresh machine's entries' answers: each hashed one carries the entry's version, not modified when asked with
+    /// it; a change moves the version and pushes only a signalled entry that has a push; the app configuration carries the
+    /// session's `pts_total_limit`.
+    func testRefreshAnswersCarryTheVersion() {
+        let world = TruthWorld(seed: 1, initialMessagesPerChat: 0 ... 0, baseDate: self.baseDate, shape: TruthShape.small.withRefresh)
+        world.appConfigurationPtsTotalLimit = 25
+        guard case .availableReactionsNotModified? = truthAnswer(.getAvailableReactions(hash: 1), world: world, limits: TruthLimits()) as? Api.messages.AvailableReactions else {
+            return XCTFail("the version asked is not modified")
+        }
+        XCTAssertNil(world.changeRefresh(.availableReactions, signalled: true), "the reactions have no push")
+        guard case let .availableReactions(reactions)? = truthAnswer(.getAvailableReactions(hash: 1), world: world, limits: TruthLimits()) as? Api.messages.AvailableReactions else {
+            return XCTFail("a changed list is answered")
+        }
+        XCTAssertEqual(reactions.hash, 2)
+        guard case let .attachMenuBots(bots)? = truthAnswer(.getAttachMenuBots(hash: 0), world: world, limits: TruthLimits()) as? Api.AttachMenuBots else {
+            return XCTFail("the bots are answered to hash 0")
+        }
+        XCTAssertEqual(bots.hash, 1)
+        guard case .refresh(.attachMenuBots)? = world.changeRefresh(.attachMenuBots, signalled: true)?.event else {
+            return XCTFail("a signalled change of the bots pushes")
+        }
+        XCTAssertNil(world.changeRefresh(.appConfiguration, signalled: false), "an unsignalled change pushes nothing")
+        guard case let .appConfig(config)? = truthAnswer(.getAppConfig(hash: 1), world: world, limits: TruthLimits()) as? Api.help.AppConfig else {
+            return XCTFail("a changed configuration is answered")
+        }
+        XCTAssertEqual(config.hash, 2)
+        XCTAssertEqual(JSON(apiJson: config.config)?["pts_total_limit"] as? Double, 25.0)
+        guard case .appConfigNotModified? = truthAnswer(.getAppConfig(hash: 2), world: world, limits: TruthLimits()) as? Api.help.AppConfig else {
+            return XCTFail("the version asked is not modified")
+        }
+        XCTAssertNotNil(truthAnswer(.getTopPeers(flags: 1 << 2, hash: 0), world: world, limits: TruthLimits()) as? Api.contacts.TopPeers)
+    }
+
+    /// Pinned saved chats (decision 7) off: every session and world is the one it was, with the other features on and off;
+    /// on, its steps are drawn over the others without moving them.
+    func testPinnedSavedLeavesOtherSeedsAsTheyWere() {
+        for seed in UInt64(1) ... 20 {
+            for base in [TruthShape.small.withTopicLists.withReadStates.withOutbox, TruthShape.small.withTopicLists.withReadStates.withOutbox.withMonoforums.withFolders.withStickers.withStoryReplies.withDrafts.withDifferenceCarries] {
+                let plain = makeTruthSession(seed: seed, shape: base, monoforumSteps: true, folderSteps: true, stickerSteps: true, storySteps: true, draftSteps: true, pinnedSavedSteps: false, viewSteps: false)
+                let drawn = makeTruthSession(seed: seed, shape: base, monoforumSteps: true, folderSteps: true, stickerSteps: true, storySteps: true, draftSteps: true, pinnedSavedSteps: true, viewSteps: false)
+                XCTAssertEqual(plain.steps.map { $0.description }, drawn.steps.map { $0.description }, "seed \(seed): a shape without pinned saved chats drew their steps")
+                let with = makeTruthSession(seed: seed, shape: base.withPinnedSaved, monoforumSteps: true, folderSteps: true, stickerSteps: true, storySteps: true, draftSteps: true, pinnedSavedSteps: true, viewSteps: false)
+                XCTAssertEqual(with.ptsTotalLimit, plain.ptsTotalLimit)
+                var index = 0
+                for step in with.steps {
+                    if index < plain.steps.count && step.description == plain.steps[index].description {
+                        index += 1
+                    } else {
+                        XCTAssertTrue(Self.isPinnedSavedStep(step), "seed \(seed): \(step) is no pinned saved step")
+                    }
+                }
+                XCTAssertEqual(index, plain.steps.count, "seed \(seed): the pinned saved steps moved the others")
+                let old = TruthWorld(seed: seed, initialMessagesPerChat: 3 ... 8, baseDate: self.baseDate, shape: base)
+                let new = TruthWorld(seed: seed, initialMessagesPerChat: 3 ... 8, baseDate: self.baseDate, shape: base.withPinnedSaved)
+                for chat in old.chats() {
+                    XCTAssertEqual(old.existing(chat), new.existing(chat), "seed \(seed): \(chat)")
+                }
+                XCTAssertEqual(old.pts, new.pts)
+                XCTAssertEqual(old.date, new.date)
+                XCTAssertEqual(old.seq, new.seq)
+                XCTAssertEqual(new.savedPinned, [])
+            }
+        }
+    }
+
+    private static func isPinnedSavedStep(_ step: TruthStep) -> Bool {
+        switch step {
+        case .savedPinElsewhere, .savedReorderElsewhere, .savedPinLocally, .savedReorderLocally:
+            return true
+        case let .failNext(name, _, _):
+            return name == "messages.getPinnedSavedDialogs" || name == "messages.reorderPinnedSavedDialogs"
+        default:
+            return false
+        }
+    }
+
+    private static func isDraftStep(_ step: TruthStep) -> Bool {
+        switch step {
+        case .draftElsewhere, .draftLocally:
+            return true
+        case let .failNext(name, _, _):
+            return name == "messages.saveDraft"
+        default:
+            return false
+        }
+    }
+
+    /// The owner's Q5 answer ("Yes, difference carries them"): with `differenceCarries`, a pinned order, a draft and a
+    /// channel's read made elsewhere each move the clock and the seq; a difference asked from before them carries them, at
+    /// the same pts, and one asked from after carries nothing. Without, nothing of that changes.
+    func testADifferenceCarriesWhatHasNoPts() {
+        let shape = TruthShape.small.withReadStates.withOutbox
+        for carries in [false, true] {
+            let world = TruthWorld(seed: 1, initialMessagesPerChat: 3 ... 8, baseDate: self.baseDate, shape: carries ? shape.withDifferenceCarries : shape)
+            let before = (pts: world.pts, date: world.date, seq: world.seq)
+            XCTAssertNotNil(world.pinnedElsewhere([.user(201)]))
+            XCTAssertNotNil(world.draftElsewhere(.user(202), text: "elsewhere 1"))
+            let channel = TruthPeer.channel(302)
+            let top = world.existing(channel).last?.id ?? 0
+            let read = world.readElsewhere(channel, outbox: false, maxId: top)
+            XCTAssertEqual(world.pts, before.pts)
+            XCTAssertEqual(world.seq, carries ? before.seq + (read == nil ? 2 : 3) : before.seq)
+            let answer = truthAnswer(.getDifference(pts: before.pts, ptsLimit: nil, ptsTotalLimit: nil, date: before.date, qts: 0), world: world, limits: TruthLimits())
+            guard let difference = answer as? Api.updates.Difference else {
+                return XCTFail("no difference: \(String(describing: answer))")
+            }
+            switch difference {
+            case let .difference(data):
+                XCTAssertTrue(carries, "a difference without differenceCarries")
+                let names = data.otherUpdates.map { "\($0)".prefix(30) }
+                XCTAssertTrue(data.otherUpdates.contains(where: { if case .updatePinnedDialogs = $0 { return true } else { return false } }), "\(names)")
+                XCTAssertTrue(data.otherUpdates.contains(where: { if case .updateDraftMessage = $0 { return true } else { return false } }), "\(names)")
+                XCTAssertEqual(world.carriedPinnedOrder, [.user(201)])
+                XCTAssertTrue(world.draftTold(.user(202)))
+            case .differenceEmpty:
+                XCTAssertFalse(carries, "an empty difference with differenceCarries")
+                XCTAssertFalse(world.draftTold(.user(202)))
+            default:
+                XCTFail("\(difference)")
+            }
+            if carries {
+                let after = truthAnswer(.getDifference(pts: world.pts, ptsLimit: nil, ptsTotalLimit: nil, date: world.date, qts: 0), world: world, limits: TruthLimits())
+                if case .differenceEmpty? = after as? Api.updates.Difference {
+                } else {
+                    XCTFail("a difference from now carries something: \(String(describing: after))")
+                }
+            }
+        }
+    }
+
+    /// Drafts made elsewhere (decision 9): with `drafts`, a dialog carries the chat's draft with its date and the app is
+    /// told it; a cleared one is in no dialog. Without, dialogs carry none.
+    func testADialogCarriesTheDraft() {
+        for drafts in [false, true] {
+            let shape = TruthShape.small.withOutbox
+            let world = TruthWorld(seed: 1, initialMessagesPerChat: 3 ... 8, baseDate: self.baseDate, shape: drafts ? shape.withDrafts : shape)
+            XCTAssertNotNil(world.draftElsewhere(.user(201), text: "elsewhere 1"))
+            let answer = truthAnswer(.getPeerDialogs(peers: [.user(201)]), world: world, limits: TruthLimits())
+            guard case let .peerDialogs(data)? = answer as? Api.messages.PeerDialogs, case let .dialog(dialog)? = data.dialogs.first else {
+                return XCTFail("no dialog: \(String(describing: answer))")
+            }
+            if drafts {
+                guard case let .draftMessage(draft)? = dialog.draft else {
+                    return XCTFail("no draft: \(String(describing: dialog.draft))")
+                }
+                XCTAssertEqual(draft.message, "elsewhere 1")
+                XCTAssertTrue(world.draftTold(.user(201)))
+            } else {
+                XCTAssertNil(dialog.draft)
+                XCTAssertFalse(world.draftTold(.user(201)))
+            }
+        }
+    }
+
+    private static func isStoryStep(_ step: TruthStep) -> Bool {
+        switch step {
+        case .storyElsewhere:
+            return true
+        case let .failNext(name, _, _):
+            return truthStoryRequests.contains(where: { $0.name == name })
+        default:
+            return false
+        }
+    }
+
+    private static func isStickerStep(_ step: TruthStep) -> Bool {
+        switch step {
+        case .stickersLocally, .stickersElsewhere:
+            return true
+        case let .failNext(name, _, _):
+            return truthStickerRequests.contains(where: { $0.name == name })
+        default:
+            return false
+        }
+    }
+
+    private static func isChatFolderStep(_ step: TruthStep) -> Bool {
+        switch step {
+        case .chatFolderLocally, .chatFolderElsewhere:
+            return true
+        case let .failNext(name, _, _):
+            return truthChatFolderRequests.contains(where: { $0.name == name })
+        default:
+            return false
+        }
+    }
+
+    private static func isMonoforumStep(_ step: TruthStep) -> Bool {
+        switch step {
+        case .receiveInMonoforum, .answerInMonoforum, .deleteInMonoforum:
+            return true
+        case let .openTopicList(list):
+            return list == .channel(306)
+        case let .failNext(name, _, _):
+            return name == "messages.getSavedDialogs" || name == "messages.getSavedDialogsByID"
+        default:
+            return false
+        }
     }
 }

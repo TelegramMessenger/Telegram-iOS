@@ -60,6 +60,10 @@ public final class ItemListRevealOptionsGestureRecognizer: UIPanGestureRecognize
 
 /// `ItemListRevealOptionsItemView` (ItemListRevealOptionsItemView.swift) is this class's plain-view twin, ported line by
 /// line. Keep the two in step: a change to one's mechanics belongs in the other.
+/// The name a list that does not scroll on a `UIScrollView` gives its scroll pan (chat list v2's CoreList pan), so a row's
+/// horizontal reveal recognizer is waited for by it as by a scroll view's pan.
+public let itemListRevealListScrollPanName = "ItemListUI.listScrollPan"
+
 open class ItemListRevealOptionsItemNode: ListViewItemNode, ASGestureRecognizerDelegate {
     private var validLayout: (CGSize, CGFloat, CGFloat)?
     
@@ -76,6 +80,7 @@ open class ItemListRevealOptionsItemNode: ListViewItemNode, ASGestureRecognizerD
     private var suppressGestureEvents = false
     private var deliveringAction = false
     private var holdsRevealOptionsUntilClosed = false
+    private var deliveredRevealOptionKey: Int32?
     private var lastSurfaceProgress: CGFloat = 0
     public private(set) var revealOffset: CGFloat = 0.0
     public private(set) var isRevealOptionsActive: Bool = false
@@ -107,6 +112,7 @@ open class ItemListRevealOptionsItemNode: ListViewItemNode, ASGestureRecognizerD
     private var hapticFeedback: HapticFeedback?
     
     private var allowAnyDirection = false
+    private var isInRevealHierarchy = false
 
     public var isDisplayingRevealedOptions: Bool {
         return self.isRevealOptionsActive
@@ -376,15 +382,61 @@ open class ItemListRevealOptionsItemNode: ListViewItemNode, ASGestureRecognizerD
         super.reuse()
     }
 
+    override open func didEnterHierarchy() {
+        super.didEnterHierarchy()
+        self.revealHierarchyEntered()
+    }
+
     override open func didExitHierarchy() {
         super.didExitHierarchy()
-        // The list reinserts a row it is removing, which must not cut the row's fill short. The host still hears of the
-        // close now: the row may be gone before the fill ends, and undoing its removal would bring it back open.
+        self.revealHierarchyExited()
+    }
+
+    func revealHierarchyEntered() {
+        self.isInRevealHierarchy = true
+    }
+
+    func revealHierarchyExited() {
+        self.isInRevealHierarchy = false
+        // ListView takes a row it is removing out of the hierarchy and puts it back at once to animate the removal
+        // (`.Remove`, then `.InsertDisappearingPlaceholder`), which must not cut the row's fill short, nor snap an open or
+        // closing row shut before it leaves (`animateRevealOptionsOutForRemoval`). The host still hears of the close
+        // now: the row may be gone before its animation ends, and undoing its removal would bring it back open.
+        // A row being dragged loses its gesture at once, as before: a release after it left could act on a removed row.
         if self.motion.state == .filling {
             self.revealOptionsInteractivelyClosed()
+        } else if self.isRevealOptionsActive && self.motion.state != .dragging {
+            self.revealOptionsInteractivelyClosed()
+            // Both happen within one turn of the main queue; a row still out after it closes.
+            DispatchQueue.main.async { [weak self] in
+                guard let self, !self.isInRevealHierarchy, self.motion.state != .filling else {
+                    return
+                }
+                self.resetRevealInteraction(notify: false)
+            }
         } else {
             self.resetRevealInteraction(notify: true)
         }
+    }
+
+    /// For the host's `animateRemoved`: a row the list removes while its options are open, because the option that a
+    /// fill expands took it out of the list (Read in a folder of unread chats), leaves sideways as a fill does instead
+    /// of closing first. So does one already closing after that option, unless it is destructive: the action's
+    /// completion can close the row before the list's removal arrives (the chat list clears its open row as the read
+    /// completes), and the two come in either order. A destructive option's own handler closes the row (Delete,
+    /// Ungroup), so its removal fades as before rather than sweeping the row out in the option's colour. False, doing
+    /// nothing, otherwise: for a row that is not open, one removed after another option (Mute in a folder without muted
+    /// chats: the fill would show Archive or Delete) or for no option of its own, and with Reduce Motion, where a fill
+    /// would turn the row into the option at once. The host's own removal (a fade) suits those.
+    public func animateRevealOptionsOutForRemoval() -> Bool {
+        guard !UIAccessibility.isReduceMotionEnabled, self.motion.state != .filling, self.isRevealOptionsActive, self.activeRevealNode != nil else {
+            return false
+        }
+        guard let deliveredKey = self.deliveredRevealOptionKey, let primary = self.revealDirection > 0 ? self.activeOptions.first : self.activeOptions.last, self.revealOptionAnimationKey(primary.key) == self.revealOptionAnimationKey(deliveredKey), self.motion.wantsOpen || !primary.isDestructive else {
+            return false
+        }
+        self.animateRevealOptionsFill()
+        return true
     }
 
     private var activeRevealNode: ItemListRevealOptionsNode? {
@@ -478,7 +530,7 @@ open class ItemListRevealOptionsItemNode: ListViewItemNode, ASGestureRecognizerD
     open func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer) -> Bool {
         // A scrolling pan must wait for the horizontal recognizer's vertical
         // rejection; otherwise it wins before the 25-point horizontal deadzone.
-        return gestureRecognizer === self.recognizer && otherGestureRecognizer is UIPanGestureRecognizer && otherGestureRecognizer.view is UIScrollView
+        return gestureRecognizer === self.recognizer && otherGestureRecognizer is UIPanGestureRecognizer && (otherGestureRecognizer.view is UIScrollView || otherGestureRecognizer.name == itemListRevealListScrollPanName)
     }
 
     @objc private func revealTapGesture(_ recognizer: UITapGestureRecognizer) {
@@ -502,6 +554,7 @@ open class ItemListRevealOptionsItemNode: ListViewItemNode, ASGestureRecognizerD
         switch state {
         case .began:
             self.cancelRevealContextGestures(in: self.view)
+            self.deliveredRevealOptionKey = nil
             self.advanceRevealAnimation()
             let atClosedPosition = abs(self.motion.body.value) < 0.1 && abs(self.motion.body.velocity) < 5
             if !self.isRevealOptionsActive || atClosedPosition {
@@ -560,8 +613,9 @@ open class ItemListRevealOptionsItemNode: ListViewItemNode, ASGestureRecognizerD
         }
     }
 
-    private func deliverRevealOption(_ option: ItemListRevealOption, animated: Bool) {
+    func deliverRevealOption(_ option: ItemListRevealOption, animated: Bool) {
         guard !self.deliveringAction, self.motion.state != .filling else { return }
+        self.deliveredRevealOptionKey = option.key
         self.deliveringAction = true
         self.revealOptionSelected(option, animated: animated)
         self.deliveringAction = false
@@ -646,6 +700,7 @@ open class ItemListRevealOptionsItemNode: ListViewItemNode, ASGestureRecognizerD
         }
         if self.motion.state == .closed {
             self.holdsRevealOptionsUntilClosed = false
+            self.deliveredRevealOptionKey = nil
             self.leftRevealNode?.removeFromSupernode()
             self.rightRevealNode?.removeFromSupernode()
             self.leftRevealNode = nil

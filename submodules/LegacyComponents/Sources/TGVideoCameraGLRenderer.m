@@ -1,6 +1,8 @@
 #import <LegacyComponents/TGVideoCameraGLRenderer.h>
+#if !TARGET_OS_MACCATALYST // Catalyst: no OpenGL ES headers on Mac Catalyst
 #import <OpenGLES/EAGL.h>
 #import <OpenGLES/ES2/glext.h>
+#endif
 
 #import <LegacyComponents/TGPaintShader.h>
 #import "TGVideoCameraPipeline.h"
@@ -87,9 +89,13 @@
 	self = [super init];
 	if ( self )
 	{
+#if TARGET_OS_MACCATALYST
+		// Catalyst: OpenGL ES is unavailable on Mac Catalyst; this GL code path is compiled out.
+#else
 		_context = [[EAGLContext alloc] initWithAPI:kEAGLRenderingAPIOpenGLES2];
 		if (!_context)
 			return nil;
+#endif
 	}
 	return self;
 }
@@ -251,6 +257,10 @@
 
 - (TGVideoCameraRendererBuffer *)copyRenderedPixelBuffer:(TGVideoCameraRendererBuffer *)pixelBuffer
 {
+#if TARGET_OS_MACCATALYST
+    // Catalyst: OpenGL ES is unavailable on Mac Catalyst; this GL code path is compiled out.
+    return nil;
+#else
 	static const GLfloat squareVertices[] =
     {
 		-1.0f, -1.0f,
@@ -421,6 +431,7 @@ bail:
     }
 	
 	return dstPixelBuffer;
+#endif
 }
 
 - (CMFormatDescriptionRef)outputFormatDescription
@@ -430,6 +441,10 @@ bail:
 
 - (bool)initializeBuffersWithOutputSize:(CGSize)outputSize retainedBufferCountHint:(size_t)clientRetainedBufferCountHint
 {
+#if TARGET_OS_MACCATALYST
+    // Catalyst: OpenGL ES is unavailable on Mac Catalyst; this GL code path is compiled out.
+    return false;
+#else
 	bool success = true;
 	
 	EAGLContext *oldContext = [EAGLContext currentContext];
@@ -508,10 +523,14 @@ bail:
 		[EAGLContext setCurrentContext:oldContext];
 	
 	return success;
+#endif
 }
 
 - (void)deleteBuffers
 {
+#if TARGET_OS_MACCATALYST
+    // Catalyst: OpenGL ES is unavailable on Mac Catalyst; this GL code path is compiled out.
+#else
 	EAGLContext *oldContext = [EAGLContext currentContext];
 	if (oldContext != _context)
     {
@@ -565,6 +584,7 @@ bail:
     
 	if (oldContext != _context)
         [EAGLContext setCurrentContext:oldContext];
+#endif
 }
 
 + (CVPixelBufferPoolRef)createPixelBufferPoolWithWidth:(int32_t)width height:(int32_t)height pixelFormat:(FourCharCode)pixelFormat maxBufferCount:(int32_t) maxBufferCount
@@ -576,7 +596,9 @@ bail:
         (id)kCVPixelBufferPixelFormatTypeKey : @(pixelFormat),
         (id)kCVPixelBufferWidthKey : @(width),
         (id)kCVPixelBufferHeightKey : @(height),
+#if !TARGET_OS_MACCATALYST // Catalyst: kCVPixelFormatOpenGLESCompatibility is unavailable on Mac Catalyst
         (id)kCVPixelFormatOpenGLESCompatibility : @true,
+#endif
         (id)kCVPixelBufferIOSurfacePropertiesKey : @{ }
     };
 	

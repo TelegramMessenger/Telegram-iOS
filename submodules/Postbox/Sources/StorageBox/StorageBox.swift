@@ -1067,6 +1067,12 @@ public final class StorageBox {
         })
     }
     
+    public func releaseMemory() {
+        self.impl.with { impl in
+            impl.valueBox.releaseMemory()
+        }
+    }
+
     public func add(reference: Reference, to id: Data, contentType: UInt8) {
         self.impl.with { impl in
             impl.add(reference: reference, to: id, contentType: contentType, size: nil)

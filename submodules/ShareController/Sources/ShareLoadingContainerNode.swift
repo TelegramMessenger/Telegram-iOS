@@ -147,12 +147,64 @@ public final class ShareProlongedLoadingContainerNode: ASDisplayNode, ShareConte
     
     private var videoNode: UniversalVideoNode?
     
+    /// Without progress the node shows the animation over "Sending": no percentage and no progress bar.
+    public private(set) var displaysProgress: Bool
+    
+    public func setDisplaysProgress(_ displaysProgress: Bool, animated: Bool) {
+        guard self.displaysProgress != displaysProgress else {
+            return
+        }
+        let previousOffset = self.contentOffset
+        self.displaysProgress = displaysProgress
+        
+        let progressAlpha: CGFloat = displaysProgress ? 1.0 : 0.0
+        self.progressBackgroundNode.alpha = progressAlpha
+        self.progressForegroundNode.alpha = progressAlpha
+        
+        if animated {
+            self.animateProgressTextChange()
+        }
+        if let (size, isLandscape, bottomInset) = self.validLayout {
+            self.updateLayout(size: size, isLandscape: isLandscape, bottomInset: bottomInset, transition: .immediate)
+        }
+        if animated {
+            let offset = CGPoint(x: 0.0, y: previousOffset - self.contentOffset)
+            for node in [self.animationNode, self.doneAnimationNode] as [ASDisplayNode] {
+                node.layer.animatePosition(from: offset, to: CGPoint(), duration: 0.25, timingFunction: CAMediaTimingFunctionName.easeInEaseOut.rawValue, additive: true)
+            }
+            self.progressBackgroundNode.layer.animateAlpha(from: 1.0 - progressAlpha, to: progressAlpha, duration: 0.25)
+            self.progressForegroundNode.layer.animateAlpha(from: 1.0 - progressAlpha, to: progressAlpha, duration: 0.25)
+        }
+    }
+    
+    private var contentOffset: CGFloat {
+        return self.displaysProgress ? 0.0 : 15.0
+    }
+    
+    private func animateProgressTextChange() {
+        if let snapshotView = self.progressTextNode.view.snapshotContentTree() {
+            snapshotView.frame = self.progressTextNode.frame
+            self.view.addSubview(snapshotView)
+            
+            snapshotView.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.3, removeOnCompletion: false, completion: { [weak snapshotView] _ in
+                snapshotView?.removeFromSuperview()
+            })
+            snapshotView.layer.animatePosition(from: CGPoint(), to: CGPoint(x: 0.0, y: -20.0), duration: 0.25, removeOnCompletion: false, additive: true)
+            
+            self.progressTextNode.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.3)
+            self.progressTextNode.layer.animatePosition(from: CGPoint(x: 0.0, y: 20.0), to: CGPoint(), duration: 0.25, additive: true)
+        }
+    }
+    
     public var state: ShareLoadingState = .preparing {
         didSet {
             switch self.state {
                 case .preparing:
                     break
                 case let .progress(value):
+                    guard self.displaysProgress else {
+                        break
+                    }
                     let currentTimestamp = CACurrentMediaTime()
                     if self.startTimestamp == nil {
                         self.startTimestamp = currentTimestamp
@@ -172,18 +224,7 @@ public final class ShareProlongedLoadingContainerNode: ASDisplayNode, ShareConte
                                     strongSelf.isDone = true
                                     strongSelf.animator?.invalidate()
                                     
-                                    if let snapshotView = strongSelf.progressTextNode.view.snapshotContentTree() {
-                                        snapshotView.frame = strongSelf.progressTextNode.frame
-                                        strongSelf.view.addSubview(snapshotView)
-                                        
-                                        snapshotView.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.3, removeOnCompletion: false, completion: { [weak snapshotView] _ in
-                                            snapshotView?.removeFromSuperview()
-                                        })
-                                        snapshotView.layer.animatePosition(from: CGPoint(), to: CGPoint(x: 0.0, y: -20.0), duration: 0.25, removeOnCompletion: false, additive: true)
-                                        
-                                        strongSelf.progressTextNode.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.3)
-                                        strongSelf.progressTextNode.layer.animatePosition(from: CGPoint(x: 0.0, y: 20.0), to: CGPoint(), duration: 0.25, additive: true)
-                                    }
+                                    strongSelf.animateProgressTextChange()
                                 }
                                 
                                 if let (size, isLandscape, bottomInset) = strongSelf.validLayout {
@@ -197,7 +238,13 @@ public final class ShareProlongedLoadingContainerNode: ASDisplayNode, ShareConte
                     if let (size, isLandscape, bottomInset) = self.validLayout {
                         self.updateLayout(size: size, isLandscape: isLandscape, bottomInset: bottomInset, transition: .animated(duration: 0.2, curve: .easeInOut))
                     }
-                    self.animationNode.stopAtNearestLoop = true
+                    if self.displaysProgress {
+                        self.animationNode.stopAtNearestLoop = true
+                    } else {
+                        // A small send does not wait for the loop to end: success starts at once.
+                        self.doneAnimationNode.visibility = true
+                        self.doneAnimationNode.isHidden = false
+                    }
                     self.animationNode.completed = { [weak self] _ in
                         if let strongSelf = self {
                             strongSelf.animationNode.visibility = false
@@ -224,19 +271,33 @@ public final class ShareProlongedLoadingContainerNode: ASDisplayNode, ShareConte
                             return
                         }
                         strongSelf.animationNode.isHidden = true
+                        
+                        // With progress, "Done" follows the bar reaching its end; without it, the success animation.
+                        if !strongSelf.displaysProgress && !strongSelf.isDone {
+                            strongSelf.isDone = true
+                            strongSelf.animateProgressTextChange()
+                            if let (size, isLandscape, bottomInset) = strongSelf.validLayout {
+                                strongSelf.updateLayout(size: size, isLandscape: isLandscape, bottomInset: bottomInset, transition: .immediate)
+                            }
+                        }
                     }
             }
         }
     }
     
-    private var elapsedTime: Double = 0.0
+    // Until the animation reports its position, the whole loop (3s) is still ahead.
+    private var elapsedTime: Double = 3.0
     public var completionDuration: Double {
+        if !self.displaysProgress {
+            return 2.0
+        }
         return self.elapsedTime + 3.0 + 0.15
     }
         
-    public init(theme: PresentationTheme, strings: PresentationStrings, forceNativeAppearance: Bool, environment: ShareControllerEnvironment) {
+    public init(theme: PresentationTheme, strings: PresentationStrings, forceNativeAppearance: Bool, environment: ShareControllerEnvironment, displaysProgress: Bool = true) {
         self.theme = theme
         self.strings = strings
+        self.displaysProgress = displaysProgress
         
         self.animationNode = DefaultAnimatedStickerNodeImpl()
         self.animationNode.setup(source: AnimatedStickerNodeLocalFileSource(name: "ShareProgress"), width: 384, height: 384, playbackMode: .loop, mode: .direct(cachePathPrefix: nil))
@@ -257,6 +318,11 @@ public final class ShareProlongedLoadingContainerNode: ASDisplayNode, ShareConte
         self.progressForegroundNode = ASDisplayNode()
         self.progressForegroundNode.backgroundColor = theme.actionSheet.controlAccentColor
         self.progressForegroundNode.cornerRadius = 3.0
+        
+        if !displaysProgress {
+            self.progressBackgroundNode.alpha = 0.0
+            self.progressForegroundNode.alpha = 0.0
+        }
         
         super.init()
         
@@ -345,13 +411,15 @@ public final class ShareProlongedLoadingContainerNode: ASDisplayNode, ShareConte
         let progressText: String
         if self.isDone {
             progressText = self.strings.Share_UploadDone
+        } else if !self.displaysProgress {
+            progressText = self.strings.Share_Sending
         } else {
             progressText = self.strings.Share_UploadProgress(Int(progress * 100.0)).string
         }
         
         self.progressTextNode.attributedText = NSAttributedString(string: progressText, font: Font.with(size: 17.0, design: .regular, weight: .semibold, traits: [.monospacedNumbers]), textColor: self.theme.actionSheet.primaryTextColor)
         let progressTextSize = self.progressTextNode.updateLayout(size)
-        let progressTextFrame = CGRect(origin: CGPoint(x: floorToScreenPixels((size.width - progressTextSize.width) / 2.0), y: progressFrame.minY - spacing - 9.0 - progressTextSize.height), size: progressTextSize)
+        let progressTextFrame = CGRect(origin: CGPoint(x: floorToScreenPixels((size.width - progressTextSize.width) / 2.0), y: progressFrame.minY - spacing - 9.0 - progressTextSize.height + self.contentOffset), size: progressTextSize)
         self.progressTextNode.frame = progressTextFrame
         
         let imageSide: CGFloat = 160.0

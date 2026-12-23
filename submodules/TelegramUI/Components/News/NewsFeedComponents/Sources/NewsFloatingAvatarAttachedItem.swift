@@ -119,9 +119,6 @@ public final class NewsFloatingAvatarView: UIView, CoreListAttachedItemView {
         ComponentTransition(animation: .curve(duration: 0.3, curve: .spring)).animatePosition(view: avatarView, from: offset, to: CGPoint(), additive: true)
     }
 
-    /// The avatar moved, or the list moved this view: whoever draws around it (the header's edge) follows.
-    var frameChanged: (() -> Void)?
-
     /// The row whose own avatar is flying into this one in a morph from compact
     /// (`NewsFeedPostComponent.View.aimAvatarHandOff`). This one stays hidden until that flight lands, even if the list
     /// binds it to another row meanwhile (a scroll or a pinch during the morph).
@@ -188,6 +185,5 @@ public final class NewsFloatingAvatarView: UIView, CoreListAttachedItemView {
         }
         let swipeOffset = self.swipeOffsets.values.max(by: { abs($0) < abs($1) }) ?? 0.0
         avatarView.frame = self.restingFrame.offsetBy(dx: offset + swipeOffset, dy: 0.0)
-        self.frameChanged?()
     }
 }

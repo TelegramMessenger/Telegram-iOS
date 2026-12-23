@@ -11,15 +11,12 @@ swift_library(
     ],
     deps = [
         "//submodules/SSignalKit/SwiftSignalKit:SwiftSignalKit",
-        "//submodules/AsyncDisplayKit:AsyncDisplayKit",
         "//submodules/Display:Display",
         "//submodules/TelegramCore:TelegramCore",
         "//submodules/TelegramPresentationData:TelegramPresentationData",
         "//submodules/AccountContext:AccountContext",
-        "//submodules/TextFormat:TextFormat",
-        "//submodules/Markdown:Markdown",
-        "//submodules/ShareController:ShareController",
-        "//submodules/AlertUI:AlertUI",
+        "//submodules/ComponentFlow:ComponentFlow",
+        "//submodules/TelegramUI/Components/AlertComponent",
         "//submodules/PresentationDataUtils:PresentationDataUtils",
     ],
     visibility = [

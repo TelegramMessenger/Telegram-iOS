@@ -1,0 +1,31 @@
+INFO: Invocation ID: 4a85d3ea-efef-499f-a226-142e9bc5c615
+INFO: Options provided by the client:
+  Inherited 'common' options: --isatty=0 --terminal_columns=80
+INFO: Reading rc options for 'test' from /Users/telegram/.bazelrc:
+  Inherited 'common' options: --experimental_disk_cache_gc_max_size=60G
+INFO: Reading rc options for 'test' from /Users/telegram/build/telegram/telegram-ios-state-sync/.bazelrc:
+  Inherited 'build' options: --action_env=ZERO_AR_DATE=1 --enable_platform_specific_config --experimental_remote_downloader_local_fallback --noincompatible_target_cpu_from_platform --strategy=Genrule=standalone --spawn_strategy=standalone
+INFO: Found applicable config definition common:macos in file /Users/telegram/build/telegram/telegram-ios-state-sync/.bazelrc: --features=swift.use_global_module_cache --features=oso_prefix_is_pwd
+INFO: Found applicable config definition build:macos in file /Users/telegram/build/telegram/telegram-ios-state-sync/.bazelrc: --features=debug_prefix_map_pwd_is_dot --features=swift.cacheable_swiftmodules --features=swift.debug_prefix_map --features=swift.enable_vfsoverlays --strategy=SwiftCompile=worker
+Computing main repo mapping: 
+Loading: 
+Loading: 0 packages loaded
+Analyzing: target //submodules/TelegramCore:TelegramCoreTestsLeanSyncCore (0 packages loaded, 0 targets configured)
+Analyzing: target //submodules/TelegramCore:TelegramCoreTestsLeanSyncCore (0 packages loaded, 0 targets configured)
+
+INFO: Analyzed target //submodules/TelegramCore:TelegramCoreTestsLeanSyncCore (0 packages loaded, 16 targets configured, 15 aspect applications).
+[4,084 / 4,085] Testing //submodules/TelegramCore:TelegramCoreTestsLeanSyncCore; 1s local
+[4,084 / 4,085] Testing //submodules/TelegramCore:TelegramCoreTestsLeanSyncCore; 11s local
+[4,084 / 4,085] Testing //submodules/TelegramCore:TelegramCoreTestsLeanSyncCore; 41s local
+[4,084 / 4,085] Testing //submodules/TelegramCore:TelegramCoreTestsLeanSyncCore; 99s local, disk-cache
+INFO: Found 1 test target...
+Target //submodules/TelegramCore:TelegramCoreTestsLeanSyncCore up-to-date:
+  bazel-bin/submodules/TelegramCore/TelegramCoreTestsLeanSyncCore
+  bazel-out/ios_sim_arm64-dbg-ios-sim_arm64-min15.0-ST-8f99be897b7e/bin/submodules/TelegramCore/TelegramCoreTestsLeanSyncCore.zip
+INFO: Elapsed time: 101.311s, Critical Path: 100.20s
+INFO: 4 processes: 59 action cache hit, 3 internal, 2 local.
+INFO: Build completed successfully, 4 total actions
+//submodules/TelegramCore:TelegramCoreTestsLeanSyncCore                  PASSED in 100.0s
+
+Executed 1 out of 1 test: 1 test passes.
+There were tests whose specified size is too big. Use the --test_verbose_timeout_warnings command line option to see which ones these are.

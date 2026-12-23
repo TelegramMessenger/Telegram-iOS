@@ -1081,6 +1081,31 @@ public struct PresentationResourcesChat {
         })
     }
     
+    /// The chat list's verified check in a forward header's name colour (`color` is ARGB), its tick cut out of the
+    /// badge as a tinted check is drawn in a profile's header: the name may be white (a sticker's header).
+    public static func chatForwardInfoVerifiedIcon(_ theme: PresentationTheme, color: UInt32) -> UIImage? {
+        return theme.image(PresentationResourceParameterKey.chatForwardInfoVerifiedIcon(color: color), { theme in
+            guard let backgroundImage = UIImage(bundleImageName: "Chat List/PeerVerifiedIconBackground"), let foregroundImage = UIImage(bundleImageName: "Chat List/PeerVerifiedIconForeground") else {
+                return nil
+            }
+            return generateImage(backgroundImage.size, contextGenerator: { size, context in
+                if let backgroundCgImage = backgroundImage.cgImage, let foregroundCgImage = foregroundImage.cgImage {
+                    context.clear(CGRect(origin: CGPoint(), size: size))
+                    context.saveGState()
+                    context.clip(to: CGRect(origin: .zero, size: size), mask: backgroundCgImage)
+                    context.setFillColor(UIColor(argb: color).cgColor)
+                    context.fill(CGRect(origin: CGPoint(), size: size))
+                    context.restoreGState()
+                    
+                    context.setBlendMode(.copy)
+                    context.clip(to: CGRect(origin: .zero, size: size), mask: foregroundCgImage)
+                    context.setFillColor(UIColor.clear.cgColor)
+                    context.fill(CGRect(origin: CGPoint(), size: size))
+                }
+            }, opaque: false)
+        })
+    }
+    
     public static func chatMessageCommentsIcon(_ theme: PresentationTheme, incoming: Bool) -> UIImage? {
         return theme.image(PresentationResourceParameterKey.chatMessageCommentsIcon(incoming: incoming), { theme in
             let messageTheme = incoming ? theme.chat.message.incoming : theme.chat.message.outgoing

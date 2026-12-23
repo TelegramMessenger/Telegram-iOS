@@ -2294,14 +2294,21 @@ open class InteractiveTextNode: ASDisplayNode, TextNodeProtocol, UIGestureRecogn
         return true
     }
     
+    /// Whether `point` (in this node) is on a spoiler the text still conceals: its tap reveals it (`tapGesture`). A host
+    /// that takes taps on the text itself (the News feed's row) leaves such a tap to the text.
+    public func concealedSpoilerContains(_ point: CGPoint) -> Bool {
+        guard let cachedLayout = self.cachedLayout, !cachedLayout.displayContentsUnderSpoilers, let (_, attributes) = self.attributesAtPoint(point) else {
+            return false
+        }
+        return attributes[NSAttributedString.Key(rawValue: "Attribute__Spoiler")] != nil || attributes[NSAttributedString.Key(rawValue: "TelegramSpoiler")] != nil
+    }
+
     @objc private func tapGesture(_ recognizer: UITapGestureRecognizer) {
         if case .ended = recognizer.state {
             let point = recognizer.location(in: self.view)
-            if let cachedLayout = self.cachedLayout, !cachedLayout.displayContentsUnderSpoilers, let (_, attributes) = self.attributesAtPoint(point) {
-                if attributes[NSAttributedString.Key(rawValue: "Attribute__Spoiler")] != nil || attributes[NSAttributedString.Key(rawValue: "TelegramSpoiler")] != nil {
-                    self.requestDisplayContentsUnderSpoilers?(point)
-                    return
-                }
+            if self.concealedSpoilerContains(point) {
+                self.requestDisplayContentsUnderSpoilers?(point)
+                return
             }
             if let blockId = self.collapsibleBlockAtPoint(point) {
                 self.requestToggleBlockCollapsed?(blockId)
@@ -2362,6 +2369,14 @@ open class InteractiveTextNode: ASDisplayNode, TextNodeProtocol, UIGestureRecogn
         }
     }
     
+    /// Draws the text now, on the main thread, instead of off it some time after the next commit, so that a node shown
+    /// for the first time this frame has its text in it (a sent message's bubble taking over from the input field).
+    public func displayContentsImmediately() {
+        for (_, contentItemLayer) in self.contentItemLayers {
+            contentItemLayer.displayContentsImmediately()
+        }
+    }
+
     public func getGlyphCount() -> Int {
         guard let cachedLayout = self.cachedLayout else {
             return 0
@@ -2907,6 +2922,12 @@ final class TextContentItemLayer: SimpleLayer {
         fatalError("init(coder:) has not been implemented")
     }
     
+    func displayContentsImmediately() {
+        if self.renderNode.displaysAsynchronously, self.renderNode.params != nil {
+            self.renderNode.displayImmediately()
+        }
+    }
+
     func updateMaxCharacterDrawCount(value: Int?, animated: Bool) {
         if self.maxCharacterDrawCount == value {
             return

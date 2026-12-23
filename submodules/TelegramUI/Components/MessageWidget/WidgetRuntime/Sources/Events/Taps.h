@@ -19,7 +19,6 @@
 #include <memory>
 #include <vector>
 
-#include "quickjs.h"
 #include "twidget/gesture_policy.h"
 #include "Sources/Support/PlatformObject.h"
 
@@ -65,7 +64,7 @@ public:
     /// widget.
     /// `kind` is the pointer's (an iPad pointer is a mouse: its own events, no touch events, no edge strip); `button`
     /// the mouse button pressed (0 primary, 2 secondary), 0 for a touch.
-    void pointer(JSContext* ctx, PointerPhase phase, double x, double y, int32_t pointerId, bool primary,
+    void pointer(Cx* ctx, PointerPhase phase, double x, double y, int32_t pointerId, bool primary,
                  twidget::PointerKind kind = twidget::PointerKind::Touch, int16_t button = 0);
 
     /// Pointer Events' capture, task side: `element` takes the press's pointer events from the next one on
@@ -73,8 +72,8 @@ public:
     /// touch's target, and the compatibility mouse events and the click with the down target. A touch's implicit capture
     /// (the down target) is not reported: hasPointerCapture answers only for an explicit one. Throws DOMError:
     /// NotFoundError when no press is dispatching pointer `pointerId`, InvalidStateError when `element` is not connected.
-    void setCapture(JSContext* ctx, Element& element, int32_t pointerId);
-    void releaseCapture(JSContext* ctx, Element& element, int32_t pointerId);
+    void setCapture(Cx* ctx, Element& element, int32_t pointerId);
+    void releaseCapture(Cx* ctx, Element& element, int32_t pointerId);
     bool hasCapture(const Element& element, int32_t pointerId) const;
     /// The claim of the last press whose down task has run, whatever its pointer: none for a press on nothing.
     GestureClaim claim() const { return m_claim; }
@@ -123,18 +122,18 @@ private:
     void endPress(const Press& press);
     /// Makes the press's pending capture the current one, firing lostpointercapture at the old and gotpointercapture at
     /// the new; the target of the press's next pointer event.
-    EventTarget& pointerTarget(JSContext* ctx, Press& press, double x, double y, bool primary);
-    void runDown(JSContext* ctx, double x, double y, int32_t pointerId, bool primary, twidget::PointerKind kind, int16_t button);
+    EventTarget& pointerTarget(Cx* ctx, Press& press, double x, double y, bool primary);
+    void runDown(Cx* ctx, double x, double y, int32_t pointerId, bool primary, twidget::PointerKind kind, int16_t button);
     /// `deliver` false: a move nothing listens for, past the slop for the first time, which only the arbiter hears.
-    void runMove(JSContext* ctx, double x, double y, int32_t pointerId, bool primary, bool deliver);
+    void runMove(Cx* ctx, double x, double y, int32_t pointerId, bool primary, bool deliver);
     /// The arbiter's hold timer (its holdDeadline), a scheduled task of the loop.
-    void runHold(JSContext* ctx);
-    void cancelHold(JSContext* ctx);
+    void runHold(Cx* ctx);
+    void cancelHold(Cx* ctx);
     /// What the arbiter's verdict asks of the runtime for `press`: a hold clicks not, and `contextmenu` is delivered.
-    void deliver(JSContext* ctx, const std::optional<twidget::GestureVerdict>& verdict, Press& press);
+    void deliver(Cx* ctx, const std::optional<twidget::GestureVerdict>& verdict, Press& press);
     bool arbitrates(int32_t pointerId, bool primary) const { return primary && m_arbiterOpen && pointerId == m_arbitered; }
-    void runUp(JSContext* ctx, double x, double y, int32_t pointerId, bool primary, bool moved);
-    void runCancel(JSContext* ctx, double x, double y, int32_t pointerId, bool primary, bool retract = false);
+    void runUp(Cx* ctx, double x, double y, int32_t pointerId, bool primary, bool moved);
+    void runCancel(Cx* ctx, double x, double y, int32_t pointerId, bool primary, bool retract = false);
 
     std::vector<HostPointer> m_pointers;
     /// widget-sandbox's gesture policy on the primary pointer (as its renderer core runs it): the double tap's dblclick,

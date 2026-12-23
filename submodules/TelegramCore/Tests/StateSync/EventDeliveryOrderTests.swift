@@ -83,6 +83,10 @@ final class EventDeliveryOrderTests: StateSyncTestCase {
         self.fixture.resetStateManager()
         self.fixture.resetStateManager()
         XCTAssertTrue(self.server.waitForRequest(Name.getDifference, count: 3))
+        if StateSyncFixture.useLeanSyncCore {
+            self.assertCorePathResetNamedAgain(channel: channel)
+            return
+        }
         // The third poll is running at the head of the operation queue. The drain's custom operation is queued
         // behind it and starts only once that poll's answer has been handled and the poll has left the queue, so
         // the checks below read the state after both queued polls ended.
@@ -108,6 +112,32 @@ final class EventDeliveryOrderTests: StateSyncTestCase {
         XCTAssertEqual(self.notifiedMessageIds(), [[self.messageId(channel, 15)]], "the reset's events were delivered more than once")
         XCTAssertEqual(self.significantUpdates.values.count, 1)
         XCTAssertEqual(self.isUpdating.values, [true, false])
+        XCTAssertEqual(self.fixture.channelState(channel)?.pts, 60)
+        XCTAssertEqual(self.fixture.accountState()?.invalidatedChannels.count, 0)
+    }
+
+    /// The same polls on the core path (M3 Task 6), by the channel machine's rules: the first chain's context waits
+    /// for its reset, but the third chain names no channel and ends the cycle on its own; the second chain named the
+    /// channel again while its reset ran, so the channel is reset again once that one commits (the running request
+    /// was sent before the naming). The post is delivered once, and the owed record is cleared.
+    private func assertCorePathResetNamedAgain(channel: PeerId) {
+        self.drainOperationQueue()
+        XCTAssertEqual(self.server.requestNames.filter { $0 == Name.getPeerDialogs }.count, 1, "log: \(self.server.requestNames)")
+        let dialogs = StateSyncApi.peerDialogs(
+            dialogs: [StateSyncApi.dialog(peer: StateSyncApi.peerChannel(302), topMessage: 15, pts: 60)],
+            messages: [StateSyncApi.channelPost(id: 15, channelId: 302, date: self.baseDate + 3)],
+            chats: [StateSyncApi.broadcastChannel(id: 302, title: "C302")],
+            state: StateSyncApi.state(pts: 100, qts: 5, date: self.baseDate + 1, seq: 10)
+        )
+        self.server.on(Name.getPeerDialogs, .result(dialogs))
+        XCTAssertTrue(self.server.release(Name.getPeerDialogs, with: .result(dialogs)))
+        self.waitForNotification(of: self.messageId(channel, 15))
+        XCTAssertTrue(self.server.waitForRequest(Name.getPeerDialogs, count: 2))
+        self.drainOperationQueue()
+
+        XCTAssertEqual(self.server.requestNames, [Name.getDifference, Name.getPeerDialogs, Name.getDifference, Name.getDifference, Name.getPeerDialogs])
+        XCTAssertEqual(self.notifiedMessageIds(), [[self.messageId(channel, 15)]], "the reset's events were delivered more than once")
+        XCTAssertEqual(self.isUpdating.values.last, false)
         XCTAssertEqual(self.fixture.channelState(channel)?.pts, 60)
         XCTAssertEqual(self.fixture.accountState()?.invalidatedChannels.count, 0)
     }

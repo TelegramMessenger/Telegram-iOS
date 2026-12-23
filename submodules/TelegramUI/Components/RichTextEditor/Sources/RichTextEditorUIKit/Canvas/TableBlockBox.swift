@@ -660,24 +660,26 @@ final class TableBlockBox: CanvasBlock {
                 // at its own position, NOT at the table's (0,0) origin.
                 let originRow = anchor?.row ?? r
                 let originColumn = anchor?.column ?? c
-                let rect = cellRect(row: originRow, column: originColumn)
-                    ?? CGRect(x: colLeft[c], y: rowTop[r], width: columnWidths[c], height: rowHeights[r])
+                let rect: CGRect
+                if let anchorRect = cellRect(row: originRow, column: originColumn) {
+                    rect = anchorRect
+                } else if colLeft.indices.contains(c), rowTop.indices.contains(r) {
+                    rect = CGRect(x: colLeft[c], y: rowTop[r], width: columnWidths[c], height: rowHeights[r])
+                } else {
+                    continue   // declared past the last column (a row with more cells than columns): no slot
+                }
                 fill.setFill(); ctx.fill(rect)
             }
         }
         ctx.restoreGState()
-        var y = frame.minY + borderWidth
-        for (r, row) in cells.enumerated() {
-            var x = frame.minX + borderWidth
-            for (c, stack) in row.enumerated() {
+        for row in cells {
+            for stack in row {
                 // Cell PARAGRAPHS render via their own backing views (hosted in the table's content view so
                 // they ride horizontal scroll); only non-paragraph boxes (cell images — rare) draw in place.
                 for box in stack.boxes where !(box is BlockBox) {
                     box.draw(in: ctx, imageProvider: imageProvider)
                 }
-                x += columnWidths[c] + borderWidth
             }
-            y += rowHeights[r] + borderWidth
         }
         // Interior grid lines — PER-SEGMENT (Phase 2b Task 5), mirroring `InstantPageV2Layout.layoutTable`'s
         // "each cell emits its own top/left border sized to itself" rule: a divider segment at a given

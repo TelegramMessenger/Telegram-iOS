@@ -1,4 +1,4 @@
-// Fork changes 3-12 (VENDOR.md): host auto-init properties, class prototypes on first use, string access, a host-class global object, host time and randomness, an uncatchable error through a Promise executor, a host hook at the memory limit, the host's stop, the loaded-module walks charged, no dumps without an explicit opt-in.
+// Fork changes 3-13 (VENDOR.md): host auto-init properties, class prototypes on first use, string access, a host-class global object, host time and randomness, an uncatchable error through a Promise executor, a host hook at the memory limit, the host's stop, the loaded-module walks charged, no dumps without an explicit opt-in, a class constructor patched only into reserved bytecode (with upstream's out-of-memory parser fixes); upstream's b526a817 regression programs and its `await using` refusal.
 #include "quickjs.h"
 
 #include <stdint.h>
@@ -345,6 +345,22 @@ static void eval_str(JSContext *ctx, const char *code, char *out, size_t size)
     JS_FreeValue(ctx, v);
 }
 
+/* The text of what `code` threw ("Name: message"), or "<no exception>". */
+static void eval_exception_str(JSContext *ctx, const char *code, char *out, size_t size)
+{
+    JSValue v = JS_Eval(ctx, code, strlen(code), "<test>", JS_EVAL_TYPE_GLOBAL);
+    if (!JS_IsException(v)) {
+        JS_FreeValue(ctx, v);
+        snprintf(out, size, "<no exception>");
+        return;
+    }
+    JSValue e = JS_GetException(ctx);
+    const char *s = JS_ToCString(ctx, e);
+    snprintf(out, size, "%s", s ? s : "<null>");
+    JS_FreeCString(ctx, s);
+    JS_FreeValue(ctx, e);
+}
+
 static double fake_wall_ms = 0;
 static int fake_wall_calls = 0;
 
@@ -430,7 +446,7 @@ static void arm_stop_latch(uint64_t calls)
     stop_latch.limit = calls;
 }
 
-static int latching_interrupt(JSRuntime *rt, void *opaque)
+static int latching_interrupt(JSContext *ctx, void *opaque)
 {
     if (stop_latch.latched)
         return 1;
@@ -541,17 +557,18 @@ static void test_memory_limit_func(void)
     CHECK(js_calloc_rt(rt, SIZE_MAX / 2, 4) == NULL);
     CHECK(limit_hook.calls == 3);
 
-    /* A script that passes the limit: the refusal calls it, and the script still sees QuickJS's out-of-memory error. */
+    /* A script that passes the limit: the refusal calls it, and QuickJS's out-of-memory error reaches the host. No
+       catch takes it: out of memory is uncatchable. */
     char s[64];
-    eval_str(ctx, "try { 'x'.repeat(16 << 20); 'allocated' } catch (e) { e.message }", s, sizeof s);
-    CHECK(strcmp(s, "out of memory") == 0);
+    eval_exception_str(ctx, "try { 'x'.repeat(16 << 20); 'allocated' } catch (e) { e.message }", s, sizeof s);
+    CHECK(strcmp(s, "InternalError: out of memory") == 0);
     CHECK(limit_hook.calls == 4);
 
     /* NULL removes it: a refusal still returns NULL, and nothing is called. */
     JS_SetMemoryLimitFunc(rt, NULL, NULL);
     CHECK(js_malloc_rt(rt, 16 << 20) == NULL);
-    eval_str(ctx, "try { 'x'.repeat(16 << 20); 'allocated' } catch (e) { e.message }", s, sizeof s);
-    CHECK(strcmp(s, "out of memory") == 0);
+    eval_exception_str(ctx, "try { 'x'.repeat(16 << 20); 'allocated' } catch (e) { e.message }", s, sizeof s);
+    CHECK(strcmp(s, "InternalError: out of memory") == 0);
     CHECK(limit_hook.calls == 4);
     JS_FreeContext(ctx);
     JS_FreeRuntime(rt);
@@ -569,7 +586,7 @@ static void test_memory_limit_func(void)
 
 static int counted_polls = 0;
 
-static int counting_interrupt(JSRuntime *rt, void *opaque)
+static int counting_interrupt(JSContext *ctx, void *opaque)
 {
     counted_polls++;
     return 0;
@@ -661,22 +678,22 @@ static void interrupt_inside_try(JSRuntime *rt, JSContext *ctx)
 }
 
 /* latching_interrupt, and the host's stop with it. */
-static int stopping_interrupt(JSRuntime *rt, void *opaque)
+static int stopping_interrupt(JSContext *ctx, void *opaque)
 {
     if (!stop_latch.latched && ++stop_latch.calls >= stop_latch.limit) {
         stop_latch.latched = 1;
-        JS_SetStopped(rt);
+        JS_SetStopped(JS_GetRuntime(ctx));
     }
     return stop_latch.latched;
 }
 
-static int always_interrupt(JSRuntime *rt, void *opaque)
+static int always_interrupt(JSContext *ctx, void *opaque)
 {
     return 1;
 }
 
-/* globalThis.stopWithNoMemory(): stops the runtime, leaves no memory for any allocation, and makes the next poll ask
-   the handler (a refusal the hook sees, change 9), which says stop: that poll's error can only be bare null. */
+/* globalThis.stopWithNoMemory(): stops the runtime, leaves no memory for any allocation under the limit, and makes
+   the next poll ask the handler (JS_SetStopped, and a refusal the hook sees, change 9), which says stop. */
 static JSValue stop_with_no_memory(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {
     JSRuntime *rt = JS_GetRuntime(ctx);
@@ -755,25 +772,36 @@ static void test_stopped(void)
     JS_FreeContext(ctx);
     JS_FreeRuntime(rt);
 
-    /* An async function that returns after the stop, when the poll of its resolve call throws bare null: upstream
-       aborts the process there (an exception from resolving that is not uncatchable is a BUG); stopped, it propagates. */
+    /* An async function that returns after the stop, at the memory limit, when the poll of its resolve call throws: an
+       exception from resolving that is not uncatchable aborts the process (a BUG); stopped, it propagates. The
+       interrupt's error is built with the limit lifted, so the host gets it, not bare null. */
     rt = JS_NewRuntime();
     ctx = JS_NewContext(rt);
     JSValue g = JS_GetGlobalObject(ctx);
     JS_SetPropertyStr(ctx, g, "stopWithNoMemory", JS_NewCFunction(ctx, stop_with_no_memory, "stopWithNoMemory", 0));
     JS_FreeValue(ctx, g);
     limit_hook.calls = 0;
-    CHECK(eval_throws(ctx, "(async () => { stopWithNoMemory(); return 1 })()"));
-    CHECK(limit_hook.calls >= 2);
+    const char *returns_after_stop = "(async () => { stopWithNoMemory(); return 1 })()";
+    JSValue v = JS_Eval(ctx, returns_after_stop, strlen(returns_after_stop), "<test>", JS_EVAL_TYPE_GLOBAL);
+    CHECK(JS_IsException(v));
+    JSValue e = JS_GetException(ctx);
+    CHECK(limit_hook.calls >= 1);
     JS_SetInterruptHandler(rt, NULL, NULL);
     JS_SetMemoryLimitFunc(rt, NULL, NULL);
     JS_SetMemoryLimit(rt, 0);
+    CHECK(JS_IsError(e) && JS_IsUncatchableError(e));
+    JSValue message = JS_GetPropertyStr(ctx, e, "message");
+    const char *text = JS_ToCString(ctx, message);
+    CHECK(text && strcmp(text, "interrupted") == 0);
+    JS_FreeCString(ctx, text);
+    JS_FreeValue(ctx, message);
+    JS_FreeValue(ctx, e);
     JS_FreeContext(ctx);
     JS_FreeRuntime(rt);
 }
 
 /* The host's handler once it has stopped the runtime: says stop, and counts. */
-static int counting_stop_interrupt(JSRuntime *rt, void *opaque)
+static int counting_stop_interrupt(JSContext *ctx, void *opaque)
 {
     counted_polls++;
     return 1;
@@ -894,7 +922,7 @@ static JSValue counting_disposer(JSContext *ctx, JSValueConst this_val, int argc
 }
 
 /* The host's handler: says stop once the disposer has stopped the runtime. */
-static int disposer_interrupt(JSRuntime *rt, void *opaque)
+static int disposer_interrupt(JSContext *ctx, void *opaque)
 {
     if (disposer.stopped)
         disposer.polls_after_stop++;
@@ -946,8 +974,7 @@ static void test_stopped_disposal(void)
     dispose_after_stop("var d = { [Symbol.dispose]: dispose }", scope, 100);
 }
 
-/* Fork change 12: the dumps are compiled in only on an explicit -DTELEGRAM_QJS_ENABLE_DUMPS, never because NDEBUG is
-   unset. With them every string carries a list link and the runtime a string list, so the memory limit's trip point
+/* Fork change 12: BUILD defines QJS_DISABLE_DUMPS, so the dumps are never compiled in because NDEBUG is unset. With them every string carries a list link and the runtime a string list, so the memory limit's trip point
    and the GC thresholds moved with the build configuration. Without them both calls are no-ops
    (JS_SetDumpFlags keeps nothing, JS_GetDumpFlags answers 0), in this suite's default build as under -c opt. */
 static void test_dumps_never_follow_ndebug(void)
@@ -958,6 +985,288 @@ static void test_dumps_never_follow_ndebug(void)
     /* Had the dumps been compiled in, the flags would dump every leak and GC step at JS_FreeRuntime: off again. */
     JS_SetDumpFlags(rt, 0);
     JS_FreeRuntime(rt);
+}
+
+/* Out-of-memory compiles: TelegramMessenger/quickjs 09bb809 (a failed push_scope() let scope_level reach -1),
+   b02310a (a failed new_label() was used as label -1) and fork change 13 (a class's constructor index patched past the
+   bytecode when the emit that reserved it failed). Two programs, upstream's sweeps for those fixes (a scope-heavy one
+   with classes, a label-heavy one), are compiled under every memory ceiling from none to enough, 1 KB apart (upstream's
+   48 KB step missed change 13): each compile either fails or succeeds.
+   - With a guard allocator (the runtime's large blocks; the slabs' small ones are not seen), every block has guard
+     bytes on both sides, checked when it is resized or freed: a stray write is a breach in any build (change 13's
+     put_u32 made 17 before it).
+   - With the default allocator, the same sweep is what ASan checks: run this suite with
+     `--copt=-fsanitize=address --copt=-fno-omit-frame-pointer --linkopt=-fsanitize=address` (the arena then hands
+     every block to malloc, JS_ARENA_LARGE_BLOCKS_ONLY). The label bug read label_slots[-1], which no guard sees. */
+typedef struct {
+    size_t size;
+    size_t pad; /* keeps the block 16-byte aligned */
+} GuardHeader;
+enum { kGuardBytes = 16, kGuardByte = 0xa5 };
+static int guard_breaches = 0;
+
+/* [GuardHeader][kGuardBytes][the block][kGuardBytes] */
+static unsigned char *guard_base(const void *ptr)
+{
+    return (unsigned char *)ptr - sizeof(GuardHeader) - kGuardBytes;
+}
+
+static void guard_check(const void *ptr)
+{
+    const unsigned char *block = ptr;
+    const size_t size = ((const GuardHeader *)guard_base(ptr))->size;
+    for (int i = 0; i < kGuardBytes; i++) {
+        if (block[-1 - i] != kGuardByte || block[size + i] != kGuardByte) {
+            guard_breaches++;
+            return;
+        }
+    }
+}
+
+static void *guard_place(unsigned char *base, size_t size)
+{
+    if (!base)
+        return NULL;
+    ((GuardHeader *)base)->size = size;
+    unsigned char *block = base + sizeof(GuardHeader) + kGuardBytes;
+    memset(block - kGuardBytes, kGuardByte, kGuardBytes);
+    memset(block + size, kGuardByte, kGuardBytes);
+    return block;
+}
+
+static void *guard_malloc(void *opaque, size_t size)
+{
+    (void)opaque;
+    return guard_place(malloc(sizeof(GuardHeader) + kGuardBytes + size + kGuardBytes), size);
+}
+
+static void *guard_calloc(void *opaque, size_t count, size_t size)
+{
+    void *ptr = guard_malloc(opaque, count * size);
+    if (ptr)
+        memset(ptr, 0, count * size);
+    return ptr;
+}
+
+static void guard_free(void *opaque, void *ptr)
+{
+    (void)opaque;
+    if (!ptr)
+        return;
+    guard_check(ptr);
+    free(guard_base(ptr));
+}
+
+static void *guard_realloc(void *opaque, void *ptr, size_t size)
+{
+    if (!ptr)
+        return guard_malloc(opaque, size);
+    guard_check(ptr);
+    return guard_place(realloc(guard_base(ptr), sizeof(GuardHeader) + kGuardBytes + size + kGuardBytes), size);
+}
+
+static size_t guard_usable_size(const void *ptr)
+{
+    return ((const GuardHeader *)guard_base(ptr))->size;
+}
+
+/* Compiles `src` under every ceiling 1 KB apart until it compiles; counts the failed compiles. */
+static int parser_sweep(const char *src, size_t len, const JSMallocFunctions *functions)
+{
+    int failed = 0;
+    int compiled = 0;
+    for (size_t headroom = 0; headroom < ((size_t)4 << 20) && !compiled; headroom += 1024) {
+        JSRuntime *rt = functions ? JS_NewRuntime2(functions, NULL) : JS_NewRuntime();
+        JSContext *ctx = JS_NewContext(rt);
+        JSMemoryUsage stats;
+        JS_ComputeMemoryUsage(rt, &stats);
+        JS_SetMemoryLimit(rt, (size_t)stats.malloc_size + headroom);
+        JSValue ret = JS_Eval(ctx, src, len, "<parser>", JS_EVAL_TYPE_GLOBAL | JS_EVAL_FLAG_COMPILE_ONLY);
+        if (JS_IsException(ret)) {
+            failed++;
+            JS_FreeValue(ctx, JS_GetException(ctx));
+        } else {
+            compiled++;
+        }
+        JS_SetMemoryLimit(rt, 0);
+        JS_FreeValue(ctx, ret);
+        JS_FreeContext(ctx);
+        JS_FreeRuntime(rt);
+    }
+    /* Not vacuous: the sweep failed under the low ceilings and compiled once there was enough. */
+    CHECK(compiled == 1);
+    return failed;
+}
+
+static void test_parser_out_of_memory(void)
+{
+    static const JSMallocFunctions guarded = {guard_calloc, guard_malloc, guard_free, guard_realloc, guard_usable_size};
+    static char scopes[1 << 16];
+    static char labels[1 << 16];
+    size_t scopes_len = 0;
+    for (int unit = 0; unit < 48; unit++) {
+        int n = snprintf(scopes + scopes_len, sizeof(scopes) - scopes_len,
+            "{let a=0;if(a){let b=1;}for(let i=0;i<1;i++){let c=i;}"
+            "for(const z of[0]){let q=z;}try{let d=2;}catch(e){let f=3;}"
+            "switch(a){case 0:{let g=4;}}with({}){let w=0;}}\n"
+            "function fn%d(){let h=0;{let k=1;}return h;}\n"
+            "class C%d{#p=0;m(){let x=0;}static{let y=1;}}\n"
+            "class D%d extends C%d{}\n",
+            unit, unit, unit, unit);
+        CHECK(n > 0 && (size_t)n < sizeof(scopes) - scopes_len);
+        scopes_len += (size_t)n;
+    }
+    /* A for-of, a C-style for and an array destructuring each mint labels; 600 units grow label_slots. */
+    size_t labels_len = 0;
+    for (int unit = 0; unit < 600; unit++) {
+        int n = snprintf(labels + labels_len, sizeof(labels) - labels_len,
+            "for(const z%d of[0]){let q=z%d;}for(let i%d=0;i%d<1;i%d++){let c=i%d;}let[a%d,b%d]=[0,1];\n",
+            unit, unit, unit, unit, unit, unit, unit, unit);
+        CHECK(n > 0 && (size_t)n < sizeof(labels) - labels_len);
+        labels_len += (size_t)n;
+    }
+    const struct {
+        const char *name;
+        const char *src;
+        size_t len;
+    } programs[] = {{"scopes", scopes, scopes_len}, {"labels", labels, labels_len}};
+    for (size_t i = 0; i < sizeof(programs) / sizeof(programs[0]); i++) {
+        CHECK(parser_sweep(programs[i].src, programs[i].len, NULL) > 100);
+        guard_breaches = 0;
+        int failed = parser_sweep(programs[i].src, programs[i].len, &guarded);
+        CHECK(failed > 100);
+        if (guard_breaches)
+            printf("  %s: %d guard breach(es) over %d failed compiles\n", programs[i].name, guard_breaches, failed);
+        CHECK(guard_breaches == 0);
+    }
+}
+
+/* TelegramMessenger/quickjs b526a817's regression programs (tests/upstream/, its tests/ verbatim): five use-after-free
+   and out-of-bounds bugs reachable from plain script (FinalizationRegistry.unregister, Map/Set.clear with an iterator
+   value, a WeakRef as a WeakMap value of its own target, and two 16-bit closure counts wrapped by direct eval and by a
+   mapped `arguments`). Each aborts under AddressSanitizer on the b02310a engine. They run as upstream runs them: as
+   modules importing ./assert.js, the read from the test's runfiles. */
+static char *read_file(const char *path, size_t *length)
+{
+    FILE *f = fopen(path, "rb");
+    if (!f) {
+        return NULL;
+    }
+    fseek(f, 0, SEEK_END);
+    long size = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    char *buffer = malloc((size_t)size + 1);
+    if (buffer && fread(buffer, 1, (size_t)size, f) != (size_t)size) {
+        free(buffer);
+        buffer = NULL;
+    }
+    fclose(f);
+    if (buffer) {
+        buffer[size] = 0;
+        *length = (size_t)size;
+    }
+    return buffer;
+}
+
+static JSModuleDef *load_upstream_module(JSContext *ctx, const char *name, void *opaque)
+{
+    (void)opaque;
+    size_t length = 0;
+    char *source = read_file(name, &length);
+    if (!source) {
+        JS_ThrowReferenceError(ctx, "could not load module '%s'", name);
+        return NULL;
+    }
+    JSValue compiled = JS_Eval(ctx, source, length, name, JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY);
+    free(source);
+    if (JS_IsException(compiled)) {
+        return NULL;
+    }
+    JSModuleDef *module = JS_VALUE_GET_PTR(compiled);
+    JS_FreeValue(ctx, compiled);
+    return module;
+}
+
+static void run_upstream_regression(const char *name)
+{
+    char path[256];
+    snprintf(path, sizeof(path), "third-party/quickjs-ng/tests/upstream/%s.js", name);
+    size_t length = 0;
+    char *source = read_file(path, &length);
+    CHECK(source != NULL);
+    if (!source) {
+        printf("  missing %s\n", path);
+        return;
+    }
+    JSRuntime *rt = JS_NewRuntime();
+    JS_SetModuleLoaderFunc(rt, NULL, load_upstream_module, NULL);
+    JSContext *ctx = JS_NewContext(rt);
+    JSValue result = JS_Eval(ctx, source, length, path, JS_EVAL_TYPE_MODULE);
+    free(source);
+    int passed = !JS_IsException(result);
+    if (passed) {
+        CHECK(run_jobs(rt) == 0);
+        passed = JS_PromiseState(ctx, result) == JS_PROMISE_FULFILLED;
+    }
+    if (!passed) {
+        JSValue error = JS_IsException(result) ? JS_GetException(ctx) : JS_PromiseResult(ctx, result);
+        const char *text = JS_ToCString(ctx, error);
+        printf("  %s: %s\n", name, text ? text : "?");
+        JS_FreeCString(ctx, text);
+        JS_FreeValue(ctx, error);
+    }
+    CHECK(passed);
+    JS_FreeValue(ctx, result);
+    JS_FreeContext(ctx);
+    JS_FreeRuntime(rt);
+}
+
+static void test_upstream_regressions(void)
+{
+    run_upstream_regression("finalizationregistry-unregister-held-target");
+    run_upstream_regression("map-clear-iterator-value-uaf");
+    run_upstream_regression("weakref-weakmap-value-same-target");
+    run_upstream_regression("direct-eval-closure-var-overflow");
+    run_upstream_regression("mapped-arguments-var-ref-overflow");
+}
+
+/* Upstream's await_using_outside_async (api-test.c, ca3594d): `await` is a keyword in modules and class static blocks
+   even where the function cannot await, and an `await using` for-in/of head there emitted OP_await into a normal
+   function, whose frame then left through the generator exit without close_var_refs(), leaving closures pointing into a
+   returned C stack frame. The parser refuses it with a SyntaxError wherever `await` is refused. */
+static int compiles(const char *source, int flags)
+{
+    JSRuntime *rt = JS_NewRuntime();
+    JSContext *ctx = JS_NewContext(rt);
+    JSValue result = JS_Eval(ctx, source, strlen(source), "<await-using>", flags | JS_EVAL_FLAG_COMPILE_ONLY);
+    int ok = !JS_IsException(result);
+    if (!ok) {
+        JSValue error = JS_GetException(ctx);
+        const char *text = JS_ToCString(ctx, error);
+        CHECK(text && strstr(text, "SyntaxError"));
+        JS_FreeCString(ctx, text);
+        JS_FreeValue(ctx, error);
+    }
+    JS_FreeValue(ctx, result);
+    JS_FreeContext(ctx);
+    JS_FreeRuntime(rt);
+    return ok;
+}
+
+static void test_await_using_outside_async(void)
+{
+    const int script = JS_EVAL_TYPE_GLOBAL, module = JS_EVAL_TYPE_MODULE;
+    CHECK(!compiles("class C { static { for (await using x of []) {} } }", script));
+    CHECK(!compiles("class C { static { for (await using x in {}) {} } }", script));
+    CHECK(!compiles("function f() { for (await using x of []) {} }", module));
+    CHECK(!compiles("class C { static { for (await using x of []) {} } }", module));
+    CHECK(!compiles("export function f() { for (await using [a] of []) {} }", module));
+
+    CHECK(compiles("async function f() { for (await using x of []) {} }", script));
+    CHECK(compiles("(async () => { for (await using x of []) {} })", script));
+    CHECK(compiles("async function* g() { for (await using x of []) {} }", script));
+    CHECK(compiles("for (await using x of []) {}", module));
+    CHECK(compiles("function f() { for (using x of []) {} }", script));
 }
 
 int main(void)
@@ -975,6 +1284,9 @@ int main(void)
     test_stopped_prepare_stack_trace();
     test_stopped_disposal();
     test_dumps_never_follow_ndebug();
+    test_parser_out_of_memory();
+    test_upstream_regressions();
+    test_await_using_outside_async();
     if (failures) {
         printf("%d failure(s)\n", failures);
         return 1;

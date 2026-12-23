@@ -59,7 +59,7 @@ WR_TEST(testComputedTimingWithoutAnAnimation) {
 
 WR_TEST(testComputeTiming) {
     HostEnv env;
-    JSContext* ctx = env.ctx();
+    wr::Cx* ctx = env.ctx();
     EffectTiming both;
     both.duration = 1000;
     both.fill = Fill::Both;
@@ -216,10 +216,7 @@ WR_TEST(testKeyframeMemory) {
              "   getOwnPropertyDescriptor: () => ({ value: big, enumerable: true, configurable: true }),"
              "   get: (target, key) => names.includes(key) ? big : undefined });"
              " window.frames = { [Symbol.iterator]: function* () { for (let i = 0; i < 10000; i++) yield frame; } }; 1");
-    JSRuntime* rt = env.runtime().jsRuntime();
-    JSMemoryUsage usage;
-    JS_ComputeMemoryUsage(rt, &usage);
-    JS_SetMemoryLimit(rt, size_t(usage.malloc_size) + (16 << 20));
+    env.runtime().setMemoryLimitForTesting(env.runtime().memoryUsedForTesting() + (16 << 20));
     checkEval(env, "new KeyframeEffect(null, frames); 1", "ABORTED");
     CHECK(env.runtime().stopReason() == wr::StopReason::Memory);
 }

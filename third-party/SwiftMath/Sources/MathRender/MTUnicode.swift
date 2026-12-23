@@ -61,9 +61,21 @@ public struct UnicodeSymbol {
     static let numberBlackboardStart       = UInt32(0x1D7D8)
 }
 
+/// What `Character.utf32Char` returns for a character of more than one scalar (Telegram change, `VENDOR.md`).
+let multiScalarUTF32Char = UTF32Char.max
+
 extension Character {
-    
-    var utf32Char: UTF32Char { self.unicodeScalars.map { $0.value }.reduce(0, +) }
+
+    /// The scalar value of a single-scalar character, else `multiScalarUTF32Char`, which every caller's range checks
+    /// read as "not a simple character". It summed the scalars, which traps once one cluster's sum passes
+    /// `UInt32.max` (Telegram change, `VENDOR.md`).
+    var utf32Char: UTF32Char {
+        let scalars = self.unicodeScalars
+        if scalars.count == 1, let scalar = scalars.first {
+            return scalar.value
+        }
+        return multiScalarUTF32Char
+    }
     var isLowerEnglish : Bool { self >= "a" && self <= "z" }
     var isUpperEnglish : Bool { self >= "A" && self <= "Z" }
     var isNumber : Bool { self >= "0" && self <= "9" }

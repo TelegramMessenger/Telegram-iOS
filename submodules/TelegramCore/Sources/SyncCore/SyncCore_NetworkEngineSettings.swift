@@ -3,12 +3,10 @@ import Postbox
 public struct NetworkEngineSettings: Codable, Equatable {
     public var engine: NetworkEngineKind
     
+    /// Rust on every platform (iOS since 2026-11-24, the owner); a stored choice (Debug Settings) keeps winning, and the
+    /// server's `mtproto_engine_rust_disabled`, the crash-loop fallback and a factory that declines still run MtProtoKit.
     public static var defaultSettings: NetworkEngineSettings {
-        #if os(macOS)
         return NetworkEngineSettings(engine: .rust)
-        #else
-        return NetworkEngineSettings(engine: .mtProtoKit)
-        #endif
     }
     
     public init(engine: NetworkEngineKind) {

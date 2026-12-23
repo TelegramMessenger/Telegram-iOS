@@ -79,6 +79,10 @@ final class CubeAnimationView: UIView {
     private var finishDelayTimerY: Timer?
     private var cubeScale: Float = 1.0
     private var hasFiredFinishApproach = false
+    // The free spin before the cube settles lasts at least until this long after the first gift starts flying, so a
+    // craft from one or two gifts keeps the suspense of a four-gift one (whose last gift lands at about 3.2s).
+    private let minimumFinishStartDelay: TimeInterval = 2.6
+    private var sequenceStartTimestamp: CFTimeInterval = 0
     
     var isSuccess = false
 
@@ -245,6 +249,7 @@ final class CubeAnimationView: UIView {
             stickOrder = Array(self.defaultStickOrder.prefix(sequence.count))
         }
         self.activeStickOrder = stickOrder
+        self.sequenceStartTimestamp = CACurrentMediaTime()
         
         self.scheduleStickerSequence(from: 0, indices: sequence)
     }
@@ -597,6 +602,7 @@ final class CubeAnimationView: UIView {
         self.finishDelayTimerY = nil
         self.cubeScale = 1.0
         self.hasFiredFinishApproach = false
+        self.sequenceStartTimestamp = 0
         
         self.rotation = SIMD3<Float>(repeating: 0)
         self.cubeScale = 1.0
@@ -748,7 +754,12 @@ final class CubeAnimationView: UIView {
 
     private func startFinishingAnimation() {
         self.finishDelayTimerX?.invalidate()
-        self.finishDelayTimerX = Timer.scheduledTimer(withTimeInterval: 0.75, repeats: false) { [weak self] _ in
+        var delay: TimeInterval = 0.75
+        if self.sequenceStartTimestamp > 0 {
+            let elapsed = CACurrentMediaTime() - self.sequenceStartTimestamp
+            delay = max(delay, self.minimumFinishStartDelay - elapsed)
+        }
+        self.finishDelayTimerX = Timer.scheduledTimer(withTimeInterval: delay, repeats: false) { [weak self] _ in
             self?.beginFinishingX()
         }
     }

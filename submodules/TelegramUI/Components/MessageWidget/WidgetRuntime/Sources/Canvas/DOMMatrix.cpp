@@ -1,3 +1,4 @@
+#include "Sources/Engine/Convert.h"
 #include "Sources/Canvas/DOMMatrix.h"
 
 #include "Generated/Bindings.h"
@@ -6,20 +7,20 @@
 
 namespace wr {
 
-Ref<DOMMatrix> DOMMatrix::construct(JSContext* ctx, std::optional<Value> init) {
+Ref<DOMMatrix> DOMMatrix::construct(Cx* ctx, std::optional<Value> init) {
     Ref<DOMMatrix> made = create<DOMMatrix>(ctx, idl::kDOMMatrix);
     if (!init) {
         return made;
     }
     // A string (a CSS transform list) needs the CSS parser on a window: not supported.
     std::optional<std::vector<Value>> items =
-        JS_IsObject(init->get()) ? sequenceValues(ctx, init->get(), "DOMMatrix", 17) : std::nullopt;
+        ctx->isObject(*init) ? sequenceValues(ctx, *init, "DOMMatrix", 17) : std::nullopt;
     if (!items || (items->size() != 6 && items->size() != 16)) {
         throw TypeError{"DOMMatrix: the init is not a sequence of 6 or 16 numbers."};
     }
     std::vector<double> v;
     for (const Value& item : *items) {
-        v.push_back(convert<Unrestricted>(ctx, item.get(), ArgInfo{"DOMMatrix", "constructor", 0}).value);
+        v.push_back(convert<Unrestricted>(ctx, item, ArgInfo{"DOMMatrix", "constructor", 0}).value);
     }
     if (v.size() == 6) {
         made->m[0] = v[0];
@@ -38,7 +39,7 @@ Ref<DOMMatrix> DOMMatrix::construct(JSContext* ctx, std::optional<Value> init) {
     return made;
 }
 
-Ref<DOMMatrix> DOMMatrix::fromMatrix(JSContext* ctx, const canvas::Matrix& matrix) {
+Ref<DOMMatrix> DOMMatrix::fromMatrix(Cx* ctx, const canvas::Matrix& matrix) {
     Ref<DOMMatrix> made = create<DOMMatrix>(ctx, idl::kDOMMatrix);
     made->m[0] = matrix.a;
     made->m[1] = matrix.b;
@@ -49,7 +50,7 @@ Ref<DOMMatrix> DOMMatrix::fromMatrix(JSContext* ctx, const canvas::Matrix& matri
     return made;
 }
 
-bool DOMMatrix::isIdentity(JSContext*) const {
+bool DOMMatrix::isIdentity(Cx*) const {
     static constexpr double kIdentity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
     for (size_t i = 0; i < 16; i++) {
         if (m[i] != kIdentity[i]) {

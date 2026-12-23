@@ -116,7 +116,15 @@ public func bubblelessPresentationTheme(_ theme: PresentationTheme) -> Presentat
     } else {
         accent = UIColor(hue: hsb.h, saturation: min(0.95, max(0.7, hsb.s + 0.2)), brightness: min(0.62, hsb.b * 0.7), alpha: 1.0)
     }
-    let outgoing = result.chat.message.outgoing.withUpdated(linkTextColor: accent, linkHighlightColor: accent.withAlphaComponent(0.3), accentTextColor: accent, accentControlColor: accent, mediaActiveControlColor: accent, mediaInactiveControlColor: accent.withAlphaComponent(0.4), fileTitleColor: accent)
+    var outgoing = result.chat.message.outgoing.withUpdated(linkTextColor: accent, linkHighlightColor: accent.withAlphaComponent(0.3), accentTextColor: accent, accentControlColor: accent, mediaActiveControlColor: accent, mediaInactiveControlColor: accent.withAlphaComponent(0.4), fileTitleColor: accent)
+    if dark {
+        // The soft bubble is dark whatever the theme's was, so its reactions take its (white) text colour: a light
+        // bubble's black ones would vanish on it.
+        let ink = outgoing.primaryTextColor
+        let components = outgoing.bubble.withoutWallpaper
+        let reactionComponents = components.withUpdated(reactionInactiveBackground: ink.withAlphaComponent(components.reactionInactiveBackground.cgColor.alpha), reactionInactiveForeground: ink, reactionActiveBackground: ink, reactionActiveForeground: .clear)
+        outgoing = outgoing.withUpdated(bubble: outgoing.bubble.withUpdated(withWallpaper: reactionComponents, withoutWallpaper: reactionComponents))
+    }
     return result.withUpdated(chat: result.chat.withUpdated(message: result.chat.message.withUpdated(outgoing: outgoing)))
 }
 

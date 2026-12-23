@@ -202,6 +202,10 @@ public protocol NavigationBar: ASDisplayNode, NavigationBarTransitionSource {
     /// Fades the bar's backdrop, for a screen whose content shows through the bar until it scrolls under it.
     func setBackdropAlpha(_ alpha: CGFloat, transition: ContainedViewLayoutTransition)
     func updatePresentationData(_ presentationData: NavigationBarPresentationData, transition: ContainedViewLayoutTransition)
+    /// Makes the bar's glass adapt again, at once, to the backdrop behind it now, even while a capsule animates in place
+    /// (the bar's own re-adaptation after a change of its glass waits for those to settle). For a screen that changes the
+    /// backdrop under the bar step by step: UIKit's glass keeps the backdrop a capsule appeared over.
+    func readaptGlassToBackdrop()
     
     var intrinsicCanTransitionInline: Bool { get set }
     

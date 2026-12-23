@@ -1,3 +1,9 @@
+#include <TargetConditionals.h>
+#if TARGET_OS_MACCATALYST
+// Catalyst: this file belongs to the OpenGL ES intro renderer; OpenGL ES does not exist on Mac Catalyst, so it is
+// compiled out (RMIntroViewController shows a static logo on Catalyst and never calls into the renderer).
+typedef int rmintro_program_unused_on_catalyst_t;
+#else
 #include "program.h"
 #include "platform_gl.h"
 
@@ -36,3 +42,4 @@ GradientProgram get_gradient_program(GLuint program)
 }
 
 #pragma clang diagnostic pop
+#endif

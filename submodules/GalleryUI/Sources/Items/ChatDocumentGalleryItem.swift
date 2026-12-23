@@ -120,11 +120,15 @@ class ChatDocumentGalleryItemNode: ZoomableContentGalleryItemNode, WKNavigationD
             webView.allowsBackForwardNavigationGestures = false
             self.webView = webView
         } else {
+            #if targetEnvironment(macCatalyst)
+            preconditionFailure("unreachable: Mac Catalyst is iOS 13 and later, and UIWebView is unavailable there")
+            #else
             let _ = registeredURLProtocol
             let webView = UIWebView()
             
             webView.scalesPageToFit = true
             self.webView = webView
+            #endif
         }
         self.footerContentNode = ChatItemGalleryFooterContentNode(context: context, presentationData: presentationData)
         

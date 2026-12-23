@@ -113,6 +113,7 @@ final class SelectionExportTests: MessageWidgetTestCase {
     }
 
     func testAStopClearsTheSelectableText() {
+        self.runsOnQuickJS()
         let (instance, view) = self.booted("<!doctype html><p style=\"user-select:text\">kept</p><script>"
             + "setTimeout(() => { for (;;) {} }, 300);</script>")
         withExtendedLifetime(instance) {

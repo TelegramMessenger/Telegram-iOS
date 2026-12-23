@@ -9,9 +9,11 @@ import ItemListUI
 import PresentationDataUtils
 import OverlayStatusController
 import AccountContext
+import AlertComponent
 import AlertUI
 import PresentationDataUtils
 import ItemListPeerItem
+import ContextUI
 
 private final class ChannelBlacklistControllerArguments {
     let context: AccountContext
@@ -173,8 +175,35 @@ private enum ChannelBlacklistEntry: ItemListNodeEntry {
                     arguments.setPeerIdWithRevealedOptions(previousId, id)
                 }, removePeer: { peerId in
                     arguments.removePeer(peerId)
-                })
+                }, tag: ChannelBlacklistPeerItemTag(peerId: participant.peer.id))
         }
+    }
+}
+
+private final class ChannelBlacklistPeerItemTag: ItemListItemTag {
+    let peerId: EnginePeer.Id
+
+    init(peerId: EnginePeer.Id) {
+        self.peerId = peerId
+    }
+
+    func isEqual(to other: ItemListItemTag) -> Bool {
+        if let other = other as? ChannelBlacklistPeerItemTag {
+            return self.peerId == other.peerId
+        }
+        return false
+    }
+}
+
+private final class ChannelBlacklistContextReferenceContentSource: ContextReferenceContentSource {
+    private let sourceView: UIView
+
+    init(sourceView: UIView) {
+        self.sourceView = sourceView
+    }
+
+    func transitionInfo() -> ContextControllerReferenceViewInfo? {
+        return ContextControllerReferenceViewInfo(referenceView: self.sourceView, contentAreaInScreenSpace: mainWindowScreenBounds)
     }
 }
 
@@ -290,7 +319,10 @@ public func channelBlacklistController(context: AccountContext, updatedPresentat
 
     var getNavigationControllerImpl: (() -> NavigationController?)?
     var presentControllerImpl: ((ViewController, Any?) -> Void)?
+    var presentInGlobalOverlayImpl: ((ViewController) -> Void)?
+    var findPeerItemNodeImpl: ((EnginePeer.Id) -> ItemListPeerItemNode?)?
     var pushControllerImpl: ((ViewController) -> Void)?
+    var getControllerImpl: (() -> ViewController?)?
     var dismissInputImpl: (() -> Void)?
 
     let actionsDisposable = DisposableSet()
@@ -376,55 +408,57 @@ public func channelBlacklistController(context: AccountContext, updatedPresentat
                 return
             }
             let presentationData = context.sharedContext.currentPresentationData.with { $0 }
-            let actionSheet = ActionSheetController(presentationData: presentationData)
-            var items: [ActionSheetItem] = []
-            if !participant.peer.displayTitle(strings: presentationData.strings, displayOrder: presentationData.nameDisplayOrder).isEmpty {
-                items.append(ActionSheetTextItem(title: participant.peer.displayTitle(strings: presentationData.strings, displayOrder: presentationData.nameDisplayOrder)))
-            }
+            
             let viewInfoTitle: String
             if case .channel = participant.peer {
                 viewInfoTitle = presentationData.strings.GroupRemoved_ViewChannelInfo
             } else {
                 viewInfoTitle = presentationData.strings.GroupRemoved_ViewUserInfo
             }
-            items.append(ActionSheetButtonItem(title: viewInfoTitle, action: { [weak actionSheet] in
-                actionSheet?.dismissAnimated()
+            let openInfo: () -> Void = {
                 if case .channel = participant.peer {
                     if let navigationController = getNavigationControllerImpl?() {
                         context.sharedContext.navigateToChatController(NavigateToChatControllerParams(navigationController: navigationController, context: context, chatLocation: .peer(participant.peer)))
                     }
-                } else if let infoController = context.sharedContext.makePeerInfoController(context: context, updatedPresentationData: nil, peer: participant.peer, mode: .generic, avatarInitiallyExpanded: false, fromChat: false, requestsContext: nil) {
-                    pushControllerImpl?(infoController)
-                }
-            }))
-            if case .group = channel.info, channel.hasPermission(.inviteMembers) {
-                items.append(ActionSheetButtonItem(title: presentationData.strings.GroupRemoved_AddToGroup, action: { [weak actionSheet] in
-                    actionSheet?.dismissAnimated()
-                    let memberId = participant.peer.id
-                    updateState {
-                        return $0.withUpdatedRemovingPeerId(memberId)
+                } else {
+                    // Not on the main actor.
+                    Task { @MainActor in
+                        context.sharedContext.pushPeerInfoController(context: context, peer: participant.peer, source: getControllerImpl?(), push: { infoController in
+                            pushControllerImpl?(infoController)
+                        })
                     }
-                    let signal = context.peerChannelMemberCategoriesContextsManager.updateMemberBannedRights(engine: context.engine, peerId: peerId, memberId: memberId, bannedRights: nil)
+                }
+            }
+            let canAddToGroup: Bool
+            if case .group = channel.info, channel.hasPermission(.inviteMembers) {
+                canAddToGroup = true
+            } else {
+                canAddToGroup = false
+            }
+            let addToGroup: () -> Void = {
+                let memberId = participant.peer.id
+                updateState {
+                    return $0.withUpdatedRemovingPeerId(memberId)
+                }
+                let signal = context.peerChannelMemberCategoriesContextsManager.updateMemberBannedRights(engine: context.engine, peerId: peerId, memberId: memberId, bannedRights: nil)
+                |> ignoreValues
+                |> then(
+                    context.peerChannelMemberCategoriesContextsManager.addMember(engine: context.engine, peerId: peerId, memberId: memberId)
+                    |> map { _ -> Void in
+                    }
+                    |> `catch` { _ -> Signal<Void, NoError> in
+                        return .complete()
+                    }
                     |> ignoreValues
-                    |> then(
-                        context.peerChannelMemberCategoriesContextsManager.addMember(engine: context.engine, peerId: peerId, memberId: memberId)
-                        |> map { _ -> Void in
-                        }
-                        |> `catch` { _ -> Signal<Void, NoError> in
-                            return .complete()
-                        }
-                        |> ignoreValues
-                    )
-                    removePeerDisposable.set((signal |> deliverOnMainQueue).start(error: { _ in
-                    }, completed: {
-                        updateState {
-                            return $0.withUpdatedRemovingPeerId(nil)
-                        }
-                    }))
+                )
+                removePeerDisposable.set((signal |> deliverOnMainQueue).start(error: { _ in
+                }, completed: {
+                    updateState {
+                        return $0.withUpdatedRemovingPeerId(nil)
+                    }
                 }))
             }
-            items.append(ActionSheetButtonItem(title: presentationData.strings.GroupRemoved_DeleteUser, color: .destructive, font: .default, enabled: true, action: { [weak actionSheet] in
-                actionSheet?.dismissAnimated()
+            let deleteUser: () -> Void = {
                 let memberId = participant.peer.id
                 updateState {
                     return $0.withUpdatedRemovingPeerId(memberId)
@@ -436,13 +470,56 @@ public func channelBlacklistController(context: AccountContext, updatedPresentat
                         return $0.withUpdatedRemovingPeerId(nil)
                     }
                 }))
-            }))
-            actionSheet.setItemGroups([ActionSheetItemGroup(items: items), ActionSheetItemGroup(items: [
-                ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak actionSheet] in
-                    actionSheet?.dismissAnimated()
-                })
-            ])])
-            presentControllerImpl?(actionSheet, nil)
+            }
+            
+            guard let sourceNode = findPeerItemNodeImpl?(participant.peer.id) else {
+                // A search result has no row in the list to anchor a menu to.
+                var actions: [AlertScreen.Action] = []
+                actions.append(AlertScreen.Action(title: viewInfoTitle, action: openInfo))
+                if canAddToGroup {
+                    actions.append(AlertScreen.Action(title: presentationData.strings.GroupRemoved_AddToGroup, action: addToGroup))
+                }
+                actions.append(AlertScreen.Action(title: presentationData.strings.GroupRemoved_DeleteUser, type: .destructive, action: deleteUser))
+                actions.append(AlertScreen.Action(title: presentationData.strings.Common_Cancel))
+                let alertScreen = AlertScreen(
+                    context: context,
+                    configuration: AlertScreen.Configuration(actionAlignment: .vertical),
+                    title: participant.peer.displayTitle(strings: presentationData.strings, displayOrder: presentationData.nameDisplayOrder),
+                    text: "",
+                    actions: actions
+                )
+                presentControllerImpl?(alertScreen, nil)
+                return
+            }
+            
+            var items: [ContextMenuItem] = []
+            items.append(.action(ContextMenuActionItem(text: viewInfoTitle, icon: { theme in
+                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Info"), color: theme.contextMenu.primaryColor)
+            }, action: { _, f in
+                f(.default)
+                openInfo()
+            })))
+            if canAddToGroup {
+                items.append(.action(ContextMenuActionItem(text: presentationData.strings.GroupRemoved_AddToGroup, icon: { theme in
+                    return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/AddUser"), color: theme.contextMenu.primaryColor)
+                }, action: { _, f in
+                    f(.default)
+                    addToGroup()
+                })))
+            }
+            items.append(.action(ContextMenuActionItem(text: presentationData.strings.GroupRemoved_DeleteUser, textColor: .destructive, icon: { theme in
+                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Delete"), color: theme.contextMenu.destructiveColor)
+            }, action: { _, f in
+                f(.default)
+                deleteUser()
+            })))
+            let contextController = makeContextController(
+                presentationData: presentationData,
+                source: .reference(ChannelBlacklistContextReferenceContentSource(sourceView: sourceNode.view)),
+                items: .single(ContextController.Items(content: .list(items))),
+                gesture: nil
+            )
+            presentInGlobalOverlayImpl?(contextController)
         })
     })
     
@@ -545,11 +622,26 @@ public func channelBlacklistController(context: AccountContext, updatedPresentat
             controller.view.endEditing(true)
         }
     }
+    presentInGlobalOverlayImpl = { [weak controller] c in
+        controller?.presentInGlobalOverlay(c)
+    }
+    findPeerItemNodeImpl = { [weak controller] memberId in
+        var result: ItemListPeerItemNode?
+        controller?.forEachItemNode { itemNode in
+            if let itemNode = itemNode as? ItemListPeerItemNode, let tag = itemNode.tag as? ChannelBlacklistPeerItemTag, tag.peerId == memberId {
+                result = itemNode
+            }
+        }
+        return result
+    }
     
     pushControllerImpl = { [weak controller] c in
         if let controller = controller {
             (controller.navigationController as? NavigationController)?.pushViewController(c)
         }
+    }
+    getControllerImpl = { [weak controller] in
+        return controller
     }
     getNavigationControllerImpl = { [weak controller] in
         return controller?.navigationController as? NavigationController

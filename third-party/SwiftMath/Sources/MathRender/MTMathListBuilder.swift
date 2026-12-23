@@ -60,6 +60,8 @@ enum MTParseErrors:Int {
     case internalError
     /// Limit control applied incorrectly
     case invalidLimits
+    /// Groups nested deeper than `MTMathListBuilder.maxNestingDepth` (Telegram change, `VENDOR.md`).
+    case nestingTooDeep
 }
 
 let MTParseError = "ParseError"
@@ -96,6 +98,14 @@ public struct MTMathListBuilder {
 
     /** Contains any error that occurred during parsing. */
     var error:NSError?
+
+    /// Groups (arguments, braces, environments, `\left`…`\right`) nested below the top level that the parser takes.
+    /// It recurses once per level and the typesetter follows the parsed structure, so every level costs stack (up to
+    /// ~11 KiB at `-Onone`): at this depth a formula renders in under half of the 512 KiB of the GCD worker that lays a
+    /// message out (Telegram change, `VENDOR.md`).
+    static let maxNestingDepth = 16
+    /// `buildInternal` calls in progress.
+    var depth = 0
     
     // MARK: - Character-handling routines
     
@@ -388,6 +398,15 @@ public struct MTMathListBuilder {
     }
     
     public mutating func buildInternal(_ oneCharOnly: Bool, stopChar stop: Character?) -> MTMathList? {
+        // Every nested group is parsed by a recursive call of this function (Telegram change, `VENDOR.md`).
+        if self.depth > Self.maxNestingDepth {
+            self.setError(.nestingTooDeep, message: "Nested deeper than \(Self.maxNestingDepth) levels")
+            return nil
+        }
+        self.depth += 1
+        defer {
+            self.depth -= 1
+        }
         let list = MTMathList()
         assert(!(oneCharOnly && stop != nil), "Cannot set both oneCharOnly and stopChar.")
         var prevAtom: MTMathAtom? = nil
@@ -447,7 +466,8 @@ public struct MTMathListBuilder {
             } else if char == "}" {
                 // \ means a command
                 assert(!oneCharOnly, "This should have been handled before")
-                assert(stop == nil, "This should have been handled before")
+                // A stop character other than } can be pending here (`\sqrt[}]{x}`): the brace is mismatched, as below.
+                // It was asserted against, so a message stopped debug builds (Telegram change, `VENDOR.md`).
                 // Special case: } terminates implicit table (envName == nil) created by \\
                 // This happens when \\ is used inside braces: \substack{a \\ b}
                 if self.currentEnv != nil && self.currentEnv!.envName == nil {
@@ -1529,7 +1549,11 @@ public struct MTMathListBuilder {
             currentCol+=1
             if currentEnv!.numRows > currentRow {
                 currentRow = currentEnv!.numRows
-                rows.append([MTMathList]())
+                // A `\\` inside a group or an argument counts a row too, so the count can jump by more than one;
+                // each row it skipped is empty. Adding one row indexed past the end (Telegram change, `VENDOR.md`).
+                while rows.count <= currentRow {
+                    rows.append([MTMathList]())
+                }
                 currentCol = 0
             }
         }

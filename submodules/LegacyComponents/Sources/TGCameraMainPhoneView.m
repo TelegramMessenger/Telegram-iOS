@@ -111,7 +111,8 @@
         _dismissingWheelCounter = 0;
         
         CGFloat shutterButtonWidth = 66.0f;
-        CGSize screenSize = TGScreenSize();
+        // The screen the camera is laid out for: TGScreenSize(), or iPhone Duo's band in a landscape window.
+        CGSize screenSize = frame.size;
         CGFloat widescreenWidth = MAX(screenSize.width, screenSize.height);
         if (widescreenWidth == 956.0f)
         {

@@ -6,6 +6,7 @@ import SwiftSignalKit
 import TelegramPresentationData
 import ComponentFlow
 import MultilineTextComponent
+import CoreList
 
 public protocol SparseItemGridLayer: CALayer {
     func update(size: CGSize, insets: UIEdgeInsets, displayItem: SparseItemGridDisplayItem, binding: SparseItemGridBinding, item: SparseItemGrid.Item?)
@@ -68,6 +69,27 @@ private final class SparseItemGridAccessibilityElement: UIAccessibilityElement {
     var focused: (() -> Void)?
     var contextActionName: String?
     var contextAction: (() -> Bool)?
+    /// The item's frame in the container's coordinates, read when asked: the element follows a focus scroll at once.
+    var frameInContainer: (() -> CGRect?)?
+
+    override var accessibilityFrameInContainerSpace: CGRect {
+        get {
+            return self.frameInContainer?() ?? super.accessibilityFrameInContainerSpace
+        } set(value) {
+            super.accessibilityFrameInContainerSpace = value
+        }
+    }
+
+    override var accessibilityFrame: CGRect {
+        get {
+            guard let frame = self.frameInContainer?(), let container = self.accessibilityContainer as? UIView else {
+                return super.accessibilityFrame
+            }
+            return UIAccessibility.convertToScreenCoordinates(frame, in: container)
+        } set(value) {
+            super.accessibilityFrame = value
+        }
+    }
     
     override func accessibilityActivate() -> Bool {
         return self.activate?() ?? false
@@ -405,7 +427,10 @@ public final class SparseItemGrid: ASDisplayNode {
         }
     }
 
-    private final class Viewport: ASDisplayNode, ASScrollViewDelegate {
+    /// One grid's viewport. Its content scrolls on CoreList's engine (`engine.contentHost`, whose `bounds.origin.y` is the
+    /// offset at rest): every position is read from `engine.offset`, never from the content host's bounds, which a
+    /// render-server flight parks at its destination.
+    private final class Viewport: ASDisplayNode {
         final class VisibleItem: SparseItemGridDisplayItem {
             let layer: SparseItemGridLayer?
             let view: SparseItemGridView?
@@ -574,30 +599,20 @@ public final class SparseItemGrid: ASDisplayNode {
             }
         }
 
-        let zoomLevel: ZoomLevel
-        
-        class ScrollView: UIScrollView {
-            var forceDecelerating = false
-            /// VoiceOver: the grid's items (`Viewport.scrollViewAccessibilityElements`).
-            var accessibilityElementsProvider: (() -> [Any])?
-            
-            override var accessibilityElements: [Any]? {
-                get {
-                    if let accessibilityElementsProvider = self.accessibilityElementsProvider {
-                        return accessibilityElementsProvider()
-                    }
-                    return super.accessibilityElements
-                } set(value) {
-                    super.accessibilityElements = value
-                }
-            }
-            
-            override var isDecelerating: Bool {
-                return self.forceDecelerating || super.isDecelerating
-            }
-        }
+        private(set) var zoomLevel: ZoomLevel
 
-        let scrollView: ScrollView
+        let engine: PhysicsScrollEngine
+        var contentHost: UIView {
+            return self.engine.contentHost
+        }
+        /// The content's height as the scroll range sees it: the items plus the bottom inset.
+        private var contentSizeHeight: CGFloat = 0.0
+        /// The host's `isScrollEnabled` (the lock comes on top of it).
+        var hostScrollEnabled: Bool = true
+        private(set) var isDragging: Bool = false
+        /// The running flight's destination and begin time: the grid binds ahead of it.
+        private(set) var flightTargetOffset: CGFloat?
+        private(set) var flightBeginTime: CFTimeInterval?
         private let shimmer: Shimmer
 
         var theme: PresentationTheme
@@ -622,35 +637,58 @@ public final class SparseItemGrid: ASDisplayNode {
         var coveringInsetOffset: CGFloat = 0.0
         
         var offset: CGFloat {
-            return self.scrollView.contentOffset.y
+            return self.engine.offset
         }
-        
+
+        /// Where the content is on screen now (during a flight its live offset).
+        private var presentedOffset: CGFloat {
+            return self.engine.presentedOffset
+        }
+
         var contentBottomOffset: CGFloat {
             let bottomInset = self.layout?.containerLayout.insets.bottom ?? 0.0
-            return -self.scrollView.contentOffset.y + self.scrollView.contentSize.height - bottomInset
+            return -self.engine.offset + self.contentSizeHeight - bottomInset
         }
+
+        private var viewportHeight: CGFloat {
+            return self.layout?.containerLayout.size.height ?? self.bounds.height
+        }
+
+        private var maxContentOffset: CGFloat {
+            return max(0.0, self.contentSizeHeight - self.viewportHeight)
+        }
+
+        /// The viewport's rect in content coordinates.
+        private var visibleContentBounds: CGRect {
+            let size = self.layout?.containerLayout.size ?? self.bounds.size
+            return CGRect(origin: CGPoint(x: 0.0, y: self.engine.offset), size: size)
+        }
+
+        /// A point of this node's view in content coordinates, where the content is on screen.
+        private func contentPoint(_ point: CGPoint) -> CGPoint {
+            return CGPoint(x: point.x, y: point.y + self.presentedOffset)
+        }
+
+        var scrollingTargetMaxContentOffset: CGFloat {
+            return self.maxContentOffset
+        }
+
+        /// The viewport's own offset writes and halts are in progress: the flight's end they report is no motion's end.
+        private var isSettingOffset = false
+        /// A touch caught the running flight (`onFlightBraked`): the finger holds the content, and the drag that may
+        /// follow snaps at its end.
+        private var flightWasCaught = false
 
         let coveringOffsetUpdated: (Viewport, ContainedViewLayoutTransition) -> Void
         let offsetUpdated: (Viewport, ContainedViewLayoutTransition) -> Void
 
-        private var decelerationAnimator: ConstantDisplayLinkAnimator?
-
-        init(theme: PresentationTheme, zoomLevel: ZoomLevel, maybeLoadHoleAnchor: @escaping (HoleAnchor, HoleLocation) -> Void, coveringOffsetUpdated: @escaping (Viewport, ContainedViewLayoutTransition) -> Void, offsetUpdated: @escaping (Viewport, ContainedViewLayoutTransition) -> Void) {
+        init(theme: PresentationTheme, zoomLevel: ZoomLevel, engine: PhysicsScrollEngine, maybeLoadHoleAnchor: @escaping (HoleAnchor, HoleLocation) -> Void, coveringOffsetUpdated: @escaping (Viewport, ContainedViewLayoutTransition) -> Void, offsetUpdated: @escaping (Viewport, ContainedViewLayoutTransition) -> Void) {
             self.theme = theme
             self.zoomLevel = zoomLevel
+            self.engine = engine
             self.maybeLoadHoleAnchor = maybeLoadHoleAnchor
             self.coveringOffsetUpdated = coveringOffsetUpdated
             self.offsetUpdated = offsetUpdated
-
-            self.scrollView = ScrollView()
-            if #available(iOSApplicationExtension 11.0, iOS 11.0, *) {
-                self.scrollView.contentInsetAdjustmentBehavior = .never
-            }
-            self.scrollView.scrollsToTop = false
-            self.scrollView.showsVerticalScrollIndicator = false
-            self.scrollView.showsHorizontalScrollIndicator = false
-            self.scrollView.delaysContentTouches = false
-            self.scrollView.clipsToBounds = false
 
             self.shimmer = Shimmer()
 
@@ -658,8 +696,86 @@ public final class SparseItemGrid: ASDisplayNode {
 
             self.anchorPoint = CGPoint()
 
-            self.scrollView.delegate = self.wrappedScrollViewDelegate
-            self.view.addSubview(self.scrollView)
+            self.view.addSubview(engine.contentHost)
+
+            engine.onScroll = { [weak self] _ in
+                self?.engineDidScroll()
+            }
+            engine.onWillBeginDragging = { [weak self] in
+                self?.engineWillBeginDragging()
+            }
+            engine.onDidEndDragging = { [weak self] in
+                self?.engineDidEndDragging()
+            }
+            engine.onDidEndDecelerating = { [weak self] in
+                self?.motionEnded()
+            }
+            engine.onFlightChanged = { [weak self] flight in
+                self?.flightChanged(flight)
+            }
+            engine.onFlightBraked = { [weak self] _ in
+                self?.flightWasCaught = true
+            }
+            engine.onChainMembershipChanged = { [weak self] in
+                self?.updateScrollEnabled()
+            }
+            // A grid whose content fits does not drag, as a scroll view without `alwaysBounceVertical` did.
+            engine.panShouldBegin = { [weak self] _ in
+                guard let self else {
+                    return true
+                }
+                return self.contentSizeHeight > self.viewportHeight + 0.5
+            }
+        }
+
+        /// The column count, at once: the item at the top of the viewport keeps its place (no zoom transition).
+        func setZoomLevel(_ zoomLevel: ZoomLevel, containerLayout: ContainerLayout, items: Items) {
+            if self.zoomLevel == zoomLevel {
+                return
+            }
+            var restoreScrollPosition: (y: CGFloat, index: Int)?
+            if let anchorItem = self.anchorItem(at: CGPoint(x: 0.0, y: 10.0)), let anchorItemFrame = self.frameForItem(at: anchorItem.0.index) {
+                restoreScrollPosition = (anchorItemFrame.minY, anchorItem.0.index)
+            }
+            self.zoomLevel = zoomLevel
+            self.layout = Layout(containerLayout: containerLayout, zoomLevel: zoomLevel, itemCount: items.count)
+            self.items = items
+            self.updateVisibleItems(resetScrolling: true, synchronous: .semi, restoreScrollPosition: restoreScrollPosition, transition: .immediate)
+        }
+
+        /// The lock (`lockScrollingAtTop`, the profile's page below the pin) as the layout last applied it.
+        private var appliedLock = false
+
+        /// The lock turns the grid's scrolling off, except under a scroll chain (`ScrollFlightLink.sharesDrag`), which
+        /// keeps the grid at its top while the page is below the pin by itself (MediaGrid's rule).
+        private var lockBlocksScroll: Bool {
+            return (self.layout?.containerLayout.lockScrollingAtTop ?? false) && !self.engine.isChainedTrailer
+        }
+
+        /// The grid's wish: the host's, off while an item is lifted for reordering (the grid's own gesture: under the chain
+        /// the wish turning off ends the page's drag) and while the lock blocks it. Re-applied when the grid joins or leaves
+        /// a chain (`onChainMembershipChanged`): the lock may have been set before the page linked it.
+        func updateScrollEnabled() {
+            // Written on a change only: every write of `false` halts the engine's motion, and this runs on every pass.
+            let isEnabled = self.hostScrollEnabled && self.reorderingItem == nil && !self.lockBlocksScroll
+            if self.engine.isScrollEnabled != isEnabled {
+                self.engine.isScrollEnabled = isEnabled
+            }
+        }
+
+        func scrollWithDelta(_ delta: CGFloat) {
+            self.stopScrollToTop()
+            self.setContentOffset(self.engine.offset + delta, notify: true)
+        }
+
+        /// A programmatic offset (no motion: it halts one), with the passes a scroll runs when `notify`.
+        private func setContentOffset(_ offset: CGFloat, notify: Bool) {
+            self.isSettingOffset = true
+            self.engine.setOffset(offset)
+            self.isSettingOffset = false
+            if notify && !self.ignoreScrolling {
+                self.engineDidScroll()
+            }
         }
 
         func update(containerLayout: ContainerLayout, items: Items, restoreScrollPosition: (y: CGFloat, index: Int)?, synchronous: SparseItemGrid.Synchronous, transition: ComponentTransition) {
@@ -694,11 +810,12 @@ public final class SparseItemGrid: ASDisplayNode {
             
             if self.reorderingItem?.id != mappedItem?.0 {
                 if let (id, visibleItem) = mappedItem, let itemLayer = visibleItem.layer {
-                    self.scrollView.layer.addSublayer(itemLayer)
+                    self.contentHost.layer.addSublayer(itemLayer)
                     self.reorderingItem = (id, itemLayer.position, itemLayer.position)
                 } else {
                     self.reorderingItem = nil
                 }
+                self.updateScrollEnabled()
                 self.updateVisibleItems(resetScrolling: true, synchronous: .semi, restoreScrollPosition: nil, transition: .spring(duration: 0.4))
             }
         }
@@ -725,21 +842,63 @@ public final class SparseItemGrid: ASDisplayNode {
             }
         }
 
-        @objc func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        private func engineWillBeginDragging() {
+            self.stopScrollToTop()
+            self.isDragging = true
             self.items?.itemBinding.didScroll()
-            if let decelerationAnimator = self.decelerationAnimator {
-                self.scrollView.forceDecelerating = false
-                self.decelerationAnimator = nil
-                decelerationAnimator.invalidate()
+        }
+
+        private func engineDidEndDragging() {
+            self.isDragging = false
+            if !self.engine.isMoving && !self.ignoreScrolling {
+                // A drag that ends without moving on ends the motion.
+                self.snapCoveringInsetOffset(animated: true)
+            }
+            self.updateScrollingArea()
+        }
+
+        private func flightChanged(_ flight: ScrollFlight?) {
+            if let flight {
+                self.flightTargetOffset = flight.timeline.finalState.first
+                self.flightBeginTime = flight.timeline.beginTime
+                // Bind the flight's destination now: the render server presents the content ahead of the main thread.
+                self.updateVisibleItems(resetScrolling: false, synchronous: .none, restoreScrollPosition: nil, transition: .immediate)
+            } else {
+                // A flight that reached its end rests on its target; a halt (a catch, a write, the chain's or a host's
+                // halt) stops it short, and reports this from inside the engine's halt, whose teardown goes on after it.
+                let reachedItsEnd = self.flightTargetOffset.map { abs(self.engine.offset - $0) < 0.5 } ?? true
+                self.flightTargetOffset = nil
+                self.flightBeginTime = nil
+                let wasCaught = self.flightWasCaught
+                self.flightWasCaught = false
+                if self.ignoreScrolling {
+                    // Halted by the layout pass itself (the lock, a restored position): that pass binds.
+                    return
+                }
+                if !reachedItsEnd || wasCaught || self.isSettingOffset || self.isFastScrolling {
+                    // A halt, not the motion's end: nothing to snap (a scrub, a programmatic write, a finger or another
+                    // engine holds the content; the motion that ends snaps).
+                    self.updateVisibleItems(resetScrolling: false, synchronous: .none, restoreScrollPosition: nil, transition: .immediate)
+                } else {
+                    self.motionEnded()
+                }
             }
         }
 
-        @objc func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        /// A flight, a deceleration or a programmatic motion came to rest.
+        private func motionEnded() {
+            if !self.ignoreScrolling {
+                self.snapCoveringInsetOffset(animated: true)
+            }
+            self.updateVisibleItems(resetScrolling: false, synchronous: .none, restoreScrollPosition: nil, transition: .immediate)
+        }
+
+        private func engineDidScroll() {
             if !self.ignoreScrolling {
                 self.updateVisibleItems(resetScrolling: false, synchronous: .full, restoreScrollPosition: nil, transition: .immediate)
 
                 if let layout = self.layout, let _ = self.items {
-                    let offset = scrollView.contentOffset.y
+                    let offset = self.engine.offset
                     
                     self.offsetUpdated(self, .immediate)
                     
@@ -783,34 +942,19 @@ public final class SparseItemGrid: ASDisplayNode {
             }
         }
 
-        @objc func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
-            if !self.ignoreScrolling {
-                self.snapCoveringInsetOffset(animated: true)
-            }
-        }
-
-        @objc func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
-            if !self.ignoreScrolling {
-                if !decelerate {
-                    self.snapCoveringInsetOffset(animated: true)
-                }
-            }
-        }
-
-        @objc func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
-            if !self.ignoreScrolling {
-                self.snapCoveringInsetOffset(animated: true)
-            }
-        }
-
         private func snapCoveringInsetOffset(animated: Bool) {
             if let layout = self.layout, let items = self.items, items.snapTopInset {
-                let offset = self.scrollView.contentOffset.y
+                let offset = self.engine.offset
                 if offset < layout.containerLayout.insets.top {
-                    if offset <= layout.containerLayout.insets.top / 2.0 {
-                        self.scrollView.setContentOffset(CGPoint(), animated: true)
-                    } else {
-                        self.scrollView.setContentOffset(CGPoint(x: 0.0, y: layout.containerLayout.insets.top), animated: true)
+                    // The top inset's short snap: UIKit's animated scroll, as a programmatic motion. Never while the grid
+                    // cannot scroll, while the content moves or is dragged, and never on a chained grid: its drag, release
+                    // and flight are the chain's (the page's rule decides where it rests, as for the Media tab), and a motion
+                    // played on the grid would take the drag or halt the pair — the chain ends the grid's drag before it
+                    // installs its flight, which would halt the snap, whose end would play it again.
+                    let target: CGFloat = offset <= layout.containerLayout.insets.top / 2.0 ? 0.0 : layout.containerLayout.insets.top
+                    let isHeld = !self.engine.isScrollEnabled || self.engine.isMoving || self.isDragging || self.engine.isChainedTrailer
+                    if abs(target - offset) > 0.5 && !isHeld {
+                        self.engine.play(.scroll(target: target))
                     }
                 } else {
                     var coveringInsetOffset = self.coveringInsetOffset
@@ -836,7 +980,7 @@ public final class SparseItemGrid: ASDisplayNode {
                 return nil
             }
 
-            let localPoint = self.scrollView.convert(point, from: self.view)
+            let localPoint = self.contentPoint(point)
 
             for (_, visibleItem) in self.visibleItems {
                 if visibleItem.frame.contains(localPoint) {
@@ -869,7 +1013,7 @@ public final class SparseItemGrid: ASDisplayNode {
                 return nil
             }
 
-            let localPoint = self.scrollView.convert(point, from: self.view)
+            let localPoint = self.contentPoint(point)
 
             for (id, visibleItem) in self.visibleItems {
                 if visibleItem.frame.contains(localPoint) {
@@ -887,24 +1031,90 @@ public final class SparseItemGrid: ASDisplayNode {
         
         private var accessibilityItemElements: [AnyHashable: SparseItemGridAccessibilityElement] = [:]
         
-        /// VoiceOver: the grid's items, as elements of the grid's scroll view (so UIKit scrolls it to a focused item and
-        /// their frames, in its content space, stay right while it scrolls). Listed: the items on screen plus the
-        /// already-loaded row beyond each edge, as ListView's edge rows, so swiping reaches the next row; focusing one asks
-        /// the host to bring it on screen (`accessibilityItemFocused`). Items are layers, so without this the grid is empty
-        /// to VoiceOver. Built only when asked; elements are kept per item so focus survives the next query.
+        private var lastAccessibilityFocusedIndex: Int?
+
+        /// The part of the viewport VoiceOver reads, in the viewport's coordinates: inside the insets the host covers (the
+        /// profile's navigation bar and pane tabs above, a panel below), and on screen.
+        private func accessibilityBand() -> CGRect? {
+            guard let layout = self.layout, let window = self.view.window else {
+                return nil
+            }
+            let size = layout.containerLayout.size
+            let insets = layout.containerLayout.insets
+            let uncovered = CGRect(x: 0.0, y: insets.top, width: size.width, height: size.height - insets.top - insets.bottom)
+            let band = uncovered.intersection(self.view.convert(window.bounds, from: window))
+            if band.isNull || band.isEmpty {
+                return nil
+            }
+            return band
+        }
+
+        /// VoiceOver focused an item (MediaGrid's rule): its row comes fully into the band with part of the row after it,
+        /// in the direction VoiceOver moves, showing at the edge, so the next swipe has an element on screen to move to.
+        private func accessibilityItemDidBecomeFocused(index: Int) {
+            guard let layout = self.layout, let band = self.accessibilityBand() else {
+                return
+            }
+            let forward = self.lastAccessibilityFocusedIndex.flatMap({ index >= $0 }) ?? true
+            self.lastAccessibilityFocusedIndex = index
+            let frame = layout.frame(at: index).offsetBy(dx: 0.0, dy: -self.presentedOffset)
+            let peek: CGFloat = 22.0
+            let minY = band.minY + (forward ? 0.0 : peek)
+            let maxY = band.maxY - (forward ? peek : 0.0)
+            if frame.minY < minY {
+                self.scrollWithDelta(frame.minY - (band.minY + peek))
+            } else if frame.maxY > maxY {
+                self.scrollWithDelta(frame.maxY - (band.maxY - peek))
+            }
+        }
+
+        /// VoiceOver's three-finger swipe (ASDK forwards the view's `accessibilityScroll:`): a page of the band; focus moves
+        /// to the first item now inside it.
+        override func accessibilityScroll(_ direction: UIAccessibilityScrollDirection) -> Bool {
+            guard let band = self.accessibilityBand(), self.engine.isScrollEnabled else {
+                return false
+            }
+            let distance: CGFloat
+            switch direction {
+            case .down:
+                distance = band.height
+            case .up:
+                distance = -band.height
+            default:
+                return false
+            }
+            let previousOffset = self.engine.offset
+            let target = max(0.0, min(self.maxContentOffset, previousOffset + distance))
+            if abs(target - previousOffset) < 1.0 {
+                return false
+            }
+            self.stopScrollToTop()
+            self.setContentOffset(target, notify: true)
+            let first = self.viewportAccessibilityElements().first(where: { element in
+                guard let element = element as? SparseItemGridAccessibilityElement else {
+                    return false
+                }
+                let frame = element.accessibilityFrameInContainerSpace
+                return band.contains(CGPoint(x: frame.midX, y: frame.midY))
+            })
+            UIAccessibility.post(notification: .layoutChanged, argument: first)
+            return true
+        }
+
+        /// VoiceOver: the grid's items, as elements of the viewport's view (ASDK asks the node). Listed: the items on
+        /// screen plus the already-loaded row beyond each edge, as ListView's edge rows, so swiping reaches the next row;
+        /// focusing one scrolls it in (`accessibilityItemDidBecomeFocused`) and tells the host where it is now
+        /// (`accessibilityItemFocused`, for a host whose own scrolling must bring it on screen). Items are layers, so
+        /// without this the grid is empty to VoiceOver. Built only when asked; elements are kept per item so focus
+        /// survives the next query, and read their frames when asked.
         override var accessibilityElements: [Any]? {
             get {
-                if self.scrollView.accessibilityElementsProvider == nil {
-                    self.scrollView.accessibilityElementsProvider = { [weak self] in
-                        return self?.scrollViewAccessibilityElements() ?? []
-                    }
-                }
-                return [self.scrollView]
+                return self.viewportAccessibilityElements()
             } set(value) {
             }
         }
         
-        private func scrollViewAccessibilityElements() -> [Any] {
+        private func viewportAccessibilityElements() -> [Any] {
             guard let items = self.items, let layout = self.layout, let window = self.view.window, items.count > 0 else {
                 self.accessibilityItemElements.removeAll()
                 return []
@@ -912,8 +1122,8 @@ public final class SparseItemGrid: ASDisplayNode {
             // The part of the scroll view on screen (the profile scrolls the grid's pane partly out of the window), in
             // content coordinates, widened by one row on each side.
             // The insets are the part the host covers (the profile's navigation bar and pane tabs above, a panel below).
-            let uncovered = self.scrollView.bounds.inset(by: UIEdgeInsets(top: layout.containerLayout.insets.top, left: 0.0, bottom: layout.containerLayout.insets.bottom, right: 0.0))
-            let onScreen = uncovered.intersection(self.scrollView.convert(window.bounds, from: window))
+            let uncovered = self.visibleContentBounds.inset(by: UIEdgeInsets(top: layout.containerLayout.insets.top, left: 0.0, bottom: layout.containerLayout.insets.bottom, right: 0.0))
+            let onScreen = uncovered.intersection(self.view.convert(window.bounds, from: window).offsetBy(dx: 0.0, dy: self.presentedOffset))
             if onScreen.isNull || onScreen.isEmpty {
                 self.accessibilityItemElements.removeAll()
                 return []
@@ -955,13 +1165,19 @@ public final class SparseItemGrid: ASDisplayNode {
                 if let current = self.accessibilityItemElements[item.id] {
                     element = current
                 } else {
-                    element = SparseItemGridAccessibilityElement(accessibilityContainer: self.scrollView)
+                    element = SparseItemGridAccessibilityElement(accessibilityContainer: self.view)
                     self.accessibilityItemElements[item.id] = element
                 }
                 element.accessibilityLabel = description.label
                 element.accessibilityValue = description.value
                 element.accessibilityTraits = description.traits
-                element.accessibilityFrameInContainerSpace = visibleItem.frame
+                let index = item.index
+                element.frameInContainer = { [weak self] in
+                    guard let self, let layout = self.layout else {
+                        return nil
+                    }
+                    return layout.frame(at: index).offsetBy(dx: 0.0, dy: -self.presentedOffset)
+                }
                 element.activate = { [weak items, weak displayLayer] in
                     guard let items, let displayLayer else {
                         return false
@@ -975,16 +1191,17 @@ public final class SparseItemGrid: ASDisplayNode {
                     }
                     return items.itemBinding.accessibilityPerformContextAction(item: item, itemLayer: displayLayer)
                 }
-                element.focused = { [weak self, weak displayLayer] in
-                    guard let self, let displayLayer else {
+                element.focused = { [weak self] in
+                    guard let self, let layout = self.layout else {
                         return
                     }
+                    self.accessibilityItemDidBecomeFocused(index: index)
                     var grid: ASDisplayNode? = self.supernode
                     while let current = grid, !(current is SparseItemGrid) {
                         grid = current.supernode
                     }
                     if let grid = grid as? SparseItemGrid {
-                        grid.accessibilityItemFocused?(self.scrollView.convert(displayLayer.frame, to: grid.view))
+                        grid.accessibilityItemFocused?(self.view.convert(layout.frame(at: index).offsetBy(dx: 0.0, dy: -self.presentedOffset), to: grid.view))
                     }
                 }
                 element.updateContextAction(name: description.contextActionName)
@@ -1001,13 +1218,13 @@ public final class SparseItemGrid: ASDisplayNode {
                 return nil
             }
 
-            let localPoint = self.scrollView.convert(point, from: self.view)
+            let localPoint = self.contentPoint(point)
 
             for (id, visibleItem) in self.visibleItems {
                 if visibleItem.frame.contains(localPoint) {
                     for item in items.items {
                         if item.id == id {
-                            return (item, visibleItem.displayLayer, self.view.layer.convert(point, to: visibleItem.displayLayer))
+                            return (item, visibleItem.displayLayer, self.contentHost.layer.convert(localPoint, to: visibleItem.displayLayer))
                         }
                     }
                     return nil
@@ -1028,7 +1245,7 @@ public final class SparseItemGrid: ASDisplayNode {
                 }
             }
 
-            let localPoint = self.scrollView.convert(point, from: self.view)
+            let localPoint = self.contentPoint(point)
 
             var closestItem: (CGFloat, Int, AnyHashable)?
             for (id, visibleItem) in self.visibleItems {
@@ -1089,11 +1306,11 @@ public final class SparseItemGrid: ASDisplayNode {
             guard let layout = self.layout else {
                 return nil
             }
-            return self.scrollView.convert(layout.frame(at: index), to: self.view)
+            return layout.frame(at: index).offsetBy(dx: 0.0, dy: -self.presentedOffset)
         }
 
         func frameForItem(layer: SparseItemGridLayer) -> CGRect {
-            return self.scrollView.convert(layer.frame, to: self.view)
+            return layer.frame.offsetBy(dx: 0.0, dy: -self.presentedOffset)
         }
 
         func scrollToItem(at index: Int, force: Bool) {
@@ -1104,14 +1321,15 @@ public final class SparseItemGrid: ASDisplayNode {
                 return
             }
             let itemFrame = layout.frame(at: index)
-            var contentOffset = floor(itemFrame.midY - self.scrollView.bounds.height / 2.0)
-            if contentOffset > self.scrollView.contentSize.height - self.scrollView.bounds.height {
-                contentOffset = self.scrollView.contentSize.height - self.scrollView.bounds.height
+            var contentOffset = floor(itemFrame.midY - self.viewportHeight / 2.0)
+            if contentOffset > self.contentSizeHeight - self.viewportHeight {
+                contentOffset = self.contentSizeHeight - self.viewportHeight
             }
             if contentOffset < 0.0 {
                 contentOffset = 0.0
             }
-            self.scrollView.setContentOffset(CGPoint(x: 0.0, y: contentOffset), animated: false)
+            self.stopScrollToTop()
+            self.setContentOffset(contentOffset, notify: true)
         }
 
         func ensureItemVisible(index: Int, anyAmount: Bool) {
@@ -1123,7 +1341,7 @@ public final class SparseItemGrid: ASDisplayNode {
             }
 
             let itemFrame = layout.frame(at: index)
-            let visibleBounds = self.scrollView.bounds
+            let visibleBounds = self.visibleContentBounds
             if anyAmount {
                 if itemFrame.intersects(visibleBounds) {
                     return
@@ -1136,76 +1354,103 @@ public final class SparseItemGrid: ASDisplayNode {
 
             var contentOffset: CGFloat
             if itemFrame.midY >= visibleBounds.maxY {
-                contentOffset = itemFrame.maxY - self.scrollView.bounds.height + layout.containerLayout.insets.bottom
+                contentOffset = itemFrame.maxY - self.viewportHeight + layout.containerLayout.insets.bottom
             } else {
                 contentOffset = itemFrame.minY - layout.containerLayout.insets.top
             }
 
-            if contentOffset > self.scrollView.contentSize.height - self.scrollView.bounds.height {
-                contentOffset = self.scrollView.contentSize.height - self.scrollView.bounds.height
+            if contentOffset > self.contentSizeHeight - self.viewportHeight {
+                contentOffset = self.contentSizeHeight - self.viewportHeight
             }
             if contentOffset < 0.0 {
                 contentOffset = 0.0
             }
-            self.scrollView.setContentOffset(CGPoint(x: 0.0, y: contentOffset), animated: false)
+            self.stopScrollToTop()
+            self.setContentOffset(contentOffset, notify: true)
         }
 
+        static let scrollToTopMaxDistance: CGFloat = 2.0
+        static let scrollToTopDuration: CFTimeInterval = 0.3
+
+        var motionClock: () -> CFTimeInterval = {
+            return CACurrentMediaTime()
+        }
+        private var scrollToTopAnimation: (from: CGFloat, start: CFTimeInterval)?
+        private var scrollToTopLink: CADisplayLink?
+
+        var isScrollingToTop: Bool {
+            return self.scrollToTopAnimation != nil
+        }
+
+        /// The Media tab's scroll-to-top (`MediaGridView.scrollToTop(animated:)`, the user's decision): a jump to at most
+        /// two screens from the top, then a cubic ease-out on the main thread, so every frame shows laid-out rows (a
+        /// render-server scroll from deep in a long list would pass over rows the main thread never laid out).
         func scrollToTop() -> Bool {
-            if self.scrollView.contentOffset.y > 0.0 {
-                self.scrollView.setContentOffset(CGPoint(), animated: true)
-                return true
-            } else {
+            let offset = self.engine.offset
+            if offset <= 0.0 {
                 return false
             }
+            self.stopScrollToTop()
+            self.isSettingOffset = true
+            self.engine.haltMotionInPlace()
+            self.isSettingOffset = false
+            // Off screen there is nothing to ease (MediaGrid's rule): the top at once.
+            if offset <= 0.5 || !self.isNodeLoaded || self.view.window == nil {
+                self.setContentOffset(0.0, notify: true)
+                return true
+            }
+            var from = offset
+            let limit = Viewport.scrollToTopMaxDistance * self.viewportHeight
+            if from > limit {
+                from = limit
+                self.setContentOffset(from, notify: true)
+            }
+            self.scrollToTopAnimation = (from, self.motionClock())
+            do {
+                let link = CADisplayLink(target: SparseItemGridDisplayLinkTarget(self, step: { viewport in
+                    viewport.stepScrollToTop()
+                }), selector: #selector(SparseItemGridDisplayLinkTarget.tick))
+                link.add(to: .main, forMode: .common)
+                self.scrollToTopLink = link
+            }
+            return true
+        }
+
+        func stepScrollToTop() {
+            guard let animation = self.scrollToTopAnimation else {
+                self.stopScrollToTop()
+                return
+            }
+            let t = min(1.0, max(0.0, (self.motionClock() - animation.start) / Viewport.scrollToTopDuration))
+            let eased = 1.0 - pow(1.0 - CGFloat(t), 3.0)
+            self.setContentOffset(animation.from * (1.0 - eased), notify: true)
+            if t >= 1.0 {
+                self.stopScrollToTop()
+                self.motionEnded()
+            }
+        }
+
+        func stopScrollToTop() {
+            self.scrollToTopAnimation = nil
+            self.scrollToTopLink?.invalidate()
+            self.scrollToTopLink = nil
+        }
+
+        deinit {
+            self.scrollToTopLink?.invalidate()
+        }
+
+        /// Off screen nothing moves: a flight (the chain's as well, which stops with it) and the scroll-to-top ease halt.
+        override func didExitHierarchy() {
+            super.didExitHierarchy()
+            self.stopScrolling()
         }
 
         func stopScrolling() {
-            self.scrollView.setContentOffset(self.scrollView.contentOffset, animated: false)
-        }
-
-        func transferVelocity(_ velocity: CGFloat) {
-            if velocity <= 0.0 {
-                return
-            }
-            self.decelerationAnimator?.isPaused = true
-            let startTime = CACurrentMediaTime()
-            var currentOffset = self.scrollView.contentOffset
-            let decelerationRate: CGFloat = 0.998
-            self.scrollView.forceDecelerating = true
-            self.scrollViewDidEndDragging(self.scrollView, willDecelerate: true)
-            self.decelerationAnimator = ConstantDisplayLinkAnimator(update: { [weak self] in
-                guard let strongSelf = self else {
-                    return
-                }
-                let t = CACurrentMediaTime() - startTime
-                var currentVelocity = velocity * 15.0 * CGFloat(pow(Double(decelerationRate), 1000.0 * t))
-                currentOffset.y += currentVelocity
-                let maxOffset = strongSelf.scrollView.contentSize.height - strongSelf.scrollView.bounds.height
-                if currentOffset.y >= maxOffset {
-                    currentOffset.y = maxOffset
-                    currentVelocity = 0.0
-                }
-                if currentOffset.y < 0.0 {
-                    currentOffset.y = 0.0
-                    currentVelocity = 0.0
-                }
-
-                var didEnd = false
-                if abs(currentVelocity) < 0.1 {
-                    strongSelf.decelerationAnimator?.isPaused = true
-                    strongSelf.decelerationAnimator = nil
-                    didEnd = true
-                }
-                var contentOffset = strongSelf.scrollView.contentOffset
-                contentOffset.y = floorToScreenPixels(currentOffset.y)
-                strongSelf.scrollView.setContentOffset(contentOffset, animated: false)
-                strongSelf.scrollViewDidScroll(strongSelf.scrollView)
-                if didEnd {
-                    strongSelf.scrollViewDidEndDecelerating(strongSelf.scrollView)
-                    strongSelf.scrollView.forceDecelerating = false
-                }
-            })
-            self.decelerationAnimator?.isPaused = false
+            self.stopScrollToTop()
+            self.isSettingOffset = true
+            self.engine.haltMotionInPlace()
+            self.isSettingOffset = false
         }
 
         func updateShimmerColors() {
@@ -1226,41 +1471,46 @@ public final class SparseItemGrid: ASDisplayNode {
             let shimmerColors = items.itemBinding.getShimmerColors()
 
             if resetScrolling {
-                if !self.scrollView.bounds.isEmpty {
-                    //get anchor item id
-                }
-
                 self.ignoreScrolling = true
-                self.scrollView.frame = CGRect(origin: CGPoint(), size: layout.containerLayout.size)
-                self.scrollView.contentSize = CGSize(width: layout.containerLayout.size.width, height: contentHeight + layout.containerLayout.insets.bottom)
+                self.contentHost.frame = CGRect(origin: CGPoint(), size: layout.containerLayout.size)
+                self.contentSizeHeight = contentHeight + layout.containerLayout.insets.bottom
+                self.engine.setEdges(min: 0.0, max: self.maxContentOffset)
                 self.ignoreScrolling = false
             }
 
-            if layout.containerLayout.lockScrollingAtTop {
-                self.scrollView.isScrollEnabled = false
-
-                self.ignoreScrolling = true
-                self.scrollView.setContentOffset(CGPoint(x: 0.0, y: 0.0), animated: false)
-                self.ignoreScrolling = false
+            let isLocked = layout.containerLayout.lockScrollingAtTop
+            let lockBegan = isLocked && !self.appliedLock
+            self.appliedLock = isLocked
+            self.updateScrollEnabled()
+            if isLocked {
+                // Unchained the lock keeps the grid at its top on every pass (its scrolling is off). Chained, the chain
+                // keeps it there below the pin by itself, and the lock only returns a grid left scrolled at rest, as it
+                // begins: the chain's motion may still read the frame before, and zeroing it would halt the pair.
+                let isChained = self.engine.isChainedTrailer
+                if self.engine.offset != 0.0 && (!isChained || (lockBegan && !self.engine.isMoving)) {
+                    self.stopScrollToTop()
+                    self.ignoreScrolling = true
+                    self.engine.setOffset(0.0)
+                    self.ignoreScrolling = false
+                }
             } else {
-                self.scrollView.isScrollEnabled = true
                 if let (y, index) = restoreScrollPosition {
                     let itemFrame = layout.frame(at: index)
                     var contentOffset = itemFrame.minY - y
-                    if contentOffset > self.scrollView.contentSize.height - self.scrollView.bounds.height {
-                        contentOffset = self.scrollView.contentSize.height - self.scrollView.bounds.height
+                    if contentOffset > self.contentSizeHeight - self.viewportHeight {
+                        contentOffset = self.contentSizeHeight - self.viewportHeight
                     }
                     if contentOffset < 0.0 {
                         contentOffset = 0.0
                     }
 
                     self.ignoreScrolling = true
-                    self.scrollView.setContentOffset(CGPoint(x: 0.0, y: contentOffset), animated: false)
+                    self.engine.setOffset(contentOffset)
                     self.ignoreScrolling = false
                 }
             }
 
-            let visibleBounds = self.scrollView.bounds
+            let visibleBounds = self.visibleContentBounds
 
             var validIds = Set<AnyHashable>()
             var usedPlaceholderCount = 0
@@ -1271,7 +1521,18 @@ public final class SparseItemGrid: ASDisplayNode {
             
             let addBlur = layout.centerItems
 
-            let visibleRange = layout.visibleItemRange(for: visibleBounds, count: items.count)
+            // While the content moves the grid binds a screen above and below and the flight's destination: a
+            // render-server flight is presented ahead of the main thread, which a stall stops altogether.
+            let isMoving = self.engine.isMoving || self.flightTargetOffset != nil
+            // At rest a row above the viewport as well as the spare row below (`visibleItemRange`): VoiceOver lists the
+            // bound row beyond each edge, so its swipe reaches the next row (a scroll view used to page itself in).
+            let rowHeight = layout.itemSize.height + layout.itemSpacing
+            let bindingBounds = isMoving ? visibleBounds.insetBy(dx: 0.0, dy: -visibleBounds.height) : CGRect(x: visibleBounds.minX, y: visibleBounds.minY - rowHeight, width: visibleBounds.width, height: visibleBounds.height + rowHeight)
+            let visibleRange = layout.visibleItemRange(for: bindingBounds, count: items.count)
+            var targetRange: (minIndex: Int, maxIndex: Int)?
+            if let flightTargetOffset = self.flightTargetOffset, flightTargetOffset.isFinite {
+                targetRange = layout.visibleItemRange(for: CGRect(origin: CGPoint(x: 0.0, y: flightTargetOffset), size: visibleBounds.size), count: items.count)
+            }
             if visibleRange.maxIndex >= visibleRange.minIndex {
                 let processItemAtIndex: (Int) -> Void = { index in
                     if let item = items.item(at: index) {
@@ -1295,12 +1556,12 @@ public final class SparseItemGrid: ASDisplayNode {
                             
                             if let layer = itemLayer.layer {
                                 if let reorderingItem = self.reorderingItem, let visibleReorderingItem = self.visibleItems[reorderingItem.id] {
-                                    self.scrollView.layer.insertSublayer(layer, below: visibleReorderingItem.layer)
+                                    self.contentHost.layer.insertSublayer(layer, below: visibleReorderingItem.layer)
                                 } else {
-                                    self.scrollView.layer.addSublayer(layer)
+                                    self.contentHost.layer.addSublayer(layer)
                                 }
                             } else if let view = itemLayer.view {
-                                self.scrollView.addSubview(view)
+                                self.contentHost.addSubview(view)
                             }
                         }
                         
@@ -1312,7 +1573,7 @@ public final class SparseItemGrid: ASDisplayNode {
                                 blurLayer = SimpleLayer()
                                 blurLayer.masksToBounds = true
                                 blurLayer.zPosition = -1.0
-                                self.scrollView.layer.addSublayer(blurLayer)
+                                self.contentHost.layer.addSublayer(blurLayer)
                                 itemLayer.blurLayer = blurLayer
                             }
                         } else if let blurLayer = itemLayer.blurLayer {
@@ -1326,7 +1587,7 @@ public final class SparseItemGrid: ASDisplayNode {
                                 placeholderLayer = current
                             } else {
                                 placeholderLayer = items.itemBinding.createShimmerLayer() ?? Shimmer.Layer()
-                                self.scrollView.layer.insertSublayer(placeholderLayer, at: 0)
+                                self.contentHost.layer.insertSublayer(placeholderLayer, at: 0)
                                 itemLayer.shimmerLayer = placeholderLayer
                             }
                             
@@ -1396,7 +1657,7 @@ public final class SparseItemGrid: ASDisplayNode {
                             placeholderLayer = self.visiblePlaceholders[usedPlaceholderCount]
                         } else {
                             placeholderLayer = items.itemBinding.createShimmerLayer() ?? Shimmer.Layer()
-                            self.scrollView.layer.addSublayer(placeholderLayer)
+                            self.contentHost.layer.addSublayer(placeholderLayer)
                             self.visiblePlaceholders.append(placeholderLayer)
                         }
                         let itemFrame = layout.frame(at: index)
@@ -1408,6 +1669,11 @@ public final class SparseItemGrid: ASDisplayNode {
                 }
                 for index in visibleRange.minIndex ... visibleRange.maxIndex {
                     processItemAtIndex(index)
+                }
+                if let targetRange, targetRange.maxIndex >= targetRange.minIndex {
+                    for index in targetRange.minIndex ... targetRange.maxIndex where index < visibleRange.minIndex || index > visibleRange.maxIndex {
+                        processItemAtIndex(index)
+                    }
                 }
                 if let reorderingItem = self.reorderingItem, let items = self.items {
                     var reorderingItemIndex: Int?
@@ -1488,9 +1754,10 @@ public final class SparseItemGrid: ASDisplayNode {
             }
 
             if !items.items.isEmpty {
-                let visibleBounds = self.scrollView.bounds
+                let visibleBounds = self.visibleContentBounds
                 let visibleRange = layout.visibleItemRange(for: visibleBounds, count: items.count)
-                for index in visibleRange.minIndex ... visibleRange.maxIndex {
+                // Empty when the viewport is wholly past the items (see `updateScrollingArea`).
+                for index in stride(from: visibleRange.minIndex, through: visibleRange.maxIndex, by: 1) {
                     if items.item(at: index) == nil {
                         //let closestItem = items.closestItem(at: index)
                         let closestHole = items.closestHole(to: index)
@@ -1517,32 +1784,35 @@ public final class SparseItemGrid: ASDisplayNode {
             }
         }
 
-        func setScrollingArea(scrollingArea: SparseItemGridScrollingArea?) {
+        func setScrollingArea(scrollingArea: SparseItemGridScrollingArea?, grid: SparseItemGrid) {
             if self.scrollingArea === scrollingArea {
                 return
             }
             self.scrollingArea = scrollingArea
 
             if let scrollingArea = self.scrollingArea {
-                scrollingArea.beginScrolling = { [weak self] in
-                    guard let strongSelf = self else {
+                // The scroller drives the engine through its target path, as MediaGrid's hosts do.
+                scrollingArea.beginScrolling = {
+                    return nil
+                }
+                scrollingArea.beginScrollingTarget = { [weak self, weak grid] in
+                    guard let strongSelf = self, let grid else {
                         return nil
                     }
-                    if let decelerationAnimator = strongSelf.decelerationAnimator {
-                        strongSelf.scrollView.forceDecelerating = false
-                        strongSelf.decelerationAnimator = nil
-                        decelerationAnimator.invalidate()
-                    }
+                    strongSelf.stopScrollToTop()
                     strongSelf.items?.itemBinding.onBeginFastScrolling()
-                    return strongSelf.scrollView
+                    return grid
                 }
                 scrollingArea.setContentOffset = { [weak self] offset in
                     guard let strongSelf = self else {
                         return
                     }
                     strongSelf.isFastScrolling = true
-                    strongSelf.scrollView.setContentOffset(offset, animated: false)
+                    strongSelf.setContentOffset(offset.y, notify: true)
                     strongSelf.isFastScrolling = false
+                }
+                scrollingArea.finishedScrolling = { [weak self] in
+                    self?.motionEnded()
                 }
                 self.updateScrollingArea()
             }
@@ -1558,9 +1828,11 @@ public final class SparseItemGrid: ASDisplayNode {
             let contentHeight = layout.contentHeight(count: items.count)
 
             var tag: Int32?
-            let visibleBounds = self.scrollView.bounds
+            let visibleBounds = self.visibleContentBounds
             let visibleRange = layout.visibleItemRange(for: visibleBounds, count: items.count)
-            for index in visibleRange.minIndex ... visibleRange.maxIndex {
+            // Empty when the viewport is wholly past the items (a bounce overshooting a short list's end on CoreList's
+            // engine): a closed range of it traps.
+            for index in stride(from: visibleRange.minIndex, through: visibleRange.maxIndex, by: 1) {
                 if let tagValue = items.tag(atIndexOrLower: index) {
                     tag = tagValue
                     break
@@ -1582,8 +1854,8 @@ public final class SparseItemGrid: ASDisplayNode {
                         containerSize: layout.containerLayout.size,
                         containerInsets: layout.containerLayout.insets,
                         contentHeight: contentHeight,
-                        contentOffset: self.scrollView.bounds.minY,
-                        isScrolling: self.scrollView.isDragging || self.scrollView.isDecelerating || self.decelerationAnimator != nil,
+                        contentOffset: self.engine.offset,
+                        isScrolling: self.isDragging || self.engine.isMoving,
                         date: (dateString ?? "", tag ?? 0),
                         theme: self.theme,
                         transition: .immediate
@@ -1612,179 +1884,6 @@ public final class SparseItemGrid: ASDisplayNode {
         }
     }
 
-    private final class ViewportTransition: ASDisplayNode {
-        struct InteractiveState {
-            var anchorLocation: CGPoint
-            var initialScale: CGFloat
-            var targetScale: CGFloat
-        }
-
-        let interactiveState: InteractiveState?
-        let layout: ContainerLayout
-        let anchorItemIndex: Int
-        let transitionAnchorPoint: CGPoint
-        let fromViewport: Viewport
-        let toViewport: Viewport
-
-        var currentProgress: CGFloat = 0.0
-
-        var coveringInsetOffset: CGFloat {
-            return self.fromViewport.coveringInsetOffset * (1.0 - self.currentProgress) + self.toViewport.coveringInsetOffset * self.currentProgress
-        }
-        
-        var contentBottomOffset: CGFloat {
-            return self.fromViewport.contentBottomOffset * (1.0 - self.currentProgress) + self.toViewport.contentBottomOffset * self.currentProgress
-        }
-        
-        var offset: CGFloat {
-            return self.fromViewport.offset * (1.0 - self.currentProgress) + self.toViewport.offset * self.currentProgress
-        }
-
-        let coveringOffsetUpdated: (ContainedViewLayoutTransition) -> Void
-        let offsetUpdated: (ContainedViewLayoutTransition) -> Void
-
-        init(interactiveState: InteractiveState?, layout: ContainerLayout, anchorItemIndex: Int, transitionAnchorPoint: CGPoint, from fromViewport: Viewport, to toViewport: Viewport, coveringOffsetUpdated: @escaping (ContainedViewLayoutTransition) -> Void, offsetUpdated: @escaping (ContainedViewLayoutTransition) -> Void) {
-            self.interactiveState = interactiveState
-            self.layout = layout
-            self.anchorItemIndex = anchorItemIndex
-            self.transitionAnchorPoint = transitionAnchorPoint
-            self.fromViewport = fromViewport
-            self.toViewport = toViewport
-            self.coveringOffsetUpdated = coveringOffsetUpdated
-            self.offsetUpdated = offsetUpdated
-
-            super.init()
-            
-            self.fromViewport.allowsGroupOpacity = true
-            self.toViewport.allowsGroupOpacity = true
-
-            self.addSubnode(fromViewport)
-            self.addSubnode(toViewport)
-        }
-        
-        deinit {
-            self.fromViewport.allowsGroupOpacity = false
-            self.toViewport.allowsGroupOpacity = false
-        }
-
-        func update(progress: CGFloat, transition: ContainedViewLayoutTransition, completion: @escaping () -> Void) {
-            guard var fromAnchorFrame = self.fromViewport.frameForItem(at: self.anchorItemIndex) else {
-                return
-            }
-            guard var toAnchorFrame = self.toViewport.frameForItem(at: self.anchorItemIndex) else {
-                return
-            }
-
-            let previousProgress = self.currentProgress
-            self.currentProgress = progress
-
-            var fromAnchorPoint = CGPoint()
-            var toAnchorPoint = CGPoint()
-            var fromDeltaOffset = CGPoint()
-            var fromScale: CGFloat = 1.0
-            var toScale: CGFloat = 1.0
-
-            var searchOffset: CGFloat = 0.0
-
-            while true {
-                //let fixedAnchorPoint = CGPoint(x: fromAnchorFrame.midX, y: fromAnchorFrame.midY)
-                var fixedAnchorPoint = self.transitionAnchorPoint
-                if fixedAnchorPoint.x < self.layout.size.width / 2.0 {
-                    fixedAnchorPoint.x = 0.0
-                } else {
-                    fixedAnchorPoint.x = self.layout.size.width
-                }
-
-                if let fromItem = self.fromViewport.anchorItem(at: fixedAnchorPoint), let fromFrame = self.fromViewport.frameForItem(at: fromItem.0.index) {
-                    print("fromColumn: \(fromItem.1)")
-                    fromAnchorFrame = fromFrame
-
-                    fromAnchorFrame.origin.y = fromFrame.midY
-                    fromAnchorFrame.origin.x = fromFrame.midX
-                    fromAnchorFrame.size.width = 0.0
-                } else {
-                    print("find item1")
-                }
-
-                if let toItem = self.toViewport.anchorItem(at: fixedAnchorPoint.offsetBy(dx: searchOffset, dy: 0.0)), let toFrame = self.toViewport.frameForItem(at: toItem.0.index) {
-                    toAnchorFrame = toFrame
-                    print("toColumn: \(toItem.1)")
-
-                    toAnchorFrame.origin.y = toFrame.midY
-                    toAnchorFrame.origin.x = toFrame.midX
-                    toAnchorFrame.size.width = 0.0
-                } else {
-                    print("find item2")
-                }
-
-                fromAnchorPoint = CGPoint(x: fromAnchorFrame.midX, y: fromAnchorFrame.midY)
-                toAnchorPoint = CGPoint(x: toAnchorFrame.midX, y: toAnchorFrame.midY)
-
-                let initialFromViewportScale: CGFloat = 1.0
-                let targetFromViewportScale: CGFloat = toAnchorFrame.height / fromAnchorFrame.height
-
-                let initialToViewportScale: CGFloat = fromAnchorFrame.height / toAnchorFrame.height
-                let targetToViewportScale: CGFloat = 1.0
-
-                fromScale = initialFromViewportScale * (1.0 - progress) + targetFromViewportScale * progress
-                toScale = initialToViewportScale * (1.0 - progress) + targetToViewportScale * progress
-
-                fromDeltaOffset = CGPoint(x: toAnchorPoint.x - fromAnchorPoint.x, y: toAnchorPoint.y - fromAnchorPoint.y)
-
-                if fromDeltaOffset.x > 0.0 && abs(searchOffset) < 1000.0 {
-                    searchOffset += -4.0
-                    //continue
-                    break
-                } else {
-                    if fromDeltaOffset.x <= 0.0 {
-                        print("fail")
-                    }
-                    break
-                }
-            }
-
-            let toDeltaOffset = CGPoint(x: -fromDeltaOffset.x, y: -fromDeltaOffset.y)
-
-            print("direction: \(fromDeltaOffset.x < 0.0)")
-
-            let fromOffset = CGPoint(x: 0.0 * (1.0 - progress) + fromDeltaOffset.x * progress, y: 0.0 * (1.0 - progress) + fromDeltaOffset.y * progress)
-            let toOffset = CGPoint(x: toDeltaOffset.x * (1.0 - progress) + 0.0 * progress, y: toDeltaOffset.y * (1.0 - progress) + 0.0 * progress)
-
-            var fromTransform = CGAffineTransform.identity
-            fromTransform = fromTransform.translatedBy(x: fromAnchorPoint.x, y: fromAnchorPoint.y)
-            fromTransform = fromTransform.translatedBy(x: fromOffset.x, y: fromOffset.y)
-            fromTransform = fromTransform.scaledBy(x: fromScale, y: fromScale)
-            fromTransform = fromTransform.translatedBy(x: -fromAnchorPoint.x, y: -fromAnchorPoint.y)
-
-
-            var toTransform = CGAffineTransform.identity
-            toTransform = toTransform.translatedBy(x: toAnchorPoint.x, y: toAnchorPoint.y)
-            toTransform = toTransform.translatedBy(x: toOffset.x, y: toOffset.y)
-            toTransform = toTransform.scaledBy(x: toScale, y: toScale)
-            toTransform = toTransform.translatedBy(x: -toAnchorPoint.x, y: -toAnchorPoint.y)
-
-            transition.updateTransform(node: self.fromViewport, transform: fromTransform)
-            transition.updateTransform(node: self.toViewport, transform: toTransform)
-            
-            transition.updateAlpha(node: self.toViewport, alpha: progress, completion: { _ in
-                completion()
-            })
-
-            let fromAlphaStartProgress: CGFloat = 0.7
-            let fromAlphaEndProgress: CGFloat = 1.0
-            let fromAlphaProgress = max(0.0, progress - fromAlphaStartProgress) / (fromAlphaEndProgress - fromAlphaStartProgress)
-
-            if previousProgress < fromAlphaStartProgress, progress == 1.0, case let .animated(duration, _) = transition {
-                transition.updateAlpha(node: self.fromViewport, alpha: 1.0 - fromAlphaProgress, delay: duration * 0.5)
-            } else {
-                transition.updateAlpha(node: self.fromViewport, alpha: 1.0 - fromAlphaProgress)
-            }
-
-            self.coveringOffsetUpdated(transition)
-            self.offsetUpdated(transition)
-        }
-    }
-
     private struct ContainerLayout: Equatable {
         var size: CGSize
         var insets: UIEdgeInsets
@@ -1797,7 +1896,6 @@ public final class SparseItemGrid: ASDisplayNode {
     }
 
     private var tapRecognizer: UITapGestureRecognizer?
-    private var pinchRecognizer: UIPinchGestureRecognizer?
     
     private var isReordering: Bool = false
     private var reorderRecognizer: ReorderGestureRecognizer?
@@ -1807,8 +1905,7 @@ public final class SparseItemGrid: ASDisplayNode {
     private var items: Items?
 
     private var currentViewport: Viewport?
-    private var currentViewportTransition: ViewportTransition?
-    private let scrollingArea: SparseItemGridScrollingArea
+    let scrollingArea: SparseItemGridScrollingArea
     
     private var headerText: ComponentView<Empty>?
 
@@ -1818,62 +1915,73 @@ public final class SparseItemGrid: ASDisplayNode {
     private let loadingHoleDisposable = MetaDisposable()
 
     public var coveringInsetOffset: CGFloat {
-        if let currentViewportTransition = self.currentViewportTransition {
-            return currentViewportTransition.coveringInsetOffset
-        } else if let currentViewport = self.currentViewport {
-            return currentViewport.coveringInsetOffset
-        } else {
-            return 0.0
-        }
+        return self.currentViewport?.coveringInsetOffset ?? 0.0
     }
     
     public var contentBottomOffset: CGFloat {
-        if let currentViewportTransition = self.currentViewportTransition {
-            return currentViewportTransition.contentBottomOffset
-        } else if let currentViewport = self.currentViewport {
-            return currentViewport.contentBottomOffset
-        } else {
-            return 0.0
-        }
+        return self.currentViewport?.contentBottomOffset ?? 0.0
     }
     
     public var scrollingOffset: CGFloat {
-        if let currentViewportTransition = self.currentViewportTransition {
-            return currentViewportTransition.offset
-        } else if let currentViewport = self.currentViewport {
-            return currentViewport.offset
-        } else {
-            return 0.0
-        }
+        return self.currentViewport?.offset ?? 0.0
     }
 
-    public var cancelExternalContentGestures: (() -> Void)?
     /// VoiceOver focused an item: its frame in this node's view, for a host whose own scrolling must bring it on screen
     /// (a profile pane below the fold). The grid's scroll view scrolls by itself.
     public var accessibilityItemFocused: ((CGRect) -> Void)?
-    public var zoomLevelUpdated: ((ZoomLevel) -> Void)?
-
-    public var pinchEnabled: Bool = true {
-        didSet {
-            self.pinchRecognizer?.isEnabled = self.pinchEnabled
-        }
-    }
     
+    /// The grid scrolls on CoreList's engine (`.keyframe`: a release plays as a render-server flight). A host may link it
+    /// (`ScrollFlightLink`: the profile's page chains its tabs).
+    public let scrollEngine: PhysicsScrollEngine
+
+    /// The host's wish; the lock (`lockScrollingAtTop`) comes on top of it.
     public var isScrollEnabled: Bool = true {
         didSet {
-            self.currentViewport?.scrollView.isScrollEnabled = self.isScrollEnabled
+            if let currentViewport = self.currentViewport {
+                currentViewport.hostScrollEnabled = self.isScrollEnabled
+                currentViewport.updateScrollEnabled()
+            }
         }
     }
     
     public func scrollWithDelta(_ delta: CGFloat) {
-        if let scrollView = self.currentViewport?.scrollView {
-            scrollView.setContentOffset(CGPoint(x: 0.0, y: scrollView.contentOffset.y + delta), animated: false)
-        }
+        self.currentViewport?.scrollWithDelta(delta)
+    }
+
+    /// The viewport's node: VoiceOver's container (tests ask it as UIKit does, through ASDK's forwarding).
+    var viewportNode: ASDisplayNode? {
+        return self.currentViewport
+    }
+
+    /// The scroll-to-top ease's clock (tests set it).
+    var motionClock: () -> CFTimeInterval = {
+        return CACurrentMediaTime()
+    }
+
+    var isScrollingToTop: Bool {
+        return self.currentViewport?.isScrollingToTop ?? false
+    }
+
+    /// One step of the scroll-to-top ease (a display-link tick).
+    func _testStepScrollToTop() {
+        self.currentViewport?.stepScrollToTop()
+    }
+
+    /// The running flight's destination and begin time (the grid binds ahead of it).
+    var flightTargetOffset: CGFloat? {
+        return self.currentViewport?.flightTargetOffset
+    }
+
+    var flightBeginTime: CFTimeInterval? {
+        return self.currentViewport?.flightBeginTime
     }
 
     public init(theme: PresentationTheme, initialZoomLevel: ZoomLevel? = nil) {
         self.theme = theme
         self.initialZoomLevel = initialZoomLevel
+
+        self.scrollEngine = PhysicsScrollEngine()
+        self.scrollEngine.decelerationMode = .keyframe
 
         self.scrollingArea = SparseItemGridScrollingArea()
 
@@ -1885,9 +1993,6 @@ public final class SparseItemGrid: ASDisplayNode {
         self.tapRecognizer = tapRecognizer
         self.view.addGestureRecognizer(tapRecognizer)
 
-        let pinchRecognizer = UIPinchGestureRecognizer(target: self, action: #selector(self.pinchGesture(_:)))
-        self.pinchRecognizer = pinchRecognizer
-        self.view.addGestureRecognizer(pinchRecognizer)
         
         let reorderRecognizer = ReorderGestureRecognizer(
             shouldBegin: { [weak self] point in
@@ -1935,204 +2040,36 @@ public final class SparseItemGrid: ASDisplayNode {
             guard let self else {
                 return false
             }
-            guard let currentViewport = self.currentViewport else {
-                return false
-            }
-            return currentViewport.scrollView.isDecelerating
+            return self.scrollEngine.isMoving
         }
     }
 
     @objc private func tapGesture(_ recognizer: UITapGestureRecognizer) {
-        guard let currentViewport = self.currentViewport, let items = self.items else {
-            return
-        }
-        if self.currentViewportTransition != nil {
-            return
-        }
         if case .ended = recognizer.state {
-            let location = recognizer.location(in: self.view)
-            if let (item, itemLayer, point) = currentViewport.itemHitTest(at: self.view.convert(location, to: currentViewport.view)) {
-                items.itemBinding.onTap(item: item, itemLayer: itemLayer, point: point)
-            }
+            self.handleTap(at: recognizer.location(in: self.view))
         }
     }
 
-    @objc private func pinchGesture(_ recognizer: UIPinchGestureRecognizer) {
-        guard let containerLayout = self.containerLayout, let items = self.items else {
+    /// A tap at `location` (in the grid's view). One that landed on a flight or a deceleration stopped it and is the
+    /// scroll's (as on a `UIScrollView`): this recognizer sits on the grid's view, above the engine's content host, whose
+    /// hit test keeps such a touch from the items only.
+    private func handleTap(at location: CGPoint) {
+        guard !self.scrollEngine.lastTouchCaughtMovingContent, let currentViewport = self.currentViewport, let items = self.items else {
             return
         }
-
-        switch recognizer.state {
-        case .began:
-            self.cancelExternalContentGestures?()
-        case .changed:
-            let scale = recognizer.scale
-            if let currentViewportTransition = self.currentViewportTransition, let interactiveState = currentViewportTransition.interactiveState {
-
-                let progress = (scale - interactiveState.initialScale) / (interactiveState.targetScale - interactiveState.initialScale)
-                var replacedTransition = false
-
-                if progress < 0.0 || progress > 1.0 {
-                    let boundaryViewport = progress > 1.0 ? currentViewportTransition.toViewport : currentViewportTransition.fromViewport
-                    let zoomLevels = self.availableZoomLevels(width: containerLayout.size.width, startingAt: boundaryViewport.zoomLevel)
-
-                    let isZoomingIn = interactiveState.targetScale > interactiveState.initialScale
-                    var nextZoomLevel: ZoomLevel?
-                    let startScale = progress > 1.0 ? interactiveState.targetScale : interactiveState.initialScale
-                    let nextScale: CGFloat
-                    if isZoomingIn {
-                        if progress > 1.0 {
-                            nextZoomLevel = zoomLevels.increment
-                            nextScale = startScale * 1.25
-                        } else {
-                            nextZoomLevel = zoomLevels.decrement
-                            nextScale = startScale * 0.75
-                        }
-                    } else {
-                        if progress > 1.0 {
-                            nextZoomLevel = zoomLevels.decrement
-                            nextScale = startScale * 0.75
-                        } else {
-                            nextZoomLevel = zoomLevels.increment
-                            nextScale = startScale * 1.25
-                        }
-                    }
-
-                    let anchorLocation = interactiveState.anchorLocation
-
-                    let nextAnchorItemIndex: Int
-                    if let anchorItem = boundaryViewport.anchorItem(at: anchorLocation) {
-                        nextAnchorItemIndex = anchorItem.0.index
-                    } else {
-                        nextAnchorItemIndex = currentViewportTransition.anchorItemIndex
-                    }
-
-                    if let nextZoomLevel = nextZoomLevel, let anchorItemFrame = boundaryViewport.frameForItem(at: nextAnchorItemIndex) {
-                        replacedTransition = true
-
-                        let restoreScrollPosition: (y: CGFloat, index: Int)? = (anchorItemFrame.minY, nextAnchorItemIndex)
-
-                        let nextViewport = Viewport(theme: self.theme, zoomLevel: nextZoomLevel, maybeLoadHoleAnchor: { [weak self] holeAnchor, location in
-                            guard let strongSelf = self else {
-                                return
-                            }
-                            strongSelf.maybeLoadHoleAnchor(holeAnchor: holeAnchor, location: location)
-                        }, coveringOffsetUpdated: { [weak self] viewport, transition in
-                            self?.coveringOffsetUpdated(viewport: viewport, transition: transition)
-                        }, offsetUpdated: { [weak self] viewport, transition in
-                            self?.offsetUpdated(viewport: viewport, transition: transition)
-                        })
-
-                        nextViewport.frame = CGRect(origin: CGPoint(), size: containerLayout.size)
-                        nextViewport.update(containerLayout: containerLayout, items: items, restoreScrollPosition: restoreScrollPosition, synchronous: .semi, transition: .immediate)
-
-                        self.currentViewportTransition?.removeFromSupernode()
-
-                        let nextInteractiveState = ViewportTransition.InteractiveState(anchorLocation: anchorLocation, initialScale: startScale, targetScale: nextScale)
-                        let currentViewportTransition = ViewportTransition(interactiveState: nextInteractiveState, layout: containerLayout, anchorItemIndex: currentViewportTransition.anchorItemIndex, transitionAnchorPoint: currentViewportTransition.transitionAnchorPoint, from: boundaryViewport, to: nextViewport, coveringOffsetUpdated: { [weak self] transition in
-                            self?.transitionCoveringOffsetUpdated(transition: transition)
-                        }, offsetUpdated: { [weak self] transition in
-                            self?.transitionOffsetUpdated(transition: transition)
-                        })
-                        currentViewportTransition.frame = CGRect(origin: CGPoint(), size: containerLayout.size)
-                        self.insertSubnode(currentViewportTransition, belowSubnode: self.scrollingArea)
-                        self.currentViewportTransition = currentViewportTransition
-
-                        let nextProgress = (scale - nextInteractiveState.initialScale) / (nextInteractiveState.targetScale - nextInteractiveState.initialScale)
-                        currentViewportTransition.update(progress: nextProgress, transition: .immediate, completion: {})
-                    }
-                }
-
-                if !replacedTransition {
-                    currentViewportTransition.update(progress: min(1.0, max(0.0, progress)), transition: .immediate, completion: {})
-                }
-            } else if scale != 1.0 {
-                let zoomLevels = self.availableZoomLevels()
-                var nextZoomLevel: ZoomLevel?
-                if scale > 1.0 {
-                    nextZoomLevel = zoomLevels.increment
-                } else {
-                    nextZoomLevel = zoomLevels.decrement
-                }
-                if let previousViewport = self.currentViewport, let nextZoomLevel = nextZoomLevel {
-                    let anchorLocation = recognizer.location(in: self.view)
-
-                    let interactiveState = ViewportTransition.InteractiveState(anchorLocation: anchorLocation, initialScale: 1.0, targetScale: scale > 1.0 ? scale * 1.25 : scale * 0.75)
-
-                    var progress = (scale - interactiveState.initialScale) / (interactiveState.targetScale - interactiveState.initialScale)
-                    progress = max(0.0, min(1.0, progress))
-
-                    if let anchorItem = previousViewport.anchorItem(at: anchorLocation), let anchorItemFrame = previousViewport.frameForItem(at: anchorItem.0.index) {
-                        let restoreScrollPosition: (y: CGFloat, index: Int)? = (anchorItemFrame.minY, anchorItem.0.index)
-                        let anchorItemIndex = anchorItem.0.index
-
-                        let nextViewport = Viewport(theme: self.theme, zoomLevel: nextZoomLevel, maybeLoadHoleAnchor: { [weak self] holeAnchor, location in
-                            guard let strongSelf = self else {
-                                return
-                            }
-                            strongSelf.maybeLoadHoleAnchor(holeAnchor: holeAnchor, location: location)
-                        }, coveringOffsetUpdated: { [weak self] viewport, transition in
-                            self?.coveringOffsetUpdated(viewport: viewport, transition: transition)
-                        }, offsetUpdated: { [weak self] viewport, transition in
-                            self?.offsetUpdated(viewport: viewport, transition: transition)
-                        })
-
-                        nextViewport.frame = CGRect(origin: CGPoint(), size: containerLayout.size)
-                        nextViewport.update(containerLayout: containerLayout, items: items, restoreScrollPosition: restoreScrollPosition, synchronous: .semi, transition: .immediate)
-
-                        let currentViewportTransition = ViewportTransition(interactiveState: interactiveState, layout: containerLayout, anchorItemIndex: anchorItemIndex, transitionAnchorPoint: anchorLocation, from: previousViewport, to: nextViewport, coveringOffsetUpdated: { [weak self] transition in
-                            self?.transitionCoveringOffsetUpdated(transition: transition)
-                        }, offsetUpdated: { [weak self] transition in
-                            self?.transitionOffsetUpdated(transition: transition)
-                        })
-                        currentViewportTransition.frame = CGRect(origin: CGPoint(), size: containerLayout.size)
-                        self.insertSubnode(currentViewportTransition, belowSubnode: self.scrollingArea)
-                        self.currentViewportTransition = currentViewportTransition
-                        currentViewportTransition.update(progress: progress, transition: .immediate, completion: {})
-                    }
-                }
-            }
-        case .ended, .cancelled:
-            if let currentViewportTransition = self.currentViewportTransition, let interactiveState = currentViewportTransition.interactiveState {
-                let scale = recognizer.scale
-                var currentProgress = (scale - interactiveState.initialScale) / (interactiveState.targetScale - interactiveState.initialScale)
-                currentProgress = max(0.0, min(1.0, currentProgress))
-                let progress = currentProgress < 0.3 ? 0.0 : 1.0
-
-                currentViewportTransition.update(progress: progress, transition: .animated(duration: 0.2, curve: .easeInOut), completion: { [weak self, weak currentViewportTransition] in
-                    guard let strongSelf = self, let currentViewportTransition = currentViewportTransition else {
-                        return
-                    }
-
-                    let previousViewport = strongSelf.currentViewport
-
-                    let updatedViewport = progress < 0.5 ? currentViewportTransition.fromViewport : currentViewportTransition.toViewport
-                    strongSelf.currentViewport = updatedViewport
-                    strongSelf.zoomLevelUpdated?(updatedViewport.zoomLevel)
-
-                    if let previousViewport = previousViewport, previousViewport !== strongSelf.currentViewport {
-                        previousViewport.removeFromSupernode()
-                    }
-
-                    if let containerLayout = strongSelf.containerLayout, let currentViewport = strongSelf.currentViewport, let items = strongSelf.items {
-                        strongSelf.insertSubnode(currentViewport, belowSubnode: strongSelf.scrollingArea)
-                        strongSelf.scrollingArea.frame = CGRect(origin: CGPoint(), size: containerLayout.size)
-                        currentViewport.setScrollingArea(scrollingArea: strongSelf.scrollingArea)
-                        currentViewport.frame = CGRect(origin: CGPoint(), size: containerLayout.size)
-                        currentViewport.update(containerLayout: containerLayout, items: items, restoreScrollPosition: nil, synchronous: .semi, transition: .immediate)
-                    }
-
-                    strongSelf.currentViewportTransition = nil
-                    currentViewportTransition.removeFromSupernode()
-                })
-            }
-        default:
-            break
+        if let (item, itemLayer, point) = currentViewport.itemHitTest(at: self.view.convert(location, to: currentViewport.view)) {
+            items.itemBinding.onTap(item: item, itemLayer: itemLayer, point: point)
         }
+    }
+
+    /// Tests: a tap's lift at `location` (in the grid's view).
+    func _testTap(at location: CGPoint) {
+        self.handleTap(at: location)
     }
 
     public func update(size: CGSize, insets: UIEdgeInsets, useSideInsets: Bool, scrollIndicatorInsets: UIEdgeInsets, lockScrollingAtTop: Bool, fixedItemHeight: CGFloat?, fixedItemAspect: CGFloat?, adjustForSmallCount: Bool = true, items: Items, theme: PresentationTheme, synchronous: SparseItemGrid.Synchronous, transition: ComponentTransition = .immediate) {
         self.theme = theme
+        self.currentViewport?.theme = theme
         
         var headerInset: CGFloat = 0.0
         if let headerTextValue = items.headerText {
@@ -2153,11 +2090,12 @@ public final class SparseItemGrid: ASDisplayNode {
                 environment: {},
                 containerSize: CGSize(width: size.width - 16.0 * 2.0, height: 400.0)
             )
+            // In the content host at its content position: it rides the content's motion, a flight's included.
             let headerTextFrame = CGRect(origin: CGPoint(x: floor((size.width - headerTextSize.width) * 0.5), y: insets.top + 18.0), size: headerTextSize)
             if let headerTextView = headerText.view {
-                if headerTextView.superview == nil {
+                if headerTextView.superview !== self.scrollEngine.contentHost {
                     headerTextView.layer.anchorPoint = CGPoint()
-                    self.view.insertSubview(headerTextView, at: 0)
+                    self.scrollEngine.contentHost.insertSubview(headerTextView, at: 0)
                 }
                 headerTextView.center = headerTextFrame.origin
                 headerTextView.bounds = CGRect(origin: CGPoint(), size: headerTextFrame.size)
@@ -2179,16 +2117,14 @@ public final class SparseItemGrid: ASDisplayNode {
 
         if self.isReordering {
             self.tapRecognizer?.isEnabled = false
-            self.pinchRecognizer?.isEnabled = false
             self.reorderRecognizer?.isEnabled = true
         } else {
             self.tapRecognizer?.isEnabled = fixedItemHeight == nil
-            self.pinchRecognizer?.isEnabled = fixedItemHeight == nil
             self.reorderRecognizer?.isEnabled = false
         }
 
         if self.currentViewport == nil {
-            let currentViewport = Viewport(theme: self.theme, zoomLevel: self.initialZoomLevel ?? ZoomLevel(rawValue: 3), maybeLoadHoleAnchor: { [weak self] holeAnchor, location in
+            let currentViewport = Viewport(theme: self.theme, zoomLevel: self.initialZoomLevel ?? ZoomLevel(rawValue: 3), engine: self.scrollEngine, maybeLoadHoleAnchor: { [weak self] holeAnchor, location in
                 guard let strongSelf = self else {
                     return
                 }
@@ -2198,14 +2134,17 @@ public final class SparseItemGrid: ASDisplayNode {
             }, offsetUpdated: { [weak self] viewport, transition in
                 self?.offsetUpdated(viewport: viewport, transition: transition)
             })
+            currentViewport.hostScrollEnabled = self.isScrollEnabled
+            currentViewport.motionClock = { [weak self] in
+                return self?.motionClock() ?? CACurrentMediaTime()
+            }
             self.currentViewport = currentViewport
             self.insertSubnode(currentViewport, belowSubnode: self.scrollingArea)
 
-            currentViewport.setScrollingArea(scrollingArea: self.scrollingArea)
+            currentViewport.setScrollingArea(scrollingArea: self.scrollingArea, grid: self)
         }
 
-        if let _ = self.currentViewportTransition {
-        } else if let currentViewport = self.currentViewport {
+        if let currentViewport = self.currentViewport {
             self.scrollingArea.frame = CGRect(origin: CGPoint(), size: size)
             currentViewport.frame = CGRect(origin: CGPoint(), size: size)
             currentViewport.update(containerLayout: containerLayout, items: items, restoreScrollPosition: nil, synchronous: synchronous, transition: transition)
@@ -2233,94 +2172,18 @@ public final class SparseItemGrid: ASDisplayNode {
         }))
     }
 
-    public func availableZoomLevels() -> (decrement: ZoomLevel?, increment: ZoomLevel?) {
-        guard let currentViewport = self.currentViewport else {
-            return (nil, nil)
-        }
-        guard let containerLayout = self.containerLayout else {
-            return (nil, nil)
-        }
-        return self.availableZoomLevels(width: containerLayout.size.width, startingAt: currentViewport.zoomLevel)
-    }
-
-    private func availableZoomLevels(width: CGFloat, startingAt zoomLevel: ZoomLevel) -> (decrement: ZoomLevel?, increment: ZoomLevel?) {
-        var zoomLevels: [ZoomLevel] = []
-        for i in (2 ... 12).reversed() {
-            zoomLevels.append(ZoomLevel(rawValue: i))
-        }
-        if let index = zoomLevels.firstIndex(of: zoomLevel) {
-            return (index == 0 ? nil : zoomLevels[index - 1], index == (zoomLevels.count - 1) ? nil : zoomLevels[index + 1])
-        } else {
-            return (nil, nil)
-        }
-    }
-
+    /// The column count, set at once (no zoom transition: the user's call, 2026-11-16): the item at the top of the
+    /// viewport keeps its place. Before the first layout it is the level the grid starts at.
+    /// The column count, set at once (no zoom transition: the user's call, 2026-11-16): the item at the top of the
+    /// viewport keeps its place. Before the first layout it is the level the grid starts at.
     public func setZoomLevel(level: ZoomLevel) {
-        guard let previousViewport = self.currentViewport else {
+        guard let currentViewport = self.currentViewport, let containerLayout = self.containerLayout, let items = self.items else {
             self.initialZoomLevel = level
             return
         }
-        if self.currentViewportTransition != nil {
-            return
-        }
-        self.currentViewport = nil
-        previousViewport.removeFromSupernode()
-
-        let currentViewport = Viewport(theme: self.theme, zoomLevel: level, maybeLoadHoleAnchor: { [weak self] holeAnchor, location in
-            guard let strongSelf = self else {
-                return
-            }
-            strongSelf.maybeLoadHoleAnchor(holeAnchor: holeAnchor, location: location)
-        }, coveringOffsetUpdated: { [weak self] viewport, transition in
-            self?.coveringOffsetUpdated(viewport: viewport, transition: transition)
-        }, offsetUpdated: { [weak self] viewport, transition in
-            self?.offsetUpdated(viewport: viewport, transition: transition)
-        })
-        self.currentViewport = currentViewport
-        self.insertSubnode(currentViewport, belowSubnode: self.scrollingArea)
-
-        if let containerLayout = self.containerLayout, let items = self.items {
-            let anchorLocation = CGPoint(x: 0.0, y: 10.0)
-            if let anchorItem = previousViewport.anchorItem(at: anchorLocation), let anchorItemFrame = previousViewport.frameForItem(at: anchorItem.0.index) {
-                let restoreScrollPosition: (y: CGFloat, index: Int)? = (anchorItemFrame.minY, anchorItem.0.index)
-                let anchorItemIndex = anchorItem.0.index
-
-                self.scrollingArea.frame = CGRect(origin: CGPoint(), size: containerLayout.size)
-                currentViewport.frame = CGRect(origin: CGPoint(), size: containerLayout.size)
-                currentViewport.update(containerLayout: containerLayout, items: items, restoreScrollPosition: restoreScrollPosition, synchronous: .semi, transition: .immediate)
-
-                let currentViewportTransition = ViewportTransition(interactiveState: nil, layout: containerLayout, anchorItemIndex: anchorItemIndex, transitionAnchorPoint: anchorLocation, from: previousViewport, to: currentViewport, coveringOffsetUpdated: { [weak self] transition in
-                    self?.transitionCoveringOffsetUpdated(transition: transition)
-                }, offsetUpdated: { [weak self] transition in
-                    self?.transitionOffsetUpdated(transition: transition)
-                })
-                currentViewportTransition.frame = CGRect(origin: CGPoint(), size: containerLayout.size)
-                self.insertSubnode(currentViewportTransition, belowSubnode: self.scrollingArea)
-                self.currentViewportTransition = currentViewportTransition
-                currentViewportTransition.update(progress: 0.0, transition: .immediate, completion: {})
-                currentViewportTransition.update(progress: 1.0, transition: .animated(duration: 0.25, curve: .easeInOut), completion: { [weak self] in
-                    guard let strongSelf = self else {
-                        return
-                    }
-
-                    if let containerLayout = strongSelf.containerLayout, let currentViewport = strongSelf.currentViewport, let items = strongSelf.items {
-                        strongSelf.insertSubnode(currentViewport, belowSubnode: strongSelf.scrollingArea)
-                        strongSelf.scrollingArea.frame = CGRect(origin: CGPoint(), size: containerLayout.size)
-                        currentViewport.frame = CGRect(origin: CGPoint(), size: containerLayout.size)
-                        currentViewport.update(containerLayout: containerLayout, items: items, restoreScrollPosition: nil, synchronous: .semi, transition: .immediate)
-                    }
-
-                    strongSelf.currentViewport?.setScrollingArea(scrollingArea: strongSelf.scrollingArea)
-
-                    if let currentViewportTransition = strongSelf.currentViewportTransition {
-                        strongSelf.currentViewportTransition = nil
-                        currentViewportTransition.removeFromSupernode()
-                    }
-                })
-            }
-        }
+        currentViewport.setZoomLevel(level, containerLayout: containerLayout, items: items)
     }
-    
+
     public func setReordering(isReordering: Bool) {
         self.isReordering = isReordering
         
@@ -2330,11 +2193,9 @@ public final class SparseItemGrid: ASDisplayNode {
         
         if self.isReordering {
             self.tapRecognizer?.isEnabled = false
-            self.pinchRecognizer?.isEnabled = false
             self.reorderRecognizer?.isEnabled = true
         } else {
             self.tapRecognizer?.isEnabled = self.containerLayout?.fixedItemHeight == nil
-            self.pinchRecognizer?.isEnabled = self.containerLayout?.fixedItemHeight == nil
             self.reorderRecognizer?.isEnabled = false
         }
     }
@@ -2343,53 +2204,58 @@ public final class SparseItemGrid: ASDisplayNode {
         guard let items = self.items else {
             return
         }
-        if self.currentViewportTransition != nil {
-            return
-        }
         items.itemBinding.coveringInsetOffsetUpdated(transition: transition)
     }
 
-    private func transitionCoveringOffsetUpdated(transition: ContainedViewLayoutTransition) {
-        guard let items = self.items else {
-            return
-        }
-        items.itemBinding.coveringInsetOffsetUpdated(transition: transition)
-        
-        if let headerTextView = self.headerText?.view {
-            headerTextView.layer.transform = CATransform3DMakeTranslation(0.0, -self.coveringInsetOffset, 0.0)
-        }
-    }
-    
     private func offsetUpdated(viewport: Viewport, transition: ContainedViewLayoutTransition) {
         guard let items = self.items else {
             return
         }
         
-        if self.currentViewportTransition != nil {
-            return
-        }
-        
         items.itemBinding.scrollingOffsetUpdated(transition: transition)
-        
-        if let headerTextView = self.headerText?.view {
-            headerTextView.layer.transform = CATransform3DMakeTranslation(0.0, -viewport.offset, 0.0)
-        }
     }
 
-    private func transitionOffsetUpdated(transition: ContainedViewLayoutTransition) {
-        guard let items = self.items else {
-            return
+    /// Lifts the item at `index` as the reorder gesture's begin does (tests): its layer, or nil when it is not bound.
+    func _testBeginReordering(index: Int) -> CALayer? {
+        guard let currentViewport = self.currentViewport, let item = self.item(at: index) else {
+            return nil
         }
-        
-        guard let currentViewportTransition = self.currentViewportTransition else {
-            return
+        currentViewport.setReorderingItem(item: item)
+        return item.layer
+    }
+
+    /// Drops the lifted item as the reorder gesture's end does (tests).
+    func _testEndReordering() {
+        self.currentViewport?.setReorderingItem(item: nil)
+    }
+
+    /// The header text's view (tests).
+    var headerTextView: UIView? {
+        return self.headerText?.view
+    }
+
+    /// Makes `view` move exactly as the grid's content does (`PhysicsScrollEngine.addContentMotionMirror`), a
+    /// render-server flight included: a host's view that follows the content (a folder tab, a footer, a list
+    /// background) goes into such a mirror (`SparseItemGridContentMirrorView`), framed as the grid in a shared
+    /// superview, at its position with the grid at offset 0.
+    @discardableResult
+    public func addContentMotionMirror(_ view: UIView) -> Bool {
+        if let mirror = view as? SparseItemGridContentMirrorView {
+            mirror.isContentMoving = { [weak engine = self.scrollEngine] in
+                return engine?.isMoving ?? false
+            }
         }
-        
-        items.itemBinding.scrollingOffsetUpdated(transition: transition)
-        
-        if let headerTextView = self.headerText?.view {
-            headerTextView.layer.transform = CATransform3DMakeTranslation(0.0, -currentViewportTransition.offset, 0.0)
-        }
+        return self.scrollEngine.addContentMotionMirror(view)
+    }
+
+    public func removeContentMotionMirror(_ view: UIView) {
+        self.scrollEngine.removeContentMotionMirror(view)
+    }
+
+    /// The content's end (above the bottom inset) in content coordinates: `contentBottomOffset` with the grid at its top,
+    /// where a follower of the content's end sits in a content motion mirror.
+    public var contentBottomAtTop: CGFloat {
+        return self.contentBottomOffset + self.scrollingOffset
     }
 
     public func forEachVisibleItem(_ f: (SparseItemGridDisplayItem) -> Void) {
@@ -2399,6 +2265,14 @@ public final class SparseItemGrid: ASDisplayNode {
         for (_, itemLayer) in currentViewport.visibleItems {
             f(itemLayer)
         }
+    }
+
+    /// The frame of the item at `index` in this node's view at the current layout, laid out or not (tests).
+    func frameForItem(at index: Int) -> CGRect? {
+        guard let currentViewport = self.currentViewport, let frame = currentViewport.frameForItem(at: index) else {
+            return nil
+        }
+        return self.view.convert(frame, from: currentViewport.view)
     }
 
     public func frameForItem(layer: SparseItemGridLayer) -> CGRect {
@@ -2453,7 +2327,6 @@ public final class SparseItemGrid: ASDisplayNode {
 
     public func cancelGestures() {
         self.tapRecognizer?.state = .cancelled
-        self.pinchRecognizer?.state = .cancelled
     }
 
     public func hideScrollingArea() {
@@ -2473,13 +2346,7 @@ public final class SparseItemGrid: ASDisplayNode {
     }
 
     public func hitTestResultForScrolling() -> UIView? {
-        if let _ = self.currentViewportTransition {
-            return nil
-        } else if let currentViewport = self.currentViewport {
-            return currentViewport.scrollView
-        } else {
-            return nil
-        }
+        return self.currentViewport?.contentHost
     }
 
     private var brieflyDisabledTouchActions = false
@@ -2492,24 +2359,19 @@ public final class SparseItemGrid: ASDisplayNode {
 
         let tapEnabled = self.tapRecognizer?.isEnabled ?? true
         self.tapRecognizer?.isEnabled = false
-        let pinchEnabled = self.pinchRecognizer?.isEnabled ?? true
-        self.pinchRecognizer?.isEnabled = false
 
         DispatchQueue.main.async { [weak self] in
             self?.tapRecognizer?.isEnabled = tapEnabled
-            self?.pinchRecognizer?.isEnabled = pinchEnabled
             self?.brieflyDisabledTouchActions = false
         }
-    }
-
-    public func transferVelocity(_ velocity: CGFloat) {
-        self.currentViewport?.transferVelocity(velocity)
     }
 
     public func updatePresentationData(theme: PresentationTheme) {
         self.theme = theme
 
         if let currentViewport = self.currentViewport {
+            // The viewport's scroller (the date bubble) reads its theme: it would keep the one it was made with.
+            currentViewport.theme = theme
             currentViewport.updateShimmerColors()
         }
     }
@@ -2708,5 +2570,54 @@ private final class ReorderGestureRecognizer: UIGestureRecognizer {
                 self.state = .failed
             }
         }
+    }
+}
+
+/// A display link's target that does not keep the grid's viewport alive (a link retains its target).
+private final class SparseItemGridDisplayLinkTarget: NSObject {
+    private weak var viewport: AnyObject?
+    private let step: (AnyObject) -> Void
+
+    init<T: AnyObject>(_ viewport: T, step: @escaping (T) -> Void) {
+        self.viewport = viewport
+        self.step = { object in
+            if let object = object as? T {
+                step(object)
+            }
+        }
+    }
+
+    @objc func tick() {
+        if let viewport = self.viewport {
+            self.step(viewport)
+        }
+    }
+}
+
+/// The fast scroller drives the grid's engine through its target path (`SparseItemGridScrollingArea.beginScrollingTarget`).
+extension SparseItemGrid: SparseItemGridScrollingTarget {
+    public var scrollingTargetContentOffset: CGFloat {
+        return self.scrollEngine.offset
+    }
+
+    public var scrollingTargetMaxContentOffset: CGFloat {
+        return self.currentViewport?.scrollingTargetMaxContentOffset ?? 0.0
+    }
+}
+
+/// A content motion mirror for a host's followers (`SparseItemGrid.addContentMotionMirror`): it passes touches through
+/// to what is under it (the grid) and keeps its followers' own. While the content moves it passes every touch: a flight
+/// parks the mirror's model where it will end, so a follower would take a touch where it is not drawn, and the touch
+/// is the grid's, whose engine catches the motion (as the profile page's moving content does).
+public final class SparseItemGridContentMirrorView: UIView {
+    /// Whether the content it mirrors is moving (set by `SparseItemGrid.addContentMotionMirror`).
+    var isContentMoving: (() -> Bool)?
+
+    override public func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        if self.isContentMoving?() == true {
+            return nil
+        }
+        let result = super.hitTest(point, with: event)
+        return result === self ? nil : result
     }
 }

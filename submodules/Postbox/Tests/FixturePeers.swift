@@ -6,6 +6,7 @@ final class FixturePeer: Peer {
     static let register: Void = {
         declareEncodable(FixturePeer.self, f: { FixturePeer(decoder: $0) })
         declareEncodable(FixtureCachedPeerData.self, f: { FixtureCachedPeerData(decoder: $0) })
+        declareEncodable(FixturePendingRead.self, f: { FixturePendingRead(decoder: $0) })
     }()
 
     let id: PeerId
@@ -92,5 +93,25 @@ final class FixtureCachedPeerData: CachedPeerData {
     func isEqual(to other: CachedPeerData) -> Bool {
         guard let other = other as? FixtureCachedPeerData else { return false }
         return other.peerIds == self.peerIds && other.associatedHistoryMessageId == self.associatedHistoryMessageId
+    }
+}
+
+/// A read here the server has not acknowledged yet, stored as a pending message action (the seed's
+/// `messageCounterPendingReads` maps `consumeMention` to mentions, `readReactionOrPollVote` to reactions and votes).
+final class FixturePendingRead: PendingMessageActionData {
+    static let consumeMention = PendingMessageActionType(rawValue: 0)
+    static let readReactionOrPollVote = PendingMessageActionType(rawValue: 1)
+
+    init() {
+    }
+
+    init(decoder: PostboxDecoder) {
+    }
+
+    func encode(_ encoder: PostboxEncoder) {
+    }
+
+    func isEqual(to: PendingMessageActionData) -> Bool {
+        return to is FixturePendingRead
     }
 }

@@ -1,6 +1,7 @@
 #if DEBUG
 
 import Foundation
+import SwiftSignalKit
 
 // A slow network for measuring media playback on a fast one: debug builds only, set by the `-debugNetworkProfile <name>`
 // launch argument. Every media download goes through `MultiplexedRequestManager`, which holds each response until a
@@ -114,6 +115,30 @@ final class DebugNetworkShaper {
             self.lastLogTime = now
         }
         return hold
+    }
+
+    // A response that does not go through `MultiplexedRequestManager` (group-call broadcast parts, which use their
+    // stream DC's `Download` directly; broadcast Plan 6), held from its subscription as the link would have delivered
+    // it. Completion follows the held value.
+    func shapedResponse<T, E>(_ signal: Signal<T, E>, responseBytes: @escaping (T) -> Int) -> Signal<T, E> {
+        return Signal { subscriber in
+            let sentAt = CFAbsoluteTimeGetCurrent()
+            return (signal
+            |> mapToSignal { value -> Signal<T, E> in
+                let hold = self.holdDuration(bytes: responseBytes(value), sentAt: sentAt, now: CFAbsoluteTimeGetCurrent())
+                if hold > 0.0 {
+                    return .single(value) |> delay(hold, queue: Queue.concurrentDefaultQueue())
+                } else {
+                    return .single(value)
+                }
+            }).start(next: { value in
+                subscriber.putNext(value)
+            }, error: { error in
+                subscriber.putError(error)
+            }, completed: {
+                subscriber.putCompletion()
+            })
+        }
     }
 }
 

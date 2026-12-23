@@ -129,12 +129,89 @@ final class DuoSystemReservedAreaTests: XCTestCase {
         XCTAssertEqual(area.corners, ContainerViewLayoutCorners.none)
     }
 
-    func test_windowNotFillingAScreen_noCorners() {
+    func test_windowNotFillingAScreen_noSideInset_noCorners() {
         let area = iPhoneDuoReservedArea(windowSize: CGSize(width: 475.0, height: 669.0), orientation: .landscapeLeft, systemSafeInsets: UIEdgeInsets(), systemOcclusions: [
             CGRect(x: 391.0, y: 0.0, width: 84.0, height: 120.0)
         ])
         XCTAssertNil(area.safeInsets)
         XCTAssertEqual(area.corners, ContainerViewLayoutCorners.none)
+    }
+
+    // Split View on the inner screen in landscape (#245): a pane that reaches the right edge has the status block in
+    // its top-right corner and the system widens it into the pane's right inset, as on the full screen.
+
+    // 84x126 is not a measurement: a block other than the table's 120 shows that the system's wins.
+    func test_splitViewPane_besideTheBlock_systemBlock() {
+        let area = iPhoneDuoReservedArea(windowSize: CGSize(width: 468.0, height: 669.0), orientation: .landscapeLeft, systemSafeInsets: UIEdgeInsets(top: 0.0, left: 0.0, bottom: 20.0, right: 84.0), systemOcclusions: [
+            CGRect(x: 468.0 - 84.0, y: 0.0, width: 84.0, height: 126.0)
+        ])
+        XCTAssertEqual(area.corners, self.corners(topRight: CGSize(width: 84.0, height: 126.0)))
+        XCTAssertEqual(area.safeInsets, UIEdgeInsets(top: 0.0, left: 0.0, bottom: 0.0, right: 84.0))
+    }
+
+    func test_splitViewPane_besideTheBlock_noReport_innerLandscapeBlock() {
+        let area = iPhoneDuoReservedArea(windowSize: CGSize(width: 468.0, height: 669.0), orientation: .landscapeLeft, systemSafeInsets: UIEdgeInsets(top: 0.0, left: 0.0, bottom: 20.0, right: 84.0), systemOcclusions: [])
+        XCTAssertEqual(area.corners, self.corners(topRight: CGSize(width: 84.0, height: 120.0)))
+        XCTAssertEqual(area.safeInsets, UIEdgeInsets(top: 0.0, left: 0.0, bottom: 0.0, right: 84.0))
+    }
+
+    func test_splitViewPane_blockNotAsWideAsTheInset_innerLandscapeBlock() {
+        // Unfolded portrait's island, still reported after a rotation, is not the landscape pane's block.
+        let area = iPhoneDuoReservedArea(windowSize: CGSize(width: 468.0, height: 669.0), orientation: .landscapeLeft, systemSafeInsets: UIEdgeInsets(top: 0.0, left: 0.0, bottom: 20.0, right: 84.0), systemOcclusions: [
+            CGRect(x: 468.0 - 134.0, y: 0.0, width: 134.0, height: 82.0)
+        ])
+        XCTAssertEqual(area.corners, self.corners(topRight: CGSize(width: 84.0, height: 120.0)))
+    }
+
+    func test_splitViewPane_narrowest_besideTheBlock() {
+        let area = iPhoneDuoReservedArea(windowSize: CGSize(width: 320.0, height: 669.0), orientation: .landscapeRight, systemSafeInsets: UIEdgeInsets(top: 0.0, left: 0.0, bottom: 20.0, right: 84.0), systemOcclusions: [])
+        XCTAssertEqual(area.corners, self.corners(topRight: CGSize(width: 84.0, height: 120.0)))
+    }
+
+    func test_splitViewPane_leftInset_systemBlockInTheLeftCorner() {
+        // No table posture puts a pane's block on the left; the system's report alone places it there.
+        let area = iPhoneDuoReservedArea(windowSize: CGSize(width: 400.0, height: 466.0), orientation: .landscapeRight, systemSafeInsets: UIEdgeInsets(top: 0.0, left: 84.0, bottom: 20.0, right: 0.0), systemOcclusions: [
+            CGRect(x: 0.0, y: 0.0, width: 84.0, height: 82.0)
+        ])
+        XCTAssertEqual(area.corners, self.corners(topLeft: CGSize(width: 84.0, height: 82.0)))
+        XCTAssertEqual(area.safeInsets, UIEdgeInsets(top: 0.0, left: 84.0, bottom: 0.0, right: 0.0))
+    }
+
+    func test_splitViewPane_systemBlockInTheBottomCorner() {
+        let area = iPhoneDuoReservedArea(windowSize: CGSize(width: 400.0, height: 466.0), orientation: .landscapeLeft, systemSafeInsets: UIEdgeInsets(top: 0.0, left: 0.0, bottom: 20.0, right: 84.0), systemOcclusions: [
+            CGRect(x: 400.0 - 84.0, y: 466.0 - 82.0, width: 84.0, height: 82.0)
+        ])
+        XCTAssertEqual(area.corners, self.corners(bottomRight: CGSize(width: 84.0, height: 82.0)))
+    }
+
+    func test_splitViewPane_awayFromTheBlock_noCorners() {
+        // The left pane: no side inset, so nothing to keep clear of (as `test_windowNotFillingAScreen_noCorners`).
+        let area = iPhoneDuoReservedArea(windowSize: CGSize(width: 475.0, height: 669.0), orientation: .landscapeLeft, systemSafeInsets: UIEdgeInsets(top: 0.0, left: 0.0, bottom: 20.0, right: 0.0), systemOcclusions: [])
+        XCTAssertNil(area.safeInsets)
+        XCTAssertEqual(area.corners, ContainerViewLayoutCorners.none)
+    }
+
+    func test_splitViewPane_topInset_noCorners() {
+        // A pane whose block is a top inset (the inner screen in portrait) has no side strip to keep.
+        let area = iPhoneDuoReservedArea(windowSize: CGSize(width: 669.0, height: 475.0), orientation: .portrait, systemSafeInsets: UIEdgeInsets(top: 82.0, left: 0.0, bottom: 0.0, right: 0.0), systemOcclusions: [
+            CGRect(x: 669.0 - 134.0, y: 0.0, width: 134.0, height: 82.0)
+        ])
+        XCTAssertNil(area.safeInsets)
+        XCTAssertEqual(area.corners, ContainerViewLayoutCorners.none)
+    }
+
+    func test_splitViewPane_otherHeight_noReport_noCorners() {
+        // Without the system's block, only a pane as tall as the inner screen in landscape is known to have it.
+        let area = iPhoneDuoReservedArea(windowSize: CGSize(width: 468.0, height: 600.0), orientation: .landscapeLeft, systemSafeInsets: UIEdgeInsets(top: 0.0, left: 0.0, bottom: 20.0, right: 84.0), systemOcclusions: [])
+        XCTAssertNil(area.safeInsets)
+        XCTAssertEqual(area.corners, ContainerViewLayoutCorners.none)
+    }
+
+    func test_splitViewPane_keepsTheSideStrip() {
+        let size = CGSize(width: 468.0, height: 669.0)
+        let area = iPhoneDuoReservedArea(windowSize: size, orientation: .landscapeLeft, systemSafeInsets: UIEdgeInsets(top: 0.0, left: 0.0, bottom: 20.0, right: 84.0), systemOcclusions: [])
+        let layout = ContainerViewLayout(size: size, metrics: LayoutMetrics(widthClass: .compact, heightClass: .compact, orientation: nil), deviceMetrics: .iPhoneDuo, intrinsicInsets: UIEdgeInsets(), safeInsets: area.safeInsets!, reservedCorners: area.corners, division: nil, additionalInsets: UIEdgeInsets(), statusBarHeight: 0.0, inputHeight: nil, inputHeightIsInteractivellyChanging: false, inVoiceOver: false, presentedInFormSheet: false)
+        XCTAssertEqual(layout.sideStrip(edge: .right), CGRect(x: 468.0 - 84.0, y: 120.0, width: 84.0, height: 669.0 - 120.0))
     }
 
     // After a rotation or a fold the report is not taken until it has settled: folded landscape-left's 84x82 block

@@ -353,12 +353,17 @@ public class LegacyMessageInputPanelNode: ASDisplayNode, TGCaptionPanelView {
             reservedKeyboardHeight = keyboardHeight
         }
 
-        let maxInputPanelHeight: CGFloat
-        if keyboardHeight.isZero, case .text = self.currentInputMode, !keyboardWasHidden {
-            maxInputPanelHeight = 60.0
-        } else {
-            maxInputPanelHeight = max(60.0, maxHeight - reservedKeyboardHeight - 100.0)
-        }
+        // Whether the caption is edited is read from its field: the external state still holds the previous pass's.
+        let isEditingCaption = (self.inputPanel.view as? MessageInputPanelComponent.View)?.isActive ?? false
+        let maxInputPanelHeight = legacyMessageInputPanelMaxHeight(
+            containerHeight: maxHeight,
+            keyboardHeight: keyboardHeight,
+            reservedKeyboardHeight: reservedKeyboardHeight,
+            bottomInset: self.currentContainerBottomInset,
+            isEditing: isEditingCaption,
+            isTextInputMode: self.currentInputMode == .text,
+            isKeyboardHidden: keyboardWasHidden
+        )
 
         var resetInputContents: MessageInputPanelComponent.SendMessageInput?
         if let scheduledMessageInput = self.scheduledMessageInput {
@@ -371,14 +376,16 @@ public class LegacyMessageInputPanelNode: ASDisplayNode, TGCaptionPanelView {
             hasTimer = false
         }
 
-        let isLandscapePhone = width > maxHeight && UIDevice.current.userInterfaceIdiom != .pad
+        let isParkedOffScreen = legacyMessageInputPanelIsParkedOffScreen(containerSize: CGSize(width: width, height: maxHeight), isPad: UIDevice.current.userInterfaceIdiom == .pad)
         let collapsedCaptionTopInset = self.currentSafeAreaInset.top + 48.0
         let expandedCaptionTopInset = self.currentSafeAreaInset.top + 8.0
 
         // iPhone Duo: in a full-screen container the panel's rows keep clear of a status corner block they reach (a
-        // caption above the media in folded portrait). Everywhere else the panel spans the full width. A landscape phone
-        // parks the panel off-screen, so the container is portrait here.
-        let reservedCorners: ContainerViewLayoutCorners = self.usesContainerLayout && !isLandscapePhone ? reservedCornersForHostedLayout(size: CGSize(width: width, height: maxHeight), orientation: .portrait) : .none
+        // caption above the media in folded portrait or unfolded landscape). Everywhere else the panel spans the full
+        // width. A landscape phone parks the panel off-screen; a container still landscape here is unfolded landscape
+        // (or an iPad's, which has no corners), whose corners don't depend on the orientation (it only tells the folded
+        // landscapes apart).
+        let reservedCorners: ContainerViewLayoutCorners = self.usesContainerLayout && !isParkedOffScreen ? reservedCornersForHostedLayout(size: CGSize(width: width, height: maxHeight), orientation: .portrait) : .none
         let safeAreaInset = self.currentSafeAreaInset
         func rowSideInsets(from minY: CGFloat, to maxY: CGFloat) -> (left: CGFloat, right: CGFloat) {
             return legacyMessageInputPanelSideInsets(forRowsFrom: minY, to: maxY, containerHeight: maxHeight, safeInsets: safeAreaInset, reservedCorners: reservedCorners)
@@ -629,7 +636,7 @@ public class LegacyMessageInputPanelNode: ASDisplayNode, TGCaptionPanelView {
         var inputMediaFrame = CGRect(origin: CGPoint(x: 0.0, y: inputPanelHeight), size: CGSize(width: width, height: inputMediaHeight))
 
         if self.usesContainerLayout {
-            if isLandscapePhone {
+            if isParkedOffScreen {
                 inputPanelFrame.origin.y = maxHeight + 16.0 - 8.0
                 inputMediaFrame.origin.y = maxHeight + 16.0
             } else if case .emoji = self.currentInputMode {

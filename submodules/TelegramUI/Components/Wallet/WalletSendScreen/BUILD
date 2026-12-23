@@ -67,6 +67,7 @@ swift_library(
         "//submodules/WalletContext",
         "//submodules/PasscodeCore",
         "//submodules/TelegramUI/Components/Wallet/WalletAuthorizationUI",
+        "//submodules/TelegramUI/Components/Wallet/WalletStakingScreen",
         "//submodules/UndoUI",
     ],
     visibility = [

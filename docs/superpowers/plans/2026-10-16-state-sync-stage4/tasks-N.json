@@ -1,0 +1,34 @@
+[
+ {
+  "id": "N1",
+  "title": "AccountStateManager.Impl, and the members and types its runners will read, become internal (move_N1.py)",
+  "moveScript": "move_N1.py",
+  "testReplacements": [],
+  "newTestFiles": [],
+  "prod": [],
+  "newProdFiles": []
+ },
+ {
+  "id": "N2",
+  "title": "One runner per operation kind in AccountStateManager+<Kind>.swift; startFirstOperation() dispatches (move_N2.py)",
+  "moveScript": "move_N2.py",
+  "testReplacements": [],
+  "newTestFiles": [],
+  "prod": [],
+  "newProdFiles": []
+ },
+ {
+  "id": "N3",
+  "title": "addOperation is a direct call with assert(queue.isCurrent()): its queue.async always ran inline (spec 3.2)",
+  "testReplacements": [],
+  "newTestFiles": [],
+  "prod": [
+   {
+    "file": "submodules/TelegramCore/Sources/State/AccountStateManager.swift",
+    "old": "        func addOperation(_ content: StateOperation, position: StateOperationQueue.Position) {\n            self.queue.async {\n                if self.operations.add(content, at: position) {\n                    self.startFirstOperation()\n                }\n            }\n        }\n",
+    "new": "        /// Adds `content` and starts the head when the queue says it must. Every caller runs on `queue` (task N3's\n        /// caller list), where the `queue.async` this used to be wrapped in ran inline, so the direct call keeps the\n        /// order a slice continuation and a reset follow-up depend on: their next attempt is queued first and started\n        /// before update groups whose ingress block is already waiting on the queue.\n        func addOperation(_ content: StateOperation, position: StateOperationQueue.Position) {\n            assert(self.queue.isCurrent())\n            if self.operations.add(content, at: position) {\n                self.startFirstOperation()\n            }\n        }\n"
+   }
+  ],
+  "newProdFiles": []
+ }
+]

@@ -11,6 +11,22 @@ final class NonMemberChannelReadStateTests: XCTestCase {
 
     private let legacyReset: PeerReadState = .idBased(maxIncomingReadId: 1, maxOutgoingReadId: 1, maxKnownId: 1, count: 0, markedUnread: false)
 
+    func testForwardedFeedEventsUseTheBroadcastPostAndIgnoreUnrelatedMessages() {
+        let channel = self.channel(.member)
+        let group = self.channel(.member, isBroadcast: false)
+        let post = MessageId(peerId: channel.id, namespace: Namespaces.Message.Cloud, id: 5)
+
+        func forward(source: Peer?, post: MessageId?) -> MessageForwardInfo {
+            return MessageForwardInfo(author: nil, source: source, sourceMessageId: post, date: 0, authorSignature: nil, psaType: nil, flags: [])
+        }
+
+        XCTAssertEqual(forwardedFeedPostId(forward(source: channel, post: post), getPeer: { _ in nil }), post)
+        XCTAssertEqual(forwardedFeedPostId(forward(source: nil, post: post), getPeer: { _ in channel }), post)
+        XCTAssertNil(forwardedFeedPostId(forward(source: group, post: post), getPeer: { _ in nil }))
+        XCTAssertNil(forwardedFeedPostId(forward(source: channel, post: nil), getPeer: { _ in channel }))
+        XCTAssertNil(forwardedFeedPostId(nil, getPeer: { _ in channel }))
+    }
+
     // MARK: - The rule
 
     func testAMemberChannelKeepsReadState() {

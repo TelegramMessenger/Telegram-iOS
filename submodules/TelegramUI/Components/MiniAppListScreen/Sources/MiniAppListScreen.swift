@@ -233,10 +233,11 @@ final class MiniAppListScreenComponent: Component {
                 return
             }
             
-            if let peerInfoScreen = component.context.sharedContext.makePeerInfoController(context: component.context, updatedPresentationData: nil, peer: peer, mode: .generic, avatarInitiallyExpanded: false, fromChat: false, requestsContext: nil) {
+            component.context.sharedContext.pushPeerInfoController(context: component.context, peer: peer, source: controller, push: { [weak controller] peerInfoScreen in
+                // `.modal` before the push.
                 peerInfoScreen.navigationPresentation = .modal
-                controller.push(peerInfoScreen)
-            }
+                controller?.push(peerInfoScreen)
+            })
         }
         
         private func updateNavigationBar(

@@ -1,0 +1,2 @@
+_$s25WidgetRuntimeExtensionLib*
+_$s23WidgetExtensionProtocol*

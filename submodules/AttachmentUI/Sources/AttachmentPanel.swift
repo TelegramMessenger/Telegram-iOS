@@ -42,6 +42,13 @@ private let smallPanelWidth: CGFloat = 240.0
 // Two tabs (e.g. gallery + file while editing a message) keep the 3-tab spacing: 3 + 72 + 82 + 3.
 private let twoButtonPanelWidth: CGFloat = 160.0
 
+// A drag that starts on the caption panel (a selection handle, the loupe, a long caption's scroll) belongs to its text
+// view, so the window's interactive keyboard drag must not arm from it: it moved the keyboard and the panel on it with
+// the finger (#287). A drag on the media grid above still drags the keyboard. The panel's view spans only the panel.
+func attachmentPanelConfigureCaptionPanelView(_ view: UIView) {
+    view.disablesInteractiveKeyboardGestureRecognizer = true
+}
+
 private func glassTabBarFrame(layout: ContainerViewLayout, buttonCount: Int) -> CGRect {
     // The bottom tab bar spans iPhone Duo's side strip; it keeps clear only of a corner block at the bottom.
     let bottomInsets = layout.bottomEdgeSideInsets()
@@ -1052,6 +1059,28 @@ private final class MainButtonNode: HighlightTrackingButtonNode {
     }
 }
 
+/// One tab of the attachment menu's tab row for VoiceOver: activation selects it, as a tap does.
+private final class AttachmentPanelTabAccessibilityElement: UIAccessibilityElement {
+    var activate: (() -> Bool)?
+
+    override func accessibilityActivate() -> Bool {
+        return self.activate?() ?? false
+    }
+}
+
+/// The tab row's scroll view lists the tabs (`ASScrollView` asks its node for its elements), so VoiceOver scrolls the row to
+/// a focused tab itself.
+private final class AttachmentPanelScrollNode: ASScrollNode {
+    var tabAccessibilityElements: [Any] = []
+
+    override var accessibilityElements: [Any]? {
+        get {
+            return self.tabAccessibilityElements
+        } set(value) {
+        }
+    }
+}
+
 final class AttachmentPanel: ASDisplayNode, ASScrollViewDelegate, ASGestureRecognizerDelegate {
     enum Style {
         case glass
@@ -1087,7 +1116,7 @@ final class AttachmentPanel: ASDisplayNode, ASScrollViewDelegate, ASGestureRecog
     private var backgroundView: GlassBackgroundView?
     private var liquidLensView: LiquidLensView?
     private let backgroundNode: NavigationBackgroundNode
-    private let scrollNode: ASScrollNode
+    private let scrollNode: AttachmentPanelScrollNode
     private let separatorNode: ASDisplayNode
 
     private let selectionNode: ASImageNode
@@ -1097,6 +1126,7 @@ final class AttachmentPanel: ASDisplayNode, ASScrollViewDelegate, ASGestureRecog
     private var selectedItemsContainer = UIView()
     private var selectedItemViews: [AnyHashable: ComponentHostView<Empty>] = [:]
     private var itemSizes: [AnyHashable: CGSize] = [:]
+    private var tabAccessibilityElements: [AnyHashable: AttachmentPanelTabAccessibilityElement] = [:]
 
     private var tabSelectionRecognizer: TabSelectionRecognizer?
     private var selectionGestureState: (startX: CGFloat, currentX: CGFloat, itemId: AnyHashable, isLifted: Bool)?
@@ -1188,7 +1218,7 @@ final class AttachmentPanel: ASDisplayNode, ASScrollViewDelegate, ASGestureRecog
         self.containerNode = ASDisplayNode()
         self.containerNode.clipsToBounds = false
 
-        self.scrollNode = ASScrollNode()
+        self.scrollNode = AttachmentPanelScrollNode()
         self.scrollNode.clipsToBounds = true
 
         self.selectionNode = ASImageNode()
@@ -1717,7 +1747,27 @@ final class AttachmentPanel: ASDisplayNode, ASScrollViewDelegate, ASGestureRecog
         self.scrollNode.view.showsHorizontalScrollIndicator = false
         self.scrollNode.view.showsVerticalScrollIndicator = false
 
-        self.view.accessibilityTraits = .tabBar
+        // VoiceOver reads the tabs as elements of the tab row's scroll view (`updateViews`), so it scrolls the row to a
+        // focused tab itself; the drawn buttons, and their selected-state copies under the lens, are hidden.
+        self.scrollNode.accessibilityTraits = .tabBar
+        self.itemsContainer.accessibilityElementsHidden = true
+        self.selectedItemsContainer.accessibilityElementsHidden = true
+    }
+
+    private func selectButton(at index: Int, type: AttachmentButtonType, buttonCount: Int) -> Bool {
+        var result = false
+        self.selectionOverrideIndex = index
+        if self.selectionChanged(type) {
+            result = true
+            self.selectedIndex = index
+            self.updateViews(transition: .init(animation: .curve(duration: 0.2, curve: .spring)))
+
+            if buttonCount > 5, let button = self.itemViews[type.key] {
+                self.scrollNode.view.scrollRectToVisible(button.frame.insetBy(dx: -35.0, dy: 0.0), animated: true)
+            }
+        }
+        self.selectionOverrideIndex = nil
+        return result
     }
 
     func requestLayout(transition: ContainedViewLayoutTransition) {
@@ -2152,6 +2202,7 @@ final class AttachmentPanel: ASDisplayNode, ASScrollViewDelegate, ASGestureRecog
         }
 
         var validIds = Set<AnyHashable>()
+        var tabAccessibilityElements: [AttachmentPanelTabAccessibilityElement] = []
 
         var selectionFrame = CGRect()
         var mostRightX = 0.0
@@ -2221,18 +2272,7 @@ final class AttachmentPanel: ASDisplayNode, ASScrollViewDelegate, ASGestureRecog
                     strings: self.presentationData.strings,
                     theme: self.presentationData.theme,
                     action: { [weak self] in
-                        if let strongSelf = self {
-                            strongSelf.selectionOverrideIndex = i
-                            if strongSelf.selectionChanged(type) {
-                                strongSelf.selectedIndex = i
-                                strongSelf.updateViews(transition: .init(animation: .curve(duration: 0.2, curve: .spring)))
-
-                                if buttons.count > 5, let button = strongSelf.itemViews[type.key] {
-                                    strongSelf.scrollNode.view.scrollRectToVisible(button.frame.insetBy(dx: -35.0, dy: 0.0), animated: true)
-                                }
-                            }
-                            strongSelf.selectionOverrideIndex = nil
-                        }
+                        let _ = self?.selectButton(at: i, type: type, buttonCount: buttons.count)
                     }, longPressAction: { [weak self] in
                         if let strongSelf = self, i == strongSelf.selectedIndex {
                             strongSelf.longPressed(type)
@@ -2304,9 +2344,19 @@ final class AttachmentPanel: ASDisplayNode, ASScrollViewDelegate, ASGestureRecog
             case .richText:
                 accessibilityTitle = self.presentationData.strings.Attachment_Article
             }
-            buttonView.isAccessibilityElement = true
-            buttonView.accessibilityLabel = accessibilityTitle
-            buttonView.accessibilityTraits = [.button]
+            let tabElement: AttachmentPanelTabAccessibilityElement
+            if let current = self.tabAccessibilityElements[type.key] {
+                tabElement = current
+            } else {
+                tabElement = AttachmentPanelTabAccessibilityElement(accessibilityContainer: self.scrollNode.view)
+                self.tabAccessibilityElements[type.key] = tabElement
+            }
+            tabElement.accessibilityLabel = accessibilityTitle
+            tabElement.accessibilityTraits = i == self.selectedIndex ? [.button, .selected] : .button
+            tabElement.activate = { [weak self] in
+                return self?.selectButton(at: i, type: type, buttonCount: buttons.count) ?? false
+            }
+            tabAccessibilityElements.append(tabElement)
         }
         var removeIds: [AnyHashable] = []
         for (id, itemView) in self.itemViews {
@@ -2317,7 +2367,15 @@ final class AttachmentPanel: ASDisplayNode, ASScrollViewDelegate, ASGestureRecog
         }
         for id in removeIds {
             self.itemViews.removeValue(forKey: id)
+            self.tabAccessibilityElements.removeValue(forKey: id)
         }
+        // In the scroll view's content space (the drawn row follows its offset through a sublayer transform).
+        for i in 0 ..< min(buttons.count, tabAccessibilityElements.count) {
+            if let buttonView = self.itemViews[buttons[i].key] {
+                tabAccessibilityElements[i].accessibilityFrameInContainerSpace = buttonView.convert(buttonView.bounds, to: self.scrollNode.view)
+            }
+        }
+        self.scrollNode.tabAccessibilityElements = self.hideButtons ? [] : tabAccessibilityElements
 
         selectionFrame = selectionFrame.insetBy(dx: 1.0, dy: 4.0)
         self.selectionNode.cornerRadius = selectionFrame.height * 0.5
@@ -2391,6 +2449,7 @@ final class AttachmentPanel: ASDisplayNode, ASScrollViewDelegate, ASGestureRecog
             }
             self.addSubnode(textInputPanelNode)
             self.textInputPanelNode = textInputPanelNode
+            attachmentPanelConfigureCaptionPanelView(textInputPanelNode.view)
 
             textInputPanelNode.alpha = self.isSelecting ? 1.0 : 0.0
             textInputPanelNode.isUserInteractionEnabled = self.isSelecting

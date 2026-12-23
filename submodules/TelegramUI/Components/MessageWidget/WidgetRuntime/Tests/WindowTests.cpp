@@ -17,9 +17,7 @@ WR_TEST(testTheGlobalIsTheWindow) {
     CHECK_JS(env, "window instanceof Window && window instanceof EventTarget");
     CHECK_JS(env, "String(window) === '[object Window]'");
     CHECK_THROWS(env, "new Window()", "TypeError");
-    JSValue g = JS_GetGlobalObject(env.ctx());
-    CHECK(env.runtime().interfaceOf(g) == wr::idl::kWindow);
-    JS_FreeValue(env.ctx(), g);
+    CHECK(env.ctx()->interfaceOf(env.ctx()->globalObject()) == wr::idl::kWindow);
 }
 
 WR_TEST(testWindowMembersFollowTheirIDL) {
@@ -101,7 +99,7 @@ WR_TEST(testPerformanceAndTimeStampsReadTheHostClock) {
     options.interfaces = &wr::idl::kTable;
     options.host = &host;
     std::unique_ptr<wr::Runtime> runtime = wr::Runtime::create(options);
-    JSContext* ctx = runtime->context();
+    wr::Cx* ctx = runtime->context();
     wr::installDOM(ctx, wr::Document::createHTML(ctx));
     wr::installHost(ctx);
     host.now = 150;

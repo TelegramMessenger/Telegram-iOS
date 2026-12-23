@@ -26,6 +26,38 @@ private final class RowFillingTitleComponent: Component {
     }
 }
 
+/// A row-wide title that draws one tappable thing at its centre, as the chat list's title (its lock, status and proxy
+/// buttons) does.
+private final class CentredTapTargetTitleComponent: Component {
+    typealias EnvironmentType = NavigationBarTitleEnvironment
+
+    static func ==(lhs: CentredTapTargetTitleComponent, rhs: CentredTapTargetTitleComponent) -> Bool {
+        return true
+    }
+
+    final class View: UIView {
+        let target = UIView()
+
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            self.addSubview(self.target)
+        }
+
+        required init?(coder: NSCoder) {
+            fatalError("init(coder:) has not been implemented")
+        }
+    }
+
+    func makeView() -> View {
+        return View(frame: CGRect())
+    }
+
+    func update(view: View, availableSize: CGSize, state: EmptyComponentState, environment: Environment<NavigationBarTitleEnvironment>, transition: ComponentTransition) -> CGSize {
+        view.target.frame = CGRect(x: floor((availableSize.width - 120.0) / 2.0), y: 0.0, width: 120.0, height: availableSize.height)
+        return availableSize
+    }
+}
+
 /// A 44pt button content that needs no bundle resources (bundle images and the "…" Lottie animation do not
 /// load in a hostless test process).
 private final class FixedButtonContentComponent: Component {
@@ -119,7 +151,7 @@ final class NavigationBarComponentViewTests: XCTestCase {
         XCTAssertEqual(capsule.glassTintColor, GlassBackgroundView.TintColor(kind: .custom(style: .default, color: .orange)))
     }
 
-    private func makeBar(content: NavigationBarComponent.Content) -> NavigationBarComponent.View {
+    private func makeBar(content: NavigationBarComponent.Content, width: CGFloat = 390.0, placesLeadingButtonsOnRight: Bool = false, windowControlsInset: CGFloat = 0.0) -> NavigationBarComponent.View {
         let bar = ComponentView<Empty>()
         let size = bar.update(
             transition: .immediate,
@@ -129,6 +161,8 @@ final class NavigationBarComponentViewTests: XCTestCase {
                 leftInset: 16.0,
                 rightInset: 16.0,
                 trailingButtonsInset: 0.0,
+                placesLeadingButtonsOnRight: placesLeadingButtonsOnRight,
+                windowControlsInset: windowControlsInset,
                 primaryContent: content,
                 secondaryContent: nil,
                 secondaryTransition: 0.0,
@@ -136,11 +170,33 @@ final class NavigationBarComponentViewTests: XCTestCase {
                 openSideColumnOverflow: nil
             )),
             environment: {},
-            containerSize: CGSize(width: 390.0, height: 44.0)
+            containerSize: CGSize(width: width, height: 44.0)
         )
         let view = bar.view as! NavigationBarComponent.View
         view.frame = CGRect(origin: CGPoint(), size: size)
         return view
+    }
+
+    func test_relocatedBackAndClose_keepTheirActionAndClearTheTitleInANarrowWindow() throws {
+        let action = NavigationBarComponent.Button(id: "action", content: .custom(AnyComponent(FixedButtonContentComponent())), action: { _ in })
+        for kind in [NavigationBarComponent.Back.back, .close] {
+            var activations = 0
+            let content = NavigationBarComponent.Content(title: .text("Settings"), back: kind, leftButton: nil, rightButtons: [action], backPressed: { activations += 1 })
+            let view = self.makeBar(content: content, width: 320.0, placesLeadingButtonsOnRight: true, windowControlsInset: 96.0)
+            let back = try XCTUnwrap(view.backButtonView)
+            let trailing = try XCTUnwrap(view.rightButtonViews["action"])
+            let backFrame = back.convert(back.bounds, to: view)
+            let trailingFrame = trailing.convert(trailing.bounds, to: view)
+            XCTAssertEqual(backFrame, CGRect(x: 204.0, y: 0.0, width: 44.0, height: 44.0))
+            XCTAssertEqual(trailingFrame.minX - backFrame.maxX, 12.0)
+            XCTAssertEqual(view.primaryCenterContentInsets.left, 100.0)
+            XCTAssertEqual(view.primaryCenterContentInsets.right, 120.0)
+            XCTAssertEqual(view.primaryLeftButtonsWidth, 0.0)
+            XCTAssertEqual(view.primaryRightButtonsWidth, 100.0)
+            XCTAssertTrue(view.leadingAccessibilityElements.contains { $0 === back })
+            XCTAssertTrue(back.accessibilityActivate())
+            XCTAssertEqual(activations, 1)
+        }
     }
 
     func test_customTitleContainer_doesNotSwallowRowTouches() {
@@ -777,6 +833,153 @@ final class NavigationBarComponentViewTests: XCTestCase {
         XCTAssertEqual(requests, 1)
     }
 
+    // A button with its own glass radius (a forum's square avatar in the chat side list's header) that comes in place
+    // keeps its radius while it materializes and at rest, rather than settling as a circle.
+    func test_capsuleAppearingInPlace_keepsItsButtonsGlassCornerRadius() {
+        let bar = ComponentView<Empty>()
+        let _ = self.updateBar(bar, back: .back, right: [], transition: .immediate)
+        let avatar = NavigationBarComponent.Button(id: "avatar", content: .custom(AnyComponent(FixedButtonContentComponent())), glassCornerRadius: 12.0, action: { _ in })
+        let view = self.updateBar(bar, back: .back, right: [avatar], transition: .easeInOut(duration: 0.3))
+        XCTAssertNotNil(view.inPlaceStateForTesting(isLeft: false))
+        guard let pill = view.rightPillBackgroundContainer(at: 0) else {
+            XCTFail("no pill")
+            return
+        }
+        view.inPlaceTickForTesting(dt: 0.05)
+        XCTAssertEqual(pill.normalState.cornerRadius, 12.0)
+        for _ in 0 ..< 240 {
+            view.inPlaceTickForTesting(dt: 1.0 / 120.0)
+        }
+        XCTAssertNil(view.inPlaceStateForTesting(isLeft: false))
+        XCTAssertEqual(pill.normalState.cornerRadius, 12.0)
+    }
+
+    // An existing circle whose button changes in place to one with its own glass radius settles at that radius.
+    func test_inPlaceItemChange_toAButtonWithAGlassCornerRadius_settlesAtThatRadius() {
+        let bar = ComponentView<Empty>()
+        let before = self.updateBar(bar, back: .back, right: [self.fixedButton("more")], transition: .immediate)
+        guard let pill = before.rightPillBackgroundContainer(at: 0) else {
+            XCTFail("no pill")
+            return
+        }
+        XCTAssertEqual(pill.normalState.cornerRadius, 22.0)
+        let avatar = NavigationBarComponent.Button(id: "avatar", content: .custom(AnyComponent(FixedButtonContentComponent())), glassCornerRadius: 12.0, action: { _ in })
+        let view = self.updateBar(bar, back: .back, right: [avatar], transition: .easeInOut(duration: 0.3))
+        XCTAssertTrue(view.rightPillBackgroundContainer(at: 0) === pill)
+        XCTAssertNotNil(view.inPlaceStateForTesting(isLeft: false))
+        for _ in 0 ..< 240 {
+            view.inPlaceTickForTesting(dt: 1.0 / 120.0)
+        }
+        XCTAssertNil(view.inPlaceStateForTesting(isLeft: false))
+        XCTAssertEqual(pill.normalState.cornerRadius, 12.0)
+    }
+
+    // A pill with its own glass radius that leaves in place keeps that radius while it dematerializes.
+    func test_capsuleLeavingInPlace_keepsItsButtonsGlassCornerRadius() {
+        let bar = ComponentView<Empty>()
+        let avatar = NavigationBarComponent.Button(id: "avatar", content: .custom(AnyComponent(FixedButtonContentComponent())), glassCornerRadius: 12.0, action: { _ in })
+        let before = self.updateBar(bar, back: .back, right: [avatar], transition: .immediate)
+        guard let pill = before.rightPillBackgroundContainer(at: 0) else {
+            XCTFail("no pill")
+            return
+        }
+        XCTAssertEqual(pill.normalState.cornerRadius, 12.0)
+        let view = self.updateBar(bar, back: .back, right: [], transition: .easeInOut(duration: 0.3))
+        XCTAssertNotNil(view.inPlaceStateForTesting(isLeft: false))
+        view.inPlaceTickForTesting(dt: 0.05)
+        XCTAssertTrue(pill.superview === view)
+        XCTAssertEqual(pill.normalState.cornerRadius, 12.0)
+    }
+
+    // A pill leaving alone (Edit as a profile's tabs pin) fades in a glass container of its own: UIKit's animated change of
+    // a glass's visibility re-renders the other shapes of its container from light, which lit the back button for the
+    // fade over a coloured profile (K2 2026-11-17). The back capsule's glass stays in the bar's container.
+    func test_inPlaceRemoval_ofALonePill_fadesInAContainerOfItsOwn() {
+        let bar = ComponentView<Empty>()
+        let before = self.updateBar(bar, back: .back, right: [self.fixedButton("edit")], transition: .immediate)
+        before.glassMergesShapes = { true }
+        guard let edit = before.rightPillBackgroundContainer(at: 0), let back = before.leftButtonsBackgroundContainer else {
+            XCTFail("no pills")
+            return
+        }
+        let view = self.updateBar(bar, back: .back, right: [], transition: .easeInOut(duration: 0.3))
+        XCTAssertNotNil(view.inPlaceStateForTesting(slot: .right(0)), "non-vacuity: the pill leaves in place")
+        XCTAssertTrue(edit.isGlassLent, "the leaving pill's glass is in a container of its own")
+        XCTAssertFalse(back.isGlassLent, "the back capsule's glass stays in the bar's")
+        self.settle(view)
+        XCTAssertNil(edit.superview)
+        XCTAssertFalse(back.isGlassLent)
+    }
+
+    // A pill taken away while it is still appearing (a coloured profile's "…" as its Media tab is left at once, the user's
+    // report of 2026-11-26) fades out by hand in a glass container of its own: UIKit's dematerialization of glass still
+    // materializing never showed, the shape staying drawn until it left, then gone in one frame.
+    func test_inPlaceRemoval_ofAPillStillAppearing_fadesItsOwnContainerOut() {
+        let bar = ComponentView<Empty>()
+        let before = self.updateBar(bar, back: .back, right: [], transition: .immediate)
+        before.glassMergesShapes = { true }
+        let appearing = self.updateBar(bar, back: .back, right: [self.fixedButton("more")], transition: .easeInOut(duration: 0.3))
+        guard let more = appearing.rightPillBackgroundContainer(at: 0) else {
+            XCTFail("no pill")
+            return
+        }
+        appearing.inPlaceTickForTesting(dt: 0.05)
+        XCTAssertNotNil(appearing.inPlaceStateForTesting(slot: .right(0)), "non-vacuity: the pill is still appearing")
+        var readaptations = 0
+        appearing.glassNeedsReadaptation = {
+            readaptations += 1
+        }
+        let view = self.updateBar(bar, back: .back, right: [], transition: .easeInOut(duration: 0.3))
+        // The bar's glass, which drew the pill's shape while it appeared, adapts again at once: it went on drawing it.
+        XCTAssertEqual(readaptations, 1)
+        guard let fade = view.inPlaceFadeContainerForTesting(slot: .right(0)) else {
+            XCTFail("the pill fades in a container of its own")
+            return
+        }
+        XCTAssertTrue(more.isGlassLent)
+        XCTAssertEqual(fade.alpha, 1.0, accuracy: 0.001, "it fades from where it is")
+        for _ in 0 ..< 12 {
+            view.inPlaceTickForTesting(dt: 1.0 / 120.0)
+        }
+        XCTAssertLessThan(fade.alpha, 1.0)
+        XCTAssertGreaterThan(fade.alpha, 0.0)
+        self.settle(view)
+        XCTAssertNil(more.superview)
+        XCTAssertNil(fade.superview)
+    }
+
+    // A settled pill leaving alone keeps UIKit's dematerialization: no fade by hand.
+    func test_inPlaceRemoval_ofASettledPill_isNotFadedByHand() {
+        let bar = ComponentView<Empty>()
+        let before = self.updateBar(bar, back: .back, right: [self.fixedButton("edit")], transition: .immediate)
+        before.glassMergesShapes = { true }
+        let view = self.updateBar(bar, back: .back, right: [], transition: .easeInOut(duration: 0.3))
+        XCTAssertNotNil(view.inPlaceStateForTesting(slot: .right(0)), "non-vacuity: the pill leaves in place")
+        XCTAssertNil(view.inPlaceFadeContainerForTesting(slot: .right(0)))
+    }
+
+    // Two pills leaving alone at once (Chats entering Edit mode: the circle and the capsule, 12 pt apart) fade in a
+    // container at the bar's own glass spacing (`GlassBackgroundContainerView()`, 7 pt), as they did in the bar's
+    // container, not at the merge's platter smoothness (12 pt), which would fuse them from the first frame.
+    func test_inPlaceRemoval_ofLonePills_keepsTheBarsGlassSpacing() {
+        let bar = ComponentView<Empty>()
+        let before = self.updateBar(bar, back: nil, right: self.chatsButtons(), transition: .immediate)
+        before.glassMergesShapes = { true }
+        guard let circle = before.rightPillBackgroundContainer(at: 0), let capsule = before.rightPillBackgroundContainer(at: 1) else {
+            XCTFail("no right platters")
+            return
+        }
+        let view = self.updateBar(bar, back: nil, right: [], transition: .easeInOut(duration: 0.3))
+        XCTAssertTrue(circle.isGlassLent, "non-vacuity: the circle fades in a container of its own")
+        XCTAssertTrue(capsule.isGlassLent, "non-vacuity: the capsule fades in a container of its own")
+        for slot in [NavigationBarCapsuleSlot.right(0), .right(1)] {
+            XCTAssertEqual(view.inPlaceLentGlassSpacingForTesting(slot: slot) ?? -1.0, GlassBackgroundContainerView().spacing, accuracy: 0.001)
+        }
+        self.settle(view)
+        XCTAssertNil(circle.superview)
+        XCTAssertNil(capsule.superview)
+    }
+
     // A capsule the change removes (the back button entering edit mode) dematerializes, then leaves.
     func test_inPlaceCapsuleRemoval_dematerializes() {
         let bar = ComponentView<Empty>()
@@ -788,7 +991,7 @@ final class NavigationBarComponentViewTests: XCTestCase {
         let view = self.updateBar(bar, back: nil, right: [self.fixedButton("edit")], transition: .easeInOut(duration: 0.3))
         XCTAssertTrue(backCapsule.superview === view)
         view.inPlaceTickForTesting(dt: 0.1)
-        XCTAssertGreaterThan(backCapsule.layer.transform.m11, 1.0)
+        XCTAssertGreaterThan(self.dematerializeGrowth(view, slot: .left, container: backCapsule), 1.0)
         for _ in 0 ..< 240 {
             view.inPlaceTickForTesting(dt: 1.0 / 120.0)
         }
@@ -838,8 +1041,8 @@ final class NavigationBarComponentViewTests: XCTestCase {
         XCTAssertNotNil(view.inPlaceStateForTesting(slot: .right(0)))
         XCTAssertNotNil(view.inPlaceStateForTesting(slot: .right(1)))
         view.inPlaceTickForTesting(dt: 0.1)
-        XCTAssertGreaterThan(circle.layer.transform.m11, 1.0)
-        XCTAssertGreaterThan(capsule.layer.transform.m11, 1.0)
+        XCTAssertGreaterThan(self.dematerializeGrowth(view, slot: .right(0), container: circle), 1.0)
+        XCTAssertGreaterThan(self.dematerializeGrowth(view, slot: .right(1), container: capsule), 1.0)
         for _ in 0 ..< 240 {
             view.inPlaceTickForTesting(dt: 1.0 / 120.0)
         }
@@ -948,6 +1151,113 @@ final class NavigationBarComponentViewTests: XCTestCase {
         XCTAssertEqual(update(secondary, 0.9).appliedRightPillTint(at: 0), .accent)
     }
 
+    // The inline forum's slide cross-fades the two titles, as a push does (the old title drifts left as it fades, the new
+    // one fades in at its place), and never carries one across the bar: the forum's title came in from the bar's right
+    // edge fully opaque, over the right buttons, and Chats' went out over the left one (#242). An animated slide is one
+    // update from 0 to 1, so the end values bound the path as much as the steps do.
+    func test_secondaryContentSlide_crossFadesTheTitlesWithoutCrossingTheBar() {
+        let bar = ComponentView<Empty>()
+        let width: CGFloat = 390.0
+        let primary = NavigationBarComponent.Content(title: .text("Chats"), back: nil, leftButton: nil, rightButtons: self.chatsButtons(), backPressed: {})
+        let secondary = NavigationBarComponent.Content(title: .text("Forum"), back: .back, leftButton: nil, rightButtons: [self.fixedButton("more")], backPressed: {})
+        func update(_ secondaryContent: NavigationBarComponent.Content?, _ fraction: CGFloat) -> NavigationBarComponent.View {
+            let size = bar.update(
+                transition: .immediate,
+                component: AnyComponent(NavigationBarComponent(theme: self.makeTheme(), strings: NavigationBarStrings(back: "Back", close: "Close", more: "More"), leftInset: 16.0, rightInset: 16.0, primaryContent: primary, secondaryContent: secondaryContent, secondaryTransition: fraction)),
+                environment: {},
+                containerSize: CGSize(width: width, height: 44.0)
+            )
+            let view = bar.view as! NavigationBarComponent.View
+            view.frame = CGRect(origin: CGPoint(), size: size)
+            return view
+        }
+        let drift = NavigationBarComponent.secondarySlideTitleDrift(width: width)
+        XCTAssertGreaterThan(drift, 0.0)
+        XCTAssertLessThanOrEqual(drift, width * 0.15)
+
+        let _ = update(nil, 0.0)
+        for fraction: CGFloat in [0.0, 0.25, 0.5, 0.75, 1.0] {
+            let view = update(secondary, fraction)
+            guard let outgoing = view.primaryContentView?.titleOffsetContainer, let incoming = view.secondaryContentView?.titleOffsetContainer else {
+                XCTFail("no titles")
+                return
+            }
+            // A container's bounds origin moves its content the other way: -minX is how far right the title stands.
+            XCTAssertEqual(-outgoing.bounds.minX, -drift * fraction, accuracy: 0.001, "outgoing at \(fraction)")
+            XCTAssertEqual(outgoing.alpha, pow(1.0 - fraction, 2.0), accuracy: 0.001, "outgoing at \(fraction)")
+            XCTAssertEqual(incoming.bounds.minX, 0.0, accuracy: 0.001, "incoming at \(fraction)")
+            XCTAssertEqual(incoming.alpha, pow(fraction, 2.0), accuracy: 0.001, "incoming at \(fraction)")
+        }
+
+        // Back to Chats: the forum's title fades out where it stands, Chats' is back as it was.
+        let view = update(nil, 0.0)
+        XCTAssertNil(view.secondaryContentView)
+        XCTAssertEqual(view.primaryContentView?.titleOffsetContainer.bounds.minX ?? -1.0, 0.0, accuracy: 0.001)
+        XCTAssertEqual(view.primaryContentView?.titleOffsetContainer.alpha ?? 0.0, 1.0, accuracy: 0.001)
+    }
+
+    // With the forum open, Chats' title is faded out a little left of its place, still under the bar: it takes no taps
+    // (its status and proxy buttons opened from empty space beside the forum's title), as it did while it stood off the
+    // bar, and takes them again once the forum is closed.
+    func test_secondaryContentSlide_hiddenTitleTakesNoTaps() {
+        let bar = ComponentView<Empty>()
+        let primary = NavigationBarComponent.Content(title: .custom(AnyComponent(CentredTapTargetTitleComponent())), back: nil, leftButton: nil, rightButtons: self.chatsButtons(), backPressed: {})
+        let secondary = NavigationBarComponent.Content(title: .text("F"), back: .back, leftButton: nil, rightButtons: [self.fixedButton("more")], backPressed: {})
+        func update(_ secondaryContent: NavigationBarComponent.Content?, _ fraction: CGFloat) -> NavigationBarComponent.View {
+            let size = bar.update(
+                transition: .immediate,
+                component: AnyComponent(NavigationBarComponent(theme: self.makeTheme(), strings: NavigationBarStrings(back: "Back", close: "Close", more: "More"), leftInset: 16.0, rightInset: 16.0, primaryContent: primary, secondaryContent: secondaryContent, secondaryTransition: fraction)),
+                environment: {},
+                containerSize: CGSize(width: 390.0, height: 44.0)
+            )
+            let view = bar.view as! NavigationBarComponent.View
+            view.frame = CGRect(origin: CGPoint(), size: size)
+            return view
+        }
+        let closed = update(nil, 0.0)
+        guard let target = (closed.primaryTitleView as? CentredTapTargetTitleComponent.View)?.target else {
+            XCTFail("no title")
+            return
+        }
+        XCTAssertTrue(closed.hitTest(CGPoint(x: 195.0, y: 22.0), with: nil) === target)
+
+        let open = update(secondary, 1.0)
+        let point = target.convert(CGPoint(x: target.bounds.midX, y: target.bounds.midY), to: open)
+        XCTAssertFalse(open.hitTest(point, with: nil) === target)
+
+        let reclosed = update(nil, 0.0)
+        XCTAssertTrue(reclosed.hitTest(CGPoint(x: 195.0, y: 22.0), with: nil) === target)
+    }
+
+    // Closing the forum animated, its content stays until its title has faded out: the removal waited on the title's
+    // slide, which no longer moves (a transition with nothing to animate completes at once).
+    func test_secondaryContentSlide_closingKeepsTheForumUntilItsTitleFaded() {
+        let bar = ComponentView<Empty>()
+        let primary = NavigationBarComponent.Content(title: .text("Chats"), back: nil, leftButton: nil, rightButtons: self.chatsButtons(), backPressed: {})
+        let secondary = NavigationBarComponent.Content(title: .text("Forum"), back: .back, leftButton: nil, rightButtons: [self.fixedButton("more")], backPressed: {})
+        func update(_ secondaryContent: NavigationBarComponent.Content?, _ fraction: CGFloat, transition: ComponentTransition) -> NavigationBarComponent.View {
+            let size = bar.update(
+                transition: transition,
+                component: AnyComponent(NavigationBarComponent(theme: self.makeTheme(), strings: NavigationBarStrings(back: "Back", close: "Close", more: "More"), leftInset: 16.0, rightInset: 16.0, primaryContent: primary, secondaryContent: secondaryContent, secondaryTransition: fraction)),
+                environment: {},
+                containerSize: CGSize(width: 390.0, height: 44.0)
+            )
+            let view = bar.view as! NavigationBarComponent.View
+            view.frame = CGRect(origin: CGPoint(), size: size)
+            return view
+        }
+        let _ = update(nil, 0.0, transition: .immediate)
+        let opened = update(secondary, 1.0, transition: .immediate)
+        guard let forum = opened.secondaryContentView else {
+            XCTFail("no forum content")
+            return
+        }
+        let _ = update(nil, 0.0, transition: .easeInOut(duration: 0.4))
+        XCTAssertNotNil(forum.superview)
+        XCTAssertEqual(forum.titleOffsetContainer.alpha, 0.0, accuracy: 0.001)
+        XCTAssertNotNil(forum.titleOffsetContainer.layer.animation(forKey: "opacity"))
+    }
+
     // A change made without animation is applied as is.
     func test_immediateItemChange_isNotAnimated() {
         let bar = ComponentView<Empty>()
@@ -971,6 +1281,16 @@ final class NavigationBarComponentViewTests: XCTestCase {
         view.plattersDetached = true
         XCTAssertEqual(view.detachedRightPressScales.count, 3)
         XCTAssertEqual(view.detachedRightPressScales.count > 2 ? view.detachedRightPressScales[2] : 1.0, 55.0 / 44.0, accuracy: 0.001)
+    }
+
+    /// How much a dematerializing shape has grown: its glass's frame against the capsule's while the glass is lent (laid
+    /// out by frame, untransformed: a pill leaving alone fades in a container of its own), the capsule's transform
+    /// otherwise.
+    private func dematerializeGrowth(_ view: NavigationBarComponent.View, slot: NavigationBarCapsuleSlot, container: UIView) -> CGFloat {
+        if let state = view.inPlaceStateForTesting(slot: slot), let glassFrame = state.glassFrame, state.frame.width > 0.0 {
+            return glassFrame.width / state.frame.width
+        }
+        return container.layer.transform.m11
     }
 
     private func doneOnly() -> [NavigationBarComponent.Button] {
@@ -1121,7 +1441,7 @@ final class NavigationBarComponentViewTests: XCTestCase {
         let before = self.updateBar(bar, back: .back, right: self.editAndSearch(), transition: .immediate)
         before.glassMergesShapes = { true }
         before.inPlaceReduceMotion = { true }
-        guard let search = before.rightPillBackgroundContainer(at: 1) else {
+        guard let search = before.rightPillBackgroundContainer(at: 1), let edit = before.rightPillBackgroundContainer(at: 0) else {
             XCTFail("no pill")
             return
         }
@@ -1130,7 +1450,8 @@ final class NavigationBarComponentViewTests: XCTestCase {
         XCTAssertEqual(view.inPlaceStateForTesting(slot: .right(1))?.isMatched, false)
         view.inPlaceTickForTesting(dt: 0.2)
         XCTAssertEqual(view.inPlaceStateForTesting(slot: .right(1))?.frame ?? .zero, frame)
-        XCTAssertFalse(search.isGlassLent)
+        // No merge: Done's glass stays its own (the leaving pill fades alone, in a container of its own).
+        XCTAssertFalse(edit.isGlassLent)
     }
 
     // Review focus 5: the arriving search pill takes a tap at once, while its glass is lent.

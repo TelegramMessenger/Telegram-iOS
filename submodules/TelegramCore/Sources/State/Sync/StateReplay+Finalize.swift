@@ -7,8 +7,10 @@ import EncryptionProvider
 
 /// The steps of `ReplayContext.finalize`, after every operation, in its order.
 extension ReplayContext {
-    /// Adds each previous-state hole, from its start to just below the batch's top message there (to the end when the
-    /// batch added none), and in the pinned tag from 1.
+    /// Adds each previous-state hole (a too-long answer's, a channel reset's), from its start to just below the batch's top
+    /// message there (to the end when the batch added none), in every space (each tag, each stored thread: the no-hidden-gap
+    /// design's R1), and in the pinned tag from 1. The anchor moves to the answer's top with the channel's
+    /// synchronized-until message (`applyUpdateChannelSynchronizedUntilMessage`).
     func addHolesFromPreviousState() {
         for messageId in holesFromPreviousStateMessageIds {
             let upperId: MessageId.Id
@@ -18,7 +20,7 @@ extension ReplayContext {
                 upperId = Int32.max
             }
             if upperId >= messageId.id {
-                transaction.addHole(peerId: messageId.peerId, threadId: nil, namespace: messageId.namespace, space: .everywhere, range: messageId.id ... upperId)
+                transaction.addHoleInEverySpace(peerId: messageId.peerId, namespace: messageId.namespace, range: messageId.id ... upperId)
 
                 transaction.addHole(peerId: messageId.peerId, threadId: nil, namespace: messageId.namespace, space: .tag(.pinned), range: 1 ... upperId)
 
@@ -51,7 +53,7 @@ extension ReplayContext {
             }
         }
         if !resetForumTopicResults.isEmpty {
-            applyLoadMessageHistoryThreadsResults(accountPeerId: accountPeerId, transaction: transaction, results: resetForumTopicResults)
+            applyLoadMessageHistoryThreadsResults(accountPeerId: accountPeerId, transaction: transaction, results: resetForumTopicResults, counterWrite: .reset)
         }
     }
     
@@ -527,10 +529,15 @@ extension ReplayContext {
         }
     }
     
+    /// Gives each sent message kept for its Cloud id the id once this replay stored what lay before it (R6).
+    func applySentMessagesCloudIds() {
+        applyDeferredCloudIds(transaction: transaction)
+    }
+
     /// Requests a chat folder sync when an operation asked for one or could not apply a folder change.
     func requestChatListFiltersSyncIfNeeded() {
         if syncChatListFilters {
-            requestChatListFiltersSync(transaction: transaction)
+            requestChatListFiltersSync(transaction: transaction, isPull: true)
         }
     }
     
@@ -572,9 +579,38 @@ extension ReplayContext {
     }
     
     /// Applies the live typing drafts: a real message cancels its chat's draft, the latest update replaces it, a stop
-    /// ends it.
+    /// ends it. A draft that ended (its author's message or a stop, `Transaction.markTypingDraftFinished`) is not started
+    /// again by an update the server delivers afterwards, dated up to a little after the end
+    /// (`liveTypingDraftMessageEndSlack`, `liveTypingDraftStopSlack`); a later update with the same id is a new draft (a
+    /// bot can reuse an id for its next reply).
     func applyLiveTypingDraftUpdates() {
         if !liveTypingDraftUpdates.isEmpty {
+            var endedDrafts: [(PeerAndThreadId, Int64, Int32)] = []
+            for (key, ids) in liveTypingDraftIdsEndedByMessages {
+                for (id, timestamp) in ids {
+                    endedDrafts.append((key, id, timestamp))
+                }
+            }
+            var lateUpdates: [PeerAndThreadId: [Int64: Set<Int32>]] = [:]
+            for (key, updates) in liveTypingDraftUpdates {
+                for update in updates {
+                    switch update {
+                    case let .update(value):
+                        if transaction.isTypingDraftFinished(location: key, id: value.id, timestamp: value.timestamp) {
+                            lateUpdates[key, default: [:]][value.id, default: Set()].insert(value.timestamp)
+                        }
+                    case let .stop(randomId, timestamp):
+                        // Every stop ends its draft, also in a batch whose message cancels the draft below. A topic's
+                        // stop is in the peer-wide list too, where a message in another topic may have replaced it.
+                        endedDrafts.append((key, randomId, timestamp + liveTypingDraftStopSlack))
+                        if key.threadId != nil {
+                            endedDrafts.append((PeerAndThreadId(peerId: key.peerId, threadId: nil), randomId, timestamp + liveTypingDraftStopSlack))
+                        }
+                    case .cancel:
+                        break
+                    }
+                }
+            }
             for (key, updates) in liveTypingDraftUpdates {
                 if key.threadId == nil {
                     var maxCancelledTimestamp: Int32?
@@ -611,6 +647,10 @@ extension ReplayContext {
                 for update in updates {
                     switch update {
                     case let .update(updateValue):
+                        if lateUpdates[key]?[updateValue.id]?.contains(updateValue.timestamp) == true {
+                            // The draft already ended: the server sent this after its message or stop.
+                            continue
+                        }
                         if let latestUpdateValue = latestUpdate {
                             if latestUpdateValue.timestamp < updateValue.timestamp {
                                 latestUpdate = updateValue
@@ -652,18 +692,17 @@ extension ReplayContext {
 
                     let draftText: String
                     let draftAttributes: [MessageAttribute]
-                    let draftAttribute = TypingDraftMessageAttribute(randomId: update.id, canStop: update.canStop, keepOnStop: update.keepOnStop, isStopped: false)
                     switch update.content {
                     case let .plain(text, entities):
                         draftText = text
                         draftAttributes = [
-                            draftAttribute,
+                            TypingDraftMessageAttribute(randomId: update.id, canStop: update.canStop, keepOnStop: update.keepOnStop, isStopped: false),
                             TextEntitiesMessageAttribute(entities: entities)
                         ]
-                    case let .rich(richData):
+                    case let .rich(richData, groups):
                         draftText = ""
                         draftAttributes = [
-                            draftAttribute,
+                            TypingDraftMessageAttribute(randomId: update.id, canStop: update.canStop, keepOnStop: update.keepOnStop, isStopped: false, blockGroups: groups),
                             richData
                         ]
                     }
@@ -690,6 +729,9 @@ extension ReplayContext {
 
                 return result
             })
+            for (key, id, timestamp) in endedDrafts {
+                transaction.markTypingDraftFinished(location: key, id: id, timestamp: timestamp)
+            }
         }
     }
 }

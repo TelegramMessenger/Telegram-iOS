@@ -971,6 +971,64 @@ def create_rsync_ignore_file(exclude_patterns: List[str] = []):
     
     return rsync_ignore_file.name
 
+def _guest_preamble() -> str:
+    # Since Xcode 26 the Metal toolchain is an optional download that only works while
+    # its cryptex DMG is mounted at /Volumes/MetalToolchainCryptex, and that mount does
+    # NOT survive a reboot -- so a freshly booted VM never has it, however the asset was
+    # installed into the image. Xcode remounts it lazily, which races when bazel starts
+    # ~17 MetalCompile actions at once: some `xcrun metal` calls succeed while others
+    # fail with "cannot execute tool 'metal' due to missing Metal Toolchain", breaking
+    # the build on a different shader each time. Mounting it once, serially, before
+    # bazel runs removes the race.
+    #
+    # Mounting alone is not enough for `metal` itself. Once the cryptex is mounted xcrun
+    # resolves every Metal tool inside it (metallib, air-lld, ...) -- except `metal`,
+    # which is shadowed by a stub of the same name in XcodeDefault.xctoolchain whose
+    # only behaviour is to print that error; it has no idea the cryptex exists. So the
+    # name is pointed at the real compiler. Both steps are best-effort: a VM whose image
+    # carries no Metal asset must still build everything that needs no shaders.
+    return '''
+        set -x
+        set -e
+
+        if [ ! -d /Volumes/MetalToolchainCryptex ]; then
+            METAL_DMG="$(ls -t /System/Library/AssetsV2/com_apple_MobileAsset_MetalToolchain/*.asset/AssetData/Restore/*.dmg 2>/dev/null | head -n 1)"
+            if [ -n "$METAL_DMG" ]; then
+                hdiutil attach "$METAL_DMG" -mountpoint /Volumes/MetalToolchainCryptex -nobrowse -quiet || true
+            fi
+        fi
+        METAL_REAL=/Volumes/MetalToolchainCryptex/Metal.xctoolchain/usr/bin/metal
+        if [ -x "$METAL_REAL" ] && ! xcrun metal --version >/dev/null 2>&1; then
+            sudo ln -sf "$METAL_REAL" "$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/bin/metal" || true
+        fi
+        xcrun metal --version || true
+        xcrun -f metallib || true
+
+        cd /Users/Shared/telegram-ios
+
+        python3 build-system/Make/ImportCertificates.py --path $HOME/telegram-build-input/certs
+    '''
+
+
+def _guest_cache_host_lines(bazel_cache_host) -> str:
+    """Exports CACHE_HOST in the guest for a remote cache (`@auto`: the host's address seen from the guest)."""
+    lines = ''
+    if bazel_cache_host is not None:
+        if bazel_cache_host.startswith("file://"):
+            pass
+        elif "@auto" in bazel_cache_host:
+            host_parts = bazel_cache_host.split("@auto")
+            host_left_part = host_parts[0]
+            host_right_part = host_parts[1]
+            guest_host_command = "export CACHE_HOST_IP=\"$(netstat -nr | grep default | head -n 1 | awk '{print $2}')\""
+            lines += guest_host_command + "\n"
+            guest_host_string = f"export CACHE_HOST=\"{host_left_part}$CACHE_HOST_IP{host_right_part}\""
+            lines += guest_host_string + "\n"
+        else:
+            lines += f"export CACHE_HOST=\"{bazel_cache_host}\"\n"
+    return lines
+
+
 def remote_build_tart(macos_version, bazel_cache_host, configuration, build_input_data_path, vm_image=None, override_xcode_version=False, ephemeral_vm=True, vm_cpu=None, vm_memory=None, embed_watch_app=False, watch_api_id=None, watch_api_hash=None, watch_signing_identity=None, watch_provisioning_profile_remote_path=None):
     require_vm_build_lock('remote_build_tart')
 
@@ -1043,56 +1101,8 @@ def remote_build_tart(macos_version, bazel_cache_host, configuration, build_inpu
         ]
         session.upload_directory(local_path=base_dir, remote_path="/Users/Shared/telegram-ios", exclude_patterns=source_exclude_patterns)
 
-        # Since Xcode 26 the Metal toolchain is an optional download that only works while
-        # its cryptex DMG is mounted at /Volumes/MetalToolchainCryptex, and that mount does
-        # NOT survive a reboot -- so a freshly booted VM never has it, however the asset was
-        # installed into the image. Xcode remounts it lazily, which races when bazel starts
-        # ~17 MetalCompile actions at once: some `xcrun metal` calls succeed while others
-        # fail with "cannot execute tool 'metal' due to missing Metal Toolchain", breaking
-        # the build on a different shader each time. Mounting it once, serially, before
-        # bazel runs removes the race.
-        #
-        # Mounting alone is not enough for `metal` itself. Once the cryptex is mounted xcrun
-        # resolves every Metal tool inside it (metallib, air-lld, ...) -- except `metal`,
-        # which is shadowed by a stub of the same name in XcodeDefault.xctoolchain whose
-        # only behaviour is to print that error; it has no idea the cryptex exists. So the
-        # name is pointed at the real compiler. Both steps are best-effort: a VM whose image
-        # carries no Metal asset must still build everything that needs no shaders.
-        guest_build_sh = '''
-            set -x
-            set -e
-
-            if [ ! -d /Volumes/MetalToolchainCryptex ]; then
-                METAL_DMG="$(ls -t /System/Library/AssetsV2/com_apple_MobileAsset_MetalToolchain/*.asset/AssetData/Restore/*.dmg 2>/dev/null | head -n 1)"
-                if [ -n "$METAL_DMG" ]; then
-                    hdiutil attach "$METAL_DMG" -mountpoint /Volumes/MetalToolchainCryptex -nobrowse -quiet || true
-                fi
-            fi
-            METAL_REAL=/Volumes/MetalToolchainCryptex/Metal.xctoolchain/usr/bin/metal
-            if [ -x "$METAL_REAL" ] && ! xcrun metal --version >/dev/null 2>&1; then
-                sudo ln -sf "$METAL_REAL" "$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/bin/metal" || true
-            fi
-            xcrun metal --version || true
-            xcrun -f metallib || true
-
-            cd /Users/Shared/telegram-ios
-
-            python3 build-system/Make/ImportCertificates.py --path $HOME/telegram-build-input/certs
-        '''
-
-        if bazel_cache_host is not None:
-            if bazel_cache_host.startswith("file://"):
-                pass
-            elif "@auto" in bazel_cache_host:
-                host_parts = bazel_cache_host.split("@auto")
-                host_left_part = host_parts[0]
-                host_right_part = host_parts[1]
-                guest_host_command = "export CACHE_HOST_IP=\"$(netstat -nr | grep default | head -n 1 | awk '{print $2}')\""
-                guest_build_sh += guest_host_command + "\n"
-                guest_host_string = f"export CACHE_HOST=\"{host_left_part}$CACHE_HOST_IP{host_right_part}\""
-                guest_build_sh += guest_host_string + "\n"
-            else:
-                guest_build_sh += f"export CACHE_HOST=\"{bazel_cache_host}\"\n"
+        guest_build_sh = _guest_preamble()
+        guest_build_sh += _guest_cache_host_lines(bazel_cache_host)
 
         guest_build_sh += 'python3 build-system/Make/Make.py \\'
         if override_xcode_version:

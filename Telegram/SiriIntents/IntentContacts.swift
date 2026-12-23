@@ -35,7 +35,8 @@ private func parseAppSpecificContactReference(_ value: String) -> PeerId? {
         return nil
     }
     let idString = String(value[value.index(value.startIndex, offsetBy: phonebookUsernamePrefix.count)...])
-    if let id = Int64(idString) {
+    // A user id is positive, as in AccountContext's `parseAppSpecificContactReference`.
+    if let id = Int64(idString), id > 0 {
         return PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(id))
     }
     return nil

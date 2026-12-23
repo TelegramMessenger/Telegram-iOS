@@ -351,7 +351,16 @@ private func fetchCachedStickerAJpegRepresentation(resource: MediaResource, reso
 private func fetchCachedScaledImageRepresentation(resource: MediaResource, resourceData: MediaResourceData, representation: CachedScaledImageRepresentation) -> Signal<CachedMediaResourceRepresentationResult, NoError> {
     return Signal({ subscriber in
         if let data = try? Data(contentsOf: URL(fileURLWithPath: resourceData.path), options: [.mappedIfSafe]) {
-            if let image = UIImage(data: data) {
+            // An image document is the sender's file (this also scales photos and wallpapers): its dimensions are
+            // checked before decoding, and it is decoded only as large as the representation.
+            let decodedImage: CGImage?
+            switch representation.mode {
+                case .fill:
+                    decodedImage = decodeUntrustedImage(data, fillingPixelSize: representation.size)
+                case .aspectFit:
+                    decodedImage = decodeUntrustedImage(data, fittingPixelSize: representation.size)
+            }
+            if let image = decodedImage {
                 let path = NSTemporaryDirectory() + "\(Int64.random(in: Int64.min ... Int64.max))"
                 let url = URL(fileURLWithPath: path)
 
@@ -360,15 +369,14 @@ private func fetchCachedScaledImageRepresentation(resource: MediaResource, resou
                     case .fill:
                         size = representation.size
                     case .aspectFit:
-                        size = image.size.fitted(representation.size)
+                        size = CGSize(width: CGFloat(image.width), height: CGFloat(image.height)).fitted(representation.size)
                 }
                 
-                let colorImage = generateImage(size, contextGenerator: { size, context in
+                // An extreme aspect ratio fits to a zero side, for which there is no image.
+                if size.width >= 1.0, size.height >= 1.0, let colorImage = generateImage(size, contextGenerator: { size, context in
                     context.setBlendMode(.copy)
-                    drawImage(context: context, image: image.cgImage!, orientation: image.imageOrientation, in: CGRect(origin: CGPoint(), size: size))
-                }, scale: 1.0)!
-                
-                if let colorDestination = CGImageDestinationCreateWithURL(url as CFURL, UTType.jpeg.identifier as CFString, 1, nil) {
+                    context.draw(image, in: CGRect(origin: CGPoint(), size: size))
+                }, scale: 1.0), let colorCGImage = colorImage.cgImage, let colorDestination = CGImageDestinationCreateWithURL(url as CFURL, UTType.jpeg.identifier as CFString, 1, nil) {
                     CGImageDestinationSetProperties(colorDestination, NSDictionary() as CFDictionary)
                     
                     let colorQuality: Float = 0.5
@@ -376,7 +384,7 @@ private func fetchCachedScaledImageRepresentation(resource: MediaResource, resou
                     let options = NSMutableDictionary()
                     options.setObject(colorQuality as NSNumber, forKey: kCGImageDestinationLossyCompressionQuality as NSString)
                     
-                    CGImageDestinationAddImage(colorDestination, colorImage.cgImage!, options as CFDictionary)
+                    CGImageDestinationAddImage(colorDestination, colorCGImage, options as CFDictionary)
                     if CGImageDestinationFinalize(colorDestination) {
                         subscriber.putNext(.temporaryPath(path))
                         subscriber.putCompletion()
@@ -548,19 +556,19 @@ private func fetchCachedAlbumArtworkRepresentation(resource: MediaResource, data
         let result = readAlbumArtworkData(data)
         switch result {
             case let .artworkData(data):
-                if let image = UIImage(data: data) {
+                // The cover comes from the sender's file: its dimensions are checked before decoding and the bitmap
+                // stays bounded whatever its aspect ratio.
+                let colorImage: UIImage?
+                if let targetSize = representation.size {
+                    colorImage = generateUntrustedImageAspectFilled(data, size: targetSize)
+                } else if let image = decodeUntrustedImage(data, fillingPixelSize: nil) {
+                    colorImage = UIImage(cgImage: image)
+                } else {
+                    colorImage = nil
+                }
+                if let colorImage, let colorCGImage = colorImage.cgImage {
                     let path = NSTemporaryDirectory() + "\(Int64.random(in: Int64.min ... Int64.max))"
                     let url = URL(fileURLWithPath: path)
-                    
-                    var size = image.size
-                    if let targetSize = representation.size {
-                        size = size.aspectFilled(targetSize)
-                    }
-                    
-                    let colorImage = generateImage(size, contextGenerator: { size, context in
-                        context.setBlendMode(.copy)
-                        drawImage(context: context, image: image.cgImage!, orientation: image.imageOrientation, in: CGRect(origin: CGPoint(), size: size))
-                    })!
                     
                     if let colorDestination = CGImageDestinationCreateWithURL(url as CFURL, UTType.jpeg.identifier as CFString, 1, nil) {
                         CGImageDestinationSetProperties(colorDestination, NSDictionary() as CFDictionary)
@@ -570,7 +578,7 @@ private func fetchCachedAlbumArtworkRepresentation(resource: MediaResource, data
                         let options = NSMutableDictionary()
                         options.setObject(colorQuality as NSNumber, forKey: kCGImageDestinationLossyCompressionQuality as NSString)
                         
-                        CGImageDestinationAddImage(colorDestination, colorImage.cgImage!, options as CFDictionary)
+                        CGImageDestinationAddImage(colorDestination, colorCGImage, options as CFDictionary)
                         if CGImageDestinationFinalize(colorDestination) {
                             subscriber.putNext(.temporaryPath(path))
                         }

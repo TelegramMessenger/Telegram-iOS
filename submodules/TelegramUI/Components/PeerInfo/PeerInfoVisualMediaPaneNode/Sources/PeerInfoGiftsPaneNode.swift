@@ -36,8 +36,9 @@ import TextFormat
 import PromptUI
 import CollectionTabItemComponent
 import EdgeEffect
+import AlertComponent
 
-public final class PeerInfoGiftsPaneNode: ASDisplayNode, PeerInfoPaneNode, UIScrollViewDelegate {
+public final class PeerInfoGiftsPaneNode: ASDisplayNode, PeerInfoPaneNode, PeerInfoIslandPane, UIScrollViewDelegate {
     public enum GiftCollection: Equatable {
         case all
         case collection(Int32)
@@ -87,6 +88,14 @@ public final class PeerInfoGiftsPaneNode: ASDisplayNode, PeerInfoPaneNode, UIScr
     }
     
     private let backgroundNode: ASDisplayNode
+    /// v2: the page's colour (`PeerInfoIslandPane.updateIslandMaskColor`, the plain one while its tabs are pinned), which
+    /// the pane's background and its bottom panel's edge take instead of the grouped one, so it has no background of its
+    /// own on the page (the user, 2026-11-14: "fix the gifts section (it has its own background)"); nil: today's.
+    private var pageColor: UIColor?
+    /// Set once the pane container sends a page colour (`updateIslandMaskColor`: v2's, or the nil the container sends every
+    /// new pane, today's screen included, whose only remaining use, Settings, has no tabs): the background then follows it
+    /// through the layout's transition.
+    private var receivesPageColor = false
     private let scrollNode: ASScrollNode
     private var giftsListView: GiftsListView
     
@@ -276,13 +285,12 @@ public final class PeerInfoGiftsPaneNode: ASDisplayNode, PeerInfoPaneNode, UIScr
         guard let params = self.currentParams else {
             return
         }
-        let actionSheet = ActionSheetController(presentationData: params.presentationData)
-        actionSheet.setItemGroups([
-            ActionSheetItemGroup(items: [
-                ActionSheetTextItem(title: params.presentationData.strings.PeerInfo_Gifts_RemoveCollectionConfirmation),
-                ActionSheetButtonItem(title: params.presentationData.strings.PeerInfo_Gifts_RemoveCollectionAction, color: .destructive, action: { [weak self, weak actionSheet] in
-                    actionSheet?.dismissAnimated()
-                    
+        let presentationData = params.presentationData
+        let alertController = AlertScreen(
+            text: presentationData.strings.PeerInfo_Gifts_RemoveCollectionConfirmation,
+            actions: [
+                .init(title: presentationData.strings.Common_Cancel),
+                .init(title: presentationData.strings.PeerInfo_Gifts_RemoveCollectionAction, type: .defaultDestructive, action: { [weak self] in
                     self?.setCurrentCollection(collection: .all)
                     let _ = self?.profileGiftsCollections.deleteCollection(id: id).start()
                     
@@ -290,14 +298,10 @@ public final class PeerInfoGiftsPaneNode: ASDisplayNode, PeerInfoPaneNode, UIScr
                         tabSelectorView.scrollToStart()
                     }
                 })
-            ]),
-            ActionSheetItemGroup(items: [
-                ActionSheetButtonItem(title: params.presentationData.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak actionSheet] in
-                    actionSheet?.dismissAnimated()
-                })
-            ])
-        ])
-        self.parentController?.present(actionSheet, in: .window(.root))
+            ],
+            updatedPresentationData: (initial: presentationData, signal: .single(presentationData))
+        )
+        self.parentController?.present(alertController, in: .window(.root))
     }
     
     public func addGiftsToCollection(id: Int32) {
@@ -452,6 +456,9 @@ public final class PeerInfoGiftsPaneNode: ASDisplayNode, PeerInfoPaneNode, UIScr
         }
 
         self.giftsListView = GiftsListView(context: self.context, peerId: self.peerId, profileGifts: profileGifts, giftsCollections: self.profileGiftsCollections, canSelect: false)
+        self.giftsListView.pageColor = self.pageColor
+        self.giftsListView.tintsColors = self.followsLookSwitch
+        self.giftsListView.baseTheme = self.baseTheme
         self.giftsListView.addToCollection = { [weak self] in
             guard let self else {
                 return
@@ -719,7 +726,9 @@ public final class PeerInfoGiftsPaneNode: ASDisplayNode, PeerInfoPaneNode, UIScr
                             } else {
                                 self.setCurrentCollection(collection: giftCollection)
                             }
-                        }
+                        },
+                        // v2's look switch: the chips' colours animate (no snap).
+                        tintsColors: self.followsLookSwitch
                     )),
                     environment: {},
                     containerSize: CGSize(width: params.size.width - 14.0 * 2.0, height: 44.0)
@@ -931,7 +940,10 @@ public final class PeerInfoGiftsPaneNode: ASDisplayNode, PeerInfoPaneNode, UIScr
             
             let edgeEffectFrame = CGRect(x: 0.0, y: 0.0, width: size.width, height: bottomPanelHeight)
             panelTransition.setFrame(view: panelEdgeEffectView, frame: edgeEffectFrame)
-            panelEdgeEffectView.update(content: presentationData.theme.list.blocksBackgroundColor, blur: false, rect: edgeEffectFrame, edge: .bottom, edgeSize: 40.0, transition: panelTransition)
+            // v2's page colour reaches the edge in `update`, by the pane background's rule and with its transition (a look
+            // switch set it at once here); this sets it only as the edge is made.
+            let edgeContent: UIColor? = (self.receivesPageColor && panelEdgeEffectView.colorLayer.backgroundColor != nil) ? nil : (self.pageColor ?? presentationData.theme.list.blocksBackgroundColor)
+            panelEdgeEffectView.update(content: edgeContent, blur: false, rect: edgeEffectFrame, edge: .bottom, edgeSize: 40.0, transition: panelTransition)
             
             ComponentTransition.spring(duration: 0.4).setSublayerTransform(view: panelContentContainer, transform: CATransform3DMakeTranslation(0.0, bottomPanelHeight * (1.0 - panelVisibility), 0.0))
             
@@ -1350,6 +1362,19 @@ public final class PeerInfoGiftsPaneNode: ASDisplayNode, PeerInfoPaneNode, UIScr
                         
                         guard uniqueGift.hostPeerId == nil else {
                             let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+                            if isUniqueGiftOwnedByMyWallet(context: context, gift: uniqueGift) {
+                                let alertController = textAlertController(
+                                    context: context,
+                                    title: presentationData.strings.Gift_UnavailableAction_Title,
+                                    text: presentationData.strings.Gift_UnavailableAction_MoveToProfileText,
+                                    actions: [
+                                        TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})
+                                    ],
+                                    actionLayout: .vertical
+                                )
+                                self.parentController?.present(alertController, in: .window(.root))
+                                return
+                            }
                             let alertController = textAlertController(
                                 context: context,
                                 title: presentationData.strings.Gift_UnavailableAction_Title,
@@ -1377,7 +1402,7 @@ public final class PeerInfoGiftsPaneNode: ASDisplayNode, PeerInfoPaneNode, UIScr
                                 showSelf = true
                             }
                             let transferStars = gift.transferStars ?? 0
-                            let controller = context.sharedContext.makePremiumGiftController(context: context, source: .starGiftTransfer(birthdays, reference, uniqueGift, transferStars, gift.canExportDate, showSelf), completion: { peerIds in
+                            let controller = context.sharedContext.makePremiumGiftController(context: context, source: .starGiftTransfer(birthdays, reference, uniqueGift, transferStars, gift.canExportDate, showSelf, savedToProfile: gift.savedToProfile), completion: { peerIds in
                                 guard let peerId = peerIds.first else {
                                     return .complete()
                                 }
@@ -1387,8 +1412,8 @@ public final class PeerInfoGiftsPaneNode: ASDisplayNode, PeerInfoPaneNode, UIScr
                                     }
                                 })
                                 return profileGifts.transferStarGift(prepaid: transferStars == 0, reference: reference, peerId: peerId)
-                            }, withdraw: { reference, password in
-                                return profileGifts.withdrawStarGift(reference: reference, keepOnProfile: false, password: password)
+                            }, withdraw: { reference, keepOnProfile, password in
+                                return profileGifts.withdrawStarGift(reference: reference, keepOnProfile: keepOnProfile, password: password)
                             })
                             self.parentController?.push(controller)
                         })
@@ -1456,11 +1481,46 @@ public final class PeerInfoGiftsPaneNode: ASDisplayNode, PeerInfoPaneNode, UIScr
         self.parentController?.presentInGlobalOverlay(contextController)
     }
     
+    /// The gifts lie on the page itself, with no islands to show a coloured profile through.
+    public func updateIslandBackgroundSource(_ source: PortalSourceView?, transition: ContainedViewLayoutTransition) {
+    }
+
+    /// Only stored: the layout that follows in the same pass applies it with its transition and the new theme (resolved
+    /// against the previous one, unpinning a coloured profile faded to the pinned theme's grey before the gradient; the
+    /// review of 3035f543cb, I1).
+    public func updateIslandMaskColor(_ color: UIColor?, transition: ContainedViewLayoutTransition) {
+        self.receivesPageColor = true
+        self.pageColor = color
+        self.giftsListView.pageColor = color
+    }
+
+    /// v2's look switch (set by the pane container with its other v2 switches): the cells' and chips' colours animate
+    /// (no cross-fade, no snap).
+    public var followsLookSwitch = false {
+        didSet {
+            self.giftsListView.tintsColors = self.followsLookSwitch
+        }
+    }
+
+    /// v2: the theme every look derives from (`PeerInfoPaneContainerNode.paneBaseTheme`), for the cells' avatars.
+    public var baseTheme: (() -> PresentationTheme?)? {
+        didSet {
+            self.giftsListView.baseTheme = self.baseTheme
+        }
+    }
+
     public func update(size: CGSize, topInset: CGFloat, sideInset: CGFloat, bottomInset: CGFloat, deviceMetrics: DeviceMetrics, visibleHeight: CGFloat, isScrollingLockedAtTop: Bool, expandProgress: CGFloat, navigationHeight: CGFloat, presentationData: PresentationData, synchronous: Bool, transition: ContainedViewLayoutTransition) {
         self.currentParams = (size, topInset, sideInset, bottomInset, deviceMetrics, visibleHeight, isScrollingLockedAtTop, expandProgress, navigationHeight, presentationData)
         self.presentationDataPromise.set(.single(presentationData))
         
-        self.backgroundNode.backgroundColor = presentationData.theme.list.blocksBackgroundColor
+        let backgroundColor = self.pageColor ?? presentationData.theme.list.blocksBackgroundColor
+        if self.receivesPageColor {
+            peerInfoApplyPageColor(layer: self.backgroundNode.layer, keyPath: "backgroundColor", previous: self.backgroundNode.backgroundColor?.cgColor, color: backgroundColor, transition: transition, set: {
+                self.backgroundNode.backgroundColor = backgroundColor
+            })
+        } else {
+            self.backgroundNode.backgroundColor = backgroundColor
+        }
         transition.updateFrame(node: self.backgroundNode, frame: CGRect(origin: CGPoint(x: 0.0, y: topInset), size: CGSize(width: size.width, height: size.height - topInset)))
         transition.updateFrame(node: self.scrollNode, frame: CGRect(origin: CGPoint(), size: size))
         
@@ -1473,8 +1533,17 @@ public final class PeerInfoGiftsPaneNode: ASDisplayNode, PeerInfoPaneNode, UIScr
             self.scrollNode.view.contentOffset = .zero
         }
         self.scrollNode.view.isScrollEnabled = !isScrollingLockedAtTop
-        
+
         self.updateScrolling(transition: ComponentTransition(transition))
+
+        // The bottom panel's edge fades the pane's background over the gifts: its colour follows the background's, so a
+        // look switch neither shows it at once over the fading page nor ahead of it.
+        if self.receivesPageColor, let panelEdgeEffectView = self.panelEdgeEffectView {
+            let colorLayer = panelEdgeEffectView.colorLayer
+            peerInfoApplyPageColor(layer: colorLayer, keyPath: "backgroundColor", previous: colorLayer.backgroundColor, color: backgroundColor, transition: transition, set: {
+                panelEdgeEffectView.updateColor(color: backgroundColor, transition: .immediate)
+            })
+        }
     }
     
     public func findLoadedMessage(id: EngineMessage.Id) -> EngineMessage? {

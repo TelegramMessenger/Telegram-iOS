@@ -20,14 +20,40 @@ public struct NewsRefreshDropPose: Equatable {
 }
 
 public extension NewsRefreshModel {
+    /// The drop in the idle phase (no refresh running: a fling's bounce at the top, a pull before it begins), a function
+    /// of the gap alone, so a flight can record it.
+    static func idleDropPose(gap g: CGFloat, canPull: Bool) -> NewsRefreshDropPose {
+        let M = NewsRefreshMetrics.self
+        let C = NewsRefreshCurves.self
+        var pose = NewsRefreshDropPose()
+        guard g > 0.5, canPull else {
+            return pose
+        }
+        let p = min(g / M.threshold, 1.0)
+        pose.isVisible = true
+        pose.diameter = C.mix(M.dropMinSize, M.dropSize, C.outQuad(min(g / 56.0, 1.0)))
+        pose.top = NewsRefreshModel.pullTop(gap: g, diameter: pose.diameter)
+        pose.iconScale = pose.diameter / M.dropSize
+        pose.iconAlpha = C.ramp(p, 0.12, 0.45)
+        pose.iconTime = Double(C.smooth(C.ramp(p, 0.3, 1.0))) * M.popFrames / M.stickerFramesPerSecond
+        return pose
+    }
+
+    /// The drop's top below the island's bottom edge for a drop of `diameter` pulled `gap`: out of the island over the
+    /// pull's threshold, then on with the pull at a fraction of its speed.
+    private static func pullTop(gap g: CGFloat, diameter d: CGFloat) -> CGFloat {
+        let M = NewsRefreshMetrics.self
+        let p = min(g / M.threshold, 1.0)
+        return g <= M.threshold ? -d + (M.pullSpacing + d) * p : M.pullSpacing + (g - M.threshold) * 0.45
+    }
+
     func dropPose(now: Double, input: NewsRefreshInput) -> NewsRefreshDropPose {
         let M = NewsRefreshMetrics.self
         let C = NewsRefreshCurves.self
         var pose = NewsRefreshDropPose()
         let g = input.gap
-        let p = min(g / M.threshold, 1.0)
         func pullTop(_ d: CGFloat) -> CGFloat {
-            return g <= M.threshold ? -d + (M.pullSpacing + d) * p : M.pullSpacing + (g - M.threshold) * 0.45
+            return NewsRefreshModel.pullTop(gap: g, diameter: d)
         }
         // While loading the drop sits centred between the island and the search field, which moves down with the pull
         // (user decision, 2026-10-15).
@@ -35,15 +61,7 @@ public extension NewsRefreshModel {
 
         switch self.phase {
         case .idle:
-            guard g > 0.5, input.canPull else {
-                return pose
-            }
-            pose.isVisible = true
-            pose.diameter = C.mix(M.dropMinSize, M.dropSize, C.outQuad(min(g / 56.0, 1.0)))
-            pose.top = pullTop(pose.diameter)
-            pose.iconScale = pose.diameter / M.dropSize
-            pose.iconAlpha = C.ramp(p, 0.12, 0.45)
-            pose.iconTime = Double(C.smooth(C.ramp(p, 0.3, 1.0))) * M.popFrames / M.stickerFramesPerSecond
+            return NewsRefreshModel.idleDropPose(gap: g, canPull: input.canPull)
         case let .loading(since):
             let t = now - since
             pose.isVisible = true
@@ -69,4 +87,16 @@ public extension NewsRefreshModel {
         }
         return pose
     }
+}
+
+/// The drop's frame in the island's coordinates: centred under it, its top `pose.top` below the island's bottom edge.
+/// Hidden, it stays in the hierarchy at 0.01 pt inside the island, at its centre: a recorded flight that bounces at the
+/// top keeps its glass on all the way (`newsRefreshDropGlassIsOn`), and on the island's edge its rim showed as a line
+/// under the island for the whole flight; inside, the island's own glass covers it.
+public func newsRefreshDropFrame(pose: NewsRefreshDropPose, islandSize: CGSize) -> CGRect {
+    guard pose.isVisible else {
+        return CGRect(x: islandSize.width * 0.5 - 0.005, y: islandSize.height * 0.5 - 0.005, width: 0.01, height: 0.01)
+    }
+    let diameter = max(pose.diameter, 0.01)
+    return CGRect(x: islandSize.width * 0.5 - diameter * 0.5, y: islandSize.height + pose.top, width: diameter, height: diameter)
 }

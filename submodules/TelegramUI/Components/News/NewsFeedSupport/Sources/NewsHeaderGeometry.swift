@@ -17,8 +17,6 @@ public enum NewsHeaderMetrics {
     /// beyond the field's ((60 − 44) / 2).
     public static let searchFoldLift: CGFloat = 8.0
     public static let headerBottomPadding: CGFloat = 6.0
-    /// The header gradient runs 22 pt past the header's bottom.
-    public static let edgeEffectExtension: CGFloat = 22.0
     /// The soft scroll edge fades in over this much scroll (measured on the mockup: ~90 % at 12 pt).
     public static let softEdgeRamp: CGFloat = 12.0
     /// Active search, as `ChatListNavigationBar`: the search node at status bar + 8, results under status bar + 3 + 60.
@@ -50,17 +48,39 @@ public struct NewsHeaderGeometry: Equatable {
     }
 }
 
-/// - `islandFittingWidth`: the tabs' natural width. The island is at least 228 wide, centred, and never comes
-///   within 10 pt of the "…" button (`moreButtonMinX`).
+/// The centre of the band between the side insets, where the header centres what it centres (the island, the New
+/// posts pills): docs/iphone-duo-layout.md, rule 2. Beside iPhone Duo's side strip the full width's centre is half the
+/// strip off it; with equal insets they are the same.
+public func newsBandCenter(width: CGFloat, leftInset: CGFloat, rightInset: CGFloat) -> CGFloat {
+    return leftInset + (width - leftInset - rightInset) * 0.5
+}
+
+/// What the island keeps 10 pt from at the top row's trailing end (`newsHeaderGeometry`'s `moreButtonMinX`): the "…"
+/// button, where ChatListHeaderComponent puts it (16 pt in from the safe inset, past an island's trailing inset), or,
+/// with the button in iPhone Duo's side column, a point 10 pt past the row's 16 pt margin from the band's edge.
+public func newsHeaderRowTrailingObstacleX(width: CGFloat, safeRightInset: CGFloat, trailingButtonsInset: CGFloat, moreButtonInSideColumn: Bool) -> CGFloat {
+    let bandEdge = width - safeRightInset
+    if moreButtonInSideColumn {
+        return bandEdge - 16.0 + NewsHeaderMetrics.islandToMoreButtonSpacing
+    }
+    return bandEdge - 16.0 - trailingButtonsInset - 44.0
+}
+
+/// - `leftInset`, `rightInset`: the safe insets, which differ beside iPhone Duo's side strip.
+/// - `islandFittingWidth`: the tabs' natural width. The island is at least 228 wide, centred on the band between the
+///   side insets (`newsBandCenter`), and never comes within 10 pt of the "…" button (`moreButtonMinX`).
 /// - `searchFieldFrameInNode`: where the search node lays out its field when whole (expansion 1), in the node's
 ///   coordinates. A folding node lays its field lower (`newsHeaderWholeSearchField`): never pass a folded node's frame.
-public func newsHeaderGeometry(width: CGFloat, statusBarHeight: CGFloat, islandFittingWidth: CGFloat, moreButtonMinX: CGFloat, searchNodeHeight: CGFloat, searchFieldFrameInNode: CGRect) -> NewsHeaderGeometry {
+public func newsHeaderGeometry(width: CGFloat, statusBarHeight: CGFloat, leftInset: CGFloat, rightInset: CGFloat, islandFittingWidth: CGFloat, moreButtonMinX: CGFloat, searchNodeHeight: CGFloat, searchFieldFrameInNode: CGRect) -> NewsHeaderGeometry {
     let metrics = NewsHeaderMetrics.self
     let topRow = CGRect(x: 0.0, y: statusBarHeight + metrics.topRowOffset, width: width, height: metrics.topRowHeight)
 
-    let maxIslandWidth = max(0.0, 2.0 * (moreButtonMinX - metrics.islandToMoreButtonSpacing) - width)
+    // Centred on the band between the side insets (docs/iphone-duo-layout.md, rule 2): beside iPhone Duo's side strip
+    // the full width's centre is half the strip off it. As wide as its tabs, at most until 10 pt from the "…" button.
+    let bandCenter = newsBandCenter(width: width, leftInset: leftInset, rightInset: rightInset)
+    let maxIslandWidth = max(0.0, 2.0 * (moreButtonMinX - metrics.islandToMoreButtonSpacing - bandCenter))
     let islandWidth = min(max(metrics.islandMinWidth, islandFittingWidth), maxIslandWidth)
-    let island = CGRect(x: floor((width - islandWidth) * 0.5), y: topRow.minY + floor((topRow.height - metrics.islandHeight) * 0.5), width: islandWidth, height: metrics.islandHeight)
+    let island = CGRect(x: floor(bandCenter - islandWidth * 0.5), y: topRow.minY + floor((topRow.height - metrics.islandHeight) * 0.5), width: islandWidth, height: metrics.islandHeight)
 
     let fieldTop = topRow.maxY + metrics.searchFieldGap
     let searchNodeAtRest = CGRect(x: 0.0, y: fieldTop - searchFieldFrameInNode.minY, width: width, height: searchNodeHeight)
@@ -71,7 +91,9 @@ public func newsHeaderGeometry(width: CGFloat, statusBarHeight: CGFloat, islandF
         island: island,
         searchNodeAtRest: searchNodeAtRest,
         blockHeight: blockHeight,
-        edgeEffectHeight: topRow.maxY + metrics.headerBottomPadding + metrics.edgeEffectExtension,
+        // The edges end at the folded header's bottom, where the stuck floating avatars begin, as News search's end
+        // where its results do: past it they lay their blur and gradient over the avatars.
+        edgeEffectHeight: topRow.maxY,
         listTopInset: topRow.maxY + blockHeight
     )
 }
@@ -113,6 +135,19 @@ public func newsHeaderBlockOffset(listOffset: CGFloat, blockHeight: CGFloat) -> 
     return min(listOffset, blockHeight)
 }
 
+/// The header's bottom edge for a block offset (`NewsHeaderView.currentBottom`), in the screen's coordinates, which the
+/// lists share.
+public func newsHeaderBottom(geometry: NewsHeaderGeometry, blockOffset: CGFloat) -> CGFloat {
+    return geometry.listTopInset - blockOffset
+}
+
+/// Where the floating avatars stick with the search folded: the folded header's bottom edge
+/// (`CoreListAttachmentDisplayTop.followsFirstRow`'s minimum). While the header rides the top row the first run's line
+/// is the content's top either way.
+public func newsFloatingDisplayTopMinimum(geometry: NewsHeaderGeometry) -> CGFloat {
+    return newsHeaderBottom(geometry: geometry, blockOffset: geometry.blockHeight)
+}
+
 /// Where the list scrolls when scrolling ends with the block partly hidden: fully shown below half its height,
 /// fully hidden above it. nil when it is not partly hidden.
 public func newsHeaderSnapTarget(blockOffset: CGFloat, blockHeight: CGFloat) -> CGFloat? {
@@ -136,4 +171,13 @@ public func newsHeaderSoftEdgeAlpha(listOffset: CGFloat, isSearchActive: Bool) -
         return 1.0
     }
     return max(0.0, min(1.0, listOffset / NewsHeaderMetrics.softEdgeRamp))
+}
+
+/// What a feed shows, in its own coordinates: from the header's bottom edge (`headerBottom`, nil when unknown) to the
+/// bottom inset. The rows' top inset is the resting header's, but as the search folds the header's edge rises and the
+/// rows under the folded search are on screen: a post whole there is read, and the pills count from there. Pulled past
+/// the top, the search rides down with the rows and covers nothing more, so the top never moves below the inset.
+public func newsFeedViewport(size: CGSize, topInset: CGFloat, bottomInset: CGFloat, headerBottom: CGFloat?) -> CGRect {
+    let top = min(topInset, headerBottom ?? topInset)
+    return CGRect(x: 0.0, y: top, width: size.width, height: max(0.0, size.height - top - bottomInset))
 }

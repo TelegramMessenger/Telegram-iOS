@@ -7,6 +7,7 @@ import Display
 import SwiftSignalKit
 import TelegramPresentationData
 import TelegramUIPreferences
+import CoreList
 
 public final class ChatMessageItemAssociatedData: Equatable {
     public enum ChannelDiscussionGroupStatus: Equatable {
@@ -74,6 +75,9 @@ public final class ChatMessageItemAssociatedData: Equatable {
     public let hidesAuthorHeader: Bool
     /// A feed row: no share arrow beside the bubble.
     public let hidesShareButton: Bool
+    /// The text's line spacing, a factor of the line's height, where it is not the chat's own (nil: 0.12). The News
+    /// tab's expanded post sets its text in 22 pt lines at 17 pt (the design of 2026-11-27).
+    public let textLineSpacing: CGFloat?
     /// The host takes the gestures the bubble does not act on (the News tab's post row): its context gesture is off,
     /// the host showing its own menu on a long press, and its tap recogniser fails on plain text instead of
     /// waiting for a double tap, so the host's tap fires.
@@ -125,6 +129,7 @@ public final class ChatMessageItemAssociatedData: Equatable {
         hidesBubbleBackground: Bool = false,
         hidesAuthorHeader: Bool = false,
         hidesShareButton: Bool = false,
+        textLineSpacing: CGFloat? = nil,
         hostHandlesGestures: Bool = false
     ) {
         self.automaticDownloadPeerType = automaticDownloadPeerType
@@ -168,6 +173,7 @@ public final class ChatMessageItemAssociatedData: Equatable {
         self.hidesBubbleBackground = hidesBubbleBackground
         self.hidesAuthorHeader = hidesAuthorHeader
         self.hidesShareButton = hidesShareButton
+        self.textLineSpacing = textLineSpacing
         self.hostHandlesGestures = hostHandlesGestures
         self.isParticipant = isParticipant
         self.invitedOn = invitedOn
@@ -283,6 +289,9 @@ public final class ChatMessageItemAssociatedData: Equatable {
             return false
         }
         if lhs.hidesShareButton != rhs.hidesShareButton {
+            return false
+        }
+        if lhs.textLineSpacing != rhs.textLineSpacing {
             return false
         }
         if lhs.hostHandlesGestures != rhs.hostHandlesGestures {
@@ -1140,8 +1149,21 @@ public enum PeerInfoAvatarUploadStatus {
     case done
 }
 
+/// The Settings tab, today's (`PeerInfoScreenImpl(isSettings: true)`) or Settings v2's (`SettingsScreen`): the chat
+/// accepts a suggested photo through it (`TelegramRootController.accountSettingsController`).
+public protocol SettingsTabScreen: AnyObject {
+    /// A suggested photo accepted as the account's photo.
+    func acceptSuggestedPhoto(_ image: UIImage, uploadStatus: Promise<PeerInfoAvatarUploadStatus>?)
+    /// A suggested video (`video`: the media editor's video result, `values`: its values) or emoji avatar (`markup`).
+    func acceptSuggestedVideo(_ image: UIImage, video: Any?, values: Any?, markup: UploadPeerPhotoMarkup?, uploadStatus: Promise<PeerInfoAvatarUploadStatus>?)
+    /// A suggested video from the legacy editor (`asset`: its asset or URL, `adjustments`: its `TGVideoEditAdjustments`).
+    func acceptSuggestedLegacyVideo(_ image: UIImage, asset: Any?, adjustments: Any?)
+}
+
 public protocol PeerInfoScreen: ViewController {
     var peerId: EnginePeer.Id { get }
+    /// The chat the profile describes: `.peer` for a peer's profile, a thread for a topic's.
+    var chatLocation: ChatLocation { get }
     var privacySettings: Promise<AccountPrivacySettings?> { get }
     var twoStepAuthData: Promise<TwoStepAuthData?> { get }
     var notificationExceptions: Promise<NotificationExceptionsList?> { get }
@@ -1262,6 +1284,16 @@ public protocol ChatController: ViewController {
     func scrollToEndOfHistory()
     func transferScrollingVelocity(_ velocity: CGFloat)
     func updateIsScrollingLockedAtTop(isScrollingLockedAtTop: Bool)
+    /// The history's scroll engine when it scrolls on CoreList's (an embedded chat in a profile tab, which the profile
+    /// links under its page); nil otherwise.
+    var historyScrollEngine: PhysicsScrollEngine? { get }
+    /// An embedded history (a profile tab's chat) is about to jump to a message while its host locks its scrolling (the
+    /// page below the pin): the host pins the page first, so the jump lands in a history that can scroll.
+    var embeddedHistoryWillJump: (() -> Void)? { get set }
+    /// The chat holds its history's scrolling off by itself (a poll's add-option field is focused): a host that links the
+    /// history's engine (`historyScrollEngine`) unlinks it meanwhile, so its own page scrolls alone.
+    var historyScrollIsHeld: Bool { get }
+    var historyScrollIsHeldUpdated: (() -> Void)? { get set }
     
     func playShakeAnimation()
     func playConfettiAnimation()

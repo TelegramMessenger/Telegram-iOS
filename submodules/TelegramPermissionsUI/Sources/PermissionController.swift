@@ -40,7 +40,8 @@ public final class PermissionController: ViewController {
 //        if splashScreen {
 //            navigationBarPresentationData = NavigationBarPresentationData(theme: NavigationBarTheme(overallDarkAppearance: self.presentationData.theme.overallDarkAppearance, buttonColor: self.presentationData.theme.rootController.navigationBar.accentTextColor, disabledButtonColor: self.presentationData.theme.rootController.navigationBar.disabledButtonColor, primaryTextColor: self.presentationData.theme.rootController.navigationBar.primaryTextColor, backgroundColor: .clear, enableBackgroundBlur: false, separatorColor: .clear, badgeBackgroundColor: .clear, badgeStrokeColor: .clear, badgeTextColor: .clear, style: .glass), strings: NavigationBarStrings(presentationStrings: self.presentationData.strings))
 //        } else {
-        let navigationBarPresentationData = NavigationBarPresentationData(presentationData: self.presentationData)
+        // Nothing scrolls under the bar here, so it has no edge effect.
+        let navigationBarPresentationData = NavigationBarPresentationData(theme: NavigationBarTheme(rootControllerTheme: self.presentationData.theme, edgeEffectColor: .clear), strings: NavigationBarStrings(presentationStrings: self.presentationData.strings))
 //        }
         
         super.init(navigationBarPresentationData: navigationBarPresentationData)
@@ -92,7 +93,8 @@ public final class PermissionController: ViewController {
 //        if self.splashScreen {
 //            navigationBarPresentationData = NavigationBarPresentationData(theme: NavigationBarTheme(overallDarkAppearance: self.presentationData.theme.overallDarkAppearance, buttonColor: self.presentationData.theme.rootController.navigationBar.accentTextColor, disabledButtonColor: self.presentationData.theme.rootController.navigationBar.disabledButtonColor, primaryTextColor: self.presentationData.theme.rootController.navigationBar.primaryTextColor, backgroundColor: .clear, enableBackgroundBlur: false, separatorColor: .clear, badgeBackgroundColor: .clear, badgeStrokeColor: .clear, badgeTextColor: .clear), strings: NavigationBarStrings(presentationStrings: self.presentationData.strings))
 //        } else {
-        let navigationBarPresentationData = NavigationBarPresentationData(presentationData: self.presentationData)
+        // Nothing scrolls under the bar here, so it has no edge effect.
+        let navigationBarPresentationData = NavigationBarPresentationData(theme: NavigationBarTheme(rootControllerTheme: self.presentationData.theme, edgeEffectColor: .clear), strings: NavigationBarStrings(presentationStrings: self.presentationData.strings))
 //        }
         
         self.navigationBar?.updatePresentationData(navigationBarPresentationData, transition: .immediate)

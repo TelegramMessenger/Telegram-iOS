@@ -174,6 +174,10 @@ public func customizeDefaultDarkPresentationTheme(theme: PresentationTheme, edit
         }
     }
     
+    // Reaction pills on outgoing bubbles are drawn in the outgoing text colour, so a light bubble's black text gets
+    // black counters rather than white ones that vanish on it.
+    let outgoingReactionColor = outgoingPrimaryTextColor ?? theme.chat.message.outgoing.primaryTextColor
+    
     var highlightedBubbleFillColor: UIColor?
     if let outgoingBubbleFillColors {
         let middleBubbleFillColor = outgoingBubbleFillColors[Int(floor(Float(outgoingBubbleFillColors.count) / 2))]
@@ -235,9 +239,9 @@ public func customizeDefaultDarkPresentationTheme(theme: PresentationTheme, edit
                         fill: outgoingBubbleFillColors,
                         highlightedFill: highlightedBubbleFillColor,
                         stroke: .clear,
-                        reactionInactiveBackground: UIColor(rgb: 0xffffff, alpha: 0.12),
-                        reactionInactiveForeground: UIColor(rgb: 0xffffff),
-                        reactionActiveBackground: UIColor(rgb: 0xffffff),
+                        reactionInactiveBackground: outgoingReactionColor.withAlphaComponent(0.12),
+                        reactionInactiveForeground: outgoingReactionColor,
+                        reactionActiveBackground: outgoingReactionColor,
                         reactionActiveForeground: UIColor(rgb: 0x000000, alpha: 0.0),
                         reactionInactiveMediaPlaceholder: UIColor(rgb: 0xffffff, alpha: 0.1),
                         reactionActiveMediaPlaceholder: UIColor(rgb: 0xffffff, alpha: 0.1)
@@ -246,9 +250,9 @@ public func customizeDefaultDarkPresentationTheme(theme: PresentationTheme, edit
                         fill: outgoingBubbleFillColors,
                         highlightedFill: highlightedBubbleFillColor,
                         stroke: .clear,
-                        reactionInactiveBackground: UIColor(rgb: 0xffffff, alpha: 0.12),
-                        reactionInactiveForeground: UIColor(rgb: 0xffffff),
-                        reactionActiveBackground: UIColor(rgb: 0xffffff),
+                        reactionInactiveBackground: outgoingReactionColor.withAlphaComponent(0.12),
+                        reactionInactiveForeground: outgoingReactionColor,
+                        reactionActiveBackground: outgoingReactionColor,
                         reactionActiveForeground: UIColor(rgb: 0x000000, alpha: 0.0),
                         reactionInactiveMediaPlaceholder: UIColor(rgb: 0xffffff, alpha: 0.1),
                         reactionActiveMediaPlaceholder: UIColor(rgb: 0xffffff, alpha: 0.1)

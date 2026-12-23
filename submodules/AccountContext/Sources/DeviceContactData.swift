@@ -217,7 +217,9 @@ public func parseAppSpecificContactReference(_ value: String) -> EnginePeer.Id? 
         return nil
     }
     let idString = String(value[value.index(value.startIndex, offsetBy: phonebookUsernamePrefix.count)...])
-    if let id = Int64(idString) {
+    // The value is whatever the address book holds. A user id is positive: a negative one that does not fit Int32 has
+    // no Int64 form, which storing the contact's reference traps on.
+    if let id = Int64(idString), id > 0 {
         return EnginePeer.Id(namespace: Namespaces.Peer.CloudUser, id: EnginePeer.Id.Id._internalFromInt64Value(id))
     }
     return nil

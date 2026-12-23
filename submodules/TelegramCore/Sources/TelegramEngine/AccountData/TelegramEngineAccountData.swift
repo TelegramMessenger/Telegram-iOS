@@ -53,6 +53,20 @@ public extension TelegramEngine {
 		    return _internal_acceptTermsOfService(account: self.account, id: id)
 		}
 
+        /// Asks the server for the app configuration now (`help.getAppConfig` with hash 0, so the answer is never
+        /// "not modified") and answers with the stored one once that is done: the new one, or the one stored
+        /// before when the request failed. For a decision that cannot wait for `updateConfig` or the hourly refresh.
+        public func refreshedAppConfiguration() -> Signal<AppConfiguration, NoError> {
+            let postbox = self.account.postbox
+            return (updateAppConfigurationOnce(postbox: postbox, network: self.account.network, forced: true)
+            |> mapToSignal { _ -> Signal<AppConfiguration, NoError> in
+                return .complete()
+            })
+            |> then(postbox.transaction { transaction -> AppConfiguration in
+                return currentAppConfiguration(transaction: transaction)
+            })
+        }
+
         public func addAppLogEvent(time: Double = Date().timeIntervalSince1970, type: String, data: JSON = .dictionary([:])) {
             _internal_addAppLogEvent(postbox: self.account.postbox, time: time, type: type, peerId: nil, data: data)
         }

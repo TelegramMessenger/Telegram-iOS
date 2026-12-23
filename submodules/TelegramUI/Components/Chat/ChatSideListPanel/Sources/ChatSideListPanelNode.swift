@@ -1,6 +1,7 @@
 import Foundation
 import UIKit
 import AsyncDisplayKit
+import SwiftSignalKit
 import Display
 import TelegramPresentationData
 import AccountContext
@@ -55,17 +56,25 @@ public final class ChatSideListPanelNode: ASDisplayNode, ASGestureRecognizerDele
     private var newTopicButton: SolidRoundedButtonNode?
 
     public private(set) var openFraction: CGFloat = 0.0
+    /// The owner moves the panel under a finger (the drag from the chat's right edge), which may bring it back out
+    /// from the closed position: the list stays in the window until the owner clears this as the drag ends.
+    public var isMovedByOwnerDrag = false {
+        didSet {
+            if oldValue, !self.isMovedByOwnerDrag {
+                self.listWindowPresence?.moveCompleted()
+            }
+        }
+    }
     public private(set) var isDocked = false
     /// Docked over the chat rather than beside it (`narrowsChat`).
     public private(set) var coversChat = false
     /// The open chat's row, as last given to the list.
     public var highlightedLocation: ChatLocation?
-    /// Set by the owner the first time it opens the list.
-    public var hasBeenOpened = false
     private var validLayout: ContainerViewLayout?
     private var validListLayout: ContainerViewLayout?
     private var panStartFraction: CGFloat = 0.0
     private var panRecognizer: UIPanGestureRecognizer?
+    private var listWindowPresence: ChatSideListWindowPresence?
 
     private let closeAccessibilityLabel: String
     public var requestClose: (() -> Void)?
@@ -77,6 +86,12 @@ public final class ChatSideListPanelNode: ASDisplayNode, ASGestureRecognizerDele
     /// (points per second, positive to the right).
     public var dragEnded: ((Bool, CGFloat) -> Void)?
     public var newTopic: (() -> Void)?
+
+    /// The list's rows are laid out (its first transition is applied). A list made at the tap that opens it loads its
+    /// threads while it slides in, so the owner waits for this rather than slide in an empty list.
+    public private(set) var isContentsReady = false
+    private var contentsReadyDisposable: Disposable?
+    private var contentsReadyWaiters: [() -> Void] = []
 
     public var isOpen: Bool {
         return self.openFraction > 0.0
@@ -129,10 +144,61 @@ public final class ChatSideListPanelNode: ASDisplayNode, ASGestureRecognizerDele
         }
     }
 
+    deinit {
+        self.contentsReadyDisposable?.dispose()
+    }
+
+    public func setContentsReady(_ signal: Signal<Bool, NoError>) {
+        self.contentsReadyDisposable?.dispose()
+        self.contentsReadyDisposable = (signal
+        |> filter { $0 }
+        |> take(1)
+        |> deliverOnMainQueue).startStrict(next: { [weak self] _ in
+            self?.markContentsReady()
+        })
+    }
+
+    private func markContentsReady() {
+        if self.isContentsReady {
+            return
+        }
+        self.isContentsReady = true
+        let waiters = self.contentsReadyWaiters
+        self.contentsReadyWaiters.removeAll()
+        for waiter in waiters {
+            waiter()
+        }
+    }
+
+    /// Calls `f` once the rows are laid out, or after `timeout` seconds if they are not by then (a list that is slow to
+    /// load still opens, with what it has).
+    public func whenContentsReady(timeout: Double, _ f: @escaping () -> Void) {
+        if self.isContentsReady {
+            f()
+            return
+        }
+        var called = false
+        let call: () -> Void = {
+            if !called {
+                called = true
+                f()
+            }
+        }
+        self.contentsReadyWaiters.append(call)
+        DispatchQueue.main.asyncAfter(deadline: .now() + timeout, execute: call)
+    }
+
     override public func didLoad() {
         super.didLoad()
 
-        self.listContainer.view.addSubview(self.listController.view)
+        let listWindowPresence = ChatSideListWindowPresence(container: self.listContainer.view, content: self.listController.view, didEnterWindow: { [weak self] in
+            // As the navigation container does for a controller it uncovers.
+            self?.listController.displayNode.recursivelyEnsureDisplaySynchronously(true)
+        })
+        self.listWindowPresence = listWindowPresence
+        // In the window only if the panel is already out; nothing is moving yet.
+        listWindowPresence.willMove(openFraction: self.openFraction)
+        listWindowPresence.moveCompleted()
 
         // A layer that renders nothing gets no real touches; transparent contents make the strip tappable.
         self.stripNode.view.layer.contents = generateImage(CGSize(width: 1.0, height: 1.0), opaque: false, rotatedContext: { size, context in
@@ -200,6 +266,8 @@ public final class ChatSideListPanelNode: ASDisplayNode, ASGestureRecognizerDele
             let velocity = recognizer.velocity(in: self.view).x
             let remainsOpen = recognizer.state == .ended ? ChatSideListPanelNode.remainsOpen(fraction: self.openFraction, velocity: velocity) : true
             self.dragEnded?(remainsOpen, velocity)
+            // Dragged all the way closed, the list stayed in the window under the finger; no move may follow now.
+            self.listWindowPresence?.moveCompleted()
         default:
             break
         }
@@ -256,7 +324,20 @@ public final class ChatSideListPanelNode: ASDisplayNode, ASGestureRecognizerDele
         let offset = self.isDocked ? openFraction * listLayout.size.width : openFraction * (layout.size.width - ChatSideListPanelNode.stripWidth)
         let listFrame = CGRect(origin: CGPoint(x: layout.size.width - offset, y: 0.0), size: listLayout.size)
         transition.updateFrame(node: self.backgroundNode, frame: CGRect(origin: CGPoint(), size: layout.size))
-        transition.updateFrame(node: self.listContainer, frame: listFrame)
+        self.listWindowPresence?.willMove(openFraction: openFraction)
+        transition.updateFrame(node: self.listContainer, frame: listFrame, completion: { [weak self] _ in
+            guard let self else {
+                return
+            }
+            // Not while a drag reaches the closed position: the finger may bring the list back out.
+            if self.isMovedByOwnerDrag {
+                return
+            }
+            if let panRecognizer = self.panRecognizer, panRecognizer.state == .began || panRecognizer.state == .changed {
+                return
+            }
+            self.listWindowPresence?.moveCompleted()
+        })
         // Beside the chat there is nothing of it to tap; over it, a tap on what shows closes the column.
         let hasStrip = !self.isDocked || self.coversChat
         self.stripNode.isHidden = !hasStrip

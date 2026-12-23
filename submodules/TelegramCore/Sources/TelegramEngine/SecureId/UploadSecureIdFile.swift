@@ -96,7 +96,7 @@ public func uploadSecureIdFile(context: SecureIdAccessContext, engine: TelegramE
             return .complete()
         }
 
-        guard let data = try? Data(contentsOf: URL(fileURLWithPath: next.path)) else {
+        guard let data = next.read() else {
             return .fail(.generic)
         }
 

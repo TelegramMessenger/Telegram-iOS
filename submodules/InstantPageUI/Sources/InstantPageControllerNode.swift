@@ -18,6 +18,7 @@ import TranslateUI
 import Pasteboard
 import ChatRichTextEditorComposer
 import UrlWhitelist
+import AppBundle
 
 final class InstantPageControllerNode: ASDisplayNode, ASScrollViewDelegate {
     private weak var controller: InstantPageController?
@@ -1462,35 +1463,23 @@ final class InstantPageControllerNode: ASDisplayNode, ASScrollViewDelegate {
                             if let theme = self.theme, let url = self.urlForTapLocation(location) {
                                 let canOpenIn = availableOpenInOptions(context: self.context, item: .url(url: url.url)).count > 1
                                 let openText = canOpenIn ? self.strings.Conversation_FileOpenIn : self.strings.Conversation_LinkDialogOpen
-                                let actionSheet = ActionSheetController(instantPageTheme: theme)
-                                actionSheet.setItemGroups([ActionSheetItemGroup(items: [
-                                    ActionSheetTextItem(title: displayUrlRevealingLoginPart(url.url) ?? url.url),
-                                    ActionSheetButtonItem(title: openText, color: .accent, action: { [weak self, weak actionSheet] in
-                                        actionSheet?.dismissAnimated()
-                                        if let strongSelf = self {
-                                            if canOpenIn {
-                                                strongSelf.openUrlIn(url)
-                                            } else {
-                                                strongSelf.openUrl(url)
-                                            }
+                                let presentationData = instantPageLinkContextMenuPresentationData(context: self.context, theme: theme)
+                                let items = instantPageLinkContextMenuItems(presentationData: presentationData, url: url.url, openText: openText, open: { [weak self] in
+                                    if let strongSelf = self {
+                                        if canOpenIn {
+                                            strongSelf.openUrlIn(url)
+                                        } else {
+                                            strongSelf.openUrl(url)
                                         }
-                                    }),
-                                    ActionSheetButtonItem(title: self.strings.ShareMenu_CopyShareLink, color: .accent, action: { [weak actionSheet] in
-                                        actionSheet?.dismissAnimated()
-                                        UIPasteboard.general.string = url.url
-                                    }),
-                                    ActionSheetButtonItem(title: self.strings.Conversation_AddToReadingList, color: .accent, action: { [weak actionSheet] in
-                                        actionSheet?.dismissAnimated()
-                                        if let link = URL(string: url.url) {
-                                            let _ = try? SSReadingList.default()?.addItem(with: link, title: nil, previewText: nil)
-                                        }
-                                    })
-                                ]), ActionSheetItemGroup(items: [
-                                    ActionSheetButtonItem(title: self.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak actionSheet] in
-                                        actionSheet?.dismissAnimated()
-                                    })
-                                ])])
-                                self.present(actionSheet, nil)
+                                    }
+                                })
+                                let sourceView: UIView = recognizer.view ?? self.view
+                                let contextController = makeContextController(presentationData: presentationData, source: .location(InstantPageLinkContextLocationContentSource(location: sourceView.convert(location, to: nil))), items: .single(ContextController.Items(content: .list(items))), gesture: nil)
+                                if let controller = self.controller {
+                                    controller.presentInGlobalOverlay(contextController)
+                                } else {
+                                    self.present(contextController, nil)
+                                }
                             } else if let (item, parentOffset) = self.textItemAtLocation(location) {
                                 let textFrame = item.frame
                                 var itemRects = item.lineRects()
@@ -1781,8 +1770,14 @@ final class InstantPageControllerNode: ASDisplayNode, ASScrollViewDelegate {
                                     let _ = (strongSelf.context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: peer.id))
                                     |> deliverOnMainQueue).start(next: { peer in
                                         if let strongSelf = self, let peer = peer {
-                                            if let controller = strongSelf.context.sharedContext.makePeerInfoController(context: strongSelf.context, updatedPresentationData: nil, peer: peer, mode: .generic, avatarInitiallyExpanded: false, fromChat: false, requestsContext: nil) {
-                                                strongSelf.getNavigationController()?.pushViewController(controller)
+                                            // The node isn't on the main actor.
+                                            let context = strongSelf.context
+                                            let sourceController = strongSelf.controller
+                                            let getNavigationController = strongSelf.getNavigationController
+                                            Task { @MainActor [weak sourceController] in
+                                                context.sharedContext.pushPeerInfoController(context: context, peer: peer, source: sourceController, push: { controller in
+                                                    getNavigationController()?.pushViewController(controller)
+                                                })
                                             }
                                         }
                                     })
@@ -1979,4 +1974,65 @@ final class InstantPageControllerNode: ASDisplayNode, ASScrollViewDelegate {
             transition.updateAlpha(node: self.statusBar, alpha: 1.0)
         }
     }
+}
+
+final class InstantPageLinkContextLocationContentSource: ContextLocationContentSource {
+    private let location: CGPoint
+    
+    init(location: CGPoint) {
+        self.location = location
+    }
+    
+    func transitionInfo() -> ContextControllerLocationViewInfo? {
+        return ContextControllerLocationViewInfo(location: self.location, contentAreaInScreenSpace: mainWindowScreenBounds)
+    }
+}
+
+final class InstantPageLinkContextReferenceContentSource: ContextReferenceContentSource {
+    private let sourceView: UIView
+    
+    init(sourceView: UIView) {
+        self.sourceView = sourceView
+    }
+    
+    func transitionInfo() -> ContextControllerReferenceViewInfo? {
+        return ContextControllerReferenceViewInfo(referenceView: self.sourceView, contentAreaInScreenSpace: mainWindowScreenBounds)
+    }
+}
+
+/// The link menu follows the page: a dark instant page theme gets a dark menu.
+func instantPageLinkContextMenuPresentationData(context: AccountContext, theme: InstantPageTheme?) -> PresentationData {
+    var presentationData = context.sharedContext.currentPresentationData.with { $0 }
+    if let theme, theme.type == .dark, !presentationData.theme.overallDarkAppearance {
+        presentationData = presentationData.withUpdated(theme: defaultDarkColorPresentationTheme)
+    }
+    return presentationData
+}
+
+/// The long-pressed link's menu: the link itself as a header, then Open (or Open In), Copy Link and Add to Reading List.
+func instantPageLinkContextMenuItems(presentationData: PresentationData, url: String, openText: String, open: @escaping () -> Void) -> [ContextMenuItem] {
+    var items: [ContextMenuItem] = []
+    items.append(.action(ContextMenuActionItem(text: displayUrlRevealingLoginPart(url) ?? url, textLayout: .multiline, textFont: .small, icon: { _ in return nil }, action: nil as ((ContextMenuActionItem.Action) -> Void)?)))
+    items.append(.separator)
+    items.append(.action(ContextMenuActionItem(text: openText, icon: { theme in
+        return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Browser"), color: theme.contextMenu.primaryColor)
+    }, action: { _, f in
+        f(.default)
+        open()
+    })))
+    items.append(.action(ContextMenuActionItem(text: presentationData.strings.ShareMenu_CopyShareLink, icon: { theme in
+        return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Copy"), color: theme.contextMenu.primaryColor)
+    }, action: { _, f in
+        f(.default)
+        UIPasteboard.general.string = url
+    })))
+    items.append(.action(ContextMenuActionItem(text: presentationData.strings.Conversation_AddToReadingList, icon: { theme in
+        return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/ReadingList"), color: theme.contextMenu.primaryColor)
+    }, action: { _, f in
+        f(.default)
+        if let link = URL(string: url) {
+            let _ = try? SSReadingList.default()?.addItem(with: link, title: nil, previewText: nil)
+        }
+    })))
+    return items
 }

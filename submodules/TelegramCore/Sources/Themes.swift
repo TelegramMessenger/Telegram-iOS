@@ -491,6 +491,102 @@ public func applyTheme(accountManager: AccountManager<TelegramAccountManagerType
     |> switchToLatest
 }
 
+/// What a refreshed selected cloud theme writes: the theme settings (app-wide shared data) and its entry in the cloud
+/// theme list (`storeCloudThemeListEntry`).
+private func storeUpdatedCloudTheme(accountManager: AccountManager<TelegramAccountManagerTypes>, postbox: Postbox, network: Network, updatedTheme: TelegramTheme) -> Signal<Never, NoError> {
+    let settings = accountManager.transaction { transaction in
+        transaction.updateSharedData(SharedDataKeys.themeSettings, { _ in
+            return PreferencesEntry(ThemeSettings(currentTheme: updatedTheme))
+        })
+    }
+    |> ignoreValues
+    return combineLatest(settings, storeCloudThemeListEntry(accountManager: accountManager, postbox: postbox, network: network, updatedTheme: updatedTheme))
+    |> ignoreValues
+}
+
+/// A refreshed cloud theme's entry in the cloud theme list; a list entry that does not decode makes the list fetched again
+/// (`account.getThemes`, hash 0), which goes on by itself.
+private func storeCloudThemeListEntry(accountManager: AccountManager<TelegramAccountManagerTypes>, postbox: Postbox, network: Network, updatedTheme: TelegramTheme) -> Signal<Never, NoError> {
+    return postbox.transaction { transaction in
+        let entries = transaction.getOrderedListItems(collectionId: Namespaces.OrderedItemList.CloudThemes)
+        
+        var success = true
+        var mappedItems: [TelegramTheme] = []
+        for entry in entries {
+            if let theme = entry.contents.get(TelegramThemeNativeCodable.self)?.value {
+                if theme.id == updatedTheme.id {
+                    mappedItems.append(updatedTheme)
+                } else {
+                    mappedItems.append(theme)
+                }
+            } else {
+                success = false
+                break
+            }
+        }
+        if success {
+            var updatedEntries: [OrderedItemListEntry] = []
+            for item in mappedItems {
+                var intValue = Int32(updatedEntries.count)
+                let id = MemoryBuffer(data: Data(bytes: &intValue, count: 4))
+                if let entry = CodableEntry(TelegramThemeNativeCodable(item)) {
+                    updatedEntries.append(OrderedItemListEntry(id: id, contents: entry))
+                }
+            }
+            transaction.replaceOrderedItemListItems(collectionId: Namespaces.OrderedItemList.CloudThemes, items: updatedEntries)
+        } else {
+            let _ = (_internal_telegramThemes(postbox: postbox, network: network, accountManager: accountManager, forceUpdate: true)
+            |> take(1)).start()
+        }
+    }
+    |> ignoreValues
+}
+
+/// One refresh of the selected cloud theme (launch sync time, Part 4b): `account.getTheme` for the theme the app's theme
+/// settings select, written as the loop writes it, then the outcome; no cloud theme selected: answered with no request.
+/// An error writes nothing, and neither does an answer for a theme no longer selected (one picked while the request was
+/// out stays picked; the old loop disposed its request when the selection changed).
+func synchronizeCloudThemeOnce(accountManager: AccountManager<TelegramAccountManagerTypes>, postbox: Postbox, network: Network) -> Signal<RefreshOutcome, NoError> {
+    return accountManager.sharedData(keys: [SharedDataKeys.themeSettings])
+    |> take(1)
+    |> map { sharedData -> TelegramTheme? in
+        let themeSettings = sharedData.entries[SharedDataKeys.themeSettings]?.get(ThemeSettings.self) ?? ThemeSettings(currentTheme: nil)
+        return themeSettings.currentTheme
+    }
+    |> mapToSignal { theme -> Signal<RefreshOutcome, NoError> in
+        guard let theme else {
+            return .single(.answered(nextMillis: nil))
+        }
+        return refreshAnswer(network.request(Api.functions.account.getTheme(format: telegramThemeFormat, theme: .inputTheme(.init(id: theme.id, accessHash: theme.accessHash)))))
+        |> mapToSignal { answer -> Signal<RefreshOutcome, NoError> in
+            switch answer {
+            case let .error(error):
+                return .single(refreshOutcome(failure: error))
+            case let .value(apiTheme):
+                let updatedTheme = TelegramTheme(apiTheme: apiTheme)
+                return accountManager.transaction { transaction -> Bool in
+                    let selected = transaction.getSharedData(SharedDataKeys.themeSettings)?.get(ThemeSettings.self)?.currentTheme
+                    guard selected?.id == theme.id else {
+                        return false
+                    }
+                    transaction.updateSharedData(SharedDataKeys.themeSettings, { _ in
+                        return PreferencesEntry(ThemeSettings(currentTheme: updatedTheme))
+                    })
+                    return true
+                }
+                |> mapToSignal { stillSelected -> Signal<RefreshOutcome, NoError> in
+                    if !stillSelected {
+                        return .single(.answered(nextMillis: nil))
+                    }
+                    let list: Signal<RefreshOutcome, NoError> = refreshQuiet(storeCloudThemeListEntry(accountManager: accountManager, postbox: postbox, network: network, updatedTheme: updatedTheme))
+                    return list
+                    |> then(.single(.answered(nextMillis: nil)))
+                }
+            }
+        }
+    }
+}
+
 func managedThemesUpdates(accountManager: AccountManager<TelegramAccountManagerTypes>, postbox: Postbox, network: Network) -> Signal<Void, NoError> {
     let currentTheme = Atomic<TelegramTheme?>(value: nil)
     return accountManager.sharedData(keys: [SharedDataKeys.themeSettings])
@@ -509,43 +605,7 @@ func managedThemesUpdates(accountManager: AccountManager<TelegramAccountManagerT
                 return checkThemeUpdated(network: network, theme: actualTheme).start(next: { result in
                     if case let .updated(updatedTheme) = result {
                         let _ = currentTheme.swap(theme)
-                        let _ = accountManager.transaction { transaction in
-                            transaction.updateSharedData(SharedDataKeys.themeSettings, { _ in
-                                return PreferencesEntry(ThemeSettings(currentTheme: updatedTheme))
-                            })
-                        }.start()
-                        let _ = postbox.transaction { transaction in
-                            let entries = transaction.getOrderedListItems(collectionId: Namespaces.OrderedItemList.CloudThemes)
-                            
-                            var success = true
-                            var mappedItems: [TelegramTheme] = []
-                            for entry in entries {
-                                if let theme = entry.contents.get(TelegramThemeNativeCodable.self)?.value {
-                                    if theme.id == updatedTheme.id {
-                                        mappedItems.append(updatedTheme)
-                                    } else {
-                                        mappedItems.append(theme)
-                                    }
-                                } else {
-                                    success = false
-                                    break
-                                }
-                            }
-                            if success {
-                                var updatedEntries: [OrderedItemListEntry] = []
-                                for item in mappedItems {
-                                    var intValue = Int32(updatedEntries.count)
-                                    let id = MemoryBuffer(data: Data(bytes: &intValue, count: 4))
-                                    if let entry = CodableEntry(TelegramThemeNativeCodable(item)) {
-                                        updatedEntries.append(OrderedItemListEntry(id: id, contents: entry))
-                                    }
-                                }
-                                transaction.replaceOrderedItemListItems(collectionId: Namespaces.OrderedItemList.CloudThemes, items: updatedEntries)
-                            } else {
-                                let _ = (_internal_telegramThemes(postbox: postbox, network: network, accountManager: accountManager, forceUpdate: true)
-                                |> take(1)).start()
-                            }
-                        }.start()
+                        let _ = storeUpdatedCloudTheme(accountManager: accountManager, postbox: postbox, network: network, updatedTheme: updatedTheme).start()
                     }
                     subscriber.putCompletion()
                 })

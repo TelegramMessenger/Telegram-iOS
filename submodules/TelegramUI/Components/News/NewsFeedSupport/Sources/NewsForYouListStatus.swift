@@ -3,6 +3,9 @@ import Foundation
 /// What the For you list shows besides its posts and the interests block. Decided by posts alone: the
 /// interests block is always there, so an empty feed shows it with the empty state under it.
 public enum NewsForYouListStatus: Equatable {
+    /// The cached feed is not read yet: nothing at all, not even placeholders, so cached posts appear without an
+    /// animation (the placeholders' fade and the rows' cascade are for a load from the network).
+    case awaitingSnapshot
     /// Nothing to show yet: shimmering placeholder rows.
     case placeholders
     /// The first batch failed: an error row with Retry.
@@ -18,7 +21,7 @@ public enum NewsForYouListStatus: Equatable {
 
 public func newsForYouListStatus(hasPosts: Bool, didLoadSnapshot: Bool, isLoadingMore: Bool, isExhausted: Bool, hasError: Bool) -> NewsForYouListStatus {
     guard didLoadSnapshot else {
-        return .placeholders
+        return .awaitingSnapshot
     }
     if !hasPosts {
         if hasError {

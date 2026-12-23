@@ -63,6 +63,9 @@ private func readPacketCallback(userData: UnsafeMutableRawPointer?, buffer: Unsa
     guard let postbox = context.postbox, let resourceReference = context.resourceReference, let streamable = context.streamable else {
         return 0
     }
+    if context.readingError {
+        return FFMPEG_CONSTANT_AVERROR_EOF
+    }
     
     var fetchedCount: Int32 = 0
     var fetchedData: Data?
@@ -150,18 +153,8 @@ private func readPacketCallback(userData: UnsafeMutableRawPointer?, buffer: Unsa
                     
                     assert(readCount < 16 * 1024 * 1024)
                     
-                    let fd = open(next.path, O_RDONLY, S_IRUSR)
-                    if fd >= 0 {
-                        lseek(fd, off_t(range.lowerBound), SEEK_SET)
-                        var data = Data(count: Int(readCount))
-                        data.withUnsafeMutableBytes { bytes -> Void in
-                            precondition(bytes.baseAddress != nil)
-                            let readBytes = read(fd, bytes.baseAddress, Int(readCount))
-                            assert(readBytes <= readCount)
-                            precondition(readBytes <= readCount)
-                        }
+                    if let data = MediaBoxContent.read(path: next.storagePath, offset: range.lowerBound, count: readCount) {
                         fetchedData = data
-                        close(fd)
                     }
                     completedRequest = true
                     semaphore.signal()
@@ -245,7 +238,11 @@ private func seekCallback(userData: UnsafeMutableRawPointer?, offset: Int64, whe
     if (whence & FFMPEG_AVSEEK_SIZE) != 0 {
         result = Int64(resourceSize == Int(Int32.max - 1) ? 0 : resourceSize)
     } else {
-        context.readingOffset = min(Int64(resourceSize), offset)
+        guard let target = ffmpegIOSeekTarget(offset: offset, whence: whence, position: context.readingOffset, size: resourceSize) else {
+            return -Int64(EINVAL)
+        }
+        context.readingOffset = target
+        result = target
         
         if context.readingOffset != context.requestedDataOffset {
             context.requestedDataOffset = context.readingOffset
@@ -419,7 +416,7 @@ final class FFMpegMediaFrameSourceContext: NSObject {
             var resultFilePath: String?
             let disposable = data.start(next: { next in
                 if next.complete {
-                    resultFilePath = next.path
+                    resultFilePath = next.storagePath
                     semaphore.signal()
                 }
             })
@@ -428,7 +425,9 @@ final class FFMpegMediaFrameSourceContext: NSObject {
             disposable.dispose()
             
             if let resultFilePath {
-                directFilePath = resultFilePath
+                if !MediaBoxContent.isProtected(path: resultFilePath) {
+                    directFilePath = resultFilePath
+                }
             } else {
                 self.readingError = true
                 return
@@ -622,14 +621,8 @@ final class FFMpegMediaFrameSourceContext: NSObject {
                     let pts = CMTimeMake(value: packetPts, timescale: audioStream.timebase.timescale)
                     let dts = CMTimeMake(value: packet.dts, timescale: audioStream.timebase.timescale)
                     
-                    let duration: CMTime
-                    
-                    let frameDuration = packet.duration
-                    if frameDuration != 0 {
-                        duration = CMTimeMake(value: frameDuration * audioStream.timebase.value, timescale: audioStream.timebase.timescale)
-                    } else {
-                        duration = audioStream.fps
-                    }
+                    let duration = ffmpegPacketDuration(packet.duration, timebase: audioStream.timebase)
+                        ?? audioStream.fps
                     
                     let frame = MediaTrackDecodableFrame(type: .audio, packet: packet, pts: pts, dts: dts, duration: duration)
                     frames.append(frame)
@@ -787,14 +780,8 @@ private func videoFrameFromPacket(_ packet: FFMpegPacket, videoStream: StreamCon
     let pts = CMTimeMake(value: packetPts, timescale: videoStream.timebase.timescale)
     let dts = CMTimeMake(value: packet.dts, timescale: videoStream.timebase.timescale)
     
-    let duration: CMTime
-    
-    let frameDuration = packet.duration
-    if frameDuration != 0 {
-        duration = CMTimeMake(value: frameDuration * videoStream.timebase.value, timescale: videoStream.timebase.timescale)
-    } else {
-        duration = CMTimeMake(value: Int64(videoStream.fps.timescale), timescale: Int32(videoStream.fps.value))
-    }
+    let duration = ffmpegPacketDuration(packet.duration, timebase: videoStream.timebase)
+        ?? CMTimeMake(value: Int64(videoStream.fps.timescale), timescale: Int32(videoStream.fps.value))
     
     return MediaTrackDecodableFrame(type: .video, packet: packet, pts: pts, dts: dts, duration: duration)
 }

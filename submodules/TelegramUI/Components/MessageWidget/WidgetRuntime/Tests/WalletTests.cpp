@@ -8,8 +8,11 @@
 #include <utility>
 #include <vector>
 
+#include "Sources/Engine/AtomTable.h"
 #include "Sources/Events/Taps.h"
 #include "Sources/Host/HostState.h"
+#include "Sources/Host/WalletArguments.h"
+#include "Sources/Runtime/Runtime.h"
 #include "Tests/HostHarness.h"
 #include "Tests/RenderHarness.h"
 #include "twidget/sdk_policy.h"
@@ -321,7 +324,8 @@ WR_TEST(testWalletMalformedTransactionsThrow) {
                       " { network: '-239', from: '0:' + 'b'.repeat(64), messages: [M] }, { network: '-3', from: 'UQ' + 'c'.repeat(46), messages: [M] },"
                       " { messages: new Proxy([M], {}) }]) {"
                       " try { TelegramWidget.wallet.sendTransaction(tx, 'd').catch(() => {}); g.push('ok'); } catch (e) { g.push(e.constructor.name); } } g.join()"),
-             std::string("get,ok,ok,ok,ok,ok"));
+             // JSC's API cannot see through a proxy: a proxied array is refused there (Tests/JSC/Expectations.md).
+             std::string(env.ctx()->kind() == wr::EngineKind::QuickJS ? "get,ok,ok,ok,ok,ok" : "get,ok,ok,ok,ok,TypeError"));
 }
 
 /// The shim reads the messages with `for…of` once their `length` is from 1 to 255: what goes out is what the array's
@@ -380,4 +384,17 @@ WR_TEST(testWalletAPreviewAsksNothing) {
     env.env().drain();
     CHECK_EQ(env.env().eval("log.join() + ':' + (T.wallet === null)"), std::string("NOT_ALLOWED:true"));
     CHECK(env.env().host().bridgeCalls.empty());
+}
+
+// An object past the argument's key cap is refused before any key is converted, and its keys never become names of
+// the runtime's table (the M1 final review's I3): a script's 50,000 keys cost the table nothing.
+WR_TEST(testWalletManyKeysAreRefusedBeforeConversion) {
+    wr_test::HostEnv env;
+    wr::Cx* ctx = env.ctx();
+    const size_t names = env.runtime().atoms().count();
+    const wr::Local many = ctx->evaluate("(() => { const o = {}; for (let i = 0; i < 50000; i++) o['key' + i] = i; return o; })()", "<value>",
+                                         wr::ScriptKind::Classic);
+    CHECK(!wr::walletArgumentJson(ctx, many));
+    CHECK(env.runtime().atoms().count() < names + 16);
+    CHECK(wr::walletArgumentJson(ctx, ctx->evaluate("({ a: 1, b: 'x' })", "<value>", wr::ScriptKind::Classic)).has_value());
 }

@@ -128,7 +128,7 @@ WR_TEST(testARootMadeByAGetterStaysAlive) {
     RenderEnv env(kPage);
     env.env().eval("window.io = new IntersectionObserver(() => {}, { get root() { const d = document.createElement('div');"
                    "  d.id = 'made'; return d; }, get rootMargin() { for (let i = 0; i < 1000; i++) ({ i }); return '1px'; } }); 1");
-    JS_RunGC(env.env().runtime().jsRuntime());
+    env.env().ctx()->collectGarbage();
     CHECK_EQ(env.env().eval("io.root.id"), std::string("made"));
 }
 

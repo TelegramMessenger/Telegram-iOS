@@ -45,3 +45,10 @@ public struct MessageWidgetStoredArea: Codable, Equatable {
 struct MessageWidgetStorageIndex: Codable, Equatable {
     var messageIds: [EngineMessage.Id]
 }
+
+/// The bots of an account whose profile page stored an area (the bot-profile widget design, §6.3), so "Clear cache" can
+/// empty exactly those: one preference entry per bot (`messageWidgetBotProfileStorage(botId:)`), since Postbox's Codable
+/// adapter has no nested containers for a map of areas.
+struct MessageWidgetBotProfileStorageIndex: Codable, Equatable {
+    var botIds: [Int64]
+}

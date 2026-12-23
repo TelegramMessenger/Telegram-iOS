@@ -329,5 +329,41 @@ final class CanvasClipboardTests: XCTestCase {
         XCTAssertEqual(p.text, "Hello")
         XCTAssertTrue(p.runs.first?.attributes.bold == true)
     }
+
+    // MARK: A host's own copy (#70 review)
+
+    /// RTF as Telegram writes it beside its own copy of a message (`NSAttributedString`'s RTF), with the type the host
+    /// writes next to it: a label line, a blank line under it, and two blank lines further on.
+    private func hostCopyPasteboardItems(markerType: String) throws -> [String: Any] {
+        let text = "Расписание:\n\nПн 10:00\n\n\nВт 11:00"
+        let attributed = NSAttributedString(string: text, attributes: [.font: UIFont.systemFont(ofSize: 14.0)])
+        let rtf = try attributed.data(from: NSRange(location: 0, length: attributed.length), documentAttributes: [.documentType: NSAttributedString.DocumentType.rtf])
+        return ["public.rtf": rtf, markerType: Data("{}".utf8), "public.utf8-plain-text": text]
+    }
+
+    private func paragraphTexts(_ fragment: Document) -> [String] {
+        return fragment.blocks.map { block in
+            guard case .paragraph(let p) = block else { return "?" }
+            return p.text
+        }
+    }
+
+    /// The host's own text pastes paragraph for paragraph: its blank lines are the author's, not a page's margins.
+    func test_rtfWithAHostCopyMarker_pastesItsBlankLinesAsWritten() throws {
+        let (v, pb) = canvas()
+        v.hostCopyPasteboardTypes = ["private.hostcopy"]
+        pb.items = try hostCopyPasteboardItems(markerType: "private.hostcopy")
+        let frag = try XCTUnwrap(v.fragment(fromPasteboard: pb))
+        XCTAssertEqual(paragraphTexts(frag), ["Расписание:", "", "Пн 10:00", "", "", "Вт 11:00"])
+    }
+
+    /// Without the marker the same RTF is read as a copied page's: never two blank lines in a row.
+    func test_rtfWithoutAHostCopyMarker_isTidiedAsACopiedPage() throws {
+        let (v, pb) = canvas()
+        v.hostCopyPasteboardTypes = ["private.hostcopy"]
+        pb.items = try hostCopyPasteboardItems(markerType: "private.othercopy")
+        let frag = try XCTUnwrap(v.fragment(fromPasteboard: pb))
+        XCTAssertEqual(paragraphTexts(frag), ["Расписание:", "", "Пн 10:00", "", "Вт 11:00"])
+    }
 }
 #endif

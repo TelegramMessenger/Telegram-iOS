@@ -32,6 +32,23 @@ struct ScriptedRequest {
     /// `Api.functions.….1.makeData()` to check every argument.
     let payload: Data
     let metadata: WrappedRequestMetadata
+    /// The message ids its answer reports (`NetworkEngineResponseInfo`): the send that answered (its first send's,
+    /// `firstMessageId`, unless it went out again) and the one that send's `invokeAfterMsg` named (0 for none).
+    /// Marked as the launch lead (`NetworkEngineRequestOptions.isLaunchLead`; launch sync time, Part 3).
+    var isLaunchLead: Bool = false
+    var firstMessageId: Int64 = 0
+    var answeredMessageId: Int64 = 0
+    var chainedToMessageId: Int64 = 0
+    /// Its answer reports it chained (sent with `invokeAfterMsg`).
+    var chained: Bool {
+        return self.chainedToMessageId != 0
+    }
+    /// When it arrived and when its answer was handed to `Network`, in seconds on the server's monotonic clock
+    /// (`ScriptedServer.now`); nil while unanswered (held, cancelled, or unscripted).
+    let sentAt: Double
+    var answeredAt: Double? = nil
+    /// In round-trip mode (`roundTrips`): the round its answer goes out in, its round-trip depth.
+    var round: Int = 0
 
     /// The logger's rendering with arguments (`updates.getDifference(flags: 0, pts: 10, …)`). Redacts
     /// what `Serialization.swift` lists while `Logger.shared.redactSensitiveData` is set.
@@ -57,8 +74,12 @@ final class ScriptedServer: NetworkEngine, NetworkEngineSession, NetworkEngineRe
         let request: NetworkEngineRequest
         let index: Int
         let name: String
+        /// A worker request's index in `workerLog` (-1 for the main session's).
+        var workerIndex: Int = -1
         /// On `engineQueue`: disposed by its caller, so a delayed answer is not delivered.
         var cancelled = false
+        /// What its answer reports about how it went out.
+        var info = NetworkEngineResponseInfo(timestamp: 0.0, networkType: 0, duration: 0.0)
 
         init(request: NetworkEngineRequest, index: Int, name: String) {
             self.request = request
@@ -86,6 +107,9 @@ final class ScriptedServer: NetworkEngine, NetworkEngineSession, NetworkEngineRe
         func setOnline(_ online: Bool) {
         }
 
+        func awaitLaunchLead() {
+        }
+
         func addUpdateSink(_ sink: NetworkEngineUpdateSink) {
         }
 
@@ -111,6 +135,7 @@ final class ScriptedServer: NetworkEngine, NetworkEngineSession, NetworkEngineRe
     let datacenterId: Int
     let engineQueue = Queue(name: "ScriptedServer.engine")
 
+
     /// A delay before each answer and push is delivered, in seconds, by the request's name (\"push\" for a push); nil
     /// or 0: none. An answer is still produced when its request arrives, as a server produces it, and delivered after
     /// the delay, so a push can land while a request is in flight and answers can overtake each other. `flush()` waits
@@ -120,14 +145,32 @@ final class ScriptedServer: NetworkEngine, NetworkEngineSession, NetworkEngineRe
     // Guarded by `condition`.
     private let condition = NSCondition()
     private var log: [ScriptedRequest] = []
+    private var resentOnce: [String: Int] = [:]
+    private var unchainedOnce: [String: Int] = [:]
+    private var chainedToEarlierSendOnce: [String: Int] = [:]
     private var oneShotHandlers: [String: [Handler]] = [:]
     private var persistentHandlers: [String: Handler] = [:]
     private var earlyAnswerBarriers: [String: [() -> Void]] = [:]
     private var unscriptedIndices: [Int] = []
     private var cancelledIndices: [Int] = []
     private var workerLog: [(datacenterId: Int, name: String)] = []
+    /// When each worker request arrived and when it was answered (`now`), in `workerLog`'s order.
+    private var workerTimes: [(sentAt: Double, answeredAt: Double?)] = []
+    /// Round-trip mode (the truth timeline's, M7: "we should not count seconds, but roundtrips"): answers are held and
+    /// released together in rounds, each when the app has sent nothing for `roundQuiet` seconds since the last request
+    /// or release (`releaseRoundIfQuiet`). A request is answered in the round after the last one released before it
+    /// arrived, so it is one deeper than every answer it can depend on, and requests in flight together share a round.
+    private var roundTripsValue = false
+    private var roundHeld: [(entry: Entry, answer: ScriptedAnswer)] = []
+    private var roundsReleasedValue = 0
+    private var lastActivityAt: Double = 0.0
+    private var workerRounds: [Int] = []
+    /// The server's monotonic clock's origin: `now` counts seconds from the server's creation.
+    private let clockOrigin = DispatchTime.now().uptimeNanoseconds
     private var workerPayloadLog: [Data] = []
     private var workerOneShotAnswers: [String: [ScriptedAnswer]] = [:]
+    private var workerPersistentHandlers: [String: Handler] = [:]
+    private var workerCancelledIndices: [Int] = []
     private var sinks: [NetworkEngineUpdateSink] = []
     private var droppedPushCount = 0
     /// Answers and pushes waiting out `deliveryDelay`.
@@ -141,6 +184,12 @@ final class ScriptedServer: NetworkEngine, NetworkEngineSession, NetworkEngineRe
 
     init(datacenterId: Int = 2) {
         self.datacenterId = datacenterId
+    }
+
+    /// Seconds since the server was created, monotonic: the clock of `ScriptedRequest.sentAt` / `answeredAt` and of the
+    /// truth server's timeline.
+    var now: Double {
+        return Double(DispatchTime.now().uptimeNanoseconds - self.clockOrigin) / 1_000_000_000.0
     }
 
     // MARK: - Script
@@ -193,6 +242,40 @@ final class ScriptedServer: NetworkEngine, NetworkEngineSession, NetworkEngineRe
         self.condition.unlock()
     }
 
+    /// Answers every worker request named `name` that no `onWorker` registration is left for (the truth server's
+    /// preload fills). `.hold` is not supported, as for `onWorker`.
+    func alwaysWorker(_ name: String, _ answer: @escaping Handler) {
+        self.condition.lock()
+        self.workerPersistentHandlers[name] = answer
+        self.condition.unlock()
+    }
+
+    /// What an answer reports about how its request went out (`NetworkEngineResponseInfo`): one message id (request
+    /// `i` goes out as `1000 + 16 i`), and chained to the answered send of the latest earlier request in the log its
+    /// `dependsOn` accepts (the request it depends on is logged first, as an engine sends it first; an engine chains a
+    /// send to its dependency's latest one). The next request named `name` instead reports two message ids: it went out
+    /// again, and its second send (`+ 8`) answered.
+    func answerAsResent(_ name: String) {
+        self.condition.lock()
+        self.resentOnce[name, default: 0] += 1
+        self.condition.unlock()
+    }
+
+    /// The next request named `name` reports itself not chained (sent without `invokeAfterMsg`).
+    func answerUnchained(_ name: String) {
+        self.condition.lock()
+        self.unchainedOnce[name, default: 0] += 1
+        self.condition.unlock()
+    }
+
+    /// The next request named `name` reports itself chained to its dependency's first send, not the one that answered
+    /// (the dependency went out again after it).
+    func answerChainedToEarlierSend(_ name: String) {
+        self.condition.lock()
+        self.chainedToEarlierSendOnce[name, default: 0] += 1
+        self.condition.unlock()
+    }
+
     // MARK: - Observation
 
     var requests: [ScriptedRequest] {
@@ -232,6 +315,105 @@ final class ScriptedServer: NetworkEngine, NetworkEngineSession, NetworkEngineRe
             self.condition.unlock()
         }
         return self.workerLog
+    }
+
+    /// Round-trip mode on or off; turning it off releases what is held as one more round.
+    var roundTrips: Bool {
+        get {
+            self.condition.lock()
+            defer {
+                self.condition.unlock()
+            }
+            return self.roundTripsValue
+        }
+        set {
+            self.condition.lock()
+            self.roundTripsValue = newValue
+            self.lastActivityAt = self.now
+            self.condition.unlock()
+            if !newValue {
+                self.releaseRound()
+            }
+        }
+    }
+
+    var roundsReleased: Int {
+        self.condition.lock()
+        defer {
+            self.condition.unlock()
+        }
+        return self.roundsReleasedValue
+    }
+
+    /// The round each of `workerRequests` is answered in.
+    var workerRequestRounds: [Int] {
+        self.condition.lock()
+        defer {
+            self.condition.unlock()
+        }
+        return self.workerRounds
+    }
+
+    /// Releases the held answers as one round when some are held and nothing arrived for `quiet` seconds. True when it did.
+    /// `settle` runs first and must return once the app's local work is done (the store's queued transactions): a
+    /// round is released only if nothing arrived meanwhile, so a long commit is never taken for a round trip.
+    @discardableResult
+    func releaseRoundIfQuiet(quiet: Double, settle: () -> Void = {}) -> Bool {
+        // What `engineQueue` has scheduled (a request's handler) lands in `roundHeld` first.
+        self.engineQueue.sync {
+        }
+        self.condition.lock()
+        let activity = self.lastActivityAt
+        let ready = !self.roundHeld.isEmpty && self.now - activity >= quiet
+        self.condition.unlock()
+        if !ready {
+            return false
+        }
+        settle()
+        self.engineQueue.sync {
+        }
+        self.condition.lock()
+        let unchanged = self.lastActivityAt == activity
+        self.condition.unlock()
+        if unchanged {
+            self.releaseRound()
+        }
+        return unchanged
+    }
+
+    /// Answers everything held, in arrival order, as one round.
+    func releaseRound() {
+        self.engineQueue.sync {
+            self.condition.lock()
+            let held = self.roundHeld
+            self.roundHeld.removeAll()
+            if !held.isEmpty {
+                self.roundsReleasedValue += 1
+            }
+            self.lastActivityAt = self.now
+            self.condition.unlock()
+            for (entry, answer) in held where !entry.cancelled {
+                self.deliver(answer, to: entry)
+            }
+        }
+    }
+
+    /// When each of `workerRequests` arrived and was answered (`now`), in the same order.
+    var workerRequestTimes: [(sentAt: Double, answeredAt: Double?)] {
+        self.condition.lock()
+        defer {
+            self.condition.unlock()
+        }
+        return self.workerTimes
+    }
+
+    /// Indices into `workerRequests` of the unanswered ones (nothing scripted, or `.hold`) their subscriber disposed.
+    var workerCancelled: [Int] {
+        self.condition.lock()
+        defer {
+            self.condition.unlock()
+        }
+        return self.workerCancelledIndices
     }
 
     /// The payloads of `workerRequests`, in the same order.
@@ -396,11 +578,26 @@ final class ScriptedServer: NetworkEngine, NetworkEngineSession, NetworkEngineRe
     }
 
     /// The session was reset on either side (`new_session_created`): `UpdateMessageService` turns it
-    /// into a `[.reset]` group.
-    func pushSessionReset() {
+    /// into a `[.reset]` group. `pending` names the held requests the new session answers: their ids go with the
+    /// reset, read when the reset is pushed, as an engine lists the requests it still holds.
+    func pushSessionReset(pending names: [String] = []) {
+        self.engineQueue.justDispatch {
+            var ids = Set<NetworkRequestId>()
+            for entry in self.held where names.contains(entry.name) {
+                ids.insert(entry.request.metadata.requestId)
+            }
+            let valid = NetworkSessionResetValidRequests(ids: ids)
+            for sink in self.currentSinks() {
+                sink.networkSessionDidReset(valid: valid)
+            }
+        }
+    }
+
+    /// A reset listing exactly `valid` (ids of requests the server no longer holds included).
+    func pushSessionReset(valid: NetworkSessionResetValidRequests) {
         self.engineQueue.justDispatch {
             for sink in self.currentSinks() {
-                sink.networkSessionDidReset()
+                sink.networkSessionDidReset(valid: valid)
             }
         }
     }
@@ -413,12 +610,22 @@ final class ScriptedServer: NetworkEngine, NetworkEngineSession, NetworkEngineRe
 
     // MARK: - NetworkEngine
 
+    /// The next main session starts offline (launch sync time, Part 3: the priority cap waits for the connection);
+    /// otherwise it reports itself connected when made, as a live session does once it is up.
+    var startsOffline = false
+
+    /// The main session's connection as `Network.connectionStatus` reads it.
+    func setConnected(_ connected: Bool) {
+        self.reportConnectionState(NetworkEngineConnectionState(isNetworkAvailable: true, isConnected: connected, isUpdatingConnectionContext: false, isPerformingServiceTasks: false, proxyAddress: nil, proxyHasConnectionIssues: false))
+    }
+
     func makeSession(datacenterId: Int, role: NetworkEngineSessionRole, usageCalculationInfo: MTNetworkUsageCalculationInfo?, delegate: NetworkEngineSessionDelegate?) -> NetworkEngineSession {
         switch role {
         case .main:
             self.condition.lock()
             self.delegate = delegate
             self.condition.unlock()
+            self.setConnected(!self.startsOffline)
             return self
         case .worker:
             return WorkerSession(datacenterId: datacenterId, server: self)
@@ -443,6 +650,21 @@ final class ScriptedServer: NetworkEngine, NetworkEngineSession, NetworkEngineRe
     func setOnline(_ online: Bool) {
         self.condition.lock()
         self.onlineValue = online
+        self.condition.unlock()
+    }
+
+    private var awaitedLaunchLeadValue = 0
+
+    /// How often the main session was told to await a launch lead (launch sync time, Part 3).
+    var awaitedLaunchLead: Int {
+        self.condition.lock()
+        defer { self.condition.unlock() }
+        return self.awaitedLaunchLeadValue
+    }
+
+    func awaitLaunchLead() {
+        self.condition.lock()
+        self.awaitedLaunchLeadValue += 1
         self.condition.unlock()
     }
 
@@ -475,7 +697,12 @@ final class ScriptedServer: NetworkEngine, NetworkEngineSession, NetworkEngineRe
         let name = request.shortMetadata.functionName ?? request.shortMetadata.description
         self.condition.lock()
         let index = self.log.count
-        self.log.append(ScriptedRequest(index: index, name: name, payload: request.payload, metadata: request.metadata))
+        var logged = ScriptedRequest(index: index, name: name, payload: request.payload, metadata: request.metadata, sentAt: self.now)
+        logged.isLaunchLead = request.options.isLaunchLead
+        logged.round = self.roundsReleasedValue + 1
+        self.lastActivityAt = logged.sentAt
+        self.log.append(logged)
+        let roundTrips = self.roundTripsValue
         let handler: Handler?
         if var queued = self.oneShotHandlers[name], !queued.isEmpty {
             handler = queued.removeFirst()
@@ -493,6 +720,30 @@ final class ScriptedServer: NetworkEngine, NetworkEngineSession, NetworkEngineRe
         }
         let answered: DispatchSemaphore? = earlyAnswerBarrier != nil && !self.engineQueue.isCurrent() ? DispatchSemaphore(value: 0) : nil
         let entry = Entry(request: request, index: index, name: name)
+        let firstMessageId = Int64(1000 + 16 * index)
+        var answeredMessageId = firstMessageId
+        var transmissions = 1
+        if let count = self.resentOnce[name], count > 0 {
+            self.resentOnce[name] = count - 1
+            transmissions = 2
+            answeredMessageId = firstMessageId + 8
+        }
+        var chainedToMessageId: Int64 = 0
+        if let dependsOn = request.dependsOn, let dependency = self.log[..<index].last(where: { dependsOn($0.metadata) }) {
+            chainedToMessageId = dependency.answeredMessageId
+            if let count = self.chainedToEarlierSendOnce[name], count > 0 {
+                self.chainedToEarlierSendOnce[name] = count - 1
+                chainedToMessageId = dependency.firstMessageId
+            }
+        }
+        if let count = self.unchainedOnce[name], count > 0 {
+            self.unchainedOnce[name] = count - 1
+            chainedToMessageId = 0
+        }
+        self.log[index].firstMessageId = firstMessageId
+        self.log[index].answeredMessageId = answeredMessageId
+        self.log[index].chainedToMessageId = chainedToMessageId
+        entry.info = NetworkEngineResponseInfo(timestamp: 0.0, networkType: 0, duration: 0.0, transmissions: transmissions, answeredMessageId: answeredMessageId, chainedToMessageId: chainedToMessageId)
         // Scheduled under the lock: a test that saw this request in the log and then calls
         // `release` is ordered after it on `engineQueue`.
         self.engineQueue.justDispatch {
@@ -500,6 +751,10 @@ final class ScriptedServer: NetworkEngine, NetworkEngineSession, NetworkEngineRe
             let answer = handler?(request) ?? .hold
             if case .hold = answer {
                 self.deliver(answer, to: entry)
+            } else if roundTrips {
+                self.condition.lock()
+                self.roundHeld.append((entry, answer))
+                self.condition.unlock()
             } else {
                 self.afterDeliveryDelay(name: name) {
                     if !entry.cancelled {
@@ -545,7 +800,17 @@ final class ScriptedServer: NetworkEngine, NetworkEngineSession, NetworkEngineRe
 
     /// On `engineQueue`.
     private func deliver(_ answer: ScriptedAnswer, to entry: Entry) {
-        let info = NetworkEngineResponseInfo(timestamp: 0.0, networkType: 0, duration: 0.0)
+        let info = entry.info
+        if case .hold = answer {
+        } else {
+            self.condition.lock()
+            if entry.index >= 0 && entry.index < self.log.count {
+                self.log[entry.index].answeredAt = self.now
+            } else if entry.workerIndex >= 0 && entry.workerIndex < self.workerTimes.count {
+                self.workerTimes[entry.workerIndex].answeredAt = self.now
+            }
+            self.condition.unlock()
+        }
         switch answer {
         case .hold:
             self.held.append(entry)
@@ -576,26 +841,52 @@ final class ScriptedServer: NetworkEngine, NetworkEngineSession, NetworkEngineRe
     fileprivate func addWorkerRequest(_ request: NetworkEngineRequest, datacenterId: Int) -> Disposable {
         let name = request.shortMetadata.functionName ?? request.shortMetadata.description
         self.condition.lock()
+        let workerIndex = self.workerLog.count
         self.workerLog.append((datacenterId: datacenterId, name: name))
+        self.workerTimes.append((sentAt: self.now, answeredAt: nil))
+        self.workerRounds.append(self.roundsReleasedValue + 1)
+        self.lastActivityAt = self.now
+        let roundTrips = self.roundTripsValue
         self.workerPayloadLog.append(request.payload)
         var answer: ScriptedAnswer?
         if var queued = self.workerOneShotAnswers[name], !queued.isEmpty {
             answer = queued.removeFirst()
             self.workerOneShotAnswers[name] = queued
         }
+        let persistent = answer == nil ? self.workerPersistentHandlers[name] : nil
         self.condition.broadcast()
         self.condition.unlock()
-        guard let scripted = answer else {
-            return ActionDisposable {
+        if let persistent {
+            answer = persistent(request)
+        }
+        let recordCancel = ActionDisposable { [weak self] in
+            guard let self else {
+                return
             }
+            self.condition.lock()
+            self.workerCancelledIndices.append(workerIndex)
+            self.condition.unlock()
+        }
+        guard let scripted = answer else {
+            return recordCancel
         }
         if case .hold = scripted {
-            return ActionDisposable {
-            }
+            return recordCancel
         }
         let entry = Entry(request: request, index: -1, name: name)
+        entry.workerIndex = workerIndex
+        // `deliveryDelay` applies here too (by the request's name): the truth server's timeline gives every answer the
+        // same latency, the download session's included.
         self.engineQueue.justDispatch {
-            self.deliver(scripted, to: entry)
+            if roundTrips {
+                self.condition.lock()
+                self.roundHeld.append((entry, scripted))
+                self.condition.unlock()
+                return
+            }
+            self.afterDeliveryDelay(name: name) {
+                self.deliver(scripted, to: entry)
+            }
         }
         return ActionDisposable {
         }

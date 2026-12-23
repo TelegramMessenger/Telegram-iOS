@@ -256,6 +256,7 @@ public final class PasscodeCredentialStore: @unchecked Sendable {
         var id: String
         var revision: UInt64 = 1
         var managedPasscode = false
+        var databaseTransactionId: String?
         var kind: PasscodeKind?
         var salt: Data?
         var iterations: Int?
@@ -267,7 +268,7 @@ public final class PasscodeCredentialStore: @unchecked Sendable {
         var biometricCleanup: [String] = []
 
         enum CodingKeys: String, CodingKey {
-            case version, id, revision, managedPasscode, kind, salt, iterations
+            case version, id, revision, managedPasscode, kind, salt, iterations, databaseTransactionId
             case wrappedKey, unprotectedKey, biometricAccount, pendingBiometricAccount, biometricCleanup
             case protectionEnabled = "walletProtection"
         }
@@ -427,6 +428,10 @@ public final class PasscodeCredentialStore: @unchecked Sendable {
         }
     }
 
+    public func committedDatabaseTransactionId() throws -> String? {
+        try self.serialized { try self.load()?.databaseTransactionId }
+    }
+
     public func managedReference() throws -> PasscodeCredentialReference?? {
         try self.serialized {
             guard let record = try self.load(), record.managedPasscode else { return nil }
@@ -537,8 +542,8 @@ public final class PasscodeCredentialStore: @unchecked Sendable {
         }
     }
 
-    public func setPasscode(_ code: String, kind: PasscodeKind, session: PasscodeSession?) throws -> PasscodeCredentialReference {
-        try self.serialized { try self.updatePasscode(code, kind: kind, access: session, createSession: false).reference }
+    public func setPasscode(_ code: String, kind: PasscodeKind, session: PasscodeSession?, databaseTransactionId: String? = nil) throws -> PasscodeCredentialReference {
+        try self.serialized { try self.updatePasscode(code, kind: kind, access: session, createSession: false, databaseTransactionId: databaseTransactionId).reference }
     }
 
     public func setPasscodeWithSettingsSession(_ code: String, kind: PasscodeKind, session: PasscodeSession?) throws -> (reference: PasscodeCredentialReference, session: PasscodeSession) {
@@ -558,7 +563,7 @@ public final class PasscodeCredentialStore: @unchecked Sendable {
         }
     }
 
-    private func updatePasscode(_ code: String, kind: PasscodeKind, access: PasscodeSession?, createSession: Bool) throws -> (reference: PasscodeCredentialReference, session: PasscodeSession?) {
+    private func updatePasscode(_ code: String, kind: PasscodeKind, access: PasscodeSession?, createSession: Bool, databaseTransactionId: String? = nil) throws -> (reference: PasscodeCredentialReference, session: PasscodeSession?) {
         guard !Task.isCancelled else { throw PasscodeError.cancelled }
         if let access { try self.requirePasscodeManagement(access) }
         var record = try self.existingOrCreate()
@@ -583,6 +588,7 @@ public final class PasscodeCredentialStore: @unchecked Sendable {
             record.unprotectedKey = nil
         }
         record.managedPasscode = true
+        if let databaseTransactionId { record.databaseTransactionId = databaseTransactionId }
         record.revision &+= 1
         if let access { _ = try self.validatedRecord(access) }
         if let session { try session.withKey { _ in } }
@@ -616,7 +622,7 @@ public final class PasscodeCredentialStore: @unchecked Sendable {
         }
     }
 
-    public func disablePasscode(session: PasscodeSession) throws {
+    public func disablePasscode(session: PasscodeSession, databaseTransactionId: String? = nil) throws {
         try self.requirePasscodeManagement(session)
         try self.serialized {
             var record = try self.validatedRecord(session)
@@ -627,6 +633,7 @@ public final class PasscodeCredentialStore: @unchecked Sendable {
             record.wrappedKey = nil
             record.protectionEnabled = false
             record.managedPasscode = true
+            if let databaseTransactionId { record.databaseTransactionId = databaseTransactionId }
             if let account = record.biometricAccount {
                 record.biometricCleanup.append(account)
             }

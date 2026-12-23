@@ -3,6 +3,13 @@ import CoreGraphics
 
 /// The chat list header's collapsed content (stories or spinner, then the title) between the bar's buttons.
 final class StoryPeerListTitleLayoutTests: XCTestCase {
+    func testCollapsedAvatarsFitAWindowControlsAndActionsBand() {
+        for (width, expected) in [(52, 3), (51, 2), (38, 2), (37, 1), (24, 1), (0, 1)] {
+            XCTAssertEqual(StoryPeerListTitleLayout.collapsedAvatarCount(itemCount: 3, availableWidth: CGFloat(width), itemWidth: 24.0, itemDistance: 14.0), expected)
+        }
+        XCTAssertEqual(StoryPeerListTitleLayout.collapsedAvatarCount(itemCount: 0, availableWidth: 80.0, itemWidth: 24.0, itemDistance: 14.0), 0)
+    }
+
     // iPhone 16e, Edit on the left, two capsules on the right: the band runs from 76 to 229 on a 390 pt row, its middle
     // 42.5 pt left of the row's.
     private let narrowWidth: CGFloat = 390.0
@@ -116,5 +123,49 @@ final class StoryPeerListTitleLayoutTests: XCTestCase {
         let withStatus = StoryPeerListTitleLayout.expandedTitleOrigin(containerWidth: self.narrowWidth, titleWidth: 73.0, minX: self.narrowMinX, maxX: self.narrowMaxX)
         XCTAssertEqual(withStatus, 116.0)
         XCTAssertLessThanOrEqual(withStatus + 73.0, self.narrowMaxX - StoryPeerListTitleLayout.trailingMargin)
+    }
+
+    // Contacts pushed from Settings in Russian on a 375 pt phone (issue #139): the back circle on the left, "+" and the
+    // wide "Сортировка" on the right. The band runs from 64 to 181, and the centred "Контакты" (82 pt) would run 47.5 pt
+    // under "+"; it stands in the middle of the band instead.
+    private let contactsWidth: CGFloat = 375.0
+    private let contactsMinX: CGFloat = 64.0
+    private let contactsMaxX: CGFloat = 181.0
+
+    func test_title_contactsOnANarrowPhone_standsBetweenTheButtons() {
+        let titleWidth: CGFloat = 82.0
+        let centred = (self.contactsWidth - titleWidth) * 0.5
+        let origin = StoryPeerListTitleLayout.contentOrigin(naturalOrigin: centred, contentWidth: titleWidth, minX: self.contactsMinX, maxX: self.contactsMaxX)
+        XCTAssertEqual(origin, 81.5)
+        XCTAssertGreaterThanOrEqual(origin, self.contactsMinX + StoryPeerListTitleLayout.leadingMargin)
+        XCTAssertLessThanOrEqual(origin + titleWidth, self.contactsMaxX - StoryPeerListTitleLayout.trailingMargin)
+        XCTAssertLessThanOrEqual(titleWidth, StoryPeerListTitleLayout.availableContentWidth(minX: self.contactsMinX, maxX: self.contactsMaxX))
+    }
+
+    // Content whose own middle is not where it stands centred (a title with an emoji status after it) keeps that place
+    // while it is clear of both sides: the title stays centred in the row and the status hangs off its end, as before.
+    func test_naturalOrigin_keptWithRoom() {
+        let titleWidth: CGFloat = 60.0
+        let contentWidth = titleWidth + 24.0
+        let centredTitle = (self.wideWidth - titleWidth) * 0.5
+        XCTAssertEqual(StoryPeerListTitleLayout.contentOrigin(naturalOrigin: centredTitle, contentWidth: contentWidth, minX: self.wideMinX, maxX: self.wideMaxX), centredTitle)
+    }
+
+    // The row-centred overload is the natural-origin one with the content centred in the row.
+    func test_naturalOrigin_matchesTheCentredOverload() {
+        var contentWidth: CGFloat = 10.0
+        while contentWidth <= 200.0 {
+            let natural = StoryPeerListTitleLayout.contentOrigin(naturalOrigin: (self.narrowWidth - contentWidth) * 0.5, contentWidth: contentWidth, minX: self.narrowMinX, maxX: self.narrowMaxX)
+            XCTAssertEqual(natural, self.origin(contentWidth, width: self.narrowWidth, minX: self.narrowMinX, maxX: self.narrowMaxX), "\(contentWidth)")
+            contentWidth += 1.0
+        }
+    }
+
+    // The widest content the band holds, its margins kept: what a title-only header shortens its text to fit, and the
+    // limit the story list's title text shows up to.
+    func test_availableContentWidth_isTheBandLessItsMargins() {
+        XCTAssertEqual(StoryPeerListTitleLayout.availableContentWidth(minX: self.contactsMinX, maxX: self.contactsMaxX), 109.0)
+        XCTAssertTrue(StoryPeerListTitleLayout.showsTitleText(contentWidth: 109.0, minX: self.contactsMinX, maxX: self.contactsMaxX))
+        XCTAssertFalse(StoryPeerListTitleLayout.showsTitleText(contentWidth: 109.5, minX: self.contactsMinX, maxX: self.contactsMaxX))
     }
 }

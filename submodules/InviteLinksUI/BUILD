@@ -10,6 +10,7 @@ swift_library(
         "-warnings-as-errors",
     ],
     deps = [
+        "//submodules/TelegramUI/Components/AlertComponent",
         "//submodules/SSignalKit/SwiftSignalKit:SwiftSignalKit",
         "//submodules/AsyncDisplayKit:AsyncDisplayKit",
         "//submodules/Display:Display",
@@ -30,7 +31,6 @@ swift_library(
         "//submodules/MergeLists:MergeLists",
         "//submodules/TextFormat:TextFormat",
         "//submodules/LegacyUI:LegacyUI",
-        "//submodules/ShareController:ShareController",
         "//submodules/ContactsPeerItem:ContactsPeerItem",
         "//submodules/ActivityIndicator:ActivityIndicator",
         "//submodules/TelegramPermissionsUI:TelegramPermissionsUI",
@@ -65,6 +65,10 @@ swift_library(
         "//submodules/TelegramUI/Components/GlassBackgroundComponent",
         "//submodules/Components/ComponentDisplayAdapters",
         "//submodules/Components/MultilineTextComponent",
+        "//submodules/Components/ViewControllerComponent",
+        "//submodules/Components/ResizableSheetComponent",
+        "//submodules/Components/BundleIconComponent",
+        "//submodules/TelegramUI/Components/GlassBarButtonComponent",
     ],
     visibility = [
         "//visibility:public",

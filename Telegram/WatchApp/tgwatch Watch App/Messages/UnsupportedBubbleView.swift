@@ -5,9 +5,13 @@ import SwiftUI
 /// `BubbleShape` corner radius + min-size pill, incoming/outgoing fill via
 /// `BubbleStyle` — and shows an italic, dimmed "Unsupported message" line.
 /// Renders the reply header when present; captions are intentionally ignored.
+/// Self-destructing media (`MessageBubble.phoneOnlyLabel`) uses the same bubble with its own
+/// `text` and a `detail` line saying it can only be opened on the phone.
 struct UnsupportedBubbleView: View {
     let isOutgoing: Bool
     let replyHeader: ReplyHeader?
+    var text: String = "Unsupported message"
+    var detail: String? = nil
 
     private var style: BubbleStyle { .resolve(isOutgoing: isOutgoing) }
 
@@ -16,11 +20,17 @@ struct UnsupportedBubbleView: View {
             if let header = replyHeader {
                 ReplyHeaderView(header: header, style: style)
             }
-            Text("Unsupported message")
+            Text(text)
                 .font(.caption)
                 .italic()
                 .foregroundStyle(style.content.opacity(0.6))
                 .fixedSize(horizontal: false, vertical: true)
+            if let detail {
+                Text(detail)
+                    .font(.caption2)
+                    .foregroundStyle(style.content.opacity(0.6))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
         .padding(.horizontal, 9)
         .padding(.vertical, 4)
@@ -42,6 +52,16 @@ struct UnsupportedBubbleView: View {
 #Preview("Unsupported — outgoing") {
     UnsupportedBubbleView(isOutgoing: true, replyHeader: nil)
         .bubblePreview()
+}
+
+#Preview("Disappearing photo — incoming") {
+    UnsupportedBubbleView(
+        isOutgoing: false,
+        replyHeader: nil,
+        text: "Disappearing photo",
+        detail: "Can only be opened on your phone"
+    )
+    .bubblePreview()
 }
 
 #Preview("Unsupported — incoming with reply") {

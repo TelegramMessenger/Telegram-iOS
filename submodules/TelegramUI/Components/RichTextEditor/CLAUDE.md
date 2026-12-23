@@ -192,8 +192,25 @@ opaque action becomes `.disabled` (`Document.convertingUnsupportedButtonActions(
   (≥23 H1, 20–22 H2, 18–19 H3), all-mono paragraph → code, best-effort lists (`\ilvl` / `\listtext`); unknown control
   words and destinations are skipped and it never crashes. Non-goals: colours, nested tables, Word list tables, images,
   codepages beyond cp1252.
+  - **Every cell of every row gets a column** (the canvas lays cells out by column; a row with more cells than columns
+    crashed it, #295): a later row's extra `\cellx` or cell adds one. A nested table (`\itap2`, Cocoa writes its
+    `\trowd\cellx` inside the outer row) is flattened into its cell's text, its row definition ignored
+    (`RTFImportTests.test_table_*`).
   - A backslash before a literal CR/LF (how Cocoa apps write a break) is `\par`; raw CR/LF is ignored; `\line` is soft.
     Consecutive `\par`s emit empty paragraphs, the end-of-document flush does not (`RTFImportCorpusTests`).
+  - `paragraphSpacing` (#70): a gap of ≥ 8pt of `\sa`/`\sb` between two top-level paragraphs, not two list items,
+    becomes an empty paragraph; after a list the paragraph's own `\sa` counts too (WebKit drops a list's margin).
+    `.blankLines` for the legacy composer's flattening paste, `.blankLinesBetweenBodyParagraphs` (none beside a heading
+    or code block, decided once headings are known) for `RTFConversion.fragment(fromRTF:)`
+    (`RTFImportParagraphSpacingTests`), except RTF beside one of the host's `hostCopyPasteboardTypes` (Telegram's own
+    copy), which the canvas pastes `.ignored`. Both modes then `normalizeBlankLines`: no blank line right under a heading
+    or bold label line ("Комплектация:", `isLabelLine`), never two in a row, none at either end (the rule is shared with
+    TextFormat's paste paths; docs/richtext-composer.md §7).
+  - In iOS-scaled RTF (`\cocoatextscaling1`; Safari writes a copied page's body at 20–23pt) headings are read
+    against the body size: when the size most of the text is set in (counted run by run) is ≥ 18pt and either holds
+    half the text in two paragraphs (none of the text paragraphs below 18pt), sits right under a smaller paragraph of ≥ 18pt or is larger than list items of
+    ≥ 18pt, a paragraph no larger than it is body text (`readHeadingsAgainstBodySize`). So a Safari `<h3>`, smaller than its body there, pastes as a bold body
+    line; a copy that is mostly headings, a lone paragraph, and all unscaled RTF keep the absolute reading.
   - `Document.strippingSelfReferentialLinks()` (both results of `fragment(fromRTF:)`; never the private fragment UTI)
     turns a link whose text is its own URL into plain text; the composer's markdown-on-paste applies the same rule
     host-side. `linkIsSelfReferential(text:url:)` duplicates `TextFormat`'s `chatInputLinkIsSelfReferential` on
@@ -341,12 +358,15 @@ dust) could go below a wash.
   `ChatControllerNode.sendCurrentMessage` and the harness's send oracle alike. The length the panel counts
   (`RichTextEditorChatInputNode.text`) is what the text route sends, code bodies, pull quotes and folded quotes included
   (`HarnessLengthCounterCodeBlockTests`).
-- **A folded quote survives sending only as one paragraph.** Every client hop carries `collapsed`
-  (`chatInputContent(fromDocument:)` / `(fromInstantPage:)`, `instantPage(from:)`, Postbox `qcol`, FlatBuffers
-  `collapsed:OptionalBool`; `isEntityExpressible()` refuses it, so it takes the rich path), but a quote of 2+ blocks (an
-  author line does not count) needs `pageBlockBlockquoteBlocks`, which has no flag, so it sends unfolded (documented at `InstantPage.swift`'s
-  `apiInputBlock`). Don't fix it client-side (`pageBlockDetails` renders differently); it needs `collapsed:flags.0?true`
-  server-side. `CollapsedQuoteWireProbeTests`' multi-block case fails once the schema has it.
+- **A folded quote survives sending and draft sync in every shape.** A folded quote of flat text (body paragraphs,
+  no author) is entity-expressible like an open one: it sends as text + `.BlockQuote(isCollapsed: true)` at any line
+  count, folding it does not latch the dual-field composer to the native editor, and reloading it from its entities
+  gives the same flat folded quote (`CollapsedQuoteSendRouteTests`). One with an author line, or with anything but
+  body paragraphs inside (a heading, list, code block or quote), takes the rich path, where every client hop carries
+  `collapsed` (`chatInputContent(fromDocument:)` / `(fromInstantPage:)`, `instantPage(from:)`, Postbox `qcol`,
+  FlatBuffers `collapsed:OptionalBool`; `CollapsedQuoteWireProbeTests`), and both wire forms carry it in `flags.0`:
+  `pageBlockBlockquote` for one paragraph, `pageBlockBlockquoteBlocks` for 2+ blocks (an author line does not count)
+  (`InstantPage.swift`'s `apiInputBlock`, `InstantPageBlockQuoteCollapsedWireTests`).
 - Add menu: in a table cell it narrows to Formula and Button (a block placed from a cell lands after the table,
   `planAtomUnitPlacement`); "list" stays disabled in tables. Button (`RichText_MenuInlineButton`) ▸ Inline
   (`RichText.MenuButtonInline`) authors the pill in `ButtonEditorScreen`, then calls `insertInlineButton(_:)`; Row is

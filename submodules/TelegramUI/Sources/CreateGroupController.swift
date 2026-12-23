@@ -11,20 +11,17 @@ import LegacyComponents
 import ItemListUI
 import PresentationDataUtils
 import AccountContext
+import AlertComponent
 import AlertUI
 import PresentationDataUtils
 import MediaResources
 import PhotoResources
-import LocationResources
 import LegacyUI
-import LocationUI
 import ItemListPeerItem
 import ItemListAvatarAndNameInfoItem
 import Geocoding
 import PeerInfoUI
 import MapResourceToAvatarSizes
-import ItemListAddressItem
-import ItemListVenueItem
 import LegacyMediaPickerUI
 import ContextUI
 import ChatTimerScreen
@@ -45,8 +42,6 @@ private struct CreateGroupArguments {
     let updateEditingName: (ItemListAvatarAndNameInfoItemName) -> Void
     let done: () -> Void
     let changeProfilePhoto: () -> Void
-    let changeLocation: () -> Void
-    let updateWithVenue: (TelegramMediaMap) -> Void
     let updateAutoDelete: () -> Void
     let updatePublicLinkText: (String) -> Void
     let openAuction: (String) -> Void
@@ -58,8 +53,6 @@ private enum CreateGroupSection: Int32 {
     case topics
     case autoDelete
     case members
-    case location
-    case venues
 }
 
 private enum CreateGroupEntryTag: ItemListItemTag {
@@ -87,12 +80,6 @@ private enum CreateGroupEntry: ItemListNodeEntry {
     case autoDelete(title: String, value: String)
     case autoDeleteInfo(String)
     case member(Int32, PresentationTheme, PresentationStrings, PresentationDateTimeFormat, PresentationPersonNameOrder, Peer, PeerPresence?)
-    case locationHeader(PresentationTheme, String)
-    case location(PresentationTheme, PeerGeoLocation)
-    case changeLocation(PresentationTheme, String)
-    case locationInfo(PresentationTheme, String)
-    case venueHeader(PresentationTheme, String)
-    case venue(Int32, PresentationTheme, TelegramMediaMap)
     
     var section: ItemListSectionId {
         switch self {
@@ -106,10 +93,6 @@ private enum CreateGroupEntry: ItemListNodeEntry {
                 return CreateGroupSection.autoDelete.rawValue
             case .member:
                 return CreateGroupSection.members.rawValue
-            case .locationHeader, .location, .changeLocation, .locationInfo:
-                return CreateGroupSection.location.rawValue
-            case .venueHeader, .venue:
-                return CreateGroupSection.venues.rawValue
         }
     }
     
@@ -137,18 +120,6 @@ private enum CreateGroupEntry: ItemListNodeEntry {
                 return 9
             case let .member(index, _, _, _, _, _, _):
                 return 10 + index
-            case .locationHeader:
-                return 10000
-            case .location:
-                return 10001
-            case .changeLocation:
-                return 10002
-            case .locationInfo:
-                return 10003
-            case .venueHeader:
-                return 10004
-            case let .venue(index, _, _):
-                return 10005 + index
         }
     }
     
@@ -268,51 +239,6 @@ private enum CreateGroupEntry: ItemListNodeEntry {
                 } else {
                     return false
                 }
-            case let .locationHeader(lhsTheme, lhsTitle):
-                if case let .locationHeader(rhsTheme, rhsTitle) = rhs, lhsTheme === rhsTheme, lhsTitle == rhsTitle {
-                    return true
-                } else {
-                    return false
-                }
-            case let .location(lhsTheme, lhsLocation):
-                if case let .location(rhsTheme, rhsLocation) = rhs, lhsTheme === rhsTheme, lhsLocation == rhsLocation {
-                    return true
-                } else {
-                    return false
-                }
-            case let .changeLocation(lhsTheme, lhsTitle):
-                if case let .changeLocation(rhsTheme, rhsTitle) = rhs, lhsTheme === rhsTheme, lhsTitle == rhsTitle {
-                    return true
-                } else {
-                    return false
-                }
-            case let .locationInfo(lhsTheme, lhsText):
-                if case let .locationInfo(rhsTheme, rhsText) = rhs, lhsTheme === rhsTheme, lhsText == rhsText {
-                    return true
-                } else {
-                    return false
-                }
-            case let .venueHeader(lhsTheme, lhsTitle):
-                if case let .venueHeader(rhsTheme, rhsTitle) = rhs, lhsTheme === rhsTheme, lhsTitle == rhsTitle {
-                    return true
-                } else {
-                    return false
-                }
-            case let .venue(lhsIndex, lhsTheme, lhsVenue):
-                if case let .venue(rhsIndex, rhsTheme, rhsVenue) = rhs {
-                    if lhsIndex != rhsIndex {
-                        return false
-                    }
-                    if lhsTheme !== rhsTheme {
-                        return false
-                    }
-                    if !lhsVenue.isEqual(to: rhsVenue) {
-                        return false
-                    }
-                    return true
-                } else {
-                    return false
-                }
         }
     }
     
@@ -378,23 +304,6 @@ private enum CreateGroupEntry: ItemListNodeEntry {
                 return ItemListTextItem(presentationData: presentationData, text: .markdown(text), sectionId: self.section)
             case let .member(_, _, _, dateTimeFormat, nameDisplayOrder, peer, presence):
                 return ItemListPeerItem(presentationData: presentationData, systemStyle: .glass, dateTimeFormat: dateTimeFormat, nameDisplayOrder: nameDisplayOrder, context: arguments.context, peer: EnginePeer(peer), presence: presence.flatMap(EnginePeer.Presence.init), text: .presence, label: .none, editing: ItemListPeerItemEditing(editable: false, editing: false, revealed: false), switchValue: nil, enabled: true, selectable: true, sectionId: self.section, action: nil, setPeerIdWithRevealedOptions: { _, _ in }, removePeer: { _ in })
-            case let .locationHeader(_, title):
-                return ItemListSectionHeaderItem(presentationData: presentationData, text: title, sectionId: self.section)
-            case let .location(theme, location):
-                let imageSignal = chatMapSnapshotImage(engine: arguments.context.engine, resource: MapSnapshotMediaResource(latitude: location.latitude, longitude: location.longitude, width: 90, height: 90))
-                return ItemListAddressItem(theme: theme, systemStyle: .glass, label: "", text: location.address.replacingOccurrences(of: ", ", with: "\n"), imageSignal: imageSignal, selected: nil, sectionId: self.section, style: .blocks, action: nil)
-            case let .changeLocation(_, text):
-                return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: text, kind: .generic, alignment: .natural, sectionId: ItemListSectionId(self.section), style: .blocks, action: {
-                    arguments.changeLocation()
-                })
-            case let .locationInfo(_, text):
-                return ItemListTextItem(presentationData: presentationData, text: .plain(text), sectionId: self.section)
-            case let .venueHeader(_, title):
-                return ItemListSectionHeaderItem(presentationData: presentationData, text: title, sectionId: self.section)
-            case let .venue(_, _, venue):
-                return ItemListVenueItem(presentationData: presentationData, systemStyle: .glass, engine: arguments.context.engine, venue: venue, sectionId: self.section, style: .blocks, action: {
-                    arguments.updateWithVenue(venue)
-                })
         }
     }
 }
@@ -402,15 +311,13 @@ private enum CreateGroupEntry: ItemListNodeEntry {
 private struct CreateGroupState: Equatable {
     var creating: Bool
     var editingName: ItemListAvatarAndNameInfoItemName
-    var nameSetFromVenue: Bool
     var avatar: ItemListAvatarAndNameInfoItemUpdatingAvatar?
-    var location: PeerGeoLocation?
     var autoremoveTimeout: Int32?
     var editingPublicLinkText: String?
     var addressNameValidationStatus: AddressNameValidationStatus?
 }
 
-private func createGroupEntries(presentationData: PresentationData, state: CreateGroupState, peerIds: [PeerId], view: MultiplePeersView, venues: [TelegramMediaMap]?, globalAutoremoveTimeout: Int32, requestPeer: ReplyMarkupButtonRequestPeerType.Group?) -> [CreateGroupEntry] {
+private func createGroupEntries(presentationData: PresentationData, state: CreateGroupState, peerIds: [PeerId], view: MultiplePeersView, globalAutoremoveTimeout: Int32, requestPeer: ReplyMarkupButtonRequestPeerType.Group?) -> [CreateGroupEntry] {
     var entries: [CreateGroupEntry] = []
     
     let groupInfoState = ItemListAvatarAndNameInfoItemState(editingName: state.editingName, updatingName: nil)
@@ -513,38 +420,11 @@ private func createGroupEntries(presentationData: PresentationData, state: Creat
         entries.append(.member(Int32(i), presentationData.theme, presentationData.strings, presentationData.dateTimeFormat, presentationData.nameDisplayOrder, peers[i], view.presences[peers[i].id]))
     }
     
-    if let location = state.location {
-        entries.append(.locationHeader(presentationData.theme, presentationData.strings.Group_Location_Title.uppercased()))
-        entries.append(.location(presentationData.theme, location))
-        entries.append(.changeLocation(presentationData.theme, presentationData.strings.Group_Location_ChangeLocation))
-        entries.append(.locationInfo(presentationData.theme, presentationData.strings.Group_Location_Info))
-        
-        entries.append(.venueHeader(presentationData.theme, presentationData.strings.Group_Location_CreateInThisPlace.uppercased()))
-        if let venues = venues {
-            if !venues.isEmpty {
-                var index: Int32 = 0
-                for venue in venues {
-                    entries.append(.venue(index, presentationData.theme, venue))
-                    index += 1
-                }
-            } else {
-                
-            }
-        } else {
-            
-        }
-    }
-    
     return entries
 }
 
 public func createGroupControllerImpl(context: AccountContext, peerIds: [PeerId], initialTitle: String? = nil, mode: CreateGroupMode = .generic, willComplete: @escaping (String, @escaping () -> Void) -> Void = { _, complete in complete() }, completion: ((PeerId, @escaping () -> Void) -> Void)? = nil) -> ViewController {
-    var location: PeerGeoLocation?
-    if case let .locatedGroup(latitude, longitude, address) = mode {
-        location = PeerGeoLocation(latitude: latitude, longitude: longitude, address: address ?? "")
-    }
-    
-    let initialState = CreateGroupState(creating: false, editingName: .title(title: initialTitle ?? "", type: .group), nameSetFromVenue: false, avatar: nil, location: location, autoremoveTimeout: nil, editingPublicLinkText: nil, addressNameValidationStatus: nil)
+    let initialState = CreateGroupState(creating: false, editingName: .title(title: initialTitle ?? "", type: .group), avatar: nil, autoremoveTimeout: nil, editingPublicLinkText: nil, addressNameValidationStatus: nil)
     let statePromise = ValuePromise(initialState, ignoreRepeated: true)
     let stateValue = Atomic(value: initialState)
     let updateState: ((CreateGroupState) -> CreateGroupState) -> Void = { f in
@@ -557,7 +437,6 @@ public func createGroupControllerImpl(context: AccountContext, peerIds: [PeerId]
     var presentInGlobalOverlay: ((ViewController) -> Void)?
     var pushImpl: ((ViewController) -> Void)?
     var endEditingImpl: (() -> Void)?
-    var ensureItemVisibleImpl: ((CreateGroupEntryTag, Bool) -> Void)?
     var findAutoremoveReferenceNode: (() -> ItemListDisclosureItemNode?)?
     var selectTitleImpl: (() -> Void)?
     
@@ -634,49 +513,15 @@ public func createGroupControllerImpl(context: AccountContext, peerIds: [PeerId]
         })
     }
     
-    let addressPromise = Promise<String?>(nil)
-    let venuesPromise = Promise<[TelegramMediaMap]?>(nil)
-    if case let .locatedGroup(latitude, longitude, address) = mode {
-        if let address = address {
-            addressPromise.set(.single(address))
-        } else {
-            addressPromise.set(reverseGeocodeLocation(latitude: latitude, longitude: longitude)
-            |> map { placemark in
-                return placemark?.fullAddress ?? "\(latitude), \(longitude)"
-            })
-        }
-        
-        venuesPromise.set(nearbyVenues(context: context, latitude: latitude, longitude: longitude)
-        |> map { contextResult -> [TelegramMediaMap]? in
-            if let contextResult {
-                var resultVenues: [TelegramMediaMap] = []
-                for result in contextResult.results {
-                    switch result.message {
-                        case let .mapLocation(mapMedia, _):
-                            if let _ = mapMedia.venue {
-                                resultVenues.append(mapMedia)
-                            }
-                        default:
-                            break
-                    }
-                }
-                return resultVenues
-            } else {
-                return nil
-            }
-        })
-    }
-    
     let arguments = CreateGroupArguments(context: context, updateEditingName: { editingName in
         updateState { current in
             var current = current
             current.editingName = editingName
-            current.nameSetFromVenue = false
             return current
         }
     }, done: {
-        let (creating, title, location, publicLink) = stateValue.with { state -> (Bool, String, PeerGeoLocation?, String?) in
-            return (state.creating, state.editingName.composedTitle, state.location, state.editingPublicLinkText)
+        let (creating, title, publicLink) = stateValue.with { state -> (Bool, String, String?) in
+            return (state.creating, state.editingName.composedTitle, state.editingPublicLinkText)
         }
         
         if !creating && !title.isEmpty {
@@ -711,40 +556,8 @@ public func createGroupControllerImpl(context: AccountContext, peerIds: [PeerId]
                                 return .restricted
                             case .tooMuchJoined:
                                 return .tooMuchJoined
-                            case .tooMuchLocationBasedGroups:
-                                return .tooMuchLocationBasedGroups
                             case let .serverProvided(error):
                                 return .serverProvided(error)
-                            }
-                        }
-                    case .locatedGroup:
-                        guard let location = location else {
-                            return
-                        }
-                        
-                        createSignal = addressPromise.get()
-                        |> castError(CreateGroupError.self)
-                        |> mapToSignal { address -> Signal<CreateGroupResult?, CreateGroupError> in
-                            guard let address = address else {
-                                return .complete()
-                            }
-                            return context.engine.peers.createSupergroup(title: title, description: nil, location: (location.latitude, location.longitude, address))
-                            |> map { peerId -> CreateGroupResult? in
-                                return CreateGroupResult(peerId: peerId, result: TelegramInvitePeersResult(forbiddenPeers: []))
-                            }
-                            |> mapError { error -> CreateGroupError in
-                                switch error {
-                                case .generic:
-                                    return .generic
-                                case .restricted:
-                                    return .restricted
-                                case .tooMuchJoined:
-                                    return .tooMuchJoined
-                                case .tooMuchLocationBasedGroups:
-                                    return .tooMuchLocationBasedGroups
-                                case let .serverProvided(error):
-                                    return .serverProvided(error)
-                                }
                             }
                         }
                     case let .requestPeer(group):
@@ -766,8 +579,6 @@ public func createGroupControllerImpl(context: AccountContext, peerIds: [PeerId]
                                     return .restricted
                                 case .tooMuchJoined:
                                     return .tooMuchJoined
-                                case .tooMuchLocationBasedGroups:
-                                    return .tooMuchLocationBasedGroups
                                 case let .serverProvided(error):
                                     return .serverProvided(error)
                                 }
@@ -895,8 +706,6 @@ public func createGroupControllerImpl(context: AccountContext, peerIds: [PeerId]
                         case .tooMuchJoined:
                             pushImpl?(oldChannelsController(context: context, intent: .create))
                             return
-                        case .tooMuchLocationBasedGroups:
-                            text = presentationData.strings.CreateGroup_ErrorLocatedGroupsTooMuch
                         default:
                             text = nil
                         }
@@ -1037,7 +846,7 @@ public func createGroupControllerImpl(context: AccountContext, peerIds: [PeerId]
                     navigationController.setViewControllers(viewControllers, animated: false)
                 }
             }
-            if mainController is ActionSheetController {
+            if mainController is AlertScreen {
                 presentControllerImpl?(mainController, nil)
             } else {
                 mainController.navigationPresentation = .flatModal
@@ -1045,67 +854,6 @@ public func createGroupControllerImpl(context: AccountContext, peerIds: [PeerId]
                 pushImpl?(mainController)
             }
         }
-    }, changeLocation: {
-        endEditingImpl?()
-                 
-        let controller = LocationPickerController(context: context, style: .glass, mode: .pick, completion: { location, _, _, address, _ in
-            let addressSignal: Signal<String, NoError>
-            if let address = address {
-                addressSignal = .single(address)
-            } else {
-                addressSignal = reverseGeocodeLocation(latitude: location.latitude, longitude: location.longitude)
-                |> map { placemark in
-                    if let placemark = placemark {
-                        return placemark.fullAddress
-                    } else {
-                        return "\(location.latitude), \(location.longitude)"
-                    }
-                }
-            }
-            
-            let _ = (addressSignal
-            |> deliverOnMainQueue).start(next: { address in
-                addressPromise.set(.single(address))
-                updateState { current in
-                    var current = current
-                    current.location = PeerGeoLocation(latitude: location.latitude, longitude: location.longitude, address: address)
-                    return current
-                }
-            })
-        })
-        pushImpl?(controller)
-    }, updateWithVenue: { venue in
-        guard let venueData = venue.venue else {
-            return
-        }
-        let presentationData = context.sharedContext.currentPresentationData.with { $0 }
-        updateState { current in
-            var current = current
-            if current.editingName.isEmpty || current.nameSetFromVenue {
-                current.editingName = .title(title: venueData.title, type: .group)
-                current.nameSetFromVenue = true
-            }
-            current.location = PeerGeoLocation(latitude: venue.latitude, longitude: venue.longitude, address: presentationData.strings.Map_Locating + "\n\n")
-            return current
-        }
-        
-        let _ = (reverseGeocodeLocation(latitude: venue.latitude, longitude: venue.longitude)
-        |> map { placemark -> String in
-            if let placemark = placemark {
-                return placemark.fullAddress
-            } else {
-                return venueData.address ?? ""
-            }
-        }
-        |> deliverOnMainQueue).start(next: { address in
-            addressPromise.set(.single(address))
-            updateState { current in
-                var current = current
-                current.location = PeerGeoLocation(latitude: venue.latitude, longitude: venue.longitude, address: address)
-                return current
-            }
-        })
-        ensureItemVisibleImpl?(.info, true)
     }, updateAutoDelete: {
         let _ = (context.engine.data.get(TelegramEngine.EngineData.Item.Configuration.GlobalAutoremoveTimeout())
         |> deliverOnMainQueue).start(next: { maybeGlobalAutoremoveTimeout in
@@ -1227,11 +975,9 @@ public func createGroupControllerImpl(context: AccountContext, peerIds: [PeerId]
         context.sharedContext.presentationData,
         statePromise.get(),
         context.account.postbox.multiplePeersView(peerIds),
-        .single(nil) |> then(addressPromise.get()),
-        .single(nil) |> then(venuesPromise.get()),
         context.engine.data.subscribe(TelegramEngine.EngineData.Item.Configuration.GlobalAutoremoveTimeout())
     )
-    |> map { presentationData, state, view, address, venues, globalAutoremoveTimeout -> (ItemListControllerState, (ItemListNodeState, Any)) in
+    |> map { presentationData, state, view, globalAutoremoveTimeout -> (ItemListControllerState, (ItemListNodeState, Any)) in
         let rightNavigationButton: ItemListNavigationButton
         if state.creating {
             rightNavigationButton = ItemListNavigationButton(content: .none, style: .activity, enabled: true, action: {})
@@ -1249,7 +995,7 @@ public func createGroupControllerImpl(context: AccountContext, peerIds: [PeerId]
         }
         
         let controllerState = ItemListControllerState(presentationData: ItemListPresentationData(presentationData), title: .text(presentationData.strings.Compose_NewGroupTitle), leftNavigationButton: nil, rightNavigationButton: rightNavigationButton, backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back))
-        let listState = ItemListNodeState(presentationData: ItemListPresentationData(presentationData), entries: createGroupEntries(presentationData: presentationData, state: state, peerIds: peerIds, view: view, venues: venues, globalAutoremoveTimeout: globalAutoremoveTimeout ?? 0, requestPeer: requestPeer), style: .blocks, focusItemTag: CreateGroupEntryTag.info)
+        let listState = ItemListNodeState(presentationData: ItemListPresentationData(presentationData), entries: createGroupEntries(presentationData: presentationData, state: state, peerIds: peerIds, view: view, globalAutoremoveTimeout: globalAutoremoveTimeout ?? 0, requestPeer: requestPeer), style: .blocks, focusItemTag: CreateGroupEntryTag.info)
         
         return (controllerState, (listState, arguments))
     }
@@ -1287,29 +1033,6 @@ public func createGroupControllerImpl(context: AccountContext, peerIds: [PeerId]
         [weak controller] in
         controller?.view.endEditing(true)
     }
-    ensureItemVisibleImpl = { [weak controller] targetTag, animated in
-        controller?.afterLayout({
-            guard let controller = controller else {
-                return
-            }
-            
-            var resultItemNode: ListViewItemNode?
-            let _ = controller.frameForItemNode({ itemNode in
-                if let itemNode = itemNode as? ItemListItemNode {
-                    if let tag = itemNode.tag, tag.isEqual(to: targetTag) {
-                        resultItemNode = itemNode as? ListViewItemNode
-                        return true
-                    }
-                }
-                return false
-            })
-            
-            if let resultItemNode = resultItemNode {
-                controller.ensureItemNodeVisible(resultItemNode, animated: animated)
-            }
-        })
-    }
-    
     findAutoremoveReferenceNode = { [weak controller] in
         guard let controller else {
             return nil

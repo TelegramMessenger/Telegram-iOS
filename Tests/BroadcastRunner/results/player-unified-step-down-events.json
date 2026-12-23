@@ -1,0 +1,127 @@
+{
+ "availabilityDelayMs": 300,
+ "cell": {
+  "events": "notready-burst@8,resync@14,join-missing@18",
+  "profile": "step-down",
+  "scenario": "unified"
+ },
+ "durationS": 90,
+ "implementation": "player",
+ "metrics": {
+  "server.bytes.unified_q0": {
+   "median": 1406732.0,
+   "n": 5,
+   "p10": 535383.0,
+   "p90": 1451670.4
+  },
+  "server.bytes.unified_q1": {
+   "median": 606635.0,
+   "n": 5,
+   "p10": 543596.6,
+   "p90": 2340198.2
+  },
+  "server.bytes.unified_q2": {
+   "median": 7358168.0,
+   "n": 5,
+   "p10": 6886133.8,
+   "p90": 8454128.8
+  },
+  "server.requests.unified_q0.joinMissing": {
+   "median": 0.0,
+   "n": 5,
+   "p10": 0.0,
+   "p90": 0.0
+  },
+  "server.requests.unified_q0.notReady": {
+   "median": 0.0,
+   "n": 5,
+   "p10": 0.0,
+   "p90": 0.0
+  },
+  "server.requests.unified_q0.resync": {
+   "median": 0.0,
+   "n": 5,
+   "p10": 0.0,
+   "p90": 0.0
+  },
+  "server.requests.unified_q0.success": {
+   "median": 48.0,
+   "n": 5,
+   "p10": 18.4,
+   "p90": 50.0
+  },
+  "server.requests.unified_q1.joinMissing": {
+   "median": 0.0,
+   "n": 5,
+   "p10": 0.0,
+   "p90": 0.0
+  },
+  "server.requests.unified_q1.notReady": {
+   "median": 0.0,
+   "n": 5,
+   "p10": 0.0,
+   "p90": 0.0
+  },
+  "server.requests.unified_q1.resync": {
+   "median": 0.0,
+   "n": 5,
+   "p10": 0.0,
+   "p90": 0.0
+  },
+  "server.requests.unified_q1.success": {
+   "median": 8.0,
+   "n": 5,
+   "p10": 7.4,
+   "p90": 32.0
+  },
+  "server.requests.unified_q2.joinMissing": {
+   "median": 1.0,
+   "n": 5,
+   "p10": 1.0,
+   "p90": 1.0
+  },
+  "server.requests.unified_q2.notReady": {
+   "median": 17.0,
+   "n": 5,
+   "p10": 17.0,
+   "p90": 17.0
+  },
+  "server.requests.unified_q2.resync": {
+   "median": 1.0,
+   "n": 5,
+   "p10": 1.0,
+   "p90": 1.0
+  },
+  "server.requests.unified_q2.success": {
+   "median": 38.0,
+   "n": 5,
+   "p10": 35.4,
+   "p90": 43.4
+  },
+  "video.unified.latencyMedianMs": {
+   "median": 6650.0,
+   "n": 5,
+   "p10": 6128.4,
+   "p90": 6743.0
+  },
+  "video.unified.stallCount": {
+   "median": 2.0,
+   "n": 5,
+   "p10": 2.0,
+   "p90": 2.0
+  },
+  "video.unified.stallMs": {
+   "median": 2280.0,
+   "n": 5,
+   "p10": 1989.8,
+   "p90": 2516.2
+  },
+  "video.unified.startMs": {
+   "median": 392.0,
+   "n": 5,
+   "p10": 390.8,
+   "p90": 398.4
+  }
+ },
+ "repetitions": 5
+}

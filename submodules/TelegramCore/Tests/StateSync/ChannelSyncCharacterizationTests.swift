@@ -64,6 +64,20 @@ final class ChannelSyncCharacterizationTests: StateSyncTestCase {
             StateSyncApi.updateNewChannelMessage(StateSyncApi.channelPost(id: 12, channelId: 307, date: self.baseDate + 2), pts: 52)
         ], date: self.baseDate + 2, seq: 0))
 
+        if StateSyncFixture.useLeanSyncCore {
+            // M3 ruling: CHANNEL_PRIVATE excludes the channel (spec 7); the batch is the account's alone and asks for
+            // no getDifference.
+            self.waitForNotification(of: self.messageId(user, 101))
+            self.drainOperationQueue()
+            XCTAssertEqual(self.server.requestNames, [Name.getDifference, Name.getChannelDifference])
+            XCTAssertNotNil(self.fixture.message(self.messageId(user, 101)))
+            XCTAssertNil(self.fixture.message(self.messageId(channel, 12)))
+            XCTAssertEqual(self.fixture.channelState(channel)?.pts, 50)
+            XCTAssertEqual(self.fixture.accountState()?.state, self.state(pts: 101, date: self.baseDate + 1))
+            XCTAssertEqual(self.notifiedMessageIds(), [[self.messageId(user, 101)]])
+            XCTAssertEqual(self.isUpdating.values, [true, false])
+            return
+        }
         self.isUpdating.wait { $0 == [true, false, true, false] }
         self.waitForNotification(of: self.messageId(user, 101))
         self.drainOperationQueue()

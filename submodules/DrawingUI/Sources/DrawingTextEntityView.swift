@@ -141,14 +141,15 @@ public final class DrawingTextEntityView: DrawingEntityView, UITextViewDelegate 
             let aspectRatio = min(image.size.width, image.size.height) / maxSide
             if isMemoji || (imageHasTransparency(image) && aspectRatio > 0.2) {
                 self.endEditing(reset: true)
-                self.replaceWithImage(image, true)
+                self.replaceWithImage(image.fixedOrientation(), true)
                 return false
             }
         }
         
         if !images.isEmpty, let image = images.first {
             self.endEditing(reset: true)
-            self.replaceWithImage(image, false)
+            // Upright pixels for the editor's export, which reads `cgImage` (bugs.telegram.org c/67904).
+            self.replaceWithImage(image.fixedOrientation(), false)
             return false
         }
         

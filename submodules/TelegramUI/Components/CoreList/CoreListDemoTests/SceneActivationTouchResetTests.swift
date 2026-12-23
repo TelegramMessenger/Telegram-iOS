@@ -117,6 +117,58 @@ final class SceneActivationTouchResetTests: XCTestCase {
         self.turnRunLoop()
     }
 
+    /// A chained drag (the profile's page driving its pinned Media grid, plan 4) that the scene cancels: released at rest
+    /// on the combined offset (nothing moves as the app leaves), both hosts told, and the pan back to the host's wish.
+    func test_aSceneCancelDuringAChainedDragReleasesBothAtRest() throws {
+        let f = try makeFixture()
+        let leader = f.engine
+        leader.decelerationMode = .keyframe
+        leader.setEdges(min: 0, max: 551)
+        leader.setEdgeBehavior(min: .stop, max: .stop)
+        let trailer = PhysicsScrollEngine()
+        trailer.contentHost.bounds.size = CGSize(width: 390, height: 800)
+        trailer.decelerationMode = .keyframe
+        trailer.setEdges(min: 0, max: 2000)
+        let link = ScrollFlightLink(leader: leader, trailer: trailer)
+        link.boundary = 551
+        leader.setOffset(551)
+        var releases: [ScrollReleaseState] = []
+        var trailerEnds = 0
+        leader.releaseDecision = { releases.append($0); return .automatic }
+        trailer.onDidEndDragging = { trailerEnds += 1 }
+        // The real recognizer begins the drag (a fling's speed), arming the chain with the leader on the boundary.
+        self.giveVelocity(to: f.pan)
+        f.pan.state = .began
+        self.turnRunLoop()
+        leader.applyPanUpdate(state: .changed, translation: CGPoint(x: 0, y: -100), velocity: CGPoint(x: 0, y: -3000), forced: false, isIndirect: false)
+        XCTAssertEqual(trailer.offset, 100, accuracy: 1e-9, "the drag went on into the trailer")
+        self.post(UIScene.willDeactivateNotification, f.scene)
+        self.turnRunLoop()
+        XCTAssertNil(leader.proposedDragOffset, "the drag ended")
+        XCTAssertEqual(releases.count, 1)
+        XCTAssertEqual(releases.first?.offset ?? .nan, 651, accuracy: 1e-9, "on the combined offset")
+        XCTAssertEqual(releases.first?.velocity ?? .nan, 0.0, "at rest as the app leaves")
+        XCTAssertEqual(trailerEnds, 1)
+        XCTAssertFalse(trailer.isMoving)
+        XCTAssertFalse(leader.isMoving)
+        XCTAssertTrue(f.pan.isEnabled, "the pan is the host's wish again")
+        withExtendedLifetime(link) {}
+        trailer.tearDown()
+    }
+
+    /// The host's release decision sees no velocity either when the scene took the finger (a pull's toggles read it).
+    func test_aDragTheSceneCancelsGivesItsHostNoVelocity() throws {
+        let f = try makeFixture()
+        var releases: [ScrollReleaseState] = []
+        f.engine.releaseDecision = { releases.append($0); return .automatic }
+        self.startFastDrag(f)
+        self.post(UIScene.willDeactivateNotification, f.scene)
+        self.turnRunLoop()
+        XCTAssertEqual(releases.count, 1)
+        XCTAssertEqual(releases.first?.velocity ?? .nan, 0.0)
+        XCTAssertEqual(releases.first?.dragVelocity ?? .nan, 0.0)
+    }
+
     func test_aFastDragReleasedAsUsualDecelerates() throws {
         // The control for the next test: the same drag, cancelled with no scene change, flings.
         let f = try makeFixture()

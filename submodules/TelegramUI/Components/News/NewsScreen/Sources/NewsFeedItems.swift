@@ -41,29 +41,22 @@ struct NewsFeedItemEnvironment {
     /// The list the rows are for: whether they load synchronously as they are built.
     let rowLoading: NewsFeedRowLoading
     let openPost: (EnginePeer, EngineMessage.Id) -> Void
-    /// A post row's swipe actions: For you's rows swipe both ways, Added's for Expand / Collapse only, search results
-    /// not at all (nil). The last argument is the post's identity (`newsPostIdentity`).
+    /// A post row's swipe actions: For you's rows swipe both ways (Interesting from the left, Not Interested from the
+    /// right); Added's rows and search results do not swipe (nil). The last argument is the post's identity
+    /// (`newsPostIdentity`).
     let postSwipe: ((EnginePeer, EngineMessage.Id, AnyHashable) -> NewsPostSwipe)?
     /// The tab's "Post hidden" flow; nil for Added and search results.
     let feedback: NewsFeedItemFeedback?
     /// A post row's context menu (a long press): the row, its channel, its messages and identity.
     let postContextMenu: ((NewsFeedPostComponent.View, ContextGesture, EnginePeer, [EngineMessage], AnyHashable) -> Void)?
-    /// A row's floating avatar moved or stuck: the header's edge effects follow.
-    let floatingAvatarsChanged: (() -> Void)?
     /// Compact rows, or the expanded posts.
     let displayMode: NewsFeedDisplayMode
-    /// The posts a swipe switched to the other mode on their own (`NewsPostSwipeAction.expand` / `.collapse`).
-    let rowModeOverrides: Set<AnyHashable>
     /// The content an expanded row needs, per post (its first message and its identity).
     let expandedContent: ((EngineMessage, AnyHashable) -> NewsFeedPostExpandedContent?)?
-
-    /// The mode a post's row shows: the feed's, unless a swipe switched that row.
-    func rowDisplayMode(_ identity: AnyHashable) -> NewsFeedDisplayMode {
-        guard self.rowModeOverrides.contains(identity) else {
-            return self.displayMode
-        }
-        return self.displayMode == .compact ? .expanded : .compact
-    }
+    /// The spoiler photos and videos revealed on this screen (one object for For you, Added and the search).
+    let spoilerReveals: NewsSpoilerReveals
+    /// What a sponsored post's row does (For you's only).
+    let adActions: NewsFeedAdActions?
 }
 
 /// What a tab's rows read from its "Post hidden" flow (spec §3).
@@ -96,8 +89,46 @@ private func newsPostPeer(_ message: EngineMessage) -> EnginePeer? {
     return message.enginePeers[message.id.peerId] ?? message.author
 }
 
-func newsPostItem(entry: EngineFeedEntry, messages: [EngineMessage.Id: EngineMessage], environment: NewsFeedItemEnvironment, fresh: NewsFreshSegment? = nil) -> CoreListComponentItem? {
-    let resolved = entry.messageIds.compactMap { messages[$0] }
+#if DEBUG
+/// `TG_NEWS_DEBUG_SPOILERS=1` (a launch variable, debug builds): every post shows spoilers, to check their reveal with no
+/// spoiler post at hand. Its second to fourth words are a text spoiler and its photos and videos are marked as spoilers,
+/// on screen only: nothing is stored or sent.
+private let newsDebugSpoilers = ProcessInfo.processInfo.environment["TG_NEWS_DEBUG_SPOILERS"] == "1"
+
+private func newsDebugSpoilered(_ message: EngineMessage) -> EngineMessage {
+    var attributes = message.attributes
+    let text = message.text as NSString
+    var words: [NSRange] = []
+    text.enumerateSubstrings(in: NSRange(location: 0, length: text.length), options: .byWords) { _, range, _, stop in
+        words.append(range)
+        if words.count >= 4 {
+            stop.pointee = true
+        }
+    }
+    if words.count >= 2 {
+        let spoiler = MessageTextEntity(range: words[1].location ..< NSMaxRange(words[min(3, words.count - 1)]), type: .Spoiler)
+        if let index = attributes.firstIndex(where: { $0 is TextEntitiesMessageAttribute }), let entities = (attributes[index] as? TextEntitiesMessageAttribute)?.entities {
+            attributes[index] = TextEntitiesMessageAttribute(entities: entities + [spoiler])
+        } else {
+            attributes.append(TextEntitiesMessageAttribute(entities: [spoiler]))
+        }
+    }
+    let hasPicture = message.media.contains(where: { $0 is TelegramMediaImage || (($0 as? TelegramMediaFile)?.isVideo ?? false) })
+    if hasPicture && !attributes.contains(where: { $0 is MediaSpoilerMessageAttribute }) {
+        attributes.append(MediaSpoilerMessageAttribute())
+    }
+    return EngineMessage(message._asMessage().withUpdatedAttributes(attributes))
+}
+#endif
+
+/// `searchQuery`: the query a search's result answers, highlighted in the row (the search list only).
+func newsPostItem(entry: EngineFeedEntry, messages: [EngineMessage.Id: EngineMessage], environment: NewsFeedItemEnvironment, fresh: NewsFreshSegment? = nil, separatorFromEdge: Bool = false, searchQuery: String? = nil) -> CoreListComponentItem? {
+    var resolved = entry.messageIds.compactMap { messages[$0] }
+    #if DEBUG
+    if newsDebugSpoilers {
+        resolved = resolved.map(newsDebugSpoilered)
+    }
+    #endif
     guard let first = resolved.first, let peer = newsPostPeer(first) else {
         return nil
     }
@@ -142,7 +173,7 @@ func newsPostItem(entry: EngineFeedEntry, messages: [EngineMessage.Id: EngineMes
     // An expanded row's avatar floats over a run of adjacent posts from the same channel, as a group chat's
     // gutter avatar does: the list draws it as a run attachment, keyed by the channel.
     var attachedItems: [AnyHashable: CoreListAttachedItem] = [:]
-    let displayMode = environment.rowDisplayMode(identity)
+    let displayMode = environment.displayMode
     if displayMode == .expanded {
         attachedItems[AnyHashable(peer.id)] = NewsFloatingAvatarAttachedItem(context: environment.context, theme: presentationData.theme, peer: peer, loading: environment.rowLoading)
     }
@@ -163,12 +194,14 @@ func newsPostItem(entry: EngineFeedEntry, messages: [EngineMessage.Id: EngineMes
         swipe: isLeaving ? nil : environment.postSwipe?(peer, messageId, identity),
         displayMode: displayMode,
         expanded: displayMode == .expanded ? environment.expandedContent?(first, identity) : nil,
+        spoilerReveals: environment.spoilerReveals,
         contextMenu: isLeaving ? nil : environment.postContextMenu.map { menu in
             return { row, gesture in
                 menu(row, gesture, peer, resolved, identity)
             }
         },
-        floatingAvatarsChanged: environment.floatingAvatarsChanged,
+        separatorFromEdge: separatorFromEdge,
+        searchQuery: searchQuery,
         action: {
             if !isLeaving {
                 openPost(peer, messageId)

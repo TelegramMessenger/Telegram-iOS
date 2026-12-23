@@ -52,7 +52,7 @@ struct VoiceNoteBubbleView: View {
             }
             if !caption.isEmpty {
                 Text(caption)
-                    .font(.caption)
+                    .font(BubbleShape.textFont)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -98,11 +98,11 @@ struct VoiceNoteBubbleView: View {
         VStack(alignment: .trailing, spacing: 1) {
             if let pct = preparingProgress {
                 Text("\(pct)%")
-                    .font(.system(size: 8))
+                    .font(.caption2)
                     .foregroundStyle(style.secondary)
             } else {
                 Text(formatDuration(note.duration))
-                    .font(.system(size: 9))
+                    .font(.caption2)
                     .foregroundStyle(style.secondary)
             }
         }

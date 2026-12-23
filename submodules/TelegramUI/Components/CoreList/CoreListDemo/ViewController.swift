@@ -296,6 +296,11 @@ final class ViewController: UIViewController {
         listView.frame = view.bounds
         listOuterBoundsOverlay.frame = view.bounds
         insetRectOverlay.frame = view.bounds.inset(by: insets)
+        // `-ridingAttachmentTop`: the date headers stick at the first row's top and hold 54 pt above the inset (News's
+        // folding header edge), for judging the solve and the flight tracks from recorded frames.
+        if ProcessInfo.processInfo.arguments.contains("-ridingAttachmentTop") {
+            listView.updateAttachmentDisplayTop(.followsFirstRow(minimum: insets.top - 54))
+        }
 
         guard listView.logicalSize != newSize
                 || listView.viewportGeometry.insets != insets else { return }

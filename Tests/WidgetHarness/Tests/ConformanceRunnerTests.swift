@@ -104,10 +104,11 @@ final class ConformanceRunnerTests: XCTestCase {
 
     func testTheManifestLoadsTheAutomaticSet() throws {
         let tests = try ConformanceManifest.loadAutomaticSet()
-        XCTAssertEqual(tests.count, 60)
-        XCTAssertEqual(tests.reduce(0) { $0 + $1.themes.count }, 62)
-        // widget-sandbox v0.3.0's stop tests, with the reasons they are judged by.
-        XCTAssertEqual(tests.filter { $0.stops != nil }.map(\.id), ["auto/31-stop-text", "auto/32-stop-attribute", "auto/33-stop-batch", "auto/34-stop-css-rules", "auto/35-stop-canvas-pixels"])
+        XCTAssertEqual(tests.count, 68)
+        XCTAssertEqual(tests.reduce(0) { $0 + $1.themes.count }, 70)
+        // widget-sandbox v0.3.0's stop tests and v0.6.0's (the paint limit, the node limit), with the reasons they are
+        // judged by.
+        XCTAssertEqual(tests.filter { $0.stops != nil }.map(\.id), ["auto/31-stop-text", "auto/32-stop-attribute", "auto/33-stop-batch", "auto/34-stop-css-rules", "auto/35-stop-canvas-pixels", "auto/38-stop-paint-load", "auto/39-stop-paint-class", "auto/40-stop-paint-animation", "auto/41-stop-paint-web-animation", "auto/42-stop-paint-before", "auto/43-stop-paint-backdrop", "auto/44-stop-nodes"])
         XCTAssertEqual(tests.first { $0.id == "auto/35-stop-canvas-pixels" }?.stops, "Canvas limit exceeded: canvases of")
         XCTAssertEqual(tests.first { $0.id == "auto/31-stop-text" }?.covers, ["limit.text-node"])
         XCTAssertTrue(tests.allSatisfy { FileManager.default.fileExists(atPath: $0.fileURL.path) })
@@ -124,6 +125,18 @@ final class ConformanceRunnerTests: XCTestCase {
         XCTAssertEqual(behaviour.maxHeight, 601.0)
         let focus = try XCTUnwrap(tests.first { $0.id == "auto/21-no-keyboard" }?.host.first { $0.id == "js.focus" })
         XCTAssertTrue(focus.focusChat)
+    }
+
+    /// widget-sandbox bot-profile (733594c): the profile page's cases (`"surface": "profile"`) run on a page host, never
+    /// in the bubble's automatic set.
+    func testTheProfileCasesAreTheirOwnSet() throws {
+        let automatic = try ConformanceManifest.loadAutomaticSet()
+        XCTAssertFalse(automatic.contains { $0.surface == "profile" })
+        XCTAssertTrue(automatic.allSatisfy { $0.surface == "message" })
+        let profile = try ConformanceManifest.loadProfileSet()
+        XCTAssertEqual(profile.map(\.id), ["auto/46-profile-safe-area", "auto/47-profile-page-height", "auto/48-profile-before-start"])
+        XCTAssertTrue(profile.allSatisfy { $0.surface == "profile" && $0.message?.kind == .profilePrestart })
+        XCTAssertEqual(profile.last?.actions.count, 1)
     }
 
     func testAWidgetThatPublishesIsRead() throws {

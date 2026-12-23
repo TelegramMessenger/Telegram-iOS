@@ -256,7 +256,7 @@ private final class CrashReportActions {
                 sender += " (@\(username))"
             }
             // Reset before showing the confirmation so dismissing it by tapping outside is harmless.
-            self.show(textAlertController(sharedContext: self.sharedContext, title: "Send Crash Log?", text: "From: \(sender)\n\nThe archive includes the crash diagnostic and stack addresses. App and device details are included in the message text. You can review these in View Log.", actions: [
+            self.show(textAlertController(sharedContext: self.sharedContext, title: "Send Crash Log?", text: "From: \(sender)\n\nThe archive includes the crash diagnostic and stack addresses. You can review it in View Log.", actions: [
                 TextAlertAction(type: .genericAction, title: self.sharedContext.currentPresentationData.with { $0 }.strings.Common_Cancel, action: {}),
                 TextAlertAction(type: .defaultAction, title: "Send", action: { self.send(report, context: context) })
             ]))
@@ -308,33 +308,15 @@ private final class CrashReportActions {
 
     private func enqueue(_ report: CrashReport, context: AccountContext, peerId: EnginePeer.Id, threadId: Int64?, toTelegramTeam: Bool) {
         crashReportWorkQueue.async { [self] in
-            let archive = Result {
-                let data = try crashReportArchive(report)
-                let metadata = try report.exportMetadata(bundleId: getAppBundle().bundleIdentifier ?? "Unknown")
-                return (data: data, text: String(decoding: metadata, as: UTF8.self))
-            }
+            let archive = Result { try crashReportArchive(report) }
             DispatchQueue.main.async { [self] in
                 switch archive {
-                case let .success(payload):
-                    let data = payload.data
+                case let .success(data):
                     let id = Int64.random(in: Int64.min ... Int64.max)
                     let resource = LocalFileMediaResource(fileId: id, size: Int64(data.count), isSecretRelated: false)
                     context.engine.resources.storeResourceData(id: EngineMediaResource.Id(resource.id), data: data)
                     let file = TelegramMediaFile(fileId: EngineMedia.Id(namespace: Namespaces.Media.LocalFile, id: id), partialReference: nil, resource: resource, previewRepresentations: [], videoThumbnails: [], immediateThumbnailData: nil, mimeType: "application/zip", size: Int64(data.count), attributes: [.FileName(fileName: "CrashReport-\(report.id.prefix(12)).zip")], alternativeRepresentations: [])
-                    let instantPage = InstantPage(
-                        blocks: [
-                            .document(id: file.fileId, caption: InstantPageCaption(text: .empty, credit: .empty)),
-                            .details(title: .plain("Metadata"), blocks: [
-                                .preformatted(text: .plain(payload.text), language: "json")
-                            ], expanded: false)
-                        ],
-                        media: [file.fileId: .file(file)],
-                        isComplete: true,
-                        rtl: false,
-                        url: "",
-                        views: nil
-                    )
-                    let message: EnqueueMessage = .message(text: "", attributes: [RichTextMessageAttribute(instantPage: instantPage, fullInstantPage: nil)], inlineStickers: [:], mediaReference: nil, threadId: threadId, replyToMessageId: nil, replyToStoryId: nil, localGroupingKey: nil, correlationId: nil, bubbleUpEmojiOrStickersets: [])
+                    let message: EnqueueMessage = .message(text: "", attributes: [], inlineStickers: [:], mediaReference: .standalone(media: file), threadId: threadId, replyToMessageId: nil, replyToStoryId: nil, localGroupingKey: nil, correlationId: nil, bubbleUpEmojiOrStickersets: [])
                     self.disposable.set((enqueueMessages(account: context.account, peerId: peerId, messages: [message])
                     |> deliverOnMainQueue).start(next: { [weak self] ids in
                         guard let self else { return }

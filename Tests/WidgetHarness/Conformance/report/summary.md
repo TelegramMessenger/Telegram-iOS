@@ -1,14 +1,14 @@
 # Conformance results
 
-Generated 2026-10-30 10:10 UTC by `packages/conformance/tools/report.mjs` (profile 1; ios telegram-native — iOS 26.5, iPhone18,3 simulator @ 9a27e70; policy strict, features webAnimations).
+Generated 2026-11-12 11:08 UTC by `packages/conformance/tools/report.mjs` (profile 1; ios telegram-native — iOS 26.5, iPhone18,3 simulator @ 1cde006; policy strict, features webAnimations).
 
 Verdict per catalogue ID over the automatic set: ✅ pass, ◐ partly, ❌ fail, ⏳ expected to fail (not implemented yet: D23, the profile in the validator, …), ❗ passes although expected to fail, – not applicable here, · not tested. For **out** features "pass" means *neutralised as the profile says*. The native columns are a plain browser engine without the pipeline: a reference for the tests, not an expectation.
 
 ## Totals
 
-| Renderer | in (199) ✅ / ◐ / ❌ / ⏳ | out (78) neutralised ✅ / not yet ⏳ / ❌ | auto runs loaded | errors |
+| Renderer | in (202) ✅ / ◐ / ❌ / ⏳ | out (78) neutralised ✅ / not yet ⏳ / ❌ | auto runs loaded | errors |
 |---|---|---|---|---|
-| ios telegram-native | 179 / 2 / 0 / 0 | 74 / 0 / 0 | 62 / 62 | 0 |
+| ios telegram-native | 182 / 2 / 0 / 0 | 74 / 0 / 0 | 70 / 70 | 0 |
 
 ## In the profile
 
@@ -179,7 +179,8 @@ Verdict per catalogue ID over the automatic set: ✅ pass, ◐ partly, ❌ fail,
 | `input.prevent-default` | ✅ | ✅ |
 | `limit.text-node` | ✅ | ✅ |
 | `limit.text-budget` | ✅ | ✅ |
-| `limit.nodes` | · | · |
+| `limit.nodes` | ✅ | – |
+| `limit.nesting` | · | · |
 | `limit.timers` | ✅ | – |
 | `limit.cpu` | · | · |
 | `limit.memory` | · | · |
@@ -191,6 +192,8 @@ Verdict per catalogue ID over the automatic set: ✅ pass, ◐ partly, ❌ fail,
 | `limit.animations` | · | · |
 | `limit.main-thread` | · | · |
 | `limit.canvas-pixels` | ✅ | – |
+| `limit.paint-heavy` | ✅ | ✅ |
+| `limit.paint-backdrop` | ✅ | ✅ |
 | `limit.image-pixels` | ✅ | ✅ |
 | `limit.url-length` | ✅ | – |
 | `limit.event-handlers` | ✅ | – |

@@ -6,7 +6,6 @@ import TelegramCore
 import SSignalKit
 import SwiftSignalKit
 import AccountContext
-import ShareController
 import LegacyUI
 import LegacyMediaPickerUI
 

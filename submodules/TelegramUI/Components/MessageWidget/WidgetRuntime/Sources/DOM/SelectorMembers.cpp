@@ -5,7 +5,7 @@
 
 namespace wr {
 
-Element* Node::querySelector(JSContext* ctx, String selectors) {
+Element* Node::querySelector(Cx* ctx, String selectors) {
     SelectorList list = parseSelectors(ctx, selectors);
     for (Node* n = this->nextInTreeOrder(this); n; n = n->nextInTreeOrder(this)) {
         if (n->isElement() && matchesSelectors(ctx, list, *static_cast<Element*>(n), this)) {
@@ -15,7 +15,7 @@ Element* Node::querySelector(JSContext* ctx, String selectors) {
     return nullptr;
 }
 
-Ref<NodeList> Node::querySelectorAll(JSContext* ctx, String selectors) {
+Ref<NodeList> Node::querySelectorAll(Cx* ctx, String selectors) {
     SelectorList list = parseSelectors(ctx, selectors);
     // A transient list of views: matching runs no script, so nothing found can leave the tree before the static list
     // holds it.
@@ -28,7 +28,7 @@ Ref<NodeList> Node::querySelectorAll(JSContext* ctx, String selectors) {
     return Ref<NodeList>(StaticNodeList::make(ctx, found));
 }
 
-Element* Element::closest(JSContext* ctx, String selectors) {
+Element* Element::closest(Cx* ctx, String selectors) {
     SelectorList list = parseSelectors(ctx, selectors);
     for (Element* e = this; e; e = e->parentElementNode()) {
         if (matchesSelectors(ctx, list, *e, this)) {
@@ -38,7 +38,7 @@ Element* Element::closest(JSContext* ctx, String selectors) {
     return nullptr;
 }
 
-bool Element::matches(JSContext* ctx, String selectors) {
+bool Element::matches(Cx* ctx, String selectors) {
     SelectorList list = parseSelectors(ctx, selectors);
     return matchesSelectors(ctx, list, *this, this);
 }

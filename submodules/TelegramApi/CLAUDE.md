@@ -61,7 +61,14 @@ Compiler-invisible rules:
 - **Unknown constructors are logged with their exact id, even after an earlier field failed.** So the engine stops
   where the pre-engine Swift parser stopped: a primitive's id in an object field consumes the primitive, and a string
   whose length overruns still skips its padding. `Tests/ParseFailureTests.swift` pins the literal log lines, validated
-  against the pre-engine parser; don't edit its expectations to match new behaviour.
+  against the pre-engine parser; don't edit its expectations to match new behaviour. The one exception is
+  `testStringDecoding`'s leading U+FEFF, which is kept (below) where the pre-engine parser dropped it.
+- **A string keeps a leading U+FEFF** (`TLReadString`, and `parseString` for the secret chat layers; Postbox's
+  stored text does the same). A Foundation UTF-8 decoder may drop it as a byte order mark (iOS 26.5's does), but the
+  server counts it in a message's entity offsets: without it every entity points one unit early, into the middle of an
+  emoji. It is put back only when the decoded text is exactly those three bytes short
+  (`restoringDroppedLeadingByteOrderMark`), so a decoder that keeps it does not double it.
+  `ParseFailureTests.testStringDecoding` and `LeadingByteOrderMarkTests` pin it.
 - **A bytes field's getter returns a new `Buffer` on every access.** Taking a raw pointer from it (`x.field.data`,
   `x.field.size` inside a `memcpy`) is a use-after-free; copy with `makeData()` or bind the `Buffer` inside
   `withExtendedLifetime`.
@@ -94,39 +101,71 @@ Compiler-invisible rules:
   `-c release -Xswiftc -enable-testing`), `swift test --package-path build-system/SwiftTL`; Bazel:
   `Make.py test --target //submodules/TelegramApi:TelegramApiTests`.
 
-## Parked APIs: the news feed and the agent (layer 233)
+## Parking an API: the news feed, the agent, the bot profile widget, page block groups
 
-Layer 233 as the server serves it (the schema of 2026-10-30) has no news feed API (`feed.*`, `feedPosition`,
-`updateReadFeed`, `channels.editChannelNews`, `channels.joinChannel`'s `for_news`) and no agent API (`agent.*`,
-`updateAgentSettings`). Their code is parked, not deleted: TelegramCore wraps only the lines that name a removed symbol
-in `#if TELEGRAM_NEWS_FEED_API` or `#if TELEGRAM_AGENT_API`, and nothing defines either. None of this shows up as a
-build error:
+Four APIs each sit behind a condition so that it can be parked when a server layer drops it. **The news feed and the
+bot profile widget are on; the agent and page block groups are parked** (layer 236, the server's later schema of
+2026-11-30, which also dropped the unused SIM-binding API): TelegramCore wraps only the lines that name one of their Api
+symbols, and its `BUILD` and `Package.swift` define the conditions that are on for TelegramCore and its tests.
+
+- **The news feed**, `TELEGRAM_NEWS_FEED_API`: `feed.*` (its ads, `feed.getSponsoredMessages`, included),
+  `feedPosition`, `updateReadFeed`, `channels.editChannelNews`, `channels.joinChannel`'s `for_news`, `inputFeedEvent`,
+  `messages.reportFeedEvents`, and `inputMessageReadMetric`'s recommendation, surface and event-time fields (a read
+  metric is sent without them while parked).
+- **The agent**, `TELEGRAM_AGENT_API`: `agent.*`, `updateAgentSettings`. Parked 2026-11-27, back 2026-11-30, parked
+  again 2026-11-30 (the server's next layer).
+- **The bot profile widget**, `TELEGRAM_BOT_PROFILE_WIDGET_API`: `userFull`'s `bot_profile_widget`,
+  `botProfileWidget`, `updateBotProfileWidget`, `updateBotProfileWidgetData`, `updateBotProfileWidgetQuery` and the
+  `bots.*ProfileWidget*` calls (`TelegramEngine/Peers/BotProfileWidget.swift`).
+- **Page block groups**, `TELEGRAM_PAGE_BLOCK_GROUP_API`: `pageBlockGroup` (`ApiUtils/InstantPage.swift`, and the
+  streaming draft's groups in `SyncCore_RichTextMessageAttribute.swift`). Parse-only: nothing sends one. Parked
+  2026-11-30.
+
+None of this shows up as a build error:
 
 - **Each `#else` sends nothing.** The feed answers with empty successes (an empty For you batch or Added page, a read
-  mark kept local, the interests unchanged, a vote dropped), so no context retries; a join is always the plain one and
-  asserts that nothing asked for a News-only one. The agent's requests fail with `.notAvailable` and its provider
-  refresh completes. Both features' models, contexts, caches and read state stay compiled. Code in an inactive `#if`
-  is not type-checked, which is why the blocks are kept small.
+  mark kept local, the interests unchanged, a vote dropped), so no context retries; a join is always the plain one and a
+  News-only one fails (`.generic`). The agent's requests fail with `.notAvailable` and its provider
+  refresh completes. The widget's requests fail (`.failed`, `.generic`), its updates are not decoded, and a full user
+  refresh drops a widget cached before (`withUpdatedBotProfileWidget(nil)`). Without groups a rich message's blocks are
+  parsed as they come and a streaming draft carries no groups. Every feature's models, contexts, caches and read state
+  compile either way. Code in an inactive `#if` is not type-checked, which is why the blocks are kept small; a function
+  whose body is parked is wrapped whole, so the `#else` leaves no unused local (warnings are errors).
 - **The agent settings travel as `EngineAgentSettings`** through the state pipeline (the operation, the final state's
   events, the event hub), not as the Api type: a parameter of `AccountFinalStateEvents`' initializer cannot be inside
-  an `#if`. Only the interpreter's decode is parked.
-- **One gate per feature hides it in the app.** TelegramCore exports `newsFeedApiIsAvailable` and
-  `agentApiIsAvailable` (Swift defines are per module, so the app cannot test the conditions itself).
-  `isNewsFeedEnabled` and `isNewsFeedServerAvailable` (NewsFeedSupport) are false while the first is: News is off for
-  every account, the device-built Added feed included (`submodules/TelegramUI/Components/News/CLAUDE.md`).
-  An agent bot's profile shows no provider rows while the second is false (`peerInfoScreenData` checks it beside
-  `isAgentBotPeer`, which stays ungated: the agent chat's composer does not use the API). A new entry point to either
-  feature's API must go through its gate.
-- **`in_news` is not parked:** layer 233's `channel` keeps `flags2.21`. With News off a channel stored with it shows
-  Join or Mute/Unmute, as before News (`NewsChannelBarAction`).
+  an `#if`. Only the interpreter's decode is behind the condition.
+- **One gate per feature hides it in the app.** TelegramCore exports `newsFeedApiIsAvailable`,
+  `agentApiIsAvailable` and `botProfileWidgetApiIsAvailable` (Swift defines are per module, so the app cannot test the
+  conditions itself); `pageBlockGroupApiIsAvailable` is internal (only the tests read it).
+  `isNewsFeedEnabled` (NewsFeedSupport) is false while the first is: News is off for every account
+  (`submodules/TelegramUI/Components/News/CLAUDE.md`).
+  While the second is false an agent bot's profile shows no provider rows (`peerInfoScreenData` checks it beside
+  `isAgentBotPeer`), its chat's composer no model chip (`ChatTextInputPanelNode.updateAgentSettings` makes no settings
+  context) and its chat title a bot's usual status, not a model name cached before (`observeAgentSettings` in
+  `ChatTitleView` and `ChatTitleComponent`). `isAgentBotPeer` stays ungated: the composer keeps its agent layout,
+  which uses no API. A bot's widget page shows
+  only the debug page while the third is false (`ProfileScreen.updateWidgetPage`, the push's wait for its storage and
+  the factory's `botProfileIsWidgetPage` read a cached widget only through it). A new entry point to any feature's API
+  must go through its gate.
+- **`in_news` is outside the condition:** `channel` carries `flags2.21` whether or not the feed API is there. With
+  News off a channel stored with it shows Join or Mute/Unmute, as before News (`NewsChannelBarAction`).
+- **Constructors a client kept for an older layout go with the schema that drops them** (the server no longer sends
+  them), with their decode and its test: `exportedNoPaidMessagesTokenLegacy` on 2026-10-30; on 2026-11-18
+  `messageActionGramTransferLegacy`, `peerSettingsLegacy`, `legacyStarGiftUnique`, `layer234StarGiftUnique` and the
+  token's again.
 
-To bring one back:
+To park one:
 
-1. restore its entries in `swift_scheme.tl` as the server has them;
-2. define its condition for both TelegramCore and its tests: `"-DTELEGRAM_NEWS_FEED_API"` (or
-   `"-DTELEGRAM_AGENT_API"`) in the `copts` of `TelegramCore` and `TelegramCoreTestsLib` in
-   `submodules/TelegramCore/BUILD`, and `.define(...)` in the `swiftSettings` of the `TelegramCore` and
-   `TelegramCoreTests` targets in its `Package.swift`. The tests are their own module: `ParkedApiTests` fails when
-   only TelegramCore has the condition, which would leave the parked tests (`FeedApiConversionTests`' Api cases)
-   compiled out;
+1. remove its entries from `swift_scheme.tl` as the server's layer drops them;
+2. remove its condition from both TelegramCore and its tests: `"-DTELEGRAM_NEWS_FEED_API"` (or the agent's, the
+   widget's, the groups') in the `copts` of `TelegramCore` and `TelegramCoreTestsLib` in `submodules/TelegramCore/BUILD`,
+   and `.define(...)` in the `swiftSettings` of the `TelegramCore` and `TelegramCoreTests` targets in its
+   `Package.swift`. The tests are their own module: `ParkedApiTests` fails when only one of the two has a condition,
+   which would leave the tests of that code (`FeedApiConversionTests`' Api cases, `BotProfileWidgetTests`, the group
+   cases of `InstantPageGroupTests`) compiled out while TelegramCore talks the API;
 3. run `generate-swiftpm.sh`.
+
+Bringing one back is the reverse: its entries as the server has them, and its condition in all four places.
+
+Generic `query:!X` wrappers are generated from the schema into Api0.swift; each appends the inner request and returns
+its response parser unchanged. They do not allocate schema-table objects.

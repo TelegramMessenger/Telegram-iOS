@@ -188,6 +188,58 @@ extension ServerSuggestionInfo.Item {
     }
 }
 
+/// What a `help.getPromoData` answer writes: the promo chat (an additional chat list item), the server's suggestions and
+/// the answer's peers; an empty answer clears the first two.
+private func storePromoData(transaction: Transaction, accountPeerId: EnginePeer.Id, data: Api.help.PromoData) {
+    switch data {
+    case .promoDataEmpty(_):
+        transaction.replaceAdditionalChatListItems([])
+        
+        let suggestionInfo = ServerSuggestionInfo(
+            legacyItems: [],
+            items: [],
+            dismissedIds: []
+        )
+        
+        transaction.updatePreferencesEntry(key: PreferencesKeys.serverSuggestionInfo(), { _ in
+            return PreferencesEntry(suggestionInfo)
+        })
+    case let .promoData(promoDataData):
+        let (flags, expires, peer, psaType, psaMessage, pendingSuggestions, dismissedSuggestions, customPendingSuggestion, chats, users) = (promoDataData.flags, promoDataData.expires, promoDataData.peer, promoDataData.psaType, promoDataData.psaMessage, promoDataData.pendingSuggestions, promoDataData.dismissedSuggestions, promoDataData.customPendingSuggestion, promoDataData.chats, promoDataData.users)
+        let _ = expires
+        
+        let parsedPeers = AccumulatedPeers(transaction: transaction, chats: chats, users: users)
+        updatePeers(transaction: transaction, accountPeerId: accountPeerId, peers: parsedPeers)
+        
+        var kind: PromoChatListItem.Kind?
+        if let psaType {
+            kind = .psa(type: psaType, message: psaMessage)
+        } else if ((flags & 1) << 0) != 0 {
+            kind = .proxy
+        }
+        
+        var additionalChatListItems: [AdditionalChatListItem] = []
+        if let kind, let peer, let parsedPeer = transaction.getPeer(peer.peerId) {
+            additionalChatListItems.append(PromoChatListItem(peerId: parsedPeer.id, kind: kind))
+        }
+        transaction.replaceAdditionalChatListItems(additionalChatListItems)
+        
+        var customItems: [ServerSuggestionInfo.Item] = []
+        if let customPendingSuggestion {
+            customItems.append(ServerSuggestionInfo.Item(customPendingSuggestion))
+        }
+        let suggestionInfo = ServerSuggestionInfo(
+            legacyItems: pendingSuggestions,
+            items: customItems,
+            dismissedIds: dismissedSuggestions
+        )
+        
+        transaction.updatePreferencesEntry(key: PreferencesKeys.serverSuggestionInfo(), { _ in
+            return PreferencesEntry(suggestionInfo)
+        })
+    }
+}
+
 func _internal_fetchPromoInfo(accountPeerId: EnginePeer.Id, postbox: Postbox, network: Network) -> Signal<Void, NoError> {
     return network.request(Api.functions.help.getPromoData())
     |> `catch` { _ -> Signal<Api.help.PromoData, NoError> in
@@ -195,102 +247,80 @@ func _internal_fetchPromoInfo(accountPeerId: EnginePeer.Id, postbox: Postbox, ne
     }
     |> mapToSignal { data -> Signal<Void, NoError> in
         return postbox.transaction { transaction -> Void in
-            switch data {
-            case .promoDataEmpty(_):
-                transaction.replaceAdditionalChatListItems([])
-                
-                let suggestionInfo = ServerSuggestionInfo(
-                    legacyItems: [],
-                    items: [],
-                    dismissedIds: []
-                )
-                
-                transaction.updatePreferencesEntry(key: PreferencesKeys.serverSuggestionInfo(), { _ in
-                    return PreferencesEntry(suggestionInfo)
-                })
-            case let .promoData(promoDataData):
-                let (flags, expires, peer, psaType, psaMessage, pendingSuggestions, dismissedSuggestions, customPendingSuggestion, chats, users) = (promoDataData.flags, promoDataData.expires, promoDataData.peer, promoDataData.psaType, promoDataData.psaMessage, promoDataData.pendingSuggestions, promoDataData.dismissedSuggestions, promoDataData.customPendingSuggestion, promoDataData.chats, promoDataData.users)
-                let _ = expires
-                
-                let parsedPeers = AccumulatedPeers(transaction: transaction, chats: chats, users: users)
-                updatePeers(transaction: transaction, accountPeerId: accountPeerId, peers: parsedPeers)
-                
-                var kind: PromoChatListItem.Kind?
-                if let psaType {
-                    kind = .psa(type: psaType, message: psaMessage)
-                } else if ((flags & 1) << 0) != 0 {
-                    kind = .proxy
-                }
-                
-                var additionalChatListItems: [AdditionalChatListItem] = []
-                if let kind, let peer, let parsedPeer = transaction.getPeer(peer.peerId) {
-                    additionalChatListItems.append(PromoChatListItem(peerId: parsedPeer.id, kind: kind))
-                }
-                transaction.replaceAdditionalChatListItems(additionalChatListItems)
-                
-                var customItems: [ServerSuggestionInfo.Item] = []
-                if let customPendingSuggestion {
-                    customItems.append(ServerSuggestionInfo.Item(customPendingSuggestion))
-                }
-                let suggestionInfo = ServerSuggestionInfo(
-                    legacyItems: pendingSuggestions,
-                    items: customItems,
-                    dismissedIds: dismissedSuggestions
-                )
-                
-                transaction.updatePreferencesEntry(key: PreferencesKeys.serverSuggestionInfo(), { _ in
-                    return PreferencesEntry(suggestionInfo)
-                })
+            storePromoData(transaction: transaction, accountPeerId: accountPeerId, data: data)
+        }
+    }
+}
+
+/// One refresh of the promo data (launch sync time, Part 4b): `help.getPromoData`, stored, then the outcome. Unlike the old
+/// path's fetch, an error writes nothing: the stored promo stays until an answer replaces it (the machine retries).
+func synchronizePromoDataOnce(accountPeerId: EnginePeer.Id, postbox: Postbox, network: Network) -> Signal<RefreshOutcome, NoError> {
+    return refreshAnswer(network.request(Api.functions.help.getPromoData()))
+    |> mapToSignal { answer -> Signal<RefreshOutcome, NoError> in
+        switch answer {
+        case let .error(error):
+            return .single(refreshOutcome(failure: error))
+        case let .value(data):
+            return postbox.transaction { transaction -> RefreshOutcome in
+                storePromoData(transaction: transaction, accountPeerId: accountPeerId, data: data)
+                return .answered(nextMillis: nil)
             }
         }
     }
 }
 
-func managedPromoInfoUpdates(accountPeerId: PeerId, postbox: Postbox, network: Network, viewTracker: AccountViewTracker) -> Signal<Void, NoError> {
+/// The old path's promo loop: the fetch on every proxy change and every 10 minutes, beside the promo channels' polling.
+func managedPromoInfoUpdates(accountPeerId: PeerId, postbox: Postbox, network: Network, polledChannel: @escaping (PeerId) -> Signal<Void, NoError>) -> Signal<Void, NoError> {
     return Signal { subscriber in
-        let queue = Queue()
-        let update = network.contextProxyId
-        |> distinctUntilChanged
-        |> deliverOn(queue)
-        |> mapToSignal { _ -> Signal<Void, NoError> in
-            return (_internal_fetchPromoInfo(accountPeerId: accountPeerId, postbox: postbox, network: network)
-            |> then(
-                Signal<Void, NoError>.complete()
-                |> delay(10.0 * 60.0, queue: Queue.concurrentDefaultQueue()))
-            )
-            |> restart
-        }
-        
-        let updateDisposable = update.start()
-        
-        let poll = postbox.combinedView(keys: [.additionalChatListItems])
-        |> map { views -> Set<PeerId> in
-            if let view = views.views[.additionalChatListItems] as? AdditionalChatListItemsView {
-                return Set(view.items.map { $0.peerId })
-            }
-            return Set()
-        }
-        |> distinctUntilChanged
-        |> mapToSignal { items -> Signal<Void, NoError> in
-            return Signal { subscriber in
-                let disposables = DisposableSet()
-                for item in items {
-                    if item.namespace == Namespaces.Peer.CloudChannel {
-                        disposables.add(viewTracker.polledChannel(peerId: item).start())
-                    }
-                }
-                
-                return ActionDisposable {
-                    disposables.dispose()
-                }
-            }
-        }
-        
-        let pollDisposable = poll.start()
+        let updateDisposable = managedPromoInfoFetches(accountPeerId: accountPeerId, postbox: postbox, network: network).start()
+        let pollDisposable = managedPromoChannelPolling(postbox: postbox, polledChannel: polledChannel).start()
         
         return ActionDisposable {
             updateDisposable.dispose()
             pollDisposable.dispose()
+        }
+    }
+}
+
+/// The promo data fetched on every proxy change and every 10 minutes (the old path; the core path's refresh machine
+/// fetches it instead).
+func managedPromoInfoFetches(accountPeerId: PeerId, postbox: Postbox, network: Network) -> Signal<Void, NoError> {
+    let queue = Queue()
+    return network.contextProxyId
+    |> distinctUntilChanged
+    |> deliverOn(queue)
+    |> mapToSignal { _ -> Signal<Void, NoError> in
+        return (_internal_fetchPromoInfo(accountPeerId: accountPeerId, postbox: postbox, network: network)
+        |> then(
+            Signal<Void, NoError>.complete()
+            |> delay(10.0 * 60.0, queue: Queue.concurrentDefaultQueue()))
+        )
+        |> restart
+    }
+}
+
+/// The promo chats kept polled while they are in the chat list (`polledChannel`: `AccountViewTracker.polledChannel`).
+func managedPromoChannelPolling(postbox: Postbox, polledChannel: @escaping (PeerId) -> Signal<Void, NoError>) -> Signal<Void, NoError> {
+    return postbox.combinedView(keys: [.additionalChatListItems])
+    |> map { views -> Set<PeerId> in
+        if let view = views.views[.additionalChatListItems] as? AdditionalChatListItemsView {
+            return Set(view.items.map { $0.peerId })
+        }
+        return Set()
+    }
+    |> distinctUntilChanged
+    |> mapToSignal { items -> Signal<Void, NoError> in
+        return Signal { subscriber in
+            let disposables = DisposableSet()
+            for item in items {
+                if item.namespace == Namespaces.Peer.CloudChannel {
+                    disposables.add(polledChannel(item).start())
+                }
+            }
+            
+            return ActionDisposable {
+                disposables.dispose()
+            }
         }
     }
 }

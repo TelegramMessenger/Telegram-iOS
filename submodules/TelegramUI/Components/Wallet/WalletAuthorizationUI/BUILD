@@ -15,6 +15,7 @@ swift_library(
         "//submodules/TelegramUI/Components/AlertComponent",
         "//submodules/TelegramUI/Components/AlertComponent/AlertInputFieldComponent",
         "//submodules/WalletContext",
+        "//submodules/PasscodeCore",
     ],
     visibility = ["//visibility:public"],
 )

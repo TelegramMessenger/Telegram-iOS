@@ -17,8 +17,9 @@ import GlassBackgroundComponent
 /// UNIFIED cell pool of `RichTextMediaContentComponent`s hosted in `ComponentHostView`s.
 ///
 /// **Unified pool (no single↔mosaic mode boundary):** photo/video always renders from `mosaicCells`.
-/// count==1 is a single full-bounds cell (the mosaic engine `chatMessageBubbleMosaicLayout` has NO 1-item
-/// case, so it is bypassed for count<=1 → the one cell fills `size`); count>=2 uses the album mosaic engine.
+/// count==1 is a single full-bounds cell (a lone item renders aspect-fit, not as a mosaic cell, so the engine
+/// `chatMessageBubbleMosaicLayout` is bypassed for count<=1 → the one cell fills `size`); count>=2 uses the album
+/// mosaic engine.
 /// Removing the mode switch lets `MosaicCellDiff` reuse surviving cells across 1↔2↔3… transitions, so an
 /// add-more / delete-one via `updateResolvedItems(_:)` preserves each survivor's bound fetch (no re-flash).
 /// Audio/location stay on their `StandaloneInstantPage*` views (always single, never mutate).
@@ -30,7 +31,7 @@ public final class MediaItemNodeView: UIView, RichTextMediaItemView, UIScrollVie
     private let imageView: StandaloneInstantPageImageView?   // location (.geo) only
     private let audioView: StandaloneInstantPageAudioView?   // audio (music/voice) only
     private let documentView: StandaloneInstantPageDocumentView?   // document (generic file) only
-    // Photo/video → a mosaic cell pool. count==1 is a single full-bounds cell (mosaic engine has no 1-item case).
+    // Photo/video → a mosaic cell pool. count==1 is a single full-bounds cell (aspect-fit, not the mosaic engine).
     private var mosaicItems: [(media: EngineMedia, naturalSize: CGSize, isSpoiler: Bool, kind: MediaKind)] = []
     private var mosaicCells: [MosaicCellDiff.PooledKey: (host: ComponentHostView<Empty>, component: RichTextMediaContentComponent)] = [:]
     private var mosaicOccurrenceCounter: [EngineMedia.Id: Int] = [:]

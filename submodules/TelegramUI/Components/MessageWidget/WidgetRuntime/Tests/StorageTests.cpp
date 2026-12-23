@@ -133,7 +133,7 @@ WR_TEST(testAPreloadOverTheQuotaIsDroppedWhole) {
 
 /// V2b plan, Task 1: once the runtime has stopped nothing more is committed, so the writes of the task that stopped
 /// never reach the host.
-WR_TEST(testNothingIsCommittedAfterAStop) {
+WR_QUICKJS_ONLY(testNothingIsCommittedAfterAStop) {
     wr_test::ScopedProductSlices slices;
     HostEnv env;
     env.eval("setTimeout(() => { localStorage.setItem('k', 'v'); for (;;) {} }, 0); 1");

@@ -35,6 +35,9 @@ public struct ChatMessageBubbleContentProperties {
     public let avatarOffset: CGFloat?
     public let isDetached: Bool
     public let wantsReactionsOutside: Bool
+    /// One colour to paint the whole bubble in, instead of the theme's bubble background
+    /// (`ChatMessageBubbleBackdrop.solidFill`): a message widget in a bubble with a gradient, sdk-v1 §5.1.
+    public let bubbleFill: UIColor?
 
     public init(
         hidesSimpleAuthorHeader: Bool,
@@ -46,7 +49,8 @@ public struct ChatMessageBubbleContentProperties {
         hidesHeaders: Bool = false,
         avatarOffset: CGFloat? = nil,
         isDetached: Bool = false,
-        wantsReactionsOutside: Bool = false
+        wantsReactionsOutside: Bool = false,
+        bubbleFill: UIColor? = nil
     ) {
         self.hidesSimpleAuthorHeader = hidesSimpleAuthorHeader
         self.headerSpacing = headerSpacing
@@ -58,6 +62,7 @@ public struct ChatMessageBubbleContentProperties {
         self.avatarOffset = avatarOffset
         self.isDetached = isDetached
         self.wantsReactionsOutside = wantsReactionsOutside
+        self.bubbleFill = bubbleFill
     }
 }
 
@@ -324,10 +329,21 @@ open class ChatMessageBubbleContentNode: ASDisplayNode {
         return false
     }
 
+    /// Whether `point` (in the content node) is on a spoiler its text still conceals, whose tap the text's own recognizer
+    /// takes to reveal it. A host that handles the bubble's gestures (the News feed) leaves such a tap to the bubble.
+    open func hasConcealedSpoiler(at point: CGPoint) -> Bool {
+        return false
+    }
+
     /// The edge of the bubble that stays put on screen when the content's next height change lands (a message widget's
     /// resize anchor), or nil for the list's own placement.
     open var resizeAnchor: ListViewItemResizeAnchor? {
         return nil
+    }
+
+    /// While this content's streamed text is still arriving or being revealed (`ChatMessageItemView.isStreamingContent`).
+    open var isStreamingContent: Bool {
+        return false
     }
     
     open func updateTouchesAtPoint(_ point: CGPoint?) {

@@ -41,6 +41,7 @@ final class SafeAreaTests: MessageWidgetTestCase {
 
     /// A frozen widget takes no change: main queues no layout task for it (the core would drop it).
     func testAFrozenWidgetQueuesNoChange() {
+        self.runsOnQuickJS()
         let instance = self.make(self.page + "<script>for (;;) {}</script>")
         _ = instance.layout(width: 300.0)
         XCTAssertNotNil(instance.deadReason)

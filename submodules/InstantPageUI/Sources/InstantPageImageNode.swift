@@ -63,7 +63,7 @@ final class InstantPageImageNode: ASDisplayNode, InstantPageNode, InstantPageExt
     /// scaled-up copy of the media filling the letterbox/pillarbox gap (`resizeMode: .blurBackground`) —
     /// instead of the default aspect-FILL (cover + crop). Mirrors the RichText editor's
     /// `RichTextMediaContentComponent` (`usesAspectFit`), so a sent rich message matches its authoring
-    /// preview. Used by single media (whose frame height is capped at `min(1000, boundingWidth)`, so a
+    /// preview. Used by single media (whose frame height is capped at `instantPageV2MediaHeightCap`, so a
     /// tall portrait shows whole + blurred rather than cropped) and by every slideshow page (whose shared
     /// block frame is the tallest page). A landscape image that fills its slot shows no blur
     /// (`aspectFitted == boundingSize`). Honored in `layout()` for image/file media.
@@ -83,6 +83,17 @@ final class InstantPageImageNode: ASDisplayNode, InstantPageNode, InstantPageExt
 
     private let pinchContainerNode: PinchSourceContainerNode
     private let imageNode: TransformImageNode
+    // The gallery transition's source while `fit` letterboxes or pillarboxes the media: an empty node over the part
+    // of `imageNode` the media itself occupies (`fittedMediaRect`), nil while the media fills the node.
+    private var fittedMediaNode: ASDisplayNode?
+    // Whether the gallery holds this node's media (`updateHiddenMedia`). `imageNode` hides with it, except while the
+    // blurred fill around a fitted media fades back in during the gallery's close.
+    private var isMediaHidden: Bool = false
+    // The blurred fill around a fitted media fading out as the gallery takes the media.
+    private var fittedMediaFillFadeOutView: UIView?
+    // The blurred fill around a fitted media fading in: a mask on `imageNode` of the media's rect (`mediaLayer`, shown
+    // once the gallery has handed the media back) and the fill (`fillLayer`, fading in).
+    private var fittedMediaFillFadeIn: (mask: CALayer, mediaLayer: CALayer, fillLayer: CALayer)?
     private let statusNode: RadialStatusNode
     private let linkIconNode: ASImageNode
     private let pinNode: ChatMessageLiveLocationPositionNode
@@ -520,6 +531,7 @@ final class InstantPageImageNode: ASDisplayNode, InstantPageNode, InstantPageExt
                 let imageSize = self.fit ? dimensions.cgSize.aspectFitted(size) : dimensions.cgSize.aspectFilled(size)
                 let boundingSize = size
                 let resizeMode: TransformImageResizeMode = self.fit ? .blurBackground : .fill(.black)
+                self.updateFittedMediaNode(imageSize: imageSize, boundingSize: boundingSize)
                 let radius: CGFloat = self.roundCorners ? floor(min(imageSize.width, imageSize.height) / 2.0) : 0.0
                 let makeLayout = self.imageNode.asyncLayout()
                 let apply = makeLayout(TransformImageArguments(corners: ImageCorners(radius: radius), imageSize: imageSize, boundingSize: boundingSize, intrinsicInsets: UIEdgeInsets(), resizeMode: resizeMode, emptyColor: self.emptyColorOverride ?? self.theme.panelBackgroundColor))
@@ -532,6 +544,7 @@ final class InstantPageImageNode: ASDisplayNode, InstantPageNode, InstantPageExt
                 let imageSize = self.fit ? dimensions.cgSize.aspectFitted(size) : dimensions.cgSize.aspectFilled(size)
                 let boundingSize = size
                 let resizeMode: TransformImageResizeMode = self.fit ? .blurBackground : .fill(.black)
+                self.updateFittedMediaNode(imageSize: imageSize, boundingSize: boundingSize)
                 let makeLayout = self.imageNode.asyncLayout()
                 let apply = makeLayout(TransformImageArguments(corners: ImageCorners(), imageSize: imageSize, boundingSize: boundingSize, intrinsicInsets: UIEdgeInsets(), resizeMode: resizeMode, emptyColor: self.emptyColorOverride ?? emptyColor))
                 apply()
@@ -564,35 +577,226 @@ final class InstantPageImageNode: ASDisplayNode, InstantPageNode, InstantPageExt
         }
     }
 
+    /// The rect the media itself occupies in a node of `boundingSize` when `fit` letterboxes or pillarboxes it, the
+    /// rest being `.blurBackground`'s blurred fill; nil when the media fills the node: aspect-fill, or a fit whose fill
+    /// is no wider than a full-width media's trailing bleed (`instantPageV2MediaEdgeBleed`) plus the point
+    /// `aspectFitted` floors away, which keeps such media (most single photos and videos) on the whole-node transition.
+    /// Centred as the drawing centres it.
+    static func fittedMediaRect(fit: Bool, imageSize: CGSize, boundingSize: CGSize) -> CGRect? {
+        guard fit else {
+            return nil
+        }
+        let fillsTolerance = instantPageV2MediaEdgeBleed + 1.0
+        var fittedSize = imageSize
+        if abs(fittedSize.width - boundingSize.width) <= fillsTolerance {
+            fittedSize.width = boundingSize.width
+        }
+        if abs(fittedSize.height - boundingSize.height) <= fillsTolerance {
+            fittedSize.height = boundingSize.height
+        }
+        if fittedSize == boundingSize || fittedSize.width <= 0.0 || fittedSize.height <= 0.0 {
+            return nil
+        }
+        return CGRect(origin: CGPoint(x: (boundingSize.width - fittedSize.width) / 2.0, y: (boundingSize.height - fittedSize.height) / 2.0), size: fittedSize)
+    }
+
+    /// Clips a snapshot of the whole image node to the media's `rect` in it, leaving out the blurred fill.
+    static func clipTransitionSnapshot(_ snapshot: UIView, to rect: CGRect) -> UIView {
+        let clipView = UIView(frame: rect)
+        clipView.clipsToBounds = true
+        snapshot.frame = CGRect(origin: CGPoint(x: -rect.minX, y: -rect.minY), size: snapshot.bounds.size)
+        clipView.addSubview(snapshot)
+        return clipView
+    }
+
+    private func updateFittedMediaNode(imageSize: CGSize, boundingSize: CGSize) {
+        let rect = InstantPageImageNode.fittedMediaRect(fit: self.fit, imageSize: imageSize, boundingSize: boundingSize)
+        if rect != self.fittedMediaNode?.frame {
+            // A fill fade still running was shaped for the old geometry.
+            self.removeFittedMediaFillAnimations()
+        }
+        if let rect {
+            let fittedMediaNode: ASDisplayNode
+            if let current = self.fittedMediaNode {
+                fittedMediaNode = current
+            } else {
+                fittedMediaNode = ASDisplayNode()
+                fittedMediaNode.isUserInteractionEnabled = false
+                self.pinchContainerNode.contentNode.insertSubnode(fittedMediaNode, belowSubnode: self.imageNode)
+                self.fittedMediaNode = fittedMediaNode
+            }
+            // `imageNode` fills `contentNode` from its origin, so the rect in one is the rect in the other.
+            fittedMediaNode.frame = rect
+        } else if let fittedMediaNode = self.fittedMediaNode {
+            fittedMediaNode.removeFromSupernode()
+            self.fittedMediaNode = nil
+        }
+    }
+
+    private static func snapshot(of imageNode: TransformImageNode) -> UIView? {
+        // A fill fading in masks `imageNode` with a layer drawn by its sublayers, which a snapshot does not copy: it would
+        // come out blank. The snapshot is of the whole image, fill included.
+        let fadeInMask = imageNode.layer.mask
+        imageNode.layer.mask = nil
+        defer {
+            imageNode.layer.mask = fadeInMask
+        }
+        guard imageNode.captureProtected else {
+            return imageNode.view.snapshotContentTree(unhide: true)
+        }
+        // A capture-protected layer is excluded from snapshots too, so snapshotting it
+        // directly yields an empty view and the gallery open/close animation flies a blank
+        // rect. Mirror `ChatMessageInteractiveMediaNode.transitionNode(adjustRect:)`: stand an
+        // UNPROTECTED copy of the image in front of the protected node, snapshot that, then
+        // protect the resulting snapshot so the transition itself stays uncapturable.
+        let standInView = UIImageView()
+        standInView.contentMode = .scaleToFill
+        standInView.image = imageNode.image
+        standInView.frame = imageNode.bounds
+        if standInView.layer.contents == nil {
+            standInView.layer.contents = standInView.image?.cgImage
+        }
+        imageNode.view.addSubview(standInView)
+        let view = imageNode.view.snapshotContentTree(unhide: true)
+        standInView.removeFromSuperview()
+        if let view {
+            setLayerDisableScreenshots(view.layer, true)
+        }
+        return view
+    }
+
+    /// A mask of the blurred fill around a fitted media: `bounds` less the media's `mediaRect`.
+    static func fittedMediaFillMask(bounds: CGRect, mediaRect: CGRect) -> CAShapeLayer {
+        let path = CGMutablePath()
+        path.addRect(bounds)
+        path.addRect(mediaRect)
+        let layer = CAShapeLayer()
+        layer.frame = bounds
+        layer.path = path
+        layer.fillRule = .evenOdd
+        layer.fillColor = UIColor.black.cgColor
+        return layer
+    }
+
+    // The gallery flies the media alone (`transitionNode`), so the blurred fill around it, which hides and unhides with
+    // `imageNode`, would vanish at once as the open starts and pop back in as the close lands: it fades instead, out
+    // through a masked snapshot as the gallery takes the media and back in through a mask on `imageNode`, while the
+    // media's own rect hides and shows at once under the gallery's copy, as before. A fade starts from wherever the one
+    // it replaces had got to, so reopening the media as the close lands does not flash the fill.
+    private func fadeOutFittedMediaFill() {
+        guard let mediaRect = self.fittedMediaNode?.frame else {
+            return
+        }
+        let fromAlpha = self.currentFittedMediaFillAlpha(visibleAlpha: 1.0)
+        self.removeFittedMediaFillAnimations()
+        guard fromAlpha > 0.0, let snapshot = InstantPageImageNode.snapshot(of: self.imageNode) else {
+            return
+        }
+        snapshot.frame = self.imageNode.frame
+        snapshot.isUserInteractionEnabled = false
+        snapshot.layer.mask = InstantPageImageNode.fittedMediaFillMask(bounds: self.imageNode.bounds, mediaRect: mediaRect)
+        self.fittedMediaFillFadeOutView = snapshot
+        self.pinchContainerNode.contentNode.view.insertSubview(snapshot, aboveSubview: self.imageNode.view)
+        snapshot.layer.animateAlpha(from: fromAlpha, to: 0.0, duration: 0.2, removeOnCompletion: false, completion: { [weak self, weak snapshot] _ in
+            snapshot?.removeFromSuperview()
+            if let self, self.fittedMediaFillFadeOutView === snapshot {
+                self.fittedMediaFillFadeOutView = nil
+            }
+        })
+    }
+
+    // `mediaVisible: false` is the gallery's close: the fill fades in alongside the fly-back while the media's rect stays
+    // hidden under the gallery's copy until `revealFittedMediaAfterClose` (the gallery hands the media back as the
+    // fly-back lands).
+    private func fadeInFittedMediaFill(mediaVisible: Bool, duration: Double, timingFunction: String) {
+        guard let mediaRect = self.fittedMediaNode?.frame else {
+            return
+        }
+        let fromAlpha = self.currentFittedMediaFillAlpha(visibleAlpha: 0.0)
+        self.removeFittedMediaFillAnimations()
+
+        let bounds = self.imageNode.bounds
+        let mask = CALayer()
+        mask.frame = bounds
+        let mediaLayer = CALayer()
+        mediaLayer.frame = mediaRect
+        mediaLayer.backgroundColor = UIColor.black.cgColor
+        mediaLayer.isHidden = !mediaVisible
+        mask.addSublayer(mediaLayer)
+        let fillLayer = InstantPageImageNode.fittedMediaFillMask(bounds: bounds, mediaRect: mediaRect)
+        mask.addSublayer(fillLayer)
+        self.imageNode.layer.mask = mask
+        self.imageNode.isHidden = false
+        self.fittedMediaFillFadeIn = (mask, mediaLayer, fillLayer)
+        fillLayer.animateAlpha(from: fromAlpha, to: 1.0, duration: duration, timingFunction: timingFunction, completion: { [weak self, weak mask, weak mediaLayer] _ in
+            // Until the gallery hands the media back, the mask keeps its rect hidden.
+            if let self, let mask, let mediaLayer, self.fittedMediaFillFadeIn?.mask === mask, !mediaLayer.isHidden {
+                self.removeFittedMediaFillAnimations()
+            }
+        })
+    }
+
+    private func revealFittedMediaAfterClose() {
+        guard let fadeIn = self.fittedMediaFillFadeIn else {
+            return
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        fadeIn.mediaLayer.isHidden = false
+        CATransaction.commit()
+        if fadeIn.fillLayer.animationKeys()?.isEmpty ?? true {
+            self.removeFittedMediaFillAnimations()
+        }
+    }
+
+    // How visible the fill is right now, mid-fade or not.
+    private func currentFittedMediaFillAlpha(visibleAlpha: CGFloat) -> CGFloat {
+        if let fadeIn = self.fittedMediaFillFadeIn {
+            return CGFloat((fadeIn.fillLayer.presentation() ?? fadeIn.fillLayer).opacity)
+        } else if let fadeOutView = self.fittedMediaFillFadeOutView {
+            return CGFloat((fadeOutView.layer.presentation() ?? fadeOutView.layer).opacity)
+        } else {
+            return visibleAlpha
+        }
+    }
+
+    private func removeFittedMediaFillAnimations() {
+        self.fittedMediaFillFadeOutView?.removeFromSuperview()
+        self.fittedMediaFillFadeOutView = nil
+        self.fittedMediaFillFadeIn = nil
+        self.imageNode.layer.mask = nil
+        self.imageNode.isHidden = self.isMediaHidden
+    }
+
     func transitionNode(media: InstantPageMedia) -> (ASDisplayNode, CGRect, () -> (UIView?, UIView?))? {
         if instantPageMediaMatchesNodeIdentity(media, self.media) {
             let imageNode = self.imageNode
-            return (self.imageNode, self.imageNode.bounds, { [weak imageNode] in
+            // Every gallery item animates from the bounds of the node it is handed and flies its snapshot. For a fitted
+            // media that is the media alone: the whole image node would start the zoom at the cell's aspect ratio with
+            // the blurred fill in the snapshot, which then fades out partway through and leaves a jump to the media's
+            // own aspect ratio (a carousel page in a cell sized for the tallest page, a tall single media).
+            let fittedMediaRect = self.fittedMediaNode?.frame
+            if self.isMediaHidden, self.fittedMediaFillFadeIn == nil {
+                // Asked while the gallery holds the media: it is closing onto it (only its dismiss paths ask then, and a
+                // new caller that asks while the media is hidden would start this fade), and this is when its fly-back starts
+                // (it hands the media back only as the fly-back lands, `updateHiddenMedia`). The fill fades in with
+                // the fly-back, over its duration and curve (`InstantImageGalleryItem.animateOut`,
+                // `UniversalVideoGalleryItem.animateOut`).
+                self.fadeInFittedMediaFill(mediaVisible: false, duration: 0.25, timingFunction: kCAMediaTimingFunctionSpring)
+            }
+            let snapshot: () -> UIView? = { [weak imageNode] in
                 guard let imageNode else {
-                    return (nil, nil)
+                    return nil
                 }
-                guard imageNode.captureProtected else {
-                    return (imageNode.view.snapshotContentTree(unhide: true), nil)
-                }
-                // A capture-protected layer is excluded from snapshots too, so snapshotting it
-                // directly yields an empty view and the gallery open/close animation flies a blank
-                // rect. Mirror `ChatMessageInteractiveMediaNode.transitionNode(adjustRect:)`: stand an
-                // UNPROTECTED copy of the image in front of the protected node, snapshot that, then
-                // protect the resulting snapshot so the transition itself stays uncapturable.
-                let standInView = UIImageView()
-                standInView.contentMode = .scaleToFill
-                standInView.image = imageNode.image
-                standInView.frame = imageNode.bounds
-                if standInView.layer.contents == nil {
-                    standInView.layer.contents = standInView.image?.cgImage
-                }
-                imageNode.view.addSubview(standInView)
-                let view = imageNode.view.snapshotContentTree(unhide: true)
-                standInView.removeFromSuperview()
-                if let view {
-                    setLayerDisableScreenshots(view.layer, true)
-                }
-                return (view, nil)
+                return InstantPageImageNode.snapshot(of: imageNode)
+            }
+            if let fittedMediaNode = self.fittedMediaNode, let fittedMediaRect {
+                return (fittedMediaNode, fittedMediaNode.bounds, {
+                    return (snapshot().flatMap { InstantPageImageNode.clipTransitionSnapshot($0, to: fittedMediaRect) }, nil)
+                })
+            }
+            return (self.imageNode, self.imageNode.bounds, {
+                return (snapshot(), nil)
             })
         } else {
             return nil
@@ -600,13 +804,29 @@ final class InstantPageImageNode: ASDisplayNode, InstantPageNode, InstantPageExt
     }
     
     func updateHiddenMedia(media: InstantPageMedia?) {
+        let wasHidden = self.isMediaHidden
         if let media {
-            self.imageNode.isHidden = instantPageMediaMatchesNodeIdentity(self.media, media)
+            self.isMediaHidden = instantPageMediaMatchesNodeIdentity(self.media, media)
         } else {
-            self.imageNode.isHidden = false
+            self.isMediaHidden = false
         }
-        self.statusNode.isHidden = self.imageNode.isHidden
-        self.linkIconNode.isHidden = self.imageNode.isHidden
+        if self.isMediaHidden != wasHidden {
+            if self.isMediaHidden {
+                self.fadeOutFittedMediaFill()
+            } else if let fadeIn = self.fittedMediaFillFadeIn, fadeIn.mediaLayer.isHidden {
+                self.revealFittedMediaAfterClose()
+            } else {
+                // Handed back without a close onto it: the gallery swiped to another media, or ended in a custom
+                // dismiss (`completeCustomDismiss`) that never asked for the transition node. Every other dismiss of
+                // `InstantPageGalleryController`, `forceAway` included, asks for it first and so takes the close path.
+                self.fadeInFittedMediaFill(mediaVisible: true, duration: 0.2, timingFunction: CAMediaTimingFunctionName.easeInEaseOut.rawValue)
+            }
+            if self.fittedMediaNode == nil {
+                self.imageNode.isHidden = self.isMediaHidden
+            }
+        }
+        self.statusNode.isHidden = self.isMediaHidden
+        self.linkIconNode.isHidden = self.isMediaHidden
     }
     
     @objc private func tapGesture(_ recognizer: TapLongTapOrDoubleTapGestureRecognizer) {

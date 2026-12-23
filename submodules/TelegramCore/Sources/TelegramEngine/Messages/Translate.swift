@@ -105,7 +105,7 @@ func _internal_composeMessageWithAI(account: Account, text: String, entities: [M
             return .textIsEmpty
         } else if error.errorDescription == "INPUT_TEXT_TOO_LONG" {
             return .textTooLong
-        } else if error.errorDescription.hasPrefix("AICOMPOSE_FLOOD_PREMIUM ") {
+        } else if error.errorDescription.hasPrefix("AICOMPOSE_FLOOD_PREMIUM") {
             return .limitExceeded
         } else {
             return .generic
@@ -158,7 +158,7 @@ func _internal_composeRichMessageWithAI(account: Account, instantPage: InstantPa
             return .textIsEmpty
         } else if error.errorDescription == "INPUT_TEXT_TOO_LONG" {
             return .textTooLong
-        } else if error.errorDescription.hasPrefix("AICOMPOSE_FLOOD_PREMIUM ") {
+        } else if error.errorDescription.hasPrefix("AICOMPOSE_FLOOD_PREMIUM") {
             return .limitExceeded
         } else {
             return .generic
@@ -234,8 +234,8 @@ public var engineExperimentalInternalTranslationService: ExperimentalInternalTra
 
 /// Translates rich messages (those carrying a `RichTextMessageAttribute`) by id via
 /// `messages.translateRichMessage`, stores each result as a `TranslationMessageAttribute` with the
-/// translated `InstantPage`, and returns the pages keyed by message id.
-func _internal_translateRichMessages(account: Account, inputPeer: Api.InputPeer, messageIds: [EngineMessage.Id], toLang: String, tone: TranslationTone = .neutral) -> Signal<[EngineMessage.Id: InstantPage], TranslationError> {
+/// translated `InstantPage` (unless `storeTranslation` is false), and returns the pages keyed by message id.
+func _internal_translateRichMessages(account: Account, inputPeer: Api.InputPeer, messageIds: [EngineMessage.Id], toLang: String, tone: TranslationTone = .neutral, storeTranslation: Bool = true) -> Signal<[EngineMessage.Id: InstantPage], TranslationError> {
     var flags: Int32 = 0
     flags |= (1 << 0)
     if tone != .neutral {
@@ -264,6 +264,9 @@ func _internal_translateRichMessages(account: Account, inputPeer: Api.InputPeer,
             for (i, richMessage) in data.result.enumerated() where i < messageIds.count {
                 pages[messageIds[i]] = RichTextMessageAttribute(apiRichMessage: richMessage).instantPage
             }
+        }
+        if !storeTranslation {
+            return .single(pages)
         }
         return account.postbox.transaction { transaction -> [EngineMessage.Id: InstantPage] in
             for (messageId, page) in pages {
@@ -538,11 +541,13 @@ public enum TelegramComposeAIMessageMode {
         public enum Id: Hashable {
             case standard(String)
             case custom(Int64)
+            case slug(String)
         }
         
         public enum Reference: Hashable {
             case standard(String)
             case custom(id: Int64, accessHash: Int64)
+            case slug(String)
             
             public var id: Id {
                 switch self {
@@ -550,6 +555,8 @@ public enum TelegramComposeAIMessageMode {
                     return .standard(type)
                 case let .custom(id, _):
                     return .custom(id)
+                case let .slug(slug):
+                    return .slug(slug)
                 }
             }
         }
@@ -844,6 +851,8 @@ extension TelegramComposeAIMessageMode.CloudStyle.Reference {
             return .inputAiComposeToneDefault(Api.InputAiComposeTone.Cons_inputAiComposeToneDefault(tone: type))
         case let .custom(id, accessHash):
             return .inputAiComposeToneID(Api.InputAiComposeTone.Cons_inputAiComposeToneID(id: id, accessHash: accessHash))
+        case let .slug(slug):
+            return .inputAiComposeToneSlug(.init(slug: slug))
         }
     }
 }
@@ -889,7 +898,7 @@ func _internal_composeAIMessage(account: Account, text: ComposedRichMessage, mod
         flags |= (1 << 2)
         return account.network.request(Api.functions.messages.composeRichMessageWithAI(flags: flags, text: nil, translateToLang: nil, tone: .inputAiComposeToneSingleUse(Api.InputAiComposeTone.Cons_inputAiComposeToneSingleUse(customPrompt: prompt))))
         |> `catch` { error -> Signal<Api.messages.ComposedRichMessageWithAI, TelegramAIComposeMessageError> in
-            if error.errorDescription == "AICOMPOSE_FLOOD_PREMIUM" {
+            if error.errorDescription.hasPrefix("AICOMPOSE_FLOOD_PREMIUM") {
                 return .fail(.nonPremiumFlood)
             } else {
                 return .fail(.generic)
@@ -918,7 +927,7 @@ func _internal_composeAIMessage(account: Account, text: ComposedRichMessage, mod
         
         return account.network.request(Api.functions.messages.composeMessageWithAI(flags: flags, text: inputText, translateToLang: translateToLang, tone: changeTone))
         |> `catch` { error -> Signal<Api.messages.ComposedMessageWithAI, TelegramAIComposeMessageError> in
-            if error.errorDescription == "AICOMPOSE_FLOOD_PREMIUM" {
+            if error.errorDescription.hasPrefix("AICOMPOSE_FLOOD_PREMIUM") {
                 return .fail(.nonPremiumFlood)
             } else {
                 return .fail(.generic)
@@ -960,7 +969,7 @@ func _internal_composeAIMessage(account: Account, text: ComposedRichMessage, mod
         let inputText = RichTextMessageAttribute(instantPage: instantPage, fullInstantPage: nil).apiInputRichMessage(users: [])
         return account.network.request(Api.functions.messages.composeRichMessageWithAI(flags: flags, text: inputText, translateToLang: translateToLang, tone: changeTone))
         |> `catch` { error -> Signal<Api.messages.ComposedRichMessageWithAI, TelegramAIComposeMessageError> in
-            if error.errorDescription == "AICOMPOSE_FLOOD_PREMIUM" {
+            if error.errorDescription.hasPrefix("AICOMPOSE_FLOOD_PREMIUM") {
                 return .fail(.nonPremiumFlood)
             } else {
                 return .fail(.generic)
@@ -1257,41 +1266,39 @@ func _internal_installAIMessageStyle(account: Account, style: TelegramComposeAIM
     }
 }
 
-func managedSynchronizeCloudAITextStyles(postbox: Postbox, network: Network) -> Signal<Never, NoError> {
-    let poll = Signal<Never, NoError> { subscriber in
-        let signal: Signal<Never, NoError> = _internal_cachedCloudAITextStyles(postbox: postbox)
-        |> mapToSignal { current in
-            return (network.request(Api.functions.aicompose.getTones(hash: current?.hash ?? 0))
-            |> map(Optional.init)
-            |> `catch` { _ -> Signal<Api.aicompose.Tones?, NoError> in
-                return .single(nil)
-            }
-            |> mapToSignal { result -> Signal<Never, NoError> in
-                return postbox.transaction { transaction -> Signal<Never, NoError> in
-                    guard let result = result else {
-                        return .complete()
-                    }
-                    
-                    switch result {
-                    case let .tones(tones):
-                        _internal_setCachedCloudAITextStyles(transaction: transaction, styles: CachedCloudAITextStyles(
-                            items: tones.tones.map(TelegramComposeAIMessageMode.CloudStyle.init(apiTone:)),
-                            hash: tones.hash
-                        ))
-                    case .tonesNotModified:
-                        break
-                    }
-                    
-                    return .complete()
-                }
-                |> switchToLatest
-            })
-        }
-                
-        return signal.start(completed: {
-            subscriber.putCompletion()
-        })
+/// One refresh of the cloud AI text styles (launch sync time, Part 4b): `aicompose.getTones` with the stored hash when
+/// `sendsHash`, the answer stored, then the outcome; an error stores nothing.
+func synchronizeCloudAITextStylesOnce(postbox: Postbox, network: Network, sendsHash: Bool) -> Signal<RefreshOutcome, NoError> {
+    return _internal_cachedCloudAITextStyles(postbox: postbox)
+    |> mapToSignal { current -> Signal<RefreshAnswer<Api.aicompose.Tones>, NoError> in
+        return refreshAnswer(network.request(Api.functions.aicompose.getTones(hash: sendsHash ? (current?.hash ?? 0) : 0)))
     }
+    |> mapToSignal { answer -> Signal<RefreshOutcome, NoError> in
+        let result: Api.aicompose.Tones
+        switch answer {
+        case let .error(error):
+            return .single(refreshOutcome(failure: error))
+        case let .value(value):
+            result = value
+        }
+        return postbox.transaction { transaction -> RefreshOutcome in
+            switch result {
+            case let .tones(tones):
+                _internal_setCachedCloudAITextStyles(transaction: transaction, styles: CachedCloudAITextStyles(
+                    items: tones.tones.map(TelegramComposeAIMessageMode.CloudStyle.init(apiTone:)),
+                    hash: tones.hash
+                ))
+            case .tonesNotModified:
+                break
+            }
+            return .answered(nextMillis: nil)
+        }
+    }
+}
+
+func managedSynchronizeCloudAITextStyles(postbox: Postbox, network: Network) -> Signal<Never, NoError> {
+    let poll = synchronizeCloudAITextStylesOnce(postbox: postbox, network: network, sendsHash: true)
+    |> ignoreValues
     
     return (
         poll

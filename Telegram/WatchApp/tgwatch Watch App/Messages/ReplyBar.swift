@@ -34,9 +34,9 @@ struct ReplyBar: View {
             // the input UI opens blank every time. Existing server-side drafts
             // are not visible or editable from the watch under this design —
             // accepted regression vs. the prior ComposeSheet flow.
-            TextFieldLink(prompt: Text("Reply…")) {
+            TextFieldLink(prompt: Text("Message")) {
                 HStack(spacing: 0) {
-                    Text("Reply…")
+                    Text("Message")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)

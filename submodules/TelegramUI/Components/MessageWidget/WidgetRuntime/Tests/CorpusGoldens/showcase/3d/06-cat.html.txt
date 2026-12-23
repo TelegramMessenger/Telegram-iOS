@@ -3,7 +3,7 @@ drive idle
 refused-loads 0
 
 == dom
-<html><head><meta charset="utf-8"><style></style></head><body><div class="card"><header><div><div class="eyebrow">CAT STUDIO / 3D</div><h2>Pocket cat</h2></div></header><p>A sculpted 3D cat.</p><canvas id="view" role="img" aria-label="Pocket cat. Mouse drag rotates X/Y." width="320" height="240"></canvas><div class="tools"><button id="left" aria-label="Turn left">↶ Left</button><button id="right" aria-label="Turn right">Right ↷</button><button id="up">Raise</button><button id="down">Lower</button><button id="near" aria-label="Zoom in">＋</button><button id="far" aria-label="Zoom out">−</button><button id="reset">Reset</button><button id="special">Move tail</button></div><div class="status" id="status" aria-live="polite">Sitting pretty · 100%</div><p class="hint">Mouse drag rotates X/Y · Vertical touch scrolls the chat</p></div>
+<html><head><meta charset="utf-8"><style></style></head><body><div class="card"><div class="eyebrow">CAT STUDIO / 3D</div><h2>Pocket cat</h2><p>A sculpted 3D cat.</p><canvas id="view" role="img" aria-label="Pocket cat. Mouse drag rotates X/Y." width="320" height="240"></canvas><div class="tools"><button id="left" aria-label="Turn left">↶ Left</button><button id="right" aria-label="Turn right">Right ↷</button><button id="up">Raise</button><button id="down">Lower</button><button id="near" aria-label="Zoom in">＋</button><button id="far" aria-label="Zoom out">−</button><button id="reset">Reset</button><button id="special">Move tail</button></div><div class="status" id="status" aria-live="polite">Sitting pretty · 100%</div><p class="hint">Mouse drag rotates X/Y · Vertical touch scrolls the chat</p></div>
 <script></script>
 </body></html>
 
@@ -13,10 +13,8 @@ html 0 0 360 496
     style 0 0 0 0
   body 0 0 360 496
     div 20 18 320 464
-      header 20 18 320 51.2
-        div 20 18 120 46.2
-          div 20 18 120 16
-          h2 20 39 120 25.2
+      div 20 18 320 16
+      h2 20 39 320 25.2
       p 20 74.2 320 16.8
       canvas 20 96 320 240
       div 20 347 320 69

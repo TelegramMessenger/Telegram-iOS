@@ -228,6 +228,17 @@
     }
 }
 
+- (NSArray *)pendingRequestMetadata
+{
+    NSMutableArray *result = [[NSMutableArray alloc] initWithCapacity:_requests.count];
+    for (MTRequest *request in _requests)
+    {
+        if (request.metadata != nil)
+            [result addObject:request.metadata];
+    }
+    return result;
+}
+
 - (void)_contextIsPasswordRequiredUpdated:(MTContext *)context datacenterId:(NSInteger)datacenterId
 {
     [_queue dispatchOnQueue:^
@@ -428,7 +439,7 @@
     }
 }
 
-- (NSData *)decorateRequestData:(MTRequest *)request initializeApi:(bool)initializeApi requestVerificationData:(MTRequestVerificationData *)requestVerificationData recaptchaVerificationData:(MTRequestRecaptchaVerificationData *)recaptchaVerificationData unresolvedDependencyOnRequestInternalId:(__autoreleasing id *)unresolvedDependencyOnRequestInternalId decoratedDebugDescription:(__autoreleasing NSString **)decoratedDebugDescription
+- (NSData *)decorateRequestData:(MTRequest *)request initializeApi:(bool)initializeApi requestVerificationData:(MTRequestVerificationData *)requestVerificationData recaptchaVerificationData:(MTRequestRecaptchaVerificationData *)recaptchaVerificationData unresolvedDependencyOnRequestInternalId:(__autoreleasing id *)unresolvedDependencyOnRequestInternalId chainedToMessageId:(int64_t *)chainedToMessageId decoratedDebugDescription:(__autoreleasing NSString **)decoratedDebugDescription
 {
     NSData *currentData = request.payload;
     
@@ -490,6 +501,7 @@
         debugDescription = [debugDescription stringByAppendingString:@", disableUpdates"];
     }
     
+    *chainedToMessageId = 0;
     if (request.shouldDependOnRequest != nil)
     {
         NSUInteger index = [_requests indexOfObject:request];
@@ -514,6 +526,7 @@
                         
                         currentData = buffer.data;
                         
+                        *chainedToMessageId = anotherRequest.requestContext.messageId;
                         debugDescription = [debugDescription stringByAppendingFormat:@", invokeAfter(%lld)", anotherRequest.requestContext.messageId];
                     }
                     else if (unresolvedDependencyOnRequestInternalId != nil) {
@@ -567,6 +580,7 @@
     
     NSMutableArray *messages = nil;
     NSMutableDictionary *requestInternalIdToMessageInternalId = nil;
+    NSMutableDictionary *requestInternalIdToChainedToMessageId = nil;
     
     bool requestsWillInitializeApi = _apiEnvironment != nil && ![_apiEnvironment.apiInitializationHash isEqualToString:[_context authInfoForDatacenterWithId:mtProto.datacenterId selector:authInfoSelector].authKeyAttributes[@"apiInitializationHash"]];
     
@@ -617,6 +631,8 @@
                 messages = [[NSMutableArray alloc] init];
             if (requestInternalIdToMessageInternalId == nil)
                 requestInternalIdToMessageInternalId = [[NSMutableDictionary alloc] init];
+            if (requestInternalIdToChainedToMessageId == nil)
+                requestInternalIdToChainedToMessageId = [[NSMutableDictionary alloc] init];
             
             __autoreleasing id autoreleasingUnresolvedDependencyOnRequestInternalId = nil;
             __autoreleasing NSString *decoratedDebugDescription = nil;
@@ -647,7 +663,8 @@
                 }
             }
             
-            NSData *decoratedRequestData = [self decorateRequestData:request initializeApi:requestsWillInitializeApi requestVerificationData:requestVerificationData recaptchaVerificationData:recaptchaVerificationData unresolvedDependencyOnRequestInternalId:&autoreleasingUnresolvedDependencyOnRequestInternalId decoratedDebugDescription:&decoratedDebugDescription];
+            int64_t chainedToMessageId = 0;
+            NSData *decoratedRequestData = [self decorateRequestData:request initializeApi:requestsWillInitializeApi requestVerificationData:requestVerificationData recaptchaVerificationData:recaptchaVerificationData unresolvedDependencyOnRequestInternalId:&autoreleasingUnresolvedDependencyOnRequestInternalId chainedToMessageId:&chainedToMessageId decoratedDebugDescription:&decoratedDebugDescription];
             
             MTOutgoingMessage *outgoingMessage = [[MTOutgoingMessage alloc] initWithData:decoratedRequestData metadata:request.metadata additionalDebugDescription:decoratedDebugDescription shortMetadata:request.shortMetadata messageId:messageId messageSeqNo:messageSeqNo];
             outgoingMessage.needsQuickAck = request.acknowledgementReceived != nil;
@@ -656,6 +673,7 @@
             id unresolvedDependencyOnRequestInternalId = autoreleasingUnresolvedDependencyOnRequestInternalId;
             if (unresolvedDependencyOnRequestInternalId != nil)
             {
+                __weak MTRequest *weakRequest = request;
                 outgoingMessage.dynamicDecorator = ^id (int64_t currentMessageId, NSData *currentData, NSDictionary *messageInternalIdToPreparedMessage)
                 {
                     id messageInternalId = requestInternalIdToMessageInternalId[unresolvedDependencyOnRequestInternalId];
@@ -668,17 +686,22 @@
                             [invokeAfterBuffer appendInt32:(int32_t)0xcb9f372d];
                             [invokeAfterBuffer appendInt64:preparedMessage.messageId];
                             [invokeAfterBuffer appendBytes:currentData.bytes length:currentData.length];
+                            [weakRequest noteMessageId:currentMessageId chainedToMessageId:preparedMessage.messageId];
                             if (MTLogEnabled()) {
                                 MTLog(@"[MTRequestMessageService] %lld dynamically added invokeAfter %lld", currentMessageId, preparedMessage.messageId);
                             }
                             return invokeAfterBuffer.data;
                         }
                     }
-                    
+
+                    [weakRequest noteMessageId:currentMessageId chainedToMessageId:0];
                     return currentData;
                 };
+            } else {
+                // Noted under its message id once prepared (`prepared:`, `completion:`).
+                requestInternalIdToChainedToMessageId[request.internalId] = @(chainedToMessageId);
             }
-            
+
             requestInternalIdToMessageInternalId[request.internalId] = outgoingMessage.internalId;
             [messages addObject:outgoingMessage];
         }
@@ -715,6 +738,16 @@
                 if (messageInternalId != nil) {
                     MTPreparedMessage *preparedMessage = messageInternalIdToPreparedMessage[messageInternalId];
                     if (preparedMessage != nil) {
+                        // Counted before the reset check: a message prepared for a transaction may go out even when
+                        // the request was reset meanwhile.
+                        if (preparedMessage.messageId != request.lastTransmittedMessageId) {
+                            request.lastTransmittedMessageId = preparedMessage.messageId;
+                            request.transmissions += 1;
+                        }
+                        NSNumber *chainedToMessageId = requestInternalIdToChainedToMessageId[request.internalId];
+                        if (chainedToMessageId != nil) {
+                            [request noteMessageId:preparedMessage.messageId chainedToMessageId:chainedToMessageId.longLongValue];
+                        }
                         NSNumber *nTransactionResetStateVersion = requestInternalIdToTransactionResetStateVersion[request.internalId];
                         if (nTransactionResetStateVersion != nil && [nTransactionResetStateVersion intValue] != request.transactionResetStateVersion) {
                             if (MTLogEnabled()) {
@@ -722,7 +755,7 @@
                             }
                             continue;
                         }
-                        
+
                         MTRequestContext *requestContext = [[MTRequestContext alloc] initWithMessageId:preparedMessage.messageId messageSeqNo:preparedMessage.seqNo transactionId:nil quickAckId:0];
                         requestContext.sentTimestamp = CFAbsoluteTimeGetCurrent();
                         requestContext.willInitializeApi = requestsWillInitializeApi;
@@ -750,6 +783,14 @@
                     MTPreparedMessage *preparedMessage = messageInternalIdToPreparedMessage[messageInternalId];
                     if (preparedMessage != nil && messageInternalIdToTransactionId[messageInternalId] != nil)
                     {
+                        if (preparedMessage.messageId != request.lastTransmittedMessageId) {
+                            request.lastTransmittedMessageId = preparedMessage.messageId;
+                            request.transmissions += 1;
+                        }
+                        NSNumber *chainedToMessageId = requestInternalIdToChainedToMessageId[request.internalId];
+                        if (chainedToMessageId != nil) {
+                            [request noteMessageId:preparedMessage.messageId chainedToMessageId:chainedToMessageId.longLongValue];
+                        }
                         NSNumber *nTransactionResetStateVersion = requestInternalIdToTransactionResetStateVersion[request.internalId];
                         if (nTransactionResetStateVersion != nil && [nTransactionResetStateVersion intValue] != request.transactionResetStateVersion) {
                             if (MTLogEnabled()) {
@@ -1076,7 +1117,7 @@
                             if (sentTimestamp != 0.0) {
                                 duration = CFAbsoluteTimeGetCurrent() - sentTimestamp;
                             }
-                            MTRequestResponseInfo *info = [[MTRequestResponseInfo alloc] initWithNetworkType:networkType timestamp:message.timestamp duration:duration];
+                            MTRequestResponseInfo *info = [[MTRequestResponseInfo alloc] initWithNetworkType:networkType timestamp:message.timestamp duration:duration transmissions:MAX(1, request.transmissions) answeredMessageId:rpcResultMessage.requestMessageId chainedToMessageId:[request chainedToMessageIdForMessageId:rpcResultMessage.requestMessageId]];
                             completed(rpcResult, info, rpcError);
                         }
                     }

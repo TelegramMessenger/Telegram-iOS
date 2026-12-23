@@ -49,11 +49,28 @@ final class UnreadMessagesScanTests: XCTestCase {
         return StoreMessage(id: MessageId(peerId: chat.id, namespace: Namespaces.Message.Cloud, id: id), customStableId: nil, globallyUniqueId: nil, groupingKey: nil, threadId: nil, timestamp: timestamp, flags: flags, tags: [], globalTags: [], localTags: [], forwardInfo: nil, authorId: author.id, text: text, attributes: [], media: [])
     }
 
+    /// Stores `messages` as the chat's newest history, complete from its lowest id up, as the account's in-order delivery
+    /// leaves it: the chat anchored just below them, then the batch in order. Stored any other way a batch proves nothing
+    /// between its own messages, which stay under the chat's hole (Postbox's history anchor), and the raw store's scan
+    /// reads nothing beneath a hole.
+    private func storeNewestHistory(_ messages: [StoreMessage], of chat: Peer, transaction: Transaction) {
+        let ids = messages.compactMap { message -> Int32? in
+            if case let .Id(id) = message.id {
+                return id.id
+            }
+            return nil
+        }
+        if let lowest = ids.min(), lowest > 1 {
+            transaction.setMessageHistoryAnchor(peerId: chat.id, namespace: Namespaces.Message.Cloud, anchor: .id(lowest - 1))
+        }
+        let _ = transaction.addMessages(messages, location: .InOrder)
+    }
+
     private func seed(chat: Peer, peers: [Peer], messages: [StoreMessage], readUpTo: Int32, unread: Int32) {
         self.transaction { transaction in
             transaction.updatePeersInternal([chat] + peers, update: { _, updated in updated })
             transaction.updatePeerChatListInclusion(chat.id, inclusion: .ifHasMessagesOrOneOf(groupId: .root, pinningIndex: nil, minTimestamp: nil))
-            let _ = transaction.addMessages(messages, location: .UpperHistoryBlock)
+            self.storeNewestHistory(messages, of: chat, transaction: transaction)
             transaction.resetIncomingReadStates([chat.id: [Namespaces.Message.Cloud: .idBased(maxIncomingReadId: readUpTo, maxOutgoingReadId: 0, maxKnownId: messages.compactMap { message -> Int32? in
                 if case let .Id(id) = message.id {
                     return id.id
@@ -68,9 +85,9 @@ final class UnreadMessagesScanTests: XCTestCase {
         self.transaction { transaction in
             transaction.updatePeersInternal([chat, author], update: { _, updated in updated })
             transaction.updatePeerChatListInclusion(chat.id, inclusion: .ifHasMessagesOrOneOf(groupId: .root, pinningIndex: nil, minTimestamp: nil))
-            let _ = transaction.addMessages(messages.enumerated().map { offset, message in
+            self.storeNewestHistory(messages.enumerated().map { offset, message in
                 return self.incoming(message.0, in: chat, from: author, text: message.1, timestamp: baseTimestamp + Int32(offset))
-            }, location: .UpperHistoryBlock)
+            }, of: chat, transaction: transaction)
             let unread = Int32(messages.filter { $0.0 > readUpTo }.count)
             transaction.resetIncomingReadStates([chat.id: [Namespaces.Message.Cloud: .idBased(maxIncomingReadId: readUpTo, maxOutgoingReadId: 0, maxKnownId: messages.map { $0.0 }.max() ?? 0, count: unread, markedUnread: false)]])
         }

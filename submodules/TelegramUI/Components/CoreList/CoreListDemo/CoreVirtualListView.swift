@@ -58,10 +58,18 @@ public protocol CoreListItemView: AnyObject {
     /// guard, so a run scrolled far enough that its attachment has parked clear of every member binds
     /// to nothing.
     func attachedItemsUpdated(_ attachments: [UIView & CoreListAttachedItemView])
+
+    /// While true, this row grows away from the top edge: when a pass anchors on it and it has grown, its far edge holds
+    /// still and the growth goes past the top edge, so nothing on screen moves, unless the whole content fits between
+    /// the insets (the underfill alignment then places it as for any row). A streamed message, read from its start.
+    /// Also applied in the first pass after it turns false, which carries the row's last growth (a streamed message's
+    /// date coming in). Default `false`: a row grows from its top, and at the loaded top the list follows it.
+    var growsTowardTopEdge: Bool { get }
 }
 
 public extension CoreListItemView {
     var attachmentBandTrim: CGFloat { 0.0 }
+    var growsTowardTopEdge: Bool { false }
     func attachedItemsUpdated(_ attachments: [UIView & CoreListAttachedItemView]) {}
     func visibleRectUpdated(_ visibleRect: CGRect?) {}
 }
@@ -150,7 +158,11 @@ public enum CoreListAnchorMode: Equatable {
 /// A hold that `yieldsToNewestEdge` is not armed at all by a landing resting on the newest edge: the
 /// list follows that edge from then on, exactly as it does when no scroll ran, so a row arriving there
 /// pushes the content away from it and a row under the landing grows away from it. Held instead, the
-/// arrival would land under the top inset and the growth would sink the newest rows under it.
+/// arrival would land under the top inset and the growth would sink the newest rows under it. Armed
+/// off that edge (a landing clamped against the oldest end included), it gives way on the first later
+/// pass whose held placement would rest on the edge or leave a gap under the newest row (the top inset
+/// dropping under it, rows under it leaving): that pass places the list on the newest edge and the hold
+/// ends.
 ///
 /// Released when a drag begins (`ScrollEngine.onWillBeginDragging`: under `PhysicsScrollEngine` the
 /// pan's `.began` — after its movement hysteresis, or at once for a finger landing on moving content —
@@ -592,6 +604,10 @@ public final class CoreVirtualListView: UIView {
     /// scroll ROOM to rest there, and is deliberately independent of this flag.
     private var holdsPinnedRow = false
 
+    /// Rows whose view reported `growsTowardTopEdge` in the previous pass: the pass after it turns false still places
+    /// them by their far edge.
+    private var rowsGrowingTowardTopEdge: Set<AnyHashable> = []
+
     /// The row a holding `scrollTo` landed, and where — see `CoreListScrollHold`. Keyed by identity,
     /// never index: rows arriving below it shift its index on every pass.
     private struct HeldRow {
@@ -612,6 +628,21 @@ public final class CoreVirtualListView: UIView {
 
     public var isHoldingScrollTarget: Bool { heldRow != nil }
 
+    /// Whether the hold in place yields to the newest edge (`CoreListScrollHold.yieldsToNewestEdge`); nil while nothing
+    /// is held. For the host's log.
+    public var heldScrollTargetYieldsToNewestEdge: Bool? { heldRow?.hold.yieldsToNewestEdge }
+
+    /// Scroll room a hold keeps beyond the newest edge (`holdSlack.min`): how far the newest row may rest above the
+    /// top inset edge, with nothing under it. Zero unless a held placement left a gap there (or a released one still
+    /// does). For the host's log.
+    public var holdSlackBeyondNewestEdge: CGFloat { holdSlack.min }
+
+    /// Called at the end of a held pass whose placement leaves more room beyond the newest edge than the pass before
+    /// (rows under the held row leaving, the top inset dropping under it), with that room: the gap under the newest
+    /// row the hold keeps. A hold that yields to the newest edge gives way instead and never reports one. For the
+    /// host's log (#249).
+    public var holdDidOpenGapBeyondNewestEdge: ((CGFloat) -> Void)?
+
     /// Makes `view` move exactly as the content does: every model write of the content host's `bounds.origin.y` and
     /// every animation of it (a `.keyframe` flight and its brake on the render server, a pass's viewport track) is
     /// repeated on its layer. For a view outside the list that must ride the content but not take what the list's own
@@ -620,15 +651,11 @@ public final class CoreVirtualListView: UIView {
     /// `contentFrame(of:)`. `PhysicsScrollEngine` only; with another engine it does nothing and returns false.
     @discardableResult
     public func addContentMotionMirror(_ view: UIView) -> Bool {
-        guard let host = engine.contentHost as? ContentMotionHostView, let layer = host.mirroringLayer else {
-            return false
-        }
-        layer.addMirror(view.layer)
-        return true
+        return (engine as? PhysicsScrollEngine)?.addContentMotionMirror(view) ?? false
     }
 
     public func removeContentMotionMirror(_ view: UIView) {
-        (engine.contentHost as? ContentMotionHostView)?.mirroringLayer?.removeMirror(view.layer)
+        (engine as? PhysicsScrollEngine)?.removeContentMotionMirror(view)
     }
 
     /// Whether the latest touch landed on moving content (a flight or a deceleration), which it stopped: that touch is the
@@ -648,6 +675,14 @@ public final class CoreVirtualListView: UIView {
     /// scroll when the list already rests at its newest edge.
     public func releaseScrollHold() {
         heldRow = nil
+    }
+
+    /// Releases the pin latch (`holdsPinnedRow`) as a drag does, without moving anything: no later pass puts the
+    /// pinned row back on the bottom edge. A scroll to the newest edge keeps the latch by itself (it holds
+    /// nothing), so the chat calls this when the user asks for the newest edge (the scroll-to-bottom button):
+    /// otherwise the pass after the scroll pulls a streamed reply's prompt back to the edge.
+    public func releaseBottomEdgePin() {
+        holdsPinnedRow = false
     }
 
     /// A scroll the user drives without dragging the list: the chat's two-finger message selection
@@ -740,6 +775,27 @@ public final class CoreVirtualListView: UIView {
     /// loaded, is placed as without it. Set it before the first rows: a pass measures the old placement with the
     /// current value, so flipping it under rows misreads where they were.
     public var stacksFromBottom = false
+    /// With the first row loaded, the content from its top is treated as at least this tall
+    /// (`ListViewImpl.keepMinimalScrollHeightWithTopInset`): a list shorter than that can scroll by the rest and rest
+    /// anywhere in it. Read wherever the loaded bottom is (`effectiveMaxY(of:)`: the maximum edge, the underfill
+    /// placements, a held build's slack), so they agree. 0: none. A host that changes it with the size or the insets hands
+    /// it to that pass (`applyChanges(minimumContentHeight:)`); set here, it re-declares the edges at once, from the
+    /// current geometry.
+    public var minimumContentHeight: CGFloat = 0 {
+        didSet {
+            guard minimumContentHeight != oldValue, !isApplyingChanges, !activeWindow.isEmpty else { return }
+            let edges = loadedEdgeRange(for: activeWindow, originY: containerOriginY)
+            engine.setEdges(min: edges.min, max: edges.max)
+            declaredEdges = (edges.min, edges.max)
+        }
+    }
+
+    /// The window's bottom as the edges read it: extended to `minimumContentHeight` below the first row while that row
+    /// is loaded.
+    private func effectiveMaxY(of window: Window) -> CGFloat {
+        guard minimumContentHeight > 0, window.startIndex == 0, !window.isEmpty else { return window.maxY }
+        return max(window.maxY, window.minY + minimumContentHeight)
+    }
     /// Ends the band rows are visible in (`CoreListItemView.visibleRectUpdated`) this far inside the viewport, for a host
     /// whose list runs on under something opaque (the keyboard). Default none: the insets are visible, interactive list
     /// space, and the band is the whole viewport.
@@ -816,6 +872,26 @@ public final class CoreVirtualListView: UIView {
     func crossingCarryView(identity: AnyHashable) -> UIView? {
         crossingCarries[identity]?.view
     }
+
+    /// A run's attachment carried out of the loaded window with the row under it (`carryAttachments(of:…)`).
+    private struct CrossingAttachmentCarry {
+        let departure: AttachmentDeparture
+        /// The crossing carry it moves with, and leaves with.
+        let rowIdentity: AnyHashable
+        /// Its settled content y less its row's, kept as the row's carry is retargeted.
+        let offsetFromRow: CGFloat
+    }
+    private var crossingAttachmentCarries: [UInt64: CrossingAttachmentCarry] = [:]
+
+    /// Screen y of an attachment carried with a crossing row. Test affordance, derived as
+    /// `attachmentScreenY(serial:)` is for a loaded one.
+    func crossingAttachmentScreenY(serial: UInt64) -> CGFloat? {
+        guard let carry = crossingAttachmentCarries[serial] else { return nil }
+        let now = animationController.now()
+        return carry.departure.view.layer.position.y
+            + (animationController.positionOffset(owner: .attachment(serial), at: now) ?? 0)
+            - (engine.offset + animationController.viewportOffset(at: now))
+    }
     private let ghostLedger = GhostBlockLedger()
     private var ghostRenders: [GhostBlockID: GhostBlockRender] = [:]
     var ghostBlockSnapshots: [GhostBlockSnapshot] { ghostLedger.snapshots }
@@ -853,11 +929,16 @@ public final class CoreVirtualListView: UIView {
     public var onUserScrollDelta: ((_ delta: CGFloat, _ timestamp: CFTimeInterval) -> Void)?
     // Fired after each user-scroll rebalance so a host can recompute its visible index range.
     public var onVisibleWindowChanged: (() -> Void)?
+    /// Fires when a momentum flight starts, is re-baked or spliced, or ends (`nil`), after the list's own handling.
+    /// Only a `.keyframe` engine flies.
+    public var onScrollFlightChanged: ((ScrollFlight?) -> Void)?
     /// The display area floating attachments are clamped into, when it is not the content insets: a header
     /// whose lower part scrolls away with the content keeps the content insets at rest (`insets`), but wants
     /// its floating attachments under what is still on screen. nil means the content insets. Set through
     /// `updateAttachmentDisplayInsets(_:)`, which re-solves the attachments.
     var attachmentDisplayInsets: UIEdgeInsets?
+    /// Where top attachments stick (`updateAttachmentDisplayTop`): the display insets' top, or the first row's top.
+    var attachmentDisplayTop: CoreListAttachmentDisplayTop = .insets
     // Fired when the user starts an interactive drag (the scroll engine's pan reaches `.began`); not
     // fired for programmatic scrolls or momentum/bounce. Analogous to ListViewImpl's
     // `beganInteractiveDragging`.
@@ -876,6 +957,12 @@ public final class CoreVirtualListView: UIView {
         get { self.engine.shouldStopScrollingOnRelease }
         set { self.engine.shouldStopScrollingOnRelease = newValue }
     }
+    // Asked when the scroll pan is about to begin from a move, with the pan: false keeps the list off the touch. For a
+    // host whose rows can claim a drag the pan would otherwise take in the same event; see `ScrollEngine.panShouldBegin`.
+    public var scrollPanShouldBegin: ((UIPanGestureRecognizer) -> Bool)? {
+        get { self.engine.panShouldBegin }
+        set { self.engine.panShouldBegin = newValue }
+    }
     // Fired when a momentum flight stops carrying the content: both the authoritative settle
     // (`finalizeFlight`) and the interruption (`catchFlight`, when a new touch grabs the list
     // mid-flight) reach it, because both are the engine reporting `onFlightChanged(nil)`.
@@ -883,9 +970,10 @@ public final class CoreVirtualListView: UIView {
     // That is deliberately the same conflation `scrollViewDidEndDecelerating` has — UIKit fires it on
     // an interrupted deceleration too, and ListViewImpl separates the cases with its own
     // `!scrollView.isTracking` guard (Display/Source/ListView.swift:940). A host wanting "settled, and
-    // the user is not already dragging again" applies the same guard; it can, because
-    // `onWillBeginDragging` is emitted BEFORE the catch (PhysicsScrollEngine.swift:163-167), so its
-    // tracking flag is already true by the time this arrives.
+    // the user is not already dragging again" cannot read that off a drag flag: a touch catches the
+    // flight at touch DELIVERY (`noteTouchDown`), before any drag begins, and other recognizers'
+    // arbitration can hold the drag's begin while the finger stays down. It reads the finger instead
+    // (`PhysicsScrollEngine.isTouchDown`, and `onTouchUp` for the lift), as `ChatListV2ListView` does.
     //
     // A `.stepped` or UIKit deceleration publishes no flight; its end arrives here too, through
     // `engine.onDidEndDecelerating`. A drag released with no momentum produces neither and never reaches
@@ -1018,6 +1106,10 @@ public final class CoreVirtualListView: UIView {
     /// scroll pan to `self.view`, and everything that must arbitrate with it goes on that same view);
     /// the difference is only that there the pan's view and the list's view coincide.
     public var scrollGestureHostView: UIView { engine.contentHost }
+
+    /// The list's engine when it is CoreList's own (a profile tab's scroll chain links it, `ScrollFlightLink`); nil for
+    /// another engine.
+    public var physicsScrollEngine: PhysicsScrollEngine? { engine as? PhysicsScrollEngine }
 
     /// Whether the latch holds a `pinsToBottomEdge` row (`holdsPinnedRow`): every pass without a
     /// `scrollTo` re-places that row against the bottom edge, so a host's own target that moves it is
@@ -1247,6 +1339,7 @@ public final class CoreVirtualListView: UIView {
             if wasFlying && flight == nil {
                 self.didEndScrolling?()
             }
+            self.onScrollFlightChanged?(flight)
         }
         container.backgroundColor = .clear
         container.clipsToBounds = false
@@ -1317,6 +1410,7 @@ public final class CoreVirtualListView: UIView {
                       compensatesInsetChange: Bool = true,
                       absorbsEdgeChangeIntoOverscroll: Bool = false,
                       animatesInsertions: Bool = true,
+                      minimumContentHeight newMinimumContentHeight: CGFloat? = nil,
                       transition: CoreListTransition) {
         let animationDuration = transition.duration
         if isApplyingChanges {
@@ -1330,11 +1424,25 @@ public final class CoreVirtualListView: UIView {
                                    compensatesInsetChange: compensatesInsetChange,
                                    absorbsEdgeChangeIntoOverscroll: absorbsEdgeChangeIntoOverscroll,
                                    animatesInsertions: animatesInsertions,
+                                   minimumContentHeight: newMinimumContentHeight,
                                    transition: transition)
             }
             return
         }
+        if let newMinimumContentHeight, newMinimumContentHeight != minimumContentHeight, newItems == nil, newSize == nil,
+           newInsets == nil, scrollTo == nil, additionalScrollDistance == 0.0, dirtyIndices.isEmpty, !attachmentsAreDirty {
+            // Only the minimum changes: the setter declares its edges at once, from the current geometry, which no pass
+            // is about to change.
+            minimumContentHeight = newMinimumContentHeight
+            return
+        }
         isApplyingChanges = true
+        if let newMinimumContentHeight {
+            // Inside the pass, where the setter declares nothing (`isApplyingChanges`): the edges this pass declares read
+            // the minimum with the pass's own size and insets. Set through the property just before a pass that changes
+            // them, the setter first declared edges mixing the new minimum with the old viewport.
+            minimumContentHeight = newMinimumContentHeight
+        }
         // BEFORE anything this pass writes: the transaction's first writer records the bases the render
         // tree was committed against, and this pass samples each animating row's rendered contribution
         // against them. That is the one form that stays right after a pass or rebalance earlier in the
@@ -1615,6 +1723,9 @@ public final class CoreVirtualListView: UIView {
                 heldRow = nil
             }
         }
+        // A held placement that left more room beyond the newest edge than the last pass: reported once the pass is
+        // done (`holdDidOpenGapBeyondNewestEdge`).
+        var openedGapBeyondNewestEdge: CGFloat?
         let resolvedAnchor: ResolvedAnchor?
         if effectiveItems.isEmpty {
             resolvedAnchor = nil
@@ -1639,6 +1750,29 @@ public final class CoreVirtualListView: UIView {
             }
             resolvedAnchor = anchor
         }
+
+        // A `growsTowardTopEdge` anchor keeps its far edge as its height changes (`.fixed` placements only; a scroll, the
+        // pin latch and a scroll hold place rows themselves): its old height, against which the new one is measured.
+        let rowsGrowingNow = Set(oldWindow.items.compactMap { item -> AnyHashable? in
+            guard oldItems.indices.contains(item.index), item.view.growsTowardTopEdge else { return nil }
+            return oldItems[item.index].identity
+        })
+        // Its old screen position too: at the loaded top `resolveAnchor` hands index 0 a placeholder offset that only the
+        // loaded-top pin (off for this anchor) would correct.
+        let anchorFarEdgeOld: (height: CGFloat, screenY: CGFloat)? = {
+            guard let resolvedAnchor, case .fixed = resolvedAnchor.offset,
+                  !resolvedAnchor.isPin, !resolvedAnchor.isHeld, !hasScrollTo,
+                  !resolvedAnchor.preservesVisibleContent,
+                  effectiveItems.indices.contains(resolvedAnchor.index)
+            else { return nil }
+            let identity = effectiveItems[resolvedAnchor.index].identity
+            guard rowsGrowingNow.contains(identity) || rowsGrowingTowardTopEdge.contains(identity),
+                  let old = oldState[identity]
+            else { return nil }
+            return (old.size.height, old.contentY - oldSettledOffset)
+        }()
+        let anchorFarEdgeOldHeight = anchorFarEdgeOld?.height
+        rowsGrowingTowardTopEdge = isNoOverlapSwap ? [] : rowsGrowingNow
 
         let newWindow: Window
         if let resolvedAnchor {
@@ -1672,8 +1806,24 @@ public final class CoreVirtualListView: UIView {
             let resolveY: (CGFloat, UIView & CoreListItemView) -> CGFloat
             switch resolvedAnchor.offset {
             case let .fixed(pointOffset):
-                let value = pointOffset + topInsetDelta + additionalScrollDistance
-                resolveY = { _, _ in value }
+                // Resting on the newest edge, a far-edge anchor follows that edge as the loaded-top pin it stands in for
+                // does, inset compensation declined (a drag) or not.
+                let edgeDelta: CGFloat
+                if anchorFarEdgeOld != nil, !compensatesInsetChange, resolvedAnchor.index == 0, oldWindow.startIndex == 0,
+                   oldEdges.min.map({ abs(oldSettledOffset - $0) <= 1e-6 }) == true {
+                    edgeDelta = (viewportInsets.top - oldViewportInsets.top) + pinSlackDelta
+                } else {
+                    edgeDelta = topInsetDelta
+                }
+                let value = (anchorFarEdgeOld?.screenY ?? pointOffset) + edgeDelta + additionalScrollDistance
+                if let anchorFarEdgeOldHeight {
+                    // Growth goes past the top edge; a shrink (a streamed message's layout rebuilt for the next part
+                    // before its reveal grows it again) pulls the top edge in. A gap it opens at the newest edge is
+                    // closed by the underfill alignment, against the edge this pass builds.
+                    resolveY = { height, _ in value - (height - anchorFarEdgeOldHeight) }
+                } else {
+                    resolveY = { _, _ in value }
+                }
             case let .resolved(resolve):
                 let base = viewportInsets.top + additionalScrollDistance
                 resolveY = { height, view in base + resolve(height, view) }
@@ -1686,6 +1836,7 @@ public final class CoreVirtualListView: UIView {
             let pinsLoadedTop = !resolvedAnchor.preservesVisibleContent
                 && !resolvedAnchor.isPin
                 && !resolvedAnchor.isHeld
+                && anchorFarEdgeOldHeight == nil
                 && !hasScrollTo
                 && !hasAdditionalScrollDistance
                 && oldWindow.startIndex == 0
@@ -1708,25 +1859,39 @@ public final class CoreVirtualListView: UIView {
             // `resolveAnchor` to the first survivor — the pinned row — and the final message's height
             // differing from the last draft's moved the pin by exactly that difference. One jerk, at
             // the end of streaming, only when the two measure differently.
+            // A far-edge anchor already holds the pinned row and everything beyond it: the growth goes into the slack
+            // by itself, and re-projecting would move them by it twice.
             let pinSlackBaseline: CGFloat? = {
-                guard let pinnedIndex = lowestPinnedItemIndex,
+                guard anchorFarEdgeOldHeight == nil,
+                      let pinnedIndex = lowestPinnedItemIndex,
                       resolvedAnchor.index < pinnedIndex
                 else { return nil }
                 guard case .fixed = resolvedAnchor.offset else { return nil }
                 return updatedPinSlack
             }()
+            var heldAnchorYielded = false
             newWindow = buildWindow(anchoredAt: resolvedAnchor.index,
                                     resolveY: resolveY,
                                     pinsLoadedTop: pinsLoadedTop,
                                     pinSlackBaseline: pinSlackBaseline,
                                     holdsAnchor: resolvedAnchor.isHeld,
+                                    heldAnchorYieldsToNewestEdge: heldRow?.hold.yieldsToNewestEdge ?? false,
+                                    heldAnchorDidYield: { heldAnchorYielded = true },
                                     sourceWindow: oldWindow,
                                     survivorMapNewToOld: survivorMapNewToOld,
                                     moveReuseNewToOld: moveReuseNewToOld)
-            if resolvedAnchor.isHeld {
+            if heldAnchorYielded {
+                // Placed on the newest edge as an unheld build: the hold is over, and any slack it had
+                // retires at the end of the pass like a released hold's.
+                heldRow = nil
+            } else if resolvedAnchor.isHeld {
                 // Before `render()` and the settle clamp below: both read `loadedEdgeRange`, which must
                 // already carry the room this placement needs.
+                let previousSlackBeyondNewestEdge = holdSlack.min
                 holdSlack = heldWindowSlack(newWindow)
+                if holdSlack.min > previousSlackBeyondNewestEdge + 0.5 {
+                    openedGapBeyondNewestEdge = holdSlack.min
+                }
             }
         } else {
             newWindow = Window()
@@ -1737,6 +1902,13 @@ public final class CoreVirtualListView: UIView {
         let newLoadedIdentities = newWindow.items.map { effectiveItems[$0.index].identity }
         let promotedCrossingIdentities = Set(crossingCarries.keys)
             .intersection(newLoadedIdentities)
+        // A run the new window has again takes over from its carried attachment, from where that one is drawn.
+        let returnedAttachments = takeReturningAttachmentCarries(
+            newWindow: newWindow,
+            items: effectiveItems,
+            viewportY: oldBoundsOriginY + currentViewportCorrection,
+            at: transactionTime
+        )
         for identity in promotedCrossingIdentities {
             crossingCarries.removeValue(forKey: identity)
         }
@@ -1771,14 +1943,35 @@ public final class CoreVirtualListView: UIView {
         }()
         let hasStructuralMutation = !diff.deletes.isEmpty
             || !diff.inserts.isEmpty || !diff.moves.isEmpty
+        // An animated pass whose content changes resize a loaded row moves every row after it: one that grows (or shrinks)
+        // a lot at once — a streamed reply's last chunk being most of it — moves them past the window edge by their
+        // settled positions while their presented ones are still on screen, so they cross it like a structural
+        // mutation's, carried until their position animation ends instead of dropped (or appearing) in one frame.
+        let reconcilesRowsAnimated = animationDuration > 0 && !reconciledIdentities.isEmpty
         let hasSettledMembershipTransition = hasStructuralMutation
             || displacesViewport
+            || reconcilesRowsAnimated
+        // When only that moves them, a row is carried while its presented frame is on screen or within the preload
+        // margin of it (the screen can move against the growth: a rubber band relaxing, a viewport track, a drag):
+        // such passes come on every frame of a stream, faster than their animation, so a carry of a row nobody can
+        // see would be retargeted by every pass and never released.
+        let crossesOnlyRowsOnScreen = reconcilesRowsAnimated && !hasStructuralMutation && !displacesViewport
+            && !hasScrollTo
+        let presentedViewportY = oldBoundsOriginY + currentViewportCorrection
+        func isPresentedOnScreen(_ state: SettledLiveItem) -> Bool {
+            let minY = state.contentY + state.positionOffset - presentedViewportY
+            return minY < logicalSize.height + preloadMargin && minY + state.visualHeight > -preloadMargin
+        }
         let outgoingCrossingIdentities: Set<AnyHashable> = {
             guard hasSettledMembershipTransition else { return [] }
-            return Set(oldRenderedState.keys)
+            let candidates = Set(oldRenderedState.keys)
                 .subtracting(newLoadedIdentities)
                 .intersection(newIdentities)
                 .subtracting(potentialCarryIdentities)
+            guard crossesOnlyRowsOnScreen else { return candidates }
+            return candidates.filter { identity in
+                oldRenderedState[identity].map(isPresentedOnScreen) ?? false
+            }
         }()
         var survivorEndpointIndices: [AnyHashable: SurvivorEndpointIndices] = [:]
         for (oldIndex, newIndex) in diff.survivorMap {
@@ -1819,8 +2012,16 @@ public final class CoreVirtualListView: UIView {
         // `oldAttachmentState` are both already in scope at this point.
         let attachmentDepartures = classifyAttachmentDepartures(newItems: effectiveItems)
         pendingAttachmentDepartures.removeAll()
+        // A run that left the loaded window while its rows are carried across its edge (a row that grew pushed them
+        // out) is still on screen with them: it goes with them, below, once their carries exist.
+        var departuresOfCarriedRows: [AttachmentDeparture] = []
         for departure in attachmentDepartures.silent {
-            dropAttachmentSilently(departure)
+            if !isCarouselScroll,
+               departure.run.memberIdentities.contains(where: outgoingCrossingIdentities.contains) {
+                departuresOfCarriedRows.append(departure)
+            } else {
+                dropAttachmentSilently(departure)
+            }
         }
         var departingRuns: [[SettledLiveItem]] = []
         let departingStates = oldRenderedState.values
@@ -1901,6 +2102,20 @@ public final class CoreVirtualListView: UIView {
                 releaseGeneration: nil
             )
         }
+        if crossesOnlyRowsOnScreen {
+            // A carry from an earlier pass that has left the screen is released now rather than retargeted.
+            let releasedCarries = crossingCarries.keys.filter { identity in
+                !outgoingCrossingIdentities.contains(identity)
+            }
+            for identity in releasedCarries {
+                removeCrossingCarry(identity: identity, removeLiveOwner: true)
+            }
+        }
+        // Rows promoted back into the window or departing for good above take their carried attachments with them.
+        releaseCrossingAttachmentCarriesWithoutRows()
+        carryAttachments(of: departuresOfCarriedRows,
+                         oldState: oldAttachmentState,
+                         rowStates: oldRenderedState)
         let newViews = Set(newWindow.items.map { ObjectIdentifier($0.view) })
         for oldItem in oldWindow.items where !newViews.contains(ObjectIdentifier(oldItem.view)) {
             let identity = oldItems[oldItem.index].identity
@@ -2019,7 +2234,10 @@ public final class CoreVirtualListView: UIView {
             } else if newWindow.endIndex == effectiveItems.count - 1,
                       let maximum = naturalMaximum,
                       abs(newSettledOffset - maximum) <= 1e-6 {
-                hold = CoreListScrollHold(edge: .bottomInset) { height, _ in height }
+                // Off the newest edge, so a yielding hold arms here too, and keeps its yield: rows under it
+                // leaving or the top inset dropping under it would otherwise hold the gap they open under
+                // the newest row (the chat's unread line in a short history, #249).
+                hold = CoreListScrollHold(edge: .bottomInset, yieldsToNewestEdge: requestedHold.yieldsToNewestEdge) { height, _ in height }
             } else {
                 hold = requestedHold
             }
@@ -2040,6 +2258,9 @@ public final class CoreVirtualListView: UIView {
             }
         }
         retireHoldSlack()
+        if let openedGapBeyondNewestEdge {
+            holdDidOpenGapBeyondNewestEdge?(openedGapBeyondNewestEdge)
+        }
         if absorbsEdgeChangeIntoOverscroll {
             // Holding the engine offset is only half of holding the CONTENT. A drag in progress maps
             // finger travel to content through the rubber band, and this pass just moved an edge, so
@@ -2392,7 +2613,18 @@ public final class CoreVirtualListView: UIView {
                               new: newAttachmentState,
                               transition: transition,
                               transactionTime: transactionTime,
-                              fadesInSerials: fadingIn)
+                              fadesInSerials: fadingIn.subtracting(returnedAttachments.keys))
+        for (serial, returned) in returnedAttachments {
+            guard let state = newAttachmentState[serial] else { continue }
+            animationController.transitionPosition(
+                owner: .attachment(serial),
+                layer: state.view.layer,
+                oldSettledY: returned.screenY,
+                newSettledY: state.screenY,
+                transition: transition,
+                transactionTime: transactionTime
+            )
+        }
 
         let carriesBeforePass = viewportCarries.count
         if let track = viewportTrack, let viewportFrom = transitionViewportFrom {
@@ -2476,7 +2708,9 @@ public final class CoreVirtualListView: UIView {
                     oldIndex: indices.oldIndex,
                     newIndex: indices.newIndex,
                     oldY: coordinates.oldY,
-                    newY: coordinates.newY
+                    newY: coordinates.newY,
+                    oldHeight: old.size.height,
+                    newHeight: new.size.height
                 )
             }
         let newCoordinateBase = overlapCoordinateShift == nil ? 0 : transactionOffset
@@ -2578,18 +2812,48 @@ public final class CoreVirtualListView: UIView {
                 isMoveParticipant: indices.isMoveParticipant
             )
         }.sorted { $0.newIndex < $1.newIndex }
+        var incomingPlans: [AnyHashable: CrossingEndpointPlan] = [:]
         for plan in CrossingSurvivorPlanner.infer(
             endpoints: incomingEndpoints,
             samples: sharedDisplacementSamples,
             band: oldCrossingBand
         ) {
             guard let new = newState[plan.identity] else { continue }
+            incomingPlans[plan.identity] = plan
             transitionIncomingCrossingSurvivor(
                 new,
                 plan: plan,
                 transition: transition,
                 transactionTime: transactionTime
             )
+        }
+        // A run that came into the window with rows sliding in across its edge (a row that shrank pulled them in)
+        // slides in with the row it lies over, rather than waiting at its place for its rows: the same track.
+        if !incomingPlans.isEmpty {
+            for attachment in activeWindow.attachments where oldAttachmentState[attachment.serial] == nil
+                && returnedAttachments[attachment.serial] == nil {
+                guard let state = newAttachmentState[attachment.serial] else { continue }
+                let rows = attachment.memberRange.compactMap { index -> (row: SettledLiveItem, plan: CrossingEndpointPlan)? in
+                    guard effectiveItems.indices.contains(index) else { return nil }
+                    let identity = effectiveItems[index].identity
+                    guard let plan = incomingPlans[identity], let row = newState[identity] else { return nil }
+                    return (row, plan)
+                }
+                // The overlap, or minus the gap when there is none.
+                func closeness(_ row: SettledLiveItem) -> CGFloat {
+                    min(state.contentY + state.size.height, row.contentY + row.size.height)
+                        - max(state.contentY, row.contentY)
+                }
+                guard let follow = rows.max(by: { closeness($0.row) < closeness($1.row) }) else { continue }
+                animationController.transitionPosition(
+                    owner: .attachment(attachment.serial),
+                    layer: attachment.view.layer,
+                    oldSettledY: follow.plan.oldY,
+                    newSettledY: follow.plan.newY,
+                    transition: transition,
+                    transactionTime: transactionTime
+                )
+            }
         }
 
         for identity in oldIDs.intersection(newIDs) {
@@ -2768,12 +3032,18 @@ public final class CoreVirtualListView: UIView {
     }
 
     private func rebuildFromScratch() {
+        // Held until they are reported: the window, ghosts and carries this drops may be their last owners.
+        let departingViewsBeforeReset = departingVisibleViews.allObjects
+        let visibleViewsBeforeReset = visibleRectNotifiedViews.allObjects
         defer {
-            notifyVisibleRects()
+            withExtendedLifetime(visibleViewsBeforeReset) {
+                notifyVisibleRects()
+            }
             refreshReachedLoadedEdges()
         }
         // A rebuild re-anchors at index 0, like a full replace: nothing it builds is held.
         heldRow = nil
+        rowsGrowingTowardTopEdge = []
         holdSlack = (0, 0)
         engine.haltMotionInPlace()
         resetViewportCarries()
@@ -2781,11 +3051,15 @@ public final class CoreVirtualListView: UIView {
         ghostLedger.reset()
         ghostRenders.removeAll()
         crossingCarries.removeAll()
+        crossingAttachmentCarries.removeAll()
         activeWindow = Window()
         container.subviews.forEach { $0.removeFromSuperview() }
         crossingOverlay.subviews.forEach { $0.removeFromSuperview() }
         exitOverlay.subviews.forEach { $0.removeFromSuperview() }
         carouselExitOverlay.subviews.forEach { $0.removeFromSuperview() }
+        withExtendedLifetime(departingViewsBeforeReset) {
+            reportEndedDepartures()
+        }
         engine.contentHost.frame = bounds
         layoutExitOverlay()
         engine.setEdges(min: 0, max: 0)
@@ -3256,6 +3530,15 @@ public final class CoreVirtualListView: UIView {
         // window had not seen. `priorItems` is still `_items` here (the collection did not change),
         // so the witness rule resolves against the very window being replaced.
         resolveAttachments(in: &window, sourceWindow: activeWindow)
+        // A run scrolled back into the window while carried takes over from its carried attachment, below.
+        let returnTime = animationController.now()
+        let returnedAttachments = takeReturningAttachmentCarries(
+            newWindow: window,
+            items: _items,
+            viewportY: engine.offset + animationController.viewportOffset(at: returnTime),
+            at: returnTime
+        )
+        releaseCrossingAttachmentCarriesWithoutRows()
         drainAttachmentDeparturesSilently()
         activeWindow = window
         priorItems = _items
@@ -3273,6 +3556,21 @@ public final class CoreVirtualListView: UIView {
                 attachLive(identity: identity, layer: item.view.layer)
             }
         }
+        // A scroll has no transition of its own: the attachment moves from where the carried one was drawn to its
+        // place in the time the carried one's move had left, as its rows still slide in on their tracks.
+        for (serial, returned) in returnedAttachments where returned.remaining > 0 {
+            guard let attachment = activeWindow.attachments.first(where: { $0.serial == serial }) else { continue }
+            let screenY = attachmentContainer.frame.minY + attachment.view.frame.minY
+                - (engine.offset + animationController.viewportOffset(at: returnTime))
+            animationController.transitionPosition(
+                owner: .attachment(serial),
+                layer: attachment.view.layer,
+                oldSettledY: returned.screenY,
+                newSettledY: screenY,
+                transition: .easeInOut(duration: returned.remaining),
+                transactionTime: returnTime
+            )
+        }
     }
 
     /// Views last notified with a NON-nil rect, held weakly so a departed row is not retained. Lets
@@ -3280,6 +3578,39 @@ public final class CoreVirtualListView: UIView {
     /// unload, a ghost-block member, the transient exit-overlay carry — instead of threading a call
     /// through each departure site.
     private let visibleRectNotifiedViews = NSHashTable<UIView>.weakObjects()
+
+    /// Rows that left the live window while visible but are still on screen in this list's view tree (a ghost-block
+    /// member fading out, a crossing or viewport carry). They keep their last report until they leave the tree, as
+    /// `ListViewImpl` keeps a removed node's visibility through its removal animation (a widget in a deleted row must
+    /// not go blank while the row fades); `reportEndedDepartures()` then delivers their `nil`.
+    private let departingVisibleViews = NSHashTable<UIView>.weakObjects()
+
+    /// A list let go while rows fade out on its overlays reports them invisible: nothing else would. On the main thread:
+    /// its owners are display nodes, which can be released elsewhere, and a report sets an item node's visibility.
+    deinit {
+        let views = departingVisibleViews.allObjects
+        guard !views.isEmpty else {
+            return
+        }
+        let report = {
+            for view in views {
+                (view as? CoreListItemView)?.visibleRectUpdated(nil)
+            }
+        }
+        if Thread.isMainThread {
+            report()
+        } else {
+            DispatchQueue.main.async(execute: report)
+        }
+    }
+
+    /// Reports invisible the departing rows that have left this list's view tree: their exit ended.
+    private func reportEndedDepartures() {
+        for view in departingVisibleViews.allObjects where !view.isDescendant(of: self) {
+            departingVisibleViews.remove(view)
+            (view as? CoreListItemView)?.visibleRectUpdated(nil)
+        }
+    }
 
     /// Reports each loaded row the part of itself inside the viewport. Uses the same projection
     /// `rebalanceActiveWindow` uses, against the FULL viewport rect — insets stay visible space.
@@ -3309,10 +3640,20 @@ public final class CoreVirtualListView: UIView {
             }
         }
 
+        let windowIDs = Set(activeWindow.items.map { ObjectIdentifier($0.view) })
         for view in visibleRectNotifiedViews.allObjects
         where !visibleIDs.contains(ObjectIdentifier(view)) {
-            (view as? CoreListItemView)?.visibleRectUpdated(nil)
+            if !windowIDs.contains(ObjectIdentifier(view)), view.isDescendant(of: self) {
+                departingVisibleViews.add(view)
+            } else {
+                (view as? CoreListItemView)?.visibleRectUpdated(nil)
+            }
         }
+        // One back in the window was reported above, like any loaded row.
+        for view in departingVisibleViews.allObjects where windowIDs.contains(ObjectIdentifier(view)) {
+            departingVisibleViews.remove(view)
+        }
+        reportEndedDepartures()
 
         visibleRectNotifiedViews.removeAllObjects()
         for view in visibleNow {
@@ -3373,6 +3714,8 @@ public final class CoreVirtualListView: UIView {
                              pinsLoadedTop: Bool = false,
                              pinSlackBaseline: CGFloat? = nil,
                              holdsAnchor: Bool = false,
+                             heldAnchorYieldsToNewestEdge: Bool = false,
+                             heldAnchorDidYield: () -> Void = {},
                              sourceWindow: Window?,
                              survivorMapNewToOld: [Int: Int]? = nil,
                              moveReuseNewToOld: [Int: Int]? = nil) -> Window {
@@ -3419,8 +3762,8 @@ public final class CoreVirtualListView: UIView {
 
         func alignBottomIfUnderfilled() -> Bool {
             guard window.endIndex == _items.count - 1,
-                  window.maxY < bottomEdge else { return false }
-            translate(&window, by: bottomEdge - window.maxY)
+                  effectiveMaxY(of: window) < bottomEdge else { return false }
+            translate(&window, by: bottomEdge - effectiveMaxY(of: window))
             return true
         }
 
@@ -3493,6 +3836,17 @@ public final class CoreVirtualListView: UIView {
         // it before building. `heldWindowSlack` measures against its own edge without this addend, or
         // the slack would feed itself.
         topEdge = viewportInsets.top + pinSlack + holdSlack.min
+        // A hold that yields to the newest edge (`CoreListScrollHold.yieldsToNewestEdge`) gives way on
+        // any pass whose held placement would rest on that edge or leave a gap under the newest row, as
+        // its landing does: the input edge dropping under it (a keyboard going away after the chat
+        // opened at its unread line), or rows under it leaving. Built unheld from here on, so the
+        // underfill alignment puts the newest row on the edge and the rows the band needs past the
+        // other end are loaded for that placement.
+        var holdsAnchor = holdsAnchor
+        if holdsAnchor, heldAnchorYieldsToNewestEdge, window.startIndex == 0, window.minY >= topEdge - 1e-6 {
+            holdsAnchor = false
+            heldAnchorDidYield()
+        }
         if pinsLoadedTop, window.startIndex == 0 {
             translate(&window, by: topEdge - window.minY)
         } else {
@@ -3541,16 +3895,16 @@ public final class CoreVirtualListView: UIView {
             placeWholeCollection()
         } else if !holdsAnchor,
            window.endIndex == _items.count - 1,
-           window.maxY < bottomEdge {
+           effectiveMaxY(of: window) < bottomEdge {
             let wholeCollectionIsUnderfilled = window.startIndex == 0
-                && window.height + viewportInsets.top + viewportInsets.bottom
+                && effectiveMaxY(of: window) - window.minY + viewportInsets.top + viewportInsets.bottom
                     <= logicalSize.height
             if wholeCollectionIsUnderfilled {
                 placeWholeCollection()
             } else if alignBottomIfUnderfilled() {
                 prependUntilCoveredOrAtTop()
                 if window.startIndex == 0,
-                   window.height + viewportInsets.top + viewportInsets.bottom
+                   effectiveMaxY(of: window) - window.minY + viewportInsets.top + viewportInsets.bottom
                         <= logicalSize.height {
                     placeWholeCollection()
                 } else {
@@ -3706,7 +4060,7 @@ public final class CoreVirtualListView: UIView {
                                                stackFromBottomSlack(for: window, itemCount: _items.count))
         let bottomEdge = logicalSize.height - viewportInsets.bottom
         let minimum = window.startIndex == 0 ? max(0, window.minY - topEdge) : 0
-        let maximum = window.endIndex == _items.count - 1 ? max(0, bottomEdge - window.maxY) : 0
+        let maximum = window.endIndex == _items.count - 1 ? max(0, bottomEdge - effectiveMaxY(of: window)) : 0
         return (minimum, maximum)
     }
 
@@ -3752,7 +4106,7 @@ public final class CoreVirtualListView: UIView {
             : nil
         let maximum: CGFloat? = window.endIndex == count - 1
             ? viewportGeometry.maximumOffset(
-                contentBottom: originY - window.minY + window.maxY
+                contentBottom: originY - window.minY + effectiveMaxY(of: window)
             ) + slack.max
             : nil
         return (minimum, maximum)
@@ -3998,6 +4352,19 @@ public final class CoreVirtualListView: UIView {
                                       generation: generation,
                                       view: view)
         }
+        // The attachments carried with this row make the same move: the same settled shift, the same track.
+        for (serial, attachment) in crossingAttachmentCarries where attachment.rowIdentity == old.identity {
+            let layer = attachment.departure.view.layer
+            layer.position.y = newSettledContentY + attachment.offsetFromRow
+            animationController.transitionPosition(
+                owner: .attachment(serial),
+                layer: layer,
+                oldSettledY: plan.oldY,
+                newSettledY: plan.newY,
+                transition: transition,
+                transactionTime: transactionTime
+            )
+        }
         switch mutation {
         case let .started(track):
             guard var current = crossingCarries[old.identity],
@@ -4130,6 +4497,8 @@ public final class CoreVirtualListView: UIView {
         crossingCarries.removeValue(forKey: identity)
         animationController.unbind(identity: identity, layer: view.layer)
         view.removeFromSuperview()
+        releaseCrossingAttachmentCarriesWithoutRows()
+        reportEndedDepartures()
     }
 
     private func removeCrossingCarry(identity: AnyHashable,
@@ -4139,6 +4508,97 @@ public final class CoreVirtualListView: UIView {
             animationController.unbind(identity: identity, layer: carry.view.layer)
         }
         carry.view.removeFromSuperview()
+        releaseCrossingAttachmentCarriesWithoutRows()
+        reportEndedDepartures()
+    }
+
+    /// Carries each departed run's attachment with the carried member row it lies over (or the nearest one), so it
+    /// leaves with its rows rather than in the frame of the pass. The attachment keeps its owner and its running
+    /// track, and moves to `exitOverlay` at its settled content y: it is drawn where it was. The row's carry gives
+    /// it its move (`installOutgoingCrossingCarry`) and its end (`releaseCrossingAttachmentCarriesWithoutRows`).
+    /// A run with no carried member, or no sampled geometry, is dropped as any other run leaving the window.
+    private func carryAttachments(of departures: [AttachmentDeparture],
+                                  oldState: [UInt64: SettledAttachment],
+                                  rowStates: [AnyHashable: SettledLiveItem]) {
+        for departure in departures {
+            let serial = departure.run.serial
+            guard let state = oldState[serial] else {
+                dropAttachmentSilently(departure)
+                continue
+            }
+            let attachmentMinY = state.contentY + state.positionOffset
+            let attachmentMaxY = attachmentMinY + state.size.height
+            let rows = departure.run.memberIdentities.compactMap { identity -> SettledLiveItem? in
+                crossingCarries[identity] == nil ? nil : rowStates[identity]
+            }
+            // The overlap, or minus the gap when there is none: the row it lies over wins, else the nearest.
+            func closeness(_ row: SettledLiveItem) -> CGFloat {
+                let rowMinY = row.contentY + row.positionOffset
+                return min(attachmentMaxY, rowMinY + row.visualHeight) - max(attachmentMinY, rowMinY)
+            }
+            guard let row = rows.max(by: { closeness($0) < closeness($1) }) else {
+                dropAttachmentSilently(departure)
+                continue
+            }
+            let view = departure.view
+            view.onContentDidChange = nil
+            // `state` is solved at the live offset, where a flight's keyframe has already brought it; and only the
+            // window's attachments get their flight tracks replaced or removed (`installAttachmentFlightTracks`).
+            view.layer.removeAnimation(forKey: Self.attachmentFlightKey)
+            view.layer.anchorPoint = CGPoint(x: 0, y: 0)
+            view.frame = CGRect(x: state.contentX,
+                                y: state.contentY,
+                                width: state.size.width,
+                                height: state.size.height)
+            exitOverlay.addSubview(view)
+            crossingAttachmentCarries[serial] = CrossingAttachmentCarry(
+                departure: departure,
+                rowIdentity: row.identity,
+                offsetFromRow: state.contentY - row.contentY
+            )
+        }
+    }
+
+    /// Drops the carried attachments whose row is no longer carried: its carry ended, was released, or the row came
+    /// back into the window or left the collection.
+    private func releaseCrossingAttachmentCarriesWithoutRows() {
+        for (serial, attachment) in crossingAttachmentCarries where crossingCarries[attachment.rowIdentity] == nil {
+            crossingAttachmentCarries.removeValue(forKey: serial)
+            dropAttachmentSilently(attachment.departure)
+        }
+    }
+
+    /// The carried attachments whose run `newWindow` has again (its key, on any of its members): each is dropped, and
+    /// hands the run's attachment in the window, by serial, the screen y it is drawn at (`viewportY` being the
+    /// rendered viewport it is drawn under) and the logical time its move had left. One date, going on from where it
+    /// is, also when only part of the run came back and the row the carried one went with is still carried.
+    private func takeReturningAttachmentCarries(newWindow: Window,
+                                                items: [CoreListItem],
+                                                viewportY: CGFloat,
+                                                at time: TimeInterval)
+        -> [UInt64: (screenY: CGFloat, remaining: TimeInterval)] {
+        var result: [UInt64: (screenY: CGFloat, remaining: TimeInterval)] = [:]
+        guard !crossingAttachmentCarries.isEmpty else { return result }
+        for attachment in newWindow.attachments {
+            let members = Set(attachment.memberRange.compactMap { index -> AnyHashable? in
+                items.indices.contains(index) ? items[index].identity : nil
+            })
+            guard let (serial, carry) = crossingAttachmentCarries.first(where: { _, carry in
+                carry.departure.run.key == attachment.key
+                    && !members.isDisjoint(with: carry.departure.run.memberIdentities)
+            }) else { continue }
+            let owner = ListAnimationOwner.attachment(serial)
+            let presentedY = carry.departure.view.layer.position.y
+                + (animationController.positionOffset(owner: owner, at: time) ?? 0)
+            var remaining: TimeInterval = 0
+            if let track = animationController.model.track(for: owner, property: .positionY) {
+                remaining = max(0, track.startTime + track.duration - time) / max(track.durationFactor, 1e-9)
+            }
+            result[attachment.serial] = (presentedY - viewportY, remaining)
+            crossingAttachmentCarries.removeValue(forKey: serial)
+            dropAttachmentSilently(carry.departure)
+        }
+        return result
     }
 
     private func makeGhostBlock(from items: [SettledLiveItem],
@@ -4311,6 +4771,7 @@ public final class CoreVirtualListView: UIView {
         ghostRenders[blockID] = render
         ghostLedger.removeVisibleMember(from: blockID)
         collectGhostBlocks()
+        reportEndedDepartures()
         assertGhostInvariants()
     }
 
@@ -4321,6 +4782,7 @@ public final class CoreVirtualListView: UIView {
             animationController.removeGhostBlock(owner: render.owner,
                                                  layer: render.wrapper.layer)
         }
+        reportEndedDepartures()
     }
 
     private func migrateInvalidGhostWitnesses(
@@ -4646,6 +5108,7 @@ public final class CoreVirtualListView: UIView {
                                 generation: generation,
                                 view: carry.view)
         }
+        reportEndedDepartures()
         assertOverlayInvariants()
     }
 
@@ -4657,6 +5120,7 @@ public final class CoreVirtualListView: UIView {
                                                 layer: carry.view.layer)
             carry.view.removeFromSuperview()
         }
+        reportEndedDepartures()
     }
 
     private func prepareViewportCarriesForReplacement(
@@ -4927,14 +5391,24 @@ public final class CoreVirtualListView: UIView {
         let crossingViews = Set(crossingCarries.values.map { ObjectIdentifier($0.view) })
         let ghostWrappers = Set(ghostRenders.values.map { ObjectIdentifier($0.wrapper) })
         let fadingAttachments = Set(fadingAttachmentViews.allObjects.map { ObjectIdentifier($0) })
+        let crossingAttachments = Set(crossingAttachmentCarries.values.map {
+            ObjectIdentifier($0.departure.view)
+        })
 
         for view in exitOverlay.subviews + carouselExitOverlay.subviews {
             let key = ObjectIdentifier(view)
             if carriedViews.contains(key)
                 || ghostWrappers.contains(key)
-                || fadingAttachments.contains(key) { continue }
-            assertionFailure("exitOverlay holds a view owned by no viewport carry, ghost block or "
-                + "fading attachment — it will never be removed and will render above live rows")
+                || fadingAttachments.contains(key)
+                || crossingAttachments.contains(key) { continue }
+            assertionFailure("exitOverlay holds a view owned by no viewport carry, ghost block, "
+                + "fading or carried attachment — it will never be removed and will render above live rows")
+        }
+        for attachment in crossingAttachmentCarries.values {
+            assert(crossingCarries[attachment.rowIdentity] != nil,
+                   "a carried attachment outlived the crossing carry it moves with")
+            assert(attachment.departure.view.superview === exitOverlay,
+                   "a carried attachment is not in exitOverlay")
         }
         for view in crossingOverlay.subviews {
             if crossingViews.contains(ObjectIdentifier(view)) { continue }

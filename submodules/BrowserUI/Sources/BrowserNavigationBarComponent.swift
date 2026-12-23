@@ -166,6 +166,17 @@ final class BrowserNavigationBarComponent: Component {
             }
         }
         
+        #if targetEnvironment(macCatalyst)
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if self.window != nil {
+                DispatchQueue.main.async { [weak self] in
+                    self?.state?.updated(transition: .immediate)
+                }
+            }
+        }
+        #endif
+
         @objc private func activatePressed() {
             guard let component = self.component else {
                 return
@@ -179,7 +190,7 @@ final class BrowserNavigationBarComponent: Component {
             
             var availableWidth = availableSize.width
             let baseSideInset: CGFloat = component.metrics.isTablet ? 20.0 : 16.0
-            let leftSideInset: CGFloat = baseSideInset + component.leftInset
+            let leftSideInset = max(baseSideInset + component.leftInset, catalystWindowControlsInset(in: self, rowTop: component.topInset))
             let rightSideInset: CGFloat = baseSideInset + component.rightInset + component.trailingButtonsInset
             
             let collapsedHeight: CGFloat = 54.0
@@ -391,7 +402,12 @@ final class BrowserNavigationBarComponent: Component {
             } else {
                 centerX = centerLeftInset + (availableSize.width - centerLeftInset - centerRightInset) / 2.0
             }
-            if component.trailingButtonsInset > 0.0 {
+            #if targetEnvironment(macCatalyst)
+            let fitsTitleBetweenControls = true
+            #else
+            let fitsTitleBetweenControls = component.trailingButtonsInset > 0.0
+            #endif
+            if fitsTitleBetweenControls {
                 // Beside a status island the right items sit further in: the title stays centered on the screen and
                 // ends before them, or takes the space between the items when that is too narrow.
                 let symmetricWidth = (availableSize.width * 0.5 - maxCenterInset) * 2.0

@@ -85,7 +85,15 @@ public func chatMessageBubbleMosaicLayout(maxSize: CGSize, itemSizes: [CGSize], 
         averageAspectRatio = averageAspectRatio / CGFloat(itemInfos.count)
     }
     
-    if !forceCalc {
+    if itemInfos.count == 1 {
+        // A single item (an InstantPage collage can hold one) fills the width like any album row; the line packing
+        // below needs at least two items.
+        let width = maxSize.width
+        let aspectRatio = itemInfos[0].aspectRatio
+        let height = aspectRatio > 0.0 && aspectRatio.isFinite ? floor(min(width / aspectRatio, maxSize.height)) : maxSize.height
+        itemInfos[0].layoutFrame = CGRect(x: 0.0, y: 0.0, width: width, height: height)
+        itemInfos[0].position = [.top, .left, .right, .bottom]
+    } else if !forceCalc {
         if itemInfos.count == 2 {
             if proportions == "ww" && averageAspectRatio > 1.4 * maxAspectRatio && itemInfos[1].aspectRatio - itemInfos[0].aspectRatio < 0.2 {
                 let width = maxSize.width
@@ -195,7 +203,7 @@ public func chatMessageBubbleMosaicLayout(maxSize: CGSize, itemSizes: [CGSize], 
         }
     }
     
-    if forceCalc || itemInfos.count >= 5 {
+    if itemInfos.count >= 2 && (forceCalc || itemInfos.count >= 5) {
         var croppedRatios: [CGFloat] = []
         for itemInfo in itemInfos {
             let aspectRatio = itemInfo.aspectRatio

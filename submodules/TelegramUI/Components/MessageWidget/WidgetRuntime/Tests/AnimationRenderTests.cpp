@@ -11,9 +11,9 @@
 #include <string>
 #include <vector>
 
-#include "quickjs.h"
 #include "Sources/Render/LayerMirror.h"
 #include "Sources/Render/LayerTree.h"
+#include "Tests/JSHarness.h"
 #include "Tests/FakeRenderHost.h"
 #include "Tests/HostHarness.h"
 #include "Tests/RenderHarness.h"
@@ -157,7 +157,8 @@ WR_TEST(testValuesThatWouldEscapeTheirDeclaration) {
 // widget-sandbox v0.3.0, limit.animations: the first 64 live script animations render (compat: 1,024).
 WR_TEST(testTheAnimationLimit) {
     for (const bool strict : {true, false}) {
-        wr_test::ScopedLimits limits(strict ? wr::Limits::strict() : wr::Limits::compat());
+        // 1,100 animations of opacity: past the heavy-box count, which is not what this test is about.
+        wr_test::ScopedLimits limits(strict ? wr_test::strictWithoutPaintCount() : wr::Limits::compat());
         const int cap = strict ? 64 : 1024;
         RenderEnv env(kPage);
         env.env().eval("window.boxes = []; for (let i = 0; i < 1100; i++) { const d = document.createElement('div'); document.body.append(d);"
@@ -179,6 +180,7 @@ WR_TEST(testTheAnimationLimit) {
 // `MAX_LIVE_ANIMS`, over the shim's animation records); CSS animations and transitions are the renderer's own. A widget
 // animating a hundred tiles with CSS (corpus htmlbubbles-ported/10-game-night/08-kai) loses none.
 WR_TEST(testTheAnimationLimitCountsScriptAnimationsOnly) {
+    wr_test::ScopedLimits noPaintCount(wr_test::strictWithoutPaintCount());
     RenderEnv env(kPage);
     env.env().eval("const s = document.createElement('style'); s.textContent = '@keyframes fade { from { opacity: 0.75 } to"
                    " { opacity: 0.75 } }'; document.head.append(s);"
@@ -321,7 +323,7 @@ WR_TEST(testCommitStylesWritesItsOwnProperties) {
 /// (4,033 properties, one of them in every keyframe with a long value of words that are not colours) sample in a few
 /// milliseconds (56 ms when every property lookup was a scan, at -O2). The best of three samples, each forced by a seek,
 /// so a loaded host does not fail it.
-WR_TEST(testSamplingIsLinear) {
+WR_TEST_IN(timing, testSamplingIsLinear) {
     RenderEnv env(kPage);
     env.env().eval("const words = 'abc '.repeat(1000); const frames = [];"
                    " for (let k = 0; k < 64; k++) { const f = {'--w': words + k}; for (let v = 0; v < 63; v++) f['--p' + k + '_' + v] = 'x'; frames.push(f); }"
@@ -330,9 +332,9 @@ WR_TEST(testSamplingIsLinear) {
     double best = 1e9;
     for (int i = 1; i <= 3; i++) {
         env.env().eval("big.currentTime = " + std::to_string(50000 + i) + "; 1");
-        const auto start = std::chrono::steady_clock::now();
+        const double start = wr_test::threadCpuMs(); // the thread's CPU: machine load moves it less than wall time
         env.flush();
-        best = std::min(best, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
+        best = std::min(best, (wr_test::threadCpuMs() - start));
     }
     if (best >= 20) {
         std::printf("  sampling took %.1f ms at best\n", best);

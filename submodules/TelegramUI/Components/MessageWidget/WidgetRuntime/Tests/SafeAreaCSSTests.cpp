@@ -146,3 +146,65 @@ WR_TEST(testTheValuesAreCheckedAsUpstreamChecksThem) {
     RenderEnv env(page(), {}, true, passing(area));
     checkEval(env, "vars()", "0px,64px,24.46px,0px,200px,0px");
 }
+
+namespace {
+
+/// widget-sandbox bot-profile's auto/46 probes, each a bar whose width is the value under test.
+std::string sumPage() {
+    return "<!doctype html><html><head><style>.p>div{height:6px}"
+           "#a1{width:env(safe-area-inset-top)} #a2{width:env(safe-area-inset-bottom,77px)} #a3{width:env(safe-area-inset-left,5px)}"
+           "#a4{width:calc(10px + env(safe-area-inset-top, 0))} #a5{width:max(4px, env(safe-area-inset-right))}"
+           "#a6{width:var(--tg-safe-area-inset-top)} #a7{width:var(--tg-content-safe-area-inset-top)}"
+           "#a8{width:env(safe-area-inset-top,)} #a9{width:env(safe-area-inset-top, )}"
+           "</style></head><body>"
+           "<div class=p><div id=a1></div></div><div class=p><div id=a2></div></div><div class=p><div id=a3></div></div>"
+           "<div class=p><div id=a4></div></div><div class=p><div id=a5></div></div><div class=p><div id=a6></div></div>"
+           "<div class=p><div id=a7></div></div><div class=p><div id=a8></div></div><div class=p><div id=a9></div></div>"
+           "<script>window.W = id => document.getElementById(id).getBoundingClientRect().width;</script></body></html>";
+}
+
+/// A page with the device's edges {47, 9, 34, 6} and a header of 56 and a button of 64 inside them.
+void onPage(HostEnv& env) {
+    twidget::WidgetContext context;
+    context.surface = twidget::WidgetSurface::Profile;
+    wr::HostState& host = wr::HostState::of(env.ctx());
+    host.setContext(env.ctx(), context);
+    wr::SafeAreaInset device;
+    device.top = 47;
+    device.right = 9;
+    device.bottom = 34;
+    device.left = 6;
+    host.setInitialSafeArea(env.ctx(), device);
+    wr::ContentSafeArea chrome;
+    chrome.top = 56;
+    chrome.bottom = 64;
+    host.setInitialContentSafeArea(env.ctx(), chrome);
+}
+
+} // namespace
+
+/// env(safe-area-inset-*) is the sum of both layers, never its fallback (auto/46).
+WR_TEST(testEnvIsTheSumOfBothLayers) {
+    RenderEnv env(sumPage(), {}, true, onPage);
+    checkEval(env, "[W('a1'), W('a2'), W('a3')].join()", "103,98,6");
+}
+
+/// A unitless 0 fallback inside calc() and env() inside max() resolve as lengths; in a bubble the device term is 0.
+WR_TEST(testAUnitlessZeroFallbackIsALength) {
+    RenderEnv env(sumPage(), {}, true, onPage);
+    checkEval(env, "[W('a4'), W('a5')].join()", "113,9");
+    RenderEnv bubble(sumPage());
+    checkEval(bubble, "[W('a4'), W('a5')].join()", "10,4");
+}
+
+/// Each layer alone is its own variable.
+WR_TEST(testTheLayersAloneAreTheirVariables) {
+    RenderEnv env(sumPage(), {}, true, onPage);
+    checkEval(env, "[W('a6'), W('a7')].join()", "47,56");
+}
+
+/// An empty fallback, with or without whitespace, still resolves to the sum.
+WR_TEST(testAnEmptyFallbackStillResolves) {
+    RenderEnv env(sumPage(), {}, true, onPage);
+    checkEval(env, "[W('a8'), W('a9')].join()", "103,103");
+}

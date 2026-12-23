@@ -355,6 +355,25 @@ final class MessageHistoryThreadHoleIndexTable: Table {
         addMessageHistoryHoleOperation(.insert(clippedRange), peerId: peerId, threadId: threadId, namespace: namespace, space: MessageHistoryHoleOperationSpace(space), to: &operations)
     }
     
+    /// The threads (and namespaces) with a hole in `space`, from a scan of every key.
+    func threads(space: MessageHistoryHoleSpace) -> Set<PeerIdThreadIdAndNamespace> {
+        let tagValue: UInt32
+        switch space {
+        case .everywhere:
+            tagValue = 0
+        case let .tag(tag):
+            tagValue = tag.rawValue
+        }
+        var result = Set<PeerIdThreadIdAndNamespace>()
+        self.valueBox.scan(self.table, keys: { key in
+            if key.length == 8 + 8 + 4 + 4 + 4 && key.getUInt32(8 + 8 + 4) == tagValue {
+                result.insert(PeerIdThreadIdAndNamespace(peerId: PeerId(key.getInt64(0)), threadId: key.getInt64(8), namespace: key.getInt32(8 + 8)))
+            }
+            return true
+        })
+        return result
+    }
+
     func remove(peerId: PeerId, threadId: Int64, namespace: MessageId.Namespace, space: MessageHistoryHoleSpace, range: ClosedRange<MessageId.Id>, operations: inout [MessageHistoryIndexHoleOperationKey: [MessageHistoryIndexHoleOperation]]) {
         self.ensureInitialized(peerId: peerId, threadId: threadId)
         

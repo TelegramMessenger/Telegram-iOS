@@ -2,7 +2,9 @@
 
 #import "LegacyComponentsInternal.h"
 
+#if !TARGET_OS_MACCATALYST // Catalyst: no OpenGL ES headers on Mac Catalyst
 #include <OpenGLES/ES2/glext.h>
+#endif
 
 #import <LegacyComponents/TGPaintUtils.h>
 
@@ -16,6 +18,9 @@
     self = [super init];
     if (self != nil)
     {
+#if TARGET_OS_MACCATALYST
+        // Catalyst: OpenGL ES is unavailable on Mac Catalyst; this GL code path is compiled out.
+#else
         GLuint vShader = 0;
         GLuint fShader = 0;
         
@@ -67,6 +72,7 @@
             glDeleteShader(fShader);
             fShader = 0;
         }
+#endif
     }
     return self;
 }
@@ -78,8 +84,12 @@
 
 - (void)cleanResources
 {
+#if TARGET_OS_MACCATALYST
+    // Catalyst: OpenGL ES is unavailable on Mac Catalyst; this GL code path is compiled out.
+#else
     glDeleteProgram(_program);
     _program = 0;
+#endif
 }
 
 - (GLuint)uniformForKey:(NSString *)key
@@ -91,6 +101,10 @@
 
 - (GLint)_compileShader:(GLuint *)shader type:(GLenum)type fileName:(NSString *)fileName
 {
+#if TARGET_OS_MACCATALYST
+    // Catalyst: OpenGL ES is unavailable on Mac Catalyst; this GL code path is compiled out.
+    return 0;
+#else
     GLint status;
     
     const GLchar *sources = (GLchar *)[[NSString stringWithContentsOfFile:fileName encoding:NSUTF8StringEncoding error:nil] UTF8String];
@@ -121,10 +135,15 @@
     }
     
     return status;
+#endif
 }
 
 - (GLint)_linkProgram:(GLuint)program
 {
+#if TARGET_OS_MACCATALYST
+    // Catalyst: OpenGL ES is unavailable on Mac Catalyst; this GL code path is compiled out.
+    return 0;
+#else
     GLint status;
     
     glLinkProgram(program);
@@ -146,10 +165,14 @@
         TGLegacyLog(@"Failed to link program %d", program);
     
     return status;
+#endif
 }
 
 - (void)_destroyVertexShader:(GLuint)vertexShader fragmentShader:(GLuint)fragmentShader program:(GLuint)program
 {
+#if TARGET_OS_MACCATALYST
+    // Catalyst: OpenGL ES is unavailable on Mac Catalyst; this GL code path is compiled out.
+#else
     if (vertexShader != 0)
         glDeleteShader(vertexShader);
     
@@ -158,6 +181,7 @@
     
     if (program != 0)
         glDeleteProgram(program);
+#endif
 }
 
 @end

@@ -28,12 +28,22 @@ public final class AccountManagerResources {
         self.mediaBox.storeResourceData(MediaResourceId(id.stringRepresentation), data: data, synchronous: synchronous)
     }
 
+    @available(macOS, deprecated, message: "The file may be encrypted: read it with MediaBoxContent, or use the StoragePath variant for file management")
     public func completedResourcePath(resource: EngineMediaResource, pathExtension: String? = nil) -> String? {
-        return self.mediaBox.completedResourcePath(resource._asResource(), pathExtension: pathExtension)
+        return self.completedResourceStoragePath(resource: resource, pathExtension: pathExtension)
     }
 
+    @available(macOS, deprecated, message: "The file may be encrypted: read it with MediaBoxContent, or use the StoragePath variant for file management")
     public func completedResourcePath(id: EngineMediaResource.Id, pathExtension: String? = nil) -> String? {
-        return self.mediaBox.completedResourcePath(id: MediaResourceId(id.stringRepresentation), pathExtension: pathExtension)
+        return self.completedResourceStoragePath(id: id, pathExtension: pathExtension)
+    }
+
+    public func completedResourceStoragePath(resource: EngineMediaResource, pathExtension: String? = nil) -> String? {
+        return self.mediaBox.completedResourceStoragePath(resource._asResource(), pathExtension: pathExtension)
+    }
+
+    public func completedResourceStoragePath(id: EngineMediaResource.Id, pathExtension: String? = nil) -> String? {
+        return self.mediaBox.completedResourceStoragePath(id: MediaResourceId(id.stringRepresentation), pathExtension: pathExtension)
     }
 
     public func status(resource: EngineMediaResource, approximateSynchronousValue: Bool = false) -> Signal<EngineMediaResource.FetchStatus, NoError> {

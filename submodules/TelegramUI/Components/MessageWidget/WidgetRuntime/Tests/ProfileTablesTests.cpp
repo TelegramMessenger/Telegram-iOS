@@ -70,10 +70,8 @@ WR_TEST(testTheTablesAreTheProfiles) {
     HostEnv env;
     const std::string text = profileJSON();
     CHECK(!text.empty());
-    JSContext* ctx = env.ctx();
-    JSValue global = JS_GetGlobalObject(ctx);
-    JS_SetPropertyStr(ctx, global, "profileText", JS_NewStringLen(ctx, text.data(), text.size()));
-    JS_FreeValue(ctx, global);
+    wr::Cx* ctx = env.ctx();
+    ctx->set(ctx->globalObject(), "profileText", ctx->string(wr::String::fromUTF8(ctx, text)));
     env.eval("window.p = JSON.parse(profileText); window.c = p.tables.css;"
              "window.j = a => [...a].sort().join('\\n'); 1");
     const struct {

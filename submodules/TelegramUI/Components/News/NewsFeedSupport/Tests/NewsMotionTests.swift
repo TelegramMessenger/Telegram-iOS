@@ -36,8 +36,31 @@ final class NewsMotionTests: XCTestCase {
 
     // A delayed one holds its start value until it begins.
     func testDelayedAnimationHoldsItsStartValue() {
-        let animation = NewsSpring.appear.makeAnimation(keyPath: "opacity", from: 0.0 as NSNumber, to: 1.0 as NSNumber, delay: 0.09)
+        let layer = CALayer()
+        let animation = NewsSpring.appear.makeAnimation(keyPath: "opacity", from: 0.0 as NSNumber, to: 1.0 as NSNumber, delay: 0.09, on: layer)
         XCTAssertEqual(animation.fillMode, .backwards)
         XCTAssertGreaterThan(animation.beginTime, CACurrentMediaTime())
+    }
+
+    // No delay leaves the begin time to the commit, on the layer's clock.
+    func testUndelayedAnimationBeginsAtTheCommit() {
+        let layer = CALayer()
+        let animation = NewsSpring.appear.makeAnimation(keyPath: "opacity", from: 0.0 as NSNumber, to: 1.0 as NSNumber, delay: 0.0, on: layer)
+        XCTAssertEqual(animation.beginTime, 0.0)
+    }
+
+    // A begin time is in the time of the layer the animation is added to, not media time: under a superlayer with a
+    // time offset of its own the two are 1000 s apart.
+    func testDelayedAnimationBeginsOnItsLayersClock() {
+        let parent = CALayer()
+        parent.timeOffset = 1000.0
+        let layer = CALayer()
+        parent.addSublayer(layer)
+        let before = layer.convertTime(CACurrentMediaTime(), from: nil)
+        let animation = NewsSpring.appear.makeAnimation(keyPath: "opacity", from: 0.0 as NSNumber, to: 1.0 as NSNumber, delay: 0.09, on: layer)
+        let after = layer.convertTime(CACurrentMediaTime(), from: nil)
+        XCTAssertGreaterThanOrEqual(animation.beginTime, before + 0.09)
+        XCTAssertLessThanOrEqual(animation.beginTime, after + 0.09)
+        XCTAssertGreaterThan(abs(animation.beginTime - (CACurrentMediaTime() + 0.09)), 900.0)
     }
 }

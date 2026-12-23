@@ -85,6 +85,7 @@ public protocol ListView: ASDisplayNode {
     func forEachAccessoryItemNode(_ f: (ListViewAccessoryItemNode) -> Void)
 
     func ensureItemNodeVisible(_ node: ListViewItemNode, animated: Bool, overflow: CGFloat, allowIntersection: Bool, atTop: Bool, curve: ListViewAnimationCurve)
+    func ensureItemNodeVisibleForAccessibilityFocus(_ node: ListViewItemNode, focusedFrame: CGRect?)
 
     func clearHighlightAnimated(_ animated: Bool)
 }

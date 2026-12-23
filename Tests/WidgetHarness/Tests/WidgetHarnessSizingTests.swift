@@ -184,6 +184,30 @@ final class WidgetHarnessSizingTests: XCTestCase {
         XCTAssertEqual(widget.area, widget.content, widget.path)
     }
 
+    /// A forwarded widget (issue #179): under the bubble's "Forwarded from" header the widget sits inside the bubble as a
+    /// photo does, inset from its edges, never over the bubble's outline at its sides and bottom.
+    func testUnderAForwardHeaderTheWidgetSitsInsideItsBubble() throws {
+        for incoming in [false, true] {
+            var options = WidgetHarnessLaunchOptions()
+            options.set = .fixture
+            options.postFilter = "box-240"
+            options.captions = false
+            options.incoming = incoming
+            options.botChat = incoming
+            options.forwarded = true
+            let root = try self.root()
+            _ = try self.load(options, until: { lines in lines.count == 1 && lines[0].contains(" widget") && !lines[0].contains("x160 ") })
+            let widget = try XCTUnwrap(root.widgetAreas().first)
+            // The content node starts below the header; the widget inside it is padded on every side.
+            XCTAssertGreaterThan(widget.area.minY, widget.content.minY, "incoming \(incoming): \(widget)")
+            XCTAssertGreaterThan(widget.area.minX, widget.content.minX, "incoming \(incoming): \(widget)")
+            XCTAssertLessThan(widget.area.maxX, widget.content.maxX, "incoming \(incoming): \(widget)")
+            XCTAssertLessThan(widget.area.maxY, widget.content.maxY, "incoming \(incoming): \(widget)")
+            // As wide as its anchors allow inside the insets: equal on both sides.
+            XCTAssertEqual(widget.area.minX - widget.content.minX, widget.content.maxX - widget.area.maxX, accuracy: 0.5, "incoming \(incoming): \(widget)")
+        }
+    }
+
     /// v0.1.1 plan, Task 6 (Review Focus 3): a widget's background reaches every edge of its bubble, the tail too, as a
     /// photo fills its tail; box-240 is #33aa88 to its edges, alone in its bubble on either side.
     func testABackgroundFillsTheTail() throws {

@@ -53,7 +53,7 @@ public enum PreparedShareItemError {
 private func preparedShareItem(postbox: Postbox, network: Network, to peerId: PeerId, value: [String: Any]) -> Signal<PreparedShareItem, PreparedShareItemError> {
     if let imageData = value["scaledImageData"] as? Data, let dimensions = value["scaledImageDimensions"] as? NSValue {
         let diminsionsSize = dimensions.cgSizeValue
-        return .single(.preparing(false))
+        return .single(.preparing(true))
         |> then(
             standaloneUploadedImage(postbox: postbox, network: network, peerId: peerId, text: "", source: .data(imageData), dimensions: PixelDimensions(width: Int32(diminsionsSize.width), height: Int32(diminsionsSize.height)))
             |> mapError { _ -> PreparedShareItemError in
@@ -72,7 +72,7 @@ private func preparedShareItem(postbox: Postbox, network: Network, to peerId: Pe
         let nativeImageSize = CGSize(width: image.size.width * image.scale, height: image.size.height * image.scale)
         let dimensions = nativeImageSize.fitted(CGSize(width: 1280.0, height: 1280.0))
         if let scaledImage = scalePhotoImage(image, dimensions: dimensions), let imageData = scaledImage.jpegData(compressionQuality: 0.52) {
-            return .single(.preparing(false))
+            return .single(.preparing(true))
             |> then(
                 standaloneUploadedImage(postbox: postbox, network: network, peerId: peerId, text: "", source: .data(imageData), dimensions: PixelDimensions(width: Int32(dimensions.width), height: Int32(dimensions.height)))
                 |> mapError { _ -> PreparedShareItemError in
@@ -263,7 +263,7 @@ private func preparedShareItem(postbox: Postbox, network: Network, to peerId: Pe
             } else {
                 let scaledImage = scalePhotoImage(image, dimensions: CGSize(width: image.size.width * image.scale, height: image.size.height * image.scale).fitted(CGSize(width: 1280.0, height: 1280.0)))!
                 let imageData = scaledImage.jpegData(compressionQuality: 0.54)!
-                return .single(.preparing(false))
+                return .single(.preparing(true))
                 |> then(
                     standaloneUploadedImage(postbox: postbox, network: network, peerId: peerId, text: "", source: .data(imageData), dimensions: PixelDimensions(width: Int32(scaledImage.size.width), height: Int32(scaledImage.size.height)))
                     |> mapError { _ -> PreparedShareItemError in
@@ -413,8 +413,15 @@ public func preparedShareItems(postbox: Postbox, network: Network, to peerId: Pe
         var progresses: [Float] = []
         for item in items {
             switch item {
-            case let .preparing(long):
-                return .preparing(long)
+            case .preparing:
+                // One status stands for all items: any item that shows upload progress makes it the long one.
+                return .preparing(items.contains(where: { item in
+                    if case .preparing(true) = item {
+                        return true
+                    } else {
+                        return false
+                    }
+                }))
             case let .progress(value):
                 progresses.append(value)
             case let .userInteractionRequired(value):
@@ -440,46 +447,108 @@ public func preparedShareItems(postbox: Postbox, network: Network, to peerId: Pe
     })
 }
 
-public func sentShareItems(accountPeerId: PeerId, postbox: Postbox, network: Network, stateManager: AccountStateManager, auxiliaryMethods: AccountAuxiliaryMethods, to peerIds: [PeerId], threadIds: [PeerId: Int64], requireStars: [PeerId: StarsAmount], items: [PreparedShareItemContent], silently: Bool, additionalText: String) -> Signal<Float, Void> {
-    var messages: [StandaloneSendEnqueueMessage] = []
-    var groupingKey: Int64?
-    var mediaTypes: (photo: Int, video: Int, music: Int, other: Int) = (0, 0, 0, 0)
-    if items.count > 1 {
-        for item in items {
-            if case let .media(result) = item, case let .media(media) = result {
-                if media.media is TelegramMediaImage {
-                    mediaTypes.photo += 1
-                } else if let media = media.media as? TelegramMediaFile {
-                    if media.isVideo {
-                        mediaTypes.video += 1
-                    } else if media.isVoice || media.isAnimated || media.isSticker {
-                        mediaTypes = (0, 0, 0, 0)
-                        break
-                    } else if media.isMusic {
-                        mediaTypes.music += 1
-                    } else if let fileName = media.fileName?.lowercased(), fileName.hasPrefix(".mp3") || fileName.hasPrefix("m4a") {
-                        mediaTypes.music += 1
-                    } else {
-                        mediaTypes.other += 1
-                    }
-                } else {
-                    mediaTypes = (0, 0, 0, 0)
-                    break
-                }
+/// What a shared item counts as when deciding whether the items go out as albums.
+enum ShareItemGroupingKind: Equatable {
+    /// A photo or a video.
+    case visualMedia
+    case music
+    case file
+    /// A round video message, voice message, GIF, sticker or non-file media (a location): never part of an album.
+    case standalone
+    case text
+}
+
+func shareItemGroupingKind(_ item: PreparedShareItemContent) -> ShareItemGroupingKind {
+    switch item {
+    case .text:
+        return .text
+    case let .media(.media(reference)):
+        if reference.media is TelegramMediaImage {
+            return .visualMedia
+        } else if let file = reference.media as? TelegramMediaFile {
+            // A GIF is converted to an animated mp4, which is a video as well: check for it first.
+            if file.isInstantVideo || file.isVoice || file.isAnimated || file.isSticker {
+                return .standalone
+            } else if file.isVideo {
+                return .visualMedia
+            } else if file.isMusic {
+                return .music
+            } else if let fileName = file.fileName?.lowercased(), fileName.hasSuffix(".mp3") || fileName.hasSuffix(".m4a") {
+                return .music
+            } else {
+                return .file
             }
+        } else {
+            return .standalone
+        }
+    }
+}
+
+/// The grouping key of each item: several photos and videos (no music or files among them), several music files, or
+/// several other files go out as albums of up to 10, in order; any other mix has no keys. Text and standalone items
+/// (a GIF, sticker, round video…) never have one and are sent alone; an album does not span them, the items after one
+/// start a new album.
+func shareItemGroupingKeys(kinds: [ShareItemGroupingKind], makeKey: () -> Int64) -> [Int64?] {
+    var visualMediaCount = 0
+    var musicCount = 0
+    var fileCount = 0
+    for kind in kinds {
+        switch kind {
+        case .visualMedia:
+            visualMediaCount += 1
+        case .music:
+            musicCount += 1
+        case .file:
+            fileCount += 1
+        case .standalone, .text:
+            break
         }
     }
     
-    if ((mediaTypes.photo + mediaTypes.video) > 1) && (mediaTypes.music == 0 && mediaTypes.other == 0) {
-        groupingKey = Int64.random(in: Int64.min ... Int64.max)
-    } else if ((mediaTypes.photo + mediaTypes.video) == 0) && ((mediaTypes.music > 1 && mediaTypes.other == 0) || (mediaTypes.music == 0 && mediaTypes.other > 1)) {
-        groupingKey = Int64.random(in: Int64.min ... Int64.max)
+    let isGrouped: Bool
+    if visualMediaCount > 1 && musicCount == 0 && fileCount == 0 {
+        isGrouped = true
+    } else if visualMediaCount == 0 && ((musicCount > 1 && fileCount == 0) || (musicCount == 0 && fileCount > 1)) {
+        isGrouped = true
+    } else {
+        isGrouped = false
     }
     
-    var mediaMessageCount = 0
+    var result: [Int64?] = []
+    guard isGrouped else {
+        return kinds.map { _ in nil }
+    }
+    var groupingKey = makeKey()
+    var albumCount = 0
+    for kind in kinds {
+        switch kind {
+        case .text, .standalone:
+            result.append(nil)
+            if albumCount != 0 {
+                groupingKey = makeKey()
+                albumCount = 0
+            }
+        case .visualMedia, .music, .file:
+            if albumCount == 10 {
+                groupingKey = makeKey()
+                albumCount = 0
+            }
+            result.append(groupingKey)
+            albumCount += 1
+        }
+    }
+    return result
+}
+
+public func sentShareItems(accountPeerId: PeerId, postbox: Postbox, network: Network, stateManager: AccountStateManager, auxiliaryMethods: AccountAuxiliaryMethods, to peerIds: [PeerId], threadIds: [PeerId: Int64], requireStars: [PeerId: StarsAmount], items: [PreparedShareItemContent], silently: Bool, additionalText: String) -> Signal<Float, Void> {
+    var messages: [StandaloneSendEnqueueMessage] = []
+    let groupingKeys = shareItemGroupingKeys(kinds: items.map(shareItemGroupingKind), makeKey: {
+        return Int64.random(in: Int64.min ... Int64.max)
+    })
+    
     var consumedText = false
     var captionAssigned = false
-    for item in items {
+    for (item, groupingKey) in zip(items, groupingKeys) {
         switch item {
         case let .text(text):
             var message = StandaloneSendEnqueueMessage(
@@ -519,10 +588,6 @@ public func sentShareItems(accountPeerId: PeerId, postbox: Postbox, network: Net
                 message.isSilent = silently
                 message.groupingKey = groupingKey
                 messages.append(message)
-                mediaMessageCount += 1
-            }
-            if let _ = groupingKey, mediaMessageCount % 10 == 0 {
-                groupingKey = Int64.random(in: Int64.min ... Int64.max)
             }
         }
     }

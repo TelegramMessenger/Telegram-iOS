@@ -126,10 +126,12 @@ import ChatSendStarsScreen
 import ChatSendAsContextMenu
 import GlobalControlPanelsContext
 import ComponentFlow
+import AlertComponent
 import ComponentDisplayAdapters
 import UIKitRuntimeUtils
 import SupportTemplates
 import ChatHistoryListViewBackend
+import PeerInfoCommon
 
 private func supportEditText(context: AccountContext, text: String, entities: [MessageTextEntity]) -> (text: String, entities: [MessageTextEntity]) {
     guard context.supportContext != nil else {
@@ -633,7 +635,7 @@ extension ChatControllerImpl {
                 }
             case .movedToForumTopics:
                 if let peerView = contentData.state.peerView, let navigationController = self.effectiveNavigationController {
-                    let chatListController = self.context.sharedContext.makeChatListController(context: self.context, location: .forum(peerId: peerView.peerId), controlsHistoryPreload: false, hideNetworkActivityStatus: false, previewing: false, enableDebugActions: false)
+                    let chatListController = self.context.sharedContext.makeChatListController(context: self.context, location: .forum(peerId: peerView.peerId), controlsHistoryPreload: false, hideNetworkActivityStatus: false, previewing: false, enableDebugActions: false, isSideList: false)
                     navigationController.replaceController(self, with: chatListController, animated: true)
                 }
             case .dismiss:
@@ -706,14 +708,14 @@ extension ChatControllerImpl {
             }
         }
         
-        if #available(iOS 18.0, *) {
+        if #available(iOS 18.0, macCatalyst 26.0, *) {   // TranslationSession's availability
             if engineExperimentalInternalTranslationService == nil, let hostView = self.context.sharedContext.mainWindow?.hostView {
                 let translationService = ExperimentalInternalTranslationServiceImpl(view: hostView.containerView)
                 engineExperimentalInternalTranslationService = translationService
             }
         }
         
-        self.displayNode = ChatControllerNode(context: self.context, chatLocation: self.chatLocation, chatLocationContextHolder: self.chatLocationContextHolder, subject: self.subject, controllerInteraction: self.controllerInteraction!, chatPresentationInterfaceState: self.presentationInterfaceState, automaticMediaDownloadSettings: self.automaticMediaDownloadSettings, navigationBar: self.navigationBar, statusBar: self.statusBar, backgroundNode: self.chatBackgroundNode, controller: self)
+        self.displayNode = ChatControllerNode(context: self.context, chatLocation: self.chatLocation, chatLocationContextHolder: self.chatLocationContextHolder, subject: self.subject, controllerInteraction: self.controllerInteraction!, chatPresentationInterfaceState: self.presentationInterfaceState, automaticMediaDownloadSettings: self.automaticMediaDownloadSettings, navigationBar: self.navigationBar, statusBar: self.statusBar, backgroundNode: self.chatBackgroundNode, ownsBackgroundNode: self.externalWallpaper == nil, controller: self)
         
         if let currentItem = self.globalControlPanelsContext?.tempVoicePlaylistCurrentItem {
             self.chatDisplayNode.historyNode.voicePlaylistItemChanged(nil, currentItem)
@@ -1030,8 +1032,9 @@ extension ChatControllerImpl {
         }
         self.chatDisplayNode.sendMessages = { [weak self] messages, silentPosting, scheduleTime, repeatPeriod, isAnyMessageTextPartitioned, postpone, handleSupportSwitch in
             guard let strongSelf = self else {
-                return
+                return false
             }
+            strongSelf.companionNoteOutgoing(messages)
 
             var correlationIds: [Int64] = []
             for message in messages {
@@ -1046,6 +1049,8 @@ extension ChatControllerImpl {
             }
             strongSelf.commitPurposefulAction()
             
+            // Whether the messages were taken to be sent: past the refusals below.
+            var isAccepted = false
             if let peerId = strongSelf.chatLocation.peerId {
                 var hasDisabledContent = false
                 if "".isEmpty {
@@ -1080,9 +1085,10 @@ extension ChatControllerImpl {
                             ]
                         )
                         strongSelf.present(alertController, in: .window(.root))
-                        return
+                        return false
                     }
                 }
+                isAccepted = true
                 
                 let effectiveSilentPosting = silentPosting ?? strongSelf.presentationInterfaceState.interfaceState.silentPosting
                 let transformedMessages = strongSelf.transformEnqueueMessages(messages, silentPosting: effectiveSilentPosting, scheduleTime: scheduleTime, repeatPeriod: repeatPeriod, postpone: postpone)
@@ -1185,6 +1191,7 @@ extension ChatControllerImpl {
                     break
                 case .quickReplyMessageInput, .welcomeMessages:
                     customChatContents.enqueueMessages(messages: messages)
+                    isAccepted = true
                     strongSelf.chatDisplayNode.historyNode.scrollToEndOfHistory()
                 case let .businessLinkSetup(link):
                     if messages.count > 1 {
@@ -1197,8 +1204,9 @@ extension ChatControllerImpl {
                             ]
                         )
                         strongSelf.present(alertController, in: .window(.root))
-                        return
+                        return false
                     }
+                    isAccepted = true
                     
                     var text: String = ""
                     var entities: [MessageTextEntity] = []
@@ -1222,6 +1230,7 @@ extension ChatControllerImpl {
                 }
             }
             strongSelf.updateChatPresentationInterfaceState(interactive: true, { $0.updatedShowCommands(false) })
+            return isAccepted
         }
         
         if case let .customChatContents(customChatContents) = self.subject {
@@ -1401,29 +1410,31 @@ extension ChatControllerImpl {
             }
             
             if case let .customChatContents(contents) = self.presentationInterfaceState.subject, case .hashTagSearch = contents.kind {
-                self.chatDisplayNode.historyNode.scrollToEndOfHistory()
+                self.chatDisplayNode.historyNode.scrollToEndOfHistory(startOfTallLastMessage: true)
             } else if let resultsState = self.presentationInterfaceState.search?.resultsState, !resultsState.messageIndices.isEmpty {
                 if let currentId = resultsState.currentId, let index = resultsState.messageIndices.firstIndex(where: { $0.id == currentId }) {
                     if index != resultsState.messageIndices.count - 1 {
                         self.interfaceInteraction?.navigateMessageSearch(.later)
                     } else {
-                        self.scrollToEndOfHistory()
+                        self.scrollToEndOfHistory(startOfTallLastMessage: true)
                     }
                 } else {
-                    self.scrollToEndOfHistory()
+                    self.scrollToEndOfHistory(startOfTallLastMessage: true)
                 }
             } else {
                 if let messageId = self.contentData?.historyNavigationStack.removeLast() {
                     self.navigateToMessage(from: nil, to: .id(messageId.id, NavigateToMessageParams(timestamp: nil, quote: nil)), rememberInStack: false)
                 } else {
+                    // The user asked for the newest message: a streamed reply's prompt stops holding the list.
+                    self.chatDisplayNode.historyNode.releaseBottomEdgePin()
                     if case .known = self.chatDisplayNode.historyNode.visibleContentOffset() {
-                        self.chatDisplayNode.historyNode.scrollToEndOfHistory()
+                        self.chatDisplayNode.historyNode.scrollToEndOfHistory(startOfTallLastMessage: true)
                     } else if case .peer = self.chatLocation {
-                        self.scrollToEndOfHistory()
+                        self.scrollToEndOfHistory(startOfTallLastMessage: true)
                     } else if case .replyThread = self.chatLocation {
-                        self.scrollToEndOfHistory()
+                        self.scrollToEndOfHistory(startOfTallLastMessage: true)
                     } else {
-                        self.chatDisplayNode.historyNode.scrollToEndOfHistory()
+                        self.chatDisplayNode.historyNode.scrollToEndOfHistory(startOfTallLastMessage: true)
                     }
                 }
             }
@@ -1872,26 +1883,12 @@ extension ChatControllerImpl {
                     return
                 }
                 
-                let presentationData = strongSelf.presentationData
-                let controller = ActionSheetController(presentationData: presentationData)
-                let dismissAction: () -> Void = { [weak controller] in
-                    controller?.dismissAnimated()
-                }
-                var reportSpam = true
-                var items: [ActionSheetItem] = []
-                items.append(ActionSheetTextItem(title: presentationData.strings.UserInfo_BlockConfirmationTitle(EnginePeer(peer).compactDisplayTitle).string))
-                items.append(contentsOf: [
-                    ActionSheetCheckboxItem(title: presentationData.strings.Conversation_Moderate_Report, label: "", value: reportSpam, action: { [weak controller] checkValue in
-                        reportSpam = checkValue
-                        controller?.updateItem(groupIndex: 0, itemIndex: 1, { item in
-                            if let item = item as? ActionSheetCheckboxItem {
-                                return ActionSheetCheckboxItem(title: item.title, label: item.label, value: !item.value, action: item.action)
-                            }
-                            return item
-                        })
-                    }),
-                    ActionSheetButtonItem(title: presentationData.strings.Replies_BlockAndDeleteRepliesActionTitle, color: .destructive, action: {
-                        dismissAction()
+                strongSelf.presentBlockPeerConfirmation(
+                    peerTitle: EnginePeer(peer).compactDisplayTitle,
+                    displayText: true,
+                    displayDeleteChat: false,
+                    actionTitle: strongSelf.presentationData.strings.Replies_BlockAndDeleteRepliesActionTitle,
+                    action: { reportSpam, _ in
                         guard let strongSelf = self else {
                             return
                         }
@@ -1899,14 +1896,8 @@ extension ChatControllerImpl {
                         let context = strongSelf.context
                         let _ = context.engine.messages.deleteAllMessagesWithForwardAuthor(peerId: message.id.peerId, forwardAuthorId: peer.id, namespace: Namespaces.Message.Cloud).startStandalone()
                         let _ = strongSelf.context.engine.peers.reportRepliesMessage(messageId: message.id, deleteMessage: true, deleteHistory: true, reportSpam: reportSpam).startStandalone()
-                    })
-                ] as [ActionSheetItem])
-                
-                controller.setItemGroups([
-                    ActionSheetItemGroup(items: items),
-                ActionSheetItemGroup(items: [ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, action: { dismissAction() })])
-                ])
-                strongSelf.present(controller, in: .window(.root), with: ViewControllerPresentationArguments(presentationAnimation: .modalSheet))
+                    }
+                )
             })
         }, deleteMessages: { [weak self] messages, contextController, completion in
             guard let self else {
@@ -2074,11 +2065,10 @@ extension ChatControllerImpl {
                     if let strongSelf = self, !messages.isEmpty {
                         strongSelf.updateChatPresentationInterfaceState(animated: true, interactive: true, { $0.updatedInterfaceState({ $0.withoutSelectionState() }) })
                         
-                        let shareController = strongSelf.context.sharedContext.makeShareScreen(context: strongSelf.context, params: ShareControllerParams(subject: .messages(messages.sorted(by: { lhs, rhs in
-                            return lhs.index < rhs.index
-                        }).map { $0._asMessage() }), externalShare: true, immediateExternalShare: true, updatedPresentationData: strongSelf.updatedPresentationData))
                         strongSelf.chatDisplayNode.dismissInput()
-                        strongSelf.present(shareController, in: .window(.root))
+                        strongSelf.context.sharedContext.presentExternalShare(context: strongSelf.context, subject: .messages(messages.sorted(by: { lhs, rhs in
+                            return lhs.index < rhs.index
+                        }).map { $0._asMessage() }), shareAsLink: false)
                     }
                 })
             }
@@ -2184,7 +2174,35 @@ extension ChatControllerImpl {
                 let text = trimChatInputText(convertMarkdownToAttributes(expandedInputStateAttributedString(editMessage.inputState.inputText)))
 
                 let content = editMessage.inputState.content
-                let richText: RichTextMessageAttribute? = content.isEntityExpressible() ? nil : RichTextMessageAttribute(instantPage: instantPage(from: content), fullInstantPage: nil)
+                // A media message's caption is text + entities only (`chatComposerEditRoute`): content only a rich
+                // message can carry is saved as text, once the user agrees, instead of as a rich message that
+                // leaves the media without its caption.
+                let isMediaCaption = strongSelf.presentationInterfaceState.editMessageState?.mediaReference != nil || message.media.contains(where: { !($0 is TelegramMediaWebpage) })
+                let editRoute = chatComposerEditRoute(content: content, isMediaCaption: isMediaCaption)
+                if editRoute == .captionNeedsFormattingRemoved {
+                    let presentationData = strongSelf.context.sharedContext.currentPresentationData.with { $0 }
+                    strongSelf.present(textAlertController(context: strongSelf.context, title: presentationData.strings.RichText_RemoveFormattingTitle, text: presentationData.strings.RichText_CaptionRemoveFormattingText, actions: [
+                        TextAlertAction(type: .defaultAction, title: presentationData.strings.RichText_SaveWithoutFormatting, action: { [weak strongSelf] in
+                            guard let strongSelf else {
+                                return
+                            }
+                            let captionContent = chatInputContentForMediaCaption(content)
+                            strongSelf.updateChatPresentationInterfaceState(animated: true, interactive: true, { state in
+                                return state.updatedInterfaceState { interfaceState in
+                                    guard let editMessage = interfaceState.editMessage else {
+                                        return interfaceState
+                                    }
+                                    return interfaceState.withUpdatedEditMessage(editMessage.withUpdatedInputState(ChatTextInputState(content: captionContent, selectionRange: captionContent.length ..< captionContent.length)))
+                                }
+                            })
+                            strongSelf.interfaceInteraction?.editMessage()
+                        }),
+                        TextAlertAction(type: .genericAction, title: presentationData.strings.Common_Cancel, action: {
+                        })
+                    ], actionLayout: .vertical), in: .window(.root))
+                    return
+                }
+                let richText: RichTextMessageAttribute? = editRoute == .rich ? RichTextMessageAttribute(instantPage: instantPage(from: content), fullInstantPage: nil) : nil
 
                 let entities = generateTextEntities(text.string, enabledTypes: .all, currentEntities: generateChatInputTextEntities(text))
                 var entitiesAttribute: TextEntitiesMessageAttribute?
@@ -2583,6 +2601,9 @@ extension ChatControllerImpl {
             guard let peerId = self.chatLocation.peerId else {
                 return
             }
+            guard chatSubjectOffersQuickReplies(self.subject) else {
+                return
+            }
             
             self.updateChatPresentationInterfaceState(animated: true, interactive: false, {
                 $0.updatedInterfaceState { $0.withUpdatedReplyMessageSubject(nil).withUpdatedSendMessageEffect(nil).withUpdatedPostSuggestionState(nil).withUpdatedComposeInputState(ChatTextInputState(inputText: NSAttributedString(string: ""))).withUpdatedComposeDisableUrlPreviews([]) }
@@ -2725,46 +2746,92 @@ extension ChatControllerImpl {
                 }) else {
                     return
                 }
-                let hasOngoingCall: Signal<Bool, NoError> = strongSelf.context.sharedContext.hasOngoingCall.get()
-                let _ = (hasOngoingCall
-                |> take(1)
-                |> deliverOnMainQueue).startStandalone(next: { hasOngoingCall in
-                    guard let strongSelf = self, strongSelf.beginMediaRecordingRequestId == requestId else {
+                if isVideo {
+                    strongSelf.requestVideoRecorder()
+                } else {
+                    strongSelf.requestAudioRecorder(beginWithTone: false)
+                }
+            }
+                        
+            // A press while access is undetermined shows the system prompt, which takes the touch away from the
+            // button: whatever the answer, nothing records then and the button goes back to idle (#170).
+            let promptedForAccess = DeviceAccess.isMicrophoneAccessUndetermined() || (isVideo && DeviceAccess.isCameraAccessUndetermined())
+            let accessResolved: (Bool) -> Void = { granted in
+                guard let strongSelf = self else {
+                    return
+                }
+                switch mediaRecordingAccessResolution(promptedForAccess: promptedForAccess, granted: granted) {
+                case .begin:
+                    begin()
+                case .resetToIdle:
+                    guard strongSelf.presentationInterfaceState.inputTextPanelState.mediaRecordingState == nil else {
                         return
                     }
-                    if hasOngoingCall {
-                        strongSelf.present(textAlertController(context: strongSelf.context, updatedPresentationData: strongSelf.updatedPresentationData, title: strongSelf.presentationData.strings.Call_CallInProgressTitle, text: strongSelf.presentationData.strings.Call_RecordingDisabledMessage, actions: [TextAlertAction(type: .defaultAction, title: strongSelf.presentationData.strings.Common_OK, action: {
-                        })]), in: .window(.root))
+                    strongSelf.beginMediaRecordingRequestId += 1
+                    strongSelf.lockMediaRecordingRequestId = nil
+                    strongSelf.chatDisplayNode.textInputPanelNode?.cancelMediaRecordingButtonInteraction()
+                case .leaveToTouch:
+                    break
+                }
+            }
+            
+            let authorizeAndBegin: () -> Void = {
+                guard let strongSelf = self else {
+                    return
+                }
+                DeviceAccess.authorizeAccess(to: .microphone(isVideo ? .video : .audio), presentationData: strongSelf.presentationData, present: { c, a in
+                    self?.present(c, in: .window(.root), with: a)
+                }, openSettings: {
+                    self?.context.sharedContext.applicationBindings.openSettings()
+                }, { granted in
+                    guard let strongSelf = self else {
+                        return
+                    }
+                    if granted && isVideo {
+                        DeviceAccess.authorizeAccess(to: .camera(.video), presentationData: strongSelf.presentationData, present: { c, a in
+                            self?.present(c, in: .window(.root), with: a)
+                        }, openSettings: {
+                            self?.context.sharedContext.applicationBindings.openSettings()
+                        }, { granted in
+                            accessResolved(granted)
+                        })
                     } else {
-                        if isVideo {
-                            strongSelf.requestVideoRecorder()
-                        } else {
-                            strongSelf.requestAudioRecorder(beginWithTone: false)
-                        }
+                        accessResolved(granted)
                     }
                 })
             }
-                        
-            DeviceAccess.authorizeAccess(to: .microphone(isVideo ? .video : .audio), presentationData: strongSelf.presentationData, present: { c, a in
-                self?.present(c, in: .window(.root), with: a)
-            }, openSettings: {
-                self?.context.sharedContext.applicationBindings.openSettings()
-            }, { granted in
-                guard let strongSelf = self, granted else {
+            // The call gate comes before the access prompts, so a press refused because of a call asks for nothing.
+            // The production stack asks `sharedContext.hasOngoingCall` alone, as it always has (never set today: its
+            // setters in SharedAccountContext are commented out); the concurrent session asks the call manager. Both
+            // signals hold a value, so this runs synchronously within the press.
+            let sessionAdmitsVoiceMessagesDuringCalls = strongSelf.context.sharedContext.mediaManager.audioSession.admitsVoiceMessagesDuringCalls
+            let hasPersonalCall: Signal<Bool, NoError>
+            if sessionAdmitsVoiceMessagesDuringCalls, let callManager = strongSelf.context.sharedContext.callManager {
+                hasPersonalCall = callManager.currentCallSignal |> map { $0 != nil }
+            } else {
+                hasPersonalCall = .single(false)
+            }
+            let _ = (combineLatest(strongSelf.context.sharedContext.hasOngoingCall.get(), hasPersonalCall)
+            |> take(1)
+            |> deliverOnMainQueue).startStandalone(next: { hasOngoingCallFlag, hasPersonalCall in
+                guard let strongSelf = self, strongSelf.beginMediaRecordingRequestId == requestId else {
                     return
                 }
-                if isVideo {
-                    DeviceAccess.authorizeAccess(to: .camera(.video), presentationData: strongSelf.presentationData, present: { c, a in
-                        self?.present(c, in: .window(.root), with: a)
-                    }, openSettings: {
-                        self?.context.sharedContext.applicationBindings.openSettings()
-                    }, { granted in
-                        if granted {
-                            begin()
-                        }
-                    })
-                } else {
-                    begin()
+                var isLiveStream = false
+                if let channel = strongSelf.presentationInterfaceState.renderedPeer?.peer as? TelegramChannel, case .broadcast = channel.info {
+                    isLiveStream = true
+                }
+                let refusal = mediaRecordingCallRefusal(isVideo: isVideo, hasOngoingCallFlag: hasOngoingCallFlag, hasPersonalCall: hasPersonalCall, hasActiveGroupCall: strongSelf.presentationInterfaceState.hasActiveGroupCall, isLiveStream: isLiveStream, sessionAdmitsVoiceMessagesDuringCalls: sessionAdmitsVoiceMessagesDuringCalls)
+                switch refusal {
+                case .none:
+                    authorizeAndBegin()
+                case .callVoiceMessage, .callVideoMessage:
+                    let text = refusal == .callVideoMessage ? strongSelf.presentationData.strings.Call_VideoMessageRecordingDisabledMessage : strongSelf.presentationData.strings.Call_RecordingDisabledMessage
+                    strongSelf.present(textAlertController(context: strongSelf.context, updatedPresentationData: strongSelf.updatedPresentationData, title: strongSelf.presentationData.strings.Call_CallInProgressTitle, text: text, actions: [TextAlertAction(type: .defaultAction, title: strongSelf.presentationData.strings.Common_OK, action: {
+                    })]), in: .window(.root))
+                case .groupCallVideoMessage:
+                    // Shown directly, not through `displayRestrictedInfo`, which reports the chat's bans first.
+                    strongSelf.presentMediaRecordingCallTooltip(text: isLiveStream ? strongSelf.presentationInterfaceState.strings.Conversation_LiveStreamVideoMessageRecordingRestricted : strongSelf.presentationInterfaceState.strings.Conversation_VoiceChatVideoMessageRecordingRestricted)
                 }
             })
         }, finishMediaRecording: { [weak self] action in
@@ -2945,31 +3012,16 @@ extension ChatControllerImpl {
                     case .alert:
                         strongSelf.present(textAlertController(context: strongSelf.context, updatedPresentationData: strongSelf.updatedPresentationData, title: nil, text: text, actions: [TextAlertAction(type: .defaultAction, title: strongSelf.presentationData.strings.Common_OK, action: {})]), in: .window(.root))
                 }
-            } else if case .mediaRecording = subject, strongSelf.presentationInterfaceState.hasActiveGroupCall {
-                let rect = strongSelf.chatDisplayNode.frameForInputActionButton()
-                if let rect = rect {
-                    strongSelf.mediaRestrictedTooltipController?.dismiss()
-                    let text: String
-                    if let channel = strongSelf.presentationInterfaceState.renderedPeer?.peer as? TelegramChannel, case .broadcast = channel.info {
-                        text = strongSelf.presentationInterfaceState.strings.Conversation_LiveStreamMediaRecordingRestricted
-                    } else {
-                        text = strongSelf.presentationInterfaceState.strings.Conversation_VoiceChatMediaRecordingRestricted
-                    }
-                    let tooltipController = TooltipController(content: .text(text), baseFontSize: strongSelf.presentationData.listsFontSize.baseDisplaySize)
-                    strongSelf.mediaRestrictedTooltipController = tooltipController
-                    strongSelf.mediaRestrictedTooltipControllerMode = false
-                    tooltipController.dismissed = { [weak tooltipController] _ in
-                        if let strongSelf = self, let tooltipController = tooltipController, strongSelf.mediaRestrictedTooltipController === tooltipController {
-                            strongSelf.mediaRestrictedTooltipController = nil
-                        }
-                    }
-                    strongSelf.present(tooltipController, in: .window(.root), with: TooltipControllerPresentationArguments(sourceNodeAndRect: {
-                        if let strongSelf = self {
-                            return (strongSelf.chatDisplayNode, rect)
-                        }
-                        return nil
-                    }))
+            } else if case .mediaRecording = subject, mediaInputDisabledByGroupCall(hasActiveGroupCall: strongSelf.presentationInterfaceState.hasActiveGroupCall, sessionAdmitsVoiceMessagesDuringCalls: strongSelf.context.sharedContext.mediaManager.audioSession.admitsVoiceMessagesDuringCalls) {
+                // The button is disabled because of the group call (the production stack). Under the concurrent
+                // session the call never disables it: a video message is refused at the press instead.
+                let text: String
+                if let channel = strongSelf.presentationInterfaceState.renderedPeer?.peer as? TelegramChannel, case .broadcast = channel.info {
+                    text = strongSelf.presentationInterfaceState.strings.Conversation_LiveStreamMediaRecordingRestricted
+                } else {
+                    text = strongSelf.presentationInterfaceState.strings.Conversation_VoiceChatMediaRecordingRestricted
                 }
+                strongSelf.presentMediaRecordingCallTooltip(text: text)
             }
         }, displayVideoUnmuteTip: { [weak self] location in
             guard let strongSelf = self, !strongSelf.didDisplayVideoUnmuteTooltip, let layout = strongSelf.validLayout, strongSelf.traceVisibility() && isTopmostChatController(strongSelf) else {
@@ -3743,49 +3795,47 @@ extension ChatControllerImpl {
                 actionButtonText = strongSelf.presentationData.strings.Conversation_StopQuizConfirmation
             }
             
-            let actionSheet = ActionSheetController(presentationData: strongSelf.presentationData)
-            actionSheet.setItemGroups([ActionSheetItemGroup(items: [
-                ActionSheetTextItem(title: actionTitle),
-                ActionSheetButtonItem(title: actionButtonText, color: .destructive, action: { [weak self, weak actionSheet] in
-                    actionSheet?.dismissAnimated()
-                    guard let strongSelf = self else {
-                        return
-                    }
-                    let disposables: DisposableDict<EngineMessage.Id>
-                    if let current = strongSelf.selectMessagePollOptionDisposables {
-                        disposables = current
-                    } else {
-                        disposables = DisposableDict()
-                        strongSelf.selectMessagePollOptionDisposables = disposables
-                    }
-                    let controller = OverlayStatusController(theme: strongSelf.presentationData.theme, type: .loading(cancelled: nil))
-                    strongSelf.present(controller, in: .window(.root))
-                    let signal = strongSelf.context.engine.messages.requestClosePoll(messageId: id)
-                    |> afterDisposed { [weak controller] in
-                        Queue.mainQueue().async {
-                            controller?.dismiss()
-                        }
-                    }
-                    disposables.set((signal
-                    |> deliverOnMainQueue).startStrict(error: { _ in
-                    }, completed: {
+            let alertController = AlertScreen(
+                text: actionTitle,
+                actions: [
+                    AlertScreen.Action(title: strongSelf.presentationData.strings.Common_Cancel, type: .generic),
+                    AlertScreen.Action(title: actionButtonText, type: .defaultDestructive, action: { [weak self] in
                         guard let strongSelf = self else {
                             return
                         }
-                        if strongSelf.selectPollOptionFeedback == nil {
-                            strongSelf.selectPollOptionFeedback = HapticFeedback()
+                        let disposables: DisposableDict<EngineMessage.Id>
+                        if let current = strongSelf.selectMessagePollOptionDisposables {
+                            disposables = current
+                        } else {
+                            disposables = DisposableDict()
+                            strongSelf.selectMessagePollOptionDisposables = disposables
                         }
-                        strongSelf.selectPollOptionFeedback?.success()
-                    }), forKey: id)
-                })
-            ]), ActionSheetItemGroup(items: [
-                ActionSheetButtonItem(title: strongSelf.presentationData.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak actionSheet] in
-                    actionSheet?.dismissAnimated()
-                })
-            ])])
+                        let controller = OverlayStatusController(theme: strongSelf.presentationData.theme, type: .loading(cancelled: nil))
+                        strongSelf.present(controller, in: .window(.root))
+                        let signal = strongSelf.context.engine.messages.requestClosePoll(messageId: id)
+                        |> afterDisposed { [weak controller] in
+                            Queue.mainQueue().async {
+                                controller?.dismiss()
+                            }
+                        }
+                        disposables.set((signal
+                        |> deliverOnMainQueue).startStrict(error: { _ in
+                        }, completed: {
+                            guard let strongSelf = self else {
+                                return
+                            }
+                            if strongSelf.selectPollOptionFeedback == nil {
+                                strongSelf.selectPollOptionFeedback = HapticFeedback()
+                            }
+                            strongSelf.selectPollOptionFeedback?.success()
+                        }), forKey: id)
+                    })
+                ],
+                updatedPresentationData: (initial: strongSelf.presentationData, signal: .single(strongSelf.presentationData))
+            )
             
             strongSelf.chatDisplayNode.dismissInput()
-            strongSelf.present(actionSheet, in: .window(.root))
+            strongSelf.present(alertController, in: .window(.root))
         }, updateInputLanguage: { [weak self] f in
             if let strongSelf = self {
                 strongSelf.updateChatPresentationInterfaceState(animated: true, interactive: true, {
@@ -3990,6 +4040,13 @@ extension ChatControllerImpl {
             unarchiveAutomaticallyArchivedPeer(account: strongSelf.context.account, peerId: peerId)
             
             strongSelf.present(UndoOverlayController(presentationData: strongSelf.presentationData, content: .succeed(text: strongSelf.presentationData.strings.Conversation_UnarchiveDone, timeout: nil, customUndoText: nil), elevatedLayout: false, action: { _ in return false }), in: .current)
+        }, reportPeerNotSpam: { [weak self] in
+            guard let self, case let .peer(peerId) = self.chatLocation else {
+                return
+            }
+            let _ = self.context.engine.peers.reportPeerNotSpam(peerId: peerId).startStandalone()
+            
+            self.present(UndoOverlayController(presentationData: self.presentationData, content: .actionSucceeded(title: self.presentationData.strings.Conversation_NotSpamDone_Title, text: self.presentationData.strings.Conversation_UnarchiveDone, cancel: nil, destructive: false), elevatedLayout: false, action: { _ in return false }), in: .current)
         }, scrollToTop: { [weak self] in
             guard let strongSelf = self else {
                 return
@@ -4442,17 +4499,10 @@ extension ChatControllerImpl {
                     guard let self, let peer = self.presentationInterfaceState.renderedPeer?.peer else {
                         return
                     }
-                    if let controller = self.context.sharedContext.makePeerInfoController(
-                        context: self.context,
-                        updatedPresentationData: nil,
-                        peer: EnginePeer(peer),
-                        mode: .gifts,
-                        avatarInitiallyExpanded: false,
-                        fromChat: false,
-                        requestsContext: nil
-                    ) {
-                        self.push(controller)
-                    }
+                    // No source: this completes on the gift screen, over the chat.
+                    self.context.sharedContext.pushPeerInfoController(context: self.context, peer: EnginePeer(peer), mode: .gifts, push: { [weak self] controller in
+                        self?.push(controller)
+                    })
                 })
                 self.push(controller)
             }
@@ -4821,6 +4871,25 @@ extension ChatControllerImpl {
             return self
         }, statuses: ChatPanelInterfaceInteractionStatuses(editingMessage: self.editingMessage.get(), startingBot: self.startingBot.get(), unblockingPeer: self.unblockingPeer.get(), searching: self.searching.get(), loadingMessage: self.loadingMessage.get(), inlineSearch: self.performingInlineSearch.get()))
         
+        interfaceInteraction.replaceVoiceDraft = { [weak self] mediaDraft, textState, transition in
+            guard let self else {
+                return
+            }
+            self.updateChatPresentationInterfaceState(transition: transition, interactive: true, {
+                $0.updatedInterfaceState { $0.withUpdatedMediaDraftState(mediaDraft).withUpdatedEffectiveInputState(textState) }
+            })
+            if mediaDraft == nil, self.audioRecorderValue != nil {
+                // A paused recording's draft keeps its recorder here (for resuming), and a new recording only starts
+                // once there is none: the draft is gone, so is the recorder. The dictation keeps its own reference for
+                // Undo, which brings back the draft, and resuming from that draft makes a new recorder from its data.
+                self.recorderDataDisposable.set(nil)
+                self.audioRecorder.set(.single(nil))
+            }
+            self.updateDownButtonVisibility()
+            // Laid out now rather than with the next frame (as interactive changes are), so that the dictation moves its
+            // own pieces from where everything is going, on the same transition.
+            self.chatDisplayNode.view.layoutIfNeeded()
+        }
         self.interfaceInteraction = interfaceInteraction
         
         if let search = self.focusOnSearchAfterAppearance {
@@ -4998,6 +5067,7 @@ extension ChatControllerImpl {
     }
     
     func setupChatHistoryNode(historyNode: ChatHistoryListNodeImpl) {
+        historyNode.feedRecommendationVisit = self.feedRecommendationVisit
         self.historyStateDisposable?.dispose()
         self.historyStateDisposable = historyNode.historyState.get().startStrict(next: { [weak self] state in
             if let strongSelf = self {
@@ -5066,6 +5136,7 @@ extension ChatControllerImpl {
                         })
                     }
                 
+                    self.context.account.viewTracker.updateVisibleMessageCounters(context: self.messageCounterContext, threads: [(peerId, nil)])
                     self.chatUnreadMentionCountDisposable?.dispose()
                     self.chatUnreadMentionCountDisposable = (self.context.account.viewTracker.unseenPersonalMessagesAndReactionCount(peerId: peerId, threadId: nil) |> deliverOnMainQueue).startStrict(next: { [weak self] mentionCount, reactionCount, pollVoteCount in
                         if let strongSelf = self {
@@ -5081,6 +5152,12 @@ extension ChatControllerImpl {
                         }
                     })
                 } else if let peerId = self.chatLocation.peerId, let threadId = self.chatLocation.threadId {
+                    // A forum topic's keys; an ordinary reply thread has none (its counts are 0, no buttons).
+                    if case let .replyThread(replyThreadMessage) = self.chatLocation, replyThreadMessage.isForumPost {
+                        self.context.account.viewTracker.updateVisibleMessageCounters(context: self.messageCounterContext, threads: [(peerId, threadId)])
+                    } else {
+                        self.context.account.viewTracker.updateVisibleMessageCounters(context: self.messageCounterContext, threads: [])
+                    }
                     self.chatUnreadMentionCountDisposable?.dispose()
                     self.chatUnreadMentionCountDisposable = (self.context.account.viewTracker.unseenPersonalMessagesAndReactionCount(peerId: peerId, threadId: threadId) |> deliverOnMainQueue).startStrict(next: { [weak self] mentionCount, reactionCount, pollVoteCount in
                         if let strongSelf = self {
@@ -5170,6 +5247,7 @@ extension ChatControllerImpl {
                                 transition: .spring(duration: 0.4)
                             )
                             strongSelf.chatDisplayNode.overlayTitleActivities = titleActivities
+                            strongSelf.chatDisplayNode.updateCompanionTypingTargets()
                             
                             strongSelf.peerInputActivitiesPromise.set(.single(activities))
                             
@@ -5298,6 +5376,9 @@ extension ChatControllerImpl {
                         moreInfo = false
                     case .voiceMessagesForbidden:
                         strongSelf.interfaceInteraction?.displayRestrictedInfo(.premiumVoiceMessages, .alert)
+                        return
+                    case .starsBalanceTooLow:
+                        strongSelf.presentStarsTopUpForFailedPaidMessage()
                         return
                     case .nonPremiumMessagesForbidden:
                         if let peer = strongSelf.presentationInterfaceState.renderedPeer?.chatMainPeer {
@@ -5699,8 +5780,35 @@ extension ChatControllerImpl {
             }
         }
         
-        if self.didAppear {
+        // On screen now, not merely appeared once (`didAppear` never resets): a chat that has disappeared since, or that a
+        // tapped notification's read hold found covered, binds its current history node when it is on screen again
+        // (viewDidAppear, inFocusUpdated). This runs after a topic switch's synchronous swap, which binds the same way.
+        if self.isOnScreen {
             historyNode.canReadHistory.set(self.computedCanReadHistoryPromise.get())
         }
+    }
+}
+
+extension ChatControllerImpl {
+    /// The tooltip over the record button that says why a recording cannot start during a group call.
+    func presentMediaRecordingCallTooltip(text: String) {
+        guard let rect = self.chatDisplayNode.frameForInputActionButton() else {
+            return
+        }
+        self.mediaRestrictedTooltipController?.dismiss()
+        let tooltipController = TooltipController(content: .text(text), baseFontSize: self.presentationData.listsFontSize.baseDisplaySize)
+        self.mediaRestrictedTooltipController = tooltipController
+        self.mediaRestrictedTooltipControllerMode = false
+        tooltipController.dismissed = { [weak self, weak tooltipController] _ in
+            if let self, let tooltipController, self.mediaRestrictedTooltipController === tooltipController {
+                self.mediaRestrictedTooltipController = nil
+            }
+        }
+        self.present(tooltipController, in: .window(.root), with: TooltipControllerPresentationArguments(sourceNodeAndRect: { [weak self] in
+            if let self {
+                return (self.chatDisplayNode, rect)
+            }
+            return nil
+        }))
     }
 }

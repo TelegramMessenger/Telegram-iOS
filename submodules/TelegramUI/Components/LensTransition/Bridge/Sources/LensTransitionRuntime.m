@@ -25,9 +25,106 @@ static SEL LTSelector(LTKey key) { return NSSelectorFromString(LTName(key)); }
     UIView *menu;
     void (^animations)(void);
     void (^completion)(void);
+    NSArray *watchers;
 }
 @end
 @implementation LTTransitionState @end
+
+// UIKit's morph views of a window, in its morph containers (its direct subviews while a morph runs). The morph view is
+// `UIKit.MagicMorphView` on iOS 27 and `_UIMagicMorphView` on 26.5; a later rename finds none, and nothing is hidden.
+static void LTCollectMorphViews(UIView *view, NSArray<Class> *morphClasses, NSMutableArray<UIView *> *result) {
+    for (Class morphClass in morphClasses) {
+        if ([view isKindOfClass:morphClass]) { [result addObject:view]; return; }
+    }
+    for (UIView *subview in view.subviews) LTCollectMorphViews(subview, morphClasses, result);
+}
+static NSArray<UIView *> *LTMorphViews(UIWindow *window) {
+    Class containerClass = NSClassFromString(LTName(LTMorphContainer));
+    NSMutableArray<Class> *morphClasses = [NSMutableArray new];
+    for (NSNumber *key in @[@(LTMorphView), @(LTMorphViewLegacy)]) {
+        Class morphClass = NSClassFromString(LTName((LTKey)key.unsignedIntegerValue));
+        if (morphClass) [morphClasses addObject:morphClass];
+    }
+    NSMutableArray<UIView *> *result = [NSMutableArray new];
+    if (!window || !containerClass || morphClasses.count == 0) return result;
+    for (UIView *subview in window.subviews) {
+        if ([subview isKindOfClass:containerClass]) LTCollectMorphViews(subview, morphClasses, result);
+    }
+    return result;
+}
+
+// A morph view's final on-screen size: its model geometry, which the morph does not change while it runs.
+static CGFloat LTFinalSize(UIView *view) {
+    CGRect rect = [view.layer convertRect:view.layer.bounds toLayer:nil];
+    return MAX(rect.size.width, rect.size.height);
+}
+// Follows one morph view that ends at the pivot (a closing menu collapsing into it) and hides it once it has entered the
+// destination's frame (been outside it, then wholly inside): from then on it no longer shapes the merge, and is a darker
+// disc in the button that shrinks to a speck under its icon. One that never was outside is hidden once its on-screen
+// size has come down to its final size after being larger; its spring overshoots below that size and grows back to it,
+// and UIKit keeps it, a glass droplet, until the whole morph completes. A new
+// view that never was larger (no collapse, as under Reduce Motion) is left alone; one taken over from a running morph
+// is already collapsing (a close a frame into its opening finds the menu's view still at the pivot's size), so it is
+// hidden at once. Hidden, not alpha 0: UIKit sets a morph view's alpha back every frame, while it keeps its hidden state
+// (paused in lldb, either one removed the droplet). It cannot fade: an opacity animation on it showed in its
+// presentation layer, but on screen the disc kept its full darkness down to a nominal opacity of 0.09 (K2).
+@interface LTCollapseWatcher : NSObject
+- (instancetype)initWithView:(UIView *)view destination:(CGRect)destination collapsing:(BOOL)collapsing;
+- (void)finish;
+- (void)cancel;
+@end
+@implementation LTCollapseWatcher {
+    __weak UIView *_view;
+    CGFloat _finalSize;
+    CGRect _destination;
+    BOOL _wasLarger;
+    BOOL _wasOutside;
+    BOOL _hid;
+    CFTimeInterval _deadline;
+    CADisplayLink *_link;
+}
+- (instancetype)initWithView:(UIView *)view destination:(CGRect)destination collapsing:(BOOL)collapsing {
+    self = [super init];
+    if (self) {
+        _view = view;
+        _finalSize = LTFinalSize(view);
+        _destination = destination;
+        _wasLarger = collapsing;
+        _deadline = CACurrentMediaTime() + 2.0;
+        _link = [CADisplayLink displayLinkWithTarget:self selector:@selector(tick:)];
+        [_link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+    }
+    return self;
+}
+- (void)tick:(CADisplayLink *)link {
+    UIView *view = _view;
+    if (!view.window || view.hidden || CACurrentMediaTime() > _deadline) { [self stopLink]; return; }
+    CALayer *layer = view.layer.presentationLayer ?: view.layer;
+    CGRect rect = [layer convertRect:layer.bounds toLayer:nil];
+    BOOL inside = !CGRectIsNull(_destination) && CGRectContainsRect(CGRectInset(_destination, -0.5, -0.5), rect);
+    BOOL larger = MAX(rect.size.width, rect.size.height) > _finalSize + 0.5;
+    _wasLarger = _wasLarger || larger;
+    _wasOutside = _wasOutside || (larger && !inside);
+    if (!_wasLarger) return;
+    // Larger than its final size, it is hidden only once it has entered the destination.
+    if (larger && !(inside && _wasOutside)) return;
+    [self hide];
+}
+- (void)hide {
+    _view.hidden = YES;
+    _hid = YES;
+    [self stopLink];
+}
+- (void)stopLink { [_link invalidate]; _link = nil; }
+// UIKit removes the view with the rest of the morph right after its completion.
+- (void)finish { [self stopLink]; }
+// A newer transition takes the morph over and may keep the view: show it again first.
+- (void)cancel {
+    [self stopLink];
+    if (_hid) _view.hidden = NO;
+    _hid = NO;
+}
+@end
 static char LTStateKey;
 static LTTransitionState *LTState(id object) { return objc_getAssociatedObject(object, &LTStateKey); }
 static void LTAttach(id object, LTTransitionState *state) { objc_setAssociatedObject(object, &LTStateKey, state, OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
@@ -48,6 +145,8 @@ static void LTFinish(id o, SEL s) {
     void (^block)(void) = state->completion;
     state->completion = nil;
     state->animations = nil;
+    for (LTCollapseWatcher *watcher in state->watchers) [watcher finish];
+    state->watchers = nil;
     if (block) block();
 }
 static void LTAnimate(id o, SEL s) { void (^block)(void) = LTState(o)->animations; if (block) block(); }
@@ -125,6 +224,7 @@ static NSMapTable<UIView *, LTTransitionDriver *> *LTActiveTransitions;
     id _context;
     id _actions;
     BOOL _started;
+    BOOL _tookOver;
 }
 + (BOOL)isSupported { return LTPrepare(); }
 + (id)visibilityAssertionForView:(UIView *)view {
@@ -155,6 +255,13 @@ static NSMapTable<UIView *, LTTransitionDriver *> *LTActiveTransitions;
         if (!LTActiveTransitions) LTActiveTransitions = [NSMapTable weakToWeakObjectsMapTable];
         LTTransitionDriver *previous = [LTActiveTransitions objectForKey:sourceIdentity ?: source.view];
         id previousNative = previous && previous->_started && LTState(previous->_actions)->completion ? previous->_native : nil;
+        _tookOver = previousNative != nil;
+        if (previousNative) {
+            // UIKit hands this transition the running morph: it sees the previous one's views as they are.
+            LTTransitionState *previousState = LTState(previous->_actions);
+            for (LTCollapseWatcher *watcher in previousState->watchers) [watcher cancel];
+            previousState->watchers = nil;
+        }
         _native = ((Initialize)objc_msgSend)([LTCoordinatorClass alloc], LTSelector(LTInitialize), _context, previousNative);
         if (!_native) return nil;
         // UIKit transfers the active morph, including its source-side portals.
@@ -173,7 +280,39 @@ static NSMapTable<UIView *, LTTransitionDriver *> *LTActiveTransitions;
     // Always use presentation semantics. Closing reverses previews; UIKit's
     // dismissal mode would remove the caller's host from its hierarchy.
     // Install before starting: disabled animations can finish synchronously.
-    LTState(_actions)->completion = [completion copy];
+    LTTransitionState *state = LTState(_actions);
+    state->completion = [completion copy];
+    UIWindow *window = state->host.window;
+    // Each morph view's final on-screen size before this transition starts.
+    NSMapTable<UIView *, NSNumber *> *before = _hidesCollapsedSource ? [NSMapTable strongToStrongObjectsMapTable] : nil;
+    for (UIView *view in _hidesCollapsedSource ? LTMorphViews(window) : @[]) {
+        [before setObject:@(LTFinalSize(view)) forKey:view];
+    }
     ((void (*)(id, SEL))objc_msgSend)(_native, LTSelector(LTStart));
+    // A transition that already completed (animations disabled) has nothing left to hide.
+    if (!_hidesCollapsedSource || !state->completion) return;
+    // The morph views ending at the pivot's size: the source collapsing into it. New ones, and, when this transition takes
+    // a running morph over (a close during the opening), the ones it inherits; any other view already there belongs to
+    // another transition.
+    CGFloat pivotSize = MAX(state->pivot.size.width, state->pivot.size.height) + 0.5;
+    // This transition's destination, on screen in the morph's window. Not a morph view's model frame: UIKit's transform
+    // views between the container and them are offset until the morph ends.
+    UITargetedPreview *destination = state->destination;
+    UIView *destinationContainer = destination.target.container;
+    CGRect destinationFrame = CGRectNull;
+    if (destinationContainer.window && window) {
+        CGSize size = destination.size;
+        CGPoint center = destination.target.center;
+        CGRect rect = CGRectMake(center.x - size.width * 0.5, center.y - size.height * 0.5, size.width, size.height);
+        destinationFrame = [destinationContainer.window convertRect:[destinationContainer convertRect:rect toView:nil] toWindow:window];
+    }
+    NSMutableArray<LTCollapseWatcher *> *watchers = [NSMutableArray new];
+    for (UIView *view in LTMorphViews(window)) {
+        if (LTFinalSize(view) > pivotSize) continue;
+        BOOL inherited = [before objectForKey:view] != nil;
+        if (inherited && !_tookOver) continue;
+        [watchers addObject:[[LTCollapseWatcher alloc] initWithView:view destination:destinationFrame collapsing:inherited]];
+    }
+    state->watchers = watchers;
 }
 @end

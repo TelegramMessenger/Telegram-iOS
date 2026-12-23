@@ -6,15 +6,19 @@ import MtProtoKit
 
 /// `confirmed` gets the stored configuration once the server confirmed it is current (a new one was
 /// stored, or the stored one is not modified).
-func updateAppConfigurationOnce(postbox: Postbox, network: Network, confirmed: ((AppConfiguration) -> Signal<Void, NoError>)? = nil) -> Signal<Void, NoError> {
+///
+/// `forced` asks with hash 0, so the server answers with the configuration itself and never with
+/// `appConfigNotModified` for the hash stored here. `requestError` gets the request's error, if it fails.
+func updateAppConfigurationOnce(postbox: Postbox, network: Network, forced: Bool = false, confirmed: ((AppConfiguration) -> Signal<Void, NoError>)? = nil, requestError: Atomic<MTRpcError?>? = nil) -> Signal<Void, NoError> {
     return fetchAppConfiguration(
-        storedHash: postbox.transaction { transaction -> Int32 in
+        storedHash: forced ? .single(0) : postbox.transaction { transaction -> Int32 in
             return currentAppConfiguration(transaction: transaction).hash
         },
         request: { hash in
             return network.request(Api.functions.help.getAppConfig(hash: hash))
             |> map(Optional.init)
-            |> `catch` { _ -> Signal<Api.help.AppConfig?, NoError> in
+            |> `catch` { error -> Signal<Api.help.AppConfig?, NoError> in
+                let _ = requestError?.swap(error)
                 return .single(nil)
             }
         },
@@ -73,6 +77,23 @@ func fetchAppConfiguration(storedHash: Signal<Int32, NoError>, request: @escapin
             }
         }
     }
+}
+
+/// One refresh of the app configuration for the refresh machine: `updateAppConfigurationOnce` (with the stored hash when
+/// `sendsHash`), its request's error turned into the outcome. A not-modified answer is an answer, and `confirmed` gets
+/// the stored configuration for it as for a new one.
+func updateAppConfigurationOnceReporting(postbox: Postbox, network: Network, sendsHash: Bool, confirmed: ((AppConfiguration) -> Signal<Void, NoError>)?) -> Signal<RefreshOutcome, NoError> {
+    let requestError = Atomic<MTRpcError?>(value: nil)
+    return refreshQuiet(updateAppConfigurationOnce(postbox: postbox, network: network, forced: !sendsHash, confirmed: confirmed, requestError: requestError) |> ignoreValues)
+    |> then(Signal { subscriber in
+        if let error = requestError.with({ $0 }) {
+            subscriber.putNext(refreshOutcome(failure: error))
+        } else {
+            subscriber.putNext(.answered(nextMillis: nil))
+        }
+        subscriber.putCompletion()
+        return EmptyDisposable
+    })
 }
 
 func managedAppConfigurationUpdates(postbox: Postbox, network: Network, confirmed: ((AppConfiguration) -> Signal<Void, NoError>)? = nil) -> Signal<Void, NoError> {

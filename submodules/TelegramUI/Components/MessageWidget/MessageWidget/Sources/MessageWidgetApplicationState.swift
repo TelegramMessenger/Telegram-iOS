@@ -12,9 +12,28 @@ public final class MessageWidgetApplicationState {
     public var isActive: Bool = true {
         didSet {
             assert(Thread.isMainThread, "MessageWidgetApplicationState is main-thread only")
+            MessageWidgetApplicationState.lock.lock()
+            MessageWidgetApplicationState.activeOnAnyThread = self.isActive
+            MessageWidgetApplicationState.lock.unlock()
+            if self.isActive && !oldValue {
+                // A process quiet since may have died while the app was not: the extension's supervisor blames no one for it.
+                MessageWidgetExtensionSupervisor.shared.noteActivated(now: MessageWidgetCore.mediaTime())
+            }
             if oldValue != self.isActive {
                 NotificationCenter.default.post(name: MessageWidgetApplicationState.didChangeNotification, object: self)
             }
         }
+    }
+
+    private static let lock = NSLock()
+    private static var activeOnAnyThread = true
+
+    /// The value main last set, for any thread (the runtime extension's supervisor, on the widgets' queues).
+    static var isActiveOnAnyThread: Bool {
+        MessageWidgetApplicationState.lock.lock()
+        defer {
+            MessageWidgetApplicationState.lock.unlock()
+        }
+        return MessageWidgetApplicationState.activeOnAnyThread
     }
 }

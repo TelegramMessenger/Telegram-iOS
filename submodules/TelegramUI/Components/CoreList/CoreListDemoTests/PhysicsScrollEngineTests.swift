@@ -210,6 +210,29 @@ final class PhysicsScrollEngineTests: XCTestCase {
         XCTAssertTrue(f.engine.gestureRecognizerShouldBegin(f.pan))
     }
 
+    func test_shouldBegin_asksTheHostFirst() {
+        // The host's `panShouldBegin` (the chat's: a message widget's claimed sideways drag) is asked before the
+        // two-touch branch, which returns early and is always there in the chat (its selection pan): placed after it, the
+        // question would never be asked in the chat.
+        let f = makeArbitrationFixture()
+        let twoFinger = UIPanGestureRecognizer()
+        twoFinger.minimumNumberOfTouches = 2
+        f.host.addGestureRecognizer(twoFinger)
+        XCTAssertTrue(f.engine.gestureRecognizerShouldBegin(f.pan), "the two-touch branch alone lets one finger begin")
+
+        var asked: [UIPanGestureRecognizer] = []
+        f.engine.panShouldBegin = { pan in
+            asked.append(pan)
+            return false
+        }
+        XCTAssertFalse(f.engine.gestureRecognizerShouldBegin(f.pan), "the host keeps the list off the touch")
+        XCTAssertEqual(asked.count, 1)
+        XCTAssertTrue(asked.first === f.pan, "the host is handed the engine's own pan")
+
+        f.engine.panShouldBegin = { _ in true }
+        XCTAssertTrue(f.engine.gestureRecognizerShouldBegin(f.pan), "a host that lets it begin changes nothing")
+    }
+
     func test_shouldBegin_allowsARecognizerThatIsNotOurPan() {
         let f = makeArbitrationFixture()
         let control = StubTrackingControl(frame: f.host.bounds)

@@ -5,18 +5,18 @@
 
 namespace wr {
 
-double Performance::now(JSContext* ctx) {
+double Performance::now(Cx* ctx) {
     return currentHighResTime(ctx);
 }
 
-double Performance::timeOrigin(JSContext* ctx) {
+double Performance::timeOrigin(Cx* ctx) {
     return HostState::of(ctx).wallTimeOrigin();
 }
 
-Object Performance::toJSON(JSContext* ctx) {
-    Value object = Value::adopt(ctx, checked(ctx, JS_NewObject(ctx)));
-    check(ctx, JS_DefinePropertyValueStr(ctx, object.get(), "timeOrigin", JS_NewFloat64(ctx, this->timeOrigin(ctx)), JS_PROP_C_W_E));
-    return Object(std::move(object));
+Object Performance::toJSON(Cx* ctx) {
+    const Local object = ctx->newObject();
+    ctx->defineData(object, "timeOrigin", ctx->number(this->timeOrigin(ctx)), Writable | Enumerable | Configurable);
+    return Object(object);
 }
 
 } // namespace wr

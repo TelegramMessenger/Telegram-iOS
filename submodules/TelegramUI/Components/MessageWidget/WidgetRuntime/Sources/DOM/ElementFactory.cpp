@@ -8,8 +8,8 @@
 namespace wr {
 
 /// "valid custom element name" (HTML), loosely: a lowercase ASCII start and a hyphen.
-static bool looksLikeCustomElementName(JSContext* ctx, JSAtom name) {
-    String s = String::fromAtom(ctx, name);
+static bool looksLikeCustomElementName(Cx* ctx, AtomId name) {
+    String s = ctx->atomToString(name);
     if (s.empty() || !(s.at(0) >= 'a' && s.at(0) <= 'z')) {
         return false;
     }
@@ -20,7 +20,7 @@ static bool looksLikeCustomElementName(JSContext* ctx, JSAtom name) {
     return i < s.length();
 }
 
-Ref<Element> createElementNode(JSContext* ctx, Document& document, Namespace ns, JSAtom localName, JSAtom prefix, JSAtom otherNamespace) {
+Ref<Element> createElementNode(Cx* ctx, Document& document, Namespace ns, AtomId localName, AtomId prefix, AtomId otherNamespace) {
     if (ns == Namespace::HTML) {
         DOMState& state = DOMState::of(ctx);
         int iface = state.htmlInterface(localName);
@@ -58,7 +58,7 @@ Ref<Element> createElementNode(JSContext* ctx, Document& document, Namespace ns,
     }
     if (ns == Namespace::SVG) {
         // SVG 2's interfaces for the elements that have geometry (V3b plan, Task 4); every other one is an SVGElement.
-        const String name = String::fromAtom(ctx, localName);
+        const String name = ctx->atomToString(localName);
         for (const char* shape : {"rect", "circle", "ellipse", "line", "polyline", "polygon", "path"}) {
             if (name.equalsASCII(shape)) {
                 return create<SVGGeometryElement>(ctx, idl::kSVGGeometryElement, ctx, document, ns, localName, prefix, otherNamespace);

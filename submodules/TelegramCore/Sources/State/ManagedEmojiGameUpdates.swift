@@ -76,21 +76,33 @@ func updateEmojiGameInfo(transaction: Transaction, _ f: (EmojiGameInfo) -> Emoji
     }
 }
 
-func updateEmojiGameInfoOnce(postbox: Postbox, network: Network) -> Signal<Void, NoError> {
-    return network.request(Api.functions.messages.getEmojiGameInfo())
-    |> map(Optional.init)
-    |> `catch` { _ -> Signal<Api.messages.EmojiGameInfo?, NoError> in
-        return .single(nil)
-    }
-    |> mapToSignal { result -> Signal<Void, NoError> in
-        guard let result else {
-            return .complete()
-        }
-        return postbox.transaction { transaction -> Void in
-            let info = EmojiGameInfo(apiEmojiGameInfo: result)
-            updateEmojiGameInfo(transaction: transaction) { _ in
-                return info
+/// One refresh of the emoji game's info (launch sync time, Part 4b): `messages.getEmojiGameInfo`, stored, then the
+/// outcome; an error stores nothing.
+func synchronizeEmojiGameInfoOnce(postbox: Postbox, network: Network) -> Signal<RefreshOutcome, NoError> {
+    return refreshAnswer(network.request(Api.functions.messages.getEmojiGameInfo()))
+    |> mapToSignal { answer -> Signal<RefreshOutcome, NoError> in
+        switch answer {
+        case let .error(error):
+            return .single(refreshOutcome(failure: error))
+        case let .value(result):
+            return postbox.transaction { transaction -> RefreshOutcome in
+                let info = EmojiGameInfo(apiEmojiGameInfo: result)
+                updateEmojiGameInfo(transaction: transaction) { _ in
+                    return info
+                }
+                return .answered(nextMillis: nil)
             }
+        }
+    }
+}
+
+func updateEmojiGameInfoOnce(postbox: Postbox, network: Network) -> Signal<Void, NoError> {
+    return synchronizeEmojiGameInfoOnce(postbox: postbox, network: network)
+    |> mapToSignal { outcome -> Signal<Void, NoError> in
+        if case .answered = outcome {
+            return .single(Void())
+        } else {
+            return .complete()
         }
     }
 }

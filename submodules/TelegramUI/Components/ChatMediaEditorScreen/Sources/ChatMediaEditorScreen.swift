@@ -81,13 +81,29 @@ public enum ChatMediaEditorInitialTool {
 
 let chatMediaEditorToolbarHeight: CGFloat = 49.0
 
-final class ChatMediaEditorPassthroughView: UIView {
+class ChatMediaEditorPassthroughView: UIView {
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         let result = super.hitTest(point, with: event)
         if result === self {
             return nil
         }
         return result
+    }
+}
+
+// Holds the caption panel. A drag that starts on the caption (a selection handle, the loupe, a long caption's scroll)
+// belongs to its text view, so the window's interactive keyboard drag must not arm from it: it moved the keyboard, the
+// panel on it and the photo centred above it with the finger (#287). The legacy gallery's interface view opted out the
+// same way. A drag on the photo, or on the dim over it while the caption is edited, still drags the keyboard.
+final class ChatMediaEditorCaptionContainerView: ChatMediaEditorPassthroughView {
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+
+        self.disablesInteractiveKeyboardGestureRecognizer = true
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
     }
 }
 
@@ -155,7 +171,7 @@ public final class ChatMediaEditorScreen: ViewController, ChatMediaGalleryContro
         var sourceProgressNode: RadialStatusNode?
         private var isSourceProgressRevealPending = false
         let captionDimView: UIView
-        let captionContainerView: ChatMediaEditorPassthroughView
+        let captionContainerView: ChatMediaEditorCaptionContainerView
         let recipientArrowView: UIImageView
         let recipientLabel: UILabel
         private(set) var captionPanelView: TGCaptionPanelView?
@@ -192,6 +208,9 @@ public final class ChatMediaEditorScreen: ViewController, ChatMediaGalleryContro
             }
         }
         var drawingScreen: DrawingScreen?
+        var subtitlesCoordinator: MediaEditorCaptionsCoordinator?
+        /// The captions' phrase editor is up: the paint tool's controls and the bottom bar hide under it.
+        var isEditingSubtitles = false
         var toolsScreen: MediaToolsScreen?
         var toolsSection: ChatMediaEditorToolsTab = .adjustments
         var paintMode: ChatMediaEditorPaintTab = .draw
@@ -284,7 +303,7 @@ public final class ChatMediaEditorScreen: ViewController, ChatMediaGalleryContro
             self.captionDimView.backgroundColor = UIColor(white: 0.0, alpha: 0.4)
             self.captionDimView.alpha = 0.0
 
-            self.captionContainerView = ChatMediaEditorPassthroughView()
+            self.captionContainerView = ChatMediaEditorCaptionContainerView()
 
             self.recipientArrowView = UIImageView(image: TGComponentsImageNamed("PhotoPickerArrow"))
             self.recipientLabel = UILabel()
@@ -346,7 +365,8 @@ public final class ChatMediaEditorScreen: ViewController, ChatMediaGalleryContro
                         }
                     }
                 } else {
-                    captionPanelView.setTimeout(0, isVideo: self.subject.isVideo, isCaptionAbove: false)
+                    self.isCaptionAbove = controller.initialIsCaptionAbove
+                    captionPanelView.setTimeout(0, isVideo: self.subject.isVideo, isCaptionAbove: self.isCaptionAbove)
                     captionPanelView.setCaption(controller.initialCaption)
                 }
                 captionPanelView.sendPressed = { [weak self] _ in
@@ -651,7 +671,7 @@ public final class ChatMediaEditorScreen: ViewController, ChatMediaGalleryContro
             } else {
                 mode = .gallery(activeTab: self.activeToolbarTab)
             }
-            let buttonsHidden = chatMediaEditorBottomControlsAreHidden(mode: mode, keyboardHeight: keyboardHeight, paintControlsVisible: self.paintControlsVisible)
+            let buttonsHidden = chatMediaEditorBottomControlsAreHidden(mode: mode, keyboardHeight: keyboardHeight, paintControlsVisible: self.paintControlsVisible && !self.isEditingSubtitles)
             let isToolToolbar: Bool
             if case .gallery = mode {
                 isToolToolbar = false
@@ -1039,6 +1059,7 @@ public final class ChatMediaEditorScreen: ViewController, ChatMediaGalleryContro
     let captions: ChatMediaEditorCaptionAdapter?
     let initialTool: ChatMediaEditorInitialTool
     let initialCaption: NSAttributedString
+    let initialIsCaptionAbove: Bool
     let recipientName: String?
     let getCaptionPanelView: () -> TGCaptionPanelView?
     let hasSilentPosting: Bool
@@ -1060,6 +1081,7 @@ public final class ChatMediaEditorScreen: ViewController, ChatMediaGalleryContro
         subject: ChatMediaEditorSubject,
         initialTool: ChatMediaEditorInitialTool,
         initialCaption: NSAttributedString,
+        initialIsCaptionAbove: Bool = false,
         recipientName: String?,
         getCaptionPanelView: @escaping () -> TGCaptionPanelView?,
         hasSilentPosting: Bool,
@@ -1079,6 +1101,7 @@ public final class ChatMediaEditorScreen: ViewController, ChatMediaGalleryContro
         self.gallery = nil
         self.initialTool = initialTool
         self.initialCaption = initialCaption
+        self.initialIsCaptionAbove = initialIsCaptionAbove
         self.recipientName = recipientName
         self.getCaptionPanelView = getCaptionPanelView
         self.hasSilentPosting = hasSilentPosting
@@ -1119,6 +1142,7 @@ public final class ChatMediaEditorScreen: ViewController, ChatMediaGalleryContro
         self.gallery = gallery
         self.initialTool = .none
         self.initialCaption = NSAttributedString()
+        self.initialIsCaptionAbove = false
         self.recipientName = recipientName
         self.getCaptionPanelView = getCaptionPanelView
         self.hasSilentPosting = hasSilentPosting

@@ -12,8 +12,10 @@ reaches either photo/video pane only through `PeerInfoVisualMediaPane` (`Sources
 - **Levels** 3, 5 and 15 (`availableLevels`); 15 is an overview level as in the picker: a tap zooms to 5 around the cell,
   no pan-to-select, no long-press menu, no duration or live-photo badges (spoiler and sensitive blur stay). 15 still
   loads real previews (`compactLevelsRequestSharpImages`). The level stored in `VisualMediaStoredState` (2–12 from the
-  old grid) maps 2–3 → 3, 4–7 → 5, 8+ → 15 (`mediaGridPaneLevelColumns`); a landed zoom stores 3, 5 or 15. Rotation and
-  iPad keep the level (`isLandscape: false`).
+  old grid) maps 2–3 → 3, 4–7 → 5, 8+ → 15 (`mediaGridPaneLevelColumns`); a landed zoom stores 3, 5 or 15. The old pane
+  reads it clamped to its 2–12 (`legacyGridLevelColumns`, SparseItemGrid has no level 15) and sets it at once: the
+  SparseItemGrid tabs have no zoom since 2026-11-16 (below). Rotation and iPad keep the level
+  (`isLandscape: false`).
 - **Data** (`MediaGridPaneDataSource`): the index space is `SparseMessageList`'s total count (100 while nothing is known,
   as before). An index without a message is a hole: no image request, a shimmer cell. A state update becomes one
   `MediaGridChanges`: overlap indices whose message changed are `changed`, a count change inserts or removes at the end,
@@ -45,3 +47,31 @@ platform's XCTest and run the bundle with `xcrun xctest`.
 
 **Not verified in the app**: hole loading and a scrubber jump into unloaded history (the test account's chats have
 under 100 media, all local), the calendar jump, a forum topic.
+
+## The SparseItemGrid tabs on CoreList's engine
+
+Stories/Posts (`PeerInfoStoryPaneNode`) and the list tabs and legacy Media pane (`PeerInfoVisualMediaPaneNode`) scroll
+on their grid's `PhysicsScrollEngine` (`submodules/SparseItemGrid/CLAUDE.md`) and return it as `scrollEngine`, so the
+profile chains them like the Media tab.
+
+- **No zoom** (the user's call, 2026-11-16): no pinch and no Zoom In/Out menu (the story grid screen's is gone);
+  `canZoom` is false; the legacy Media pane loses its pinch and applies its stored level at once.
+- **No `transferVelocity`**: the panes' are no-ops (today's profile screen behind the killswitch loses the hand-off).
+- **Followers ride content motion mirrors**, one per follower, made where the view used to be added: the Stories pane's
+  folder tab and bot-preview footer, and the location map with its info row (a mirror node: the info row is inserted
+  above the map in the map's supernode); the list tabs' background with its island, and their corner masks, span the
+  content's rect (no ±100 pt clamps: the background and masks are stretchable images, the island a portal). The search
+  header that sticks under a location map's top inset, and the map's own parallax, stay placed from the offset.
+- **Selection under the chain**: the list pane's selection delegate no longer toggles the engine's driving pan
+  (`drivingPanGestureRecognizer`, the page's while chained: a UIKit cancel would release the page with its velocity);
+  the selection's `updateIsScrollEnabled(false)` turns the grid's wish off, which ends the page's drag at rest.
+- **Unpinning in today's screen** (`PeerInfoScreen`, a `UIScrollView` page with these tabs inside it): a drag down that
+  begins with the pinned tab at its top is the page's, so the tabs come back down in one gesture
+  (`PeerInfoPaneNode.setYieldsDownwardDragsAtTop`, the engine's `yieldsDownwardDragsAtMinEdge`: the tab's pan does not
+  begin and the page's takes the drag); a touch while the tab springs back onto its top goes to the page too
+  (`PeerInfoScreen.hitTest`, `isSpringingBackOntoTop`). Nested scroll views never hand a drag over, and the screen's
+  redirect looked only for a `UIScrollView`, which these grids do not have: a pinned Media tab could not be unpinned
+  at all, and one with a couple of photos (nothing to bounce) not even by a second touch (the user's reports,
+  2026-11-18). A touch on a list gliding inside its range stays with the grid, whose engine catches its own motion: on
+  K2 (2026-11-16, killswitch forced) a pinned Files tab scrolls and a touch landing on the gliding list stops it and
+  opens nothing; the list background's rounded top rides the first row through the bounce at the top.

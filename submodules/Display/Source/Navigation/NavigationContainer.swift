@@ -1076,6 +1076,9 @@ public final class NavigationContainer: ASDisplayNode, ASGestureRecognizerDelega
             self.syncKeyboard(leftEdge: childFrame.minX, transition: transition)
         }
         if child.layout != updatedLayout {
+            if case .tablet = updatedLayout.deviceMetrics.type, child.layout.inputHeight != updatedLayout.inputHeight {
+                keyboardFrameLog("NavigationContainer \(type(of: child.value)) width=\(updatedLayout.size.width) inputHeight=\(String(describing: updatedLayout.inputHeight)) of \(String(describing: layout.inputHeight))")
+            }
             child.layout = updatedLayout
             child.value.containerLayoutUpdated(updatedLayout, transition: transition)
         }
@@ -1217,6 +1220,11 @@ public final class NavigationContainer: ASDisplayNode, ASGestureRecognizerDelega
     }
 
     // Tests.
+    /// A transition that expands a screen out of another, or closes it back into it, is running.
+    var isRunningExpansionTransition: Bool {
+        return self.state.transition?.coordinator.isExpansion ?? false
+    }
+
     var transitionCoordinatorForTesting: NavigationTransitionCoordinator? {
         return self.state.transition?.coordinator
     }

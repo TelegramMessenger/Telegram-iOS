@@ -20,6 +20,8 @@ final class WalletAvailabilityTests: XCTestCase {
     func testOnlyAChangePosts() {
         let accountId: Int64 = 9_000_002
         let owner = NSObject()
+        // Notices earlier tests' changes queued are delivered first, outside the count.
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
         var posts = 0
         let observer = NotificationCenter.default.addObserver(forName: MessageWidgetAvailability.didChangeNotification, object: nil, queue: nil, using: { _ in
             posts += 1
@@ -27,10 +29,13 @@ final class WalletAvailabilityTests: XCTestCase {
         defer {
             NotificationCenter.default.removeObserver(observer)
         }
+        // The notice is posted on a later main-queue turn (MessageWidgetAvailability.noteChange).
         MessageWidgetWalletAvailability.set(true, accountId: accountId, owner: ObjectIdentifier(owner))
         MessageWidgetWalletAvailability.set(true, accountId: accountId, owner: ObjectIdentifier(owner))
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
         XCTAssertEqual(posts, 1)
         MessageWidgetWalletAvailability.release(accountId: accountId, owner: ObjectIdentifier(owner))
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
         XCTAssertEqual(posts, 2)
     }
 }

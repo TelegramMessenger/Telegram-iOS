@@ -112,3 +112,15 @@ public func chatSideListResolvedSelection(location: ChatListControllerLocation, 
     }
     return (peerId, threadId)
 }
+
+/// Whether the chat leaves its open thread for the parent's own chat when its side list removes a sub-chat: when the
+/// removed one is the thread open, as the chat's own delete of a channel's direct messages does.
+public func chatSideListLeavesThreadOnRemoval(kind: ChatSideListKind, currentThreadId: Int64?, removedParentPeerId: EnginePeer.Id, removedThreadId: Int64) -> Bool {
+    return removedParentPeerId == kind.parentPeerId && currentThreadId == removedThreadId
+}
+
+/// Whether undoing a sub-chat's removal returns the chat to it: when the removal left it
+/// (`chatSideListLeavesThreadOnRemoval`) and the chat is still on the parent's own chat.
+public func chatSideListReturnsToThreadOnUndo(kind: ChatSideListKind, currentThreadId: Int64?, leftThreadId: Int64?, undoneParentPeerId: EnginePeer.Id, undoneThreadId: Int64) -> Bool {
+    return undoneParentPeerId == kind.parentPeerId && leftThreadId == undoneThreadId && currentThreadId == nil
+}

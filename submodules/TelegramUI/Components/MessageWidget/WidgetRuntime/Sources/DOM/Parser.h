@@ -2,6 +2,7 @@
 // tree.
 #pragma once
 
+#include "Sources/Engine/Cx.h"
 #include <cstdint>
 #include <string_view>
 
@@ -41,9 +42,9 @@ struct ParseOutcome {
 };
 
 /// Parses `html` as a whole document into `document`, which must be empty.
-ParseOutcome parseDocumentInto(JSContext* ctx, Document& document, std::string_view html, const ParseLimits& limits = {});
+ParseOutcome parseDocumentInto(Cx* ctx, Document& document, std::string_view html, const ParseLimits& limits = {});
 /// The HTML fragment parsing algorithm with `context` as the context element, for a script. Scripts in the result are
 /// inert.
-Ref<DocumentFragment> parseFragment(JSContext* ctx, Element& context, std::string_view html, const ParseLimits& limits = {});
+Ref<DocumentFragment> parseFragment(Cx* ctx, Element& context, std::string_view html, const ParseLimits& limits = {});
 
 } // namespace wr

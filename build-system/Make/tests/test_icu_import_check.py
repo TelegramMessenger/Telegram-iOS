@@ -54,6 +54,16 @@ class ImportsTests(unittest.TestCase):
         matched = [name for name in names if any(pattern.match(name) for pattern in ICUImportCheck.BINARY_PATTERNS)]
         self.assertEqual(matched, [names[0], names[2], names[4]])
 
+    def test_an_extensionkit_extensions_binary(self):
+        # ExtensionKit extensions (the message widget runtime) live in Extensions/, beside the app's extension point file.
+        names = [
+            'Payload/Telegram.app/Extensions/WidgetRuntime.appex/WidgetRuntime',
+            'Payload/Telegram.app/Extensions/WidgetRuntime.appex/Info.plist',
+            'Payload/Telegram.app/Extensions/Telegram.appexpt',
+        ]
+        matched = [name for name in names if any(pattern.match(name) for pattern in ICUImportCheck.BINARY_PATTERNS)]
+        self.assertEqual(matched, [names[0]])
+
 
 if __name__ == '__main__':
     unittest.main()

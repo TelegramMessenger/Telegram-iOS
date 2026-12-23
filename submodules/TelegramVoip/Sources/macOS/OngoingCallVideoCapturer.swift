@@ -47,6 +47,7 @@ public final class OngoingCallContextPresentationCallVideoView {
     public let setOnIsMirroredUpdated: (((Bool) -> Void)?) -> Void
     public let setIsPaused: (Bool) -> Void
     public let renderToSize:(NSSize, Bool)->Void
+    var broadcastVideoDisposable: Disposable?
     public init(
         view: NSView,
         setOnFirstFrameReceived: @escaping (((Float) -> Void)?) -> Void,
@@ -67,6 +68,10 @@ public final class OngoingCallContextPresentationCallVideoView {
         self.setOnIsMirroredUpdated = setOnIsMirroredUpdated
         self.setIsPaused = setIsPaused
         self.renderToSize = renderToSize
+    }
+
+    deinit {
+        self.broadcastVideoDisposable?.dispose()
     }
 }
 

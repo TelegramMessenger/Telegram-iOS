@@ -13,6 +13,10 @@ final class NewsRefreshController {
     private var isTicking = false
     /// The page whose refresh runs; nil while idle.
     private(set) var refreshPage: Int?
+    /// No refresh runs (the model's idle phase): the drop's pose is a function of the gap alone.
+    var isIdle: Bool {
+        return self.model.phase == .idle
+    }
     /// Off screen nothing is drawn, so the link pauses; the model is a function of time and resumes where it should.
     var isScreenVisible = true {
         didSet {
@@ -32,6 +36,8 @@ final class NewsRefreshController {
     var onInsertRows: ((Int, Bool) -> Void)?
     var onHold: ((Int, CGFloat) -> Void)?
     var onPose: ((Int, NewsRefreshDropPose) -> Void)?
+    /// The page's refresh ended (`refreshPage` cleared).
+    var onRefreshEnded: ((Int) -> Void)?
 
     deinit {
         self.link?.invalidate()
@@ -81,8 +87,14 @@ final class NewsRefreshController {
         self.onPose?(page, self.model.dropPose(now: now, input: input))
 
         let isLive = self.model.isLive(now: now, gap: input.gap)
+        let pageBefore = self.refreshPage
         if !isLive, case .idle = self.model.phase, !self.model.isRevealPending {
             self.refreshPage = nil
+        }
+        defer {
+            if let ended = newsRefreshEndedPage(before: pageBefore, after: self.refreshPage) {
+                self.onRefreshEnded?(ended)
+            }
         }
         if isLive && self.isScreenVisible {
             if self.link == nil {

@@ -1,3 +1,4 @@
+#include "Sources/Engine/Convert.h"
 #include "Sources/Canvas/ImageElement.h"
 
 #include <cmath>
@@ -24,7 +25,7 @@ namespace {
 
 constexpr uint32_t kMaxReflected = 2147483647;
 
-std::optional<uint32_t> dimensionAttribute(JSContext* ctx, const Element& element, Name name) {
+std::optional<uint32_t> dimensionAttribute(Cx* ctx, const Element& element, Name name) {
     std::optional<String> value = element.attributeValue(ctx, DOMState::of(ctx).name(name));
     if (!value) {
         return std::nullopt;
@@ -50,22 +51,22 @@ std::optional<uint32_t> dimensionAttribute(JSContext* ctx, const Element& elemen
     return uint32_t(v);
 }
 
-void setDimensionAttribute(JSContext* ctx, Element& element, Name name, uint32_t value) {
+void setDimensionAttribute(Cx* ctx, Element& element, Name name, uint32_t value) {
     element.setAttributeValue(ctx, DOMState::of(ctx).name(name), String::fromUTF8(ctx, std::to_string(value <= kMaxReflected ? value : 0)));
 }
 
-void fireImageEvent(JSContext* ctx, HTMLImageElement& image) {
+void fireImageEvent(Cx* ctx, HTMLImageElement& image) {
     image.settled();
     const HTMLImageElement::State state = image.state(ctx);
     if (state == HTMLImageElement::State::Unavailable) {
         return;
     }
-    fireEvent(ctx, image, Atom::fromUTF8(ctx, state == HTMLImageElement::State::Available ? "load" : "error").get());
+    fireEvent(ctx, image, (Atom::fromUTF8(ctx, state == HTMLImageElement::State::Available ? "load" : "error")).id());
 }
 
 } // namespace
 
-HTMLImageElement::State HTMLImageElement::state(JSContext* ctx, std::optional<DecodedImage>* decoded) const {
+HTMLImageElement::State HTMLImageElement::state(Cx* ctx, std::optional<DecodedImage>* decoded) const {
     std::optional<String> src = this->attributeValue(ctx, DOMState::of(ctx).name(Name::src));
     if (!src) {
         return State::Unavailable;
@@ -99,12 +100,12 @@ HTMLImageElement::State HTMLImageElement::state(JSContext* ctx, std::optional<De
     return State::Available;
 }
 
-uint32_t HTMLImageElement::naturalWidth(JSContext* ctx) const {
+uint32_t HTMLImageElement::naturalWidth(Cx* ctx) const {
     std::optional<DecodedImage> image;
     return !m_pending && state(ctx, &image) == State::Available ? uint32_t(std::lround(image->width)) : 0;
 }
 
-uint32_t HTMLImageElement::naturalHeight(JSContext* ctx) const {
+uint32_t HTMLImageElement::naturalHeight(Cx* ctx) const {
     std::optional<DecodedImage> image;
     return !m_pending && state(ctx, &image) == State::Available ? uint32_t(std::lround(image->height)) : 0;
 }
@@ -112,7 +113,7 @@ uint32_t HTMLImageElement::naturalHeight(JSContext* ctx) const {
 // HTML (widget-sandbox v0.2.3): the rendered size when the image is being rendered (a layout query), else the
 // attribute, else the natural size. A pending image has no natural size yet, so a browser lays a dimension the CSS
 // leaves auto out at 0 until it decodes; the render tree already knows the decoded size (v0.2.3 review, M3).
-uint32_t HTMLImageElement::width(JSContext* ctx) const {
+uint32_t HTMLImageElement::width(Cx* ctx) const {
     if (connected(ctx)) {
         if (std::optional<RenderedContentSize> rendered = renderedContentSize(ctx, *this)) {
             return m_pending && rendered->autoWidth ? 0 : uint32_t(std::lround(rendered->width));
@@ -122,7 +123,7 @@ uint32_t HTMLImageElement::width(JSContext* ctx) const {
     return attribute ? *attribute : naturalWidth(ctx);
 }
 
-uint32_t HTMLImageElement::height(JSContext* ctx) const {
+uint32_t HTMLImageElement::height(Cx* ctx) const {
     if (connected(ctx)) {
         if (std::optional<RenderedContentSize> rendered = renderedContentSize(ctx, *this)) {
             return m_pending && rendered->autoHeight ? 0 : uint32_t(std::lround(rendered->height));
@@ -132,15 +133,15 @@ uint32_t HTMLImageElement::height(JSContext* ctx) const {
     return attribute ? *attribute : naturalHeight(ctx);
 }
 
-void HTMLImageElement::setWidth(JSContext* ctx, uint32_t value) { setDimensionAttribute(ctx, *this, Name::width, value); }
-void HTMLImageElement::setHeight(JSContext* ctx, uint32_t value) { setDimensionAttribute(ctx, *this, Name::height, value); }
+void HTMLImageElement::setWidth(Cx* ctx, uint32_t value) { setDimensionAttribute(ctx, *this, Name::width, value); }
+void HTMLImageElement::setHeight(Cx* ctx, uint32_t value) { setDimensionAttribute(ctx, *this, Name::height, value); }
 
-bool HTMLImageElement::complete(JSContext*) const {
+bool HTMLImageElement::complete(Cx*) const {
     // A data: image is decided when its load or error fires (widget-sandbox v0.2.3); nothing else ever loads.
     return !m_pending;
 }
 
-String HTMLImageElement::currentSrc(JSContext* ctx) const {
+String HTMLImageElement::currentSrc(Cx* ctx) const {
     if (m_pending || state(ctx) != State::Available) {
         return String::fromUTF8(ctx, "");
     }
@@ -149,57 +150,50 @@ String HTMLImageElement::currentSrc(JSContext* ctx) const {
 
 namespace {
 
-JSValue constructImage(JSContext* ctx, JSValueConst newTarget, int argc, JSValueConst* argv) {
-    return glue(ctx, [&]() -> JSValue {
-        if (JS_IsUndefined(newTarget)) {
-            throw TypeError{"Image: the constructor must be called with new."};
-        }
-        // WebIDL: the arguments convert before the element is made.
-        std::optional<uint32_t> width, height;
-        if (argc > 0 && !JS_IsUndefined(argv[0])) {
-            width = convert<uint32_t>(ctx, argv[0], ArgInfo{"Image", "constructor", 0});
-        }
-        if (argc > 1 && !JS_IsUndefined(argv[1])) {
-            height = convert<uint32_t>(ctx, argv[1], ArgInfo{"Image", "constructor", 1});
-        }
-        DOMState& state = DOMState::of(ctx);
-        Ref<Element> made = createElementNode(ctx, state.document(), Namespace::HTML, state.name(Name::img), JS_ATOM_NULL, JS_ATOM_NULL);
-        auto* image = static_cast<HTMLImageElement*>(made.get());
-        if (width) {
-            image->setWidth(ctx, *width);
-        }
-        if (height) {
-            image->setHeight(ctx, *height);
-        }
-        return made->newRef(ctx);
-    });
+Local constructImage(Cx* ctx, const Local& newTarget, std::span<const Local> args) {
+    if (ctx->isUndefined(newTarget)) {
+        throw TypeError{"Image: the constructor must be called with new."};
+    }
+    // WebIDL: the arguments convert before the element is made.
+    std::optional<uint32_t> width, height;
+    if (args.size() > 0 && !ctx->isUndefined(args[0])) {
+        width = convert<uint32_t>(ctx, args[0], ArgInfo{"Image", "constructor", 0});
+    }
+    if (args.size() > 1 && !ctx->isUndefined(args[1])) {
+        height = convert<uint32_t>(ctx, args[1], ArgInfo{"Image", "constructor", 1});
+    }
+    DOMState& state = DOMState::of(ctx);
+    Ref<Element> made = createElementNode(ctx, state.document(), Namespace::HTML, state.name(Name::img), kNullAtom, kNullAtom);
+    auto* image = static_cast<HTMLImageElement*>(made.get());
+    if (width) {
+        image->setWidth(ctx, *width);
+    }
+    if (height) {
+        image->setHeight(ctx, *height);
+    }
+    return made->object(ctx);
 }
 
-JSValue makeImageConstructor(JSContext* ctx) {
-    try {
-        Value fn = Value::adopt(ctx, checked(ctx, JS_NewCFunction2(ctx, constructImage, "Image", 0, JS_CFUNC_constructor, 0)));
-        // A legacy factory function's prototype: the interface's, not writable, enumerable or configurable.
-        Value prototype = Value::dup(ctx, Runtime::from(ctx).prototype(idl::kHTMLImageElement));
-        check(ctx, JS_DefinePropertyValueStr(ctx, fn.get(), "prototype", prototype.release(), 0));
-        return fn.release();
-    } catch (...) {
-        return rethrowAsJS(ctx);
-    }
+Local makeImageConstructor(Cx* ctx) {
+    Local fn = ctx->newConstructor(constructImage, "Image", 0);
+    // A legacy factory function's prototype: the interface's, not writable, enumerable or configurable.
+    ctx->defineConstructorPrototype(fn, ctx->prototype(idl::kHTMLImageElement));
+    return fn;
 }
 
 } // namespace
 
-void installImageConstructor(JSContext* ctx) {
-    Runtime::from(ctx).defineLazyGlobal("Image", makeImageConstructor);
+void installImageConstructor(Cx* ctx) {
+    ctx->defineLazyGlobal("Image", [](Cx* ctx, uintptr_t) -> Local { return makeImageConstructor(ctx); });
 }
 
-void imageCreated(JSContext* ctx) {
+void imageCreated(Cx* ctx) {
     if (HostState::find(ctx)) {
         canvas::CanvasState::of(ctx);
     }
 }
 
-void imageSourceChanged(JSContext* ctx, HTMLImageElement& element) {
+void imageSourceChanged(Cx* ctx, HTMLImageElement& element) {
     element.forgetDecision();
     std::optional<String> src = element.attributeValue(ctx, DOMState::of(ctx).name(Name::src));
     const bool loads = src && HostState::find(ctx);
@@ -216,28 +210,28 @@ void imageSourceChanged(JSContext* ctx, HTMLImageElement& element) {
     element.setEventQueued();
     Ref<HTMLImageElement> image = Ref<HTMLImageElement>::retain(ctx, &element);
     const uint32_t generation = element.sourceGeneration();
-    EventLoop::of(ctx).queueTask(TaskSource::DOMManipulation, makeTask(ctx, [image = std::move(image), generation](JSContext* ctx) mutable {
+    EventLoop::of(ctx).queueTask(TaskSource::DOMManipulation, makeTask(ctx, [image = std::move(image), generation](Cx* ctx) mutable {
         if (image->sourceGeneration() == generation) {
             fireImageEvent(ctx, *image);
         }
     }));
 }
 
-void HTMLImageElement::adoptedInto(JSContext* ctx, Document& document) {
+void HTMLImageElement::adoptedInto(Cx* ctx, Document& document) {
     HTMLElement::adoptedInto(ctx, document);
     if (&document == &DOMState::of(ctx).document()) {
         imageSourceChanged(ctx, *this);
     }
 }
 
-void fireParsedImageEvents(JSContext* ctx) {
+void fireParsedImageEvents(Cx* ctx) {
     // Collected first, each with its source generation: a handler may change the tree, or give an image collected
     // here a new src, whose own task then fires it (v0.2.3 fix-wave review, minor 5).
     struct Collected {
         Ref<HTMLImageElement> image;
         uint32_t generation;
     };
-    Vector<Collected> pending{JSAllocator<Collected>(JS_GetRuntime(ctx))};
+    Vector<Collected> pending{Allocator<Collected>(ctx)};
     Document& document = DOMState::of(ctx).document();
     Node* node = &document;
     while (node) {

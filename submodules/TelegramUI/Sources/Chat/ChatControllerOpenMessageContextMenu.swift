@@ -2,6 +2,7 @@ import Foundation
 import UIKit
 import SwiftSignalKit
 import TelegramCore
+import ChatCompanion
 import AsyncDisplayKit
 import Display
 import TelegramNotices
@@ -217,8 +218,6 @@ extension ChatControllerImpl {
                 
                 let presentationContext = self.controllerInteraction?.presentationContext
                 
-                var disableTransitionAnimations = false
-                var actionsSignal: Signal<ContextController.Items, NoError> = .single(actions)
                 var emojiFileIds: [Int64] = []
                 if let entitiesAttribute = message.textEntitiesAttribute {
                     for entity in entitiesAttribute.entities {
@@ -237,70 +236,66 @@ extension ChatControllerImpl {
                 if !emojiFileIds.isEmpty && !premiumConfiguration.isPremiumDisabled {
                     tip = .animatedEmoji(text: nil, arguments: nil, file: nil, action: nil)
                     actions.tip = tip
-                    disableTransitionAnimations = true
                     
+                    // The pack's title replaces the placeholder in place (`tipSignal`), so the menu grows to it with an
+                    // animation rather than being rebuilt.
                     let context = self.context
-                    actionsSignal = .single(actions)
-                    |> then(
-                        context.engine.stickers.resolveInlineStickers(fileIds: emojiFileIds)
-                        |> mapToSignal { [weak self] files -> Signal<ContextController.Items, NoError> in
-                            var packReferences: [StickerPackReference] = []
-                            var existingIds = Set<Int64>()
-                            for (_, file) in files {
-                                loop: for attribute in file.attributes {
-                                    if case let .CustomEmoji(_, _, _, packReference) = attribute, let packReference = packReference {
-                                        if case let .id(id, _) = packReference, !existingIds.contains(id) {
-                                            packReferences.append(packReference)
-                                            existingIds.insert(id)
-                                        }
-                                        break loop
+                    actions.tipSignal = context.engine.stickers.resolveInlineStickers(fileIds: emojiFileIds)
+                    |> mapToSignal { [weak self] files -> Signal<ContextController.Tip?, NoError> in
+                        var packReferences: [StickerPackReference] = []
+                        var existingIds = Set<Int64>()
+                        for (_, file) in files {
+                            loop: for attribute in file.attributes {
+                                if case let .CustomEmoji(_, _, _, packReference) = attribute, let packReference = packReference {
+                                    if case let .id(id, _) = packReference, !existingIds.contains(id) {
+                                        packReferences.append(packReference)
+                                        existingIds.insert(id)
                                     }
+                                    break loop
                                 }
-                            }
-                            
-                            let action = { [weak self] in
-                                guard let self else {
-                                    return
-                                }
-                                self.presentEmojiList(references: packReferences)
-                            }
-                            
-                            if packReferences.count > 1 {
-                                actions.tip = .animatedEmoji(text: presentationData.strings.ChatContextMenu_EmojiSet(Int32(packReferences.count)), arguments: nil, file: nil, action: action)
-                                return .single(actions)
-                            } else if let reference = packReferences.first {
-                                return context.engine.stickers.loadedStickerPack(reference: reference, forceActualized: false)
-                                |> filter { result in
-                                    if case .result = result {
-                                        return true
-                                    } else {
-                                        return false
-                                    }
-                                }
-                                |> mapToSignal { result in
-                                    if case let .result(info, items, _) = result, let presentationContext = presentationContext {
-                                        actions.tip = .animatedEmoji(
-                                            text: presentationData.strings.ChatContextMenu_EmojiSetSingle(info.title).string,
-                                            arguments: TextNodeWithEntities.Arguments(
-                                                context: context,
-                                                cache: presentationContext.animationCache,
-                                                renderer: presentationContext.animationRenderer,
-                                                placeholderColor: .clear,
-                                                attemptSynchronous: true
-                                            ),
-                                            file: items.first?.file._parse(),
-                                            action: action)
-                                        return .single(actions)
-                                    } else {
-                                        return .complete()
-                                    }
-                                }
-                            } else {
-                                actions.tip = nil
-                                return .single(actions)
                             }
                         }
-                    )
+                        
+                        let action = { [weak self] in
+                            guard let self else {
+                                return
+                            }
+                            self.presentEmojiList(references: packReferences)
+                        }
+                        
+                        if packReferences.count > 1 {
+                            return .single(.animatedEmoji(text: presentationData.strings.ChatContextMenu_EmojiSet(Int32(packReferences.count)), arguments: nil, file: nil, action: action))
+                        } else if let reference = packReferences.first {
+                            return context.engine.stickers.loadedStickerPack(reference: reference, forceActualized: false)
+                            |> filter { result in
+                                if case .result = result {
+                                    return true
+                                } else {
+                                    return false
+                                }
+                            }
+                            |> mapToSignal { result -> Signal<ContextController.Tip?, NoError> in
+                                if case let .result(info, items, _) = result, let presentationContext = presentationContext {
+                                    return .single(.animatedEmoji(
+                                        text: presentationData.strings.ChatContextMenu_EmojiSetSingle(info.title).string,
+                                        arguments: TextNodeWithEntities.Arguments(
+                                            context: context,
+                                            cache: presentationContext.animationCache,
+                                            renderer: presentationContext.animationRenderer,
+                                            placeholderColor: .clear,
+                                            attemptSynchronous: true
+                                        ),
+                                        file: items.first?.file._parse(),
+                                        action: action
+                                    ))
+                                } else {
+                                    return .complete()
+                                }
+                            }
+                        } else {
+                            return .single(nil)
+                        }
+                    }
                 }
                 
                 var keepDefaultContentTouches = false
@@ -336,11 +331,10 @@ extension ChatControllerImpl {
                 }
                 
                 let isSecret = self.presentationInterfaceState.copyProtectionEnabled || self.presentationInterfaceState.myCopyProtectionEnabled || self.chatLocation.peerId?.namespace == Namespaces.Peer.SecretChat
-                let controller = makeContextController(presentationData: self.presentationData, source: source, items: actionsSignal, recognizer: recognizer, gesture: gesture, disableScreenshots: isSecret, hideReactionPanelTail: hideReactionPanelTail)
+                let controller = makeContextController(presentationData: self.presentationData, source: source, items: .single(actions), recognizer: recognizer, gesture: gesture, disableScreenshots: isSecret, hideReactionPanelTail: hideReactionPanelTail)
                 controller.dismissed = { [weak self] in
                     self?.canReadHistory.set(true)
                 }
-                controller.immediateItemsTransitionAnimation = disableTransitionAnimations
                 self.currentContextController = controller
                 
                 controller.premiumReactionsSelected = { [weak self, weak controller] in
@@ -627,6 +621,9 @@ extension ChatControllerImpl {
                             }
                         }
                         
+                        if case let .builtin(value) = chosenUpdatedReaction, mappedUpdatedReactions.contains(where: { if case .builtin(value) = $0 { return true } else { return false } }) {
+                            self.chatDisplayNode.companionHandle(.reaction(value))
+                        }
                         let _ = updateMessageReactionsInteractively(account: self.context.account, messageIds: [message.id], reactions: mappedUpdatedReactions, isLarge: isLarge, storeAsRecentlyUsed: true).startStandalone()
                     }
                 }

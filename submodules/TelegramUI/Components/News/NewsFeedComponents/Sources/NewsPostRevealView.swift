@@ -5,10 +5,9 @@ import ItemListUI
 import TelegramPresentationData
 import NewsFeedSupport
 
-/// A post row's swipe actions (spec §3). Rows built without it do not swipe (search results).
+/// A For you post row's swipe actions (spec §3): Interesting from the left edge, Not Interested from the right. Rows
+/// built without it do not swipe (Added's, search results).
 public struct NewsPostSwipe {
-    /// The right side's Interesting / Not Interested: For you's rows. Every swiping row has Expand on the left.
-    public let hasFeedbackActions: Bool
     /// The action picked for this row's post. The row has already started closing.
     public let action: (NewsPostSwipeAction) -> Void
     /// The row began opening: the list closes its other rows.
@@ -16,8 +15,7 @@ public struct NewsPostSwipe {
     /// The row's swipe separator alpha changed: the list fades the separator above it to match.
     public let separatorAlphaChanged: (NewsFeedPostComponent.View) -> Void
 
-    public init(hasFeedbackActions: Bool, action: @escaping (NewsPostSwipeAction) -> Void, opened: @escaping (NewsFeedPostComponent.View) -> Void, separatorAlphaChanged: @escaping (NewsFeedPostComponent.View) -> Void) {
-        self.hasFeedbackActions = hasFeedbackActions
+    public init(action: @escaping (NewsPostSwipeAction) -> Void, opened: @escaping (NewsFeedPostComponent.View) -> Void, separatorAlphaChanged: @escaping (NewsFeedPostComponent.View) -> Void) {
         self.action = action
         self.opened = opened
         self.separatorAlphaChanged = separatorAlphaChanged
@@ -28,8 +26,6 @@ private let newsPostSwipeIconConfiguration = UIImage.SymbolConfiguration(pointSi
 // Created once: an option's image is compared by identity, and new images would reset the control on every update.
 private let newsPostInterestingIcon = UIImage(systemName: "hand.thumbsup.fill", withConfiguration: newsPostSwipeIconConfiguration)
 private let newsPostNotInterestedIcon = UIImage(systemName: "hand.thumbsdown.fill", withConfiguration: newsPostSwipeIconConfiguration)
-private let newsPostExpandIcon = UIImage(systemName: "arrow.up.left.and.arrow.down.right", withConfiguration: newsPostSwipeIconConfiguration)
-private let newsPostCollapseIcon = UIImage(systemName: "arrow.down.right.and.arrow.up.left", withConfiguration: newsPostSwipeIconConfiguration)
 
 func newsPostSwipeTitle(_ action: NewsPostSwipeAction, strings: PresentationStrings) -> String {
     switch action {
@@ -37,42 +33,34 @@ func newsPostSwipeTitle(_ action: NewsPostSwipeAction, strings: PresentationStri
         return strings.News_Swipe_Interesting
     case .notInterested:
         return strings.News_Swipe_NotInterested
-    case .expand:
-        return strings.News_Swipe_Expand
-    case .collapse:
-        return strings.News_Swipe_Collapse
     }
 }
 
-/// The left side's one button, drawn as the right side's: Expand on a compact row, Collapse on an expanded one. A
-/// full swipe performs it (the control's primary option on the left is the first).
-func newsPostLeftRevealOptions(isExpanded: Bool, theme: PresentationTheme, strings: PresentationStrings) -> [ItemListRevealOption] {
-    let action: NewsPostSwipeAction = isExpanded ? .collapse : .expand
-    let colors = theme.list.itemDisclosureActions.accent
-    let image = isExpanded ? newsPostCollapseIcon : newsPostExpandIcon
-    return [ItemListRevealOption(key: action.rawValue, title: newsPostSwipeTitle(action, strings: strings), icon: image.map { .image(image: $0) } ?? .none, color: colors.fillColor, iconColor: colors.foregroundColor, textColor: theme.list.itemSecondaryTextColor)]
+/// An action's button, as the chat list draws its swipe buttons. Not Interested is not `isDestructive`: that would make
+/// a full swipe fill the row as a delete does, and the post stays (spec §2).
+private func newsPostRevealOption(_ action: NewsPostSwipeAction, theme: PresentationTheme, strings: PresentationStrings) -> ItemListRevealOption {
+    let colors: PresentationThemeFillForeground
+    let image: UIImage?
+    switch action {
+    case .interesting:
+        colors = theme.list.itemDisclosureActions.accent
+        image = newsPostInterestingIcon
+    case .notInterested:
+        colors = theme.list.itemDisclosureActions.destructive
+        image = newsPostNotInterestedIcon
+    }
+    return ItemListRevealOption(key: action.rawValue, title: newsPostSwipeTitle(action, strings: strings), icon: image.map { .image(image: $0) } ?? .none, color: colors.fillColor, iconColor: colors.foregroundColor, textColor: theme.list.itemSecondaryTextColor)
 }
 
-/// The chat list's buttons, in `newsPostSwipeActions` order. Not Interested is not `isDestructive`: that would make a
-/// full swipe fill the row as a delete does, and the post stays (spec §2).
-func newsPostRevealOptions(theme: PresentationTheme, strings: PresentationStrings) -> [ItemListRevealOption] {
-    return newsPostSwipeActions.map { action in
-        let colors: PresentationThemeFillForeground
-        let image: UIImage?
-        switch action {
-        case .interesting:
-            colors = theme.list.itemDisclosureActions.accent
-            image = newsPostInterestingIcon
-        case .notInterested:
-            colors = theme.list.itemDisclosureActions.destructive
-            image = newsPostNotInterestedIcon
-        case .expand, .collapse:
-            // The left side's (`newsPostLeftRevealOptions`); never in `newsPostSwipeActions`.
-            colors = theme.list.itemDisclosureActions.accent
-            image = action == .expand ? newsPostExpandIcon : newsPostCollapseIcon
-        }
-        return ItemListRevealOption(key: action.rawValue, title: newsPostSwipeTitle(action, strings: strings), icon: image.map { .image(image: $0) } ?? .none, color: colors.fillColor, iconColor: colors.foregroundColor, textColor: theme.list.itemSecondaryTextColor)
-    }
+/// The left side's button, Interesting (`newsPostLeftSwipeActions`). A full swipe performs it (the control's primary
+/// option on the left is the first).
+func newsPostLeftRevealOptions(theme: PresentationTheme, strings: PresentationStrings) -> [ItemListRevealOption] {
+    return newsPostLeftSwipeActions.map { newsPostRevealOption($0, theme: theme, strings: strings) }
+}
+
+/// The right side's button, Not Interested (`newsPostRightSwipeActions`), at the row's edge. A full swipe performs it.
+func newsPostRightRevealOptions(theme: PresentationTheme, strings: PresentationStrings) -> [ItemListRevealOption] {
+    return newsPostRightSwipeActions.map { newsPostRevealOption($0, theme: theme, strings: strings) }
 }
 
 /// What the control is laid out for: the row's size and its two sides' buttons.
@@ -106,7 +94,8 @@ final class NewsPostRevealView: ItemListRevealOptionsItemView {
     var hasHorizontalScrollingContent: ((CGPoint) -> Bool)?
     /// The content's offset changed (the swipe moves it): the row moves what follows the content along.
     var offsetChanged: ((CGFloat) -> Void)?
-    /// The content's spring back after an Expand / Collapse commit: an additive offset over the closed position.
+    /// The content's spring back when a switch of the feed's mode closes the row (`closeForMorph`): an additive offset
+    /// over the closed position.
     private static let contentReturnKey = "newsSwipeContentReturn"
     /// The row is landing a mode morph (`NewsFeedPostComponent.View`): no swipe starts and the content takes no
     /// touches until then.
@@ -121,10 +110,10 @@ final class NewsPostRevealView: ItemListRevealOptionsItemView {
     /// What the control was last given (`updateLayout`, `setRevealOptions`).
     private var appliedLayout: NewsPostRevealLayout?
     /// What the control gets once the row is back in place. The control resets a swipe in one frame on a change of its
-    /// size or its buttons, and an open row can get both (an edited post, an expanded row measured again; its own
-    /// Expand / Collapse closes the control first, `closeForMorph`). While one is pending the row is sliding closed
-    /// and nothing opens it: a swipe would show the old buttons, laid out for the old height, and an open control
-    /// never reports closed, so the row would stay open on them.
+    /// size or its buttons, and an open row can get both (an edited post, an expanded row measured again; a switch of
+    /// the feed's mode closes the control first, `closeForMorph`). While one is pending the row is sliding closed and
+    /// nothing opens it: a swipe would show the old buttons, laid out for the old height, and an open control never
+    /// reports closed, so the row would stay open on them.
     private var pendingLayout: NewsPostRevealLayout?
     private var isPendingLayoutScheduled = false
 
@@ -132,8 +121,8 @@ final class NewsPostRevealView: ItemListRevealOptionsItemView {
         super.init()
         self.highlightView.isUserInteractionEnabled = false
         self.addSubview(self.contentView)
-        // The screen's pager waits while the row is active, as the control has it, unless the row only slides closed
-        // for a pending layout: it takes no swipe of its own then, so the pager is free over it.
+        // The tab bar's swipe between tabs waits while the row is active, as the control has it, unless the row only
+        // slides closed for a pending layout: it takes no swipe of its own then, so the tab bar's swipe is free over it.
         self.disablesInteractiveTransitionGestureRecognizerNow = { [weak self] in
             guard let self else {
                 return false
@@ -204,10 +193,11 @@ final class NewsPostRevealView: ItemListRevealOptionsItemView {
     }
 
     /// The control sets `disablesInteractiveTransitionGestureRecognizer` on every render, true with left options,
-    /// which would leave the screen's pager only the screen's edges over every row
-    /// (`InteractiveTransitionGestureRecognizer` drops the centre directions). The pager's own rule decides where a
-    /// swipe is the row's (`newsPagerDefersToRowReveal`), and `disablesInteractiveTransitionGestureRecognizerNow`
-    /// blocks it outright over an active row, so the flag stays cleared.
+    /// which would leave the tab bar's swipe between tabs only the screen's edges over every row
+    /// (`InteractiveTransitionGestureRecognizer` drops the centre directions). The screen's own rule decides where a
+    /// swipe is the row's (`NewsScreenNode.tabBarSwipeAllowedDirections`, `newsRowRevealAllowed`), and
+    /// `disablesInteractiveTransitionGestureRecognizerNow` blocks it outright over an active row, so the flag stays
+    /// cleared.
     override func revealRecognizerAvailabilityUpdated() {
         super.revealRecognizerAvailabilityUpdated()
         self.disablesInteractiveTransitionGestureRecognizer = false
@@ -244,34 +234,22 @@ final class NewsPostRevealView: ItemListRevealOptionsItemView {
     }
 
     override func revealOptionSelected(_ option: ItemListRevealOption, animated: Bool) {
-        // The old buttons of a row sliding closed for a pending layout do nothing: theirs is the previous action
-        // (Collapse on a row already compact would expand it again).
+        // The old buttons of a row sliding closed for a pending layout do nothing: theirs is the previous layout's.
         guard self.pendingLayout == nil, let action = NewsPostSwipeAction(rawValue: option.key) else {
             return
         }
-        switch action {
-        case .expand, .collapse:
-            // The control's close and the row's morph pass reach the screen in one commit: the control renders in
-            // explicit transactions of its own, and one of them alone could show the closed row before the morph.
-            CATransaction.begin()
-            self.closeForMorph()
-            self.selected?(action)
-            CATransaction.commit()
-        case .interesting, .notInterested:
-            // A commit settles open first; the host decides. Nothing to remove or fill: the row closes and reports.
-            self.setRevealOptionsOpened(false, animated: true)
-            self.selected?(action)
-        }
+        // A commit settles open first; the host decides. Nothing to remove or fill: the row closes and reports.
+        self.setRevealOptionsOpened(false, animated: true)
+        self.selected?(action)
     }
 
-    /// Expand / Collapse morph the row in this same turn (`selected` runs the host's pass), and so does a switch of the
-    /// feed's mode with the row open, so the control closes at once. Its surface and button leave with the commit
-    /// instead of fading over the growing or shrinking row, and it takes the row's new size and options in that pass,
-    /// so nothing waits in `pendingLayout` (one already waiting is the pass's to replace: the control is closed by
-    /// then). The content springs back from where the swipe left it on the morph's own spring (`NewsMorphMotion`), as
-    /// an additive offset over the closed position, so it lands with the row. The control's own close would run on its
-    /// slower body spring from 75 % of the width, with the surface and the button over the morphing row, and the row
-    /// would take its new layout only about 0.7 s in.
+    /// A switch of the feed's mode morphs an open row in the same turn as it closes it, so the control closes at once.
+    /// Its surface and button leave with the commit instead of fading over the growing or shrinking row, and it takes
+    /// the row's new size and options in that pass, so nothing waits in `pendingLayout` (one already waiting is the
+    /// pass's to replace: the control is closed by then). The content springs back from where the swipe left it on the
+    /// morph's own spring (`NewsMorphMotion`), as an additive offset over the closed position, so it lands with the
+    /// row. The control's own close would run on its slower body spring from 75 % of the width, with the surface and
+    /// the button over the morphing row, and the row would take its new layout only about 0.7 s in.
     func closeForMorph() {
         let offset = self.revealOffset
         self.setRevealOptionsOpened(false, animated: false)
@@ -291,7 +269,7 @@ final class NewsPostRevealView: ItemListRevealOptionsItemView {
 
     override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         // Only the control's own recognizers are the row's to refuse. This view is asked about the list's pan and the
-        // pager too whenever a touch lands on it rather than on the content, which takes no touches while the row is
+        // tab bar's swipe too whenever a touch lands on it rather than on the content, which takes no touches while the row is
         // open, sliding closed or landing a morph, and a scroll or a page swipe may start there.
         guard gestureRecognizer.view === self else {
             return super.gestureRecognizerShouldBegin(gestureRecognizer)
@@ -303,7 +281,7 @@ final class NewsPostRevealView: ItemListRevealOptionsItemView {
         }
         if !(gestureRecognizer is UITapGestureRecognizer), !self.isRevealOptionsActive {
             let location = gestureRecognizer.location(in: self)
-            // The chat list's rule: a swipe is the row's own from its edge zones, the pager's from the middle.
+            // The chat list's rule: a swipe is the row's own from its edge zones, the tab bar's from the middle.
             if !newsRowRevealAllowed(touchX: location.x, width: self.bounds.width) {
                 return false
             }
@@ -322,8 +300,8 @@ final class NewsPostRevealView: ItemListRevealOptionsItemView {
         }
         // CoreList scrolls with its own pan on a plain view, and the control only makes a UIScrollView's pan wait for
         // its horizontal check. Make the list's pan wait too, as the chat list's does (vertical movement fails the
-        // row's recognizer at 10 pt). Only the touch recognizer, which is neither a tap nor a pan; the pager decides
-        // before it (the control requires the pager's failure).
+        // row's recognizer at 10 pt). Only the touch recognizer, which is neither a tap nor a pan; the tab bar's swipe
+        // decides before it (the control requires its failure).
         if !(gestureRecognizer is UITapGestureRecognizer), !(gestureRecognizer is UIPanGestureRecognizer), otherGestureRecognizer is UIPanGestureRecognizer, !(otherGestureRecognizer is InteractiveTransitionGestureRecognizer), let ancestor = otherGestureRecognizer.view, ancestor !== self, self.isDescendant(of: ancestor) {
             return true
         }

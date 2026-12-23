@@ -15,6 +15,17 @@ private class MediaBoxPartialFileDataRequest {
     }
 }
 
+func mediaBoxManagedFileHasHeader(_ file: ManagedFile) -> Bool {
+    if !file.seek(position: 0) {
+        return false
+    }
+    var signature = [UInt8](repeating: 0, count: MediaBoxFileCipher.magic.count)
+    let count = signature.withUnsafeMutableBytes { bytes -> Int in
+        return file.read(bytes.baseAddress!, bytes.count)
+    }
+    return count == signature.count && signature == MediaBoxFileCipher.magic
+}
+
 final class MediaBoxPartialFile {
     private let queue: Queue
     private let manager: MediaBoxFileManager
@@ -92,8 +103,24 @@ final class MediaBoxPartialFile {
         return fd.readData(count: Int(clippedRange.upperBound - clippedRange.lowerBound))
     }
     
-    static func internal_extractPartialData(manager: MediaBoxFileManager, path: String, metaPath: String, range: Range<Int64>) -> (file: ManagedFile, length: Int)? {
+    static func extractPartialContent(manager: MediaBoxFileManager, path: String, metaPath: String, range: Range<Int64>, encryption: MediaBoxEncryption) -> Data? {
+        guard case let .reader(fd) = encryption.openReader(path: path) else {
+            return nil
+        }
+        guard let fileMap = try? MediaBoxFileMap.read(manager: manager, path: metaPath) else {
+            return nil
+        }
+        guard let clippedRange = fileMap.contains(range) else {
+            return nil
+        }
+        return fd.readData(offset: Int64(clippedRange.lowerBound), count: Int(clippedRange.upperBound - clippedRange.lowerBound))
+    }
+    
+    static func internal_extractPartialData(manager: MediaBoxFileManager, path: String, metaPath: String, range: Range<Int64>, isEncryptionConfigured: Bool = false) -> (file: ManagedFile, length: Int)? {
         guard let fd = ManagedFile(queue: nil, path: path, mode: .read) else {
+            return nil
+        }
+        if isEncryptionConfigured && mediaBoxManagedFileHasHeader(fd) {
             return nil
         }
         guard let fileMap = try? MediaBoxFileMap.read(manager: manager, path: metaPath) else {

@@ -2,12 +2,12 @@
 // (Sources/Host/CSSSupports.h). Hand-built, as Intl is: the generator skips WebIDL namespaces.
 #pragma once
 
-#include "quickjs.h"
+#include "Sources/Engine/Cx.h"
 
 namespace wr {
 
 /// Defines the lazy global CSS (writable, configurable, non-enumerable): an object with escape and supports (data
 /// properties, enumerable, as WebIDL makes a namespace's operations) and the class string "CSS". Called by installHost.
-void installCSSNamespace(JSContext* ctx);
+void installCSSNamespace(Cx* ctx);
 
 } // namespace wr

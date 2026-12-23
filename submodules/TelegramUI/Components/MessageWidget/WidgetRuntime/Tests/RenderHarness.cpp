@@ -170,6 +170,10 @@ std::string totalsMismatch(const wr::RenderTree& flushed, const wr::RenderTree& 
     note("complex", a.textUnits.complex, b.textUnits.complex);
     note("elements", a.elementCount, b.elementCount);
     note("formControls", a.formControlCount, b.formControlCount);
+    // The style budget's charge (twidget edit 21): equal to a fresh build's, so a patch gives back what it no longer holds.
+    if (flushed.document() && fresh.document()) {
+        note("styleBytes", flushed.document()->style_bytes_charged(), fresh.document()->style_bytes_charged());
+    }
     if (a.styleSheets != b.styleSheets) {
         out += "styleSheets ";
     }
@@ -246,7 +250,7 @@ const wr::TextItem* findText(const wr::LayerTree& tree, const std::string& text)
     return nullptr;
 }
 
-std::string readsDump(wr::RenderTree& tree, JSContext* ctx) {
+std::string readsDump(wr::RenderTree& tree, wr::Cx* ctx) {
     wr::Document& document = wr::DOMState::of(ctx).document();
     std::vector<const wr::Node*> order;
     std::unordered_map<const wr::Node*, size_t> position;

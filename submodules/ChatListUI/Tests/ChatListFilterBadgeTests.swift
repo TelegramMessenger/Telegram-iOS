@@ -40,8 +40,13 @@ final class ChatListFilterBadgeTests: XCTestCase {
         return [self.secretChatId(10): self.userId(1)]
     }
 
+    // Saved Messages.
+    private var accountPeerId: EnginePeer.Id {
+        return self.userId(100)
+    }
+
     private func correction(_ data: ChatListFilterData, _ unreadChats: [EnginePeer.Id: ChatListFilterBadgeChat]) -> [Int] {
-        let value = chatListFilterBadgeCorrection(data: data, unreadChats: unreadChats, secretChatsByUserId: self.secretChatsByUserId, userIdBySecretChatId: self.userIdBySecretChatId)
+        let value = chatListFilterBadgeCorrection(data: data, accountPeerId: self.accountPeerId, unreadChats: unreadChats, secretChatsByUserId: self.secretChatsByUserId, userIdBySecretChatId: self.userIdBySecretChatId)
         return [value.count, value.unmuted]
     }
 
@@ -140,5 +145,47 @@ final class ChatListFilterBadgeTests: XCTestCase {
     func testAReadChatIsNotCorrected() {
         let data = self.folder(include: [self.userId(1)], pinned: [self.userId(2)], exclude: [self.userId(3)])
         XCTAssertEqual(self.correction(data, [:]), [0, 0])
+    }
+
+    // MARK: - Saved Messages is a contact in the list, whatever bucket the totals file it in
+
+    // The totals file Saved Messages by the contact list, which may or may not hold the account itself; the list shows
+    // it as a contact (`chatListFilterPredicate`), so the badge corrects it in every folder, named or not.
+    func testAnUnreadSavedMessagesOutsideTheContactListIsAddedToAContactsFolder() {
+        let data = self.folder(categories: [.contacts])
+        XCTAssertEqual(self.correction(data, [self.accountPeerId: self.unread(.nonContact)]), [1, 1])
+        XCTAssertEqual(self.correction(data, [self.accountPeerId: self.unread(.contact)]), [0, 0])
+    }
+
+    func testAnUnreadSavedMessagesOutsideTheContactListIsSubtractedFromANonContactsFolder() {
+        let data = self.folder(categories: [.nonContacts])
+        XCTAssertEqual(self.correction(data, [self.accountPeerId: self.unread(.nonContact)]), [-1, -1])
+        XCTAssertEqual(self.correction(data, [self.accountPeerId: self.unread(.contact)]), [0, 0])
+    }
+
+    func testAnUnreadSavedMessagesIsNotCountedInAGroupsFolder() {
+        let data = self.folder(categories: [.groups])
+        XCTAssertEqual(self.correction(data, [self.accountPeerId: self.unread(.nonContact)]), [0, 0])
+        XCTAssertEqual(self.correction(data, [self.accountPeerId: self.unread(.contact)]), [0, 0])
+    }
+
+    func testAMutedSavedMessagesFollowsExcludeMuted() {
+        let data = self.folder(categories: [.contacts])
+        XCTAssertEqual(self.correction(data, [self.accountPeerId: self.unread(.nonContact, isMuted: true)]), [1, 0])
+        let excludingMuted = self.folder(categories: [.contacts], excludeMuted: true)
+        XCTAssertEqual(self.correction(excludingMuted, [self.accountPeerId: self.unread(.nonContact, isMuted: true)]), [0, 0])
+    }
+
+    func testAnArchivedSavedMessagesIsNotCountedInAFolderThatExcludesArchived() {
+        let data = self.folder(categories: [.contacts], excludeArchived: true)
+        XCTAssertEqual(self.correction(data, [self.accountPeerId: self.unread(.nonContact, groupId: Namespaces.PeerGroup.archive)]), [0, 0])
+    }
+
+    func testANamedSavedMessagesIsCountedOnce() {
+        let included = self.folder(categories: [.groups], include: [self.accountPeerId])
+        XCTAssertEqual(self.correction(included, [self.accountPeerId: self.unread(.nonContact)]), [1, 1])
+        let excluded = self.folder(categories: [.contacts], exclude: [self.accountPeerId])
+        XCTAssertEqual(self.correction(excluded, [self.accountPeerId: self.unread(.nonContact)]), [0, 0])
+        XCTAssertEqual(self.correction(excluded, [self.accountPeerId: self.unread(.contact)]), [-1, -1])
     }
 }

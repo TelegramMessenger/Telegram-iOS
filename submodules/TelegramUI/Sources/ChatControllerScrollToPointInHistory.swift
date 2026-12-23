@@ -10,6 +10,11 @@ import PresentationDataUtils
 
 extension ChatControllerImpl {    
     public func scrollToEndOfHistory() {
+        self.scrollToEndOfHistory(startOfTallLastMessage: false)
+    }
+    
+    // `startOfTallLastMessage`: the go-down button's scroll (`ChatHistoryListNodeImpl.scrollToEndOfHistory(startOfTallLastMessage:)`).
+    func scrollToEndOfHistory(startOfTallLastMessage: Bool) {
         let locationInput = ChatHistoryLocationInput(content: .Scroll(subject: MessageHistoryScrollToSubject(index: .upperBound, quote: nil), anchorIndex: .upperBound, sourceIndex: .lowerBound, scrollPosition: .top(0.0), animated: true, highlight: false, setupReply: false), id: 0)
         
         let historyView = preloadedChatHistoryViewForLocation(locationInput, context: self.context, chatLocation: self.chatLocation, subject: self.subject, chatLocationContextHolder: self.chatLocationContextHolder, fixedCombinedReadStates: nil, tag: nil, additionalData: [])
@@ -62,7 +67,7 @@ extension ChatControllerImpl {
         }, completed: { [weak self] in
             if let strongSelf = self {
                 strongSelf.loadingMessage.set(.single(nil))
-                strongSelf.chatDisplayNode.historyNode.scrollToEndOfHistory()
+                strongSelf.chatDisplayNode.historyNode.scrollToEndOfHistory(startOfTallLastMessage: startOfTallLastMessage)
             }
         }))
         cancelImpl = { [weak self] in
@@ -155,17 +160,16 @@ extension ChatControllerImpl {
             return
         }
         
-        let peerInfoController = self.context.sharedContext.makePeerInfoController(
+        self.context.sharedContext.pushPeerInfoController(
             context: self.context,
             updatedPresentationData: self.updatedPresentationData,
             peer: peer,
             mode: .media(kind: kind, messageIndex: message.index),
-            avatarInitiallyExpanded: false,
             fromChat: true,
-            requestsContext: nil
+            source: self,
+            push: { [weak self] peerInfoController in
+                self?.push(peerInfoController)
+            }
         )
-        if let peerInfoController {
-            self.push(peerInfoController)
-        }
     }
 }

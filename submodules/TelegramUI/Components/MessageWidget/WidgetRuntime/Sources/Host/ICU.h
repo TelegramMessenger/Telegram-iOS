@@ -1,6 +1,6 @@
 // The system ICU, libicucore: only what the SDK's own headers declare (utypes.h, uchar.h, ustring.h, uidna.h, …), which
 // is all of it that is public API. Character properties, case mapping, UTF-16 and IDNA come from here; locale data never
-// does (Intl asks the host, Sources/Host/Intl.h), and nothing may declare another ICU function by hand: App Store review
+// does (Intl asks the host, Sources/Engine/QuickJS/Intl/Intl.h), and nothing may declare another ICU function by hand: App Store review
 // rejects the app for any libicucore symbol the SDK's headers do not declare (build-system/Make/ICUImportCheck.py fails
 // the build on one). Apple's library exports the names without ICU's version suffix, which is what U_DISABLE_RENAMING
 // selects; it must come before any ICU header.

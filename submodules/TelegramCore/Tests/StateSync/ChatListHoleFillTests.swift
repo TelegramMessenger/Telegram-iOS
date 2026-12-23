@@ -88,8 +88,16 @@ final class ChatListHoleFillTests: StateSyncTestCase {
     func testChatListFillLeavesMessagesAboveATopUnderAHoleTheNextHistoryFillConfirms() {
         self.fixture.seedAccount(state: self.state(pts: 100))
         let user = self.seedUserChat(200)
+        // 10 and 11 arrived in order: the chat's anchor is 11 and nothing from 10 up is under a hole, as a database from
+        // before anchors reads it (a top stored at or below the anchor clears no hole above it, so the setup takes them).
+        self.fixture.transaction { transaction -> Void in
+            transaction.setMessageHistoryAnchor(peerId: user, namespace: Namespaces.Message.Cloud, anchor: .id(11))
+        }
         self.fixture.storeMessage(peerId: user, id: 10, timestamp: self.baseDate, authorId: user, text: "top", location: .UpperHistoryBlock)
         self.fixture.storeMessage(peerId: user, id: 11, timestamp: self.baseDate + 1, authorId: user, text: "deleted on the server")
+        self.fixture.transaction { transaction -> Void in
+            transaction.removeHole(peerId: user, threadId: nil, namespace: Namespaces.Message.Cloud, space: .everywhere, range: 10 ... (Int32.max - 1))
+        }
         XCTAssertFalse(self.fixture.holes(peerId: user).contains(11), "precondition: 11 is not under a hole")
         self.scriptPage(
             dialogs: [StateSyncApi.dialog(peer: StateSyncApi.peerUser(200), topMessage: 10)],
@@ -147,7 +155,8 @@ final class ChatListHoleFillTests: StateSyncTestCase {
 
     /// invalidatedPts only rises: a page that reports a channel's pts below the stored one (60 under 80, an
     /// older page) leaves its invalidatedPts at 80, so the messages it marks for revalidation stay marked. Before
-    /// the fix it followed the page's pts down to 60. The pts itself still follows the page, as before.
+    /// the fix it followed the page's pts down to 60. Its pts stays at 80 too (the no-hidden-gap design's R4: no channel
+    /// pts is lowered); until then it followed the page.
     func testPageNeverLowersAChannelsInvalidatedPts() {
         self.fixture.seedAccount(state: self.state(pts: 100))
         let channel = StateSyncFixture.channelPeerId(303)
@@ -159,8 +168,23 @@ final class ChatListHoleFillTests: StateSyncTestCase {
 
         XCTAssertEqual(self.requestsAfterThePage().map { $0.name }, [])
         let state = self.fixture.channelState(channel)
-        XCTAssertEqual(state?.pts, 60)
+        XCTAssertEqual(state?.pts, 80, "the page lowered the channel's pts")
         XCTAssertEqual(state?.invalidatedPts, 80, "the page lowered invalidatedPts")
+    }
+
+    /// A page that gives a channel its first state records the dialog's top as the channel's anchor
+    /// (`synchronizedUntilMessageId`, F-1): every message above it is newer than the page's pts, so a later too-long
+    /// answer's hole starts just above it. Before the fix the anchor was left unknown.
+    func testPageRecordsANewChannelsAnchor() {
+        self.fixture.seedAccount(state: self.state(pts: 100))
+        let channel = self.seedChannel(304, pts: nil, storedMessageId: nil)
+        self.scriptPage(dialogs: [StateSyncApi.dialog(peer: StateSyncApi.peerChannel(304), topMessage: 20, pts: 70)], messages: [StateSyncApi.channelPost(id: 20, channelId: 304, date: self.baseDate)], chats: [StateSyncApi.broadcastChannel(id: 304, title: "C304")])
+
+        self.fillRootHole()
+
+        let state = self.fixture.channelState(channel)
+        XCTAssertEqual(state?.pts, 70)
+        XCTAssertEqual(state?.synchronizedUntilMessageId, 20)
     }
 
     /// Control: a channel whose pts the page does not move is left alone.

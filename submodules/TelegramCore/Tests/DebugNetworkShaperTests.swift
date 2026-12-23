@@ -1,6 +1,7 @@
 #if DEBUG
 
 import XCTest
+import SwiftSignalKit
 @testable import TelegramCore
 
 final class DebugNetworkShaperTests: XCTestCase {
@@ -45,6 +46,32 @@ final class DebugNetworkShaperTests: XCTestCase {
 
     func testNoProfileMeansNoShaper() {
         XCTAssertNil(DebugNetworkShaper.shared)
+    }
+
+    // Broadcast part loads (broadcast Plan 6) go through `Download` directly, not MultiplexedRequestManager: a shaped
+    // response is held from its subscription as the link would have delivered it.
+    func testAShapedResponseIsHeldForTheProfilesDuration() {
+        func arrival(bytes: Int) -> Double {
+            let shaper = DebugNetworkShaper(profile: DebugNetworkShaper.Profile.named("1000000,100")!, startTime: CFAbsoluteTimeGetCurrent())
+            let received = self.expectation(description: "the response")
+            let start = CFAbsoluteTimeGetCurrent()
+            let arrivedAt = Atomic<Double>(value: 0.0)
+            let disposable = shaper.shapedResponse(Signal<Int, NoError>.single(bytes), responseBytes: { $0 }).start(next: { _ in
+                let _ = arrivedAt.swap(CFAbsoluteTimeGetCurrent())
+            }, completed: {
+                received.fulfill()
+            })
+            self.wait(for: [received], timeout: 3.0)
+            disposable.dispose()
+            return arrivedAt.with { $0 } - start
+        }
+        // 125 000 bytes at 1 Mbit/s: one round trip (0.1 s) and 1.0 s of transfer.
+        let large = arrival(bytes: 125_000)
+        XCTAssertGreaterThanOrEqual(large, 1.08)
+        XCTAssertLessThan(large, 1.4)
+        let empty = arrival(bytes: 0)
+        XCTAssertGreaterThanOrEqual(empty, 0.08)
+        XCTAssertLessThan(empty, 0.4)
     }
 }
 

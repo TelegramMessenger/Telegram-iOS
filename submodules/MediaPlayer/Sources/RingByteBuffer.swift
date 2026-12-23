@@ -61,6 +61,16 @@ public final class RingByteBuffer {
         return Data(bytesNoCopy: bytes.assumingMemoryBound(to: UInt8.self), count: copiedCount, deallocator: .free)
     }
     
+    /// The bytes not yet dequeued, as one span from the tail (the buffer mirrors its memory), without consuming them. The
+    /// span stays readable until the producer writes again: a caller on the producer's side may copy it after its lock.
+    public func tailSpan() -> (bytes: UnsafeRawPointer?, count: Int) {
+        var availableBytes: Int32 = 0
+        guard let tail = TPCircularBufferTail(&self.buffer, &availableBytes), availableBytes > 0 else {
+            return (nil, 0)
+        }
+        return (UnsafeRawPointer(tail), Int(availableBytes))
+    }
+
     public func clear() {
         TPCircularBufferClear(&self.buffer)
     }

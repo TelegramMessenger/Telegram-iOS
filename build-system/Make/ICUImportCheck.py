@@ -27,6 +27,8 @@ BINARY_PATTERNS = (
     re.compile(r'^Payload/[^/]+\.app/([^/.]+)$'),
     re.compile(r'^Payload/[^/]+\.app/Frameworks/([^/]+)\.framework/\1$'),
     re.compile(r'^Payload/[^/]+\.app/PlugIns/([^/]+)\.appex/\1$'),
+    # ExtensionKit extensions (the message widget runtime) live in Extensions/.
+    re.compile(r'^Payload/[^/]+\.app/Extensions/([^/]+)\.appex/\1$'),
 )
 
 IMPORT_LINE = re.compile(r'^\s*0x[0-9A-Fa-f]+\s+_?(\S+?)(?:\s+\[[^\]]*\])*\s+\(from libicucore\)\s*$')
@@ -76,11 +78,10 @@ def bundle_binaries(ipa_path, directory):
     return out
 
 
-def private_imports(paths):
-    """{binary: sorted libicucore imports no SDK header declares} for every binary of `paths` that has any."""
-    public = sdk_public_functions()
-    found = {}
-    work = tempfile.mkdtemp(prefix='icu-import-check-')
+def each_binary(paths):
+    """(name in the bundle, path) for each Mach-O binary of `paths` (.ipa files, directories, binaries); an .ipa's are
+    extracted into a directory that lasts until the iteration ends."""
+    work = tempfile.mkdtemp(prefix='import-check-')
     try:
         binaries = []
         for path in paths:
@@ -96,11 +97,19 @@ def private_imports(paths):
                 magic = file.read(4)
             if magic not in (b'\xcf\xfa\xed\xfe', b'\xca\xfe\xba\xbe', b'\xbe\xba\xfe\xca'):
                 continue
-            private = sorted(binary_imports(binary) - public)
-            if private:
-                found[name] = private
+            yield name, binary
     finally:
         shutil.rmtree(work, ignore_errors=True)
+
+
+def private_imports(paths):
+    """{binary: sorted libicucore imports no SDK header declares} for every binary of `paths` that has any."""
+    public = sdk_public_functions()
+    found = {}
+    for name, binary in each_binary(paths):
+        private = sorted(binary_imports(binary) - public)
+        if private:
+            found[name] = private
     return found
 
 

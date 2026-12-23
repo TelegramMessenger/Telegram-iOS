@@ -423,20 +423,23 @@ WR_TEST(testAPaintOnlyInlineStyleKeepsTheTree) {
         expectMatchesRebuild(env, ("paint-only " + n).c_str());
         CHECK_EQ(env.render().subtreeReplacements(), replaced);
     }
-    edit(env, "document.getElementById('b').style.display = 'inline-block'");
+    // A table cell outside a table, which no link takes (a block made inline-block or floated links alone: twidget edits
+    // 101, 109).
+    edit(env, "document.getElementById('b').style.display = 'table-cell'");
     expectMatchesRebuild(env, "display");
     CHECK(env.render().subtreeReplacements() > replaced);
     replaced = env.render().subtreeReplacements();
-    edit(env, "const b = document.getElementById('b'); b.style.transform = 'none'; b.style.cssFloat = 'left'");
-    expectMatchesRebuild(env, "transform beside float");
+    edit(env, "const b = document.getElementById('b'); b.style.transform = 'none'; b.style.whiteSpace = 'pre'");
+    expectMatchesRebuild(env, "transform beside white-space");
     CHECK(env.render().subtreeReplacements() > replaced);
     CHECK_EQ(env.render().buildCount(), builds);
 }
 
-// twidget edit 63: a change of a box's geometry alone (its size, margins, padding, offsets, gaps, flex sizes) keeps
-// litehtml's render tree, which only the layout reads them from; the restyle marks the box's layout dirty and the next
-// layout places it. A change that shapes the tree (display, position, float) still replaces a render subtree, which the
-// mirror places with operations. Inline style and a class rule alike; each flush equals a rebuild.
+// twidget edit 63: a change of a box's geometry alone (its size, margins, padding, offsets, gaps, flex sizes, border widths
+// and styles) keeps litehtml's render tree on any box, an inline's too (edit 93: the items read their outlines again);
+// the restyle marks the box's layout dirty and the next layout places it. A change that shapes the tree (display,
+// position, float) of a block-level child's own box links it alone (edits 92, 101: positioned or floated too; edit 109:
+// made inline, into a run). Inline style and a class rule alike; each flush equals a rebuild.
 WR_TEST(testAGeometryChangeKeepsTheTree) {
     RenderEnv env("<!doctype html><style>.wide{width:200px;padding:6px} .gone{display:none} .abs{position:absolute}</style>"
                   "<body><div id=bar style='width:10px;height:8px;background:#0a0'></div>"
@@ -455,12 +458,6 @@ WR_TEST(testAGeometryChangeKeepsTheTree) {
         }
         CHECK_EQ(env.render().subtreeReplacements(), replacements);
     };
-    auto replaced = [&](const std::string& script, const char* what) {
-        edit(env, script);
-        expectMatchesRebuild(env, what);
-        CHECK(env.render().subtreeReplacements() > replacements);
-        replacements = env.render().subtreeReplacements();
-    };
     for (int i = 1; i <= 3; i++) {
         kept("document.getElementById('bar').style.width = '" + std::to_string(i * 50) + "px'", "a progress bar's width");
         kept("document.getElementById('box').style.left = '" + std::to_string(i * 7) + "px'", "a relative box's left");
@@ -471,12 +468,14 @@ WR_TEST(testAGeometryChangeKeepsTheTree) {
     kept("const p = document.getElementById('p'); p.style.marginTop = '12px'; p.style.paddingLeft = '9px'", "margin and padding");
     kept("document.getElementById('flex').style.gap = '11px'; document.getElementById('f1').style.flexGrow = '1'", "gap and flex-grow");
     kept("document.getElementById('p').className = 'wide'", "a class whose rule sets width and padding");
-    // An inline element's geometry is its line's: its subtree is built again (the line is laid out anew), a paint group
-    // after it in the line included.
-    replaced("document.getElementById('k').style.paddingLeft = '20px'", "an inline element's padding before a paint group");
-    replaced("document.getElementById('p').className = 'gone'", "a class whose rule sets display");
-    replaced("document.getElementById('box').style.position = 'absolute'", "position");
-    replaced("document.getElementById('bar').style.width = '20px'; document.getElementById('bar').style.cssFloat = 'left'", "width beside float");
+    // An inline element's padding: its item reads it again, the line is laid out anew, and the paint group after it in the
+    // line moves.
+    kept("document.getElementById('k').style.paddingLeft = '20px'", "an inline element's padding before a paint group");
+    kept("document.getElementById('p').className = 'gone'", "a class whose rule hides a block (relinked alone)");
+    kept("document.getElementById('box').style.position = 'absolute'", "position (relinked alone)");
+    kept("document.getElementById('bar').style.width = '20px'; document.getElementById('bar').style.cssFloat = 'left'",
+         "width beside float (relinked alone)");
+    kept("document.getElementById('flex').style.display = 'inline'", "a block made inline (twidget edit 109: it joins a run)");
     CHECK_EQ(env.render().buildCount(), builds);
 }
 
@@ -633,6 +632,47 @@ WR_TEST(testPatchPastTheStyleBudgetMatchesRebuild) {
     }
 }
 
+// Twidget edit 121: an element a flush styles and removes, itself or with its parent, charges the style budget nothing
+// after it leaves: a var() reader's ::before and a reader (their splices), a class taken off a child whose parent goes
+// under positional and sibling rules, and a toast styled, removed and replaced ten times. The runtime's flush skips a
+// removed node's attribute plan, so these pass on its ordering; the fork no longer depends on it. totalsMismatch
+// compares the style bytes with a fresh build's.
+WR_TEST(testARemovedElementsStyleChargesGoWithIt) {
+    const auto pair = [](const char* sheet) {
+        return std::string("<!doctype html><style>") + sheet +
+               "</style><body><div class=w><p class=i id=a>one</p><p class=i id=b>two</p></div></body>";
+    };
+    {
+        RenderEnv env(pair(".i::before{content:'a';color:var(--c,#000)}"));
+        flushAgreesWithRebuild(env, "const a = document.getElementById('a'); a.style.color = '#00c'; a.remove()",
+                               "a var() reader's ::before styled then removed");
+    }
+    {
+        RenderEnv env(pair(".i{color:var(--c,#000)}"));
+        flushAgreesWithRebuild(env, "const a = document.getElementById('a'); a.style.backgroundColor = '#00c'; a.remove()",
+                               "a var() reader styled then removed");
+    }
+    {
+        RenderEnv env("<!doctype html><style>.i{display:inline-block} .i::before{content:'x'} .i:first-child{color:#00c}"
+                      " .i:nth-child(2n){background-color:#ffe} .i + .i{margin-top:1px}</style><body><div class=w>"
+                      "<div class=i id=a>it<div class=w id=w2><div class=i id=b>b</div><div class=i id=c>c</div></div></div>"
+                      "<div class=i id=d>d</div></div></body>");
+        flushAgreesWithRebuild(env, "document.getElementById('b').className = ''; document.getElementById('w2').remove()",
+                               "a class taken off, its parent removed, under positional and sibling rules");
+    }
+    {
+        RenderEnv env("<!doctype html><style>.t{color:var(--c,#000)}</style><body><div id=box><p class=t>t0</p></div></body>");
+        const size_t built = env.render().document()->style_bytes_charged();
+        for (int i = 1; i <= 10; i++) {
+            edit(env, "const box = document.getElementById('box'); const t = box.firstElementChild; t.style.color = '#c00';"
+                      " t.remove(); const n = document.createElement('p'); n.className = 't'; n.textContent = 't';"
+                      " box.appendChild(n)");
+        }
+        CHECK_EQ(env.render().document()->style_bytes_charged(), built);
+        CHECK(wr_test::countsMatchAFreshBuild(env, "a toast styled, removed and replaced ten times"));
+    }
+}
+
 // Ruling E51 under twidget edit 84: no estimate sees inline styles, which are charged as styles are computed, so an insert
 // whose elements' inline var() splices pass the budget is replayed after the commit's restyle, as a build's style pass.
 WR_TEST(testInsertPastTheStyleBudgetByInlineStylesMatchesRebuild) {
@@ -722,6 +762,7 @@ WR_TEST(testFontSizeZeroPatchMatchesRebuild) {
 // twidget edit 77: a class on <html> that rules read in an ancestor position is one patch over the document, its reach
 // walked once; a descendant's display that flips with it is replaced and placed.
 WR_TEST(testARootClassPatches) {
+    wr_test::ScopedLimits noNodeCap(wr_test::strictWithoutNodeCap());
     std::string page = "<!doctype html><html><head><style>body{margin:0} .dark p{color:#eee} .big b{display:block}</style>"
                        "</head><body>";
     for (int i = 0; i < 600; i++) {
@@ -742,4 +783,65 @@ WR_TEST(testARootClassPatches) {
     CHECK_EQ(env.render().buildCount(), builds);
     CHECK_EQ(env.render().patchCount(), patches + 2);
     expectMatchesRebuild(env, "a display flipped below <html>");
+}
+
+// twidget edit 122: an element matched again in place (a class no rule reads) has its children set aside while its
+// ::before and ::after are matched; litehtml counts those among its children, so a positional or sibling rule reads
+// their places as a build's pass does: an ::after after the <p>, never alone. Each flush equals a rebuild. The body's
+// author ::before never meets the UA layer's body>:first-child, whose pass comes before it is made (twidget edit 120).
+WR_TEST(testGeneratedContentMatchedInPlaceMatchesARebuild) {
+    const struct {
+        const char* sheet;
+        const char* what;
+    } owners[] = {
+        {".e::after{content:'a'} div > *:first-child{color:#c00}", "an ::after against :first-child"},
+        {".e::before{content:'b'} div > *:last-child{color:#c00}", "a ::before against :last-child"},
+        {".e::after{content:'a'} div > :only-child{color:#c00}", "an ::after against :only-child"},
+        {".e::after{content:'a'} div > p + *{color:#c00}", "an ::after against p + *"},
+    };
+    for (const auto& k : owners) {
+        RenderEnv env(std::string("<!doctype html><style>") + k.sheet +
+                      "</style><body><div class=e id=o><p>x</p></div></body>");
+        flushAgreesWithRebuild(env, "document.getElementById('o').className = 'e z'", k.what);
+    }
+    RenderEnv body("<!doctype html><style>body::before{content:'top';display:block} .x{color:#00c}</style>"
+                   "<body><p>a</p></body>");
+    flushAgreesWithRebuild(body, "document.body.className = 'x'", "a body class beside the body's ::before");
+}
+
+// twidget edit 125: an attribute's reach compares each candidate's ::before and ::after with it, so a class on an
+// ancestor, on the body or on a sibling that a rule reaches an ::after from (.w.on > div > *, .a.on ~ *) matches its
+// owner again. Each flush equals a rebuild.
+WR_TEST(testGeneratedContentFollowsAnAttributesReach) {
+    const struct {
+        const char* sheet;
+        const char* body;
+        const char* script;
+    } cases[] = {
+        {".o::after{content:'a'} .w.on > div > *:first-of-type{color:#00c}",
+         "<div class=w id=w><div class=o><b>x</b><b>y</b></div></div>", "document.getElementById('w').className = 'w on'"},
+        {".o::after{content:'a'} .w.on .o > *{color:#00c}", "<div class=w id=w><div class=o><p>x</p></div></div>",
+         "document.getElementById('w').className = 'w on'"},
+        {".o::after{content:'a'} body.t > div > div > *{color:#00c}", "<div><div class=o><p>x</p></div></div>",
+         "document.body.className = 't'"},
+        {".o::after{content:'a'} .a.on ~ *{color:#00c}", "<div class=o><p class=a id=a>x</p></div>",
+         "document.getElementById('a').className = 'a on'"},
+    };
+    for (const auto& k : cases) {
+        RenderEnv env(std::string("<!doctype html><style>") + k.sheet + "</style><body>" + k.body + "</body>");
+        CHECK(flushAgreesWithRebuild(env, k.script, k.script));
+    }
+}
+
+// twidget edit 126: the flush sets each element's attributes in the order the script first changed them, and the fork
+// matches each at once, with the others' attributes of that moment; x, set between a and b, is matched again at the
+// commit, where a rule reading both answers otherwise. Each flush equals a rebuild.
+WR_TEST(testAClassSetBeforeAnotherChangeMatchesARebuild) {
+    const char* const script = "document.getElementById('a').className = 'a on'; document.getElementById('x').className = 'k';"
+                               " document.getElementById('b').className = 'b on'";
+    for (const char* sheet : {".a.on > .b:not(.on) .k{color:#c00}", ".a.on > .b:not(.on) .k::after{content:'o'}"}) {
+        RenderEnv env(std::string("<!doctype html><style>") + sheet +
+                      "</style><body><div class=a id=a><div class=b id=b><p id=x>x</p></div></div></body>");
+        CHECK(flushAgreesWithRebuild(env, script, sheet));
+    }
 }

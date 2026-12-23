@@ -37,6 +37,19 @@ final class TabBarSidePlacementTests: XCTestCase {
         XCTAssertEqual(tabBarSidePlacement(layout: l, itemCount: 4), TabBarSidePlacement(edge: .right, frame: CGRect(x: 881.0, y: 415.0, width: 48.0, height: 232.0)))
     }
 
+    // Split View beside another app on the unfolded screen (#245): the pane at the right edge has the full screen's
+    // strip, so the bar stays vertical in it, down to the narrowest pane.
+
+    func test_splitViewPane_rightStrip() {
+        let l = self.layout(size: CGSize(width: 468.0, height: 669.0), safeInsets: UIEdgeInsets(top: 0.0, left: 0.0, bottom: 20.0, right: 84.0), corners: ContainerViewLayoutCorners(topLeft: nil, topRight: CGSize(width: 84.0, height: 120.0), bottomLeft: nil, bottomRight: nil))
+        XCTAssertEqual(tabBarSidePlacement(layout: l, itemCount: 4), TabBarSidePlacement(edge: .right, frame: CGRect(x: 398.0, y: 415.0, width: 48.0, height: 232.0)))
+    }
+
+    func test_splitViewPane_narrowest_rightStrip() {
+        let l = self.layout(size: CGSize(width: 320.0, height: 669.0), safeInsets: UIEdgeInsets(top: 0.0, left: 0.0, bottom: 20.0, right: 84.0), corners: ContainerViewLayoutCorners(topLeft: nil, topRight: CGSize(width: 84.0, height: 120.0), bottomLeft: nil, bottomRight: nil))
+        XCTAssertEqual(tabBarSidePlacement(layout: l, itemCount: 4), TabBarSidePlacement(edge: .right, frame: CGRect(x: 250.0, y: 415.0, width: 48.0, height: 232.0)))
+    }
+
     // Item counts (Review Focus 3: the Calls tab can be hidden).
 
     func test_threeTabs_shorterCapsuleStillBottomAnchored() {

@@ -311,9 +311,13 @@ final class MutableMessageHistoryView: MutablePostboxView {
     let namespaces: MessageIdNamespaces
     private let orderStatistics: MessageHistoryViewOrderStatistics
     private let clipHoles: Bool
+    private let rendersEntries: Bool
     private let trackHoles: Bool
     private let anchor: HistoryViewInputAnchor
     private let includeAnchorWhileLoading: Bool
+    /// Messages a hole never clips from this view (`keepingMessageIdsUnderHoles`): the ones the chat showed when it made
+    /// the view anew because holes changed.
+    private let keptMessageIds: Set<MessageId>
     fileprivate var mapReadStatesFromThreads: Bool = false
     
     fileprivate var combinedReadStates: MessageHistoryViewReadState?
@@ -352,10 +356,14 @@ final class MutableMessageHistoryView: MutablePostboxView {
         count: Int,
         topTaggedMessages: [MessageId.Namespace: MessageHistoryTopTaggedMessage?],
         additionalDatas: [AdditionalMessageHistoryViewDataEntry],
-        includeAnchorWhileLoading: Bool = false
+        includeAnchorWhileLoading: Bool = false,
+        keepingMessageIdsUnderHoles: Set<MessageId> = Set(),
+        rendersEntries: Bool = true
     ) {
+        self.rendersEntries = rendersEntries
         self.anchor = inputAnchor
         self.includeAnchorWhileLoading = includeAnchorWhileLoading
+        self.keptMessageIds = keepingMessageIdsUnderHoles
         
         self.orderStatistics = orderStatistics
         self.clipHoles = clipHoles
@@ -403,13 +411,13 @@ final class MutableMessageHistoryView: MutablePostboxView {
             switch sampledState {
             case let .ready(anchor, holes):
                 self.state = .loaded(HistoryViewLoadedState(anchor: anchor, tag: tag, appendMessagesFromTheSameGroup: self.appendMessagesFromTheSameGroup, namespaces: namespaces, statistics: self.orderStatistics, ignoreMessagesInTimestampRange: self.ignoreMessagesInTimestampRange, ignoreMessageIds: self.ignoreMessageIds, halfLimit: count + 1, locations: peerIds, postbox: postbox, holes: holes))
-                self.sampledState = self.state.sample(postbox: postbox, clipHoles: self.clipHoles)
+                self.sampledState = self.state.sample(postbox: postbox, clipHoles: self.clipHoles, keptMessageIds: self.keptMessageIds, renderEntries: self.rendersEntries)
             case .loadHole:
                 break
             }
         }
         
-        self.sampledState = self.state.sample(postbox: postbox, clipHoles: self.clipHoles)
+        self.sampledState = self.state.sample(postbox: postbox, clipHoles: self.clipHoles, keptMessageIds: self.keptMessageIds, renderEntries: self.rendersEntries)
         
         self.render(postbox: postbox)
         let _ = self.updateStoryStats(postbox: postbox)
@@ -439,7 +447,7 @@ final class MutableMessageHistoryView: MutablePostboxView {
                 break
             }
         }
-        self.sampledState = self.state.sample(postbox: postbox, clipHoles: self.clipHoles)
+        self.sampledState = self.state.sample(postbox: postbox, clipHoles: self.clipHoles, keptMessageIds: self.keptMessageIds, renderEntries: self.rendersEntries)
         
         let _ = self.updateStoryStats(postbox: postbox)
         
@@ -518,6 +526,7 @@ final class MutableMessageHistoryView: MutablePostboxView {
         case let .external(input):
             switch input.content {
             case let .thread(peerId, _, _):
+                holePeerIdsSet.insert(peerId)
                 if let value = transaction.currentOperationsByPeerId[peerId] {
                     operations.append(value)
                 }
@@ -738,14 +747,14 @@ final class MutableMessageHistoryView: MutablePostboxView {
             case .associated:
                 break
             case .external:
-                break
+                currentThreadId = externalThreadId
             }
-            
+
             for (key, holeOperations) in transaction.currentPeerHoleOperations {
                 if key.threadId != currentThreadId {
                     continue
                 }
-                
+
                 var matchesSpace = false
                 if !isExternal {
                     switch key.space {
@@ -762,6 +771,11 @@ final class MutableMessageHistoryView: MutablePostboxView {
                             matchesSpace = true
                         }
                     }
+                } else if externalThreadId != nil, case .everywhere = key.space, self.tag == nil {
+                    // A comment thread's loaded view takes its thread's holes as they change, as a peer view does: one added
+                    // after it was made holds back what lies beyond it (R6). Its holes otherwise come from its input, which
+                    // its context makes again from the store (TelegramCore's `ReplyThreadHoleTracker`).
+                    matchesSpace = true
                 }
                 if matchesSpace {
                     if holePeerIdsSet.contains(key.peerId) {
@@ -814,7 +828,7 @@ final class MutableMessageHistoryView: MutablePostboxView {
                     break
                 }
             }
-            self.sampledState = self.state.sample(postbox: postbox, clipHoles: self.clipHoles)
+            self.sampledState = self.state.sample(postbox: postbox, clipHoles: self.clipHoles, keptMessageIds: self.keptMessageIds, renderEntries: self.rendersEntries)
         }
         
         for operationSet in operations {

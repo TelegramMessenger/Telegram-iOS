@@ -506,7 +506,7 @@ public func fetchedAvatarGalleryEntries(engine: TelegramEngine, account: Account
     )
 }
 
-public class AvatarGalleryController: ViewController, StandalonePresentableController, KeyShortcutResponder {
+public class AvatarGalleryController: ViewController, StandalonePresentableController {
     public enum SourceCorners {
         case none
         case round
@@ -709,17 +709,6 @@ public class AvatarGalleryController: ViewController, StandalonePresentableContr
     
     @objc func donePressed() {
         self.dismiss(forceAway: false)
-    }
-
-    public var keyShortcuts: [KeyShortcut] {
-        guard self.context.supportContext != nil else {
-            return []
-        }
-        return [
-            KeyShortcut(input: UIKeyCommand.inputEscape, modifiers: [], action: { [weak self] in
-                self?.dismiss(forceAway: false)
-            })
-        ]
     }
     
     private func dismissImmediately() {
@@ -1249,5 +1238,19 @@ public class AvatarGalleryController: ViewController, StandalonePresentableContr
                 self._hiddenMedia.set(.single(firstEntry))
             }
         }
+    }
+}
+
+extension AvatarGalleryController: KeyShortcutResponder {
+    /// Escape closes the viewer, the screen on top, never the screen under it.
+    public var keyShortcuts: [KeyShortcut] {
+        return [
+            KeyShortcut(
+                input: UIKeyCommand.inputEscape,
+                action: { [weak self] in
+                    self?.dismiss(forceAway: false)
+                }
+            )
+        ]
     }
 }

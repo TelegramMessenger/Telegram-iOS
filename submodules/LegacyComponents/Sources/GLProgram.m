@@ -48,6 +48,9 @@ typedef void (*GLLogFunction) (GLuint program,
         
         attributes = [[NSMutableArray alloc] init];
         uniforms = [[NSMutableArray alloc] init];
+#if TARGET_OS_MACCATALYST
+        // Catalyst: OpenGL ES is unavailable on Mac Catalyst; this GL code path is compiled out.
+#else
         program = glCreateProgram();
         
         if (![self compileShader:&vertShader 
@@ -63,6 +66,7 @@ typedef void (*GLLogFunction) (GLuint program,
         
         glAttachShader(program, vertShader);
         glAttachShader(program, fragShader);
+#endif
     }
     
     return self;
@@ -102,6 +106,10 @@ typedef void (*GLLogFunction) (GLuint program,
                  type:(GLenum)type 
                string:(NSString *)shaderString
 {
+#if TARGET_OS_MACCATALYST
+    // Catalyst: OpenGL ES is unavailable on Mac Catalyst; this GL code path is compiled out.
+    return 0;
+#else
 //    CFAbsoluteTime startTime = CFAbsoluteTimeGetCurrent();
 
     GLint status;
@@ -138,12 +146,16 @@ typedef void (*GLLogFunction) (GLuint program,
 //    NSLog(@"Compiled in %f ms", linkTime * 1000.0);
 
     return status == GL_TRUE;
+#endif
 }
 // END:compile
 #pragma mark -
 // START:addattribute
 - (void)addAttribute:(NSString *)attributeName
 {
+#if TARGET_OS_MACCATALYST
+    // Catalyst: OpenGL ES is unavailable on Mac Catalyst; this GL code path is compiled out.
+#else
     if (![attributes containsObject:attributeName])
     {
         [attributes addObject:attributeName];
@@ -151,6 +163,7 @@ typedef void (*GLLogFunction) (GLuint program,
                              (GLuint)[attributes indexOfObject:attributeName],
                              [attributeName UTF8String]);
     }
+#endif
 }
 // END:addattribute
 // START:indexmethods
@@ -160,13 +173,22 @@ typedef void (*GLLogFunction) (GLuint program,
 }
 - (GLuint)uniformIndex:(NSString *)uniformName
 {
+#if TARGET_OS_MACCATALYST
+    // Catalyst: OpenGL ES is unavailable on Mac Catalyst; this GL code path is compiled out.
+    return 0;
+#else
     return glGetUniformLocation(program, [uniformName UTF8String]);
+#endif
 }
 // END:indexmethods
 #pragma mark -
 // START:link
 - (BOOL)link
 {
+#if TARGET_OS_MACCATALYST
+    // Catalyst: OpenGL ES is unavailable on Mac Catalyst; this GL code path is compiled out.
+    return 0;
+#else
 //    CFAbsoluteTime startTime = CFAbsoluteTimeGetCurrent();
 
     GLint status;
@@ -194,12 +216,17 @@ typedef void (*GLLogFunction) (GLuint program,
 //    NSLog(@"Linked in %f ms", linkTime * 1000.0);
 
     return YES;
+#endif
 }
 // END:link
 // START:use
 - (void)use
 {
+#if TARGET_OS_MACCATALYST
+    // Catalyst: OpenGL ES is unavailable on Mac Catalyst; this GL code path is compiled out.
+#else
     glUseProgram(program);
+#endif
 }
 // END:use
 #pragma mark -
@@ -208,6 +235,10 @@ typedef void (*GLLogFunction) (GLuint program,
                     infoCallback:(GLInfoFunction)infoFunc 
                          logFunc:(GLLogFunction)logFunc
 {
+#if TARGET_OS_MACCATALYST
+    // Catalyst: OpenGL ES is unavailable on Mac Catalyst; this GL code path is compiled out.
+    return nil;
+#else
     GLint logLength = 0, charsWritten = 0;
     
     infoFunc(object, GL_INFO_LOG_LENGTH, &logLength);    
@@ -221,32 +252,51 @@ typedef void (*GLLogFunction) (GLuint program,
                                             encoding:NSUTF8StringEncoding];
     free(logBytes);
     return log;
+#endif
 }
 // END:privatelog
 // START:log
 - (NSString *)vertexShaderLog
 {
+#if TARGET_OS_MACCATALYST
+    // Catalyst: OpenGL ES is unavailable on Mac Catalyst; this GL code path is compiled out.
+    return nil;
+#else
     return [self logForOpenGLObject:vertShader 
                        infoCallback:(GLInfoFunction)&glGetProgramiv 
                             logFunc:(GLLogFunction)&glGetProgramInfoLog];
     
+#endif
 }
 - (NSString *)fragmentShaderLog
 {
+#if TARGET_OS_MACCATALYST
+    // Catalyst: OpenGL ES is unavailable on Mac Catalyst; this GL code path is compiled out.
+    return nil;
+#else
     return [self logForOpenGLObject:fragShader 
                        infoCallback:(GLInfoFunction)&glGetProgramiv 
                             logFunc:(GLLogFunction)&glGetProgramInfoLog];
+#endif
 }
 - (NSString *)programLog
 {
+#if TARGET_OS_MACCATALYST
+    // Catalyst: OpenGL ES is unavailable on Mac Catalyst; this GL code path is compiled out.
+    return nil;
+#else
     return [self logForOpenGLObject:program 
                        infoCallback:(GLInfoFunction)&glGetProgramiv 
                             logFunc:(GLLogFunction)&glGetProgramInfoLog];
+#endif
 }
 // END:log
 
 - (void)validate
 {
+#if TARGET_OS_MACCATALYST
+    // Catalyst: OpenGL ES is unavailable on Mac Catalyst; this GL code path is compiled out.
+#else
 	GLint logLength;
 	
 	glValidateProgram(program);
@@ -258,12 +308,16 @@ typedef void (*GLLogFunction) (GLuint program,
 		NSLog(@"Program validate log:\n%s", log);
 		free(log);
 	}	
+#endif
 }
 
 #pragma mark -
 // START:dealloc
 - (void)dealloc
 {
+#if TARGET_OS_MACCATALYST
+    // Catalyst: OpenGL ES is unavailable on Mac Catalyst; this GL code path is compiled out.
+#else
     if (vertShader)
         glDeleteShader(vertShader);
         
@@ -273,6 +327,7 @@ typedef void (*GLLogFunction) (GLuint program,
     if (program)
         glDeleteProgram(program);
        
+#endif
 }
 // END:dealloc
 @end

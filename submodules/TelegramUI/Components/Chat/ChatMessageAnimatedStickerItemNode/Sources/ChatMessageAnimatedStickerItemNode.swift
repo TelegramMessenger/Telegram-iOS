@@ -1186,9 +1186,7 @@ public class ChatMessageAnimatedStickerItemNode: ChatMessageItemView {
                 } else if let attribute = attribute as? ViewCountMessageAttribute {
                     viewCount = attribute.count
                 } else if let attribute = attribute as? ReplyThreadMessageAttribute, case .peer = item.chatLocation {
-                    if let channel = item.message.peers[item.message.id.peerId] as? TelegramChannel, case .group = channel.info {
-                        dateReplies = Int(attribute.count)
-                    }
+                    dateReplies = chatMessageDateReplyCount(message: item.message, attribute: attribute)
                 } else if let attribute = attribute as? PaidStarsMessageAttribute, item.message.id.peerId.namespace == Namespaces.Peer.CloudChannel {
                     starsCount = attribute.stars.value
                 }
@@ -2505,8 +2503,10 @@ public class ChatMessageAnimatedStickerItemNode: ChatMessageItemView {
                                     return
                                 }
                             }
+                            item.controllerInteraction.feedForwardHeaderTapped?(item.message.id)
                             item.controllerInteraction.navigateToMessage(item.message.id, sourceMessageId, NavigateToMessageParams(timestamp: nil, quote: nil))
                         } else if let peer = forwardInfo.source ?? forwardInfo.author {
+                            item.controllerInteraction.feedForwardHeaderTapped?(item.message.id)
                             item.controllerInteraction.openPeer(EnginePeer(peer), peer is TelegramUser ? .info(nil) : .chat(textInputState: nil, subject: nil, peekData: nil), nil, .default)
                         } else if let _ = forwardInfo.authorSignature {
                             item.controllerInteraction.displayMessageTooltip(item.message.id, item.presentationData.strings.Conversation_ForwardAuthorHiddenTooltip, false, forwardInfoNode, nil)
@@ -3083,6 +3083,18 @@ public class ChatMessageAnimatedStickerItemNode: ChatMessageItemView {
         
         self.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.2)
         
+        self.rollReceivedDice()
+    }
+    
+    override public func animateArrival() {
+        super.animateArrival()
+        
+        self.rollReceivedDice()
+    }
+    
+    /// A received dice shows its final face from `setupItem`; one that comes in while the chat is open rolls to it
+    /// instead.
+    private func rollReceivedDice() {
         if let telegramDice = self.telegramDice, let item = self.item, item.message.effectivelyIncoming(item.context.account.peerId) {
             if let value = telegramDice.value, value != 0 {
                 if let diceNode = self.animationNode as? ManagedDiceAnimationNode {

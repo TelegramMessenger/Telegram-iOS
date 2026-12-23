@@ -28,9 +28,9 @@ bool TestHost::hasLog(wr::LogLevel level, std::string_view text) const {
 
 namespace {
 
-JSValue runGC(JSContext* ctx, JSValueConst, int, JSValueConst*) {
-    JS_RunGC(JS_GetRuntime(ctx));
-    return JS_UNDEFINED;
+wr::Local runGC(wr::Cx* ctx, const wr::Local&, std::span<const wr::Local>, int) {
+    ctx->collectGarbage();
+    return ctx->undefined();
 }
 
 } // namespace
@@ -39,16 +39,21 @@ void HostEnv::install(uint64_t randomSeed) {
     wr::Runtime::Options options;
     options.limits = testLimits();
     options.cpu = testCpuLimits();
-    options.clock = testClock().clock();
+    options.clock = testRuntimeClock();
     options.interfaces = &wr::idl::kTable;
     options.host = &m_host;
     options.randomSeed = randomSeed;
+    options.glue = testGlue();
+    options.engine = testEngine();
     m_runtime = wr::Runtime::create(options);
-    JSContext* ctx = m_runtime->context();
+    wr::Cx* ctx = m_runtime->context();
+    // The host's clock and seed, as QuickJS reads them: JSC's own in production (spec D5), pinned for tests.
+    ctx->pinHostClock();
+    ctx->setRandomSeed(randomSeed);
     // installDOM first: the element factory reads the DOM state's interned names, and installHost reads the document.
     wr::installDOM(ctx, wr::Document::createHTML(ctx));
     wr::installHost(ctx);
-    m_runtime->setGlobal("gc", JS_NewCFunction(ctx, runGC, "gc", 0));
+    ctx->setGlobal("gc", ctx->newFunction(runGC, "gc", 0), false);
 }
 
 HostEnv::HostEnv(std::string_view html, uint64_t randomSeed) {
@@ -140,69 +145,60 @@ void HostEnv::frame(double ms) {
 
 namespace {
 
-JSValue burnNative(JSContext* ctx, JSValueConst, int, JSValueConst* argv) {
-    double ms = 0;
-    JS_ToFloat64(ctx, &ms, argv[0]);
+wr::Local burnNative(wr::Cx* ctx, const wr::Local&, std::span<const wr::Local> args, int) {
+    const double ms = args.empty() ? 0 : ctx->toNumber(args[0]);
     testClock().advance(ms);
-    return JS_UNDEFINED;
+    return ctx->undefined();
 }
 
-JSValue renderNative(JSContext* ctx, JSValueConst, int, JSValueConst* argv) {
-    double ms = 0;
-    JS_ToFloat64(ctx, &ms, argv[0]);
+wr::Local renderNative(wr::Cx* ctx, const wr::Local&, std::span<const wr::Local> args, int) {
+    const double ms = args.empty() ? 0 : ctx->toNumber(args[0]);
     wr::Runtime::RenderScope scope(wr::Runtime::from(ctx), false);
     testClock().advance(ms);
-    return JS_UNDEFINED;
+    return ctx->undefined();
 }
 
-JSValue queryNative(JSContext* ctx, JSValueConst, int, JSValueConst* argv) {
-    double ms = 0;
-    JS_ToFloat64(ctx, &ms, argv[0]);
+wr::Local queryNative(wr::Cx* ctx, const wr::Local&, std::span<const wr::Local> args, int) {
+    const double ms = args.empty() ? 0 : ctx->toNumber(args[0]);
     wr::Runtime::RenderScope scope(wr::Runtime::from(ctx), true);
     testClock().advance(ms);
-    return JS_UNDEFINED;
+    return ctx->undefined();
 }
 
 /// elapse(ms): the host's clock moves `ms` (a task that took that long on the wall), the CPU clock not.
-JSValue elapseNative(JSContext* ctx, JSValueConst, int, JSValueConst* argv) {
-    double ms = 0;
-    JS_ToFloat64(ctx, &ms, argv[0]);
+wr::Local elapseNative(wr::Cx* ctx, const wr::Local&, std::span<const wr::Local> args, int) {
+    const double ms = args.empty() ? 0 : ctx->toNumber(args[0]);
     static_cast<TestHost&>(wr::Runtime::from(ctx).host()).now += ms;
-    return JS_UNDEFINED;
+    return ctx->undefined();
 }
 
 /// renderAround(ms, fn, script): a render scope of `ms` before and after a call of `fn` inside it, made in a ScriptScope
 /// when `script`, as our renderer calls script.
-JSValue renderAroundNative(JSContext* ctx, JSValueConst, int, JSValueConst* argv) {
-    double ms = 0;
-    JS_ToFloat64(ctx, &ms, argv[0]);
-    const bool script = JS_ToBool(ctx, argv[2]);
+wr::Local renderAroundNative(wr::Cx* ctx, const wr::Local&, std::span<const wr::Local> args, int) {
+    const double ms = ctx->toNumber(args[0]);
+    const bool script = ctx->toBoolean(args[2]);
     wr::Runtime::RenderScope scope(wr::Runtime::from(ctx), false);
     testClock().advance(ms);
-    JSValue result;
     {
         std::optional<wr::Runtime::ScriptScope> scriptScope;
         if (script) {
             scriptScope.emplace(wr::Runtime::from(ctx));
         }
-        result = JS_Call(ctx, argv[1], JS_UNDEFINED, 0, nullptr);
+        // What the call throws propagates (Thrown) as the native's own exception.
+        ctx->call(args[1], ctx->undefined(), {});
     }
-    if (JS_IsException(result)) {
-        return result;
-    }
-    JS_FreeValue(ctx, result);
     testClock().advance(ms);
-    return JS_UNDEFINED;
+    return ctx->undefined();
 }
 
 } // namespace
 
 void installClockNatives(HostEnv& env) {
-    env.runtime().setGlobal("burn", JS_NewCFunction(env.ctx(), burnNative, "burn", 1));
-    env.runtime().setGlobal("render", JS_NewCFunction(env.ctx(), renderNative, "render", 1));
-    env.runtime().setGlobal("query", JS_NewCFunction(env.ctx(), queryNative, "query", 1));
-    env.runtime().setGlobal("renderAround", JS_NewCFunction(env.ctx(), renderAroundNative, "renderAround", 3));
-    env.runtime().setGlobal("elapse", JS_NewCFunction(env.ctx(), elapseNative, "elapse", 1));
+    env.ctx()->setGlobal("burn", env.ctx()->newFunction(burnNative, "burn", 1), false);
+    env.ctx()->setGlobal("render", env.ctx()->newFunction(renderNative, "render", 1), false);
+    env.ctx()->setGlobal("query", env.ctx()->newFunction(queryNative, "query", 1), false);
+    env.ctx()->setGlobal("renderAround", env.ctx()->newFunction(renderAroundNative, "renderAround", 3), false);
+    env.ctx()->setGlobal("elapse", env.ctx()->newFunction(elapseNative, "elapse", 1), false);
 }
 
 std::string echoIntl(std::string_view request) {

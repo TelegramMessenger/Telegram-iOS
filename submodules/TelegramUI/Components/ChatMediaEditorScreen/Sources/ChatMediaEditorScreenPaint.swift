@@ -145,6 +145,15 @@ extension ChatMediaEditorScreen.Node: UIGestureRecognizerDelegate {
                 mediaEditor.stop()
             }
         }
+        drawingScreen.canAddCaptions = { [weak self] in
+            return self?.canAddSubtitles ?? false
+        }
+        drawingScreen.addCaptions = { [weak self] in
+            self?.subtitles.add()
+        }
+        drawingScreen.editCaptions = { [weak self] entity in
+            self?.subtitles.edit(entity)
+        }
         drawingScreen.externalControlsStateUpdated = { [weak self] state in
             guard let self, self.activeTool == .paint else {
                 return
@@ -173,6 +182,8 @@ extension ChatMediaEditorScreen.Node: UIGestureRecognizerDelegate {
             })
             self.drawingView.setup(withDrawing: self.previousDrawingData)
             self.entitiesView.setup(with: self.previousDrawingEntities ?? [])
+            // A pending captions object added in this session is gone with it.
+            self.subtitlesCoordinator?.cancelIfEntityGone()
             self.closePaint()
         }
         drawingScreen.requestApply = { [weak self, weak drawingScreen] in

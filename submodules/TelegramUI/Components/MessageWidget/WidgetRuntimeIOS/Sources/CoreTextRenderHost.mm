@@ -28,7 +28,8 @@ IOSHostImage::~IOSHostImage() {
     m_total->fetch_sub(m_bytes);
 }
 
-CoreTextRenderHost::CoreTextRenderHost() : m_container(std::make_unique<LHHostContainer>()) {}
+CoreTextRenderHost::CoreTextRenderHost(uint64_t maxDecodedImageBytes)
+    : m_container(std::make_unique<LHHostContainer>()), m_maxDecodedImageBytes(maxDecodedImageBytes) {}
 
 CoreTextRenderHost::~CoreTextRenderHost() = default;
 
@@ -113,14 +114,14 @@ std::string CoreTextRenderHost::defaultFontName() const {
 
 std::optional<DecodedImage> CoreTextRenderHost::decodeImage(std::string_view mimeType, std::span<const uint8_t> bytes) {
     const uint64_t before = m_decodedBytes->load();
-    if (before >= kMaxDecodedImageBytes) {
+    if (before >= m_maxDecodedImageBytes) {
         return std::nullopt;
     }
     const bool svg = mimeType.find("svg") != std::string_view::npos;
     CGSize size = CGSizeZero;
     // What is left of the total: an image whose raster would pass it is refused before it is drawn.
     CGImageRef image = LHHostContainer::createImage(bytes.data(), bytes.size(), svg, &size,
-                                                    size_t(kMaxDecodedImageBytes - before));
+                                                    size_t(m_maxDecodedImageBytes - before));
     if (!image) {
         return std::nullopt;
     }
@@ -130,7 +131,7 @@ std::optional<DecodedImage> CoreTextRenderHost::decodeImage(std::string_view mim
     const uint64_t pixelBytes = uint64_t(CGImageGetBytesPerRow(image)) * CGImageGetHeight(image);
     uint64_t held = m_decodedBytes->load();
     do {
-        if (pixelBytes > kMaxDecodedImageBytes || held > kMaxDecodedImageBytes - pixelBytes) {
+        if (pixelBytes > m_maxDecodedImageBytes || held > m_maxDecodedImageBytes - pixelBytes) {
             CGImageRelease(image);
             return std::nullopt;
         }
@@ -148,6 +149,58 @@ bool CoreTextRenderHost::pathContains(const litehtml::vector_path& path, double 
 
 std::unique_ptr<HostCanvas> CoreTextRenderHost::createCanvas(int width, int height) {
     return IOSCanvasBitmap::create(width, height);
+}
+
+bool CoreTextRenderHost::copyPixels(const HostImage& image, std::vector<uint8_t>& pixels, int& width, int& height) const {
+    const auto* ios = dynamic_cast<const IOSHostImage*>(&image);
+    if (!ios || !ios->image) {
+        return false;
+    }
+    const size_t w = CGImageGetWidth(ios->image);
+    const size_t h = CGImageGetHeight(ios->image);
+    if (w == 0 || h == 0 || w > 16384 || h > 16384) {
+        return false;
+    }
+    pixels.assign(w * h * 4, 0);
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    CGContextRef context = CGBitmapContextCreate(pixels.data(), w, h, 8, w * 4, space, kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little);
+    CGColorSpaceRelease(space);
+    if (!context) {
+        return false;
+    }
+    CGContextSetBlendMode(context, kCGBlendModeCopy);
+    CGContextDrawImage(context, CGRectMake(0, 0, CGFloat(w), CGFloat(h)), ios->image);
+    CGContextRelease(context);
+    width = int(w);
+    height = int(h);
+    return true;
+}
+
+std::shared_ptr<const HostImage> CoreTextRenderHost::makeImage(const uint8_t* pixels, int width, int height) {
+    if (!pixels || width <= 0 || height <= 0) {
+        return nullptr;
+    }
+    const size_t bytes = size_t(width) * size_t(height) * 4;
+    CFDataRef data = CFDataCreate(nullptr, pixels, CFIndex(bytes));
+    if (!data) {
+        return nullptr;
+    }
+    CGDataProviderRef provider = CGDataProviderCreateWithCFData(data);
+    CFRelease(data);
+    if (!provider) {
+        return nullptr;
+    }
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    CGImageRef image = CGImageCreate(size_t(width), size_t(height), 8, 32, size_t(width) * 4, space,
+                                     kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little, provider, nullptr, false,
+                                     kCGRenderingIntentDefault);
+    CGColorSpaceRelease(space);
+    CGDataProviderRelease(provider);
+    if (!image) {
+        return nullptr;
+    }
+    m_decodedBytes->fetch_add(bytes);
+    return std::make_shared<IOSHostImage>(image, m_decodedBytes, bytes);
 }
 
 } // namespace wr::ios

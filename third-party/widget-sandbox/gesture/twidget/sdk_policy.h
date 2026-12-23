@@ -20,6 +20,7 @@
 #pragma once
 
 #include "twidget/json.h"
+#include "twidget/version.h"
 
 #include <array>
 #include <cstdint>
@@ -82,6 +83,13 @@ struct WidgetViewer {
     }
 };
 
+/// Where the widget is shown (docs/sdk-v1.md §2.19), fixed for the host's life: a bubble in a chat (the default) or the
+/// bot's profile page, full screen. `TelegramWidget.surface` in the widget; the geometry is `surface::` in sandbox_engine.h.
+enum class WidgetSurface { Message, Profile };
+
+/// The wire name: "message" | "profile".
+inline const char* surfaceName(WidgetSurface s) { return s == WidgetSurface::Profile ? "profile" : "message"; }
+
 /// Where the widget is and what it may do, from the message (`messageMediaWidget`'s flags, which the server computes)
 /// and the chat; fixed for the host's life (docs/sdk-v1.md §2.14, §4.4). The framework derives nothing itself; all
 /// false (the default): no requests.
@@ -95,6 +103,7 @@ struct WidgetContext {
     bool backgroundQuery = false;
     /// "private" | "group" | "supergroup" | "channel" (`Chat.type` of the Bot API); "" or anything else is none. A copy
     /// (with `canQuery` or not) and a preview get none: the bot learns nothing about where its widget was forwarded.
+    /// A profile page is in no chat: none there either.
     std::string chatType;
     /// The account that looks at the widget. A copy without `canQuery` gets none.
     std::optional<WidgetViewer> viewer;
@@ -105,6 +114,10 @@ struct WidgetContext {
     /// The client has Gram Wallet for this user: it supports the wallet and the wallet is available in the user's
     /// country (docs/sdk-v1.md §2.18). The widget gets `TelegramWidget.wallet` only with `canQuery` too, never in a preview.
     bool wallet = false;
+    /// Where the widget is shown (docs/sdk-v1.md §2.19). On a profile page the client passes the flags of
+    /// `bot_profile_widget` as they are: none before the user pressed Start, `canQuery` and `backgroundQuery` after it.
+    /// A page has no chat: the glue gives the widget no `chatType` there.
+    WidgetSurface surface = WidgetSurface::Message;
 };
 
 /// What the client sends to the bot, as a callback button's press: `data` (1–64 bytes). Whether it came from a tap is
@@ -213,8 +226,8 @@ inline constexpr double HAPTIC_SERIES_GAP_MS = 10000;
 inline constexpr double HAPTIC_PRESS_MAX_MS = 30000;
 /// Handlers per `onEvent` type in the shim (here for completeness; the glue never sees them).
 inline constexpr int MAX_HANDLERS_PER_EVENT = 16;
-/// The widget profile this glue enforces (`PROFILE_VERSION` in profile-tables.ts; docs/profile-v1.md).
-inline constexpr int PROFILE_VERSION = 1;
+/// The widget profile this glue enforces (VERSION.json's `profile`, as `PROFILE_VERSION` in profile-tables.ts; docs/profile-v1.md).
+inline constexpr int PROFILE_VERSION = version::PROFILE;
 /// Two full areas of the quota at 12 JSON bytes per byte (`\uXXXX` escapes plus the quotes, colon and
 /// comma of tiny pairs): a longer `storage` host call cannot be within the quota (worker.ts
 /// MAX_STORAGE_COMMIT_CHARS; JSON bytes ≥ JSON characters, and the bound holds for bytes too).
@@ -282,6 +295,10 @@ inline constexpr size_t MAX_WALLET_BOC_TOTAL = 65536;
 inline constexpr size_t MAX_SIGN_DATA_LENGTH = 4096;
 /// UTF-8 bytes of a `cell` payload's TL-B schema.
 inline constexpr size_t MAX_SIGN_DATA_SCHEMA_BYTES = 1024;
+/// The longest valid `bridge` argument is a wallet transaction: every bag of cells, and 256 bytes for the rest of each message.
+inline constexpr size_t MAX_BRIDGE_CALL_BYTES = MAX_WALLET_BOC_TOTAL + 256 * MAX_WALLET_MESSAGES + 1024;
+/// The other arguments the glue parses (`intl`, `timer`, `stat`); a parsed megabyte takes fifty, so a longer one is refused unparsed.
+inline constexpr size_t MAX_HOST_CALL_BYTES = 65536;
 /// After the answer to a call made by a tap (a request or a wallet call) reached the widget, one wallet call may follow without a new tap this long.
 inline constexpr double WALLET_GRANT_MS = 10000;
 /// TON Connect's network ids: the mainnet and the testnet.

@@ -22,6 +22,20 @@ public enum CameraVideoOrientation: Equatable {
         self.init(quarterTurns: interfaceOrientation.quarterTurns + screenPortrait.quarterTurns)
     }
 
+    public init(gravityX: Double, gravityY: Double, gravityZ: Double, previous: CameraVideoOrientation) {
+        let flatThreshold = 0.85
+        let axisMargin = 0.2
+        if abs(gravityZ) > flatThreshold {
+            self = previous
+        } else if abs(gravityX) > abs(gravityY) + axisMargin {
+            self = gravityX < 0.0 ? .landscapeRight : .landscapeLeft
+        } else if abs(gravityY) > abs(gravityX) + axisMargin {
+            self = gravityY < 0.0 ? .portrait : .portraitUpsideDown
+        } else {
+            self = previous
+        }
+    }
+
     /// Quarter turns of the body counter-clockwise from portrait.
     private var quarterTurns: Int {
         switch self {

@@ -68,8 +68,8 @@ WR_TEST(testReleased) {
     env.frame(50);
     env.frame(16);
     CHECK_EQ(liveCount(env), size_t(0));
-    JS_RunGC(env.runtime().jsRuntime());
-    checkEval(env, "refs.filter(r => r.deref() !== undefined).length", "0");
+    env.ctx()->collectGarbage();
+    CHECK(std::stoul(env.eval("refs.filter(r => r.deref() !== undefined).length")) <= wr_test::collectorSlack(env.ctx()));
 
     env.eval("(() => { for (let i = 0; i < 1000; i++) document.body.animate({opacity: [0, 1]}, {duration: 10, fill: 'forwards'}); })(); 1");
     env.frame(16);

@@ -11,11 +11,7 @@ let package = Package(
             targets: ["MTProtoRustEngine", "MTProtoRustEngineMapping"]),
     ],
     dependencies: [
-        .package(name: "TelegramCore", path: "../TelegramCore"),
-        .package(name: "MtProtoKit", path: "../MtProtoKit"),
-        .package(name: "SSignalKit", path: "../SSignalKit"),
-        .package(name: "EncryptionProvider", path: "../EncryptionProvider"),
-        .package(name: "WebProxyTransport", path: "../WebProxyTransport"),
+        .package(name: "SharedCore", path: "../../../../packages/SharedCore"),
     ],
     targets: [
         .binaryTarget(
@@ -30,10 +26,7 @@ let package = Package(
             dependencies: [
                 "MTProtoEngineFFI",
                 "MTProtoRustEngineMapping",
-                .product(name: "TelegramCore", package: "TelegramCore", condition: nil),
-                .product(name: "MtProtoKit", package: "MtProtoKit", condition: nil),
-                .product(name: "SwiftSignalKit", package: "SSignalKit", condition: nil),
-                .product(name: "WebProxyTransport", package: "WebProxyTransport", condition: nil),
+                .product(name: "SharedCore", package: "SharedCore"),
             ],
             path: "Sources/MTProtoRustEngine"),
         .testTarget(
@@ -46,10 +39,7 @@ let package = Package(
                 "MTProtoRustEngine",
                 "MTProtoEngineFFI",
                 "MTProtoRustEngineMapping",
-                .product(name: "TelegramCore", package: "TelegramCore", condition: nil),
-                .product(name: "MtProtoKit", package: "MtProtoKit", condition: nil),
-                .product(name: "SwiftSignalKit", package: "SSignalKit", condition: nil),
-                .product(name: "EncryptionProvider", package: "EncryptionProvider", condition: nil),
+                .product(name: "SharedCore", package: "SharedCore"),
             ],
             path: "Tests/MTProtoRustEngineTests"),
     ]

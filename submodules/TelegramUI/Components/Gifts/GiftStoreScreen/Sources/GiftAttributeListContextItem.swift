@@ -202,8 +202,11 @@ private final class GiftAttributeListContextItemNode: ASDisplayNode, ContextMenu
     private let actionSelected: (ContextMenuActionResult) -> Void
     
     private let scrollNode: ASScrollNode
+    private let scrollMaskView: UIImageView
     private var actionNodes: [AnyHashable: ContextControllerActionsListActionItemNode] = [:]
     private var separatorNodes: [AnyHashable: ASDisplayNode] = [:]
+    private let highlightBackgroundView: UIView
+    private var highlightedItemId: AnyHashable?
     
     private var searchDisposable: Disposable?
     private var searchQuery = ""
@@ -212,7 +215,8 @@ private final class GiftAttributeListContextItemNode: ASDisplayNode, ContextMenu
     private var totalContentHeight: CGFloat = 0
     private var itemFrames: [AnyHashable: CGRect] = [:]
     
-    let needsPadding: Bool = false
+    // The menu's 10pt above the list when it comes first (no search field) and below it as the last item.
+    let needsPadding: Bool = true
     
     init(presentationData: PresentationData, item: GiftAttributeListContextItem, getController: @escaping () -> ContextControllerProtocol?, actionSelected: @escaping (ContextMenuActionResult) -> Void) {
         self.item = item
@@ -221,10 +225,31 @@ private final class GiftAttributeListContextItemNode: ASDisplayNode, ContextMenu
         self.actionSelected = actionSelected
         
         self.scrollNode = ASScrollNode()
+        
+        // Soft top and bottom edges of the scrolling list, as the wallet's currency list has.
+        self.scrollMaskView = UIImageView()
+        let gradientHeight: CGFloat = 12.0
+        let maskHeight = gradientHeight * 2.0 + 1.0
+        self.scrollMaskView.image = generateGradientImage(
+            size: CGSize(width: 1.0, height: maskHeight),
+            colors: [
+                UIColor(white: 1.0, alpha: 0.0),
+                UIColor(white: 1.0, alpha: 1.0),
+                UIColor(white: 1.0, alpha: 1.0),
+                UIColor(white: 1.0, alpha: 0.0)
+            ],
+            locations: [0.0, gradientHeight / maskHeight, (gradientHeight + 1.0) / maskHeight, 1.0]
+        )?.resizableImage(withCapInsets: UIEdgeInsets(top: gradientHeight, left: 0.0, bottom: gradientHeight, right: 0.0), resizingMode: .stretch)
+        
+        self.highlightBackgroundView = UIView()
+        self.highlightBackgroundView.isUserInteractionEnabled = false
+        self.highlightBackgroundView.isAccessibilityElement = false
+        self.highlightBackgroundView.alpha = 0.0
                                         
         super.init()
         
         self.addSubnode(self.scrollNode)
+        self.scrollNode.view.addSubview(self.highlightBackgroundView)
         
         self.searchDisposable = (item.searchQuery
         |> deliverOnMainQueue).start(next: { [weak self] searchQuery in
@@ -243,6 +268,8 @@ private final class GiftAttributeListContextItemNode: ASDisplayNode, ContextMenu
     
     override func didLoad() {
         super.didLoad()
+        
+        self.view.mask = self.scrollMaskView
         
         self.scrollNode.view.delegate = self.wrappedScrollViewDelegate
         self.scrollNode.view.alwaysBounceVertical = false
@@ -276,6 +303,8 @@ private final class GiftAttributeListContextItemNode: ASDisplayNode, ContextMenu
         var yOffset: CGFloat = 0
         
         let defaultHeight: CGFloat = 42.0
+        // The standard menu's separator row (ContextControllerActionsStackNode).
+        let separatorHeight: CGFloat = 20.0
         if self.searchQuery.isEmpty {
             let selectAllId = AnyHashable("selectAll")
             let height = self.itemHeights[selectAllId] ?? defaultHeight
@@ -284,9 +313,9 @@ private final class GiftAttributeListContextItemNode: ASDisplayNode, ContextMenu
             yOffset += height
             
             let separatorId = AnyHashable("separator_selectAll")
-            let separatorFrame = CGRect(x: 0, y: yOffset, width: constrainedWidth, height: UIScreenPixel)
+            let separatorFrame = CGRect(x: 0, y: yOffset, width: constrainedWidth, height: separatorHeight)
             items.append((separatorId, .separator, separatorFrame))
-            yOffset += UIScreenPixel
+            yOffset += separatorHeight
         }
         
         for (_, attribute) in effectiveAttributes.enumerated() {
@@ -362,6 +391,7 @@ private final class GiftAttributeListContextItemNode: ASDisplayNode, ContextMenu
                     )
                     self.actionNodes[itemId] = actionNode
                     self.scrollNode.addSubnode(actionNode)
+                    self.setupHighlight(actionNode: actionNode, itemId: itemId)
                 }
             case let .attribute(attribute):
                 if self.actionNodes[itemId] == nil {
@@ -384,6 +414,7 @@ private final class GiftAttributeListContextItemNode: ASDisplayNode, ContextMenu
                     )
                     self.actionNodes[itemId] = actionNode
                     self.scrollNode.addSubnode(actionNode)
+                    self.setupHighlight(actionNode: actionNode, itemId: itemId)
                 } else {
                     let selectedAttributes = Set(self.item.selectedAttributes)
                     if let action = actionForAttribute(
@@ -415,6 +446,7 @@ private final class GiftAttributeListContextItemNode: ASDisplayNode, ContextMenu
                     )
                     self.actionNodes[itemId] = actionNode
                     self.scrollNode.addSubnode(actionNode)
+                    self.setupHighlight(actionNode: actionNode, itemId: itemId)
                 }
             case .separator:
                 if self.separatorNodes[itemId] == nil {
@@ -432,7 +464,8 @@ private final class GiftAttributeListContextItemNode: ASDisplayNode, ContextMenu
                 self.itemHeights[itemId] = minSize.height
                 complete(CGSize(width: maxWidth, height: minSize.height), .immediate)
             } else if let separatorNode = self.separatorNodes[itemId] {
-                separatorNode.frame = frame
+                let sideInset: CGFloat = 18.0
+                separatorNode.frame = CGRect(x: sideInset, y: frame.minY + floorToScreenPixels((frame.height - 1.0) * 0.5), width: max(0.0, frame.width - sideInset * 2.0), height: 1.0)
             }
         }
         
@@ -445,6 +478,12 @@ private final class GiftAttributeListContextItemNode: ASDisplayNode, ContextMenu
         }
         for nodeId in nodesToRemove {
             self.actionNodes.removeValue(forKey: nodeId)
+            if self.highlightedItemId == nodeId {
+                self.updateHighlight(itemId: nil)
+            }
+        }
+        if let highlightedItemId = self.highlightedItemId, let frame = self.itemFrames[highlightedItemId] {
+            self.highlightBackgroundView.frame = self.highlightFrame(itemFrame: frame)
         }
         
         var separatorsToRemove: [AnyHashable] = []
@@ -456,6 +495,45 @@ private final class GiftAttributeListContextItemNode: ASDisplayNode, ContextMenu
         }
         for separatorId in separatorsToRemove {
             self.separatorNodes.removeValue(forKey: separatorId)
+        }
+    }
+    
+    private func setupHighlight(actionNode: ContextControllerActionsListActionItemNode, itemId: AnyHashable) {
+        let previous = actionNode.highligthedChanged
+        actionNode.highligthedChanged = { [weak self] highlighted in
+            previous(highlighted)
+            guard let self else {
+                return
+            }
+            if highlighted {
+                self.updateHighlight(itemId: itemId)
+            } else if self.highlightedItemId == itemId {
+                self.updateHighlight(itemId: nil)
+            }
+        }
+    }
+    
+    // The standard menu's row highlight: a pill inset 10 from the menu's sides.
+    private func highlightFrame(itemFrame: CGRect) -> CGRect {
+        let sideInset: CGFloat = 10.0
+        return CGRect(x: sideInset, y: itemFrame.minY, width: max(0.0, itemFrame.width - sideInset * 2.0), height: itemFrame.height)
+    }
+    
+    private func updateHighlight(itemId: AnyHashable?) {
+        self.highlightedItemId = itemId
+        if let itemId, let frame = self.itemFrames[itemId] {
+            let color: UIColor = self.presentationData.theme.overallDarkAppearance ? .white : .black
+            self.highlightBackgroundView.backgroundColor = color
+            self.highlightBackgroundView.setMonochromaticEffect(tintColor: color)
+            let highlightFrame = self.highlightFrame(itemFrame: frame)
+            self.highlightBackgroundView.frame = highlightFrame
+            self.highlightBackgroundView.layer.cornerRadius = min(20.0, highlightFrame.height * 0.5)
+            self.highlightBackgroundView.layer.removeAnimation(forKey: "opacity")
+            self.highlightBackgroundView.alpha = 0.1
+        } else if self.highlightBackgroundView.alpha != 0.0 {
+            let currentAlpha = self.highlightBackgroundView.alpha
+            self.highlightBackgroundView.alpha = 0.0
+            self.highlightBackgroundView.layer.animateAlpha(from: currentAlpha, to: 0.0, duration: 0.3)
         }
     }
     
@@ -481,6 +559,7 @@ private final class GiftAttributeListContextItemNode: ASDisplayNode, ContextMenu
             self.maxWidth = maxWidth
             
             transition.updateFrame(node: self.scrollNode, frame: CGRect(origin: CGPoint(), size: size))
+            transition.updateFrame(view: self.scrollMaskView, frame: CGRect(origin: CGPoint(), size: size))
             self.scrollNode.view.contentSize = CGSize(width: size.width, height: self.totalContentHeight)
 
             self.updateScrolling(maxWidth: maxWidth)
@@ -517,6 +596,7 @@ private final class GiftAttributeListContextItemNode: ASDisplayNode, ContextMenu
         for (_, actionNode) in self.actionNodes {
             actionNode.updateIsHighlighted(isHighlighted: false)
         }
+        self.updateHighlight(itemId: nil)
     }
 }
 

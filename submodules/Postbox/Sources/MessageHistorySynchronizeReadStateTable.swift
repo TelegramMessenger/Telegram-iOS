@@ -36,6 +36,30 @@ final class MessageHistorySynchronizeReadStateTable: Table {
         operations[peerId] = operation
     }
     
+    /// One peer's operation, the changes not yet committed included.
+    func get(_ peerId: PeerId, getCombinedPeerReadState: (PeerId) -> CombinedPeerReadState?) -> PeerReadStateSynchronizationOperation? {
+        if let pending = self.updatedPeerIds[peerId] {
+            switch pending {
+            case let .Push(_, thenSync):
+                return .Push(state: getCombinedPeerReadState(peerId), thenSync: thenSync)
+            case .Validate, .none:
+                return pending
+            }
+        }
+        guard let value = self.valueBox.get(self.table, key: self.key(peerId: peerId)) else {
+            return nil
+        }
+        var operationValue: Int8 = 0
+        value.read(&operationValue, offset: 0, length: 1)
+        if operationValue == 0 {
+            var syncValue: Int8 = 0
+            value.read(&syncValue, offset: 0, length: 1)
+            return .Push(state: getCombinedPeerReadState(peerId), thenSync: syncValue != 0)
+        } else {
+            return .Validate
+        }
+    }
+    
     func get(getCombinedPeerReadState: (PeerId) -> CombinedPeerReadState?) -> [PeerId: PeerReadStateSynchronizationOperation] {
         self.beforeCommit()
         

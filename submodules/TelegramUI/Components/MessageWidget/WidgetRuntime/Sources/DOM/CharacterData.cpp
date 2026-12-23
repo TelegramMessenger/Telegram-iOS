@@ -7,23 +7,21 @@
 
 namespace wr {
 
-CharacterData::CharacterData(JSContext* ctx, NodeType type, Document& document, String data) : Node(ctx, type, &document) {
-    m_data.value = data.toJS(ctx);
+CharacterData::CharacterData(Cx* ctx, NodeType type, Document& document, String data) : Node(ctx, type, &document), m_data(std::move(data)) {}
+
+String CharacterData::dataString(Cx*) const {
+    return m_data;
 }
 
-String CharacterData::dataString(JSContext* ctx) const {
-    return String::adopt(ctx, JS_DupValue(ctx, m_data.value));
-}
-
-void CharacterData::setDataString(JSContext* ctx, String data) {
+void CharacterData::setDataString(Cx* ctx, String data) {
     this->countDataChange(ctx);
-    m_data.set(JS_GetRuntime(ctx), data.toJS(ctx));
+    m_data = std::move(data);
     Document& document = this->nodeDocument();
     document.noteMutation();
     document.forEachMutationListener([&](MutationListener& listener) { listener.characterDataChanged(*this); });
 }
 
-void CharacterData::countDataChange(JSContext* ctx) {
+void CharacterData::countDataChange(Cx* ctx) {
     // limit.batch (widget-sandbox v0.3.0): one operation per batch once the node was inserted in an earlier one
     // (Node::countsChange), counted before the change.
     Runtime& runtime = Runtime::from(ctx);
@@ -32,7 +30,7 @@ void CharacterData::countDataChange(JSContext* ctx) {
     }
 }
 
-String CharacterData::substringData(JSContext* ctx, uint32_t offset, uint32_t count) {
+String CharacterData::substringData(Cx* ctx, uint32_t offset, uint32_t count) {
     uint32_t length = this->length(ctx);
     if (offset > length) {
         throw DOMError{"IndexSizeError", "The offset is greater than the data's length."};
@@ -41,7 +39,7 @@ String CharacterData::substringData(JSContext* ctx, uint32_t offset, uint32_t co
     return this->dataString(ctx).substring(ctx, offset, uint32_t(end));
 }
 
-void CharacterData::replaceData(JSContext* ctx, uint32_t offset, uint32_t count, String data) {
+void CharacterData::replaceData(Cx* ctx, uint32_t offset, uint32_t count, String data) {
     uint32_t length = this->length(ctx);
     if (offset > length) {
         throw DOMError{"IndexSizeError", "The offset is greater than the data's length."};
@@ -54,7 +52,7 @@ void CharacterData::replaceData(JSContext* ctx, uint32_t offset, uint32_t count,
     this->setDataString(ctx, result);
 }
 
-Ref<Text> Text::splitText(JSContext* ctx, uint32_t offset) {
+Ref<Text> Text::splitText(Cx* ctx, uint32_t offset) {
     uint32_t length = this->length(ctx);
     if (offset > length) {
         throw DOMError{"IndexSizeError", "The offset is greater than the data's length."};
@@ -68,35 +66,35 @@ Ref<Text> Text::splitText(JSContext* ctx, uint32_t offset) {
     return newNode;
 }
 
-String Text::wholeText(JSContext* ctx) {
+String Text::wholeText(Cx* ctx) {
     Node* first = this;
     while (first->previousSiblingNode() && first->previousSiblingNode()->type() == NodeType::Text) {
         first = first->previousSiblingNode();
     }
-    Vector<char16_t> out{JSAllocator<char16_t>(JS_GetRuntime(ctx))};
+    Vector<char16_t> out{Allocator<char16_t>(ctx)};
     for (Node* n = first; n && n->type() == NodeType::Text; n = n->nextSiblingNode()) {
         appendCodeUnits(out, static_cast<Text*>(n)->dataString(ctx));
     }
     return String::fromUTF16(ctx, out.data(), out.size());
 }
 
-Ref<Text> Text::make(JSContext* ctx, Document& document, String data) {
+Ref<Text> Text::make(Cx* ctx, Document& document, String data) {
     return create<Text>(ctx, idl::kText, ctx, document, std::move(data));
 }
 
-Ref<Text> Text::construct(JSContext* ctx, String data) {
+Ref<Text> Text::construct(Cx* ctx, String data) {
     return make(ctx, globalDocument(ctx), std::move(data));
 }
 
-Ref<Comment> Comment::make(JSContext* ctx, Document& document, String data) {
+Ref<Comment> Comment::make(Cx* ctx, Document& document, String data) {
     return create<Comment>(ctx, idl::kComment, ctx, document, std::move(data));
 }
 
-Ref<Comment> Comment::construct(JSContext* ctx, String data) {
+Ref<Comment> Comment::construct(Cx* ctx, String data) {
     return make(ctx, globalDocument(ctx), std::move(data));
 }
 
-Document& globalDocument(JSContext* ctx) {
+Document& globalDocument(Cx* ctx) {
     // From the DOM state, not globalThis.document: no script-visible read inside a constructor (M1a carry-over).
     return DOMState::of(ctx).document();
 }

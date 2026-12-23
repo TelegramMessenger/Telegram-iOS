@@ -6,7 +6,9 @@ load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
 
 # Pinned to a device/OS that actually exists. The default runner picks an invalid device and the
 # test process exits 15 with no diagnostic. Mirrors //submodules/TextFormat:TextFormatTestRunner.
-# Runs before every harness test: the reused test simulator would otherwise keep the previous build.
+# Runs before every hosted harness test: the reused test simulator would otherwise keep the previous build. Each
+# test target names its runner's simulator in `HARNESS_TEST_SIMULATOR` (its env), and only that one is cleared: the
+# targets run side by side in the full suite, and an uninstall terminates a harness under test on another simulator.
 sh_binary(
     name = "UninstallHarnessFromTestSims",
     srcs = ["Tools/uninstall_harness_from_test_sims.sh"],
@@ -15,6 +17,13 @@ sh_binary(
 ios_test_runner(
     name = "HarnessTestRunner",
     pre_action = ":UninstallHarnessFromTestSims",
+    device_type = "iPhone 17",
+    os_version = "26.5",
+)
+
+# Hostless tests install no harness, so they clear nothing: on the shared simulator that would end a hosted run.
+ios_test_runner(
+    name = "HarnessHostlessTestRunner",
     device_type = "iPhone 17",
     os_version = "26.5",
 )
@@ -90,7 +99,7 @@ ios_unit_test(
     # MPVolumeView. The app target links MediaPlayer implicitly; a standalone test binary does not.
     linkopts = ["-framework", "MediaPlayer"],
     minimum_os_version = "15.0",
-    runner = ":HarnessTestRunner",
+    runner = ":HarnessHostlessTestRunner",
     deps = [":HarnessAppContextTestsLib"],
     visibility = ["//Tests:__subpackages__"],
 )
@@ -232,7 +241,12 @@ ios_unit_test(
     # Reuse ONE named simulator per device/OS ("BAZEL_TEST_<device>_<os>"). Without it the runner asks
     # xctestrunner for a fresh "New-<device>-<os>" simulator per run, and those were left BOOTED —
     # 23 of them after one session, slowing the machine (2026-09-23).
-    env = {"REUSE_GLOBAL_SIMULATOR": "1"},
+    env = {
+        "REUSE_GLOBAL_SIMULATOR": "1",
+        "HARNESS_TEST_SIMULATOR": "BAZEL_TEST_iPhone 17_26.5",
+    },
+    # 874 tests in about 43 minutes, 24 of them the two 30-seed fuzz runs: past every timeout but eternal's.
+    timeout = "eternal",
     linkopts = ["-framework", "MediaPlayer"],
     minimum_os_version = "15.0",
     runner = ":HarnessTestRunner",
@@ -252,7 +266,12 @@ ios_ui_test(
     # Reuse ONE named simulator per device/OS ("BAZEL_TEST_<device>_<os>"). Without it the runner asks
     # xctestrunner for a fresh "New-<device>-<os>" simulator per run, and those were left BOOTED —
     # 23 of them after one session, slowing the machine (2026-09-23).
-    env = {"REUSE_GLOBAL_SIMULATOR": "1"},
+    env = {
+        "REUSE_GLOBAL_SIMULATOR": "1",
+        "HARNESS_TEST_SIMULATOR": "BAZEL_TEST_iPhone 18 Pro_27.0",
+    },
+    # About 270 s alone, past the default 300 s beside other tests.
+    size = "large",
     minimum_os_version = "15.0",
     runner = ":HarnessUITestRunner",
     test_host = ":ComposerHarness",

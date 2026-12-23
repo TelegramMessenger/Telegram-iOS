@@ -233,6 +233,9 @@ final class LocationActionListItemNode: ListViewItemNode {
         
         super.init(layerBacked: false, rotated: false, seeThrough: false)
         
+        self.isAccessibilityElement = true
+        self.accessibilityTraits = [.button]
+        
         self.addSubnode(self.backgroundNode)
         self.addSubnode(self.separatorNode)
         self.addSubnode(self.iconNode)
@@ -339,6 +342,9 @@ final class LocationActionListItemNode: ListViewItemNode {
                     if let strongSelf = self {
                         strongSelf.item = item
                         strongSelf.layoutParams = params
+                        
+                        strongSelf.accessibilityLabel = item.title
+                        strongSelf.accessibilityValue = item.subtitle.isEmpty ? nil : item.subtitle
                                                 
                         if let _ = updatedTheme {
                             strongSelf.separatorNode.backgroundColor = item.presentationData.theme.list.itemPlainSeparatorColor

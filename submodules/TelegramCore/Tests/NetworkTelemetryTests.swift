@@ -130,6 +130,9 @@ private final class FakeSession: NetworkEngineSession {
         self.online = online
     }
 
+    func awaitLaunchLead() {
+    }
+
     func addUpdateSink(_ sink: NetworkEngineUpdateSink) {
         self.sinks.append(sink)
     }
@@ -204,7 +207,7 @@ private final class FakeSink: NetworkEngineUpdateSink {
     private(set) var resets = 0
     private(set) var messages = 0
 
-    func networkSessionDidReset() {
+    func networkSessionDidReset(valid: NetworkSessionResetValidRequests) {
         self.resets += 1
     }
 
@@ -838,7 +841,7 @@ final class NetworkTelemetryTests: XCTestCase {
         h.clock.advance(34.0)
         let sink = FakeSink()
         h.mainSession.addUpdateSink(sink)
-        h.fakeMain.sinks.first?.networkSessionDidReset()
+        h.fakeMain.sinks.first?.networkSessionDidReset(valid: .none)
 
         let connection = h.telemetry.makeReport(maxFailures: 0).current.connection
         XCTAssertEqual(connection.seconds, ["waiting_network": 2.0, "connecting": 3.0, "updating": 1.0, "online": 93.0, "connecting_proxy_issues": 1.0])
@@ -1534,7 +1537,7 @@ final class NetworkTelemetryTests: XCTestCase {
         let sink = FakeSink()
         h.mainSession.addUpdateSink(sink)
         h.fakeMain.sinks.first?.networkSessionDidReceive(message: 1)
-        h.fakeMain.sinks.first?.networkSessionDidReset()
+        h.fakeMain.sinks.first?.networkSessionDidReset(valid: .none)
         XCTAssertEqual(sink.messages, 1)
         XCTAssertEqual(sink.resets, 1)
 

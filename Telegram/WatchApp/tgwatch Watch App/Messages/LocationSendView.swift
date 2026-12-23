@@ -38,7 +38,7 @@ struct LocationSendView: View {
 
     var body: some View {
         ScrollView {
-            VStack(spacing: 12) {
+            VStack(spacing: 8) {
                 switch controller.state {
                 case .idle, .requestingPermission, .locating:
                     locating
@@ -70,7 +70,18 @@ struct LocationSendView: View {
                 Text(sendError).font(.caption2).foregroundStyle(.red)
             }
             Button { send(latitude: latitude, longitude: longitude) } label: {
-                if sending { ProgressView() } else { Label("Send", systemImage: "paperplane.fill") }
+                if sending {
+                    ProgressView()
+                } else {
+                    HStack(spacing: 6) {
+                        Image("SendGlyph")
+                            .renderingMode(.template)
+                            .resizable()
+                            .scaledToFit()
+                            .frame(width: 30, height: 30)
+                        Text("Send")
+                    }
+                }
             }
             .buttonStyle(.borderedProminent)
             .disabled(sending)
@@ -116,9 +127,11 @@ private struct LocationPreviewMap: View {
     let latitude: Double
     let longitude: Double
     @State private var snapshot: UIImage?
+    @Environment(\.bubbleMetrics) private var metrics
 
-    private let mapWidth: CGFloat = 150
-    private let mapHeight: CGFloat = 120
+    // Full content width (screen minus the sheet's side margins), like a map bubble.
+    private var mapWidth: CGFloat { metrics.contentWidth + 8 }
+    private let mapHeight: CGFloat = 104
 
     private var cacheKey: String {
         MapSnapshotRenderer.cacheKey(
@@ -136,10 +149,13 @@ private struct LocationPreviewMap: View {
             }
         }
         .frame(width: mapWidth, height: mapHeight)
-        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .clipShape(RoundedRectangle(cornerRadius: BubbleShape.cornerRadius, style: .continuous))
         .overlay {
             Image(systemName: "mappin.circle.fill")
-                .font(.system(size: 24)).foregroundStyle(.red).shadow(radius: 2)
+                .font(.system(size: 24))
+                .symbolRenderingMode(.palette)
+                .foregroundStyle(.white, .red)
+                .shadow(radius: 2)
         }
         .task(id: cacheKey) {
             snapshot = await MapSnapshotRenderer.image(

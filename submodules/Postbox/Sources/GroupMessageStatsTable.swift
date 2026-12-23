@@ -163,12 +163,15 @@ final class GroupMessageStatsTable: Table {
         }
     }
     
-    func removeAll() {
+    @discardableResult
+    func removeAll() -> [PeerGroupId: PeerGroupUnreadCountersCombinedSummary] {
         self.preloadCache()
         
-        for groupId in self.cachedEntries!.keys {
+        let previous = self.cachedEntries!
+        for groupId in previous.keys {
             self.set(groupId: groupId, summary: PeerGroupUnreadCountersCombinedSummary(namespaces: [:]))
         }
+        return previous
     }
     
     func get(groupId: PeerGroupId) -> PeerGroupUnreadCountersCombinedSummary {

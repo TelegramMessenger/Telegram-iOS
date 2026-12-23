@@ -12,7 +12,7 @@ cc_library(
         "third_party/pffft/src/pffft.c",
     ],
     cxxopts = [
-        "-std=c++17",
+        "-std=c++20",
     ],
     deps = [
     ],

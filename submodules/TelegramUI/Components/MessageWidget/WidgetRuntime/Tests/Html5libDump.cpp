@@ -15,17 +15,13 @@ void appendLine(std::string& out, int indent, const std::string& text) {
     out += '\n';
 }
 
-std::string atomText(JSContext* ctx, JSAtom atom) {
-    return wr::String::fromAtom(ctx, atom).utf8();
-}
-
-std::string heldText(JSContext* ctx, const wr::Held& held) {
-    return held.isUndefined() ? std::string() : wr::String::adopt(ctx, JS_DupValue(ctx, held.value)).utf8();
+std::string atomText(wr::Cx* ctx, wr::AtomId atom) {
+    return ctx->atomToString(atom).utf8();
 }
 
 // html5lib's attribute names: "xlink href", "xml lang", "xmlns xlink" for the adjusted foreign attributes.
-std::string attributeName(JSContext* ctx, const wr::Attribute& a) {
-    std::string local = atomText(ctx, a.localName.atom);
+std::string attributeName(wr::Cx* ctx, const wr::Attribute& a) {
+    std::string local = atomText(ctx, a.localName.id());
     switch (a.ns) {
     case wr::Namespace::XLink:
         return "xlink " + local;
@@ -38,15 +34,15 @@ std::string attributeName(JSContext* ctx, const wr::Attribute& a) {
     }
 }
 
-void dumpChildren(JSContext* ctx, wr::Node& parent, int indent, std::string& out);
+void dumpChildren(wr::Cx* ctx, wr::Node& parent, int indent, std::string& out);
 
-void dumpElement(JSContext* ctx, wr::Element& e, int indent, std::string& out) {
+void dumpElement(wr::Cx* ctx, wr::Element& e, int indent, std::string& out) {
     const char* prefix = e.ns() == wr::Namespace::SVG ? "svg " : e.ns() == wr::Namespace::MathML ? "math " : "";
     appendLine(out, indent, std::string("<") + prefix + atomText(ctx, e.localNameAtom()) + ">");
     std::vector<std::pair<std::string, std::string>> attributes;
     for (size_t i = 0; i < e.attributeCount(); i++) {
         const wr::Attribute& a = e.attributeAt(i);
-        attributes.emplace_back(attributeName(ctx, a), heldText(ctx, a.value));
+        attributes.emplace_back(attributeName(ctx, a), a.value.utf8());
     }
     std::sort(attributes.begin(), attributes.end());
     for (const auto& a : attributes) {
@@ -64,7 +60,7 @@ void dumpElement(JSContext* ctx, wr::Element& e, int indent, std::string& out) {
 // DOM the Builder makes (it joins gumbo's text runs): joining them here, as gumbo's dump must, would hide a run it left
 // split. It recurses once per level, which the Builder's depth limit (256) bounds: this is a test's dump, not the
 // library, where no recursion may grow with input.
-void dumpChildren(JSContext* ctx, wr::Node& parent, int indent, std::string& out) {
+void dumpChildren(wr::Cx* ctx, wr::Node& parent, int indent, std::string& out) {
     for (size_t i = 0; i < parent.childCount(); i++) {
         wr::Node* child = parent.childAt(i);
         switch (child->type()) {
@@ -96,13 +92,13 @@ void dumpChildren(JSContext* ctx, wr::Node& parent, int indent, std::string& out
 
 } // namespace
 
-std::string html5libDumpDocument(JSContext* ctx, wr::Document& document) {
+std::string html5libDumpDocument(wr::Cx* ctx, wr::Document& document) {
     std::string out;
     dumpChildren(ctx, document, 0, out);
     return out;
 }
 
-std::string html5libDumpChildren(JSContext* ctx, wr::Node& parent) {
+std::string html5libDumpChildren(wr::Cx* ctx, wr::Node& parent) {
     std::string out;
     dumpChildren(ctx, parent, 0, out);
     return out;

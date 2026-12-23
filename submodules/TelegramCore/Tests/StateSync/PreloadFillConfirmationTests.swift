@@ -56,4 +56,21 @@ final class PreloadFillConfirmationTests: StateSyncTestCase {
         XCTAssertEqual(result?.removedIndices, IndexSet(integersIn: 10 ... Int(Int32.max - 1)))
         XCTAssertEqual(self.fixture.holes(peerId: peerId), IndexSet(integersIn: 1 ... 9))
     }
+
+    /// A community has no history of its own (its dialog, `dialogCommunity`, has no top message; its linked peers carry
+    /// theirs), and the server answers any history request for one with 400 COMMUNITY_ID_INVALID: the chat list's
+    /// preload asked it again every 20 s on the core path. Its fill sends nothing and closes the hole as an empty
+    /// history's does, so nothing asks it again.
+    func testACommunitysFillSendsNothingAndClosesItsHole() {
+        self.fixture.seedAccount(state: self.state(pts: 100))
+        let peerId = StateSyncFixture.channelPeerId(900)
+        self.fixture.seedPeers([TelegramCommunity(id: peerId, accessHash: .personal(1), title: "Community", photo: [], creationDate: 0, participationStatus: .member, flags: [], collapsedInDialogs: true, adminRights: nil, defaultBannedRights: nil)])
+        self.addHistoryFillHole(peerId)
+        self.server.on(getHistory, .error(code: 400, text: "COMMUNITY_ID_INVALID"))
+
+        let _ = self.runHistoryFill(peerInput: .direct(peerId: peerId, threadId: nil), direction: self.downwardFillDirection(peerId))
+
+        XCTAssertEqual(self.server.requestNames, [])
+        XCTAssertEqual(self.fixture.holes(peerId: peerId), IndexSet())
+    }
 }

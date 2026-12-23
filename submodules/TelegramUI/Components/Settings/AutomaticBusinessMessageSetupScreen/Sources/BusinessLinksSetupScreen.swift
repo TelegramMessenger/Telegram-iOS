@@ -19,6 +19,7 @@ import BundleIconComponent
 import TextFormat
 import UndoUI
 import ContextUI
+import AlertComponent
 
 final class BusinessLinksSetupScreenComponent: Component {
     typealias EnvironmentType = ViewControllerComponentContainer.Environment
@@ -224,24 +225,17 @@ final class BusinessLinksSetupScreenComponent: Component {
             }
             
             let presentationData = component.context.sharedContext.currentPresentationData.with { $0 }
-            let actionSheet = ActionSheetController(presentationData: presentationData)
-            
-            actionSheet.setItemGroups([ActionSheetItemGroup(items: [
-                ActionSheetButtonItem(title: presentationData.strings.Business_Links_DeleteItemConfirmationAction, color: .destructive, action: { [weak self, weak actionSheet] in
-                    actionSheet?.dismissAnimated()
-                    
+            let alertController = AlertScreen(context: component.context, title: presentationData.strings.Business_Links_DeleteItemAlert_Title, text: presentationData.strings.Business_Links_DeleteItemAlert_Text, actions: [
+                AlertScreen.Action(title: presentationData.strings.Common_Cancel),
+                AlertScreen.Action(title: presentationData.strings.Common_Delete, type: .defaultDestructive, action: { [weak self] in
                     guard let self, let component = self.component else {
                         return
                     }
                     
                     let _ = component.context.engine.accountData.deleteBusinessChatLink(url: url).startStandalone()
                 })
-            ]), ActionSheetItemGroup(items: [
-                ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak actionSheet] in
-                    actionSheet?.dismissAnimated()
-                })
-            ])])
-            self.environment?.controller()?.present(actionSheet, in: .window(.root))
+            ])
+            self.environment?.controller()?.present(alertController, in: .window(.root))
         }
         
         private func openShareLink(url: String) {
@@ -253,7 +247,7 @@ final class BusinessLinksSetupScreenComponent: Component {
                 return
             }
             
-            environment.controller()?.present(component.context.sharedContext.makeShareScreen(context: component.context, params: ShareControllerParams(subject: .url(link.url), showInChat: nil, externalShare: false, immediateExternalShare: false)), in: .window(.root))
+            environment.controller()?.present(component.context.sharedContext.makeShareScreen(context: component.context, params: ShareControllerParams(subject: .url(link.url), showInChat: nil, externalShare: false)), in: .window(.root))
         }
         
         func update(component: BusinessLinksSetupScreenComponent, availableSize: CGSize, state: EmptyComponentState, environment: Environment<EnvironmentType>, transition: ComponentTransition) -> CGSize {

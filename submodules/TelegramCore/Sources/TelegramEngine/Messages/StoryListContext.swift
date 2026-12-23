@@ -644,6 +644,11 @@ public struct StoryListContextState: Equatable {
     public var hasCache: Bool
     public var allEntityFiles: [MediaId: TelegramMediaFile]
     public var isLoading: Bool
+    /// The context has read its local cache, whether or not it found one (`hasCache`). Maintained by
+    /// `PeerStoryListContext` only (a profile's tabs read it): false in its states from before that read, and every later
+    /// state keeps it true, so a subscriber that sees only the latest state still knows the cache was read. The other
+    /// contexts leave it true, whether or not they have read anything yet.
+    public var isCacheRead: Bool
     public init(
         peerReference: PeerReference?,
         items: [Item],
@@ -655,7 +660,8 @@ public struct StoryListContextState: Equatable {
         isCached: Bool,
         hasCache: Bool,
         allEntityFiles: [MediaId: TelegramMediaFile],
-        isLoading: Bool
+        isLoading: Bool,
+        isCacheRead: Bool = true
     ) {
         self.peerReference = peerReference
         self.items = items
@@ -668,6 +674,7 @@ public struct StoryListContextState: Equatable {
         self.hasCache = hasCache
         self.allEntityFiles = allEntityFiles
         self.isLoading = isLoading
+        self.isCacheRead = isCacheRead
     }
 }
 
@@ -677,6 +684,18 @@ public protocol StoryListContext: AnyObject {
     var state: Signal<State, NoError> { get }
     
     func loadMore(completion: (() -> Void)?)
+}
+
+/// The completion of a story list's `loadMore` that has nothing left to load. It runs on the list's queue after the call
+/// returns, never inside it (issue #239): the profile's story grid asks for the next page again from the completion of
+/// the last one (`SparseItemGrid.maybeLoadHoleAnchor`) while its items still hold the hole the last page closed, since
+/// the list's state reaches the grid a queue hop later. The lists run on the main queue, where `Queue.async` is inline,
+/// so a completion run here recursed through `loadMore` until the main thread's stack overflowed.
+func storyListCompleteLoadMoreWithNothingToLoad(queue: Queue, completion: (() -> Void)?) {
+    guard let completion else {
+        return
+    }
+    queue.justDispatch(completion)
 }
 
 private func _internal_createStoryFolder(account: Account, peerId: PeerId, title: String, items: [EngineStoryItem]) -> Signal<StoryListContextState.Folder?, NoError> {
@@ -1403,7 +1422,9 @@ public final class PeerStoryListContext: StoryListContext {
             self.isArchived = isArchived
             self.folderId = folderId
 
-            self.stateValue = State(peerReference: nil, items: [], availableLanguages: [], availableFolders: [], pinnedIds: [], totalCount: 0, loadMoreToken: AnyHashable(0 as Int), isCached: true, hasCache: false, allEntityFiles: [:], isLoading: true)
+            // Before the local read: `isCacheRead` false here and in whatever this state becomes until the read's state
+            // replaces it (a story update can publish it meanwhile).
+            self.stateValue = State(peerReference: nil, items: [], availableLanguages: [], availableFolders: [], pinnedIds: [], totalCount: 0, loadMoreToken: AnyHashable(0 as Int), isCached: true, hasCache: false, allEntityFiles: [:], isLoading: true, isCacheRead: false)
 
             self.statePromise.set(.single(self.stateValue))
             self.subscribeToStoryUpdates()
@@ -1499,7 +1520,7 @@ public final class PeerStoryListContext: StoryListContext {
                     return
                 }
 
-                var updatedState = State(peerReference: peerReference, items: items, availableLanguages: [], availableFolders: folders, pinnedIds: pinnedIds, totalCount: totalCount, loadMoreToken: AnyHashable(0 as Int), isCached: true, hasCache: hasCache, allEntityFiles: allEntityFiles, isLoading: false)
+                var updatedState = State(peerReference: peerReference, items: items, availableLanguages: [], availableFolders: folders, pinnedIds: pinnedIds, totalCount: totalCount, loadMoreToken: AnyHashable(0 as Int), isCached: true, hasCache: hasCache, allEntityFiles: allEntityFiles, isLoading: false, isCacheRead: true)
                 if self.folderId == nil {
                     updatedState.items.sort(by: { lhs, rhs in
                         let lhsPinned = updatedState.pinnedIds.firstIndex(of: lhs.storyItem.id)
@@ -1532,7 +1553,7 @@ public final class PeerStoryListContext: StoryListContext {
 
         func loadMore(completion: (() -> Void)?) {
             guard let loadMoreTokenValue = self.stateValue.loadMoreToken, let loadMoreToken = loadMoreTokenValue.base as? Int else {
-                completion?()
+                storyListCompleteLoadMoreWithNothingToLoad(queue: self.queue, completion: completion)
                 return
             }
 
@@ -2495,7 +2516,10 @@ public final class SearchStoryListContext: StoryListContext {
         }
 
         func loadMore(completion: (() -> Void)?) {
-            guard let token = self.stateValue.loadMoreToken?.base as? String else { completion?(); return }
+            guard let token = self.stateValue.loadMoreToken?.base as? String else {
+                storyListCompleteLoadMoreWithNothingToLoad(queue: self.queue, completion: completion)
+                return
+            }
             if let completion { self.completionCallbacksByToken[AnyHashable(token), default: []].append(completion) }
             guard !self.isLoadingMore else { return }
             self.isLoadingMore = true
@@ -3137,7 +3161,15 @@ public final class PeerExpiringStoryListContext {
     }
 }
 
-public func _internal_pollPeerStories(postbox: Postbox, network: Network, accountPeerId: PeerId, peerId: PeerId, peerReference: PeerReference? = nil, stateManager: AccountStateManager? = nil) -> Signal<Never, NoError> {
+/// `retryingTransientErrors`: the peer-stories loop asks a transient error of `stories.getPeerStories` again with the
+/// account's backoff and ends on a definite answer, logged (M6's O-6); other callers poll once, as before.
+public func _internal_pollPeerStories(postbox: Postbox, network: Network, accountPeerId: PeerId, peerId: PeerId, peerReference: PeerReference? = nil, stateManager: AccountStateManager? = nil, retryingTransientErrors: Bool = false) -> Signal<Never, NoError> {
+    return pollPeerStories(postbox: postbox, network: network, accountPeerId: accountPeerId, peerId: peerId, peerReference: peerReference, stateManager: stateManager, retryingTransientErrors: retryingTransientErrors, once: nil)
+}
+
+/// `_internal_pollPeerStories`; on the outbox's core path (`once`, M6b) `stories.getPeerStories` is sent once instead of
+/// retried (`SyncCoreOutboxAttempt`).
+func pollPeerStories(postbox: Postbox, network: Network, accountPeerId: PeerId, peerId: PeerId, peerReference: PeerReference?, stateManager: AccountStateManager?, retryingTransientErrors: Bool, once: SyncCoreOutboxAttempt?) -> Signal<Never, NoError> {
     let storyReactionContext = stateManager?.storyReactionContext
     let fullContext = stateManager?.storyRefreshContext
     let viewContext = stateManager?.storyViewRefreshContext
@@ -3151,7 +3183,13 @@ public func _internal_pollPeerStories(postbox: Postbox, network: Network, accoun
         }
         |> mapToSignal { prepared -> Signal<[InternalStoryUpdate], NoError> in
             guard let (inputPeer, lease) = prepared, !lifecycle.with({ $0.cancelled }) else { return .complete() }
-            return network.request(Api.functions.stories.getPeerStories(peer: inputPeer))
+            var request = network.request(Api.functions.stories.getPeerStories(peer: inputPeer))
+            if retryingTransientErrors {
+                request = requestRetryingTransientErrors(request, once: once, logTag: "SynchronizePeerStories", describe: {
+                    return "stories.getPeerStories \(peerId)"
+                })
+            }
+            return request
             |> map(Optional.init)
             |> `catch` { _ -> Signal<Api.stories.PeerStories?, NoError> in .single(nil) }
             |> take(1)

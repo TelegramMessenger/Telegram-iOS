@@ -87,6 +87,9 @@ extension HarnessSharedAccountContext {
     public var activeAccountContexts : Signal<(primary: AccountContext?, accounts: [(AccountRecordId, AccountContext, Int32)], currentAuth: UnauthorizedAccount?), NoError> {
         fatalError("harness: SharedAccountContext.activeAccountContexts is not provided")
     }
+    public var launchPrimaryAccountContext : Signal<AccountContext?, NoError> {
+        fatalError("harness: SharedAccountContext.launchPrimaryAccountContext is not provided")
+    }
     public var activeAccountsWithInfo : Signal<(primary: AccountRecordId?, accounts: [AccountWithInfo]), NoError> {
         fatalError("harness: SharedAccountContext.activeAccountsWithInfo is not provided")
     }
@@ -105,7 +108,7 @@ extension HarnessSharedAccountContext {
     public func setAccountUserInterfaceInUse(_ id: AccountRecordId) -> Disposable {
         fatalError("harness: SharedAccountContext.setAccountUserInterfaceInUse is not provided")
     }
-    public func handleTextLinkAction(context: AccountContext, peerId: EnginePeer.Id?, navigateDisposable: MetaDisposable, controller: ViewController, action: TextLinkItemActionType, itemLink: TextLinkItem) {
+    public func handleTextLinkAction(context: AccountContext, peerId: EnginePeer.Id?, navigateDisposable: MetaDisposable, controller: ViewController, action: TextLinkItemActionType, itemLink: TextLinkItem, sourceView: UIView?, sourceRect: CGRect?) {
         fatalError("harness: SharedAccountContext.handleTextLinkAction is not provided")
     }
     public func openSearch(filter: ChatListSearchFilter, query: String?) {
@@ -123,8 +126,14 @@ extension HarnessSharedAccountContext {
     public func makeOverlayAudioPlayerController(context: AccountContext, chatLocation: ChatLocation, type: MediaManagerPlayerType, initialMessageId: EngineMessage.Id, initialOrder: MusicPlaybackSettingsOrder, playlistLocation: SharedMediaPlaylistLocation?, parentNavigationController: NavigationController?) -> ViewController & OverlayAudioPlayerController {
         fatalError("harness: SharedAccountContext.makeOverlayAudioPlayerController is not provided")
     }
-    public func makePeerInfoController(context: AccountContext, updatedPresentationData: (initial: PresentationData, signal: Signal<PresentationData, NoError>)?, peer: EnginePeer, mode: PeerInfoControllerMode, avatarInitiallyExpanded: Bool, fromChat: Bool, requestsContext: PeerInvitationImportersContext?) -> ViewController? {
+    public func makePeerInfoController(context: AccountContext, updatedPresentationData: (initial: PresentationData, signal: Signal<PresentationData, NoError>)?, peer: EnginePeer, mode: PeerInfoControllerMode, avatarInitiallyExpanded: Bool, fromChat: Bool, requestsContext: PeerInvitationImportersContext?) async -> ViewController? {
         fatalError("harness: SharedAccountContext.makePeerInfoController is not provided")
+    }
+    public func peerHasInfoController(_ peer: EnginePeer) -> Bool {
+        fatalError("harness: SharedAccountContext.peerHasInfoController is not provided")
+    }
+    public func pushPeerInfoController(context: AccountContext, updatedPresentationData: (initial: PresentationData, signal: Signal<PresentationData, NoError>)?, peer: EnginePeer, mode: PeerInfoControllerMode, avatarInitiallyExpanded: Bool, fromChat: Bool, requestsContext: PeerInvitationImportersContext?, source: ViewController?, push: @escaping (ViewController) -> Void) {
+        fatalError("harness: SharedAccountContext.pushPeerInfoController is not provided")
     }
     public func makeChannelAdminController(context: AccountContext, peerId: EnginePeer.Id, adminId: EnginePeer.Id, initialParticipant: ChannelParticipant) -> ViewController? {
         fatalError("harness: SharedAccountContext.makeChannelAdminController is not provided")
@@ -135,7 +144,7 @@ extension HarnessSharedAccountContext {
     public func makeComposeController(context: AccountContext) -> ViewController {
         fatalError("harness: SharedAccountContext.makeComposeController is not provided")
     }
-    public func makeChatListController(context: AccountContext, location: ChatListControllerLocation, controlsHistoryPreload: Bool, hideNetworkActivityStatus: Bool, previewing: Bool, enableDebugActions: Bool) -> ChatListController {
+    public func makeChatListController(context: AccountContext, location: ChatListControllerLocation, controlsHistoryPreload: Bool, hideNetworkActivityStatus: Bool, previewing: Bool, enableDebugActions: Bool, isSideList: Bool) -> ChatListController {
         fatalError("harness: SharedAccountContext.makeChatListController is not provided")
     }
     public func makeChatController(context: AccountContext, chatLocation: ChatLocation, subject: ChatControllerSubject?, botStart: ChatControllerInitialBotStart?, mode: ChatControllerPresentationMode, params: ChatControllerParams?) -> ChatController {
@@ -147,7 +156,7 @@ extension HarnessSharedAccountContext {
     public func subscribeChatListData(context: AccountContext, location: ChatListControllerLocation) -> Signal<EngineChatList, NoError> {
         fatalError("harness: SharedAccountContext.subscribeChatListData is not provided")
     }
-    public func makeChatMessagePreviewItem(context: AccountContext, messages: [EngineMessage], theme: PresentationTheme, strings: PresentationStrings, wallpaper: TelegramWallpaper, fontSize: PresentationFontSize, chatBubbleCorners: PresentationChatBubbleCorners, dateTimeFormat: PresentationDateTimeFormat, nameOrder: PresentationPersonNameOrder, forcedResourceStatus: FileMediaResourceStatus?, tapMessage: ((EngineMessage) -> Void)?, clickThroughMessage: ((UIView?, CGPoint?) -> Void)?, backgroundNode: ASDisplayNode?, availableReactions: AvailableReactions?, accountPeer: EnginePeer?, isCentered: Bool, isPreview: Bool, isStandalone: Bool, rank: String?, rankRole: ChatRankInfoScreenRole?, isGiftMessageComposerPreview: Bool, activateGiftMessageInput: (() -> Void)?) -> ListViewItem {
+    public func makeChatMessagePreviewItem(context: AccountContext, messages: [EngineMessage], theme: PresentationTheme, strings: PresentationStrings, wallpaper: TelegramWallpaper, fontSize: PresentationFontSize, chatBubbleCorners: PresentationChatBubbleCorners, dateTimeFormat: PresentationDateTimeFormat, nameOrder: PresentationPersonNameOrder, forcedResourceStatus: FileMediaResourceStatus?, tapMessage: ((EngineMessage) -> Void)?, clickThroughMessage: ((UIView?, CGPoint?) -> Void)?, backgroundNode: ASDisplayNode?, availableReactions: AvailableReactions?, accountPeer: EnginePeer?, isCentered: Bool, isPreview: Bool, isStandalone: Bool, rank: String?, rankRole: ChatRankInfoScreenRole?, isGiftMessageComposerPreview: Bool, activateGiftMessageInput: (() -> Void)?, requestUpdate: (() -> Void)?) -> ListViewItem {
         fatalError("harness: SharedAccountContext.makeChatMessagePreviewItem is not provided")
     }
     public func makeChatMessageFeedItem(context: AccountContext, messages: [EngineMessage], presentationData: PresentationData, accountPeer: EnginePeer?, actions: ChatMessageFeedItemActions) -> ListViewItem {
@@ -182,6 +191,9 @@ extension HarnessSharedAccountContext {
     }
     public func makeCreateChannelController(context: AccountContext, completion: @escaping (EnginePeer.Id, @escaping () -> Void) -> Void) -> ViewController {
         fatalError("harness: SharedAccountContext.makeCreateChannelController is not provided")
+    }
+    public func openRequestedPeerSelection(context: AccountContext, botId: EnginePeer.Id?, botName: String, peerType: ReplyMarkupButtonRequestPeerType, maxQuantity: Int32, push: @escaping (ViewController) -> Void, present: @escaping (ViewController) -> Void, completion: @escaping ([EnginePeer.Id]) -> Void) {
+        fatalError("harness: SharedAccountContext.openRequestedPeerSelection is not provided")
     }
     public func makeChatRecentActionsController(context: AccountContext, peer: EnginePeer, adminPeerId: EnginePeer.Id?, starsState: StarsRevenueStats?) -> ViewController {
         fatalError("harness: SharedAccountContext.makeChatRecentActionsController is not provided")
@@ -369,7 +381,7 @@ extension HarnessSharedAccountContext {
     public func makeStarsGiftController(context: AccountContext, birthdays: [EnginePeer.Id: TelegramBirthday]?, completion: @escaping (([EnginePeer.Id]) -> Void)) -> ViewController {
         fatalError("harness: SharedAccountContext.makeStarsGiftController is not provided")
     }
-    public func makePremiumGiftController(context: AccountContext, source: PremiumGiftSource, completion: (([EnginePeer.Id]) -> Signal<Never, TransferStarGiftError>)?, withdraw: ((StarGiftReference, String?) -> Signal<Never, WithdrawStarGiftError>)?) -> ViewController {
+    public func makePremiumGiftController(context: AccountContext, source: PremiumGiftSource, completion: (([EnginePeer.Id]) -> Signal<Never, TransferStarGiftError>)?, withdraw: ((StarGiftReference, Bool, String?) -> Signal<Never, WithdrawStarGiftError>)?) -> ViewController {
         fatalError("harness: SharedAccountContext.makePremiumGiftController is not provided")
     }
     public func makeGiftOptionsController(context: AccountContext, peerId: EnginePeer.Id, premiumOptions: [CachedPremiumGiftOption], hasBirthday: Bool, completion: (() -> Void)?) -> ViewController {
@@ -422,6 +434,9 @@ extension HarnessSharedAccountContext {
     }
     public func makeStickerMediaPickerScreen(context: AccountContext, getSourceRect: @escaping () -> CGRect?, completion: @escaping (Any?, UIView?, CGRect, UIImage?, Bool, @escaping (Bool?) -> (UIView, CGRect)?, @escaping () -> Void) -> Void, dismissed: @escaping () -> Void) -> ViewController {
         fatalError("harness: SharedAccountContext.makeStickerMediaPickerScreen is not provided")
+    }
+    public func makeEmojiClearGroupContextController(presentationData: PresentationData, title: String, sourceView: UIView, sourceRect: CGRect, action: @escaping () -> Void) -> ViewController {
+        fatalError("harness: SharedAccountContext.makeEmojiClearGroupContextController is not provided")
     }
     public func makeAvatarMediaPickerScreen(context: AccountContext, peerType: PeerType, getSourceRect: @escaping () -> CGRect?, canDelete: Bool, performDelete: @escaping () -> Void, completion: @escaping (Any?, UIView?, CGRect, UIImage?, Bool, @escaping (Bool?) -> (UIView, CGRect)?, @escaping () -> Void) -> Void, dismissed: @escaping () -> Void) -> (ViewController?, Any?) {
         fatalError("harness: SharedAccountContext.makeAvatarMediaPickerScreen is not provided")
@@ -561,7 +576,7 @@ extension HarnessSharedAccountContext {
     public func makeWalletTransactionPreviewScreen(context: AccountContext, walletContext: WalletContext, address: String, recipientPeer: EnginePeer?, collectible: WalletContext.Collectible, comment: String?, dismissSendScreen: @escaping () -> Void) -> ViewController {
         fatalError("harness: SharedAccountContext.makeWalletTransactionPreviewScreen is not provided")
     }
-    public func makeWalletCollectibleScreen(context: AccountContext, walletContext: WalletContext, collectible: WalletContext.Collectible, stickerHost: WalletCollectibleStickerHost?, collectibleSent: @escaping (String) -> Void) -> ViewController {
+    public func makeWalletCollectibleScreen(context: AccountContext, walletContext: WalletContext, collectible: WalletContext.Collectible, stickerHost: WalletCollectibleStickerHost?, collectibleSent: @escaping (String) -> Void, giftUpdated: @escaping (StarGift.UniqueGift) -> Void) -> ViewController {
         fatalError("harness: SharedAccountContext.makeWalletCollectibleScreen is not provided")
     }
     public func authorizeWalletAccess(context: AccountContext, completion: @escaping (Bool) -> Void) {
@@ -571,6 +586,9 @@ extension HarnessSharedAccountContext {
         fatalError("harness: SharedAccountContext.makeGiftViewScreen is not provided")
     }
     public func makeGiftViewScreen(context: AccountContext, gift: StarGift.UniqueGift, shareStory: ((StarGift.UniqueGift) -> Void)?, openChatTheme: (() -> Void)?, dismissed: (() -> Void)?) -> ViewController {
+        fatalError("harness: SharedAccountContext.makeGiftViewScreen is not provided")
+    }
+    public func makeGiftViewScreen(context: AccountContext, profileGift: ProfileGiftsContext.State.StarGift, profileGiftsContext: ProfileGiftsContext?, dismissed: (() -> Void)?) -> ViewController {
         fatalError("harness: SharedAccountContext.makeGiftViewScreen is not provided")
     }
     public func makeGiftWearPreviewScreen(context: AccountContext, gift: StarGift, attributes: [StarGift.UniqueGift.Attribute]?) -> ViewController {
@@ -612,8 +630,8 @@ extension HarnessSharedAccountContext {
     public func makeContentReportScreen(context: AccountContext, subject: ReportContentSubject, forceDark: Bool, present: @escaping (ViewController) -> Void, completion: @escaping () -> Void, requestSelectMessages: ((String, Data, String?) -> Void)?) {
         fatalError("harness: SharedAccountContext.makeContentReportScreen is not provided")
     }
-    public func makeShareController(context: AccountContext, params: ShareControllerParams) -> ViewController {
-        fatalError("harness: SharedAccountContext.makeShareController is not provided")
+    public func presentExternalShare(context: AccountContext, subject: ShareControllerSubject, shareAsLink: Bool) {
+        fatalError("harness: SharedAccountContext.presentExternalShare is not provided")
     }
     public func makeShareScreen(context: AccountContext, params: ShareControllerParams) -> ViewController {
         fatalError("harness: SharedAccountContext.makeShareScreen is not provided")
@@ -717,7 +735,7 @@ extension HarnessSharedAccountContext {
     public func openCreateGroupCallUI(context: AccountContext, peerIds: [EnginePeer.Id], parentController: ViewController) {
         fatalError("harness: SharedAccountContext.openCreateGroupCallUI is not provided")
     }
-    public func makeNewContactScreen(context: AccountContext, peer: EnginePeer?, firstName: String?, lastName: String?, phoneNumber: String?, shareViaException: Bool, completion: @escaping (EnginePeer?, DeviceContactStableId?, DeviceContactExtendedData?) -> Void) -> ViewController {
+    public func makeNewContactScreen(context: AccountContext, peer: EnginePeer?, firstName: String?, lastName: String?, phoneNumber: String?, shareViaException: Bool, contactData: DeviceContactExtendedData?, completion: @escaping (EnginePeer?, DeviceContactStableId?, DeviceContactExtendedData?) -> Void) -> ViewController {
         fatalError("harness: SharedAccountContext.makeNewContactScreen is not provided")
     }
     public func makeLoginEmailSetupController(context: AccountContext, blocking: Bool, emailPattern: String?, canAutoDismissIfNeeded: Bool, navigationController: NavigationController?, completion: @escaping () -> Void, dismiss: @escaping () -> Void) -> ViewController {

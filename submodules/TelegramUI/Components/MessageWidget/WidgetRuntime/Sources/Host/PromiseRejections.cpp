@@ -16,28 +16,24 @@ namespace wr {
 namespace {
 
 /// Fires a trusted PromiseRejectionEvent at the window; whether it was not canceled. Throws as dispatch does.
-bool firePromiseRejectionEvent(JSContext* ctx, const char* type, JSValueConst promise, JSValueConst reason, bool cancelable) {
+bool firePromiseRejectionEvent(Cx* ctx, const char* type, const Local& promise, const Local& reason, bool cancelable) {
     idl::PromiseRejectionEventInit init;
     init.cancelable = cancelable;
-    init.promise = Object(Value::dup(ctx, promise));
-    init.reason = Value::dup(ctx, reason);
+    init.promise = Object(promise);
+    init.reason = Value(reason);
     Ref<PromiseRejectionEvent> event = PromiseRejectionEvent::construct(ctx, String::fromUTF8(ctx, type), std::move(init));
     event->setIsTrusted(true);
-    // The window is the global object, alive for the context's life.
-    return dispatch(ctx, *event, HostState::of(ctx).window());
+    // The window is the global object, alive for the context's life. Without one (G4) nothing handles the event.
+    HostState* host = HostState::find(ctx);
+    return host ? dispatch(ctx, *event, host->window()) : true;
 }
 
-/// The tracker's identity test. A promise is an object, so it is its address: no script.
-bool samePromise(JSValueConst a, JSValueConst b) {
-    return JS_VALUE_GET_TAG(a) == JS_TAG_OBJECT && JS_VALUE_GET_TAG(b) == JS_TAG_OBJECT && JS_VALUE_GET_PTR(a) == JS_VALUE_GET_PTR(b);
-}
-
-/// The index of `promise`'s record in `list`, searched from the newest, or -1. Every list the tracker searches is
-/// capped (Ruling 13).
+/// The index of `promise`'s record in `list`, searched from the newest, or -1. A promise is an object, so its engine bits
+/// are its identity: no script. Every list the tracker searches is capped (Ruling 13).
 template <class List>
-long indexOf(const List& list, JSValueConst promise) {
+long indexOf(const List& list, const Local& promise) {
     for (size_t i = list.size(); i-- > 0;) {
-        if (samePromise(list[i].promise.value, promise)) {
+        if (list[i].promise.bits() == promise.bits()) {
             return long(i);
         }
     }
@@ -48,12 +44,12 @@ static_assert(PromiseRejections::kMaxPending == 1024, "the dropped diagnostic's 
 
 } // namespace
 
-PromiseRejections::PromiseRejections(JSContext* ctx)
-    : m_rt(JS_GetRuntime(ctx)),
-      m_aboutToBeNotified(JSAllocator<Rejection>(m_rt)),
-      m_notifying(JSAllocator<Rejection>(m_rt)),
-      m_outstanding(JSAllocator<Rejection>(m_rt)),
-      m_handledLater(JSAllocator<Rejection>(m_rt)) {}
+PromiseRejections::PromiseRejections(Cx* ctx)
+    : m_heap(&ctx->runtime().heap()), m_memory(&m_heap->memory()),
+      m_aboutToBeNotified(Allocator<Rejection>(*m_memory)),
+      m_notifying(Allocator<Rejection>(*m_memory)),
+      m_outstanding(Allocator<Rejection>(*m_memory)),
+      m_handledLater(Allocator<Rejection>(*m_memory)) {}
 
 PromiseRejections::~PromiseRejections() {
     for (Rejection& r : m_aboutToBeNotified) {
@@ -71,11 +67,12 @@ PromiseRejections::~PromiseRejections() {
 }
 
 void PromiseRejections::release(Rejection& r) {
-    r.promise.clear(m_rt);
-    r.reason.clear(m_rt);
+    Heap& heap = *m_heap;
+    r.promise.clear(heap);
+    r.reason.clear(heap);
 }
 
-void PromiseRejections::noteDropped(JSContext* ctx) {
+void PromiseRejections::noteDropped(Cx* ctx) {
     if (m_droppedReported) {
         return;
     }
@@ -83,7 +80,7 @@ void PromiseRejections::noteDropped(JSContext* ctx) {
     Runtime::from(ctx).host().diagnostic("unhandled-rejection-dropped", "more than 1024 rejections awaiting notification");
 }
 
-void PromiseRejections::track(JSContext* ctx, JSValueConst promise, JSValueConst reason, bool isHandled) noexcept {
+void PromiseRejections::track(Cx* ctx, const Local& promise, const Local& reason, bool isHandled) noexcept {
     try {
         if (!isHandled) {
             // "reject": append to the about-to-be-notified list.
@@ -94,8 +91,8 @@ void PromiseRejections::track(JSContext* ctx, JSValueConst promise, JSValueConst
             m_aboutToBeNotified.emplace_back();
             Rejection& r = m_aboutToBeNotified.back();
             r.id = m_nextId++;
-            r.promise.value = JS_DupValue(ctx, promise);
-            r.reason.value = JS_DupValue(ctx, reason);
+            r.promise.set(*m_heap, promise);
+            r.reason.set(*m_heap, reason);
             return;
         }
         // "handle". Most often the newest record: a promise handled by the script that rejected it.
@@ -131,16 +128,16 @@ void PromiseRejections::track(JSContext* ctx, JSValueConst promise, JSValueConst
     }
 }
 
-void PromiseRejections::notify(JSContext* ctx) {
+void PromiseRejections::notify(Cx* ctx) {
     EventLoop& loop = EventLoop::of(ctx);
     // The rejectionhandled tasks the tracker deferred, one per record. A record's references go to its task once the
     // task is queued; on a throw, the records queued so far hold nothing, the rest still hold theirs, and the runtime is
     // stopped (the checkpoint latches), so the destructor's release is exact either way.
     for (Rejection& r : m_handledLater) {
-        Value promise = Value::dup(ctx, r.promise.value);
-        Value reason = Value::dup(ctx, r.reason.value);
-        loop.queueTask(TaskSource::DOMManipulation, makeTask(ctx, [promise = std::move(promise), reason = std::move(reason)](JSContext* ctx) {
-            firePromiseRejectionEvent(ctx, "rejectionhandled", promise.get(), reason.get(), false);
+        Value promise = r.promise.get(ctx);
+        Value reason = r.reason.get(ctx);
+        loop.queueTask(TaskSource::DOMManipulation, makeTask(ctx, [promise = std::move(promise), reason = std::move(reason)](Cx* ctx) {
+            firePromiseRejectionEvent(ctx, "rejectionhandled", promise, reason, false);
         }));
         this->release(r);
     }
@@ -161,20 +158,21 @@ void PromiseRejections::notify(JSContext* ctx) {
         }
         r.batch = batch;
         m_notifying.push_back(r);
-        r.promise.value = JS_UNDEFINED;
-        r.reason.value = JS_UNDEFINED;
+        // The copy in m_notifying took the record's references (Root has no destructor): these bits go unreleased.
+        r.promise.forgetBits();
+        r.reason.forgetBits();
         moved = true;
     }
     m_aboutToBeNotified.clear();
     if (!moved) {
         return;
     }
-    loop.queueTask(TaskSource::DOMManipulation, makeTask(ctx, [batch](JSContext* ctx) {
+    loop.queueTask(TaskSource::DOMManipulation, makeTask(ctx, [batch](Cx* ctx) {
         EventLoop::of(ctx).rejections().fireUnhandled(ctx, batch);
     }));
 }
 
-void PromiseRejections::fireUnhandled(JSContext* ctx, uint64_t batch) {
+void PromiseRejections::fireUnhandled(Cx* ctx, uint64_t batch) {
     // One pass from the front. Only this task removes records, and tasks do not nest, so the record being dispatched
     // stays at the front while its listeners run; the checkpoint after each listener can append a later batch behind
     // it (a deque keeps the front's place), which the next notification task takes.
@@ -185,13 +183,13 @@ void PromiseRejections::fireUnhandled(JSContext* ctx, uint64_t batch) {
             continue;
         }
         uint64_t id = m_notifying.front().id;
-        Value promise = Value::dup(ctx, m_notifying.front().promise.value);
-        Value reason = Value::dup(ctx, m_notifying.front().reason.value);
+        const Local promise = m_notifying.front().promise.get(ctx);
+        const Local reason = m_notifying.front().reason.get(ctx);
         // A listener that handles the promise is recorded by the tracker, and decides below whether it joins the
         // outstanding set.
-        bool notHandled = firePromiseRejectionEvent(ctx, "unhandledrejection", promise.get(), reason.get(), true);
+        bool notHandled = firePromiseRejectionEvent(ctx, "unhandledrejection", promise, reason, true);
         if (notHandled) {
-            Runtime::from(ctx).host().diagnostic("unhandled-rejection", describeForHost(ctx, reason.get(), "Uncaught (in promise) "));
+            Runtime::from(ctx).host().diagnostic("unhandled-rejection", describeForHost(ctx, reason, "Uncaught (in promise) "));
         }
         if (m_notifying.empty() || m_notifying.front().id != id) {
             continue;

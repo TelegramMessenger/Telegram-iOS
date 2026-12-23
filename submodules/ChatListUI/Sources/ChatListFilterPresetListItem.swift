@@ -318,7 +318,11 @@ final class ChatListFilterPresetListItemNode: ItemListRevealOptionsItemNode {
                         accessibilityTraits.insert(.notEnabled)
                     }
                     strongSelf.activateArea.accessibilityTraits = accessibilityTraits
-                    let accessibilityCustomActions = strongSelf.revealOptionsAccessibilityCustomActions(peerRevealOptions)
+                    var accessibilityCustomActions = strongSelf.revealOptionsAccessibilityCustomActions(peerRevealOptions)
+                    if reorderControlSizeAndApply != nil {
+                        // VoiceOver's alternative to dragging the row by its reorder control.
+                        accessibilityCustomActions.append(contentsOf: strongSelf.itemListReorderAccessibilityCustomActions(strings: item.presentationData.strings))
+                    }
                     strongSelf.activateArea.view.accessibilityCustomActions = accessibilityCustomActions.isEmpty ? nil : accessibilityCustomActions
                     
                     if let _ = updatedTheme {

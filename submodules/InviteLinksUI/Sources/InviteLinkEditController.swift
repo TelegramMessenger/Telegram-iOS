@@ -10,6 +10,7 @@ import ItemListUI
 import PresentationDataUtils
 import OverlayStatusController
 import AccountContext
+import AlertComponent
 import AlertUI
 import PresentationDataUtils
 import AppBundle
@@ -637,15 +638,11 @@ public func inviteLinkEditController(context: AccountContext, updatedPresentatio
                 isGroup = true
             }
             let presentationData = updatedPresentationData?.initial ?? context.sharedContext.currentPresentationData.with { $0 }
-            let controller = ActionSheetController(presentationData: presentationData)
-            let dismissAction: () -> Void = { [weak controller] in
-                controller?.dismissAnimated()
-            }
-            controller.setItemGroups([
-                ActionSheetItemGroup(items: [
-                    ActionSheetTextItem(title: isGroup ? presentationData.strings.GroupInfo_InviteLink_RevokeAlert_Text : presentationData.strings.ChannelInfo_InviteLink_RevokeAlert_Text),
-                    ActionSheetButtonItem(title: presentationData.strings.GroupInfo_InviteLink_RevokeLink, color: .destructive, action: {
-                        dismissAction()
+            let alertController = AlertScreen(
+                text: isGroup ? presentationData.strings.GroupInfo_InviteLink_RevokeAlert_Text : presentationData.strings.ChannelInfo_InviteLink_RevokeAlert_Text,
+                actions: [
+                    AlertScreen.Action(title: presentationData.strings.Common_Cancel),
+                    AlertScreen.Action(title: presentationData.strings.GroupInfo_InviteLink_RevokeLink, type: .defaultDestructive, action: {
                         dismissImpl?()
                         
                         let _ = (context.engine.peers.revokePeerExportedInvitation(peerId: peerId, link: inviteLink)
@@ -671,10 +668,10 @@ public func inviteLinkEditController(context: AccountContext, updatedPresentatio
                             presentControllerImpl?(textAlertController(context: context, updatedPresentationData: updatedPresentationData, title: nil, text: presentationData.strings.Login_UnknownError, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})]), nil)
                         })
                     })
-                ]),
-                ActionSheetItemGroup(items: [ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, action: { dismissAction() })])
-            ])
-            presentControllerImpl?(controller, nil)
+                ],
+                updatedPresentationData: (initial: presentationData, signal: .single(presentationData))
+            )
+            presentControllerImpl?(alertController, nil)
         })
     })
     

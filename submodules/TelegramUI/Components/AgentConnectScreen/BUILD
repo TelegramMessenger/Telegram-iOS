@@ -20,7 +20,7 @@ swift_library(
         "//submodules/Components/BundleIconComponent",
         "//submodules/Components/ActivityIndicatorComponent",
         "//submodules/ActivityIndicator",
-        "//submodules/Components/SheetComponent",
+        "//submodules/Components/ResizableSheetComponent",
         "//submodules/TelegramPresentationData",
         "//submodules/AccountContext",
         "//submodules/ItemListUI",
@@ -34,6 +34,7 @@ swift_library(
         "//submodules/TelegramUI/Components/ButtonComponent",
         "//submodules/TelegramUI/Components/GlassBarButtonComponent",
         "//submodules/TelegramUI/Components/EmojiStatusComponent",
+        "//submodules/AppBundle",
     ],
     visibility = [
         "//visibility:public",

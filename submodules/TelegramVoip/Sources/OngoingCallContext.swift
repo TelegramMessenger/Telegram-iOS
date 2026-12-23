@@ -268,16 +268,16 @@ private func ongoingNetworkTypeForTypeWebrtc(_ type: NetworkType) -> OngoingCall
     }
 }
 
-private func ongoingDataSavingForTypeWebrtc(_ type: VoiceCallDataSaving) -> OngoingCallDataSavingWebrtc {
-    switch type {
-        case .never:
-            return .never
-        case .cellular:
-            return .cellular
-        case .always:
-            return .always
-        default:
-            return .never
+/// The call screen's video debug controls for the camera sender: the codec forced among the negotiated ones ("AV1",
+/// "H265", "H264", "VP9", "VP8"; nil: the engine's own choice) and the bitrate cap in kbps (0: the default). Only call
+/// versions 10.0.0 and 11.0.0 react.
+public struct OngoingCallVideoSendOverrides: Equatable {
+    public var codec: String?
+    public var maxBitrateKbps: Int32
+
+    public init(codec: String? = nil, maxBitrateKbps: Int32 = 0) {
+        self.codec = codec
+        self.maxBitrateKbps = maxBitrateKbps
     }
 }
 
@@ -285,6 +285,9 @@ private protocol OngoingCallThreadLocalContextProtocol: AnyObject {
     func nativeSetNetworkType(_ type: NetworkType)
     func nativeSetIsMuted(_ value: Bool)
     func nativeSetIsLowBatteryLevel(_ value: Bool)
+    func nativeSetVideoSendAv1AllowedByPower(_ value: Bool)
+    func nativeSetVideoSendOverrides(_ value: OngoingCallVideoSendOverrides)
+    func nativeVideoStatsLine() -> String?
     func nativeRequestVideo(_ capturer: OngoingCallVideoCapturer)
     func nativeSetRequestedVideoAspect(_ aspect: Float)
     func nativeDisableVideo()
@@ -673,7 +676,20 @@ extension OngoingCallThreadLocalContextWebrtc: OngoingCallThreadLocalContextProt
     func nativeSetIsLowBatteryLevel(_ value: Bool) {
         self.setIsLowBatteryLevel(value)
     }
-    
+
+    func nativeSetVideoSendAv1AllowedByPower(_ value: Bool) {
+        self.setVideoSendAv1AllowedByPower(value)
+    }
+
+    func nativeSetVideoSendOverrides(_ value: OngoingCallVideoSendOverrides) {
+        self.setVideoSendCodecOverride(value.codec)
+        self.setVideoSendMaxBitrateKbps(value.maxBitrateKbps)
+    }
+
+    func nativeVideoStatsLine() -> String? {
+        return self.videoStatsLine()
+    }
+
     func nativeRequestVideo(_ capturer: OngoingCallVideoCapturer) {
         self.requestVideo(capturer.impl)
     }
@@ -738,6 +754,20 @@ public enum OngoingCallVideoOrientation {
 }
 
 extension OngoingCallVideoOrientation {
+    // A broadcast part header's rotation in degrees; anything but 90, 180 and 270 is upright, as the engine read it.
+    init(broadcastRotation: Int32) {
+        switch broadcastRotation {
+        case 90:
+            self = .rotation90
+        case 180:
+            self = .rotation180
+        case 270:
+            self = .rotation270
+        default:
+            self = .rotation0
+        }
+    }
+
     init(_ orientation: OngoingCallVideoOrientationWebrtc) {
         switch orientation {
         case .orientation0:
@@ -844,6 +874,11 @@ public final class OngoingCallContext {
         public static func setLegacyBehaviorEnabled(_ enabled: Bool) {
             SharedCallAudioDevice.setLegacyBehaviorEnabled(enabled)
         }
+
+        /// Media played during a call is ducked less, and only while someone speaks (concurrent audio session only).
+        public static func setReducesOtherAudioDucking(_ reduces: Bool) {
+            SharedCallAudioDevice.setReducesOtherAudioDucking(reduces)
+        }
         
         private init(impl: SharedCallAudioDevice) {
             self.impl = impl
@@ -894,6 +929,10 @@ public final class OngoingCallContext {
     private let logPath: String
     
     private var contextRef: Unmanaged<OngoingCallThreadLocalContextHolder>?
+    // The latest AV1 power verdict (on `queue`), replayed when the native context is created: the call sends it at
+    // once, and the native context exists only after the audio session is active, so a first "no" would be lost.
+    private var videoSendAv1AllowedByPower: Bool?
+    private var videoSendOverrides: OngoingCallVideoSendOverrides?
     
     private let contextState = Promise<OngoingCallContextState?>(nil)
     public var state: Signal<OngoingCallContextState?, NoError> {
@@ -941,7 +980,7 @@ public final class OngoingCallContext {
         return result
     }
 
-    public init(account: Account, callSessionManager: CallSessionManager, callId: CallId, internalId: CallSessionInternalId, proxyServer: ProxyServerSettings?, initialNetworkType: NetworkType, updatedNetworkType: Signal<NetworkType, NoError>, serializedData: String?, dataSaving: VoiceCallDataSaving, key: Data, isOutgoing: Bool, video: OngoingCallVideoCapturer?, connections: CallSessionConnectionSet, maxLayer: Int32, version: String, customParameters: String?, allowP2P: Bool, enableTCP: Bool, enableStunMarking: Bool, audioSessionActive: Signal<Bool, NoError>, logName: String, preferredVideoCodec: String?, audioDevice: AudioDevice?) {
+    public init(account: Account, callSessionManager: CallSessionManager, callId: CallId, internalId: CallSessionInternalId, proxyServer: ProxyServerSettings?, initialNetworkType: NetworkType, updatedNetworkType: Signal<NetworkType, NoError>, serializedData: String?, key: Data, isOutgoing: Bool, video: OngoingCallVideoCapturer?, connections: CallSessionConnectionSet, maxLayer: Int32, version: String, customParameters: String?, opusDnnWeights: Data?, allowP2P: Bool, enableTCP: Bool, enableStunMarking: Bool, audioSessionActive: Signal<Bool, NoError>, logName: String, preferredVideoCodec: String?, audioDevice: AudioDevice?) {
         let _ = setupLogs
         
         self.callId = callId
@@ -1094,10 +1133,12 @@ public final class OngoingCallContext {
                 let context = OngoingCallThreadLocalContextWebrtc(
                     version: version,
                     customParameters: customParameters,
+                    opusDnnWeights: opusDnnWeights,
                     queue: OngoingCallThreadLocalContextQueueImpl(queue: queue),
                     proxy: voipProxyServer,
                     networkType: ongoingNetworkTypeForTypeWebrtc(initialNetworkType),
-                    dataSaving: ongoingDataSavingForTypeWebrtc(dataSaving),
+                    // No engine reads tgcalls' Config::dataSaving (the "Use Less Data for Calls" setting is gone).
+                    dataSaving: .never,
                     derivedState: Data(),
                     key: key,
                     isOutgoing: isOutgoing,
@@ -1132,6 +1173,12 @@ public final class OngoingCallContext {
                 )
                 
                 strongSelf.contextRef = Unmanaged.passRetained(OngoingCallThreadLocalContextHolder(context))
+                if let videoSendAv1AllowedByPower = strongSelf.videoSendAv1AllowedByPower {
+                    context.setVideoSendAv1AllowedByPower(videoSendAv1AllowedByPower)
+                }
+                if let videoSendOverrides = strongSelf.videoSendOverrides {
+                    context.nativeSetVideoSendOverrides(videoSendOverrides)
+                }
                 context.stateChanged = { [weak callSessionManager] state, videoState, remoteVideoState, remoteAudioState, remoteBatteryLevel, _ in
                     queue.async {
                         guard let strongSelf = self else {
@@ -1336,7 +1383,36 @@ public final class OngoingCallContext {
             context.nativeSetIsLowBatteryLevel(value)
         }
     }
+
+    // Av1SendPowerPolicy's verdict for this device; only call versions 10.0.0 and 11.0.0 send AV1. Kept, and replayed
+    // when the native context is created.
+    public func setVideoSendAv1AllowedByPower(_ value: Bool) {
+        self.queue.async {
+            self.videoSendAv1AllowedByPower = value
+            if let contextRef = self.contextRef {
+                contextRef.takeUnretainedValue().context.nativeSetVideoSendAv1AllowedByPower(value)
+            }
+        }
+    }
     
+    // The call screen's video debug controls. Kept, and replayed when the native context is created.
+    public func setVideoSendOverrides(_ value: OngoingCallVideoSendOverrides) {
+        self.queue.async {
+            self.videoSendOverrides = value
+            if let contextRef = self.contextRef {
+                contextRef.takeUnretainedValue().context.nativeSetVideoSendOverrides(value)
+            }
+        }
+    }
+
+    // The engine's latest "video stats" line (call versions 10.0.0 and 11.0.0), nil before the first one or without
+    // a native context; on the context's queue.
+    public func currentVideoStatsLine(_ completion: @escaping (String?) -> Void) {
+        self.queue.async {
+            completion(self.contextRef?.takeUnretainedValue().context.nativeVideoStatsLine())
+        }
+    }
+
     public func requestVideo(_ capturer: OngoingCallVideoCapturer) {
         self.withContext { context in
             context.nativeRequestVideo(capturer)

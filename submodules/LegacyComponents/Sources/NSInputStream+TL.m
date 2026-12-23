@@ -2,7 +2,9 @@
 
 #import "LegacyComponentsInternal.h"
 
+#if !TARGET_OS_MACCATALYST // Catalyst: the macOS SDK has no top-level <endian.h>/<Endian.h>; nothing from it is used here
 #import <endian.h>
+#endif
 
 static inline int roundUpInput(int numToRound, int multiple)
 {

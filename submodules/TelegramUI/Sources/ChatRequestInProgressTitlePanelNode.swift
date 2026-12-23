@@ -34,11 +34,10 @@ final class ChatRequestInProgressTitlePanelNode: ChatTitleAccessoryPanelNode {
     }
     
     override func updateLayout(width: CGFloat, leftInset: CGFloat, rightInset: CGFloat, transition: ContainedViewLayoutTransition, interfaceState: ChatPresentationInterfaceState) -> LayoutResult {
-        if interfaceState.strings !== self.strings {
-            self.strings = interfaceState.strings
-            
+        if interfaceState.strings !== self.strings || interfaceState.theme !== self.theme {
             self.titleNode.attributedText = NSAttributedString(string: interfaceState.strings.Channel_NotificationLoading, font: Font.regular(14.0), textColor: interfaceState.theme.rootController.navigationBar.primaryTextColor)
         }
+        self.strings = interfaceState.strings
         
         if interfaceState.theme !== self.theme {
             self.theme = interfaceState.theme

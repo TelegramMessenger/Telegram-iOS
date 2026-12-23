@@ -40,7 +40,6 @@ public final class PresentationCallImpl: PresentationCall {
     public let peer: EnginePeer?
     
     private let serializedData: String?
-    private let dataSaving: VoiceCallDataSaving
     private let proxyServer: ProxyServerSettings?
     private let auxiliaryServers: [OngoingCallContext.AuxiliaryServer]
     private let currentNetworkType: NetworkType
@@ -51,6 +50,8 @@ public final class PresentationCallImpl: PresentationCall {
     private var sessionState: CallSession?
     private var callContextState: OngoingCallContextState?
     private var ongoingContext: OngoingCallContext?
+    // The call screen's video debug controls (Debug Settings ▸ "Call video debug controls").
+    public private(set) var videoSendOverrides = OngoingCallVideoSendOverrides()
     private var conferenceCallContext: PresentationGroupCallImpl?
     private var ongoingContextStateDisposable: Disposable?
     private var ongoingContextIsFailedDisposable: Disposable?
@@ -63,7 +64,8 @@ public final class PresentationCallImpl: PresentationCall {
     private var reportedIncomingCall = false
     
     private var batteryLevelDisposable: Disposable?
-    
+    private var av1SendPowerDisposable: Disposable?
+
     private var callWasActive = false
     private var shouldPresentCallRating = false
 
@@ -88,6 +90,9 @@ public final class PresentationCallImpl: PresentationCall {
     
     private let isMutedPromise = ValuePromise<Bool>(false)
     private var isMutedValue = false
+    /// Muted while a voice message records during the call (concurrent session only).
+    private var muteDuringRecording = CallMuteDuringRecording()
+    private var recordingDuringCallDisposable: Disposable?
     public var isMuted: Signal<Bool, NoError> {
         return self.isMutedPromise.get()
     }
@@ -135,7 +140,13 @@ public final class PresentationCallImpl: PresentationCall {
         return self.videoCapturer != nil
     }
 
-    private var screencastBufferServerContext: IpcGroupCallBufferAppContext?
+    private var screencastSource: ScreencastFrameSource?
+    /// This call's handle on the in-app ScreenCaptureKit capture (iOS 27, killswitch on), fixed at init.
+    private var screencastCaptureKitSource: ScreencastCaptureKitSource?
+    /// The screen share is captured in-app with ScreenCaptureKit; the entry points present its picker.
+    var usesScreenCaptureKit: Bool {
+        return self.screencastCaptureKitSource != nil
+    }
     private var screencastCapturer: OngoingCallVideoCapturer?
     private var isScreencastActive: Bool = false
     public var hasScreencast: Bool {
@@ -144,8 +155,6 @@ public final class PresentationCallImpl: PresentationCall {
     
     private var proximityManagerIndex: Int?
 
-    private let screencastFramesDisposable = MetaDisposable()
-    private let screencastAudioDataDisposable = MetaDisposable()
     private let screencastStateDisposable = MetaDisposable()
     
     private var conferenceCallImpl: PresentationGroupCallImpl?
@@ -181,7 +190,6 @@ public final class PresentationCallImpl: PresentationCall {
         callSessionManager: CallSessionManager,
         callKitIntegration: CallKitIntegration?,
         serializedData: String?,
-        dataSaving: VoiceCallDataSaving,
         getDeviceAccessData: @escaping () -> (presentationData: PresentationData, present: (ViewController, Any?) -> Void, openSettings: () -> Void),
         initialState: CallSession?,
         internalId: CallSessionInternalId,
@@ -245,7 +253,6 @@ public final class PresentationCallImpl: PresentationCall {
         }
         
         self.serializedData = serializedData
-        self.dataSaving = dataSaving
         self.proxyServer = proxyServer
         self.currentNetworkType = currentNetworkType
         self.updatedNetworkType = updatedNetworkType
@@ -354,6 +361,20 @@ public final class PresentationCallImpl: PresentationCall {
             self.sharedAudioContext = SharedCallAudioContext.get(audioSession: audioSession, callKitIntegration: callKitIntegration, defaultToSpeaker: startWithVideo || initialState?.type == .video, legacyBehavior: legacyAudioDeviceBehavior)
         }
         
+        self.recordingDuringCallDisposable = (audioSession.isRecordingDuringCall()
+        |> deliverOnMainQueue).startStrict(next: { [weak self] isRecording in
+            guard let self else {
+                return
+            }
+            if self.conferenceCallContext != nil || self.conferenceCallImpl != nil || self.isMovedToConference {
+                // The conference is a group call, which mutes itself while the voice message records.
+                return
+            }
+            if let isMuted = self.muteDuringRecording.recordingChanged(isRecording: isRecording, isMuted: self.isMutedValue) {
+                self.applyIsMuted(isMuted)
+            }
+        })
+
         if let _ = self.sharedAudioContext {
         } else {
             self.audioSessionDisposable = audioSession.push(audioSessionType: .voiceCall, manualActivate: { [weak self] control in
@@ -440,6 +461,9 @@ public final class PresentationCallImpl: PresentationCall {
         let screencastCapturer = OngoingCallVideoCapturer(isCustom: true)
         self.screencastCapturer = screencastCapturer
 
+        if ScreencastCaptureKit.isEnabled(appConfiguration: self.context.currentAppConfiguration.with({ $0 })) {
+            self.screencastCaptureKitSource = ScreencastCaptureKit.makeSource()
+        }
         self.resetScreencastContext()
         
         if callKitIntegration == nil {
@@ -451,14 +475,14 @@ public final class PresentationCallImpl: PresentationCall {
     deinit {
         self.audioSessionShouldBeActiveDisposable?.dispose()
         self.audioSessionActiveDisposable?.dispose()
+        self.recordingDuringCallDisposable?.dispose()
         self.sessionStateDisposable?.dispose()
         self.ongoingContextStateDisposable?.dispose()
         self.receptionDisposable?.dispose()
         self.audioLevelDisposable?.dispose()
         self.batteryLevelDisposable?.dispose()
+        self.av1SendPowerDisposable?.dispose()
         self.audioSessionDisposable?.dispose()
-        self.screencastFramesDisposable.dispose()
-        self.screencastAudioDataDisposable.dispose()
         self.screencastStateDisposable.dispose()
         self.conferenceCallDisposable?.dispose()
         self.ongoingContextStateDisposable?.dispose()
@@ -511,6 +535,8 @@ public final class PresentationCallImpl: PresentationCall {
         self.reportedIncomingCall = false
         self.batteryLevelDisposable?.dispose()
         self.batteryLevelDisposable = nil
+        self.av1SendPowerDisposable?.dispose()
+        self.av1SendPowerDisposable = nil
         self.callWasActive = false
         self.shouldPresentCallRating = false
         self.previousVideoState = nil
@@ -537,7 +563,16 @@ public final class PresentationCallImpl: PresentationCall {
         
         self.videoCapturer = nil
 
-        self.screencastBufferServerContext = nil
+        if let captureKitSource = self.screencastCaptureKitSource, let conferenceCaptureKitSource = self.conferenceCallImpl?.screencastCaptureKitSource {
+            // The conference this call was upgraded to takes a running in-app share over, without a new
+            // pick (the extension's broadcast needs no hand-over: the conference reads the same buffer).
+            captureKitSource.handOverShare(to: conferenceCaptureKitSource)
+        }
+        if let screencastSource = self.screencastSource, let screencastCapturer = self.screencastCapturer {
+            // Detached, not stopped: a share that was handed over keeps running.
+            screencastSource.detach(sink: screencastCapturer)
+        }
+        self.screencastSource = nil
         self.screencastCapturer = nil
         self.isScreencastActive = false
         
@@ -546,8 +581,6 @@ public final class PresentationCallImpl: PresentationCall {
             self.proximityManagerIndex = nil
         }
 
-        self.screencastFramesDisposable.set(nil)
-        self.screencastAudioDataDisposable.set(nil)
         self.screencastStateDisposable.set(nil)
         
         self.conferenceCallImpl = nil
@@ -1130,8 +1163,8 @@ public final class PresentationCallImpl: PresentationCall {
                                                     }
                                                 } else if participant.peer?.id == self.peerId {
                                                     remoteVideoDescription = participant.requestedVideoChannel(minQuality: .thumbnail, maxQuality: .full)
+                                                    remoteVideoState = inlineConferenceRemoteVideoState(hasRequestedVideo: remoteVideoDescription != nil, isPaused: participant.videoDescription?.isPaused ?? false)
                                                     if remoteVideoDescription != nil {
-                                                        remoteVideoState = .active
                                                         remoteVideoEndpointId = remoteVideoDescription?.endpointId
                                                     }
                                                     remoteAudioState = participant.muteState == nil ? .active : .muted
@@ -1191,7 +1224,6 @@ public final class PresentationCallImpl: PresentationCall {
                                             timer.start()
                                             
                                             return ActionDisposable {
-                                                device.isBatteryMonitoringEnabled = false
                                                 timer.invalidate()
                                             }
                                         }
@@ -1222,7 +1254,21 @@ public final class PresentationCallImpl: PresentationCall {
                                 contextAudioSessionActive = self.audioSessionActive.get()
                             }
                             
-                            let ongoingContext = OngoingCallContext(account: self.context.account, callSessionManager: self.callSessionManager, callId: id, internalId: self.internalId, proxyServer: proxyServer, initialNetworkType: self.currentNetworkType, updatedNetworkType: self.updatedNetworkType, serializedData: self.serializedData, dataSaving: dataSaving, key: key, isOutgoing: sessionState.isOutgoing, video: self.videoCapturer, connections: updatedConnections, maxLayer: maxLayer, version: version, customParameters: customParameters, allowP2P: allowsP2P, enableTCP: self.enableTCP, enableStunMarking: self.enableStunMarking, audioSessionActive: contextAudioSessionActive, logName: logName, preferredVideoCodec: self.preferredVideoCodec, audioDevice: self.sharedAudioContext?.audioDevice)
+                            // Opus DRED (CallDredSettings): the Debug override goes into the parameters the engine
+                            // reads; the weights only when cached (a 1:1 call never waits), else they are downloaded
+                            // for the next call. Read once: weights landing mid-call serve the next call.
+                            let dredOverride = self.context.sharedContext.immediateExperimentalUISettings.callDredOverride
+                            let contextCustomParameters = CallDredSettings.customParameters(customParameters, debugOverride: dredOverride)
+                            var opusDnnWeights: Data?
+                            if CallDredSettings.requested(customParameters: customParameters, debugOverride: dredOverride) {
+                                opusDnnWeights = OpusDredWeightsLoader.shared.cachedWeights()
+                                if opusDnnWeights == nil {
+                                    OpusDredWeightsLoader.shared.prefetch(fetch: OpusDredWeightsLoader.voipModelsFetch(engine: self.context.engine))
+                                }
+                            }
+                            Logger.shared.log("PresentationCall", CallDredSettings.logLine(customParameters: customParameters, debugOverride: dredOverride, weightsSize: opusDnnWeights?.count))
+
+                            let ongoingContext = OngoingCallContext(account: self.context.account, callSessionManager: self.callSessionManager, callId: id, internalId: self.internalId, proxyServer: proxyServer, initialNetworkType: self.currentNetworkType, updatedNetworkType: self.updatedNetworkType, serializedData: self.serializedData, key: key, isOutgoing: sessionState.isOutgoing, video: self.videoCapturer, connections: updatedConnections, maxLayer: maxLayer, version: version, customParameters: contextCustomParameters, opusDnnWeights: opusDnnWeights, allowP2P: allowsP2P, enableTCP: self.enableTCP, enableStunMarking: self.enableStunMarking, audioSessionActive: contextAudioSessionActive, logName: logName, preferredVideoCodec: self.preferredVideoCodec, audioDevice: self.sharedAudioContext?.audioDevice)
                             self.ongoingContext = ongoingContext
                             ongoingContext.setIsMuted(self.isMutedValue)
                             if let requestedVideoAspect = self.requestedVideoAspect {
@@ -1264,19 +1310,31 @@ public final class PresentationCallImpl: PresentationCall {
                                     }, queue: Queue.mainQueue())
                                     timer.start()
                                     
+                                    // Monitoring stays on: AppDelegate enables it for the whole process.
                                     return ActionDisposable {
-                                        device.isBatteryMonitoringEnabled = false
                                         timer.invalidate()
                                     }
                                 }
                             }
-                            
+
                             self.batteryLevelDisposable = (batteryLevelIsLowSignal()
                             |> deliverOnMainQueue).start(next: { [weak self] batteryLevelIsLow in
                                 if let strongSelf = self, let ongoingContext = strongSelf.ongoingContext {
                                     ongoingContext.setIsLowBatteryLevel(batteryLevelIsLow)
                                 }
                             })
+
+                            self.av1SendPowerDisposable = (av1SendAllowedByPowerSignal()
+                            |> deliverOnMainQueue).start(next: { [weak self] allowed in
+                                guard let self, let ongoingContext = self.ongoingContext else {
+                                    return
+                                }
+                                Logger.shared.log("PresentationCall", "AV1 send allowed by power: \(allowed)")
+                                ongoingContext.setVideoSendAv1AllowedByPower(allowed)
+                            })
+                            if self.videoSendOverrides != OngoingCallVideoSendOverrides() {
+                                ongoingContext.setVideoSendOverrides(self.videoSendOverrides)
+                            }
                         }
                     }
                 }
@@ -1320,6 +1378,13 @@ public final class PresentationCallImpl: PresentationCall {
         }
         
         if terminating, !wasTerminated {
+            if let screencastSource = self.screencastSource, let screencastCapturer = self.screencastCapturer {
+                // The call is over: end a share still running at its source (the capture, or the
+                // extension's broadcast; a stop for this context reaches no later call's) and stop taking
+                // its frames.
+                screencastSource.stop(sink: screencastCapturer)
+                screencastSource.detach(sink: screencastCapturer)
+            }
             if self.conferenceCallImpl == nil && self.conferenceCallContext == nil {
                 // No conference shares this call's audio context, so the next call may retire it
                 // (stop its device) instead of waiting for this object to be released; see
@@ -1569,6 +1634,14 @@ public final class PresentationCallImpl: PresentationCall {
         if self.isMovedToConference {
             return
         }
+        self.muteDuringRecording.muteChangedByUser()
+        self.applyIsMuted(value)
+    }
+
+    private func applyIsMuted(_ value: Bool) {
+        if self.isMovedToConference {
+            return
+        }
         self.isMutedValue = value
         self.isMutedPromise.set(self.isMutedValue)
         if let conferenceCallContext = self.conferenceCallContext {
@@ -1638,32 +1711,33 @@ public final class PresentationCallImpl: PresentationCall {
             return
         }
         let basePath = self.context.sharedContext.basePath + "/broadcast-coordination"
-        let screencastBufferServerContext = IpcGroupCallBufferAppContext(basePath: basePath)
-        self.screencastBufferServerContext = screencastBufferServerContext
+        let screencastSource: ScreencastFrameSource
+        if let captureKitSource = self.screencastCaptureKitSource {
+            // In-app capture, with the extension's buffer still listened to; one of them at a time. The
+            // handle is the call's own, kept across resets.
+            screencastSource = ScreencastSourceArbiter(sources: [captureKitSource, IpcScreencastFrameSource(basePath: basePath)])
+        } else {
+            screencastSource = IpcScreencastFrameSource(basePath: basePath)
+        }
+        self.screencastSource = screencastSource
 
-        self.screencastFramesDisposable.set((screencastBufferServerContext.frames
-        |> deliverOnMainQueue).start(next: { [weak screencastCapturer] screencastFrame in
-            guard let screencastCapturer = screencastCapturer else {
-                return
-            }
-            guard let sampleBuffer = sampleBufferFromPixelBuffer(pixelBuffer: screencastFrame.0) else {
-                return
-            }
-            
-            screencastCapturer.injectSampleBuffer(sampleBuffer, rotation: screencastFrame.1, completion: {})
-        }))
-        self.screencastAudioDataDisposable.set((screencastBufferServerContext.audioData
-        |> deliverOnMainQueue).start(next: { [weak self] data in
-            guard let strongSelf = self else {
-                return
-            }
-            if let conferenceCallContext = strongSelf.conferenceCallContext {
-                conferenceCallContext.genericCallContext?.addExternalAudioData(data: data)
-            } else {
-                strongSelf.ongoingContext?.addExternalAudioData(data: data)
-            }
-        }))
-        self.screencastStateDisposable.set((screencastBufferServerContext.isActive
+        if let screencastCapturer = self.screencastCapturer {
+            // Sources may deliver audio on any queue; the call's state is main-queue only
+            // (Queue.async runs inline when already on it, as the IPC source delivers).
+            screencastSource.attach(sink: screencastCapturer, audioData: { [weak self] data in
+                Queue.mainQueue().async {
+                    guard let strongSelf = self else {
+                        return
+                    }
+                    if let conferenceCallContext = strongSelf.conferenceCallContext {
+                        conferenceCallContext.genericCallContext?.addExternalAudioData(data: data)
+                    } else {
+                        strongSelf.ongoingContext?.addExternalAudioData(data: data)
+                    }
+                }
+            })
+        }
+        self.screencastStateDisposable.set((screencastSource.isActive
         |> distinctUntilChanged
         |> deliverOnMainQueue).start(next: { [weak self] isActive in
             guard let strongSelf = self else {
@@ -1693,6 +1767,11 @@ public final class PresentationCallImpl: PresentationCall {
         }
     }
 
+    /// Presents the ScreenCaptureKit picker for a share in this call (when `usesScreenCaptureKit`).
+    func presentScreencastCaptureKitPicker() {
+        self.screencastCaptureKitSource?.presentPicker()
+    }
+
     func disableScreencast(reset: Bool = true) {
         if self.isMovedToConference {
             return
@@ -1702,6 +1781,13 @@ public final class PresentationCallImpl: PresentationCall {
                 self.videoCapturer = nil
             }
             self.isScreencastActive = false
+            if reset, let screencastSource = self.screencastSource, let screencastCapturer = self.screencastCapturer {
+                // Our own stop ends the share at its source too: the capture, or the extension's broadcast.
+                // Not when the source has ended it (reset: false): the extension honours a stop for this
+                // context for 10 s, so it would end a broadcast restarted in that time. After the flag:
+                // the ScreenCaptureKit source reports the end at once, which calls back in here.
+                screencastSource.stop(sink: screencastCapturer)
+            }
             self.conferenceCallContext?.disableVideo()
             self.ongoingContext?.disableVideo()
             self.conferenceCallImpl?.disableVideo()
@@ -1876,6 +1962,35 @@ public final class PresentationCallImpl: PresentationCall {
         })
     }
     
+    // The call screen's video debug controls; on the main queue.
+    public func setVideoSendOverrides(_ value: OngoingCallVideoSendOverrides) {
+        Logger.shared.log("PresentationCall", "video send overrides: codec \(value.codec ?? "auto"), max bitrate \(value.maxBitrateKbps) kbps")
+        self.videoSendOverrides = value
+        self.ongoingContext?.setVideoSendOverrides(value)
+    }
+
+    // The engine's latest "video stats" line, every second, on the main queue (nil until there is one).
+    public func videoStatsLine() -> Signal<String?, NoError> {
+        return Signal { [weak self] subscriber in
+            let timer = SwiftSignalKit.Timer(timeout: 1.0, repeat: true, completion: {
+                guard let self, let ongoingContext = self.ongoingContext else {
+                    subscriber.putNext(nil)
+                    return
+                }
+                ongoingContext.currentVideoStatsLine { line in
+                    subscriber.putNext(line)
+                }
+            }, queue: Queue.mainQueue())
+            timer.start()
+            return ActionDisposable {
+                timer.invalidate()
+            }
+        }
+        |> runOn(Queue.mainQueue())
+        |> distinctUntilChanged
+        |> deliverOnMainQueue
+    }
+
     public func switchVideoCamera() {
         if self.isMovedToConference {
             return
@@ -1915,6 +2030,77 @@ public final class PresentationCallImpl: PresentationCall {
             self.ongoingContext?.deactivateIncomingAudio()
         }
     }
+}
+
+// Feeds Av1SendPowerPolicy from Low Power Mode, the thermal state and the battery level, on every change and every 5 s
+// while AV1 is off (so that the return dwell can end), on the main queue.
+private final class Av1SendPowerObserver {
+    private var policy = Av1SendPowerPolicy()
+    private var lastValue: Bool?
+    private var recheckTimer: SwiftSignalKit.Timer?
+    private var observers: [NSObjectProtocol] = []
+    private let updated: (Bool) -> Void
+
+    init(updated: @escaping (Bool) -> Void) {
+        self.updated = updated
+        let names: [Notification.Name] = [
+            .NSProcessInfoPowerStateDidChange,
+            ProcessInfo.thermalStateDidChangeNotification,
+            UIDevice.batteryLevelDidChangeNotification
+        ]
+        for name in names {
+            self.observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main, using: { [weak self] _ in
+                self?.evaluate()
+            }))
+        }
+        self.evaluate()
+    }
+
+    func invalidate() {
+        for observer in self.observers {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        self.observers.removeAll()
+        self.recheckTimer?.invalidate()
+        self.recheckTimer = nil
+    }
+
+    private func evaluate() {
+        let state = Av1SendPowerState(
+            isLowPowerModeEnabled: ProcessInfo.processInfo.isLowPowerModeEnabled,
+            batteryLevel: UIDevice.current.batteryLevel,
+            thermalState: ProcessInfo.processInfo.thermalState
+        )
+        let allowed = self.policy.update(state: state, now: ProcessInfo.processInfo.systemUptime)
+        if allowed {
+            self.recheckTimer?.invalidate()
+            self.recheckTimer = nil
+        } else if self.recheckTimer == nil {
+            let timer = SwiftSignalKit.Timer(timeout: 5.0, repeat: true, completion: { [weak self] in
+                self?.evaluate()
+            }, queue: Queue.mainQueue())
+            self.recheckTimer = timer
+            timer.start()
+        }
+        if self.lastValue != allowed {
+            self.lastValue = allowed
+            self.updated(allowed)
+        }
+    }
+}
+
+private func av1SendAllowedByPowerSignal() -> Signal<Bool, NoError> {
+    return Signal { subscriber in
+        let observer = Av1SendPowerObserver(updated: { allowed in
+            subscriber.putNext(allowed)
+        })
+        return ActionDisposable {
+            Queue.mainQueue().async {
+                observer.invalidate()
+            }
+        }
+    }
+    |> runOn(Queue.mainQueue())
 }
 
 func sampleBufferFromPixelBuffer(pixelBuffer: CVPixelBuffer) -> CMSampleBuffer? {

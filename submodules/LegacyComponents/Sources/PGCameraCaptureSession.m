@@ -8,7 +8,9 @@
 
 #import "LegacyComponentsInternal.h"
 
+#if !TARGET_OS_MACCATALYST // Catalyst: the macOS SDK has no top-level <endian.h>/<Endian.h>; nothing from it is used here
 #import <Endian.h>
+#endif
 
 #import <Accelerate/Accelerate.h>
 

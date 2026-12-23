@@ -1,3 +1,4 @@
+#include "Sources/Engine/Convert.h"
 #include "Sources/Canvas/CanvasObjects.h"
 
 #include <array>
@@ -24,18 +25,15 @@ bool finite(std::initializer_list<double> values) {
 
 /// One of roundRect's radii: a number (x = y) or a DOMPointInit's x and y. nullopt: a non-finite value (the call does
 /// nothing); a negative one is a RangeError.
-std::optional<std::pair<double, double>> radiusOf(JSContext* ctx, JSValueConst v) {
+std::optional<std::pair<double, double>> radiusOf(Cx* ctx, const Local& v) {
     double x = 0, y = 0;
-    if (JS_IsObject(v)) {
+    if (ctx->isObject(v)) {
         // DOMPointInit: x and y, default 0, in that order.
         for (const char* member : {"x", "y"}) {
-            Value m = Value::adopt(ctx, JS_GetPropertyStr(ctx, v, member));
-            if (JS_IsException(m.get())) {
-                throw Thrown{};
-            }
+            const Local m = ctx->get(v, member);
             double& out = member[0] == 'x' ? x : y;
-            if (!JS_IsUndefined(m.get())) {
-                out = convert<Unrestricted>(ctx, m.get(), ArgInfo{"CanvasRenderingContext2D", "roundRect", 4}).value;
+            if (!ctx->isUndefined(m)) {
+                out = convert<Unrestricted>(ctx, m, ArgInfo{"CanvasRenderingContext2D", "roundRect", 4}).value;
             }
         }
     } else {
@@ -52,7 +50,7 @@ std::optional<std::pair<double, double>> radiusOf(JSContext* ctx, JSValueConst v
 
 } // namespace
 
-void CanvasGradient::addColorStop(JSContext* ctx, double offset, String color) {
+void CanvasGradient::addColorStop(Cx* ctx, double offset, String color) {
     if (offset < 0 || offset > 1) {
         throw DOMError{"IndexSizeError", "CanvasGradient.addColorStop: the offset is outside 0 to 1."};
     }
@@ -63,7 +61,7 @@ void CanvasGradient::addColorStop(JSContext* ctx, double offset, String color) {
     m_data->addStop(offset, *parsed);
 }
 
-void CanvasPattern::setTransform(JSContext*, const idl::DOMMatrix2DInit& transform) {
+void CanvasPattern::setTransform(Cx*, const idl::DOMMatrix2DInit& transform) {
     // Validated as HTML says, then ignored: a pattern draws nothing in profile 1.
     (void)matrixFromInit(transform);
 }
@@ -82,8 +80,8 @@ canvas::Matrix matrixFromInit(const idl::DOMMatrix2DInit& init) {
 
 // Path2D.
 
-Ref<Path2D> Path2D::construct(JSContext* ctx, std::optional<std::variant<Path2D*, String>> path) {
-    Ref<Path2D> made = create<Path2D>(ctx, idl::kPath2D, JS_GetRuntime(ctx));
+Ref<Path2D> Path2D::construct(Cx* ctx, std::optional<std::variant<Path2D*, String>> path) {
+    Ref<Path2D> made = create<Path2D>(ctx, idl::kPath2D, memoryOf(ctx));
     if (path) {
         if (Path2D* const* other = std::get_if<Path2D*>(&*path)) {
             made->m_data = (*other)->m_data;
@@ -104,7 +102,7 @@ Ref<Path2D> Path2D::construct(JSContext* ctx, std::optional<std::variant<Path2D*
     return made;
 }
 
-void Path2D::addPath(JSContext*, Path2D* path, const idl::DOMMatrix2DInit& transform) {
+void Path2D::addPath(Cx*, Path2D* path, const idl::DOMMatrix2DInit& transform) {
     const canvas::Matrix m = matrixFromInit(transform);
     if (!finite({m.a, m.b, m.c, m.d, m.e, m.f})) {
         return;
@@ -112,30 +110,30 @@ void Path2D::addPath(JSContext*, Path2D* path, const idl::DOMMatrix2DInit& trans
     canvas::path::addPath(m_data, path->m_data, m);
 }
 
-void Path2D::closePath(JSContext*) { canvas::path::closePath(m_data); }
-void Path2D::moveTo(JSContext*, Unrestricted x, Unrestricted y) { canvas::path::moveTo(m_data, canvas::Matrix(), x.value, y.value); }
-void Path2D::lineTo(JSContext*, Unrestricted x, Unrestricted y) { canvas::path::lineTo(m_data, canvas::Matrix(), x.value, y.value); }
-void Path2D::quadraticCurveTo(JSContext*, Unrestricted cpx, Unrestricted cpy, Unrestricted x, Unrestricted y) {
+void Path2D::closePath(Cx*) { canvas::path::closePath(m_data); }
+void Path2D::moveTo(Cx*, Unrestricted x, Unrestricted y) { canvas::path::moveTo(m_data, canvas::Matrix(), x.value, y.value); }
+void Path2D::lineTo(Cx*, Unrestricted x, Unrestricted y) { canvas::path::lineTo(m_data, canvas::Matrix(), x.value, y.value); }
+void Path2D::quadraticCurveTo(Cx*, Unrestricted cpx, Unrestricted cpy, Unrestricted x, Unrestricted y) {
     canvas::path::quadraticCurveTo(m_data, canvas::Matrix(), cpx.value, cpy.value, x.value, y.value);
 }
-void Path2D::bezierCurveTo(JSContext*, Unrestricted cp1x, Unrestricted cp1y, Unrestricted cp2x, Unrestricted cp2y,
+void Path2D::bezierCurveTo(Cx*, Unrestricted cp1x, Unrestricted cp1y, Unrestricted cp2x, Unrestricted cp2y,
                            Unrestricted x, Unrestricted y) {
     canvas::path::bezierCurveTo(m_data, canvas::Matrix(), cp1x.value, cp1y.value, cp2x.value, cp2y.value, x.value, y.value);
 }
-void Path2D::arcTo(JSContext*, Unrestricted x1, Unrestricted y1, Unrestricted x2, Unrestricted y2, Unrestricted radius) {
+void Path2D::arcTo(Cx*, Unrestricted x1, Unrestricted y1, Unrestricted x2, Unrestricted y2, Unrestricted radius) {
     pathcalls::arcTo(m_data, canvas::Matrix(), x1.value, y1.value, x2.value, y2.value, radius.value);
 }
-void Path2D::rect(JSContext*, Unrestricted x, Unrestricted y, Unrestricted w, Unrestricted h) {
+void Path2D::rect(Cx*, Unrestricted x, Unrestricted y, Unrestricted w, Unrestricted h) {
     canvas::path::rect(m_data, canvas::Matrix(), x.value, y.value, w.value, h.value);
 }
-void Path2D::roundRect(JSContext* ctx, Unrestricted x, Unrestricted y, Unrestricted w, Unrestricted h, std::optional<Value> radii) {
+void Path2D::roundRect(Cx* ctx, Unrestricted x, Unrestricted y, Unrestricted w, Unrestricted h, std::optional<Value> radii) {
     pathcalls::roundRect(ctx, m_data, canvas::Matrix(), x.value, y.value, w.value, h.value, radii);
 }
-void Path2D::arc(JSContext*, Unrestricted x, Unrestricted y, Unrestricted radius, Unrestricted start, Unrestricted end,
+void Path2D::arc(Cx*, Unrestricted x, Unrestricted y, Unrestricted radius, Unrestricted start, Unrestricted end,
                  bool counterclockwise) {
     pathcalls::arc(m_data, canvas::Matrix(), x.value, y.value, radius.value, start.value, end.value, counterclockwise);
 }
-void Path2D::ellipse(JSContext*, Unrestricted x, Unrestricted y, Unrestricted rx, Unrestricted ry, Unrestricted rotation,
+void Path2D::ellipse(Cx*, Unrestricted x, Unrestricted y, Unrestricted rx, Unrestricted ry, Unrestricted rotation,
                      Unrestricted start, Unrestricted end, bool counterclockwise) {
     pathcalls::ellipse(m_data, canvas::Matrix(), x.value, y.value, rx.value, ry.value, rotation.value, start.value, end.value,
                        counterclockwise);
@@ -165,18 +163,18 @@ void ellipse(canvas::PathData& p, const canvas::Matrix& m, double x, double y, d
     canvas::path::ellipse(p, m, x, y, rx, ry, rotation, start, end, ccw);
 }
 
-void roundRect(JSContext* ctx, canvas::PathData& p, const canvas::Matrix& m, double x, double y, double w, double h,
+void roundRect(Cx* ctx, canvas::PathData& p, const canvas::Matrix& m, double x, double y, double w, double h,
                const std::optional<Value>& radii) {
     // HTML: the radii are a number, a DOMPointInit, or a list of one to four of them (default 0).
     std::vector<std::pair<double, double>> list;
     bool skip = !finite({x, y, w, h});
     if (!radii) {
         list.push_back({0, 0});
-    } else if (JS_IsObject(radii->get()) && !JS_IsFunction(ctx, radii->get())) {
-        std::optional<std::vector<Value>> items = sequenceValues(ctx, radii->get(), "roundRect", 5);
+    } else if (ctx->isObject(*radii) && !ctx->isFunction(*radii)) {
+        std::optional<std::vector<Value>> items = sequenceValues(ctx, *radii, "roundRect", 5);
         if (!items) {
             // A DOMPointInit on its own.
-            std::optional<std::pair<double, double>> r = radiusOf(ctx, radii->get());
+            std::optional<std::pair<double, double>> r = radiusOf(ctx, *radii);
             if (!r) {
                 skip = true;
             } else {
@@ -188,7 +186,7 @@ void roundRect(JSContext* ctx, canvas::PathData& p, const canvas::Matrix& m, dou
                                  " entries, not one to four."};
             }
             for (const Value& item : *items) {
-                std::optional<std::pair<double, double>> r = radiusOf(ctx, item.get());
+                std::optional<std::pair<double, double>> r = radiusOf(ctx, item);
                 if (!r) {
                     skip = true;
                 } else {
@@ -197,7 +195,7 @@ void roundRect(JSContext* ctx, canvas::PathData& p, const canvas::Matrix& m, dou
             }
         }
     } else {
-        std::optional<std::pair<double, double>> r = radiusOf(ctx, radii->get());
+        std::optional<std::pair<double, double>> r = radiusOf(ctx, *radii);
         if (!r) {
             skip = true;
         } else {
@@ -235,7 +233,7 @@ void roundRect(JSContext* ctx, canvas::PathData& p, const canvas::Matrix& m, dou
 
 // ImageData.
 
-Ref<ImageData> ImageData::make(JSContext* ctx, uint32_t width, uint32_t height) {
+Ref<ImageData> ImageData::make(Cx* ctx, uint32_t width, uint32_t height) {
     if (width == 0 || height == 0) {
         throw DOMError{"IndexSizeError", "ImageData: a side is 0."};
     }
@@ -243,42 +241,36 @@ Ref<ImageData> ImageData::make(JSContext* ctx, uint32_t width, uint32_t height) 
         throw RangeError{"ImageData: more than 3,500,000 pixels."};
     }
     Ref<ImageData> made = create<ImageData>(ctx, idl::kImageData, width, height);
-    JSValue length = JS_NewInt64(ctx, int64_t(width) * height * 4);
-    JSValue array = JS_NewTypedArray(ctx, 1, &length, JS_TYPED_ARRAY_UINT8C);
-    if (JS_IsException(array)) {
-        throw Thrown{};
-    }
-    made->m_data.set(JS_GetRuntime(ctx), array);
+    made->m_data.set(*made, ctx->newUint8ClampedArray(size_t(width) * height * 4));
     return made;
 }
 
-Ref<ImageData> ImageData::construct(JSContext* ctx, Value a, Value b, std::optional<Value> c, std::optional<Value> d) {
+Ref<ImageData> ImageData::construct(Cx* ctx, Value a, Value b, std::optional<Value> c, std::optional<Value> d) {
     (void)d;
     const ArgInfo info{"ImageData", "constructor", 0};
-    if (JS_IsObject(a.get())) {
+    if (ctx->isObject(a)) {
         // (data, sw[, sh]): a Uint8ClampedArray whose length is a non-zero multiple of 4 × sw.
-        if (JS_GetTypedArrayType(a.get()) != JS_TYPED_ARRAY_UINT8C) {
+        if (!ctx->isUint8ClampedArray(a)) {
             throw TypeError{"ImageData: the data is not a Uint8ClampedArray."};
         }
         size_t bytes = 0;
-        Value length = Value::adopt(ctx, JS_GetPropertyStr(ctx, a.get(), "length"));
-        bytes = size_t(convert<uint32_t>(ctx, length.get(), info));
-        const uint32_t sw = convert<uint32_t>(ctx, b.get(), info);
+        bytes = size_t(convert<uint32_t>(ctx, ctx->get(a, "length"), info));
+        const uint32_t sw = convert<uint32_t>(ctx, b, info);
         if (bytes == 0 || bytes % 4 != 0 || sw == 0 || (bytes / 4) % sw != 0) {
             throw DOMError{"IndexSizeError", "ImageData: the data's length does not fit the width."};
         }
         const uint32_t sh = uint32_t(bytes / 4 / sw);
-        if (c && convert<uint32_t>(ctx, c->get(), info) != sh) {
+        if (c && convert<uint32_t>(ctx, *c, info) != sh) {
             throw DOMError{"IndexSizeError", "ImageData: the height does not fit the data."};
         }
         if (uint64_t(sw) * sh > kMaxPixels) {
             throw RangeError{"ImageData: more than 3,500,000 pixels."};
         }
         Ref<ImageData> made = create<ImageData>(ctx, idl::kImageData, sw, sh);
-        made->m_data.set(JS_GetRuntime(ctx), JS_DupValue(ctx, a.get()));
+        made->m_data.set(*made, a);
         return made;
     }
-    return make(ctx, convert<uint32_t>(ctx, a.get(), info), convert<uint32_t>(ctx, b.get(), info));
+    return make(ctx, convert<uint32_t>(ctx, a, info), convert<uint32_t>(ctx, b, info));
 }
 
 } // namespace wr

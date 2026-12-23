@@ -34,7 +34,7 @@ func peerKeepsReadState(_ peer: Peer?) -> Bool {
 /// The incoming read mark is 0, never above a server mark: the replay of `.ResetReadState` and validation
 /// keep a local mark that is ahead of the server's while the server reports unread messages
 /// (`localReadMarkIsAheadOfServer`), so a higher mark would block the state a join brings in, and validation
-/// would retry it without end (a join can report nothing read: mark 0). `Int32.max - 1` is the codebase's
+/// would push it instead (a join can report nothing read: mark 0). `Int32.max - 1` is the codebase's
 /// "everything"; `Int32.max` itself overflows paths that add 1.
 let nonMemberChannelReadState: PeerReadState = .idBased(maxIncomingReadId: 0, maxOutgoingReadId: 1, maxKnownId: Int32.max - 1, count: 0, markedUnread: false)
 

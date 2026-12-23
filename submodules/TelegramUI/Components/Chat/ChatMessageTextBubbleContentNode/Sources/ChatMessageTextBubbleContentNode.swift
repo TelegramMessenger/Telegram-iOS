@@ -67,6 +67,9 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
     private var linkHighlightingNode: LinkHighlightingNode?
     private var shimmeringNode: ShimmeringLinkNode?
     private var textSelectionNode: TextSelectionNode?
+    /// Where the selection's knobs are drawn: over `containerNode`, not in it. The container clips to the text, and a
+    /// knob's ball stands above the first line and below the last.
+    private var textSelectionKnobSurface: UIView?
     private var trailingSelectionTextNode: TrailingSelectionTextNode?
     
     private var textHighlightingNodes: [LinkHighlightingNode] = []
@@ -95,6 +98,17 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
 
     private var textRevealLink: SharedDisplayLinkDriver.Link?
     private var textRevealController: TextRevealController?
+
+    // A stopped draft is not streaming, whatever its reveal still does.
+    override public var isStreamingContent: Bool {
+        guard self.textRevealController != nil else {
+            return false
+        }
+        if let item = self.item, let draft = item.message.attributes.first(where: { $0 is TypingDraftMessageAttribute }) as? TypingDraftMessageAttribute, draft.isStopped {
+            return false
+        }
+        return true
+    }
     
     private var relativeDateTimer: (timer: SwiftSignalKit.Timer, period: Int32)?
     
@@ -138,7 +152,15 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
         }
         
         self.textNode.textNode.requestToggleBlockCollapsed = { [weak self] blockId in
-            guard let self, let item = self.item else {
+            guard let self else {
+                return
+            }
+            
+            // The text node's own recognizer took this tap, as it does a spoiler's: fail the bubble's, or it reports
+            // the tap as one on the message (`clickThroughMessage`), which dismisses the chat's input.
+            cancelParentGestures(view: self.view)
+            
+            guard let item = self.item else {
                 return
             }
             if self.expandedBlockIds.contains(blockId) {
@@ -279,9 +301,7 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
                     } else if let attribute = attribute as? ViewCountMessageAttribute {
                         viewCount = attribute.count
                     } else if let attribute = attribute as? ReplyThreadMessageAttribute, case .peer = item.chatLocation {
-                        if let channel = item.message.peers[item.message.id.peerId] as? TelegramChannel, case .group = channel.info {
-                            dateReplies = Int(attribute.count)
-                        }
+                        dateReplies = chatMessageDateReplyCount(message: item.message, attribute: attribute)
                     } else if let attribute = attribute as? PaidStarsMessageAttribute, item.message.id.peerId.namespace == Namespaces.Peer.CloudChannel {
                         starsCount = attribute.stars.value
                     }
@@ -553,9 +573,11 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
                             codeBlockTitleColor = .white
                             codeBlockAccentColor = UIColor(white: 1.0, alpha: 0.5)
                             codeBlockBackgroundColor = UIColor(white: 0.0, alpha: 0.25)
-                            // Dark themes' outgoing bubbles are coloured (the default's a light blue gradient): the
-                            // white-tinted block made the code hard to read on them.
-                            codeBlockFillColor = UIColor(white: 0.0, alpha: 0.1)
+                            // Dark themes' outgoing bubbles are coloured (the default's a purple-to-blue gradient): the
+                            // white-tinted block made the code hard to read on them. 20%, not 10%: under light text
+                            // the syntax colours are lightened until they read on the block, and on 10% that left
+                            // them all next to white (MessageSyntaxHighlightPalette).
+                            codeBlockFillColor = UIColor(white: 0.0, alpha: 0.2)
                         } else {
                             codeBlockTitleColor = mainColor
                             codeBlockAccentColor = mainColor
@@ -584,6 +606,7 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
                     
                     codeHighlightSpecs = extractMessageSyntaxHighlightSpecs(text: rawText, entities: entities)
                     
+                    var codeSyntaxPalette: MessageSyntaxHighlightPalette?
                     if !codeHighlightSpecs.isEmpty {
                         for attribute in message.attributes {
                             if let attribute = attribute as? DerivedDataMessageAttribute {
@@ -592,9 +615,19 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
                                 }
                             }
                         }
+                        // The cached highlight is libprisma's light palette; under light text (a dark or coloured
+                        // bubble) it is recoloured to read on this bubble, under the block's fill (an explicit fill,
+                        // or the 10% accent tint the block template draws).
+                        if cachedMessageSyntaxHighlight != nil {
+                            codeSyntaxPalette = MessageSyntaxHighlightPalette(
+                                textColor: messageTheme.primaryTextColor,
+                                bubbleFills: [messageTheme.bubble.withWallpaper.fill, messageTheme.bubble.withoutWallpaper.fill],
+                                blockFillColor: codeBlockFillColor ?? codeBlockAccentColor.withMultipliedAlpha(0.1)
+                            )
+                        }
                     }
-                    
-                    attributedText = stringWithAppliedEntities(rawText, entities: entities, strings: item.presentationData.strings, dateTimeFormat: item.presentationData.dateTimeFormat, baseColor: messageTheme.primaryTextColor, linkColor: messageTheme.linkTextColor, baseQuoteTintColor: mainColor, baseQuoteSecondaryTintColor: secondaryColor, baseQuoteTertiaryTintColor: tertiaryColor, codeBlockTitleColor: codeBlockTitleColor, codeBlockAccentColor: codeBlockAccentColor, codeBlockBackgroundColor: codeBlockBackgroundColor, codeBlockFillColor: codeBlockFillColor, baseFont: textFont, linkFont: textFont, boldFont: messageBodyFonts.body.bold, italicFont: messageBodyFonts.body.italic, boldItalicFont: messageBodyFonts.body.boldItalic, fixedFont: item.presentationData.messageFixedFont, blockQuoteFont: item.presentationData.messageBlockQuoteFont, blockFonts: messageBodyFonts.blockFonts, underlineLinks: underlineLinks, message: item.message, adjustQuoteFontSize: true, cachedMessageSyntaxHighlight: cachedMessageSyntaxHighlight)
+
+                    attributedText = stringWithAppliedEntities(rawText, entities: entities, strings: item.presentationData.strings, dateTimeFormat: item.presentationData.dateTimeFormat, baseColor: messageTheme.primaryTextColor, linkColor: messageTheme.linkTextColor, baseQuoteTintColor: mainColor, baseQuoteSecondaryTintColor: secondaryColor, baseQuoteTertiaryTintColor: tertiaryColor, codeBlockTitleColor: codeBlockTitleColor, codeBlockAccentColor: codeBlockAccentColor, codeBlockBackgroundColor: codeBlockBackgroundColor, codeBlockFillColor: codeBlockFillColor, baseFont: textFont, linkFont: textFont, boldFont: messageBodyFonts.body.bold, italicFont: messageBodyFonts.body.italic, boldItalicFont: messageBodyFonts.body.boldItalic, fixedFont: item.presentationData.messageFixedFont, blockQuoteFont: item.presentationData.messageBlockQuoteFont, blockFonts: messageBodyFonts.blockFonts, underlineLinks: underlineLinks, message: item.message, adjustQuoteFontSize: true, cachedMessageSyntaxHighlight: cachedMessageSyntaxHighlight, codeSyntaxPalette: codeSyntaxPalette)
                 } else if !rawText.isEmpty {
                     attributedText = NSAttributedString(string: rawText, font: textFont, textColor: messageTheme.primaryTextColor)
                 } else {
@@ -651,6 +684,10 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
                 if let previousItem, previousItem.message.attributes.contains(where: { $0 is TypingDraftMessageAttribute }) {
                     hadDraft = true
                 }
+                // The reveal follows a LIVE draft: a stopped one (kept on screen, `isStopped`) ended its stream, so its
+                // reveal finishes as at the final message, and it lays out as a draft otherwise (no date, its padding).
+                let draftIsLive = item.message.attributes.contains(where: { ($0 as? TypingDraftMessageAttribute)?.isStopped == false })
+                let hadLiveDraft = previousItem?.message.attributes.contains(where: { ($0 as? TypingDraftMessageAttribute)?.isStopped == false }) ?? false
                 
                 let textInsets = UIEdgeInsets(top: 2.0, left: 2.0, bottom: 5.0, right: 2.0)
                 let (textLayout, textApply) = textLayout(InteractiveTextNodeLayoutArguments(
@@ -660,6 +697,8 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
                     truncationType: .end,
                     constrainedSize: textConstrainedSize,
                     alignment: .natural,
+                    // The chat's own spacing but where the host sets one (the News feed's expanded post).
+                    lineSpacing: item.associatedData.textLineSpacing ?? 0.12,
                     cutout: nil,
                     insets: textInsets,
                     lineColor: messageTheme.accentControlColor,
@@ -670,7 +709,7 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
                 ))
                 
                 var maxGlyphCount = currentMaxGlyphCount
-                if maxGlyphCount == nil && (hasDraft || hadDraft) {
+                if maxGlyphCount == nil && (draftIsLive || hadLiveDraft) {
                     maxGlyphCount = previousGlyphCount
                 }
                 var clippedGlyphCountLayout: TextNodeLayout.LayoutInfo?
@@ -771,7 +810,7 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
                             }
                             
                             var previousAnimateGlyphCount: Int?
-                            if hasDraft || hadDraft {
+                            if draftIsLive || hadLiveDraft {
                                 previousAnimateGlyphCount = strongSelf.textNode.textNode.cachedLayout?.attributedString?.length ?? 0
                             }
                             
@@ -845,7 +884,10 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
                                     spoilerEffectColor: messageTheme.secondaryTextColor,
                                     areContentAnimationsEnabled: item.context.sharedContext.energyUsageSettings.loopEmoji,
                                     spoilerExpandRect: spoilerExpandRect,
-                                    crossfadeContents: { [weak strongSelf] sourceView in
+                                    // A streamed reply grows with every draft, and the reveal brings each new glyph in
+                                    // itself: a cross-fade from the old text would put two copies of the same text at
+                                    // partial opacity on screen, so the whole message dims once per update.
+                                    crossfadeContents: (hasDraft || hadDraft || strongSelf.textRevealController != nil) ? nil : { [weak strongSelf] sourceView in
                                         guard let strongSelf else {
                                             return
                                         }
@@ -882,6 +924,7 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
                                 let shouldUpdateLayout = textSelectionNode.frame.size != textFrame.size
                                 textSelectionNode.frame = textFrame
                                 textSelectionNode.highlightAreaNode.frame = textFrame
+                                strongSelf.updateTextSelectionKnobSurfaceFrame()
                                 if shouldUpdateLayout {
                                     textSelectionNode.updateLayout()
                                 }
@@ -1003,14 +1046,14 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
                                 codeHighlightState.disposable.dispose()
                             }
                             
-                            if previousAnimateGlyphCount != nil || strongSelf.textRevealController != nil || hasDraft || hadDraft {
+                            if previousAnimateGlyphCount != nil || strongSelf.textRevealController != nil || draftIsLive || hadLiveDraft {
                                 if strongSelf.textNode.textNode.revealCharacterCount == nil {
                                     if hasDraft {
                                         strongSelf.statusNode?.alpha = 0.0
                                     }
                                     strongSelf.textNode.textNode.updateRevealCharacterCount(count: previousAnimateGlyphCount ?? 0, animated: false)
                                 }
-                                strongSelf.updateTextRevealAnimation(previousGlyphCount: previousAnimateGlyphCount ?? 0, hasDraft: hasDraft, hadDraft: hadDraft)
+                                strongSelf.updateTextRevealAnimation(previousGlyphCount: previousAnimateGlyphCount ?? 0, hasDraft: draftIsLive, hadDraft: hadLiveDraft)
                             }
                         }
                     })
@@ -1117,6 +1160,11 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
         }
     }
     
+    override public func hasConcealedSpoiler(at point: CGPoint) -> Bool {
+        let textNodeFrame = self.textNode.textNode.frame
+        return self.textNode.textNode.concealedSpoilerContains(CGPoint(x: point.x - textNodeFrame.minX, y: point.y - textNodeFrame.minY))
+    }
+
     override public func tapActionAtPoint(_ point: CGPoint, gesture: TapLongTapOrDoubleTapGesture, isEstimating: Bool) -> ChatMessageBubbleContentTapAction {
         if case .tap = gesture {
         } else {
@@ -1603,8 +1651,27 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
                     textSelectionNode?.highlightAreaNode.removeFromSupernode()
                     textSelectionNode?.removeFromSupernode()
                 })
+                self.removeTextSelectionKnobSurface()
             }
         }
+    }
+
+    /// Over the selection node, in this node's coordinates: the knobs are laid out in the selection node's.
+    private func updateTextSelectionKnobSurfaceFrame() {
+        guard let textSelectionKnobSurface = self.textSelectionKnobSurface, let textSelectionNode = self.textSelectionNode else {
+            return
+        }
+        textSelectionKnobSurface.frame = self.containerNode.view.convert(textSelectionNode.frame, to: self.view)
+    }
+
+    private func removeTextSelectionKnobSurface() {
+        guard let textSelectionKnobSurface = self.textSelectionKnobSurface else {
+            return
+        }
+        self.textSelectionKnobSurface = nil
+        textSelectionKnobSurface.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.2, removeOnCompletion: false, completion: { [weak textSelectionKnobSurface] _ in
+            textSelectionKnobSurface?.removeFromSuperview()
+        })
     }
     
     override public func resignTextSelection() {
@@ -1634,6 +1701,15 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
                 } else {
                     textNodeOrView = .node(self.textNode.textNode)
                 }
+                // A selection that runs into the trailing hashtag block lives beside this node, outside the container's clip,
+                // and keeps its knobs.
+                var textSelectionKnobSurface: UIView?
+                if trailingSelectionTextNode == nil || self.supernode == nil {
+                    let knobSurface = UIView()
+                    knobSurface.isUserInteractionEnabled = false
+                    self.textSelectionKnobSurface = knobSurface
+                    textSelectionKnobSurface = knobSurface
+                }
                 let textSelectionNode = TextSelectionNode(theme: TextSelectionTheme(selection: selectionColor, knob: knobColor, isDark: item.presentationData.theme.theme.overallDarkAppearance), strings: item.presentationData.strings, textNodeOrView: textNodeOrView, updateIsActive: { [weak self] value in
                     self?.updateIsTextSelectionActive?(value)
                 }, present: { [weak self] c, a in
@@ -1648,7 +1724,7 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
                     }
                 }, rootView: { [weak rootNode] in
                     return rootNode?.view
-                }, performAction: { [weak self] text, action in
+                }, externalKnobSurface: textSelectionKnobSurface, performAction: { [weak self] text, action in
                     guard let strongSelf = self, let item = strongSelf.item else {
                         return
                     }
@@ -1693,8 +1769,18 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
                 if item.message.containsSecretMedia {
                     enableQuote = false
                 }
+                // A quote is a reply, and a reply to an EphemeralLocal message goes to its bot, which is unknown when
+                // it is not stored.
+                if item.message.id.namespace == Namespaces.Message.EphemeralLocal, ephemeralReplyBotPeerId(item.message, accountPeerId: item.context.account.peerId) == nil {
+                    enableQuote = false
+                }
                 if item.associatedData.translateToLanguage != nil {
                     enableQuote = false
+                }
+                if item.associatedData.hostHandlesGestures {
+                    // A feed post's card: no chat to quote into, and a part of the text can be shared.
+                    enableQuote = false
+                    textSelectionNode.enableShareForPartialSelection = true
                 }
                 
                 textSelectionNode.enableQuote = enableQuote
@@ -1716,6 +1802,11 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
                     self.containerNode.insertSubnode(textSelectionNode.highlightAreaNode, belowSubnode: self.textNode.textNode)
                     textSelectionNode.frame = self.textNode.textNode.frame
                     textSelectionNode.highlightAreaNode.frame = self.textNode.textNode.frame
+                    if let textSelectionKnobSurface {
+                        // Above everything in this node, the container included.
+                        self.view.addSubview(textSelectionKnobSurface)
+                        self.updateTextSelectionKnobSurfaceFrame()
+                    }
                 }
             }
         } else {
@@ -1728,6 +1819,7 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
                     textSelectionNode?.highlightAreaNode.removeFromSupernode()
                     textSelectionNode?.removeFromSupernode()
                 })
+                self.removeTextSelectionKnobSurface()
             }
             
             if self.displayContentsUnderSpoilers.value {
@@ -1796,18 +1888,50 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
         return self.statusNode
     }
 
+    /// How far above or below its place in the bubble a sent text's node starts its flight, so that it takes over from
+    /// the input field's text (`sourceFrame`, the field's visible text view scrolled by `scrollOffset`) where that was.
+    /// `scrollOffset` only matters to a crossfade, which keeps the first lines together.
+    public static func sendTransitionTextOffsetY(sourceFrame: CGRect, scrollOffset: CGFloat, textFrame: CGRect, crossfadesFromSource: Bool) -> CGFloat {
+        if crossfadesFromSource {
+            // The input's copy flies along, so the two first lines are kept together.
+            return sourceFrame.minY - (textFrame.minY - 3.0) - scrollOffset
+        } else {
+            // The bubble wraps the text at its greater width into fewer lines than the input field. Starting from the
+            // input's first line would leave its last line several lines above the input's, an empty band under it
+            // that the text then slides down to close over the whole flight; the bubble lands bottom-first, so the
+            // bottoms are kept together instead. The field's bottom is that of its last line when it is scrolled to
+            // its end, as it is while typing (sent with the caret further up, it shows other lines, and the text
+            // starts at its end all the same). The field's text is inset there by 5.5 at the default sizes
+            // (`chatTextInputFieldVerticalInsets`), the bubble's by its text node's 5.0: the last lines agree to
+            // within a point or two.
+            return sourceFrame.maxY - textFrame.maxY
+        }
+    }
+
     public func animateFrom(sourceView: UIView, scrollOffset: CGFloat, widthDifference: CGFloat, transition: CombinedTransition) {
         self.containerNode.clipsToBounds = false
-        self.containerNode.view.addSubview(sourceView)
 
-        sourceView.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.1, removeOnCompletion: false, completion: { [weak sourceView] _ in
-            sourceView?.removeFromSuperview()
-        })
-        self.textNode.textNode.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.08)
+        // The input field wraps the text at its own width and the bubble at another, so past the first line the two
+        // copies are laid out differently, and crossfading them shows the text drawn over itself. A text of more than
+        // one line in the bubble takes over from the input field's copy at once; a single line crossfades as before
+        // (also when the narrower input field had wrapped it onto a second line).
+        let crossfadesFromSource = (self.textNode.textNode.cachedLayout?.numberOfLines ?? 0) <= 1
+        if crossfadesFromSource {
+            self.containerNode.view.addSubview(sourceView)
+
+            sourceView.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.1, removeOnCompletion: false, completion: { [weak sourceView] _ in
+                sourceView?.removeFromSuperview()
+            })
+            self.textNode.textNode.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.08)
+        } else {
+            // The text is otherwise drawn off the main thread after this frame: with no copy to cover for it, the
+            // bubble would fly with no text in it.
+            self.textNode.textNode.displayContentsImmediately()
+        }
 
         let offset = CGPoint(
             x: sourceView.frame.minX - (self.textNode.textNode.frame.minX - 0.0),
-            y: sourceView.frame.minY - (self.textNode.textNode.frame.minY - 3.0) - scrollOffset
+            y: ChatMessageTextBubbleContentNode.sendTransitionTextOffsetY(sourceFrame: sourceView.frame, scrollOffset: scrollOffset, textFrame: self.textNode.textNode.frame, crossfadesFromSource: crossfadesFromSource)
         )
 
         transition.vertical.animatePositionAdditive(layer: self.textNode.textNode.layer, offset: offset, completion: { [weak self] _ in
@@ -1816,7 +1940,9 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
             }
             self.containerNode.clipsToBounds = true
         })
-        transition.updatePosition(layer: sourceView.layer, position: CGPoint(x: sourceView.layer.position.x - offset.x, y: sourceView.layer.position.y - offset.y))
+        if crossfadesFromSource {
+            transition.updatePosition(layer: sourceView.layer, position: CGPoint(x: sourceView.layer.position.x - offset.x, y: sourceView.layer.position.y - offset.y))
+        }
 
         if let statusNode = self.statusNode {
             statusNode.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.25)

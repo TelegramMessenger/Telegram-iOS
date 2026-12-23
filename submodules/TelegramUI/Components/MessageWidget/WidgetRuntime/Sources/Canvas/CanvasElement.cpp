@@ -40,7 +40,7 @@ std::optional<uint32_t> nonNegativeInteger(const std::string& s) {
     return uint32_t(value);
 }
 
-uint32_t reflectedDimension(JSContext* ctx, const Element& element, Name name, uint32_t fallback) {
+uint32_t reflectedDimension(Cx* ctx, const Element& element, Name name, uint32_t fallback) {
     std::optional<String> value = element.attributeValue(ctx, DOMState::of(ctx).name(name));
     if (!value) {
         return fallback;
@@ -50,7 +50,7 @@ uint32_t reflectedDimension(JSContext* ctx, const Element& element, Name name, u
     return parsed ? *parsed : fallback;
 }
 
-void setReflectedDimension(JSContext* ctx, Element& element, Name name, uint32_t value, uint32_t fallback) {
+void setReflectedDimension(Cx* ctx, Element& element, Name name, uint32_t value, uint32_t fallback) {
     const uint32_t stored = value <= kMaxReflected ? value : fallback;
     element.setAttributeValue(ctx, DOMState::of(ctx).name(name), String::fromUTF8(ctx, std::to_string(stored)));
 }
@@ -62,59 +62,59 @@ uint64_t HTMLCanvasElement::nextSerial() {
     return next.fetch_add(1, std::memory_order_relaxed);
 }
 
-uint32_t HTMLCanvasElement::width(JSContext* ctx) const { return reflectedDimension(ctx, *this, Name::width, 300); }
-uint32_t HTMLCanvasElement::height(JSContext* ctx) const { return reflectedDimension(ctx, *this, Name::height, 150); }
-void HTMLCanvasElement::setWidth(JSContext* ctx, uint32_t value) { setReflectedDimension(ctx, *this, Name::width, value, 300); }
-void HTMLCanvasElement::setHeight(JSContext* ctx, uint32_t value) { setReflectedDimension(ctx, *this, Name::height, value, 150); }
+uint32_t HTMLCanvasElement::width(Cx* ctx) const { return reflectedDimension(ctx, *this, Name::width, 300); }
+uint32_t HTMLCanvasElement::height(Cx* ctx) const { return reflectedDimension(ctx, *this, Name::height, 150); }
+void HTMLCanvasElement::setWidth(Cx* ctx, uint32_t value) { setReflectedDimension(ctx, *this, Name::width, value, 300); }
+void HTMLCanvasElement::setHeight(Cx* ctx, uint32_t value) { setReflectedDimension(ctx, *this, Name::height, value, 150); }
 
-Value HTMLCanvasElement::getContext(JSContext* ctx, String contextId, std::optional<Value>) {
+Value HTMLCanvasElement::getContext(Cx* ctx, String contextId, std::optional<Value>) {
     if (!contextId.equalsASCII("2d")) {
-        return Value::adopt(ctx, JS_NULL);
+        return ctx->null();
     }
     if (!m_contextImpl) {
         // Its change steps watch every canvas's width and height from now on.
         canvas::CanvasState::of(ctx);
         Ref<CanvasRenderingContext2D> made =
-            create<CanvasRenderingContext2D>(ctx, idl::kCanvasRenderingContext2D, ctx, *this, this->object());
+            create<CanvasRenderingContext2D>(ctx, idl::kCanvasRenderingContext2D, ctx, *this, this->object(ctx));
         m_contextImpl = made.get();
-        m_context.set(JS_GetRuntime(ctx), made->newRef(ctx));
+        m_context.set(*this, made->object(ctx));
     }
-    return Value::dup(ctx, m_context.value);
+    return m_context.get(ctx);
 }
 
-USVString HTMLCanvasElement::toDataURL(JSContext* ctx, String, std::optional<Value>) {
+USVString HTMLCanvasElement::toDataURL(Cx* ctx, String, std::optional<Value>) {
     return USVString(String::fromUTF8(ctx, "data:,"));
 }
 
-void HTMLCanvasElement::toBlob(JSContext* ctx, Value callback, String, std::optional<Value>) {
-    if (!JS_IsFunction(ctx, callback.get())) {
+void HTMLCanvasElement::toBlob(Cx* ctx, Value callback, String, std::optional<Value>) {
+    if (!ctx->isFunction(callback)) {
         throw TypeError{"HTMLCanvasElement.toBlob: the callback is not a function."};
     }
-    EventLoop::of(ctx).queueTask(TaskSource::DOMManipulation, makeTask(ctx, [callback = std::move(callback)](JSContext* ctx) {
-        JSValue argv[] = {JS_NULL};
-        invokeWithReport(ctx, callback.get(), JS_UNDEFINED, 1, argv);
+    EventLoop::of(ctx).queueTask(TaskSource::DOMManipulation, makeTask(ctx, [callback = std::move(callback)](Cx* ctx) {
+        const Local argv[1] = {ctx->null()};
+        invokeWithReport(ctx, callback, ctx->undefined(), argv);
     }));
 }
 
-void HTMLCanvasElement::transferControlToOffscreen(JSContext*) {
+void HTMLCanvasElement::transferControlToOffscreen(Cx*) {
     throw DOMError{"NotSupportedError", "HTMLCanvasElement.transferControlToOffscreen: OffscreenCanvas is not available."};
 }
 
-void HTMLCanvasElement::dimensionsChanged(JSContext* ctx) {
+void HTMLCanvasElement::dimensionsChanged(Cx* ctx) {
     if (m_contextImpl) {
         m_contextImpl->dimensionsChanged(ctx);
     }
 }
 
-void HTMLCanvasElement::trace(JSRuntime* rt, JS_MarkFunc* mark) const {
-    m_context.mark(rt, mark);
-    HTMLElement::trace(rt, mark);
+void HTMLCanvasElement::trace(Tracer& t) const {
+    m_context.mark(t);
+    HTMLElement::trace(t);
 }
 
-void HTMLCanvasElement::dispose(JSRuntime* rt) {
+void HTMLCanvasElement::dispose() {
     m_contextImpl = nullptr;
-    m_context.clear(rt);
-    HTMLElement::dispose(rt);
+    m_context.clear(*this);
+    HTMLElement::dispose();
 }
 
 } // namespace wr

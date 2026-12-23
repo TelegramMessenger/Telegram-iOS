@@ -19,28 +19,6 @@ import ShimmeringMask
 import WallpaperBackgroundNode
 import UnsupportedContentPill
 
-// MARK: - Stable item identity (for view reuse on re-layouts)
-
-/// Stable identity for an `InstantPageV2LaidOutItem` across `update()` calls. The renderer
-/// uses this to harvest existing item views and reuse them when the new layout still has
-/// an item with the same id — preventing the media wrappers from torching their fetch
-/// signals + image content on every chat-bubble re-apply.
-///
-/// Media items use their `media.index` (already unique within a page and used as the
-/// gallery registry key). Details items use their `details.index`. Other items have no
-/// intrinsic identity, so the renderer assigns them a `(case-tag, positional-index-in-items)`
-/// pair.
-public enum InstantPageV2StableItemId: Hashable {
-    case media(Int)                          // media.index (4 media cases share this namespace)
-    case details(Int)                        // details.index
-    case thinking(Int)                       // thinking-block sequence index (own namespace)
-    case positional(InstantPageV2ItemKind, Int)  // (caseTag, items-array position)
-}
-
-public enum InstantPageV2ItemKind: Hashable {
-    case text, codeBlock, divider, listMarker, blockQuoteBar, shape, imageOrnament, mediaPlaceholder, table, anchor, formula, slideshow, quoteFrame, inlineButton, buttonRow, unsupportedContent
-}
-
 // MARK: - Render context
 
 /// Bundle of render-time dependencies required to display real media inside an InstantPage V2
@@ -258,7 +236,8 @@ public final class InstantPageV2View: UIView {
     }
 
     var itemViews: [InstantPageItemView] = []
-    private var itemViewStableIds: [InstantPageV2StableItemId] = []
+    /// The item each of `itemViews` shows, index-aligned with it.
+    private var itemViewItems: [InstantPageV2LaidOutItem] = []
     /// Whether any item view currently carries a collapsed-quote fade. Lets the fade pass return
     /// immediately on the overwhelmingly common page that has neither a collapsible quote nor a
     /// leftover mask to clean up.
@@ -268,6 +247,9 @@ public final class InstantPageV2View: UIView {
 
     private var inlineStickerItemLayers: [InlineStickerItemLayer.Key: InstantPageEmojiLayerData] = [:]
     private var inlineImageViews: [InlineImageKey: InstantPageInlineImageData] = [:]
+    // Item views an animated update removed, still fading out where they were (`update`). The custom emoji and inline
+    // images they host go with them instead of being removed a moment before their text.
+    private var fadingItemViews: [UIView] = []
     private var emojiEnableLooping: Bool = true
 
     /// Scroll-visibility rect in this view's coordinate space; gates emoji animation looping.
@@ -329,13 +311,13 @@ public final class InstantPageV2View: UIView {
     /// Rebuilds the child view hierarchy from `layout`. The caller is responsible for
     /// sizing `self.frame` to `layout.contentSize`; this method does not touch its own frame.
     ///
-    /// Reuse pass: existing item views are harvested into a `[stableId: view]` map keyed
-    /// off `itemViewStableIds`. For each new item we look up its stable id; on a hit (and
-    /// matching concrete view class) the existing view is reused via its typed
-    /// `update(item:theme:[renderContext:])`, on a miss we fall back to `makeItemView`. Un-reused
-    /// views are removed from the superview at the end. This preserves the four media wrappers
-    /// (and any nested V2Views inside details/table) across chat-bubble re-applies, which would
-    /// otherwise torch in-flight image fetches on every list update.
+    /// Reuse pass: each new item that continues an item of the previous layout
+    /// (`instantPageV2MatchItems`, an order-preserving diff of the two) takes over that item's view, through
+    /// its typed `update(item:theme:[renderContext:])` when the concrete view class matches; any other item
+    /// gets a view from `makeItemView`. Views no new item took over are removed at the end. This preserves
+    /// the media wrappers (and any nested V2Views inside details/table) across chat-bubble re-applies, which
+    /// would otherwise torch in-flight image fetches on every list update, and keeps a streamed reply's views
+    /// (and their reveal state) when blocks are added or dropped above them.
     public func update(
         layout: InstantPageV2Layout,
         theme: InstantPageTheme,
@@ -355,38 +337,33 @@ public final class InstantPageV2View: UIView {
         // already been set to its target.
         var previousViewFrames: [ObjectIdentifier: CGRect] = [:]
 
-        // Build map of existing views by stable id.
-        var oldViewsById: [InstantPageV2StableItemId: InstantPageItemView] = [:]
-        for (oldIndex, oldId) in self.itemViewStableIds.enumerated() {
-            oldViewsById[oldId] = self.itemViews[oldIndex]
+        let oldItemViews = self.itemViews
+        let oldItems = self.itemViewItems
+        // The old item each new one continues (`instantPageV2MatchItems`): it takes over that item's view.
+        let continuedItems = instantPageV2MatchItems(from: oldItems, to: layout.items)
+        var continuedOldIndices = Set<Int>()
+        for case let oldIndex? in continuedItems {
+            continuedOldIndices.insert(oldIndex)
         }
+        var reusedOldIndices = Set<Int>()
+        // Where the items with a new view are, for the removed views below.
+        var insertedItemFrames: [CGRect] = []
 
         var newItemViews: [InstantPageItemView] = []
-        var newStableIds: [InstantPageV2StableItemId] = []
-        var reusedIds: Set<InstantPageV2StableItemId> = []
         // Kept alongside `newItemViews` rather than re-derived by index from `layout.items`: an item
         // whose view cannot be built (`makeItemView` returning nil) is skipped here but still present
         // there, so the two lists are NOT index-aligned. The collapsed-quote fade pass needs each
-        // view's item.
+        // view's item, and the next update matches against them.
         var newItems: [InstantPageV2LaidOutItem] = []
 
-        // Two independent position counters so thinking-block churn never renumbers content
-        // blocks' stable ids (requirement: adding/removing a thinking block must not affect other
-        // blocks). Content items are numbered ignoring thinking items; thinking items get their
-        // own .thinking(index) namespace.
-        var contentPosition = 0
-        var thinkingPosition = 0
-        for item in layout.items {
-            let id: InstantPageV2StableItemId
-            if case .thinking = item {
-                id = InstantPageV2View.stableId(for: item, atPosition: thinkingPosition)
-                thinkingPosition += 1
-            } else {
-                id = InstantPageV2View.stableId(for: item, atPosition: contentPosition)
-                contentPosition += 1
-            }
-
-            if let existing = oldViewsById[id], let reusedView = self.reuse(existingView: existing, for: item, theme: theme, animation: animation) {
+        for (index, item) in layout.items.enumerated() {
+            if let oldIndex = continuedItems[index], let reusedView = self.reuse(existingView: oldItemViews[oldIndex], for: item, theme: theme, animation: animation) {
+                reusedOldIndices.insert(oldIndex)
+                // A media view that kept its media under another index (an item inserted or removed above it) is
+                // looked up under the new one (`transitionArgsFor`); it registers itself only when it enters a window.
+                if let previousMediaIndex = InstantPageV2View.registeredMediaIndex(of: oldItems[oldIndex]), let mediaIndex = InstantPageV2View.registeredMediaIndex(of: item), mediaIndex != previousMediaIndex {
+                    registerInRootRegistry(wrapper: reusedView, mediaIndex: mediaIndex)
+                }
                 let newFrame = InstantPageV2View.actualFrame(forItem: item)   // parent positions child
                 previousViewFrames[ObjectIdentifier(reusedView)] = reusedView.frame
                 if animation.isAnimated && reusedView.frame != newFrame {
@@ -401,23 +378,50 @@ public final class InstantPageV2View: UIView {
                     (reusedView as? InstantPageV2DetailsView)?.finalizePendingCollapse()
                 }
                 newItemViews.append(reusedView)
-                newStableIds.append(id)
                 newItems.append(item)
-                reusedIds.insert(id)
                 // Already in subviews from the previous update; just keep it.
             } else {
                 guard let newView = self.makeItemView(for: item, theme: theme) else { continue }
                 newItemViews.append(newView)
-                newStableIds.append(id)
                 newItems.append(item)
+                insertedItemFrames.append(item.frame)
                 self.addSubview(newView)
                 self.propagateRegistryHost(to: newView)
             }
         }
 
-        // Remove views that weren't reused.
-        for (id, view) in oldViewsById where !reusedIds.contains(id) {
-            view.removeFromSuperview()
+        // Remove views that weren't reused. An item the page no longer has fades out where it was in an animated update,
+        // while the views around it move, unless a new item appears in its place (a paragraph that became a code block
+        // or a list): fading it there would draw the old over the new for the length of the fade, so it goes at once,
+        // as does the view of an item that continues in a view of another class. The thinking block the final message
+        // of a stream drops always fades, also under the quote of the prompt that the final message adds in its place.
+        // An edit's whole-content change is the bubble's own crossfade.
+        for (oldIndex, view) in oldItemViews.enumerated() where !reusedOldIndices.contains(oldIndex) {
+            var fades = false
+            if animation.isAnimated && !continuedOldIndices.contains(oldIndex) {
+                if case .thinking = oldItems[oldIndex] {
+                    fades = true
+                } else {
+                    let oldFrame = oldItems[oldIndex].frame
+                    fades = !insertedItemFrames.contains(where: { frame in
+                        let overlap = frame.intersection(oldFrame)
+                        return !overlap.isNull && overlap.width > 0.5 && overlap.height > 0.5
+                    })
+                }
+            }
+            if fades {
+                view.isUserInteractionEnabled = false
+                self.fadingItemViews.append(view)
+                view.layer.animateAlpha(from: CGFloat(view.layer.presentation()?.opacity ?? view.layer.opacity), to: 0.0, duration: 0.2, removeOnCompletion: false, completion: { [weak self, weak view] _ in
+                    guard let view else {
+                        return
+                    }
+                    self?.fadingItemViews.removeAll(where: { $0 === view })
+                    view.removeFromSuperview()
+                })
+            } else {
+                view.removeFromSuperview()
+            }
         }
 
         // Z-order: bring the reused views to the front in declaration order so the
@@ -427,7 +431,7 @@ public final class InstantPageV2View: UIView {
         }
 
         self.itemViews = newItemViews
-        self.itemViewStableIds = newStableIds
+        self.itemViewItems = newItems
         self.currentLayout = layout
         self.currentTheme = theme
         self.applyCollapsedQuoteFades(views: newItemViews, items: newItems, previousQuoteFrames: previousQuoteFrames, previousViewFrames: previousViewFrames, animation: animation)
@@ -443,7 +447,7 @@ public final class InstantPageV2View: UIView {
             }
         }
         // Force the current reveal state (true OR false) onto every text view every layout, so a
-        // positionally-reused text view cannot retain a stale reveal flag from prior content.
+        // reused text view cannot retain a stale reveal flag from prior content.
         self.setDisplayContentsUnderSpoilers(self.displayContentsUnderSpoilers, atLocation: nil, animated: false)
     }
 
@@ -575,16 +579,8 @@ public final class InstantPageV2View: UIView {
         var validIds: [InlineStickerItemLayer.Key] = []
 
         for view in self.itemViews {
-            // Top-level `.text` items host their emoji directly. The thinking block hosts emoji on
-            // its shimmer-wrapped inner text view, which the page never sees as a top-level item —
-            // so without this it is skipped and the emoji never get layers (invisible). Nested V2
-            // sub-layouts (details bodies, table cells) instead run their own updateInlineEmoji.
-            let textView: InstantPageV2TextView
-            if let topLevelTextView = view as? InstantPageV2TextView {
-                textView = topLevelTextView
-            } else if let thinkingView = view as? InstantPageV2ThinkingView {
-                textView = thinkingView.textView
-            } else {
+            // Nested V2 sub-layouts (details bodies, table cells) run their own updateInlineEmoji.
+            guard let textView = InstantPageV2View.inlineAttachmentHostTextView(of: view) else {
                 continue
             }
             let textItem = textView.item.textItem
@@ -712,6 +708,9 @@ public final class InstantPageV2View: UIView {
         var removeKeys: [InlineStickerItemLayer.Key] = []
         for (key, data) in self.inlineStickerItemLayers where !validIds.contains(key) {
             removeKeys.append(key)
+            if let hostView = data.hostView, self.isInsideFadingItemView(hostView) {
+                continue
+            }
             data.itemLayer.removeFromSuperlayer()
         }
         for key in removeKeys {
@@ -719,6 +718,26 @@ public final class InstantPageV2View: UIView {
         }
 
         self.updateEmojiReveal(animated: false)
+    }
+
+    /// The text view of a direct item view whose inline emoji and images this page hosts. Top-level
+    /// `.text` items host them directly. The thinking block's shimmer-wrapped inner text view and a
+    /// details block's title are text views the page never sees as top-level items, so without
+    /// naming them here their inline attachments never get layers or views and stay invisible.
+    static func inlineAttachmentHostTextView(of view: InstantPageItemView) -> InstantPageV2TextView? {
+        if let topLevelTextView = view as? InstantPageV2TextView {
+            return topLevelTextView
+        } else if let thinkingView = view as? InstantPageV2ThinkingView {
+            return thinkingView.textView
+        } else if let detailsView = view as? InstantPageV2DetailsView {
+            return detailsView.titleTextView
+        } else {
+            return nil
+        }
+    }
+
+    private func isInsideFadingItemView(_ view: UIView) -> Bool {
+        return self.fadingItemViews.contains(where: { view.isDescendant(of: $0) })
     }
 
     func updateInlineImages() {
@@ -732,15 +751,8 @@ public final class InstantPageV2View: UIView {
         var validKeys: Set<InlineImageKey> = []
 
         for view in self.itemViews {
-            // Same nesting as updateInlineEmoji: top-level `.text` items host their inline images
-            // directly; the thinking block hosts them on its shimmer-wrapped inner text view, which
-            // the page never sees as a top-level item. Nested V2 sub-layouts run their own pass.
-            let textView: InstantPageV2TextView
-            if let topLevelTextView = view as? InstantPageV2TextView {
-                textView = topLevelTextView
-            } else if let thinkingView = view as? InstantPageV2ThinkingView {
-                textView = thinkingView.textView
-            } else {
+            // Same nesting as updateInlineEmoji. Nested V2 sub-layouts run their own pass.
+            guard let textView = InstantPageV2View.inlineAttachmentHostTextView(of: view) else {
                 continue
             }
             let textItem = textView.item.textItem
@@ -800,6 +812,9 @@ public final class InstantPageV2View: UIView {
         var removeKeys: [InlineImageKey] = []
         for (key, data) in self.inlineImageViews where !validKeys.contains(key) {
             removeKeys.append(key)
+            if self.isInsideFadingItemView(data.view) {
+                continue
+            }
             data.view.removeFromSuperview()
         }
         for key in removeKeys {
@@ -1079,32 +1094,20 @@ public final class InstantPageV2View: UIView {
         }
     }
 
-    static func stableId(for item: InstantPageV2LaidOutItem, atPosition position: Int) -> InstantPageV2StableItemId {
+    /// The index a media item's view registers under in the root's `mediaRegistry` (`registerInRootRegistry`), for
+    /// the kinds whose views do.
+    private static func registeredMediaIndex(of item: InstantPageV2LaidOutItem) -> Int? {
         switch item {
-        case let .mediaImage(m):       return .media(m.media.index)
-        case let .mediaVideo(m):       return .media(m.media.index)
-        case let .mediaMap(m):         return .media(m.media.index)
-        case let .mediaCoverImage(m):  return .media(m.media.index)
-        case let .mediaAudio(m):       return .media(m.media.index)
-        case let .document(d):         return .media(d.media.index)
-        case let .details(d):          return .details(d.index)
-        case .text:                    return .positional(.text, position)
-        case .codeBlock:               return .positional(.codeBlock, position)
-        case .divider:                 return .positional(.divider, position)
-        case .listMarker:              return .positional(.listMarker, position)
-        case .blockQuoteBar:           return .positional(.blockQuoteBar, position)
-        case .quoteFrame:              return .positional(.quoteFrame, position)
-        case .shape:                   return .positional(.shape, position)
-        case .imageOrnament:           return .positional(.imageOrnament, position)
-        case .mediaPlaceholder:        return .positional(.mediaPlaceholder, position)
-        case .table:                   return .positional(.table, position)
-        case .anchor:                  return .positional(.anchor, position)
-        case .formula:                 return .positional(.formula, position)
-        case .inlineButton:            return .positional(.inlineButton, position)
-        case .buttonRow:               return .positional(.buttonRow, position)
-        case .thinking:                return .thinking(position)
-        case .slideshow:               return .positional(.slideshow, position)
-        case .unsupportedContent:      return .positional(.unsupportedContent, position)
+        case let .mediaImage(media):
+            return media.media.index
+        case let .mediaVideo(media):
+            return media.media.index
+        case let .mediaMap(media):
+            return media.media.index
+        case let .mediaCoverImage(media):
+            return media.media.index
+        default:
+            return nil
         }
     }
 
@@ -2667,8 +2670,11 @@ final class InstantPageV2TableView: UIView, InstantPageItemView {
         for cellView in self.cellSubViews { body(cellView) }
     }
 
+    private let renderContext: InstantPageV2RenderContext?
+
     init(item: InstantPageV2TableItem, theme: InstantPageTheme, renderContext: InstantPageV2RenderContext?) {
         self.item = item
+        self.renderContext = renderContext
         self.scrollView = UIScrollView()
         self.contentView = UIView()
         super.init(frame: item.frame)
@@ -2684,39 +2690,12 @@ final class InstantPageV2TableView: UIView, InstantPageItemView {
         self.scrollView.alwaysBounceHorizontal = false
         self.scrollView.alwaysBounceVertical = false
         self.scrollView.showsVerticalScrollIndicator = false
+        instantPageHideAutomaticEdgeEffects(self.scrollView)
         self.addSubview(self.scrollView)
         self.scrollView.addSubview(self.contentView)
 
-        // Build the (content-less) child structure sized to the construction-time item; update fills
-        // every frame / colour / sub-layout below. Insertion order matches the original interleaved
-        // build so the layer/subview z-order is unchanged (stripes at the bottom, then the title and
-        // cell sub-views, then the inner grid lines). Cell-count changes on later reuse are not
-        // reconciled here (pre-existing limitation) — update's index-guarded loops refresh in place.
-        if item.titleSubLayout != nil {
-            let v = InstantPageV2View(renderContext: renderContext)
-            self.contentView.addSubview(v)
-            self.titleSubView = v
-        }
-        for cell in item.cells {
-            if cell.backgroundColor != nil {
-                let stripe = CALayer()
-                self.contentView.layer.insertSublayer(stripe, at: 0)
-                self.stripeLayers.append(stripe)
-            }
-            if cell.subLayout != nil {
-                let v = InstantPageV2View(renderContext: renderContext)
-                self.contentView.addSubview(v)
-                self.cellSubViews.append(v)
-            }
-        }
-        if item.bordered {
-            for _ in item.horizontalLines + item.verticalLines {
-                let line = CALayer()
-                self.contentView.layer.addSublayer(line)
-                self.lineLayers.append(line)
-            }
-        }
-
+        // The child structure (stripes, title and cell sub-views, grid lines) is built by update, which
+        // reconciles it with every item it is given.
         self.update(item: item, theme: theme)
     }
 
@@ -2725,6 +2704,7 @@ final class InstantPageV2TableView: UIView, InstantPageItemView {
 
     func update(item: InstantPageV2TableItem, theme: InstantPageTheme) {
         self.item = item
+        self.reconcileStructure(with: item)
 
         self.scrollView.frame = CGRect(origin: .zero, size: item.frame.size)
         self.scrollView.contentSize = CGSize(width: item.contentSize.width + item.contentInset * 2.0, height: item.contentSize.height)
@@ -2754,6 +2734,14 @@ final class InstantPageV2TableView: UIView, InstantPageItemView {
                 cellView.frame = cell.frame.offsetBy(dx: 0.0, dy: gridOffsetY)
                 cellLayoutIndex += 1
             }
+        }
+
+        // Stripes and lines are plain layers: written without implicit animations, so they stay with
+        // the cells (views, which never animate implicitly) and a new one does not grow from a zero frame.
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer {
+            CATransaction.commit()
         }
 
         // Stripe layers (cell backgrounds) — update color + frame + corner rounding in original order.
@@ -2792,6 +2780,72 @@ final class InstantPageV2TableView: UIView, InstantPageItemView {
         self.contentView.layer.cornerRadius = v2TableCornerRadius
         self.contentView.layer.borderColor = item.borderColor.cgColor
         self.contentView.layer.borderWidth = item.bordered ? v2TableBorderWidth : 0.0
+    }
+
+    /// Makes the child structure match `item`: a stripe per filled cell, a sub-view for the title and
+    /// for each cell with content, a line per inner grid line. A streamed reply's table gains rows (and
+    /// a draft's can lose them) while the page keeps this view, so the counts change on reuse. Existing
+    /// children are kept by position, which keeps a cell's view while its row is still the same row:
+    /// rows arrive at the end. Z-order: stripes at the bottom, then the title and cell sub-views, then
+    /// the grid lines over them. The frames, colours and sub-layouts are written by `update`.
+    private func reconcileStructure(with item: InstantPageV2TableItem) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer {
+            CATransaction.commit()
+        }
+
+        if item.titleSubLayout != nil {
+            if self.titleSubView == nil {
+                let view = InstantPageV2View(renderContext: self.renderContext)
+                self.contentView.addSubview(view)
+                self.titleSubView = view
+            }
+        } else if let titleSubView = self.titleSubView {
+            titleSubView.removeFromSuperview()
+            self.titleSubView = nil
+        }
+
+        let filledCellCount = item.cells.filter { $0.backgroundColor != nil }.count
+        while self.stripeLayers.count < filledCellCount {
+            let stripe = CALayer()
+            self.contentView.layer.insertSublayer(stripe, at: 0)
+            self.stripeLayers.append(stripe)
+        }
+        while self.stripeLayers.count > filledCellCount {
+            self.stripeLayers.removeLast().removeFromSuperlayer()
+        }
+
+        let contentCellCount = item.cells.filter { $0.subLayout != nil }.count
+        var addedCells = false
+        while self.cellSubViews.count < contentCellCount {
+            let view = InstantPageV2View(renderContext: self.renderContext)
+            self.contentView.addSubview(view)
+            self.cellSubViews.append(view)
+            addedCells = true
+        }
+        while self.cellSubViews.count > contentCellCount {
+            self.cellSubViews.removeLast().removeFromSuperview()
+        }
+
+        let lineCount = item.bordered ? item.horizontalLines.count + item.verticalLines.count : 0
+        var changedLines = false
+        while self.lineLayers.count < lineCount {
+            let line = CALayer()
+            self.contentView.layer.addSublayer(line)
+            self.lineLayers.append(line)
+            changedLines = true
+        }
+        while self.lineLayers.count > lineCount {
+            self.lineLayers.removeLast().removeFromSuperlayer()
+            changedLines = true
+        }
+        if addedCells || changedLines {
+            // Cell views added after the lines would draw over them; the lines go back on top.
+            for line in self.lineLayers {
+                self.contentView.layer.addSublayer(line)
+            }
+        }
     }
 }
 
@@ -3159,6 +3213,7 @@ final class InstantPageV2FormulaView: UIView, InstantPageItemView {
             scroll.alwaysBounceVertical = false
             scroll.contentInsetAdjustmentBehavior = .never
             scroll.disablesInteractiveTransitionGestureRecognizer = true
+            instantPageHideAutomaticEdgeEffects(scroll)
             self.addSubview(scroll)
 
             // Layers don't autoresize with their superview; host the image layer inside a UIView

@@ -62,6 +62,50 @@ namespace litehtml
         string_map             m_attrs;
         std::vector<string_id> m_pseudo_classes;
         const elements_list*   m_children_for_matching = nullptr; // Telegram (VENDOR.md edit 31.5)
+        // Telegram (VENDOR.md edit 122): the children as matching reads them, in order (reversed when `backward`), until
+        // `visit(const element::ptr&)` returns false (then false). They are m_children, but while this element is matched
+        // again in place with them set aside (m_children_for_matching), the order document::rematch puts them back in:
+        // the ::before the match made at the front of m_children, the children set aside, then the rest of m_children.
+        template <class Visit> bool visit_children_for_matching(bool backward, Visit&& visit) const
+        {
+            if(!m_children_for_matching)
+            {
+                if(backward)
+                {
+                    for(auto it = m_children.rbegin(); it != m_children.rend(); ++it)
+                        if(!visit(*it))
+                            return false;
+                } else
+                {
+                    for(const auto& child : m_children)
+                        if(!visit(child))
+                            return false;
+                }
+                return true;
+            }
+            const auto first  = m_children.begin();
+            const bool before = first != m_children.end() && (*first)->tag() == __tag_before_;
+            const auto rest   = before ? std::next(first) : first;
+            if(backward)
+            {
+                for(auto it = m_children.rbegin(); it != elements_list::const_reverse_iterator(rest); ++it)
+                    if(!visit(*it))
+                        return false;
+                for(auto it = m_children_for_matching->rbegin(); it != m_children_for_matching->rend(); ++it)
+                    if(!visit(*it))
+                        return false;
+                return !before || visit(*first);
+            }
+            if(before && !visit(*first))
+                return false;
+            for(const auto& child : *m_children_for_matching)
+                if(!visit(child))
+                    return false;
+            for(auto it = rest; it != m_children.end(); ++it)
+                if(!visit(*it))
+                    return false;
+            return true;
+        }
 
         struct match_memo
         {
@@ -101,6 +145,9 @@ namespace litehtml
         explicit html_tag(const std::shared_ptr<document>& doc);
         // constructor for anonymous wrapper boxes
         explicit html_tag(const std::shared_ptr<element>& parent, const std::string& style = "display: block");
+        // Telegram (VENDOR.md edit 93): an anonymous wrapper box's element, whose style its constructor computed from its
+        // parent's (it is in no element's children, so a restyle of the parent does not reach it).
+        bool                          anonymous_box() const { return m_anonymous_style; }
 
         bool                          appendChild(const element::ptr& el) override;
         bool                          accepts_child(string_id /*tag*/) const override { return true; } // Telegram (VENDOR.md edit 83)
@@ -136,6 +183,10 @@ namespace litehtml
         void        adopt_matched(html_tag& other);
         // The rules matched, by selector, with whether each applied: sorted.
         std::vector<std::pair<const css_selector*, bool>> used_rules() const;
+        // Telegram (VENDOR.md edit 99): each property the matched style holds a var() in, not yet substituted (a raw
+        // one's name without its "-lh-raw-"), with the custom properties its var()s name, fallbacks' included, appended
+        // to `out`.
+        void        matched_var_uses(std::vector<std::pair<std::string, std::vector<std::string>>>& out) const;
         // Telegram (VENDOR.md edit 78): the pass's rules applied to this element's generated children, where a build's
         // apply_stylesheet reaches them: its ::before and a form control's lh-* parts right after its own rules
         // (`after` false), its ::after once its descendants are matched (`after` true).
@@ -169,8 +220,9 @@ namespace litehtml
         // Telegram (VENDOR.md edit 78): whether its match takes part in counting: its style declares counter-reset or
         // counter-increment, it holds counter values, or a ::before or ::after of it reads a counter.
         bool counted() const;
-        // Telegram (VENDOR.md edit 31.5): the children :empty reads while document::apply_retag matches this element
-        // again with them set aside (null: its own).
+        // Telegram (VENDOR.md edits 31.5, 122): the children :empty reads while document::apply_retag matches this element
+        // again with them set aside (null: its own); the positional and sibling predicates read them too, around the
+        // ::before and ::after the match makes (visit_children_for_matching).
         void set_children_for_matching(const elements_list* children) { m_children_for_matching = children; }
 
         bool is_white_space() const override;

@@ -16,6 +16,7 @@ import UniversalMediaPlayer
 import ListMessageItem
 import ChatMessageInteractiveMediaBadge
 import SparseItemGrid
+import CoreList
 import ShimmerEffect
 import QuartzCore
 import DirectMediaImageCache
@@ -46,6 +47,9 @@ import LanguageSelectionScreen
 import PromptUI
 import BottomButtonPanelComponent
 import BundleIconComponent
+import EdgeEffect
+import GlassControls
+import AlertComponent
 
 private let mediaBadgeBackgroundColor = UIColor(white: 0.0, alpha: 0.6)
 private let mediaBadgeTextColor = UIColor.white
@@ -1538,22 +1542,6 @@ public final class PeerInfoStoryPaneNode: ASDisplayNode, PeerInfoPaneNode, ASScr
         case botPreview(id: EnginePeer.Id)
     }
     
-    public struct ZoomLevel {
-        fileprivate var value: SparseItemGrid.ZoomLevel
-
-        init(_ value: SparseItemGrid.ZoomLevel) {
-            self.value = value
-        }
-
-        var rawValue: Int32 {
-            return Int32(self.value.rawValue)
-        }
-
-        public init(rawValue: Int32) {
-            self.value = SparseItemGrid.ZoomLevel(rawValue: Int(rawValue))
-        }
-    }
-    
     private struct MapInfoData: Equatable {
         var location: TelegramMediaMap
         var address: String?
@@ -1607,6 +1595,22 @@ public final class PeerInfoStoryPaneNode: ASDisplayNode, PeerInfoPaneNode, ASScr
     
     private var folderTab: ComponentView<Empty>?
     private var botPreviewFooter: ComponentView<Empty>?
+    /// The folder tab and the bot-preview footer follow the content: each rides it in a content motion mirror
+    /// (`SparseItemGrid.addContentMotionMirror`), made where the view used to be added, so each keeps its place among
+    /// the pane's views, and placed at its position with the grid at offset 0.
+    private var folderTabMirror: SparseItemGridContentMirrorView?
+    private var botPreviewFooterMirror: SparseItemGridContentMirrorView?
+    /// The location map and its info row ride the content too (a node, as they are nodes: the info row goes above the
+    /// map in the map's supernode). Registered at the first layout, on the main thread.
+    private var mapMirrorNode: ASDisplayNode?
+    private var isMapMirrorRegistered = false
+
+    private func makeContentMirror(size: CGSize) -> SparseItemGridContentMirrorView {
+        let mirror = SparseItemGridContentMirrorView(frame: CGRect(origin: CGPoint(), size: size))
+        self.view.addSubview(mirror)
+        self.itemGrid.addContentMotionMirror(mirror)
+        return mirror
+    }
     
     private var barBackgroundLayer: SimpleLayer?
     
@@ -1765,6 +1769,11 @@ public final class PeerInfoStoryPaneNode: ASDisplayNode, PeerInfoPaneNode, ASScr
 
     private var presentationData: PresentationData
     private var presentationDataDisposable: Disposable?
+    /// v2: the theme comes with each layout (the profile's colours) instead of the app's; the folder band and the grid
+    /// follow it, and a change applied by an animated layout cross-fades the band. Set before the first layout.
+    public var followsLayoutPresentationData = false
+    /// The layout's presentation data last applied (`followsLayoutPresentationData`).
+    private var appliedLayoutPresentationData: PresentationData?
     
     private weak var pendingOpenListContext: PeerStoryListContentContextImpl?
     
@@ -2159,18 +2168,6 @@ public final class PeerInfoStoryPaneNode: ASDisplayNode, PeerInfoPaneNode, ASScr
             self?.itemGrid.updateShimmerLayers(item: layer)
         }
 
-        self.itemGrid.cancelExternalContentGestures = { [weak self] in
-            self?.contextGestureContainerNode.cancelGesture()
-        }
-
-        self.itemGrid.zoomLevelUpdated = { [weak self] zoomLevel in
-            guard let strongSelf = self else {
-                return
-            }
-            let _ = strongSelf
-            //let _ = updateVisualMediaStoredState(engine: strongSelf.context.engine, peerId: strongSelf.peerId, messageTag: strongSelf.stateTag, state: VisualMediaStoredState(zoomLevel: Int32(zoomLevel.rawValue))).start()
-        }
-        
         self._itemInteraction = VisualMediaItemInteraction(
             openItem: { [weak self] _ in
                 guard let self else {
@@ -2260,7 +2257,12 @@ public final class PeerInfoStoryPaneNode: ASDisplayNode, PeerInfoPaneNode, ASScr
                 }
             )
             self.mapNode = mapNode
-            self.addSubnode(mapNode)
+            let mapMirrorNode = ASDisplayNode(viewBlock: {
+                return SparseItemGridContentMirrorView()
+            }, didLoad: nil)
+            self.mapMirrorNode = mapMirrorNode
+            self.addSubnode(mapMirrorNode)
+            mapMirrorNode.addSubnode(mapNode)
         }
 
         self.contextGestureContainerNode.shouldBegin = { [weak self] point in
@@ -2383,7 +2385,7 @@ public final class PeerInfoStoryPaneNode: ASDisplayNode, PeerInfoPaneNode, ASScr
 
         self.presentationDataDisposable = (self.context.sharedContext.presentationData
         |> deliverOnMainQueue).start(next: { [weak self] presentationData in
-            guard let strongSelf = self else {
+            guard let strongSelf = self, !strongSelf.followsLayoutPresentationData else {
                 return
             }
             
@@ -2535,7 +2537,9 @@ public final class PeerInfoStoryPaneNode: ASDisplayNode, PeerInfoPaneNode, ASScr
             guard var elements = super.accessibilityElements else {
                 return nil
             }
-            if self.contextGestureContainerNode.isNodeLoaded, let folderTabView = self.folderTab?.view, let gridIndex = elements.firstIndex(where: { ($0 as AnyObject) === self.contextGestureContainerNode.view }), let tabIndex = elements.firstIndex(where: { ($0 as AnyObject) === folderTabView }), gridIndex < tabIndex {
+            // The tabs ride the content in their mirror (`folderTabMirror`), which the pane lists in their place.
+            let folderTabElement: UIView? = self.folderTabMirror ?? self.folderTab?.view
+            if self.contextGestureContainerNode.isNodeLoaded, let folderTabElement, let gridIndex = elements.firstIndex(where: { ($0 as AnyObject) === self.contextGestureContainerNode.view }), let tabIndex = elements.firstIndex(where: { ($0 as AnyObject) === folderTabElement }), gridIndex < tabIndex {
                 let grid = elements.remove(at: gridIndex)
                 elements.insert(grid, at: tabIndex)
             }
@@ -2925,12 +2929,6 @@ public final class PeerInfoStoryPaneNode: ASDisplayNode, PeerInfoPaneNode, ASScr
         parentController.presentInGlobalOverlay(contextController)
     }
 
-    public func updateZoomLevel(level: ZoomLevel) {
-        self.itemGrid.setZoomLevel(level: level.value)
-
-        //let _ = updateVisualMediaStoredState(engine: self.context.engine, peerId: self.peerId, messageTag: self.stateTag, state: VisualMediaStoredState(zoomLevel: level.rawValue)).start()
-    }
-    
     public func setIsSelectionModeActive(_ value: Bool) {
         if self.isSelectionModeActive != value {
             self.isSelectionModeActive = value
@@ -3362,6 +3360,11 @@ public final class PeerInfoStoryPaneNode: ASDisplayNode, PeerInfoPaneNode, ASScr
         return self.itemGrid.hitTestResultForScrolling()
     }
 
+    /// The grid's engine: the profile page links to it (the scroll chain), as the Media tab's.
+    public var scrollEngine: PhysicsScrollEngine? {
+        return self.itemGrid.scrollEngine
+    }
+
     public func brieflyDisableTouchActions() {
         self.itemGrid.brieflyDisableTouchActions()
     }
@@ -3373,8 +3376,9 @@ public final class PeerInfoStoryPaneNode: ASDisplayNode, PeerInfoPaneNode, ASScr
     public func updateHiddenMedia() {
     }
     
+    /// No hand-off: the grid scrolls on CoreList's engine, chained to the profile's page (the user's call, 2026-11-16:
+    /// today's profile screen behind the killswitch loses its velocity hand-off into this tab).
     public func transferVelocity(_ velocity: CGFloat) {
-        self.itemGrid.transferVelocity(velocity)
     }
     
     public func cancelPreviewGestures() {
@@ -3574,7 +3578,6 @@ public final class PeerInfoStoryPaneNode: ASDisplayNode, PeerInfoPaneNode, ASScr
         if let selectedIds = self._itemInteraction?.selectedIds, !selectedIds.isEmpty {
             isSelecting = true
         }
-        self.itemGrid.pinchEnabled = !isSelecting
         
         var enableDismissGesture = true
         if self.isProfileEmbedded {
@@ -3638,19 +3641,15 @@ public final class PeerInfoStoryPaneNode: ASDisplayNode, PeerInfoPaneNode, ASScr
     private func presentDeleteConfirmation(ids: Set<Int32>) {
         if case let .peer(peerId, _, _) = self.scope {
             let presentationData = self.presentationData
-            let controller = ActionSheetController(presentationData: presentationData)
-            let dismissAction: () -> Void = { [weak controller] in
-                controller?.dismissAnimated()
-            }
             
             let title: String = presentationData.strings.StoryList_DeleteConfirmation_Title(Int32(ids.count))
             
-            controller.setItemGroups([
-                ActionSheetItemGroup(items: [
-                    ActionSheetTextItem(title: title),
-                    ActionSheetButtonItem(title: presentationData.strings.StoryList_DeleteConfirmation_Action, color: .destructive, action: { [weak self] in
-                        dismissAction()
-                        
+            let controller = AlertScreen(
+                title: title,
+                text: "",
+                actions: [
+                    .init(title: presentationData.strings.Common_Cancel),
+                    .init(title: presentationData.strings.StoryList_DeleteConfirmation_Action, type: .defaultDestructive, action: { [weak self] in
                         guard let self else {
                             return
                         }
@@ -3661,16 +3660,12 @@ public final class PeerInfoStoryPaneNode: ASDisplayNode, PeerInfoPaneNode, ASScr
                         
                         let _ = self.context.engine.messages.deleteStories(peerId: peerId, ids: Array(ids)).startStandalone()
                     })
-                ]),
-                ActionSheetItemGroup(items: [ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, action: { dismissAction() })])
-            ])
-            self.parentController?.present(controller, in: .window(.root), with: ViewControllerPresentationArguments(presentationAnimation: .modalSheet))
+                ],
+                updatedPresentationData: (initial: presentationData, signal: .single(presentationData))
+            )
+            self.parentController?.present(controller, in: .window(.root), with: nil)
         } else if case let .botPreview(peerId) = self.scope {
             let presentationData = self.presentationData
-            let controller = ActionSheetController(presentationData: presentationData)
-            let dismissAction: () -> Void = { [weak controller] in
-                controller?.dismissAnimated()
-            }
             
             var mappedMedia: [EngineRawMedia] = []
             if let items = self.items {
@@ -3691,12 +3686,12 @@ public final class PeerInfoStoryPaneNode: ASDisplayNode, PeerInfoPaneNode, ASScr
             
             let title: String = presentationData.strings.BotPreviews_SheetDeleteTitle(Int32(mappedMedia.count))
             
-            controller.setItemGroups([
-                ActionSheetItemGroup(items: [
-                    ActionSheetTextItem(title: title),
-                    ActionSheetButtonItem(title: presentationData.strings.Common_Delete, color: .destructive, action: { [weak self] in
-                        dismissAction()
-                        
+            let controller = AlertScreen(
+                title: title,
+                text: "",
+                actions: [
+                    .init(title: presentationData.strings.Common_Cancel),
+                    .init(title: presentationData.strings.Common_Delete, type: .defaultDestructive, action: { [weak self] in
                         guard let self else {
                             return
                         }
@@ -3710,10 +3705,10 @@ public final class PeerInfoStoryPaneNode: ASDisplayNode, PeerInfoPaneNode, ASScr
                         
                         let _ = self.context.engine.messages.deleteBotPreviews(peerId: peerId, language: listSource.language, media: mappedMedia).startStandalone()
                     })
-                ]),
-                ActionSheetItemGroup(items: [ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, action: { dismissAction() })])
-            ])
-            self.parentController?.present(controller, in: .window(.root), with: ViewControllerPresentationArguments(presentationAnimation: .modalSheet))
+                ],
+                updatedPresentationData: (initial: presentationData, signal: .single(presentationData))
+            )
+            self.parentController?.present(controller, in: .window(.root), with: nil)
         }
     }
     
@@ -3728,12 +3723,9 @@ public final class PeerInfoStoryPaneNode: ASDisplayNode, PeerInfoPaneNode, ASScr
             if let _ = self.mapNode {
                 self.updateMapLayout(size: currentParams.size, topInset: currentParams.topInset, bottomInset: currentParams.bottomInset, deviceMetrics: currentParams.deviceMetrics, transition: transition)
             }
-            if case let .peer(_, _, isArchived) = self.scope, ((self.canManageStories && !isArchived) || !self.currentStoryFolders.isEmpty), self.isProfileEmbedded {
-                self.updateFolderTab(size: currentParams.size, topInset: currentParams.topInset, transition: transition)
-            } else if case .botPreview = self.scope, self.canManageStories {
-                self.updateFolderTab(size: currentParams.size, topInset: currentParams.topInset, transition: transition)
-                self.updateBotPreviewFooter(size: currentParams.size, bottomInset: 0.0, transition: transition)
-            }
+            // The folder tab, the bot-preview footer, the map and its info row ride the content (content motion
+            // mirrors). The map's own parallax and overscroll padding and the search header, which sticks under the top
+            // inset (a clamp), are not the content's translation: they are placed from the offset, as here.
         }
     }
     
@@ -3761,7 +3753,17 @@ public final class PeerInfoStoryPaneNode: ASDisplayNode, PeerInfoPaneNode, ASScr
         }
         controlsTopPadding += min(0.0, effectiveScrollingOffset)
         
-        let mapFrame = CGRect(origin: CGPoint(x: 0.0, y: topInset - mapOverscrollInset - effectiveScrollingOffset - self.additionalNavigationHeight), size: mapSize)
+        // In the map's content motion mirror, at its position with the grid at offset 0 (an empty grid's fixed offset stays:
+        // the grid is at 0 then).
+        if let mapMirrorNode = self.mapMirrorNode {
+            mapMirrorNode.view.frame = CGRect(origin: CGPoint(), size: size)
+            if !self.isMapMirrorRegistered {
+                self.isMapMirrorRegistered = true
+                self.itemGrid.addContentMotionMirror(mapMirrorNode.view)
+            }
+        }
+        let gridScrollingOffset = self.itemGrid.scrollingOffset
+        let mapFrame = CGRect(origin: CGPoint(x: 0.0, y: topInset - mapOverscrollInset - (effectiveScrollingOffset - gridScrollingOffset) - self.additionalNavigationHeight), size: mapSize)
         transition.updateFrame(node: mapNode, frame: mapFrame)
         
         let mapOffset = min(floorToScreenPixels(effectiveScrollingOffset * 0.5), mapSize.height)
@@ -3863,7 +3865,8 @@ public final class PeerInfoStoryPaneNode: ASDisplayNode, PeerInfoPaneNode, ASScr
                     environment: {},
                     containerSize: CGSize(width: size.width, height: 1000.0)
                 )
-                let searchHeaderFrame = CGRect(origin: CGPoint(x: 0.0, y: max(topInset, mapInfoFrame.maxY)), size: searchHeaderSize)
+                // Sticks under the top inset: placed from the offset in the pane (the info row's frame is in the mirror's).
+                let searchHeaderFrame = CGRect(origin: CGPoint(x: 0.0, y: max(topInset, mapInfoFrame.maxY - gridScrollingOffset)), size: searchHeaderSize)
                 if let searchHeaderView = searchHeader.view {
                     if searchHeaderView.superview == nil {
                         self.view.addSubview(searchHeaderView)
@@ -3890,6 +3893,7 @@ public final class PeerInfoStoryPaneNode: ASDisplayNode, PeerInfoPaneNode, ASScr
     }
     
     private func updateFolderTab(size: CGSize, topInset: CGFloat, transition: ContainedViewLayoutTransition) {
+        let bandTheme = self.followsLayoutPresentationData ? (self.currentParams?.presentationData.theme ?? self.presentationData.theme) : self.presentationData.theme
         var displayFolderTab = false
         if case .botPreview = self.scope, self.canManageStories {
             displayFolderTab = true
@@ -4082,12 +4086,12 @@ public final class PeerInfoStoryPaneNode: ASDisplayNode, PeerInfoPaneNode, ASScr
             transition: folderTabTransition,
             component: AnyComponent(TabSelectorComponent(
                 colors: TabSelectorComponent.Colors(
-                    foreground: self.presentationData.theme.list.itemPrimaryTextColor,
-                    selection: self.presentationData.theme.list.itemPrimaryTextColor.withMultipliedAlpha(0.05),
-                    normal: self.presentationData.theme.list.itemPrimaryTextColor,
+                    foreground: bandTheme.list.itemPrimaryTextColor,
+                    selection: bandTheme.list.itemPrimaryTextColor.withMultipliedAlpha(0.05),
+                    normal: bandTheme.list.itemPrimaryTextColor,
                     simple: true
                 ),
-                theme: self.presentationData.theme,
+                theme: bandTheme,
                 customLayout: TabSelectorComponent.CustomLayout(
                     font: Font.medium(15.0),
                     spacing: 9.0,
@@ -4148,23 +4152,24 @@ public final class PeerInfoStoryPaneNode: ASDisplayNode, PeerInfoPaneNode, ASScr
                             self.setStoryFolder(id: folder.id, assumeEmpty: false)
                         }
                     }
-                }
+                },
+                // v2: the folders' colours animate as layer properties on the look switch (no cross-fade).
+                tintsColors: self.followsLayoutPresentationData
             )),
             environment: {},
             containerSize: CGSize(width: size.width - 6.0 * 2.0, height: 44.0)
         )
-        var folderTabFrame = CGRect(origin: CGPoint(x: floor((size.width - folderTabSize.width) * 0.5), y: topInset - 21.0), size: folderTabSize)
-        
-        let effectiveScrollingOffset: CGFloat
-        effectiveScrollingOffset = self.itemGrid.scrollingOffset
-        folderTabFrame.origin.y -= effectiveScrollingOffset
+        // At its position with the grid at offset 0, in its content motion mirror.
+        let folderTabFrame = CGRect(origin: CGPoint(x: floor((size.width - folderTabSize.width) * 0.5), y: topInset - 21.0), size: folderTabSize)
         
         let isSelectingOrReordering = self.isReordering || self.itemInteraction.selectedIds != nil
         
         if let folderTabView = folderTab.view {
             if folderTabView.superview == nil {
                 folderTabView.clipsToBounds = true
-                self.view.addSubview(folderTabView)
+                let mirror = self.folderTabMirror ?? self.makeContentMirror(size: size)
+                self.folderTabMirror = mirror
+                mirror.addSubview(folderTabView)
             }
             transition.updateFrame(view: folderTabView, frame: folderTabFrame)
             
@@ -4243,10 +4248,13 @@ public final class PeerInfoStoryPaneNode: ASDisplayNode, PeerInfoPaneNode, ASScr
                 environment: {},
                 containerSize: CGSize(width: size.width, height: 1000.0)
             )
-            let botPreviewFooterFrame = CGRect(origin: CGPoint(x: floor((size.width - botPreviewFooterSize.width) * 0.5), y: self.itemGrid.contentBottomOffset + 16.0), size: botPreviewFooterSize)
+            // At its position with the grid at offset 0, in its content motion mirror.
+            let botPreviewFooterFrame = CGRect(origin: CGPoint(x: floor((size.width - botPreviewFooterSize.width) * 0.5), y: self.itemGrid.contentBottomAtTop + 16.0), size: botPreviewFooterSize)
             if let botPreviewFooterView = botPreviewFooter.view {
                 if botPreviewFooterView.superview == nil {
-                    self.view.addSubview(botPreviewFooterView)
+                    let mirror = self.botPreviewFooterMirror ?? self.makeContentMirror(size: size)
+                    self.botPreviewFooterMirror = mirror
+                    mirror.addSubview(botPreviewFooterView)
                 }
                 botPreviewFooterTransition.setFrame(view: botPreviewFooterView, frame: botPreviewFooterFrame)
             }
@@ -4264,6 +4272,11 @@ public final class PeerInfoStoryPaneNode: ASDisplayNode, PeerInfoPaneNode, ASScr
         
     private func update(size: CGSize, topInset: CGFloat, sideInset: CGFloat, bottomInset: CGFloat, deviceMetrics: DeviceMetrics, visibleHeight: CGFloat, isScrollingLockedAtTop: Bool, expandProgress: CGFloat, navigationHeight: CGFloat, presentationData: PresentationData, synchronous: Bool, transition: ContainedViewLayoutTransition, animateGridItems: Bool, animateBottomPanel: Bool) {
         self.currentParams = (size, topInset, sideInset, bottomInset, deviceMetrics, visibleHeight, isScrollingLockedAtTop, expandProgress, navigationHeight, presentationData)
+        if self.followsLayoutPresentationData, presentationData !== self.appliedLayoutPresentationData {
+            self.appliedLayoutPresentationData = presentationData
+            self.itemGridBinding.updatePresentationData(presentationData: presentationData)
+            self.itemGrid.updatePresentationData(theme: presentationData.theme)
+        }
         
         var gridTopInset = topInset
         
@@ -4909,6 +4922,10 @@ public final class PeerInfoStoryPaneNode: ASDisplayNode, PeerInfoPaneNode, ASScr
         }
 
         transition.updateFrame(node: self.itemGrid, frame: CGRect(origin: CGPoint(x: 0.0, y: 0.0), size: CGSize(width: size.width, height: size.height)))
+        // The mirrors take the grid's frame (`frame` keeps the origin of their bounds, which is the content's offset).
+        for mirror in [self.folderTabMirror, self.botPreviewFooterMirror] {
+            mirror?.frame = CGRect(origin: CGPoint(), size: size)
+        }
         if let items = self.items {
             let wasFirstTime = !self.didUpdateItemsOnce
             self.didUpdateItemsOnce = true
@@ -4925,7 +4942,6 @@ public final class PeerInfoStoryPaneNode: ASDisplayNode, PeerInfoPaneNode, ASScr
                 adjustForSmallCount = false
             }
          
-            self.itemGrid.pinchEnabled = items.count > 2 && !self.isReordering
             self.itemGrid.update(size: size, insets: UIEdgeInsets(top: gridTopInset, left: sideInset, bottom:  listBottomInset, right: sideInset), useSideInsets: !isList, scrollIndicatorInsets: UIEdgeInsets(top: 0.0, left: sideInset, bottom: bottomInset, right: sideInset), lockScrollingAtTop: isScrollingLockedAtTop, fixedItemHeight: fixedItemHeight, fixedItemAspect: fixedItemAspect, adjustForSmallCount: adjustForSmallCount, items: items, theme: self.itemGridBinding.chatPresentationData.theme.theme, synchronous: wasFirstTime ? .full : .none, transition: animateGridItems ? .spring(duration: 0.35) : .immediate)
         }
         
@@ -5011,11 +5027,6 @@ public final class PeerInfoStoryPaneNode: ASDisplayNode, PeerInfoPaneNode, ASScr
         return result
     }
 
-    public func availableZoomLevels() -> (decrement: ZoomLevel?, increment: ZoomLevel?) {
-        let levels = self.itemGrid.availableZoomLevels()
-        return (levels.decrement.flatMap(ZoomLevel.init), levels.increment.flatMap(ZoomLevel.init))
-    }
-    
     public func canAddMoreBotPreviews() -> Bool {
         guard let items = self.items else {
             return false
@@ -5176,19 +5187,15 @@ public final class PeerInfoStoryPaneNode: ASDisplayNode, PeerInfoPaneNode, ASScr
         }
         
         let presentationData = self.presentationData
-        let controller = ActionSheetController(presentationData: presentationData)
-        let dismissAction: () -> Void = { [weak controller] in
-            controller?.dismissAnimated()
-        }
         
         let title: String = presentationData.strings.Stories_DeleteAlbum_Confirmation(folder.title).string
         
-        controller.setItemGroups([
-            ActionSheetItemGroup(items: [
-                ActionSheetTextItem(title: title),
-                ActionSheetButtonItem(title: presentationData.strings.Common_Delete, color: .destructive, action: { [weak self] in
-                    dismissAction()
-                    
+        let controller = AlertScreen(
+            title: title,
+            text: "",
+            actions: [
+                .init(title: presentationData.strings.Common_Cancel),
+                .init(title: presentationData.strings.Common_Delete, type: .defaultDestructive, action: { [weak self] in
                     guard let self else {
                         return
                     }
@@ -5207,10 +5214,10 @@ public final class PeerInfoStoryPaneNode: ASDisplayNode, PeerInfoPaneNode, ASScr
                         self.update(size: size, topInset: topInset, sideInset: sideInset, bottomInset: bottomInset, deviceMetrics: deviceMetrics, visibleHeight: visibleHeight, isScrollingLockedAtTop: isScrollingLockedAtTop, expandProgress: expandProgress, navigationHeight: navigationHeight, presentationData: presentationData, synchronous: false, transition: .immediate)
                     }
                 })
-            ]),
-            ActionSheetItemGroup(items: [ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, action: { dismissAction() })])
-        ])
-        self.parentController?.present(controller, in: .window(.root), with: ViewControllerPresentationArguments(presentationAnimation: .modalSheet))
+            ],
+            updatedPresentationData: (initial: presentationData, signal: .single(presentationData))
+        )
+        self.parentController?.present(controller, in: .window(.root), with: nil)
     }
     
     public func presentUnableToAddMorePreviewsAlert() {
@@ -5715,126 +5722,106 @@ private final class BottomActionsPanelComponent: Component {
     }
     
     public final class View: UIView {
-        private let backgroundView: BlurredBackgroundView
-        private let separatorLayer: SimpleLayer
-        
-        private var itemViews: [AnyHashable: ComponentView<Empty>] = [:]
+        private let edgeEffectView: EdgeEffectView
+        private let panel = ComponentView<Empty>()
         
         private var component: BottomActionsPanelComponent?
         
         public override init(frame: CGRect) {
-            self.backgroundView = BlurredBackgroundView(color: nil, enableBlur: true)
-            self.backgroundView.isUserInteractionEnabled = false
-            
-            self.separatorLayer = SimpleLayer()
+            self.edgeEffectView = EdgeEffectView()
+            self.edgeEffectView.isUserInteractionEnabled = false
             
             super.init(frame: frame)
             
-            self.addSubview(self.backgroundView)
-            self.layer.addSublayer(self.separatorLayer)
+            self.addSubview(self.edgeEffectView)
         }
         
         required public init?(coder: NSCoder) {
             fatalError("init(coder:) has not been implemented")
         }
         
+        override public func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+            guard let result = super.hitTest(point, with: event) else {
+                return nil
+            }
+            if result === self {
+                return nil
+            }
+            return result
+        }
+        
         func update(component: BottomActionsPanelComponent, availableSize: CGSize, state: EmptyComponentState, environment: Environment<Empty>, transition: ComponentTransition) -> CGSize {
-            let themeUpdated = self.component?.theme !== component.theme
-            
             self.component = component
             
-            if themeUpdated {
-                self.backgroundView.updateColor(color: component.theme.rootController.navigationBar.blurredBackgroundColor, transition: .immediate)
-                self.separatorLayer.backgroundColor = component.theme.rootController.navigationBar.separatorColor.cgColor
-            }
+            // Laid out as the chat list's selection toolbar: glass capsules 44pt high, 20pt from the sides, over a
+            // bottom edge effect instead of a panel.
+            let panelHeight: CGFloat = 44.0
+            let topInset: CGFloat = 8.0
+            let bottomInset: CGFloat = max(component.insets.bottom, 8.0)
+            let sideInset: CGFloat = component.insets.left + 20.0
+            let size = CGSize(width: availableSize.width, height: topInset + panelHeight + bottomInset)
             
-            let itemHeight: CGFloat = 54.0
-            let size = CGSize(width: availableSize.width, height: itemHeight + component.insets.bottom)
+            let edgeEffectHeight: CGFloat = size.height + 16.0
+            let edgeEffectFrame = CGRect(origin: CGPoint(x: 0.0, y: size.height - edgeEffectHeight), size: CGSize(width: size.width, height: edgeEffectHeight))
+            transition.setFrame(view: self.edgeEffectView, frame: edgeEffectFrame)
+            self.edgeEffectView.update(content: component.theme.list.plainBackgroundColor, blur: true, alpha: 1.0, rect: edgeEffectFrame, edge: .bottom, edgeSize: edgeEffectFrame.height, transition: transition)
             
-            transition.setFrame(view: self.backgroundView, frame: CGRect(origin: CGPoint(), size: size))
-            self.backgroundView.update(size: size, transition: transition.containedViewLayoutTransition)
-            transition.setFrame(layer: self.separatorLayer, frame: CGRect(origin: CGPoint(x: 0.0, y: -UIScreenPixel), size: CGSize(width: size.width, height: UIScreenPixel)))
-            
-            let sideInset = component.insets.left + 12.0
-            
-            var validIds: [AnyHashable] = []
-            var itemsAndSizes: [(CGSize, ComponentView<Empty>)] = []
-            for item in component.items {
-                validIds.append(item.id)
-                
-                let itemColor: UIColor
-                if item.isEnabled {
-                    switch item.color {
-                    case .accent:
-                        itemColor = component.theme.list.itemAccentColor
-                    case .destructive:
-                        itemColor = component.theme.list.itemDestructiveColor
-                    }
-                } else {
-                    itemColor = component.theme.list.itemDisabledTextColor
+            func makeItem(_ item: Item) -> GlassControlPanelComponent.Item {
+                let foregroundColor: UIColor?
+                switch item.color {
+                case .accent:
+                    foregroundColor = nil
+                case .destructive:
+                    foregroundColor = item.isEnabled ? component.theme.list.itemDestructiveColor : nil
                 }
-                
-                let itemView: ComponentView<Empty>
-                if let current = self.itemViews[item.id] {
-                    itemView = current
-                } else {
-                    itemView = ComponentView()
-                    self.itemViews[item.id] = itemView
-                }
-                let itemSize = itemView.update(
-                    transition: .immediate,
-                    component: AnyComponent(PlainButtonComponent(
-                        content: AnyComponent(Text(text: item.title, font: Font.regular(17.0), color: itemColor)),
-                        effectAlignment: .center,
-                        minSize: CGSize(width: 16.0, height: itemHeight),
-                        contentInsets: UIEdgeInsets(top: 0.0, left: 8.0, bottom: 0.0, right: 8.0),
-                        action: {
+                return GlassControlPanelComponent.Item(
+                    items: [GlassControlGroupComponent.Item(
+                        id: item.id,
+                        content: .text(item.title),
+                        foregroundColor: foregroundColor,
+                        action: item.isEnabled ? {
                             item.action()
-                        },
-                        isEnabled: item.isEnabled,
-                        animateAlpha: true,
-                        animateScale: false,
-                        animateContents: false
-                    )),
-                    environment: {},
-                    containerSize: CGSize(width: availableSize.width, height: itemHeight)
+                        } : nil
+                    )],
+                    background: .panel
                 )
-                itemsAndSizes.append((itemSize, itemView))
-            }
-            var removedIds: [AnyHashable] = []
-            for (id, itemView) in self.itemViews {
-                if !validIds.contains(id) {
-                    removedIds.append(id)
-                    itemView.view?.removeFromSuperview()
-                }
-            }
-            for id in removedIds {
-                self.itemViews.removeValue(forKey: id)
             }
             
-            for i in 0 ..< itemsAndSizes.count {
-                let (itemSize, itemView) = itemsAndSizes[i]
-                
-                let itemCenterX: CGFloat = CGFloat(i) * (floor((availableSize.width - sideInset * 2.0) / CGFloat(itemsAndSizes.count - 1)))
-                let itemX: CGFloat
-                if itemsAndSizes.count == 1 {
-                    itemX = floor((availableSize.width - itemSize.width) * 0.5)
-                } else if i == 0 {
-                    itemX = sideInset
-                } else if i == itemsAndSizes.count - 1 {
-                    itemX = availableSize.width - sideInset - itemSize.width
-                } else {
-                    itemX = sideInset + floor(itemCenterX - itemSize.width * 0.5)
+            var leftItem: GlassControlPanelComponent.Item?
+            var centralItem: GlassControlPanelComponent.Item?
+            var rightItem: GlassControlPanelComponent.Item?
+            switch component.items.count {
+            case 0:
+                break
+            case 1:
+                centralItem = makeItem(component.items[0])
+            case 2:
+                leftItem = makeItem(component.items[0])
+                rightItem = makeItem(component.items[1])
+            default:
+                leftItem = makeItem(component.items[0])
+                centralItem = makeItem(component.items[1])
+                rightItem = makeItem(component.items[component.items.count - 1])
+            }
+            
+            let panelFrame = CGRect(origin: CGPoint(x: sideInset, y: topInset), size: CGSize(width: availableSize.width - sideInset - component.insets.right - 20.0, height: panelHeight))
+            let _ = self.panel.update(
+                transition: transition,
+                component: AnyComponent(GlassControlPanelComponent(
+                    theme: component.theme,
+                    leftItem: leftItem,
+                    centralItem: centralItem,
+                    rightItem: rightItem,
+                    centerAlignmentIfPossible: true
+                )),
+                environment: {},
+                containerSize: panelFrame.size
+            )
+            if let panelView = self.panel.view {
+                if panelView.superview == nil {
+                    self.addSubview(panelView)
                 }
-                
-                let itemFrame = CGRect(origin: CGPoint(x: itemX, y: 0.0), size: itemSize)
-                
-                if let itemComponenView = itemView.view {
-                    if itemComponenView.superview == nil {
-                        self.addSubview(itemComponenView)
-                    }
-                    itemComponenView.frame = itemFrame
-                }
+                transition.setFrame(view: panelView, frame: panelFrame)
             }
             
             return size

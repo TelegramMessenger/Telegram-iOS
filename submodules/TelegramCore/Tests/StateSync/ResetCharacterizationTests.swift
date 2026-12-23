@@ -49,7 +49,12 @@ final class ResetCharacterizationTests: StateSyncTestCase {
         // The barrier sits behind the running poll and completes once the follow-up ended the cycle.
         self.drainOperationQueue()
 
-        XCTAssertEqual(self.server.requestNames.count, 4, "log: \(self.server.requestNames)")
+        // M4 Task 7: on the core path each channel whose pts the reset moved is the channel machine's `storeChanged`,
+        // which polls it once.
+        XCTAssertEqual(self.server.requestNames.count, StateSyncFixture.useLeanSyncCore ? 5 : 4, "log: \(self.server.requestNames)")
+        if StateSyncFixture.useLeanSyncCore {
+            XCTAssertEqual(self.server.requestNames.last, Name.getChannelDifference)
+        }
         XCTAssertEqual(self.fixture.channelState(moved)?.pts, 60)
         XCTAssertEqual(self.fixture.channelState(moved)?.invalidatedPts, 60)
         XCTAssertEqual(self.fixture.channelState(unchanged)?.pts, 70)
@@ -58,7 +63,9 @@ final class ResetCharacterizationTests: StateSyncTestCase {
 
     /// invalidatedPts only rises: a reset whose dialog reports a channel's pts below the stored one (60 under 80,
     /// an older page) leaves its invalidatedPts at 80, so the messages it marks for revalidation stay marked.
-    /// Before the fix it followed the page's pts down to 60. The pts itself still follows the page, as before.
+    /// Before the fix it followed the page's pts down to 60. A channel's pts is never lowered either (the core path's M4
+    /// decision 3; the no-hidden-gap design's R4 on both paths: the old path's pts followed the page until then), so the
+    /// reset leaves the channel as it was.
     func testResetNeverLowersAChannelsInvalidatedPts() {
         let channelId = StateSyncFixture.channelPeerId(300)
         self.fixture.seedChannel(StateSyncFixture.makeChannel(id: channelId, accessHash: 1, title: "C300"), state: ChannelState(pts: 80, invalidatedPts: 80, synchronizedUntilMessageId: nil))
@@ -72,8 +79,9 @@ final class ResetCharacterizationTests: StateSyncTestCase {
 
         self.drainOperationQueue()
 
+        // The reset leaves the channel (its pts above the page's), so nothing polls it.
         XCTAssertEqual(self.server.requestNames.count, 4, "log: \(self.server.requestNames)")
-        XCTAssertEqual(self.fixture.channelState(channelId)?.pts, 60)
+        XCTAssertEqual(self.fixture.channelState(channelId)?.pts, 80, "the reset lowered the channel's pts")
         XCTAssertEqual(self.fixture.channelState(channelId)?.invalidatedPts, 80, "the reset lowered invalidatedPts")
     }
 }

@@ -17,6 +17,9 @@ swift_library(
         "//submodules/AccountContext",
         "//submodules/UrlEscaping",
         "//submodules/ActivityIndicator",
+        "//submodules/ComponentFlow",
+        "//submodules/TelegramUI/Components/AlertComponent",
+        "//submodules/TelegramUI/Components/AlertComponent/AlertInputFieldComponent",
     ],
     visibility = [
         "//visibility:public",

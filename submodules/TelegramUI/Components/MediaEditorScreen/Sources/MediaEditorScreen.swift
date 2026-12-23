@@ -58,6 +58,8 @@ import Weather
 import UniformTypeIdentifiers
 import MediaAssetsContext
 import MediaEditorBottomControls
+import ChatInputDictation
+import StoryCaptionsModel
 
 /// iPhone Duo, sticker editor: the square sticker frame (0.97 of the preview's width), the undo button above it and the
 /// cut-out and outline buttons below it have to fit between the top of the screen and the editor's bottom bar, and keep
@@ -126,6 +128,8 @@ final class MediaEditorScreenComponent: Component {
     let externalState: ExternalState
     let isDisplayingTool: DrawingScreenType?
     let isInteractingWithEntities: Bool
+    /// The captions' word correction screen is up: the top buttons hide, as during text editing.
+    let isEditingCaptions: Bool
     let isSavingAvailable: Bool
     let isCollageTimelineOpen: Bool
     let hasAppeared: Bool
@@ -143,6 +147,7 @@ final class MediaEditorScreenComponent: Component {
         externalState: ExternalState,
         isDisplayingTool: DrawingScreenType?,
         isInteractingWithEntities: Bool,
+        isEditingCaptions: Bool,
         isSavingAvailable: Bool,
         isCollageTimelineOpen: Bool,
         hasAppeared: Bool,
@@ -159,6 +164,7 @@ final class MediaEditorScreenComponent: Component {
         self.externalState = externalState
         self.isDisplayingTool = isDisplayingTool
         self.isInteractingWithEntities = isInteractingWithEntities
+        self.isEditingCaptions = isEditingCaptions
         self.isSavingAvailable = isSavingAvailable
         self.isCollageTimelineOpen = isCollageTimelineOpen
         self.hasAppeared = hasAppeared
@@ -180,6 +186,9 @@ final class MediaEditorScreenComponent: Component {
             return false
         }
         if lhs.isInteractingWithEntities != rhs.isInteractingWithEntities {
+            return false
+        }
+        if lhs.isEditingCaptions != rhs.isEditingCaptions {
             return false
         }
         if lhs.isSavingAvailable != rhs.isSavingAvailable {
@@ -352,6 +361,17 @@ final class MediaEditorScreenComponent: Component {
         private let textDoneButtonContainer = UIView()
         private var appliedIsEditingTextEntity = false
         private let textSize =  ComponentView<Empty>()
+        /// Holds the captions' style panel (laid out by the drawing tools interaction) while captions are selected.
+        let captionsSettingsContainer: UIView = {
+            // Transparent contents: a layer that renders nothing gets no real touches (root CLAUDE.md, "iOS 26/27
+            // windows and touch delivery"), so a tap between or beside the panel's glyphs would fall through to the
+            // canvas and deselect the captions.
+            let view = UIView()
+            view.layer.contents = generateImage(CGSize(width: 1.0, height: 1.0), opaque: false, rotatedContext: { size, context in
+                context.clear(CGRect(origin: .zero, size: size))
+            })?.cgImage
+            return view
+        }()
         
         private var isDismissed = false
         
@@ -646,6 +666,18 @@ final class MediaEditorScreenComponent: Component {
             }
         }
         
+        /// The text-editing Done button's frame in window coordinates; it is laid out on every update, also while hidden.
+        /// The captions' correction screen puts its own Done here, so the two share one top-row rule.
+        var textDoneButtonFrameInWindow: CGRect? {
+            guard self.textDoneButtonContainer.superview === self else {
+                return nil
+            }
+            // Center and bounds, not `frame`: the container may carry a fade transform.
+            let center = self.convert(self.textDoneButtonContainer.center, to: nil)
+            let size = self.textDoneButtonContainer.bounds.size
+            return CGRect(x: center.x - size.width / 2.0, y: center.y - size.height / 2.0, width: size.width, height: size.height)
+        }
+        
         func getInputText() -> NSAttributedString {
             guard let inputPanelView = self.inputPanel.view as? MessageInputPanelComponent.View else {
                 return NSAttributedString()
@@ -931,12 +963,16 @@ final class MediaEditorScreenComponent: Component {
             }
             
             var isEditingTextEntity = false
+            let isCaptionsSelected = component.selectedEntity is DrawingCaptionsEntity
             var sizeSliderVisible = false
             var sizeValue: CGFloat?
             if let textEntity = component.selectedEntity as? DrawingTextEntity, let entityView = component.entityViewForEntity(textEntity) as? DrawingTextEntityView {
                 sizeSliderVisible = true
                 isEditingTextEntity = entityView.isEditing
                 sizeValue = textEntity.fontSize
+            } else if let captionsEntity = component.selectedEntity as? DrawingCaptionsEntity {
+                sizeSliderVisible = true
+                sizeValue = captionsEntity.payload.fontSize
             } else if [.cutoutErase, .cutoutRestore].contains(component.isDisplayingTool) {
                 sizeSliderVisible = true
                 sizeValue = controller.node.stickerMaskDrawingView?.appliedToolState?.size ?? 0.5
@@ -949,7 +985,7 @@ final class MediaEditorScreenComponent: Component {
                 }
             }
             
-            let displayTopButtons = !(self.inputPanelExternalState.isEditing || isEditingTextEntity || component.isDisplayingTool != nil)
+            let displayTopButtons = !(self.inputPanelExternalState.isEditing || isEditingTextEntity || component.isDisplayingTool != nil || component.isEditingCaptions)
             let textEditingChanged = isEditingTextEntity != self.appliedIsEditingTextEntity
             self.appliedIsEditingTextEntity = isEditingTextEntity
             let topButtonsScale: CGFloat = displayTopButtons || isEditingTextEntity ? 1.0 : 0.01
@@ -1196,8 +1232,16 @@ final class MediaEditorScreenComponent: Component {
                         self.addSubview(inputPanelView)
                     }
                     transition.setFrame(view: inputPanelView, frame: inputPanelFrame)
-                    transition.setAlpha(view: inputPanelView, alpha: isEditingTextEntity || component.isDisplayingTool != nil || component.isDismissing || component.isInteractingWithEntities ? 0.0 : 1.0)
+                    transition.setAlpha(view: inputPanelView, alpha: isEditingTextEntity || isCaptionsSelected || component.isDisplayingTool != nil || component.isDismissing || component.isInteractingWithEntities ? 0.0 : 1.0)
                 }
+                
+                // The captions' style panel takes the caption field's place while captions are selected.
+                if self.captionsSettingsContainer.superview == nil {
+                    self.addSubview(self.captionsSettingsContainer)
+                }
+                transition.setFrame(view: self.captionsSettingsContainer, frame: CGRect(origin: CGPoint(x: inputPanelFrame.minX, y: inputPanelFrame.maxY - 44.0), size: CGSize(width: inputPanelFrame.width, height: 44.0)))
+                self.captionsSettingsContainer.isUserInteractionEnabled = isCaptionsSelected
+                transition.setAlpha(view: self.captionsSettingsContainer, alpha: isCaptionsSelected && !component.isDismissing && !component.isInteractingWithEntities ? 1.0 : 0.0)
                                                   
                 let saveContentComponent: AnyComponentWithIdentity<Empty>
                 if component.hasAppeared {
@@ -2866,6 +2910,46 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
         private var gradientColorsDisposable: Disposable?
         private var sourceLoadStateDisposable: Disposable?
         private weak var sourceLoadingTooltip: SaveProgressScreen?
+        /// The captions object's transcription and phrase editor (shared with the chat media editor).
+        private lazy var captions: MediaEditorCaptionsCoordinator = {
+            return MediaEditorCaptionsCoordinator(
+                context: self.context,
+                mediaEditor: { [weak self] in
+                    return self?.mediaEditor
+                },
+                entitiesView: { [weak self] in
+                    return self?.entitiesView
+                },
+                insertEntity: { [weak self] entity in
+                    self?.interaction?.insertEntity(entity, scale: nil, position: CGPoint(x: storyDimensions.width / 2.0, y: floor(storyDimensions.height * 0.72)))
+                },
+                removeEntity: { [weak self] entity in
+                    self?.interaction?.removeEntityIfAllowed(entity)
+                },
+                present: { [weak self] c in
+                    self?.controller?.present(c, in: .window(.root))
+                },
+                contentUpdated: { [weak self] in
+                    guard let self else {
+                        return
+                    }
+                    self.hasAnyChanges = true
+                    self.controller?.isSavingAvailable = true
+                    // The style panel and the tile follow the object.
+                    self.requestLayout(forceUpdate: true, transition: .immediate)
+                },
+                editingUpdated: { [weak self] isEditing in
+                    guard let self else {
+                        return
+                    }
+                    self.isEditingCaptions = isEditing
+                    self.requestLayout(forceUpdate: true, transition: .easeInOut(duration: 0.2))
+                },
+                doneButtonFrame: { [weak self] in
+                    return self?.componentHostView?.textDoneButtonFrameInWindow
+                }
+            )
+        }()
         
         fileprivate var cropScrollView: CropScrollView?
         private var cropScrollViewFrame: CGRect = .zero
@@ -2899,6 +2983,8 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
         private var dismissPanGestureRecognizer: UIPanGestureRecognizer?
         
         private var isDisplayingTool: MediaEditorScreenComponent.DrawingScreenType? = nil
+        /// The captions' phrase editor is up (`MediaEditorCaptionsCoordinator.edit`).
+        private var isEditingCaptions = false
         private var isInteractingWithEntities = false
         private var isEnhancing = false
         
@@ -3256,6 +3342,19 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
             self.entitiesView.getAvailableReactions = { [weak self] in
                 return self?.availableReactions ?? []
             }
+            self.entitiesView.currentPlaybackTime = { [weak self] in
+                guard let mediaEditor = self?.mediaEditor, mediaEditor.sourceIsVideo else {
+                    return nil
+                }
+                let seconds = mediaEditor.currentPosition.seconds
+                return seconds.isFinite ? seconds : nil
+            }
+            self.entitiesView.videoTrimRange = { [weak self] in
+                return self?.mediaEditor?.values.videoTrimRange
+            }
+            self.entitiesView.isPlaybackActive = { [weak self] in
+                return self?.mediaEditor?.isPlaying ?? false
+            }
             self.entitiesView.present = { [weak self] c in
                 if let self {
                     self.controller?.dismissAllTooltips()
@@ -3270,6 +3369,11 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
             self.entitiesView.externalEntityRemoved = { [weak self] entity in
                 if let self, let stickerEntity = entity as? DrawingStickerEntity, case let .dualVideoReference(isAdditional) = stickerEntity.content, isAdditional {
                     self.mediaEditor?.setAdditionalVideo(nil, positionChanges: [])
+                }
+                // The pending captions object deleted (menu, bin): its transcription stops. Inside the drawing tool an
+                // undo can bring it back, so the tool's closing decides there (`cancelIfEntityGone`).
+                if let self, entity.uuid == self.captions.pendingEntityId, self.drawingScreen == nil {
+                    self.captions.cancel()
                 }
             }
             self.entitiesView.canInteract = { [weak self] in
@@ -3936,6 +4040,9 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
                         } else {
                             selectedEntity.color = color
                             selectedEntityView.update(animated: false)
+                            if selectedEntityView is DrawingCaptionsEntityView {
+                                self.requestLayout(forceUpdate: true, transition: .immediate)
+                            }
                         }
                     }
                 },
@@ -4032,6 +4139,9 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
                     self?.requestLayout(forceUpdate: true, transition: .easeInOut(duration: 0.2))
                 }
             }
+            self.interaction?.editCaptions = { [weak self] entity in
+                self?.captions.edit(entity)
+            }
             
             Queue.mainQueue().after(0.1) {
                 self.previewScrollView.pinchGestureRecognizer?.isEnabled = false
@@ -4070,6 +4180,17 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
                 }
                 if location.x > self.view.frame.width - 44.0 && location.y > self.view.frame.height - 180.0 {
                     return false
+                }
+                // This recognizer sits on the whole screen and moves the selected entity; a drag that starts on
+                // the scrubber is the scrubber's (its handles, the playhead, a track), not the entity's.
+                if let hitTestResult = self.view.hitTest(location, with: nil) {
+                    var currentView: UIView? = hitTestResult
+                    while let view = currentView {
+                        if view is MediaScrubberComponent.View {
+                            return false
+                        }
+                        currentView = view.superview
+                    }
                 }
                 if let reactionNode = self.view.subviews.last?.asyncdisplaykit_node as? ReactionContextNode {
                     if let hitTestResult = self.view.hitTest(location, with: nil), hitTestResult.isDescendant(of: reactionNode.view) {
@@ -4503,6 +4624,7 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
             self.isUserInteractionEnabled = false
             
             self.saveTooltip?.dismiss()
+            self.captions.cancel()
             
             if self.entitiesView.hasSelection {
                 self.entitiesView.selectEntity(nil)
@@ -5539,6 +5661,21 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
             )
         }
         
+        /// Whether the sticker picker offers "Captions": a single new video with sound, on-device speech available,
+        /// and no captions on the canvas yet.
+        var canAddCaptions: Bool {
+            guard let controller = self.controller, let mediaEditor = self.mediaEditor else {
+                return false
+            }
+            if controller.isEditingStory || controller.isEditingStoryCover {
+                return false
+            }
+            if self.items.count > 1 || !mediaEditor.values.collage.isEmpty {
+                return false
+            }
+            return self.captions.canAdd
+        }
+        
         func getCaption() -> NSAttributedString {
             return self.componentHostView?.getInputText() ?? NSAttributedString()
         }
@@ -5623,6 +5760,12 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
             }
         }
         
+        private func setCaptionsHidden(_ hidden: Bool) {
+            for entity in self.entitiesView.entities where entity is DrawingCaptionsEntity {
+                self.entitiesView.getView(for: entity.uuid)?.isHidden = hidden
+            }
+        }
+        
         func openCoverSelection(exclusive: Bool) {
             guard let portalView = PortalView(matchPosition: false) else {
                 return
@@ -5636,6 +5779,8 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
             if self.entitiesView.hasSelection {
                 self.entitiesView.selectEntity(nil)
             }
+            // The cover is composed without captions: the picker's live canvas does not show them either.
+            self.setCaptionsHidden(true)
             let coverController = MediaCoverScreen(
                 context: self.context,
                 mediaEditor: self.mediaEditorPromise.get(),
@@ -5645,6 +5790,7 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
             )
             coverController.dismissed = { [weak self] in
                 if let self {
+                    self.setCaptionsHidden(false)
                     if exclusive {
                         self.controller?.requestDismiss(saveDraft: false, animated: true)
                     } else {
@@ -5865,6 +6011,7 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
                         externalState: self.componentExternalState,
                         isDisplayingTool: self.isDisplayingTool,
                         isInteractingWithEntities: self.isInteractingWithEntities,
+                        isEditingCaptions: self.isEditingCaptions,
                         isSavingAvailable: controller.isSavingAvailable,
                         isCollageTimelineOpen: self.isCollageTimelineOpen,
                         hasAppeared: self.hasAppeared,
@@ -6020,6 +6167,14 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
                                             })
                                         }
                                     }
+                                    controller.hasCaptions = hasInteractiveStickers && self.canAddCaptions
+                                    controller.addCaptions = { [weak self, weak controller] in
+                                        if let self {
+                                            self.stickerScreen = nil
+                                            controller?.dismiss(animated: true)
+                                            self.captions.add()
+                                        }
+                                    }
                                     controller.pushController = { [weak self] c in
                                         self?.controller?.push(c)
                                     }
@@ -6115,6 +6270,7 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
                                         
                                         self.previousDrawingData = nil
                                         self.previousDrawingEntities = nil
+                                        self.captions.cancelIfEntityGone()
                                         
                                         self.cropScrollView?.isUserInteractionEnabled = true
                                     }
@@ -6139,6 +6295,7 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
 
                                         self.interaction?.activate()
                                         self.entitiesView.selectEntity(nil)
+                                        self.captions.cancelIfEntityGone()
                                         
                                         self.cropScrollView?.isUserInteractionEnabled = true
                                     }
@@ -6499,6 +6656,7 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
                 }
             }
             
+            self.interaction?.captionsSettingsContainer = self.componentHostView?.captionsSettingsContainer
             self.interaction?.containerLayoutUpdated(layout: layout, transition: transition)
             
             var layout = layout
@@ -7052,7 +7210,7 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
         return self.isEditingStory || self.isEditingStoryCover || self.forwardSource != nil
     }
      
-    private var currentCoverImage: UIImage?
+    var currentCoverImage: UIImage?
     func openPrivacySettings(_ privacy: MediaEditorResultPrivacy? = nil, completion: @escaping () -> Void = {}) {
         guard let mediaEditor = self.node.mediaEditor else {
             return
@@ -8076,7 +8234,7 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
         let presentationData = self.context.sharedContext.currentPresentationData.with { $0 }.withUpdated(theme: defaultDarkColorPresentationTheme)
         
         var dismissImpl: (() -> Void)?
-        let controller = stickerPackEditTitleController(context: self.context, forceDark: true, title: presentationData.strings.MediaEditor_NewStickerPack_Title, text: presentationData.strings.MediaEditor_NewStickerPack_Text, placeholder: presentationData.strings.ImportStickerPack_NamePlaceholder, actionTitle: presentationData.strings.Common_Done, value: nil, maxLength: 64, apply: { [weak self] title in
+        let controller = stickerPackEditTitleAlertScreen(context: self.context, forceDark: true, title: presentationData.strings.MediaEditor_NewStickerPack_Title, text: presentationData.strings.MediaEditor_NewStickerPack_Text, placeholder: presentationData.strings.ImportStickerPack_NamePlaceholder, actionTitle: presentationData.strings.Common_Done, value: nil, maxLength: 64, apply: { [weak self] title in
             guard let self else {
                 return
             }
@@ -8645,7 +8803,8 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
             }
             let images = imageItems as! [UIImage]
             if images.count == 1, let image = images.first, max(image.size.width, image.size.height) > 1.0 {
-                self.node.interaction?.insertEntity(DrawingStickerEntity(content: .image(image, .sticker)), scale: 2.5)
+                // Upright pixels for the export, which reads `cgImage` (bugs.telegram.org c/67904).
+                self.node.interaction?.insertEntity(DrawingStickerEntity(content: .image(image.fixedOrientation(), .sticker)), scale: 2.5)
             }
         }
     }

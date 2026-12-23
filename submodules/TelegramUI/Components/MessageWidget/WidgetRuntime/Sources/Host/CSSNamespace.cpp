@@ -26,9 +26,9 @@ void appendHexEscape(Text16& out, uint32_t c) {
 
 /// CSSOM §2.1 "serialize an identifier", over UTF-16 units (a unit of a surrogate pair, or a lone one, is >= U+0080 and
 /// stays as it is, which is what the code point rule gives).
-JSValue escapeIdentifier(JSContext* ctx, const String& ident) {
+Local escapeIdentifier(Cx* ctx, const String& ident) {
     const uint32_t length = ident.length();
-    Text16 out{JSAllocator<char16_t>(JS_GetRuntime(ctx))};
+    Text16 out{Allocator<char16_t>(ctx)};
     out.reserve(length);
     const char16_t first = length ? ident.at(0) : 0;
     for (uint32_t i = 0; i < length; i++) {
@@ -48,53 +48,41 @@ JSValue escapeIdentifier(JSContext* ctx, const String& ident) {
             out.push_back(c);
         }
     }
-    return String::fromUTF16(ctx, out.data(), out.size()).toJS(ctx);
+    return ctx->string(String::fromUTF16(ctx, out.data(), out.size()));
 }
 
-JSValue escape(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
-    return glue(ctx, [&]() -> JSValue {
-        if (argc < 1) {
-            throw TypeError{"CSS.escape: 1 argument required, but only 0 present."};
-        }
-        return escapeIdentifier(ctx, String::fromJS(ctx, argv[0]));
-    });
+Local escape(Cx* ctx, const Local&, std::span<const Local> args, int) {
+    if (args.empty()) {
+        throw TypeError{"CSS.escape: 1 argument required, but only 0 present."};
+    }
+    return escapeIdentifier(ctx, ctx->toString(args[0]));
 }
 
 /// WebIDL's overloads by argument count: supports(conditionText), supports(property, value).
-JSValue supports(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
-    return glue(ctx, [&]() -> JSValue {
-        if (argc < 1) {
-            throw TypeError{"CSS.supports: 1 argument required, but only 0 present."};
-        }
-        if (argc == 1) {
-            return JS_NewBool(ctx, css::supportsCondition(ctx, String::fromJS(ctx, argv[0])));
-        }
-        const String property = String::fromJS(ctx, argv[0]);
-        const String value = String::fromJS(ctx, argv[1]);
-        return JS_NewBool(ctx, css::supportsDeclarationText(ctx, property, value));
-    });
+Local supports(Cx* ctx, const Local&, std::span<const Local> args, int) {
+    if (args.empty()) {
+        throw TypeError{"CSS.supports: 1 argument required, but only 0 present."};
+    }
+    if (args.size() == 1) {
+        return ctx->boolean(css::supportsCondition(ctx, ctx->toString(args[0])));
+    }
+    const String property = ctx->toString(args[0]);
+    const String value = ctx->toString(args[1]);
+    return ctx->boolean(css::supportsDeclarationText(ctx, property, value));
 }
 
-const JSCFunctionListEntry kClassString[] = {
-    JS_PROP_STRING_DEF("[Symbol.toStringTag]", "CSS", JS_PROP_CONFIGURABLE),
-};
-
-JSValue makeCSS(JSContext* ctx) {
-    try {
-        Value css = Value::adopt(ctx, checked(ctx, JS_NewObject(ctx)));
-        check(ctx, JS_DefinePropertyValueStr(ctx, css.get(), "escape", checked(ctx, JS_NewCFunction(ctx, escape, "escape", 1)), JS_PROP_C_W_E));
-        check(ctx, JS_DefinePropertyValueStr(ctx, css.get(), "supports", checked(ctx, JS_NewCFunction(ctx, supports, "supports", 1)), JS_PROP_C_W_E));
-        check(ctx, JS_SetPropertyFunctionList(ctx, css.get(), kClassString, 1));
-        return css.release();
-    } catch (...) {
-        return rethrowAsJS(ctx);
-    }
+Local makeCSS(Cx* ctx) {
+    const Local css = ctx->newObject();
+    ctx->defineData(css, "escape", ctx->newFunction(escape, "escape", 1), Writable | Enumerable | Configurable);
+    ctx->defineData(css, "supports", ctx->newFunction(supports, "supports", 1), Writable | Enumerable | Configurable);
+    ctx->defineToStringTag(css, "CSS");
+    return css;
 }
 
 } // namespace
 
-void installCSSNamespace(JSContext* ctx) {
-    Runtime::from(ctx).defineLazyGlobal("CSS", makeCSS);
+void installCSSNamespace(Cx* ctx) {
+    ctx->defineLazyGlobal("CSS", [](Cx* ctx, uintptr_t) -> Local { return makeCSS(ctx); });
 }
 
 } // namespace wr

@@ -33,6 +33,9 @@ struct CpuClock {
     /// CLOCK_THREAD_CPUTIME_ID of the calling thread, and CLOCK_UPTIME_RAW: what a step reads on the pool thread that
     /// runs it.
     static CpuClock thread();
+    /// CLOCK_UPTIME_RAW for both: the runtime extension's, where the thread's CPU clock reads 0 on a device, so a slice is
+    /// wall time (a step the system takes the core off is charged for it).
+    static CpuClock uptime();
 };
 
 } // namespace wr

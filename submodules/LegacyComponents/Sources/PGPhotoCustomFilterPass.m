@@ -68,6 +68,9 @@ NSString *const PGPhotoFilterMainShaderString = PGShaderString
 
 - (void)dealloc
 {
+#if TARGET_OS_MACCATALYST
+    // Catalyst: OpenGL ES is unavailable on Mac Catalyst; this GL code path is compiled out.
+#else
     runAsynchronouslyOnVideoProcessingQueue(^
     {
         if (_filterSourceTexture2)
@@ -85,10 +88,14 @@ NSString *const PGPhotoFilterMainShaderString = PGShaderString
         if (_filterSourceTexture6)
             glDeleteTextures(1, &_filterSourceTexture6);
     });
+#endif
 }
 
 - (void)addTextureWithImage:(UIImage *)image textureIndex:(NSInteger)textureIndex
 {
+#if TARGET_OS_MACCATALYST
+    // Catalyst: OpenGL ES is unavailable on Mac Catalyst; this GL code path is compiled out.
+#else
     bool redrawNeeded = false;
     CGImageRef cgImage = image.CGImage;
     
@@ -273,10 +280,14 @@ NSString *const PGPhotoFilterMainShaderString = PGShaderString
         else if (dataFromImageDataProvider)
             CFRelease(dataFromImageDataProvider);
     });
+#endif
 }
 
 - (void)renderToTextureWithVertices:(const GLfloat *)vertices textureCoordinates:(const GLfloat *)textureCoordinates
 {
+#if TARGET_OS_MACCATALYST
+    // Catalyst: OpenGL ES is unavailable on Mac Catalyst; this GL code path is compiled out.
+#else
     if (self.preventRendering)
     {
         [firstInputFramebuffer unlock];
@@ -345,6 +356,7 @@ NSString *const PGPhotoFilterMainShaderString = PGShaderString
     
     if (usingNextFrameForImageCapture)
         dispatch_semaphore_signal(imageCaptureSemaphore);
+#endif
 }
 
 - (void)setIntensity:(CGFloat)intensity

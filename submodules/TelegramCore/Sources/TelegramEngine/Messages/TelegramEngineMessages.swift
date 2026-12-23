@@ -1,4 +1,5 @@
 import Foundation
+import MtProtoKit
 import SwiftSignalKit
 import Postbox
 internal import TelegramApi
@@ -74,14 +75,91 @@ public struct TelegramMessageReadMetric {
     public let activeTimeInViewMs: Int
     public let heightToViewportRatio: Double
     public let seenRangeRatio: Double
+    public let attribution: EngineFeedAttribution?
+    public let surface: EngineFeedSurface?
+    /// The phase's end by the device clock; `reportPeerReadMetrics` sends it in server time.
+    public var eventTime: Int32?
     
-    public init(id: Int64, messageId: EngineMessage.Id, timeInViewMs: Int, activeTimeInViewMs: Int, heightToViewportRatio: Double, seenRangeRatio: Double) {
+    public init(id: Int64, messageId: EngineMessage.Id, timeInViewMs: Int, activeTimeInViewMs: Int, heightToViewportRatio: Double, seenRangeRatio: Double, attribution: EngineFeedAttribution? = nil, surface: EngineFeedSurface? = nil, eventTime: Int32? = Int32(clamping: Int64(Date().timeIntervalSince1970))) {
         self.id = id
         self.messageId = messageId
         self.timeInViewMs = timeInViewMs
         self.activeTimeInViewMs = activeTimeInViewMs
         self.heightToViewportRatio = heightToViewportRatio
         self.seenRangeRatio = seenRangeRatio
+        self.attribution = attribution
+        self.surface = surface
+        self.eventTime = eventTime
+    }
+}
+
+/// The most reads one `messages.reportReadMetrics` call carries.
+let readMetricsPerCall = 100
+
+func requestPeerReadMetrics(
+    peer: Api.InputPeer,
+    metrics: [TelegramMessageReadMetric],
+    request: (NewsRPC<Api.Bool>) -> Signal<Api.Bool, MTRpcError>
+) -> Signal<Never, NoError> {
+    return request(Api.functions.messages.reportReadMetrics(
+        peer: peer,
+        metrics: metrics.map { metric in
+            #if TELEGRAM_NEWS_FEED_API
+            let recommendation = metric.attribution?.recommendation
+            var flags: Int32 = 0
+            // No slate: neither id nor rank (reads.md §5; rank 0 goes only with an id).
+            if recommendation?.id != nil { flags |= (1 << 0) | (1 << 1) }
+            if metric.surface != nil { flags |= 1 << 3 }
+            if metric.attribution != nil { flags |= 1 << 2 }
+            if metric.eventTime != nil { flags |= 1 << 4 }
+            return Api.InputMessageReadMetric.inputMessageReadMetric(Api.InputMessageReadMetric.Cons_inputMessageReadMetric(
+                msgId: metric.messageId.id,
+                viewId: metric.id,
+                timeInViewMs: Int32(clamping: metric.timeInViewMs),
+                activeTimeInViewMs: Int32(clamping: metric.activeTimeInViewMs),
+                heightToViewportRatioPermille: Int32((metric.heightToViewportRatio * 1000.0).rounded()),
+                seenRangeRatioPermille: Int32((metric.seenRangeRatio * 1000.0).rounded()),
+                flags: flags,
+                recommendationId: recommendation?.id,
+                recommendationRank: recommendation?.id == nil ? nil : recommendation?.rank,
+                recommendationRole: metric.attribution?.role.rawValue,
+                surface: metric.surface?.rawValue,
+                eventTime: metric.eventTime
+            ))
+            #else
+            // The feed is parked: no recommendation, surface or event time (the schema has none).
+            return Api.InputMessageReadMetric.inputMessageReadMetric(Api.InputMessageReadMetric.Cons_inputMessageReadMetric(
+                msgId: metric.messageId.id,
+                viewId: metric.id,
+                timeInViewMs: Int32(metric.timeInViewMs),
+                activeTimeInViewMs: Int32(metric.activeTimeInViewMs),
+                heightToViewportRatioPermille: Int32((metric.heightToViewportRatio * 1000.0).rounded()),
+                seenRangeRatioPermille: Int32((metric.seenRangeRatio * 1000.0).rounded())
+            ))
+            #endif
+        }
+    ))
+    |> `catch` { error -> Signal<Api.Bool, NoError> in
+        Logger.shared.log("ReadMetrics", "sent messages.reportReadMetrics \(metrics.count) → \(error.errorDescription ?? "error")")
+        return .complete()
+    }
+    |> mapToSignal { result -> Signal<Never, NoError> in
+        if case .boolTrue = result {
+            Logger.shared.log("ReadMetrics", "sent messages.reportReadMetrics \(metrics.count) → ok")
+        } else {
+            Logger.shared.log("ReadMetrics", "sent messages.reportReadMetrics \(metrics.count) → false")
+        }
+        return .complete()
+    }
+}
+
+extension TelegramMessageReadMetric {
+    /// The capture line (reads-tests §1): `<peer>:<post> <in>/<active>ms <h>/<seen>‰ <surface> <S>#<r> <role>
+    /// @<event_time>`; no slate `-#0`, no role `-`.
+    var logDescription: String {
+        let recommendation = self.attribution?.recommendation
+        let slate = recommendation?.id.map { "\($0)#\(recommendation?.rank ?? 0)" } ?? "-#0"
+        return "\(self.messageId.peerId.id._internalGetInt64Value()):\(self.messageId.id) \(self.timeInViewMs)/\(self.activeTimeInViewMs)ms \(Int((self.heightToViewportRatio * 1000.0).rounded()))/\(Int((self.seenRangeRatio * 1000.0).rounded()))‰ \(self.surface?.rawValue ?? "-") \(slate) \(self.attribution?.role.rawValue ?? "-") @\(self.eventTime.map { "\($0)" } ?? "-")"
     }
 }
 
@@ -237,6 +315,21 @@ public extension TelegramEngine {
             return _internal_deleteMessages(transaction: transaction, mediaBox: self.account.postbox.mediaBox, ids: ids, deleteMedia: true, manualAddMessageThreadStatsDifference: nil)
         }
 
+        /// The resources of every outgoing message not sent yet (pending or failed, in all chats): a resend reads a
+        /// local resource from its source again, so a cleanup of local files keeps these.
+        public func unsentAndFailedMessageResources() -> Signal<[EngineMediaResource], NoError> {
+            return self.account.postbox.transaction { transaction -> [EngineMediaResource] in
+                var result: [EngineMediaResource] = []
+                for id in transaction.getAllUnsentAndFailedMessageIds() {
+                    guard let message = transaction.getMessage(id) else {
+                        continue
+                    }
+                    result.append(contentsOf: outgoingMessageMediaResources(media: message.media, attributes: message.attributes).map { EngineMediaResource($0) })
+                }
+                return result
+            }
+        }
+
         public func deleteAllMessagesWithAuthor(peerId: PeerId, authorId: PeerId, namespace: MessageId.Namespace) -> Signal<Never, NoError> {
             return self.account.postbox.transaction { transaction -> Void in
                 _internal_deleteAllMessagesWithAuthor(transaction: transaction, mediaBox: self.account.postbox.mediaBox, peerId: peerId, authorId: authorId, namespace: namespace)
@@ -344,6 +437,10 @@ public extension TelegramEngine {
         }
         #endif
 
+        public func inviteUsersToBot(botPeerId: PeerId, userPeerIds: [PeerId]) -> Signal<Void, InviteUsersToBotError> {
+            return _internal_inviteUsersToBot(account: self.account, botPeerId: botPeerId, userPeerIds: userPeerIds)
+        }
+
         public func requestStartBot(botPeerId: PeerId, payload: String?) -> Signal<Void, NoError> {
             return _internal_requestStartBot(account: self.account, botPeerId: botPeerId, payload: payload)
         }
@@ -402,7 +499,7 @@ public extension TelegramEngine {
         
         public func earliestUnseenPersonalMentionMessage(peerId: PeerId, threadId: Int64?) -> Signal<EarliestUnseenPersonalMentionMessageResult, NoError> {
             let account = self.account
-            return _internal_earliestUnseenPersonalMentionMessage(account: self.account, peerId: peerId, threadId: threadId)
+            return _internal_earliestUnseenMessage(account: self.account, key: MessageCounterKey(peerId: peerId, threadId: threadId, kind: .mention))
             |> mapToSignal { result -> Signal<EarliestUnseenPersonalMentionMessageResult, NoError> in
                 switch result {
                 case .loading:
@@ -418,7 +515,7 @@ public extension TelegramEngine {
         
         public func earliestUnseenPersonalReactionMessage(peerId: PeerId, threadId: Int64?) -> Signal<EarliestUnseenPersonalMentionMessageResult, NoError> {
             let account = self.account
-            return _internal_earliestUnseenPersonalReactionMessage(account: self.account, peerId: peerId, threadId: threadId)
+            return _internal_earliestUnseenMessage(account: self.account, key: MessageCounterKey(peerId: peerId, threadId: threadId, kind: .reaction))
             |> mapToSignal { result -> Signal<EarliestUnseenPersonalMentionMessageResult, NoError> in
                 switch result {
                 case .loading:
@@ -434,7 +531,7 @@ public extension TelegramEngine {
         
         public func earliestUnseenPollVoteMessage(peerId: PeerId, threadId: Int64?) -> Signal<EarliestUnseenPersonalMentionMessageResult, NoError> {
             let account = self.account
-            return _internal_earliestUnseenPollVoteMessage(account: self.account, peerId: peerId, threadId: threadId)
+            return _internal_earliestUnseenMessage(account: self.account, key: MessageCounterKey(peerId: peerId, threadId: threadId, kind: .pollVote))
             |> mapToSignal { result -> Signal<EarliestUnseenPersonalMentionMessageResult, NoError> in
                 switch result {
                 case .loading:
@@ -564,6 +661,16 @@ public extension TelegramEngine {
         public func forceSendPendingSendStarsReaction(id: EngineMessage.Id) {
             let _ = _internal_forceSendPendingSendStarsReaction(account: self.account, messageId: id).startStandalone()
         }
+
+        /// Refetches the message's reactions now, storing the users and chats of its top paid reactors; completes once
+        /// they are stored (or at once on an error), unlike the throttled poll of visible messages.
+        public func refreshMessageReactions(id: EngineMessage.Id) -> Signal<Never, NoError> {
+            guard id.namespace == Namespaces.Message.Cloud else {
+                return .complete()
+            }
+            return _internal_refreshMessageReactions(account: self.account, peerId: id.peerId, messageIds: [id])
+            |> ignoreValues
+        }
         
         public func forceSendPostponedPaidMessage(peerId: EnginePeer.Id) {
             let _ = _internal_forceSendPostponedPaidMessage(account: self.account, peerId: peerId).startStandalone()
@@ -585,6 +692,9 @@ public extension TelegramEngine {
             return _internal_recentlyUsedHashtags(postbox: self.account.postbox)
         }
 
+        /// The chat's active live locations. While it is subscribed, other people's that have not been updated for a
+        /// while are fetched again, a transient error asked again with a backoff, and each is asked no sooner than
+        /// 5 minutes after its last refetch ended (`liveLocationMessageIdsToRevalidate`, `LiveLocationRevalidations`).
         public func topPeerActiveLiveLocationMessages(peerId: EnginePeer.Id) -> Signal<(EnginePeer?, [EngineMessage]), NoError> {
             return _internal_topPeerActiveLiveLocationMessages(viewTracker: self.account.viewTracker, accountPeerId: self.account.peerId, peerId: peerId)
             |> map { peer, messages -> (EnginePeer?, [EngineMessage]) in
@@ -655,7 +765,7 @@ public extension TelegramEngine {
         }
 
         public func peerThreads(peerId: EnginePeer.Id, isMonoforum: Bool) -> Signal<([(id: Int64, peer: EnginePeer?, data: MessageHistoryThreadData?)], Bool), NoError> {
-            let key: PostboxViewKey = isMonoforum ? .savedMessagesIndex(peerId: peerId) : .messageHistoryThreadIndex(id: peerId, summaryComponents: ChatListEntrySummaryComponents(components: [:]))
+            let key: PostboxViewKey = isMonoforum ? .savedMessagesIndex(peerId: peerId) : .messageHistoryThreadIndex(id: peerId, summaryComponents: ChatListEntrySummaryComponents())
             return self.account.postbox.combinedView(keys: [key])
             |> map { views -> ([(id: Int64, peer: EnginePeer?, data: MessageHistoryThreadData?)], Bool) in
                 if let view = views.views[key] as? MessageHistoryThreadIndexView {
@@ -862,6 +972,12 @@ public extension TelegramEngine {
             return _internal_composeMessageWithAI(account: self.account, text: text, entities: entities, proofread: proofread, translateToLang: translateToLang, changeStyle: changeStyle, emojify: emojify)
         }
 
+        /// Saves the chat's AI composer style on the server ("Always use in this chat"; nil resets it). Read it with
+        /// `TelegramEngine.EngineData.Item.Peer.AiComposeStyle`.
+        public func setAiComposeChatStyle(peerId: EnginePeer.Id, style: AiComposeChatStyle?) -> Signal<Never, SetAiComposeChatStyleError> {
+            return _internal_setAiComposeChatStyle(account: self.account, peerId: peerId, style: style)
+        }
+
         public func composeRichMessageWithAI(instantPage: InstantPage?, proofread: Bool = false, translateToLang: String? = nil, changeStyle: TelegramComposeAIMessageMode.CloudStyle.Reference? = nil, customPrompt: String? = nil, emojify: Bool = false) -> Signal<InstantPage, TranslationError> {
             return _internal_composeRichMessageWithAI(account: self.account, instantPage: instantPage, proofread: proofread, translateToLang: translateToLang, changeStyle: changeStyle, customPrompt: customPrompt, emojify: emojify)
         }
@@ -894,7 +1010,9 @@ public extension TelegramEngine {
             return _internal_translateTexts(network: self.account.network, texts: texts, toLang: toLang, tone: tone)
         }
 
-        public func translateRichMessage(messageId: EngineMessage.Id, toLang: String, tone: TranslationTone = .neutral) -> Signal<InstantPage?, TranslationError> {
+        /// `storeTranslation: false` leaves the message as it is: a translation shown on its own (the translation
+        /// sheet) must not replace the one the chat's automatic translation keeps on the message.
+        public func translateRichMessage(messageId: EngineMessage.Id, toLang: String, tone: TranslationTone = .neutral, storeTranslation: Bool = true) -> Signal<InstantPage?, TranslationError> {
             let account = self.account
             return account.postbox.transaction { transaction -> Api.InputPeer? in
                 return transaction.getPeer(messageId.peerId).flatMap(apiInputPeer)
@@ -904,7 +1022,7 @@ public extension TelegramEngine {
                 guard let inputPeer else {
                     return .fail(.generic)
                 }
-                return _internal_translateRichMessages(account: account, inputPeer: inputPeer, messageIds: [messageId], toLang: toLang, tone: tone)
+                return _internal_translateRichMessages(account: account, inputPeer: inputPeer, messageIds: [messageId], toLang: toLang, tone: tone, storeTranslation: storeTranslation)
                 |> map { pages in
                     return pages[messageId]
                 }
@@ -923,6 +1041,50 @@ public extension TelegramEngine {
             return _internal_summarizeMessage(account: self.account, messageId: messageId, translateToLang: translateToLang)
         }
         
+        #if os(macOS)
+        public func transcribeAudioFile(data: Data, duration: Double) -> Signal<AudioFileTranscription, AudioFileTranscriptionError> {
+            return _internal_transcribeAudioFile(account: self.account, data: data, duration: duration)
+        }
+
+        public func getTranscriptionLanguages(peerId: EnginePeer.Id? = nil) -> Signal<[String], NoError> {
+            return _internal_getTranscriptionLanguages(account: self.account, peerId: peerId)
+        }
+        #endif
+
+        public struct TranscriptionModel: Equatable {
+            public let document: TelegramMediaFile
+            public let languages: [String]
+            public let version: Int32
+        }
+
+        /// The stored speech model list (`managedSynchronizeTranscriptionModels` keeps it fresh); updates as it changes.
+        public func cachedTranscriptionModels() -> Signal<CachedTranscriptionModels?, NoError> {
+            return _internal_cachedTranscriptionModels(postbox: self.account.postbox)
+        }
+
+        /// Asks for the list again as soon as the schedule allows (at most once a minute): the speech settings opened, or
+        /// a model download failed.
+        public func requestTranscriptionModelsRefresh() {
+            transcriptionModelsRefreshRequests.putNext(Void())
+        }
+
+        /// Asks for the list now (Debug Settings ▸ Speech Models ▸ Refresh List).
+        public func refreshTranscriptionModels() -> Signal<Never, NoError> {
+            return _internal_refreshTranscriptionModels(postbox: self.account.postbox, network: self.account.network)
+        }
+
+        public func getTranscriptionModels(version: Int32) -> Signal<[TranscriptionModel], MTRpcError> {
+            return self.account.network.request(Api.functions.messages.getTranscriptionModels(version: version), automaticFloodWait: false)
+            |> map { models in
+                return models.compactMap { model in
+                    guard case let .transcriptionModel(data) = model, let document = telegramMediaFileFromApiDocument(data.document, altDocuments: nil) else {
+                        return nil
+                    }
+                    return TranscriptionModel(document: document, languages: data.languages, version: data.version)
+                }
+            }
+        }
+
         public func transcribeAudio(messageId: MessageId) -> Signal<EngineAudioTranscriptionResult, NoError> {
             return _internal_transcribeAudio(postbox: self.account.postbox, network: self.account.network, messageId: messageId)
         }
@@ -941,6 +1103,24 @@ public extension TelegramEngine {
             |> ignoreValues
         }
         
+        /// Sets one key of the message's local derived data, keeping its other keys; nil removes the key. (The variant
+        /// below replaces all of it.)
+        public func storeLocallyDerivedData(messageId: MessageId, key: String, value: CodableEntry?) -> Signal<Never, NoError> {
+            return self.account.postbox.transaction { transaction -> Void in
+                transaction.updateMessage(messageId, update: { currentMessage in
+                    let storeForwardInfo = currentMessage.forwardInfo.flatMap(StoreMessageForwardInfo.init)
+                    var data = currentMessage.derivedDataAttribute?.data ?? [:]
+                    data[key] = value
+                    var attributes = currentMessage.attributes.filter { !($0 is DerivedDataMessageAttribute) }
+                    if !data.isEmpty {
+                        attributes.append(DerivedDataMessageAttribute(data: data))
+                    }
+                    return .update(StoreMessage(id: currentMessage.id, customStableId: nil, globallyUniqueId: currentMessage.globallyUniqueId, groupingKey: currentMessage.groupingKey, threadId: currentMessage.threadId, timestamp: currentMessage.timestamp, flags: StoreMessageFlags(currentMessage.flags), tags: currentMessage.tags, globalTags: currentMessage.globalTags, localTags: currentMessage.localTags, forwardInfo: storeForwardInfo, authorId: currentMessage.author?.id, text: currentMessage.text, attributes: attributes, media: currentMessage.media))
+                })
+            }
+            |> ignoreValues
+        }
+
         public func storeLocallyDerivedData(messageId: MessageId, data: [String: CodableEntry]) -> Signal<Never, NoError> {
             return self.account.postbox.transaction { transaction -> Void in
                 transaction.updateMessage(messageId, update: { currentMessage in
@@ -957,6 +1137,56 @@ public extension TelegramEngine {
             |> ignoreValues
         }
         
+        /// Removes the transcriptions this device made of voice and video messages, in every chat of the chat list and
+        /// the archive: a message whose local derived data holds one of `derivedKeys` (the device's marks) loses those keys
+        /// and its transcription, where that is the device's (`id` 0; a server's is never touched). A debug tool (the
+        /// on-device speech guide's "delete the transcriptions made on this device", offered by Android in beta builds
+        /// only). The count of messages changed.
+        public func deleteLocallyMadeTranscriptions(derivedKeys: [String]) -> Signal<Int, NoError> {
+            return self.account.postbox.transaction { transaction -> Int in
+                var peerIds = Set<PeerId>()
+                for groupId in [PeerGroupId.root, PeerGroupId.group(1)] {
+                    for peer in transaction.getChatListPeers(groupId: groupId, filterPredicate: nil, additionalFilter: nil) {
+                        peerIds.insert(peer.id)
+                    }
+                }
+                var messageIds: [MessageId] = []
+                for peerId in peerIds {
+                    for namespace in [Namespaces.Message.Cloud, Namespaces.Message.SecretIncoming, Namespaces.Message.Local] {
+                        transaction.scanMessages(peerId: peerId, namespace: namespace, tag: .voiceOrInstantVideo, { message in
+                            if let data = message.derivedDataAttribute?.data, derivedKeys.contains(where: { data[$0] != nil }) {
+                                messageIds.append(message.id)
+                            }
+                            return true
+                        })
+                    }
+                }
+                for messageId in messageIds {
+                    transaction.updateMessage(messageId, update: { currentMessage in
+                        let storeForwardInfo = currentMessage.forwardInfo.flatMap(StoreMessageForwardInfo.init)
+                        var data = currentMessage.derivedDataAttribute?.data ?? [:]
+                        for key in derivedKeys {
+                            data[key] = nil
+                        }
+                        var attributes = currentMessage.attributes.filter { attribute in
+                            if attribute is DerivedDataMessageAttribute {
+                                return false
+                            }
+                            if let transcription = attribute as? AudioTranscriptionMessageAttribute, transcription.id == 0 {
+                                return false
+                            }
+                            return true
+                        }
+                        if !data.isEmpty {
+                            attributes.append(DerivedDataMessageAttribute(data: data))
+                        }
+                        return .update(StoreMessage(id: currentMessage.id, customStableId: nil, globallyUniqueId: currentMessage.globallyUniqueId, groupingKey: currentMessage.groupingKey, threadId: currentMessage.threadId, timestamp: currentMessage.timestamp, flags: StoreMessageFlags(currentMessage.flags), tags: currentMessage.tags, globalTags: currentMessage.globalTags, localTags: currentMessage.localTags, forwardInfo: storeForwardInfo, authorId: currentMessage.author?.id, text: currentMessage.text, attributes: attributes, media: currentMessage.media))
+                    })
+                }
+                return messageIds.count
+            }
+        }
+
         public func updateLocallyDerivedData(messageId: MessageId, update: @escaping ([String: CodableEntry]) -> [String: CodableEntry]) -> Signal<Never, NoError> {
             return self.account.postbox.transaction { transaction -> Void in
                 transaction.updateMessage(messageId, update: { currentMessage in
@@ -991,8 +1221,8 @@ public extension TelegramEngine {
             return _internal_requestSimpleWebView(postbox: self.account.postbox, network: self.account.network, botId: botId, url: url, source: source, themeParams: themeParams)
         }
         
-        public func requestMainWebView(peerId: PeerId, botId: PeerId, source: RequestSimpleWebViewSource, themeParams: [String: Any]?) -> Signal<RequestWebViewResult, RequestWebViewError> {
-            return _internal_requestMainWebView(postbox: self.account.postbox, network: self.account.network, peerId: peerId, botId: botId, source: source, themeParams: themeParams)
+        public func requestMainWebView(peerId: PeerId, botId: PeerId, source: RequestSimpleWebViewSource, themeParams: [String: Any]?, compact: Bool, fullscreen: Bool) -> Signal<RequestWebViewResult, RequestWebViewError> {
+            return _internal_requestMainWebView(postbox: self.account.postbox, network: self.account.network, peerId: peerId, botId: botId, source: source, themeParams: themeParams, compact: compact, fullscreen: fullscreen)
         }
         
         public func requestChatJoinWebView(queryId: Int64, themeParams: [String: Any]?) -> Signal<RequestWebViewResult, RequestWebViewError> {
@@ -1128,8 +1358,13 @@ public extension TelegramEngine {
             |> ignoreValues
         }
         
-        public func searchForumTopics(peerId: EnginePeer.Id, query: String) -> Signal<[EngineChatList.Item], NoError> {
-            return _internal_searchForumTopics(account: self.account, peerId: peerId, query: query)
+        public func requestForumTopics(peerId: EnginePeer.Id, query: String? = nil, iconEmojiId: Int64? = nil, isClosed: Bool? = nil, offset: ForumTopicsPage.Offset? = nil, limit: Int32 = 100) -> Signal<ForumTopicsPage, RequestForumTopicsError> {
+            return _internal_requestForumTopicsPage(account: self.account, peerId: peerId, query: query, iconEmojiId: iconEmojiId, isClosed: isClosed, offset: offset, limit: limit)
+        }
+
+        /// `iconEmojiId`: only the topics with that custom icon (a forum group's, not a bot's); `query` may then be nil.
+        public func searchForumTopics(peerId: EnginePeer.Id, query: String?, iconEmojiId: Int64? = nil) -> Signal<[EngineChatList.Item], NoError> {
+            return _internal_searchForumTopics(account: self.account, peerId: peerId, query: query, iconEmojiId: iconEmojiId)
         }
         
         public func editMessageFactCheck(messageId: EngineMessage.Id, text: String, entities: [MessageTextEntity]) -> Signal<Never, NoError> {
@@ -1157,10 +1392,13 @@ public extension TelegramEngine {
             return self.account.viewTracker.widgetPublicDataPolling.poll(messageId: messageId, widgetId: widgetId)
         }
 
-        /// A message widget's query to its bot (widget-sandbox v0.2; its type since v0.5.0): the answer's `result`, or
-        /// why there is none.
+        /// A message widget's request to its bot (widget-sandbox v0.2): the answer's `result`, or why there is none.
+        public func requestBotWidgetQueryAnswer(messageId: EngineMessage.Id, data: Data, queryType: BotWidgetQueryType = .data(withWallet: false)) -> Signal<Data?, BotWidgetQueryError> {
+            return _internal_requestBotWidgetQueryAnswer(postbox: self.account.postbox, network: self.account.network, messageId: messageId, data: data, queryType: queryType)
+        }
+
         public func requestBotWidgetQueryAnswer(messageId: EngineMessage.Id, queryType: BotWidgetQueryType, data: Data) -> Signal<Data?, BotWidgetQueryError> {
-            return _internal_requestBotWidgetQueryAnswer(postbox: self.account.postbox, network: self.account.network, messageId: messageId, queryType: queryType, data: data)
+            return self.requestBotWidgetQueryAnswer(messageId: messageId, data: data, queryType: queryType)
         }
 
         public func debugAddHoles() -> Signal<Never, NoError> {
@@ -2035,31 +2273,36 @@ public extension TelegramEngine {
             return GroupCallMessagesContext(account: self.account, appConfig: appConfig, callId: callId, reference: reference, e2eContext: e2eContext, messageLifetime: messageLifetime, isLiveStream: isLiveStream)
         }
         
-        public func reportPeerReadMetrics(peerId: EnginePeer.Id, metrics: [TelegramMessageReadMetric]) -> Signal<Never, NoError> {
+        /// `via`: a forward of a post of `peerId` in the chat it was read in, for the channel's peer when its access hash
+        /// is missing (`inputPeerChannelFromMessage`, reads.md §6).
+        public func reportPeerReadMetrics(peerId: EnginePeer.Id, via: EngineMessage.Id? = nil, metrics: [TelegramMessageReadMetric]) -> Signal<Never, NoError> {
             return self.account.postbox.transaction { transaction -> Api.InputPeer? in
-                return transaction.getPeer(peerId).flatMap(apiInputPeer)
+                return transaction.getPeer(peerId).flatMap { apiInputPeer($0, sourceMessageId: via, transaction: transaction) }
             }
             |> mapToSignal { inputPeer -> Signal<Never, NoError> in
                 guard let inputPeer else {
                     return .complete()
                 }
-                return self.account.network.request(Api.functions.messages.reportReadMetrics(
-                    peer: inputPeer,
-                    metrics: metrics.map { metric in
-                        return Api.InputMessageReadMetric.inputMessageReadMetric(Api.InputMessageReadMetric.Cons_inputMessageReadMetric(
-                            msgId: metric.messageId.id,
-                            viewId: metric.id,
-                            timeInViewMs: Int32(metric.timeInViewMs),
-                            activeTimeInViewMs: Int32(metric.activeTimeInViewMs),
-                            heightToViewportRatioPermille: Int32((metric.heightToViewportRatio * 1000.0).rounded()),
-                            seenRangeRatioPermille: Int32((metric.seenRangeRatio * 1000.0).rounded())
-                        ))
-                    }
-                ))
-                |> `catch` { _ -> Signal<Api.Bool, NoError> in
-                    return .single(.boolFalse)
+                // event_time in server time (events.md D14).
+                let offset = feedTimeOffset(self.account.network)
+                let metrics = metrics.map { metric -> TelegramMessageReadMetric in
+                    var metric = metric
+                    metric.eventTime = metric.eventTime.map { $0 &+ offset }
+                    return metric
                 }
-                |> ignoreValues
+                for metric in metrics {
+                    Logger.shared.log("ReadMetrics", metric.logDescription)
+                }
+                // A read is sent at most once (reads.md §5): no resend on a flood wait or a server error. At most 100 per
+                // call, the rest in the next calls one after another: the server refuses a larger call whole (its flood
+                // limits count reads, 600 a minute and 1500 in five minutes).
+                var signal: Signal<Never, NoError> = .complete()
+                for start in stride(from: 0, to: metrics.count, by: readMetricsPerCall) {
+                    signal = signal |> then(requestPeerReadMetrics(peer: inputPeer, metrics: Array(metrics[start ..< min(start + readMetricsPerCall, metrics.count)]), request: { request in
+                        self.account.network.request(request, automaticFloodWait: false, failOnServerErrors: true)
+                    }))
+                }
+                return signal
             }
         }
         
@@ -2081,7 +2324,8 @@ public extension TelegramEngine {
         public func composeAIMessageStyles() -> Signal<[TelegramComposeAIMessageMode.CloudStyle], NoError> {
             return _internal_cachedCloudAITextStyles(postbox: self.account.postbox)
             |> map { value in
-                return value?.items ?? []
+                // The "voice" tone cleans up a dictated transcript. It is applied implicitly and is not a style to pick.
+                return (value?.items ?? []).filter { $0.reference != .standard("voice") }
             }
         }
         
@@ -2236,4 +2480,45 @@ func _internal_monoforumPerformSuggestedPostAction(account: Account, id: EngineM
             return .complete()
         }
     }
+}
+
+// Every resource an outgoing message's media uploads from, including the media inside paid content and a rich
+// message's page media (sent with no message media, uploaded from `RichTextMessageAttribute`).
+func outgoingMessageMediaResources(media: [Media], attributes: [MessageAttribute]) -> [MediaResource] {
+    var result: [MediaResource] = []
+    func addFile(_ file: TelegramMediaFile) {
+        result.append(file.resource)
+        for representation in file.previewRepresentations {
+            result.append(representation.resource)
+        }
+    }
+    func add(_ media: Media) {
+        if let file = media as? TelegramMediaFile {
+            addFile(file)
+        } else if let image = media as? TelegramMediaImage {
+            for representation in image.representations {
+                result.append(representation.resource)
+            }
+            if let video = image.video {
+                addFile(video)
+            }
+        } else if let paidContent = media as? TelegramMediaPaidContent {
+            for case let .full(media) in paidContent.extendedMedia {
+                add(media)
+            }
+        }
+    }
+    for item in media {
+        add(item)
+    }
+    for attribute in attributes {
+        if let attribute = attribute as? RichTextMessageAttribute {
+            for page in [attribute.instantPage] + (attribute.fullInstantPage.flatMap { [$0] } ?? []) {
+                for item in page.rawMedia.values {
+                    add(item)
+                }
+            }
+        }
+    }
+    return result
 }

@@ -30,6 +30,7 @@ swift_library(
         "//submodules/ItemListPeerActionItem",
         "//submodules/NotificationSoundSelectionUI",
         "//submodules/SettingsUI",
+        "//submodules/TelegramUI/Components/AlertComponent",
     ],
     visibility = [
         "//visibility:public",

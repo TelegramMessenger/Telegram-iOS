@@ -10,6 +10,27 @@ final class ContentMotionHostView: UIView {
         return ContentMotionMirroringLayer.self
     }
 
+    /// Whether a touch landing now would catch moving content (`PhysicsScrollEngine.touchWouldCatchMovingContent`).
+    var absorbsTouches: (() -> Bool)?
+
+    /// A touch that will catch moving content is the scroll's alone, as on a decelerating `UIScrollView`: it reaches the
+    /// host (its pan, which catches, and the recognizers on it and on its ancestors) but no row, whose own recognizers
+    /// and controls would otherwise take the stopping tap (the engine's forced `.began` cannot exclude them while an
+    /// ancestor's pop recognizer holds the pan; CLAUDE.md, the limbo gotcha's mirror half). Only real touches: a hit test
+    /// without an event (a host's own lookup) or for a pointer's hover finds the row as always.
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        return self.hitTest(point, with: event, eventType: event?.type)
+    }
+
+    /// `hitTest(_:with:)` for an event of `eventType` (tests: a touch event cannot be made).
+    func hitTest(_ point: CGPoint, with event: UIEvent?, eventType: UIEvent.EventType?) -> UIView? {
+        let hit = super.hitTest(point, with: event)
+        if let hit, hit !== self, eventType == .touches, self.absorbsTouches?() == true {
+            return self
+        }
+        return hit
+    }
+
     var mirroringLayer: ContentMotionMirroringLayer? {
         return self.layer as? ContentMotionMirroringLayer
     }
@@ -22,14 +43,14 @@ final class ContentMotionMirroringLayer: CALayer {
     /// The keys of the mirrored animations this layer holds, for a removal that names none (`removeAllAnimations`).
     private var mirroredKeys = Set<String>()
 
-    /// Starts `mirror` where the content is, with the animations it has now; a flight's explicit `beginTime` keeps the
-    /// copy in phase.
+    /// Starts `mirror` where the content is, with the animations it has now; a flight's explicit `beginTime`, in the
+    /// mirror's own time, keeps the copy in phase.
     func addMirror(_ mirror: CALayer) {
         self.mirrors.add(mirror)
         Self.write(self.bounds.origin.y, to: mirror)
         for key in self.animationKeys() ?? [] {
             if let animation = self.animation(forKey: key), Self.isMirrored(animation) {
-                mirror.add(Self.mirrorCopy(of: animation), forKey: key)
+                mirror.add(self.mirrorCopy(of: animation, for: mirror), forKey: key)
             }
         }
     }
@@ -58,9 +79,8 @@ final class ContentMotionMirroringLayer: CALayer {
             return
         }
         self.mirroredKeys.insert(key)
-        let copy = Self.mirrorCopy(of: animation)
         for mirror in self.mirrors.allObjects {
-            mirror.add(copy, forKey: key)
+            mirror.add(self.mirrorCopy(of: animation, for: mirror), forKey: key)
         }
     }
 
@@ -84,13 +104,19 @@ final class ContentMotionMirroringLayer: CALayer {
         self.mirroredKeys.removeAll()
     }
 
-    /// The animation without its completion: CoreList's completions are one-shot delegates, and a copy stopping before
-    /// the host's (a mirror removed mid-flight) would spend the host's, finalizing the flight early.
-    private static func mirrorCopy(of animation: CAAnimation) -> CAAnimation {
+    /// The animation for `mirror`, without its completion: CoreList's completions are one-shot delegates, and a copy
+    /// stopping before the host's (a mirror removed mid-flight) would spend the host's, finalizing the flight early. A
+    /// begin time it has (a flight's explicit one, or one a commit resolved) is this layer's time, and the mirror gets it
+    /// in its own, which differs under any superlayer's `speed`, `timeOffset` or `beginTime` (`MotionClock`); 0 resolves
+    /// at the commit on the mirror's clock, as on this one.
+    private func mirrorCopy(of animation: CAAnimation, for mirror: CALayer) -> CAAnimation {
         guard let copy = animation.copy() as? CAAnimation else {
             return animation
         }
         copy.delegate = nil
+        if copy.beginTime != 0.0 {
+            copy.beginTime = mirror.convertTime(animation.beginTime, from: self)
+        }
         return copy
     }
 

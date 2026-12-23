@@ -58,6 +58,12 @@ private final class DrainSession: NetworkEngineSession {
     func setOnline(_ online: Bool) {
     }
 
+    private(set) var awaitedLaunchLead = 0
+
+    func awaitLaunchLead() {
+        self.awaitedLaunchLead += 1
+    }
+
     func addUpdateSink(_ sink: NetworkEngineUpdateSink) {
     }
 
@@ -107,7 +113,7 @@ private final class DrainEngine: NetworkEngine {
 private final class ResetCounter: NetworkEngineUpdateSink {
     private(set) var resets = 0
 
-    func networkSessionDidReset() {
+    func networkSessionDidReset(valid: NetworkSessionResetValidRequests) {
         self.resets += 1
     }
 
@@ -117,6 +123,10 @@ private final class ResetCounter: NetworkEngineUpdateSink {
 
 private func drainRequest(_ name: String, policy: @escaping (NetworkEngineErrorContext) -> Bool = { _ in false }, completed: @escaping (Result<NetworkEngineResponse, NetworkEngineRequestFailure>) -> Void = { _ in }) -> NetworkEngineRequest {
     return NetworkEngineRequest(payload: Data([1, 2, 3, 4]), name: name, parse: { $0 }, shouldContinueAfterError: policy, completed: completed)
+}
+
+private func leadRequest() -> NetworkEngineRequest {
+    return NetworkEngineRequest(payload: Data([1, 2, 3, 4]), metadata: WrappedRequestMetadata(metadata: "lead", tag: nil), shortMetadata: WrappedRequestShortMetadata(shortMetadata: "lead"), parse: { $0 }, options: NetworkEngineRequestOptions(isLaunchLead: true), shouldContinueAfterError: { _ in false }, dependsOn: nil, acknowledged: nil, progress: nil, completed: { _ in })
 }
 
 /// A live switch hands the old session's requests over at once (`movePendingRequests` with the drain
@@ -152,6 +162,49 @@ final class NetworkEngineDrainTests: XCTestCase {
         old.finishDrain()
         XCTAssertTrue(old.stopped, "the old session stops once its requests are handed over")
         XCTAssertEqual(sink.resets, 1, "updates may have been lost between the sessions")
+    }
+
+    /// The launch gate (launch sync time, Part 3): a session made by a switch while the launch lead is unanswered
+    /// awaits it too, so the lead still goes first there.
+    func testAReplacementAwaitsTheUnansweredLead() {
+        let rust = DrainEngine(kind: .rust)
+        let mtProtoKit = DrainEngine(kind: .mtProtoKit)
+        let switching = SwitchingNetworkEngine(engine: rust)
+        let session = switching.makeSession(datacenterId: 2, role: .main, usageCalculationInfo: nil, delegate: nil)
+        defer { session.stop() }
+        session.awaitLaunchLead()
+        XCTAssertEqual(rust.sessions[0].awaitedLaunchLead, 1)
+        let _ = session.requestService.add(leadRequest())
+        XCTAssertTrue(switching.switchEngine(to: .mtProtoKit, drainTimeout: 5.0, makeEngine: { mtProtoKit }))
+        XCTAssertEqual(mtProtoKit.sessions[0].awaitedLaunchLead, 1, "the lead is unanswered: the replacement awaits it")
+    }
+
+    /// One made after the lead's answer awaits nothing: it would hold every request for LEAD_WAIT.
+    func testAReplacementAfterTheLeadsAnswerAwaitsNothing() {
+        let rust = DrainEngine(kind: .rust)
+        let mtProtoKit = DrainEngine(kind: .mtProtoKit)
+        let switching = SwitchingNetworkEngine(engine: rust)
+        let session = switching.makeSession(datacenterId: 2, role: .main, usageCalculationInfo: nil, delegate: nil)
+        defer { session.stop() }
+        session.awaitLaunchLead()
+        let lead = leadRequest()
+        let _ = session.requestService.add(lead)
+        lead.completed(.success(NetworkEngineResponse(result: true, info: NetworkEngineResponseInfo(timestamp: 0.0, networkType: 0, duration: 0.0))))
+        XCTAssertTrue(switching.switchEngine(to: .mtProtoKit, drainTimeout: 5.0, makeEngine: { mtProtoKit }))
+        XCTAssertEqual(mtProtoKit.sessions[0].awaitedLaunchLead, 0)
+    }
+
+    /// A lead its caller cancelled ends the wait too.
+    func testAReplacementAfterTheLeadWasCancelledAwaitsNothing() {
+        let rust = DrainEngine(kind: .rust)
+        let mtProtoKit = DrainEngine(kind: .mtProtoKit)
+        let switching = SwitchingNetworkEngine(engine: rust)
+        let session = switching.makeSession(datacenterId: 2, role: .main, usageCalculationInfo: nil, delegate: nil)
+        defer { session.stop() }
+        session.awaitLaunchLead()
+        session.requestService.add(leadRequest()).dispose()
+        XCTAssertTrue(switching.switchEngine(to: .mtProtoKit, drainTimeout: 5.0, makeEngine: { mtProtoKit }))
+        XCTAssertEqual(mtProtoKit.sessions[0].awaitedLaunchLead, 0)
     }
 
     func testARequestReleasedAfterAnotherSwitchSkipsTheSessionDrainingInTurn() {

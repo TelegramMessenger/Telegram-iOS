@@ -61,9 +61,9 @@ private final class RecordingUpdateSink: NetworkEngineUpdateSink {
         self.telemetry = telemetry
     }
 
-    func networkSessionDidReset() {
+    func networkSessionDidReset(valid: NetworkSessionResetValidRequests) {
         self.telemetry.sessionReset()
-        self.sink.networkSessionDidReset()
+        self.sink.networkSessionDidReset(valid: valid)
     }
 
     func networkSessionDidReceive(message: Any) {
@@ -109,6 +109,10 @@ private final class RecordingNetworkEngineSession: NetworkEngineSession {
             self.telemetry.setUserOnline(online)
         }
         self.session.setOnline(online)
+    }
+
+    func awaitLaunchLead() {
+        self.session.awaitLaunchLead()
     }
 
     func addUpdateSink(_ sink: NetworkEngineUpdateSink) {

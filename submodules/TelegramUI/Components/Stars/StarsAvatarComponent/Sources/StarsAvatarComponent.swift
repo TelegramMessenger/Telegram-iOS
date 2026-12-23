@@ -12,10 +12,31 @@ import BundleIconComponent
 import MultilineTextComponent
 import GiftItemComponent
 
+/// `Wallet/TransactionExchange` (a white disc with "↓↑" cut out, on a 40pt canvas) cropped to the 28pt canvas of
+/// `Wallet/TransactionArrow`, so that both discs come out the same size.
+private let exchangeTransactionIcon: UIImage? = {
+    guard let image = UIImage(bundleImageName: "Wallet/TransactionExchange") else {
+        return nil
+    }
+    let size = CGSize(width: 28.0, height: 28.0)
+    let format = UIGraphicsImageRendererFormat()
+    format.opaque = false
+    return UIGraphicsImageRenderer(size: size, format: format).image { _ in
+        image.draw(in: CGRect(
+            origin: CGPoint(x: (size.width - image.size.width) * 0.5, y: (size.height - image.size.height) * 0.5),
+            size: image.size
+        ))
+    }
+}()
+
 public final class StarsAvatarComponent: Component {
     public enum Direction: Equatable {
         case incoming
         case outgoing
+        /// Value went both ways, e.g. an on-chain gift purchase (Grams out, the gift in).
+        case exchange
+        /// Value went both ways with Grams coming in, e.g. a gift sold through an accepted offer.
+        case incomingExchange
     }
 
     public enum Peer: Equatable {
@@ -438,7 +459,7 @@ public final class StarsAvatarComponent: Component {
             case let .transaction(direction):
                 iconInset = 6.0
                 switch direction {
-                case .incoming:
+                case .incoming, .incomingExchange:
                     self.backgroundView.image = generateGradientFilledCircleImage(
                         diameter: size.width,
                         colors: [
@@ -447,8 +468,10 @@ public final class StarsAvatarComponent: Component {
                         ],
                         direction: .vertical
                     )
-                    iconRotation = .pi
-                case .outgoing:
+                    if case .incoming = direction {
+                        iconRotation = .pi
+                    }
+                case .outgoing, .exchange:
                     self.backgroundView.image = generateGradientFilledCircleImage(
                         diameter: size.width,
                         colors: [
@@ -461,7 +484,11 @@ public final class StarsAvatarComponent: Component {
                 self.backgroundView.isHidden = false
                 self.iconView.isHidden = false
                 self.avatarNode.isHidden = true
-                self.iconView.image = UIImage(bundleImageName: "Wallet/TransactionArrow")
+                if direction == .exchange || direction == .incomingExchange {
+                    self.iconView.image = exchangeTransactionIcon
+                } else {
+                    self.iconView.image = UIImage(bundleImageName: "Wallet/TransactionArrow")
+                }
             case .search:
                 iconInset = 6.0
                 self.backgroundView.image = generateGradientFilledCircleImage(

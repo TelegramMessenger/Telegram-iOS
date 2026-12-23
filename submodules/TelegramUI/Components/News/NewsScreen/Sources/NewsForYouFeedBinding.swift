@@ -14,15 +14,32 @@ final class NewsForYouFeedBinding {
     private(set) var state: ForYouFeedContext.State?
     private var messages: [EngineMessage.Id: EngineMessage] = [:]
     private var interests: EngineInterestCategories?
+    /// For you's sponsored posts (`feed.getSponsoredMessages` with `for_you`), placed among the posts.
+    private let ads: NewsFeedAdsModel
+    /// The ads the last `items` showed, by row identity (`NewsAdIdentity`).
+    var shownAds: [NewsAdIdentity: NewsFeedAd] {
+        return self.ads.placedAds
+    }
     /// The local selection while the 1 s autosave is pending or in flight.
     private var pendingSelection: [Int32]?
     private var saveTimer: SwiftSignalKit.Timer?
     private var stateDisposable: Disposable?
     private var interestsDisposable: Disposable?
+    private let interestsRefreshDisposable = MetaDisposable()
     private let saveDisposable = MetaDisposable()
     private var reload = NewsReloadTracker()
     /// A pull to refresh in flight: the posts the feed held when it began, and whether its refresh was seen running.
     private var pullRefresh: (knownKeys: Set<AnyHashable>, sawRefreshing: Bool)?
+    /// The refresh opening the feed started (`refreshOnOpen`), in flight: as `pullRefresh`.
+    private var openRefresh: (knownKeys: Set<AnyHashable>, sawRefreshing: Bool)?
+    /// The feed opened and its refresh has not been decided yet (the cached feed may not be read yet).
+    private var wantsOpenRefresh = false
+    private var isOpenRefreshScheduled = false
+    /// When the feed's head was last refreshed (an open's, a pull's or a reload's refresh, or its first load), in
+    /// wall-clock seconds: an open refreshes again only `NewsForYouOpenRefresh.interval` later. nil before any this launch.
+    private var lastRefreshTime: Double?
+    /// The posts an open's refresh put above the rows, until the user scrolls to them: the New posts pill counts them.
+    private(set) var newPosts = NewsForYouNewPosts()
     /// Posts a pull brought: marked fresh when the drop lands (spec §1.5).
     private var heldBack = Set<AnyHashable>()
     /// While a pull runs and until its result is shown: the feed as it was when the pull began. The rows show it, so
@@ -32,11 +49,20 @@ final class NewsForYouFeedBinding {
     private var freshReveal: (keys: Set<AnyHashable>, time: Double)?
     var onPullRefreshEnded: ((NewsRefreshOutcome) -> Void)?
 
-    var updated: (() -> Void)?
+    /// What the list starts with is known: the cached feed is read, with its messages (the observer takes no state
+    /// before them). Its posts, or the skeleton when nothing is cached.
+    var hasDecidedFirstContent: Bool {
+        return self.state?.didLoadSnapshot ?? false
+    }
+
+    /// `insertsAbove`: an open's refresh landed. Its posts go in above what is on screen, which must stay put.
+    var updated: ((_ insertsAbove: Bool) -> Void)?
 
     init(context: AccountContext) {
         self.context = context
-        self.feed = context.engine.feed.forYouFeedContext()
+        // Held until News is first shown (`releaseRequests()`): loading News sends nothing.
+        self.feed = context.engine.feed.forYouFeedContext(requestsHeld: true)
+        self.ads = NewsFeedAdsModel(engine: context.engine, feed: .forYou)
         let engine = context.engine
         let state = self.feed.state
         let ids = state
@@ -68,27 +94,68 @@ final class NewsForYouFeedBinding {
                     self.onPullRefreshEnded?(fresh.isEmpty ? .nothing : .posts(fresh.count))
                 }
             }
-            self.updated?()
+            var insertsAbove = false
+            if var open = self.openRefresh {
+                if state.isRefreshing {
+                    open.sawRefreshing = true
+                    self.openRefresh = open
+                } else if open.sawRefreshing {
+                    // Past the resolve guard: the batch's messages are loaded, so its posts go in now.
+                    self.openRefresh = nil
+                    self.newPosts.add(newsForYouFreshPostKeys(knownKeys: open.knownKeys, items: state.items))
+                    insertsAbove = true
+                }
+            }
+            if self.wantsOpenRefresh {
+                self.scheduleOpenRefresh()
+            }
+            self.updated?(insertsAbove)
         })
+        // An ad arriving in a slot on screen goes in without moving what is above it (the pass that keeps what is on
+        // screen, as an open's refresh's).
+        self.ads.updated = { [weak self] in
+            self?.updated?(true)
+        }
         self.interestsDisposable = (engine.feed.interestCategories()
         |> deliverOnMainQueue).start(next: { [weak self] interests in
             guard let self else {
                 return
             }
             self.interests = interests
-            self.updated?()
+            self.updated?(false)
         })
     }
 
     deinit {
         self.stateDisposable?.dispose()
         self.interestsDisposable?.dispose()
+        self.interestsRefreshDisposable.dispose()
         self.saveDisposable.dispose()
         self.saveTimer?.invalidate()
     }
 
+    /// News is shown for the first time: the feed's held requests go out, and the interests are fetched.
+    func releaseRequests() {
+        self.feed.releaseRequests()
+        self.ads.releaseRequests()
+        self.interestsRefreshDisposable.set(self.context.engine.feed.refreshInterestCategories().start())
+    }
+
     private var selectedInterestIds: Set<Int32> {
         return Set(self.pendingSelection ?? self.interests?.selectedIds ?? [])
+    }
+
+    /// A sponsored post reported (or hidden by the report's answer): it leaves the feed for the screen's lifetime.
+    func removeAd(opaqueId: Data) {
+        guard self.ads.remove(opaqueId: opaqueId) else {
+            return
+        }
+        self.updated?(false)
+    }
+
+    /// A sponsored post was seen (half on screen while For you is shown and read): it keeps its post from now on.
+    func markAdShown(opaqueId: Data) {
+        self.ads.markShown(opaqueId: opaqueId)
     }
 
     func toggleInterest(_ id: Int32) {
@@ -100,7 +167,7 @@ final class NewsForYouFeedBinding {
         }
         let ordered = (self.interests?.categories.map(\.id) ?? []).filter { selection.contains($0) }
         self.pendingSelection = ordered
-        self.updated?()
+        self.updated?(false)
 
         self.saveTimer?.invalidate()
         let timer = SwiftSignalKit.Timer(timeout: 1.0, repeat: false, completion: { [weak self] in
@@ -115,7 +182,7 @@ final class NewsForYouFeedBinding {
                 }
                 if self.pendingSelection == selection {
                     self.pendingSelection = nil
-                    self.updated?()
+                    self.updated?(false)
                     // The server now recommends by the new selection; an empty feed has nothing to lose.
                     if let state = self.state, !state.items.contains(where: { if case .post = $0 { return true } else { return false } }) {
                         self.feed.refresh()
@@ -133,17 +200,38 @@ final class NewsForYouFeedBinding {
         guard let state = self.state, state.didLoadSnapshot else {
             return
         }
+        // The reload shows the feed from its top: an open's refresh in flight becomes the reload's (the feed runs one at
+        // a time), and nothing is above the screen for the pill.
+        self.openRefresh = nil
+        self.newPosts.removeAll()
+        self.lastRefreshTime = CFAbsoluteTimeGetCurrent()
         let token = self.reload.begin(isLoading: state.isRefreshing)
         self.feed.refresh()
-        self.updated?()
+        // The reload shows the feed anew: its ads are asked for again, and none keeps a post.
+        self.ads.clearShown()
+        self.ads.refresh()
+        self.updated?(false)
         // Offline the request waits for the connection instead of failing: give the rows back meanwhile (a late
         // batch still lands on top).
         Queue.mainQueue().after(NewsReloadTracker.timeout, { [weak self] in
             guard let self, self.reload.expire(token: token) else {
                 return
             }
-            self.updated?()
+            self.updated?(false)
         })
+    }
+
+    /// The recommendation a post's message came with.
+    func recommendation(for messageId: EngineMessage.Id) -> EngineFeedRecommendation? {
+        guard let state = self.state else {
+            return nil
+        }
+        for item in state.items {
+            if case let .post(entry) = item, let recommendation = entry.recommendations?.first(where: { $0.messageId == messageId }) {
+                return recommendation
+            }
+        }
+        return nil
     }
 
     /// The feed's posts in order, with their channels, for the "Post hidden" flow.
@@ -160,16 +248,81 @@ final class NewsForYouFeedBinding {
         return result
     }
 
-    /// The rows, or none while the first load is under way (`isLoading`): the list's skeleton stands in then.
+    /// The feed opened (News appeared, the app came back with News on screen, the tab was selected): on the first open
+    /// after launch, or ten minutes after the feed's last refresh, a new batch is fetched and put above the rows, as
+    /// `newsForYouOpenRefresh` decides. On a later turn: the feed lives on the main
+    /// queue and pushes its state synchronously, which must not happen mid-layout or inside this binding's own state
+    /// observer.
+    func refreshOnOpen() {
+        self.wantsOpenRefresh = true
+        self.scheduleOpenRefresh()
+    }
+
+    private func scheduleOpenRefresh() {
+        guard !self.isOpenRefreshScheduled else {
+            return
+        }
+        self.isOpenRefreshScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else {
+                return
+            }
+            self.isOpenRefreshScheduled = false
+            self.startOpenRefreshIfWanted()
+        }
+    }
+
+    private func startOpenRefreshIfWanted() {
+        // No state yet: the first one asks again.
+        guard self.wantsOpenRefresh, let state = self.state else {
+            return
+        }
+        let hasPosts = state.items.contains(where: { item in
+            if case .post = item {
+                return true
+            }
+            return false
+        })
+        let isRefreshOwned = self.holdingSnapshot != nil || self.pullRefresh != nil || self.openRefresh != nil
+        let now = CFAbsoluteTimeGetCurrent()
+        switch newsForYouOpenRefresh(didLoadSnapshot: state.didLoadSnapshot, hasPosts: hasPosts, isRefreshing: state.isRefreshing, isRefreshOwned: isRefreshOwned, isReloading: self.reload.isActive, lastRefreshTime: self.lastRefreshTime, now: now) {
+        case .wait:
+            break
+        case .skip:
+            self.wantsOpenRefresh = false
+        case .firstLoad:
+            self.wantsOpenRefresh = false
+            self.lastRefreshTime = now
+        case .refresh:
+            self.wantsOpenRefresh = false
+            self.lastRefreshTime = now
+            // Before the request: it pushes its running state at once.
+            self.openRefresh = (newsForYouPostKeys(state.items), false)
+            self.feed.refresh()
+            self.ads.refresh()
+        }
+    }
+
     func beginPullRefresh() {
         guard let state = self.state else {
             self.onPullRefreshEnded?(.nothing)
             return
         }
+        // An open's refresh in flight becomes the pull's (the feed runs one at a time). A pull begins at the top, where
+        // an open's posts are on screen: nothing is left for the pill.
+        self.openRefresh = nil
+        self.newPosts.removeAll()
+        self.lastRefreshTime = CFAbsoluteTimeGetCurrent()
         let knownKeys = newsForYouPostKeys(state.items)
         self.pullRefresh = (knownKeys, state.isRefreshing)
         self.holdingSnapshot = state.items
         self.feed.refresh()
+        self.ads.refresh()
+    }
+
+    /// The rows on screen: the New posts pill's posts there and below are seen (`NewsForYouNewPosts`).
+    func noteVisibleRows(identities: [AnyHashable], rows: [(index: Int, frame: CGRect)], viewport: CGRect) {
+        self.newPosts.noteVisible(identities: identities, rows: rows, viewport: viewport)
     }
 
     /// The refresh's result may be shown: its posts become rows, marked fresh. A later reveal replaces these marks.
@@ -185,15 +338,17 @@ final class NewsForYouFeedBinding {
                 return
             }
             self.freshReveal = nil
-            self.updated?()
+            self.updated?(false)
         })
     }
 
+    /// The rows, or none while the first load is under way (`isLoading`): the list's skeleton stands in then. Nothing
+    /// at all, not even the skeleton, until the cached feed is read, so cached posts appear without an animation.
     func items(environment: NewsFeedItemEnvironment) -> (items: [CoreListComponentItem], isLoading: Bool, hasPosts: Bool) {
         let presentationData = environment.presentationData
         let theme = presentationData.theme
-        guard let state = self.state else {
-            return ([], true, false)
+        guard let state = self.state, state.didLoadSnapshot else {
+            return ([], false, false)
         }
         if self.reload.isActive {
             return ([], true, false)
@@ -225,12 +380,39 @@ final class NewsForYouFeedBinding {
             }
             return false
         }, revealTime: self.freshReveal?.time ?? 0.0)
+        let showsInterests = !(self.interests?.categories.isEmpty ?? true)
+        // The sponsored posts after their posts (`NewsFeedAdsModel`): a post row's identity is its post's.
+        let postIdentities: [AnyHashable] = rows.compactMap { row in
+            if case let .post(entry) = row {
+                return newsPostIdentity(entry)
+            }
+            return nil
+        }
+        let adsAfterPost = self.ads.ads(posts: postIdentities, debugFixture: {
+            #if DEBUG
+            for row in rows {
+                if case let .post(entry) = row, let source = entry.messageIds.lazy.compactMap({ self.messages[$0] }).first(where: { message in message.media.contains(where: { $0 is TelegramMediaImage }) }) {
+                    return newsDebugAd(source: source)
+                }
+            }
+            #endif
+            return nil
+        })
         for (index, row) in rows.enumerated() {
             switch row {
             case let .post(entry):
-                if let postItem = newsPostItem(entry: entry, messages: self.messages, environment: environment, fresh: segments[index]), usedIdentities.insert(postItem.identity).inserted {
+                var aboveInterests = false
+                if index + 1 < rows.count, case .interests = rows[index + 1], showsInterests {
+                    aboveInterests = true
+                }
+                // An ad after this post stands between it and the interests block, and draws that separator instead.
+                let ad = adsAfterPost[newsPostIdentity(entry)]
+                if let postItem = newsPostItem(entry: entry, messages: self.messages, environment: environment, fresh: segments[index], separatorFromEdge: aboveInterests && ad == nil), usedIdentities.insert(postItem.identity).inserted {
                     result.append(postItem)
                     hasPosts = true
+                    if let ad, let adItem = newsAdItem(ad: ad, environment: environment, separatorFromEdge: aboveInterests), usedIdentities.insert(adItem.identity).inserted {
+                        result.append(adItem)
+                    }
                 }
             case .interests:
                 guard let interests = self.interests, !interests.categories.isEmpty, usedIdentities.insert(AnyHashable("interests")).inserted else {
@@ -239,7 +421,6 @@ final class NewsForYouFeedBinding {
                 result.append(CoreListComponentItem(identity: AnyHashable("interests"), component: AnyComponent(NewsInterestsBlockComponent(
                     context: environment.context,
                     theme: theme,
-                    icon: "📰",
                     title: presentationData.strings.News_Interests_Title,
                     categories: interests.categories,
                     selectedIds: self.selectedInterestIds,
@@ -251,6 +432,8 @@ final class NewsForYouFeedBinding {
         }
         // Without posts, `result` holds only the interests block, which stays above the status row.
         switch newsForYouListStatus(hasPosts: hasPosts, didLoadSnapshot: state.didLoadSnapshot, isLoadingMore: state.isLoadingMore, isExhausted: state.isExhausted, hasError: state.hasError) {
+        case .awaitingSnapshot:
+            return ([], false, false)
         case .placeholders:
             return ([], true, false)
         case .error:

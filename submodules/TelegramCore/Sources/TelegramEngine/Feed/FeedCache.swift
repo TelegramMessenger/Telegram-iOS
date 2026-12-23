@@ -8,6 +8,7 @@ private enum FeedCacheKind: UInt8 {
     case forYouFeed = 1
     case interestCategories = 2
     case readState = 3
+    case sponsoredMessages = 4
 }
 
 private func feedCacheEntryId(_ kind: FeedCacheKind, filterId: Int32? = nil) -> ItemCacheEntryId {
@@ -29,6 +30,14 @@ func feedReadStateEntryId(filterId: Int32) -> ItemCacheEntryId {
 
 func forYouFeedCacheEntryId() -> ItemCacheEntryId {
     return feedCacheEntryId(.forYouFeed)
+}
+
+/// A feed's last ads answer (`FeedSponsoredMessagesContext`): the kind, then the feed.
+func feedSponsoredMessagesEntryId(_ feed: EngineFeedSponsoredMessagesFeed) -> ItemCacheEntryId {
+    let key = ValueBoxKey(length: 2)
+    key.setUInt8(0, value: FeedCacheKind.sponsoredMessages.rawValue)
+    key.setUInt8(1, value: feed.rawValue)
+    return ItemCacheEntryId(collectionId: Namespaces.CachedItemCollection.feed, key: key)
 }
 
 func feedInterestCategoriesEntryId() -> ItemCacheEntryId {

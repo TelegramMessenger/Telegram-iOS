@@ -29,8 +29,12 @@ struct AccountsListView: View {
                     .accessibilityIdentifier("accountRow.\(row.id.uuidString)")
             }
             Section {
-                HStack {
-                    Text("+ Add account")
+                HStack(spacing: 8) {
+                    Image(systemName: "plus")
+                        .font(.body.weight(.semibold))
+                        .frame(width: 20)
+                    Text("Add account")
+                        .font(.body)
                     Spacer()
                 }
                 .contentShape(Rectangle())

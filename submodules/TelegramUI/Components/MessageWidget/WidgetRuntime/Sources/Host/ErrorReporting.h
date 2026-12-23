@@ -3,10 +3,13 @@
 #pragma once
 
 #include <cstdint>
+#include <span>
 #include <string>
 
-#include "quickjs.h"
-#include "Sources/Support/Values.h"
+#include "Sources/Engine/Atom.h"
+#include "Sources/Engine/Cx.h"
+#include "Sources/Engine/String.h"
+#include "Sources/Engine/Value.h"
 
 namespace wr {
 
@@ -19,22 +22,18 @@ namespace wr {
 /// (R5). Those reads count as script (Runtime::ConversionScope), so no microtask checkpoint runs inside them; the
 /// ErrorEvent's listeners are outermost calls as usual. Throws only Aborted: a native failure on the way (out of memory,
 /// the host's diagnostic) latches.
-void reportTheException(JSContext* ctx, JSValue exception);
+void reportTheException(Cx* ctx, Value exception);
 /// Calls `fn` (this `thisArg`) and reports what it throws. Returns its value (undefined after a report). Throws Aborted.
-Value invokeWithReport(JSContext* ctx, JSValueConst fn, JSValueConst thisArg, int argc, JSValueConst* argv);
+Value invokeWithReport(Cx* ctx, const Local& fn, const Local& thisArg, std::span<const Local> args);
+/// invokeWithReport with arguments the caller keeps rooted (callFunctionWithValues).
+Value invokeWithReportWithValues(Cx* ctx, const Local& fn, const Local& thisArg, std::span<const Value> args);
 /// `prefix` + ToString(value), the string cut at kMaxDiagnosticBytes, for Host::diagnostic; "exception" in its place
 /// when ToString throws. The conversion counts as script (Runtime::ConversionScope). Throws only Aborted.
-std::string describeForHost(JSContext* ctx, JSValueConst value, const char* prefix);
+std::string describeForHost(Cx* ctx, const Local& value, const char* prefix);
 
-struct ErrorLocation {
-    /// The empty string when there is no location.
-    String filename;
-    uint32_t lineno = 0;
-    uint32_t colno = 0;
-};
 /// The first frame of an Error's `stack` that has a location ("    at f (file:12:7)" or, for a syntax error,
 /// "    at file:12:7"); empty for anything else, and when reading `stack` throws. The `stack` read counts as script
 /// (Runtime::ConversionScope). The stack is read in place. Throws only Aborted.
-ErrorLocation errorLocation(JSContext* ctx, JSValueConst exception);
+ErrorLocation errorLocation(Cx* ctx, const Local& exception);
 
 } // namespace wr

@@ -8,13 +8,13 @@
 namespace wr {
 
 /// "the html element": the document element, if it is an html element.
-static Element* htmlElementOf(Document& document, JSContext* ctx) {
+static Element* htmlElementOf(Document& document, Cx* ctx) {
     Element* root = document.documentElementNode();
     return root && root->hasHTMLName(DOMState::of(ctx).name(Name::html)) ? root : nullptr;
 }
 
 /// The first child of `parent` that is an HTML element named `a` or `b`.
-static Element* firstHTMLChild(JSContext* ctx, Element* parent, JSAtom a, JSAtom b) {
+static Element* firstHTMLChild(Cx* ctx, Element* parent, AtomId a, AtomId b) {
     if (!parent) {
         return nullptr;
     }
@@ -27,12 +27,12 @@ static Element* firstHTMLChild(JSContext* ctx, Element* parent, JSAtom a, JSAtom
     return nullptr;
 }
 
-HTMLElement* Document::head(JSContext* ctx) {
-    JSAtom head = DOMState::of(ctx).name(Name::head);
+HTMLElement* Document::head(Cx* ctx) {
+    AtomId head = DOMState::of(ctx).name(Name::head);
     return static_cast<HTMLElement*>(firstHTMLChild(ctx, htmlElementOf(*this, ctx), head, head));
 }
 
-Element* Document::activeElement(JSContext* ctx) {
+Element* Document::activeElement(Cx* ctx) {
     DOMState* state = DOMState::find(ctx);
     if (!state || !state->hasDocument() || &state->document() != this) {
         return nullptr;
@@ -44,12 +44,12 @@ Element* Document::activeElement(JSContext* ctx) {
     return this->documentElementNode();
 }
 
-HTMLElement* Document::body(JSContext* ctx) {
+HTMLElement* Document::body(Cx* ctx) {
     DOMState& state = DOMState::of(ctx);
     return static_cast<HTMLElement*>(firstHTMLChild(ctx, htmlElementOf(*this, ctx), state.name(Name::body), state.name(Name::frameset)));
 }
 
-void Document::setBody(JSContext* ctx, OrNull<HTMLElement> value) {
+void Document::setBody(Cx* ctx, OrNull<HTMLElement> value) {
     DOMState& state = DOMState::of(ctx);
     HTMLElement* element = value.ptr;
     if (!element || !(element->hasHTMLName(state.name(Name::body)) || element->hasHTMLName(state.name(Name::frameset)))) {
@@ -71,8 +71,8 @@ void Document::setBody(JSContext* ctx, OrNull<HTMLElement> value) {
 }
 
 /// "the title element": the first HTML title element in tree order.
-static Element* titleElement(Document& document, JSContext* ctx) {
-    JSAtom title = DOMState::of(ctx).name(Name::title);
+static Element* titleElement(Document& document, Cx* ctx) {
+    AtomId title = DOMState::of(ctx).name(Name::title);
     for (Node* n = document.nextInTreeOrder(&document); n; n = n->nextInTreeOrder(&document)) {
         if (n->isElement() && static_cast<Element*>(n)->hasHTMLName(title)) {
             return static_cast<Element*>(n);
@@ -81,13 +81,13 @@ static Element* titleElement(Document& document, JSContext* ctx) {
     return nullptr;
 }
 
-String Document::title(JSContext* ctx) {
+String Document::title(Cx* ctx) {
     Element* element = titleElement(*this, ctx);
     if (!element) {
         return String();
     }
     // The title element's child text content: its Text children's data only.
-    Vector<char16_t> text{JSAllocator<char16_t>(JS_GetRuntime(ctx))};
+    Vector<char16_t> text{Allocator<char16_t>(ctx)};
     for (size_t i = 0; i < element->childCount(); i++) {
         Node* c = element->childAt(i);
         if (c->type() == NodeType::Text) {
@@ -97,11 +97,11 @@ String Document::title(JSContext* ctx) {
     return stripAndCollapseASCIIWhitespace(ctx, String::fromUTF16(ctx, text.data(), text.size()));
 }
 
-Ref<NodeList> Document::getElementsByName(JSContext* ctx, String elementName) {
+Ref<NodeList> Document::getElementsByName(Cx* ctx, String elementName) {
     return Ref<NodeList>(create<NameNodeList>(ctx, idl::kNodeList, ctx, *this, elementName));
 }
 
-void Document::setTitle(JSContext* ctx, String value) {
+void Document::setTitle(Cx* ctx, String value) {
     // Only a document whose element is in the HTML namespace has a title to set here.
     Element* root = this->documentElementNode();
     if (!root || root->ns() != Namespace::HTML) {
@@ -113,13 +113,13 @@ void Document::setTitle(JSContext* ctx, String value) {
         if (!head) {
             return;
         }
-        element = createElementNode(ctx, *this, Namespace::HTML, DOMState::of(ctx).name(Name::title), JS_ATOM_NULL, JS_ATOM_NULL);
+        element = createElementNode(ctx, *this, Namespace::HTML, DOMState::of(ctx).name(Name::title), kNullAtom, kNullAtom);
         preInsert(ctx, *element, *head, nullptr);
     }
     stringReplaceAll(ctx, value, *element);
 }
 
-String Document::visibilityState(JSContext* ctx) {
+String Document::visibilityState(Cx* ctx) {
     return String::fromUTF8(ctx, m_hidden ? "hidden" : "visible");
 }
 

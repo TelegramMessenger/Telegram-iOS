@@ -5,15 +5,58 @@ internal import TelegramApi
 import MtProtoKit
 
 func _internal_updateChannelMemberBannedRights(account: Account, peerId: PeerId, memberId: PeerId, rights: TelegramChatBannedRights?) -> Signal<(ChannelParticipant?, RenderedChannelParticipant?, Bool), NoError> {
-    return _internal_fetchChannelParticipant(account: account, peerId: peerId, participantId: memberId)
-    |> mapToSignal { currentParticipant -> Signal<(ChannelParticipant?, RenderedChannelParticipant?, Bool), NoError> in
-        return account.postbox.transaction { transaction -> Signal<(ChannelParticipant?, RenderedChannelParticipant?, Bool), NoError> in
-            if let peer = transaction.getPeer(peerId), let inputChannel = apiInputChannel(peer), let _ = transaction.getPeer(account.peerId), let memberPeer = transaction.getPeer(memberId), let inputPeer = apiInputPeer(memberPeer) {
+    return updateChannelMemberBannedRights(postbox: account.postbox, accountPeerId: account.peerId, peerId: peerId, memberId: memberId, rights: rights, currentParticipant: _internal_fetchChannelParticipant(account: account, peerId: peerId, participantId: memberId), inputPeer: apiInputPeer, missingPeer: { .complete() }, send: { inputChannel, inputPeer, apiRights in
+        return account.network.request(Api.functions.channels.editBanned(channel: inputChannel, participant: inputPeer, bannedRights: apiRights))
+        |> retryRequest
+    }, addUpdates: { updates in
+        account.stateManager.addUpdates(updates)
+    })
+}
+
+/// Removing a member from a supergroup's members list (issue #266): unlike the ban screens' `editBanned`, a member
+/// stored without an access hash is named with hash 0 (`removedMemberInputPeer`), and a refusal fails the removal
+/// instead of being retried, so the list can bring the row back and say so.
+func _internal_removeChannelMember(account: Account, peerId: PeerId, memberId: PeerId, rights: TelegramChatBannedRights) -> Signal<(ChannelParticipant?, RenderedChannelParticipant?, Bool), RemovePeerMemberError> {
+    return removeChannelMember(postbox: account.postbox, accountPeerId: account.peerId, peerId: peerId, memberId: memberId, rights: rights, currentParticipant: _internal_fetchChannelParticipant(account: account, peerId: peerId, participantId: memberId), sendEditBanned: { inputChannel, inputPeer, apiRights in
+        return account.network.request(Api.functions.channels.editBanned(channel: inputChannel, participant: inputPeer, bannedRights: apiRights))
+    }, addUpdates: { updates in
+        account.stateManager.addUpdates(updates)
+    })
+}
+
+func removeChannelMember(postbox: Postbox, accountPeerId: PeerId, peerId: PeerId, memberId: PeerId, rights: TelegramChatBannedRights, currentParticipant: Signal<ChannelParticipant?, NoError>, sendEditBanned: @escaping (Api.InputChannel, Api.InputPeer, Api.ChatBannedRights) -> Signal<Api.Updates, MTRpcError>, addUpdates: @escaping (Api.Updates) -> Void) -> Signal<(ChannelParticipant?, RenderedChannelParticipant?, Bool), RemovePeerMemberError> {
+    return updateChannelMemberBannedRights(postbox: postbox, accountPeerId: accountPeerId, peerId: peerId, memberId: memberId, rights: rights, currentParticipant: currentParticipant, inputPeer: { memberPeer in
+        if apiInputPeer(memberPeer) == nil, memberPeer is TelegramUser {
+            Logger.shared.log("RemovePeerMember", "\(memberId) has no access hash: editBanned with hash 0")
+        }
+        return removedMemberInputPeer(memberPeer)
+    }, missingPeer: {
+        Logger.shared.log("RemovePeerMember", "no request: \(peerId) is not a known channel or \(memberId) not a known member")
+        return .fail(.generic)
+    }, send: { inputChannel, inputPeer, apiRights in
+        return sendEditBanned(inputChannel, inputPeer, apiRights)
+        |> `catch` { error -> Signal<Api.Updates, RemovePeerMemberError> in
+            // Every refusal fails it: a supergroup bans non-members too, so there is no "already out" answer to
+            // record as a kick.
+            Logger.shared.log("RemovePeerMember", "editBanned \(memberId) in \(peerId) failed: \(error.errorCode) \(error.errorDescription ?? "")")
+            return .fail(.generic)
+        }
+    }, addUpdates: addUpdates)
+}
+
+/// `channels.editBanned` and the local bookkeeping after it. `inputPeer` names the member, `missingPeer` answers when
+/// the channel, the account or the member is unknown, `send` sends the request.
+private func updateChannelMemberBannedRights<E>(postbox: Postbox, accountPeerId: PeerId, peerId: PeerId, memberId: PeerId, rights: TelegramChatBannedRights?, currentParticipant: Signal<ChannelParticipant?, NoError>, inputPeer: @escaping (Peer) -> Api.InputPeer?, missingPeer: @escaping () -> Signal<(ChannelParticipant?, RenderedChannelParticipant?, Bool), E>, send: @escaping (Api.InputChannel, Api.InputPeer, Api.ChatBannedRights) -> Signal<Api.Updates, E>, addUpdates: @escaping (Api.Updates) -> Void) -> Signal<(ChannelParticipant?, RenderedChannelParticipant?, Bool), E> {
+    return currentParticipant
+    |> castError(E.self)
+    |> mapToSignal { currentParticipant -> Signal<(ChannelParticipant?, RenderedChannelParticipant?, Bool), E> in
+        return postbox.transaction { transaction -> Signal<(ChannelParticipant?, RenderedChannelParticipant?, Bool), E> in
+            if let peer = transaction.getPeer(peerId), let inputChannel = apiInputChannel(peer), let _ = transaction.getPeer(accountPeerId), let memberPeer = transaction.getPeer(memberId), let inputPeer = inputPeer(memberPeer) {
                 let updatedParticipant: ChannelParticipant
                 if let currentParticipant = currentParticipant, case let .member(_, invitedAt, _, currentBanInfo, _, subscriptionUntilDate) = currentParticipant {
                     let banInfo: ChannelParticipantBannedInfo?
                     if let rights = rights, !rights.flags.isEmpty {
-                        banInfo = ChannelParticipantBannedInfo(rights: rights, restrictedBy: currentBanInfo?.restrictedBy ?? account.peerId, timestamp: currentBanInfo?.timestamp ?? Int32(Date().timeIntervalSince1970), isMember: currentBanInfo?.isMember ?? true)
+                        banInfo = ChannelParticipantBannedInfo(rights: rights, restrictedBy: currentBanInfo?.restrictedBy ?? accountPeerId, timestamp: currentBanInfo?.timestamp ?? Int32(Date().timeIntervalSince1970), isMember: currentBanInfo?.isMember ?? true)
                     } else {
                         banInfo = nil
                     }
@@ -21,7 +64,7 @@ func _internal_updateChannelMemberBannedRights(account: Account, peerId: PeerId,
                 } else {
                     let banInfo: ChannelParticipantBannedInfo?
                     if let rights = rights, !rights.flags.isEmpty {
-                        banInfo = ChannelParticipantBannedInfo(rights: rights, restrictedBy: account.peerId, timestamp: Int32(Date().timeIntervalSince1970), isMember: false)
+                        banInfo = ChannelParticipantBannedInfo(rights: rights, restrictedBy: accountPeerId, timestamp: Int32(Date().timeIntervalSince1970), isMember: false)
                     } else {
                         banInfo = nil
                     }
@@ -35,10 +78,9 @@ func _internal_updateChannelMemberBannedRights(account: Account, peerId: PeerId,
                     apiRights = .chatBannedRights(.init(flags: 0, untilDate: 0))
                 }
                 
-                return account.network.request(Api.functions.channels.editBanned(channel: inputChannel, participant: inputPeer, bannedRights: apiRights))
-                |> retryRequest
-                |> mapToSignal { result -> Signal<(ChannelParticipant?, RenderedChannelParticipant?, Bool), NoError> in
-                    account.stateManager.addUpdates(result)
+                return send(inputChannel, inputPeer, apiRights)
+                |> mapToSignal { result -> Signal<(ChannelParticipant?, RenderedChannelParticipant?, Bool), E> in
+                    addUpdates(result)
                     
                     var wasKicked = false
                     var wasBanned = false
@@ -77,7 +119,7 @@ func _internal_updateChannelMemberBannedRights(account: Account, peerId: PeerId,
                     
                     let isMember = !wasKicked && !isKicked
                     
-                    return account.postbox.transaction { transaction -> (ChannelParticipant?, RenderedChannelParticipant?, Bool) in
+                    return postbox.transaction { transaction -> (ChannelParticipant?, RenderedChannelParticipant?, Bool) in
                         transaction.updatePeerCachedData(peerIds: Set([peerId]), update: { _, cachedData -> CachedPeerData? in
                             if let cachedData = cachedData as? CachedChannelData {
                                 var updatedData = cachedData
@@ -148,11 +190,13 @@ func _internal_updateChannelMemberBannedRights(account: Account, peerId: PeerId,
                         
                         return (currentParticipant, RenderedChannelParticipant(participant: updatedParticipant, peer: EnginePeer(memberPeer), peers: peers, presences: presences), isMember)
                     }
+                    |> castError(E.self)
                 }
             } else {
-                return .complete()
+                return missingPeer()
             }
         }
+        |> castError(E.self)
         |> switchToLatest
     }
 }

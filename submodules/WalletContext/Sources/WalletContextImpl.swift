@@ -40,7 +40,9 @@ actor WalletContextImpl {
         let request: PreparedEngineTransfer
         var sessionId: UUID? = nil
         var allowsGasless: Bool = true
+        var gaslessMessages: [SendMessage]? = nil
         var isGiftDeposit: Bool = false
+        var stakingOperation: WalletContext.StakingOperation? = nil
     }
 
     struct PendingTransferHistoryReconciliation {
@@ -94,6 +96,9 @@ actor WalletContextImpl {
     var preparedTransfers: [String: PreparedEngineTransferRecord] = [:]
     var pendingTransferCollectibles: [String: Collectible] = [:]
     var pendingGiftDepositIds = Set<String>()
+    /// The traces of this session's staking operations: their raw transactions (the reserve going out and coming back)
+    /// are never shown, the operation is one row.
+    var stakingTraceIds = Set<String>()
     var transferRecipientPeerIds: [String: EnginePeer.Id] = [:]
     var pendingTransferRegistrations: [String: WalletPendingTransferRegistrationRecord] = [:]
     var outgoingTransactionPresentationIdentities: [String: OutgoingTransactionPresentationIdentity] = [:]
@@ -1074,7 +1079,8 @@ actor WalletContextImpl {
                     : current.transactionLt,
                 uiExpiresAt: current.uiExpiresAt,
                 createdAt: current.createdAt,
-                status: status
+                status: status,
+                stakingOperation: current.stakingOperation
             )
             values[index] = updated
             if send.phase == .confirmed, updated != current {
@@ -1282,6 +1288,14 @@ actor WalletContextImpl {
     func publishPresentationState() {
         _ = self.pruneOutgoingTransactionPresentationIdentities(state: self.currentState)
         let presentationIds = self.outgoingTransactionPresentationIds()
+        for pending in self.currentState.pendingTransfers where pending.stakingOperation != nil {
+            if let traceId = pending.streamingTraceId {
+                self.stakingTraceIds.insert(traceId)
+            }
+            if let chainTraceId = pending.streamingData?.chainTraceId {
+                self.stakingTraceIds.insert(chainTraceId)
+            }
+        }
         var collectibleByPendingId: [String: Collectible] = [:]
         for pending in self.currentState.pendingTransfers {
             guard let address = pending.collectibleAddress else {
@@ -1300,6 +1314,7 @@ actor WalletContextImpl {
             presentationIdByTransactionHash: presentationIds.byTransactionHash,
             collectibleByPendingId: collectibleByPendingId,
             giftDepositPendingIds: self.pendingGiftDepositIds,
+            stakingTraceIds: self.stakingTraceIds,
             log: self.logger.log
         ))
     }
@@ -1310,7 +1325,8 @@ actor WalletContextImpl {
             return pending.uiExpiresAt
                 ?? walletPendingTransferUIExpirationTimestamp(from: pending.createdAt)
         case .confirmed:
-            return nil
+            // A staking operation's row comes from the server alone; one that never comes does not wait forever.
+            return pending.stakingOperation != nil ? Int32(clamping: Int64(pending.createdAt) + 600) : nil
         }
     }
 

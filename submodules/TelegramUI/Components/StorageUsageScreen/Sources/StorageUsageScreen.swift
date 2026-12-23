@@ -28,6 +28,7 @@ import BottomButtonPanelComponent
 import GlassBackgroundComponent
 import EdgeEffect
 import MessageWidgetStorage
+import ChatMediaSend
 
 #if DEBUG
 import os.signpost
@@ -2123,18 +2124,9 @@ final class StorageUsageScreenComponent: Component {
                                         guard let self, let component = self.component, let controller = self.controller?() else {
                                             return
                                         }
-                                        let peerInfoController = component.context.sharedContext.makePeerInfoController(
-                                            context: component.context,
-                                            updatedPresentationData: nil,
-                                            peer: peer,
-                                            mode: .generic,
-                                            avatarInitiallyExpanded: false,
-                                            fromChat: false,
-                                            requestsContext: nil
-                                        )
-                                        if let peerInfoController {
-                                            controller.push(peerInfoController)
-                                        }
+                                        component.context.sharedContext.pushPeerInfoController(context: component.context, peer: peer, source: controller, push: { [weak controller] peerInfoController in
+                                            controller?.push(peerInfoController)
+                                        })
                                     })
                                 })
                             ))
@@ -3074,6 +3066,16 @@ final class StorageUsageScreenComponent: Component {
                         if let value = contextStats.categories[mappedCategory] {
                             totalSize += value.size
                         }
+                    }
+                    
+                    if mappedCategories.contains(.misc) {
+                        // The misc clear empties the media box's caches; GIFs and Live Photo videos converted for sending
+                        // are kept outside it, in the legacy documents folder that all accounts share.
+                        let _ = (component.context.sharedContext.activeAccountContexts
+                        |> take(1)
+                        |> mapToSignal { _, accountContexts, _ -> Signal<Int64, NoError> in
+                            return chatMediaSendRemoveStaleConvertedMedia(engines: accountContexts.map { $0.1.engine })
+                        }).startStandalone()
                     }
                     
                     let _ = (component.context.engine.resources.clearStorage(peerId: component.peer?.id, categories: mappedCategories, includeMessages: [], excludeMessages: [])

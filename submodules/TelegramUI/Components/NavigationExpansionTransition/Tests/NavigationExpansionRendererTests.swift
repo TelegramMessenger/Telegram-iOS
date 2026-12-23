@@ -1,5 +1,6 @@
 import XCTest
 import UIKit
+import AsyncDisplayKit
 import Display
 import GlassBackgroundComponent
 @testable import NavigationExpansionTransition
@@ -38,7 +39,7 @@ private final class FakeSource: NavigationExpansionSourceProviding {
         screen.addSubview(self.home)
     }
 
-    let expansionBarExclusions = NavigationBarTransitionExclusions.none
+    var expansionBarExclusions = NavigationBarTransitionExclusions.none
 
     func lendExpansionSource(in screenView: UIView) -> NavigationExpansionSourceLoan? {
         self.lends += 1
@@ -71,8 +72,17 @@ private final class FakeDestination: NavigationExpansionDestinationProviding {
     let home = UIView()
     /// Content that lies on the photo (the profile's header content on the photo path).
     var overlays: [UIView] = []
+    /// Content in front of the avatar, over the labels too (the profile's gifts on the near side of their orbits).
+    var fronts: [UIView] = []
     /// Views around the status that keep their place beside it (the profile's level, username, balance).
     var statusFollowers: [UIView] = []
+    /// Followers that also cross-fade with the status (the profile's level, which the chat's status does not show).
+    var statusFadingFollowers: [UIView] = []
+    /// The photo path's tail on the flying photo (the profile's fade and blur band), and the sharp mask it replaces.
+    var photoTailLayers: [CALayer] = []
+    var photoShapeLayers: [CALayer] = []
+    /// How far the photo's tail reaches below it (the profile's reflection).
+    var photoTailExtent: CGFloat = 0.0
     /// The page below the header, which rides the status (the profile's list and music strip).
     var pageViews: [UIView] = []
     /// Views clipping at the page's top edge (the profile's cover).
@@ -83,6 +93,13 @@ private final class FakeDestination: NavigationExpansionDestinationProviding {
     var screenCornerRadii = makeExpansionGeometry().screenCornerRadii
     /// The avatar's corner radius over its side (a forum's is a rounded square).
     var avatarCornerFraction: CGFloat = 0.5
+    /// As a bot's profile page: its bar has a button of its own where the chat has its avatar.
+    var keepsCompanionInBar = false
+    /// As a bot's profile page: its header is the chat's, at the same place.
+    var holdsHeader = false
+    /// How many of its labels (title, status) it lends, in order: none as a profile whose title draws nothing (a name of
+    /// only invisible characters), which lends no status without its title either.
+    var lentLabelCount = 2
     var lends = 0
     var returns = 0
     private(set) weak var top: UIView?
@@ -111,10 +128,11 @@ private final class FakeDestination: NavigationExpansionDestinationProviding {
         self.lends += 1
         let g = makeExpansionGeometry()
         // On the photo path its avatar view is the expanded photo, as the profile's is.
-        return NavigationExpansionDestinationLoan(avatar: g.avatar, photo: g.photo, avatarView: self.avatarView, avatarRestFrame: self.path == .photo ? g.photo! : g.avatar!, labels: [
+        let labels = [
             NavigationExpansionLabel(view: self.titleView, textCenter: CGPoint(x: 79.0, y: 17.0), textSize: CGSize(width: 158.0, height: 34.0), screenCenter: g.labels[0].destinationCenter, coloring: .multiply([self.titleView.layer], .white)),
-            NavigationExpansionLabel(view: self.statusView, textCenter: CGPoint(x: 65.0, y: 10.0), textSize: CGSize(width: 130.0, height: 20.0), screenCenter: g.labels[1].destinationCenter, coloring: .multiply([self.statusView.layer], .white), followers: self.statusFollowers)
-        ], labelColors: [.white, .white], carriedEdge: g.carriedEdge, appearingViews: self.buttons, appearingCompanions: self.platters.map { [$0] }, overlayViews: self.overlays, backgroundViews: [self.background], listViews: [self.list], pageViews: self.pageViews, pageEdgeViews: self.pageEdgeViews, landingViews: self.landingViews, patternViews: [], glassTint: .purple, screenCornerRadii: self.screenCornerRadii, backButtonFrame: CGRect(x: 16.0, y: 64.0, width: 44.0, height: 44.0), avatarCornerFraction: self.avatarCornerFraction)
+            NavigationExpansionLabel(view: self.statusView, textCenter: CGPoint(x: 65.0, y: 10.0), textSize: CGSize(width: 130.0, height: 20.0), screenCenter: g.labels[1].destinationCenter, coloring: .multiply([self.statusView.layer], .white), followers: self.statusFollowers, fadingFollowers: self.statusFadingFollowers)
+        ].prefix(self.lentLabelCount)
+        return NavigationExpansionDestinationLoan(avatar: g.avatar, photo: g.photo, avatarView: self.avatarView, avatarRestFrame: self.path == .photo ? g.photo! : g.avatar!, labels: Array(labels), labelColors: labels.map { _ in .white }, carriedEdge: g.carriedEdge, appearingViews: self.buttons, appearingCompanions: self.platters.map { [$0] }, overlayViews: self.overlays, frontViews: self.fronts, backgroundViews: [self.background], listViews: [self.list], pageViews: self.pageViews, pageEdgeViews: self.pageEdgeViews, landingViews: self.landingViews, patternViews: [], glassTint: .purple, screenCornerRadii: self.screenCornerRadii, backButtonFrame: CGRect(x: 16.0, y: 64.0, width: 44.0, height: 44.0), avatarCornerFraction: self.avatarCornerFraction, photoTailLayers: self.photoTailLayers, photoShapeLayers: self.photoShapeLayers, photoTailExtent: self.photoTailExtent, holdsHeader: self.holdsHeader)
     }
 
     func returnExpansionDestination() {
@@ -123,6 +141,9 @@ private final class FakeDestination: NavigationExpansionDestinationProviding {
         self.home.addSubview(self.statusView)
         for overlay in self.overlays {
             self.top?.addSubview(overlay)
+        }
+        for front in self.fronts {
+            self.top?.addSubview(front)
         }
         // The renderer takes the avatar out; its provider puts it back at rest, as the profile's does.
         self.top?.addSubview(self.avatarView)
@@ -162,8 +183,30 @@ final class NavigationExpansionRendererTests: XCTestCase {
         XCTAssertEqual(mask.cornerRadius, 22.0, accuracy: 1e-6)
         XCTAssertEqual(renderer.labelHostCentersForTesting.first ?? CGPoint(), g.labels[0].sourceCenter)
         XCTAssertEqual(renderer.destinationLabelAlphasForTesting, [0.0, 0.0])
-        XCTAssertEqual(destination.buttons.map { $0.alpha }, [0.0, 0.0, 0.0, 0.0])
-        XCTAssertEqual(destination.list.alpha, 0.0)
+        XCTAssertEqual(destination.buttons.map { shownOpacity($0.layer) }, [0.0, 0.0, 0.0, 0.0])
+        XCTAssertEqual(shownOpacity(destination.list.layer), 0.0)
+    }
+
+    // The renderer shows a destination view at its own opacity times the transition's, and leaves its own opacity
+    // alone: a view the screen keeps half-transparent (or hidden) is so again after the end, never forced to 1.
+    func test_destinationViews_keepTheirOwnOpacity() {
+        let (renderer, _, _, _, destination) = self.make(configure: { destination in
+            destination.list.alpha = 0.5
+            destination.buttons[0].alpha = 0.5
+        })
+        let choreography = ExpansionChoreography(geometry: makeExpansionGeometry(), path: .origin, duration: renderer.openSpring.response)
+        let time: CGFloat = 0.7
+        let frame = choreography.frame(ExpansionClock(time: time, isOpening: true), press: .none)
+        XCTAssertTrue(frame.list > 0.05 && frame.list < 0.95, "precondition: the list is fading in at \(time): \(frame.list)")
+        renderer.update(time: time, isOpening: true, pose: .none)
+        XCTAssertEqual(shownOpacity(destination.list.layer), 0.5 * frame.list, accuracy: 0.001)
+        XCTAssertEqual(shownOpacity(destination.buttons[0].layer), 0.5 * frame.appearing[0].alpha, accuracy: 0.001)
+        XCTAssertEqual(destination.list.alpha, 0.5)
+        renderer.end(atTop: true)
+        XCTAssertEqual(destination.list.alpha, 0.5)
+        XCTAssertEqual(destination.buttons[0].alpha, 0.5)
+        XCTAssertEqual(shownOpacity(destination.list.layer), 0.5)
+        XCTAssertEqual(shownOpacity(destination.buttons[0].layer), 0.5)
     }
 
     // A modal's root container is shifted by its sublayer transform (scaled about its centre, moved down), and a pop
@@ -296,13 +339,13 @@ final class NavigationExpansionRendererTests: XCTestCase {
     func test_platters_appearWithTheirButtons() {
         let (renderer, _, _, _, destination) = self.make()
         for (button, platter) in zip(destination.buttons, destination.platters) {
-            XCTAssertEqual(button.alpha, 0.0)
-            XCTAssertEqual(platter.alpha, button.alpha)
+            XCTAssertEqual(shownOpacity(button.layer), 0.0)
+            XCTAssertEqual(shownOpacity(platter.layer), shownOpacity(button.layer))
             XCTAssertTrue(CATransform3DEqualToTransform(platter.layer.transform, button.layer.transform))
         }
         renderer.end(atTop: true)
         for platter in destination.platters {
-            XCTAssertEqual(platter.alpha, 1.0)
+            XCTAssertEqual(shownOpacity(platter.layer), 1.0)
             XCTAssertTrue(CATransform3DIsIdentity(platter.layer.transform))
         }
     }
@@ -363,6 +406,43 @@ final class NavigationExpansionRendererTests: XCTestCase {
         XCTAssertEqual(renderer.overlayMaskFrameForTesting, makeExpansionGeometry().origin)
         renderer.end(atTop: true)
         XCTAssertFalse(overlay.isDescendant(of: renderer.view))
+    }
+
+    // Content in front of the avatar (the profile's gifts on the near side of their orbits) stays in front of the flying
+    // photo and of the labels, cut by the card, and lands with the page as a landing view does, keeping its own
+    // transform; it leaves the renderer when the expansion ends. Left in the page it lay under the photo and popped in
+    // front of it at the return (the user's report, 2026-11-17).
+    func test_fronts_lieOverThePhotoAndTheLabels_landingWithThePage() {
+        var front: UIView?
+        var rest: CGRect?
+        let (renderer, container, _, _, _) = self.make(configure: { destination in
+            let view = UIView(frame: CGRect(x: 0.0, y: 0.0, width: 402.0, height: 360.0))
+            view.transform = CGAffineTransform(scaleX: 0.9, y: 0.9)
+            destination.top!.addSubview(view)
+            destination.landingViews = [view]
+            destination.fronts = [view]
+            front = view
+            rest = view.convert(view.bounds, to: destination.top!.superview!)
+        })
+        guard let front, let rest else {
+            return XCTFail()
+        }
+        XCTAssertTrue(front.isDescendant(of: renderer.view))
+        XCTAssertEqual(front.convert(front.bounds, to: container), rest)
+        XCTAssertTrue(renderer.frontsAreOverThePhotoAndTheLabelsForTesting)
+        XCTAssertEqual(renderer.frontMaskFrameForTesting, makeExpansionGeometry().origin)
+        renderer.update(time: 1.04, isOpening: true, pose: .none)
+        guard let host = renderer.destinationLabelHostsForTesting.last else {
+            return XCTFail("no status host")
+        }
+        let delta = host.layer.position.y - makeExpansionGeometry().labels[1].destinationCenter.y
+        XCTAssertGreaterThan(delta, 2.0, "the page goes past its place")
+        let now = front.convert(front.bounds, to: container)
+        XCTAssertEqual(now.minY - rest.minY, delta, accuracy: 0.01, "it lands with the page")
+        XCTAssertEqual(now.height, rest.height, accuracy: 0.01, "its own transform is kept")
+        renderer.end(atTop: true)
+        XCTAssertFalse(front.isDescendant(of: renderer.view))
+        XCTAssertEqual(front.transform, CGAffineTransform(scaleX: 0.9, y: 0.9))
     }
 
     // The upper screen is a card around the touch (spec, swipe back) and the avatar is the profile's, so it rides the
@@ -474,17 +554,23 @@ final class NavigationExpansionRendererTests: XCTestCase {
     // missing until then. So the open's drops start outside it — apart, as the chat's own pill and capsule are — and
     // join it once it is up, keeping their keyframes.
     func test_open_dropsJoinTheContainerOnceItIsUp() {
+        // The join waits out what is left of the warm-up, counted from the container's showing (in `begin`): the time
+        // between `begin` and `animate` comes off it, however long it was.
+        let beforeBegin = CACurrentMediaTime()
         let (renderer, _, _, _, _) = self.make()
         XCTAssertFalse(renderer.dropsInContainerForTesting)
         let timing = NavigationKeyframeTiming(origin: .explicit(CACurrentMediaTime()), duration: 0.5, factor: 1.0)
         let times = timing.sampleTimes.map { CGFloat($0 / 0.5) }
         var scheduled: [(time: Double, action: () -> Void)] = []
         renderer.animate(timeline: NavigationExpansionTimeline(timing: timing, times: times, isOpening: true, poses: times.map { _ in .none }, animationTime: { 0.0 }, reinstallTiming: { nil }, schedule: { time, action in scheduled.append((time, action)) }))
+        let elapsed = CACurrentMediaTime() - beforeBegin
         XCTAssertFalse(renderer.dropsInContainerForTesting)
         guard let join = scheduled.first else {
             return XCTFail("the drops never join the container")
         }
-        XCTAssertEqual(join.time, NavigationExpansionRendererImpl.glassContainerWarmUp, accuracy: 0.02)
+        let warmUp = NavigationExpansionRendererImpl.glassContainerWarmUp
+        XCTAssertLessThanOrEqual(join.time, warmUp + 1e-6)
+        XCTAssertGreaterThanOrEqual(join.time, max(0.0, warmUp - elapsed) - 1e-6)
         join.action()
         XCTAssertTrue(renderer.dropsInContainerForTesting)
         XCTAssertNotNil(renderer.dropLayersForTesting.origin.animation(forKey: "navigationExpansion.bounds"), "the drop keeps its keyframes")
@@ -671,6 +757,46 @@ final class NavigationExpansionRendererTests: XCTestCase {
         XCTAssertEqual(hosts[1].layer.position.y, g.labels[1].destinationCenter.y, accuracy: 0.1)
     }
 
+    // A chat label the profile does not lend (here its status) goes to where it would stand there, under the label above
+    // it, fading out: the open trapped on an inverted range wherever the chat lent more labels than the profile (issue
+    // #25).
+    func test_fewerDestinationLabels_theChatsExtraLabelGoesUnderTheOneAbove() {
+        let (renderer, _, _, source, destination) = self.make(configure: { $0.lentLabelCount = 1 })
+        let g = makeExpansionGeometry()
+        XCTAssertEqual(renderer.labelHostCentersForTesting.count, 2, "both of the chat's labels have a host")
+        renderer.update(time: 0.0, isOpening: true, pose: .none)
+        XCTAssertEqual(renderer.labelHostCentersForTesting[1].x, g.labels[1].sourceCenter.x, accuracy: 0.5)
+        XCTAssertEqual(renderer.labelHostCentersForTesting[1].y, g.labels[1].sourceCenter.y, accuracy: 0.5)
+        renderer.update(time: 1.0, isOpening: true, pose: .none)
+        let centers = renderer.labelHostCentersForTesting
+        XCTAssertGreaterThan(centers[1].y, centers[0].y, "under the label above it")
+        XCTAssertEqual(renderer.sourceLabelAlphasForTesting[1], 0.0, accuracy: 1e-6, "faded out")
+        self.bake(renderer)
+        renderer.end(atTop: true)
+        XCTAssertTrue(source.statusView.superview === source.home)
+        XCTAssertTrue(destination.titleView.superview === destination.home)
+    }
+
+    // A profile that lends no label at all, as one whose title draws nothing (issue #25: a name that is only U+2064):
+    // the chat's labels land where they are, fading out, and nothing traps.
+    func test_noDestinationLabels_theChatsLabelsLandWhereTheyAreAndFade() {
+        let (renderer, _, _, source, _) = self.make(configure: { $0.lentLabelCount = 0 })
+        let g = makeExpansionGeometry()
+        XCTAssertEqual(renderer.labelHostCentersForTesting.count, 2)
+        renderer.update(time: 1.0, isOpening: true, pose: .none)
+        XCTAssertEqual(renderer.labelHostCentersForTesting[0].x, g.labels[0].sourceCenter.x, accuracy: 0.5)
+        self.bake(renderer)
+        renderer.end(atTop: false)
+        XCTAssertTrue(source.titleView.superview === source.home)
+        XCTAssertTrue(source.statusView.superview === source.home)
+    }
+
+    private func bake(_ renderer: NavigationExpansionRendererImpl) {
+        let timing = NavigationKeyframeTiming(origin: .explicit(CACurrentMediaTime()), duration: 0.5, factor: 1.0)
+        let times = timing.sampleTimes.map { CGFloat($0 / 0.5) }
+        renderer.animate(timeline: NavigationExpansionTimeline(timing: timing, times: times, isOpening: true, poses: times.map { _ in .none }, animationTime: { 0.0 }, reinstallTiming: { nil }, schedule: { _, _ in }))
+    }
+
     // The chat's avatar (live, animated avatars included) rides the flying circle above the profile's: at the open's
     // start it is exactly where it was, so nothing jumps when the circle takes over.
     func test_companion_ridesTheCircle_fromItsOwnPlace() {
@@ -777,6 +903,124 @@ final class NavigationExpansionRendererTests: XCTestCase {
             XCTAssertEqual(last.m41, 0.0, accuracy: 0.5)
             XCTAssertEqual(last.m42, 0.0, accuracy: 0.5)
         }
+    }
+
+    // A fading follower (the profile's name marks, its level) rides its label and also cross-fades with it, as the label's
+    // text does: the lower screen's label shows marks of its own (or none), and the upper's stood over them at full
+    // opacity until the loan returned (the user, 2026-11-13: "the rating icon, and gifts stick until the end"). A plain
+    // follower keeps its own opacity (the profile's pills fade with the list).
+    func test_fadingFollowers_crossFadeWithTheirLabel() {
+        let mark = UIView(frame: CGRect(x: 40.0, y: 300.0, width: 20.0, height: 20.0))
+        let pill = UIView(frame: CGRect(x: 100.0, y: 300.0, width: 60.0, height: 20.0))
+        let (renderer, _, _, _, _) = self.make(configure: { destination in
+            destination.top!.addSubview(mark)
+            destination.top!.addSubview(pill)
+            destination.statusFadingFollowers = [mark]
+            destination.statusFollowers = [pill]
+        })
+        var sawCrossing = false
+        for time: CGFloat in [0.0, 0.3, 0.45, 0.6, 1.0] {
+            renderer.update(time: time, isOpening: true, pose: .none)
+            guard let alpha = renderer.destinationLabelAlphasForTesting.last else {
+                return XCTFail("no status host")
+            }
+            sawCrossing = sawCrossing || (alpha > 0.05 && alpha < 0.95)
+            XCTAssertEqual(shownOpacity(mark.layer), alpha, accuracy: 0.001, "t=\(time)")
+            XCTAssertEqual(shownOpacity(pill.layer), 1.0, accuracy: 0.001, "t=\(time)")
+        }
+        XCTAssertTrue(sawCrossing, "precondition: a time mid cross-fade")
+        renderer.end(atTop: true)
+        XCTAssertEqual(shownOpacity(mark.layer), 1.0, accuracy: 0.001)
+        XCTAssertEqual(mark.alpha, 1.0)
+    }
+
+    // On keyframes too: the fading follower's opacity runs with its label's, out on the close.
+    func test_fadingFollowers_keyframed() {
+        let mark = UIView(frame: CGRect(x: 40.0, y: 300.0, width: 20.0, height: 20.0))
+        let (renderer, _, _, _, _) = self.make(opening: false, configure: { destination in
+            destination.top!.addSubview(mark)
+            destination.statusFadingFollowers = [mark]
+        })
+        let timing = NavigationKeyframeTiming(origin: .explicit(CACurrentMediaTime()), duration: 0.5, factor: 1.0)
+        let times = timing.sampleTimes.map { 1.0 - CGFloat($0 / 0.5) }
+        renderer.animate(timeline: NavigationExpansionTimeline(timing: timing, times: times, isOpening: false, poses: times.map { _ in .none }, animationTime: { 0.0 }, reinstallTiming: { nil }, schedule: { _, _ in }))
+        guard let animation = mark.layer.animation(forKey: "navigationExpansion.opacity") as? CAKeyframeAnimation, let values = animation.values as? [NSNumber] else {
+            return XCTFail("no opacity keyframes on the fading follower")
+        }
+        XCTAssertEqual(values.first?.doubleValue ?? 0.0, 1.0, accuracy: 0.001, "the profile's end: shown")
+        XCTAssertEqual(values.last?.doubleValue ?? 1.0, 0.0, accuracy: 0.001, "the chat's end: gone")
+    }
+
+    // The photo path's tail (the profile's fade and blur band, carried by its flying photo): its layers take the frame's
+    // tail as their opacity, the shape layers (the sharp mask the fade replaces) its complement, live and keyframed; at the
+    // end both are their own again.
+    func test_photoTailLayers_followTheTail() {
+        let tail = CALayer()
+        let shape = CALayer()
+        let (renderer, _, _, _, _) = self.make(configure: { destination in
+            destination.path = .photo
+            destination.photoTailLayers = [tail]
+            destination.photoShapeLayers = [shape]
+        })
+        let choreography = ExpansionChoreography(geometry: makeExpansionGeometry(), path: .photo, duration: renderer.openSpring.response)
+        var sawMiddle = false
+        for time: CGFloat in [0.0, 0.4, 0.6, 0.8, 1.0] {
+            let frame = choreography.frame(ExpansionClock(time: time, isOpening: true), press: .none)
+            sawMiddle = sawMiddle || (frame.photoTail > 0.05 && frame.photoTail < 0.95)
+            renderer.update(time: time, isOpening: true, pose: .none)
+            XCTAssertEqual(shownOpacity(tail), frame.photoTail, accuracy: 0.001, "t=\(time)")
+            XCTAssertEqual(shownOpacity(shape), 1.0 - frame.photoTail, accuracy: 0.001, "t=\(time)")
+        }
+        XCTAssertTrue(sawMiddle, "precondition: a time mid tail")
+
+        let timing = NavigationKeyframeTiming(origin: .explicit(CACurrentMediaTime()), duration: 0.5, factor: 1.0)
+        let times = timing.sampleTimes.map { CGFloat($0 / 0.5) }
+        renderer.animate(timeline: NavigationExpansionTimeline(timing: timing, times: times, isOpening: true, poses: times.map { _ in .none }, animationTime: { 0.0 }, reinstallTiming: { nil }, schedule: { _, _ in }))
+        guard let tailValues = (tail.animation(forKey: "navigationExpansion.opacity") as? CAKeyframeAnimation)?.values as? [NSNumber], let shapeValues = (shape.animation(forKey: "navigationExpansion.opacity") as? CAKeyframeAnimation)?.values as? [NSNumber] else {
+            return XCTFail("no tail keyframes")
+        }
+        XCTAssertEqual(tailValues.first?.doubleValue ?? 1.0, 0.0, accuracy: 0.001)
+        XCTAssertEqual(tailValues.last?.doubleValue ?? 0.0, 1.0, accuracy: 0.001)
+        XCTAssertEqual(shapeValues.first?.doubleValue ?? 0.0, 1.0, accuracy: 0.001)
+        XCTAssertEqual(shapeValues.last?.doubleValue ?? 1.0, 0.0, accuracy: 0.001)
+
+        renderer.end(atTop: true)
+        XCTAssertEqual(shownOpacity(tail), 1.0, accuracy: 0.001)
+        XCTAssertEqual(shownOpacity(shape), 1.0, accuracy: 0.001)
+    }
+
+    // The photo's tail reaches below it (the profile's reflection, which flies with the photo, as the prototype's photo
+    // layer does): the photo's mask grows by the extent times the tail, so none of it shows on the circle and all of it on
+    // the expanded photo; without it the photo's bottom stood on the bare page until the loan returned.
+    func test_photoTailExtent_growsThePhotosMaskWithTheTail() {
+        let (renderer, _, _, _, _) = self.make(configure: { destination in
+            destination.path = .photo
+            destination.photoTailExtent = 120.0
+        })
+        let g = makeExpansionGeometry()
+        let rest = g.photo!
+        let choreography = ExpansionChoreography(geometry: g, path: .photo, duration: renderer.openSpring.response)
+        var sawMiddle = false
+        for time: CGFloat in [0.0, 0.5, 0.7, 1.0] {
+            let frame = choreography.frame(ExpansionClock(time: time, isOpening: true), press: .none)
+            sawMiddle = sawMiddle || (frame.photoTail > 0.05 && frame.photoTail < 0.95)
+            renderer.update(time: time, isOpening: true, pose: .none)
+            guard let path = renderer.photoMaskForTesting.path else {
+                return XCTFail("no photo mask")
+            }
+            XCTAssertEqual(path.boundingBox.height, rest.height + 120.0 * frame.photoTail, accuracy: 0.01, "t=\(time)")
+            XCTAssertEqual(path.boundingBox.width, rest.width, accuracy: 0.01)
+        }
+        XCTAssertTrue(sawMiddle, "precondition: a time mid tail")
+
+        let timing = NavigationKeyframeTiming(origin: .explicit(CACurrentMediaTime()), duration: 0.5, factor: 1.0)
+        let times = timing.sampleTimes.map { CGFloat($0 / 0.5) }
+        renderer.animate(timeline: NavigationExpansionTimeline(timing: timing, times: times, isOpening: true, poses: times.map { _ in .none }, animationTime: { 0.0 }, reinstallTiming: { nil }, schedule: { _, _ in }))
+        guard let animation = renderer.photoMaskForTesting.wrapper.mask?.animation(forKey: "navigationExpansion.path") as? CAKeyframeAnimation, let values = animation.values, let first = values.first, let last = values.last else {
+            return XCTFail("no path keyframes")
+        }
+        XCTAssertEqual((first as! CGPath).boundingBox.height, rest.height, accuracy: 0.01)
+        XCTAssertEqual((last as! CGPath).boundingBox.height, rest.height + 120.0, accuracy: 0.01)
     }
 
     // On every ending the followers keep their own transforms again, with no keyframes left.
@@ -1055,6 +1299,71 @@ final class NavigationExpansionRendererTests: XCTestCase {
         XCTAssertTrue(source.avatarView.transform.isIdentity)
         XCTAssertEqual(source.avatarView.alpha, 1.0)
     }
+
+    // A destination whose bar has a button of its own where the chat has its avatar (a bot's profile page: ⋯) keeps the
+    // avatar in the bar, whose own morph turns one capsule into the other: the expansion takes neither the avatar's node
+    // from the bar nor its view, flies no circle, and leaves the avatar shown through the clock.
+    func test_companionKeptInTheBar_isNeitherExcludedNorLent() {
+        let node = ASDisplayNode()
+        for opening in [true, false] {
+            let (renderer, _, _, source, _) = self.make(opening: opening, configureSource: { source in
+                source.expansionBarExclusions = NavigationBarTransitionExclusions(titlePill: true, nodes: [node])
+            }, configure: { destination in
+                destination.keepsCompanionInBar = true
+            })
+            XCTAssertTrue(renderer.barExclusions.titlePill, "the pill is still the expansion's")
+            XCTAssertTrue(renderer.barExclusions.nodes.isEmpty)
+            XCTAssertTrue(source.avatarView.superview === source.home, "not lent")
+            XCTAssertEqual(source.avatarView.alpha, 1.0, accuracy: 0.001)
+            renderer.animate(timeline: self.timeline(from: opening ? 0.0 : 1.0, to: opening ? 1.0 : 0.0, opening: opening))
+            XCTAssertNil(source.avatarView.layer.animation(forKey: "navigationExpansion.opacity"))
+            XCTAssertEqual(source.avatarView.alpha, 1.0, accuracy: 0.001)
+            renderer.end(atTop: opening)
+        }
+    }
+
+    // A held header's labels ride the swipe's card, the chat's with the page's: under a pose the chat's title stands where
+    // the page's does, so it never waits at the pill while the card flies to it.
+    func test_heldHeader_sourceLabelsRideTheSwipesCard() {
+        let (renderer, container, _, source, destination) = self.make(opening: false, configure: { destination in
+            destination.holdsHeader = true
+        })
+        let pose = NavigationExpansionCardPose(dx: 120.0, dy: 40.0, anchor: CGPoint(x: 10.0, y: 400.0), weight: 1.0)
+        for time: CGFloat in [0.9, 0.5, 0.2] {
+            renderer.update(time: time, isOpening: false, pose: pose)
+            for (sourceView, destinationView) in [(source.titleView, destination.titleView), (source.statusView, destination.statusView)] {
+                let sourceCenter = sourceView.convert(CGPoint(x: sourceView.bounds.midX, y: sourceView.bounds.midY), to: container)
+                let destinationCenter = destinationView.convert(CGPoint(x: destinationView.bounds.midX, y: destinationView.bounds.midY), to: container)
+                XCTAssertEqual(sourceCenter.x, destinationCenter.x, accuracy: 0.5, "t \(time)")
+                XCTAssertEqual(sourceCenter.y, destinationCenter.y, accuracy: 0.5, "t \(time)")
+            }
+        }
+        renderer.end(atTop: false)
+    }
+
+    // Without the request the chat's avatar is the expansion's, as before: its node is left out of the bar's morph.
+    func test_companionNotKept_isExcludedFromTheBar() {
+        let node = ASDisplayNode()
+        let (renderer, _, _, _, _) = self.make(configureSource: { source in
+            source.expansionBarExclusions = NavigationBarTransitionExclusions(titlePill: true, nodes: [node])
+        })
+        XCTAssertEqual(renderer.barExclusions.nodes.count, 1)
+        renderer.end(atTop: true)
+    }
+}
+
+/// The opacity `layer` shows during an expansion: a destination view's is held by the renderer over its own (the model,
+/// which it leaves alone) under `navigationExpansion.opacity`, a basic animation while frames are set one at a time
+/// (`update`), keyframes while a timeline runs (their last value here); without one, its own.
+private func shownOpacity(_ layer: CALayer) -> CGFloat {
+    switch layer.animation(forKey: "navigationExpansion.opacity") {
+    case let animation as CABasicAnimation:
+        return CGFloat((animation.fromValue as? NSNumber)?.doubleValue ?? Double(layer.opacity))
+    case let animation as CAKeyframeAnimation:
+        return CGFloat((animation.values?.last as? NSNumber)?.doubleValue ?? Double(layer.opacity))
+    default:
+        return CGFloat(layer.opacity)
+    }
 }
 
 /// Compares every keyframe animation in `layer`'s tree with the model value it lands on; returns how many it checked.
@@ -1085,6 +1394,12 @@ private func assertModelsAreLastKeyframes(_ layer: CALayer, file: StaticString =
             case current.cornerRadiiKeyPath:
                 XCTAssertEqual(current.cornerRadii, CornerRadii(boxedValue: last as! NSValue), name, file: file, line: line)
             case "opacity":
+                if !animation.isRemovedOnCompletion && (animation.fillMode == .forwards || animation.fillMode == .both) {
+                    // Held (a destination view's opacity over its own, `heldOpacity`): it keeps its last keyframe once
+                    // it completes, until the renderer removes it at the end, so the model, the view's own opacity, is
+                    // not what shows in between.
+                    break
+                }
                 XCTAssertEqual(Double(current.opacity), (last as! NSNumber).doubleValue, accuracy: 0.001, name, file: file, line: line)
             case "transform":
                 XCTAssertTrue(CATransform3DEqualToTransform(current.transform, (last as! NSValue).caTransform3DValue), name, file: file, line: line)

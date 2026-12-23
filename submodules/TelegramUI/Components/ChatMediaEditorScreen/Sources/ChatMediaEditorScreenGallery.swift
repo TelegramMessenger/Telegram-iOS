@@ -105,6 +105,7 @@ extension ChatMediaEditorScreen.Node {
         self.previewContainerView.insertSubview(self.selectionContainerView, belowSubview: self.playButtonView)
 
         self.setupEntitiesViewHooks()
+        self.setupSubtitlesPlayback()
         if let values {
             for entity in values.entities {
                 self.entitiesView.add(entity.entity.duplicate(copy: true), announce: false)
@@ -192,6 +193,8 @@ extension ChatMediaEditorScreen.Node {
     }
 
     private func teardownCurrentItem() {
+        // A transcription still running belongs to the page that goes away; its pending object is not saved.
+        self.subtitlesCoordinator?.cancel()
         self.gifConversionDisposable.set(nil)
         self.dismissMuteTooltip()
         self.playerStateDisposable?.dispose()

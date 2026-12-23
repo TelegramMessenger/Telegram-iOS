@@ -31,7 +31,11 @@ extension ReplayContext {
         let currentState = transaction.getState() as! AuthorizedAccountState
         var updatedInnerState = innerState
         if policy.keepsStoredDate, let previousInnerState = currentState.state {
-            updatedInnerState = AuthorizedAccountState.State(pts: updatedInnerState.pts, qts: updatedInnerState.qts, date: previousInnerState.date, seq: updatedInnerState.seq)
+            // The notification extension's difference keeps the stored seq as well as the date (the truth server's drafts,
+            // B; owner, 2026-11-05: its recommended fix, taken under the standing instruction): asked with `Int32.max` as
+            // the date it carries no update without pts, so the answer's seq, which counts them, made the app drop their
+            // sequenced pushes as already applied (old seed 64). An older seq costs at most a difference on the next gap.
+            updatedInnerState = AuthorizedAccountState.State(pts: updatedInnerState.pts, qts: updatedInnerState.qts, date: previousInnerState.date, seq: previousInnerState.seq)
         }
         transaction.setState(currentState.changedState(updatedInnerState))
         Logger.shared.log("State", "apply state \(updatedInnerState)")
@@ -46,15 +50,18 @@ extension ReplayContext {
     
     func applyUpdateChannelInvalidationPts(_ peerId: PeerId, _ pts: Int32) {
         var state = (transaction.getPeerChatState(peerId) as? ChannelState) ?? ChannelState(pts: 0, invalidatedPts: pts, synchronizedUntilMessageId: nil)
-        state = state.withUpdatedInvalidatedPts(pts)
+        // Never lowered (M5b's decision 0, V-2): an older invalidation would count posts the stored one marked as valid.
+        state = state.withUpdatedInvalidatedPts(max(state.invalidatedPts ?? pts, pts))
         transaction.setPeerChatState(peerId, state: state)
         Logger.shared.log("State", "apply channel invalidation pts \(peerId): \(state)")
     }
     
     func applyUpdateChannelSynchronizedUntilMessage(_ peerId: PeerId, _ id: MessageId.Id) {
-        var state = (transaction.getPeerChatState(peerId) as? ChannelState) ?? ChannelState(pts: 0, invalidatedPts: nil, synchronizedUntilMessageId: id)
-        state = state.withUpdatedSynchronizedUntilMessageId(id)
-        transaction.setPeerChatState(peerId, state: state)
-        Logger.shared.log("State", "apply channel synchronized until message \(peerId): \(state)")
+        if transaction.getPeerChatState(peerId) == nil {
+            transaction.setPeerChatState(peerId, state: ChannelState(pts: 0, invalidatedPts: nil, synchronizedUntilMessageId: nil))
+        }
+        // The anchor (the no-hidden-gap design): raised only, Postbox's and the state's mirror together.
+        raiseHistoryAnchor(transaction: transaction, peerId: peerId, to: id)
+        Logger.shared.log("State", "apply channel synchronized until message \(peerId): \(String(describing: transaction.getPeerChatState(peerId)))")
     }
 }

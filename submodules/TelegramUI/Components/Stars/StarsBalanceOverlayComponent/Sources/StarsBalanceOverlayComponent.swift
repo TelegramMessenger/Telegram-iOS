@@ -18,19 +18,24 @@ public final class StarsBalanceOverlayComponent: Component {
     private let peerId: EnginePeer.Id
     private let theme: PresentationTheme
     private let currency: CurrencyAmount.Currency
+    private let tonBalance: Signal<Int64, NoError>?
     private let action: () -> Void
     
+    /// `tonBalance` replaces the account's TON balance (`tonContext`) when given, such as the built-in wallet's
+    /// balance for a purchase paid from the wallet.
     public init(
         context: AccountContext,
         peerId: EnginePeer.Id,
         theme: PresentationTheme,
         currency: CurrencyAmount.Currency,
+        tonBalance: Signal<Int64, NoError>? = nil,
         action: @escaping () -> Void
     ) {
         self.context = context
         self.peerId = peerId
         self.theme = theme
         self.currency = currency
+        self.tonBalance = tonBalance
         self.action = action
     }
 
@@ -39,6 +44,9 @@ public final class StarsBalanceOverlayComponent: Component {
             return false
         }
         if lhs.currency != rhs.currency {
+            return false
+        }
+        if (lhs.tonBalance == nil) != (rhs.tonBalance == nil) {
             return false
         }
         return true
@@ -55,6 +63,8 @@ public final class StarsBalanceOverlayComponent: Component {
         private var starsBalance: Int64 = 0
         private var tonBalance: Int64 = 0
         private var balanceDisposable: Disposable?
+        /// Whether `balanceDisposable` observes the component's own `tonBalance` rather than the account's TON balance.
+        private var subscribedToCustomTonBalance = false
         
         private var starsRevenueStatsContext: StarsRevenueStatsContext?
         
@@ -94,18 +104,26 @@ public final class StarsBalanceOverlayComponent: Component {
             self.component = component
             self.state = state
             
+            // A screen may learn only after its first layout that it shows a different TON balance (the gift turned out to
+            // be an on-chain lot), so the source is picked again when it changes.
+            if component.peerId == component.context.account.peerId, self.balanceDisposable != nil, self.subscribedToCustomTonBalance != (component.tonBalance != nil) {
+                self.balanceDisposable?.dispose()
+                self.balanceDisposable = nil
+            }
             if self.balanceDisposable == nil {
                 if component.peerId == component.context.account.peerId {
                     if let starsContext = component.context.starsContext, let tonContext = component.context.tonContext {
+                        self.subscribedToCustomTonBalance = component.tonBalance != nil
+                        let tonBalance: Signal<Int64, NoError> = component.tonBalance ?? (tonContext.state |> map { $0?.balance.value ?? 0 })
                         self.balanceDisposable = combineLatest(queue: Queue.mainQueue(),
                             starsContext.state,
-                            tonContext.state
-                        ).start(next: { [weak self] starsState, tonState in
+                            tonBalance
+                        ).start(next: { [weak self] starsState, tonBalance in
                             guard let self else {
                                 return
                             }
                             self.starsBalance = starsState?.balance.value ?? 0
-                            self.tonBalance = tonState?.balance.value ?? 0
+                            self.tonBalance = tonBalance
                             if !self.isUpdating {
                                 self.state?.updated()
                             }

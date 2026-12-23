@@ -28,6 +28,7 @@ class ViewTests: MessageWidgetTestCase {
     /// A stopped widget is a picture, clipped rather than laid out again at a new width: at a wider one, the strip right
     /// of its document shows the canvas colour, as the view does below a short document, not the bubble through a gap.
     func testTheCanvasCoversTheStripRightOfAStoppedWidget() throws {
+        self.runsOnQuickJS()
         let (instance, view) = self.booted("<!doctype html><body style='margin:0;background:#f00'><div style='height:60px'></div><script>for (;;) {}</script></body>", width: 300.0)
         self.settle(instance)
         XCTAssertNotNil(instance.deadReason, "the widget did not stop")
@@ -36,6 +37,32 @@ class ViewTests: MessageWidgetTestCase {
         let image = self.render(view)
         XCTAssertEqual("\(self.pixel(image, 330, 20))", "\((r: 255, g: 0, b: 0))")
         XCTAssertEqual("\(self.pixel(image, 150, 20))", "\((r: 255, g: 0, b: 0))")
+    }
+
+    /// A bot's profile page shows the document's canvas past the view when the page bounces at either end (the design's
+    /// call: the canvas colour behind the bounce): the view reports the canvas colour it draws, and each change of it.
+    func testTheViewReportsItsCanvasColour() throws {
+        func rgb(_ color: CGColor?) -> String {
+            guard let color else {
+                return "none"
+            }
+            var r: CGFloat = 0.0, g: CGFloat = 0.0, b: CGFloat = 0.0, a: CGFloat = 0.0
+            UIColor(cgColor: color).getRed(&r, green: &g, blue: &b, alpha: &a)
+            return "\(Int(round(r * 255.0))) \(Int(round(g * 255.0))) \(Int(round(b * 255.0)))"
+        }
+        let (instance, view) = self.booted("<!doctype html><body style='margin:0;background:#0f0'><div style='height:60px'></div></body>", width: 300.0)
+        self.settle(instance)
+        view.update()
+        var reported: [CGColor?] = []
+        view.onCanvasColorChange = { color in
+            reported.append(color)
+        }
+        XCTAssertEqual(rgb(view.canvasColor), "0 255 0")
+        _ = instance.evaluateForTesting("document.body.style.background = '#00f'")
+        self.settle(instance)
+        view.update()
+        XCTAssertEqual(reported.map { rgb($0) }, ["0 0 255"])
+        XCTAssertEqual(rgb(view.canvasColor), "0 0 255")
     }
 
     func testHugeShadowKeepsBackingWithinTheTileBound() throws {
@@ -332,6 +359,7 @@ class ViewTests: MessageWidgetTestCase {
     }
 
     func testDeadWidgetStopsTakingTouches() throws {
+        self.runsOnQuickJS()
         let instance = self.make("<!doctype html><button id=b onclick='for(;;){}' style='width:100px;height:40px'>x</button>")
         let size = instance.layout(width: 360.0)
         let view = instance.view

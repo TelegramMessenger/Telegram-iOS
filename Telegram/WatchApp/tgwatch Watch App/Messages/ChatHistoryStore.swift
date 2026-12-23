@@ -210,7 +210,7 @@ final class ChatHistoryStore {
                 break
             }
             let cached = messages.map(CachedMessage.init)
-            for m in messages { primeFiles(from: m.content) }
+            for m in cached { primeFiles(from: m) }
             window.extendInitial(cached, chatTailId: chatTailIdAtOpen)
             // For a `.tail`-anchored fill, the very first batch (`from == 0`) is
             // by definition anchored at the chat tail — TDLib returns the latest
@@ -261,8 +261,9 @@ final class ChatHistoryStore {
             let messages = try await loader.loadHistory(
                 chatId: chatId, fromMessageId: from, offset: 0, limit: Self.paginationLimit
             )
-            for m in messages { primeFiles(from: m.content) }
-            window.extendOlder(messages.map(CachedMessage.init))
+            let cached = messages.map(CachedMessage.init)
+            for m in cached { primeFiles(from: m) }
+            window.extendOlder(cached)
             olderFailureStreak = 0
             logger.info("loadOlder chatId=\(self.chatId, privacy: .public) returned=\(messages.count, privacy: .public)")
             reproject()
@@ -284,8 +285,9 @@ final class ChatHistoryStore {
             let messages = try await loader.loadHistory(
                 chatId: chatId, fromMessageId: from, offset: -Self.paginationLimit, limit: Self.paginationLimit
             )
-            for m in messages { primeFiles(from: m.content) }
-            window.extendNewer(messages.map(CachedMessage.init), chatTailId: chatTailIdAtOpen)
+            let cached = messages.map(CachedMessage.init)
+            for m in cached { primeFiles(from: m) }
+            window.extendNewer(cached, chatTailId: chatTailIdAtOpen)
             newerFailureStreak = 0
             reproject()
         } catch {
@@ -526,15 +528,16 @@ final class ChatHistoryStore {
             let cached = CachedMessage(upd.message)
             let inserted = window.tryInsertLive(cached)
             if inserted {
-                primeFiles(from: upd.message.content)
+                primeFiles(from: cached)
                 scheduleReproject()
             } else {
                 unseenNewerCount += 1
             }
         case .updateMessageSendSucceeded(let upd) where upd.message.chatId == chatId:
             guard window.cache[upd.oldMessageId] != nil else { return }
-            window.applySendSucceeded(oldId: upd.oldMessageId, message: CachedMessage(upd.message))
-            primeFiles(from: upd.message.content)
+            let cached = CachedMessage(upd.message)
+            window.applySendSucceeded(oldId: upd.oldMessageId, message: cached)
+            primeFiles(from: cached)
             scheduleReproject()
         case .updateMessageSendFailed(let upd) where upd.message.chatId == chatId:
             guard window.cache[upd.oldMessageId] != nil else { return }
@@ -543,7 +546,7 @@ final class ChatHistoryStore {
             logger.warning("send failed chatId=\(self.chatId, privacy: .public) errorCode=\(upd.error.code, privacy: .public) error=\(upd.error.message, privacy: .public)")
         case .updateMessageContent(let upd) where upd.chatId == chatId:
             window.applyContentUpdate(id: upd.messageId, newContent: upd.newContent)
-            primeFiles(from: upd.newContent)
+            if let cached = window.cache[upd.messageId] { primeFiles(from: cached) }
             scheduleReproject()
         case .updateDeleteMessages(let upd) where upd.chatId == chatId && upd.isPermanent:
             window.applyDelete(ids: upd.messageIds)
@@ -568,8 +571,10 @@ final class ChatHistoryStore {
 
     // MARK: - File priming (unchanged from prior implementation)
 
-    private func primeFiles(from content: MessageContent) {
-        switch content {
+    /// Self-destructing media (`isPhoneOnly`) is never primed: the watch does not track or show its files.
+    private func primeFiles(from message: CachedMessage) {
+        if message.isPhoneOnly { return }
+        switch message.content {
         case .messagePhoto(let m):
             guard let size = selectPhotoSize(m.photo.sizes) else { return }
             primeFile(size.photo)

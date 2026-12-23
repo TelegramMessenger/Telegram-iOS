@@ -50,8 +50,8 @@ private extension PresentationGroupCallState {
 
 enum CurrentImpl {
     case call(OngoingGroupCallContext)
-    case mediaStream(WrappedMediaStreamingContext)
-    case externalMediaStream(DirectMediaStreamingContext)
+    // An RTMP stream through the app's player, no engine (broadcast Plan 6).
+    case broadcastStream(GroupCallStreamPlayer)
 }
 
 extension CurrentImpl {
@@ -59,7 +59,7 @@ extension CurrentImpl {
         switch self {
         case let .call(callContext):
             return callContext.joinPayload
-        case .mediaStream, .externalMediaStream:
+        case .broadcastStream:
             let ssrcId = UInt32.random(in: 0 ..< UInt32(Int32.max - 1))
             let dict: [String: Any] = [
                 "fingerprints": [] as [Any],
@@ -79,8 +79,8 @@ extension CurrentImpl {
         switch self {
         case let .call(callContext):
             return callContext.networkState
-        case .mediaStream, .externalMediaStream:
-            return .single(OngoingGroupCallContext.NetworkState(isConnected: true, isTransitioningFromBroadcastToRtc: false, isBroadcast: true))
+        case let .broadcastStream(streamPlayer):
+            return streamPlayer.networkState
         }
     }
     
@@ -88,7 +88,7 @@ extension CurrentImpl {
         switch self {
         case let .call(callContext):
             return callContext.audioLevels
-        case .mediaStream, .externalMediaStream:
+        case .broadcastStream:
             return .single([])
         }
     }
@@ -97,7 +97,7 @@ extension CurrentImpl {
         switch self {
         case let .call(callContext):
             return callContext.isMuted
-        case .mediaStream, .externalMediaStream:
+        case .broadcastStream:
             return .single(true)
         }
     }
@@ -106,7 +106,7 @@ extension CurrentImpl {
         switch self {
         case let .call(callContext):
             return callContext.isNoiseSuppressionEnabled
-        case .mediaStream, .externalMediaStream:
+        case .broadcastStream:
             return .single(false)
         }
     }
@@ -115,7 +115,8 @@ extension CurrentImpl {
         switch self {
         case let .call(callContext):
             callContext.stop(account: account, reportCallId: reportCallId, debugLog: debugLog)
-        case .mediaStream, .externalMediaStream:
+        case let .broadcastStream(streamPlayer):
+            streamPlayer.stop()
             debugLog.set(.single(nil))
         }
     }
@@ -124,7 +125,7 @@ extension CurrentImpl {
         switch self {
         case let .call(callContext):
             callContext.setIsMuted(isMuted)
-        case .mediaStream, .externalMediaStream:
+        case .broadcastStream:
             break
         }
     }
@@ -133,7 +134,7 @@ extension CurrentImpl {
         switch self {
         case let .call(callContext):
             callContext.setIsNoiseSuppressionEnabled(isNoiseSuppressionEnabled)
-        case .mediaStream, .externalMediaStream:
+        case .broadcastStream:
             break
         }
     }
@@ -142,7 +143,7 @@ extension CurrentImpl {
         switch self {
         case let .call(callContext):
             callContext.requestVideo(capturer)
-        case .mediaStream, .externalMediaStream:
+        case .broadcastStream:
             break
         }
     }
@@ -151,7 +152,7 @@ extension CurrentImpl {
         switch self {
         case let .call(callContext):
             callContext.disableVideo()
-        case .mediaStream, .externalMediaStream:
+        case .broadcastStream:
             break
         }
     }
@@ -160,7 +161,7 @@ extension CurrentImpl {
         switch self {
         case let .call(callContext):
             callContext.setVolume(ssrc: ssrc, volume: volume)
-        case .mediaStream, .externalMediaStream:
+        case .broadcastStream:
             break
         }
     }
@@ -169,7 +170,7 @@ extension CurrentImpl {
         switch self {
         case let .call(callContext):
             callContext.setRequestedVideoChannels(channels)
-        case .mediaStream, .externalMediaStream:
+        case .broadcastStream:
             break
         }
     }
@@ -178,10 +179,10 @@ extension CurrentImpl {
         switch self {
         case let .call(callContext):
             return callContext.video(endpointId: endpointId)
-        case let .mediaStream(mediaStreamContext):
-            return mediaStreamContext.video()
-        case .externalMediaStream:
-            return .never()
+        case let .broadcastStream(streamPlayer):
+            // Small frames on the player's clock, so the stream sheet's backdrop, aspect and first frame work as on the
+            // engine path (the player's node shows the video itself).
+            return endpointId == "unified" ? streamPlayer.video : .never()
         }
     }
 
@@ -189,7 +190,7 @@ extension CurrentImpl {
         switch self {
         case let .call(callContext):
             callContext.addExternalAudioData(data: data)
-        case .mediaStream, .externalMediaStream:
+        case .broadcastStream:
             break
         }
     }
@@ -198,7 +199,7 @@ extension CurrentImpl {
         switch self {
         case let .call(callContext):
             callContext.getStats(completion: completion)
-        case .mediaStream, .externalMediaStream:
+        case .broadcastStream:
             break
         }
     }
@@ -207,7 +208,7 @@ extension CurrentImpl {
         switch self {
         case let .call(callContext):
             callContext.setTone(tone: tone)
-        case .mediaStream, .externalMediaStream:
+        case .broadcastStream:
             break
         }
     }
@@ -567,15 +568,38 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
     private var currentConnectionMode: OngoingGroupCallContext.ConnectionMode = .none
     private var didInitializeConnectionMode: Bool = false
     
-    let externalMediaStream = Promise<DirectMediaStreamingContext>()
+    // An RTMP stream's player (broadcast Plan 6), for the stream sheet and RTMP live stories; nil until the call's
+    // context is created, and on every other path.
+    private let streamPlayerPromise = Promise<GroupCallStreamPlayer?>(nil)
+    var streamPlayer: Signal<GroupCallStreamPlayer?, NoError> {
+        return self.streamPlayerPromise.get()
+    }
 
     private var screencastIPCContext: ScreencastIPCContext?
+    /// This call's handle on the in-app ScreenCaptureKit capture (iOS 27, killswitch on), fixed at init. A
+    /// private call upgraded to this conference hands its running share to it.
+    private(set) var screencastCaptureKitSource: ScreencastCaptureKitSource?
+    /// The screen share is captured in-app with ScreenCaptureKit; the entry points present its picker.
+    var usesScreenCaptureKit: Bool {
+        return self.screencastCaptureKitSource != nil
+    }
+    /// The last isActive of the screencast source, so a share that became this call's before it had its
+    /// call info can start once it has.
+    private var isScreencastSourceActive: Bool = false
+    /// The engines of the main connection and of an in-app share, set when the main connection is created.
+    private var engineSelection: GroupCallEngineSelection?
+    /// The running share goes out as the main connection's camera video (`GroupCallEngineSelection
+    /// .sendsScreenAsCamera`), not on a share connection.
+    private var isSharingScreenAsCamera: Bool = false
 
     private struct SsrcMapping {
         var peerId: EnginePeer.Id
         var isPresentation: Bool
     }
     private var ssrcMapping: [UInt32: SsrcMapping] = [:]
+    /// The volume last sent to the engine for each ssrc, so that a change is logged once (participant updates re-apply
+    /// every stored volume on each update).
+    private var appliedParticipantVolumes: [UInt32: Double] = [:]
     
     private var requestedVideoChannels: [OngoingGroupCallContext.VideoChannel] = []
     private var suspendVideoChannelRequests: Bool = false
@@ -598,6 +622,9 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
         }
     }
     private let isMutedPromise = ValuePromise<PresentationGroupCallMuteAction>(.muted(isPushToTalkActive: false))
+    /// Muted while a voice message records during the call (concurrent session only).
+    private var muteDuringRecording = CallMuteDuringRecording()
+    private var recordingDuringCallDisposable: Disposable?
     private var microphoneAccessGate = GroupCallMicrophoneAccessGate()
     public var isMuted: Signal<Bool, NoError> {
         return self.isMutedPromise.get()
@@ -684,7 +711,17 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
     }
     
     private var audioSessionControl: ManagedAudioSessionControl?
+
+    // Opus DRED's weights (OpusDredWeightsLoader): settled when cached, when downloaded, or 4 s after the call
+    // started without them (it then has no DRED; the download goes on for the next call). The engine is created only
+    // once they are settled: a join that comes earlier waits (`dredWeightsJoinPending`).
+    private var dredWeightsSettled = false
+    private var dredWeights: Data?
+    private var dredWeightsDisposable: Disposable?
+    private var dredWeightsJoinPending = false
     private var audioSessionDisposable: Disposable?
+    // An RTMP stream (the sheet's cached call, a story's kind), known at init: it gets the stream player.
+    private var isRtmpStream = false
     private let audioSessionShouldBeActive = ValuePromise<Bool>(false, ignoreRepeated: true)
     private var audioSessionShouldBeActiveDisposable: Disposable?
     private let audioSessionActive = Promise<Bool>(false)
@@ -866,7 +903,8 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
         isConference: Bool,
         beginWithVideo: Bool,
         sharedAudioContext: SharedCallAudioContext?,
-        unmuteByDefault: Bool? = nil
+        unmuteByDefault: Bool? = nil,
+        isRtmpStream: Bool = false
     ) {
         prewarmLiquidGlassShapes([.crest])
         
@@ -877,6 +915,7 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
         self.getDeviceAccessData = getDeviceAccessData
         
         self.initialCall = initialCall
+        self.isRtmpStream = isRtmpStream
         self.currentReference = initialCall?.reference
         self.callId = initialCall?.description.id
         
@@ -990,106 +1029,23 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
         
         self.sharedAudioContext = sharedAudioContext
         
-        if self.sharedAudioContext == nil && !accountContext.sharedContext.immediateExperimentalUISettings.liveStreamV2 {
-            var didReceiveAudioOutputs = false
-            
-            if !audioSession.getIsHeadsetPluggedIn() {
-                self.currentSelectedAudioOutputValue = .speaker
-                self.audioOutputStatePromise.set(.single(([], .speaker)))
-            }
-            
-            self.audioSessionDisposable = audioSession.push(audioSessionType: self.isStream ? .play(mixWithOthers: false) : .voiceCall, activateImmediately: true, manualActivate: { [weak self] control in
-                Queue.mainQueue().async {
-                    if let self {
-                        self.updateSessionState(internalState: self.internalState, audioSessionControl: control)
-                    }
-                }
-            }, deactivate: { [weak self] _ in
-                return Signal { subscriber in
-                    Queue.mainQueue().async {
-                        if let self {
-                            self.updateIsAudioSessionActive(false)
-                            self.updateSessionState(internalState: self.internalState, audioSessionControl: nil)
-                            
-                            if self.isStream {
-                                let _ = self.leave(terminateIfPossible: false)
-                            }
-                        }
-                        subscriber.putCompletion()
-                    }
-                    return EmptyDisposable
-                }
-            }, availableOutputsChanged: { [weak self] availableOutputs, currentOutput in
-                Queue.mainQueue().async {
-                    guard let self else {
-                        return
-                    }
-                    self.audioOutputStateValue = (availableOutputs, currentOutput)
-                    
-                    var signal: Signal<([AudioSessionOutput], AudioSessionOutput?), NoError> = .single((availableOutputs, currentOutput))
-                    if !didReceiveAudioOutputs {
-                        didReceiveAudioOutputs = true
-                        if currentOutput == .speaker {
-                            signal = .single((availableOutputs, .speaker))
-                            |> then(
-                                signal
-                                |> delay(1.0, queue: Queue.mainQueue())
-                            )
-                        }
-                    }
-                    self.audioOutputStatePromise.set(signal)
-                }
-            })
-            
-            self.audioSessionShouldBeActiveDisposable = (self.audioSessionShouldBeActive.get()
-            |> deliverOnMainQueue).start(next: { [weak self] value in
+        if !self.isStream {
+            // While a voice message records during the call (concurrent audio session only), the call mutes itself.
+            // Any `.muted` mode counts as muted: a push-to-talk user is left in push-to-talk (restoring `.unmuted`
+            // afterwards would turn their microphone on for good). The mute is not saved as the next join's default.
+            self.recordingDuringCallDisposable = (audioSession.isRecordingDuringCall()
+            |> deliverOnMainQueue).startStrict(next: { [weak self] isRecording in
                 guard let self else {
                     return
                 }
-                if value {
-                    if let audioSessionControl = self.audioSessionControl {
-                        if !self.isStream, let callKitIntegration = self.callKitIntegration {
-                            _ = callKitIntegration.audioSessionActive
-                            |> filter { $0 }
-                            |> timeout(2.0, queue: Queue.mainQueue(), alternate: Signal { subscriber in
-                                subscriber.putNext(true)
-                                subscriber.putCompletion()
-                                return EmptyDisposable
-                            })
-                        } else {
-                            audioSessionControl.activate({ [weak self] _ in
-                                Queue.mainQueue().async {
-                                    guard let self else {
-                                        return
-                                    }
-                                    self.audioSessionActive.set(.single(true))
-                                }
-                            })
-                        }
-                    } else {
-                        self.audioSessionActive.set(.single(false))
-                    }
-                } else {
-                    self.audioSessionActive.set(.single(false))
+                if let isMuted = self.muteDuringRecording.recordingChanged(isRecording: isRecording, isMuted: self.isMutedValue != .unmuted) {
+                    self.applyMuteAction(isMuted ? .muted(isPushToTalkActive: false) : .unmuted, persistsDefault: false)
                 }
             })
-            
-            if self.sharedAudioContext == nil {
-                self.audioSessionActiveDisposable = (self.audioSessionActive.get()
-                |> deliverOnMainQueue).start(next: { [weak self] value in
-                    if let self {
-                        self.updateIsAudioSessionActive(value)
-                    }
-                })
-                
-                self.audioOutputStateDisposable = (self.audioOutputStatePromise.get()
-                |> deliverOnMainQueue).start(next: { [weak self] availableOutputs, currentOutput in
-                    guard let self else {
-                        return
-                    }
-                    self.updateAudioOutputs(availableOutputs: availableOutputs, currentOutput: currentOutput)
-                })
-            }
+        }
+        
+        if self.sharedAudioContext == nil && GroupCallMediaPath.callPushesAudioSession(isRtmp: isRtmpStream) {
+            self.pushAudioSession()
         }
         
         self.groupCallParticipantUpdatesDisposable = (self.account.stateManager.groupCallParticipantUpdates
@@ -1226,23 +1182,46 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
             })
         }
         
+        self.startSettlingDredWeights()
+
         if let _ = self.initialCall {
             self.requestCall(movingFromBroadcastToRtc: false)
+            if GroupCallMediaPath.joinsWithoutAudioSession(isRtmp: self.isRtmpStream) {
+                // What the call's session activation does for every other stream call: the fast join.
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else {
+                        return
+                    }
+                    self.updateSessionState(internalState: self.internalState, audioSessionControl: self.audioSessionControl)
+                }
+            }
         }
 
+        let appConfiguration = self.accountContext.currentAppConfiguration.with({ $0 })
         var useIPCContext = false
-        if let data = self.accountContext.currentAppConfiguration.with({ $0 }).data, let value = data["ios_use_inprocess_screencast"] as? Double {
+        if let data = appConfiguration.data, let value = data["ios_use_inprocess_screencast"] as? Double {
             useIPCContext = value != 0.0
         }
-        
+
         let embeddedBroadcastImplementationTypePath = self.accountContext.sharedContext.basePath + "/broadcast-coordination-type-v2"
-        
+
         let screencastIPCContext: ScreencastIPCContext
-        if useIPCContext {
+        if ScreencastCaptureKit.isEnabled(appConfiguration: appConfiguration), let captureKitSource = ScreencastCaptureKit.makeSource() {
+            // In-app capture. A broadcast from the extension (if iOS still offers one) arrives through the
+            // shared buffer, so it is listened to as well; the arbiter lets one of them run at a time. There
+            // is no extension-side instance on this path, whatever ios_use_inprocess_screencast says.
+            self.screencastCaptureKitSource = captureKitSource
+            let source = ScreencastSourceArbiter(sources: [
+                captureKitSource,
+                IpcScreencastFrameSource(basePath: self.accountContext.sharedContext.basePath + "/broadcast-coordination")
+            ])
+            screencastIPCContext = ScreencastInProcessIPCContext(source: source, capturesInApp: true, isConference: self.isConference, e2eContext: self.e2eContext)
+            let _ = try? "legacy".write(toFile: embeddedBroadcastImplementationTypePath, atomically: true, encoding: .utf8)
+        } else if useIPCContext {
             screencastIPCContext = ScreencastEmbeddedIPCContext(basePath: self.accountContext.sharedContext.basePath)
             let _ = try? "ipc".write(toFile: embeddedBroadcastImplementationTypePath, atomically: true, encoding: .utf8)
         } else {
-            screencastIPCContext = ScreencastInProcessIPCContext(basePath: self.accountContext.sharedContext.basePath, isConference: self.isConference, e2eContext: self.e2eContext)
+            screencastIPCContext = ScreencastInProcessIPCContext(source: IpcScreencastFrameSource(basePath: self.accountContext.sharedContext.basePath + "/broadcast-coordination"), capturesInApp: false, isConference: self.isConference, e2eContext: self.e2eContext)
             let _ = try? "legacy".write(toFile: embeddedBroadcastImplementationTypePath, atomically: true, encoding: .utf8)
         }
         self.screencastIPCContext = screencastIPCContext
@@ -1253,6 +1232,7 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
             guard let self else {
                 return
             }
+            self.isScreencastSourceActive = isActive
             if isActive {
                 self.requestScreencast()
             } else {
@@ -1286,10 +1266,12 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
     deinit {
         assert(Queue.mainQueue().isCurrent())
 
+        self.dredWeightsDisposable?.dispose()
         self.audioSessionShouldBeActiveDisposable?.dispose()
         self.audioSessionActiveDisposable?.dispose()
         self.summaryStateDisposable?.dispose()
         self.audioSessionDisposable?.dispose()
+        self.recordingDuringCallDisposable?.dispose()
         self.joinDisposable.dispose()
         self.screencastJoinDisposable.dispose()
         self.requestDisposable.dispose()
@@ -1749,6 +1731,55 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
         }))
     }
     
+    /// The DRED settings for this call's engine: the server's values, the killswitch, and a test override.
+    private func resolvedDredSettings() -> (settings: GroupCallDredSettings, lossOverride: Int32?) {
+        let appConfiguration = self.accountContext.currentAppConfiguration.with({ $0 })
+        let lossOverride = GroupCallDredSettings.lossOverride(
+            environment: ProcessInfo.processInfo.environment,
+            debugSetting: self.accountContext.sharedContext.immediateExperimentalUISettings.groupCallDredLossOverride
+        )
+        let settings = GroupCallDredSettings.resolve(
+            lossValue: appConfiguration.data?[GroupCallDredSettings.lossAppConfigurationKey],
+            receiveKillswitchValue: appConfiguration.data?[GroupCallDredSettings.receiveKillswitchAppConfigurationKey],
+            debugLossOverride: lossOverride
+        )
+        return (settings, lossOverride)
+    }
+
+    /// Settles the DRED weights for this call (`dredWeightsSettled`): at once when they are cached, when DRED is off
+    /// both ways, or for an RTMP stream (no engine); else when the download ends or after 4 s, whichever is first.
+    private func startSettlingDredWeights() {
+        let needsEngine: Bool
+        if case .streamPlayer = GroupCallMediaPath.choose(isRtmp: self.isRtmpStream) {
+            needsEngine = false
+        } else {
+            needsEngine = true
+        }
+        let loader = OpusDredWeightsLoader.shared
+        if !needsEngine || !self.resolvedDredSettings().settings.needsWeights {
+            self.dredWeightsSettled = true
+            return
+        }
+        if let cached = loader.cachedWeights() {
+            self.dredWeights = cached
+            self.dredWeightsSettled = true
+            return
+        }
+        Logger.shared.log("GroupCall", "Opus DRED weights: not cached, downloading (the call waits at most 4 s)")
+        self.dredWeightsDisposable = (loader.weightsForCallStart(timeout: 4.0, fetch: OpusDredWeightsLoader.voipModelsFetch(engine: self.accountContext.engine))
+        |> deliverOnMainQueue).start(next: { [weak self] weights in
+            guard let self, !self.dredWeightsSettled else {
+                return
+            }
+            self.dredWeights = weights
+            self.dredWeightsSettled = true
+            Logger.shared.log("GroupCall", weights != nil ? "Opus DRED weights: the call starts with them" : "Opus DRED weights: not here (failed, refused or over 4 s), the call starts without DRED")
+            if self.dredWeightsJoinPending {
+                self.updateSessionState(internalState: self.internalState, audioSessionControl: self.audioSessionControl)
+            }
+        })
+    }
+
     private func updateSessionState(internalState: InternalState, audioSessionControl: ManagedAudioSessionControl?) {
         let previousControl = self.audioSessionControl
         self.audioSessionControl = audioSessionControl
@@ -1757,7 +1788,7 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
         self.internalState = internalState
         self.internalStatePromise.set(.single(internalState))
         
-        if self.sharedAudioContext == nil, !self.accountContext.sharedContext.immediateExperimentalUISettings.liveStreamV2, let audioSessionControl = audioSessionControl, previousControl == nil {
+        if self.sharedAudioContext == nil, let audioSessionControl = audioSessionControl, previousControl == nil {
             if self.isStream {
                 audioSessionControl.setOutputMode(.system)
             } else {
@@ -1828,35 +1859,55 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
         if self.leaving {
             shouldJoin = false
         }
-        
+
+        // Opus DRED's weights: the engine is created only once they are settled (startSettlingDredWeights, at most
+        // 4 s). A join that came earlier is pending, and runs here when they settle.
+        if self.dredWeightsJoinPending, self.dredWeightsSettled, activeCallInfo != nil, self.genericCallContext == nil, !self.leaving {
+            shouldJoin = true
+        }
+        if shouldJoin, activeCallInfo != nil, self.genericCallContext == nil, !self.dredWeightsSettled {
+            self.dredWeightsJoinPending = true
+            shouldJoin = false
+        } else if shouldJoin {
+            self.dredWeightsJoinPending = false
+        }
+
         if shouldJoin, let callInfo = activeCallInfo {
             let genericCallContext: CurrentImpl
             if let current = self.genericCallContext {
                 genericCallContext = current
             } else {
-                if self.isStream, self.accountContext.sharedContext.immediateExperimentalUISettings.liveStreamV2 {
-                    let externalMediaStream = DirectMediaStreamingContext(id: self.internalId, rejoinNeeded: { [weak self] in
+                // `isRtmpStream`, not `callInfo.isStream`: the fast join's call info says `isStream` for every stream call.
+                if case .streamPlayer = GroupCallMediaPath.choose(isRtmp: self.isRtmpStream) {
+                    let streamPlayer = GroupCallStreamPlayer(context: self.accountContext, audioSession: self.audioSession, rejoinNeeded: { [weak self] in
                         Queue.mainQueue().async {
-                            guard let self else {
-                                return
-                            }
-                            if self.leaving {
+                            guard let self, !self.leaving else {
                                 return
                             }
                             if case .established = self.internalState {
                                 self.requestCall(movingFromBroadcastToRtc: false)
                             }
                         }
+                    }, audioSessionLost: { [weak self] in
+                        Queue.mainQueue().async {
+                            guard let self else {
+                                return
+                            }
+                            // As the call's own stream session did: a stream leaves when its session is taken.
+                            let _ = self.leave(terminateIfPossible: false)
+                        }
                     })
-                    genericCallContext = .externalMediaStream(externalMediaStream)
-                    self.externalMediaStream.set(.single(externalMediaStream))
+                    genericCallContext = .broadcastStream(streamPlayer)
+                    self.streamPlayerPromise.set(.single(streamPlayer))
                 } else {
                     var outgoingAudioBitrateKbit: Int32?
                     let appConfiguration = self.accountContext.currentAppConfiguration.with({ $0 })
                     if let data = appConfiguration.data, let value = data["voice_chat_send_bitrate"] as? Double {
                         outgoingAudioBitrateKbit = Int32(value)
                     }
-                    
+                    let (dredSettings, dredLossOverride) = self.resolvedDredSettings()
+                    Logger.shared.log("GroupCall", "Opus DRED: send \(dredSettings.fixedPacketLossPercent > 0 ? "\(dredSettings.fixedPacketLossPercent)%" : "off"), receive \(dredSettings.receiveEnabled ? "on" : "off") (server group_call_dred_loss: \(appConfiguration.data?[GroupCallDredSettings.lossAppConfigurationKey].flatMap { "\($0)" } ?? "absent"), test override: \(dredLossOverride.flatMap { "\($0)" } ?? "none"), weights: \(self.dredWeights.flatMap { "\($0.count) bytes" } ?? "none"))")
+
                     let contextAudioSessionActive: Signal<Bool, NoError>
                     if self.sharedAudioContext != nil {
                         contextAudioSessionActive = .single(true)
@@ -1882,19 +1933,36 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
                         prioritizeVP8 = value != 0.0
                     }
                     
-                    // The PeerConnection-based GroupInstanceReferenceImpl is opt-in through
-                    // Debug Settings ▸ "Group calls: reference engine" (any build); the
-                    // ios_calls_group_reference_impl app-config flag can turn it on as well.
-                    var useReferenceImpl = self.accountContext.sharedContext.immediateExperimentalUISettings.groupCallReferenceEngine
-                    if let data = self.accountContext.currentAppConfiguration.with({ $0 }).data, let value = data["ios_calls_group_reference_impl"] as? Double, value != 0.0 {
-                        useReferenceImpl = true
+                    // The PeerConnection-based GroupInstanceReferenceImpl is the default; the
+                    // ios_calls_group_custom_impl app-config killswitch (non-zero) and Debug Settings ▸ "Group calls:
+                    // custom engine" go back to GroupInstanceCustomImpl. A large voice chat's listener on the
+                    // reference engine plays broadcast through the listener session. Rules: GroupCallEngineSelection.
+                    var appConfigCustomEngine = false
+                    if let data = self.accountContext.currentAppConfiguration.with({ $0 }).data {
+                        appConfigCustomEngine = GroupCallEngineSelection.appConfigSwitchIsOn(data["ios_calls_group_custom_impl"])
                     }
-                    // The reference engine has no broadcast mode (its setConnectionMode is a no-op and it
-                    // never requests broadcast parts), so a live stream routed through it builds a
-                    // PeerConnection and waits forever for an RTC answer. Streams must use the custom engine
-                    // regardless of the debug default above or the server flag.
-                    if self.isStream {
-                        useReferenceImpl = false
+                    let experimentalSettings = self.accountContext.sharedContext.immediateExperimentalUISettings
+                    let engineSelection = GroupCallEngineSelection.resolve(
+                        debugCustomEngine: experimentalSettings.groupCallCustomEngine,
+                        appConfigCustomEngine: appConfigCustomEngine,
+                        debugScreenAsCamera: experimentalSettings.groupCallScreenShareAsCamera,
+                        debugAv1ScreenSharing: experimentalSettings.groupCallAv1ScreenSharing,
+                        isStream: self.isStream
+                    )
+                    self.engineSelection = engineSelection
+                    let useReferenceImpl = engineSelection.usesReferenceEngine
+                    let mainVideoContentType: OngoingGroupCallContext.VideoContentType
+                    if !self.isVideoEnabled {
+                        mainVideoContentType = .none
+                    } else if engineSelection.sendsScreenAsCamera && self.usesScreenCaptureKit {
+                        mainVideoContentType = .genericInAppScreenCapture
+                    } else {
+                        mainVideoContentType = .generic
+                    }
+                    if engineSelection.usesReferenceEngine {
+                        Logger.shared.log("GroupCall", "engine: reference\(engineSelection.sendsScreenAsCamera ? ", screen share as camera" : "")")
+                    } else {
+                        Logger.shared.log("GroupCall", "engine: custom\(self.isStream ? ", stream" : "")")
                     }
 
                     genericCallContext = .call(OngoingGroupCallContext(audioSessionActive: contextAudioSessionActive, video: self.videoCapturer, requestMediaChannelDescriptions: { [weak self] ssrcs, completion in
@@ -1915,14 +1983,14 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
                                 self.requestCall(movingFromBroadcastToRtc: false)
                             }
                         }
-                    }, outgoingAudioBitrateKbit: outgoingAudioBitrateKbit,videoContentType: self.isVideoEnabled ? .generic : .none, enableNoiseSuppression: false, disableAudioInput: self.isStream, enableSystemMute: self.accountContext.sharedContext.immediateExperimentalUISettings.experimentalCallMute, useReferenceImpl: useReferenceImpl, prioritizeVP8: prioritizeVP8, logPath: allocateCallLogPath(account: self.account), onMutedSpeechActivityDetected: { [weak self] value in
+                    }, outgoingAudioBitrateKbit: outgoingAudioBitrateKbit,videoContentType: mainVideoContentType, enableNoiseSuppression: false, disableAudioInput: self.isStream, enableSystemMute: self.accountContext.sharedContext.immediateExperimentalUISettings.experimentalCallMute, useReferenceImpl: useReferenceImpl, prioritizeVP8: prioritizeVP8, logPath: allocateCallLogPath(account: self.account), onMutedSpeechActivityDetected: { [weak self] value in
                         Queue.mainQueue().async {
                             guard let self else {
                                 return
                             }
                             self.onMutedSpeechActivityDetected?(value)
                         }
-                    }, isConference: self.isConference, audioIsActiveByDefault: audioIsActiveByDefault, isStream: self.isStream, sharedAudioDevice: self.sharedAudioContext?.audioDevice, encryptionContext: encryptionContext))
+                    }, isConference: self.isConference, audioIsActiveByDefault: audioIsActiveByDefault, isStream: self.isStream, sharedAudioDevice: self.sharedAudioContext?.audioDevice, encryptionContext: encryptionContext, broadcastPlayer: true, dredFixedPacketLossPercent: dredSettings.fixedPacketLossPercent, dredReceiveEnabled: dredSettings.receiveEnabled, opusDnnWeights: self.dredWeights))
                     
                     let isEffectivelyMuted: Bool
                     switch self.isMutedValue {
@@ -2120,6 +2188,7 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
                     }
 
                     self.ssrcMapping.removeAll()
+                    self.appliedParticipantVolumes.removeAll()
                     for participant in joinCallResult.state.participants {
                         if let ssrc = participant.ssrc, let participantPeer = participant.peer {
                             self.ssrcMapping[ssrc] = SsrcMapping(peerId: participantPeer.id, isPresentation: false)
@@ -2137,28 +2206,29 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
                             switch joinCallResult.connectionMode {
                             case .rtc:
                                 self.currentConnectionMode = .rtc
-                                callContext.setConnectionMode(.rtc, keepBroadcastConnectedIfWasEnabled: false, isUnifiedBroadcast: false)
+                                callContext.setConnectionMode(.rtc, keepBroadcastConnectedIfWasEnabled: false)
                                 callContext.setJoinResponse(payload: clientParams)
-                            case .broadcast:
-                                self.currentConnectionMode = .broadcast
-                                callContext.setAudioStreamData(audioStreamData: OngoingGroupCallContext.AudioStreamData(engine: self.accountContext.engine, callId: callInfo.id, accessHash: callInfo.accessHash, isExternalStream: callInfo.isStream))
-                                callContext.setConnectionMode(.broadcast, keepBroadcastConnectedIfWasEnabled: false, isUnifiedBroadcast: callInfo.isStream)
+                            case let .broadcast(isExternalStream):
+                                // The join result tells the format (the spec's "Fixes taken").
+                                switch GroupCallMediaPath.callContextBroadcast(isExternalStream: isExternalStream) {
+                                case .listener:
+                                    self.currentConnectionMode = .broadcast
+                                    callContext.setAudioStreamData(audioStreamData: OngoingGroupCallContext.AudioStreamData(engine: self.accountContext.engine, callId: callInfo.id, accessHash: callInfo.accessHash, isExternalStream: false))
+                                    callContext.setConnectionMode(.broadcast, keepBroadcastConnectedIfWasEnabled: false)
+                                case .unsupportedUnified:
+                                    // The engine stays in the `none` it was created in. Telling it `none` again would emit
+                                    // a new join payload, and the call would join again into the same answer, forever.
+                                    Logger.shared.log("GroupCall", "unified broadcast on a call context, not played")
+                                    self.currentConnectionMode = .none
+                                }
                             }
-                        case let .mediaStream(mediaStreamContext):
+                        case let .broadcastStream(streamPlayer):
                             switch joinCallResult.connectionMode {
                             case .rtc:
                                 self.currentConnectionMode = .rtc
-                            case .broadcast:
+                            case let .broadcast(isExternalStream):
                                 self.currentConnectionMode = .broadcast
-                                mediaStreamContext.setAudioStreamData(audioStreamData: OngoingGroupCallContext.AudioStreamData(engine: self.accountContext.engine, callId: callInfo.id, accessHash: callInfo.accessHash, isExternalStream: callInfo.isStream))
-                            }
-                        case let .externalMediaStream(externalMediaStream):
-                            switch joinCallResult.connectionMode {
-                            case .rtc:
-                                self.currentConnectionMode = .rtc
-                            case .broadcast:
-                                self.currentConnectionMode = .broadcast
-                                externalMediaStream.setAudioStreamData(audioStreamData: OngoingGroupCallContext.AudioStreamData(engine: self.accountContext.engine, callId: callInfo.id, accessHash: callInfo.accessHash, isExternalStream: callInfo.isStream))
+                                streamPlayer.setAudioStreamData(OngoingGroupCallContext.AudioStreamData(engine: self.accountContext.engine, callId: callInfo.id, accessHash: callInfo.accessHash, isExternalStream: isExternalStream))
                             }
                         }
                     }
@@ -2330,6 +2400,14 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
         default:
             if case let .established(callInfo, _, _, _, initialState) = internalState {
                 self.summaryInfoState.set(.single(SummaryInfoState(info: callInfo)))
+
+                if self.usesScreenCaptureKit && self.isScreencastSourceActive && !self.hasScreencast {
+                    // The in-app share became this call's before it had its call info (handed over by
+                    // the private call this conference was upgraded from, or started before the join
+                    // completed): requestScreencast returned then, and the source stays active, so it
+                    // would never be asked again.
+                    self.requestScreencast()
+                }
                 
                 var stateValue = self.stateValue
                 
@@ -2656,6 +2734,7 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
                                 if muteState.canUnmute {
                                     if let currentMuteState = self.stateValue.muteState, !currentMuteState.canUnmute {
                                         self.isMutedValue = .muted(isPushToTalkActive: false)
+                                        self.muteDuringRecording.muteChangedByUser()
                                         self.isMutedPromise.set(self.isMutedValue)
                                         self.stateValue.muteState = GroupCallParticipantsContext.Participant.MuteState(canUnmute: true, mutedByYou: false)
                                         self.genericCallContext?.setIsMuted(true)
@@ -2669,12 +2748,14 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
                                     }
                                 } else {
                                     self.isMutedValue = .muted(isPushToTalkActive: false)
+                                    self.muteDuringRecording.muteChangedByUser()
                                     self.isMutedPromise.set(self.isMutedValue)
                                     self.genericCallContext?.setIsMuted(true)
                                     self.stateValue.muteState = muteState
                                 }
                             } else if let currentMuteState = self.stateValue.muteState, !currentMuteState.canUnmute {
                                 self.isMutedValue = .muted(isPushToTalkActive: false)
+                                self.muteDuringRecording.muteChangedByUser()
                                 self.isMutedPromise.set(self.isMutedValue)
                                 self.stateValue.muteState = GroupCallParticipantsContext.Participant.MuteState(canUnmute: true, mutedByYou: false)
                                 self.genericCallContext?.setIsMuted(true)
@@ -2686,16 +2767,16 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
                         } else {
                             if let ssrc = participant.ssrc {
                                 if let volume = participant.volume {
-                                    self.genericCallContext?.setVolume(ssrc: ssrc, volume: Double(volume) / 10000.0)
+                                    self.applyParticipantVolume(ssrc: ssrc, volume: Double(volume) / 10000.0)
                                 } else if participant.muteState?.mutedByYou == true {
-                                    self.genericCallContext?.setVolume(ssrc: ssrc, volume: 0.0)
+                                    self.applyParticipantVolume(ssrc: ssrc, volume: 0.0)
                                 }
                             }
                             if let presentationSsrc = participant.presentationDescription?.audioSsrc {
                                 if let volume = participant.volume {
-                                    self.genericCallContext?.setVolume(ssrc: presentationSsrc, volume: Double(volume) / 10000.0)
+                                    self.applyParticipantVolume(ssrc: presentationSsrc, volume: Double(volume) / 10000.0)
                                 } else if participant.muteState?.mutedByYou == true {
-                                    self.genericCallContext?.setVolume(ssrc: presentationSsrc, volume: 0.0)
+                                    self.applyParticipantVolume(ssrc: presentationSsrc, volume: 0.0)
                                 }
                             }
 
@@ -2987,6 +3068,7 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
 
         self.genericCallContext?.stop(account: self.account, reportCallId: nil, debugLog: self.debugLog)
         self.screencastIPCContext?.disableScreencast(account: self.account)
+        self.screencastIPCContext?.invalidate()
 
         self._canBeRemoved.set(.single(true))
         
@@ -3045,6 +3127,7 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
             } else {
                 self.disableVideo()
                 self.isMutedValue = .muted(isPushToTalkActive: false)
+                self.muteDuringRecording.muteChangedByUser()
                 self.isMutedPromise.set(self.isMutedValue)
                 
                 self.reconnectingAsPeer = myPeer
@@ -3112,6 +3195,11 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
     }
     
     public func setIsMuted(action: PresentationGroupCallMuteAction) {
+        self.muteDuringRecording.muteChangedByUser()
+        self.applyMuteAction(action)
+    }
+
+    private func applyMuteAction(_ action: PresentationGroupCallMuteAction, persistsDefault: Bool = true) {
         /*if "".isEmpty {
             self.messagesContext?.send(text: "test\(UInt32.random(in: 0 ... UInt32.max))", entities: [])
             return
@@ -3152,7 +3240,7 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
         }
         self.genericCallContext?.setIsMuted(isEffectivelyMuted)
         
-        if let callId = self.callId {
+        if persistsDefault, let callId = self.callId {
             let context = self.accountContext
             let _ = (context.engine.calls.getGroupCallPersistentSettings(callId: callId)
             |> deliverOnMainQueue).startStandalone(next: { value in
@@ -3501,9 +3589,21 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
         guard let callInfo = self.internalState.callInfo else {
             return
         }
-        
+
+        if let engineSelection = self.engineSelection, engineSelection.sendsScreenAsCamera, let screenCapturer = (self.screencastIPCContext as? ScreencastInProcessIPCContext)?.inAppCaptureVideoCapturer {
+            // Debug: the share goes out as this connection's camera video (the main connection was created
+            // with `.genericInAppScreenCapture`), with no share connection of its own.
+            if !self.isSharingScreenAsCamera {
+                self.isSharingScreenAsCamera = true
+                self.hasScreencast = true
+                Logger.shared.log("GroupCall", "screen share as camera: sending the share as the camera video")
+                self.requestVideo(capturer: screenCapturer)
+            }
+            return
+        }
+
         self.hasScreencast = true
-        if let screencastIPCContext = self.screencastIPCContext, let joinPayload = screencastIPCContext.requestScreencast() {
+        if let screencastIPCContext = self.screencastIPCContext, let joinPayload = screencastIPCContext.requestScreencast(engineSelection: self.engineSelection) {
             self.screencastJoinDisposable.set((joinPayload
             |> take(1)
             |> deliverOnMainQueue).start(next: { [weak self] joinPayload in
@@ -3528,7 +3628,19 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
         }
     }
 
+    /// Presents the ScreenCaptureKit picker for a share in this call (when `usesScreenCaptureKit`).
+    func presentScreencastCaptureKitPicker() {
+        self.screencastCaptureKitSource?.presentPicker()
+    }
+
     public func disableScreencast() {
+        if self.isSharingScreenAsCamera {
+            self.isSharingScreenAsCamera = false
+            self.hasScreencast = false
+            (self.screencastIPCContext as? ScreencastInProcessIPCContext)?.stopSourceForScreenAsCamera()
+            self.disableVideo()
+            return
+        }
         self.hasScreencast = false
         self.screencastIPCContext?.disableScreencast(account: self.account)
         
@@ -3542,15 +3654,30 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
         }
     }
     
+    /// A participant's volume from the participant list (the user's stored choice, or 0 for a participant muted by the
+    /// user). Logged when it changes, and once more after each join (the cache is cleared with `ssrcMapping`), so a
+    /// volume reset or re-applied after a reconnect shows up as a `GroupCall` line.
+    private func applyParticipantVolume(ssrc: UInt32, volume: Double) {
+        if self.appliedParticipantVolumes.updateValue(volume, forKey: ssrc) != volume {
+            Logger.shared.log("GroupCall", "participant volume ssrc=\(ssrc) volume=\(volume)")
+        }
+        self.genericCallContext?.setVolume(ssrc: ssrc, volume: volume)
+    }
+    
     public func setVolume(peerId: PeerId, volume: Int32, sync: Bool) {
-        var found = false
+        var ssrcs: [UInt32] = []
         for (ssrc, mapping) in self.ssrcMapping {
             if mapping.peerId == peerId {
+                self.appliedParticipantVolumes[ssrc] = Double(volume) / 10000.0
                 self.genericCallContext?.setVolume(ssrc: ssrc, volume: Double(volume) / 10000.0)
-                found = true
+                ssrcs.append(ssrc)
             }
         }
-        if found && sync {
+        if sync || volume == 0 {
+            // The final value of a slider drag (the drag itself sends one value per step), or a mute for the user only.
+            Logger.shared.log("GroupCall", "participant volume set by the user: peer=\(peerId) volume=\(Double(volume) / 10000.0) ssrcs=\(ssrcs)")
+        }
+        if !ssrcs.isEmpty && sync {
             self.participantsContext?.updateMuteState(peerId: peerId, muteState: nil, volume: volume, raiseHand: nil)
         }
     }
@@ -3729,6 +3856,112 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
         self.participantsContext?.updateShouldBeRecording(shouldBeRecording, title: title, videoOrientation: videoOrientation)
     }
     
+    // The call's own audio session (streams `.play(mixWithOthers: false)`, others `.voiceCall`), when it has no shared
+    // audio context.
+    private func pushAudioSession() {
+        let audioSession = self.audioSession
+        var didReceiveAudioOutputs = false
+
+        
+        if !audioSession.getIsHeadsetPluggedIn() {
+            self.currentSelectedAudioOutputValue = .speaker
+            self.audioOutputStatePromise.set(.single(([], .speaker)))
+        }
+        
+        self.audioSessionDisposable = audioSession.push(audioSessionType: self.isStream ? .play(mixWithOthers: false) : .voiceCall, activateImmediately: true, manualActivate: { [weak self] control in
+            Queue.mainQueue().async {
+                if let self {
+                    self.updateSessionState(internalState: self.internalState, audioSessionControl: control)
+                }
+            }
+        }, deactivate: { [weak self] _ in
+            return Signal { subscriber in
+                Queue.mainQueue().async {
+                    if let self {
+                        self.updateIsAudioSessionActive(false)
+                        self.updateSessionState(internalState: self.internalState, audioSessionControl: nil)
+                        
+                        if self.isStream {
+                            let _ = self.leave(terminateIfPossible: false)
+                        }
+                    }
+                    subscriber.putCompletion()
+                }
+                return EmptyDisposable
+            }
+        }, availableOutputsChanged: { [weak self] availableOutputs, currentOutput in
+            Queue.mainQueue().async {
+                guard let self else {
+                    return
+                }
+                self.audioOutputStateValue = (availableOutputs, currentOutput)
+                
+                var signal: Signal<([AudioSessionOutput], AudioSessionOutput?), NoError> = .single((availableOutputs, currentOutput))
+                if !didReceiveAudioOutputs {
+                    didReceiveAudioOutputs = true
+                    if currentOutput == .speaker {
+                        signal = .single((availableOutputs, .speaker))
+                        |> then(
+                            signal
+                            |> delay(1.0, queue: Queue.mainQueue())
+                        )
+                    }
+                }
+                self.audioOutputStatePromise.set(signal)
+            }
+        })
+        
+        self.audioSessionShouldBeActiveDisposable = (self.audioSessionShouldBeActive.get()
+        |> deliverOnMainQueue).start(next: { [weak self] value in
+            guard let self else {
+                return
+            }
+            if value {
+                if let audioSessionControl = self.audioSessionControl {
+                    if !self.isStream, let callKitIntegration = self.callKitIntegration {
+                        _ = callKitIntegration.audioSessionActive
+                        |> filter { $0 }
+                        |> timeout(2.0, queue: Queue.mainQueue(), alternate: Signal { subscriber in
+                            subscriber.putNext(true)
+                            subscriber.putCompletion()
+                            return EmptyDisposable
+                        })
+                    } else {
+                        audioSessionControl.activate({ [weak self] _ in
+                            Queue.mainQueue().async {
+                                guard let self else {
+                                    return
+                                }
+                                self.audioSessionActive.set(.single(true))
+                            }
+                        })
+                    }
+                } else {
+                    self.audioSessionActive.set(.single(false))
+                }
+            } else {
+                self.audioSessionActive.set(.single(false))
+            }
+        })
+        
+        if self.sharedAudioContext == nil {
+            self.audioSessionActiveDisposable = (self.audioSessionActive.get()
+            |> deliverOnMainQueue).start(next: { [weak self] value in
+                if let self {
+                    self.updateIsAudioSessionActive(value)
+                }
+            })
+            
+            self.audioOutputStateDisposable = (self.audioOutputStatePromise.get()
+            |> deliverOnMainQueue).start(next: { [weak self] availableOutputs, currentOutput in
+                guard let self else {
+                    return
+                }
+                self.updateAudioOutputs(availableOutputs: availableOutputs, currentOutput: currentOutput)
+            })
+        }
+    }
+
     private func requestCall(movingFromBroadcastToRtc: Bool) {
         if !self.didInitializeConnectionMode || self.currentConnectionMode != .none {
             self.didInitializeConnectionMode = true
@@ -3736,9 +3969,9 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
             if let genericCallContext = self.genericCallContext {
                 switch genericCallContext {
                 case let .call(callContext):
-                    callContext.setConnectionMode(.none, keepBroadcastConnectedIfWasEnabled: movingFromBroadcastToRtc, isUnifiedBroadcast: false)
-                case .mediaStream, .externalMediaStream:
-                    assertionFailure()
+                    callContext.setConnectionMode(.none, keepBroadcastConnectedIfWasEnabled: movingFromBroadcastToRtc)
+                case .broadcastStream:
+                    // No engine: the rejoin below still runs, and its stream data tells the player it rejoined.
                     break
                 }
             }

@@ -6,7 +6,9 @@ import Display
 import TelegramCore
 import MediaPlayer
 import TelegramAudio
+import TelegramVoip
 import UniversalMediaPlayer
+import AudioFeatureExtraction
 import TelegramPresentationData
 import TelegramUIPreferences
 import AccountContext
@@ -22,7 +24,21 @@ enum SharedMediaPlayerGroup: Int {
 }
 
 private let sharedAudioSession: ManagedAudioSession = {
-    let audioSession = ManagedAudioSessionImpl()
+    // Decided at launch, before ExperimentalUISettings and the app configuration load, so both inputs come from
+    // UserDefaults: Debug Settings ▸ "Concurrent Audio Session [Restart App]" (on when never set) and the server's
+    // killswitch as last remembered (`ConcurrentAudioSessionSwitch`).
+    let audioSession: ManagedAudioSession
+    let isConcurrent = ConcurrentAudioSessionSwitch.usesConcurrentSession(
+        debugFlag: UserDefaults.standard.object(forKey: ExperimentalUISettings.concurrentAudioSessionDefaultsKey) as? Bool,
+        rememberedKillswitch: ConcurrentAudioSessionSwitch.rememberedKillswitch()
+    )
+    if isConcurrent {
+        audioSession = ConcurrentManagedAudioSession()
+    } else {
+        audioSession = ManagedAudioSessionImpl()
+    }
+    // Media can play during calls only with the concurrent session; the call then ducks it less.
+    OngoingCallContext.AudioDevice.setReducesOtherAudioDucking(isConcurrent)
     let _ = (audioSession.headsetConnected() |> deliverOnMainQueue).startStandalone(next: { value in
         DeviceProximityManager.shared().setGloballyEnabled(!value)
     })
@@ -110,6 +126,8 @@ public final class MediaManagerImpl: NSObject, MediaManager {
     }
     
     private let voiceMediaPlayerAudioLevelEvents = Promise<(AccountRecordId, SharedMediaPlaylistId, SharedMediaPlaylistItemId, Signal<Float, NoError>)?>(nil)
+    /// The music player's item and its analysis frames (`filteredMusicPlayerAudioFeatures`).
+    private let musicMediaPlayerAudioFeatures = Promise<(AccountRecordId, SharedMediaPlaylistId, SharedMediaPlaylistItemId, Signal<[AudioFeatureFrame], NoError>)?>(nil)
     
     private var musicMediaPlayer: SharedMediaPlayer? {
         didSet {
@@ -128,8 +146,28 @@ public final class MediaManagerImpl: NSObject, MediaManager {
                             return (account, .loading, type)
                         }
                     } |> deliverOnMainQueue)
+                    // The item's analysis frames, once per item (a status update re-subscribing would start the stream over).
+                    let audioFeatures = musicMediaPlayer.audioFeatures
+                    self.musicMediaPlayerAudioFeatures.set(musicMediaPlayer.playbackState
+                    |> map { state -> (AccountRecordId, SharedMediaPlaylistId, SharedMediaPlaylistItemId, Signal<[AudioFeatureFrame], NoError>)? in
+                        guard let state, case let .item(item) = state else {
+                            return nil
+                        }
+                        return (account.id, item.playlistId, item.item.id, audioFeatures)
+                    }
+                    |> distinctUntilChanged(isEqual: { lhs, rhs in
+                        switch (lhs, rhs) {
+                        case (nil, nil):
+                            return true
+                        case let (lhs?, rhs?):
+                            return lhs.0 == rhs.0 && lhs.1.isEqual(to: rhs.1) && lhs.2.isEqual(to: rhs.2)
+                        default:
+                            return false
+                        }
+                    }))
                 } else {
                     self.musicMediaPlayerStateValue.set(.single(nil))
+                    self.musicMediaPlayerAudioFeatures.set(.single(nil))
                     self.musicListenTracker?.playerClosed()
                 }
             }
@@ -635,6 +673,16 @@ public final class MediaManagerImpl: NSObject, MediaManager {
         })
     }
     
+    public func filteredMusicPlayerAudioFeatures(accountId: AccountRecordId, playlistId: SharedMediaPlaylistId, itemId: SharedMediaPlaylistItemId) -> Signal<[AudioFeatureFrame], NoError> {
+        return self.musicMediaPlayerAudioFeatures.get()
+        |> mapToSignal { value -> Signal<[AudioFeatureFrame], NoError> in
+            guard let (accountIdValue, playlistIdValue, itemIdValue, signal) = value, accountIdValue == accountId, playlistId.isEqual(to: playlistIdValue), itemId.isEqual(to: itemIdValue) else {
+                return .never()
+            }
+            return signal
+        }
+    }
+
     public func filteredPlayerAudioLevelEvents(accountId: AccountRecordId, playlistId: SharedMediaPlaylistId, itemId: SharedMediaPlaylistItemId, type: MediaManagerPlayerType) -> Signal<Float, NoError> {
         switch type {
             case .voice:

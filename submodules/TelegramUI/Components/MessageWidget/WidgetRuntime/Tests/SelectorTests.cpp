@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "Sources/DOM/DOM.h"
+#include "Tests/JSHarness.h"
 #include "Tests/DOMHarness.h"
 
 using wr_test::DOMEnv;
@@ -244,9 +245,9 @@ static double secondsToQuery(DOMEnv& env, const std::string& selectorExpression)
     env.eval("var sel = " + selectorExpression);
     double best = 1e9;
     for (int run = 0; run < 3; run++) {
-        auto start = std::chrono::steady_clock::now();
+        double start = wr_test::threadCpuMs(); // the thread's CPU: machine load moves it less than wall time
         env.eval("for (let i = 0; i < 20; i++) { try { document.querySelectorAll(sel) } catch (e) {} }");
-        best = std::min(best, std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
+        best = std::min(best, (wr_test::threadCpuMs() - start) / 1000.0);
     }
     return best;
 }
@@ -254,7 +255,7 @@ static double secondsToQuery(DOMEnv& env, const std::string& selectorExpression)
 // The parser reads token runs in place: whitespace runs (a comment between spaces makes another whitespace token),
 // parts a forgiving list drops, and deeply nested lists are each linear. 4x the input in at most 8x the time, the
 // larger one just inside the length cap.
-WR_TEST(testSelectorParsingIsLinear) {
+WR_TEST_IN(timing, testSelectorParsingIsLinear) {
     DOMEnv env("<!DOCTYPE html><p class=a>");
     const std::vector<std::pair<std::string (*)(int), int>> classes = {
         {[](int n) { return "' /**/'.repeat(" + std::to_string(n) + ") + 'p' + ' /**/'.repeat(" + std::to_string(n) + ") + ' p'"; }, 1600},

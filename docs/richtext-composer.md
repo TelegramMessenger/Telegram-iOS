@@ -93,12 +93,31 @@ Conversions:
   crashed at `AdaptedPostboxEncoder.swift:94` when a draft containing a `.media` block was persisted (it is
   encoded by `ChatInputMedia.encode(to:)`) — fixed by giving it the same custom keyed Codable.
 
-`isEntityExpressible(options:)` is the routing switch: text / quote / collapsed-quote / code / mention / date /
-custom-emoji-in-body are entity-expressible (normal text+entities path); heading / list / table / media are
-not (→ structured `.instantPage` path). The `EntityExpressibleOptions` bag narrows this: with
-`.quotesRequireRichContent`, a `.quote` paragraph and a `.collapsedQuote` are treated as NOT entity-expressible,
+`isEntityExpressible(options:)` is the routing switch: text / a flat `.blockQuote` (body paragraphs, no author),
+collapsed or not / code / mention / date / custom-emoji-in-body are entity-expressible (normal text+entities path);
+heading / list / table / media are not (→ structured `.instantPage` path). The `EntityExpressibleOptions` bag
+narrows this: with `.quotesRequireRichContent`, any `.blockQuote` is treated as NOT entity-expressible,
 so quote-bearing content routes onto the rich path even though entities could represent it (opted into by the
 send-options preview and the attachment-menu rich-editor send — see §5).
+
+**A media caption is never a rich message.** `messages.sendMedia` has no `rich_message`, and Telegram Android offers
+rich blocks only when editing a message that is already rich; a media message edited into a rich message, whose text
+is empty, would keep no caption at all. So an edit takes `chatComposerEditRoute`: while a media
+message's caption is edited (`ChatEditInterfaceMessageState.content == .media`) the composer offers no expand button,
+and content only a rich message can carry (a pasted heading or list, an AI result) brings up "Remove Formatting?".
+Its "Save Without Formatting" saves `chatInputContentForMediaCaption(_:)`, which keeps every line of text and drops
+only buttons (`MediaCaptionEditRouteTests`). A text message (no media, or only a link preview) is still edited into
+a rich message.
+
+A **collapsed quote** follows the same rule. One of flat text sends as text + `.BlockQuote(isCollapsed: true)`,
+which keeps the fold at any line count, and collapsing it does not latch the dual-field composer to the native
+editor (`ChatTextInputPanelNode.desiredUseNative` latches on `!isEntityExpressible()`). Loaded back from its
+entities (a `.textEntities` draft restore, a sent message opened for editing) it parses as the same flat collapsed
+quote, not a quote nested in one (`collapsedBlockBody` in `ChatInputContentConversion.swift`), so it stays on the
+text route (`CollapsedQuoteSendRouteTests`). A collapsed quote with an author line, or with anything but body
+paragraphs inside (a heading, list, code block or quote), takes the rich path, which keeps the fold too:
+`pageBlockBlockquote` and `pageBlockBlockquoteBlocks` both carry `collapsed` in `flags.0`
+(`CollapsedQuoteWireProbeTests`, `InstantPageBlockQuoteCollapsedWireTests`).
 
 ---
 
@@ -188,7 +207,7 @@ further 10pt is trimmed). Without this an empty field over-insets on the right.
 All inline / structural features round-trip losslessly through the native composer; the markers live in shared
 `TextFormat` codecs so live-edit, send, copy, and paste agree.
 
-> **Document (file) blocks (added 2026-07-31).** A generic file attached in the article editor is a
+> **Document (file) blocks.** A generic file attached in the article editor is a
 > `MediaKind.document` block — a CAPTION-LESS atom (the audio shape: `nodeSize` 3, empty `leafRegions()`,
 > gap-caret), rendered as a fixed **52pt** row that must stay in lockstep with `InstantPageV2Layout`'s
 > `documentFrame`. It threads editor `Document` ↔ `ChatInputContent` (`ChatInputMediaKind.document`,
@@ -197,10 +216,10 @@ All inline / structural features round-trip losslessly through the native compos
 > picked that is not video/music/voice becomes a document, including an image-mime file from the Files
 > tab (that tab's "send as file" meaning). Documents are permanently single-item and never grouped into
 > a collage or slideshow. The host renderer dispatches on the editor's `MediaKind` (threaded through the
-> media-view seam), NOT by sniffing the resolved `Media` — sniffing sent an image-mime file to the photo
+> media-view seam), NOT by sniffing the resolved `Media`, which would send an image-mime file to the photo
 > pool. A file carrying a preview renders its **thumbnail** in the row (editor and bubble share the node,
 > so both get it at once). Recipient-side render, the thumbnail/status-colour traps, and tap-to-open live
-> in `instantpage-richtext.md`. Runtime-verified 2026-07-31.
+> in `instantpage-richtext.md`.
 
 - **Formatting menu (iOS 16+):** the composer's **Format** submenu (Bold/Italic/Monospace/Link/Strikethrough/
   Underline/Quote/Spoiler/Date/Code, secret-chat gated) is spliced into the editor's edit menu via
@@ -219,7 +238,7 @@ All inline / structural features round-trip losslessly through the native compos
   Enter inserts an interior newline (exits on an empty trailing line), backspace in an empty block un-codes it.
   Multi-line quotes also emit **one contiguous blockquote** on send. **Deferred:** language picker (creation
   sets `language = nil`; incoming language round-trips), code in table cells, inline formatting inside code.
-  Since the composer harness's p24 fix wave the model holds a language **as typed** (edge spaces included; an
+  The model holds a language **as typed** (edge spaces included; an
   emptied line is nil) and the wire trims it (`chatInputCodeLanguageForSending`, at the `Pre` entity and the
   rich `preformatted` block); a code body holds plain text only (atoms become their text). A content set the
   engine composer normalises is reported back to the chat **whenever its read-back differs from what was
@@ -229,31 +248,27 @@ All inline / structural features round-trip losslessly through the native compos
   + drafts, carried by `ChatInputContent.media`. The concrete view is the shared
   `RichTextEditorMediaView.MediaItemNodeView` (also used by the article editor), resolved via the injected
   factory (§3).
-  **Multi-media containers (added 2026-07-08).** A media block now holds `items: [ChatInputMediaItem]`
-  (one **or more** photos/videos) with a single shared caption — the editor's `MediaBlock` gained the
-  matching `items: [MediaItem]`. The change is additive/back-compat: a convenience single-media
-  initializer + get-only accessors reproduce the old API, and both `MediaBlock`/`ChatInputMedia` Codable
-  decode a legacy flat single-media payload into `items: [one]`, so existing single-media messages/drafts/
-  tests are unchanged. Grouping is **photo/video only** — `.audio`/`.location` stay permanently
+  **Multi-media containers.** A media block holds `items: [ChatInputMediaItem]` (one **or more**
+  photos/videos) with a single shared caption, as the editor's `MediaBlock` holds `items: [MediaItem]`. A
+  single-media initializer and get-only accessors serve single-media callers, and both
+  `MediaBlock`/`ChatInputMedia` Codable decode a flat single-media payload (a message or draft without
+  `items`) into `items: [one]`. Grouping is **photo/video only** — `.audio`/`.location` stay permanently
   single-item. A container renders in-editor as a **mosaic** via the shared `MosaicLayout` engine (the
   same one grouped album messages use), with per-cell view reuse keyed by media identity so surviving
   cells aren't rebuilt/re-fetched on an add/remove. A container of `items.count >= 2` sends as an
   InstantPage **`.collage`** rich message (see `instantpage-richtext.md`); `count == 1` still sends the
-  byte-identical `.image`/`.video` block. **Layout mode (added 2026-07-17).** A `MediaBlock`/`ChatInputMedia`
-  now carries a `displayMode` (`.mosaic` default / `.slideshow`, Codable back-compat → `.mosaic`); a
+  byte-identical `.image`/`.video` block. **Layout mode.** A `MediaBlock`/`ChatInputMedia`
+  carries a `displayMode` (`.mosaic` default / `.slideshow`, Codable back-compat → `.mosaic`); a
   `count >= 2` container in `.slideshow` mode renders in-editor as a swipeable carousel + paging dots and
   **sends as InstantPage `.slideshow`** instead of `.collage` (both forward converters branch on it; the
   reverse recovers it on edit). The toggle button that flips the mode is **article-editor only** (left of
-  "+"); the composer stays mosaic-only. Design + plan:
-  `docs/superpowers/{specs,plans}/2026-07-17-richtext-media-layout-toggle*`. **Authoring is split:** per-cell
-  delete-one is wired in both hosts; "Add another photo/video" and the layout toggle are wired in the
-  **article editor**'s chrome only — the composer's in-place Add is a deferred follow-up (the composer
-  already renders/edits multi-media from sent albums and drafts). Design + plan:
-  `docs/superpowers/{specs,plans}/2026-07-08-richtext-multi-media-container*`.
-  **Media spoilers (added 2026-07-08).** A photo/video can be marked a Telegram-style spoiler (dust-covered
+  "+"); the composer stays mosaic-only. **Authoring is split:** per-cell delete-one is wired in both hosts;
+  "Add another photo/video" and the layout toggle are in the **article editor**'s chrome only. The composer has
+  no in-place Add; it renders and edits multi-media from sent albums and drafts.
+  **Media spoilers.** A photo/video can be marked a Telegram-style spoiler (dust-covered
   until tapped), per **item**: `MediaItem.isSpoiler` (editor Core) ↔ `ChatInputMediaItem.isSpoiler`
-  (both additive, optional-Codable, absent ⇒ `false`, so all existing docs/drafts/messages decode
-  unchanged) ↔ a `spoiler: Bool` associated value on `InstantPageBlock.image`/`.video`. **Authoring:**
+  (both optional in Codable: absent ⇒ `false`, so documents, drafts and messages without it decode)
+  ↔ a `spoiler: Bool` associated value on `InstantPageBlock.image`/`.video`. **Authoring:**
   tap-select a single medium → the edit menu's **"Spoiler"** item (`imageSelectionMenu`, toggles via
   `toggleSelectedMediaSpoiler`); for an album, each cell's **"•••"** menu carries a per-cell "Spoiler"
   (threaded through `MediaControlRequest.isSpoiler`/`toggleSpoiler` → `MediaControlContext` → the panel's
@@ -262,16 +277,14 @@ All inline / structural features round-trip losslessly through the native compos
   rebuild like `deleteMediaItem`). **In-editor render is a NON-revealable authoring cover** — `MediaItemNodeView`
   hosts a `MediaDustNode` (via `InvisibleInkDustNode`) per spoiler cell, `revealOnTap = false`, non-interactive
   (taps fall through to selection); the flag reaches it through `MediaProviderItem.isSpoiler` and is folded into
-  the `syncMediaItemViews` items-signature so a toggle re-provides the cell. **On the wire, no Api
-  regeneration:** the server schema already defines `pageBlockPhoto#1759c560 spoiler:flags.1` /
-  `pageBlockVideo#7c8fe7b6 spoiler:flags.2`, so the bit is read/OR'd purely in `ApiUtils/InstantPage.swift`
+  the `syncMediaItemViews` items-signature so a toggle re-provides the cell. **On the wire** the schema's
+  `pageBlockPhoto#1759c560 spoiler:flags.1` / `pageBlockVideo#7c8fe7b6 spoiler:flags.2` carry it; the bit is
+  read/OR'd in `ApiUtils/InstantPage.swift`
   (like `autoplay`/`loop`). The flag round-trips through Postbox Codable (`"sp"` key), the flatBuffers
   `InstantPageBlock` path (`Models/InstantPageBlock.fbs` + the hand-written encode/decode — so it survives every
   InstantPage persistence path, not just Postbox), and BOTH send converters (`ChatInputContentInstantPage`
   composer + `InstantPageBuilder` article). **Sent/received message render** (revealable dust with first-tap
-  reveal → then gallery) is in `instantpage-richtext.md`. Design + plan:
-  `docs/superpowers/{specs,plans}/2026-07-08-richtext-media-spoiler*`. **All sim tests run on the iPhone 17 Pro
-  K3 sim.**
+  reveal → then gallery) is in `instantpage-richtext.md`.
 - **Location maps:** a picked location is a `Block.media` with **`MediaKind.location`** whose `mediaID` resolves to
   a `TelegramMediaMap`. A map is an **id-less** `Media`, so the host mints a deterministic `"map:lat:long"` key
   (not the usual `namespace:id`). It renders inline as a map snapshot through the same `MediaItemNodeView` seam —
@@ -296,7 +309,7 @@ All inline / structural features round-trip losslessly through the native compos
   `InstantPageV2AudioContentNode` driven by a self-contained one-item `InstantPageMediaPlaylist` (no enclosing V2
   tree; `freeMediaFileInteractiveFetched(.standalone)` so an edit-loaded cloud audio plays with no message
   reference). **In the editor the row is themed to the editor's accent/text scheme** (not the outgoing-bubble
-  palette the V2 audio node uses for sent messages): the node gained an additive, nil-default
+  palette the V2 audio node uses for sent messages): the node takes a nil-default
   `InstantPageAudioColorOverride` (play button + progress ring → editor accent, title/duration → editor primary/
   secondary text) that each host fills from the **same source the table reads** — `chat.inputPanel.*` in the
   composer, `list.item*` on the attachment screen; nil leaves real message rendering byte-unchanged.
@@ -324,8 +337,8 @@ as a **`RichTextMessageAttribute`** carrying an `InstantPage`, rendered by the V
 `instantpage-richtext.md`). The `ChatInputContent ↔ InstantPage` pair lives in
 `TelegramCore/Sources/ChatInputContent/ChatInputContentInstantPage.swift`.
 
-> **Interactive checklists round-trip (added 2026-06-26).** `ChatInputListMarker` gained `.checklist` and
-> `ChatInputListMembership` a `checked: Bool?` field (optional Codable → old drafts decode unchanged; this is the
+> **Interactive checklists round-trip.** `ChatInputListMarker` has `.checklist` and
+> `ChatInputListMembership` a `checked: Bool?` field (optional in Codable, so drafts without it decode; this is the
 > draft currency, so checked state persists in drafts for free). It threads: editor `Document` ↔ `ChatInputContent`
 > (`DocumentChatInputContentBridge`, both directions) ↔ `InstantPage` (`ChatInputContentInstantPage`: forward emits
 > per-item `checked`; reverse maps an item with `checked != nil` back to `.checklist` — so `checked:false` survives,
@@ -419,7 +432,7 @@ the `ChatSendMessageContextScreenRichTextPreview` protocol (mirroring the existi
 ### Expanded-editor send-options (`RichTextAttachmentScreen`, no preview)
 
 The **expanded** rich-text editor's own **Send** button (`RichTextAttachmentScreen`, the full-screen article
-editor — *not* the chat composer's Send above) gained an optional long-press → send-options action (Send / Send
+editor — *not* the chat composer's Send above) has an optional long-press → send-options action (Send / Send
 silently / Schedule / Send when online) via `makeChatSendMessageActionSheetController(params: .sendMessage(…
 mediaPreview: nil …))` — **no message preview** (distinct from the composer's preview subsection above). It is
 **caller-supplied**: the screen takes an optional `RichTextAttachmentScreenSendContextActions` (a module-local
@@ -560,7 +573,7 @@ Pasting **plain text that parses as CommonMark markdown** inserts it as rich con
 string — `**bold**` becomes bold, `# Heading` / `- list` / a `|`-table become real blocks. Clipboard paste
 only (no drag-&-drop, programmatic insert, or share-extension prefill). Always-on; undo is the escape hatch.
 
-**Pipeline (reuses the send-path parser).** `chatInputContentFromPastedMarkdown(context:plainText:keepsBlankLines:)`
+**Pipeline (reuses the send-path parser).** `chatInputContentFromPastedMarkdown(context:plainText:entityExpressibleOptions:)`
 (`BrowserUI/Sources/PastedMarkdownConversion.swift`) runs the same CommonMark parser the rich-message *send*
 path uses — `inputRichTextAttributeFromText` (`BrowserUI/BrowserMarkdown.swift`, Apple `NSAttributedString(markdown:)`,
 read with `lineBreaks: .keep`, below) → `InstantPage` → `chatInputContent(fromInstantPage:)` → `ChatInputContent`. A pure gate
@@ -568,22 +581,50 @@ read with `lineBreaks: .keep`, below) → `InstantPage` → `chatInputContent(fr
 is nothing but unformatted `.body` paragraphs, so ordinary text (incl. multi-line) falls through to the default
 plain paste; CommonMark's paired-delimiter rules mean a stray `*`/`-` never triggers.
 
-**Line breaks are read as written, not as CommonMark (#70).** The paste parses with
+**Line breaks are read as written, not as CommonMark.** The paste parses with
 `lineBreaks: .keep` (`MarkdownSourceLineBreaks`): a single newline stays a line break (CommonMark's soft break
 joined a ChatGPT reply's "**Key:** value" lines into one), and a blank line between two top-level blocks comes back
 as an empty paragraph (source positions, iOS 16+; a `---` between sections becomes that paragraph, since the composer
-has no divider). `pastedMarkdownContentResolvingBlankLines` keeps those only in the chat composer, inline and
-expanded (`keepsBlankLines: true`), and only when the pasted content is sent as text + entities; content that needs a rich
-message (heading, list, table, …) drops them and the renderer spaces its blocks, as do the article editor's pastes
-(decided for #70; keeping them in rich messages too was the alternative). The decision looks at the pasted fragment,
-not the message it lands in: pasted into a native field that already holds rich content, the blank lines stay and add
-to the renderer's spacing. The send path and `.md` documents keep CommonMark (`.commonMark`). Tests:
-`TextFormat/Tests/PastedMarkdownSourceLinesTests.swift`, `Tests/ComposerHarness/Tests/HarnessChatGPTPasteTests.swift`.
+has no divider). `pastedMarkdownContentResolvingBlankLines` keeps them in every host (the
+sent message shows the source's gaps, as WhatsApp does). Content sent as text + entities keeps one between any two blocks. Content that
+needs a rich message (heading, list, table, …) keeps those between two body paragraphs, list items included, where the
+V2 renderer leaves almost no gap (1pt between paragraphs, the item spacing next to a list); it drops one beside a
+heading, code block, quote, display formula or other block the renderer already sets apart (it would double the gap),
+and one between two items of one list (it would split the list). "Sent as text + entities" is the host's reading: the
+attachment menu's editor passes `.quotesRequireRichContent`, as it sends a quote as a rich message. The decision looks
+at the pasted fragment, not the message it lands in: pasted into a native field that already holds rich content, an
+entity-expressible fragment's blank lines beside a code block or quote stay and add to the renderer's spacing. The send path and `.md` documents keep CommonMark (`.commonMark`). Tests:
+`TextFormat/Tests/PastedMarkdownSourceLinesTests.swift`, `TextFormat/Tests/PastedMarkdownGateTests.swift`,
+`Tests/ComposerHarness/Tests/HarnessChatGPTPasteTests.swift`.
 
-**RTF paste: paragraph spacing is not a blank line.** A copied web page (a ChatGPT reply in Safari) separates its
-paragraphs with margins only (`\saN`/`\sbN` in the RTF). Every editor pastes them one line apart: the legacy field as
-the native editors do, so the same paste reads the same whichever editor takes it. (#70 had the legacy field alone turn
-gaps of 8pt or more into blank lines; removed 2026-10-30.)
+**No blank line under a heading or label.** Every paste path above and below tidies the pasted blank
+lines the same way: none right under a heading or a label line (one line ending with ":" and bold throughout:
+"**Комплектация:**"), whose content follows it directly as WhatsApp shows a reply; never two in a row; none at either
+end. Its formatting marks a label, as a heading's does: a plain line ending with ":", however short ("What you need to
+bring with you:"), is the author's text and keeps its blank line. Each module keeps its copy of the rule:
+`pastedParagraphIsLabelLine` / `pastedMarkdownContentResolvingBlankLines` (TextFormat, markdown) and
+`pastedRichTextParagraphIsHeadingLike` (TextFormat, the legacy field's NSAttributedString RTF route), and
+`RTFDocumentParser.normalizeBlankLines` (RichTextEditorCore, RTF with a list and the native editors). The two RTF
+routes also count a paragraph bold throughout at a heading size (18pt or more) as a heading, unless it is at the page's
+body size (RTFImport: in iOS-scaled text whose body size it read; the NSAttributedString route: the size most regular
+text is set in, or all text when it is all bold): a bold sentence on a large-type Safari page is body text, its smaller `<h3>` a heading. A
+whitespace-only spacer (not in a monospace font) is a blank line at any size.
+
+**RTF paste keeps paragraph gaps.** A copied web page (a ChatGPT or Claude reply) separates its paragraphs with
+margins only, `\saN`/`\sbN` in the RTF. A gap of ≥ 8pt between two paragraphs with text (never between two list
+items, never beside a whitespace-only spacer such as `<p>&nbsp;</p>`) becomes a blank line; leaving a list, the next
+paragraph's own space after counts too, since WebKit drops a list's margin. The legacy composer flattens to text and
+takes every gap: `legacyChatInputAttributedString(fromRTF:)` through `RTFImport.document(fromRTF:paragraphSpacing:
+.blankLines)`, `chatInputStateStringFromRTF(_:type:paragraphSpacingAsBlankLines: true)` through
+`attributedStringWithParagraphSpacingAsBlankLines` (`TextFormat/PastedRichTextParagraphGaps.swift`). The native
+editors' RTF paste (`RTFConversion.fragment(fromRTF:)`) takes `.blankLinesBetweenBodyParagraphs`, the markdown rule
+above: none beside a heading or code block. Telegram's own copy is not a page and is never tidied: the legacy field reads
+its `private.telegramtext` (`telegramTextPasteboardType`) before any RTF, and the canvas editor, which reads only the RTF,
+takes it `.ignored` when that type is beside it (`RichTextEditorView.hostCopyPasteboardTypes`, set by both hosts from
+`richTextEditorHostCopyPasteboardTypes`). (In iOS-scaled RTF, RTFImport reads headings against the page's body size, so a Safari copy,
+whose body is 20–23pt, is not read as headings throughout.) Media captions and `TextFieldComponent` fields keep pasted paragraphs one
+line apart, so a Word document (8pt after each paragraph) does not gain blank lines there. The engine editor ("Input
+V3") reads RTF through its own engine and is not covered.
 
 **Self-referential links are stripped BEFORE that gate (load-bearing — a pasted URL must stay plain).** Apple's
 `NSAttributedString(markdown:)` applies the **GFM autolink extension**, so a bare `https://…` — and also a bare
@@ -642,13 +683,6 @@ when the message is sent — a separate send-path change.
 
 ## 8. Accepted limitations & deferred work
 
-- **Cross-device collapsed-quote fidelity (multi-block only):** drafts sync as
-  `Api.InputRichMessage.inputRichMessage(blocks: [Api.PageBlock])`
-  (`ManagedSynchronizeChatInputStateOperations.swift`), so a **single-paragraph** collapsed quote now
-  keeps its collapsed state across devices — `pageBlockBlockquote` carries `collapsed:flags.0?true`.
-  A quote with two or more blocks still serializes as `pageBlockBlockquoteBlocks`, which has no such
-  flag, and arrives expanded. Closing that needs a server-side
-  `pageBlockBlockquoteBlocks flags:# collapsed:flags.0?true`.
 - **Custom-emoji `enableAnimation`** has no `RichText` carrier, so it canonicalizes to `true` on the reverse
   (re-derived at decoration; pinned by `test_customEmoji_enableAnimationFalse`).
 - **Forum/monoforum topic drafts** and **folder/archived dialog drafts** are not restored on the `fetchChatList`

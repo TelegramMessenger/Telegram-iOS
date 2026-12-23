@@ -91,6 +91,7 @@ public protocol CameraProtocol: AnyObject {
     func setDualCameraEnabled(_ enabled: Bool)
     func setCaptureMode(_ mode: CameraCaptureMode) -> Signal<Void, NoError>
 
+    func setCaptureOrientation(_ orientation: CameraVideoOrientation?)
     func takePhoto() -> Signal<PhotoCaptureResult, NoError>
     func startRecording() -> Signal<CameraRecordingData, CameraRecordingError>
     func startRecording(captureMode: CameraCaptureMode) -> Signal<CameraRecordingData, CameraRecordingError>

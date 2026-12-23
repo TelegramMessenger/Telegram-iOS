@@ -7,7 +7,9 @@ enum UpdateGroup {
     case withQts(updates: [Api.Update], users: [Api.User], chats: [Api.Chat])
     case withSeq(updates: [Api.Update], seqRange: SequenceSpan, date: Int32, users: [Api.User], chats: [Api.Chat])
     case withDate(updates: [Api.Update], date: Int32, users: [Api.User], chats: [Api.Chat])
-    case reset
+    /// A session reset or `updatesTooLong`: updates may have been lost. Carries the requests the reset leaves valid
+    /// (`NetworkSessionResetValidRequests`; `.none` for `updatesTooLong`).
+    case reset(NetworkSessionResetValidRequests)
     case updatePts(pts: Int32, ptsCount: Int32)
     case updateChannelPts(channelId: Int64, pts: Int32, ptsCount: Int32)
     case ensurePeerHasLocalState(id: PeerId)
@@ -54,6 +56,24 @@ enum UpdateGroup {
                 return chats
             case .reset, .updatePts, .updateChannelPts, .ensurePeerHasLocalState:
                 return []
+        }
+    }
+}
+
+extension UpdateGroup {
+    /// The group without the updates `predicate` picks; its sequence fields, chats and users kept.
+    func withoutUpdates(where predicate: (Api.Update) -> Bool) -> UpdateGroup {
+        switch self {
+        case let .withPts(updates, users, chats):
+            return .withPts(updates: updates.filter { !predicate($0) }, users: users, chats: chats)
+        case let .withQts(updates, users, chats):
+            return .withQts(updates: updates.filter { !predicate($0) }, users: users, chats: chats)
+        case let .withSeq(updates, seqRange, date, users, chats):
+            return .withSeq(updates: updates.filter { !predicate($0) }, seqRange: seqRange, date: date, users: users, chats: chats)
+        case let .withDate(updates, date, users, chats):
+            return .withDate(updates: updates.filter { !predicate($0) }, date: date, users: users, chats: chats)
+        case .reset, .updatePts, .updateChannelPts, .ensurePeerHasLocalState:
+            return self
         }
     }
 }

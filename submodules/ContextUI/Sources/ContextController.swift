@@ -254,6 +254,10 @@ public final class ContextMenuActionItem {
 
 public protocol ContextMenuCustomNode: ASDisplayNode {
     func updateLayout(constrainedWidth: CGFloat, constrainedHeight: CGFloat) -> (CGSize, (CGSize, ContainedViewLayoutTransition) -> Void)
+    /// The same, in a menu that may grow up to `maximumWidth` (as wide as it fits on screen) for an item that cannot show
+    /// its content whole in the menu's standard width (`constrainedWidth`); the width it returns, if wider, widens the
+    /// whole menu. The default lays the item out as above and never widens the menu.
+    func updateLayout(constrainedWidth: CGFloat, maximumWidth: CGFloat, constrainedHeight: CGFloat) -> (CGSize, (CGSize, ContainedViewLayoutTransition) -> Void)
     func updateTheme(presentationData: PresentationData)
     
     func canBeHighlighted() -> Bool
@@ -265,6 +269,10 @@ public protocol ContextMenuCustomNode: ASDisplayNode {
 }
 
 public extension ContextMenuCustomNode {
+    func updateLayout(constrainedWidth: CGFloat, maximumWidth: CGFloat, constrainedHeight: CGFloat) -> (CGSize, (CGSize, ContainedViewLayoutTransition) -> Void) {
+        return self.updateLayout(constrainedWidth: constrainedWidth, constrainedHeight: constrainedHeight)
+    }
+
     var needsSeparator: Bool {
         return true
     }
@@ -559,6 +567,9 @@ public struct ContextControllerItems {
     public var glassBlurRadius: CGFloat?
     /// A list menu is at least 220pt wide; a menu of short items can lower that floor. It still fits its widest item.
     public var minimumListWidth: CGFloat?
+    /// Widens a list menu by this much: its floor (220pt, or `minimumListWidth`) and the 240pt its items are laid out
+    /// in, past which their titles truncate. For a menu whose titles run long in some languages.
+    public var listWidthIncrease: CGFloat = 0.0
 
     public init(
         id: AnyHashable? = nil,
@@ -751,6 +762,9 @@ public protocol ContextController: ViewController, StandalonePresentableControll
     typealias HandledTouchEvent = ContextControllerHandledTouchEvent
     
     var dismissed: (() -> Void)? { get set }
+    /// Right before the menu starts to close, while its content is still where it was. `dismissed` comes after the
+    /// closing animation has begun, which may already have taken a text field in the menu out of its place.
+    var willDismiss: (() -> Void)? { get set }
     var dismissedForCancel: (() -> Void)? { get set }
     var passthroughTouchEvent: ((UIView, CGPoint) -> HandledTouchEvent)? { get set }
     var passthroughHitTest: ((CGPoint) -> UIView?)? { get set }

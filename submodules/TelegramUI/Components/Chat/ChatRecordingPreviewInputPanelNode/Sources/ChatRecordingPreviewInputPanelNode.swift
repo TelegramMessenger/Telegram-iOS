@@ -68,27 +68,69 @@ final class ChatRecordingPreviewViewForOverlayContent: UIView, ChatInputPanelVie
     }
 }
 
+/// The Play pill's glass, drawn: the strip under it is in the input field's own glass, and a native glass in a glass's
+/// content renders nothing (measured on iOS 27: the strip showed through untouched). A tint of the strip a little
+/// lighter than it, solid (glass would blur the waveform under it away), a sheen over its top and a thin rim lit from
+/// the top left, as the glass's own edges are.
+private final class PlayButtonGlassView: UIView {
+    let contentView: UIView
+    private let fillView: UIView
+    /// The same light as the strip's and the send buttons', over a lighter fill.
+    private let highlightLayer: TintedGlassHighlightLayer
+
+    override init(frame: CGRect) {
+        self.contentView = UIView()
+        self.fillView = UIView()
+        self.fillView.clipsToBounds = true
+        self.highlightLayer = TintedGlassHighlightLayer()
+
+        super.init(frame: frame)
+
+        self.addSubview(self.fillView)
+        self.layer.addSublayer(self.highlightLayer)
+        self.addSubview(self.contentView)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func update(size: CGSize, color: UIColor, transition: ContainedViewLayoutTransition) {
+        let bounds = CGRect(origin: CGPoint(), size: size)
+        let cornerRadius = size.height * 0.5
+        self.fillView.backgroundColor = color.mixedWith(.white, alpha: 0.1)
+        transition.updateFrame(view: self.fillView, frame: bounds)
+        transition.updateCornerRadius(layer: self.fillView.layer, cornerRadius: cornerRadius)
+        transition.updateFrame(layer: self.highlightLayer, frame: bounds)
+        self.highlightLayer.update(size: size, cornerRadius: cornerRadius, transition: transition)
+        transition.updateFrame(view: self.contentView, frame: bounds)
+    }
+}
+
 final class PlayButtonNode: ASDisplayNode {
-    let backgroundView: UIImageView
+    /// A glass pill on the waveform's strip, with Play and the duration on it in the strip's foreground colour.
+    private let backgroundView: PlayButtonGlassView
     let playButton: HighlightableButtonNode
     fileprivate let playPauseIconNode: PlayPauseIconNode
     let durationLabel: MediaPlayerTimeTextNode
     
+    private var theme: PresentationTheme
+    
     var pressed: () -> Void = {}
     
     init(theme: PresentationTheme) {
-        self.backgroundView = UIImageView()
-        self.backgroundView.isUserInteractionEnabled = true
-        self.backgroundView.clipsToBounds = true
+        self.theme = theme
+        
+        self.backgroundView = PlayButtonGlassView()
         
         self.playButton = HighlightableButtonNode()
         self.playButton.displaysAsynchronously = false
         
         self.playPauseIconNode = PlayPauseIconNode()
         self.playPauseIconNode.enqueueState(.play, animated: false)
-        self.playPauseIconNode.customColor = theme.list.itemPrimaryTextColor.withMultipliedAlpha(0.7)
+        self.playPauseIconNode.customColor = theme.list.itemCheckColors.foregroundColor
         
-        self.durationLabel = MediaPlayerTimeTextNode(textColor: theme.list.itemPrimaryTextColor.withMultipliedAlpha(0.7), textFont: Font.with(size: 13.0, weight: .semibold, traits: .monospacedNumbers))
+        self.durationLabel = MediaPlayerTimeTextNode(textColor: theme.list.itemCheckColors.foregroundColor, textFont: Font.with(size: 13.0, weight: .semibold, traits: .monospacedNumbers))
         self.durationLabel.alignment = .right
         self.durationLabel.mode = .normal
         self.durationLabel.showDurationIfNotStarted = true
@@ -97,10 +139,15 @@ final class PlayButtonNode: ASDisplayNode {
         
         self.view.addSubview(self.backgroundView)
         self.addSubnode(self.playButton)
-        self.backgroundView.addSubview(self.playPauseIconNode.view)
-        self.backgroundView.addSubview(self.durationLabel.view)
+        self.backgroundView.contentView.addSubview(self.playPauseIconNode.view)
+        self.backgroundView.contentView.addSubview(self.durationLabel.view)
         
         self.playButton.addTarget(self, action: #selector(self.buttonPressed), forControlEvents: .touchUpInside)
+        self.playButton.accessibilityTraits = [.button, .startsMediaSession]
+    }
+    
+    func updateAccessibility(strings: PresentationStrings, isPlaying: Bool) {
+        self.playButton.accessibilityLabel = isPlaying ? strings.VoiceOver_Media_PlaybackPause : strings.VoiceOver_Media_PlaybackPlay
     }
     
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
@@ -112,6 +159,12 @@ final class PlayButtonNode: ASDisplayNode {
     }
     
     func update(theme: PresentationTheme, size: CGSize, transition: ContainedViewLayoutTransition) {
+        if self.theme !== theme {
+            self.theme = theme
+            self.playPauseIconNode.customColor = theme.list.itemCheckColors.foregroundColor
+            self.durationLabel.textColor = theme.list.itemCheckColors.foregroundColor
+        }
+        
         var buttonSize = CGSize(width: 63.0, height: 22.0)
         if size.width < 70.0 {
             buttonSize.width = 27.0
@@ -119,10 +172,8 @@ final class PlayButtonNode: ASDisplayNode {
         
         let backgroundFrame = buttonSize.centered(in: CGRect(origin: .zero, size: size))
         transition.updateFrame(view: self.backgroundView, frame: backgroundFrame)
-        if self.backgroundView.image?.size.height != backgroundFrame.height {
-            self.backgroundView.image = generateStretchableFilledCircleImage(diameter: backgroundFrame.height, color: .white)?.withRenderingMode(.alwaysTemplate)
-        }
-        self.backgroundView.tintColor = theme.chat.inputPanel.inputBackgroundColor.withMultipliedAlpha(0.7)
+        // On the strip's own colour, which its foreground colour reads on.
+        self.backgroundView.update(size: backgroundFrame.size, color: theme.list.itemCheckColors.fillColor, transition: transition)
                 
         self.playPauseIconNode.frame = CGRect(origin: CGPoint(x: 3.0, y: 1.0 - UIScreenPixel), size: CGSize(width: 21.0, height: 21.0))
                                
@@ -209,8 +260,14 @@ private final class ClippedWaveformNode: ASDisplayNode, CustomMediaPlayerScrubbi
 }
 
 public final class ChatRecordingPreviewInputPanelNodeImpl: ChatInputPanelNode {
+    /// The voice message's trim handles moved: the part kept (seconds), and whether the drag is over.
+    public var voiceTrimUpdated: ((_ start: Double, _ end: Double, _ isFinal: Bool) -> Void)?
+
     private let waveformButton: ASButtonNode
     let waveformBackgroundNodeImpl: ASImageNode
+    /// The strip is tinted glass: its light, drawn over its fill (it is in the field's glass, where real glass shows
+    /// nothing), under the waveform.
+    private let waveformHighlightLayer: TintedGlassHighlightLayer
     var waveformBackgroundNode: ASDisplayNode {
         return self.waveformBackgroundNodeImpl
     }
@@ -254,6 +311,7 @@ public final class ChatRecordingPreviewInputPanelNodeImpl: ChatInputPanelNode {
         self.waveformBackgroundNodeImpl.displaysAsynchronously = false
         self.waveformBackgroundNodeImpl.displayWithoutProcessing = true
         self.waveformBackgroundNodeImpl.image = generateStretchableFilledCircleImage(diameter: 40.0 - 2.0 * 2.0, color: theme.list.itemCheckColors.fillColor)
+        self.waveformHighlightLayer = TintedGlassHighlightLayer()
         
         self.waveformButton = ASButtonNode()
         self.waveformButton.accessibilityTraits.insert(.startsMediaSession)
@@ -291,6 +349,7 @@ public final class ChatRecordingPreviewInputPanelNodeImpl: ChatInputPanelNode {
         )
         
         self.addSubnode(self.waveformBackgroundNodeImpl)
+        self.layer.addSublayer(self.waveformHighlightLayer)
         self.addSubnode(self.waveformScrubberNode)
         //self.addSubnode(self.waveformButton)
         
@@ -395,12 +454,14 @@ public final class ChatRecordingPreviewInputPanelNodeImpl: ChatInputPanelNode {
         let waveformBackgroundFrame = CGRect(origin: CGPoint(x: 3.0, y: 3.0), size: CGSize(width: width - 3.0 * 2.0, height: 40.0 - 3.0 * 2.0))
         
         if self.presentationInterfaceState != interfaceState {
+            let themeUpdated = self.presentationInterfaceState?.theme !== interfaceState.theme
             var updateWaveform = false
             if self.presentationInterfaceState?.interfaceState.mediaDraftState != interfaceState.interfaceState.mediaDraftState {
                 updateWaveform = true
             }
             if self.presentationInterfaceState?.strings !== interfaceState.strings {
                 self.waveformButton.accessibilityLabel = interfaceState.strings.VoiceOver_Chat_RecordPreviewVoiceMessage
+                self.playButtonNodeImpl.updateAccessibility(strings: interfaceState.strings, isPlaying: self.statusValue != nil)
             }
             
             self.presentationInterfaceState = interfaceState
@@ -418,11 +479,16 @@ public final class ChatRecordingPreviewInputPanelNodeImpl: ChatInputPanelNode {
                         view.removeFromSuperview()
                     }
                     
-                    if updateWaveform {
+                    if updateWaveform || themeUpdated {
                         self.waveformNode.waveformNode.setup(color: interfaceState.theme.chat.inputPanel.panelControlColor.withMultipliedAlpha(0.4), gravity: .center, waveform: audio.waveform)
                         self.waveformNode.foregroundWaveformNode.setup(color: interfaceState.theme.list.itemCheckColors.foregroundColor.withMultipliedAlpha(0.5), gravity: .center, waveform: audio.waveform)
                         self.tintWaveformNode.setup(color: UIColor(white: 0.0, alpha: 0.5), gravity: .center, waveform: audio.waveform)
                         self.waveformForegroundNode.setup(color: interfaceState.theme.list.itemCheckColors.foregroundColor, gravity: .center, waveform: audio.waveform)
+                    }
+                    if themeUpdated {
+                        self.waveformBackgroundNodeImpl.image = generateStretchableFilledCircleImage(diameter: 40.0 - 2.0 * 2.0, color: interfaceState.theme.list.itemCheckColors.fillColor)
+                    }
+                    if updateWaveform {
                         if self.mediaPlayer != nil {
                             self.mediaPlayer?.pause()
                         }
@@ -459,10 +525,16 @@ public final class ChatRecordingPreviewInputPanelNodeImpl: ChatInputPanelNode {
                                         self.ensureHasTimer()
                                     }
                                     self.playButtonNodeImpl.playPauseIconNode.enqueueState(.pause, animated: true)
+                                    if let strings = self.presentationInterfaceState?.strings {
+                                        self.playButtonNodeImpl.updateAccessibility(strings: strings, isPlaying: true)
+                                    }
                                 default:
                                     self.statusValue = nil
                                     self.stopTimer()
                                     self.playButtonNodeImpl.playPauseIconNode.enqueueState(.play, animated: true)
+                                    if let strings = self.presentationInterfaceState?.strings {
+                                        self.playButtonNodeImpl.updateAccessibility(strings: strings, isPlaying: false)
+                                    }
                                 }
                             }
                         }))
@@ -485,6 +557,9 @@ public final class ChatRecordingPreviewInputPanelNodeImpl: ChatInputPanelNode {
                     
                     let waveformForegroundFrame = CGRect(origin: CGPoint(x: 3.0 + leftHandleFrame.minX, y: 3.0), size: CGSize(width: rightHandleFrame.maxX - leftHandleFrame.minX, height: 40.0 - 3.0 * 2.0))
                     transition.updateFrame(node: self.waveformBackgroundNodeImpl, frame: waveformForegroundFrame)
+                    self.waveformHighlightLayer.isHidden = false
+                    transition.updateFrame(layer: self.waveformHighlightLayer, frame: waveformForegroundFrame)
+                    self.waveformHighlightLayer.update(size: waveformForegroundFrame.size, transition: transition)
                     
                     self.waveformNode.updateClipping(minX: leftHandleFrame.minX - 19.0, maxX: rightHandleFrame.maxX - 19.0, transition: transition)
                     
@@ -492,6 +567,7 @@ public final class ChatRecordingPreviewInputPanelNodeImpl: ChatInputPanelNode {
                         if let self {
                             self.mediaPlayer?.pause()
                             self.interfaceInteraction?.updateRecordingTrimRange(start, end, updatedEnd, apply)
+                            self.voiceTrimUpdated?(start, end, apply)
                             if apply {
                                 if !updatedEnd {
                                     self.mediaPlayer?.seek(timestamp: start, play: true)
@@ -521,6 +597,7 @@ public final class ChatRecordingPreviewInputPanelNodeImpl: ChatInputPanelNode {
                 case let .video(video):
                     self.waveformButton.isHidden = true
                     self.waveformBackgroundNodeImpl.isHidden = true
+                    self.waveformHighlightLayer.isHidden = true
                     self.waveformForegroundNode.isHidden = true
                     self.waveformScrubberNodeImpl.isHidden = true
                     self.playButtonNodeImpl.isHidden = true

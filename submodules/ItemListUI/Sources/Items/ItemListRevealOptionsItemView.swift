@@ -266,6 +266,8 @@ open class ItemListRevealOptionsItemView: UIView, UIGestureRecognizerDelegate {
     
     override open func didMoveToWindow() {
         super.didMoveToWindow()
+        // Unlike the node's `revealHierarchyExited`, no fill or open row is kept here: the node's hosts are ListView rows,
+        // which the list takes out and puts back to animate their removal; this view's hosts are not.
         if self.window == nil {
             self.resetRevealInteraction(notify: true)
         }
@@ -359,7 +361,7 @@ open class ItemListRevealOptionsItemView: UIView, UIGestureRecognizerDelegate {
     open func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer) -> Bool {
         // A scrolling pan must wait for the horizontal recognizer's vertical
         // rejection; otherwise it wins before the 25-point horizontal deadzone.
-        return gestureRecognizer === self.recognizer && otherGestureRecognizer is UIPanGestureRecognizer && otherGestureRecognizer.view is UIScrollView
+        return gestureRecognizer === self.recognizer && otherGestureRecognizer is UIPanGestureRecognizer && (otherGestureRecognizer.view is UIScrollView || otherGestureRecognizer.name == itemListRevealListScrollPanName)
     }
 
     @objc private func revealTapGesture(_ recognizer: UITapGestureRecognizer) {

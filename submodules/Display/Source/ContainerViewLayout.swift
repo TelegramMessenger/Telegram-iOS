@@ -172,3 +172,45 @@ public extension ContainerViewLayout {
         return UIEdgeInsets(top: 0.0, left: sideInset, bottom: mappedBottomInset, right: sideInset)
     }
 }
+
+#if targetEnvironment(macCatalyst)
+func catalystUsesInlineTitlebar(_ scene: UIWindowScene?) -> Bool {
+    guard #available(macCatalyst 17.0, *), let scene, scene.session.role == .windowApplication, let titlebar = scene.titlebar else {
+        return false
+    }
+    return titlebar.titleVisibility == .hidden && titlebar.toolbar == nil
+}
+
+private func catalystLeadingInset(bounds: CGRect, rowTop: CGFloat, controls: CGRect) -> CGFloat {
+    let row = CGRect(x: bounds.minX, y: bounds.minY + rowTop, width: bounds.width, height: 44.0)
+    guard row.intersects(controls) else {
+        return 0.0
+    }
+    return min(bounds.width, max(0.0, controls.maxX - bounds.minX))
+}
+#endif
+
+/// Leading space for the native macOS window buttons, in the header's own coordinates.
+/// UIKit does not expose individual button frames. Reserve their upper-left envelope only
+/// in a header whose bounds intersect it. Search fields and content below the row keep their full width.
+public func catalystWindowControlsInset(in view: UIView, rowTop: CGFloat = 0.0) -> CGFloat {
+    #if targetEnvironment(macCatalyst)
+    guard #available(macCatalyst 17.0, *), let window = (view as? UIWindow) ?? view.window,
+          let scene = window.windowScene, catalystUsesInlineTitlebar(scene), !scene.isFullScreen else {
+        return 0.0
+    }
+    let envelope = CGRect(x: window.bounds.minX, y: window.bounds.minY, width: 96.0, height: 36.0)
+    return catalystLeadingInset(bounds: view.bounds, rowTop: rowTop, controls: view.convert(envelope, from: window))
+    #else
+    return 0.0
+    #endif
+}
+
+/// Apply to an empty header surface. The system moves the window using its normal drag behavior.
+public func catalystEnableWindowDragging(on view: UIView) {
+    #if targetEnvironment(macCatalyst)
+    if #available(macCatalyst 17.0, *), !view.interactions.contains(where: { $0 is UIWindowSceneDragInteraction }) {
+        view.addInteraction(UIWindowSceneDragInteraction())
+    }
+    #endif
+}

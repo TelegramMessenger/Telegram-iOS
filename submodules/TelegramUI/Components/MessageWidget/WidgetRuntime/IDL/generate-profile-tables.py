@@ -46,6 +46,32 @@ ACTIONS = {"keep": "ElementAction::Keep", "span": "ElementAction::Span", "div": 
            "drop": "ElementAction::Drop"}
 
 
+SIDES = ["top", "right", "bottom", "left"]
+CONTENT_FIELDS = SIDES + ["cornerLeft", "cornerRight"]
+
+
+def surface_geometries(surfaces):
+    """tables.surfaces (widget-sandbox bot-profile): each place's geometry, in WidgetSurface's order (message, profile);
+    a `null` maximum is kNoMaximum."""
+
+    def number(value):
+        return "kNoMaximum" if value is None else repr(float(value))
+
+    def flag(value):
+        return "true" if value else "false"
+
+    lines = ["inline constexpr double kNoMaximum = std::numeric_limits<double>::infinity();",
+             "inline constexpr SurfaceGeometry kSurfaceGeometries[] = {"]
+    for name in ["message", "profile"]:
+        s = surfaces[name]
+        lines.append("    {%s, %s, %s, %s, {%s}, {%s}}," % (
+            number(s["height"]["min"]), number(s["height"]["max"]), flag(s["viewport"]), flag(s["resizeAnchor"]),
+            ", ".join(number(s["safeArea"][k]) for k in SIDES),
+            ", ".join(number(s["contentSafeArea"][k]) for k in CONTENT_FIELDS)))
+    lines.append("};")
+    return "\n".join(lines)
+
+
 def ua_stylesheet(text):
     """The profile's UA stylesheet for the master sheet: each `:where(X)` written as X (the master sheet already loses to
     every author rule, which is what `:where()` does; V2b plan, Task 2). The `@layer tw-ua{…}` wrapper is kept: in the
@@ -102,6 +128,9 @@ def main():
         "// The renderer's UA layer (SDK v1 §2.4: the root, the text elements and the default <button>), for the master sheet",
         "// (Builder's masterWithHostCSS).",
         'inline constexpr std::string_view kUAStylesheet = "%s";' % ua_stylesheet(tables["uaStylesheet"]).replace("\\", "\\\\").replace('"', '\\"'),
+        "",
+        "// The geometry of each place the widget is shown in (sdk-v1 §2.19), in WidgetSurface's order.",
+        surface_geometries(tables["surfaces"]),
         "",
     ]
     with open(OUT, "w", encoding="utf-8") as f:

@@ -8,7 +8,7 @@ final class PeerPresenceTable: Table {
     private let sharedEncoder = PostboxEncoder()
     private let sharedKey = ValueBoxKey(length: 8)
     
-    private var cachedPresences: [PeerId: PeerPresence] = [:]
+    private let cachedPresences = GenerationalCache<PeerId, PeerPresence>()
     private var updatedPeerIds = Set<PeerId>()
     
     private func key(_ id: PeerId) -> ValueBoxKey {
@@ -34,6 +34,14 @@ final class PeerPresenceTable: Table {
         return nil
     }
     
+    override var memoryCacheEntryCount: Int {
+        return self.cachedPresences.count
+    }
+
+    override func ageMemoryCache() {
+        self.cachedPresences.age()
+    }
+
     override func clearMemoryCache() {
         self.cachedPresences.removeAll()
         self.updatedPeerIds.removeAll()

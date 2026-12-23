@@ -7,7 +7,14 @@ swift_library(
     module_name = "MessageWidget",
     srcs = glob(["Sources/**/*.swift"]),
     copts = ["-warnings-as-errors"],
+    # The runtime extension's host (MessageWidgetExtensionHost) uses ExtensionFoundation and XPC's Swift overlay, which
+    # iOS 15 lacks: weak, so the app still launches there.
+    linkopts = ["-Wl,-weak_framework,ExtensionFoundation", "-Wl,-weak-lswiftXPC"],
     deps = [
+        "//submodules/TelegramUI/Components/MessageWidget/WidgetExtensionProtocol",
+        # The core and its values (re-exported: MessageWidgetCoreExports.swift), shared with the runtime extension.
+        "//submodules/TelegramUI/Components/MessageWidget/WidgetCoreKit",
+        "//submodules/TelegramUI/Components/MessageWidget/WidgetCoreValues",
         "//submodules/TelegramUI/Components/MessageWidget/MessageWidgetRendering",
         "//submodules/TelegramUI/Components/MessageWidget/WidgetRuntimeIOS",
         # Intl's locale data: widget-sandbox's iOS glue answers the runtime's `intl` requests.
@@ -22,6 +29,9 @@ swift_library(
     srcs = glob(["Tests/**/*.swift"]),
     deps = [
         ":MessageWidget",
+        # The runtime extension's service in this process (ExtensionTestSupport.swift's in-memory channel).
+        "//submodules/TelegramUI/Components/MessageWidget/WidgetExtensionProtocol",
+        "//submodules/TelegramUI/Components/MessageWidget/WidgetRuntimeExtension:WidgetRuntimeExtensionLib",
         # InstanceTests reads the instance's renderer.
         "//submodules/TelegramUI/Components/MessageWidget/MessageWidgetRendering",
         # SnapshotTests feeds the tree renderer a session's trees.
@@ -53,10 +63,13 @@ ios_unit_test(
 swift_library(
     name = "MessageWidgetCorpusTestsLib",
     testonly = True,
-    srcs = glob(["CorpusTests/*.swift"]) + ["Tests/TestSupport.swift", "Tests/WidgetCorpus.swift"],
+    srcs = glob(["CorpusTests/*.swift"]) + ["Tests/TestSupport.swift", "Tests/WidgetCorpus.swift", "Tests/ExtensionTestSupport.swift"],
     deps = [
         ":MessageWidget",
         "//submodules/TelegramUI/Components/MessageWidget/MessageWidgetRendering",
+        # The transports' equality gate runs the runtime extension's service in this process.
+        "//submodules/TelegramUI/Components/MessageWidget/WidgetExtensionProtocol",
+        "//submodules/TelegramUI/Components/MessageWidget/WidgetRuntimeExtension:WidgetRuntimeExtensionLib",
     ],
 )
 
@@ -73,3 +86,70 @@ ios_unit_test(
     deps = [":MessageWidgetCorpusTestsLib"],
     visibility = ["//visibility:public"],
 )
+
+# The corpus by engine (the replaceable-engine design's §10, M3): MessageWidgetCorpusTests runs the app's default, JSC;
+# WR_TEST_ENGINE forces one (CorpusTests.engineOverride). The whole check on JSC on the newest stable simulator (27.0)
+# and on QuickJS, the fallback engine; JSC's boot on each other installed iOS. Manual.
+ios_test_runner(
+    name = "MessageWidgetJSCTestRunner_iOS27_0",
+    device_type = "iPhone 18 Pro",
+    os_version = "27.0",
+)
+
+ios_unit_test(
+    name = "MessageWidgetCorpusTests_QuickJS",
+    minimum_os_version = "15.0",
+    runner = ":MessageWidgetTestRunner",
+    size = "large",
+    env = {"WR_TEST_ENGINE": "quickjs"},
+    tags = ["manual"],
+    resources = [
+        "//submodules/TelegramUI/Components/MessageWidget/Fixtures:WidgetFixtures",
+        "//third-party/widget-sandbox:WidgetCorpus",
+    ],
+    deps = [":MessageWidgetCorpusTestsLib"],
+)
+
+ios_unit_test(
+    name = "MessageWidgetCorpusTests_JSC",
+    minimum_os_version = "15.0",
+    runner = ":MessageWidgetJSCTestRunner_iOS27_0",
+    size = "large",
+    env = {"WR_TEST_ENGINE": "jsc"},
+    tags = ["manual"],
+    resources = [
+        "//submodules/TelegramUI/Components/MessageWidget/Fixtures:WidgetFixtures",
+        "//third-party/widget-sandbox:WidgetCorpus",
+    ],
+    deps = [":MessageWidgetCorpusTestsLib"],
+)
+
+MESSAGE_WIDGET_JSC_BOOT_MATRIX = [
+    ("18.6", "iPhone 16"),
+    ("26.0", "iPhone 17"),
+    ("26.5", "iPhone 17"),
+    ("27.1", "iPhone Duo"),
+]
+
+[ios_test_runner(
+    name = "MessageWidgetJSCTestRunner_iOS" + version.replace(".", "_"),
+    device_type = device,
+    os_version = version,
+) for (version, device) in MESSAGE_WIDGET_JSC_BOOT_MATRIX]
+
+[ios_unit_test(
+    name = "MessageWidgetCorpusBootTests_JSC_iOS" + version.replace(".", "_"),
+    minimum_os_version = "15.0",
+    runner = ":MessageWidgetJSCTestRunner_iOS" + version.replace(".", "_"),
+    size = "large",
+    env = {
+        "WR_CORPUS_TESTS": "boot",
+        "WR_TEST_ENGINE": "jsc",
+    },
+    tags = ["manual"],
+    resources = [
+        "//submodules/TelegramUI/Components/MessageWidget/Fixtures:WidgetFixtures",
+        "//third-party/widget-sandbox:WidgetCorpus",
+    ],
+    deps = [":MessageWidgetCorpusTestsLib"],
+) for (version, _device) in MESSAGE_WIDGET_JSC_BOOT_MATRIX]

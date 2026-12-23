@@ -13,6 +13,7 @@
 #include <litehtml/string_id.h>
 
 #include "Sources/Host/CSSPolicy.h"
+#include "Tests/JSHarness.h"
 #include "Tests/HostHarness.h"
 
 namespace policy = wr::css::policy;
@@ -132,18 +133,23 @@ WR_TEST(testTheDeclarationRules) {
                  {"height", "100vh", "Drop|"},
                  {"height", "0vh", "Drop|"},
                  {"width", "50cqw", "Drop|"},
-                 {"width", "env(safe-area-inset-left)", "Augment|var(--tg-content-safe-area-inset-left)"},
-                 // widget-sandbox v0.4.0 (sdk-v1 §2.17): a safe-area inset is the root variable, its fallback kept; another
-                 // name is its fallback, or the declaration is dropped.
-                 {"width", "env(safe-area-inset-bottom, 77px)", "Augment|var(--tg-content-safe-area-inset-bottom, 77px)"},
-                 {"width", "calc(1px + env(safe-area-inset-top))", "Augment|calc(1px + var(--tg-content-safe-area-inset-top))"},
+                 {"width", "env(safe-area-inset-left)", "Augment|calc(var(--tg-safe-area-inset-left,0px) + var(--tg-content-safe-area-inset-left))"},
+                 // widget-sandbox bot-profile (sdk-v1 §2.17): a safe-area inset is the sum of the two layers' root
+                 // variables, the device's (0px without one) and the client's chrome, its fallback kept in the second;
+                 // another name is its fallback, or the declaration is dropped.
+                 {"width", "env(safe-area-inset-bottom, 77px)", "Augment|calc(var(--tg-safe-area-inset-bottom,0px) + var(--tg-content-safe-area-inset-bottom, 77px))"},
+                 {"width", "calc(1px + env(safe-area-inset-top))", "Augment|calc(1px + calc(var(--tg-safe-area-inset-top,0px) + var(--tg-content-safe-area-inset-top)))"},
+                 // A unitless 0 fallback is a length: a number cannot be added to one.
+                 {"width", "env(safe-area-inset-top, 0)", "Augment|calc(var(--tg-safe-area-inset-top,0px) + var(--tg-content-safe-area-inset-top, 0px))"},
+                 {"width", "env(safe-area-inset-top, 0.0)", "Augment|calc(var(--tg-safe-area-inset-top,0px) + var(--tg-content-safe-area-inset-top, 0px))"},
                  {"width", "env(keyboard-inset-height, 13px)", "Rewrite|13px"},
                  {"width", "env(keyboard-inset-height)", "Drop|"},
-                 // An empty fallback: kept for a safe-area inset (var() takes one), dropped for another name (resolveEnv).
-                 {"width", "env(safe-area-inset-bottom,)", "Augment|var(--tg-content-safe-area-inset-bottom,)"},
+                 // An empty fallback: none for a safe-area inset (resolveEnv), dropped for another name.
+                 {"width", "env(safe-area-inset-bottom,)", "Augment|calc(var(--tg-safe-area-inset-bottom,0px) + var(--tg-content-safe-area-inset-bottom))"},
+                 {"width", "env(safe-area-inset-bottom, )", "Augment|calc(var(--tg-safe-area-inset-bottom,0px) + var(--tg-content-safe-area-inset-bottom))"},
                  {"width", "env(keyboard-inset-height,)", "Drop|"},
                  {"width", "env(SAFE-AREA-INSET-TOP)", "Drop|"},
-                 {"--s", "env(safe-area-inset-bottom)", "Augment|var(--tg-content-safe-area-inset-bottom)"},
+                 {"--s", "env(safe-area-inset-bottom)", "Augment|calc(var(--tg-safe-area-inset-bottom,0px) + var(--tg-content-safe-area-inset-bottom))"},
                  {"width", "round(10px, 3px)", "Drop|"},
                  {"margin-inline-start", "20px", "Drop|"},
                  {"content", "attr(class)", "Drop|"},
@@ -340,9 +346,9 @@ namespace {
 double fastest(int runs, const std::function<void()>& f) {
     double best = 1e9;
     for (int i = 0; i < runs; i++) {
-        const auto start = std::chrono::steady_clock::now();
+        const double start = wr_test::threadCpuMs(); // the thread's CPU: machine load moves it less than wall time
         f();
-        best = std::min(best, std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
+        best = std::min(best, (wr_test::threadCpuMs() - start) / 1000.0);
     }
     return best;
 }
@@ -363,7 +369,7 @@ bool linear(const char* what, size_t n, const std::function<void(size_t)>& f) {
 /// The final review's C1: the core's rewrites are linear in their input. css_token has no move, so a rewrite that
 /// erased or inserted in the middle of a vector copied the rest of it each time, and a family list rescanned every
 /// group it kept.
-WR_TEST(testTheRewritesAreLinear) {
+WR_TEST_IN(timing, testTheRewritesAreLinear) {
     CHECK(linear("selector :disabled rewrites", 1000, [](size_t n) {
         std::string text = "a";
         for (size_t i = 0; i < n; i++) {

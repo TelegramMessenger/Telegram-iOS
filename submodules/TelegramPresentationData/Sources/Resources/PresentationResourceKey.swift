@@ -419,6 +419,7 @@ public enum PresentationResourceParameterKey: Hashable {
     
     case chatBubbleLamp(incoming: Bool)
     case chatPsaInfo(color: UInt32)
+    case chatForwardInfoVerifiedIcon(color: UInt32)
     
     case chatMessageCommentsIcon(incoming: Bool)
     case chatMessageCommentsArrowIcon(incoming: Bool)

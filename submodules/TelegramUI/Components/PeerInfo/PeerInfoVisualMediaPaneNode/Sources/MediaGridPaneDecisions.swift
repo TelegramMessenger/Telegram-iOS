@@ -20,6 +20,12 @@ func mediaGridPaneLevelColumns(storedColumns: Int32?) -> Int {
     }
 }
 
+/// The legacy grid's level for a stored one. MediaGrid stores 15 for its overview level, which the legacy grid
+/// (SparseItemGrid, levels 2–12) does not have: a pane started at 15 could neither pinch nor zoom from the menu.
+func legacyGridLevelColumns(storedColumns: Int32) -> Int32 {
+    return min(12, max(2, storedColumns))
+}
+
 func mediaGridPanePreviewWidth(cellPointWidth: CGFloat) -> Int {
     if cellPointWidth <= 50.0 {
         return 64

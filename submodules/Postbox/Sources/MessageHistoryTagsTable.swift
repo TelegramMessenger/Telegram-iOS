@@ -84,6 +84,21 @@ class MessageHistoryTagsTable: Table {
         return nil
     }
     
+    /// Every index of `tag` in a chat's namespace, newest first.
+    func allIndices(tag: MessageTags, peerId: PeerId, namespace: MessageId.Namespace) -> [MessageIndex] {
+        var result: [MessageIndex] = []
+        var from: MessageIndex?
+        while true {
+            let indices = self.earlierIndices(tag: tag, peerId: peerId, namespace: namespace, index: from, includeFrom: false, count: 1000)
+            result.append(contentsOf: indices)
+            if indices.count < 1000 {
+                break
+            }
+            from = indices.last
+        }
+        return result
+    }
+
     func earlierIndices(tag: MessageTags, peerId: PeerId, namespace: MessageId.Namespace, index: MessageIndex?, includeFrom: Bool, minIndex: MessageIndex? = nil, count: Int) -> [MessageIndex] {
         var indices: [MessageIndex] = []
         let key: ValueBoxKey

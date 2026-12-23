@@ -5,7 +5,10 @@
 //  Created by Jack Flintermann on 12/19/14.
 //
 
+#import <TargetConditionals.h>
+#if TARGET_OS_IOS && !TARGET_OS_MACCATALYST
 #import <AddressBook/AddressBook.h>
+#endif
 
 #import "STPAPIClient+ApplePay.h"
 #import "PKPayment+Stripe.h"
@@ -30,6 +33,7 @@ FAUXPAS_IGNORED_IN_FILE(APIAvailability)
         [[[NSString alloc] initWithData:payment.token.paymentData encoding:NSUTF8StringEncoding] stringByAddingPercentEncodingWithAllowedCharacters:set];
     __block NSString *payloadString = [@"pk_token=" stringByAppendingString:paymentString];
 
+#if TARGET_OS_IOS && !TARGET_OS_MACCATALYST   // PKPayment.billingAddress exists only there (PKPayment.h); Mac Catalyst has billingContact
     ABRecordRef billingAddress = payment.billingAddress;
     if (billingAddress) {
         NSMutableDictionary *params = [NSMutableDictionary dictionary];
@@ -73,6 +77,7 @@ FAUXPAS_IGNORED_IN_FILE(APIAvailability)
             CFRelease(addressValues);
         }
     }
+#endif
 
     NSString *paymentInstrumentName = payment.token.paymentInstrumentName;
     if (paymentInstrumentName) {

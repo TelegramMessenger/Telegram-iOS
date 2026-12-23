@@ -2,6 +2,7 @@ import Foundation
 import UIKit
 import Display
 import ComponentFlow
+import GlassBackgroundComponent
 import SwiftSignalKit
 import TelegramCore
 import TelegramPresentationData
@@ -11,6 +12,7 @@ import MultilineTextComponent
 import MultilineTextWithEntitiesComponent
 import EmojiTextAttachmentView
 import TextFormat
+import TelegramStringFormatting
 import ItemShimmeringLoadingComponent
 import AvatarNode
 import PeerInfoCoverComponent
@@ -18,6 +20,25 @@ import Markdown
 import CheckNode
 import BundleIconComponent
 import AnimatedTextComponent
+import LottieBinding
+import GZip
+
+private func renderLastAnimationFrame(path: String, size: CGSize) -> UIImage? {
+    guard var data = try? Data(contentsOf: URL(fileURLWithPath: path)) else {
+        return nil
+    }
+    if let unpackedData = TGGUnzipData(data, 5 * 1024 * 1024) {
+        data = unpackedData
+    }
+    guard let instance = makeLottieInstance(data: data, fitzModifier: .none, colorReplacements: nil), instance.frameCount > 0 else {
+        return nil
+    }
+    guard let context = DrawingContext(size: size, scale: 1.0, opaque: false, clear: true) else {
+        return nil
+    }
+    instance.renderFrame(with: instance.frameCount - 1, into: context.bytes.assumingMemoryBound(to: UInt8.self), width: Int32(context.scaledSize.width), height: Int32(context.scaledSize.height), bytesPerRow: Int32(context.bytesPerRow))
+    return context.generateImage()
+}
 
 public final class GiftItemComponent: Component {
     public enum Style {
@@ -166,6 +187,7 @@ public final class GiftItemComponent: Component {
     let outline: Outline?
     let badge: String?
     let resellPrice: Int64?
+    let resellPriceCurrency: CurrencyAmount.Currency
     let isLoading: Bool
     let isHidden: Bool
     let isSoldOut: Bool
@@ -178,10 +200,22 @@ public final class GiftItemComponent: Component {
     let mode: Mode
     let cornerRadius: CGFloat?
     let allowAnimations: Bool
+    let showsLastAnimationFrame: Bool
     let selectionStyle: SelectionStyle
+    /// The colours that follow the theme animate through the update's transition (a theme update that must not
+    /// cross-fade: Profile v2's look switch): the cell's background, the ribbon outline's colour (its image drawn white,
+    /// its layer tinted); the ribbon is drawn again only when its colours change, the avatar draws with `baseTheme`.
+    /// Off: as it always drew.
+    let tintsColors: Bool
+    /// With `tintsColors`: the theme every look derives from, for the sender's avatar (a new theme object reloads it).
+    let baseTheme: PresentationTheme?
+    /// Profile v2's Gifts tab (the user, 2026-11-16: "Сделай эти блоки стеклянными, как кнопки цветные в iOS 27"): the
+    /// cell's background is glass, tinted with a collectible's backdrop (its pattern stays, on the glass) or, for a plain
+    /// gift, lightly with the card colour. Off: the flat background, as it always drew.
+    let glassBackground: Bool
     let action: (() -> Void)?
     let contextAction: ((UIView, ContextGesture) -> Void)?
-    
+
     public init(
         context: AccountContext,
         style: Style = .legacy,
@@ -196,6 +230,7 @@ public final class GiftItemComponent: Component {
         outline: Outline? = nil,
         badge: String? = nil,
         resellPrice: Int64? = nil,
+        resellPriceCurrency: CurrencyAmount.Currency = .stars,
         isLoading: Bool = false,
         isHidden: Bool = false,
         isSoldOut: Bool = false,
@@ -208,10 +243,17 @@ public final class GiftItemComponent: Component {
         mode: Mode = .generic,
         cornerRadius: CGFloat? = nil,
         allowAnimations: Bool = true,
+        showsLastAnimationFrame: Bool = false,
         selectionStyle: SelectionStyle = .inner,
+        tintsColors: Bool = false,
+        baseTheme: PresentationTheme? = nil,
+        glassBackground: Bool = false,
         action: (() -> Void)? = nil,
         contextAction: ((UIView, ContextGesture) -> Void)? = nil
     ) {
+        self.tintsColors = tintsColors
+        self.baseTheme = baseTheme
+        self.glassBackground = glassBackground
         self.context = context
         self.style = style
         self.theme = theme
@@ -225,6 +267,7 @@ public final class GiftItemComponent: Component {
         self.outline = outline
         self.badge = badge
         self.resellPrice = resellPrice
+        self.resellPriceCurrency = resellPriceCurrency
         self.isLoading = isLoading
         self.isHidden = isHidden
         self.isSoldOut = isSoldOut
@@ -238,12 +281,22 @@ public final class GiftItemComponent: Component {
         self.cornerRadius = cornerRadius
         self.selectionStyle = selectionStyle
         self.allowAnimations = allowAnimations
+        self.showsLastAnimationFrame = showsLastAnimationFrame
         self.action = action
         self.contextAction = contextAction
     }
 
     public static func ==(lhs: GiftItemComponent, rhs: GiftItemComponent) -> Bool {
         if lhs.context !== rhs.context {
+            return false
+        }
+        if lhs.tintsColors != rhs.tintsColors {
+            return false
+        }
+        if lhs.baseTheme !== rhs.baseTheme {
+            return false
+        }
+        if lhs.glassBackground != rhs.glassBackground {
             return false
         }
         if lhs.style != rhs.style {
@@ -282,6 +335,9 @@ public final class GiftItemComponent: Component {
         if lhs.resellPrice != rhs.resellPrice {
             return false
         }
+        if lhs.resellPriceCurrency != rhs.resellPriceCurrency {
+            return false
+        }
         if lhs.isLoading != rhs.isLoading {
             return false
         }
@@ -318,6 +374,9 @@ public final class GiftItemComponent: Component {
         if lhs.allowAnimations != rhs.allowAnimations {
             return false
         }
+        if lhs.showsLastAnimationFrame != rhs.showsLastAnimationFrame {
+            return false
+        }
         if lhs.selectionStyle != rhs.selectionStyle {
             return false
         }
@@ -334,6 +393,8 @@ public final class GiftItemComponent: Component {
         private let containerButton = HighlightTrackingButton()
         
         public let backgroundLayer = SimpleLayer()
+        /// `glassBackground`: the glass under everything, the background layer clear above it.
+        private var glassView: GlassBackgroundView?
         private var loadingBackground: ComponentView<Empty>?
         
         private let patternView = ComponentView<Empty>()
@@ -349,15 +410,22 @@ public final class GiftItemComponent: Component {
         private let badgeBackground = ComponentView<Empty>()
        
         private let ribbonOutline = UIImageView()
+        /// `tintsColors`: the ribbon outline's layer holds a tint set here (a multiply colour is opaque white until set).
+        private var ribbonOutlineHasTint = false
         private let ribbon = UIImageView()
+        /// `tintsColors`: the colours the ribbon's image was drawn in.
+        private var ribbonImageColors: [UIColor]?
         private let ribbonText = ComponentView<Empty>()
         
         private var animationLayer: InlineStickerItemLayer?
+        private var lastFrameLayer: SimpleLayer?
+        private let lastFrameDisposable = MetaDisposable()
         private var modelHidden = false
 
         public func setModelHidden(_ hidden: Bool) {
             self.modelHidden = hidden
             self.animationLayer?.isHidden = hidden
+            self.lastFrameLayer?.isHidden = hidden
         }
 
         private func updateBackgroundTrim(isTrimmed: Bool, backgroundSize: CGSize, cornerRadius: CGFloat, inset: CGFloat, animated: Bool) {
@@ -410,6 +478,7 @@ public final class GiftItemComponent: Component {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             self.animationLayer?.transform = transform
+            self.lastFrameLayer?.transform = transform
             CATransaction.commit()
         }
 
@@ -436,7 +505,10 @@ public final class GiftItemComponent: Component {
         private var dateLockedIcon: UIImageView?
         
         private var resellBackground: BlurredBackgroundView?
-        private let reselLabel = ComponentView<Empty>()
+        private var reselLabel = ComponentView<Empty>()
+        /// The text view keys its inline glyph layers by file id, which is 0 for both the Stars and the TON glyph, so a
+        /// label whose currency changes is made anew rather than keeping the previous currency's icon.
+        private var reselLabelCurrency: CurrencyAmount.Currency?
         
         private var giftAuctionTimer: SwiftSignalKit.Timer?
         
@@ -484,6 +556,7 @@ public final class GiftItemComponent: Component {
             self.disposables.dispose()
             self.premiumGiftStickersDisposable.dispose()
             self.premiumGiftFetchDisposable.dispose()
+            self.lastFrameDisposable.dispose()
             self.giftAuctionTimer?.invalidate()
         }
         
@@ -815,14 +888,59 @@ public final class GiftItemComponent: Component {
             
             var animationTransition = transition
             var animateBackgroundChange = false
+            // Premium gift stickers on screens that ask for it show the animation's last frame, never playing it.
+            var showsLastFrame = false
+            if case .premium = component.subject, component.showsLastAnimationFrame, animationFile?.isAnimatedSticker == true {
+                showsLastFrame = true
+            }
             let animationSourceUpdated = previousComponent?.context !== component.context
                 || self.animationFile?.fileId != animationFile?.fileId
                 || self.animationFile?.resource.id != animationFile?.resource.id
+                || (self.lastFrameLayer != nil) != showsLastFrame
             if emoji == nil {
                 self.animationFile = nil
                 self.animationLayer?.removeFromSuperlayer()
                 self.animationLayer = nil
+                self.lastFrameLayer?.removeFromSuperlayer()
+                self.lastFrameLayer = nil
+                self.lastFrameDisposable.set(nil)
+            } else if showsLastFrame, let animationFile {
+                if self.lastFrameLayer == nil || animationSourceUpdated {
+                    animationTransition = .immediate
+                    self.animationFile = animationFile
+                    self.animationLayer?.removeFromSuperlayer()
+                    self.animationLayer = nil
+                    self.lastFrameLayer?.removeFromSuperlayer()
+                    
+                    let lastFrameLayer = SimpleLayer()
+                    lastFrameLayer.contentsGravity = .resizeAspect
+                    self.lastFrameLayer = lastFrameLayer
+                    if let patternView = self.patternView.view {
+                        self.layer.insertSublayer(lastFrameLayer, above: patternView.layer)
+                    } else {
+                        self.layer.insertSublayer(lastFrameLayer, above: self.backgroundLayer)
+                    }
+                    
+                    let renderSize = CGSize(width: iconSize.width * UIScreenScale, height: iconSize.height * UIScreenScale)
+                    self.lastFrameDisposable.set((component.context.engine.resources.data(id: EngineMediaResource.Id(animationFile.resource.id))
+                    |> filter { $0.isComplete }
+                    |> take(1)
+                    |> mapToSignal { data -> Signal<UIImage?, NoError> in
+                        return Signal { subscriber in
+                            subscriber.putNext(renderLastAnimationFrame(path: data.path, size: renderSize))
+                            subscriber.putCompletion()
+                            return EmptyDisposable
+                        }
+                        |> runOn(Queue.concurrentDefaultQueue())
+                    }
+                    |> deliverOnMainQueue).start(next: { [weak lastFrameLayer] image in
+                        lastFrameLayer?.contents = image?.cgImage
+                    }))
+                }
             } else if self.animationLayer == nil || animationSourceUpdated, let emoji {
+                self.lastFrameLayer?.removeFromSuperlayer()
+                self.lastFrameLayer = nil
+                self.lastFrameDisposable.set(nil)
                 animationTransition = .immediate
                 self.animationFile = animationFile
                 var animateAppearance = false
@@ -870,6 +988,11 @@ public final class GiftItemComponent: Component {
                 animationTransition.setPosition(layer: animationLayer, position: CGPoint(x: animationFrame.midX, y: animationFrame.midY))
                 animationTransition.setBounds(layer: animationLayer, bounds: CGRect(origin: .zero, size: animationFrame.size))
             }
+            if let lastFrameLayer = self.lastFrameLayer {
+                lastFrameLayer.isHidden = self.modelHidden
+                animationTransition.setPosition(layer: lastFrameLayer, position: CGPoint(x: animationFrame.midX, y: animationFrame.midY))
+                animationTransition.setBounds(layer: lastFrameLayer, bounds: CGRect(origin: .zero, size: animationFrame.size))
+            }
             
             if let backgroundColor {
                 if let backgroundView = self.patternView.view as? PeerInfoCoverComponent.View {
@@ -881,7 +1004,8 @@ public final class GiftItemComponent: Component {
                     transition: .immediate,
                     component: AnyComponent(PeerInfoCoverComponent(
                         context: component.context,
-                        subject: .custom(backgroundColor, secondBackgroundColor, patternColor, patternFile?.fileId.id),
+                        // On glass the pattern alone: the glass carries the backdrop's colour.
+                        subject: component.glassBackground ? .custom(nil, nil, patternColor, patternFile?.fileId.id) : .custom(backgroundColor, secondBackgroundColor, patternColor, patternFile?.fileId.id),
                         files: files,
                         isDark: false,
                         avatarCenter: CGPoint(x: backgroundSize.width / 2.0, y: animationFrame.midY),
@@ -1312,8 +1436,40 @@ public final class GiftItemComponent: Component {
                     }
                     ribbonTextView.bounds = CGRect(origin: .zero, size: ribbonTextSize)
                     
-                    if let _ = component.ribbon?.outline {
-                        if self.ribbonOutline.image == nil || themeUpdated || previousComponent?.ribbon?.outline != component.ribbon?.outline {
+                    if let outline = component.ribbon?.outline, component.tintsColors {
+                        // White, its colour the layer's tint (the first at once). The outline is the page's colour: as the
+                        // page's own surfaces do (`peerInfoApplyPageColor`), a colour growing more opaque holds the previous
+                        // one until the transition ends, one growing clearer switches at once, between two opaque colours it
+                        // animates (a ring fading over a page that fades too draws a band).
+                        if self.ribbonOutline.image == nil {
+                            self.ribbonOutline.image = ribbonOutlineImage
+                        }
+                        self.ribbonOutline.tintColor = .white
+                        let outlineLayer = self.ribbonOutline.layer
+                        if self.ribbonOutlineHasTint, self.ribbonOutline.superview != nil, let previous = outlineLayer.layerTintColor, previous != outline.cgColor, case let .curve(duration, _) = transition.animation {
+                            if outline.alpha > previous.alpha + 0.001 {
+                                outlineLayer.removeAnimation(forKey: "contentsMultiplyColor")
+                                outlineLayer.layerTintColor = outline.cgColor
+                                outlineLayer.animate(from: previous, to: previous, keyPath: "contentsMultiplyColor", timingFunction: CAMediaTimingFunctionName.linear.rawValue, duration: duration)
+                            } else if outline.alpha < previous.alpha - 0.001 {
+                                ComponentTransition.immediate.setTintColor(layer: outlineLayer, color: outline)
+                            } else {
+                                transition.setTintColor(layer: outlineLayer, color: outline)
+                            }
+                        } else {
+                            ComponentTransition.immediate.setTintColor(layer: outlineLayer, color: outline)
+                        }
+                        self.ribbonOutlineHasTint = true
+                        if self.ribbonOutline.superview == nil {
+                            self.insertSubview(self.ribbonOutline, belowSubview: self.ribbon)
+                        }
+                    } else if let _ = component.ribbon?.outline {
+                        if self.ribbonOutlineHasTint {
+                            self.ribbonOutlineHasTint = false
+                            self.ribbonOutline.layer.removeAnimation(forKey: "contentsMultiplyColor")
+                            self.ribbonOutline.layer.layerTintColor = nil
+                        }
+                        if self.ribbonOutline.image == nil || themeUpdated || previousComponent?.ribbon?.outline != component.ribbon?.outline || previousComponent?.tintsColors == true {
                             self.ribbonOutline.image = ribbonOutlineImage
                             self.ribbonOutline.tintColor = component.ribbon?.outline
                             if self.ribbonOutline.superview == nil {
@@ -1322,14 +1478,20 @@ public final class GiftItemComponent: Component {
                         }
                     } else if self.ribbonOutline.superview != nil {
                         self.ribbonOutline.removeFromSuperview()
+                        // An outline that comes back takes its first colour at once.
+                        self.ribbonOutlineHasTint = false
                     }
-                    
-                    if self.ribbon.image == nil || themeUpdated || previousComponent?.ribbon?.color != component.ribbon?.color {
+
+                    // `tintsColors`: drawn again only when its colours change (a theme update alone keeps it).
+                    let ribbonColors = ribbon.color.colors(theme: component.theme)
+                    let ribbonNeedsImage = component.tintsColors ? (self.ribbon.image == nil || self.ribbonImageColors != ribbonColors) : (self.ribbon.image == nil || themeUpdated || previousComponent?.ribbon?.color != component.ribbon?.color)
+                    if ribbonNeedsImage {
+                        self.ribbonImageColors = ribbonColors
                         var direction: GradientImageDirection = .mirroredDiagonal
                         if case .custom = ribbon.color {
                             direction = .mirroredDiagonal
                         }
-                        self.ribbon.image = generateGradientTintedImage(image: UIImage(bundleImageName: "Premium/GiftRibbon"), colors: ribbon.color.colors(theme: component.theme), direction: direction)
+                        self.ribbon.image = generateGradientTintedImage(image: UIImage(bundleImageName: "Premium/GiftRibbon"), colors: ribbonColors, direction: direction)
                     }
                     
                     var ribbonOffset: CGPoint = CGPoint(x: 2.0, y: -2.0)
@@ -1350,6 +1512,7 @@ public final class GiftItemComponent: Component {
             } else {
                 if self.ribbonText.view?.superview != nil {
                     self.ribbonOutline.removeFromSuperview()
+                    self.ribbonOutlineHasTint = false
                     self.ribbon.removeFromSuperview()
                     self.ribbonText.view?.removeFromSuperview()
                 }
@@ -1367,9 +1530,9 @@ public final class GiftItemComponent: Component {
                 
                 switch peer {
                 case let .peer(peer):
-                    avatarNode.setPeer(context: component.context, theme: component.theme, peer: peer, displayDimensions: CGSize(width: 20.0, height: 20.0))
+                    avatarNode.setPeer(context: component.context, theme: component.baseTheme ?? component.theme, peer: peer, displayDimensions: CGSize(width: 20.0, height: 20.0))
                 case .anonymous:
-                    avatarNode.setPeer(context: component.context, theme: component.theme, peer: nil, overrideImage: .anonymousSavedMessagesIcon(isColored: true))
+                    avatarNode.setPeer(context: component.context, theme: component.baseTheme ?? component.theme, peer: nil, overrideImage: .anonymousSavedMessagesIcon(isColored: true))
                 }
                 
                 avatarNode.frame = CGRect(origin: CGPoint(x: 5.0, y: 5.0), size: CGSize(width: 20.0, height: 20.0))
@@ -1378,21 +1541,63 @@ public final class GiftItemComponent: Component {
                 avatarNode.view.removeFromSuperview()
             }
             
-            if let backgroundColor, let _ = secondBackgroundColor {
-                self.backgroundLayer.backgroundColor = backgroundColor.cgColor
+            // `tintsColors`: through the transition (a first colour at once: a layer's background colour is nil until set).
+            // Off: assigned, as it always was.
+            let backgroundLayer = self.backgroundLayer
+            let backgroundTransition: ComponentTransition = backgroundLayer.backgroundColor != nil ? transition : .immediate
+            func setBackground(_ color: UIColor) {
+                if component.tintsColors {
+                    backgroundTransition.setBackgroundColor(layer: backgroundLayer, color: color)
+                } else {
+                    backgroundLayer.backgroundColor = color.cgColor
+                }
+            }
+            if component.glassBackground {
+                backgroundLayer.backgroundColor = UIColor.clear.cgColor
+            } else if let backgroundColor, let _ = secondBackgroundColor {
+                setBackground(backgroundColor)
             } else {
                 if [.buttonIcon, .tableIcon].contains(component.mode) {
-                    
+
                 } else if case .upgradePreview = component.mode {
-                    self.backgroundLayer.backgroundColor = component.theme.list.itemModalBlocksBackgroundColor.cgColor
+                    setBackground(component.theme.list.itemModalBlocksBackgroundColor)
                 } else {
-                    self.backgroundLayer.backgroundColor = component.theme.list.itemBlocksBackgroundColor.cgColor
+                    setBackground(component.theme.list.itemBlocksBackgroundColor)
                 }
             }
             
             let backgroundFrame = CGRect(origin: CGPoint(x: floorToScreenPixels((size.width - backgroundSize.width) / 2.0), y: floorToScreenPixels((size.height - backgroundSize.height) / 2.0)), size: backgroundSize)
             transition.setFrame(layer: self.backgroundLayer, frame: backgroundFrame)
             transition.setFrame(view: self.containerButton, frame: CGRect(origin: .zero, size: size))
+
+            if component.glassBackground {
+                let glassView: GlassBackgroundView
+                if let current = self.glassView {
+                    glassView = current
+                } else {
+                    glassView = GlassBackgroundView()
+                    glassView.isUserInteractionEnabled = false
+                    self.glassView = glassView
+                    self.addSubview(glassView)
+                }
+                // Under everything, the background layer (not a view) included.
+                if self.layer.sublayers?.first !== glassView.layer {
+                    self.layer.insertSublayer(glassView.layer, at: 0)
+                }
+                // A collectible: its backdrop, the centre's colour leaning a third to the edge's, nearly opaque, as a
+                // coloured glass button. A plain gift: the card's colour, lightly.
+                let tint: UIColor
+                if let backgroundColor, let secondBackgroundColor {
+                    tint = secondBackgroundColor.mixedWith(backgroundColor, alpha: 0.35).withAlphaComponent(0.85)
+                } else {
+                    tint = component.theme.list.itemBlocksBackgroundColor.withAlphaComponent(0.5)
+                }
+                transition.setFrame(view: glassView, frame: backgroundFrame)
+                glassView.update(size: backgroundFrame.size, cornerRadius: self.backgroundLayer.cornerRadius, isDark: component.theme.overallDarkAppearance, tintColor: GlassBackgroundView.TintColor(kind: .custom(style: .default, color: tint)), isInteractive: false, transition: transition)
+            } else if let glassView = self.glassView {
+                self.glassView = nil
+                glassView.removeFromSuperview()
+            }
             
             var iconBackgroundSize: CGSize?
             if component.isEditing {
@@ -1525,14 +1730,27 @@ public final class GiftItemComponent: Component {
                     }
                 )
                 let dateTimeFormat = component.context.sharedContext.currentPresentationData.with { $0 }.dateTimeFormat
-                let labelText = NSMutableAttributedString(attributedString: parseMarkdownIntoAttributedString("# \(presentationStringsFormattedNumber(Int32(resellPrice), dateTimeFormat.groupingSeparator))", attributes: attributes))
+                let amountText: String
+                switch component.resellPriceCurrency {
+                case .stars:
+                    amountText = presentationStringsFormattedNumber(Int32(clamping: resellPrice), dateTimeFormat.groupingSeparator)
+                case .ton:
+                    amountText = formatTonAmountText(resellPrice, dateTimeFormat: dateTimeFormat, maxDecimalPositions: 2)
+                }
+                let labelText = NSMutableAttributedString(attributedString: parseMarkdownIntoAttributedString("# \(amountText)", attributes: attributes))
                 let range = (labelText.string as NSString).range(of: "#")
                 if range.location != NSNotFound {
                     labelText.addAttribute(NSAttributedString.Key.font, value: Font.semibold(10.0), range: range)
-                    labelText.addAttribute(ChatTextInputAttributes.customEmoji, value: ChatTextInputTextCustomEmojiAttribute(interactivelySelectedFromPackId: nil, fileId: 0, file: nil, custom: .stars(tinted: true)), range: range)
+                    let glyph: ChatTextInputTextCustomEmojiAttribute.Custom = component.resellPriceCurrency == .ton ? .ton(tinted: true) : .stars(tinted: true)
+                    labelText.addAttribute(ChatTextInputAttributes.customEmoji, value: ChatTextInputTextCustomEmojiAttribute(interactivelySelectedFromPackId: nil, fileId: 0, file: nil, custom: glyph), range: range)
                     labelText.addAttribute(.kern, value: -1.5, range: NSRange(location: range.upperBound, length: 1))
                 }
                 
+                if let reselLabelCurrency = self.reselLabelCurrency, reselLabelCurrency != component.resellPriceCurrency {
+                    self.reselLabel.view?.removeFromSuperview()
+                    self.reselLabel = ComponentView<Empty>()
+                }
+                self.reselLabelCurrency = component.resellPriceCurrency
                 let resellSize = self.reselLabel.update(
                     transition: transition,
                     component: AnyComponent(

@@ -573,7 +573,7 @@ func chatInputRun(fromSinglePart rt: RichText, attributes: ChatInputInlineAttrib
 /// (composer harness p20, `HarnessSendPathFormulaSpoilerTests`). It goes as a paragraph holding
 /// `.textSpoiler(.formula)` instead, which round-trips — the same form a spoilered formula beside text
 /// already takes.
-private func standaloneFormulaLatex(from paragraph: ChatInputParagraph) -> String? {
+public func standaloneFormulaLatex(from paragraph: ChatInputParagraph) -> String? {
     guard paragraph.style == .body, paragraph.list == nil, paragraph.runs.count == 1 else {
         return nil
     }

@@ -44,6 +44,41 @@ final class CatchWithoutDragTests: XCTestCase {
         engine.tearDown()
     }
 
+    /// The flight's end is reported (`onFlightChanged(nil)`, which the list turns into `didEndScrolling`) with the
+    /// physics already idle: a host reading `isScrollDecelerating` there is told the content rests.
+    func testTheFlightsEndIsReportedWithThePhysicsIdle() {
+        let engine = self.flungEngine()
+        var deceleratingAtTheEnd: [Bool] = []
+        engine.onFlightChanged = { [unowned engine] flight in
+            if flight == nil {
+                deceleratingAtTheEnd.append(engine.isDecelerating)
+            }
+        }
+        engine.noteTouchDown(at: CACurrentMediaTime())
+        XCTAssertEqual(deceleratingAtTheEnd, [false], "the flight's end was reported while the physics still decelerated")
+        engine.tearDown()
+    }
+
+    /// The list's halts (`haltMotionInPlace`, `setOffset`) catch a flight too: its end is reported with the physics idle.
+    func testAHaltReportsTheFlightsEndWithThePhysicsIdle() {
+        let halts: [(String, (PhysicsScrollEngine) -> Void)] = [
+            ("haltMotionInPlace", { $0.haltMotionInPlace() }),
+            ("setOffset", { $0.setOffset($0.offset) }),
+        ]
+        for (name, halt) in halts {
+            let engine = self.flungEngine()
+            var deceleratingAtTheEnd: [Bool] = []
+            engine.onFlightChanged = { [unowned engine] flight in
+                if flight == nil {
+                    deceleratingAtTheEnd.append(engine.isDecelerating)
+                }
+            }
+            halt(engine)
+            XCTAssertEqual(deceleratingAtTheEnd, [false], "\(name): the flight's end was reported while the physics still decelerated")
+            engine.tearDown()
+        }
+    }
+
     /// The catch keeps the offset where it caught the flight; idling the physics there must not move it.
     func testTheCatchKeepsItsOffset() {
         let engine = self.flungEngine()
@@ -52,6 +87,18 @@ final class CatchWithoutDragTests: XCTestCase {
         XCTAssertEqual(engine.contentHost.bounds.origin.y, caught, accuracy: 1e-9, "the model is not where the catch put it")
         engine.noteTouchDown(at: CACurrentMediaTime())
         XCTAssertEqual(engine.offset, caught, accuracy: 1e-9, "a touch on still content moved it")
+        engine.tearDown()
+    }
+
+    /// No touch reaches a disabled pan, so no later touch can catch anything: turning scrolling off forgets the catch. Kept,
+    /// it answered for every tap while the pan was off (a profile grid locked below the pin dropped its taps until it
+    /// was pinned and touched again).
+    func testTurningScrollingOffForgetsTheCatch() {
+        let engine = self.flungEngine()
+        engine.noteTouchDown(at: CACurrentMediaTime())
+        XCTAssertTrue(engine.lastTouchCaughtMovingContent, "precondition: the touch caught the flight")
+        engine.isScrollEnabled = false
+        XCTAssertFalse(engine.lastTouchCaughtMovingContent, "a catch outlived the pan that saw it")
         engine.tearDown()
     }
 }

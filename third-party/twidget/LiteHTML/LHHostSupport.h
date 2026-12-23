@@ -70,6 +70,12 @@ class LHHostContainer
     /// nullptr without drawing when the image's raster would take more than maxPixelBytes (4 bytes a pixel: an SVG's
     /// once it is laid out, any other's from its header). A +1 image and its size in CSS px, or nullptr.
     static CGImageRef createImage(const void* bytes, size_t length, bool svg, CGSize* size, size_t maxPixelBytes);
+    /// Telegram (VENDOR.md edit 207): the process-wide caches (fonts no container holds, every font's line and width
+    /// caches, the raster cache) emptied now, as a memory-pressure event does: a host whose containers come and go in
+    /// one process (the runtime extension) calls it, since the purge after the last container goes never comes there.
+    static void purgeSharedCaches();
+    /// Tests only: the fonts the process-wide cache holds.
+    static size_t sharedCachedFontCount();
 
     // Painting (Task 6): the container's own draw calls, through litehtml's interface, with `hdc` the CGContextRef.
     litehtml::document_container& container();

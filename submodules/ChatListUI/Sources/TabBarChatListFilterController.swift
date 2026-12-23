@@ -74,6 +74,8 @@ public func chatListFilterItems(context: AccountContext) -> Signal<(Int, [(ChatL
         // A secret chat carries no notification settings of its own; they live on the cloud user,
         // so its basicPeer view has to be available even when the user is not a folder peer.
         additionalPeerIds.formUnion(userIdBySecretChatId.values)
+        // Every folder corrects Saved Messages (`chatListFilterBadgeCorrection`).
+        additionalPeerIds.insert(context.account.peerId)
         if !additionalPeerIds.isEmpty {
             for peerId in additionalPeerIds {
                 unreadCountItems.append(.peer(id: peerId, handleThreads: true))
@@ -210,7 +212,7 @@ public func chatListFilterItems(context: AccountContext) -> Signal<(Int, [(ChatL
                             }
                         }
                     }
-                    let correction = chatListFilterBadgeCorrection(data: data, unreadChats: unreadChats, secretChatsByUserId: secretChatsByUserId, userIdBySecretChatId: userIdBySecretChatId)
+                    let correction = chatListFilterBadgeCorrection(data: data, accountPeerId: context.account.peerId, unreadChats: unreadChats, secretChatsByUserId: secretChatsByUserId, userIdBySecretChatId: userIdBySecretChatId)
                     count += correction.count
                     unmutedUnreadCount += correction.unmuted
                 }
@@ -306,10 +308,13 @@ func chatListFilterBadgeCategoryTags(_ categories: ChatListFilterPeerCategories)
 /// user's, but pinning is by the chat's own id. The totals count a chat when its group is listed and its category is in
 /// the folder, and with Exclude Muted only when it is unmuted.
 ///
+/// Saved Messages (`accountPeerId`) is corrected in every folder, named or not: the list files it as a contact, the totals
+/// by the contact list, which may or may not hold the account itself.
+///
 /// Two differences come from the totals and stay for chats the folder does not name: a community is counted as a
 /// non-contact while the list files it under groups, and with Exclude Muted the list keeps a muted chat with an unseen
 /// mention, which no total counts.
-func chatListFilterBadgeCorrection(data: ChatListFilterData, unreadChats: [EnginePeer.Id: ChatListFilterBadgeChat], secretChatsByUserId: [EnginePeer.Id: [EnginePeer.Id]], userIdBySecretChatId: [EnginePeer.Id: EnginePeer.Id]) -> (count: Int, unmuted: Int) {
+func chatListFilterBadgeCorrection(data: ChatListFilterData, accountPeerId: EnginePeer.Id, unreadChats: [EnginePeer.Id: ChatListFilterBadgeChat], secretChatsByUserId: [EnginePeer.Id: [EnginePeer.Id]], userIdBySecretChatId: [EnginePeer.Id: EnginePeer.Id]) -> (count: Int, unmuted: Int) {
     let tags = chatListFilterBadgeCategoryTags(data.categories)
     let pinnedPeerIds = Set(data.includePeers.pinnedPeers)
     let includePeerIds = Set(data.includePeers.peers).subtracting(pinnedPeerIds)
@@ -317,7 +322,7 @@ func chatListFilterBadgeCorrection(data: ChatListFilterData, unreadChats: [Engin
     
     var count = 0
     var unmuted = 0
-    for peerId in chatListFilterBadgePeerIds(data.includePeers.peers + data.includePeers.pinnedPeers + data.excludePeers, secretChatsByUserId: secretChatsByUserId) {
+    for peerId in chatListFilterBadgePeerIds(data.includePeers.peers + data.includePeers.pinnedPeers + data.excludePeers + [accountPeerId], secretChatsByUserId: secretChatsByUserId) {
         guard let chat = unreadChats[peerId] else {
             continue
         }
@@ -340,6 +345,8 @@ func chatListFilterBadgeCorrection(data: ChatListFilterData, unreadChats: [Engin
             isShown = false
         } else if includePeerIds.contains(identity) {
             isShown = true
+        } else if peerId == accountPeerId {
+            isShown = tags.contains(.contact) && !(chat.isMuted && data.excludeMuted)
         } else {
             isShown = isCountedByTotals
         }

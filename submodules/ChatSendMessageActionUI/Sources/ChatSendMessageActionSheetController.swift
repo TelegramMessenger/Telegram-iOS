@@ -13,6 +13,20 @@ import WallpaperBackgroundNode
 
 public enum SendMessageActionSheetControllerParams {
     public final class SendMessage {
+        /// The chat's "Always use in this chat" AI rewrite: while it is on, the menu turns it off; otherwise it opens the
+        /// AI Editor (where it is turned on). The menu closes either way.
+        public final class AIRewrite {
+            public let isOn: Bool
+            public let open: () -> Void
+            public let turnOff: () -> Void
+
+            public init(isOn: Bool, open: @escaping () -> Void, turnOff: @escaping () -> Void) {
+                self.isOn = isOn
+                self.open = open
+                self.turnOff = turnOff
+            }
+        }
+
         public let isScheduledMessages: Bool
         public let mediaPreview: ChatSendMessageContextScreenMediaPreview?
         public let mediaCaptionIsAbove: (Bool, (Bool) -> Void)?
@@ -25,6 +39,7 @@ public enum SendMessageActionSheetControllerParams {
         public let hasTimers: Bool
         public let sendPaidMessageStars: StarsAmount?
         public let isMonoforum: Bool
+        public let aiRewrite: AIRewrite?
         public let canSendWithoutSwitching: Bool
         
         public init(
@@ -40,6 +55,7 @@ public enum SendMessageActionSheetControllerParams {
             hasTimers: Bool,
             sendPaidMessageStars: StarsAmount?,
             isMonoforum: Bool,
+            aiRewrite: AIRewrite? = nil,
             canSendWithoutSwitching: Bool = false
         ) {
             self.isScheduledMessages = isScheduledMessages
@@ -54,6 +70,7 @@ public enum SendMessageActionSheetControllerParams {
             self.hasTimers = hasTimers
             self.sendPaidMessageStars = sendPaidMessageStars
             self.isMonoforum = isMonoforum
+            self.aiRewrite = aiRewrite
             self.canSendWithoutSwitching = canSendWithoutSwitching
         }
     }

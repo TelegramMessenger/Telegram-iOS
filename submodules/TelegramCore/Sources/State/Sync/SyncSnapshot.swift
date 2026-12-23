@@ -114,6 +114,13 @@ private func peerIdsRequiringLocalChatStateFromUpdates(_ updates: [Api.Update]) 
 /// the container carries no `chats`. A channel that is not stored cannot be polled, and must not make the replay
 /// refuse the batch: in `peerIds` it did (`ReplayRejection.verify`, "missing peers"), and on the difference path a
 /// refused replay polls again at once, from the same pts, to the same refusal.
+private func botInviteInviterId(_ message: Api.Message) -> PeerId? {
+    guard case let .messageService(service) = message, case let .messageActionBotInvite(invitation) = service.action else {
+        return nil
+    }
+    return PeerId(namespace: Namespaces.Peer.CloudUser, id: ._internalFromInt64Value(invitation.inviterId))
+}
+
 private func loadOnlyPeerIdsFromUpdates(_ updates: [Api.Update]) -> Set<PeerId> {
     var peerIds = Set<PeerId>()
     for update in updates {
@@ -121,6 +128,14 @@ private func loadOnlyPeerIdsFromUpdates(_ updates: [Api.Update]) -> Set<PeerId> 
         case let .updatePinnedForumTopics(updatePinnedForumTopicsData):
             if updatePinnedForumTopicsData.order == nil {
                 peerIds.insert(updatePinnedForumTopicsData.peer.peerId)
+            }
+        case let .updateNewMessage(data):
+            if let inviterId = botInviteInviterId(data.message) {
+                peerIds.insert(inviterId)
+            }
+        case let .updateEditMessage(data):
+            if let inviterId = botInviteInviterId(data.message) {
+                peerIds.insert(inviterId)
             }
         default:
             break
@@ -140,9 +155,9 @@ private func loadOnlyPeerIdsFromUpdateGroups(_ groups: [UpdateGroup]) -> Set<Pee
 private func loadOnlyPeerIdsFromDifference(_ difference: Api.updates.Difference) -> Set<PeerId> {
     switch difference {
     case let .difference(differenceData):
-        return loadOnlyPeerIdsFromUpdates(differenceData.otherUpdates)
+        return loadOnlyPeerIdsFromUpdates(differenceData.otherUpdates).union(differenceData.newMessages.compactMap(botInviteInviterId))
     case let .differenceSlice(differenceSliceData):
-        return loadOnlyPeerIdsFromUpdates(differenceSliceData.otherUpdates)
+        return loadOnlyPeerIdsFromUpdates(differenceSliceData.otherUpdates).union(differenceSliceData.newMessages.compactMap(botInviteInviterId))
     case .differenceEmpty, .differenceTooLong:
         return Set()
     }
@@ -512,7 +527,8 @@ func initialStateWithPeerIds(_ transaction: Transaction, peerIds: Set<PeerId>, l
         }
     }
     
-    let state = AccountMutableState(initialState: AccountInitialState(state: (transaction.getState() as? AuthorizedAccountState)!.state!, peerIds: peerIds, peerIdsRequiringLocalChatState: peerIdsRequiringLocalChatState, channelStates: channelStates, peerChatInfos: peerChatInfos, locallyGeneratedMessageTimestamps: locallyGeneratedMessageTimestamps, channelsToPollExplicitely: channelsToPollExplicitely), initialPeers: peers, initialReferencedReplyMessageIds: referencedReplyMessageIds, initialReferencedGeneralMessageIds: referencedGeneralMessageIds, initialStoredMessages: storedMessages, initialStoredStories: storedStories, initialReadInboxMaxIds: readInboxMaxIds, storedMessagesByPeerIdAndTimestamp: storedMessagesByPeerIdAndTimestamp, initialSentScheduledMessageIds: Set())
+    var state = AccountMutableState(initialState: AccountInitialState(state: (transaction.getState() as? AuthorizedAccountState)!.state!, peerIds: peerIds, peerIdsRequiringLocalChatState: peerIdsRequiringLocalChatState, channelStates: channelStates, peerChatInfos: peerChatInfos, locallyGeneratedMessageTimestamps: locallyGeneratedMessageTimestamps, channelsToPollExplicitely: channelsToPollExplicitely), initialPeers: peers, initialReferencedReplyMessageIds: referencedReplyMessageIds, initialReferencedGeneralMessageIds: referencedGeneralMessageIds, initialStoredMessages: storedMessages, initialStoredStories: storedStories, initialReadInboxMaxIds: readInboxMaxIds, storedMessagesByPeerIdAndTimestamp: storedMessagesByPeerIdAndTimestamp, initialSentScheduledMessageIds: Set())
+    state.pinnedItemsWriteMark = transaction.pinnedItemsServerWriteMark()
     return state
 }
 

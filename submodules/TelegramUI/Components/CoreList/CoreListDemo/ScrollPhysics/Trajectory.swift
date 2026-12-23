@@ -24,9 +24,16 @@ struct Trajectory {
     /// until the user pauses.
     let multiplierResetTime: TimeInterval?
 
-    init(samples: [Sample], multiplierResetTime: TimeInterval? = nil) {
+    /// A path that a stopping edge (`ScrollEdgeBehavior.stop`) ended: seconds from this path's `t == 0` at which it
+    /// reached the edge (its last sample) and the on-screen velocity there (pts/ms). `truncated` and `spliced` carry
+    /// it like `multiplierResetTime`.
+    let stopArrival: (t: TimeInterval, velocity: CGFloat)?
+
+    init(samples: [Sample], multiplierResetTime: TimeInterval? = nil,
+         stopArrival: (t: TimeInterval, velocity: CGFloat)? = nil) {
         self.samples = samples
         self.multiplierResetTime = multiplierResetTime
+        self.stopArrival = stopArrival
     }
 
     var duration: TimeInterval { samples.last?.t ?? 0 }
@@ -91,11 +98,13 @@ extension Trajectory {
         guard let first = samples.first else { return self }
         // A cut before the reset means the path no longer reaches it; a cut after it retains it.
         let retainedReset = multiplierResetTime.flatMap { $0 <= t + 1e-9 ? $0 : nil }
-        if t <= first.t { return Trajectory(samples: [first], multiplierResetTime: retainedReset) }
+        // Likewise a stop that a cut before it no longer reaches.
+        let retainedStop = stopArrival.flatMap { $0.t <= t + 1e-9 ? $0 : nil }
+        if t <= first.t { return Trajectory(samples: [first], multiplierResetTime: retainedReset, stopArrival: retainedStop) }
         if t >= duration { return self }
         var out = samples.filter { $0.t < t - 1e-9 }
         out.append(Sample(t: t, offset: offset(at: t), velocity: velocity(at: t)))
-        return Trajectory(samples: out, multiplierResetTime: retainedReset)
+        return Trajectory(samples: out, multiplierResetTime: retainedReset, stopArrival: retainedStop)
     }
 }
 
@@ -151,8 +160,20 @@ extension Trajectory {
         } else {
             resetOnSplicedAxis = nil
         }
+        // The future owns the stop, as it owns everything after `now`; a stop already in the retained history
+        // (the path rests on it) keeps it, re-timed.
+        let stopOnSplicedAxis: (t: TimeInterval, velocity: CGFloat)?
+        if let futureStop = future.stopArrival {
+            stopOnSplicedAxis = ((now - newBegin) + futureStop.t, futureStop.velocity)
+        } else if let currentStop = current.stopArrival, prevBeginTime + currentStop.t < now - 1e-9 {
+            let global = prevBeginTime + currentStop.t
+            stopOnSplicedAxis = (Swift.max(0, global - newBegin), currentStop.velocity)
+        } else {
+            stopOnSplicedAxis = nil
+        }
         return SplicedTrajectory(trajectory: Trajectory(samples: out,
-                                                       multiplierResetTime: resetOnSplicedAxis),
+                                                       multiplierResetTime: resetOnSplicedAxis,
+                                                       stopArrival: stopOnSplicedAxis),
                                  beginTime: newBegin)
     }
 }
@@ -167,15 +188,23 @@ extension Trajectory {
         var samples: [Sample] = [Sample(t: 0, offset: a.offset, velocity: a.velocity)]
         var t: TimeInterval = 0
         var multiplierResetTime: TimeInterval?
+        var stopArrival: (t: TimeInterval, velocity: CGFloat)?
         let stepSeconds = TimeInterval(stepMs) / 1000.0
         let capSeconds: TimeInterval = 10.0          // safety: real paths settle well before this
         while t < capSeconds {
             let (written, settled, endedDeceleration) = a.step(dtMs: stepMs)
-            t += stepSeconds
+            if let arrival = a.lastStopArrival {
+                // A stopping edge ended it inside this step: the last sample is the edge at the exact crossing,
+                // not the grid time, so the keyframes hold no time at rest before the end.
+                t += TimeInterval(arrival.timeMs) / 1000.0
+                stopArrival = (t, arrival.velocity)
+            } else {
+                t += stepSeconds
+            }
             if endedDeceleration, multiplierResetTime == nil { multiplierResetTime = t }
             samples.append(Sample(t: t, offset: written, velocity: a.velocity))
             if settled { break }
         }
-        return Trajectory(samples: samples, multiplierResetTime: multiplierResetTime)
+        return Trajectory(samples: samples, multiplierResetTime: multiplierResetTime, stopArrival: stopArrival)
     }
 }

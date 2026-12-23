@@ -865,7 +865,7 @@ void CanvasInterpreter::reset(std::vector<CanvasOp>* out) {
     m_state = State();
     m_stack.clear();
     m_overflowedSaves = 0;
-    m_path = PathData(m_rt);
+    m_path = PathData(*m_memory);
     if (out && drawable()) {
         CanvasOp reset;
         reset.kind = CanvasOp::Kind::Reset;
@@ -964,12 +964,12 @@ bool CanvasInterpreter::setLineDash(std::span<const double> segments) {
         m_state.dash.reset();
         return true;
     }
-    Vector<float> dash{JSAllocator<float>(m_rt)};
+    Vector<float> dash{Allocator<float>(*m_memory)};
     dash.assign(segments.begin(), segments.end());
     if (segments.size() % 2 == 1) {
         dash.insert(dash.end(), segments.begin(), segments.end());
     }
-    m_state.dash = std::allocate_shared<Vector<float>>(JSAllocator<Vector<float>>(m_rt), std::move(dash));
+    m_state.dash = std::allocate_shared<Vector<float>>(Allocator<Vector<float>>(*m_memory), std::move(dash));
     return true;
 }
 
@@ -1126,7 +1126,7 @@ bool CanvasInterpreter::clip(const PathData* p, bool evenodd) {
     if (m_state.clip && m_state.clip->depth >= kMaxClipDepth) {
         return false;
     }
-    RetainedGeometry path(m_rt);
+    RetainedGeometry path(*m_memory);
     if (p) {
         const Geometry device = transformed(p->geometry.view(), m_state.matrix);
         path.verbs.assign(device.verbs.begin(), device.verbs.end());
@@ -1136,7 +1136,7 @@ bool CanvasInterpreter::clip(const PathData* p, bool evenodd) {
         path.points.assign(m_path.geometry.points.begin(), m_path.geometry.points.end());
     }
     // One node on the chain, in the JS heap; an empty path clips everything away.
-    m_state.clip = std::allocate_shared<ClipNode>(JSAllocator<ClipNode>(m_rt), std::move(path), evenodd, m_state.clip);
+    m_state.clip = std::allocate_shared<ClipNode>(Allocator<ClipNode>(*m_memory), std::move(path), evenodd, m_state.clip);
     return true;
 }
 

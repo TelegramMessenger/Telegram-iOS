@@ -129,6 +129,26 @@ extension VideoChatCall {
             (conferenceSource as! PresentationCallImpl).disableScreencast()
         }
     }
+
+    /// The screen share is captured in-app (ScreenCaptureKit); the entry points present its picker
+    /// instead of the broadcast extension's.
+    var usesScreenCaptureKit: Bool {
+        switch self {
+        case let .group(group):
+            return (group as! PresentationGroupCallImpl).usesScreenCaptureKit
+        case let .conferenceSource(conferenceSource):
+            return (conferenceSource as! PresentationCallImpl).usesScreenCaptureKit
+        }
+    }
+
+    func presentScreencastCaptureKitPicker() {
+        switch self {
+        case let .group(group):
+            (group as! PresentationGroupCallImpl).presentScreencastCaptureKitPicker()
+        case let .conferenceSource(conferenceSource):
+            (conferenceSource as! PresentationCallImpl).presentScreencastCaptureKitPicker()
+        }
+    }
     
     var isMicrophoneAccessGranted: Bool {
         switch self {
@@ -196,6 +216,17 @@ final class VideoChatScreenComponent: Component {
         self.initialCall = initialCall
     }
 
+    /// The single participants column's width and side insets: a fixed-width column on a wide screen, else the full
+    /// width with each side's own inset. Beside iPhone Duo's side strip (folded portrait) the larger inset on both sides
+    /// took the strip's width off the other edge too, squeezing the participants into the middle (#140).
+    static func singleColumnLayout(availableWidth: CGFloat, maxSingleColumnWidth: CGFloat, leftInset: CGFloat, rightInset: CGFloat) -> (width: CGFloat, sideInsets: (left: CGFloat, right: CGFloat)) {
+        if availableWidth > maxSingleColumnWidth {
+            return (420.0, (0.0, 0.0))
+        } else {
+            return (availableWidth, (leftInset, rightInset))
+        }
+    }
+    
     static func ==(lhs: VideoChatScreenComponent, rhs: VideoChatScreenComponent) -> Bool {
         if lhs === rhs {
             return true
@@ -242,6 +273,17 @@ final class VideoChatScreenComponent: Component {
         var environment: ViewControllerComponentContainer.Environment?
         weak var state: EmptyComponentState?
         var isUpdating: Bool = false
+
+        #if targetEnvironment(macCatalyst)
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if self.window != nil {
+                DispatchQueue.main.async { [weak self] in
+                    self?.state?.updated(transition: .immediate)
+                }
+            }
+        }
+        #endif
         
         private var verticalPanState: PanState?
         var notifyDismissedInteractivelyOnPanGestureApply: Bool = false
@@ -292,7 +334,12 @@ final class VideoChatScreenComponent: Component {
         let messagesList = ComponentView<Empty>()
         var messagesState: GroupCallMessagesContext.State?
         var messagesStateDisposable: Disposable?
-        
+
+        var captionsController: GroupCallCaptionsController?
+        var captionsCallId: ObjectIdentifier?
+        var isApplicationActive: Bool = true
+        let captionsView = ComponentView<Empty>()
+
         var enableVideoSharpening: Bool = false
         
         var reconnectedAsEventsDisposable: Disposable?
@@ -991,7 +1038,12 @@ final class VideoChatScreenComponent: Component {
                                 isFrontCamera = !isFrontCamera
                                 videoCapturer.switchVideoInput(isFront: isFrontCamera)
                             }
-                        })
+                        }, presentCaptureKitPicker: currentCall.usesScreenCaptureKit ? { [weak self] in
+                            guard let self, let currentCall = self.currentCall else {
+                                return
+                            }
+                            currentCall.presentScreencastCaptureKitPicker()
+                        } : nil)
                         environment.controller()?.present(controller, in: .window(.root))
                     }
                 })
@@ -1269,13 +1321,7 @@ final class VideoChatScreenComponent: Component {
                     ))
                 }
                 if let remotePeer {
-                    var remoteVideoDescription: GroupCallParticipantsContext.Participant.VideoDescription?
-                    switch state.remoteVideoState {
-                    case .active:
-                        remoteVideoDescription = GroupCallParticipantsContext.Participant.VideoDescription(endpointId: "temp-remote", ssrcGroups: [], audioSsrc: nil, isPaused: false)
-                    default:
-                        break
-                    }
+                    let remoteVideoDescription = state.remoteVideoState.conferenceSourceVideoDescription()
                     
                     participants.append(GroupCallParticipantsContext.Participant(
                         id: .peer(remotePeer.id),
@@ -1404,6 +1450,37 @@ final class VideoChatScreenComponent: Component {
             })
         }
         
+        /// One captions controller per group call object: rebuilt when the call changes (a 1:1 call escalating to a
+        /// conference), dropped when the screen shows no group call. Debug builds launched with
+        /// `TG_GROUP_CALL_CAPTIONS_SCRIPTED=1` only: the one driver so far is scripted text
+        /// (`GroupCallCaptionsController.scripted`).
+        private func updateCaptionsController(call: VideoChatCall) {
+            #if DEBUG
+            var groupCall: PresentationGroupCallImpl?
+            if GroupCallCaptionsController.isScriptedRequestedAtLaunch, case let .group(value) = call, let value = value as? PresentationGroupCallImpl {
+                groupCall = value
+            }
+            let callId = groupCall.flatMap { ObjectIdentifier($0) }
+            if self.captionsCallId == callId {
+                return
+            }
+            self.captionsCallId = callId
+            self.captionsController = nil
+            if let groupCall {
+                self.captionsController = GroupCallCaptionsController.scripted(sharedContext: groupCall.accountContext.sharedContext, stateUpdated: { [weak self] in
+                    guard let self, !self.isUpdating else {
+                        return
+                    }
+                    self.state?.updated(transition: .spring(duration: 0.4))
+                })
+                self.captionsController?.setIsAppActive(self.isApplicationActive)
+                if let environment = self.environment {
+                    self.captionsController?.setIsScreenVisible(environment.isVisible)
+                }
+            }
+            #endif
+        }
+
         private func sendInput(randomId: Int64? = nil) {
             guard let inputPanelView = self.inputPanel.view as? MessageInputPanelComponent.View else {
                 return
@@ -1508,6 +1585,7 @@ final class VideoChatScreenComponent: Component {
             }
                         
             self.currentCall = call
+            self.updateCaptionsController(call: call)
             if self.appliedCurrentCall != call {
                 self.appliedCurrentCall = call
                 
@@ -1772,6 +1850,8 @@ final class VideoChatScreenComponent: Component {
                         if case let .group(groupCall) = currentCall {
                             groupCall.setSuspendVideoChannelRequests(suspendVideoChannelRequests)
                         }
+                        self.isApplicationActive = applicationIsActive
+                        self.captionsController?.setIsAppActive(applicationIsActive)
                     })
                     
                     self.audioOutputStateDisposable?.dispose()
@@ -2135,7 +2215,8 @@ final class VideoChatScreenComponent: Component {
             }
             
             self.isPresentedValue.set(environment.isVisible)
-            
+            self.captionsController?.setIsScreenVisible(environment.isVisible)
+
             self.component = component
             self.environment = environment
             self.state = state
@@ -2210,7 +2291,12 @@ final class VideoChatScreenComponent: Component {
                 } else {
                     containerOffset = verticalPanState.fraction * availableSize.height
                 }
-                self.containerView.layer.cornerRadius = containerOffset.isZero ? 0.0 : environment.deviceMetrics.screenCornerRadius
+                // While it slides (opening, minimizing, swiping down) the screen keeps the display's own corners, which
+                // differ per corner on iPhone Duo's cover screen (8pt on the hinge side, 59pt outside).
+                let screenCornerRadii = environment.screenCornerRadii
+                if !self.containerView.layer.applyCornerRadiiIfNeeded(screenCornerRadii.isUniform ? nil : (containerOffset.isZero ? CornerRadii(uniform: 0.0) : screenCornerRadii)) {
+                    self.containerView.layer.cornerRadius = containerOffset.isZero ? 0.0 : environment.deviceMetrics.screenCornerRadius
+                }
             }
             
             transition.setFrame(view: self.inputDimView, frame: CGRect(origin: .zero, size: availableSize))
@@ -2221,6 +2307,7 @@ final class VideoChatScreenComponent: Component {
                 }
                 if self.verticalPanState == nil {
                     self.containerView.layer.cornerRadius = 0.0
+                    let _ = self.containerView.layer.applyCornerRadiiIfNeeded(nil)
                 }
                 if self.notifyDismissedInteractivelyOnPanGestureApply {
                     self.notifyDismissedInteractivelyOnPanGestureApply = false
@@ -2323,15 +2410,6 @@ final class VideoChatScreenComponent: Component {
                 containerSize: CGSize(width: navigationButtonDiameter, height: navigationButtonDiameter)
             )
             
-            let navigationLeftButtonFrame = CGRect(origin: CGPoint(x: leftInset + floor((navigationButtonAreaWidth - navigationLeftButtonSize.width) * 0.5) - navigationButtonInset, y: topInset + floor((navigationBarHeight - navigationLeftButtonSize.height) * 0.5)), size: navigationLeftButtonSize)
-            if let navigationLeftButtonView = self.navigationLeftButton.view {
-                if navigationLeftButtonView.superview == nil {
-                    self.containerView.addSubview(navigationLeftButtonView)
-                }
-                transition.setFrame(view: navigationLeftButtonView, frame: navigationLeftButtonFrame)
-                alphaTransition.setAlpha(view: navigationLeftButtonView, alpha: self.isAnimatedOutFromPrivateCall ? 0.0 : 1.0)
-            }
-            
             // iPhone Duo, unfolded portrait: the status island is wider than the side controls column's inset, so the
             // close button keeps the island's inset from the edge instead of adding it to the column's.
             let navigationRightButtonRowInset = max(rightInset, max(environment.safeInsets.right, 16.0) + environment.navigationBarTrailingButtonsInset)
@@ -2417,6 +2495,33 @@ final class VideoChatScreenComponent: Component {
                 }
             }
             
+            var navigationLeftButtonFrame = CGRect(origin: CGPoint(x: leftInset + floor((navigationButtonAreaWidth - navigationLeftButtonSize.width) * 0.5) - navigationButtonInset, y: topInset + floor((navigationBarHeight - navigationLeftButtonSize.height) * 0.5)), size: navigationLeftButtonSize)
+            let windowControlsInset = catalystWindowControlsInset(in: self.containerView, rowTop: topInset)
+            var inlineTitleArea: CGRect?
+            if windowControlsInset > 0.0 {
+                let trailingStart = (navigationSidebarButtonFrame ?? navigationRightButtonFrame).minX
+                navigationLeftButtonFrame.origin.x = trailingStart - 8.0 - navigationLeftButtonFrame.width
+                let titleStart = max(leftInset, windowControlsInset) + 6.0
+                let titleWidth = navigationLeftButtonFrame.minX - 6.0 - titleStart
+                if navigationLeftButtonFrame.minX < windowControlsInset {
+                    navigationLeftButtonFrame.origin = CGPoint(x: availableSize.width - rightInset - navigationLeftButtonFrame.width, y: navigationHeight)
+                    inlineTitleArea = CGRect(x: leftInset, y: navigationHeight, width: max(1.0, navigationLeftButtonFrame.minX - 6.0 - leftInset), height: 40.0)
+                    navigationHeight += 40.0
+                } else if titleWidth >= 72.0 {
+                    inlineTitleArea = CGRect(x: titleStart, y: topInset, width: titleWidth, height: navigationBarHeight)
+                } else {
+                    inlineTitleArea = CGRect(x: leftInset, y: navigationHeight, width: max(1.0, availableSize.width - leftInset - rightInset), height: 40.0)
+                    navigationHeight += 40.0
+                }
+            }
+            if let navigationLeftButtonView = self.navigationLeftButton.view {
+                if navigationLeftButtonView.superview == nil {
+                    self.containerView.addSubview(navigationLeftButtonView)
+                }
+                transition.setFrame(view: navigationLeftButtonView, frame: navigationLeftButtonFrame)
+                alphaTransition.setAlpha(view: navigationLeftButtonView, alpha: self.isAnimatedOutFromPrivateCall ? 0.0 : 1.0)
+            }
+
             var idleTitleStatusText: [AnimatedTextComponent.Item] = []
             if let callState = self.callState {
                 if callState.networkState == .connected, let members = self.members {
@@ -2456,6 +2561,9 @@ final class VideoChatScreenComponent: Component {
                 }
             }
             
+            if let inlineTitleArea {
+                maxTitleWidth = inlineTitleArea.width
+            }
             let titleSize = self.title.update(
                 transition: transition,
                 component: AnyComponent(VideoChatTitleComponent(
@@ -2502,7 +2610,9 @@ final class VideoChatScreenComponent: Component {
                 containerSize: CGSize(width: maxTitleWidth, height: 100.0)
             )
             var titleFrame = CGRect(origin: CGPoint(x: 0.0, y: topInset + floor((navigationBarHeight - titleSize.height) * 0.5)), size: titleSize)
-            if isLandscape {
+            if let inlineTitleArea {
+                titleFrame.origin = CGPoint(x: floor(inlineTitleArea.midX - titleSize.width * 0.5), y: floor(inlineTitleArea.midY - titleSize.height * 0.5))
+            } else if isLandscape {
                 titleFrame.origin.x = navigationLeftButtonFrame.maxX + 20.0
             } else {
                 titleFrame.origin.x = leftInset + floor((availableSize.width - leftInset - rightInset - titleSize.width) * 0.5)
@@ -2518,7 +2628,7 @@ final class VideoChatScreenComponent: Component {
             let areButtonsCollapsed: Bool
             let areButtonsActuallyCollapsed: Bool
             let mainColumnWidth: CGFloat
-            let mainColumnSideInset: CGFloat
+            let mainColumnSideInsets: (left: CGFloat, right: CGFloat)
             
             if isTwoColumnLayout {
                 areButtonsCollapsed = true
@@ -2532,18 +2642,14 @@ final class VideoChatScreenComponent: Component {
                 }
                 
                 mainColumnWidth = min(isLandscape ? landscapeColumnWidth : 320.0, availableSize.width - leftInset - rightInset - 340.0)
-                mainColumnSideInset = 0.0
+                mainColumnSideInsets = (0.0, 0.0)
             } else {
                 areButtonsCollapsed = true
                 areButtonsActuallyCollapsed = self.expandedParticipantsVideoState != nil
                 
-                if availableSize.width > maxSingleColumnWidth {
-                    mainColumnWidth = 420.0
-                    mainColumnSideInset = 0.0
-                } else {
-                    mainColumnWidth = availableSize.width
-                    mainColumnSideInset = max(leftInset, rightInset)
-                }
+                let singleColumnLayout = VideoChatScreenComponent.singleColumnLayout(availableWidth: availableSize.width, maxSingleColumnWidth: maxSingleColumnWidth, leftInset: leftInset, rightInset: rightInset)
+                mainColumnWidth = singleColumnLayout.width
+                mainColumnSideInsets = singleColumnLayout.sideInsets
             }
             
             var encryptionKeyFrame: CGRect?
@@ -2589,7 +2695,7 @@ final class VideoChatScreenComponent: Component {
                     containerSize: CGSize(width: min(400.0, availableSize.width - leftInset - rightInset - 16.0 * 2.0), height: 10000.0)
                 )
                 var encryptionKeyFrameValue = CGRect(origin: CGPoint(x: 0.0, y: 0.0), size: encryptionKeySize)
-                if isLandscape {
+                if isLandscape && inlineTitleArea == nil {
                     let maxEncryptionKeyX: CGFloat
                     if let navigationSidebarButtonFrame {
                         maxEncryptionKeyX = navigationSidebarButtonFrame.minX - 8.0 - encryptionKeySize.width
@@ -2692,13 +2798,7 @@ final class VideoChatScreenComponent: Component {
             let expandedMicrophoneButtonDiameter: CGFloat = actionButtonDiameter
             let collapsedMicrophoneButtonDiameter: CGFloat = actionButtonDiameter // 116.0
             
-            var buttonsCount = 3
-            if let _ = videoButtonContent {
-                buttonsCount += 1
-            }
-            if let _ = messageButtonContent {
-                buttonsCount += 1
-            }
+            let buttonsCount = VideoChatActionButtonLayout.buttonsCount(hasVideoButton: videoButtonContent != nil, hasMessageButton: messageButtonContent != nil)
             
             let buttonsWidth: CGFloat = actionButtonDiameter * CGFloat(buttonsCount)
             let remainingButtonsSpace: CGFloat
@@ -2775,64 +2875,16 @@ final class VideoChatScreenComponent: Component {
             }
 
             
-            let actionButtonSize = CGSize(width: actionButtonDiameter, height: actionButtonDiameter)
-            var firstActionButtonFrame = CGRect(origin: CGPoint(x: microphoneButtonFrame.minX - (actionButtonDiameter + actionMicrophoneButtonSpacing) * 2.0, y: microphoneButtonFrame.minY + floor((microphoneButtonFrame.height - actionButtonDiameter) * 0.5)), size: actionButtonSize)
-            var secondActionButtonFrame = CGRect(origin: CGPoint(x: firstActionButtonFrame.minX + actionMicrophoneButtonSpacing + actionButtonDiameter, y: microphoneButtonFrame.minY + floor((microphoneButtonFrame.height - actionButtonDiameter) * 0.5)), size: actionButtonSize)
-            var fourthActionButtonFrame = CGRect(origin: CGPoint(x: microphoneButtonFrame.maxX + 2.0 * actionMicrophoneButtonSpacing + actionButtonDiameter, y: microphoneButtonFrame.minY + floor((microphoneButtonFrame.height - actionButtonDiameter) * 0.5)), size: actionButtonSize)
-            var thirdActionButtonFrame = CGRect(origin: CGPoint(x: microphoneButtonFrame.maxX + actionMicrophoneButtonSpacing, y: microphoneButtonFrame.minY + floor((microphoneButtonFrame.height - actionButtonDiameter) * 0.5)), size: actionButtonSize)
-            
-            if buttonsCount == 4 {
-                if let _ = messageButtonContent {
-                    if buttonsOnTheSide {
-                        firstActionButtonFrame.origin.x = microphoneButtonFrame.minX
-                        secondActionButtonFrame.origin.x = microphoneButtonFrame.minX
-                        thirdActionButtonFrame.origin.x = microphoneButtonFrame.minX
-                        fourthActionButtonFrame.origin.x = microphoneButtonFrame.minX
-                        
-                        microphoneButtonFrame.origin.y = availableSize.height * 0.5 - landscapeControlsSpacing * 0.5 - actionButtonDiameter
-                        firstActionButtonFrame.origin.y = microphoneButtonFrame.minY - landscapeControlsSpacing - actionButtonDiameter
-                        thirdActionButtonFrame.origin.y = microphoneButtonFrame.maxY + landscapeControlsSpacing
-                        fourthActionButtonFrame.origin.y = microphoneButtonFrame.maxY + landscapeControlsSpacing + actionButtonDiameter + landscapeControlsSpacing
-                    } else {
-                        microphoneButtonFrame.origin.x = availableSize.width * 0.5 - actionMicrophoneButtonSpacing * 0.5 - actionButtonDiameter
-                        firstActionButtonFrame.origin.x = microphoneButtonFrame.minX - actionMicrophoneButtonSpacing - actionButtonDiameter
-                        thirdActionButtonFrame.origin.x = microphoneButtonFrame.maxX + actionMicrophoneButtonSpacing
-                        fourthActionButtonFrame.origin.x = microphoneButtonFrame.maxX + actionMicrophoneButtonSpacing + actionButtonDiameter + actionMicrophoneButtonSpacing
-                    }
-                }
-                if let _ = videoButtonContent {
-                    if buttonsOnTheSide {
-                        firstActionButtonFrame.origin.x = microphoneButtonFrame.minX
-                        secondActionButtonFrame.origin.x = microphoneButtonFrame.minX
-                        thirdActionButtonFrame.origin.x = microphoneButtonFrame.minX
-                        fourthActionButtonFrame.origin.x = microphoneButtonFrame.minX
-                        
-                        microphoneButtonFrame.origin.y = availableSize.height * 0.5 + landscapeControlsSpacing * 0.5
-                        firstActionButtonFrame.origin.y = microphoneButtonFrame.minY - landscapeControlsSpacing - actionButtonDiameter - landscapeControlsSpacing - actionButtonDiameter
-                        secondActionButtonFrame.origin.y = microphoneButtonFrame.minY - landscapeControlsSpacing - actionButtonDiameter
-                        fourthActionButtonFrame.origin.y = microphoneButtonFrame.maxY + landscapeControlsSpacing
-                    } else {
-                        microphoneButtonFrame.origin.x = availableSize.width * 0.5 + actionMicrophoneButtonSpacing * 0.5
-                        firstActionButtonFrame.origin.x = microphoneButtonFrame.minX - actionMicrophoneButtonSpacing * 2.0 - actionButtonDiameter * 2.0
-                        secondActionButtonFrame.origin.x = microphoneButtonFrame.minX - actionMicrophoneButtonSpacing - actionButtonDiameter
-                        fourthActionButtonFrame.origin.x = microphoneButtonFrame.maxX + actionMicrophoneButtonSpacing
-                    }
-                }
-            } else if buttonsOnTheSide {
-                firstActionButtonFrame.origin.x = microphoneButtonFrame.minX
-                secondActionButtonFrame.origin.x = microphoneButtonFrame.minX
-                thirdActionButtonFrame.origin.x = microphoneButtonFrame.minX
-                fourthActionButtonFrame.origin.x = microphoneButtonFrame.minX
-                
-                secondActionButtonFrame.origin.y = microphoneButtonFrame.minY - landscapeControlsSpacing - actionButtonDiameter
-                firstActionButtonFrame.origin.y = secondActionButtonFrame.minY - landscapeControlsSpacing - actionButtonDiameter
-                thirdActionButtonFrame.origin.y = microphoneButtonFrame.maxY + landscapeControlsSpacing
-                fourthActionButtonFrame.origin.y = thirdActionButtonFrame.maxY + landscapeControlsSpacing
-            }
+            let actionButtonLayout = VideoChatActionButtonLayout.layout(microphone: microphoneButtonFrame, availableSize: availableSize, actionButtonDiameter: actionButtonDiameter, actionMicrophoneButtonSpacing: actionMicrophoneButtonSpacing, landscapeControlsSpacing: landscapeControlsSpacing, buttonsOnTheSide: buttonsOnTheSide, hasVideoButton: videoButtonContent != nil, hasMessageButton: messageButtonContent != nil)
+            microphoneButtonFrame = actionButtonLayout.microphone
+            var firstActionButtonFrame = actionButtonLayout.first
+            var secondActionButtonFrame = actionButtonLayout.second
+            var thirdActionButtonFrame = actionButtonLayout.third
+            var fourthActionButtonFrame = actionButtonLayout.fourth
             
             if buttonsOnTheSide {
                 // iPhone Duo: the column of controls at the right edge keeps 8pt clear of a status corner block at that
-                // edge (folded landscape-left: 84x82 at the bottom right, which the 3- and 5-button columns reach).
+                // edge (folded landscape-left: 84x82 at the bottom right, which the 5-button column reaches).
                 let columnFrames = [firstActionButtonFrame, secondActionButtonFrame, microphoneButtonFrame, thirdActionButtonFrame, fourthActionButtonFrame]
                 let columnMinY = columnFrames.map({ $0.minY }).min() ?? 0.0
                 let columnMaxY = columnFrames.map({ $0.maxY }).max() ?? 0.0
@@ -2857,7 +2909,7 @@ final class VideoChatScreenComponent: Component {
             let columnSpacing: CGFloat = 14.0
             let participantsLayout: VideoChatParticipantsComponent.Layout
             if isTwoColumnLayout {
-                let mainColumnInsets: UIEdgeInsets = UIEdgeInsets(top: navigationHeight + 10.0, left: mainColumnSideInset, bottom: availableSize.height - collapsedParticipantsClippingY, right: mainColumnSideInset)
+                let mainColumnInsets: UIEdgeInsets = UIEdgeInsets(top: navigationHeight + 10.0, left: mainColumnSideInsets.left, bottom: availableSize.height - collapsedParticipantsClippingY, right: mainColumnSideInsets.right)
                 let videoColumnWidth: CGFloat = max(10.0, availableSize.width - leftInset - rightInset - mainColumnWidth - columnSpacing)
                 participantsLayout = VideoChatParticipantsComponent.Layout(
                     leftInset: leftInset,
@@ -2874,7 +2926,7 @@ final class VideoChatScreenComponent: Component {
                     isMainColumnHidden: self.isTwoColumnSidebarHidden
                 )
             } else {
-                let mainColumnInsets: UIEdgeInsets = UIEdgeInsets(top: navigationHeight + 10.0, left: mainColumnSideInset, bottom: availableSize.height - collapsedParticipantsClippingY, right: mainColumnSideInset)
+                let mainColumnInsets: UIEdgeInsets = UIEdgeInsets(top: navigationHeight + 10.0, left: mainColumnSideInsets.left, bottom: availableSize.height - collapsedParticipantsClippingY, right: mainColumnSideInsets.right)
                 participantsLayout = VideoChatParticipantsComponent.Layout(
                     leftInset: leftInset,
                     rightInset: rightInset,
@@ -4038,7 +4090,56 @@ final class VideoChatScreenComponent: Component {
             }
 
             let normalMessagesBottomInset: CGFloat = buttonsOnTheSide ? 16.0 : availableSize.height - microphoneButtonFrame.minY + 16.0
-            let messagesBottomInset: CGFloat = max(inputPanelBottomInset + inputPanelSize.height - 3.0, normalMessagesBottomInset) + reactionsInset
+            var messagesBottomInset: CGFloat = max(inputPanelBottomInset + inputPanelSize.height - 3.0, normalMessagesBottomInset) + reactionsInset
+
+            let captionsState = self.captionsController?.displayState ?? .hidden
+            let captionsAlphaTransition: ComponentTransition = .easeInOut(duration: 0.2)
+            if captionsState != .hidden {
+                // The screen's own side insets (the safe area, at least 16), as the participants and buttons keep.
+                let captionsWidth: CGFloat = isTwoColumnLayout ? mainColumnWidth : min(440.0, availableSize.width - leftInset - rightInset)
+                let captionsSize = self.captionsView.update(
+                    transition: transition,
+                    component: AnyComponent(VideoChatCaptionsComponent(state: captionsState, theme: environment.theme)),
+                    environment: {},
+                    containerSize: CGSize(width: captionsWidth, height: availableSize.height)
+                )
+                let captionsOriginX: CGFloat
+                if isTwoColumnLayout {
+                    if buttonsOnTheSide {
+                        captionsOriginX = availableSize.width - landscapeControlsWidth - mainColumnWidth
+                    } else {
+                        captionsOriginX = availableSize.width - mainColumnWidth - rightInset
+                    }
+                } else {
+                    captionsOriginX = leftInset + floorToScreenPixels((availableSize.width - leftInset - rightInset - captionsSize.width) / 2.0)
+                }
+                var captionsBottomInset = messagesBottomInset
+                if let expandedParticipantsVideoState = self.expandedParticipantsVideoState, expandedParticipantsVideoState.isUIHidden {
+                    captionsBottomInset = max(14.0, environment.safeInsets.bottom)
+                }
+                let captionsFrame = CGRect(origin: CGPoint(x: captionsOriginX, y: availableSize.height - captionsBottomInset - captionsSize.height), size: captionsSize)
+                if let captionsComponentView = self.captionsView.view {
+                    if captionsComponentView.superview == nil {
+                        captionsComponentView.alpha = 0.0
+                        if let messagesListView = self.messagesList.view, messagesListView.superview != nil {
+                            self.containerView.insertSubview(captionsComponentView, belowSubview: messagesListView)
+                        } else {
+                            self.containerView.addSubview(captionsComponentView)
+                        }
+                        captionsComponentView.frame = captionsFrame
+                    } else if captionsComponentView.alpha == 0.0 {
+                        captionsComponentView.frame = captionsFrame
+                    } else {
+                        transition.setFrame(view: captionsComponentView, frame: captionsFrame)
+                    }
+                    captionsAlphaTransition.setAlpha(view: captionsComponentView, alpha: 1.0)
+                }
+                // In-call messages float above the captions, wherever the captions sit.
+                messagesBottomInset = max(messagesBottomInset, captionsBottomInset + captionsSize.height + 8.0)
+            } else if let captionsComponentView = self.captionsView.view, captionsComponentView.superview != nil {
+                captionsAlphaTransition.setAlpha(view: captionsComponentView, alpha: 0.0)
+            }
+
             let messagesListSize = self.messagesList.update(
                 transition: transition,
                 component: AnyComponent(MessageListComponent(

@@ -2,8 +2,8 @@ import Foundation
 import Postbox
 internal import TelegramApi
 
-// The feed API is parked (layer 233 has none): what converts a removed type is behind TELEGRAM_NEWS_FEED_API, the
-// parsed shapes and forYouBatchElements stay compiled.
+// What converts a feed Api type is behind TELEGRAM_NEWS_FEED_API, so the feed can be parked by turning the condition
+// off; the parsed shapes and forYouBatchElements always compile.
 
 #if TELEGRAM_NEWS_FEED_API
 private func apiFeedPeer(_ peerId: PeerId) -> Api.Peer {
@@ -71,6 +71,7 @@ enum ParsedForYouElement {
 }
 
 struct ParsedForYouFeed {
+    let recommendationId: Int64?
     let elements: [ParsedForYouElement]
     let chats: [Api.Chat]
     let users: [Api.User]
@@ -91,10 +92,35 @@ func parseForYouFeed(_ result: Api.feed.ForYouFeed) -> ParsedForYouFeed {
                 return .interests
             }
         }
-        return ParsedForYouFeed(elements: elements, chats: data.chats, users: data.users)
+        return ParsedForYouFeed(recommendationId: data.recommendationId, elements: elements, chats: data.chats, users: data.users)
     }
 }
 #endif
+
+/// The answer's posts numbered 1, 2, … in order: an album is one item, each of its messages with its rank; an interests
+/// block takes none. The server's log of what it served counts the same way.
+func forYouRecommendations(_ elements: [ParsedForYouElement], recommendationId: Int64?) -> [MessageId: EngineFeedRecommendation] {
+    var rank: Int32 = 0
+    var result: [MessageId: EngineFeedRecommendation] = [:]
+    for element in elements {
+        let messages: [Api.Message]
+        switch element {
+        case let .message(message):
+            messages = [message]
+        case let .messageGroup(group):
+            messages = group
+        case .interests:
+            continue
+        }
+        rank += 1
+        for message in messages {
+            if let id = message.id(), result[id] == nil {
+                result[id] = EngineFeedRecommendation(messageId: id, id: recommendationId, rank: rank)
+            }
+        }
+    }
+    return result
+}
 
 /// The batch in server order, as stored: a message that was not stored is left out, and a group keeps the
 /// messages that were (none left drops it).

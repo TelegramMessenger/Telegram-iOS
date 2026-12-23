@@ -49,6 +49,11 @@ public final class SearchDisplayController {
     
     public var isDeactivating = false
     
+    /// Activated and deactivated without a placeholder, the search bar's glass close (X) grows its icon in after a
+    /// delay and shrinks it on dismissal, so a screen whose own glass button the close covers can swap that button's
+    /// icon out and back with it, one icon at a time (`SearchBarCloseIconSwap`).
+    public var closeReplacesScreenButton = false
+    
     private var isSearchingDisposable: Disposable?
     
     public init(
@@ -170,6 +175,16 @@ public final class SearchDisplayController {
         }
     }
     
+    private func updateSearchBarLayout(_ searchBar: SearchBarNode, size: CGSize, layout: ContainerViewLayout, transition: ContainedViewLayoutTransition) {
+        #if targetEnvironment(macCatalyst)
+        let controlsInset = searchBar.isNodeLoaded ? catalystWindowControlsInset(in: searchBar.view) : 0.0
+        let leftInset = max(layout.safeInsets.left, controlsInset)
+        #else
+        let leftInset = layout.safeInsets.left
+        #endif
+        searchBar.updateLayout(boundingSize: size, leftInset: leftInset, rightInset: layout.safeInsets.right + layout.navigationBarTrailingButtonsInset, transition: transition)
+    }
+
     public func containerLayoutUpdated(_ layout: ContainerViewLayout, navigationBarHeight: CGFloat, transition: ContainedViewLayoutTransition) {
         let defaultNavigationBarHeight = navigationBarHeight
         
@@ -207,7 +222,7 @@ public final class SearchDisplayController {
                 navigationBarHeight = navigationBarFrame.maxY + 8.0
             }
             transition.updateFrame(node: searchBar, frame: searchBarFrame)
-            searchBar.updateLayout(boundingSize: searchBarFrame.size, leftInset: layout.safeInsets.left, rightInset: layout.safeInsets.right + layout.navigationBarTrailingButtonsInset, transition: transition)
+            self.updateSearchBarLayout(searchBar, size: searchBarFrame.size, layout: layout, transition: transition)
         }
         
         self.containerLayout = (layout, navigationBarHeight)
@@ -306,6 +321,12 @@ public final class SearchDisplayController {
                 searchBar.frame = navigationBarFrame
             }
             insertSubnode(searchBar, true)
+            #if targetEnvironment(macCatalyst)
+            // The first layout runs before the field knows which column of the window it occupies.
+            if catalystWindowControlsInset(in: searchBar.view) > 0.0 {
+                self.updateSearchBarLayout(searchBar, size: searchBar.frame.size, layout: layout, transition: .immediate)
+            }
+            #endif
             searchBar.layout()
             
             if focus {
@@ -323,6 +344,9 @@ public final class SearchDisplayController {
         } else {
             if !self.searchBarIsExternal, let searchBar = self.searchBar {
                 searchBar.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.3, timingFunction: CAMediaTimingFunctionName.easeOut.rawValue)
+                if self.closeReplacesScreenButton {
+                    searchBar.animateCloseIcon(isVisible: true)
+                }
             }
             self.contentNode.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.3, timingFunction: CAMediaTimingFunctionName.easeOut.rawValue)
         }
@@ -345,6 +369,9 @@ public final class SearchDisplayController {
                     searchBar?.removeFromSupernode()
                 })
             } else {
+                if self.closeReplacesScreenButton && animated {
+                    searchBar.animateCloseIcon(isVisible: false)
+                }
                 searchBar.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.3, removeOnCompletion: false, completion: { [weak searchBar] finished in
                     if finished {
                         searchBar?.removeFromSupernode()

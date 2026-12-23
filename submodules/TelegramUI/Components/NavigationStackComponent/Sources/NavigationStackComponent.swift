@@ -86,15 +86,20 @@ public final class NavigationStackComponent<ChildEnvironment: Equatable>: Compon
     
     public let items: [AnyComponentWithIdentity<ChildEnvironment>]
     public let clipContent: Bool
+    /// The stack is never shorter than its first item: a shorter page pushed over it leaves room below itself instead
+    /// of shrinking the container (and a sheet sized by it).
+    public let keepsFirstItemHeight: Bool
     public let requestPop: () -> Void
     
     public init(
         items: [AnyComponentWithIdentity<ChildEnvironment>],
         clipContent: Bool = true,
+        keepsFirstItemHeight: Bool = false,
         requestPop: @escaping () -> Void
     ) {
         self.items = items
         self.clipContent = clipContent
+        self.keepsFirstItemHeight = keepsFirstItemHeight
         self.requestPop = requestPop
     }
     
@@ -103,6 +108,9 @@ public final class NavigationStackComponent<ChildEnvironment: Equatable>: Compon
             return false
         }
         if lhs.clipContent != rhs.clipContent {
+            return false
+        }
+        if lhs.keepsFirstItemHeight != rhs.keepsFirstItemHeight {
             return false
         }
         return true
@@ -148,6 +156,9 @@ public final class NavigationStackComponent<ChildEnvironment: Equatable>: Compon
     
     public final class View: UIView {
         private var itemViews: [AnyHashable: ItemView] = [:]
+        /// Popped items still sliding out. They are moved out once: an update that comes while one slides (a keyboard's
+        /// layout, say) moved it a whole width further from where it had got to, and it vanished in a frame.
+        private var removingItemIds = Set<AnyHashable>()
         private let navigationContainer = NavigationContainer()
         
         private var component: NavigationStackComponent?
@@ -205,6 +216,8 @@ public final class NavigationStackComponent<ChildEnvironment: Equatable>: Compon
                 var itemTransition = transition
                 if let current = self.itemViews[itemId] {
                     itemView = current
+                    // Pushed again while it was sliding out: it stays.
+                    self.removingItemIds.remove(itemId)
                 } else {
                     itemTransition = itemTransition.withAnimation(.none)
                     itemView = ItemView()
@@ -291,7 +304,10 @@ public final class NavigationStackComponent<ChildEnvironment: Equatable>: Compon
             } else {
                 previousHeight = lastHeight
             }
-            let contentHeight = lastHeight * (1.0 - navigationTransitionFraction) + previousHeight * navigationTransitionFraction
+            var contentHeight = lastHeight * (1.0 - navigationTransitionFraction) + previousHeight * navigationTransitionFraction
+            if component.keepsFirstItemHeight, let firstItem = sortedItems.first {
+                contentHeight = max(contentHeight, firstItem.itemSize.height)
+            }
             
             var removedItemIds: [AnyHashable] = []
             for (id, _) in self.itemViews {
@@ -302,16 +318,20 @@ public final class NavigationStackComponent<ChildEnvironment: Equatable>: Compon
             
             removeImpl = {
                 for id in removedItemIds {
-                    guard let itemView = self.itemViews[id] else {
+                    guard let itemView = self.itemViews[id], !self.removingItemIds.contains(id) else {
                         continue
                     }
                     if let itemComponentView = itemView.contents.view, curlTransition != .show {
+                        self.removingItemIds.insert(id)
                         if curlTransition == .hide {
                             itemView.superview?.bringSubviewToFront(itemView)
                             var toFrame = itemView.frame
                             toFrame.size.height = 0.0
                             let transition = ComponentTransition.easeInOut(duration: 0.3)
                             transition.setFrame(view: itemView, frame: toFrame, completion: { _ in
+                                guard self.removingItemIds.remove(id) != nil else {
+                                    return
+                                }
                                 itemView.removeFromSuperview()
                                 self.itemViews.removeValue(forKey: id)
                             })
@@ -319,6 +339,9 @@ public final class NavigationStackComponent<ChildEnvironment: Equatable>: Compon
                             var position = itemComponentView.center
                             position.x += itemComponentView.bounds.width
                             transition.setPosition(view: itemComponentView, position: position, completion: { _ in
+                                guard self.removingItemIds.remove(id) != nil else {
+                                    return
+                                }
                                 itemView.removeFromSuperview()
                                 self.itemViews.removeValue(forKey: id)
                             })

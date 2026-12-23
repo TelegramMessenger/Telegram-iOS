@@ -33,4 +33,26 @@ final class CameraVideoOrientationTests: XCTestCase {
             XCTAssertEqual(CameraVideoOrientation(interfaceOrientation: orientation, screenPortrait: .portraitUpsideDown), twice)
         }
     }
+
+    func testGravityAlongABodyAxisNamesThatBodyPosition() {
+        XCTAssertEqual(CameraVideoOrientation(gravityX: 0.0, gravityY: -1.0, gravityZ: 0.0, previous: .landscapeLeft), .portrait)
+        XCTAssertEqual(CameraVideoOrientation(gravityX: 0.0, gravityY: 1.0, gravityZ: 0.0, previous: .portrait), .portraitUpsideDown)
+        XCTAssertEqual(CameraVideoOrientation(gravityX: -1.0, gravityY: 0.0, gravityZ: 0.0, previous: .portrait), .landscapeRight)
+        XCTAssertEqual(CameraVideoOrientation(gravityX: 1.0, gravityY: 0.0, gravityZ: 0.0, previous: .portrait), .landscapeLeft)
+    }
+
+    func testTiltedBodyStillReadsItsPosition() {
+        XCTAssertEqual(CameraVideoOrientation(gravityX: -0.6, gravityY: -0.1, gravityZ: -0.6, previous: .portrait), .landscapeRight)
+        XCTAssertEqual(CameraVideoOrientation(gravityX: 0.1, gravityY: -0.6, gravityZ: -0.7, previous: .landscapeLeft), .portrait)
+    }
+
+    func testBodyNearTheDiagonalKeepsThePreviousPosition() {
+        XCTAssertEqual(CameraVideoOrientation(gravityX: -0.7, gravityY: -0.65, gravityZ: 0.0, previous: .portrait), .portrait)
+        XCTAssertEqual(CameraVideoOrientation(gravityX: -0.65, gravityY: -0.7, gravityZ: 0.0, previous: .landscapeRight), .landscapeRight)
+    }
+
+    func testFlatBodyKeepsThePreviousPosition() {
+        XCTAssertEqual(CameraVideoOrientation(gravityX: -0.2, gravityY: 0.0, gravityZ: -0.98, previous: .portrait), .portrait)
+        XCTAssertEqual(CameraVideoOrientation(gravityX: 0.0, gravityY: -0.2, gravityZ: 0.98, previous: .landscapeLeft), .landscapeLeft)
+    }
 }

@@ -91,6 +91,13 @@ public final class PremiumPeerShortcutComponent: Component {
                 synchronousLoad: true
             )
             
+            let height: CGFloat = 32.0
+            let textInset: CGFloat = 38.0
+            let rightInset: CGFloat = 12.0
+            let iconSize = CGSize(width: 20.0, height: 20.0)
+            let iconSpacing: CGFloat = 4.0
+            let iconWidth: CGFloat = component.icon != nil ? iconSize.width + iconSpacing : 0.0
+            
             let textSize = self.text.update(
                 transition: .immediate,
                 component: AnyComponent(
@@ -99,18 +106,28 @@ public final class PremiumPeerShortcutComponent: Component {
                     )
                 ),
                 environment: {},
-                containerSize: CGSize(width: availableSize.width - 50.0, height: availableSize.height)
+                containerSize: CGSize(width: max(1.0, availableSize.width - textInset - iconWidth - rightInset), height: height)
             )
             
-            let iconSize = CGSize(width: 20.0, height: 20.0)
-            let iconSpacing: CGFloat = 2.0
-            var size = CGSize(width: 30.0 + textSize.width + 20.0, height: 32.0)
+            // avatar | [icon] text | [icon] — the same spacings whichever side the icon is on.
+            var textX = textInset
+            var iconX: CGFloat = textInset
+            if component.icon != nil {
+                switch component.iconPosition {
+                case .left:
+                    iconX = textInset
+                    textX = textInset + iconSize.width + iconSpacing
+                case .right:
+                    iconX = textInset + textSize.width + iconSpacing
+                }
+            }
+            let size = CGSize(width: textInset + iconWidth + textSize.width + rightInset, height: height)
+            
             if let view = self.text.view {
                 if view.superview == nil {
                     self.addSubview(view)
                 }
-                let textFrame = CGRect(origin: CGPoint(x: component.iconPosition == .left ? 38.0 + iconSize.width + iconSpacing : 38.0, y: floorToScreenPixels((size.height - textSize.height) / 2.0)), size: textSize)
-                view.frame = textFrame
+                view.frame = CGRect(origin: CGPoint(x: textX, y: floorToScreenPixels((size.height - textSize.height) / 2.0)), size: textSize)
             }
             
             if let icon = component.icon {
@@ -143,8 +160,7 @@ public final class PremiumPeerShortcutComponent: Component {
                     self.layer.addSublayer(animationLayer)
                     self.animationLayer = animationLayer
                 }
-                animationLayer.frame = CGRect(origin: CGPoint(x: component.iconPosition == .left ? 38.0 : size.width - 7.0, y: floorToScreenPixels((size.height - iconSize.height) / 2.0)), size: iconSize)
-                size.width += iconSize.width + iconSpacing
+                animationLayer.frame = CGRect(origin: CGPoint(x: iconX, y: floorToScreenPixels((size.height - iconSize.height) / 2.0)), size: iconSize)
             } else if let animationLayer = self.animationLayer  {
                 self.animationLayer = nil
                 animationLayer.removeFromSuperlayer()

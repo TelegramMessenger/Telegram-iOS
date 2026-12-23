@@ -1,0 +1,151 @@
+{
+ "availabilityDelayMs": 300,
+ "cell": {
+  "events": "notready-burst@8,resync@14,join-missing@18",
+  "profile": "lte",
+  "scenario": "audio"
+ },
+ "durationS": 25,
+ "implementation": "player",
+ "metrics": {
+  "audio.heardBlocks.1000": {
+   "median": 48.0,
+   "n": 5,
+   "p10": 18.2,
+   "p90": 75.0
+  },
+  "audio.heardBlocks.2300": {
+   "median": 2487.0,
+   "n": 5,
+   "p10": 2476.0,
+   "p90": 2495.6
+  },
+  "audio.heardBlocks.2900": {
+   "median": 2490.0,
+   "n": 5,
+   "p10": 2476.4,
+   "p90": 2496.2
+  },
+  "audio.heardBlocks.marker": {
+   "median": 2486.0,
+   "n": 5,
+   "p10": 2470.4,
+   "p90": 2494.8
+  },
+  "audio.latencyMaxMs": {
+   "median": 3607.0,
+   "n": 5,
+   "p10": 3593.2,
+   "p90": 3720.2
+  },
+  "audio.latencyMedianMs": {
+   "median": 3586.0,
+   "n": 5,
+   "p10": 3579.0,
+   "p90": 3708.4
+  },
+  "audio.stallCount": {
+   "median": 1.0,
+   "n": 5,
+   "p10": 0.0,
+   "p90": 1.0
+  },
+  "audio.stallMs": {
+   "median": 30.0,
+   "n": 5,
+   "p10": 0.0,
+   "p90": 136.0
+  },
+  "audio.startMs": {
+   "median": 86.0,
+   "n": 5,
+   "p10": 82.0,
+   "p90": 116.2
+  },
+  "levels.speaker0.meanLevel": {
+   "median": 0.8741390008926392,
+   "n": 5,
+   "p10": 0.8475199716918322,
+   "p90": 0.887721097632985
+  },
+  "levels.speaker0.speakingFraction": {
+   "median": 0.532,
+   "n": 5,
+   "p10": 0.49764897959183674,
+   "p90": 0.5836680053547524
+  },
+  "levels.speaker0.updates": {
+   "median": 249.0,
+   "n": 5,
+   "p10": 243.8,
+   "p90": 250.0
+  },
+  "levels.speaker1.meanLevel": {
+   "median": 0.7715859987735748,
+   "n": 5,
+   "p10": 0.7657639168543894,
+   "p90": 0.777506766912573
+  },
+  "levels.speaker1.speakingFraction": {
+   "median": 0.26639344262295084,
+   "n": 5,
+   "p10": 0.0,
+   "p90": 0.45469629629629627
+  },
+  "levels.speaker1.updates": {
+   "median": 249.0,
+   "n": 5,
+   "p10": 243.4,
+   "p90": 250.0
+  },
+  "levels.speaker2.meanLevel": {
+   "median": 0.7696239762618894,
+   "n": 5,
+   "p10": 0.7673955185296546,
+   "p90": 0.7755034314214206
+  },
+  "levels.speaker2.speakingFraction": {
+   "median": 0.4,
+   "n": 5,
+   "p10": 0.05280000000000001,
+   "p90": 0.5163934426229508
+  },
+  "levels.speaker2.updates": {
+   "median": 249.0,
+   "n": 5,
+   "p10": 244.0,
+   "p90": 250.0
+  },
+  "server.bytes.audio": {
+   "median": 342168.0,
+   "n": 5,
+   "p10": 320062.6,
+   "p90": 353180.2
+  },
+  "server.requests.audio.joinMissing": {
+   "median": 1.0,
+   "n": 5,
+   "p10": 1.0,
+   "p90": 1.0
+  },
+  "server.requests.audio.notReady": {
+   "median": 59.0,
+   "n": 5,
+   "p10": 55.4,
+   "p90": 62.8
+  },
+  "server.requests.audio.resync": {
+   "median": 1.0,
+   "n": 5,
+   "p10": 1.0,
+   "p90": 1.0
+  },
+  "server.requests.audio.success": {
+   "median": 28.0,
+   "n": 5,
+   "p10": 27.0,
+   "p90": 28.0
+  }
+ },
+ "repetitions": 5
+}

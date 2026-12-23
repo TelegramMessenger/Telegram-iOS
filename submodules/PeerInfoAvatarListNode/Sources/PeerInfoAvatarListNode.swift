@@ -895,7 +895,7 @@ public final class PeerInfoAvatarListContainerNode: ASDisplayNode {
     private var loadingStripNode: PeerInfoAvatarListLoadingStripNode
     private let activeStripImage: UIImage
     private var appliedStripNodeCurrentIndex: Int?
-    var currentIndex: Int = 0
+    public internal(set) var currentIndex: Int = 0
     private var transitionFraction: CGFloat = 0.0
     
     private var validLayout: CGSize?

@@ -85,7 +85,9 @@ final class TabBarControllerNode: ASDisplayNode {
     private var isUpdateRequested: Bool = false
     private var isChangingSelectedIndex: Bool = false
     
-    func setCurrentController(_ controller: ViewController?) -> () -> Void {
+    /// `isInPlace`: the controller's node is already in the hierarchy beside the previous one's (`insertNeighbourController`,
+    /// after a swipe between tabs) and stays there: inserting it again would take its view out and put it back.
+    func setCurrentController(_ controller: ViewController?, isInPlace: Bool = false) -> () -> Void {
         guard controller !== self.currentController else {
             return {}
         }
@@ -93,10 +95,12 @@ final class TabBarControllerNode: ASDisplayNode {
         let previousNode = self.currentController?.displayNode
         self.currentController = controller
         if let currentControllerNode = self.currentController?.displayNode {
-            if let previousNode {
-                self.insertSubnode(currentControllerNode, aboveSubnode: previousNode)
-            } else {
-                self.insertSubnode(currentControllerNode, at: 0)
+            if !(isInPlace && currentControllerNode.supernode === self) {
+                if let previousNode {
+                    self.insertSubnode(currentControllerNode, aboveSubnode: previousNode)
+                } else {
+                    self.insertSubnode(currentControllerNode, at: 0)
+                }
             }
             if let tabBarView = self.tabBarView.view {
                 self.view.bringSubviewToFront(tabBarView)
@@ -108,6 +112,22 @@ final class TabBarControllerNode: ASDisplayNode {
                 previousNode?.removeFromSupernode()
             }
         }
+    }
+    
+    /// Puts the content of a tab next to the current one into the hierarchy for a swipe between tabs: right above the
+    /// current tab's content (the two are side by side), so under the bar.
+    func insertNeighbourController(_ controller: ViewController) {
+        let neighbourNode = controller.displayNode
+        if let currentNode = self.currentController?.displayNode, currentNode !== neighbourNode, currentNode.supernode === self {
+            self.insertSubnode(neighbourNode, aboveSubnode: currentNode)
+        } else {
+            self.insertSubnode(neighbourNode, at: 0)
+        }
+    }
+    
+    /// The bottom inset the last layout pass gave the current tab; nil before one, and when the tab keeps its own.
+    var currentBottomInset: CGFloat? {
+        return self.layoutResult?.bottomInset
     }
 
     var currentSearchNode: ASDisplayNode? {
@@ -201,6 +221,9 @@ final class TabBarControllerNode: ASDisplayNode {
         if let layoutResult = self.layoutResult, layoutResult.params == params {
             return layoutResult.bottomInset
         } else {
+            if case .tablet = params.layout.deviceMetrics.type, self.layoutResult?.params.layout.inputHeight != params.layout.inputHeight {
+                keyboardFrameLog("TabBar inputHeight=\(String(describing: params.layout.inputHeight)) width=\(params.layout.size.width)")
+            }
             let bottomInset = self.updateImpl(params: params, transition: transition)
             self.layoutResult = LayoutResult(params: params, bottomInset: bottomInset)
             return bottomInset

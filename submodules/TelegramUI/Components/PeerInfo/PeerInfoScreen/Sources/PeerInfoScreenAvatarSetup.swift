@@ -19,6 +19,8 @@ import PresentationDataUtils
 import LegacyComponents
 import LegacyMediaPickerUI
 import MediaPickerUI
+import PeerInfoData
+import AlertComponent
 
 private func sharedSetupProfilePhotoUpload(context: AccountContext, image: UIImage, mode: PeerInfoAvatarEditingMode) -> LocalFileMediaResource? {
     guard let data = image.jpegData(compressionQuality: 0.6) else {
@@ -272,7 +274,7 @@ public extension PeerInfoScreenImpl {
                     navigationController.setViewControllers(viewControllers, animated: false)
                 }*/
             }
-            if mainController is ActionSheetController {
+            if mainController is AlertScreen {
                 parentController.present(mainController, in: .window(.root))
             } else {
                 mainController.navigationPresentation = .flatModal
@@ -735,7 +737,7 @@ extension PeerInfoScreenImpl {
                     }
                     
                 }
-                if mainController is ActionSheetController {
+                if mainController is AlertScreen {
                     if let navigationController = self.navigationController, let topController = navigationController.topViewController as? ViewController {
                         topController.present(mainController, in: .window(.root))
                     } else {
@@ -807,23 +809,18 @@ extension PeerInfoScreenImpl {
         }
         
         let presentationData = self.presentationData
-        let actionSheet = ActionSheetController(presentationData: presentationData)
-        let items: [ActionSheetItem] = [
-            ActionSheetButtonItem(title: presentationData.strings.Settings_RemoveConfirmation, color: .destructive, action: { [weak actionSheet] in
-                actionSheet?.dismissAnimated()
-                proceed()
-            })
-        ]
-        
-        actionSheet.setItemGroups([
-            ActionSheetItemGroup(items: items),
-            ActionSheetItemGroup(items: [
-                ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak actionSheet] in
-                    actionSheet?.dismissAnimated()
+        let alertController = AlertScreen(
+            title: presentationData.strings.Avatar_RemovePhotoConfirmation_Title,
+            text: "",
+            actions: [
+                .init(title: presentationData.strings.Common_Cancel),
+                .init(title: presentationData.strings.Settings_RemoveConfirmation, type: .defaultDestructive, action: {
+                    proceed()
                 })
-            ])
-        ])
-        (self.navigationController?.topViewController as? ViewController)?.present(actionSheet, in: .window(.root))
+            ],
+            updatedPresentationData: (initial: presentationData, signal: .single(presentationData))
+        )
+        (self.navigationController?.topViewController as? ViewController)?.present(alertController, in: .window(.root))
     }
     
     private func setupProfilePhotoUpload(image: UIImage, mode: PeerInfoAvatarEditingMode, indefiniteProgress: Bool) -> LocalFileMediaResource? {
@@ -1364,5 +1361,20 @@ extension PeerInfoScreenImpl {
                 })
             }
         }))
+    }
+}
+
+/// Today's Settings tab accepts a suggested photo from a chat (`SettingsTabScreen`, also adopted by Settings v2).
+extension PeerInfoScreenImpl: SettingsTabScreen {
+    public func acceptSuggestedPhoto(_ image: UIImage, uploadStatus: Promise<PeerInfoAvatarUploadStatus>?) {
+        self.updateProfilePhoto(image, mode: .accept, uploadStatus: uploadStatus)
+    }
+
+    public func acceptSuggestedVideo(_ image: UIImage, video: Any?, values: Any?, markup: UploadPeerPhotoMarkup?, uploadStatus: Promise<PeerInfoAvatarUploadStatus>?) {
+        self.updateProfileVideo(image, video: video as? MediaEditorScreenImpl.MediaResult.VideoResult, values: values as? MediaEditorValues, markup: markup, mode: .accept, uploadStatus: uploadStatus)
+    }
+
+    public func acceptSuggestedLegacyVideo(_ image: UIImage, asset: Any?, adjustments: Any?) {
+        self.oldUpdateProfileVideo(image, asset: asset, adjustments: adjustments as? TGVideoEditAdjustments, mode: .accept)
     }
 }

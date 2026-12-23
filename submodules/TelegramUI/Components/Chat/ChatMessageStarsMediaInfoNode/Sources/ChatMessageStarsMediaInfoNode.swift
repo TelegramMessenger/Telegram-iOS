@@ -168,6 +168,18 @@ private func generateRectsImage(color: UIColor, rects: [CGRect], inset: CGFloat,
     }))
 }
 
+// The vertical offset that centres the star's visible shape on the digits' cap height. TextNodeWithEntities
+// centres an emoji's frame on the line box (ascender to descender) and 1pt below it; the star image fills 24/32
+// of that frame and its shape has no padding at the top and 4.4% of its height at the bottom, so the shape's centre
+// is 2.2% of the image above the image's centre. A `.baselineOffset` would also move the emoji and grow the line.
+private func starEmojiVerticalOffset(font: UIFont) -> CGFloat {
+    let emojiSize = font.pointSize * 24.0 / 17.0
+    let starFrameCentre = -(font.ascender + font.descender) / 2.0 + 1.0
+    let starVisibleCentre = starFrameCentre - emojiSize * 24.0 / 32.0 * 0.022
+    let digitsCentre = -font.capHeight / 2.0
+    return digitsCentre - starVisibleCentre
+}
+
 public enum ChatMessageThreadInfoType {
     case bubble(incoming: Bool)
     case standalone
@@ -241,10 +253,11 @@ public class ChatMessageStarsMediaInfoNode: ASDisplayNode {
             }
             
             var offset: CGFloat = 0.0
+            var emojiOffset = CGPoint()
             if let range = text.string.range(of: "⭐️") {
                 text.addAttribute(ChatTextInputAttributes.customEmoji, value: ChatTextInputTextCustomEmojiAttribute(interactivelySelectedFromPackId: nil, fileId: 0, file: nil, custom: .stars(tinted: true)), range: NSRange(range, in: text.string))
-                text.addAttribute(.baselineOffset, value: 2.0, range: NSRange(range, in: text.string))
                 offset -= 1.0
+                emojiOffset.y = starEmojiVerticalOffset(font: textFont)
             }
             
             let (textLayout, textApply) = textNodeLayout(TextNodeLayoutArguments(attributedString: text, backgroundColor: nil, maximumNumberOfLines: 1, truncationType: .end, constrainedSize: CGSize(width: arguments.constrainedSize.width, height: arguments.constrainedSize.height), alignment: .natural, cutout: nil, insets: .zero))
@@ -268,7 +281,7 @@ public class ChatMessageStarsMediaInfoNode: ASDisplayNode {
                 
                 var textArguments: TextNodeWithEntities.Arguments?
                 if let cache = arguments.animationCache, let renderer = arguments.animationRenderer {
-                    textArguments = TextNodeWithEntities.Arguments(context: arguments.context, cache: cache, renderer: renderer, placeholderColor: .clear, attemptSynchronous: attemptSynchronous)
+                    textArguments = TextNodeWithEntities.Arguments(context: arguments.context, cache: cache, renderer: renderer, placeholderColor: .clear, attemptSynchronous: attemptSynchronous, emojiOffset: emojiOffset)
                 }
                 let textNode = textApply(textArguments)
                 textNode.visibilityRect = node.visibility ? CGRect.infinite : nil

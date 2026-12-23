@@ -11,7 +11,7 @@ final class PeerTable: Table {
     private let sharedEncoder = PostboxEncoder()
     private let sharedKey = ValueBoxKey(length: 8)
     
-    private var cachedPeers: [PeerId: Peer] = [:]
+    private let cachedPeers = GenerationalCache<PeerId, Peer>()
     private var updatedInitialPeers: [PeerId: Peer?] = [:]
     
     init(valueBox: ValueBox, table: ValueBoxTable, useCaches: Bool, reverseAssociatedTable: ReverseAssociatedPeerTable, peerTimeoutPropertiesTable: PeerTimeoutPropertiesTable) {
@@ -47,6 +47,14 @@ final class PeerTable: Table {
         return nil
     }
     
+    override var memoryCacheEntryCount: Int {
+        return self.cachedPeers.count
+    }
+
+    override func ageMemoryCache() {
+        self.cachedPeers.age()
+    }
+
     override func clearMemoryCache() {
         self.cachedPeers.removeAll()
         assert(self.updatedInitialPeers.isEmpty)

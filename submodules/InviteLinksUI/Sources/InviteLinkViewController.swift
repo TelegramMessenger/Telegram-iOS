@@ -7,6 +7,7 @@ import AsyncDisplayKit
 import TelegramCore
 import Display
 import AccountContext
+import AlertComponent
 import ItemListUI
 import ItemListPeerItem
 import SectionHeaderItem
@@ -710,15 +711,11 @@ public final class InviteLinkViewController: ViewController {
                         }, action: { [weak self] _, f in
                             f(.dismissWithoutContent)
                             
-                            let controller = ActionSheetController(presentationData: presentationData)
-                            let dismissAction: () -> Void = { [weak controller] in
-                                controller?.dismissAnimated()
-                            }
-                            controller.setItemGroups([
-                                ActionSheetItemGroup(items: [
-                                    ActionSheetTextItem(title: presentationData.strings.InviteLink_DeleteLinkAlert_Text),
-                                    ActionSheetButtonItem(title: presentationData.strings.InviteLink_DeleteLinkAlert_Action, color: .destructive, action: {
-                                        dismissAction()
+                            let alertController = AlertScreen(
+                                text: presentationData.strings.InviteLink_DeleteLinkAlert_Text,
+                                actions: [
+                                    AlertScreen.Action(title: presentationData.strings.Common_Cancel),
+                                    AlertScreen.Action(title: presentationData.strings.InviteLink_DeleteLinkAlert_Action, type: .defaultDestructive, action: {
                                         self?.controller?.dismiss()
                                         
                                         if let inviteLink = invite.link {
@@ -727,10 +724,10 @@ public final class InviteLinkViewController: ViewController {
                                         
                                         self?.controller?.revokedInvitationsContext?.remove(invite)
                                     })
-                                ]),
-                                ActionSheetItemGroup(items: [ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, action: { dismissAction() })])
-                            ])
-                            self?.controller?.present(controller, in: .window(.root))
+                                ],
+                                updatedPresentationData: (initial: presentationData, signal: .single(presentationData))
+                            )
+                            self?.controller?.present(alertController, in: .window(.root))
                         })))
                     } else {
                         if !invitationAvailability(invite).isZero {
@@ -783,15 +780,11 @@ public final class InviteLinkViewController: ViewController {
                                     } else {
                                         isGroup = true
                                     }
-                                    let controller = ActionSheetController(presentationData: presentationData)
-                                    let dismissAction: () -> Void = { [weak controller] in
-                                        controller?.dismissAnimated()
-                                    }
-                                    controller.setItemGroups([
-                                        ActionSheetItemGroup(items: [
-                                            ActionSheetTextItem(title: isGroup ? presentationData.strings.GroupInfo_InviteLink_RevokeAlert_Text : presentationData.strings.ChannelInfo_InviteLink_RevokeAlert_Text),
-                                            ActionSheetButtonItem(title: presentationData.strings.GroupInfo_InviteLink_RevokeLink, color: .destructive, action: {
-                                                dismissAction()
+                                    let alertController = AlertScreen(
+                                        text: isGroup ? presentationData.strings.GroupInfo_InviteLink_RevokeAlert_Text : presentationData.strings.ChannelInfo_InviteLink_RevokeAlert_Text,
+                                        actions: [
+                                            AlertScreen.Action(title: presentationData.strings.Common_Cancel),
+                                            AlertScreen.Action(title: presentationData.strings.GroupInfo_InviteLink_RevokeLink, type: .defaultDestructive, action: {
                                                 self?.controller?.dismiss()
                                                 
                                                 if let inviteLink = invite.link {
@@ -809,10 +802,10 @@ public final class InviteLinkViewController: ViewController {
                                                 let presentationData = context.sharedContext.currentPresentationData.with { $0 }
                                                 self?.controller?.present(UndoOverlayController(presentationData: presentationData, content: .linkRevoked(text: presentationData.strings.InviteLink_InviteLinkRevoked), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .window(.root))
                                             })
-                                        ]),
-                                        ActionSheetItemGroup(items: [ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, action: { dismissAction() })])
-                                    ])
-                                    self?.controller?.present(controller, in: .window(.root))
+                                        ],
+                                        updatedPresentationData: (initial: presentationData, signal: .single(presentationData))
+                                    )
+                                    self?.controller?.present(alertController, in: .window(.root))
                                 })
                             })))
                         }

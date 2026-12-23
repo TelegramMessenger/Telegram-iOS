@@ -240,24 +240,28 @@ private final class WalletCollectibleHeaderButtonComponent: Component {
     let iconName: String
     let buttonColor: UIColor
     let isEnabled: Bool
+    /// A lock before the title, as on the gift page: the action is unavailable for now and explains why when tapped.
+    let isLocked: Bool
     let action: () -> Void
 
-    init(title: String, iconName: String, buttonColor: UIColor, isEnabled: Bool, action: @escaping () -> Void) {
+    init(title: String, iconName: String, buttonColor: UIColor, isEnabled: Bool, isLocked: Bool = false, action: @escaping () -> Void) {
         self.title = title
         self.iconName = iconName
         self.buttonColor = buttonColor
         self.isEnabled = isEnabled
+        self.isLocked = isLocked
         self.action = action
     }
 
     static func ==(lhs: WalletCollectibleHeaderButtonComponent, rhs: WalletCollectibleHeaderButtonComponent) -> Bool {
-        return lhs.title == rhs.title && lhs.iconName == rhs.iconName && lhs.buttonColor == rhs.buttonColor && lhs.isEnabled == rhs.isEnabled
+        return lhs.title == rhs.title && lhs.iconName == rhs.iconName && lhs.buttonColor == rhs.buttonColor && lhs.isEnabled == rhs.isEnabled && lhs.isLocked == rhs.isLocked
     }
 
     final class View: UIView {
         private let backgroundView = GlassBackgroundView()
         private let icon = ComponentView<Empty>()
         private let title = ComponentView<Empty>()
+        private let lockIcon = ComponentView<Empty>()
         private let button = HighlightTrackingButton()
         private var component: WalletCollectibleHeaderButtonComponent?
 
@@ -315,12 +319,35 @@ private final class WalletCollectibleHeaderButtonComponent: Component {
                 environment: {},
                 containerSize: CGSize(width: availableSize.width - 16.0, height: availableSize.height)
             )
+            var titleOriginX = floorToScreenPixels((availableSize.width - titleSize.width) / 2.0)
+            if component.isLocked {
+                let lockSpacing: CGFloat = 3.0
+                let lockIconSize = self.lockIcon.update(
+                    transition: transition,
+                    component: AnyComponent(BundleIconComponent(name: "Chat List/StatusLockIcon", tintColor: .white)),
+                    environment: {},
+                    containerSize: availableSize
+                )
+                titleOriginX = floorToScreenPixels((availableSize.width - titleSize.width - lockIconSize.width - lockSpacing) / 2.0)
+                if let lockIconView = self.lockIcon.view {
+                    if lockIconView.superview == nil {
+                        lockIconView.isUserInteractionEnabled = false
+                        lockIconView.isAccessibilityElement = false
+                        self.backgroundView.contentView.addSubview(lockIconView)
+                    }
+                    lockIconView.isHidden = false
+                    lockIconView.frame = CGRect(origin: CGPoint(x: titleOriginX, y: floorToScreenPixels(44.0 - lockIconSize.height * 0.5)), size: lockIconSize)
+                }
+                titleOriginX += lockIconSize.width + lockSpacing
+            } else {
+                self.lockIcon.view?.isHidden = true
+            }
             if let titleView = self.title.view {
                 if titleView.superview == nil {
                     titleView.isUserInteractionEnabled = false
                     self.backgroundView.contentView.addSubview(titleView)
                 }
-                titleView.frame = CGRect(origin: CGPoint(x: floorToScreenPixels((availableSize.width - titleSize.width) / 2.0), y: floorToScreenPixels(44.0 - titleSize.height * 0.5)), size: titleSize)
+                titleView.frame = CGRect(origin: CGPoint(x: titleOriginX, y: floorToScreenPixels(44.0 - titleSize.height * 0.5)), size: titleSize)
                 transition.setAlpha(view: titleView, alpha: component.isEnabled ? 1.0 : 0.5)
             }
             // The button reads the title: the icon and title views are not read on their own.
@@ -576,6 +603,8 @@ private final class WalletCollectibleContentComponent: Component {
         private weak var componentState: EmptyComponentState?
         private var configuredAddress: String?
         private var uniqueGift: StarGift.UniqueGift?
+        /// The gift's unlisting is being sent: the bottom button shows progress.
+        private var isUnlisting = false
         private var currentPeer: EnginePeer?
         private var isOpeningValue = false
         private var displayedOverride: Bool?
@@ -585,7 +614,6 @@ private final class WalletCollectibleContentComponent: Component {
         private let giftSubtitle = ComponentView<Empty>()
         private let giftTransferButton = ComponentView<Empty>()
         private let giftSellButton = ComponentView<Empty>()
-        private let giftApplyColorButton = ComponentView<Empty>()
         private let giftAddToCardButton = ComponentView<Empty>()
         private let tearOffAnchor = UIView()
         private var giftSilhouetteView: UIImageView?
@@ -740,6 +768,114 @@ private final class WalletCollectibleContentComponent: Component {
             }
         }
 
+        /// "Sell": lists the gift on Fragment from the wallet, as the gift page does (price screen, then the listing
+        /// transaction). Without the gift's data it opens the gift on Fragment instead.
+        private func sellGift() {
+            guard let component = self.component, let theme = self.environment?.theme else {
+                return
+            }
+            guard let gift = self.listedGift() ?? self.uniqueGift ?? component.collectible.nft?.gift else {
+                if let url = walletCollectibleFragmentUrl(collectible: component.collectible) {
+                    component.openExternalUrl(url, theme)
+                }
+                return
+            }
+            openStarGiftOnchainListing(context: component.context, gift: gift, getController: { [weak self] in
+                return self?.environment?.controller()
+            }, completion: { [weak self] listedGift in
+                guard let self else {
+                    return
+                }
+                (self.environment?.controller() as? WalletCollectibleScreen)?.giftUpdated?(listedGift)
+                self.close()
+            })
+        }
+
+        /// The gift when it is the user's lot on sale (it has a TON price; the server does not always set `my_sale` on
+        /// a wallet's lot): the wallet's copy (which carries a sale made here before
+        /// the network confirms it) first, then the gift as the server reports it now.
+        private func listedGift() -> StarGift.UniqueGift? {
+            guard let component = self.component else {
+                return nil
+            }
+            if let gift = component.collectible.nft?.gift {
+                return gift.hasWalletListedPrice ? gift : nil
+            }
+            if let gift = self.uniqueGift, gift.hasWalletListedPrice {
+                return gift
+            }
+            return nil
+        }
+
+        /// Transfer: a listed lot sits in the sale contract, so it must be unlisted first (as on the gift page).
+        private func openTransfer() {
+            guard let component = self.component else {
+                return
+            }
+            guard self.listedGift() != nil else {
+                component.openTransfer()
+                return
+            }
+            guard let controller = self.environment?.controller() else {
+                return
+            }
+            let presentationData = component.context.sharedContext.currentPresentationData.with { $0 }
+            controller.present(textAlertController(
+                context: component.context,
+                title: presentationData.strings.Gift_UnavailableAction_Title,
+                text: presentationData.strings.Gift_UnavailableAction_UnlistText,
+                actions: [
+                    TextAlertAction(type: .defaultAction, title: presentationData.strings.Gift_View_Resale_Unlist_Unlist, action: { [weak self] in
+                        self?.unlistGift()
+                    }),
+                    TextAlertAction(type: .genericAction, title: presentationData.strings.Common_Cancel, action: {})
+                ],
+                actionLayout: .vertical
+            ), in: .window(.root))
+        }
+
+        /// The gift page's confirmation before taking a lot off sale.
+        private func confirmUnlistGift() {
+            guard let component = self.component, let controller = self.environment?.controller() else {
+                return
+            }
+            let presentationData = component.context.sharedContext.currentPresentationData.with { $0 }
+            controller.present(textAlertController(
+                context: component.context,
+                title: presentationData.strings.Gift_View_Resale_Unlist_Title,
+                text: presentationData.strings.Gift_View_Resale_Unlist_Text,
+                actions: [
+                    TextAlertAction(type: .defaultAction, title: presentationData.strings.Gift_View_Resale_Unlist_Unlist, action: { [weak self] in
+                        self?.unlistGift()
+                    }),
+                    TextAlertAction(type: .genericAction, title: presentationData.strings.Common_Cancel, action: {})
+                ],
+                actionLayout: .vertical
+            ), in: .window(.root))
+        }
+
+        /// Takes the listed lot off sale; once sent, the wallet shows the gift unlisted (with its toast) and this closes.
+        private func unlistGift() {
+            guard let component = self.component, let gift = self.listedGift(), !self.isUnlisting else {
+                return
+            }
+            unlistStarGiftOnchainWithSigningAccess(context: component.context, gift: gift, getController: { [weak self] in
+                return self?.environment?.controller()
+            }, updateProgress: { [weak self] inProgress in
+                guard let self else {
+                    return
+                }
+                self.isUnlisting = inProgress
+                self.componentState?.updated(transition: .immediate)
+            }, completion: { [weak self] unlistedGift in
+                guard let self else {
+                    return
+                }
+                (self.environment?.controller() as? WalletCollectibleScreen)?.giftUpdated?(unlistedGift)
+                self.close()
+            })
+        }
+
         private func presentStyleRestriction() {
             guard let component = self.component else {
                 return
@@ -748,7 +884,7 @@ private final class WalletCollectibleContentComponent: Component {
             |> take(1)
             |> deliverOnMainQueue).start(next: { [weak self] gifts in
                 guard let self, let component = self.component, let controller = self.environment?.controller() as? WalletCollectibleScreen,
-                      let sourceView = self.giftApplyColorButton.view, sourceView.window != nil, !sourceView.isHidden else {
+                      let sourceView = self.giftAddToCardButton.view, sourceView.window != nil, !sourceView.isHidden else {
                     return
                 }
                 let sourceFrame = sourceView.convert(sourceView.bounds, to: nil)
@@ -858,6 +994,63 @@ private final class WalletCollectibleContentComponent: Component {
             })
         }
 
+        /// The card items of a gift sticker: apply/remove color (when the gift can be styled) and add to/remove from card.
+        private func stickerContextItems() -> [ContextMenuItem] {
+            guard let component = self.component, let environment = self.environment else {
+                return []
+            }
+            var stickerItems: [ContextMenuItem] = []
+        if let host = component.stickerHost, let state = host.stickerMenuState(collectible: component.collectible) {
+            let strings = environment.strings
+            let perform: (Bool) -> Void = { [weak self] color in
+                self?.performStickerAction(color: color)
+            }
+            if state.canStyle || state.isStyled || state.isStyleRestricted {
+                let isStyleRestricted = state.isStyleRestricted && !state.isStyled
+                stickerItems.append(.action(ContextMenuActionItem(
+                    text: state.isStyled ? strings.Wallet_Sticker_RemoveColor : strings.Wallet_Sticker_ApplyColor,
+                    icon: { theme in generateTintedImage(image: UIImage(bundleImageName: state.isStyled ? "Media Editor/Erase" : "Chat/Context Menu/Palette"), color: theme.contextMenu.primaryColor) },
+                    action: { [weak self] _, dismiss in
+                        dismiss(.default)
+                        if isStyleRestricted {
+                            self?.presentStyleRestriction()
+                        } else {
+                            perform(true)
+                        }
+                    }
+                )))
+            }
+            stickerItems.append(.action(ContextMenuActionItem(
+                text: state.isOnCard ? strings.Wallet_Sticker_RemoveFromCard : strings.Wallet_Sticker_AddToCard,
+                icon: { theme in generateTintedImage(image: UIImage(bundleImageName: state.isOnCard ? "Chat/Context Menu/Clear" : "Chat/Context Menu/Card"), color: theme.contextMenu.primaryColor) },
+                action: { _, dismiss in
+                    dismiss(.default)
+                    perform(false)
+                }
+            )))
+        }
+            return stickerItems
+        }
+
+        /// The header's card button: with color available it offers "Add to Card" and "Apply Color" in a menu, otherwise it
+        /// places (or removes) the sticker at once.
+        private func openCardMenu(sourceView: UIView) {
+            guard let environment = self.environment, let controller = environment.controller() as? WalletCollectibleScreen, let component = self.component else {
+                return
+            }
+            let items = self.stickerContextItems()
+            guard !items.isEmpty else {
+                return
+            }
+            let contextController = makeContextController(
+                presentationData: component.context.sharedContext.currentPresentationData.with { $0 }.withUpdated(theme: environment.theme),
+                source: .reference(WalletCollectibleContextReferenceContentSource(sourceView: sourceView)),
+                items: .single(ContextController.Items(content: .list(items))),
+                gesture: nil
+            )
+            controller.presentInGlobalOverlay(contextController)
+        }
+
         private func openMenu(sourceView: UIView) {
             guard let component = self.component,
                   let environment = self.environment,
@@ -921,49 +1114,33 @@ private final class WalletCollectibleContentComponent: Component {
                     }
                 )))
             }
+            if self.listedGift() != nil {
+                // A listed lot is re-priced in place, as from the gift page's menu.
+                items.append(.action(ContextMenuActionItem(
+                    text: environment.strings.Gift_View_Context_ChangePrice,
+                    icon: { theme in
+                        return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/PriceTag"), color: theme.contextMenu.primaryColor)
+                    },
+                    action: { [weak self] _, dismiss in
+                        dismiss(.default)
+                        self?.sellGift()
+                    }
+                )))
+            }
             if component.collectible.kind == .gift {
                 items.append(.action(ContextMenuActionItem(
                     text: environment.strings.Gift_View_Context_Transfer,
                     icon: { theme in
                         return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Replace"), color: theme.contextMenu.primaryColor)
                     },
-                    action: { _, dismiss in
+                    action: { [weak self] _, dismiss in
                         dismiss(.default)
-                        component.openTransfer()
+                        self?.openTransfer()
                     }
                 )))
             }
             items.append(.action(item))
-            var stickerItems: [ContextMenuItem] = []
-            if let host = component.stickerHost, let state = host.stickerMenuState(collectible: component.collectible) {
-                let strings = environment.strings
-                let perform: (Bool) -> Void = { [weak self] color in
-                    self?.performStickerAction(color: color)
-                }
-                if state.canStyle || state.isStyled || state.isStyleRestricted {
-                    let isStyleRestricted = state.isStyleRestricted && !state.isStyled
-                    stickerItems.append(.action(ContextMenuActionItem(
-                        text: state.isStyled ? strings.Wallet_Sticker_RemoveColor : strings.Wallet_Sticker_ApplyColor,
-                        icon: { theme in generateTintedImage(image: UIImage(bundleImageName: state.isStyled ? "Media Editor/Erase" : "Chat/Context Menu/Palette"), color: theme.contextMenu.primaryColor) },
-                        action: { [weak self] _, dismiss in
-                            dismiss(.default)
-                            if isStyleRestricted {
-                                self?.presentStyleRestriction()
-                            } else {
-                                perform(true)
-                            }
-                        }
-                    )))
-                }
-                stickerItems.append(.action(ContextMenuActionItem(
-                    text: state.isOnCard ? strings.Wallet_Sticker_RemoveFromCard : strings.Wallet_Sticker_AddToCard,
-                    icon: { theme in generateTintedImage(image: UIImage(bundleImageName: state.isOnCard ? "Chat/Context Menu/Clear" : "Chat/Context Menu/Card"), color: theme.contextMenu.primaryColor) },
-                    action: { _, dismiss in
-                        dismiss(.default)
-                        perform(false)
-                    }
-                )))
-            }
+            let stickerItems = self.stickerContextItems()
             if !stickerItems.isEmpty {
                 items = stickerItems + [.separator] + items
             }
@@ -1371,32 +1548,37 @@ private final class WalletCollectibleContentComponent: Component {
                 let headerSideInset: CGFloat = 16.0
                 let headerButtonSpacing: CGFloat = 10.0
                 let headerButtonY = giftHeaderHeight - giftHeaderButtonHeight - giftHeaderButtonsBottomInset
+                let isListed = self.listedGift() != nil
                 var headerButtons: [(ComponentView<Empty>, String, String, Bool, () -> Void)] = [
-                    (self.giftTransferButton, environment.strings.Gift_View_Header_Transfer, "Premium/Collectible/Transfer", true, {
-                        component.openTransfer()
+                    (self.giftTransferButton, environment.strings.Gift_View_Header_Transfer, "Premium/Collectible/Transfer", true, { [weak self] in
+                        self?.openTransfer()
                     })
                 ]
                 if let stickerState = component.stickerHost?.stickerMenuState(collectible: component.collectible) {
-                    let isStyleRestricted = stickerState.isStyleRestricted && !stickerState.isStyled
-                    headerButtons.append((self.giftApplyColorButton, stickerState.isStyled ? environment.strings.Wallet_Collectible_Header_RemoveColor : environment.strings.Wallet_Collectible_Header_ApplyColor, stickerState.isStyled ? "Wallet/RemoveColor" : "Wallet/ApplyColor", !isStyleRestricted, { [weak self] in
-                        if isStyleRestricted {
-                            self?.presentStyleRestriction()
-                        } else {
-                            self?.performStickerAction(color: true)
-                        }
-                    }))
+                    let hasColor = stickerState.canStyle || stickerState.isStyled
                     headerButtons.append((self.giftAddToCardButton, stickerState.isOnCard ? environment.strings.Wallet_Collectible_Header_RemoveFromCard : environment.strings.Wallet_Collectible_Header_AddToCard, stickerState.isOnCard ? "Wallet/RemoveFromCard" : "Wallet/MoveToWallet", true, { [weak self] in
-                        self?.performStickerAction(color: false)
-                    }))
-                } else {
-                    headerButtons.append((self.giftSellButton, environment.strings.Gift_View_Sell, "Premium/Collectible/Sell", true, {
-                        guard let url = walletCollectibleFragmentUrl(collectible: component.collectible) else {
+                        guard let self else {
                             return
                         }
-                        component.openExternalUrl(url, theme)
+                        if hasColor, let sourceView = self.giftAddToCardButton.view {
+                            self.openCardMenu(sourceView: sourceView)
+                        } else {
+                            self.performStickerAction(color: false)
+                        }
                     }))
                 }
-                for view in [self.giftSellButton, self.giftApplyColorButton, self.giftAddToCardButton] where !headerButtons.contains(where: { $0.0 === view }) {
+                // A listed lot offers "unlist" here, as the gift page does; otherwise "sell" lists it.
+                headerButtons.append((self.giftSellButton, isListed ? environment.strings.Gift_View_Unlist : environment.strings.Gift_View_Sell, isListed ? "Premium/Collectible/Unlist" : "Premium/Collectible/Sell", true, { [weak self] in
+                    guard let self else {
+                        return
+                    }
+                    if self.listedGift() != nil {
+                        self.confirmUnlistGift()
+                    } else {
+                        self.sellGift()
+                    }
+                }))
+                for view in [self.giftSellButton, self.giftAddToCardButton] where !headerButtons.contains(where: { $0.0 === view }) {
                     view.view?.isHidden = true
                 }
                 let headerButtonCount = CGFloat(headerButtons.count)
@@ -1409,6 +1591,7 @@ private final class WalletCollectibleContentComponent: Component {
                             iconName: item.2,
                             buttonColor: headerButtonColor,
                             isEnabled: item.3,
+                            isLocked: item.0 === self.giftTransferButton && isListed,
                             action: item.4
                         )),
                         environment: {},
@@ -1429,7 +1612,6 @@ private final class WalletCollectibleContentComponent: Component {
                 self.giftSubtitle.view?.isHidden = true
                 self.giftTransferButton.view?.isHidden = true
                 self.giftSellButton.view?.isHidden = true
-                self.giftApplyColorButton.view?.isHidden = true
                 self.giftAddToCardButton.view?.isHidden = true
                 self.transferButton.view?.isHidden = false
                 self.sellButton.view?.isHidden = false
@@ -1698,13 +1880,25 @@ private final class WalletCollectibleContentComponent: Component {
                         foreground: theme.list.itemCheckColors.foregroundColor,
                         pressedColor: theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.9)
                     ),
-                    content: AnyComponentWithIdentity(id: "OK", component: AnyComponent(Text(
+                    content: self.listedGift() != nil ? AnyComponentWithIdentity(id: "unlist", component: AnyComponent(Text(
+                        text: environment.strings.Gift_View_Resale_Unlist_Unlist,
+                        font: Font.semibold(17.0),
+                        color: theme.list.itemCheckColors.foregroundColor
+                    ))) : AnyComponentWithIdentity(id: "OK", component: AnyComponent(Text(
                         text: environment.strings.Common_OK,
                         font: Font.semibold(17.0),
                         color: theme.list.itemCheckColors.foregroundColor
                     ))),
+                    displaysProgress: self.isUnlisting,
                     action: { [weak self] in
-                        self?.close()
+                        guard let self else {
+                            return
+                        }
+                        if self.listedGift() != nil {
+                            self.unlistGift()
+                        } else {
+                            self.close()
+                        }
                     }
                 )),
                 environment: {},
@@ -1988,6 +2182,8 @@ public final class WalletCollectibleScreen: ViewControllerComponentContainer {
     private let walletContext: WalletContext
     private let openExternalUrl: (String, PresentationTheme) -> Void
     private let collectibleSent: (String) -> Void
+    /// A gift's sale state changed here (listed on Fragment): the wallet shows it before the network confirms it.
+    fileprivate let giftUpdated: ((StarGift.UniqueGift) -> Void)?
     private let moveToGifts: ((WalletContext.Collectible, ViewController, @escaping () -> Void) -> Void)?
     private weak var stickerHost: WalletCollectibleStickerHost?
     private let walletPresentationData: (initial: PresentationData, signal: Signal<PresentationData, NoError>)
@@ -1995,6 +2191,7 @@ public final class WalletCollectibleScreen: ViewControllerComponentContainer {
     private let loadMoreDisposable = MetaDisposable()
     private var screenUpdatesDisposable: Disposable?
     private let signingAccessDisposable = MetaDisposable()
+    private let resumeTransferDisposable = MetaDisposable()
     private var restorationSession: PasscodeSession?
     private var restorationGeneration = 0
     private var pendingSigningTransfer: (collectible: WalletContext.Collectible, wallet: WalletContext.WalletInfo)?
@@ -2014,6 +2211,7 @@ public final class WalletCollectibleScreen: ViewControllerComponentContainer {
         collectible: WalletContext.Collectible,
         stickerHost: WalletCollectibleStickerHost? = nil,
         collectibleSent: @escaping (String) -> Void,
+        giftUpdated: ((StarGift.UniqueGift) -> Void)? = nil,
         moveToGifts: ((WalletContext.Collectible, ViewController, @escaping () -> Void) -> Void)? = nil
     ) {
         let updatedPresentationData = presentationDataWithDefaultAccent((
@@ -2043,6 +2241,7 @@ public final class WalletCollectibleScreen: ViewControllerComponentContainer {
         self.walletContext = walletContext
         self.openExternalUrl = openExternalUrl
         self.collectibleSent = collectibleSent
+        self.giftUpdated = giftUpdated
         self.moveToGifts = moveToGifts
         self.stickerHost = stickerHost
         self.walletPresentationData = updatedPresentationData
@@ -2112,6 +2311,7 @@ public final class WalletCollectibleScreen: ViewControllerComponentContainer {
 
     deinit {
         self.signingAccessDisposable.dispose()
+        self.resumeTransferDisposable.dispose()
         self.restorationSession?.invalidate()
         self.screenUpdatesDisposable?.dispose()
         self.stateDisposable.dispose()
@@ -2306,15 +2506,20 @@ public final class WalletCollectibleScreen: ViewControllerComponentContainer {
     private func resumeTransferAfterSigningAccess() {
         guard self.signingAccessRestored, self.pendingSigningTransfer != nil else { return }
         let generation = self.restorationGeneration
-        Queue.mainQueue().justDispatch { [weak self] in
+        // The restore that granted signing access may not have released the wallet yet: wait for it rather than drop
+        // the transfer.
+        self.resumeTransferDisposable.set((self.walletContext.whenIdle { () -> Signal<Void, NoError> in
+            return .single(Void())
+        }
+        |> deliverOnMainQueue).start(next: { [weak self] _ in
             guard let self, self.restorationGeneration == generation, self.isScreenVisible,
                   let pending = self.pendingSigningTransfer,
                   self.signingWalletMatches(pending.wallet),
                   case let .wallet(info) = self.walletContext.stateValue.phase,
-                  info.canSign, self.walletContext.stateValue.activeOperation == nil else { return }
+                  info.canSign else { return }
             self.abandonRestoration()
             self.routeToTransfer(pending.collectible)
-        }
+        }))
     }
 
     private func abandonRestoration() {
@@ -2322,6 +2527,7 @@ public final class WalletCollectibleScreen: ViewControllerComponentContainer {
         self.pendingSigningTransfer = nil
         self.signingAccessRestored = false
         self.signingAccessDisposable.set(nil)
+        self.resumeTransferDisposable.set(nil)
         self.restorationSession?.invalidate()
         self.restorationSession = nil
     }
@@ -2461,5 +2667,12 @@ private final class WalletCollectibleContextReferenceContentSource: ContextRefer
             contentAreaInScreenSpace: mainWindowScreenBounds,
             actionsPosition: .bottom
         )
+    }
+}
+
+private extension StarGift.UniqueGift {
+    /// A gift in the user's wallet is on sale when it has a TON price, whether or not the server set `my_sale`.
+    var hasWalletListedPrice: Bool {
+        return self.resellAmounts?.contains(where: { $0.currency == .ton && $0.amount.value > 0 }) == true
     }
 }

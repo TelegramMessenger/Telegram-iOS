@@ -75,6 +75,23 @@ final class WidgetHarnessPreviewTests: XCTestCase {
         return node.widgetView?.documentElementAttribute("data-log")
     }
 
+    /// M7's review (I2): under `isolate-or-disable` where the extension is missing, a preview runs no widget, in the app or
+    /// anywhere; once the switch is lifted it boots by itself.
+    func testAPreviewRunsNothingUnderIsolateOrDisableWithoutTheExtension() throws {
+        MessageWidgetIsolation.extensionAvailableForTesting = false
+        MessageWidgetIsolation.serverMode = .isolateOrDisable
+        defer {
+            MessageWidgetIsolation.serverMode = .off
+            MessageWidgetIsolation.extensionAvailableForTesting = nil
+        }
+        let node = try self.node()
+        self.update(node, try self.widget("preview/widget-preview.html"))
+        self.drain(0.5)
+        XCTAssertNil(node.widgetView, "no widget")
+        MessageWidgetIsolation.serverMode = .off
+        XCTAssertTrue(self.wait { node.widgetView != nil }, "it boots once widgets may run")
+    }
+
     func testAPreviewRunsWithTheResultsStateAndNothingAboutTheUser() throws {
         let node = try self.node()
         self.update(node, try self.widget("preview/widget-preview.html", chatData: "c1", publicData: "p1"))

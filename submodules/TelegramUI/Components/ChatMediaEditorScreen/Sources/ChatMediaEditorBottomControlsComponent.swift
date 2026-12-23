@@ -143,6 +143,14 @@ final class ChatMediaEditorBottomControlsComponent: Component {
                         accessibilityLabel = strings.PhotoEditor_QualityTool
                     } else if tab == .mirrorTab {
                         accessibilityLabel = strings.Paint_Flip
+                    } else if tab == .cropTab {
+                        accessibilityLabel = strings.VoiceOver_MediaEditor_Crop
+                    } else if tab == .toolsTab {
+                        accessibilityLabel = strings.VoiceOver_MediaEditor_Adjustments
+                    } else if tab == .rotateTab {
+                        accessibilityLabel = strings.VoiceOver_MediaEditor_Rotate
+                    } else if tab == .aspectRatioTab {
+                        accessibilityLabel = strings.VoiceOver_MediaEditor_AspectRatio
                     }
                 case let .tools(tab):
                     switch tab {
@@ -153,7 +161,7 @@ final class ChatMediaEditorBottomControlsComponent: Component {
                     case .curves:
                         accessibilityLabel = strings.PhotoEditor_CurvesTool
                     case .adjustments:
-                        accessibilityLabel = nil
+                        accessibilityLabel = strings.VoiceOver_MediaEditor_Adjustments
                     }
                 case .paint:
                     accessibilityLabel = nil

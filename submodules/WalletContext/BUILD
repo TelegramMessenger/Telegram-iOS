@@ -48,7 +48,7 @@ ios_unit_test(
 swift_library(
     name = "WalletWidgetCallsTestsLib",
     testonly = True,
-    srcs = ["Tests/WalletWidgetCallsTests.swift"],
+    srcs = ["Tests/WalletWidgetCallsTests.swift", "Tests/WalletGiftOnchainSaleTests.swift", "Tests/WalletTransactionPresentationIdTests.swift", "Tests/WalletStakingTests.swift"],
     deps = [":WalletContext", "//submodules/TelegramCore", "//third-party/wallet-engine:WalletEngineFFI"],
 )
 

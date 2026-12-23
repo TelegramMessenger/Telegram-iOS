@@ -16,9 +16,10 @@ let package = Package(
         // Dependencies declare other packages that this package depends on.
         // .package(url: /* package url */, from: "1.0.0"),
         .package(name: "TgVoipWebrtc", path: "../../../tgcalls"),
-        .package(name: "SSignalKit", path: "../SSignalKit"),
+        .package(name: "HLSPlayback", path: "../../../../packages/HLSPlayback"),
+        .package(name: "BroadcastPlayback", path: "../../../../packages/BroadcastPlayback"),
+        .package(name: "SharedCore", path: "../../../../packages/SharedCore"),
         .package(name: "FFMpegBinding", path: "../FFMpegBinding"),
-        .package(name: "TelegramCore", path: "../TelegramCore")
 
     ],
     targets: [
@@ -28,14 +29,21 @@ let package = Package(
             name: "TelegramVoip",
             dependencies: [
                 .product(name: "TgVoipWebrtc", package: "TgVoipWebrtc", condition: nil),
-                .product(name: "SwiftSignalKit", package: "SSignalKit", condition: nil),
+                .product(name: "HLSPlayback", package: "HLSPlayback"),
+                .product(name: "BroadcastPlayback", package: "BroadcastPlayback"),
+                .product(name: "SharedCore", package: "SharedCore"),
                 .product(name: "FFMpegBinding", package: "FFMpegBinding", condition: nil),
-                .product(name: "TelegramCore", package: "TelegramCore", condition: nil),
             ],
             path: "Sources",
             exclude: [
                 "IpcGroupCallContext.swift",
                 "OngoingCallContext.swift",
+                "GroupCallContext.swift",
+                "BroadcastPartSlice.swift",
+                "GroupCallBroadcastFetcher.swift",
+                "GroupCallBroadcastLevels.swift",
+                "GroupCallBroadcastPlatform.swift",
+                "GroupCallBroadcastVideoOutput.swift",
             ],
             cxxSettings: [
                 .define("WEBRTC_MAC", to: "1", nil),

@@ -39,6 +39,8 @@ swift_library(
         "//submodules/TelegramUI/Components/ToastComponent",
         "//submodules/AvatarNode",
         "//submodules/TelegramUI/Components/Premium/PremiumCoinComponent",
+        "//submodules/Components/ResizableSheetComponent",
+        "//submodules/TelegramUI/Components/GlassBarButtonComponent",
     ],
     visibility = [
         "//visibility:public",

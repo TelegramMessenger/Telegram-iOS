@@ -425,6 +425,7 @@ private enum NotificationPeerExceptionEntryId: Hashable {
     case displayPreviews(NotificationPeerExceptionSwitcher)
     case showSender(NotificationPeerExceptionSwitcher)
     case displayPreviewsHeader
+    case storySenderHeader
     case storyNotifications(NotificationPeerExceptionSwitcher)
     case storyNotificationsHeader
     case soundModernHeader
@@ -490,6 +491,9 @@ private enum NotificationPeerExceptionEntry: ItemListNodeEntry {
     case displayPreviews(index:Int32, theme: PresentationTheme, strings: PresentationStrings, value: NotificationPeerExceptionSwitcher, selected: Bool)
     case showSender(index:Int32, theme: PresentationTheme, strings: PresentationStrings, value: NotificationPeerExceptionSwitcher, selected: Bool)
     case displayPreviewsHeader(index:Int32, theme: PresentationTheme, title: String)
+    /// The stories' "display author name" header: a stable id of its own, since a user's screen shows it together with
+    /// the message preview header (the list's merge requires unique ids).
+    case storySenderHeader(index:Int32, theme: PresentationTheme, title: String)
     case storyNotifications(index:Int32, theme: PresentationTheme, strings: PresentationStrings, value: NotificationPeerExceptionSwitcher, selected: Bool)
     case storyNotificationsHeader(index:Int32, theme: PresentationTheme, title: String)
     case soundModernHeader(index:Int32, theme: PresentationTheme, title: String)
@@ -510,6 +514,8 @@ private enum NotificationPeerExceptionEntry: ItemListNodeEntry {
         case let .switcher(index, _, _, _, _):
             return index
         case let .displayPreviewsHeader(index, _, _):
+            return index
+        case let .storySenderHeader(index, _, _):
             return index
         case let .displayPreviews(index, _, _, _, _):
             return index
@@ -544,7 +550,7 @@ private enum NotificationPeerExceptionEntry: ItemListNodeEntry {
             return NotificationPeerExceptionSection.remove.rawValue
         case .switcher, .switcherHeader:
             return NotificationPeerExceptionSection.switcher.rawValue
-        case .displayPreviews, .displayPreviewsHeader, .showSender:
+        case .displayPreviews, .displayPreviewsHeader, .storySenderHeader, .showSender:
             return NotificationPeerExceptionSection.displayPreviews.rawValue
         case .storyNotifications, .storyNotificationsHeader:
             return NotificationPeerExceptionSection.storyNotifications.rawValue
@@ -575,6 +581,8 @@ private enum NotificationPeerExceptionEntry: ItemListNodeEntry {
             return .displayPreviews(mode)
         case .displayPreviewsHeader:
             return .displayPreviewsHeader
+        case .storySenderHeader:
+            return .storySenderHeader
         case let .showSender(_, _, _, mode, _):
             return .showSender(mode)
         case let .storyNotifications(_, _, _, mode, _):
@@ -657,6 +665,8 @@ private enum NotificationPeerExceptionEntry: ItemListNodeEntry {
             })
         case let .displayPreviewsHeader(_, _, text):
             return ItemListSectionHeaderItem(presentationData: presentationData, text: text, sectionId: self.section)
+        case let .storySenderHeader(_, _, text):
+            return ItemListSectionHeaderItem(presentationData: presentationData, text: text, sectionId: self.section)
         case let .storyNotifications(_, _, strings, value, selected):
             let title: String
             switch value {
@@ -734,7 +744,7 @@ private func notificationPeerExceptionEntries(presentationData: PresentationData
             index += 1
             
             if state.storiesMuted != .alwaysOff {
-                entries.append(.displayPreviewsHeader(index: index, theme: presentationData.theme, title: presentationData.strings.Notification_Exceptions_StoriesDisplayAuthorName))
+                entries.append(.storySenderHeader(index: index, theme: presentationData.theme, title: presentationData.strings.Notification_Exceptions_StoriesDisplayAuthorName))
                 index += 1
                 entries.append(.showSender(index: index, theme: presentationData.theme, strings: presentationData.strings, value: .alwaysOn, selected: state.storiesHideSender == .alwaysOn))
                 index += 1

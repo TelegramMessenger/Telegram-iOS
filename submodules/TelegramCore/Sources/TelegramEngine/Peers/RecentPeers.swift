@@ -2,6 +2,7 @@ import Foundation
 import Postbox
 internal import TelegramApi
 import SwiftSignalKit
+import MtProtoKit
 
 public enum RecentPeers {
     case peers([Peer])
@@ -150,65 +151,80 @@ func _internal_updateRecentPeersEnabled(postbox: Postbox, network: Network, enab
     } |> switchToLatest
 }
 
-func _internal_managedRecentlyUsedInlineBots(postbox: Postbox, network: Network, accountPeerId: PeerId) -> Signal<Void, NoError> {
-    var flags: Int32 = 0
-    flags |= 1 << 2
-    flags |= 1 << 17
-    let remotePeers = network.request(Api.functions.contacts.getTopPeers(flags: flags, offset: 0, limit: 24, hash: 0))
-    |> retryRequestIfNotFrozen
-    |> map { result -> (AccumulatedPeers, [(PeerId, Double)])? in
-        switch result {
-        case .topPeersDisabled:
-            break
-        case let .topPeers(topPeersData):
-            let (categories, users) = (topPeersData.categories, topPeersData.users)
-            let parsedPeers = AccumulatedPeers(users: users)
-            
-            var peersWithRating: [(PeerId, Double)] = []
-            for category in categories {
-                switch category {
-                case let .topPeerCategoryPeers(topPeerCategoryPeersData):
-                    let (_, _, topPeers) = (topPeerCategoryPeersData.category, topPeerCategoryPeersData.count, topPeerCategoryPeersData.peers)
-                    for topPeer in topPeers {
-                        switch topPeer {
-                        case let .topPeer(topPeerData):
-                            let (apiPeer, rating) = (topPeerData.peer, topPeerData.rating)
-                            peersWithRating.append((apiPeer.peerId, rating))
-                        }
+private let recentlyUsedInlineBotsFlags: Int32 = (1 << 2) | (1 << 17)
+
+/// The inline bots of a top-peers answer with their ratings; none for a disabled, not-modified or missing answer.
+private func parseRecentlyUsedInlineBots(_ result: Api.contacts.TopPeers?) -> (AccumulatedPeers, [(PeerId, Double)]) {
+    switch result {
+    case .topPeersDisabled:
+        break
+    case let .topPeers(topPeersData):
+        let (categories, users) = (topPeersData.categories, topPeersData.users)
+        let parsedPeers = AccumulatedPeers(users: users)
+        
+        var peersWithRating: [(PeerId, Double)] = []
+        for category in categories {
+            switch category {
+            case let .topPeerCategoryPeers(topPeerCategoryPeersData):
+                let (_, _, topPeers) = (topPeerCategoryPeersData.category, topPeerCategoryPeersData.count, topPeerCategoryPeersData.peers)
+                for topPeer in topPeers {
+                    switch topPeer {
+                    case let .topPeer(topPeerData):
+                        let (apiPeer, rating) = (topPeerData.peer, topPeerData.rating)
+                        peersWithRating.append((apiPeer.peerId, rating))
                     }
                 }
             }
-            return (parsedPeers, peersWithRating)
-        case .topPeersNotModified:
-            break
-        default:
-            break
         }
-        return (AccumulatedPeers(), [])
+        return (parsedPeers, peersWithRating)
+    case .topPeersNotModified:
+        break
+    default:
+        break
     }
-    
-    let updatedRemotePeers = remotePeers
-    |> mapToSignal { peersAndPresences -> Signal<Void, NoError> in
-        if let (parsedPeers, peersWithRating) = peersAndPresences {
-            return postbox.transaction { transaction -> Void in
-                updatePeers(transaction: transaction, accountPeerId: accountPeerId, peers: parsedPeers)
-                
-                let sortedPeersWithRating = peersWithRating.sorted(by: { $0.1 > $1.1 })
-                
-                transaction.replaceOrderedItemListItems(collectionId: Namespaces.OrderedItemList.CloudRecentInlineBots, items: sortedPeersWithRating.compactMap { (peerId, rating) in
-                    if let entry = CodableEntry(RecentPeerItem(rating: rating)) {
-                        return OrderedItemListEntry(id: RecentPeerItemId(peerId).rawValue, contents: entry)
-                    } else {
-                        return nil
-                    }
-                })
+    return (AccumulatedPeers(), [])
+}
+
+private func storeRecentlyUsedInlineBots(postbox: Postbox, accountPeerId: PeerId, parsed: (AccumulatedPeers, [(PeerId, Double)])) -> Signal<Void, NoError> {
+    let (parsedPeers, peersWithRating) = parsed
+    return postbox.transaction { transaction -> Void in
+        updatePeers(transaction: transaction, accountPeerId: accountPeerId, peers: parsedPeers)
+        
+        let sortedPeersWithRating = peersWithRating.sorted(by: { $0.1 > $1.1 })
+        
+        transaction.replaceOrderedItemListItems(collectionId: Namespaces.OrderedItemList.CloudRecentInlineBots, items: sortedPeersWithRating.compactMap { (peerId, rating) in
+            if let entry = CodableEntry(RecentPeerItem(rating: rating)) {
+                return OrderedItemListEntry(id: RecentPeerItemId(peerId).rawValue, contents: entry)
+            } else {
+                return nil
             }
-        } else {
-            return .complete()
+        })
+    }
+}
+
+/// One refresh of the recently used inline bots for the refresh machine: `contacts.getTopPeers` (hash 0: a not-modified
+/// answer would clear the list), stored. A definite error stores nothing.
+func synchronizeRecentlyUsedInlineBotsOnce(postbox: Postbox, network: Network, accountPeerId: PeerId) -> Signal<RefreshOutcome, NoError> {
+    return refreshAnswer(network.request(Api.functions.contacts.getTopPeers(flags: recentlyUsedInlineBotsFlags, offset: 0, limit: 24, hash: 0)))
+    |> mapToSignal { result -> Signal<RefreshOutcome, NoError> in
+        switch result {
+        case let .error(error):
+            return .single(refreshOutcome(failure: error))
+        case let .value(answer):
+            return storeRecentlyUsedInlineBots(postbox: postbox, accountPeerId: accountPeerId, parsed: parseRecentlyUsedInlineBots(answer))
+            |> map { _ -> RefreshOutcome in
+                return .answered(nextMillis: nil)
+            }
         }
     }
-    
-    return updatedRemotePeers
+}
+
+func _internal_managedRecentlyUsedInlineBots(postbox: Postbox, network: Network, accountPeerId: PeerId) -> Signal<Void, NoError> {
+    return network.request(Api.functions.contacts.getTopPeers(flags: recentlyUsedInlineBotsFlags, offset: 0, limit: 24, hash: 0))
+    |> retryRequestIfNotFrozen
+    |> mapToSignal { result -> Signal<Void, NoError> in
+        return storeRecentlyUsedInlineBots(postbox: postbox, accountPeerId: accountPeerId, parsed: parseRecentlyUsedInlineBots(result))
+    }
 }
 
 func _internal_addRecentlyUsedInlineBot(transaction: Transaction, peerId: PeerId) {

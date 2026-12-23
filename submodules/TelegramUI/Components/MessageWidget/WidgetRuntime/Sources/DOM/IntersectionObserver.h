@@ -6,6 +6,7 @@
 // first time) and delivered in a task. An observer with observations is held by the window; it holds its targets.
 #pragma once
 
+#include "Sources/Engine/Cx.h"
 #include <array>
 
 #include "Generated/Bindings.h"
@@ -21,15 +22,15 @@ class RenderTree;
 class IntersectionObserverEntry final : public PlatformObject {
 public:
     IntersectionObserverEntry() = default;
-    double time(JSContext*) const { return m_time; }
-    DOMRectReadOnly* rootBounds(JSContext*);
-    DOMRectReadOnly* boundingClientRect(JSContext*);
-    DOMRectReadOnly* intersectionRect(JSContext*);
-    bool isIntersecting(JSContext*) const { return m_isIntersecting; }
-    double intersectionRatio(JSContext*) const { return m_ratio; }
-    Element* target(JSContext*);
-    void trace(JSRuntime* rt, JS_MarkFunc* mark) const override;
-    void dispose(JSRuntime* rt) override;
+    double time(Cx*) const { return m_time; }
+    DOMRectReadOnly* rootBounds(Cx*);
+    DOMRectReadOnly* boundingClientRect(Cx*);
+    DOMRectReadOnly* intersectionRect(Cx*);
+    bool isIntersecting(Cx*) const { return m_isIntersecting; }
+    double intersectionRatio(Cx*) const { return m_ratio; }
+    Element* target(Cx*);
+    void trace(Tracer& t) const override;
+    void dispose() override;
 
 private:
     friend class IntersectionObserver;
@@ -44,28 +45,28 @@ private:
 
 class IntersectionObserver final : public PlatformObject {
 public:
-    explicit IntersectionObserver(JSContext* ctx);
+    explicit IntersectionObserver(Cx* ctx);
     /// Throws SyntaxError for a rootMargin that is not one to four px or % lengths, RangeError for a threshold outside
     /// [0, 1].
-    static Ref<IntersectionObserver> construct(JSContext* ctx, Callback callback, idl::IntersectionObserverInit options);
-    Element* root(JSContext*);
+    static Ref<IntersectionObserver> construct(Cx* ctx, Callback callback, idl::IntersectionObserverInit options);
+    Element* root(Cx*);
     /// The four margins, top right bottom left, as given ("0px 0px 0px 0px" by default).
-    String rootMargin(JSContext* ctx);
+    String rootMargin(Cx* ctx);
     /// A frozen array of the thresholds, ascending (`any` in the IDL, README.md).
-    Value thresholds(JSContext* ctx);
-    void observe(JSContext* ctx, Element* target);
-    void unobserve(JSContext* ctx, Element* target);
-    void disconnect(JSContext* ctx);
+    Value thresholds(Cx* ctx);
+    void observe(Cx* ctx, Element* target);
+    void unobserve(Cx* ctx, Element* target);
+    void disconnect(Cx* ctx);
     /// The queued entries, as an array, the queue emptied (`any` in the IDL, README.md).
-    Value takeRecords(JSContext* ctx);
+    Value takeRecords(Cx* ctx);
 
     /// The update steps for this observer at `time`; true when it queued an entry.
-    bool update(JSContext* ctx, const RenderTree& render, double time);
+    bool update(Cx* ctx, const RenderTree& render, double time);
     /// The notify task's step: the queued entries to the callback (its exception reported), the queue emptied.
-    void notify(JSContext* ctx);
+    void notify(Cx* ctx);
 
-    void trace(JSRuntime* rt, JS_MarkFunc* mark) const override;
-    void dispose(JSRuntime* rt) override;
+    void trace(Tracer& t) const override;
+    void dispose() override;
 
 private:
     struct Margin {
@@ -77,7 +78,7 @@ private:
         int previousThresholdIndex = -1;
         bool previousIsIntersecting = false;
     };
-    Value queuedArray(JSContext* ctx);
+    Value queuedArray(Cx* ctx);
     Held m_callback;
     Held m_root;
     std::array<Margin, 4> m_margin;

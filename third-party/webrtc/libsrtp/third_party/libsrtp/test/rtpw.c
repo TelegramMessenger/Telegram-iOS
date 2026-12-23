@@ -96,7 +96,7 @@
 
 #ifndef HAVE_USLEEP
 #ifdef HAVE_WINDOWS_H
-#define usleep(us) Sleep((us) / 1000)
+#define usleep(us) Sleep(((DWORD)us) / 1000)
 #else
 #define usleep(us) sleep((us) / 1000000)
 #endif
@@ -285,7 +285,17 @@ int main(int argc, char *argv[])
     port = atoi(argv[optind_s++]);
 
 /* set address */
-#ifdef HAVE_INET_ATON
+#ifdef HAVE_INET_PTON
+    if (0 == inet_pton(AF_INET, address, &rcvr_addr)) {
+        fprintf(stderr, "%s: cannot parse IP v4 address %s\n", argv[0],
+                address);
+        exit(1);
+    }
+    if (rcvr_addr.s_addr == INADDR_NONE) {
+        fprintf(stderr, "%s: address error", argv[0]);
+        exit(1);
+    }
+#elif HAVE_INET_ATON
     if (0 == inet_aton(address, &rcvr_addr)) {
         fprintf(stderr, "%s: cannot parse IP v4 address %s\n", argv[0],
                 address);
@@ -317,6 +327,7 @@ int main(int argc, char *argv[])
         exit(1);
     }
 
+    memset(&name, 0, sizeof(struct sockaddr_in));
     name.sin_addr = rcvr_addr;
     name.sin_family = PF_INET;
     name.sin_port = htons(port);
@@ -364,7 +375,7 @@ int main(int argc, char *argv[])
         switch (sec_servs) {
         case sec_serv_conf_and_auth:
             if (gcm_on) {
-#ifdef OPENSSL
+#ifdef GCM
                 switch (key_size) {
                 case 128:
                     srtp_crypto_policy_set_aes_gcm_128_8_auth(&policy.rtp);
@@ -377,7 +388,7 @@ int main(int argc, char *argv[])
                 }
 #else
                 printf("error: GCM mode only supported when using the OpenSSL "
-                       "crypto engine.\n");
+                       "or NSS crypto engine.\n");
                 return 0;
 #endif
             } else {
@@ -413,7 +424,7 @@ int main(int argc, char *argv[])
             break;
         case sec_serv_auth:
             if (gcm_on) {
-#ifdef OPENSSL
+#ifdef GCM
                 switch (key_size) {
                 case 128:
                     srtp_crypto_policy_set_aes_gcm_128_8_only_auth(&policy.rtp);
@@ -443,7 +454,6 @@ int main(int argc, char *argv[])
         policy.ssrc.type = ssrc_specific;
         policy.ssrc.value = ssrc;
         policy.key = (uint8_t *)key;
-        policy.ekt = NULL;
         policy.next = NULL;
         policy.window_size = 128;
         policy.allow_repeat_tx = 0;
@@ -473,14 +483,16 @@ int main(int argc, char *argv[])
         }
         /* check that hex string is the right length */
         if (len < expected_len) {
-            fprintf(stderr, "error: too few digits in key/salt "
-                            "(should be %d digits, found %d)\n",
+            fprintf(stderr,
+                    "error: too few digits in key/salt "
+                    "(should be %d digits, found %d)\n",
                     expected_len, len);
             exit(1);
         }
         if ((int)strlen(input_key) > policy.rtp.cipher_key_len * 2) {
-            fprintf(stderr, "error: too many digits in key/salt "
-                            "(should be %d hexadecimal digits, found %u)\n",
+            fprintf(stderr,
+                    "error: too many digits in key/salt "
+                    "(should be %d hexadecimal digits, found %u)\n",
                     policy.rtp.cipher_key_len * 2, (unsigned)strlen(input_key));
             exit(1);
         }
@@ -505,7 +517,6 @@ int main(int argc, char *argv[])
         policy.ssrc.value = ssrc;
         policy.window_size = 0;
         policy.allow_repeat_tx = 0;
-        policy.ekt = NULL;
         policy.next = NULL;
     }
 
@@ -670,7 +681,7 @@ void handle_signal(int signum)
 
 int setup_signal_handler(char *name)
 {
-#if HAVE_SIGACTION
+#ifdef HAVE_SIGACTION
     struct sigaction act;
     memset(&act, 0, sizeof(act));
 

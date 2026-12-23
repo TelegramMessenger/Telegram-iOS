@@ -330,6 +330,9 @@ public final class ChatControllerInteraction: ChatControllerInteractionProtocol 
     public let canEditMessageRichText: (EngineRawMessage) -> Bool
     /// Toggle a rich-message checklist checkbox at `path` to `value` and persist via an edit.
     public let toggleMessageRichTextCheckbox: (EngineMessage.Id, [Int], Bool) -> Void
+    /// Opens the translation sheet for a rich message's page (the context menu's Translate), keeping its formatting; a
+    /// partial page is completed first. The `Bool` is whether the result may be copied.
+    public let translateRichMessage: (EngineMessage.Id, InstantPage, Bool) -> Void
     public let cancelInteractiveKeyboardGestures: () -> Void
     public let dismissTextInput: () -> Void
     public let scrollToMessageId: (EngineMessage.Index, CGFloat) -> Void
@@ -362,6 +365,9 @@ public final class ChatControllerInteraction: ChatControllerInteractionProtocol 
     public var unreadMessageRange: [UnreadMessageRangeKey: Range<Int32>] = [:]
     public var seenOneTimeAnimatedMedia = Set<EngineMessage.Id>()
     public var freshWalletTransferMessageIds = Set<EngineMessage.Id>()
+    /// On-chain gift offer cards whose action is being prepared (the withdrawal is requested from the server before
+    /// its alert opens): the card's button shows progress.
+    public var onchainOfferMessageIdsInProgress = Set<EngineMessage.Id>()
     public var requestWalletTransferArrival: ((EngineRawMessage) -> Void)?
     public var walletTransferArrivalState: ((EngineMessage.Id) -> WalletTransferArrivalState?)?
     public var cancelWalletTransferArrival: ((EngineMessage.Id) -> Void)?
@@ -377,6 +383,10 @@ public final class ChatControllerInteraction: ChatControllerInteractionProtocol 
     public var focusedTextInputIsMedia: Bool = false
     public var focusedPollAddOptionMessageId: EngineMessage.Id?
     public var isAwaitingWalletTransferFlight: ((EngineRawMessage) -> Bool)?
+    /// A mention in this message was tapped (reads.md §5: an in-app `open_link` of a channel post).
+    public var feedMentionTapped: ((EngineMessage.Id) -> Void)?
+    /// This message's forward header opened its source (reads.md §5: `open_channel` of a source channel).
+    public var feedForwardHeaderTapped: ((EngineMessage.Id) -> Void)?
     
     private var isOpeningMediaValue: Bool = false
     public var isOpeningMedia: Bool {
@@ -531,6 +541,7 @@ public final class ChatControllerInteraction: ChatControllerInteractionProtocol 
         displayTodoToggleUnavailable: @escaping (EngineMessage.Id) -> Void,
         canEditMessageRichText: @escaping (EngineRawMessage) -> Bool = { _ in false },
         toggleMessageRichTextCheckbox: @escaping (EngineMessage.Id, [Int], Bool) -> Void = { _, _, _ in },
+        translateRichMessage: @escaping (EngineMessage.Id, InstantPage, Bool) -> Void = { _, _, _ in },
         openStarsPurchase: @escaping (Int64?) -> Void,
         openRankInfo: @escaping (EnginePeer, ChatRankInfoScreenRole, String) -> Void,
         openSetPeerAvatar: @escaping () -> Void,
@@ -654,6 +665,7 @@ public final class ChatControllerInteraction: ChatControllerInteractionProtocol 
         self.requestMessageUpdate = requestMessageUpdate
         self.canEditMessageRichText = canEditMessageRichText
         self.toggleMessageRichTextCheckbox = toggleMessageRichTextCheckbox
+        self.translateRichMessage = translateRichMessage
         self.cancelInteractiveKeyboardGestures = cancelInteractiveKeyboardGestures
         self.dismissTextInput = dismissTextInput
         self.scrollToMessageId = scrollToMessageId

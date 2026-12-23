@@ -33,8 +33,10 @@ class LimitsTests: MessageWidgetTestCase {
     }
 
     /// widget-sandbox's runtime limits on the widget thread's CPU clock: each boot script has a slice of its own (500 ms),
-    /// and an event a slice of what the quota leaves it (at least 50 ms); a runaway is stopped past it, in upstream's words.
+    /// and so has every other task, whatever the quota leaves (widget-sandbox v0.6.0); a runaway is stopped past it, in
+    /// upstream's words.
     func testTheBootAndOtherTasksHaveSlicesOfTheirOwn() throws {
+        self.runsOnQuickJS()
         let boot = self.make("<!doctype html><p>x</p><script>for (;;) {}</script>")
         _ = boot.layout(width: 360.0)
         XCTAssertEqual(boot.deadReason, LimitsTests.scriptStop)
@@ -43,7 +45,7 @@ class LimitsTests: MessageWidgetTestCase {
         let event = self.make("<!doctype html><p>x</p>")
         _ = event.layout(width: 360.0)
         _ = event.evaluateForTesting("for (;;) {}")
-        XCTAssertTrue(event.deadReason?.hasPrefix("CPU limit exceeded: more than ") ?? false, event.deadReason ?? "nil")
+        XCTAssertTrue(event.deadReason?.hasPrefix("CPU limit exceeded: more than 500 ms ") ?? false, event.deadReason ?? "nil")
         XCTAssertTrue(event.deadReason?.contains("of continuous execution (event") ?? false, event.deadReason ?? "nil")
         event.destroy()
     }
@@ -51,11 +53,11 @@ class LimitsTests: MessageWidgetTestCase {
     /// A boot script's runaway, in widget-sandbox's words.
     static let scriptStop = "CPU limit exceeded: more than 500 ms of continuous execution (script)"
 
-    /// ~60 KB of static markup, the shape of widget-sandbox's ported chat messages (a stylesheet, rows of styled
-    /// elements).
+    /// ~75 KB of static markup, the shape of widget-sandbox's ported chat messages (a stylesheet, rows of styled
+    /// elements), within v0.6.0's 2000 nodes (270 rows of seven).
     static let heavyMarkup: String = {
         let rules = (0 ..< 200).map { ".c\($0) { color: #\(String(format: "%06x", $0 * 997)); padding: \($0 % 9)px; border-radius: 4px }" }.joined()
-        let rows = (0 ..< 400).map { "<div class=\"c\($0 % 200)\" style=\"display:flex;gap:4px\"><span>row \($0)</span><b title=\"t\($0)\">bold</b><i>italic words here</i></div>" }.joined()
+        let rows = (0 ..< 270).map { "<div class=\"c\($0 % 200)\" style=\"display:flex;gap:4px\"><span>row \($0) of the widget's ported chat</span><b title=\"t\($0)\">bold words in a row</b><i>italic words here and there, as a message's text runs on</i></div>" }.joined()
         return "<!doctype html><html><head><style>\(rules)</style></head><body>\(rows)</body></html>"
     }()
 
@@ -99,6 +101,7 @@ class LimitsTests: MessageWidgetTestCase {
     /// A guard on the parse's extent: the widget's scripts are outside it, so a runaway after a heavy parse is stopped at
     /// its own slice.
     func testARunawayAfterAHeavyParseIsStoppedAtItsSlice() throws {
+        self.runsOnQuickJS()
         let instance = self.make(LimitsTests.heavyMarkup.replacingOccurrences(of: "</body>", with: "<script>for (;;) {}</script></body>"))
         _ = instance.layout(width: 360.0)
         defer { instance.destroy() }
@@ -137,7 +140,8 @@ class LimitsTests: MessageWidgetTestCase {
     }
 
     /// Boots `loop` as a script and requires it stopped at its slice, frozen with upstream's reason. A loop of host calls
-    /// or costly builtins is checked at QuickJS's interrupt, which reads the CPU clock.
+    /// or costly builtins is checked at QuickJS's interrupt, which reads the CPU clock; on JSC a loop of host calls is
+    /// checked at each call, and one of builtins alone never (its tests run on QuickJS).
     private func assertLoopIsStopped(_ loop: String, file: StaticString = #filePath, line: UInt = #line) {
         let (instance, _, _) = self.measuredBoot("<p>markup</p><script>" + loop + "</script>")
         XCTAssertEqual(instance.deadReason, LimitsTests.scriptStop, file: file, line: line)
@@ -160,11 +164,13 @@ class LimitsTests: MessageWidgetTestCase {
     }
 
     func testRepeatLoopIsStoppedAtItsSlice() throws {
+        self.runsOnQuickJS()
         // 1 MB strings: 4 MB ones meet the 8 MiB heap first (widget-sandbox v0.3.0), a stop of another kind.
         self.assertLoopIsStopped("var x; for (;;) x = 'a'.repeat(1 << 20);")
     }
 
     func testStringifyLoopIsStoppedAtItsSlice() throws {
+        self.runsOnQuickJS()
         self.assertLoopIsStopped("var a = []; for (var i = 0; i < 200000; i++) a.push(i); var x; for (;;) x = JSON.stringify(a);")
     }
 

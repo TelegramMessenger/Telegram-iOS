@@ -198,8 +198,12 @@ public final class GifContext {
             |> map { savedGifs, searchCategories -> EntityKeyboardGifContent in
                 var items: [GifPagerContentComponent.Item] = []
                 for gifItem in savedGifs {
+                    // A stored GIF whose serialized file is malformed does not decode (#273).
+                    guard let item = gifItem.contents.get(RecentMediaItem.self) else {
+                        continue
+                    }
                     items.append(GifPagerContentComponent.Item(
-                        file: .savedGif(media: gifItem.contents.get(RecentMediaItem.self)!.media._parse()),
+                        file: .savedGif(media: item.media._parse()),
                         contextResult: nil
                     ))
                 }
