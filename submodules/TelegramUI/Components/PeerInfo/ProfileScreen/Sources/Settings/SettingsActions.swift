@@ -61,6 +61,8 @@ enum SettingsDestination {
     case stars
     case ton
     case wallet
+    case supportSettings
+    case addContact
 }
 
 /// Today's Settings destinations (`PeerInfoScreenSettingsActions.swift`'s `openSettings(section:)`, ported to the Settings
@@ -208,6 +210,10 @@ extension SettingsScreen {
             self.trimPush(context.sharedContext.makeSetupTwoFactorAuthController(context: context))
         case .dataAndStorage:
             self.trimPush(dataAndStorageController(context: context))
+        case .supportSettings:
+            self.trimPush(supportSettingsController(context: context))
+        case .addContact:
+            self.parentController?.openAddContact()
         case .appearance:
             self.trimPush(themeSettingsController(context: context))
         case .language:

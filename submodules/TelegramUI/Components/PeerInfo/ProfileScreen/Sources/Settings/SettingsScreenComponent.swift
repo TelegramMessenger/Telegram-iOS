@@ -316,7 +316,7 @@ final class SettingsScreenComponent: Component {
                     strings: environment.strings,
                     hasPhoto: hasPhoto,
                     titleRowButtonCount: 2,
-                    titleRoomInsets: SettingsBarKeys.titleRoomInsets(strings: environment.strings, iconsInSideColumn: environment.sideColumnNavigationButtonFrame != nil, trailingInset: environment.navigationBarTrailingButtonsInset),
+                    titleRoomInsets: SettingsBarKeys.titleRoomInsets(strings: environment.strings, isSupportAccount: component.context.supportContext != nil, iconsInSideColumn: environment.sideColumnNavigationButtonFrame != nil, trailingInset: environment.navigationBarTrailingButtonsInset),
                     deviceMetrics: environment.deviceMetrics,
                     statusBarHeight: environment.statusBarHeight,
                     reachesScreenTop: true,

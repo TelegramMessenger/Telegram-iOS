@@ -153,7 +153,7 @@ public final class SettingsScreen: ViewControllerComponentContainer, PeerInfoScr
         self.tabBarItemContextActionType = .always
         self.navigationItem.backBarButtonItem = UIBarButtonItem(title: presentationData.strings.Common_Back, style: .plain, target: nil, action: nil)
 
-        let barKeys = SettingsBarKeys(controller: self)
+        let barKeys = SettingsBarKeys(controller: self, isSupportAccount: context.supportContext != nil)
         barKeys.perform = { [weak self] key, _ in
             self?.performBarKey(key)
         }
