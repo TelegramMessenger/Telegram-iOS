@@ -68,6 +68,17 @@ final class ChatListV2PageView: UIView {
     /// A keyboard step's chat waiting for the window around it (`ChatListNode.selectChat`'s `.scroll` location).
     private var pendingChatScroll: EngineChatList.Item.Index?
     private var isFirstLayout = true
+    /// A support account's list loses its header beside a chat: rows resting under it come to the top, not above the
+    /// screen (`ChatListNode.supportScrollDistanceKeepingRows`).
+    var supportKeepsRowsOnNextInsetChange = false
+    /// The chat the keyboard steps from: a support account's narrow list keeps the open chat as its inline location.
+    private var openChatLocation: ChatLocation? {
+        let host = self.data.interactionHost
+        if let location = host.interaction?.highlightedChatLocation?.location {
+            return location
+        }
+        return host.context.supportContext != nil ? host.interaction?.inlineNavigationLocation?.location : nil
+    }
 
     init(data: ChatListV2PageData, preloadMargin: CGFloat) {
         self.listView = ChatListV2ListView(preloadMargin: preloadMargin)
@@ -282,6 +293,13 @@ final class ChatListV2PageView: UIView {
     }
 
     func update(size: CGSize, insets: UIEdgeInsets, transition: CoreListTransition) {
+        var supportOffset: CGFloat?
+        if self.supportKeepsRowsOnNextInsetChange {
+            self.supportKeepsRowsOnNextInsetChange = false
+            if let previousInsets = self.layout?.insets, !self.listView.isMoving, case let .known(offset) = self.listView.settledOffset, offset > 0.0, offset <= previousInsets.top - insets.top {
+                supportOffset = 0.0
+            }
+        }
         self.layout = (size, insets)
         self.layoutEmptyNodes(transition: .immediate)
         self.listView.frame = CGRect(origin: CGPoint(), size: size)
@@ -295,7 +313,7 @@ final class ChatListV2PageView: UIView {
             // Nothing the list has not laid out already; what follows its reports still takes this layout's transition.
             self.listView.reportLayout(transition: transition)
         } else {
-            self.listView.update(size: size, insets: listInsets, items: self.data.current?.items ?? [], transition: transition)
+            self.listView.update(size: size, insets: listInsets, items: self.data.current?.items ?? [], transition: transition, scrollToOffset: supportOffset)
             self.listedPass = (size, listInsets, self.updateRevision)
         }
         if self.isFirstLayout {
@@ -592,7 +610,7 @@ final class ChatListV2PageView: UIView {
     /// A support account's "show current chat" (CLN:4150-4161): the open chat comes to the middle of the list.
     func scrollToHighlightedChat() {
         let host = self.data.interactionHost
-        guard case let .peer(peerId)? = host.interaction?.highlightedChatLocation?.location else {
+        guard case let .peer(peerId)? = self.openChatLocation else {
             return
         }
         let _ = (host.context.engine.data.get(TelegramEngine.EngineData.Item.Messages.ChatListIndex(id: peerId))
@@ -633,12 +651,12 @@ final class ChatListV2PageView: UIView {
     /// nearest unread one, a chat by id, or the n-th from the top. The list scrolls to it and it opens.
     func selectChat(_ option: ChatListSelectionOption) {
         let host = self.data.interactionHost
-        guard let interaction = host.interaction, let current = self.data.current else {
+        guard host.interaction != nil, let current = self.data.current else {
             return
         }
         let engine = host.context.engine
         var openPeerId: EnginePeer.Id?
-        if case let .peer(peerId)? = interaction.highlightedChatLocation?.location {
+        if case let .peer(peerId)? = self.openChatLocation {
             openPeerId = peerId
         }
         switch option {

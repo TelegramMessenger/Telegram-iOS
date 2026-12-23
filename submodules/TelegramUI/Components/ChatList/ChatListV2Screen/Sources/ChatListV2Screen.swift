@@ -46,11 +46,10 @@ public final class ChatListV2Screen: ViewControllerComponentContainer, ChatListS
     }
     public var supportNarrowListPeerId: EnginePeer.Id? {
         didSet {
-            if self.supportNarrowListPeerId != oldValue {
-                self.supportUpdateSearchPresentation()
-            }
+            self.supportNarrowListPeerIdUpdated(oldValue: oldValue)
         }
     }
+    private(set) var supportNarrowListIsRevealed: Bool = false
     var supportFollowedChatLocation: ChatLocation?
     var supportPendingSearchText: String?
     var supportPreviewIsMoving: Bool = false
@@ -647,6 +646,21 @@ public final class ChatListV2Screen: ViewControllerComponentContainer, ChatListS
     override public func updateNavigationCustomData(_ data: Any?, progress: CGFloat, transition: ContainedViewLayoutTransition) {
         let location = (data as? ChatLocation).map { ChatListHighlightedLocation(location: $0, progress: progress) }
         self.highlightedChatLocation = location
+        self.applyHighlightedChatLocation(transition: transition)
+        self.supportFollowedChatLocationUpdated(data as? ChatLocation)
+    }
+
+    /// The support master pane was pulled open or let go (CLC:346-354).
+    override public func narrowMasterRevealUpdated(_ isRevealed: Bool) {
+        guard self.supportNarrowListIsRevealed != isRevealed else {
+            return
+        }
+        self.supportNarrowListIsRevealed = isRevealed
+        self.supportNarrowListIsRevealedUpdated()
+    }
+
+    func applyHighlightedChatLocation(transition: ContainedViewLayoutTransition) {
+        let location = self.supportRowHighlight
         var datas = self.shared.allPageData
         if let inlineData = self.inlineData {
             datas.append(inlineData)
@@ -657,7 +671,6 @@ public final class ChatListV2Screen: ViewControllerComponentContainer, ChatListS
         self.componentView?.forEachPage { page in
             page.updateHighlightedRows(transition: transition)
         }
-        self.supportFollowedChatLocationUpdated(data as? ChatLocation)
     }
 
     /// The side list's title pill grows into the profile its header opens, and the profile shrinks back into it

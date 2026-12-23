@@ -8,6 +8,16 @@ import AccountContext
 import ChatListUI
 import ContextUI
 import SearchUI
+import ComponentFlow
+
+struct ChatListV2SupportNarrowList {
+    let peerId: EnginePeer.Id
+    let isRevealed: Bool
+
+    var progress: CGFloat {
+        return self.isRevealed ? 0.0 : 1.0
+    }
+}
 
 // A support account's chat list (CLC:247-274, 3830-3842).
 extension ChatListV2Screen {
@@ -19,6 +29,52 @@ extension ChatListV2Screen {
     }
 
     public func supportRevealChat(peerId: EnginePeer.Id) {
+        guard self.context.supportContext != nil, !self.isSearchActive else {
+            return
+        }
+        self.componentView?.keyboardPage?.scrollToChatIfOutsideSafeZone(peerId: peerId)
+    }
+
+    // The list narrowed to its avatars beside an open chat (CLCN:2135-2152, 2280-2296).
+    var supportNarrowList: ChatListV2SupportNarrowList? {
+        guard self.context.supportContext != nil, let peerId = self.supportNarrowListPeerId else {
+            return nil
+        }
+        return ChatListV2SupportNarrowList(peerId: peerId, isRevealed: self.supportNarrowListIsRevealed)
+    }
+
+    // The narrow list marks the open chat beside its avatar, not with the row's background.
+    var supportRowHighlight: ChatListHighlightedLocation? {
+        return self.supportNarrowList != nil ? nil : self.highlightedChatLocation
+    }
+
+    func supportNarrowListPeerIdUpdated(oldValue: EnginePeer.Id?) {
+        guard self.context.supportContext != nil, self.supportNarrowListPeerId != oldValue else {
+            return
+        }
+        self.supportUpdateSearchPresentation()
+        if let peerId = self.supportNarrowListPeerId, let location = self.inlineChatListLocation, location != .forum(peerId: peerId) {
+            DispatchQueue.main.async { [weak self] in
+                self?.setInlineChatList(location: nil, animated: false)
+            }
+        }
+        if oldValue != nil, self.supportNarrowListPeerId != nil {
+            self.supportUpdateNarrowList()
+        } else {
+            self.applyHighlightedChatLocation(transition: .immediate)
+        }
+    }
+
+    func supportNarrowListIsRevealedUpdated() {
+        guard self.supportNarrowList != nil else {
+            return
+        }
+        self.supportUpdateSearchPresentation()
+        self.supportUpdateNarrowList()
+    }
+
+    private func supportUpdateNarrowList() {
+        self.shared.onFoldersUpdated?(ComponentTransition(animation: .curve(duration: 0.2, curve: .easeInOut)))
     }
 
     // The header's Abuse Bot button, in place of the story button (CLC:3012-3014).
@@ -31,7 +87,7 @@ extension ChatListV2Screen {
         guard self.context.supportContext != nil, let contentNode = self.v2SearchDisplayController?.contentNode as? ChatListSearchContainerNode else {
             return
         }
-        chatListSupportApplySearchPresentation(contentNode, showsListOnly: self.supportShowsListOnly, narrowPeerId: self.supportNarrowListPeerId, followedChatLocation: self.supportFollowedChatLocation)
+        chatListSupportApplySearchPresentation(contentNode, showsListOnly: self.supportShowsListOnly, narrowPeerId: self.supportNarrowListIsRevealed ? nil : self.supportNarrowListPeerId, followedChatLocation: self.supportFollowedChatLocation)
     }
 
     // CLC:370-381.
@@ -43,6 +99,7 @@ extension ChatListV2Screen {
         self.supportFollowedChatLocation = location
         self.supportUpdateSearchPresentation()
         if let peerId = chatListSupportFollowedPeerToReveal(showsListOnly: self.supportShowsListOnly, location: location, previousLocation: previousLocation) {
+            self.componentView?.keyboardPage?.scrollToChatIfOutsideSafeZone(peerId: peerId)
             (self.v2SearchDisplayController?.contentNode as? ChatListSearchContainerNode)?.supportScrollToChat(peerId: peerId)
         }
     }

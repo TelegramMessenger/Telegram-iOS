@@ -101,6 +101,13 @@ extension ChatListV2Screen {
                     
                     if openAsInlineForum, case let .channel(channel) = peer, channel.isForum, threadId == nil {
                         self.clearRowHighlight()
+                        if self.supportNarrowList != nil {
+                            navigationController.popToRoot(animated: true)
+                            if self.inlineChatListLocation != .forum(peerId: channel.id) {
+                                self.setInlineChatList(location: .forum(peerId: channel.id))
+                            }
+                            return
+                        }
                         if self.inlineChatListLocation == .forum(peerId: channel.id) {
                             self.setInlineChatList(location: nil)
                         } else {

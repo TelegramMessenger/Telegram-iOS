@@ -370,7 +370,7 @@ extension ChatListV2Screen {
     func setupPageHost(_ data: ChatListV2PageData, isInline: Bool = false) {
         let host = data.interactionHost
         self.setupRowActions(host)
-        host.interaction?.highlightedChatLocation = self.highlightedChatLocation
+        host.interaction?.highlightedChatLocation = self.supportRowHighlight
         data.onAddedChats = { [weak self] peerIds in
             self?.addedChatsToList(peerIds)
         }
