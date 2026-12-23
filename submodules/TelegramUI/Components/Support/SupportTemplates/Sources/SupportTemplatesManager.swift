@@ -128,7 +128,7 @@ public func supportTemplatesFileNameNormalized(_ name: String) -> String {
     return result
 }
 
-private func supportTemplatesFileNameIsValid(_ name: String) -> Bool {
+func supportTemplatesFileNameIsValid(_ name: String) -> Bool {
     return isSupportTemplatesFileName(name) && !name.contains("/") && name.lowercased() != "tl_.txt"
 }
 
@@ -138,6 +138,7 @@ public struct SupportTemplatesState: Equatable {
     public var revision: Int = 0
     public var isReloading: Bool = false
     public var errors: [SupportTemplatesError] = []
+    public var repos: [SupportTemplateRepoSaved] = []
 }
 
 public struct SupportTemplatesReloadResult: Equatable {
@@ -158,6 +159,7 @@ public final class SupportTemplatesManager {
     private let log: (String) -> Void
     private let queue = DispatchQueue(label: "SupportTemplatesManager", qos: .utility)
     private let fileManager = FileManager()
+    private let repos: SupportTemplateRepos
 
     private let lock = NSLock()
     private var currentTemplates = SupportTemplates(files: [:])
@@ -181,6 +183,7 @@ public final class SupportTemplatesManager {
     public init(folderPath: String, dataPath: String? = nil, fetch: @escaping SupportTemplatesFetch, notify: @escaping (String, SupportTemplatesDelta) -> Void, log: @escaping (String) -> Void) {
         self.folderPath = folderPath
         self.dataPath = dataPath ?? folderPath
+        self.repos = SupportTemplateRepos(folderPath: dataPath ?? folderPath)
         self.fetch = fetch
         self.notify = notify
         self.log = log
@@ -252,20 +255,65 @@ public final class SupportTemplatesManager {
     }
 
     public func importFiles(_ urls: [URL], completion: @escaping (SupportTemplatesReloadResult) -> Void) {
+        self.importFiles(urls.map { url in (name: url.lastPathComponent, read: { try Data(contentsOf: url) }) }, completion: completion)
+    }
+
+    public func openRepo(_ url: String, completion: @escaping (SupportTemplateRepoOpened) -> Void) {
+        SupportTemplateRepoImport.open(fetch: self.fetch, url: url, completion: { result in
+            self.queue.async {
+                let opened: SupportTemplateRepoOpened
+                switch result {
+                case let .success(repo):
+                    opened = .repo(repo, isNew: !self.repos.contains(repo.url))
+                    self.changeRepos { try self.repos.save(SupportTemplateRepoSaved(repo)) }
+                case let .failure(error):
+                    opened = .failed(error)
+                }
+                DispatchQueue.main.async {
+                    completion(opened)
+                }
+            }
+        })
+    }
+
+    public func removeRepo(_ url: String) {
+        self.queue.async {
+            self.changeRepos { try self.repos.remove(url) }
+        }
+    }
+
+    public func importFromRepo(_ entries: [SupportTemplateRepoEntry], completion: @escaping ([SupportTemplateRepoFailure], SupportTemplatesReloadResult) -> Void) {
+        SupportTemplateRepoImport.download(fetch: self.fetch, entries: entries, completion: { downloads, failures in
+            self.importFiles(downloads.map { download in (name: download.fileName, read: { download.data }) }, completion: { result in
+                completion(failures, result)
+            })
+        })
+    }
+
+    private func changeRepos(_ change: () throws -> Void) {
+        do {
+            try change()
+        } catch {
+            self.log("could not save '\(SupportTemplateRepos.fileName)'")
+        }
+        self.publish()
+    }
+
+    private func importFiles(_ files: [(name: String, read: () throws -> Data)], completion: @escaping (SupportTemplatesReloadResult) -> Void) {
         self.whenIdle {
             var errors: [SupportTemplatesError] = []
             var imported = 0
-            for url in urls {
+            for file in files {
                 do {
-                    try self.importFile(url)
+                    try self.importFile(name: file.name, read: file.read)
                     imported += 1
                 } catch let problem as SupportTemplatesFileProblem {
-                    errors.append(.file(name: url.lastPathComponent, problem: problem))
+                    errors.append(.file(name: file.name, problem: problem))
                 } catch {
-                    errors.append(.importFailed(name: url.lastPathComponent))
+                    errors.append(.importFailed(name: file.name))
                 }
             }
-            self.log("imported \(imported) of \(urls.count) files")
+            self.log("imported \(imported) of \(files.count) files")
             if imported == 0 {
                 let result = SupportTemplatesReloadResult(errors: errors, updatedFiles: [])
                 DispatchQueue.main.async {
@@ -549,12 +597,11 @@ public final class SupportTemplatesManager {
         return self.folderPath + "/" + name
     }
 
-    private func importFile(_ url: URL) throws {
-        let name = url.lastPathComponent
+    private func importFile(name: String, read: () throws -> Data) throws {
         if !isSupportTemplatesFileName(name) {
             throw SupportTemplatesFileProblem.wrongName
         }
-        let data = try Data(contentsOf: url)
+        let data = try read()
         if case let .failure(problem) = parsedSupportTemplatesFile(data) {
             throw problem
         }
@@ -710,6 +757,7 @@ public final class SupportTemplatesManager {
         state.revision = self.revision
         state.isReloading = self.isRunning
         state.errors = self.errors
+        state.repos = self.repos.list()
 
         self.lock.lock()
         self.currentTemplates = templates

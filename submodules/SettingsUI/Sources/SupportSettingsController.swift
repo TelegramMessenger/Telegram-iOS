@@ -70,8 +70,9 @@ private final class SupportSettingsControllerArguments {
     let removeTemplateFile: (String) -> Void
     let openShortcuts: () -> Void
     let openTemplates: (SupportTemplatesSource) -> Void
+    let openTemplateRepos: () -> Void
 
-    init(updateSettings: @escaping (@escaping (SupportSettings) -> SupportSettings) -> Void, selectPeriod: @escaping (Int32) -> Void, loadMore: @escaping (Int32) -> Void, importTemplates: @escaping () -> Void, reloadTemplates: @escaping () -> Void, setRevealedTemplateFile: @escaping (String?, String?) -> Void, removeTemplateFile: @escaping (String) -> Void, openShortcuts: @escaping () -> Void, openTemplates: @escaping (SupportTemplatesSource) -> Void) {
+    init(updateSettings: @escaping (@escaping (SupportSettings) -> SupportSettings) -> Void, selectPeriod: @escaping (Int32) -> Void, loadMore: @escaping (Int32) -> Void, importTemplates: @escaping () -> Void, reloadTemplates: @escaping () -> Void, setRevealedTemplateFile: @escaping (String?, String?) -> Void, removeTemplateFile: @escaping (String) -> Void, openShortcuts: @escaping () -> Void, openTemplates: @escaping (SupportTemplatesSource) -> Void, openTemplateRepos: @escaping () -> Void) {
         self.updateSettings = updateSettings
         self.selectPeriod = selectPeriod
         self.loadMore = loadMore
@@ -81,6 +82,7 @@ private final class SupportSettingsControllerArguments {
         self.removeTemplateFile = removeTemplateFile
         self.openShortcuts = openShortcuts
         self.openTemplates = openTemplates
+        self.openTemplateRepos = openTemplateRepos
     }
 }
 
@@ -90,6 +92,7 @@ public enum SupportSettingsEntryTag: ItemListItemTag, Equatable {
     case inAppNotifications
     case period
     case loadMore
+    case templateRepos
 
     public func isEqual(to other: ItemListItemTag) -> Bool {
         if let other = other as? SupportSettingsEntryTag, self == other {
@@ -148,6 +151,7 @@ private enum SupportSettingsEntry: ItemListNodeEntry {
         case templatesAutocomplete
         case templatesOwn
         case templatesImport
+        case templatesRepos
         case templatesReload
         case templatesFile(String)
         case templatesInfo
@@ -184,6 +188,7 @@ private enum SupportSettingsEntry: ItemListNodeEntry {
     case templatesAutocomplete(String, Bool)
     case templatesOwn(title: String, label: String)
     case templatesImport(String)
+    case templatesRepos(title: String, label: String)
     case templatesReload(title: String, isEnabled: Bool)
     case templatesFile(index: Int32, name: String, info: String, isRevealed: Bool)
     case templatesInfo(String)
@@ -212,7 +217,7 @@ private enum SupportSettingsEntry: ItemListNodeEntry {
             return SupportSettingsSection.loading.rawValue
         case .shortcuts:
             return SupportSettingsSection.shortcuts.rawValue
-        case .templatesHeader, .templatesAutocomplete, .templatesOwn, .templatesImport, .templatesReload, .templatesFile, .templatesInfo:
+        case .templatesHeader, .templatesAutocomplete, .templatesOwn, .templatesImport, .templatesRepos, .templatesReload, .templatesFile, .templatesInfo:
             return SupportSettingsSection.templates.rawValue
         }
     }
@@ -281,6 +286,8 @@ private enum SupportSettingsEntry: ItemListNodeEntry {
             return .templatesOwn
         case .templatesImport:
             return .templatesImport
+        case .templatesRepos:
+            return .templatesRepos
         case .templatesReload:
             return .templatesReload
         case let .templatesFile(_, name, _, _):
@@ -354,10 +361,12 @@ private enum SupportSettingsEntry: ItemListNodeEntry {
             return 106
         case .templatesImport:
             return 107
-        case .templatesReload:
+        case .templatesRepos:
             return 108
+        case .templatesReload:
+            return 109
         case let .templatesFile(index, _, _, _):
-            return 109 + index
+            return 110 + index
         case .templatesInfo:
             return Int32.max
         }
@@ -502,6 +511,10 @@ private enum SupportSettingsEntry: ItemListNodeEntry {
             return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: title, kind: .generic, alignment: .natural, sectionId: self.section, style: .blocks, action: {
                 arguments.importTemplates()
             })
+        case let .templatesRepos(title, label):
+            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: title, label: label, sectionId: self.section, style: .blocks, action: {
+                arguments.openTemplateRepos()
+            }, tag: SupportSettingsEntryTag.templateRepos)
         case let .templatesReload(title, isEnabled):
             return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: title, kind: isEnabled ? .generic : .disabled, alignment: .natural, sectionId: self.section, style: .blocks, action: {
                 if isEnabled {
@@ -605,6 +618,7 @@ private func supportSettingsEntries(presentationData: PresentationData, settings
         entries.append(.templatesAutocomplete(strings.Support_Templates_Autocomplete, settings.templatesAutocomplete))
         entries.append(.templatesOwn(title: strings.Support_Templates_MyTemplates, label: templates.ownTemplateCount == 0 ? "" : "\(templates.ownTemplateCount)"))
         entries.append(.templatesImport(strings.Support_Templates_Import))
+        entries.append(.templatesRepos(title: strings.Support_Templates_Repos, label: templates.repos.isEmpty ? "" : "\(templates.repos.count)"))
         entries.append(.templatesReload(title: templates.isReloading ? strings.Support_Templates_Reloading : strings.Support_Templates_Reload, isEnabled: !templates.isReloading))
         for (index, file) in templates.files.enumerated() {
             entries.append(.templatesFile(index: Int32(index), name: file.name, info: supportTemplateFileInfo(strings: strings, file: file), isRevealed: file.name == revealedTemplateFile))
@@ -710,6 +724,10 @@ public func supportSettingsController(context: AccountContext, focusOnItemTag: S
     }, openTemplates: { source in
         if let manager = context.supportTemplates {
             pushControllerImpl?(supportTemplatesListController(context: context, manager: manager, source: source))
+        }
+    }, openTemplateRepos: {
+        if let manager = context.supportTemplates {
+            pushControllerImpl?(supportTemplateReposController(context: context, manager: manager))
         }
     })
 

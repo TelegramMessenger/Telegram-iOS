@@ -87,19 +87,22 @@ public func supportTemplatesFileChangeErrorText(_ error: SupportTemplatesFileCha
     }
 }
 
-public func supportPresentTemplatesReloadResult(context: AccountContext, result: SupportTemplatesReloadResult, successText: String, elevatedLayout: Bool, present: @escaping (ViewController) -> Void) {
+public func supportPresentTemplatesReloadResult(context: AccountContext, result: SupportTemplatesReloadResult, repoFailures: [SupportTemplateRepoFailure] = [], successText: String, elevatedLayout: Bool, present: @escaping (ViewController) -> Void) {
     let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+    let errors = repoFailures.map { failure in
+        return presentationData.strings.Support_Templates_RepoFileError.replacingOccurrences(of: "{error}", with: supportTemplatesFileChangeErrorText(failure.error, presentationData: presentationData)).replacingOccurrences(of: "{name}", with: failure.fileName)
+    } + result.errors.map { supportTemplatesErrorText($0, presentationData: presentationData) }
     var updated: String?
     if !result.updatedFiles.isEmpty {
         updated = presentationData.strings.Support_Templates_Updated.replacingOccurrences(of: "{files}", with: result.updatedFiles.joined(separator: ", "))
     }
-    if result.errors.isEmpty {
+    if errors.isEmpty {
         let text = updated.flatMap { "\(successText) \($0)" } ?? successText
         present(UndoOverlayController(presentationData: presentationData, content: .info(title: nil, text: text, timeout: nil, customUndoText: nil), elevatedLayout: elevatedLayout, action: { _ in
             return false
         }))
     } else {
-        let text = (result.errors.map { supportTemplatesErrorText($0, presentationData: presentationData) } + (updated.flatMap { [$0] } ?? [])).joined(separator: "\n\n")
+        let text = (errors + (updated.flatMap { [$0] } ?? [])).joined(separator: "\n\n")
         present(textAlertController(context: context, title: presentationData.strings.Support_Templates_ErrorsTitle, text: text, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {
         })]))
     }

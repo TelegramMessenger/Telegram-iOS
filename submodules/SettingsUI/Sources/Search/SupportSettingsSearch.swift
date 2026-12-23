@@ -76,6 +76,7 @@ func supportSearchableItems(context: AccountContext) -> [SettingsSearchableItem]
         item("support/chats-period", strings.Support_ChatLoading_SearchPeriod, synonyms(strings.Support_ChatLoading_SearchPeriodSynonyms), [title], .period),
         item("support/load-more", strings.Support_ChatLoading_SearchLoadMore, synonyms(strings.Support_ChatLoading_SearchLoadMoreSynonyms), [title], .loadMore),
         item("support/auto-download", strings.Support_Quiet_AutoDownload, synonyms(strings.Support_Quiet_AutoDownloadSynonyms), [title], .automaticMediaDownload),
-        item("support/in-app-notifications", strings.Support_Quiet_InAppNotifications, synonyms(strings.Support_Quiet_InAppNotificationsSynonyms), [title], .inAppNotifications)
+        item("support/in-app-notifications", strings.Support_Quiet_InAppNotifications, synonyms(strings.Support_Quiet_InAppNotificationsSynonyms), [title], .inAppNotifications),
+        item("support/template-repos", strings.Support_Templates_Repos, synonyms(strings.Support_Templates_ReposSynonyms), [title], .templateRepos)
     ]
 }
