@@ -75,13 +75,13 @@ private class DetailsChatPlaceholderNode: ASDisplayNode, NavigationDetailsPlaceh
 }
 
 public final class TelegramRootController: NavigationController, TelegramRootControllerInterface {
-    private let context: AccountContext
+    let context: AccountContext
     
     public var rootTabController: TabBarController?
     
     public var contactsController: ContactsController?
     private weak var pushedContactsController: ContactsController?
-    private var supportAddContactController: ContactsController?
+    var supportAddContactController: ContactsController?
     public var callListController: CallListController?
     public var chatListController: ChatListController?
     public var accountSettingsController: PeerInfoScreen?
@@ -96,10 +96,9 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
     private var applicationInFocusDisposable: Disposable?
     private var storyUploadEventsDisposable: Disposable?
     private var supportChatListBesideDisposable: Disposable?
-    private var supportPendingBesideState: (hidesTabBarItems: Bool, hidesTabBar: Bool, showsListOnly: Bool, narrowListPeerId: EnginePeer.Id?)?
-    private var supportChatListWidth: CGFloat? = (UserDefaults.standard.object(forKey: TelegramRootController.supportChatListWidthKey) as? Double).map { CGFloat($0) }
-    private var supportChatListWidthLayout: ContainerViewLayout?
-    private static let supportChatListWidthKey = "supportChatListColumnWidth"
+    var supportPendingBesideState: SupportChatListBesideState?
+    var supportChatListWidth: CGFloat? = TelegramRootController.supportStoredChatListWidth()
+    var supportChatListWidthLayout: ContainerViewLayout?
     
     override public var minimizedContainer: MinimizedContainer? {
         didSet {
@@ -220,78 +219,27 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
     override public var animatesRootContainerChange: Bool {
         return self.context.supportContext != nil
     }
-    
+
     override public func rootContainerMasterWidth(for layout: ContainerViewLayout) -> CGFloat? {
-        let narrowListPeerId = self.supportPendingBesideState != nil ? self.supportPendingBesideState?.narrowListPeerId : (self.chatListController as? ChatListSupportHost)?.supportNarrowListPeerId
-        guard narrowListPeerId != nil else {
-            return nil
-        }
-        return layout.safeInsets.left + 72.0
+        return self.supportMasterWidth(for: layout)
     }
-    
-    private func supportChatListWidthLimits(layout: ContainerViewLayout) -> ClosedRange<CGFloat>? {
-        let maxWidth = min(540.0, layout.size.width - 380.0)
-        guard maxWidth >= 260.0 else {
-            return nil
-        }
-        return 260.0 ... maxWidth
-    }
-    
+
     override public func rootContainerResizableMasterWidth(for layout: ContainerViewLayout) -> CGFloat? {
-        guard self.context.supportContext != nil, layout.deviceMetrics.type == .tablet, let limits = self.supportChatListWidthLimits(layout: layout) else {
-            return nil
-        }
-        self.supportChatListWidthLayout = layout
-        let width = self.supportChatListWidth ?? splitMasterWidth(containerSize: layout.size, division: layout.division)
-        return floor(min(max(width, limits.lowerBound), limits.upperBound))
+        return self.supportResizableMasterWidth(for: layout)
     }
-    
+
     override public func rootContainerMasterWidthDragged(to width: CGFloat, isFinal: Bool) {
-        guard let layout = self.supportChatListWidthLayout, let limits = self.supportChatListWidthLimits(layout: layout) else {
-            return
-        }
-        let width = floor(min(max(width, limits.lowerBound), limits.upperBound))
-        self.supportChatListWidth = width
-        if isFinal {
-            UserDefaults.standard.set(Double(width), forKey: TelegramRootController.supportChatListWidthKey)
-        }
+        self.supportMasterWidthDragged(to: width, isFinal: isFinal)
     }
-    
+
     override public func rootContainerMetrics(for layout: ContainerViewLayout) -> LayoutMetrics {
-        guard let supportContext = self.context.supportContext, case .compact = layout.metrics.widthClass else {
-            return layout.metrics
-        }
-        let isLandscape = layout.size.width > layout.size.height
-        let chatListBeside = supportContext.currentChatListBeside
-        var openChatPeerId: EnginePeer.Id?
-        if supportChatListBesideUsesSplitView(chatListBeside, isLandscape: isLandscape), self.rootTabController?.currentController === self.chatListController {
-            for controller in self.viewControllers.reversed() {
-                if let controller = controller as? ChatControllerImpl, let peerId = controller.chatLocation.peerId {
-                    openChatPeerId = peerId
-                    break
-                }
-            }
-        }
-        let showsListBesideChat = openChatPeerId != nil
-        let narrowsList = showsListBesideChat && supportChatListBesideNarrowsList(chatListBeside, isLandscape: isLandscape)
-        self.supportPendingBesideState = (showsListBesideChat && !narrowsList, narrowsList, showsListBesideChat, narrowsList ? openChatPeerId : nil)
-        if showsListBesideChat {
-            return LayoutMetrics(widthClass: .regular, heightClass: .regular, orientation: layout.metrics.orientation, windowSize: layout.metrics.windowSize)
-        }
-        return layout.metrics
+        return self.supportRootMetrics(for: layout)
     }
-    
+
     override public func applyRootContainerState() {
-        guard let state = self.supportPendingBesideState else {
-            return
-        }
-        self.supportPendingBesideState = nil
-        (self.rootTabController as? TabBarControllerImpl)?.hidesTabBarItems = state.hidesTabBarItems
-        (self.rootTabController as? TabBarControllerImpl)?.hidesTabBar = state.hidesTabBar
-        (self.chatListController as? ChatListSupportHost)?.supportShowsListOnly = state.showsListOnly
-        (self.chatListController as? ChatListSupportHost)?.supportNarrowListPeerId = state.narrowListPeerId
+        self.supportApplyBesideState()
     }
-    
+
     public func addRootControllers(showCallsTab: Bool, showNewsTab: Bool) {
         let tabBarController = TabBarControllerImpl(theme: self.presentationData.theme, strings: self.presentationData.strings, maxItemLength: self.context.supportContext != nil ? 96.0 : nil)
         tabBarController.navigationPresentation = .master
@@ -320,7 +268,7 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
         if !showNewsTab && self.context.supportContext == nil {
             controllers.append(contactsController)
         }
-
+        
         if showCallsTab && self.context.supportContext == nil {
             controllers.append(callListController)
         }
@@ -1033,12 +981,6 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
         }
     }
     
-    public func openAddContact() {
-        let contactsController = self.contactsController ?? ContactsController(context: self.context)
-        self.supportAddContactController = contactsController
-        contactsController.addPressed()
-    }
-
     public func openContacts() {
         guard let rootTabController = self.rootTabController else {
             return

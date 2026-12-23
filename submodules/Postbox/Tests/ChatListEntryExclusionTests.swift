@@ -133,14 +133,14 @@ final class ChatListEntryExclusionTests: XCTestCase {
 
     func testAFolderLeavesOutExcludedChatsIncludingOnesPinnedOnlyInTheMainList() {
         self.seed()
-        let predicate = ChatListFilterPredicate(includePeerIds: [], excludePeerIds: [], pinnedPeerIds: [], messageTagSummary: nil, includeAdditionalPeerGroupIds: [], include: { _, _, _, _, _ in true })
+        let predicate = ChatListFilterPredicate(includePeerIds: [], excludePeerIds: [], pinnedPeerIds: [], messageCounterKind: nil, includeAdditionalPeerGroupIds: [], include: { _, _, _, _, _ in true })
         let recorder = self.fixture.observe(self.fixture.postbox.tailChatListView(groupId: .root, filterPredicate: predicate, exclusion: self.exclusion, count: 10, summaryComponents: ChatListEntrySummaryComponents()) |> map { $0.0 })
         XCTAssertEqual(self.peerOrder(in: recorder.waitForValues(count: 1).last), [self.unreadChat, self.noStateChat])
     }
 
     func testAFolderKeepsItsOwnPinnedChat() {
         self.seed()
-        let predicate = ChatListFilterPredicate(includePeerIds: [], excludePeerIds: [], pinnedPeerIds: [self.readChat], messageTagSummary: nil, includeAdditionalPeerGroupIds: [], include: { _, _, _, _, _ in true })
+        let predicate = ChatListFilterPredicate(includePeerIds: [], excludePeerIds: [], pinnedPeerIds: [self.readChat], messageCounterKind: nil, includeAdditionalPeerGroupIds: [], include: { _, _, _, _, _ in true })
         let recorder = self.fixture.observe(self.fixture.postbox.tailChatListView(groupId: .root, filterPredicate: predicate, exclusion: self.exclusion, count: 10, summaryComponents: ChatListEntrySummaryComponents()) |> map { $0.0 })
         XCTAssertTrue(self.peerOrder(in: recorder.waitForValues(count: 1).last).contains(self.readChat))
     }

@@ -83,7 +83,7 @@ final class ChatListIndexEnumerationTests: XCTestCase {
         let excluded = self.oldChat
         var included: [Bool] = []
         self.fixture.transaction { transaction in
-            let predicate = ChatListFilterPredicate(includePeerIds: [], excludePeerIds: [excluded], pinnedPeerIds: [], messageTagSummary: nil, includeAdditionalPeerGroupIds: [], include: { _, _, _, _, _ in true })
+            let predicate = ChatListFilterPredicate(includePeerIds: [], excludePeerIds: [excluded], pinnedPeerIds: [], messageCounterKind: nil, includeAdditionalPeerGroupIds: [], include: { _, _, _, _, _ in true })
             let matcher = transaction.chatListFilterMatcher(groupId: .root, predicate: predicate)
             for peerId in [self.newChat, self.oldChat] {
                 if let (_, index) = transaction.getPeerChatListIndex(peerId) {
