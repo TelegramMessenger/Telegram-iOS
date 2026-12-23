@@ -91,6 +91,7 @@ import SendInviteLinkScreen
 import PeerInfoVisualMediaPaneNode
 import PeerInfoStoryGridScreen
 import StoryContainerScreen
+import SupportUserInfoScreen
 import ChatAvatarNavigationNode
 import PeerReportScreen
 import WebUI
@@ -7167,23 +7168,8 @@ public final class PeerInfoScreenImpl: ViewController, PeerInfoScreen, KeyShortc
         self.supportOccupationDisposable.dispose()
     }
     
-    // A support agent reading the profile of the chat beneath it still holds that chat.
     private func updateSupportOccupation(isVisible: Bool) {
-        guard isVisible, let supportContext = self.context.supportContext, let viewControllers = self.navigationController?.viewControllers, let index = viewControllers.firstIndex(where: { $0 === self }), index > 0, let chatController = viewControllers[index - 1] as? ChatController, case let .peer(chatPeerId) = chatController.chatLocation, chatPeerId == self.peerId else {
-            self.supportOccupationDisposable.set(nil)
-            return
-        }
-        let peerId = self.peerId
-        self.supportOccupationDisposable.set((self.context.sharedContext.applicationBindings.applicationInForeground
-        |> distinctUntilChanged
-        |> mapToSignal { inForeground -> Signal<Never, NoError> in
-            if !inForeground {
-                return .complete()
-            }
-            return Signal { _ in
-                return supportContext.openChat(peerId: peerId)
-            }
-        }).start())
+        self.supportOccupationDisposable.set(isVisible ? supportProfileOccupation(context: self.context, controller: self, peerId: self.peerId) : nil)
     }
     
     override public func loadDisplayNode() {

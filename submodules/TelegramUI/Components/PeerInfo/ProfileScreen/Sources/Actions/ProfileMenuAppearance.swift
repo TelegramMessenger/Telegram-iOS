@@ -245,6 +245,12 @@ func profileMenuItemAppearance(_ item: ProfileMenuItem, strings: PresentationStr
     case .editNote:
         // Today's Edit enters edit mode after the menu closes (`PeerInfoScreenOpenNote.swift:43-61`).
         return ProfileMenuItemAppearance(text: strings.PeerInfo_NoteActionEdit, icon: contextIcon("Edit"), actsAfterDismissal: true)
+    case .editSupportInfo:
+        return ProfileMenuItemAppearance(text: strings.Support_Info_EditTitle, icon: contextIcon("Edit"))
+    case .editSupportInfoRow:
+        return ProfileMenuItemAppearance(text: strings.Common_Edit, icon: contextIcon("Edit"), actsAfterDismissal: true)
+    case .copySupportInfo:
+        return ProfileMenuItemAppearance(text: strings.Conversation_ContextMenuCopy, icon: contextIcon("Copy"), actsAfterDismissal: true)
     // Business hours and location (`PeerInfoScreenBusinessActions`): each closes its menu before it acts.
     case .copyBusinessHours:
         return ProfileMenuItemAppearance(text: strings.MyProfile_HoursActionCopy, icon: contextIcon("Copy"), actsAfterDismissal: true)

@@ -186,7 +186,7 @@ extension ProfileSnapshot {
             canDeleteHistory: canDeleteHistory
         )
         menu.isBroadcast = true
-        menu.starGiftsAvailable = cachedData?.flags.contains(.starGiftsAvailable) ?? false
+        menu.starGiftsAvailable = context.supportContext == nil && (cachedData?.flags.contains(.starGiftsAvailable) ?? false)
         // Today's More lists the buttons the header folded: the unfolded set's Search, gone from the row.
         let unfoldedKeys = peerInfoHeaderButtons(peer: peer, cachedData: data.cachedData, isOpenedFromChat: isOpenedFromChat, isExpanded: false, videoCallsEnabled: true, isSecretChat: false, isContact: false, isSupportAccount: context.supportContext != nil, threadInfo: nil)
         menu.searchInMore = unfoldedKeys.contains(.search) && !buttonKeys.contains(.search)

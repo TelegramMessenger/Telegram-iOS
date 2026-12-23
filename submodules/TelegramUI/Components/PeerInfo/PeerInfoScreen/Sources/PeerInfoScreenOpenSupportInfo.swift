@@ -8,7 +8,6 @@ import AsyncDisplayKit
 import ContextUI
 import Pasteboard
 import UndoUI
-import OverlayStatusController
 import PresentationDataUtils
 import SupportUserInfoScreen
 
@@ -39,42 +38,9 @@ extension PeerInfoScreenNode {
     }
 
     func openSupportInfoEditor() {
-        guard let supportContext = self.context.supportContext, case let .user(user) = self.data?.peer else {
+        guard case let .user(user) = self.data?.peer else {
             return
         }
-        let context = self.context
-        let peerId = user.id
-        let presentationData = self.presentationData
-
-        let progressSignal = Signal<Never, NoError> { [weak self] _ in
-            let controller = OverlayStatusController(theme: presentationData.theme, type: .loading(cancelled: {
-                self?.supportInfoEditDisposable.set(nil)
-            }))
-            self?.controller?.present(controller, in: .window(.root))
-            return ActionDisposable { [weak controller] in
-                Queue.mainQueue().async {
-                    controller?.dismiss()
-                }
-            }
-        }
-        |> runOn(Queue.mainQueue())
-        |> delay(0.15, queue: Queue.mainQueue())
-        let progressDisposable = progressSignal.start()
-
-        self.supportInfoEditDisposable.set((context.engine.peers.refreshSupportUserInfo(peerId: peerId)
-        |> deliverOnMainQueue
-        |> afterDisposed {
-            Queue.mainQueue().async {
-                progressDisposable.dispose()
-            }
-        }).start(error: { [weak self] _ in
-            guard let self else {
-                return
-            }
-            self.controller?.present(UndoOverlayController(presentationData: presentationData, content: .info(title: nil, text: presentationData.strings.Support_Info_LoadError, timeout: nil, customUndoText: nil), action: { _ in return false }), in: .current)
-        }, completed: { [weak self] in
-            let screen = SupportUserInfoScreen(context: context, peerId: peerId, info: supportContext.currentUserInfo(peerId: peerId))
-            self?.controller?.present(screen, in: .window(.root))
-        }))
+        openSupportUserInfoEditor(context: self.context, peerId: user.id, presentationData: self.presentationData, controller: self.controller, disposable: self.supportInfoEditDisposable)
     }
 }

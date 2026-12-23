@@ -17,6 +17,7 @@ import AvatarNode
 import PeerNameColorItem
 import BoostLevelIconComponent
 import PeerInfoData
+import SupportUserInfoScreen
 
 private let enabledPublicBioEntities: EnabledEntityTypes = [.allUrl, .mention, .hashtag]
 private let enabledPrivateBioEntities: EnabledEntityTypes = [.internalUrl, .mention, .hashtag]
@@ -187,9 +188,8 @@ func infoItems(
         
         if context.supportContext != nil, user.id != context.account.peerId, data.chatPeer?.id.namespace != Namespaces.Peer.SecretChat {
             if let info = data.supportUserInfo {
-                let dateText = humanReadableStringForTimestamp(strings: presentationData.strings, dateTimeFormat: presentationData.dateTimeFormat, timestamp: info.date, alwaysShowTime: true).string
                 let entities = generateTextEntities(info.text, enabledTypes: [.mention, .hashtag, .allUrl], currentEntities: info.entities)
-                items[currentPeerInfoSection]!.append(PeerInfoScreenLabeledValueItem(id: ItemSupportInfo, label: info.author.isEmpty ? dateText : presentationData.strings.Support_Info_Label.replacingOccurrences(of: "{date}", with: dateText).replacingOccurrences(of: "{author}", with: info.author), text: info.text, entities: entities, handleSpoilers: true, textColor: .primary, textBehavior: .multiLine(maxLines: 0, enabledEntities: []), action: nil, linkItemAction: bioLinkAction, button: nil, contextAction: supportInfoContextAction, requestLayout: { animated in
+                items[currentPeerInfoSection]!.append(PeerInfoScreenLabeledValueItem(id: ItemSupportInfo, label: supportUserInfoLabel(info, strings: presentationData.strings, dateTimeFormat: presentationData.dateTimeFormat), text: info.text, entities: entities, handleSpoilers: true, textColor: .primary, textBehavior: .multiLine(maxLines: 0, enabledEntities: []), action: nil, linkItemAction: bioLinkAction, button: nil, contextAction: supportInfoContextAction, requestLayout: { animated in
                     interaction.requestLayout(animated)
                 }))
             } else {

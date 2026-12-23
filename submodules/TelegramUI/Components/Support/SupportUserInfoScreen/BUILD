@@ -24,6 +24,8 @@ swift_library(
         "//submodules/UndoUI",
         "//submodules/PresentationDataUtils",
         "//submodules/ProgressNavigationButtonNode",
+        "//submodules/OverlayStatusController",
+        "//submodules/TelegramStringFormatting",
     ],
     visibility = [
         "//visibility:public",

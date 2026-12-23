@@ -161,6 +161,8 @@ final class ProfileScreenComponent: Component {
             return "bio"
         case .note:
             return "note"
+        case .supportInfo:
+            return "supportInfo"
         case .businessHours:
             return "businessHours"
         case .location:
@@ -230,6 +232,7 @@ final class ProfileScreenComponent: Component {
         var ownerIsPremium: Bool
         var noteEntities: [MessageTextEntity]
         var viewerIsPremium: Bool
+        var supportInfoEntities: [MessageTextEntity]
         var expandedRowIds: Set<String>
         /// The rows drawn by views of their own (business hours, location), by row id.
         var customRows: [String: ProfileInfoRowCustomContent] = [:]
@@ -308,6 +311,16 @@ final class ProfileScreenComponent: Component {
                 }
                 valueText = ProfileScreenComponent.entityText(text, entities: entities, color: colors.value, linkColor: colors.accentAction, fontSize: 17.0)
                 collapse = ProfileInfoCardView.Collapse(collapsedValue: ProfileScreenComponent.entityText(trimToLineCount(text, lineCount: 3), entities: entities, color: colors.value, linkColor: colors.accentAction, fontSize: 17.0), isExpanded: textContext.expandedRowIds.contains(rowId), moreTitle: strings.PeerInfo_BioExpand)
+            case .supportInfo(.add):
+                label = ""
+                value = strings.Support_Info_AddTitle
+                valueText = NSAttributedString(string: value, attributes: ProfileInfoCardView.valueAttributes(color: colors.accentAction))
+            case let .supportInfo(.info(infoLabel, text)):
+                // The whole note, as today's (`PeerInfoProfileItems.swift`, `maxLines: 0`).
+                label = infoLabel
+                value = text
+                handleSpoilers = true
+                valueText = ProfileScreenComponent.entityText(text, entities: generateTextEntities(text, enabledTypes: [.mention, .hashtag, .allUrl], currentEntities: textContext.supportInfoEntities), color: colors.value, linkColor: colors.accentAction, fontSize: 17.0)
             case let .groupLink(main, additional):
                 // Today's group link (`PeerInfoProfileItems.swift:687-723`): the URL in the accent colour, "also @…".
                 label = strings.Channel_LinkItem
@@ -389,6 +402,9 @@ final class ProfileScreenComponent: Component {
                 accessibilityMoreLabel: strings.Common_More,
                 iconAccessibilityLabel: iconAccessibilityLabel
             )
+            if case .supportInfo(.add) = row {
+                cardRow.isAction = true
+            }
             if case let .botInfo(_, button?) = row {
                 // A bot's Open App or Add Key, under its about (today's `PeerInfoScreenLabeledValueItem.Button`).
                 let title: String
@@ -1315,6 +1331,7 @@ final class ProfileScreenComponent: Component {
                     ownerIsPremium: ownerIsPremium,
                     noteEntities: (component.data?.cachedData as? CachedUserData)?.note?.entities ?? [],
                     viewerIsPremium: component.context.isPremium,
+                    supportInfoEntities: component.data?.supportUserInfo?.entities ?? [],
                     expandedRowIds: self.expandedRowIds
                 )
                 if content.infoRows.contains(.businessHours), let businessHours = (component.data?.cachedData as? CachedUserData)?.businessHours {
@@ -3903,6 +3920,9 @@ final class ProfileScreenComponent: Component {
         /// Post Story in the bar (today's `channelCanPostStories`, slice 5b): the account may post the group's stories, and
         /// Premium is not required or it has it.
         var canPostStories: Bool {
+            if self.component?.context.supportContext != nil {
+                return false
+            }
             // My Profile's (slice 7b, today's NB:95-100): the handler checks the availability and shows the limits.
             if self.snapshot?.isMyProfile == true {
                 return true

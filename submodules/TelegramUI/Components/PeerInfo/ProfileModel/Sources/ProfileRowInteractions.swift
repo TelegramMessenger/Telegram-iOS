@@ -73,6 +73,8 @@ public struct ProfileRowContext: Equatable {
     public var canEdit: Bool
     /// My Profile (slice 7b): the rows' Edit and Remove, no calls; the birthday's and bio's tap is the menu.
     public var isMyProfile: Bool
+    /// The viewing account is a support account: no Telegram calls and no birthday gift.
+    public var isSupportAccount: Bool = false
 
     public init(accountIsFromUS: Bool, birthdayGiftAllowed: Bool, canTranslateBio: Bool, canEdit: Bool = false, isMyProfile: Bool = false) {
         self.accountIsFromUS = accountIsFromUS
@@ -99,7 +101,7 @@ public func profileRowInteraction(_ row: ProfileInfoRow, context: ProfileRowCont
             tip: isAnonymous && !context.accountIsFromUS ? .anonymousNumber : nil
         )
     case let .phone(_, isAnonymous):
-        var menu: [ProfileMenuEntry] = [
+        var menu: [ProfileMenuEntry] = context.isSupportAccount ? [] : [
             menuItem(.telegramCall, .call(isVideo: false)),
             menuItem(.telegramVideoCall, .call(isVideo: true))
         ]
@@ -125,13 +127,15 @@ public func profileRowInteraction(_ row: ProfileInfoRow, context: ProfileRowCont
         return ProfileRowInteraction(tap: .perform(.shareUsername), menu: [menuItem(.copyGroupLink, .copyGroupLink)], iconAction: .showQrCode)
     case let .birthday(_, isToday) where context.isMyProfile:
         // My Profile (OBD:13-67): the tap is the menu, Edit first; the gift icon gifts yourself, as today's.
-        return ProfileRowInteraction(tap: .menu, menu: [menuItem(.editBirthday, .editBirthday), menuItem(.copyBirthday, .copyBirthday)], iconAction: isToday ? .sendGift : nil)
+        return ProfileRowInteraction(tap: .menu, menu: [menuItem(.editBirthday, .editBirthday), menuItem(.copyBirthday, .copyBirthday)], iconAction: isToday && !context.isSupportAccount ? .sendGift : nil)
     case let .birthday(_, isToday):
         return ProfileRowInteraction(
-            tap: isToday && context.birthdayGiftAllowed ? .perform(.sendGift) : .none,
+            tap: isToday && context.birthdayGiftAllowed && !context.isSupportAccount ? .perform(.sendGift) : .none,
             menu: [menuItem(.copyBirthday, .copyBirthday)],
-            iconAction: isToday ? .sendGift : nil
+            iconAction: isToday && !context.isSupportAccount ? .sendGift : nil
         )
+    case let .supportInfo(info):
+        return profileSupportInfoInteraction(info)
     case .fakeChannelWarning(canCopy: false), .scamChannelWarning(canCopy: false), .fakeGroupWarning(canCopy: false), .scamGroupWarning(canCopy: false):
         // Nothing to copy: no menu, as today's (6a review M3).
         return ProfileRowInteraction(tap: .none, menu: [])

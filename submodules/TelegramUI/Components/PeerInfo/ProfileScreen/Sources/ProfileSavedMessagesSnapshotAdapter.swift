@@ -51,14 +51,13 @@ extension ProfileSnapshot {
                 emojiStatusFileId = fileId
             }
         }
-        let premiumConfiguration = PremiumConfiguration.with(appConfiguration: context.currentAppConfiguration.with { $0 })
         let badges = profileBadges(
             isVerified: headerPeer?.isVerified ?? false,
             isFake: isAccount ? false : (headerPeer?.isFake ?? false),
             isScam: isAccount ? false : (headerPeer?.isScam ?? false),
             emojiStatusFileId: emojiStatusFileId,
-            isPremium: isAccount ? false : (headerPeer?.isPremium ?? false),
-            isPremiumEnabled: !premiumConfiguration.isPremiumDisabled,
+            isPremium: isAccount ? false : (headerPeer?.showsPremiumStar ?? false),
+            isPremiumEnabled: context.premiumBadgesShown,
             isOwnPeer: isAccount,
             isSuspiciousPeer: false,
             verificationIconFileId: headerPeer?.verificationIconFileId

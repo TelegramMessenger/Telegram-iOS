@@ -53,6 +53,10 @@ public enum ProfileMenuItemKind: Equatable {
     case reportProfileVideo
     /// The note's menu Edit (slice 3a, `PeerInfo_NoteActionEdit`).
     case editNote
+    /// A support account's note about the user: the More menu's (`Support_Info_EditTitle`), its row's Edit and Copy.
+    case editSupportInfo
+    case editSupportInfoRow
+    case copySupportInfo
     case clearMessages
     case clearConfirmationTitle
     /// A group's Clear Messages title (`PeerInfo_ClearConfirmationGroup`).
@@ -278,6 +282,10 @@ public struct ProfileMoreMenuInput: Equatable {
     public var canReport: Bool
     /// A bot's facts (slice 4a); nil for a user.
     public var bot: ProfileBotMenuFacts?
+    /// The viewing account is a support account: no secret chat, gift or money.
+    public var isSupportAccount: Bool = false
+    /// The support note can be edited (`ProfileSnapshot.supportInfo` is set).
+    public var canEditSupportInfo: Bool = false
 
     public init(isSecretChat: Bool, isContact: Bool, isSupport: Bool, isDeleted: Bool, isBlocked: Bool, hasPhone: Bool, hasEncryptionKey: Bool, sendsPaidMessages: Bool, giftsDisallowed: Bool, walletAvailable: Bool, canTranslateChat: Bool, autoDeleteSeconds: Int32?, sharingDisabled: Bool, canReport: Bool) {
         self.isSecretChat = isSecretChat
@@ -365,22 +373,25 @@ private func profileBotMenuEntries(_ bot: ProfileBotMenuFacts) -> [ProfileMenuEn
 public func profileUserMoreMenu(_ input: ProfileMoreMenuInput) -> [ProfileMenuEntry] {
     let isBot = input.bot != nil
     var leading: [ProfileMenuEntry] = []
+    if input.canEditSupportInfo {
+        leading.append(entry(.editSupportInfo, .editSupportInfo))
+    }
     if !isBot && !input.hasEncryptionKey && !input.isDeleted {
         leading.append(entry(.changeWallpaper, .changeWallpaper))
     }
     if let bot = input.bot {
         leading.append(contentsOf: profileBotMenuEntries(bot))
     }
-    if !isBot && !input.isSecretChat && !input.isSupport && !input.sendsPaidMessages {
+    if !isBot && !input.isSecretChat && !input.isSupport && !input.sendsPaidMessages && !input.isSupportAccount {
         leading.append(entry(.startSecretChat, .startSecretChat))
     }
     if !isBot && input.isContact && input.hasPhone {
         leading.append(entry(.shareContact, .shareContact))
     }
-    if !isBot && !input.isSecretChat && !input.isDeleted && !input.isSupport && !input.giftsDisallowed {
+    if !isBot && !input.isSecretChat && !input.isDeleted && !input.isSupport && !input.giftsDisallowed && !input.isSupportAccount {
         leading.append(entry(.sendGift, .sendGift))
     }
-    if !isBot && input.walletAvailable && !input.isSecretChat && !input.isDeleted && !input.isSupport {
+    if !isBot && input.walletAvailable && !input.isSecretChat && !input.isDeleted && !input.isSupport && !input.isSupportAccount {
         leading.append(entry(.sendMoney, .sendMoney))
     }
     if input.canTranslateChat {

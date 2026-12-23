@@ -19,6 +19,7 @@ import ContextUI
 import UndoUI
 import UIKitRuntimeUtils
 import PeerInfoVisualMediaPaneNode
+import SupportUserInfoScreen
 
 /// The v2 profile (spec §4): a ComponentFlow screen fed by today's `peerInfoScreenData`. It owns the actions' plumbing
 /// (spec §4.2.3): the environment the handlers act through, the router, and the one menu presenter.
@@ -231,6 +232,7 @@ public final class ProfileScreen: ViewControllerComponentContainer, PeerInfoScre
         actionRouter.register(ProfileChatSettingsHandler(environment: actionEnvironment))
         actionRouter.register(ProfileGiftHandler(environment: actionEnvironment))
         actionRouter.register(ProfileSharingHandler(environment: actionEnvironment))
+        actionRouter.register(ProfileSupportHandler(environment: actionEnvironment))
         actionRouter.register(ProfileHeaderTapHandler(environment: actionEnvironment))
         actionRouter.register(ProfileBotHandler(environment: actionEnvironment))
         actionRouter.register(ProfileGroupHandler(environment: actionEnvironment))
@@ -784,6 +786,7 @@ public final class ProfileScreen: ViewControllerComponentContainer, PeerInfoScre
         self.orbitGiftsDisposable?.dispose()
         self.forumTopicExceptionsDisposable?.dispose()
         self.personalChannelsDisposable?.dispose()
+        self.supportOccupationDisposable.dispose()
         self.dataDisposable?.dispose()
         self.settingsDisposable?.dispose()
         self.reactionDisposable?.dispose()
@@ -993,6 +996,7 @@ public final class ProfileScreen: ViewControllerComponentContainer, PeerInfoScre
 
     override public func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        self.supportOccupationDisposable.set(nil)
         self.isDisappearing = true
         self.dismissAllTooltips()
     }
@@ -1063,6 +1067,7 @@ public final class ProfileScreen: ViewControllerComponentContainer, PeerInfoScre
     }
 
     private var personalChannelsDisposable: Disposable?
+    private let supportOccupationDisposable = MetaDisposable()
 
     /// My Profile's channels that may be the personal one (today's `refreshHasPersonalChannelsIfNeeded`, on every appearance):
     /// the edit page offers Personal Channel when one exists.
@@ -1086,6 +1091,7 @@ public final class ProfileScreen: ViewControllerComponentContainer, PeerInfoScre
 
     override public func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        self.supportOccupationDisposable.set(supportProfileOccupation(context: self.context, controller: self, peerId: self.peerId))
         self.refreshPersonalChannelsIfNeeded()
         // The chat-title expansion's intro waits for the page's return (`ProfileOrbitIntro.landsOnReturn`).
         if !(self.orbitIntro.landsOnReturn && self.pageView?.isLentToExpansion == true) {

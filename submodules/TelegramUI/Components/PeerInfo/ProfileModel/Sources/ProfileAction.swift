@@ -103,6 +103,9 @@ public enum ProfileAction: Equatable {
     case copyBio
     case translateBio
     case copyNote
+    /// A support account's note about the user.
+    case editSupportInfo
+    case copySupportInfo
     /// A group's or channel's `https://t.me/<name>` copied ("Link copied", slice 5a).
     case copyGroupLink
 
