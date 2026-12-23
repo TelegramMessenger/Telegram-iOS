@@ -1073,7 +1073,7 @@ public final class ChatListView {
                         return !filterPredicate.namesPeer(peer)
                     })
                 } else {
-                    entries.removeAll()
+                entries.removeAll()
                 }
                 entries.append(.HoleEntry(hole))
             case .IntermediateMessageEntry:

@@ -229,17 +229,17 @@ extension ChatListV2Screen {
 
                 if peer.id == self.context.account.peerId {
                     if self.context.supportContext == nil {
-                        items.append(.action(ContextMenuActionItem(text: self.presentationData.strings.StoryFeed_ContextAddStory, icon: { theme in
-                            return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Add"), color: theme.contextMenu.primaryColor)
-                        }, action: { [weak self] c, _ in
-                            c?.dismiss(completion: {
-                                guard let self else {
-                                    return
-                                }
+                    items.append(.action(ContextMenuActionItem(text: self.presentationData.strings.StoryFeed_ContextAddStory, icon: { theme in
+                        return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Add"), color: theme.contextMenu.primaryColor)
+                    }, action: { [weak self] c, _ in
+                        c?.dismiss(completion: {
+                            guard let self else {
+                                return
+                            }
 
-                                self.openStoryCamera(fromList: true)
-                            })
-                        })))
+                            self.openStoryCamera(fromList: true)
+                        })
+                    })))
                     }
 
                     items.append(.action(ContextMenuActionItem(text: self.presentationData.strings.StoryFeed_ContextSavedStories, icon: { theme in

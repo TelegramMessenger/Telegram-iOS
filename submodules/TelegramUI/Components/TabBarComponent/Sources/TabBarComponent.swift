@@ -1135,7 +1135,7 @@ public final class TabBarComponent: Component {
                 transition.setBounds(view: self.contextGestureContainerView, bounds: CGRect(origin: CGPoint(), size: tabsFrame.size))
                 transition.setScale(view: self.contextGestureContainerView, scale: component.hidesItems ? 0.001 : 1.0)
             } else {
-                transition.setFrame(view: self.contextGestureContainerView, frame: tabsFrame)
+            transition.setFrame(view: self.contextGestureContainerView, frame: tabsFrame)
             }
             transition.setFrame(view: self.liquidLensView, frame: CGRect(origin: CGPoint(), size: tabsSize))
             
@@ -1175,9 +1175,9 @@ public final class TabBarComponent: Component {
                         let searchX = component.inlineItems ? size.width - searchSize.width : availableSize.width - searchSize.width
                         searchFrame = CGRect(origin: CGPoint(x: searchX, y: 0.0), size: searchSize)
                     } else {
-                        size.width += barHeight + 8.0
-                        searchFrame = CGRect(origin: CGPoint(x: tabBarSearchButtonOrigin(tabsLength: tabsSize.width, availableLength: availableSize.width, buttonLength: searchSize.width, isCompact: component.isCompact && component.axis == .horizontal), y: 0.0), size: searchSize)
-                    }
+                    size.width += barHeight + 8.0
+                    searchFrame = CGRect(origin: CGPoint(x: tabBarSearchButtonOrigin(tabsLength: tabsSize.width, availableLength: availableSize.width, buttonLength: searchSize.width, isCompact: component.isCompact && component.axis == .horizontal), y: 0.0), size: searchSize)
+                }
                 }
 
                 let searchView: NavigationSearchView
@@ -1627,8 +1627,8 @@ private final class ItemComponent: Component {
             if component.inlineTitle {
                 titleFrame = CGRect(origin: CGPoint(x: inlineTitleX, y: floor((availableSize.height - titleSize.height) * 0.5)), size: titleSize)
             } else {
-                // A system item's title starts 35pt below its top: 7pt above the bottom of a 54pt item, for a 12pt line.
-                let titleBottomInset: CGFloat = component.isSystemLayout ? 7.0 : 8.0
+            // A system item's title starts 35pt below its top: 7pt above the bottom of a 54pt item, for a 12pt line.
+            let titleBottomInset: CGFloat = component.isSystemLayout ? 7.0 : 8.0
                 titleFrame = CGRect(origin: CGPoint(x: floor((availableSize.width - titleSize.width) * 0.5), y: availableSize.height - titleBottomInset - titleSize.height), size: titleSize)
             }
             if let titleView = self.title.view {

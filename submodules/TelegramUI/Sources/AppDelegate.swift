@@ -3067,7 +3067,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
                                     context.openRootCamera()
                                 case .savedMessages:
                                     if context.context.supportContext == nil {
-                                        self.openChatWhenReady(accountId: nil, peerId: context.context.account.peerId, threadId: nil, storyId: nil)
+                                    self.openChatWhenReady(accountId: nil, peerId: context.context.account.peerId, threadId: nil, storyId: nil)
                                     }
                                 case .account:
                                     context.switchAccount()

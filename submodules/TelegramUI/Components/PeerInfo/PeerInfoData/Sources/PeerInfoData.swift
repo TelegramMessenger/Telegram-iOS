@@ -1628,7 +1628,7 @@ public func peerInfoScreenData(
                 if isMyProfile {
                     let showsOwnStories = context.supportContext == nil
                     if showsOwnStories {
-                        availablePanes?.insert(.stories, at: 0)
+                    availablePanes?.insert(.stories, at: 0)
                     }
                     if showsOwnStories, availablePanes != nil, profileGiftsContext != nil, let cachedData = peerView.cachedData as? CachedUserData {
                         if let starGiftsCount = cachedData.starGiftsCount, starGiftsCount > 0 {

@@ -1107,7 +1107,7 @@ open class NavigationController: UINavigationController, ContainableController, 
                         flatContainer.update(layout: layout, canBeClosed: false, controllers: controllers, transition: .animated(duration: 0.3, curve: .spring))
                         splitContainer.animateDetailOut(over: flatContainer.view)
                     } else {
-                        flatContainer.update(layout: layout, canBeClosed: false, controllers: controllers, transition: .immediate)
+                    flatContainer.update(layout: layout, canBeClosed: false, controllers: controllers, transition: .immediate)
                     }
                     splitContainer.clearDetailSelection()
                     splitContainer.removeFromSupernode()

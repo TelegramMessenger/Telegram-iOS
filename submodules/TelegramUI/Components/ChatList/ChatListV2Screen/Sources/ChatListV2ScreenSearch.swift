@@ -144,7 +144,7 @@ extension ChatListV2Screen {
                 if isFromTabBar {
                     self.supportActivateTabBarSearch(v2SearchDisplayController, transition: transition)
                 } else {
-                    (self.parent as? TabBarController)?.updateIsTabBarHidden(true, transition: transition)
+                (self.parent as? TabBarController)?.updateIsTabBarHidden(true, transition: transition)
                 }
                 self.supportPendingSearchText = nil
                 self.isSearchActive = true
@@ -276,7 +276,7 @@ extension ChatListV2Screen {
                         } else {
                             strongSelf.context.sharedContext.navigateToChatController(NavigateToChatControllerParams(navigationController: navigationController, context: strongSelf.context, chatLocation: .peer(peer), purposefulAction: { [weak self] in
                                 if self?.context.supportContext == nil {
-                                    self?.deactivateSearch(animated: false)
+                                self?.deactivateSearch(animated: false)
                                 }
                             }, scrollToEndIfExists: scrollToEndIfExists, options: navigationAnimationOptions))
                         }

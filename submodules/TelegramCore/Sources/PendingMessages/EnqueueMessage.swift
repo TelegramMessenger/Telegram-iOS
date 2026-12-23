@@ -921,7 +921,7 @@ func enqueueMessages(transaction: Transaction, account: Account, peerId: PeerId,
      **/
     if account.isSupportUser {
         supportApplyReadOnSend(transaction: transaction, network: account.network, stateManager: account.stateManager, peerId: peerId, sends: messages.map { supportSendReadInfo(transaction: transaction, message: $0.1) })
-    }
+        }
     
     var messages = messages
     if account.isSupportUser && supportSettings(transaction: transaction).sendAllSilently {

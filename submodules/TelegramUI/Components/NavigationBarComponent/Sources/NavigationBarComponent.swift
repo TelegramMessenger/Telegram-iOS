@@ -642,15 +642,15 @@ public final class NavigationBarComponent: Component {
                     let previousSections = navigationBarButtonPlacement(leftButton: previousPrimary.leftButton, rightButtons: previousPrimary.rightButtons, hasBack: previousPrimary.back != nil, columnLength: nil).rowRightSections
                     let sections = navigationBarButtonPlacement(leftButton: primary.leftButton, rightButtons: primary.rightButtons, hasBack: primary.back != nil, columnLength: nil).rowRightSections
                     if !primary.rightButtonsChangeInLayout {
-                        inPlaceRightPillCountChanges = previousSections.count != sections.count
-                        for index in 0 ..< max(previousSections.count, sections.count) {
-                            let previous = index < previousSections.count ? previousSections[index] : []
-                            let current = index < sections.count ? sections[index] : []
-                            if navigationBarCapsuleItemsDiffer(previous, current) {
-                                inPlaceRight.insert(index)
-                            }
+                    inPlaceRightPillCountChanges = previousSections.count != sections.count
+                    for index in 0 ..< max(previousSections.count, sections.count) {
+                        let previous = index < previousSections.count ? previousSections[index] : []
+                        let current = index < sections.count ? sections[index] : []
+                        if navigationBarCapsuleItemsDiffer(previous, current) {
+                            inPlaceRight.insert(index)
                         }
                     }
+                }
                 }
             } else {
                 // Another kind of change (a secondary content, iPhone Duo's column) lays the capsules out.

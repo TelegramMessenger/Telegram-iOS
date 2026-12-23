@@ -2643,39 +2643,39 @@ private final class PremiumIntroScreenContentComponent: CombinedComponent {
                 ))))
                 
                 if accountContext?.supportContext == nil {
-                    perksItems.append(AnyComponentWithIdentity(id: perksItems.count, component: AnyComponent(ListActionItemComponent(
-                        theme: environment.theme,
-                        style: .glass,
-                        title: AnyComponent(VStack([
-                            AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(MultilineTextComponent(
-                                text: .plain(NSAttributedString(
-                                    string: strings.Business_AddPost,
-                                    font: Font.regular(presentationData.listsFontSize.baseDisplaySize),
-                                    textColor: environment.theme.list.itemPrimaryTextColor
-                                )),
-                                maximumNumberOfLines: 0
-                            ))),
-                            AnyComponentWithIdentity(id: AnyHashable(1), component: AnyComponent(MultilineTextComponent(
-                                text: .plain(NSAttributedString(
-                                    string: strings.Business_AddPostInfo,
-                                    font: Font.regular(floor(presentationData.listsFontSize.baseDisplaySize * 13.0 / 17.0)),
-                                    textColor: environment.theme.list.itemSecondaryTextColor
-                                )),
-                                maximumNumberOfLines: 0,
-                                lineSpacing: 0.18
-                            )))
-                        ], alignment: .left, spacing: 2.0)),
-                        leftIcon: .custom(AnyComponentWithIdentity(id: 0, component: AnyComponent(PerkIconComponent(
-                            backgroundColor: UIColor(rgb: 0x41a6a5),
-                            iconName: "Item List/Icons/Stories"
-                        ))), false),
-                        action: {  _ in
-                            guard let accountContext else {
-                                return
-                            }
-                            push(accountContext.sharedContext.makeMyStoriesController(context: accountContext, isArchive: false))
+                perksItems.append(AnyComponentWithIdentity(id: perksItems.count, component: AnyComponent(ListActionItemComponent(
+                    theme: environment.theme,
+                    style: .glass,
+                    title: AnyComponent(VStack([
+                        AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(MultilineTextComponent(
+                            text: .plain(NSAttributedString(
+                                string: strings.Business_AddPost,
+                                font: Font.regular(presentationData.listsFontSize.baseDisplaySize),
+                                textColor: environment.theme.list.itemPrimaryTextColor
+                            )),
+                            maximumNumberOfLines: 0
+                        ))),
+                        AnyComponentWithIdentity(id: AnyHashable(1), component: AnyComponent(MultilineTextComponent(
+                            text: .plain(NSAttributedString(
+                                string: strings.Business_AddPostInfo,
+                                font: Font.regular(floor(presentationData.listsFontSize.baseDisplaySize * 13.0 / 17.0)),
+                                textColor: environment.theme.list.itemSecondaryTextColor
+                            )),
+                            maximumNumberOfLines: 0,
+                            lineSpacing: 0.18
+                        )))
+                    ], alignment: .left, spacing: 2.0)),
+                    leftIcon: .custom(AnyComponentWithIdentity(id: 0, component: AnyComponent(PerkIconComponent(
+                        backgroundColor: UIColor(rgb: 0x41a6a5),
+                        iconName: "Item List/Icons/Stories"
+                    ))), false),
+                    action: {  _ in
+                        guard let accountContext else {
+                            return
                         }
-                    ))))
+                        push(accountContext.sharedContext.makeMyStoriesController(context: accountContext, isArchive: false))
+                    }
+                ))))
                 }
                 
                 let moreBusinessSection = moreBusinessSection.update(
@@ -2842,8 +2842,8 @@ private final class PremiumIntroScreenContentComponent: CombinedComponent {
                     if context.component.isPremium == true {
                         layoutMoreBusinessPerks()
                         if accountContext?.supportContext == nil {
-                            layoutAdsSettings()
-                        }
+                        layoutAdsSettings()
+                    }
                     }
                 } else {
                     layoutPerks()

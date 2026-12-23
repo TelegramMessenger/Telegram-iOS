@@ -417,7 +417,7 @@ final class TabBarControllerNode: ASDisplayNode {
                 transition.updateTransformScale(layer: tabBarComponentView.layer, scale: self.hidesBarWithGlass ? 0.001 : 1.0)
                 self.appliedHidesBarWithGlass = self.hidesBarWithGlass
             } else {
-                tabBarFrameTransition.updateFrame(view: tabBarComponentView, frame: tabBarFrame)
+            tabBarFrameTransition.updateFrame(view: tabBarComponentView, frame: tabBarFrame)
             }
             if let previousSearchButtonFrame, let tabBarComponentView = tabBarComponentView as? TabBarComponent.View, let searchButtonFrame = tabBarComponentView.searchButtonFrame?.offsetBy(dx: tabBarFrame.minX, dy: tabBarFrame.minY) {
                 tabBarComponentView.animateSearchButton(fromOffset: CGPoint(x: previousSearchButtonFrame.midX - searchButtonFrame.midX, y: previousSearchButtonFrame.midY - searchButtonFrame.midY))

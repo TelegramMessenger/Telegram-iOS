@@ -926,7 +926,7 @@ public final class ChatInlineSearchResultsListComponent: Component {
                         },
                         activateChatPreview: { [weak self] item, _, node, gesture, _ in
                             guard let self, let component = self.component, component.supportGroupsResultsByChat else {
-                                gesture?.cancel()
+                            gesture?.cancel()
                                 return
                             }
                             self.window?.endEditing(true)

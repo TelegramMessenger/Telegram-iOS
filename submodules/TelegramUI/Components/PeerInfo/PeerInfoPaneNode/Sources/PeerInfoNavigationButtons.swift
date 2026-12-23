@@ -100,8 +100,8 @@ public func peerInfoNavigationButtonSets(_ flags: PeerInfoNavigationFlags) -> (n
     if flags.isSettings {
         normal.left.append(.qrCode)
         if !flags.isSupportSettings {
-            normal.right.append(.search)
-            normal.right.append(.edit)
+        normal.right.append(.search)
+        normal.right.append(.edit)
         }
     } else if flags.isMyProfile || flags.canEdit {
         normal.right.append(.edit)

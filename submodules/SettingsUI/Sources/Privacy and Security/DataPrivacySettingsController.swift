@@ -320,8 +320,8 @@ private func dataPrivacyControllerEntries(presentationData: PresentationData, st
     entries.append(.frequentContactsInfo(presentationData.theme, presentationData.strings.Privacy_TopPeersHelp))
     
     if showsDeleteCloudDrafts {
-        entries.append(.chatsHeader(presentationData.theme, presentationData.strings.Privacy_ChatsTitle))
-        entries.append(.deleteCloudDrafts(presentationData.theme, presentationData.strings.Privacy_DeleteDrafts, !state.deletingCloudDrafts))
+    entries.append(.chatsHeader(presentationData.theme, presentationData.strings.Privacy_ChatsTitle))
+    entries.append(.deleteCloudDrafts(presentationData.theme, presentationData.strings.Privacy_DeleteDrafts, !state.deletingCloudDrafts))
     }
     entries.append(.paymentHeader(presentationData.theme, presentationData.strings.Privacy_PaymentsTitle))
     entries.append(.clearPaymentInfo(presentationData.theme, presentationData.strings.Privacy_PaymentsClearInfo, !state.clearingPaymentInfo))
