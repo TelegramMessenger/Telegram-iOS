@@ -356,8 +356,7 @@ public struct ChatListNodeState: Equatable {
         hiddenItemShouldBeTemporaryRevealed: Bool,
         hiddenPsaPeerId: EnginePeer.Id?,
         selectedThreadIds: Set<Int64>,
-        archiveStoryState: StoryState?,
-        supportChatListLoadTill: Int32?
+        archiveStoryState: StoryState?
     ) {
         self.presentationData = presentationData
         self.editing = editing
@@ -373,7 +372,6 @@ public struct ChatListNodeState: Equatable {
         self.hiddenPsaPeerId = hiddenPsaPeerId
         self.selectedThreadIds = selectedThreadIds
         self.archiveStoryState = archiveStoryState
-        self.supportChatListLoadTill = supportChatListLoadTill
     }
     
     public static func ==(lhs: ChatListNodeState, rhs: ChatListNodeState) -> Bool {
@@ -433,37 +431,6 @@ public struct ChatListNodeState: Equatable {
         }
         return true
     }
-}
-
-/// A support account's list state, each value applied to the list's `ChatListNodeState` on the main queue as it arrives:
-/// the Load more period, the other agents' claims and whether outgoing-only chats are hidden. Both chat list screens.
-public func chatListSupportStateSubscription(supportContext: SupportContext, updateState: @escaping ((ChatListNodeState) -> ChatListNodeState) -> Void) -> Disposable {
-    let disposables = DisposableSet()
-    disposables.add((supportContext.chatListLoadTill
-    |> deliverOnMainQueue).startStrict(next: { loadTill in
-        updateState { state in
-            var state = state
-            state.supportChatListLoadTill = loadTill
-            return state
-        }
-    }))
-    disposables.add((supportContext.occupations
-    |> deliverOnMainQueue).startStrict(next: { occupations in
-        updateState { state in
-            var state = state
-            state.supportOccupations = occupations
-            return state
-        }
-    }))
-    disposables.add((supportContext.hidesChatsWithoutIncomingMessages
-    |> deliverOnMainQueue).startStrict(next: { value in
-        updateState { state in
-            var state = state
-            state.supportHidesChatsWithoutIncomingMessages = value
-            return state
-        }
-    }))
-    return disposables
 }
 
 private func chatListModeHasChannelDirectMessages(_ mode: ChatListNodeMode) -> Bool {
@@ -1499,7 +1466,7 @@ public final class ChatListNode: ListViewImpl {
     }
     
     private let fillPreloadItems: Bool
-    private let context: AccountContext
+    let context: AccountContext
     private let location: ChatListControllerLocation
     private let mode: ChatListNodeMode
     private let animationCache: AnimationCache
@@ -1616,6 +1583,7 @@ public final class ChatListNode: ListViewImpl {
     private let chatListDisposable = MetaDisposable()
     private var activityStatusesDisposable: Disposable?
     private var supportStateDisposable: Disposable?
+    public var supportKeepsRowsOnNextInsetChange = false
     
     private let scrollToTopOptionPromise = Promise<ChatListGlobalScrollOption>(.none)
     public var scrollToTopOption: Signal<ChatListGlobalScrollOption, NoError> {
@@ -1757,7 +1725,7 @@ public final class ChatListNode: ListViewImpl {
             isSelecting = true
         }
         
-        self.currentState = ChatListNodeState(presentationData: ChatListPresentationData(theme: theme, fontSize: fontSize, strings: strings, dateTimeFormat: dateTimeFormat, nameSortOrder: nameSortOrder, nameDisplayOrder: nameDisplayOrder, disableAnimations: disableAnimations), editing: isSelecting, peerIdWithRevealedOptions: nil, selectedPeerIds: Set(), foundPeers: [], selectedPeerMap: [:], selectedAdditionalCategoryIds: Set(), peerInputActivities: nil, pendingRemovalItemIds: Set(), pendingClearHistoryPeerIds: Set(), hiddenItemShouldBeTemporaryRevealed: false, hiddenPsaPeerId: nil, selectedThreadIds: Set(), archiveStoryState: nil, supportChatListLoadTill: nil)
+        self.currentState = ChatListNodeState(presentationData: ChatListPresentationData(theme: theme, fontSize: fontSize, strings: strings, dateTimeFormat: dateTimeFormat, nameSortOrder: nameSortOrder, nameDisplayOrder: nameDisplayOrder, disableAnimations: disableAnimations), editing: isSelecting, peerIdWithRevealedOptions: nil, selectedPeerIds: Set(), foundPeers: [], selectedPeerMap: [:], selectedAdditionalCategoryIds: Set(), peerInputActivities: nil, pendingRemovalItemIds: Set(), pendingClearHistoryPeerIds: Set(), hiddenItemShouldBeTemporaryRevealed: false, hiddenPsaPeerId: nil, selectedThreadIds: Set(), archiveStoryState: nil)
         self.statePromise = ValuePromise(self.currentState, ignoreRepeated: true)
         
         self.theme = theme
@@ -4147,61 +4115,7 @@ public final class ChatListNode: ListViewImpl {
         }
     }
     
-    public func scrollToHighlightedChat() {
-        guard case let .peer(peerId)? = self.interaction?.highlightedChatLocation?.location else {
-            return
-        }
-        let _ = (self.context.engine.data.get(TelegramEngine.EngineData.Item.Messages.ChatListIndex(id: peerId))
-        |> deliverOnMainQueue).startStandalone(next: { [weak self] index in
-            guard let self, let index else {
-                return
-            }
-            self.setChatListLocation(.scroll(index: index, sourceIndex: self.currentlyVisibleLatestChatListIndex() ?? .chatList(.absoluteLowerBound), scrollPosition: .center(.top), animated: true, filter: self.chatListFilter))
-        })
-    }
-
-    public var supportKeepsRowsOnNextInsetChange = false
-    
-    private func supportScrollDistanceKeepingRows(topInset: CGFloat) -> CGFloat {
-        let insetDelta = self.insets.top - topInset
-        guard case let .known(contentOffset) = self.visibleContentOffset() else {
-            return insetDelta
-        }
-        if contentOffset <= 0.0 {
-            return 0.0
-        }
-        return insetDelta > 0.0 ? min(contentOffset, insetDelta) : insetDelta
-    }
-    
-    public func scrollToChatIfOutsideSafeZone(peerId: EnginePeer.Id) {
-        var rowFrame: CGRect?
-        self.forEachItemNode { itemNode in
-            if let itemNode = itemNode as? ChatListItemNode, case .peer(id: peerId) = itemNode.item?.content.chatLocation {
-                rowFrame = itemNode.apparentFrame
-            }
-        }
-        let position: ListViewScrollPosition
-        if let rowFrame {
-            let safeMargin: CGFloat = 16.0
-            let safeTop = self.insets.top + safeMargin
-            let safeBottom = self.visibleSize.height - self.insets.bottom - safeMargin
-            if rowFrame.minY >= safeTop && rowFrame.maxY <= safeBottom {
-                return
-            }
-            position = rowFrame.midY < (safeTop + safeBottom) * 0.5 ? .top(safeMargin) : .bottom(-safeMargin)
-        } else {
-            position = .visible
-        }
-        let _ = (self.context.engine.data.get(TelegramEngine.EngineData.Item.Messages.ChatListIndex(id: peerId))
-        |> deliverOnMainQueue).startStandalone(next: { [weak self] index in
-            guard let self, let index else {
-                return
-            }
-            self.setChatListLocation(.scroll(index: index, sourceIndex: self.currentlyVisibleLatestChatListIndex() ?? .chatList(.absoluteLowerBound), scrollPosition: position, animated: true, filter: self.chatListFilter))
-        })
-    }
-    
-    private func setChatListLocation(_ location: ChatListNodeLocation) {
+    func setChatListLocation(_ location: ChatListNodeLocation) {
         self.currentLocation = location
         self.chatListLocation.set(ChatListNodeLocationRequest(location: location, unreadOnly: self.isUnreadOnly))
     }
@@ -4391,7 +4305,7 @@ public final class ChatListNode: ListViewImpl {
         }
     }
     
-    private func currentlyVisibleLatestChatListIndex() -> EngineChatList.Item.Index? {
+    func currentlyVisibleLatestChatListIndex() -> EngineChatList.Item.Index? {
         guard let chatListView = (self.opaqueTransactionState as? ChatListOpaqueTransactionState)?.chatListView else {
             return nil
         }

@@ -100,7 +100,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListSupportHost
         return false
     }
     
-    private var validLayout: ContainerViewLayout?
+    var validLayout: ContainerViewLayout?
     
     public let context: AccountContext
     private let controlsHistoryPreload: Bool
@@ -123,7 +123,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListSupportHost
         return self.chatListDisplayNode.navigationBarView.view as? ChatListNavigationBar.View
     }
 
-    private var chatListDisplayNode: ChatListControllerNode {
+    var chatListDisplayNode: ChatListControllerNode {
         return super.displayNode as! ChatListControllerNode
     }
     
@@ -246,32 +246,18 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListSupportHost
     private weak var listViewsNode: ChatListNode?
     public var supportShowsListOnly: Bool = false {
         didSet {
-            if self.supportShowsListOnly != oldValue, self.isNodeLoaded {
-                self.chatListDisplayNode.effectiveContainerNode.supportKeepRowsOnNextInsetChange()
-                self.chatListDisplayNode.supportUpdateSearchContent()
-            }
+            self.supportShowsListOnlyUpdated(oldValue: oldValue)
         }
     }
     public var supportNarrowListPeerId: EnginePeer.Id? {
         didSet {
-            guard self.supportNarrowListPeerId != oldValue, self.isNodeLoaded else {
-                return
-            }
-            if let peerId = self.supportNarrowListPeerId, let location = self.chatListDisplayNode.inlineStackContainerNode?.location, location != .forum(peerId: peerId) {
-                DispatchQueue.main.async { [weak self] in
-                    self?.setInlineChatList(location: nil, animated: false)
-                }
-            }
-            if oldValue != nil, self.supportNarrowListPeerId != nil {
-                self.chatListDisplayNode.supportNarrowListPeerUpdated()
-            } else {
-                self.chatListDisplayNode.effectiveContainerNode.updateSelectedChatLocation(data: self.supportNarrowListPeerId != nil ? nil : self.supportFollowedChatLocation, progress: 1.0, transition: .immediate)
-            }
+            self.supportNarrowListPeerIdUpdated(oldValue: oldValue)
         }
     }
     private(set) var supportNarrowListIsRevealed: Bool = false
-    private(set) var supportFollowedChatLocation: ChatLocation?
-    private var supportPreviewIsMoving: Bool = false
+    var supportFollowedChatLocation: ChatLocation?
+    var supportPreviewIsMoving: Bool = false
+    var supportPendingSearchText: String?
 
     var hasTabs: Bool {
         if self.supportShowsListOnly {
@@ -369,15 +355,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListSupportHost
     
     public override func updateNavigationCustomData(_ data: Any?, progress: CGFloat, transition: ContainedViewLayoutTransition) {
         if self.isNodeLoaded {
-            let location = data as? ChatLocation
-            self.chatListDisplayNode.effectiveContainerNode.updateSelectedChatLocation(data: self.supportNarrowListPeerId != nil ? nil : location, progress: progress, transition: transition)
-            let previousLocation = self.supportFollowedChatLocation
-            self.supportFollowedChatLocation = location
-            self.chatListDisplayNode.supportUpdateSearchContent()
-            if let peerId = chatListSupportFollowedPeerToReveal(showsListOnly: self.supportShowsListOnly, location: location, previousLocation: previousLocation) {
-                self.chatListDisplayNode.effectiveContainerNode.currentItemNode.scrollToChatIfOutsideSafeZone(peerId: peerId)
-                self.chatListDisplayNode.supportScrollSearchToChat(peerId: peerId)
-            }
+            self.supportUpdateFollowedChat(data as? ChatLocation, progress: progress, transition: transition)
         }
     }
     
@@ -490,13 +468,13 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListSupportHost
                     )
                     
                     if self.context.supportContext == nil {
-                        self.primaryContext?.rightButton = NavigationBarComponent.Button(id: "compose",
-                            content: .icon(imageName: "Chat List/ComposeIcon"),
-                            tint: .accent,
-                            action: { [weak self] _ in
-                                self?.composePressed()
-                            }
-                        )
+                    self.primaryContext?.rightButton = NavigationBarComponent.Button(id: "compose",
+                        content: .icon(imageName: "Chat List/ComposeIcon"),
+                        tint: .accent,
+                        action: { [weak self] _ in
+                            self?.composePressed()
+                        }
+                    )
                     }
                     
                     //let backBarButtonItem = UIBarButtonItem(title: self.presentationData.strings.DialogList_Title, style: .plain, target: nil, action: nil)
@@ -1717,7 +1695,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListSupportHost
                             } else {
                                 strongSelf.context.sharedContext.navigateToChatController(NavigateToChatControllerParams(navigationController: navigationController, context: strongSelf.context, chatLocation: .peer(peer), purposefulAction: { [weak self] in
                                     if self?.context.supportContext == nil {
-                                        self?.deactivateSearch(animated: false)
+                                    self?.deactivateSearch(animated: false)
                                     }
                                 }, scrollToEndIfExists: scrollToEndIfExists, options: navigationAnimationOptions))
                             }
@@ -2951,45 +2929,6 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListSupportHost
     }
     
     private weak var storyCameraTooltip: TooltipScreen?
-    
-    private var supportListIsOnScreen: Bool {
-        return chatListSupportIsOnScreen(self, layout: self.validLayout)
-    }
-
-    private var supportPendingSearchText: String?
-
-    public func handleUnclaimedKeyPress(_ key: UIKey) -> Bool {
-        guard self.context.supportContext != nil, let text = supportTypedText(key, appending: self.isSearchActive || self.supportPendingSearchText != nil) else {
-            return false
-        }
-        guard chatListSupportTakesTypedText(self, layout: self.validLayout) else {
-            return false
-        }
-        if self.isSearchActive {
-            guard chatListSupportAppendTabBarSearchText(self, text: text) else {
-                return false
-            }
-        } else if let pendingText = self.supportPendingSearchText {
-            self.supportPendingSearchText = pendingText + text
-        } else if self.chatListDisplayNode.searchDisplayController == nil {
-            self.supportPendingSearchText = text
-            self.tabBarActivateSearch()
-        } else {
-            return false
-        }
-        return true
-    }
-
-    private func supportOpenChatHistory(steps: Int) {
-        chatListSupportOpenChatHistory(context: self.context, list: self, layout: self.validLayout, steps: steps, open: { [weak self] peer in
-            self?.chatListDisplayNode.requestOpenPeerFromSearch?(peer, nil, false)
-        })
-    }
-
-    fileprivate func openSupportAbuseBot() {
-        chatListSupportOpenAbuseBot(context: self.context, theme: self.presentationData.theme, parentController: self)
-    }
-    
     fileprivate func openStoryCamera(fromList: Bool, gesturePullOffset: CGFloat? = nil, sourceView: UIView? = nil) {
         guard !self.context.isFrozen else {
             let controller = self.context.sharedContext.makeAccountFreezeInfoScreen(context: self.context)
@@ -3258,17 +3197,17 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListSupportHost
                                     
                     if peer.id == self.context.account.peerId {
                         if self.context.supportContext == nil {
-                            items.append(.action(ContextMenuActionItem(text: self.presentationData.strings.StoryFeed_ContextAddStory, icon: { theme in
-                                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Add"), color: theme.contextMenu.primaryColor)
-                            }, action: { [weak self] c, _ in
-                                c?.dismiss(completion: {
-                                    guard let self else {
-                                        return
-                                    }
+                        items.append(.action(ContextMenuActionItem(text: self.presentationData.strings.StoryFeed_ContextAddStory, icon: { theme in
+                            return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Add"), color: theme.contextMenu.primaryColor)
+                        }, action: { [weak self] c, _ in
+                            c?.dismiss(completion: {
+                                guard let self else {
+                                    return
+                                }
                                 
-                                    self.openStoryCamera(fromList: true)
-                                })
-                            })))
+                                self.openStoryCamera(fromList: true)
+                            })
+                        })))
                         }
                         
                         items.append(.action(ContextMenuActionItem(text: self.presentationData.strings.StoryFeed_ContextSavedStories, icon: { theme in
@@ -3757,60 +3696,6 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListSupportHost
             completion()
         }
         return true
-    }
-    
-    private func supportAddPreviewShortcuts(contextController: ContextController, peerId: EnginePeer.Id, peer: EnginePeer?) {
-        guard !self.previewing else {
-            return
-        }
-        chatListSupportInstallPreviewShortcuts(context: self.context, list: self, contextController: contextController, peer: peer, open: { [weak self] peer in
-            self?.chatListDisplayNode.mainContainerNode.peerSelected?(peer, nil, true, true, nil)
-        }, move: { [weak self] contextController, downward in
-            self?.supportMovePreview(contextController: contextController, peerId: peerId, downward: downward)
-        })
-    }
-    
-    public func supportSelectSearchResult(downward: Bool) -> Bool {
-        guard self.context.supportContext != nil else {
-            return false
-        }
-        return self.chatListDisplayNode.supportWalkSearchResults(downward: downward)
-    }
-
-    public func supportRevealChat(peerId: EnginePeer.Id) {
-        guard self.context.supportContext != nil, self.isNodeLoaded, !self.isSearchActive else {
-            return
-        }
-        self.chatListDisplayNode.effectiveContainerNode.currentItemNode.scrollToChatIfOutsideSafeZone(peerId: peerId)
-    }
-
-    private func supportMovePreview(contextController: ContextController, peerId: EnginePeer.Id, downward: Bool) {
-        if self.supportPreviewIsMoving {
-            return
-        }
-        self.supportPreviewIsMoving = true
-        let listNode = self.chatListDisplayNode.mainContainerNode.currentItemNode
-        let _ = (chatListSupportPreviewNeighbour(context: self.context, peerId: peerId, chatListFilterId: listNode.chatListFilter?.id, downward: downward)
-        |> deliverOnMainQueue).startStandalone(next: { [weak self, weak contextController, weak listNode] peer in
-            guard let self else {
-                return
-            }
-            self.supportPreviewIsMoving = false
-            guard let contextController, let listNode, let peer else {
-                return
-            }
-            listNode.scrollToChatIfOutsideSafeZone(peerId: peer.id)
-            var rowNode: ChatListItemNode?
-            listNode.forEachItemNode { itemNode in
-                if let itemNode = itemNode as? ChatListItemNode, case .peer(id: peer.id) = itemNode.item?.content.chatLocation {
-                    rowNode = itemNode
-                }
-            }
-            guard let rowNode else {
-                return
-            }
-            chatListSupportSwitchPreview(contextController, to: rowNode)
-        })
     }
     
     public func resetForumStackIfOpen() {
@@ -4891,7 +4776,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListSupportHost
                         self.updateTabBarSearchState(ViewController.TabBarSearchState(isActive: true), transition: transition)
                         chatListSupportAttachTabBarSearchBar(self, searchDisplayController: self.chatListDisplayNode.searchDisplayController, pendingText: self.supportPendingSearchText)
                     } else {
-                        (self.parent as? TabBarController)?.updateIsTabBarHidden(true, transition: transition)
+                    (self.parent as? TabBarController)?.updateIsTabBarHidden(true, transition: transition)
                     }
                     self.supportPendingSearchText = nil
 
@@ -5002,18 +4887,8 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListSupportHost
         let strings = self.presentationData.strings
         
         let toggleSearch: () -> Void = { [weak self] in
-            if let strongSelf = self {
-                if strongSelf.context.supportContext != nil, strongSelf.parent is TabBarController {
-                    if strongSelf.supportListIsOnScreen {
-                        if strongSelf.displayNavigationBar {
-                            strongSelf.tabBarActivateSearch()
-                        } else {
-                            strongSelf.tabBarDeactivateSearch()
-                        }
-                    }
-                } else {
-                    strongSelf.toggleSearch()
-                }
+            if let strongSelf = self, !strongSelf.supportToggleSearch() {
+                strongSelf.toggleSearch()
             }
         }
         
@@ -5095,23 +4970,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListSupportHost
             })
         }
         
-        let supportShortcuts = chatListSupportKeyShortcuts(context: self.context, list: self, layout: { [weak self] in
-            return self?.validLayout
-        }, strings: strings, actions: ChatListSupportKeyShortcutActions(present: { [weak self] controller in
-            self?.present(controller, in: .window(.root))
-        }, selectChat: { [weak self] downward in
-            if let self, !self.supportSelectSearchResult(downward: downward) {
-                self.chatListDisplayNode.effectiveContainerNode.currentItemNode.selectChat(downward ? .next(unread: false) : .previous(unread: false))
-            }
-        }, showCurrentChat: { [weak self] in
-            self?.chatListDisplayNode.effectiveContainerNode.currentItemNode.scrollToHighlightedChat()
-        }, openAbuseBot: { [weak self] in
-            self?.openSupportAbuseBot()
-        }, openChatHistory: { [weak self] steps in
-            self?.supportOpenChatHistory(steps: steps)
-        }))
-
-        return inputShortcuts + folderShortcuts + chatShortcuts + supportShortcuts
+        return inputShortcuts + folderShortcuts + chatShortcuts + self.supportListKeyShortcuts(strings: strings)
     }
     
     /// Escape on a hardware keyboard, when no screen in front registered its own: the screen on top closes
@@ -6615,8 +6474,8 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListSupportHost
         if self.context.supportContext != nil {
             self.activateSearch(filter: .chats, query: nil, searchContentNode: nil, isFromTabBar: true)
         } else {
-            self.activateSearch(filter: .chats, query: nil)
-        }
+        self.activateSearch(filter: .chats, query: nil)
+    }
     }
 
     override public func tabBarDeactivateSearch() {
@@ -7376,26 +7235,6 @@ public func chatListHeaderOverflowInfo(strings: PresentationStrings) -> [AnyHash
         "abuseBot": NavigationBarComponent.OverflowInfo(title: strings.Support_AbuseBot_Title, iconName: "Chat/Input/Accessory Panels/MessageSelectionReport", priority: 1),
         "more": NavigationBarComponent.OverflowInfo(title: strings.Common_More, iconName: nil, priority: nil)
     ]
-}
-
-public func chatListSupportOpenAbuseBot(context: AccountContext, theme: PresentationTheme, parentController: ViewController) {
-    let controller = OverlayStatusController(theme: theme, type: .loading(cancelled: nil))
-    parentController.present(controller, in: .window(.root))
-
-    let navigationController = parentController.navigationController as? NavigationController
-    let _ = (context.engine.peers.resolvePeerByName(name: "AbuseBot", referrer: nil)
-    |> mapToSignal { result -> Signal<EnginePeer?, NoError> in
-        guard case let .result(peer) = result else {
-            return .complete()
-        }
-        return .single(peer)
-    }
-    |> deliverOnMainQueue).startStandalone(next: { [weak controller] peer in
-        controller?.dismiss()
-        if let peer, let navigationController {
-            context.sharedContext.navigateToChatController(NavigateToChatControllerParams(navigationController: navigationController, context: context, chatLocation: .peer(peer)))
-        }
-    })
 }
 
 private final class ChatListLocationContext {

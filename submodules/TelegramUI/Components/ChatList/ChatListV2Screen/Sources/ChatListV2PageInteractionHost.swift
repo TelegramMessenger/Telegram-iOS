@@ -81,7 +81,7 @@ final class ChatListV2PageInteractionHost {
         self.isSideList = isSideList
         // `ChatListContainerNode(isInlineMode: controller.isSideList)`: the side list's rows are inline rows.
         self.isInlineMode = isSideList
-        let state = ChatListNodeState(presentationData: presentationData, editing: false, peerIdWithRevealedOptions: nil, selectedPeerIds: Set(), foundPeers: [], selectedPeerMap: [:], selectedAdditionalCategoryIds: Set(), peerInputActivities: nil, pendingRemovalItemIds: Set(), pendingClearHistoryPeerIds: Set(), hiddenItemShouldBeTemporaryRevealed: false, hiddenPsaPeerId: nil, selectedThreadIds: Set(), archiveStoryState: nil, supportChatListLoadTill: nil)
+        let state = ChatListNodeState(presentationData: presentationData, editing: false, peerIdWithRevealedOptions: nil, selectedPeerIds: Set(), foundPeers: [], selectedPeerMap: [:], selectedAdditionalCategoryIds: Set(), peerInputActivities: nil, pendingRemovalItemIds: Set(), pendingClearHistoryPeerIds: Set(), hiddenItemShouldBeTemporaryRevealed: false, hiddenPsaPeerId: nil, selectedThreadIds: Set(), archiveStoryState: nil)
         self.currentState = state
         self.statePromise = ValuePromise(state, ignoreRepeated: true)
         self.interaction = self.makeInteraction()
