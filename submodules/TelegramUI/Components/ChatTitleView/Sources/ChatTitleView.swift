@@ -310,7 +310,6 @@ public final class ChatTitleView: UIView, NavigationBarTitleView {
                                     }
                                 }
                                 if peer.id != self.context.account.peerId {
-                                    let premiumConfiguration = PremiumConfiguration.with(appConfiguration: self.context.currentAppConfiguration.with { $0 })
                                     if let cachedData = peerView.cachedData as? CachedUserData, let peerStatusSettings = cachedData.peerStatusSettings, peerStatusSettings.contains(.spam) {
                                         titleCredibilityIcon = .spam
                                     } else if peer.isFake {
@@ -319,7 +318,7 @@ public final class ChatTitleView: UIView, NavigationBarTitleView {
                                         titleCredibilityIcon = .scam
                                     } else if !hidePeerStatus, let emojiStatus = peer.emojiStatus {
                                         titleStatusIcon = .emojiStatus(emojiStatus)
-                                    } else if peer.isPremium && !premiumConfiguration.isPremiumDisabled {
+                                    } else if peer.isPremium && self.context.premiumBadgesShown {
                                         titleCredibilityIcon = .premium
                                     }
                                     

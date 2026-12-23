@@ -143,7 +143,7 @@ extension ProfileSnapshot {
 
         let isMuted = peerInfoIsChatMuted(peer: peer, peerNotificationSettings: data.peerNotificationSettings, threadNotificationSettings: data.threadNotificationSettings, globalNotificationSettings: data.globalNotificationSettings)
         // A topic's: Mute and Search (today's buttons with the thread's info).
-        let buttonKeys = peerInfoHeaderButtons(peer: peer, cachedData: data.cachedData, isOpenedFromChat: isOpenedFromChat, isExpanded: true, videoCallsEnabled: true, isSecretChat: false, isContact: false, threadInfo: topic != nil ? data.threadData?.info : nil)
+        let buttonKeys = peerInfoHeaderButtons(peer: peer, cachedData: data.cachedData, isOpenedFromChat: isOpenedFromChat, isExpanded: true, videoCallsEnabled: true, isSecretChat: false, isContact: false, isSupportAccount: context.supportContext != nil, threadInfo: topic != nil ? data.threadData?.info : nil)
         var buttons: [ProfileButtonKind] = []
         for key in buttonKeys {
             switch key {

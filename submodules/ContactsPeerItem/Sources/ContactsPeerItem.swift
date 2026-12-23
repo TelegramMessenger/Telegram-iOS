@@ -947,8 +947,6 @@ public class ContactsPeerItemNode: ItemListRevealOptionsItemNode {
                 titleRightInset = ContactsPeerItemAdBadgeLayout.titleRightInset(width: params.width, leftInset: params.leftInset, rightInset: params.rightInset, badgeSize: icon.size, contentRightInset: rightInset)
             }
             
-            let premiumConfiguration = PremiumConfiguration.with(appConfiguration: item.context.currentAppConfiguration.with { $0 })
-            
             var credibilityStatusIcon: EmojiStatusComponent.Content?
             var verifiedIcon: EmojiStatusComponent.Content?
             var emojiStatusIcon: EmojiStatusComponent.Content?
@@ -966,7 +964,7 @@ public class ContactsPeerItemNode: ItemListRevealOptionsItemNode {
                         if let color = emojiStatus.color {
                             emojiStatusParticleColor = UIColor(rgb: UInt32(bitPattern: color))
                         }
-                    } else if peer.isPremium && !premiumConfiguration.isPremiumDisabled {
+                    } else if peer.showsPremiumStar && item.context.premiumBadgesShown {
                         credibilityStatusIcon = .premium(color: item.presentationData.theme.list.itemAccentColor)
                     }
                     

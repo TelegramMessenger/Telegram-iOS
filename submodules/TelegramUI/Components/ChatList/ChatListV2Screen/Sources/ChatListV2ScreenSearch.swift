@@ -33,13 +33,14 @@ extension ChatListV2Screen {
         self.activateSearch(filter: isForum ? .topics : .chats, query: query)
     }
 
-    func activateSearch(filter: ChatListSearchFilter, query: String?, searchContentNode: NavigationBarSearchContentNode?) {
+    func activateSearch(filter: ChatListSearchFilter, query: String?, searchContentNode: NavigationBarSearchContentNode?, isFromTabBar: Bool = false) {
         Task { @MainActor [weak self] in
             guard let self else {
                 return
             }
             let currentTimestamp = CACurrentMediaTime()
             if let previous = self.previousSearchToggleTimestamp, currentTimestamp < previous + 0.6 {
+                self.supportPendingSearchText = nil
                 return
             }
             self.previousSearchToggleTimestamp = currentTimestamp
@@ -56,6 +57,7 @@ extension ChatListV2Screen {
                 // The list's first rows (the old screen also waited for a root tail view; the rows are read from it).
                 let _ = await (self.shared.currentPageData.dataReady.get() |> SwiftSignalKit.filter { $0 } |> take(1)).get()
                 guard self.v2SearchDisplayController == nil, let layout = self.currentContainerLayout else {
+                    self.supportPendingSearchText = nil
                     return
                 }
                 let displaySearchFilters = !self.isSideList
@@ -118,12 +120,13 @@ extension ChatListV2Screen {
                 }
                 let v2SearchDisplayController = SearchDisplayController(presentationData: self.presentationData, mode: .list, contentNode: contentNode, cancel: { [weak self] in
                     self?.deactivateSearch(animated: true)
-                }, fieldStyle: placeholderNode?.fieldStyle ?? .modern, searchBarIsExternal: false)
+                }, fieldStyle: placeholderNode?.fieldStyle ?? .modern, searchBarIsExternal: isFromTabBar)
                 self.v2SearchDisplayController = v2SearchDisplayController
+                self.supportUpdateSearchPresentation()
                 self.componentView?.setPagesAccessibilityHidden(true)
 
                 self.componentView?.activeSearch = ChatListNavigationBar.ActiveSearch(isExternal: placeholderNode == nil)
-                v2SearchDisplayController.containerLayoutUpdated(layout, navigationBarHeight: self.componentView?.headerHost?.height ?? 0.0, transition: .immediate)
+                v2SearchDisplayController.containerLayoutUpdated(layout, navigationBarHeight: chatListSearchNavigationBarHeight(context: self.context, layout: layout, cleanNavigationBarHeight: self.componentView?.headerHost?.height ?? 0.0), transition: .immediate)
                 v2SearchDisplayController.activate(insertSubnode: { [weak self] subnode, isSearchBar in
                     guard let self else {
                         return
@@ -138,7 +141,12 @@ extension ChatListV2Screen {
                 self.headerContentUpdated(transition: .animated(duration: 0.5, curve: .spring))
 
                 let transition: ContainedViewLayoutTransition = .animated(duration: 0.4, curve: .spring)
+                if isFromTabBar {
+                    self.supportActivateTabBarSearch(v2SearchDisplayController, transition: transition)
+                } else {
                 (self.parent as? TabBarController)?.updateIsTabBarHidden(true, transition: transition)
+                }
+                self.supportPendingSearchText = nil
                 self.isSearchActive = true
                 self.updateVoiceChatOverlayVisibility()
             } else if self.isSearchActive {
@@ -176,9 +184,12 @@ extension ChatListV2Screen {
             }
         })
         if let layout = self.currentContainerLayout {
-            v2SearchDisplayController.containerLayoutUpdated(layout, navigationBarHeight: self.componentView?.headerHost?.height ?? 0.0, transition: .animated(duration: 0.4, curve: .spring))
+            v2SearchDisplayController.containerLayoutUpdated(layout, navigationBarHeight: chatListSearchNavigationBarHeight(context: self.context, layout: layout, cleanNavigationBarHeight: self.componentView?.headerHost?.height ?? 0.0), transition: .animated(duration: 0.4, curve: .spring))
         }
         let transition: ContainedViewLayoutTransition = animated ? .animated(duration: 0.4, curve: .spring) : .immediate
+        if self.context.supportContext != nil {
+            self.updateTabBarSearchState(ViewController.TabBarSearchState(isActive: false), transition: transition)
+        }
         (self.parent as? TabBarController)?.updateIsTabBarHidden(false, transition: transition)
         self.isSearchActive = false
         self.updateVoiceChatOverlayVisibility()
@@ -220,7 +231,7 @@ extension ChatListV2Screen {
                             let _ = strongSelf.context.sharedContext.navigateToForumThread(context: strongSelf.context, peerId: peer.id, threadId: threadId, messageId: messageId, navigationController: navigationController, activateInput: nil, scrollToEndIfExists: false, keepStack: .never, animated: true).startStandalone()
                         } else {
                             strongSelf.context.sharedContext.navigateToChatController(NavigateToChatControllerParams(navigationController: navigationController, context: strongSelf.context, chatLocation: .peer(actualPeer), subject: .message(id: .id(messageId), highlight: ChatControllerSubject.MessageHighlight(quote: nil), timecode: nil, setupReply: false), purposefulAction: { [weak self] in
-                                if deactivateOnAction {
+                                if deactivateOnAction, self?.context.supportContext == nil {
                                     self?.deactivateSearch(animated: false)
                                 }
                             }, scrollToEndIfExists: scrollToEndIfExists, options: navigationAnimationOptions))
@@ -264,7 +275,9 @@ extension ChatListV2Screen {
                             let _ = strongSelf.context.sharedContext.navigateToForumThread(context: strongSelf.context, peerId: peer.id, threadId: threadId, messageId: nil, navigationController: navigationController, activateInput: nil, scrollToEndIfExists: false, keepStack: .never, animated: true).startStandalone()
                         } else {
                             strongSelf.context.sharedContext.navigateToChatController(NavigateToChatControllerParams(navigationController: navigationController, context: strongSelf.context, chatLocation: .peer(peer), purposefulAction: { [weak self] in
+                                if self?.context.supportContext == nil {
                                 self?.deactivateSearch(animated: false)
+                                }
                             }, scrollToEndIfExists: scrollToEndIfExists, options: navigationAnimationOptions))
                         }
                         strongSelf.clearRowHighlight()

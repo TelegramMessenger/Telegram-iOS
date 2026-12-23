@@ -75,12 +75,13 @@ private class DetailsChatPlaceholderNode: ASDisplayNode, NavigationDetailsPlaceh
 }
 
 public final class TelegramRootController: NavigationController, TelegramRootControllerInterface {
-    private let context: AccountContext
+    let context: AccountContext
     
     public var rootTabController: TabBarController?
     
     public var contactsController: ContactsController?
     private weak var pushedContactsController: ContactsController?
+    var supportAddContactController: ContactsController?
     public var callListController: CallListController?
     public var chatListController: ChatListController?
     public var accountSettingsController: PeerInfoScreen?
@@ -94,6 +95,10 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
     
     private var applicationInFocusDisposable: Disposable?
     private var storyUploadEventsDisposable: Disposable?
+    private var supportChatListBesideDisposable: Disposable?
+    var supportPendingBesideState: SupportChatListBesideState?
+    var supportChatListWidth: CGFloat? = TelegramRootController.supportStoredChatListWidth()
+    var supportChatListWidthLayout: ContainerViewLayout?
     
     override public var minimizedContainer: MinimizedContainer? {
         didSet {
@@ -141,6 +146,13 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
                 moveStorySource(engine: self.context.engine, peerId: self.context.account.peerId, from: Int64(stableId), to: Int64(id))
             })
         }
+        
+        if let supportContext = context.supportContext {
+            self.supportChatListBesideDisposable = (supportContext.chatListBeside
+            |> deliverOnMainQueue).startStrict(next: { [weak self] _ in
+                self?.requestLayout(transition: .immediate)
+            })
+        }
     }
     
     required public init(coder aDecoder: NSCoder) {
@@ -152,6 +164,7 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
         self.presentationDataDisposable?.dispose()
         self.applicationInFocusDisposable?.dispose()
         self.storyUploadEventsDisposable?.dispose()
+        self.supportChatListBesideDisposable?.dispose()
     }
     
     public func getContactsController() -> ViewController? {
@@ -203,8 +216,32 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
         super.containerLayoutUpdated(layout, transition: transition)
     }
     
+    override public var animatesRootContainerChange: Bool {
+        return self.context.supportContext != nil
+    }
+
+    override public func rootContainerMasterWidth(for layout: ContainerViewLayout) -> CGFloat? {
+        return self.supportMasterWidth(for: layout)
+    }
+
+    override public func rootContainerResizableMasterWidth(for layout: ContainerViewLayout) -> CGFloat? {
+        return self.supportResizableMasterWidth(for: layout)
+    }
+
+    override public func rootContainerMasterWidthDragged(to width: CGFloat, isFinal: Bool) {
+        self.supportMasterWidthDragged(to: width, isFinal: isFinal)
+    }
+
+    override public func rootContainerMetrics(for layout: ContainerViewLayout) -> LayoutMetrics {
+        return self.supportRootMetrics(for: layout)
+    }
+
+    override public func applyRootContainerState() {
+        self.supportApplyBesideState()
+    }
+
     public func addRootControllers(showCallsTab: Bool, showNewsTab: Bool) {
-        let tabBarController = TabBarControllerImpl(theme: self.presentationData.theme, strings: self.presentationData.strings)
+        let tabBarController = TabBarControllerImpl(theme: self.presentationData.theme, strings: self.presentationData.strings, maxItemLength: self.context.supportContext != nil ? 96.0 : nil)
         tabBarController.navigationPresentation = .master
         // The server's killswitch for swipes between tabs: any value turns them off, from the next swipe on.
         tabBarController.swipesBetweenTabsDisabled = { [weak self] in
@@ -228,11 +265,11 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
         contactsController.switchToChatsController = {  [weak self] in
             self?.openChatsController(activateSearch: false)
         }
-        if !showNewsTab {
+        if !showNewsTab && self.context.supportContext == nil {
             controllers.append(contactsController)
         }
         
-        if showCallsTab {
+        if showCallsTab && self.context.supportContext == nil {
             controllers.append(callListController)
         }
         if showNewsTab {
@@ -286,10 +323,10 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
             return
         }
         var controllers: [ViewController] = []
-        if !showNewsTab {
+        if !showNewsTab && self.context.supportContext == nil {
             controllers.append(self.contactsController!)
         }
-        if showCallsTab {
+        if showCallsTab && self.context.supportContext == nil {
             controllers.append(self.callListController!)
         }
         if showNewsTab, let newsController = self.newsController {
@@ -424,6 +461,9 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
     
     @discardableResult
     public func openStoryCamera(mode: StoryCameraMode, customTarget: Stories.PendingTarget?, resumeLiveStream: Bool, transitionIn: StoryCameraTransitionIn?, transitionedIn: @escaping () -> Void, transitionOut: @escaping (Stories.PendingTarget?, Bool) -> StoryCameraTransitionOut?) -> StoryCameraTransitionInCoordinator? {
+        guard self.context.supportContext == nil else {
+            return nil
+        }
         guard let controller = self.viewControllers.last as? ViewController else {
             return nil
         }
@@ -720,6 +760,9 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
     }
     
     public func proceedWithStoryUpload(target: Stories.PendingTarget, results: [MediaEditorScreenResult], existingMedia: EngineMedia?, forwardInfo: Stories.PendingForwardInfo?, externalState: MediaEditorTransitionOutExternalState, commit: @escaping (@escaping () -> Void) -> Void) {
+        guard self.context.supportContext == nil else {
+            return
+        }
         guard let results = results as? [MediaEditorScreenImpl.Result] else {
             return
         }

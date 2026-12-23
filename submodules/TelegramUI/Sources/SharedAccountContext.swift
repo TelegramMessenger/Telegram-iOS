@@ -695,8 +695,8 @@ public final class SharedAccountContextImpl: SharedAccountContext {
                         sortIndex = sortOrder.order
                     } else if case let .backupData(backupDataValue) = attribute {
                         backupData = backupDataValue.data
-                    } else if case .supportUserInfo = attribute, !"".isEmpty {
-                        isSupportUser = true
+                    } else if case let .supportUserInfo(info) = attribute {
+                        isSupportUser = info.matchesSupportPhone
                     }
                 }
                 result[record.id] = AccountAttributes(sortIndex: sortIndex, isTestingEnvironment: isTestingEnvironment, backupData: backupData, isSupportUser: isSupportUser)
@@ -2331,7 +2331,7 @@ public final class SharedAccountContextImpl: SharedAccountContext {
     }
 
     /// Today's screen (`PeerInfoScreenImpl`) while Profile v2 is off (`profileScreenRoute`), built at once as before v2.
-    private func immediatePeerInfoController(context: AccountContext, updatedPresentationData: (initial: PresentationData, signal: Signal<PresentationData, NoError>)?, peer: EnginePeer, mode: PeerInfoControllerMode, avatarInitiallyExpanded: Bool, isOpenedFromChat: Bool, requestsContext: PeerInvitationImportersContext?) -> ViewController? {
+    func immediatePeerInfoController(context: AccountContext, updatedPresentationData: (initial: PresentationData, signal: Signal<PresentationData, NoError>)?, peer: EnginePeer, mode: PeerInfoControllerMode, avatarInitiallyExpanded: Bool, isOpenedFromChat: Bool, requestsContext: PeerInvitationImportersContext?) -> ViewController? {
         let controller = peerInfoControllerImpl(context: context, updatedPresentationData: updatedPresentationData, peer: peer, mode: mode, avatarInitiallyExpanded: avatarInitiallyExpanded, isOpenedFromChat: isOpenedFromChat, requestsContext: requestsContext)
         controller?.navigationPresentation = .modalInLargeLayout
         return controller

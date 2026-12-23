@@ -236,6 +236,8 @@ public struct ProfileSnapshot: Equatable {
     public var isMyProfile: Bool = false
     /// A media-only page's title kind (its avatar: Saved Messages' or My Notes' icon, else the saved peer's).
     public var savedMessagesTitle: ProfileSavedMessagesTitle?
+    /// A support account's note about the user; nil for ordinary accounts, the account itself and secret chats.
+    public var supportInfo: ProfileSupportInfo?
 
     public init(title: String, statusText: String, level: Int?, badge: ProfileBadge?, look: ProfileLook, buttons: [ProfileButtonKind], isContact: Bool, isSupport: Bool, isDeleted: Bool, isBot: Bool, isFake: Bool, isScam: Bool, isBlocked: Bool, phone: String?, usernames: ProfileUsernames?, birthday: ProfileBirthday?, about: String?, note: String?, headerHasMore: Bool, canReport: Bool, hasEncryptionKey: Bool, isSecretChat: Bool = false, isUnofficialRisk: Bool = false, callEntries: [ProfileCallEntry] = [], reaction: ProfileReactionState? = nil, notification: ProfileNotificationState = ProfileNotificationState(isMuted: false, isSoundEnabled: true), moreMenu: ProfileMoreMenuInput = ProfileMoreMenuInput(isSecretChat: false, isContact: false, isSupport: false, isDeleted: false, isBlocked: false, hasPhone: false, hasEncryptionKey: false, sendsPaidMessages: false, giftsDisallowed: false, walletAvailable: false, canTranslateChat: false, autoDeleteSeconds: nil, sharingDisabled: false, canReport: false), rowContext: ProfileRowContext = ProfileRowContext(accountIsFromUS: false, birthdayGiftAllowed: true, canTranslateBio: false)) {
         self.title = title
@@ -284,6 +286,8 @@ public enum ProfileInfoRow: Equatable {
     /// A bot's about (`Profile_BotInfo`, no label when empty) with its button (slice 4a).
     case botInfo(String, button: ProfileAboutButton?)
     case note(String)
+    /// A support account's note about the user, or the row that adds it.
+    case supportInfo(ProfileSupportInfo)
     /// The business's opening hours (drawn from the cached data by the screen).
     case businessHours
     /// The business's address; `hasMap` when it has coordinates.
@@ -396,6 +400,9 @@ public func profileContent(_ s: ProfileSnapshot) -> ProfileContent {
         return profileChannelContent(s, channel: channel)
     }
     var infoRows: [ProfileInfoRow] = []
+    if let supportInfo = s.supportInfo {
+        infoRows.append(.supportInfo(supportInfo))
+    }
     if let phone = s.phone, !phone.isEmpty {
         infoRows.append(.phone(phone, isAnonymous: phone.hasPrefix("+888")))
     }

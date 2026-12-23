@@ -41,6 +41,9 @@ final class ChatListV2HeaderHost {
     var uploadProgress: [EnginePeer.Id: Float] = [:]
     /// Search is on: the header shows its search state.
     var activeSearch: ChatListNavigationBar.ActiveSearch?
+    /// A support account's narrow list: the header is above the screen until the list is pulled open, and the rows start
+    /// under the status bar (CLCN:2135-2152).
+    var supportNarrowList: ChatListV2SupportNarrowList?
     /// The title's emoji status was tapped.
     var onOpenStatusSetup: ((UIView) -> Void)?
     /// The search field was tapped.
@@ -188,7 +191,8 @@ final class ChatListV2HeaderHost {
             containerSize: size
         )
         if let headerView = self.view.view as? ChatListNavigationBar.View {
-            transition.setFrame(view: headerView, frame: CGRect(origin: CGPoint(), size: headerSize))
+            let headerMinY: CGFloat = self.supportNarrowList?.isRevealed == false ? -headerSize.height : 0.0
+            transition.setFrame(view: headerView, frame: CGRect(origin: CGPoint(x: 0.0, y: headerMinY), size: headerSize))
             if self.bake == nil {
                 self.bake = MotionBake(
                     roots: { [weak headerView] in headerView.flatMap { [$0.layer] } ?? [] },
@@ -219,8 +223,8 @@ final class ChatListV2HeaderHost {
                 )
             }
         }
-        self.height = headerSize.height
-        return headerSize.height
+        self.height = self.supportNarrowList != nil ? environment.fullStatusBarHeight : headerSize.height
+        return self.height
     }
 
     private var currentAllowsAvatarsExpansion: Bool {

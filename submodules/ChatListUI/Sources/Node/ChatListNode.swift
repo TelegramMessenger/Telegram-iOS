@@ -70,6 +70,11 @@ struct ChatListNodeListViewTransition {
     let animateCrossfade: Bool
 }
 
+enum ChatListSupportSearchHighlight: Equatable {
+    case message(EngineMessage.Id)
+    case none
+}
+
 public final class ChatListHighlightedLocation: Equatable {
     public let location: ChatLocation
     public let progress: CGFloat
@@ -150,6 +155,7 @@ public final class ChatListNodeInteraction {
     
     public var searchTextHighightState: String?
     public var highlightedChatLocation: ChatListHighlightedLocation?
+    var supportSearchHighlight: ChatListSupportSearchHighlight?
     
     var isSearchMode: Bool = false
     
@@ -331,6 +337,10 @@ public struct ChatListNodeState: Equatable {
     public var selectedPeerMap: [EnginePeer.Id: EnginePeer]
     public var selectedThreadIds: Set<Int64>
     public var archiveStoryState: StoryState?
+    public var supportChatListLoadTill: Int32?
+    public var supportOccupations: [EnginePeer.Id: SupportOccupation] = [:]
+    public var supportHidesChatsWithoutIncomingMessages: Bool = false
+    public var supportHidesArchive: Bool = false
     
     public init(
         presentationData: ChatListPresentationData,
@@ -405,6 +415,18 @@ public struct ChatListNodeState: Equatable {
             return false
         }
         if lhs.archiveStoryState != rhs.archiveStoryState {
+            return false
+        }
+        if lhs.supportChatListLoadTill != rhs.supportChatListLoadTill {
+            return false
+        }
+        if lhs.supportOccupations != rhs.supportOccupations {
+            return false
+        }
+        if lhs.supportHidesChatsWithoutIncomingMessages != rhs.supportHidesChatsWithoutIncomingMessages {
+            return false
+        }
+        if lhs.supportHidesArchive != rhs.supportHidesArchive {
             return false
         }
         return true
@@ -623,6 +645,7 @@ private func mappedInsertEntries(context: AccountContext, nodeInteraction: ChatL
                             requiresPremiumForMessaging: peerEntry.requiresPremiumForMessaging,
                             displayAsTopicList: peerEntry.displayAsTopicList,
                             tags: chatListItemTags(location: location, accountPeerId: context.account.peerId, isPremium: isPremium, peer: peer.chatMainPeer, isUnread: combinedReadState?.isUnread ?? false, isMuted: isRemovedFromTotalUnreadCount, isContact: isContact, hasUnseenMentions: hasUnseenMentions, chatListFilters: chatListFilters),
+                            supportOccupation: peerEntry.supportOccupation,
                             isSideListAllThreadsItem: peerEntry.isSideListAllThreadsItem,
                             isSpam: peerEntry.isSpam
                         )),
@@ -869,6 +892,10 @@ private func mappedInsertEntries(context: AccountContext, nodeInteraction: ChatL
             }
         case let .HoleEntry(_, theme):
             return ListViewInsertItem(index: entry.index, previousIndex: entry.previousIndex, item: ChatListHoleItem(theme: theme), directionHint: entry.directionHint)
+        case let .LoadMoreEntry(holeIndex, isLoading, showsFolderLimit, presentationData):
+            return ListViewInsertItem(index: entry.index, previousIndex: entry.previousIndex, item: ChatListLoadMoreItem(presentationData: presentationData, isLoading: isLoading, showsFolderLimit: showsFolderLimit, action: {
+                context.supportContext?.loadMoreChats(holeTimestamp: holeIndex.timestamp)
+            }), directionHint: entry.directionHint)
         case let .GroupReferenceEntry(groupReferenceEntry):
             return ListViewInsertItem(index: entry.index, previousIndex: entry.previousIndex, item: ChatListItem(
                 presentationData: groupReferenceEntry.presentationData,
@@ -1004,6 +1031,7 @@ private func mappedUpdateEntries(context: AccountContext, nodeInteraction: ChatL
                                 requiresPremiumForMessaging: peerEntry.requiresPremiumForMessaging,
                                 displayAsTopicList: peerEntry.displayAsTopicList,
                                 tags: chatListItemTags(location: location, accountPeerId: context.account.peerId, isPremium: isPremium, peer: peer.chatMainPeer, isUnread: combinedReadState?.isUnread ?? false, isMuted: isRemovedFromTotalUnreadCount, isContact: isContact, hasUnseenMentions: hasUnseenMentions, chatListFilters: chatListFilters),
+                                supportOccupation: peerEntry.supportOccupation,
                                 isSideListAllThreadsItem: peerEntry.isSideListAllThreadsItem,
                                 isSpam: peerEntry.isSpam
                             )),
@@ -1200,6 +1228,10 @@ private func mappedUpdateEntries(context: AccountContext, nodeInteraction: ChatL
                 }
             case let .HoleEntry(_, theme):
                 return ListViewUpdateItem(index: entry.index, previousIndex: entry.previousIndex, item: ChatListHoleItem(theme: theme), directionHint: entry.directionHint)
+            case let .LoadMoreEntry(holeIndex, isLoading, showsFolderLimit, presentationData):
+                return ListViewUpdateItem(index: entry.index, previousIndex: entry.previousIndex, item: ChatListLoadMoreItem(presentationData: presentationData, isLoading: isLoading, showsFolderLimit: showsFolderLimit, action: {
+                    context.supportContext?.loadMoreChats(holeTimestamp: holeIndex.timestamp)
+                }), directionHint: entry.directionHint)
             case let .GroupReferenceEntry(groupReferenceEntry):
                 return ListViewUpdateItem(index: entry.index, previousIndex: entry.previousIndex, item: ChatListItem(
                         presentationData: groupReferenceEntry.presentationData,
@@ -1419,7 +1451,7 @@ public func chatListNodeEmptyState(entries: [ChatListNodeEntry], isLoading viewI
                 } else {
                     break loop
                 }
-            case .ArchiveIntro, .EmptyIntro, .SectionHeader, .HeaderEntry, .AdditionalCategory, .TopPeer:
+            case .LoadMoreEntry, .ArchiveIntro, .EmptyIntro, .SectionHeader, .HeaderEntry, .AdditionalCategory, .TopPeer:
                 break
             }
         }
@@ -1434,7 +1466,7 @@ public final class ChatListNode: ListViewImpl {
     }
     
     private let fillPreloadItems: Bool
-    private let context: AccountContext
+    let context: AccountContext
     private let location: ChatListControllerLocation
     private let mode: ChatListNodeMode
     private let animationCache: AnimationCache
@@ -1499,7 +1531,7 @@ public final class ChatListNode: ListViewImpl {
         if let chatListView = self.chatListView {
             return chatListView.filteredEntries.compactMap { item -> EnginePeer.Id? in
                 switch item.stableId {
-                case .Header, .Hole, .SideListAllThreads:
+                case .Header, .Hole, .LoadMore, .SideListAllThreads:
                     return nil
                 case let .PeerId(value):
                     return EnginePeer.Id(value)
@@ -1550,6 +1582,8 @@ public final class ChatListNode: ListViewImpl {
     public private(set) var isUnreadOnly: Bool = false
     private let chatListDisposable = MetaDisposable()
     private var activityStatusesDisposable: Disposable?
+    private var supportStateDisposable: Disposable?
+    public var supportKeepsRowsOnNextInsetChange = false
     
     private let scrollToTopOptionPromise = Promise<ChatListGlobalScrollOption>(.none)
     public var scrollToTopOption: Signal<ChatListGlobalScrollOption, NoError> {
@@ -2502,7 +2536,7 @@ public final class ChatListNode: ListViewImpl {
             
             let innerIsMainTab = location == .chatList(groupId: .root) && chatListFilter == nil
             
-            var (rawEntries, isLoading) = chatListNodeEntriesForView(view: update.list, state: state, savedMessagesPeer: savedMessagesPeer, foundPeers: state.foundPeers, hideArchivedFolderByDefault: hideArchivedFolderByDefault, displayArchiveIntro: displayArchiveIntro, mode: mode, chatListLocation: location, contacts: contacts, accountPeerId: accountPeerId, isMainTab: innerIsMainTab)
+            var (rawEntries, isLoading) = chatListNodeEntriesForView(view: update.list, state: state, savedMessagesPeer: savedMessagesPeer, foundPeers: state.foundPeers, hideArchivedFolderByDefault: hideArchivedFolderByDefault, displayArchiveIntro: displayArchiveIntro, mode: mode, chatListLocation: location, contacts: contacts, accountPeerId: accountPeerId, isMainTab: innerIsMainTab, isFolder: filter != nil)
             if isSideList, case .savedMessagesChats = location, let parentPeer = accountIsPremiumAndPeer.parentPeer, let allThreadsEntry = chatListSideListAllThreadsEntry(entries: rawEntries, parentPeer: parentPeer) {
                 rawEntries.append(allThreadsEntry)
                 rawEntries.sort()
@@ -2799,7 +2833,15 @@ public final class ChatListNode: ListViewImpl {
                 }
             }
             if isEmpty {
-                entries = [.HeaderEntry]
+                var emptyEntries: [ChatListNodeEntry] = entries.filter { entry in
+                    if case .LoadMoreEntry = entry {
+                        return true
+                    } else {
+                        return false
+                    }
+                }
+                emptyEntries.append(.HeaderEntry)
+                entries = emptyEntries
             }
             
             let processedView = ChatListNodeView(originalList: update.list, filteredEntries: entries, isLoading: isLoading, filter: filter)
@@ -3001,10 +3043,18 @@ public final class ChatListNode: ListViewImpl {
             if let strongSelf = self, let chatListView = (transactionOpaqueState as? ChatListOpaqueTransactionState)?.chatListView {
                 let originalList = chatListView.originalList
                 if let range = range.loadedRange {
+                    var loadedItemCount = originalList.items.count
+                    if strongSelf.currentState.supportHidesChatsWithoutIncomingMessages {
+                        loadedItemCount = min(loadedItemCount, chatListView.filteredEntries.count)
+                    }
                     var location: ChatListNodeLocation?
-                    if range.firstIndex < 5, let lastItem = originalList.items.last, originalList.hasLater {
+                    if strongSelf.currentState.supportHidesChatsWithoutIncomingMessages, case let .initial(count, _)? = strongSelf.currentLocation {
+                        if range.lastIndex >= loadedItemCount - 5, originalList.hasEarlier, originalList.items.count >= count - 10 {
+                            location = .initial(count: count + 100, filter: strongSelf.chatListFilter)
+                        }
+                    } else if range.firstIndex < 5, let lastItem = originalList.items.last, originalList.hasLater {
                         location = .navigation(index: lastItem.index, filter: strongSelf.chatListFilter)
-                    } else if range.firstIndex >= 5, range.lastIndex >= originalList.items.count - 5, originalList.hasEarlier, let firstItem = originalList.items.first {
+                    } else if range.firstIndex >= 5, range.lastIndex >= loadedItemCount - 5, originalList.hasEarlier, let firstItem = originalList.items.first {
                         location = .navigation(index: firstItem.index, filter: strongSelf.chatListFilter)
                     }
                     
@@ -3078,6 +3128,12 @@ public final class ChatListNode: ListViewImpl {
             initialLocation = .initial(count: 200, filter: self.chatListFilter)
         }
         self.setChatListLocation(initialLocation)
+        
+        if let supportContext = context.supportContext {
+            self.supportStateDisposable = chatListSupportStateSubscription(supportContext: supportContext, updateState: { [weak self] f in
+                self?.updateState(f)
+            })
+        }
         
         let engine = context.engine
         let previousPeerCache = Atomic<[EnginePeer.Id: EnginePeer]>(value: [:])
@@ -3518,6 +3574,7 @@ public final class ChatListNode: ListViewImpl {
         self.context.account.viewTracker.endMessageCounterContext(context: self.messageCounterContext)
         self.chatListDisposable.dispose()
         self.activityStatusesDisposable?.dispose()
+        self.supportStateDisposable?.dispose()
         self.updatedFilterDisposable.dispose()
         self.pollFilterUpdatesDisposable?.dispose()
         self.chatFilterUpdatesDisposable?.dispose()
@@ -3892,7 +3949,13 @@ public final class ChatListNode: ListViewImpl {
             }
             
             let updatedOpaqueState: Any? = ChatListOpaqueTransactionState(chatListView: transition.chatListView)
-            self.transaction(deleteIndices: transition.deleteItems, insertIndicesAndItems: transition.insertItems, updateIndicesAndItems: transition.updateItems, options: options, scrollToItem: scrollToItem, stationaryItemRange: transition.stationaryItemRange, updateOpaqueState: updatedOpaqueState, completion: completion)
+            let hidesChats = self.currentState.supportHidesChatsWithoutIncomingMessages
+            self.transaction(deleteIndices: transition.deleteItems, insertIndicesAndItems: transition.insertItems, updateIndicesAndItems: transition.updateItems, options: options, scrollToItem: scrollToItem, stationaryItemRange: transition.stationaryItemRange, updateOpaqueState: updatedOpaqueState, completion: { [weak self] visibleRange in
+                completion(visibleRange)
+                if hidesChats {
+                    self?.updateVisibleItemRange(force: true)
+                }
+            })
         }
     }
     
@@ -3944,6 +4007,14 @@ public final class ChatListNode: ListViewImpl {
         if case let .forum(peerId) = inlineNavigationLocation {
             highlightedLocation = ChatListHighlightedLocation(location: .peer(id: peerId), progress: inlineNavigationTransitionFraction)
         }
+        let supportHidesArchive = self.context.supportContext != nil && highlightedLocation != nil
+        if self.currentState.supportHidesArchive != supportHidesArchive {
+            self.updateState { state in
+                var state = state
+                state.supportHidesArchive = supportHidesArchive
+                return state
+            }
+        }
         var navigationLocationPresenceUpdated = false
         if (self.interaction?.inlineNavigationLocation == nil) != (highlightedLocation == nil) {
             navigationLocationPresenceUpdated = true
@@ -3963,7 +4034,7 @@ public final class ChatListNode: ListViewImpl {
             } else {
                 targetTopInset = self.originalTopInset ?? self.insets.top
             }
-            let immediateInsetDelta = self.insets.top - targetTopInset
+            let immediateInsetDelta = self.supportKeepsRowsOnNextInsetChange ? self.supportScrollDistanceKeepingRows(topInset: targetTopInset) : self.insets.top - targetTopInset
             
             self.transaction(deleteIndices: [], insertIndicesAndItems: [], updateIndicesAndItems: [], options: [.Synchronous], scrollToItem: nil, additionalScrollDistance: immediateInsetDelta, updateSizeAndInsets: ListViewUpdateSizeAndInsets(size: self.visibleSize, insets: UIEdgeInsets(top: targetTopInset, left: self.insets.left, bottom: self.insets.bottom, right: self.insets.right), duration: 0.0, curve: .Default(duration: 0.0)), stationaryItemRange: nil, updateOpaqueState: nil, completion: { _ in })
         }
@@ -3990,6 +4061,11 @@ public final class ChatListNode: ListViewImpl {
             }
         }
         self.previousStoriesInset = storiesInset
+        
+        if self.supportKeepsRowsOnNextInsetChange {
+            self.supportKeepsRowsOnNextInsetChange = false
+            additionalScrollDistance += self.supportScrollDistanceKeepingRows(topInset: updateSizeAndInsets.insets.top)
+        }
         //print("storiesInset: \(storiesInset), additionalScrollDistance: \(additionalScrollDistance)")
         
         var options: ListViewDeleteAndInsertOptions = [.Synchronous, .LowLatency]
@@ -4001,6 +4077,9 @@ public final class ChatListNode: ListViewImpl {
             }
             
             additionalScrollDistance += insetDelta
+        }
+        if self.context.supportContext != nil, transition.isAnimated, updateSizeAndInsets.size.width != self.visibleSize.width {
+            options.insert(.AnimateInsertion)
         }
         self.ignoreStopScrolling = true
         self.transaction(deleteIndices: [], insertIndicesAndItems: [], updateIndicesAndItems: [], options: options, scrollToItem: nil, additionalScrollDistance: additionalScrollDistance, updateSizeAndInsets: updateSizeAndInsets, stationaryItemRange: nil, updateOpaqueState: nil, completion: { _ in })
@@ -4036,7 +4115,7 @@ public final class ChatListNode: ListViewImpl {
         }
     }
     
-    private func setChatListLocation(_ location: ChatListNodeLocation) {
+    func setChatListLocation(_ location: ChatListNodeLocation) {
         self.currentLocation = location
         self.chatListLocation.set(ChatListNodeLocationRequest(location: location, unreadOnly: self.isUnreadOnly))
     }
@@ -4226,7 +4305,7 @@ public final class ChatListNode: ListViewImpl {
         }
     }
     
-    private func currentlyVisibleLatestChatListIndex() -> EngineChatList.Item.Index? {
+    func currentlyVisibleLatestChatListIndex() -> EngineChatList.Item.Index? {
         guard let chatListView = (self.opaqueTransactionState as? ChatListOpaqueTransactionState)?.chatListView else {
             return nil
         }

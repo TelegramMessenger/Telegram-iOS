@@ -8,7 +8,7 @@ import ChatListV2Model
 // The hardware keyboard's shortcuts, copied from `ChatListControllerImpl.keyShortcuts` (CLC:4784-4866): the chat above or
 // below the open one (Alt+↑/↓), the nearest unread one (Alt+Shift+↑/↓), a new message (Cmd+N), the passcode lock (Cmd+L),
 // search (Tab), Escape (`v2EscapePressed`), a folder (Cmd+1…9), Saved Messages (Cmd+0) and the n-th chat from the top
-// (Cmd+Alt+1…9).
+// (Cmd+Alt+1…9); a support account's configurable ones (`supportListKeyShortcuts`).
 extension ChatListV2Screen {
     func v2KeyShortcuts() -> [KeyShortcut] {
         let strings = self.presentationData.strings
@@ -24,16 +24,31 @@ extension ChatListV2Screen {
             }
         }
 
+        let findAction: () -> Void = { [weak self] in
+            guard let self else {
+                return
+            }
+            if self.context.supportContext != nil, self.parent is TabBarController {
+                self.supportToggleTabBarSearch()
+            } else {
+                toggleSearch()
+            }
+        }
+
         let selectChat: (ChatListSelectionOption) -> Void = { [weak self] option in
             self?.componentView?.keyboardPage?.selectChat(option)
         }
 
         let inputShortcuts: [KeyShortcut] = [
-            KeyShortcut(title: strings.KeyCommand_JumpToPreviousChat, input: UIKeyCommand.inputUpArrow, modifiers: [.alternate], action: {
+            KeyShortcut(title: strings.KeyCommand_JumpToPreviousChat, input: UIKeyCommand.inputUpArrow, modifiers: [.alternate], action: { [weak self] in
+                if self?.supportSelectSearchResult(downward: false) != true {
                 selectChat(.previous(unread: false))
+                }
             }),
-            KeyShortcut(title: strings.KeyCommand_JumpToNextChat, input: UIKeyCommand.inputDownArrow, modifiers: [.alternate], action: {
+            KeyShortcut(title: strings.KeyCommand_JumpToNextChat, input: UIKeyCommand.inputDownArrow, modifiers: [.alternate], action: { [weak self] in
+                if self?.supportSelectSearchResult(downward: true) != true {
                 selectChat(.next(unread: false))
+                }
             }),
             KeyShortcut(title: strings.KeyCommand_JumpToPreviousUnreadChat, input: UIKeyCommand.inputUpArrow, modifiers: [.alternate, .shift], action: {
                 selectChat(.previous(unread: true))
@@ -47,7 +62,7 @@ extension ChatListV2Screen {
             KeyShortcut(title: strings.KeyCommand_LockWithPasscode, input: "L", modifiers: [.command], action: { [weak self] in
                 self?.context.sharedContext.appLockContext.lock()
             }),
-            KeyShortcut(title: strings.KeyCommand_Find, input: "\t", modifiers: [], action: toggleSearch),
+            KeyShortcut(title: strings.KeyCommand_Find, input: "\t", modifiers: [], action: findAction),
             KeyShortcut(input: UIKeyCommand.inputEscape, modifiers: [], action: { [weak self] in
                 self?.v2EscapePressed(toggleSearch: toggleSearch)
             })
@@ -96,7 +111,7 @@ extension ChatListV2Screen {
             })
         }
 
-        return inputShortcuts + folderShortcuts + chatShortcuts
+        return inputShortcuts + folderShortcuts + chatShortcuts + self.supportListKeyShortcuts()
     }
 
     /// Escape, when no screen in front registered its own: the screen on top closes, as on the old screen

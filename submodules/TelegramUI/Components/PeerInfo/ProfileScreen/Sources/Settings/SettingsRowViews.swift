@@ -248,6 +248,16 @@ enum SettingsRowBuilder {
                     cardRows.append(disclosure("faq", icon: PresentationResourcesSettings.faq, title: strings.Settings_FAQ, destination: .faq))
                 case .features:
                     cardRows.append(disclosure("tips", icon: PresentationResourcesSettings.tips, title: strings.Settings_Tips, destination: .tips))
+                case .addContact:
+                    cardRows.append(disclosure("addContact", icon: PresentationResourcesSettings.privateChats, title: strings.Contacts_AddContact, destination: .addContact))
+                case .supportSettings:
+                    cardRows.append(disclosure("supportSettings", icon: PresentationResourcesSettings.support, title: strings.Support_Settings_Title, destination: .supportSettings))
+                case .logOut:
+                    let content = (contents["logOut"] as? SettingsCenteredActionRowContent) ?? SettingsCenteredActionRowContent()
+                    contents["logOut"] = content
+                    content.state = SettingsCenteredActionRowContent.State(title: strings.Settings_Logout, color: c.colors.destructiveAction, fontSize: c.fontSize)
+                    actions["logOut"] = .open(.logout)
+                    cardRows.append(ProfileInfoCardView.Row(id: "logOut", label: "", value: NSAttributedString(), hasTap: true, hasMenu: false, accessibilityLabel: strings.Settings_Logout, custom: content))
                 }
             }
             if !cardRows.isEmpty {
@@ -261,6 +271,7 @@ enum SettingsRowBuilder {
 /// The facts the Settings model needs, from the settings data (today's `settingsItems` reads).
 func settingsFacts(data: PeerInfoScreenData, context: AccountContext) -> SettingsFacts {
     var f = SettingsFacts()
+    f.isSupportAccount = context.supportContext != nil
     if case let .user(user) = data.peer {
         f.isPremium = user.isPremium
         f.hasEmojiStatus = user.emojiStatus != nil
@@ -306,7 +317,7 @@ func settingsFacts(data: PeerInfoScreenData, context: AccountContext) -> Setting
     if case let .user(user) = data.peer {
         isAccountPremium = user.isPremium
     }
-    f.newsFeedEnabled = isNewsFeedEnabled(appConfiguration: appConfiguration, isPremium: isAccountPremium)
+    f.newsFeedEnabled = isNewsFeedEnabled(appConfiguration: appConfiguration, isPremium: isAccountPremium, isSupportAccount: context.supportContext != nil)
     #if DEBUG
     // `SIMCTL_CHILD_TG_SETTINGS_V2_FAKE_ROWS=1`: a password check's notice and this account again as another account (its
     // actions only log), to see those rows on a simulator with one account and no suggestion.

@@ -70,6 +70,7 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
     /// Where the selection's knobs are drawn: over `containerNode`, not in it. The container clips to the text, and a
     /// knob's ball stands above the first line and below the last.
     private var textSelectionKnobSurface: UIView?
+    private var trailingSelectionTextNode: TrailingSelectionTextNode?
     
     private var textHighlightingNodes: [LinkHighlightingNode] = []
     
@@ -450,6 +451,11 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
                 
                 if incoming && item.associatedData.isSuspiciousPeer, let entities = messageEntities {
                     messageEntities = entities.filter(\.isShownFromSuspiciousPeer)
+                }
+                
+                if incoming, item.context.supportContext?.currentTrailingTags == true, !item.associatedData.isSuspiciousPeer, item.controllerInteraction.searchTextHighightState == nil, let entities = messageEntities, let footer = trailingHashtagFooter(text: rawText, entities: entities) {
+                    rawText = (rawText as NSString).substring(to: footer.textEnd)
+                    messageEntities = entities.filter { $0.range.upperBound <= footer.textEnd }
                 }
                 
                 var formattedDateUpdatePeriod: Int32?
@@ -912,7 +918,9 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
                                 strongSelf.textNode.visibilityRect = subRect
                             }
                             
-                            if let textSelectionNode = strongSelf.textSelectionNode {
+                            if strongSelf.trailingSelectionTextNode != nil {
+                                strongSelf.updateTrailingSelectionLayout()
+                            } else if let textSelectionNode = strongSelf.textSelectionNode {
                                 let shouldUpdateLayout = textSelectionNode.frame.size != textFrame.size
                                 textSelectionNode.frame = textFrame
                                 textSelectionNode.highlightAreaNode.frame = textFrame
@@ -1197,7 +1205,7 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
         
         let textNodeFrame = self.textNode.textNode.frame
         let textLocalPoint = CGPoint(x: point.x - textNodeFrame.minX, y: point.y - textNodeFrame.minY)
-        if let (index, attributes) = self.textNode.textNode.attributesAtPoint(textLocalPoint) {
+        if let (index, attributes) = self.textNode.textNode.attributesAtPoint(textLocalPoint, withinLineOnly: self.item?.context.supportContext != nil) {
             var rects: [CGRect]?
             let possibleNames: [String] = [
                 TelegramTextAttributes.URL,
@@ -1372,7 +1380,7 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
             var spoilerRects: [CGRect]?
             if let point = point {
                 let textNodeFrame = self.textNode.textNode.frame
-                if let (index, attributes) = self.textNode.textNode.attributesAtPoint(CGPoint(x: point.x - textNodeFrame.minX, y: point.y - textNodeFrame.minY)) {
+                if let (index, attributes) = self.textNode.textNode.attributesAtPoint(CGPoint(x: point.x - textNodeFrame.minX, y: point.y - textNodeFrame.minY), withinLineOnly: item.context.supportContext != nil) {
                     let possibleNames: [String] = [
                         TelegramTextAttributes.URL,
                         TelegramTextAttributes.PeerMention,
@@ -1637,6 +1645,7 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
         if !value {
             if let textSelectionNode = self.textSelectionNode {
                 self.textSelectionNode = nil
+                self.trailingSelectionTextNode = nil
                 textSelectionNode.highlightAreaNode.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.2, removeOnCompletion: false)
                 textSelectionNode.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.2, removeOnCompletion: false, completion: { [weak textSelectionNode] _ in
                     textSelectionNode?.highlightAreaNode.removeFromSupernode()
@@ -1682,10 +1691,26 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
                     knobColor = item.presentationData.theme.theme.chat.message.outgoing.textSelectionKnobColor
                 }
                 
-                let textSelectionKnobSurface = UIView()
-                textSelectionKnobSurface.isUserInteractionEnabled = false
-                self.textSelectionKnobSurface = textSelectionKnobSurface
-                let textSelectionNode = TextSelectionNode(theme: TextSelectionTheme(selection: selectionColor, knob: knobColor, isDark: item.presentationData.theme.theme.overallDarkAppearance), strings: item.presentationData.strings, textNodeOrView: .node(self.textNode.textNode), updateIsActive: { [weak self] value in
+                var trailingSelectionTextNode: TrailingSelectionTextNode?
+                if let trailingNode = self.trailingSelectionSibling(messageId: item.message.id) {
+                    trailingSelectionTextNode = TrailingSelectionTextNode(bodyNode: self.textNode.textNode, trailingNode: trailingNode)
+                }
+                let textNodeOrView: TextSelectionNode.TextNodeOrView
+                if let trailingSelectionTextNode {
+                    textNodeOrView = .node(trailingSelectionTextNode)
+                } else {
+                    textNodeOrView = .node(self.textNode.textNode)
+                }
+                // A selection that runs into the trailing hashtag block lives beside this node, outside the container's clip,
+                // and keeps its knobs.
+                var textSelectionKnobSurface: UIView?
+                if trailingSelectionTextNode == nil || self.supernode == nil {
+                    let knobSurface = UIView()
+                    knobSurface.isUserInteractionEnabled = false
+                    self.textSelectionKnobSurface = knobSurface
+                    textSelectionKnobSurface = knobSurface
+                }
+                let textSelectionNode = TextSelectionNode(theme: TextSelectionTheme(selection: selectionColor, knob: knobColor, isDark: item.presentationData.theme.theme.overallDarkAppearance), strings: item.presentationData.strings, textNodeOrView: textNodeOrView, updateIsActive: { [weak self] value in
                     self?.updateIsTextSelectionActive?(value)
                 }, present: { [weak self] c, a in
                     guard let self, let item = self.item else {
@@ -1763,17 +1788,31 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
                 textSelectionNode.enableShare = enableOtherActions && enableCopy
                 textSelectionNode.menuSkipCoordnateConversion = !enableOtherActions
                 self.textSelectionNode = textSelectionNode
+                if let trailingSelectionTextNode, let supernode = self.supernode {
+                    self.trailingSelectionTextNode = trailingSelectionTextNode
+                    textSelectionNode.adjustInitialSelection = { [weak trailingSelectionTextNode] range in
+                        return trailingSelectionTextNode?.expandedSelection(range) ?? range
+                    }
+                    textSelectionNode.addSubnode(trailingSelectionTextNode)
+                    supernode.addSubnode(textSelectionNode)
+                    supernode.insertSubnode(textSelectionNode.highlightAreaNode, belowSubnode: self)
+                    self.updateTrailingSelectionLayout()
+                } else {
                 self.containerNode.addSubnode(textSelectionNode)
                 self.containerNode.insertSubnode(textSelectionNode.highlightAreaNode, belowSubnode: self.textNode.textNode)
                 textSelectionNode.frame = self.textNode.textNode.frame
                 textSelectionNode.highlightAreaNode.frame = self.textNode.textNode.frame
+                    if let textSelectionKnobSurface {
                 // Above everything in this node, the container included.
                 self.view.addSubview(textSelectionKnobSurface)
                 self.updateTextSelectionKnobSurfaceFrame()
             }
+                }
+            }
         } else {
             if let textSelectionNode = self.textSelectionNode {
                 self.textSelectionNode = nil
+                self.trailingSelectionTextNode = nil
                 self.updateIsTextSelectionActive?(false)
                 textSelectionNode.highlightAreaNode.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.2, removeOnCompletion: false)
                 textSelectionNode.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.2, removeOnCompletion: false, completion: { [weak textSelectionNode] _ in
@@ -1786,6 +1825,38 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
             if self.displayContentsUnderSpoilers.value {
                 self.updateDisplayContentsUnderSpoilers(value: false, at: nil)
             }
+        }
+    }
+    
+    private func trailingSelectionSibling(messageId: EngineMessage.Id) -> (ASDisplayNode & ChatMessageBubbleTrailingSelectionContent)? {
+        guard let supernode = self.supernode else {
+            return nil
+        }
+        for subnode in supernode.subnodes ?? [] {
+            if subnode !== self, let contentNode = subnode as? ChatMessageBubbleContentNode, contentNode.item?.message.id == messageId, let trailingNode = subnode as? (ASDisplayNode & ChatMessageBubbleTrailingSelectionContent) {
+                return trailingNode
+            }
+        }
+        return nil
+    }
+    
+    private func updateTrailingSelectionLayout() {
+        guard let textSelectionNode = self.textSelectionNode, let trailingSelectionTextNode = self.trailingSelectionTextNode, let supernode = textSelectionNode.supernode else {
+            return
+        }
+        let textNode = self.textNode.textNode
+        var frame = textNode.view.convert(textNode.bounds, to: supernode.view)
+        if let trailingNode = trailingSelectionTextNode.trailingNode {
+            for target in trailingNode.trailingSelectionTargets {
+                frame = frame.union(trailingNode.view.convert(target.frame, to: supernode.view))
+            }
+        }
+        let shouldUpdateLayout = textSelectionNode.frame.size != frame.size
+        textSelectionNode.frame = frame
+        textSelectionNode.highlightAreaNode.frame = frame
+        trailingSelectionTextNode.frame = CGRect(origin: CGPoint(), size: frame.size)
+        if shouldUpdateLayout {
+            textSelectionNode.updateLayout()
         }
     }
     

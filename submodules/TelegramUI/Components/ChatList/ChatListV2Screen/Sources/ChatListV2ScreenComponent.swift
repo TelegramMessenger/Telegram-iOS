@@ -14,6 +14,7 @@ import CoreListComponentHost
 import ChatListV2Model
 import ChatListV2ListHost
 import MotionBake
+import EdgeEffect
 import ChatListHeaderComponent
 import ListViewItemCoreListHost
 import GlassControls
@@ -218,6 +219,9 @@ final class ChatListV2ScreenComponent: Component {
         private(set) var inlineFraction: CGFloat = 0.0
         private var inlinePanRecognizer: InteractiveTransitionGestureRecognizer?
         private let inlineSeparator = CALayer()
+        /// A support account's list narrowed to its avatars beside a chat: its fade under the status bar.
+        private var supportNarrowTopEdge: EdgeEffectView?
+        private var supportListIsNarrow = false
         /// A selection change is in progress: a layout it causes leaves the pages to the caller's.
         private var suppressesPageLayout = false
         /// Search is on (the header shows its search state; `ChatListV2ScreenSearch.swift`).
@@ -385,7 +389,8 @@ final class ChatListV2ScreenComponent: Component {
         func insertSearchContent(_ view: UIView) {
             // Above the lists, a forum still sliding out included (its 0.4 s), and below the header.
             var topmost: UIView = self.pagesContainer
-            for candidate in [self.inlinePage, self.departingInlinePage] {
+            let candidates: [UIView?] = [self.supportNarrowTopEdge, self.inlinePage, self.departingInlinePage]
+            for candidate in candidates {
                 if let candidate, let candidateIndex = self.subviews.firstIndex(of: candidate), let topmostIndex = self.subviews.firstIndex(of: topmost), candidateIndex > topmostIndex {
                     topmost = candidate
                 }
@@ -402,7 +407,7 @@ final class ChatListV2ScreenComponent: Component {
         }
 
         /// The current page.
-        private var page: ChatListV2PageView? {
+        var page: ChatListV2PageView? {
             guard let component = self.component else {
                 return nil
             }
@@ -504,6 +509,14 @@ final class ChatListV2ScreenComponent: Component {
                 headerHost.secondaryModel = self.inlinePage != nil ? screen.inlineHeaderModel : nil
             }
             headerHost.secondaryTransition = self.inlineFraction
+            let supportNarrowList = (environment.controller() as? ChatListV2Screen)?.supportNarrowList
+            headerHost.supportNarrowList = supportNarrowList
+            if self.supportListIsNarrow != (supportNarrowList != nil) {
+                self.supportListIsNarrow = supportNarrowList != nil
+                for (_, page) in self.pages {
+                    page.supportKeepsRowsOnNextInsetChange = self.supportListIsNarrow
+                }
+            }
             headerHost.onAllowAutomaticOrder = { [weak screen = environment.controller() as? ChatListV2Screen] in
                 screen?.allowAutomaticOrder()
             }
@@ -611,7 +624,7 @@ final class ChatListV2ScreenComponent: Component {
                 }
                 if page === self.page {
                     // The list opens with the search field folded (reference 7); the chat side list's shown (CLCN:2012).
-                    page.listView.scroll(toOffset: page.data.interactionHost.isSideList ? 0.0 : ChatListV2HeaderMetrics.initialOffset, transition: .immediate)
+                    page.listView.scroll(toOffset: page.data.interactionHost.isSideList || self.supportListIsNarrow ? 0.0 : ChatListV2HeaderMetrics.initialOffset, transition: .immediate)
                 } else {
                     self.matchToHeader(page)
                 }
@@ -906,12 +919,47 @@ final class ChatListV2ScreenComponent: Component {
                     highlighted = ChatListHighlightedLocation(location: .peer(id: peerId), progress: self.inlineFraction)
                 }
             }
+            var columnFraction = self.inlineFraction
+            if let screen = environment.controller() as? ChatListV2Screen, screen.context.supportContext != nil {
+                // Beside a chat the rows are the inline forum's column too, on every folder's page (CLCN:2280).
+                var narrowLocation: ChatListHighlightedLocation?
+                if let supportNarrowList = screen.supportNarrowList {
+                    columnFraction = supportNarrowList.progress
+                    narrowLocation = ChatListHighlightedLocation(location: highlighted?.location ?? .peer(id: supportNarrowList.peerId), progress: columnFraction)
+                    highlighted = narrowLocation
+                }
+                for (_, page) in self.pages where page !== self.page {
+                    page.setInlineNavigationLocation(narrowLocation, animated: false)
+                }
+                self.updateSupportNarrowTopEdge(environment: environment, width: size.width, narrowList: screen.supportNarrowList)
+            }
             self.page?.setInlineNavigationLocation(highlighted, animated: !transition.animation.isImmediate)
             // The avatars column takes the pinned rows' colour as the forum slides in (CLCN:851-857).
-            transition.setBackgroundColor(view: self.pagesContainer, color: environment.theme.chatList.backgroundColor.mixedWith(environment.theme.chatList.pinnedItemBackgroundColor, alpha: self.inlineFraction))
+            transition.setBackgroundColor(view: self.pagesContainer, color: environment.theme.chatList.backgroundColor.mixedWith(environment.theme.chatList.pinnedItemBackgroundColor, alpha: columnFraction))
             self.applyHeaderOffset(transition: transition)
             // The forum's slide and its rows tint the header's edge (CLCN:2583).
             self.pinnedFractionMaybeChanged(transition: transition)
+        }
+
+        /// The narrow list's rows fade under the status bar, where its header was (CLCN:2282-2296).
+        private func updateSupportNarrowTopEdge(environment: ViewControllerComponentContainer.Environment, width: CGFloat, narrowList: ChatListV2SupportNarrowList?) {
+            guard let narrowList, !narrowList.isRevealed else {
+                self.supportNarrowTopEdge?.isHidden = true
+                return
+            }
+            let topEdge: EdgeEffectView
+            if let current = self.supportNarrowTopEdge {
+                topEdge = current
+            } else {
+                topEdge = EdgeEffectView()
+                topEdge.isUserInteractionEnabled = false
+                self.supportNarrowTopEdge = topEdge
+                self.insertSubview(topEdge, aboveSubview: self.pagesContainer)
+            }
+            let frame = CGRect(origin: CGPoint(), size: CGSize(width: width, height: environment.fullStatusBarHeight + 12.0))
+            topEdge.frame = frame
+            topEdge.update(content: environment.theme.chatList.backgroundColor, rect: frame, edge: .top, edgeSize: frame.height, transition: .immediate)
+            topEdge.isHidden = false
         }
 
         /// The header follows the list and the inline forum blended by the slide (CLCN:1928-1950).
@@ -957,7 +1005,7 @@ final class ChatListV2ScreenComponent: Component {
         // MARK: The pager (CLCN:559-823)
 
         private func pagerDirections() -> InteractiveTransitionGestureRecognizerDirections {
-            guard let component = self.component, let page = self.page, self.inlinePage == nil else {
+            guard let component = self.component, let page = self.page, self.inlinePage == nil, !self.supportListIsNarrow else {
                 return []
             }
             let order = component.shared.folders?.order ?? [.all]
@@ -1007,7 +1055,7 @@ final class ChatListV2ScreenComponent: Component {
         /// switch and a switch waiting for its rows do not hold it back, as on the old screen: the pager then leaves
         /// the outward swipes already, and a refusal here would leave them to the row under the finger.
         func tabBarSwipeAllowedDirections(at point: CGPoint) -> InteractiveTransitionGestureRecognizerDirections {
-            guard let component = self.component, let page = self.page, self.inlinePage == nil, self.activeSearch == nil else {
+            guard let component = self.component, let page = self.page, self.inlinePage == nil, !self.supportListIsNarrow, self.activeSearch == nil else {
                 return []
             }
             guard let hitView = self.hitTest(point, with: nil), hitView.isDescendant(of: self.pagesContainer) else {
@@ -1232,7 +1280,7 @@ final class ChatListV2ScreenComponent: Component {
             }
             listView.shouldStopRelease = { [weak self, weak listView] offset, velocity in
                 // Not under a forum open inline, which has the header (CLCN:2433-2437).
-                guard let self, let listView, self.inlinePage == nil else {
+                guard let self, let listView, self.inlinePage == nil, !self.supportListIsNarrow else {
                     return false
                 }
                 return chatListV2ReleaseStops(offset: offset, velocityPointsPerMs: velocity, storiesInset: listView.storiesInset)
@@ -1248,7 +1296,7 @@ final class ChatListV2ScreenComponent: Component {
                         listView.coreList.physicsScrollEngine?.decelerationMode = .keyframe
                     }
                     // Nor does it snap to the header's folds under the inline forum (CLCN:2475-2479).
-                    if self.inlinePage == nil, let target = chatListV2SnapTarget(offset: listView.offset, storiesInset: listView.storiesInset, storiesUnlocked: headerHost.storiesUnlocked) {
+                    if self.inlinePage == nil, !self.supportListIsNarrow, let target = chatListV2SnapTarget(offset: listView.offset, storiesInset: listView.storiesInset, storiesUnlocked: headerHost.storiesUnlocked) {
                         if listView.coreList.physicsScrollEngine?.decelerationMode == .stepped {
                             // The pull is on: the header follows each frame, and the stories strip animates only so (it
                             // drops a pass's transition and jumped while the rows slid). The engine's animated scroll

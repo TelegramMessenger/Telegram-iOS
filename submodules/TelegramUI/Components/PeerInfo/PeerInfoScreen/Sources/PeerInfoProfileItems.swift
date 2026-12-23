@@ -17,6 +17,7 @@ import AvatarNode
 import PeerNameColorItem
 import BoostLevelIconComponent
 import PeerInfoData
+import SupportUserInfoScreen
 
 private let enabledPublicBioEntities: EnabledEntityTypes = [.allUrl, .mention, .hashtag]
 private let enabledPrivateBioEntities: EnabledEntityTypes = [.internalUrl, .mention, .hashtag]
@@ -84,6 +85,9 @@ func infoItems(
     let noteContextAction: (ASDisplayNode, ContextGesture?, CGPoint?) -> Void = { node, gesture, _ in
         interaction.openNoteContextMenu(node, gesture)
     }
+    let supportInfoContextAction: (ASDisplayNode, ContextGesture?, CGPoint?) -> Void = { node, gesture, _ in
+        interaction.openSupportInfoContextMenu(node, gesture)
+    }
     let bioLinkAction: (TextLinkItemActionType, TextLinkItem, ASDisplayNode, CGRect?, Promise<Bool>?) -> Void = { action, item, node, rect, _ in
         interaction.performBioLinkAction(action, item, node, rect)
     }
@@ -107,6 +111,8 @@ func infoItems(
         let ItemAbout = 3003
         let ItemNote = 3004
         let ItemAppFooter = 3005
+        let ItemSupportInfo = 3006
+        let ItemSupportInfoAdd = 3007
         let ItemAffiliate = 4000
         let ItemAffiliateInfo = 4001
         let ItemBusinessHours = 5000
@@ -180,6 +186,19 @@ func infoItems(
             ))
         }
         
+        if context.supportContext != nil, user.id != context.account.peerId, data.chatPeer?.id.namespace != Namespaces.Peer.SecretChat {
+            if let info = data.supportUserInfo {
+                let entities = generateTextEntities(info.text, enabledTypes: [.mention, .hashtag, .allUrl], currentEntities: info.entities)
+                items[currentPeerInfoSection]!.append(PeerInfoScreenLabeledValueItem(id: ItemSupportInfo, label: supportUserInfoLabel(info, strings: presentationData.strings, dateTimeFormat: presentationData.dateTimeFormat), text: info.text, entities: entities, handleSpoilers: true, textColor: .primary, textBehavior: .multiLine(maxLines: 0, enabledEntities: []), action: nil, linkItemAction: bioLinkAction, button: nil, contextAction: supportInfoContextAction, requestLayout: { animated in
+                    interaction.requestLayout(animated)
+                }))
+            } else {
+                items[currentPeerInfoSection]!.append(PeerInfoScreenActionItem(id: ItemSupportInfoAdd, text: presentationData.strings.Support_Info_AddTitle, action: {
+                    interaction.editSupportInfo()
+                }))
+            }
+        }
+        
         if let phone = user.phone {
             let formattedPhone = formatPhoneNumber(context: context, number: phone)
             let label: String
@@ -239,13 +258,13 @@ func infoItems(
                     birthdayAction = { node, _ in
                         birthdayContextAction(node, nil, nil)
                     }
-                } else if isBirthdayToday && cachedData.disallowedGifts != TelegramDisallowedGifts.All {
+                } else if isBirthdayToday && cachedData.disallowedGifts != TelegramDisallowedGifts.All && context.supportContext == nil {
                     birthdayAction = { _, _ in
                         interaction.openPremiumGift()
                     }
                 }
                 
-                items[currentPeerInfoSection]!.append(PeerInfoScreenLabeledValueItem(id: ItemBirthdate, context: context, label: isBirthdayToday ? presentationData.strings.UserInfo_BirthdayToday : presentationData.strings.UserInfo_Birthday, text: stringForCompactBirthday(birthday, strings: presentationData.strings, showAge: true), textColor: .primary, leftIcon: isBirthdayToday ? .birthday : nil, icon: isBirthdayToday ? .premiumGift : nil, action: birthdayAction, longTapAction: nil, iconAction: {
+                items[currentPeerInfoSection]!.append(PeerInfoScreenLabeledValueItem(id: ItemBirthdate, context: context, label: isBirthdayToday ? presentationData.strings.UserInfo_BirthdayToday : presentationData.strings.UserInfo_Birthday, text: stringForCompactBirthday(birthday, strings: presentationData.strings, showAge: true), textColor: .primary, leftIcon: isBirthdayToday ? .birthday : nil, icon: isBirthdayToday && context.supportContext == nil ? .premiumGift : nil, action: birthdayAction, longTapAction: nil, iconAction: {
                     interaction.openPremiumGift()
                 }, contextAction: birthdayContextAction, requestLayout: { _ in
                 }))

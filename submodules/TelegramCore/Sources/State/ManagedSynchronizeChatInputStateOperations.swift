@@ -202,6 +202,10 @@ private func synchronizeChatInputState(transaction: Transaction, postbox: Postbo
         helperValue.updatePeerMediaNeeds(peerId: peerId, media: draftMedia, network: network, postbox: postbox, messageMediaPreuploadManager: messageMediaPreuploadManager)
     }
 
+    if let state = transaction.getState() as? AuthorizedAccountState, supportKeepsDraftLocal(transaction: transaction, accountPeerId: state.peerId, threadId: threadId) {
+        return .complete()
+    }
+
     if let peer = transaction.getPeer(peerId), let inputPeer = apiInputPeer(peer) {
         var flags: Int32 = 0
         if let inputState = inputState {

@@ -7,6 +7,7 @@ import TelegramCore
 import TelegramPresentationData
 import AccountContext
 import ContextUI
+import SearchBarNode
 import SearchUI
 import SettingsUI
 import UndoUI
@@ -18,6 +19,8 @@ final class SettingsSearch {
     private weak var controller: SettingsScreen?
     private var searchDisplayController: SearchDisplayController?
     private var navigationHeight: CGFloat = 0.0
+    /// The field is the tab bar's (a support account's search button there), not one in the page's bar host.
+    private(set) var usesTabBarField = false
 
     /// The page's hosts: the search bar goes into the bar host (`true`), the results into the content host.
     var insertSubnode: ((ASDisplayNode, Bool) -> Void)?
@@ -32,11 +35,13 @@ final class SettingsSearch {
         return self.searchDisplayController != nil
     }
 
-    func activate() {
+    func activate(isFromTabBar: Bool = false) {
         guard !self.isActive, let controller = self.controller, let layout = controller.currentlyAppliedLayout, let settings = controller.currentData?.globalSettings else {
             return
         }
         let context = controller.context
+        let usesTabBarField = isFromTabBar && context.supportContext != nil
+        self.usesTabBarField = usesTabBarField
         controller.setupFaqIfNeeded()
         controller.navigationBar?.setRowHiddenByScreen(true, transition: .animated(duration: 0.3, curve: .easeInOut))
         let presentationData = context.sharedContext.currentPresentationData.with { $0 }
@@ -113,10 +118,10 @@ final class SettingsSearch {
         )
         let searchDisplayController = SearchDisplayController(presentationData: presentationData, mode: .navigation, placeholder: presentationData.strings.Settings_Search, hasBackground: false, contentNode: contentNode, cancel: { [weak self] in
             self?.deactivate()
-        }, fieldStyle: .glass)
+        }, fieldStyle: .glass, searchBarIsExternal: usesTabBarField)
         self.searchDisplayController = searchDisplayController
         // The close comes in where the slot's search fades out with the row, when the slot is the row's rightmost key.
-        if let barKeys = controller.barKeys, barKeys.slotIsRightmost {
+        if !usesTabBarField, let barKeys = controller.barKeys, barKeys.slotIsRightmost {
             searchDisplayController.closeReplacesScreenButton = true
             barKeys.setSlotIconHiddenBySearch(true)
         }
@@ -124,7 +129,15 @@ final class SettingsSearch {
         searchDisplayController.activate(insertSubnode: { [weak self] subnode, isSearchBar in
             self?.insertSubnode?(subnode, isSearchBar)
         }, placeholder: nil)
-        (controller.parent as? TabBarController)?.updateIsTabBarHidden(true, transition: .animated(duration: 0.4, curve: .spring))
+        if usesTabBarField {
+            controller.updateTabBarSearchState(ViewController.TabBarSearchState(isActive: true), transition: .animated(duration: 0.4, curve: .spring))
+            if let searchBarNode = controller.currentTabBarSearchNode?() as? SearchBarNode {
+                searchDisplayController.setSearchBar(searchBarNode)
+                searchBarNode.activate()
+            }
+        } else {
+            (controller.parent as? TabBarController)?.updateIsTabBarHidden(true, transition: .animated(duration: 0.4, curve: .spring))
+        }
         self.layoutUpdated?(.immediate)
     }
 
@@ -137,7 +150,12 @@ final class SettingsSearch {
         searchDisplayController.deactivate(placeholder: nil)
         self.controller?.dismissAllTooltips()
         self.controller?.navigationBar?.setRowHiddenByScreen(false, transition: .animated(duration: 0.4, curve: .spring))
-        (self.controller?.parent as? TabBarController)?.updateIsTabBarHidden(false, transition: .animated(duration: 0.4, curve: .spring))
+        if self.usesTabBarField {
+            self.usesTabBarField = false
+            self.controller?.updateTabBarSearchState(ViewController.TabBarSearchState(isActive: false), transition: .animated(duration: 0.4, curve: .spring))
+        } else {
+            (self.controller?.parent as? TabBarController)?.updateIsTabBarHidden(false, transition: .animated(duration: 0.4, curve: .spring))
+        }
         self.layoutUpdated?(.animated(duration: 0.4, curve: .spring))
     }
 

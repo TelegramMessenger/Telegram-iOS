@@ -30,7 +30,7 @@ extension ChatListV2Screen {
     /// preloaded, the archive row's ring from the hidden ones (root), upload progress and pending stories. The root
     /// is ready with the first subscriptions.
     func setupStories() {
-        guard case .chatList = self.location, !self.previewing else {
+        guard case .chatList = self.location, !self.previewing, self.context.supportContext == nil else {
             self.storiesReady.set(true)
             return
         }
@@ -62,7 +62,7 @@ extension ChatListV2Screen {
         |> distinctUntilChanged
         self.preloadStorySubscriptionsDisposable = (combineLatest(queue: .mainQueue(),
             context.engine.messages.preloadStorySubscriptions(isHidden: isArchive, preferHighQuality: preferHighQualityStories),
-            context.sharedContext.automaticMediaDownloadSettings,
+            context.accountAutomaticMediaDownloadSettings,
             automaticDownloadNetworkType
         )
         |> deliverOnMainQueue).startStrict(next: { [weak self] resources, automaticMediaDownloadSettings, automaticDownloadNetworkType in
@@ -228,6 +228,7 @@ extension ChatListV2Screen {
                 var items: [ContextMenuItem] = []
 
                 if peer.id == self.context.account.peerId {
+                    if self.context.supportContext == nil {
                     items.append(.action(ContextMenuActionItem(text: self.presentationData.strings.StoryFeed_ContextAddStory, icon: { theme in
                         return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Add"), color: theme.contextMenu.primaryColor)
                     }, action: { [weak self] c, _ in
@@ -239,6 +240,7 @@ extension ChatListV2Screen {
                             self.openStoryCamera(fromList: true)
                         })
                     })))
+                    }
 
                     items.append(.action(ContextMenuActionItem(text: self.presentationData.strings.StoryFeed_ContextSavedStories, icon: { theme in
                         return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Stories"), color: theme.contextMenu.primaryColor)
@@ -264,7 +266,7 @@ extension ChatListV2Screen {
                         })
                     })))
                 } else if case let .channel(channel) = peer {
-                    if channel.hasPermission(.postStories) {
+                    if channel.hasPermission(.postStories) && self.context.supportContext == nil {
                         items.append(.action(ContextMenuActionItem(text: self.presentationData.strings.StoryFeed_ContextAddStory, icon: { theme in
                             return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Add"), color: theme.contextMenu.primaryColor)
                         }, action: { [weak self] c, _ in

@@ -316,7 +316,7 @@ final class SettingsScreenComponent: Component {
                     strings: environment.strings,
                     hasPhoto: hasPhoto,
                     titleRowButtonCount: 2,
-                    titleRoomInsets: SettingsBarKeys.titleRoomInsets(strings: environment.strings, iconsInSideColumn: environment.sideColumnNavigationButtonFrame != nil, trailingInset: environment.navigationBarTrailingButtonsInset),
+                    titleRoomInsets: SettingsBarKeys.titleRoomInsets(strings: environment.strings, isSupportAccount: component.context.supportContext != nil, iconsInSideColumn: environment.sideColumnNavigationButtonFrame != nil, trailingInset: environment.navigationBarTrailingButtonsInset),
                     deviceMetrics: environment.deviceMetrics,
                     statusBarHeight: environment.statusBarHeight,
                     reachesScreenTop: true,
@@ -449,7 +449,7 @@ final class SettingsScreenComponent: Component {
             search.containerLayoutUpdated(layout: layout, navigationHeight: navigationHeight, transition: transition.containedViewLayoutTransition)
 
             if search.isActive {
-                let edgeHeight = navigationHeight + 10.0
+                let edgeHeight = (search.usesTabBarField ? (layout.navigationBarStatusBarHeight ?? 0.0) : navigationHeight) + 10.0
                 let edgeFrame = CGRect(origin: CGPoint(), size: CGSize(width: layout.size.width, height: edgeHeight))
                 let edgeEffectView: EdgeEffectView
                 var edgeTransition = transition

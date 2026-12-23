@@ -489,7 +489,14 @@ extension ReplayContext {
     /// A server draft (M6b task 8, owner: "Newer wins"): applied only when its date is at or after the local draft's
     /// timestamp, as `_internal_applyFetchedChatInputStates` guards a fetched one; an older one is skipped (logged) and the
     /// local draft goes on syncing. A draft without a date, or a chat without a local draft, is applied as before.
+    /// A support account keeps its main-thread drafts local and hands the server's to its occupation instead.
     func applyUpdateChatInputState(_ peerId: PeerId, _ threadId: Int64?, _ inputState: SynchronizeableChatInputState?, date: Int32?) {
+        if supportKeepsDraftLocal(transaction: transaction, accountPeerId: accountPeerId, threadId: threadId) {
+            if supportTracksOccupation(transaction: transaction, peerId: peerId, accountPeerId: accountPeerId) {
+                supportReceivedDrafts.append(SupportReceivedDraft(peerId: peerId, text: supportReceivedDraftText(inputState)))
+            }
+            return
+        }
         if let date {
             let stored: StoredPeerChatInterfaceState?
             if let threadId {

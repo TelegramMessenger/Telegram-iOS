@@ -583,6 +583,7 @@ private func dataAndStorageControllerEntries(context: AccountContext, state: Dat
     entries.append(.storageUsage(presentationData.theme, presentationData.strings.ChatSettings_Cache, dataSizeString(storageUsage, compact: true, formatting: DataSizeStringFormatting(presentationData: presentationData))))
     entries.append(.networkUsage(presentationData.theme, presentationData.strings.NetworkUsageSettings_Title, dataSizeString(networkUsage, compact: true, formatting: DataSizeStringFormatting(presentationData: presentationData))))
     
+    if context.supportContext == nil {
     entries.append(.automaticDownloadHeader(presentationData.theme, presentationData.strings.ChatSettings_AutoDownloadTitle.uppercased()))
     for connectionType in automaticDownloadConnectionTypes(hasCellular: hasCellular) {
         switch connectionType {
@@ -594,6 +595,7 @@ private func dataAndStorageControllerEntries(context: AccountContext, state: Dat
     }
     
     entries.append(.automaticDownloadReset(presentationData.theme, presentationData.strings.ChatSettings_AutoDownloadReset, isAutomaticDownloadResetEnabled(settings: data.automaticMediaDownloadSettings, hasCellular: hasCellular)))
+    }
     
     entries.append(.autoSaveHeader(presentationData.strings.Settings_SaveToCameraRollSection))
     

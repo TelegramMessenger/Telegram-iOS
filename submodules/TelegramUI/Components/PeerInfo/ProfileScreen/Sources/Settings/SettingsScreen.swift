@@ -153,13 +153,16 @@ public final class SettingsScreen: ViewControllerComponentContainer, PeerInfoScr
         self.tabBarItemContextActionType = .always
         self.navigationItem.backBarButtonItem = UIBarButtonItem(title: presentationData.strings.Common_Back, style: .plain, target: nil, action: nil)
 
-        let barKeys = SettingsBarKeys(controller: self)
+        let barKeys = SettingsBarKeys(controller: self, isSupportAccount: context.supportContext != nil)
         barKeys.perform = { [weak self] key, _ in
             self?.performBarKey(key)
         }
         self.barKeys = barKeys
         barKeys.update(isEditing: false, presentationData: presentationData, buttonColor: nil, animated: false)
         self.search = SettingsSearch(controller: self)
+        if context.supportContext != nil {
+            self.updateTabBarSearchState(ViewController.TabBarSearchState(isActive: false), transition: .immediate)
+        }
         // Today's re-tap on the selected tab: the page back to its top, animated.
         self.scrollToTop = { [weak self] in
             self?.pageView?.core.scrollPageToTop()
@@ -561,13 +564,13 @@ public final class SettingsScreen: ViewControllerComponentContainer, PeerInfoScr
         self.pageView?.saveEditing()
     }
 
-    /// The bar's Search and the tab's (today's `tabBarActivateSearch`).
+    /// The bar's Search.
     func activateSearch() {
         self.search?.activate()
     }
 
     override public func tabBarActivateSearch() {
-        self.activateSearch()
+        self.search?.activate(isFromTabBar: true)
     }
 
     override public func tabBarDeactivateSearch() {

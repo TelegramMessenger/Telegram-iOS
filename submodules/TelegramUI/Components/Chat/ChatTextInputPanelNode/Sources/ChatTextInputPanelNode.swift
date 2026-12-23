@@ -392,6 +392,28 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
     private var keepSendButtonEnabled = false
     private var extendedSearchLayout = false
     
+    public var supportTemplatesAction: (() -> Void)?
+    public var supportReturnAction: (() -> Bool)?
+    public var supportHardwareTabAction: (() -> Void)?
+    private var supportTemplatesButtonIsStacked = false
+    public var supportTemplatesPanelIsOpen: Bool = false {
+        didSet {
+            for (_, button) in self.accessoryItemButtons {
+                button.setSupportTemplatesIsOpen(self.supportTemplatesPanelIsOpen, animated: true)
+            }
+        }
+    }
+    public var supportDoneAction: (() -> Void)?
+    public var supportDoneIsAvailable: () -> Bool = { false }
+    public var supportHardwareReturnIsNewPress: (() -> Bool)?
+    public var supportDoneChatIsUnread: Bool = false {
+        didSet {
+            if self.supportDoneChatIsUnread != oldValue {
+                self.requestLayout()
+            }
+        }
+    }
+    
     public var isMediaDeleted: Bool = false
     private var recordingPaused = false
     
@@ -1385,7 +1407,9 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
     private func loadTextInputNode(useNative: Bool = false) {
         let richTextInputNode: ChatRichTextInputNode
         if useNative {
-            richTextInputNode = RichTextEditorChatInputNode(strings: self.presentationInterfaceState?.strings ?? defaultPresentationStrings, inputBackend: self.richTextInputBackendPreference, useInputDecEngine: self.useInputDecEngineEditor)
+            let nativeInputNode = RichTextEditorChatInputNode(strings: self.presentationInterfaceState?.strings ?? defaultPresentationStrings, inputBackend: self.richTextInputBackendPreference, useInputDecEngine: self.useInputDecEngineEditor)
+            nativeInputNode.formatKeysNeedSelection = self.context?.supportContext != nil
+            richTextInputNode = nativeInputNode
         } else {
             richTextInputNode = makeChatRichTextInputNode()
         }
@@ -1494,7 +1518,10 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
 
         var accessoryButtonsWidth: CGFloat = 0.0
         var firstButton = true
-        for (_, button) in self.accessoryItemButtons {
+        for (item, button) in self.accessoryItemButtons {
+            if self.supportTemplatesButtonIsStacked, item.key == .supportTemplates {
+                continue
+            }
             if firstButton {
                 firstButton = false
                 accessoryButtonsWidth += self.accessoryButtonInset
@@ -1719,9 +1746,25 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         var isOverflow = false
         if let richTextInputNode = self.richTextInputNode {
             let maxTextWidth = width - textFieldInsets.left - textFieldInsets.right - actualTextInputViewInternalInsets.left - actualTextInputViewInternalInsets.right
+            var isSupportTemplatesButtonStacked = false
+            var unstackedTextHeight: CGFloat = 0.0
+            if let presentationInterfaceState = self.presentationInterfaceState, let index = self.accessoryItemButtons.firstIndex(where: { $0.0.key == .supportTemplates }), index + 1 < self.accessoryItemButtons.count {
+                let stackedWidth = accessoryButtonsWidth - self.accessoryItemButtons[index].1.buttonWidth - self.accessoryButtonSpacing
+                let stackedInsets = calculateTextFieldRealInsets(presentationInterfaceState: presentationInterfaceState, accessoryButtonsWidth: stackedWidth, actionControlsWidth: sendActionControlsWidth)
+                unstackedTextHeight = ceil(richTextInputNode.textHeightForWidth(maxTextWidth, rightInset: textInputViewRealInsets.right))
+                if unstackedTextHeight >= textFieldMinHeight + 10.0 {
+                    isSupportTemplatesButtonStacked = true
+                    accessoryButtonsWidth = stackedWidth
+                    textInputViewRealInsets = stackedInsets
+                }
+            }
+            self.supportTemplatesButtonIsStacked = isSupportTemplatesButtonStacked
             let measuredHeight = richTextInputNode.textHeightForWidth(maxTextWidth, rightInset: textInputViewRealInsets.right)
             
-            let unboundTextFieldHeight = max(textFieldMinHeight, ceil(measuredHeight))
+            var unboundTextFieldHeight = max(textFieldMinHeight, ceil(measuredHeight))
+            if isSupportTemplatesButtonStacked && unboundTextFieldHeight < textFieldMinHeight + 10.0 {
+                unboundTextFieldHeight = unstackedTextHeight
+            }
             
             let maxNumberOfLines = max(1, min(12, (Int(fieldMaxHeight - 11.0) - 33) / 22))
             
@@ -2970,6 +3013,8 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         }
         
         self.mediaActionButtons.micButton.updateMode(mode: interfaceState.interfaceState.mediaRecordingMode, animated: transition.isAnimated)
+        let showsSupportDone = self.supportDoneChatIsUnread && self.supportDoneIsAvailable() && !inputHasText && !isRecording && !hasMediaDraft && !hasForward && !isEditingMedia && interfaceState.interfaceState.editMessage == nil
+        self.mediaActionButtons.micButton.doneAction = showsSupportDone ? self.supportDoneAction : nil
         
         // The layout below reserves the send slot and scales the send button in on exactly this condition.
         let sendButtonIsLaidOut = inputHasText || hasMediaDraft || hasForward || isEditingMedia
@@ -3870,8 +3915,10 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         }
         // Dictation's stop button stands where the field's last accessory button (32 pt wide) puts its glyph.
         let dictationAccessoryFrame = CGRect(x: nextButtonTopRight.x - 33.0, y: nextButtonTopRight.y, width: 34.0, height: minimalInputHeight)
+        var previousAccessoryButtonFrame: CGRect?
         for (item, button) in self.accessoryItemButtons.reversed() {
-            let buttonSize = CGSize(width: button.buttonWidth, height: minimalInputHeight)
+            let isStackedButton = self.supportTemplatesButtonIsStacked && item.key == .supportTemplates
+            let buttonSize = CGSize(width: button.buttonWidth, height: isStackedButton ? 26.0 : minimalInputHeight)
             // On its way out of sight (a voice draft takes the field) it goes as it is, rather than turning into the next
             // state's icon as it fades (emoji into stickers): it catches up once it is gone. In sight is what is on
             // screen: a layout during the fade finds it transparent already.
@@ -3881,7 +3928,12 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             } else {
                 button.updateLayout(item: item, size: buttonSize)
             }
-            let buttonFrame = CGRect(origin: CGPoint(x: nextButtonTopRight.x - buttonSize.width, y: nextButtonTopRight.y + floor((minimalInputHeight - buttonSize.height) / 2.0)), size: buttonSize)
+            button.setSupportTemplatesIsOpen(self.supportTemplatesPanelIsOpen, animated: false)
+            var buttonFrame = CGRect(origin: CGPoint(x: nextButtonTopRight.x - buttonSize.width, y: nextButtonTopRight.y + floor((minimalInputHeight - buttonSize.height) / 2.0)), size: buttonSize)
+            if isStackedButton, let previousAccessoryButtonFrame {
+                buttonFrame = CGRect(origin: CGPoint(x: floor(previousAccessoryButtonFrame.midX - buttonSize.width / 2.0), y: floor(previousAccessoryButtonFrame.midY - 26.0 - buttonSize.height / 2.0)), size: buttonSize)
+            }
+            previousAccessoryButtonFrame = buttonFrame
             if button.superview == nil {
                 self.textInputContainerBackgroundView.contentView.addSubview(button)
                 button.frame = buttonFrame.offsetBy(dx: -additionalOffset, dy: 0.0)
@@ -3894,6 +3946,9 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
                 transition.updateFrame(layer: button.layer, frame: buttonFrame)
             }
             transition.updateAlpha(layer: button.layer, alpha: accessoryItemsAlpha)
+            if isStackedButton {
+                continue
+            }
             nextButtonTopRight.x -= buttonSize.width
             nextButtonTopRight.x -= accessoryButtonSpacing
             switch item.key {
@@ -5581,7 +5636,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             ComponentTransition(transition).setScale(view: self.mediaActionButtons.micButton, scale: 1.0)
             ComponentTransition(transition).setScale(view: self.mediaActionButtons.micButtonTintMaskView, scale: 1.0)
             
-            let micAlpha: CGFloat = self.mediaActionButtons.micButton.fadeDisabled ? 0.5 : 1.0
+            let micAlpha: CGFloat = self.mediaActionButtons.micButton.fadeDisabled && self.mediaActionButtons.micButton.doneAction == nil ? 0.5 : 1.0
             if !self.mediaActionButtons.micButton.alpha.isEqual(to: micAlpha) {
                 alphaTransition.updateAlpha(layer: self.mediaActionButtons.micButton.layer, alpha: micAlpha)
                 alphaTransition.updateAlpha(layer: self.mediaActionButtons.micButtonTintMaskView.layer, alpha: micAlpha)
@@ -5663,20 +5718,28 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
     }
     
     public func chatInputTextNodeShouldReturn(modifierFlags: UIKeyModifierFlags) -> Bool {
+        if let supportReturnAction = self.supportReturnAction, supportReturnAction() {
+            return false
+                }
+        let supportPressIsNew = self.supportHardwareReturnIsNewPress?() ?? false
+        let modifiersSend: Bool
+        if let context = self.context, context.sharedContext.currentChatSettings.with({ $0 }).sendWithCmdEnter {
+            modifiersSend = modifierFlags.contains(.command)
+            } else {
+            modifiersSend = modifierFlags.isEmpty
+            }
         var shouldSendMessage = false
         if self.sendActionButtons.sendButton.supernode != nil && !self.sendActionButtons.sendButton.isHidden && !self.sendActionButtons.sendContainerNode.alpha.isZero {
-            if let context = self.context, context.sharedContext.currentChatSettings.with({ $0 }).sendWithCmdEnter {
-                if modifierFlags.contains(.command) {
-                    shouldSendMessage = true
-                }
-            } else {
-                if modifierFlags.isEmpty {
-                    shouldSendMessage = true
-                }
-            }
+            shouldSendMessage = modifiersSend
         }
         if shouldSendMessage {
             self.sendButtonPressed()
+            return false
+        }
+        if modifiersSend, let doneAction = self.mediaActionButtons.micButton.doneAction, !self.mediaActionButtons.isHidden, !self.mediaActionButtons.alpha.isZero {
+            if supportPressIsNew {
+                doneAction()
+            }
             return false
         }
         
@@ -5811,6 +5874,10 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
     }
     
     public func chatInputTextNodeBackspaceWhileEmpty() {
+    }
+    
+    public func chatInputTextNodeHardwareTab() {
+        self.supportHardwareTabAction?()
     }
     
     public func editableTextNodeTarget(forAction action: Selector) -> ASEditableTextNodeTargetForAction? {
@@ -7310,6 +7377,8 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
                     self.interfaceInteraction?.openPremiumGift()
                 case .suggestPost:
                     self.interfaceInteraction?.openSuggestPost(nil, .default)
+                case .supportTemplates:
+                    self.supportTemplatesAction?()
                 }
                 break
             }

@@ -2354,6 +2354,9 @@ private final class PremiumIntroScreenContentComponent: CombinedComponent {
                 var i = 0
                 var perksItems: [AnyComponentWithIdentity<Empty>] = []
                 for perk in state.configuration.businessPerks  {
+                    if accountContext?.supportContext != nil && perk != .businessQuickReplies && perk != .businessLinks {
+                        continue
+                    }
                     let isNew = state.newPerks.contains(perk.identifier)
                     let titleComponent = AnyComponent(MultilineTextComponent(
                         text: .plain(NSAttributedString(
@@ -2562,7 +2565,7 @@ private final class PremiumIntroScreenContentComponent: CombinedComponent {
                 
                 let accentColor = environment.theme.list.itemAccentColor
                 var perksItems: [AnyComponentWithIdentity<Empty>] = []
-                if let accountContext = context.component.screenContext.context {
+                if let accountContext = context.component.screenContext.context, accountContext.supportContext == nil {
                     perksItems.append(AnyComponentWithIdentity(id: perksItems.count, component: AnyComponent(ListActionItemComponent(
                         theme: environment.theme,
                         style: .glass,
@@ -2639,6 +2642,7 @@ private final class PremiumIntroScreenContentComponent: CombinedComponent {
                     }
                 ))))
                 
+                if accountContext?.supportContext == nil {
                 perksItems.append(AnyComponentWithIdentity(id: perksItems.count, component: AnyComponent(ListActionItemComponent(
                     theme: environment.theme,
                     style: .glass,
@@ -2672,6 +2676,7 @@ private final class PremiumIntroScreenContentComponent: CombinedComponent {
                         push(accountContext.sharedContext.makeMyStoriesController(context: accountContext, isArchive: false))
                     }
                 ))))
+                }
                 
                 let moreBusinessSection = moreBusinessSection.update(
                     component: ListSectionComponent(
@@ -2836,7 +2841,9 @@ private final class PremiumIntroScreenContentComponent: CombinedComponent {
                     layoutBusinessPerks()
                     if context.component.isPremium == true {
                         layoutMoreBusinessPerks()
+                        if accountContext?.supportContext == nil {
                         layoutAdsSettings()
+                    }
                     }
                 } else {
                     layoutPerks()

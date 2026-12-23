@@ -21,7 +21,7 @@ public protocol StoreOrUpdateMessageAction: AnyObject {
 
 public final class Transaction {
     private let queue: Queue
-    private weak var postbox: PostboxImpl?
+    weak var postbox: PostboxImpl?
     var disposed = false
     
     fileprivate init(queue: Queue, postbox: PostboxImpl) {
@@ -2078,7 +2078,7 @@ final class PostboxImpl {
     
     private var transactionStateVersion: Int64 = 0
     
-    private var viewTracker: ViewTracker!
+    var viewTracker: ViewTracker!
     private var nextViewId = 0
     
     private var currentUpdatedState: PostboxCoding?
@@ -2117,7 +2117,7 @@ final class PostboxImpl {
     private var currentUpdatedPendingPeerNotificationSettings = Set<PeerId>()
     private var currentGroupIdsWithUpdatedReadStats = Set<PeerGroupId>()
     
-    private var currentChatListOperations: [PeerGroupId: [ChatListOperation]] = [:]
+    var currentChatListOperations: [PeerGroupId: [ChatListOperation]] = [:]
     private var currentReplaceRemoteContactCount: Int32?
     private var currentReplacedContactPeerIds: Set<PeerId>?
     private var currentUpdatedMasterClientId: Int64?
@@ -3109,7 +3109,7 @@ final class PostboxImpl {
         }
     }
     
-    fileprivate func clearHistory(_ peerId: PeerId, threadId: Int64?, minTimestamp: Int32?, maxTimestamp: Int32?, namespaces: MessageIdNamespaces, forEachMedia: ((Media) -> Void)?) {
+    func clearHistory(_ peerId: PeerId, threadId: Int64?, minTimestamp: Int32?, maxTimestamp: Int32?, namespaces: MessageIdNamespaces, forEachMedia: ((Media) -> Void)?) {
         // What a cleared thread's fills saw is gone from the store: its fill mark no longer says what is stored below it.
         self.messageHistoryMetadataTable.removeThreadFillMarks(peerId: peerId, threadId: threadId)
         if let minTimestamp = minTimestamp, let maxTimestamp = maxTimestamp {
@@ -4664,13 +4664,13 @@ final class PostboxImpl {
         |> switchToLatest
     }
     
-    public func tailChatListView(groupId: PeerGroupId, filterPredicate: ChatListFilterPredicate?, count: Int, summaryComponents: ChatListEntrySummaryComponents, extractCachedData: ((CachedPeerData) -> AnyHashable?)?, accountPeerId: PeerId?) -> Signal<(ChatListView, ViewUpdateType), NoError> {
-        return self.aroundChatListView(groupId: groupId, filterPredicate: filterPredicate, index: ChatListIndex.absoluteUpperBound, count: count, summaryComponents: summaryComponents, userInteractive: true, extractCachedData: extractCachedData, accountPeerId: accountPeerId)
+    public func tailChatListView(groupId: PeerGroupId, filterPredicate: ChatListFilterPredicate?, exclusion: ChatListEntryExclusion?, count: Int, summaryComponents: ChatListEntrySummaryComponents, extractCachedData: ((CachedPeerData) -> AnyHashable?)?, accountPeerId: PeerId?) -> Signal<(ChatListView, ViewUpdateType), NoError> {
+        return self.aroundChatListView(groupId: groupId, filterPredicate: filterPredicate, exclusion: exclusion, index: ChatListIndex.absoluteUpperBound, count: count, summaryComponents: summaryComponents, userInteractive: true, extractCachedData: extractCachedData, accountPeerId: accountPeerId)
     }
     
-    public func aroundChatListView(groupId: PeerGroupId, filterPredicate: ChatListFilterPredicate? = nil, index: ChatListIndex, count: Int, summaryComponents: ChatListEntrySummaryComponents, userInteractive: Bool = false, extractCachedData: ((CachedPeerData) -> AnyHashable?)?, accountPeerId: PeerId?) -> Signal<(ChatListView, ViewUpdateType), NoError> {
+    public func aroundChatListView(groupId: PeerGroupId, filterPredicate: ChatListFilterPredicate? = nil, exclusion: ChatListEntryExclusion? = nil, index: ChatListIndex, count: Int, summaryComponents: ChatListEntrySummaryComponents, userInteractive: Bool = false, extractCachedData: ((CachedPeerData) -> AnyHashable?)?, accountPeerId: PeerId?) -> Signal<(ChatListView, ViewUpdateType), NoError> {
         return self.transactionSignal(userInteractive: userInteractive, { [self] subscriber, transaction in
-            let mutableView = MutableChatListView(postbox: self, currentTransaction: transaction, groupId: groupId, filterPredicate: filterPredicate, aroundIndex: index, count: count, summaryComponents: summaryComponents, extractCachedData: extractCachedData, accountPeerId: accountPeerId)
+            let mutableView = MutableChatListView(postbox: self, currentTransaction: transaction, groupId: groupId, filterPredicate: filterPredicate, exclusion: exclusion, aroundIndex: index, count: count, summaryComponents: summaryComponents, extractCachedData: extractCachedData, accountPeerId: accountPeerId)
             mutableView.render(postbox: self)
             
             let (index, signal) = self.viewTracker.addChatListView(mutableView)
@@ -5473,9 +5473,13 @@ final class PostboxImpl {
         self.valueBox.releaseMemory()
     }
     
-    public func optimizeStorage() -> Signal<Never, NoError> {
+    public func optimizeStorage(usingTempFile: Bool = false) -> Signal<Never, NoError> {
         return Signal { subscriber in
+            if usingTempFile {
+                self.valueBox.vacuumUsingTempFile()
+            } else {
             self.valueBox.vacuum()
+            }
             subscriber.putCompletion()
             
             return EmptyDisposable
@@ -5863,6 +5867,7 @@ public class Postbox {
     public func tailChatListView(
         groupId: PeerGroupId,
         filterPredicate: ChatListFilterPredicate? = nil,
+        exclusion: ChatListEntryExclusion? = nil,
         count: Int,
         summaryComponents: ChatListEntrySummaryComponents,
         extractCachedData: ((CachedPeerData) -> AnyHashable?)? = nil,
@@ -5875,6 +5880,7 @@ public class Postbox {
                 disposable.set(impl.tailChatListView(
                     groupId: groupId,
                     filterPredicate: filterPredicate,
+                    exclusion: exclusion,
                     count: count,
                     summaryComponents: summaryComponents,
                     extractCachedData: extractCachedData,
@@ -5889,6 +5895,7 @@ public class Postbox {
     public func aroundChatListView(
         groupId: PeerGroupId,
         filterPredicate: ChatListFilterPredicate? = nil,
+        exclusion: ChatListEntryExclusion? = nil,
         index: ChatListIndex,
         count: Int,
         summaryComponents: ChatListEntrySummaryComponents,
@@ -5903,6 +5910,7 @@ public class Postbox {
                 disposable.set(impl.aroundChatListView(
                     groupId: groupId,
                     filterPredicate: filterPredicate,
+                    exclusion: exclusion,
                     index: index,
                     count: count,
                     summaryComponents: summaryComponents,
@@ -6228,12 +6236,12 @@ public class Postbox {
         }
     }
 
-    public func optimizeStorage() -> Signal<Never, NoError> {
+    public func optimizeStorage(usingTempFile: Bool = false) -> Signal<Never, NoError> {
         return Signal { subscriber in
             let disposable = MetaDisposable()
 
             self.impl.with { impl in
-                disposable.set(impl.optimizeStorage().start(next: subscriber.putNext, error: subscriber.putError, completed: subscriber.putCompletion))
+                disposable.set(impl.optimizeStorage(usingTempFile: usingTempFile).start(next: subscriber.putNext, error: subscriber.putError, completed: subscriber.putCompletion))
             }
 
             return disposable

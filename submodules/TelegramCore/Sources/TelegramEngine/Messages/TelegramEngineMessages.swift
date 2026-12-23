@@ -237,6 +237,9 @@ public extension TelegramEngine {
         }
 
         public func clearCloudDraftsInteractively() -> Signal<Void, NoError> {
+            if self.account.isSupportUser {
+                return .complete()
+            }
         	return _internal_clearCloudDraftsInteractively(postbox: self.account.postbox, network: self.account.network, accountPeerId: self.account.peerId)
         }
 
@@ -701,9 +704,10 @@ public extension TelegramEngine {
 
         public func chatList(group: EngineChatList.Group, count: Int) -> Signal<EngineChatList, NoError> {
             let accountPeerId = self.account.peerId
+            let keepsChatsAtHoles = self.account.isSupportUser
             return self.account.postbox.tailChatListView(groupId: group._asGroup(), count: count, summaryComponents: ChatListEntrySummaryComponents())
             |> map { view -> EngineChatList in
-                return EngineChatList(view.0, accountPeerId: accountPeerId)
+                return EngineChatList(view.0, accountPeerId: accountPeerId, keepsChatsAtHoles: keepsChatsAtHoles)
             }
         }
 
@@ -1293,7 +1297,7 @@ public extension TelegramEngine {
         
         public func togglePeerUnreadMarkInteractively(peerId: EnginePeer.Id, threadId: Int64, setToValue: Bool?) -> Signal<Never, NoError> {
             return self.account.postbox.transaction { transaction -> Void in
-                _internal_toggleForumThreadUnreadMarkInteractively(transaction: transaction, network: self.account.network, viewTracker: self.account.viewTracker, peerId: peerId, threadId: threadId, setToValue: setToValue)
+                _internal_toggleForumThreadUnreadMarkInteractively(transaction: transaction, network: self.account.network, peerId: peerId, threadId: threadId, setToValue: setToValue)
             }
             |> ignoreValues
         }

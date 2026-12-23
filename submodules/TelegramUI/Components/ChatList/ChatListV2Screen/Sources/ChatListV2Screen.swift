@@ -25,7 +25,7 @@ import ArchiveInfoScreen
 /// (`SharedAccountContextImpl.makeChatListController`) returns it instead of `ChatListControllerImpl` when
 /// `ChatListV2Switch` decides so. Its behaviour is split by subject into `ChatListV2Screen*.swift` (see this module's
 /// CLAUDE.md).
-public final class ChatListV2Screen: ViewControllerComponentContainer, ChatListController, ChatListMenuHost, KeyShortcutResponder {
+public final class ChatListV2Screen: ViewControllerComponentContainer, ChatListSupportHost, ChatListMenuHost, KeyShortcutResponder, UnclaimedKeyPressResponder {
     public let context: AccountContext
     public let location: ChatListControllerLocation
     public let previewing: Bool
@@ -36,6 +36,23 @@ public final class ChatListV2Screen: ViewControllerComponentContainer, ChatListC
     public var sideListMoreAction: ((UIView, ContextGesture?) -> Void)?
     public var subChatRemovalConfirmed: ((EnginePeer.Id, Int64) -> Void)?
     public var subChatRemovalUndone: ((EnginePeer.Id, Int64) -> Void)?
+    public var supportShowsListOnly: Bool = false {
+        didSet {
+            if self.supportShowsListOnly != oldValue {
+                self.shared.onFoldersUpdated?(.immediate)
+                self.supportUpdateSearchPresentation()
+            }
+        }
+    }
+    public var supportNarrowListPeerId: EnginePeer.Id? {
+        didSet {
+            self.supportNarrowListPeerIdUpdated(oldValue: oldValue)
+        }
+    }
+    private(set) var supportNarrowListIsRevealed: Bool = false
+    var supportFollowedChatLocation: ChatLocation?
+    var supportPendingSearchText: String?
+    var supportPreviewIsMoving: Bool = false
 
     let shared: ChatListV2ScreenShared
     private let readyValue = Promise<Bool>()
@@ -139,6 +156,18 @@ public final class ChatListV2Screen: ViewControllerComponentContainer, ChatListC
     /// A tap on the disabled tab bar (folder reorder, edit mode) ends it, as Done does.
     override public func tabBarDisabledAction() {
         self.donePressed()
+    }
+
+    override public func tabBarActivateSearch() {
+        if self.context.supportContext != nil {
+            self.activateSearch(filter: .chats, query: nil, searchContentNode: nil, isFromTabBar: true)
+        }
+    }
+
+    override public func tabBarDeactivateSearch() {
+        if self.context.supportContext != nil {
+            self.deactivateSearch(animated: true)
+        }
     }
 
     /// The tab bar's swipe between tabs takes the horizontal swipes the folder pager leaves on the root list in its
@@ -296,12 +325,18 @@ public final class ChatListV2Screen: ViewControllerComponentContainer, ChatListC
             return appConfiguration
         }
         |> distinctUntilChanged
-        |> map { appConfiguration -> StoriesConfiguration.PostingAvailability in
+        |> map { [isSupportAccount = context.supportContext != nil] appConfiguration -> StoriesConfiguration.PostingAvailability in
+            if isSupportAccount {
+                return .disabled
+            }
             return StoriesConfiguration.with(appConfiguration: appConfiguration).posting
         }
         |> deliverOnMainQueue).startStrict(next: { [weak self] postingAvailability in
             self?.storyPostingAvailability = postingAvailability
         })
+        if context.supportContext != nil {
+            self.updateTabBarSearchState(ViewController.TabBarSearchState(isActive: false), transition: .immediate)
+        }
         if !previewing, case .chatList(groupId: .root) = location {
             self.foldersDisposable = self.reloadFolders()
         } else {
@@ -381,7 +416,8 @@ public final class ChatListV2Screen: ViewControllerComponentContainer, ChatListC
             self.scrollContentToTop()
         }
         // Under the header as it is laid out now (CLCN:2181-2188).
-        let headerHeight = self.componentView?.headerHost?.height ?? 0.0
+        let headerHeight = chatListSearchNavigationBarHeight(context: self.context, layout: layout, cleanNavigationBarHeight: self.componentView?.headerHost?.height ?? 0.0)
+        self.supportUpdateSearchPresentation()
         self.v2SearchDisplayController?.containerLayoutUpdated(layout, navigationBarHeight: headerHeight, transition: transition)
         self.disappearingSearchController?.containerLayoutUpdated(layout, navigationBarHeight: headerHeight, transition: transition)
     }
@@ -610,6 +646,21 @@ public final class ChatListV2Screen: ViewControllerComponentContainer, ChatListC
     override public func updateNavigationCustomData(_ data: Any?, progress: CGFloat, transition: ContainedViewLayoutTransition) {
         let location = (data as? ChatLocation).map { ChatListHighlightedLocation(location: $0, progress: progress) }
         self.highlightedChatLocation = location
+        self.applyHighlightedChatLocation(transition: transition)
+        self.supportFollowedChatLocationUpdated(data as? ChatLocation)
+    }
+
+    /// The support master pane was pulled open or let go (CLC:346-354).
+    override public func narrowMasterRevealUpdated(_ isRevealed: Bool) {
+        guard self.supportNarrowListIsRevealed != isRevealed else {
+            return
+        }
+        self.supportNarrowListIsRevealed = isRevealed
+        self.supportNarrowListIsRevealedUpdated()
+    }
+
+    func applyHighlightedChatLocation(transition: ContainedViewLayoutTransition) {
+        let location = self.supportRowHighlight
         var datas = self.shared.allPageData
         if let inlineData = self.inlineData {
             datas.append(inlineData)
@@ -705,6 +756,9 @@ public final class ChatListV2Screen: ViewControllerComponentContainer, ChatListC
 
     /// As `ChatListControllerImpl.composePressed`.
     func composePressed() {
+        guard self.context.supportContext == nil else {
+            return
+        }
         guard !self.context.isFrozen else {
             let controller = self.context.sharedContext.makeAccountFreezeInfoScreen(context: self.context)
             self.push(controller)

@@ -10,6 +10,7 @@ import ProfileModel
 /// the right; Cancel and Done while editing. Search is drawn by the one icon slot, as on profile v2 (`ProfileBarKeys`).
 final class SettingsBarKeys {
     private weak var controller: ViewController?
+    private let isSupportAccount: Bool
     private let iconButton = ProfileNavigationIconButton()
     private lazy var items = PeerInfoNavigationItems(slotNode: self.iconButton)
     private var didApply = false
@@ -35,16 +36,17 @@ final class SettingsBarKeys {
     /// Search on the right. On iPhone Duo the bar's column takes QR and Search; `trailingInset` keeps the right keys
     /// clear of a status island beside the bar (`navigationBarTrailingButtonsInset`). The bar's own metrics: its text
     /// key's 17 pt medium text (`NavigationButtonComponent`).
-    static func titleRoomInsets(strings: PresentationStrings, iconsInSideColumn: Bool, trailingInset: CGFloat) -> ProfileTitleRoomInsets {
+    static func titleRoomInsets(strings: PresentationStrings, isSupportAccount: Bool, iconsInSideColumn: Bool, trailingInset: CGFloat) -> ProfileTitleRoomInsets {
         let editText = NSAttributedString(string: strings.Common_Edit, font: Font.medium(17.0), textColor: .black)
         let textWidth = ceil(editText.boundingRect(with: CGSize(width: 1000.0, height: 100.0), options: .usesLineFragmentOrigin, context: nil).width)
         let left = profileBarKeysExtent(widths: profileBarRowKeyWidths([.icon], iconsInSideColumn: iconsInSideColumn))
-        let right = profileBarKeysExtent(widths: profileBarRowKeyWidths([.text(textWidth: textWidth), .icon], iconsInSideColumn: iconsInSideColumn), trailingInset: trailingInset)
+        let right = profileBarKeysExtent(widths: profileBarRowKeyWidths(isSupportAccount ? [] : [.text(textWidth: textWidth), .icon], iconsInSideColumn: iconsInSideColumn), trailingInset: trailingInset)
         return profileTitleRoomInsets(leftKeysExtent: left, rightKeysExtent: right)
     }
 
-    init(controller: ViewController) {
+    init(controller: ViewController, isSupportAccount: Bool) {
         self.controller = controller
+        self.isSupportAccount = isSupportAccount
         self.items.performAction = { [weak self] key in
             self?.perform?(key, self?.view(for: key))
         }
@@ -72,6 +74,7 @@ final class SettingsBarKeys {
         self.appliedStrings = presentationData.strings
         var flags = PeerInfoNavigationFlags()
         flags.isSettings = true
+        flags.isSupportSettings = self.isSupportAccount
         flags.isEditing = isEditing
         let set = peerInfoNavigationButtonSets(flags).normal
         if let slotKey = set.slotKey {

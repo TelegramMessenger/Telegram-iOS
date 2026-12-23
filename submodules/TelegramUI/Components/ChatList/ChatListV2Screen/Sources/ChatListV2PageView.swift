@@ -68,6 +68,17 @@ final class ChatListV2PageView: UIView {
     /// A keyboard step's chat waiting for the window around it (`ChatListNode.selectChat`'s `.scroll` location).
     private var pendingChatScroll: EngineChatList.Item.Index?
     private var isFirstLayout = true
+    /// A support account's list loses its header beside a chat: rows resting under it come to the top, not above the
+    /// screen (`ChatListNode.supportScrollDistanceKeepingRows`).
+    var supportKeepsRowsOnNextInsetChange = false
+    /// The chat the keyboard steps from: a support account's narrow list keeps the open chat as its inline location.
+    private var openChatLocation: ChatLocation? {
+        let host = self.data.interactionHost
+        if let location = host.interaction?.highlightedChatLocation?.location {
+            return location
+        }
+        return host.context.supportContext != nil ? host.interaction?.inlineNavigationLocation?.location : nil
+    }
 
     init(data: ChatListV2PageData, preloadMargin: CGFloat) {
         self.listView = ChatListV2ListView(preloadMargin: preloadMargin)
@@ -93,7 +104,12 @@ final class ChatListV2PageView: UIView {
             }
             // `ChatListItem.selected(listView:)`: the recognizer told the node `selected()` (a row in edit mode, whose
             // node cannot be selected, heard `tapped()` there instead and reports nothing).
-            (item.listItem as? ChatListItem)?.activate()
+            if let chatListItem = item.listItem as? ChatListItem {
+                chatListItem.activate()
+            } else if self.data.interactionHost.context.supportContext != nil {
+                // A support account's Load more row (`ChatListLoadMoreItem.selected(listView:)`).
+                let _ = chatListActivateLoadMoreItem(item.listItem)
+            }
         }
 
         self.data.onUpdate = { [weak self] update in
@@ -277,6 +293,13 @@ final class ChatListV2PageView: UIView {
     }
 
     func update(size: CGSize, insets: UIEdgeInsets, transition: CoreListTransition) {
+        var supportOffset: CGFloat?
+        if self.supportKeepsRowsOnNextInsetChange {
+            self.supportKeepsRowsOnNextInsetChange = false
+            if let previousInsets = self.layout?.insets, !self.listView.isMoving, case let .known(offset) = self.listView.settledOffset, offset > 0.0, offset <= previousInsets.top - insets.top {
+                supportOffset = 0.0
+            }
+        }
         self.layout = (size, insets)
         self.layoutEmptyNodes(transition: .immediate)
         self.listView.frame = CGRect(origin: CGPoint(), size: size)
@@ -290,7 +313,7 @@ final class ChatListV2PageView: UIView {
             // Nothing the list has not laid out already; what follows its reports still takes this layout's transition.
             self.listView.reportLayout(transition: transition)
         } else {
-            self.listView.update(size: size, insets: listInsets, items: self.data.current?.items ?? [], transition: transition)
+            self.listView.update(size: size, insets: listInsets, items: self.data.current?.items ?? [], transition: transition, scrollToOffset: supportOffset)
             self.listedPass = (size, listInsets, self.updateRevision)
         }
         if self.isFirstLayout {
@@ -584,16 +607,56 @@ final class ChatListV2PageView: UIView {
         }
     }
 
+    /// A support account's "show current chat" (CLN:4150-4161): the open chat comes to the middle of the list.
+    func scrollToHighlightedChat() {
+        let host = self.data.interactionHost
+        guard case let .peer(peerId)? = self.openChatLocation else {
+            return
+        }
+        let _ = (host.context.engine.data.get(TelegramEngine.EngineData.Item.Messages.ChatListIndex(id: peerId))
+        |> deliverOnMainQueue).startStandalone(next: { [weak self] index in
+            guard let self, let index else {
+                return
+            }
+            self.scroll(toChat: index)
+        })
+    }
+
+    /// `ChatListNode.scrollToChatIfOutsideSafeZone` (CLN:4176-4201) for a chat this page's window holds.
+    func scrollToChatIfOutsideSafeZone(peerId: EnginePeer.Id) {
+        guard let current = self.data.current, let row = current.entries.lastIndex(where: { entry in
+            if case let .PeerEntry(peerEntry) = entry {
+                return peerEntry.peer.peerId == peerId
+            }
+            return false
+        }) else {
+            return
+        }
+        self.listView.scroll(toRowIfOutsideSafeZoneAt: row, margin: 16.0, transition: ChatListV2PageView.scrollToTopTransition)
+    }
+
+    /// The support preview's next row (CLC:3800-3811): brought inside the safe zone, then looked up among the loaded rows.
+    func supportPreviewRow(peerId: EnginePeer.Id) -> ChatListItemNode? {
+        self.scrollToChatIfOutsideSafeZone(peerId: peerId)
+        var rowNode: ChatListItemNode?
+        for view in self.listView.coreList.loadedItemViews {
+            if let itemNode = (view as? ListViewItemCoreListView)?.itemNode as? ChatListItemNode, case .peer(id: peerId) = itemNode.item?.content.chatLocation {
+                rowNode = itemNode
+            }
+        }
+        return rowNode
+    }
+
     /// `ChatListNode.selectChat` (CLN:4001-4135), the keyboard's chat shortcuts: the chat above or below the open one, the
     /// nearest unread one, a chat by id, or the n-th from the top. The list scrolls to it and it opens.
     func selectChat(_ option: ChatListSelectionOption) {
         let host = self.data.interactionHost
-        guard let interaction = host.interaction, let current = self.data.current else {
+        guard host.interaction != nil, let current = self.data.current else {
             return
         }
         let engine = host.context.engine
         var openPeerId: EnginePeer.Id?
-        if case let .peer(peerId)? = interaction.highlightedChatLocation?.location {
+        if case let .peer(peerId)? = self.openChatLocation {
             openPeerId = peerId
         }
         switch option {
@@ -713,10 +776,20 @@ final class ChatListV2PageView: UIView {
     }
 
     private func updateWindow(plannedRestIndex: Int?) {
-        guard !self.data.isRequestPending, let current = self.data.current, let loadedRange = self.listView.loadedRange else {
+        guard !self.data.isRequestPending, let current = self.data.current else {
             return
         }
-        guard let request = chatListV2WindowRequest(count: current.items.count, hasLater: current.hasLater, hasEarlier: current.hasEarlier, loadedRange: loadedRange, plannedRestIndex: plannedRestIndex) else {
+        let loadedRange = self.listView.loadedRange
+        let windowRequest: ChatListV2WindowRequest?
+        if self.data.interactionHost.currentState.supportHidesChatsWithoutIncomingMessages, let topWindowCount = self.data.topWindowCount {
+            // A support account hiding outgoing-only chats grows the top window (CLN:3078-3086).
+            windowRequest = chatListV2HiddenRowsWindowRequest(topWindowCount: topWindowCount, readCount: current.readCount, count: current.items.count, hasEarlier: current.hasEarlier, loadedRange: loadedRange, plannedRestIndex: plannedRestIndex)
+        } else if let loadedRange {
+            windowRequest = chatListV2WindowRequest(count: current.items.count, hasLater: current.hasLater, hasEarlier: current.hasEarlier, loadedRange: loadedRange, plannedRestIndex: plannedRestIndex)
+        } else {
+            windowRequest = nil
+        }
+        guard let request = windowRequest else {
             return
         }
         // Not inside the list's pass or callback.
@@ -726,7 +799,7 @@ final class ChatListV2PageView: UIView {
             }
             #if DEBUG
             if ChatListV2DebugSwitches.scrollTrace {
-                NSLog("CL-WINDOW request %@ count=%ld loaded=%@ planned=%@ at %.4f", "\(request)", current.items.count, "\(loadedRange)", plannedRestIndex.map { "\($0)" } ?? "nil", CACurrentMediaTime())
+                NSLog("CL-WINDOW request %@ count=%ld loaded=%@ planned=%@ at %.4f", "\(request)", current.items.count, loadedRange.map { "\($0)" } ?? "nil", plannedRestIndex.map { "\($0)" } ?? "nil", CACurrentMediaTime())
             }
             #endif
             self.data.request(request)

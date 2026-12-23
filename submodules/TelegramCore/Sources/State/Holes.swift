@@ -1618,7 +1618,7 @@ func groupBoundaryPeer(_ peerId: PeerId, accountPeerId: PeerId) -> Api.Peer {
 /// 2026-10-24): the fill moves no pts while updates keep being applied around it, so a message that arrived while
 /// the page was in flight would never be delivered again if the fill deleted it. Only the account reset deletes a
 /// ghost tail.
-func fetchChatListHole(postbox: Postbox, network: Network, accountPeerId: PeerId, groupId: PeerGroupId, hole: ChatListHole, staleRestarts: Int = 0) -> Signal<Never, NoError> {
+func fetchChatListHole(postbox: Postbox, network: Network, accountPeerId: PeerId, supportContext: SupportContext? = nil, groupId: PeerGroupId, hole: ChatListHole, staleRestarts: Int = 0) -> Signal<Never, NoError> {
     let location: FetchChatListLocation
     switch groupId {
         case .root:
@@ -1655,7 +1655,10 @@ func fetchChatListHole(postbox: Postbox, network: Network, accountPeerId: PeerId
                 Logger.shared.log("State", "chat list hole fill: the answers are \(Int(FetchedAnswerAge.now() - fetchStartedAt)) s old, older than the record of recent deletions keeps one; writing nothing, fetching the page again")
                 return false
             }
-            writeFetchedChatListPage(transaction: transaction, accountPeerId: accountPeerId, groupId: groupId, hole: hole, fetchedChats: fetchedChats, additionalPeers: additionalPeers, additionalMessages: additionalMessages, fetchStartedAt: fetchStartedAt, folderChangeMark: answer.folderChangeMark, pinnedWriteMark: answer.pinnedWriteMark, writesChannelStates: true, counterMark: answer.counterMark)
+            let supportReceivedDrafts = writeFetchedChatListPage(transaction: transaction, accountPeerId: accountPeerId, groupId: groupId, hole: hole, fetchedChats: fetchedChats, additionalPeers: additionalPeers, additionalMessages: additionalMessages, fetchStartedAt: fetchStartedAt, folderChangeMark: answer.folderChangeMark, pinnedWriteMark: answer.pinnedWriteMark, writesChannelStates: true, counterMark: answer.counterMark)
+            if let supportContext, !supportReceivedDrafts.isEmpty {
+                supportContext.addReceivedDrafts(supportReceivedDrafts)
+            }
             return true
         })
         |> mapToSignal { written -> Signal<Never, NoError> in
@@ -1665,7 +1668,7 @@ func fetchChatListHole(postbox: Postbox, network: Network, accountPeerId: PeerId
             let restarts = staleRestarts + 1
             let restartDelay = FetchedAnswerAge.staleRestartDelay(restarts)
             Logger.shared.log("State", "chat list hole fill: restart \(restarts) in a row after answers too old to store, waiting \(restartDelay) s first")
-            let restart = fetchChatListHole(postbox: postbox, network: network, accountPeerId: accountPeerId, groupId: groupId, hole: hole, staleRestarts: restarts)
+            let restart = fetchChatListHole(postbox: postbox, network: network, accountPeerId: accountPeerId, supportContext: supportContext, groupId: groupId, hole: hole, staleRestarts: restarts)
             if restartDelay > 0.0 {
                 // Inside this fill's subscription, so whoever holds it (the chat-list hole manager) still cancels the
                 // wait.
@@ -1694,9 +1697,11 @@ private func queuedGroupedPeersPeerIds(transaction: Transaction) -> Set<PeerId> 
 }
 
 /// `counterMark`: the counter changes noted before the page's request went out (a key changed since takes nothing).
-func writeFetchedChatListPage(transaction: Transaction, accountPeerId: PeerId, groupId: PeerGroupId, hole: ChatListHole, fetchedChats: FetchedChatList, additionalPeers: AccumulatedPeers, additionalMessages: [StoreMessage], fetchStartedAt: Double, folderChangeMark: Int64, pinnedWriteMark: Int64?, writesChannelStates: Bool, counterMark: Int64? = nil) {
+/// Returns the drafts a support account kept local instead of storing, for its occupation to read.
+@discardableResult
+func writeFetchedChatListPage(transaction: Transaction, accountPeerId: PeerId, groupId: PeerGroupId, hole: ChatListHole, fetchedChats: FetchedChatList, additionalPeers: AccumulatedPeers, additionalMessages: [StoreMessage], fetchStartedAt: Double, folderChangeMark: Int64, pinnedWriteMark: Int64?, writesChannelStates: Bool, counterMark: Int64? = nil) -> [SupportReceivedDraft] {
     updatePeers(transaction: transaction, accountPeerId: accountPeerId, peers: fetchedChats.peers.union(with: additionalPeers))
-    _internal_applyFetchedChatInputStates(transaction: transaction, accountPeerId: accountPeerId, inputStates: fetchedChats.inputStates)
+    let supportReceivedDrafts = _internal_applyFetchedChatInputStates(transaction: transaction, accountPeerId: accountPeerId, inputStates: fetchedChats.inputStates)
     for (thread, draft) in fetchedChats.threadInputStates {
         _internal_applyFetchedDialogDraft(transaction: transaction, accountPeerId: accountPeerId, peerId: thread.peerId, threadId: thread.threadId, draft: draft)
     }
@@ -1742,7 +1747,7 @@ func writeFetchedChatListPage(transaction: Transaction, accountPeerId: PeerId, g
     // A private chat or basic group without an anchor takes its dialog's top (R1).
     setFirstHistoryAnchorsFromDialogTops(transaction: transaction, tops: fetchedChats.topMessageIds.compactMapValues { $0.namespace == Namespaces.Message.Cloud ? $0.id : nil })
     // A local read the server has not got yet is kept, and pushed (R-3).
-    resetIncomingReadStatesKeepingLocalMarks(transaction: transaction, fetchedChats.readStates, context: "chat list hole fill")
+    resetIncomingReadStatesKeepingLocalMarks(transaction: transaction, supportReadStatesToStore(transaction: transaction, accountPeerId: accountPeerId, readStates: fetchedChats.readStates), context: "chat list hole fill")
     
     for (peerId, autoremoveValue) in fetchedChats.ttlPeriods {
         transaction.updatePeerCachedData(peerIds: Set([peerId]), update: { _, current in
@@ -1854,6 +1859,7 @@ func writeFetchedChatListPage(transaction: Transaction, accountPeerId: PeerId, g
     for (groupId, summary) in fetchedChats.folderSummaries {
         transaction.resetPeerGroupSummary(groupId: groupId, namespace: Namespaces.Message.Cloud, summary: summary)
     }
+    return supportReceivedDrafts
 }
 
 func fetchCallListHole(network: Network, postbox: Postbox, accountPeerId: PeerId, holeIndex: MessageIndex, limit: Int32 = 100) -> Signal<Void, NoError> {

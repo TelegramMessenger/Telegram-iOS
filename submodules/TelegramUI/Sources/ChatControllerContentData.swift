@@ -100,6 +100,7 @@ extension ChatControllerImpl {
             var offerNextChannelToRead: Bool = false
             var nextChannelToRead: NextChannelToRead?
             var nextChannelToReadDisplayName: Bool = false
+            var supportSwipeToNextChat: Bool = false
             var isNotAccessible: Bool = false
             var isManagedBot: Bool = false
             var hasBots: Bool = false
@@ -179,7 +180,7 @@ extension ChatControllerImpl {
         let chatLocation: ChatLocation
         let chatLocationInfoData: ChatLocationInfoData
         
-        private(set) var state: State = State()
+        var state: State = State()
         var initialInterfaceState: (interfaceState: ChatInterfaceState, editMessage: Message?)?
         var initialNavigationBadge: String?
         var initialPersistentPeerData: ChatPresentationInterfaceState.PersistentPeerData?
@@ -540,9 +541,10 @@ extension ChatControllerImpl {
                     configuration,
                     hasPeerInfo,
                     messageOptionsTitleInfo,
-                    savedMessagesChatsTip
+                    savedMessagesChatsTip,
+                    supportHasUserInfo(context: context, peerId: peerId)
                 )
-                |> deliverOnMainQueue).startStrict(next: { [weak self] peerView, onlineMemberCount, displayedCount, subtitleText, configuration, hasPeerInfo, messageOptionsTitleInfo, savedMessagesChatsTip in
+                |> deliverOnMainQueue).startStrict(next: { [weak self] peerView, onlineMemberCount, displayedCount, subtitleText, configuration, hasPeerInfo, messageOptionsTitleInfo, savedMessagesChatsTip, hasSupportUserInfo in
                     guard let strongSelf = self else {
                         return
                     }
@@ -614,6 +616,9 @@ extension ChatControllerImpl {
                             var customSubtitle: String?
                             if savedMessagesChatsTip {
                                 customSubtitle = strings.Chat_SavedMessagesStatusViewAsChats
+                            }
+                            if !isScheduledMessages, supportChatTitleShowsWarning(peerId: peerView.peerId, accountPeerId: context.account.peerId, hasUserInfo: hasSupportUserInfo) {
+                                customSubtitle = strings.Support_Info_CheckWarning
                             }
                             
                             // A suspicious peer's emoji status is not shown, as their links are not.
@@ -1206,6 +1211,8 @@ extension ChatControllerImpl {
                                 }
                             })
                         }
+                    } else if case .standard(.default) = mode, let supportContext = context.supportContext, strongSelf.nextChannelToReadDisposable == nil, let peerId = chatLocation.peerId, chatLocation.threadId == nil, let peer = renderedPeer?.chatMainPeer, !peer.isForumOrMonoForum {
+                        strongSelf.nextChannelToReadDisposable = strongSelf.supportFollowNextChat(context: context, supportContext: supportContext, peerId: peerId, chatListFilterId: currentChatListFilter)
                     }
                     
                     if let upgradedToPeerId {

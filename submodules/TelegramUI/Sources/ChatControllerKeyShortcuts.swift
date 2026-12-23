@@ -85,6 +85,9 @@ extension ChatControllerImpl {
                 }),
                 KeyShortcut(input: "M", modifiers: [.shift, .command], action: { [weak self] in
                     if let strongSelf = self {
+                        if strongSelf.supportPerformsShortcut(insteadOfFormatKey: "M") {
+                            return
+                        }
                         if strongSelf.chatDisplayNode.textInputPanelNode?.performNativeFormatShortcut(.monospace) == true {
                             return
                         }
@@ -111,6 +114,9 @@ extension ChatControllerImpl {
                 }),
                 KeyShortcut(input: "X", modifiers: [.command, .shift], action: { [weak self] in
                     if let strongSelf = self {
+                        if strongSelf.supportPerformsShortcut(insteadOfFormatKey: "X") {
+                            return
+                        }
                         if strongSelf.chatDisplayNode.textInputPanelNode?.performNativeFormatShortcut(.strikethrough) == true {
                             return
                         }
@@ -162,6 +168,13 @@ extension ChatControllerImpl {
             } else {
                 inputShortcuts.append(
                     KeyShortcut(title: strings.KeyCommand_SendMessage, input: "\r", action: {})
+                )
+            }
+            if self.supportTemplatesAreAvailable {
+                inputShortcuts.append(
+                    KeyShortcut(input: "\t", action: { [weak self] in
+                        self?.supportTemplatesHardwareTab()
+                    })
                 )
             }
         } else if UIResponder.currentFirst() == nil {
@@ -365,6 +378,6 @@ extension ChatControllerImpl {
             })
         ]
         
-        return inputShortcuts + otherShortcuts
+        return inputShortcuts + otherShortcuts + self.supportChatKeyShortcuts(strings: strings)
     }
 }

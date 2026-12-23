@@ -127,15 +127,15 @@ private func syncCoreReadStateAnswer(_ signal: Signal<SyncCoreReadStateAnswer, S
 private let syncCoreReadStatePeerNotStored = SyncCoreRequestError.definite(code: 0, description: "the peer is not stored")
 
 /// A chat's push: its local read state, read now, sent once.
-private func syncCorePeerReadPush(postbox: Postbox, network: Network, peerId: PeerId, addUpdateGroups: @escaping ([UpdateGroup]) -> Void) -> Signal<SyncCoreReadStateAnswer, NoError> {
-    return postbox.transaction { transaction -> (Peer?, (MessageId.Namespace, PeerReadState)?) in
-        return (transaction.getPeer(peerId), syncCoreLocalReadState(transaction: transaction, peerId: peerId))
+private func syncCorePeerReadPush(postbox: Postbox, network: Network, accountPeerId: PeerId, peerId: PeerId, addUpdateGroups: @escaping ([UpdateGroup]) -> Void) -> Signal<SyncCoreReadStateAnswer, NoError> {
+    return postbox.transaction { transaction -> (Peer?, (MessageId.Namespace, PeerReadState)?, Bool) in
+        return (transaction.getPeer(peerId), syncCoreLocalReadState(transaction: transaction, peerId: peerId), supportClearsUnread(transaction: transaction, accountPeerId: accountPeerId, peerId: peerId))
     }
-    |> mapToSignal { peer, local -> Signal<SyncCoreReadStateAnswer, NoError> in
+    |> mapToSignal { peer, local, supportClears -> Signal<SyncCoreReadStateAnswer, NoError> in
         guard let peer else {
             return .single(.failed(error: syncCoreReadStatePeerNotStored))
         }
-        guard peerKeepsReadState(peer), let (namespace, readState) = local else {
+        guard peerKeepsReadState(peer), !supportClears, let (namespace, readState) = local else {
             return .single(.pushed(content: SyncCoreReadStateAnswerBox(.nothing)))
         }
         let pushed = SyncCoreReadStateAnswerBox(.pushed(namespace: namespace, state: readState))
@@ -200,17 +200,18 @@ private func syncCorePeerReadPush(postbox: Postbox, network: Network, peerId: Pe
 /// its read state (`getPeerDialogs`), each sent once. A chat with nothing to validate answers with its local mark and
 /// nothing to write (`nothing`), so the commit settles the operation unless a newer read came.
 private func syncCorePeerReadValidation(postbox: Postbox, network: Network, accountPeerId: PeerId, peerId: PeerId, resetEpoch: Int) -> Signal<SyncCoreReadStateAnswer, NoError> {
-    return postbox.transaction { transaction -> (Peer?, UInt64) in
-        return (transaction.getPeer(peerId), syncCoreReadMark(syncCoreLocalReadState(transaction: transaction, peerId: peerId)?.1))
+    return postbox.transaction { transaction -> (Peer?, UInt64, Bool) in
+        return (transaction.getPeer(peerId), syncCoreReadMark(syncCoreLocalReadState(transaction: transaction, peerId: peerId)?.1), supportClearsUnread(transaction: transaction, accountPeerId: accountPeerId, peerId: peerId))
     }
-    |> mapToSignal { peer, localMark -> Signal<SyncCoreReadStateAnswer, NoError> in
+    |> mapToSignal { peer, localMark, supportClears -> Signal<SyncCoreReadStateAnswer, NoError> in
         let nothing: SyncCoreReadStateAnswer = .state(mark: localMark, content: SyncCoreReadStateAnswerBox(.nothing))
         guard let peer else {
             return .single(.failed(error: syncCoreReadStatePeerNotStored))
         }
         // A secret chat has no dialog on the server, and a channel the account is not a member of no read state
-        // (NonMemberChannelReadState.swift): nothing to validate, as on the old path.
-        if peerId.namespace == Namespaces.Peer.SecretChat || !peerKeepsReadState(peer) {
+        // (NonMemberChannelReadState.swift): nothing to validate, as on the old path. Neither has a support account's
+        // deleted user (SupportReadState.swift).
+        if peerId.namespace == Namespaces.Peer.SecretChat || !peerKeepsReadState(peer) || supportClears {
             return .single(nothing)
         }
         guard let inputPeer = apiInputPeer(peer) else {
@@ -350,7 +351,7 @@ extension AccountStateManager.Impl {
         } else {
             switch request {
             case .push:
-                signal = syncCorePeerReadPush(postbox: self.postbox, network: self.network, peerId: slot.peerId, addUpdateGroups: { [weak self] groups in
+                signal = syncCorePeerReadPush(postbox: self.postbox, network: self.network, accountPeerId: self.accountPeerId, peerId: slot.peerId, addUpdateGroups: { [weak self] groups in
                     self?.addUpdateGroups(groups)
                 })
             case .validate:

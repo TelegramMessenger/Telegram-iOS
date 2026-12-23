@@ -341,6 +341,36 @@ public final class ChatListV2ListView: UIView {
         self.reportPass(transition: transition)
     }
 
+    /// Scrolls the row at `index` to `margin` inside the nearer edge of the area between the insets, unless it is already
+    /// that far inside (`ChatListNode.scrollToChatIfOutsideSafeZone`, CLN:4176-4201). A row not loaded goes to the edge
+    /// it lies beyond.
+    public func scroll(toRowIfOutsideSafeZoneAt index: Int, margin: CGFloat, transition: CoreListTransition) {
+        guard index >= 0 && index < self.items.count else {
+            return
+        }
+        let insets = self.coreListInsets
+        let safeTop = insets.top + margin
+        let safeBottom = self.coreList.bounds.height - insets.bottom - margin
+        let toTop: Bool
+        if let view = self.coreList.loadedItemView(at: index) {
+            let frame = self.coreList.presentedFrame(of: view)
+            if frame.minY >= safeTop && frame.maxY <= safeBottom {
+                return
+            }
+            toTop = frame.midY < (safeTop + safeBottom) * 0.5
+        } else if let range = self.coreList.loadedIndexRange {
+            toTop = index < range.first
+        } else {
+            toTop = true
+        }
+        let visibleHeight = self.coreList.bounds.height - insets.top - insets.bottom
+        let target = CoreListScrollTarget(index: index, direction: nil, pinsRow: false, resolve: { measuredHeight, _ in
+            return toTop ? margin : visibleHeight - measuredHeight - margin
+        })
+        self.coreList.applyChanges(scrollTo: target, transition: transition)
+        self.reportPass(transition: transition)
+    }
+
     /// A flight's timeline (`ScrollFlight.timeline`, engine offsets) in reference offsets, or nil when the first row is
     /// not loaded: the engine's coordinates are the reference's only while it is.
     public func referenceTimeline(_ timeline: MotionTimeline) -> MotionTimeline? {

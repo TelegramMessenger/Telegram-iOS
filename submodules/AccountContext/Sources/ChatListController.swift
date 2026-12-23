@@ -62,6 +62,18 @@ public protocol ChatListController: ViewController {
     var subChatRemovalUndone: ((EnginePeer.Id, Int64) -> Void)? { get set }
 }
 
+/// What a support account's root controller and chat switch reach the chat list for. Both chat list screens offer it.
+public protocol ChatListSupportHost: ChatListController {
+    /// The list is shown beside an open chat.
+    var supportShowsListOnly: Bool { get set }
+    /// The list is folded into the narrow column beside this chat.
+    var supportNarrowListPeerId: EnginePeer.Id? { get set }
+    /// Scrolls the list to the chat when it is outside the list's safe zone.
+    func supportRevealChat(peerId: EnginePeer.Id)
+    /// Walks the open search's results one row down or up; false when no support search results are shown.
+    func supportSelectSearchResult(downward: Bool) -> Bool
+}
+
 public protocol CommunityViewScreen: ViewController {
     
 }

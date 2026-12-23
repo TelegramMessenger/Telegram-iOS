@@ -10,6 +10,7 @@ import TranslateUI
 import WalletContext
 import ProfileModel
 import PeerInfoPaneNode
+import SupportUserInfoScreen
 
 extension ProfileRGB {
     /// Reads a `UIColor` through `getRed`, which works for any colour space UIKit can convert to sRGB.
@@ -90,14 +91,13 @@ extension ProfileSnapshot {
             look = profileColorLook(main: ProfileRGB(colors.main), secondary: colors.secondary.flatMap { ProfileRGB($0) })
         }
 
-        let premiumConfiguration = PremiumConfiguration.with(appConfiguration: context.currentAppConfiguration.with { $0 })
         let badges = profileBadges(
             isVerified: peer.isVerified,
             isFake: peer.isFake,
             isScam: peer.isScam,
             emojiStatusFileId: emojiStatusFileId,
-            isPremium: peer.isPremium,
-            isPremiumEnabled: !premiumConfiguration.isPremiumDisabled,
+            isPremium: peer.showsPremiumStar,
+            isPremiumEnabled: context.premiumBadgesShown,
             // Saved Messages' rule; My Profile shows the account's marks as today's (PeerInfoHeaderNode.swift:713).
             isOwnPeer: peer.id == context.account.peerId && !isMyProfile,
             isSuspiciousPeer: isSuspiciousPeer,
@@ -106,7 +106,7 @@ extension ProfileSnapshot {
         let badge = badges.credibility
 
         let isMuted = peerInfoIsChatMuted(peer: peer, peerNotificationSettings: data.peerNotificationSettings, threadNotificationSettings: data.threadNotificationSettings, globalNotificationSettings: data.globalNotificationSettings)
-        let buttonKeys = peerInfoHeaderButtons(peer: peer, cachedData: data.cachedData, isOpenedFromChat: peerInfoHeaderIsInUserChat(isOpenedFromChat: isOpenedFromChat, sharedMediaFromForumTopic: sharedMediaFromForumTopic), isExpanded: true, videoCallsEnabled: videoCallsEnabled, isSecretChat: isSecretChat, isContact: data.isContact, threadInfo: nil)
+        let buttonKeys = peerInfoHeaderButtons(peer: peer, cachedData: data.cachedData, isOpenedFromChat: peerInfoHeaderIsInUserChat(isOpenedFromChat: isOpenedFromChat, sharedMediaFromForumTopic: sharedMediaFromForumTopic), isExpanded: true, videoCallsEnabled: videoCallsEnabled, isSecretChat: isSecretChat, isContact: data.isContact, isSupportAccount: context.supportContext != nil, threadInfo: nil)
         var buttons: [ProfileButtonKind] = []
         for key in buttonKeys {
             switch key {
@@ -209,6 +209,14 @@ extension ProfileSnapshot {
                 canTranslateBio: cachedUserData?.about.flatMap { $0.isEmpty ? nil : canTranslateText($0) } ?? false
             )
         )
+        if context.supportContext != nil {
+            self.moreMenu.isSupportAccount = true
+            self.rowContext.isSupportAccount = true
+            if user.id != context.account.peerId && !isSecretChat {
+                self.supportInfo = data.supportUserInfo.map { ProfileSupportInfo.info(label: supportUserInfoLabel($0, strings: strings, dateTimeFormat: presentationData.dateTimeFormat), text: $0.text) } ?? .add
+                self.moreMenu.canEditSupportInfo = true
+            }
+        }
         self.hasCommunity = data.linkedCommunityData != nil
         self.firstName = user.firstName ?? ""
         self.lastName = user.lastName ?? ""

@@ -174,10 +174,34 @@ private func writeAccountReset(postbox: Postbox, network: Network, accountPeerId
                     }
                 }
             }
+            let supportAccount = isSupportAccount(transaction: transaction, accountPeerId: accountPeerId)
+            let supportListedPeerIds = supportAccount ? Set(transaction.chatListGetAllPeerIds(groupId: .root) + transaction.chatListGetAllPeerIds(groupId: Namespaces.PeerGroup.archive)) : Set()
+            let supportFolderPeerIds = supportAccount ? supportHiddenChatSweepFolderPeerIds(transaction: transaction) : Set()
+            var supportSkippedCount = 0
+            var supportClearedCount = 0
             let chatListPeerIds = transaction.chatListGetAllPeerIds()
             for peerId in chatListPeerIds {
                 if peerId.namespace == Namespaces.Peer.CloudChannel && transaction.getPeerChatState(peerId) == nil && transaction.getTopPeerMessageIndex(peerId: peerId, namespace: Namespaces.Message.Cloud) != nil {
                     statelessChannelsStoringMessages.insert(peerId)
+                }
+                if supportAccount {
+                    if peerId.namespace == Namespaces.Peer.CloudUser && !supportListedPeerIds.contains(peerId) && !supportFolderPeerIds.contains(peerId) {
+                        supportSkippedCount += 1
+                        continue
+                    }
+                    let chat = supportAccountResetChat(transaction: transaction, peerId: peerId)
+                    if chat != .reset {
+                        if transaction.getPeerChatListInclusion(peerId) != .notIncluded {
+                            transaction.updatePeerChatListInclusion(peerId, inclusion: .notIncluded)
+                        }
+                        if chat == .clear {
+                            transaction.removeHistoryAsUnseenPeer(peerId, namespace: Namespaces.Message.Cloud)
+                            supportClearedCount += 1
+                        } else {
+                            supportSkippedCount += 1
+                        }
+                        continue
+                    }
                 }
                 if peerId.namespace != Namespaces.Peer.SecretChat {
                     transaction.updatePeerChatListInclusion(peerId, inclusion: .notIncluded)
@@ -237,7 +261,10 @@ private func writeAccountReset(postbox: Postbox, network: Network, accountPeerId
             for peerId in Set(fetchedChats.chatPeerIds).union(fetchedChats.peerGroupIds.keys).union(fetchedChats.topMessageIds.keys).sorted() where peerId.namespace != Namespaces.Peer.SecretChat && !chatListPeerIdSet.contains(peerId) {
                 transaction.addHoleInEverySpace(peerId: peerId, namespace: Namespaces.Message.Cloud, range: 1 ... (Int32.max - 1))
             }
-            
+
+            if supportAccount {
+                Logger.shared.log("State", "account reset: support account skipped \(supportSkippedCount) empty chat(s), cleared \(supportClearedCount) with only sent messages")
+            }
             transaction.removeAllChatListEntries(groupId: .root, exceptPeerNamespace: Namespaces.Peer.SecretChat)
             transaction.removeAllChatListEntries(groupId: .group(1), exceptPeerNamespace: Namespaces.Peer.SecretChat)
             
@@ -398,7 +425,7 @@ private func writeAccountReset(postbox: Postbox, network: Network, accountPeerId
                 }
             }
             // A local read the server has not got yet is kept, and pushed (R-3).
-            resetIncomingReadStatesKeepingLocalMarks(transaction: transaction, fetchedChats.readStates, context: "account reset")
+            resetIncomingReadStatesKeepingLocalMarks(transaction: transaction, supportReadStatesToStore(transaction: transaction, accountPeerId: accountPeerId, readStates: fetchedChats.readStates), context: "account reset")
             // The read state just written is the answer's, and so are the counters written below: a chat whose answer is
             // older than what is stored has its read state checked with the server again, and its counters left
             // unconfirmed below. A message kept above its chat's top was counted when it came and the answer leaves it out

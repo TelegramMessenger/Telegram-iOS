@@ -183,7 +183,7 @@ private final class ChatTextInputMediaRecordingButtonPresenter : NSObject, TGMod
 
 public final class ChatTextInputMediaRecordingButton: TGModernConversationInputMicButton, TGModernConversationInputMicButtonDelegate {
     private let context: AccountContext
-    private var theme: PresentationTheme
+    var theme: PresentationTheme
     private let useDarkTheme: Bool
     private let pause: Bool
     private let strings: PresentationStrings
@@ -208,10 +208,19 @@ public final class ChatTextInputMediaRecordingButton: TGModernConversationInputM
     public var dictate: (() -> Bool)?
     public var updateLocked: (Bool) -> Void = { _ in }
     public var updateCancelTranslation: () -> Void = { }
+    public var doneAction: (() -> Void)? {
+        didSet {
+            if (oldValue == nil) != (self.doneAction == nil) {
+                self.updateDoneIcon()
+            }
+        }
+    }
+    var doneIconView: UIImageView?
+    var doneIconSkipsNextAnimation = false
     
     private var modeTimeoutTimer: SwiftSignalKit.Timer?
     
-    private let animationView: ComponentView<Empty>
+    let animationView: ComponentView<Empty>
     public var animationOutput: UIImageView? {
         didSet {
             if let view = self.animationView.view as? LottieComponent.View {
@@ -519,6 +528,7 @@ public final class ChatTextInputMediaRecordingButton: TGModernConversationInputM
         self.theme = theme
         
         self.updateAnimation(previousMode: self.mode)
+        self.doneIconView?.tintColor = theme.chat.inputPanel.panelControlColor
         
         self.pallete = legacyInputMicPalette(from: theme)
         let decorationTheme = self.hidesOnLock ? defaultDarkColorPresentationTheme : self.theme
@@ -629,15 +639,21 @@ public final class ChatTextInputMediaRecordingButton: TGModernConversationInputM
     }
     
     public func micButtonInteractionBegan() {
-        if self.fadeDisabled {
+        if self.fadeDisabled && self.doneAction == nil {
             self.recordingDisabled()
         } else {
             //print("\(CFAbsoluteTimeGetCurrent()) began")
             self.modeTimeoutTimer?.invalidate()
-            let modeTimeoutTimer = SwiftSignalKit.Timer(timeout: 0.19, repeat: false, completion: { [weak self] in
+            let startedWithDoneAction = self.doneAction != nil
+            let modeTimeoutTimer = SwiftSignalKit.Timer(timeout: startedWithDoneAction ? 0.35 : 0.19, repeat: false, completion: { [weak self] in
                 if let strongSelf = self {
                     strongSelf.modeTimeoutTimer = nil
+                    if startedWithDoneAction && strongSelf.fadeDisabled {
+                        strongSelf.recordingDisabled()
+                    } else {
+                        strongSelf.doneIconSkipsNextAnimation = strongSelf.doneAction != nil
                     strongSelf.beginRecording()
+                }
                 }
             }, queue: Queue.mainQueue())
             self.modeTimeoutTimer = modeTimeoutTimer
@@ -657,7 +673,9 @@ public final class ChatTextInputMediaRecordingButton: TGModernConversationInputM
             //print("\(CFAbsoluteTimeGetCurrent()) switch")
             modeTimeoutTimer.invalidate()
             self.modeTimeoutTimer = nil
-            if self.restrictsToDictation {
+            if let doneAction = self.doneAction {
+                doneAction()
+            } else if self.restrictsToDictation {
                 // A tap where only dictation records: why no voice, not video messages (refused as well).
                 self.recordingDisabled()
             } else {
@@ -936,6 +954,7 @@ public final class ChatTextInputMediaRecordingButton: TGModernConversationInputM
     private var previousSize = CGSize()
     public func layoutItems() {
         let size = self.bounds.size
+        self.doneIconView?.frame = CGRect(origin: CGPoint(), size: size)
         if size != self.previousSize {
             self.previousSize = size
             if let view = self.animationView.view {

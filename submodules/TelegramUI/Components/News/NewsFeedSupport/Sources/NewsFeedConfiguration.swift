@@ -35,9 +35,10 @@ public func newsFeedAccess(appConfiguration: AppConfiguration) -> NewsFeedAccess
 /// Whether News is shown (the tab, Add to News) and its feeds (`feed.getFeed`, `feed.getForYou`) are available to this
 /// account. Never while the feed API is parked (`newsFeedApiIsAvailable`); then as `news_feed` says: `enabled` always,
 /// `premium` with Telegram Premium, `disabled` never, and never without a known `news_feed` (missing, another type, an
-/// unknown string). `apiIsAvailable` is a parameter only so tests can pin the app-config rule in either build.
-public func isNewsFeedEnabled(appConfiguration: AppConfiguration, isPremium: Bool, apiIsAvailable: Bool = newsFeedApiIsAvailable) -> Bool {
-    guard apiIsAvailable else {
+/// unknown string). Never for a support account, whose app keeps to Chats and Settings. `apiIsAvailable` is a
+/// parameter only so tests can pin the app-config rule in either build.
+public func isNewsFeedEnabled(appConfiguration: AppConfiguration, isPremium: Bool, isSupportAccount: Bool, apiIsAvailable: Bool = newsFeedApiIsAvailable) -> Bool {
+    guard apiIsAvailable, !isSupportAccount else {
         return false
     }
     switch newsFeedAccess(appConfiguration: appConfiguration) {

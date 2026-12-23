@@ -641,6 +641,7 @@ public final class NavigationBarComponent: Component {
                     // UIKit's sections change apart, compared by index from the edge.
                     let previousSections = navigationBarButtonPlacement(leftButton: previousPrimary.leftButton, rightButtons: previousPrimary.rightButtons, hasBack: previousPrimary.back != nil, columnLength: nil).rowRightSections
                     let sections = navigationBarButtonPlacement(leftButton: primary.leftButton, rightButtons: primary.rightButtons, hasBack: primary.back != nil, columnLength: nil).rowRightSections
+                    if !primary.rightButtonsChangeInLayout {
                     inPlaceRightPillCountChanges = previousSections.count != sections.count
                     for index in 0 ..< max(previousSections.count, sections.count) {
                         let previous = index < previousSections.count ? previousSections[index] : []
@@ -649,6 +650,7 @@ public final class NavigationBarComponent: Component {
                             inPlaceRight.insert(index)
                         }
                     }
+                }
                 }
             } else {
                 // Another kind of change (a secondary content, iPhone Duo's column) lays the capsules out.

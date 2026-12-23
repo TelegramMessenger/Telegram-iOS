@@ -21,6 +21,8 @@ final class AccessoryItemIconButton: HighlightTrackingButton, GlassBackgroundVie
     private var tintMaskTextView: ImmediateTextView?
     private var animationView: ComponentView<Empty>?
     private var tintMaskAnimationView: UIImageView?
+    private var supportTemplatesIconView: SupportTemplatesIconView?
+    private var supportTemplatesTintIconView: SupportTemplatesIconView?
     
     override static var layerClass: AnyClass {
         return GlassBackgroundView.ContentLayer.self
@@ -57,6 +59,15 @@ final class AccessoryItemIconButton: HighlightTrackingButton, GlassBackgroundVie
             self.iconImageView.tintMask.isHidden = true
             self.animationView = ComponentView<Empty>()
             self.tintMaskAnimationView = UIImageView()
+        case .supportTemplates:
+            let iconView = SupportTemplatesIconView()
+            let tintIconView = SupportTemplatesIconView()
+            tintIconView.update(color: .black)
+            self.supportTemplatesIconView = iconView
+            self.supportTemplatesTintIconView = tintIconView
+            self.addSubview(iconView)
+            self.tintMask.addSubview(tintIconView)
+            self.updateSupportTemplatesIconColor()
         default:
             break
         }
@@ -134,6 +145,27 @@ final class AccessoryItemIconButton: HighlightTrackingButton, GlassBackgroundVie
         self.iconImageView.alpha = alpha * theme.chat.inputPanel.inputControlColor.alpha
         
         self.accessibilityLabel = accessibilityLabel
+        self.updateSupportTemplatesIconColor()
+    }
+    
+    private func updateSupportTemplatesIconColor() {
+        guard let iconView = self.supportTemplatesIconView else {
+            return
+        }
+        let color = self.theme.chat.inputPanel.inputControlColor
+        iconView.update(color: color.withAlphaComponent(1.0))
+        iconView.setMonochromaticEffect(tintColor: color.withAlphaComponent(1.0))
+        iconView.alpha = color.alpha
+        self.supportTemplatesTintIconView?.alpha = color.alpha
+    }
+    
+    func setSupportTemplatesIsOpen(_ isOpen: Bool, animated: Bool) {
+        guard let iconView = self.supportTemplatesIconView else {
+            return
+        }
+        iconView.setIsClose(isOpen, animated: animated)
+        self.supportTemplatesTintIconView?.setIsClose(isOpen, animated: animated)
+        self.accessibilityLabel = isOpen ? self.strings.Support_Templates_VoiceOverClose : self.strings.Support_Templates_VoiceOverOpen
     }
     
     required init?(coder aDecoder: NSCoder) {
@@ -171,12 +203,14 @@ final class AccessoryItemIconButton: HighlightTrackingButton, GlassBackgroundVie
                 return (PresentationResourcesChat.chatInputTextFieldScheduleImage(theme), nil, strings.VoiceOver_ScheduledMessages, 1.0, UIEdgeInsets())
             case .gift:
                 return (PresentationResourcesChat.chatInputTextFieldGiftImage(theme), nil, strings.VoiceOver_GiftPremium, 1.0, UIEdgeInsets())
+            case .supportTemplates:
+                return (nil, nil, strings.Support_Templates_VoiceOverOpen, 1.0, UIEdgeInsets())
         }
     }
     
     private static func calculateWidth(item: ChatTextInputAccessoryItem, image: UIImage?, text: String?, strings: PresentationStrings) -> CGFloat {
         switch item {
-        case .input, .botInput, .silentPost, .commands, .scheduledMessages, .gift, .suggestPost:
+        case .input, .botInput, .silentPost, .commands, .scheduledMessages, .gift, .suggestPost, .supportTemplates:
             return 32.0
         case let .messageAutoremoveTimeout(timeout):
             var imageWidth = (image?.size.width ?? 0.0) + CGFloat(8.0)
@@ -197,6 +231,13 @@ final class AccessoryItemIconButton: HighlightTrackingButton, GlassBackgroundVie
         // The button is reused across values of one item kind (silent post on/off, keyboard/stickers), so the label
         // follows the item here as the icon does.
         self.accessibilityLabel = accessibilityLabel
+        
+        if let iconView = self.supportTemplatesIconView {
+            let iconSize = SupportTemplatesIconView.size
+            let iconFrame = CGRect(origin: CGPoint(x: floor((size.width - iconSize.width) / 2.0), y: floor((size.height - iconSize.height) / 2.0)), size: iconSize)
+            iconView.frame = iconFrame
+            self.supportTemplatesTintIconView?.frame = iconFrame
+        }
         
         if let image = self.iconImageView.image {
             self.iconImageView.image = updatedImage

@@ -392,6 +392,7 @@ public final class EngineChatList: Equatable {
     public let hasEarlier: Bool
     public let hasLater: Bool
     public let isLoading: Bool
+    public let holeIndex: EngineMessage.Index?
 
     public init(
         items: [Item],
@@ -399,7 +400,8 @@ public final class EngineChatList: Equatable {
         additionalItems: [AdditionalItem],
         hasEarlier: Bool,
         hasLater: Bool,
-        isLoading: Bool
+        isLoading: Bool,
+        holeIndex: EngineMessage.Index? = nil
     ) {
         self.items = items
         self.groupItems = groupItems
@@ -407,6 +409,7 @@ public final class EngineChatList: Equatable {
         self.hasEarlier = hasEarlier
         self.hasLater = hasLater
         self.isLoading = isLoading
+        self.holeIndex = holeIndex
     }
     
     public static func ==(lhs: EngineChatList, rhs: EngineChatList) -> Bool {
@@ -426,6 +429,9 @@ public final class EngineChatList: Equatable {
             return false
         }
         if lhs.isLoading != rhs.isLoading {
+            return false
+        }
+        if lhs.holeIndex != rhs.holeIndex {
             return false
         }
         
@@ -673,8 +679,9 @@ extension EngineChatList.AdditionalItem {
 }
 
 public extension EngineChatList {
-    convenience init(_ view: ChatListView, accountPeerId: PeerId) {
+    convenience init(_ view: ChatListView, accountPeerId: PeerId, keepsChatsAtHoles: Bool = false) {
         var isLoading = false
+        var holeIndex: EngineMessage.Index?
         
         var displaySavedMessagesAsTopicList = false
         if let value = view.displaySavedMessagesAsTopicList?.get(EngineDisplaySavedChatsAsTopics.self) {
@@ -684,7 +691,19 @@ public extension EngineChatList {
         let isPremium = view.accountPeer?.isPremium ?? false
 
         var items: [EngineChatList.Item] = []
-        if view.laterIndex == nil {
+        if keepsChatsAtHoles {
+            // A support account's list shows every chat it has and marks the hole instead of stopping at it.
+            for entry in view.entries {
+                switch entry {
+                case .MessageEntry:
+                    if let item = EngineChatList.Item(entry, accountPeerId: accountPeerId, isPremium: isPremium, displayAsTopicList: entry.index.messageIndex.id.peerId == accountPeerId ? displaySavedMessagesAsTopicList : false) {
+                        items.append(item)
+                    }
+                case let .HoleEntry(hole):
+                    holeIndex = hole.index
+                }
+            }
+        } else if view.laterIndex == nil {
             // A window at the top of the list (the owner, 2026-11-10: "show the chats above"). Its chats above its
             // highest hole are the list's top, known without a gap: they show, and the window is loading only when it
             // has none (a hole at the very top: a fresh store, the archive after a reset). A top page shorter than the
@@ -719,6 +738,10 @@ public extension EngineChatList {
                 }
             }
         }
+        
+        if holeIndex != nil && items.isEmpty {
+            isLoading = true
+        }
 
         self.init(
             items: items,
@@ -726,7 +749,8 @@ public extension EngineChatList {
             additionalItems: view.additionalItemEntries.compactMap(EngineChatList.AdditionalItem.init),
             hasEarlier: view.earlierIndex != nil,
             hasLater: view.laterIndex != nil,
-            isLoading: isLoading
+            isLoading: isLoading,
+            holeIndex: holeIndex
         )
     }
 }

@@ -122,7 +122,7 @@ private func presentPasscodeSettingsFromSearch(context: AccountContext, focusOnI
     })
 }
 
-private func synonyms(_ string: String?) -> [String] {
+func synonyms(_ string: String?) -> [String] {
     if let string = string, !string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
         return string.components(separatedBy: "\n")
     } else {
@@ -4435,6 +4435,7 @@ func settingsSearchableItems(
         
         let appearanceItems = appearanceSearchableItems(context: context)
         allItems.append(contentsOf: appearanceItems)
+        allItems.append(contentsOf: supportSearchableItems(context: context))
         
         let powerSavingItems = energySavingSearchableItems(context: context)
         allItems.append(contentsOf: powerSavingItems)
@@ -4481,7 +4482,7 @@ func settingsSearchableItems(
         )
         allItems.append(deleteAccount)
     
-        return allItems
+        return supportVisibleSettingsItems(allItems, context: context)
     }
 }
 

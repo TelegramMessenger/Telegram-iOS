@@ -68,6 +68,7 @@ func chatHistoryEntriesForView(
     subject: ChatControllerSubject?,
     view: MessageHistoryView,
     includeUnreadEntry: Bool,
+    unreadEntryAfterIncomingId: Int32?,
     includeEmptyEntry: Bool,
     includeChatInfoEntry: Bool,
     includeEmbeddedSavedChatInfo: Bool,
@@ -457,7 +458,9 @@ func chatHistoryEntriesForView(
         }
     }
         
-    if let maxReadIndex = view.maxReadIndex, includeUnreadEntry {
+    if let unreadEntryAfterIncomingId, includeUnreadEntry {
+        supportInsertUnreadEntry(entries: &entries, afterIncomingId: unreadEntryAfterIncomingId, presentationData: presentationData)
+    } else if let maxReadIndex = view.maxReadIndex, includeUnreadEntry {
         var i = 0
         let unreadEntry: ChatHistoryEntry = .UnreadEntry(maxReadIndex, presentationData)
         for entry in entries {
@@ -477,6 +480,8 @@ func chatHistoryEntriesForView(
         }
     }
     
+    supportExpandTrailingTags(entries: &entries, context: context, reachesStart: view.earlierId == nil && !view.holeEarlier, reachesEnd: view.laterId == nil && !view.holeLater)
+
     var addedThreadHead = false
     if case let .replyThread(replyThreadMessage) = location, !replyThreadMessage.isForumPost, view.earlierId == nil, !view.holeEarlier, !view.isLoading, !isMusicPlaylist {
         loop: for entry in view.additionalData {

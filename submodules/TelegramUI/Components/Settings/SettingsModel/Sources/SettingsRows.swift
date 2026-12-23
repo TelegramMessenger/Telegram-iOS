@@ -15,6 +15,7 @@ public enum SettingsSection: Int, CaseIterable {
     case payment
     case extra
     case support
+    case logout
 }
 
 /// The one server suggestion the list shows above the accounts (Q §4.2), by priority.
@@ -132,6 +133,9 @@ public enum SettingsRow: Equatable {
     case askQuestion
     case faq
     case features
+    case addContact
+    case supportSettings
+    case logOut
 }
 
 /// What the Settings list's rows depend on, as plain values (from `PeerInfoScreenData` and its `globalSettings`, the
@@ -165,6 +169,7 @@ public struct SettingsFacts: Equatable {
     public var tonValue: Int64?
     public var hasPassport: Bool = false
     public var hasWatchApp: Bool = false
+    public var isSupportAccount: Bool = false
 
     public init() {
     }
@@ -241,6 +246,9 @@ public func settingsSections(_ f: SettingsFacts) -> [(section: SettingsSection, 
     }
     rows[.extra] = extra
     rows[.support] = [.askQuestion, .faq, .features]
+    if f.isSupportAccount {
+        applySupportSettingsRows(&rows)
+    }
 
     return SettingsSection.allCases.compactMap { section in
         guard let sectionRows = rows[section], !sectionRows.isEmpty else {

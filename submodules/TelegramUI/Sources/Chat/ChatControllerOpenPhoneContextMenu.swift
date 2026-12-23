@@ -92,6 +92,7 @@ extension ChatControllerImpl: MFMessageComposeViewControllerDelegate {
                             self.openPeer(peer: peer, navigation: .chat(textInputState: nil, subject: nil, peekData: nil), fromMessage: nil)
                         }))
                     )
+                    if self.context.supportContext == nil {
                     items.append(
                         .action(ContextMenuActionItem(text: self.presentationData.strings.Chat_Context_Phone_TelegramVoiceCall, icon: { theme in return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Call"), color: theme.contextMenu.primaryColor) }, action: { [weak self]  _, f in
                             f(.default)
@@ -112,6 +113,7 @@ extension ChatControllerImpl: MFMessageComposeViewControllerDelegate {
                             self.controllerInteraction?.callPeer(peer.id, true)
                         }))
                     )
+                }
                 }
             } else {
                 items.append(

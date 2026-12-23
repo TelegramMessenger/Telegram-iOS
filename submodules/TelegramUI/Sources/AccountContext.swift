@@ -31,6 +31,7 @@ import WalletContext
 import WalletConnectScreen
 import AlertUI
 import MetalEngine
+import SupportTemplates
 import MessageWidget
 import ChatListV2Model
 import SettingsModel
@@ -164,6 +165,9 @@ public final class AccountContextImpl: AccountContext {
 
     public let twoStepAuthData = Promise<TwoStepAuthData?>(nil)
     public let giftAuctionsManager: GiftAuctionsManager?
+    public let supportContext: SupportContext?
+    public let supportTemplates: SupportTemplatesManager?
+    private var supportModeLostDisposable: Disposable?
     
     public let peerChannelMemberCategoriesContextsManager = PeerChannelMemberCategoriesContextsManager()
     
@@ -326,6 +330,12 @@ public final class AccountContextImpl: AccountContext {
         self.sharedContextImpl = sharedContext
         self.account = account
         self.engine = TelegramEngine(account: account)
+        self.supportContext = account.supportContext
+        if sharedContext.applicationBindings.isMainApp && !temp && account.supportContext != nil {
+            self.supportTemplates = makeSupportTemplatesManager(account: account, engine: self.engine, sharedContext: sharedContext)
+        } else {
+            self.supportTemplates = nil
+        }
         
         self.imageCache = DirectMediaImageCache(account: account)
         
@@ -690,6 +700,10 @@ public final class AccountContextImpl: AccountContext {
             )
         )
 
+        if sharedContext.applicationBindings.isMainApp && !temp && !account.isSupportUser {
+            self.supportModeLostDisposable = self.watchForLostSupportMode()
+        }
+
         if let walletContext = self.walletContext {
             self.account.walletTransferTasksRunning.set(walletContext.hasTransferBackgroundTasks)
             // widget-sandbox v0.5.0 (sdk-v1 §5.13): message widgets get the wallet where it is available to this user
@@ -758,6 +772,7 @@ public final class AccountContextImpl: AccountContext {
         self.userLimitsConfigurationDisposable?.dispose()
         self.peerNameColorsConfigurationDisposable?.dispose()
         self.isFrozenDisposable?.dispose()
+        self.supportModeLostDisposable?.dispose()
     }
     
     public func storeSecureIdPassword(password: String) {
