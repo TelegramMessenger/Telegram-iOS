@@ -449,7 +449,7 @@ final class SettingsScreenComponent: Component {
             search.containerLayoutUpdated(layout: layout, navigationHeight: navigationHeight, transition: transition.containedViewLayoutTransition)
 
             if search.isActive {
-                let edgeHeight = navigationHeight + 10.0
+                let edgeHeight = (search.usesTabBarField ? (layout.navigationBarStatusBarHeight ?? 0.0) : navigationHeight) + 10.0
                 let edgeFrame = CGRect(origin: CGPoint(), size: CGSize(width: layout.size.width, height: edgeHeight))
                 let edgeEffectView: EdgeEffectView
                 var edgeTransition = transition
