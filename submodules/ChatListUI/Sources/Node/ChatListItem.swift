@@ -2123,7 +2123,7 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
         item.interaction.activateChatPreview?(item, nil, self.contextContainer, nil, point)
     }
     
-    func supportActivatePreview() {
+    public func supportActivatePreview() {
         guard let item = self.item else {
             return
         }

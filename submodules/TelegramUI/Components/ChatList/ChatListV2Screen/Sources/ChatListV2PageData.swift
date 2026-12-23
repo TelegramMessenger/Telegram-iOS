@@ -26,6 +26,8 @@ struct ChatListV2PageUpdate {
     /// More rows above the array (newer) / below it (older).
     let hasLater: Bool
     let hasEarlier: Bool
+    /// The chats the window read, shown or not (a support account can hide some: `chatListV2HiddenRowsWindowRequest`).
+    let readCount: Int
     /// Empty, loading or not (`ChatListNode.isEmptyUpdated`).
     let emptyState: ChatListNodeEmptyState
     /// The rows move into place with ListView's insertion animation (`chatListV2AnimatesUpdate`).
@@ -368,7 +370,7 @@ final class ChatListV2PageData {
                     return nil
                 }
             }
-            var (entries, isLoading) = chatListNodeEntriesForView(view: update.list, state: state, savedMessagesPeer: nil, foundPeers: state.foundPeers, hideArchivedFolderByDefault: hideArchivedFolderByDefault, displayArchiveIntro: displayArchiveIntro, mode: mode, chatListLocation: location, contacts: contacts, accountPeerId: accountPeerId, isMainTab: isMainTab)
+            var (entries, isLoading) = chatListNodeEntriesForView(view: update.list, state: state, savedMessagesPeer: nil, foundPeers: state.foundPeers, hideArchivedFolderByDefault: hideArchivedFolderByDefault, displayArchiveIntro: displayArchiveIntro, mode: mode, chatListLocation: location, contacts: contacts, accountPeerId: accountPeerId, isMainTab: isMainTab, isFolder: viewFilter != nil)
             if isSideList, case .savedMessagesChats = location, let sideListParentPeer, let allThreadsEntry = chatListSideListAllThreadsEntry(entries: entries, parentPeer: sideListParentPeer) {
                 entries.append(allThreadsEntry)
                 entries.sort()
@@ -430,7 +432,7 @@ final class ChatListV2PageData {
                 topFillColor = state.presentationData.theme.chatList.pinnedItemBackgroundColor
             }
 
-            return (ChatListV2PageUpdate(items: items, entries: displayEntries, preloadItems: preloadItems, chatIndices: chatIndices, hasLater: update.list.hasLater, hasEarlier: update.list.hasEarlier, emptyState: emptyState, isAnimated: isAnimated, topFillColor: topFillColor), request)
+            return (ChatListV2PageUpdate(items: items, entries: displayEntries, preloadItems: preloadItems, chatIndices: chatIndices, hasLater: update.list.hasLater, hasEarlier: update.list.hasEarlier, readCount: update.list.items.count, emptyState: emptyState, isAnimated: isAnimated, topFillColor: topFillColor), request)
         }
         |> deliverOnMainQueue).startStrict(next: { [weak self] updateAndRequest in
             guard let self, let (update, request) = updateAndRequest else {
@@ -501,6 +503,16 @@ final class ChatListV2PageData {
             return false
         }
         interaction.inlineNavigationLocation = location
+        // A support account's list drops the archive row while a forum is open over it (CLN:4042-4049); the rows
+        // follow on the page's next update.
+        let supportHidesArchive = self.context.supportContext != nil && location != nil
+        if self.interactionHost.currentState.supportHidesArchive != supportHidesArchive {
+            self.interactionHost.updateState { state in
+                var state = state
+                state.supportHidesArchive = supportHidesArchive
+                return state
+            }
+        }
         return true
     }
 
@@ -735,7 +747,18 @@ final class ChatListV2PageData {
             }
             Logger.shared.log("ChatListV2", "window around=\(displayIndex) count=\(current.items.count)")
             self.setLocationRequest(.navigation(index: index, filter: self.filter))
+        case let .top(count):
+            Logger.shared.log("ChatListV2", "window top=\(count) count=\(current.items.count)")
+            self.setLocationRequest(.initial(count: count, filter: self.filter))
         }
+    }
+
+    /// The rows the requested window reads when it is the top one; nil for a window around a chat.
+    var topWindowCount: Int? {
+        if case let .initial(count, _) = self.locationRequestValue {
+            return count
+        }
+        return nil
     }
 
     /// A window around the chat at `index` (a keyboard step to a chat outside this one); false when that window is

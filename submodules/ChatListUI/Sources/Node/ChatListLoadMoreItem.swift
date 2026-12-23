@@ -6,6 +6,16 @@ import SwiftSignalKit
 import TelegramPresentationData
 import ItemListUI
 
+/// What a tap on a Load more row does (`selected(listView:)`, which needs a list): chat list v2 runs it for its hosted
+/// rows. False when the item is not a Load more row, or is loading (ListView never selects it then).
+public func chatListActivateLoadMoreItem(_ item: ListViewItem) -> Bool {
+    guard let item = item as? ChatListLoadMoreItem, item.selectable else {
+        return false
+    }
+    item.action()
+    return true
+}
+
 final class ChatListLoadMoreItem: ListViewItem {
     var neighborDescriptor: AnyEquatable {
         return AnyEquatable.noNeighborInfluence

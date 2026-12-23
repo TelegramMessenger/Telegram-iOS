@@ -377,6 +377,9 @@ extension ChatListV2Screen {
                         
                         let contextController = makeContextController(context: strongSelf.context, presentationData: strongSelf.presentationData, source: source, items: chatContextMenuItems(context: strongSelf.context, peerId: peer.peerId, promoInfo: promoInfo, source: .chatList(filter: strongSelf.chatListDisplayNode.mainContainerNode.currentItemNode.chatListFilter), chatListController: strongSelf, joined: joined) |> map { ContextController.Items(content: .list($0)) }, gesture: gesture)
                         strongSelf.presentInGlobalOverlay(contextController)
+                        if location == nil, strongSelf.context.supportContext != nil {
+                            strongSelf.supportAddPreviewShortcuts(contextController: contextController, peerId: peer.peerId, peer: peer.peer)
+                        }
                         
                         dismissPreviewingImpl = { [weak self, weak contextController] animateIn in
                             if let self, let contextController {

@@ -10,6 +10,29 @@ struct ChatListSearchSupportPresentation: Equatable {
     var selectedPeerId: EnginePeer.Id?
 }
 
+public func chatListSupportApplySearchPresentation(_ contentNode: ChatListSearchContainerNode, showsListOnly: Bool, narrowPeerId: EnginePeer.Id?, followedChatLocation: ChatLocation?) {
+    var selectedPeerId: EnginePeer.Id?
+    if narrowPeerId == nil, case let .peer(peerId)? = followedChatLocation {
+        selectedPeerId = peerId
+    }
+    contentNode.supportIsNarrow = narrowPeerId != nil
+    contentNode.supportPresentation = ChatListSearchSupportPresentation(hidesGlobalPeers: showsListOnly, narrowPeerId: narrowPeerId, selectedPeerId: selectedPeerId)
+}
+
+public func chatListSupportFollowedPeerToReveal(showsListOnly: Bool, location: ChatLocation?, previousLocation: ChatLocation?) -> EnginePeer.Id? {
+    guard showsListOnly, case let .peer(peerId)? = location, location != previousLocation else {
+        return nil
+    }
+    return peerId
+}
+
+public func chatListSearchNavigationBarHeight(context: AccountContext, layout: ContainerViewLayout, cleanNavigationBarHeight: CGFloat) -> CGFloat {
+    if context.supportContext != nil, layout.size.width > layout.size.height {
+        return (layout.statusBarHeight ?? 0.0) + 8.0
+    }
+    return cleanNavigationBarHeight
+}
+
 func supportSearchAppliesToPane(hasSupportContext: Bool, key: ChatListSearchPaneKey, location: ChatListControllerLocation) -> Bool {
     guard hasSupportContext, key == .chats, case .chatList = location else {
         return false

@@ -1,8 +1,11 @@
 import Foundation
 import UIKit
 import AccountContext
+import ContextUI
 import Display
 import PresentationDataUtils
+import SearchBarNode
+import SearchUI
 import SupportTemplates
 import SwiftSignalKit
 import TelegramCore
@@ -167,6 +170,144 @@ public func supportTypedText(_ key: UIKey, appending: Bool) -> String? {
         modifiers.insert(.command)
     }
     return supportSearchTypedText(key.characters, modifiers: modifiers, appending: appending)
+}
+
+public func chatListSupportIsOnScreen(_ list: ViewController, layout: ContainerViewLayout?) -> Bool {
+    guard let tabController = list.parent as? TabBarController else {
+        return false
+    }
+    if let layout, case .regular = layout.metrics.widthClass {
+        return true
+    }
+    return (list.navigationController as? NavigationController)?.topViewController === tabController
+}
+
+public func chatListSupportHasOpenChat(_ list: ViewController) -> Bool {
+    return (list.navigationController as? NavigationController)?.viewControllers.contains(where: { $0 is ChatController }) ?? false
+}
+
+public func chatListSupportTakesTypedText(_ list: ViewController, layout: ContainerViewLayout?) -> Bool {
+    guard let tabController = list.parent as? TabBarController, let navigationController = list.navigationController as? NavigationController else {
+        return false
+    }
+    return chatListSupportIsOnScreen(list, layout: layout) && !chatListSupportHasOpenChat(list) && navigationController.viewControllers.last === tabController && !navigationController.displayNode.accessibilityElementsHidden && !tabController.displayNode.accessibilityElementsHidden && !navigationController.globalOverlayControllers.contains(where: { $0 is ContextController })
+}
+
+public func chatListSupportAttachTabBarSearchBar(_ list: ViewController, searchDisplayController: SearchDisplayController?, pendingText: String?) {
+    if let searchBarNode = list.currentTabBarSearchNode?() as? SearchBarNode {
+        searchDisplayController?.setSearchBar(searchBarNode)
+        searchBarNode.activate()
+        if let pendingText {
+            searchBarNode.text = pendingText
+        }
+    }
+}
+
+public func chatListSupportAppendTabBarSearchText(_ list: ViewController, text: String) -> Bool {
+    guard let searchBarNode = list.currentTabBarSearchNode?() as? SearchBarNode else {
+        return false
+    }
+    searchBarNode.text += text
+    searchBarNode.activate()
+    return true
+}
+
+public struct ChatListSupportKeyShortcutActions {
+    public let present: (ViewController) -> Void
+    public let selectChat: (_ downward: Bool) -> Void
+    public let showCurrentChat: () -> Void
+    public let openAbuseBot: () -> Void
+    public let openChatHistory: (_ steps: Int) -> Void
+
+    public init(present: @escaping (ViewController) -> Void, selectChat: @escaping (_ downward: Bool) -> Void, showCurrentChat: @escaping () -> Void, openAbuseBot: @escaping () -> Void, openChatHistory: @escaping (_ steps: Int) -> Void) {
+        self.present = present
+        self.selectChat = selectChat
+        self.showCurrentChat = showCurrentChat
+        self.openAbuseBot = openAbuseBot
+        self.openChatHistory = openChatHistory
+    }
+}
+
+public func chatListSupportKeyShortcuts(context: AccountContext, list: ViewController, layout: @escaping () -> ContainerViewLayout?, strings: PresentationStrings, actions: ChatListSupportKeyShortcutActions) -> [KeyShortcut] {
+    guard let supportContext = context.supportContext else {
+        return []
+    }
+    var shortcuts: [KeyShortcut] = []
+    shortcuts.append(contentsOf: supportTemplatesReloadKeyShortcuts(context: context, strings: strings, present: actions.present))
+    shortcuts.append(contentsOf: supportKeyShortcuts(combos: supportContext.shortcutCombos(.previousChat), title: nil, perform: {
+        actions.selectChat(false)
+    }))
+    shortcuts.append(contentsOf: supportKeyShortcuts(combos: supportContext.shortcutCombos(.nextChat), title: nil, perform: {
+        actions.selectChat(true)
+    }))
+    shortcuts.append(contentsOf: supportKeyShortcuts(combos: supportContext.shortcutCombos(.showCurrentChat), title: supportShortcutTitle(.showCurrentChat, strings: strings), perform: actions.showCurrentChat))
+    shortcuts.append(contentsOf: supportKeyShortcuts(combos: supportContext.shortcutCombos(.openAbuseBot), title: supportShortcutTitle(.openAbuseBot, strings: strings), perform: { [weak list] in
+        guard let list, chatListSupportIsOnScreen(list, layout: layout()), supportContext.allowsHardwarePress(of: .openAbuseBot) else {
+            return
+        }
+        actions.openAbuseBot()
+    }))
+    if !chatListSupportHasOpenChat(list) {
+        for (action, steps) in [(SupportShortcutAction.previousOpenedChat, 0), (SupportShortcutAction.nextOpenedChat, 1)] {
+            shortcuts.append(contentsOf: supportKeyShortcuts(combos: supportContext.shortcutCombos(action), title: supportShortcutTitle(action, strings: strings), perform: {
+                actions.openChatHistory(steps)
+            }))
+        }
+    }
+    return shortcuts
+}
+
+public func chatListSupportOpenChatHistory(context: AccountContext, list: ViewController, layout: ContainerViewLayout?, steps: Int, open: @escaping (EnginePeer) -> Void) {
+    guard let supportContext = context.supportContext, chatListSupportIsOnScreen(list, layout: layout), !chatListSupportHasOpenChat(list), supportContext.allowsHardwarePress(of: .chatHistory), let peerId = supportContext.chatHistoryTarget(steps: steps) else {
+        return
+    }
+    let _ = (context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: peerId))
+    |> deliverOnMainQueue).startStandalone(next: { [weak list] peer in
+        guard let list, let peer, !chatListSupportHasOpenChat(list), supportContext.chatHistoryTarget(steps: steps) == peerId else {
+            return
+        }
+        supportContext.moveChatHistory(steps: steps)
+        open(peer)
+    })
+}
+
+public func chatListSupportInstallPreviewShortcuts(context: AccountContext, list: ViewController, contextController: ContextController, peer: EnginePeer?, open: @escaping (EnginePeer) -> Void, move: @escaping (ContextController, _ downward: Bool) -> Void) {
+    guard let supportContext = context.supportContext else {
+        return
+    }
+    list.view.window?.endEditing(true)
+    contextController.returnKeyAction = { [weak list, weak contextController] in
+        guard list != nil, let contextController, let peer, supportContext.allowsHardwarePress(of: .composerReturn) else {
+            return
+        }
+        contextController.additionalKeyShortcuts = []
+        contextController.returnKeyAction = nil
+        contextController.dismissWithoutContent()
+        open(peer)
+    }
+    contextController.additionalKeyShortcuts = supportKeyShortcuts(combos: supportContext.shortcutCombos(.previousChat), title: nil, wantsPriorityOverText: true, perform: { [weak list, weak contextController] in
+        if list != nil, let contextController {
+            move(contextController, false)
+        }
+    }) + supportKeyShortcuts(combos: supportContext.shortcutCombos(.nextChat), title: nil, wantsPriorityOverText: true, perform: { [weak list, weak contextController] in
+        if list != nil, let contextController {
+            move(contextController, true)
+        }
+    })
+}
+
+public func chatListSupportPreviewNeighbour(context: AccountContext, peerId: EnginePeer.Id, chatListFilterId: Int32?, downward: Bool) -> Signal<EnginePeer?, NoError> {
+    let accountPeerId = context.account.peerId
+    return context.engine.messages.supportChatListNeighbour(peerId: peerId, chatListFilterId: chatListFilterId, downward: downward, getFilterPredicate: { data in
+        return chatListFilterPredicate(filter: data, accountPeerId: accountPeerId)
+    })
+}
+
+public func chatListSupportSwitchPreview(_ contextController: ContextController, to rowNode: ChatListItemNode) {
+    contextController.additionalKeyShortcuts = []
+    contextController.returnKeyAction = nil
+    contextController.dismissWithoutContent()
+    rowNode.supportActivatePreview()
 }
 
 public func supportKeyShortcuts(combos: [SupportKeyCombo], title: String?, wantsPriorityOverText: Bool = false, perform: @escaping () -> Void) -> [KeyShortcut] {

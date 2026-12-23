@@ -656,11 +656,11 @@ public final class ChatListSearchContainerNode: SearchDisplayControllerContentNo
         }
     }
 
-    func supportScrollToChat(peerId: EnginePeer.Id) {
+    public func supportScrollToChat(peerId: EnginePeer.Id) {
         (self.paneContainerNode.currentPane?.node as? ChatListSearchListPaneNode)?.supportScrollToChat(peerId: peerId)
     }
 
-    func supportWalkResults(downward: Bool) -> Bool {
+    public func supportWalkResults(downward: Bool) -> Bool {
         return (self.paneContainerNode.currentPane?.node as? ChatListSearchListPaneNode)?.supportWalkResults(downward: downward) ?? false
     }
 

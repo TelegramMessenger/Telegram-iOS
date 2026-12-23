@@ -2070,12 +2070,7 @@ final class ChatListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
             return
         }
         let narrowPeerId = self.controller?.supportNarrowListIsRevealed == true ? nil : self.controller?.supportNarrowListPeerId
-        var selectedPeerId: EnginePeer.Id?
-        if narrowPeerId == nil, case let .peer(peerId)? = self.controller?.supportFollowedChatLocation {
-            selectedPeerId = peerId
-        }
-        contentNode.supportIsNarrow = narrowPeerId != nil
-        contentNode.supportPresentation = ChatListSearchSupportPresentation(hidesGlobalPeers: self.controller?.supportShowsListOnly == true, narrowPeerId: narrowPeerId, selectedPeerId: selectedPeerId)
+        chatListSupportApplySearchPresentation(contentNode, showsListOnly: self.controller?.supportShowsListOnly == true, narrowPeerId: narrowPeerId, followedChatLocation: self.controller?.supportFollowedChatLocation)
     }
 
     func supportScrollSearchToChat(peerId: EnginePeer.Id) {
@@ -2119,10 +2114,7 @@ final class ChatListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
     }
     
     private func searchNavigationBarHeight(layout: ContainerViewLayout, cleanNavigationBarHeight: CGFloat) -> CGFloat {
-        if self.context.supportContext != nil, layout.size.width > layout.size.height {
-            return (layout.statusBarHeight ?? 0.0) + 8.0
-        }
-        return cleanNavigationBarHeight
+        return chatListSearchNavigationBarHeight(context: self.context, layout: layout, cleanNavigationBarHeight: cleanNavigationBarHeight)
     }
     
     func containerLayoutUpdated(_ layout: ContainerViewLayout, navigationBarHeight: CGFloat, visualNavigationHeight: CGFloat, cleanNavigationBarHeight: CGFloat, storiesInset: CGFloat, transition: ContainedViewLayoutTransition) {

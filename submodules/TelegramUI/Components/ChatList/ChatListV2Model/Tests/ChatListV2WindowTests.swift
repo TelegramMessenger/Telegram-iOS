@@ -36,5 +36,41 @@ final class ChatListV2WindowTests: XCTestCase {
         XCTAssertEqual(ChatListV2Window.initialCount, 50)
         XCTAssertEqual(ChatListV2Window.navigationCount, 160)
         XCTAssertEqual(ChatListV2Window.edgeThreshold, 20)
+        XCTAssertEqual(ChatListV2Window.hiddenRowsGrowth, 100)
+    }
+
+    func test_hiddenRows_growsTheTopWindowWhenFewRowsShow() {
+        // 50 read, 6 shown: the moved window's rule would centre on a shown row and may show nothing new.
+        XCTAssertEqual(chatListV2HiddenRowsWindowRequest(topWindowCount: 50, readCount: 50, count: 6, hasEarlier: true, loadedRange: 0...5, plannedRestIndex: nil), .top(count: 150))
+    }
+
+    func test_hiddenRows_growsAgainWhenTheGrowthShowedNothingNew() {
+        XCTAssertEqual(chatListV2HiddenRowsWindowRequest(topWindowCount: 150, readCount: 150, count: 6, hasEarlier: true, loadedRange: 0...5, plannedRestIndex: nil), .top(count: 250))
+    }
+
+    func test_hiddenRows_nothingAwayFromTheEnd() {
+        XCTAssertNil(chatListV2HiddenRowsWindowRequest(topWindowCount: 150, readCount: 150, count: 120, hasEarlier: true, loadedRange: 10...40, plannedRestIndex: nil))
+    }
+
+    func test_hiddenRows_growsAtLaunchWhenPlannedRestIsNearTheEnd() {
+        XCTAssertEqual(chatListV2HiddenRowsWindowRequest(topWindowCount: 150, readCount: 150, count: 120, hasEarlier: true, loadedRange: 10...40, plannedRestIndex: 110), .top(count: 250))
+    }
+
+    func test_hiddenRows_nothingAtTheListsEnd() {
+        XCTAssertNil(chatListV2HiddenRowsWindowRequest(topWindowCount: 150, readCount: 150, count: 6, hasEarlier: false, loadedRange: 0...5, plannedRestIndex: nil))
+        // Postbox returned well short of the rows asked for: nothing more to read.
+        XCTAssertNil(chatListV2HiddenRowsWindowRequest(topWindowCount: 150, readCount: 120, count: 6, hasEarlier: true, loadedRange: 0...5, plannedRestIndex: nil))
+    }
+
+    func test_hiddenRows_growsWhenEveryChatReadIsHidden() {
+        XCTAssertEqual(chatListV2HiddenRowsWindowRequest(topWindowCount: 50, readCount: 50, count: 0, hasEarlier: true, loadedRange: nil, plannedRestIndex: nil), .top(count: 150))
+    }
+
+    func test_hiddenRows_waitsForRowsShownButNotLoaded() {
+        XCTAssertNil(chatListV2HiddenRowsWindowRequest(topWindowCount: 50, readCount: 50, count: 30, hasEarlier: true, loadedRange: nil, plannedRestIndex: nil))
+    }
+
+    func test_hiddenRows_toleratesASlightlyShortRead() {
+        XCTAssertEqual(chatListV2HiddenRowsWindowRequest(topWindowCount: 150, readCount: 140, count: 6, hasEarlier: true, loadedRange: 0...5, plannedRestIndex: nil), .top(count: 250))
     }
 }

@@ -79,8 +79,8 @@ extension ChatControllerImpl {
         guard let navigationController = self.effectiveNavigationController else {
             return
         }
-        let chatListController = navigationController.viewControllers.last(where: { $0 is ChatListControllerImpl }) ?? (navigationController as? TelegramRootController)?.getChatsController()
-        (chatListController as? ChatListControllerImpl)?.supportRevealChat(peerId: peerId)
+        let chatListController = navigationController.viewControllers.last(where: { $0 is ChatListSupportHost }) ?? (navigationController as? TelegramRootController)?.getChatsController()
+        (chatListController as? ChatListSupportHost)?.supportRevealChat(peerId: peerId)
     }
 
     func supportDone() {
@@ -113,7 +113,7 @@ extension ChatControllerImpl {
         guard let supportContext = self.context.supportContext, let peerId = self.supportOccupationPeerId, supportContext.allowsHardwarePress(of: .chatHistory) else {
             return
         }
-        if let chatListController = (self.effectiveNavigationController as? TelegramRootController)?.getChatsController() as? ChatListControllerImpl, chatListController.supportSelectSearchResult(downward: downward) {
+        if let chatListController = (self.effectiveNavigationController as? TelegramRootController)?.getChatsController() as? ChatListSupportHost, chatListController.supportSelectSearchResult(downward: downward) {
             return
         }
         let accountPeerId = self.context.account.peerId

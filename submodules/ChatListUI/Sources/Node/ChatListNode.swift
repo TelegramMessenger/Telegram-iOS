@@ -435,6 +435,37 @@ public struct ChatListNodeState: Equatable {
     }
 }
 
+/// A support account's list state, each value applied to the list's `ChatListNodeState` on the main queue as it arrives:
+/// the Load more period, the other agents' claims and whether outgoing-only chats are hidden. Both chat list screens.
+public func chatListSupportStateSubscription(supportContext: SupportContext, updateState: @escaping ((ChatListNodeState) -> ChatListNodeState) -> Void) -> Disposable {
+    let disposables = DisposableSet()
+    disposables.add((supportContext.chatListLoadTill
+    |> deliverOnMainQueue).startStrict(next: { loadTill in
+        updateState { state in
+            var state = state
+            state.supportChatListLoadTill = loadTill
+            return state
+        }
+    }))
+    disposables.add((supportContext.occupations
+    |> deliverOnMainQueue).startStrict(next: { occupations in
+        updateState { state in
+            var state = state
+            state.supportOccupations = occupations
+            return state
+        }
+    }))
+    disposables.add((supportContext.hidesChatsWithoutIncomingMessages
+    |> deliverOnMainQueue).startStrict(next: { value in
+        updateState { state in
+            var state = state
+            state.supportHidesChatsWithoutIncomingMessages = value
+            return state
+        }
+    }))
+    return disposables
+}
+
 private func chatListModeHasChannelDirectMessages(_ mode: ChatListNodeMode) -> Bool {
     if case let .peers(_, _, _, topPeers, _, _, _) = mode {
         return topPeers.contains(where: { topPeer in
@@ -1584,9 +1615,7 @@ public final class ChatListNode: ListViewImpl {
     public private(set) var isUnreadOnly: Bool = false
     private let chatListDisposable = MetaDisposable()
     private var activityStatusesDisposable: Disposable?
-    private var supportChatListLoadTillDisposable: Disposable?
-    private var supportOccupationsDisposable: Disposable?
-    private var supportHidesChatsWithoutIncomingMessagesDisposable: Disposable?
+    private var supportStateDisposable: Disposable?
     
     private let scrollToTopOptionPromise = Promise<ChatListGlobalScrollOption>(.none)
     public var scrollToTopOption: Signal<ChatListGlobalScrollOption, NoError> {
@@ -3133,29 +3162,8 @@ public final class ChatListNode: ListViewImpl {
         self.setChatListLocation(initialLocation)
         
         if let supportContext = context.supportContext {
-            self.supportChatListLoadTillDisposable = (supportContext.chatListLoadTill
-            |> deliverOnMainQueue).startStrict(next: { [weak self] loadTill in
-                self?.updateState { state in
-                    var state = state
-                    state.supportChatListLoadTill = loadTill
-                    return state
-                }
-            })
-            self.supportOccupationsDisposable = (supportContext.occupations
-            |> deliverOnMainQueue).startStrict(next: { [weak self] occupations in
-                self?.updateState { state in
-                    var state = state
-                    state.supportOccupations = occupations
-                    return state
-                }
-            })
-            self.supportHidesChatsWithoutIncomingMessagesDisposable = (supportContext.hidesChatsWithoutIncomingMessages
-            |> deliverOnMainQueue).startStrict(next: { [weak self] value in
-                self?.updateState { state in
-                    var state = state
-                    state.supportHidesChatsWithoutIncomingMessages = value
-                    return state
-                }
+            self.supportStateDisposable = chatListSupportStateSubscription(supportContext: supportContext, updateState: { [weak self] f in
+                self?.updateState(f)
             })
         }
         
@@ -3598,9 +3606,7 @@ public final class ChatListNode: ListViewImpl {
         self.context.account.viewTracker.endMessageCounterContext(context: self.messageCounterContext)
         self.chatListDisposable.dispose()
         self.activityStatusesDisposable?.dispose()
-        self.supportChatListLoadTillDisposable?.dispose()
-        self.supportOccupationsDisposable?.dispose()
-        self.supportHidesChatsWithoutIncomingMessagesDisposable?.dispose()
+        self.supportStateDisposable?.dispose()
         self.updatedFilterDisposable.dispose()
         self.pollFilterUpdatesDisposable?.dispose()
         self.chatFilterUpdatesDisposable?.dispose()

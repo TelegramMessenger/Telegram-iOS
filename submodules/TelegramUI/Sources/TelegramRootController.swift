@@ -222,7 +222,7 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
     }
     
     override public func rootContainerMasterWidth(for layout: ContainerViewLayout) -> CGFloat? {
-        let narrowListPeerId = self.supportPendingBesideState != nil ? self.supportPendingBesideState?.narrowListPeerId : (self.chatListController as? ChatListControllerImpl)?.supportNarrowListPeerId
+        let narrowListPeerId = self.supportPendingBesideState != nil ? self.supportPendingBesideState?.narrowListPeerId : (self.chatListController as? ChatListSupportHost)?.supportNarrowListPeerId
         guard narrowListPeerId != nil else {
             return nil
         }
@@ -288,8 +288,8 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
         self.supportPendingBesideState = nil
         (self.rootTabController as? TabBarControllerImpl)?.hidesTabBarItems = state.hidesTabBarItems
         (self.rootTabController as? TabBarControllerImpl)?.hidesTabBar = state.hidesTabBar
-        (self.chatListController as? ChatListControllerImpl)?.supportShowsListOnly = state.showsListOnly
-        (self.chatListController as? ChatListControllerImpl)?.supportNarrowListPeerId = state.narrowListPeerId
+        (self.chatListController as? ChatListSupportHost)?.supportShowsListOnly = state.showsListOnly
+        (self.chatListController as? ChatListSupportHost)?.supportNarrowListPeerId = state.narrowListPeerId
     }
     
     public func addRootControllers(showCallsTab: Bool, showNewsTab: Bool) {
