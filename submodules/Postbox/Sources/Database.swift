@@ -24,12 +24,37 @@
 
 import Foundation
 import sqlcipher
+#if os(Windows)
+import WinSDK
+#endif
 
 private let ensureInitialized: Void = {
     sqlite3_initialize()
     
     return Void()
 }()
+
+#if os(Windows)
+/// SQLite reports a Win32 error code on Windows. Returns the errno with the same meaning for the
+/// failures deleting the file cannot fix (a file another program holds is EACCES), and EINVAL for
+/// the rest.
+func posixErrno(win32Error: Int32) -> Int32 {
+    switch win32Error {
+    case 0:
+        return 0
+    case ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION:
+        return EACCES
+    case ERROR_TOO_MANY_OPEN_FILES:
+        return EMFILE
+    case ERROR_NOT_ENOUGH_MEMORY, ERROR_OUTOFMEMORY, ERROR_NO_SYSTEM_RESOURCES, ERROR_COMMITMENT_LIMIT:
+        return ENOMEM
+    case ERROR_DISK_FULL, ERROR_HANDLE_DISK_FULL:
+        return ENOSPC
+    default:
+        return EINVAL
+    }
+}
+#endif
 
 public final class Database {
     public struct OpenError: Error {
@@ -85,7 +110,11 @@ public final class Database {
         if res != SQLITE_OK {
             // SQLite allocates the handle even when the open fails; it carries the errno and
             // must be closed, or it leaks.
+            #if os(Windows)
+            let systemErrno: Int32 = handle != nil ? posixErrno(win32Error: sqlite3_system_errno(handle)) : 0
+            #else
             let systemErrno: Int32 = handle != nil ? sqlite3_system_errno(handle) : 0
+            #endif
             postboxLog("sqlite3_open_v2: \(res), errno \(systemErrno)")
             sqlite3_close(handle)
             return .failure(OpenError(code: res, systemErrno: systemErrno))
