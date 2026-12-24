@@ -49,7 +49,9 @@ public final class MTNetworkUsageManager {
         var result = Dictionary(uniqueKeysWithValues: read.map { ($0.int32Value, Int64(0)) })
         let fd = open(path, O_RDWR | O_CREAT, 0o600)
         guard fd >= 0 else { return result }
-        let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        defer { close(fd) }
+        // On Windows a file handle that closes on dealloc takes the descriptor over at once, so it can't be locked.
+        let file = FileHandle(fileDescriptor: fd, closeOnDealloc: false)
         guard flock(fd, LOCK_EX) == 0 else { return result }
         defer { flock(fd, LOCK_UN) }
         func value(_ key: Int32) -> Int64 {
