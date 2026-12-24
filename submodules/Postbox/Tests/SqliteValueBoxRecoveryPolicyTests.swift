@@ -192,6 +192,28 @@ final class SqliteValueBoxRecoveryPolicyTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: self.databasePath), "the helper acts on the path it is handed, not on a fixed file name")
     }
 
+    /// A corrupted database is dropped while its connection is still open, in the middle of a statement.
+    func testRemoveOpenDatabaseFilesRemovesTheFilesOfAnOpenConnection() {
+        XCTAssertTrue((try? FileManager.default.createDirectory(atPath: self.basePath, withIntermediateDirectories: true)) != nil)
+        var handle: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(self.databasePath, &handle), SQLITE_OK)
+        XCTAssertEqual(sqlite3_exec(handle, "PRAGMA journal_mode=WAL; CREATE TABLE t (id INTEGER); INSERT INTO t VALUES (1), (2)", nil, nil, nil), SQLITE_OK)
+        var statement: OpaquePointer?
+        XCTAssertEqual(sqlite3_prepare_v2(handle, "SELECT id FROM t", -1, &statement, nil), SQLITE_OK)
+        XCTAssertEqual(sqlite3_step(statement), SQLITE_ROW)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: self.databasePath + "-wal"))
+
+        SqliteValueBox.removeOpenDatabaseFiles(handle: handle, databasePath: self.databasePath)
+
+        for suffix in ["", "-wal", "-shm"] {
+            XCTAssertFalse(FileManager.default.fileExists(atPath: self.databasePath + suffix), "db_sqlite\(suffix) is left")
+        }
+        #if !os(Windows)
+        sqlite3_finalize(statement)
+        sqlite3_close(handle)
+        #endif
+    }
+
     // MARK: - Open-failure valve
 
     /// A failed `sqlite3_open_v2` never says anything about the file's content, so the owner
