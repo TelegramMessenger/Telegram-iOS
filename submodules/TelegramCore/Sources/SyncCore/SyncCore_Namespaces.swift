@@ -636,12 +636,14 @@ public struct PreferencesKeys {
     public static func secureBotStorageState() -> ValueBoxKey {
         let key = ValueBoxKey(length: 4 + 8)
         key.setInt32(0, value: PreferencesKeyValues.secureBotStorageState.rawValue)
+        key.setInt64(4, value: 0)
         return key
     }
     
     public static func serverSuggestionInfo() -> ValueBoxKey {
         let key = ValueBoxKey(length: 4 + 8)
         key.setInt32(0, value: PreferencesKeyValues.serverSuggestionInfo.rawValue)
+        key.setInt64(4, value: 0)
         return key
     }
     
