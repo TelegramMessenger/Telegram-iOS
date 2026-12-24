@@ -2,6 +2,9 @@ import Foundation
 import XCTest
 import SwiftSignalKit
 import sqlcipher
+#if os(Windows)
+import WinSDK
+#endif
 @testable import Postbox
 
 /// `SqliteValueBox` self-heals a database it owns by deleting it. The app and its
@@ -227,6 +230,44 @@ final class SqliteValueBoxRecoveryPolicyTests: XCTestCase {
         }
         XCTAssertTrue(SqliteValueBox.shouldWipeAfterOpenFailure(databasePath: self.databasePath, systemErrno: EIO), "failure \(SqliteValueBox.openFailureWipeThreshold) in a row trips the valve")
     }
+
+    #if os(Windows)
+    func testADatabaseHeldByAnotherProgramNeverAdvancesTheValve() {
+        XCTAssertTrue((try? FileManager.default.createDirectory(atPath: self.basePath, withIntermediateDirectories: true)) != nil)
+        XCTAssertTrue(FileManager.default.createFile(atPath: self.databasePath, contents: Data(), attributes: nil))
+        let otherProgram = self.databasePath.withCString(encodedAs: UTF16.self) { path in
+            CreateFileW(path, GENERIC_READ, 0, nil, DWORD(OPEN_EXISTING), 0, nil)
+        }
+        XCTAssertNotEqual(otherProgram, INVALID_HANDLE_VALUE)
+        defer {
+            CloseHandle(otherProgram)
+        }
+
+        switch Database.open(self.databasePath, readOnly: false) {
+        case .success:
+            XCTFail("the file is held without sharing")
+        case let .failure(error):
+            XCTAssertEqual(error.systemErrno, EACCES)
+            for _ in 0 ..< SqliteValueBox.openFailureWipeThreshold + 1 {
+                XCTAssertFalse(SqliteValueBox.shouldWipeAfterOpenFailure(databasePath: self.databasePath, systemErrno: error.systemErrno))
+            }
+        }
+    }
+
+    /// ERROR_ACCESS_DENIED has the number of EIO, which counts.
+    func testWin32ErrorsThatDeletionCannotFixAreNotCounted() {
+        let notFixableByDeleting: [Int32] = [
+            ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION, ERROR_TOO_MANY_OPEN_FILES, ERROR_NOT_ENOUGH_MEMORY,
+            ERROR_OUTOFMEMORY, ERROR_NO_SYSTEM_RESOURCES, ERROR_COMMITMENT_LIMIT, ERROR_DISK_FULL, ERROR_HANDLE_DISK_FULL
+        ]
+        for win32Error in notFixableByDeleting {
+            XCTAssertFalse(shouldCountOpenFailure(systemErrno: posixErrno(win32Error: win32Error)), "Win32 error \(win32Error)")
+        }
+        for win32Error in [0, ERROR_CRC, ERROR_IO_DEVICE, ERROR_FILE_CORRUPT] {
+            XCTAssertTrue(shouldCountOpenFailure(systemErrno: posixErrno(win32Error: win32Error)), "Win32 error \(win32Error)")
+        }
+    }
+    #endif
 
     func testSuccessfulOwnerOpenResetsTheOpenFailureCounter() {
         XCTAssertTrue((try? FileManager.default.createDirectory(atPath: self.basePath, withIntermediateDirectories: true)) != nil)
