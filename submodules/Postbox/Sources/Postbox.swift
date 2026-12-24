@@ -5025,9 +5025,10 @@ final class PostboxImpl {
         case let .peer(peerId, threadId):
             return .single((.peer(peerId: peerId, threadId: threadId), false))
         case .thread(_, _, let data):
-            return Signal { subscriber in
+            return Signal { [queue = self.queue] subscriber in
                 var isHoleFill = false
                 return (data
+                |> deliverOn(queue)
                 |> map { value -> (ResolvedChatLocationInput, Bool) in
                     let wasHoleFill = isHoleFill
                     isHoleFill = true
@@ -5056,7 +5057,10 @@ final class PostboxImpl {
     
     public func aroundMessageOfInterestHistoryViewForChatLocation(_ chatLocation: ChatLocationInput, ignoreMessagesInTimestampRange: ClosedRange<Int32>?, ignoreMessageIds: Set<MessageId>, count: Int, trackHoles: Bool = true, clipHoles: Bool = true, topTaggedMessageIdNamespaces: Set<MessageId.Namespace>, tag: HistoryViewInputTag?, appendMessagesFromTheSameGroup: Bool, namespaces: MessageIdNamespaces, orderStatistics: MessageHistoryViewOrderStatistics, customUnreadMessageId: MessageId?, additionalData: [AdditionalMessageHistoryViewData], useRootInterfaceStateForThread: Bool) -> Signal<(MessageHistoryView, ViewUpdateType, InitialMessageHistoryData?), NoError> {
         return self.resolvedChatLocationInput(chatLocation: chatLocation)
-        |> mapToSignal { chatLocationData in
+        |> mapToSignal { [weak self] chatLocationData -> Signal<(MessageHistoryView, ViewUpdateType, InitialMessageHistoryData?), NoError> in
+            guard let self else {
+                return .complete()
+            }
             let (chatLocation, isHoleFill) = chatLocationData
             
             let signal: Signal<(MessageHistoryView, ViewUpdateType, InitialMessageHistoryData?), NoError> = self.transactionSignal(userInteractive: true, { subscriber, transaction in
@@ -5128,7 +5132,10 @@ final class PostboxImpl {
     
     public func aroundIdMessageHistoryViewForLocation(_ chatLocation: ChatLocationInput, ignoreMessagesInTimestampRange: ClosedRange<Int32>?, ignoreMessageIds: Set<MessageId>, count: Int, trackHoles: Bool = true, clipHoles: Bool = true, ignoreRelatedChats: Bool = false, messageId: MessageId, topTaggedMessageIdNamespaces: Set<MessageId.Namespace>, tag: HistoryViewInputTag?, appendMessagesFromTheSameGroup: Bool, namespaces: MessageIdNamespaces, orderStatistics: MessageHistoryViewOrderStatistics, additionalData: [AdditionalMessageHistoryViewData] = [], useRootInterfaceStateForThread: Bool = false, includeAnchorWhileLoading: Bool = false) -> Signal<(MessageHistoryView, ViewUpdateType, InitialMessageHistoryData?), NoError> {
         return self.resolvedChatLocationInput(chatLocation: chatLocation)
-        |> mapToSignal { chatLocationData in
+        |> mapToSignal { [weak self] chatLocationData -> Signal<(MessageHistoryView, ViewUpdateType, InitialMessageHistoryData?), NoError> in
+            guard let self else {
+                return .complete()
+            }
             let (chatLocation, isHoleFill) = chatLocationData
             let signal: Signal<(MessageHistoryView, ViewUpdateType, InitialMessageHistoryData?), NoError> = self.transactionSignal { subscriber, transaction in
                 let peerIds = self.peerIdsForLocation(chatLocation, ignoreRelatedChats: ignoreRelatedChats)
@@ -5148,7 +5155,10 @@ final class PostboxImpl {
     
     public func aroundMessageHistoryViewForLocation(_ chatLocation: ChatLocationInput, ignoreMessagesInTimestampRange: ClosedRange<Int32>?, ignoreMessageIds: Set<MessageId>, anchor: HistoryViewInputAnchor, count: Int, trackHoles: Bool = true, clipHoles: Bool = true, ignoreRelatedChats: Bool = false, fixedCombinedReadStates: MessageHistoryViewReadState?, topTaggedMessageIdNamespaces: Set<MessageId.Namespace>, tag: HistoryViewInputTag?, appendMessagesFromTheSameGroup: Bool, namespaces: MessageIdNamespaces, orderStatistics: MessageHistoryViewOrderStatistics, additionalData: [AdditionalMessageHistoryViewData] = [], useRootInterfaceStateForThread: Bool = false, keepingMessageIdsUnderHoles: Set<MessageId> = Set()) -> Signal<(MessageHistoryView, ViewUpdateType, InitialMessageHistoryData?), NoError> {
         return self.resolvedChatLocationInput(chatLocation: chatLocation)
-        |> mapToSignal { chatLocationData -> Signal<(MessageHistoryView, ViewUpdateType, InitialMessageHistoryData?), NoError> in
+        |> mapToSignal { [weak self] chatLocationData -> Signal<(MessageHistoryView, ViewUpdateType, InitialMessageHistoryData?), NoError> in
+            guard let self else {
+                return .complete()
+            }
             let (chatLocation, isHoleFill) = chatLocationData
             let signal: Signal<(MessageHistoryView, ViewUpdateType, InitialMessageHistoryData?), NoError> = self.transactionSignal { subscriber, transaction in
                 let peerIds = self.peerIdsForLocation(chatLocation, ignoreRelatedChats: ignoreRelatedChats)
@@ -5359,12 +5369,10 @@ final class PostboxImpl {
             }
         }
         
-        return MarkedActionDisposable { [weak self] in
+        return MarkedActionDisposable { [weak self, queue = self.queue] in
             disposable.dispose()
-            if let strongSelf = self {
-                strongSelf.queue.justDispatch {
-                    strongSelf.viewTracker.removeMessageHistoryView(index: index)
-                }
+            queue.justDispatch {
+                self?.viewTracker.removeMessageHistoryView(index: index)
             }
         }
     }
@@ -5452,12 +5460,10 @@ final class PostboxImpl {
                 subscriber.putNext(next)
             })
             
-            return ActionDisposable { [weak self] in
+            return ActionDisposable { [weak self, queue = self.queue] in
                 disposable.dispose()
-                if let strongSelf = self {
-                    strongSelf.queue.async {
-                        strongSelf.viewTracker.removeChatListView(index)
-                    }
+                queue.async {
+                    self?.viewTracker.removeChatListView(index)
                 }
             }
         })
@@ -5474,12 +5480,10 @@ final class PostboxImpl {
                 subscriber.putNext(next)
             })
             
-            return ActionDisposable { [weak self] in
+            return ActionDisposable { [weak self, queue = self.queue] in
                 disposable.dispose()
-                if let strongSelf = self {
-                    strongSelf.queue.async {
-                        strongSelf.viewTracker.removeContactPeerIdsView(index)
-                    }
+                queue.async {
+                    self?.viewTracker.removeContactPeerIdsView(index)
                 }
             }
         }
@@ -5594,12 +5598,10 @@ final class PostboxImpl {
                 subscriber.putNext(next)
             })
             
-            return ActionDisposable { [weak self] in
+            return ActionDisposable { [weak self, queue = self.queue] in
                 disposable.dispose()
-                if let strongSelf = self {
-                    strongSelf.queue.async {
-                        strongSelf.viewTracker.removePeerView(index)
-                    }
+                queue.async {
+                    self?.viewTracker.removePeerView(index)
                 }
             }
         }
@@ -5616,12 +5618,10 @@ final class PostboxImpl {
                 subscriber.putNext(next)
             })
             
-            return ActionDisposable { [weak self] in
+            return ActionDisposable { [weak self, queue = self.queue] in
                 disposable.dispose()
-                if let strongSelf = self {
-                    strongSelf.queue.async {
-                        strongSelf.viewTracker.removeMultiplePeersView(index)
-                    }
+                queue.async {
+                    self?.viewTracker.removeMultiplePeersView(index)
                 }
             }
         }
@@ -5648,12 +5648,10 @@ final class PostboxImpl {
                 subscriber.putNext(next)
             })
             
-            return ActionDisposable { [weak self] in
+            return ActionDisposable { [weak self, queue = self.queue] in
                 disposable.dispose()
-                if let strongSelf = self {
-                    strongSelf.queue.async {
-                        strongSelf.viewTracker.removeUnreadMessageCountsView(index)
-                    }
+                queue.async {
+                    self?.viewTracker.removeUnreadMessageCountsView(index)
                 }
             }
         }
@@ -5684,12 +5682,10 @@ final class PostboxImpl {
                 subscriber.putNext(next)
             })
             
-            return ActionDisposable { [weak self] in
+            return ActionDisposable { [weak self, queue = self.queue] in
                 disposable.dispose()
-                if let strongSelf = self {
-                    strongSelf.queue.async {
-                        strongSelf.viewTracker.removePostboxStateView(index)
-                    }
+                queue.async {
+                    self?.viewTracker.removePostboxStateView(index)
                 }
             }
         }
@@ -5772,12 +5768,10 @@ final class PostboxImpl {
                 subscriber.putNext(next)
             })
             
-            return ActionDisposable { [weak self] in
+            return ActionDisposable { [weak self, queue = self.queue] in
                 disposable.dispose()
-                if let strongSelf = self {
-                    strongSelf.queue.async {
-                        strongSelf.viewTracker.removeItemCollectionView(index)
-                    }
+                queue.async {
+                    self?.viewTracker.removeItemCollectionView(index)
                 }
             }
         }
@@ -5795,12 +5789,10 @@ final class PostboxImpl {
                 subscriber.putNext(next)
             })
             
-            return ActionDisposable { [weak self] in
+            return ActionDisposable { [weak self, queue = self.queue] in
                 disposable.dispose()
-                if let strongSelf = self {
-                    strongSelf.queue.async {
-                        strongSelf.viewTracker.removePeerMergedOperationLogView(index)
-                    }
+                queue.async {
+                    self?.viewTracker.removePeerMergedOperationLogView(index)
                 }
             }
         }
@@ -5817,12 +5809,10 @@ final class PostboxImpl {
                 subscriber.putNext(next)
             })
             
-            return ActionDisposable { [weak self] in
+            return ActionDisposable { [weak self, queue = self.queue] in
                 disposable.dispose()
-                if let strongSelf = self {
-                    strongSelf.queue.async {
-                        strongSelf.viewTracker.removeTimestampBasedMessageAttributesView(index)
-                    }
+                queue.async {
+                    self?.viewTracker.removeTimestampBasedMessageAttributesView(index)
                 }
             }
         }
@@ -5868,12 +5858,10 @@ final class PostboxImpl {
                 subscriber.putNext(next)
             })
             
-            return ActionDisposable { [weak self] in
+            return ActionDisposable { [weak self, queue = self.queue] in
                 disposable.dispose()
-                if let strongSelf = self {
-                    strongSelf.queue.async {
-                        strongSelf.viewTracker.removeMessageView(index)
-                    }
+                queue.async {
+                    self?.viewTracker.removeMessageView(index)
                 }
             }
         }
@@ -5890,12 +5878,10 @@ final class PostboxImpl {
                 subscriber.putNext(next)
             })
             
-            return ActionDisposable { [weak self] in
+            return ActionDisposable { [weak self, queue = self.queue] in
                 disposable.dispose()
-                if let strongSelf = self {
-                    strongSelf.queue.async {
-                        strongSelf.viewTracker.removePreferencesView(index)
-                    }
+                queue.async {
+                    self?.viewTracker.removePreferencesView(index)
                 }
             }
         }
@@ -5916,12 +5902,10 @@ final class PostboxImpl {
                 subscriber.putNext(next)
             })
             
-            return ActionDisposable { [weak self] in
+            return ActionDisposable { [weak self, queue = self.queue] in
                 disposable.dispose()
-                if let strongSelf = self {
-                    strongSelf.queue.async {
-                        strongSelf.viewTracker.removeCombinedView(index)
-                    }
+                queue.async {
+                    self?.viewTracker.removeCombinedView(index)
                 }
             }
         }
@@ -5974,9 +5958,9 @@ final class PostboxImpl {
                 self.installedMessageActionsByPeerId[peerId] = Bag()
             }
             let index = self.installedMessageActionsByPeerId[peerId]!.add(f)
-            disposable.set(ActionDisposable {
-                self.queue.async {
-                    if let bag = self.installedMessageActionsByPeerId[peerId] {
+            disposable.set(ActionDisposable { [weak self, queue = self.queue] in
+                queue.async {
+                    if let bag = self?.installedMessageActionsByPeerId[peerId] {
                         bag.remove(index)
                     }
                 }
@@ -5992,9 +5976,9 @@ final class PostboxImpl {
                 self.installedStoreOrUpdateMessageActionsByPeerId[peerId] = Bag()
             }
             let index = self.installedStoreOrUpdateMessageActionsByPeerId[peerId]!.add(action)
-            disposable.set(ActionDisposable {
-                self.queue.async {
-                    if let bag = self.installedStoreOrUpdateMessageActionsByPeerId[peerId] {
+            disposable.set(ActionDisposable { [weak self, queue = self.queue] in
+                queue.async {
+                    if let bag = self?.installedStoreOrUpdateMessageActionsByPeerId[peerId] {
                         bag.remove(index)
                     }
                 }
@@ -6365,12 +6349,10 @@ final class PostboxImpl {
                 subscriber.putNext(next)
             })
             
-            return ActionDisposable { [weak self] in
+            return ActionDisposable { [weak self, queue = self.queue] in
                 disposable.dispose()
-                if let strongSelf = self {
-                    strongSelf.queue.async {
-                        strongSelf.viewTracker.removeFailedMessageIdsView(index)
-                    }
+                queue.async {
+                    self?.viewTracker.removeFailedMessageIdsView(index)
                 }
             }
         }
