@@ -208,6 +208,17 @@ final class TimeBasedCleanupTests: XCTestCase {
         XCTAssertEqual(Set(visits.flatMap { $0.paths }), [link, normal])
     }
 
+    func testTheSizeOfADirectoryCountsAHardLinkedFileOnceAndLeavesOutSubdirectories() {
+        for name in ["first", "second"] {
+            let complete = self.writeFile(name, bytes: 1_000)
+            XCTAssertEqual(link(complete, self.path(name + "_partial")), 0)
+        }
+        self.writeFile("third", bytes: 500)
+        self.writeFile("cache/other", bytes: 10_000)
+
+        XCTAssertEqual(sizeOfFiles(inDirectory: self.mediaPath), 2_500)
+    }
+
     func testAFileWithAModificationTimeBeyondInt32IsScannedAndVisited() {
         let future = self.writeFile("future", bytes: 10)
         self.setModificationTime(future, secondsSince1970: Int(Int32.max) + 1_000_000)
