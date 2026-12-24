@@ -40,7 +40,7 @@ final class MediaBoxEncryptionMigrationGroup {
     func resourceIds(isRepresentation: Bool) -> Set<String> {
         var result = Set<String>()
         for name in self.names {
-            var id = name
+            var id = isRepresentation ? MediaBoxCacheFileName.decoded(name) : name
             if isRepresentation, let separator = id.firstIndex(of: ":") {
                 id = String(id[id.startIndex ..< separator])
             }
