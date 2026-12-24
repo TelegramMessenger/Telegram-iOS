@@ -333,6 +333,30 @@ private func statForDirectory(path: String) -> Int64 {
     }
 }
 
+/// The size of the regular files directly inside `path`, each hard-linked file counted once.
+/// Files are told apart by `lstat`, as in `scanFiles`: Foundation's `fileResourceIdentifier` is nil on Linux and Windows.
+func sizeOfFiles(inDirectory path: String) -> Int64 {
+    guard let enumerator = FileManager.default.enumerator(at: URL(fileURLWithPath: path), includingPropertiesForKeys: nil, options: [.skipsHiddenFiles, .skipsSubdirectoryDescendants], errorHandler: nil) else {
+        return 0
+    }
+    var result: Int64 = 0
+    var seenLinkedInodes = Set<FileIdentity>()
+    for case let url as URL in enumerator {
+        var value = stat()
+        guard lstat(url.path, &value) == 0 && (value.st_mode & S_IFMT) == S_IFREG else {
+            continue
+        }
+        if value.st_nlink > 1 {
+            let identity = FileIdentity(device: UInt64(UInt32(bitPattern: value.st_dev)), inode: UInt64(value.st_ino))
+            guard seenLinkedInodes.insert(identity).inserted else {
+                continue
+            }
+        }
+        result += Int64(value.st_size)
+    }
+    return result
+}
+
 private final class TimeBasedCleanupImpl {
     private let queue: Queue
     private let storageBox: StorageBox
@@ -443,24 +467,7 @@ private final class TimeBasedCleanupImpl {
                         totalApproximateSize += statForDirectory(path: path)
                     }
                     
-                    if let enumerator = FileManager.default.enumerator(at: URL(fileURLWithPath: totalSizeBasedPath), includingPropertiesForKeys: [.fileSizeKey, .fileResourceIdentifierKey], options: [.skipsHiddenFiles, .skipsSubdirectoryDescendants], errorHandler: nil) {
-                        var fileIds = Set<Data>()
-                        loop: for url in enumerator {
-                            guard let url = url as? URL else {
-                                continue
-                            }
-                            if let fileId = (try? url.resourceValues(forKeys: Set([.fileResourceIdentifierKey])))?.fileResourceIdentifier as? Data {
-                                if fileIds.contains(fileId) {
-                                    continue loop
-                                }
-                                
-                                if let value = (try? url.resourceValues(forKeys: Set([.fileSizeKey])))?.fileSize, value != 0 {
-                                    fileIds.insert(fileId)
-                                    totalApproximateSize += Int64(value)
-                                }
-                            }
-                        }
-                    }
+                    totalApproximateSize += sizeOfFiles(inDirectory: totalSizeBasedPath)
                 }
                 
                 var performSizeMapping = true
