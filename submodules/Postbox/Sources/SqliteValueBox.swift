@@ -91,7 +91,7 @@ struct SqlitePreparedStatement {
             if res == SQLITE_CORRUPT {
                 if let path = pathToRemoveOnError {
                     postboxLog("Corrupted DB at step, dropping")
-                    SqliteValueBox.removeDatabaseFiles(databasePath: path)
+                    SqliteValueBox.removeOpenDatabaseFiles(handle: handle, databasePath: path)
                     postboxLogSync()
                     preconditionFailure()
                 }
@@ -121,7 +121,7 @@ struct SqlitePreparedStatement {
             if res == SQLITE_CORRUPT {
                 if let path = pathToRemoveOnError {
                     postboxLog("Corrupted DB at step, dropping")
-                    SqliteValueBox.removeDatabaseFiles(databasePath: path)
+                    SqliteValueBox.removeOpenDatabaseFiles(handle: handle, databasePath: path)
                     postboxLogSync()
                     preconditionFailure()
                 }
@@ -304,11 +304,26 @@ public final class SqliteValueBox: ValueBox {
         }
     }
 
-    /// Deletes the database file set and creates a fresh, empty database at `path`, keyed
-    /// the same way `openDatabase` keys an existing one. Only the owning connection may
-    /// call this; the caller checks `removeDatabaseOnError`.
-    private func recreateEncryptedDatabase(path: String, hexKey: String) -> Database {
+    /// `removeDatabaseFiles` for a connection that still has the files open, right before the
+    /// app stops. Windows doesn't delete an open file, so the connection is closed there first;
+    /// `handle` must not be used afterwards.
+    static func removeOpenDatabaseFiles(handle: OpaquePointer?, databasePath: String) {
+        #if os(Windows)
+        while let statement = sqlite3_next_stmt(handle, nil) {
+            sqlite3_finalize(statement)
+        }
+        sqlite3_close(handle)
+        #endif
+        self.removeDatabaseFiles(databasePath: databasePath)
+    }
+
+    /// Closes `current`, deletes the database file set and creates a fresh, empty database at
+    /// `path`, keyed the same way `openDatabase` keys an existing one. Only the owning
+    /// connection may call this; the caller checks `removeDatabaseOnError`.
+    private func recreateEncryptedDatabase(replacing current: Database, path: String, hexKey: String) -> Database {
         precondition(self.removeDatabaseOnError)
+        // Windows doesn't delete an open file.
+        let _ = SqliteValueBox.closeConnection(current)
         SqliteValueBox.removeDatabaseFiles(databasePath: path)
         let database = Database(path, readOnly: false)!
 
@@ -584,7 +599,7 @@ public final class SqliteValueBox: ValueBox {
                             return self.failForUnavailableDatabase(code: SQLITE_BUSY)
                         }
 
-                        database = self.recreateEncryptedDatabase(path: path, hexKey: hexKey)
+                        database = self.recreateEncryptedDatabase(replacing: database, path: path, hexKey: hexKey)
                     }
                 }
             } else {
@@ -598,6 +613,7 @@ public final class SqliteValueBox: ValueBox {
                 }
                 
                 assert(false)
+                let _ = SqliteValueBox.closeConnection(database)
                 SqliteValueBox.removeDatabaseFiles(databasePath: path)
 
                 let maybeDatabase = Database(path, readOnly: false)
@@ -662,7 +678,7 @@ public final class SqliteValueBox: ValueBox {
                         return nil
                     }
 
-                    database = self.recreateEncryptedDatabase(path: path, hexKey: hexKey)
+                    database = self.recreateEncryptedDatabase(replacing: database, path: path, hexKey: hexKey)
                 }
             }
         }
