@@ -400,7 +400,7 @@ public final class MediaBox {
             case .shortLived:
                 cacheString = "short-cache"
         }
-        return ResourceStorePaths(partial:  "\(self.basePath)/\(cacheString)/\(fileNameForId(id))_partial:\(representationId)", complete: "\(self.basePath)/\(cacheString)/\(fileNameForId(id)):\(representationId)")
+        return ResourceStorePaths(partial:  "\(self.basePath)/\(cacheString)/\(MediaBoxCacheFileName.encoded("\(fileNameForId(id))_partial:\(representationId)"))", complete: "\(self.basePath)/\(cacheString)/\(MediaBoxCacheFileName.encoded("\(fileNameForId(id)):\(representationId)"))")
     }
     
     @available(macOS, deprecated, message: "The file may be encrypted: read it with MediaBoxContent, or use the StoragePath variant for file management")
@@ -416,7 +416,7 @@ public final class MediaBox {
             case .shortLived:
                 cacheString = "short-cache"
         }
-        return "\(self.basePath)/\(cacheString)/\(fileNameForId(id)):\(representationId)"
+        return "\(self.basePath)/\(cacheString)/\(MediaBoxCacheFileName.encoded("\(fileNameForId(id)):\(representationId)"))"
     }
     
     @available(macOS, deprecated, message: "The file may be encrypted: read it with MediaBoxContent, or use the StoragePath variant for file management")
@@ -432,7 +432,7 @@ public final class MediaBox {
         case .shortLived:
             cacheString = "short-cache"
         }
-        return "\(self.basePath)/\(cacheString)/\(fileNameForId(id)):\(representation.uniqueId)"
+        return "\(self.basePath)/\(cacheString)/\(MediaBoxCacheFileName.encoded("\(fileNameForId(id)):\(representation.uniqueId)"))"
     }
     
     @available(macOS, deprecated, message: "The file may be encrypted: read it with MediaBoxContent, or use the StoragePath variant for file management")
@@ -448,7 +448,7 @@ public final class MediaBox {
         case .shortLived:
             cacheString = "short-cache"
         }
-        return "\(self.basePath)/\(cacheString)/\(fileNameForId(id)):\(representationId)"
+        return "\(self.basePath)/\(cacheString)/\(MediaBoxCacheFileName.encoded("\(fileNameForId(id)):\(representationId)"))"
     }
     
     @available(macOS, deprecated, message: "The file may be encrypted: read it with MediaBoxContent, or use the StoragePath variant for file management")
@@ -590,7 +590,8 @@ public final class MediaBox {
         }
         for folder in ["cache", "short-cache"] {
             let directory = basePath + "/" + folder
-            MediaBox.enumerateDirectory(directory) { entry in
+            MediaBox.enumerateDirectory(directory) { fileName in
+                let entry = MediaBoxCacheFileName.decoded(fileName)
                 var index = entry.startIndex
                 while let colon = entry[index...].firstIndex(of: ":") {
                     var owner = String(entry[entry.startIndex ..< colon])
@@ -598,7 +599,7 @@ public final class MediaBox {
                         owner.removeLast("_partial".count)
                     }
                     if names.contains(owner) {
-                        result[owner, default: []].append(directory + "/" + entry)
+                        result[owner, default: []].append(directory + "/" + fileName)
                         return
                     }
                     index = entry.index(after: colon)
@@ -910,7 +911,7 @@ public final class MediaBox {
                 let symlinkPath = paths.complete + ".\(pathExtension)"
                 guard self.resourceStorageAccess.performNow(id.stringRepresentation, recording: symlinkPath, {
                     if fileSize(symlinkPath) == nil {
-                        let _ = try? FileManager.default.linkItem(atPath: paths.complete, toPath: symlinkPath)
+                        link(paths.complete, symlinkPath)
                     }
                 }) else { return nil }
                 return symlinkPath
@@ -942,7 +943,7 @@ public final class MediaBox {
                         let symlinkPath = paths.complete + ".\(pathExtension)"
                         guard self.resourceStorageAccess.perform(lease, recording: symlinkPath, {
                             if fileSize(symlinkPath) == nil {
-                                let _ = try? FileManager.default.linkItem(atPath: paths.complete, toPath: symlinkPath)
+                                link(paths.complete, symlinkPath)
                             }
                         }) else {
                             subscriber.putCompletion()
@@ -977,7 +978,7 @@ public final class MediaBox {
                                             let symlinkPath = paths.complete + ".\(pathExtension)"
                                             guard self.resourceStorageAccess.perform(lease, recording: symlinkPath, {
                                                 if fileSize(symlinkPath) == nil {
-                                                    let _ = try? FileManager.default.linkItem(atPath: paths.complete, toPath: symlinkPath)
+                                                    link(paths.complete, symlinkPath)
                                                 }
                                             }) else {
                                                 subscriber.putCompletion()
@@ -1623,7 +1624,7 @@ public final class MediaBox {
                         let symlinkPath = paths.complete + ".\(pathExtension)"
                         guard self.resourceStorageAccess.perform(lease, recording: symlinkPath, {
                             if fileSize(symlinkPath) == nil {
-                                let _ = try? FileManager.default.linkItem(atPath: paths.complete, toPath: symlinkPath)
+                                link(paths.complete, symlinkPath)
                             }
                         }) else { subscriber.putCompletion(); return }
                         subscriber.putNext(MediaResourceData(path: symlinkPath, offset: 0, size: size, complete: true))
@@ -1653,7 +1654,7 @@ public final class MediaBox {
                                     let symlinkPath = data.storagePath + ".\(pathExtension)"
                                     guard self.resourceStorageAccess.perform(lease, recording: symlinkPath, {
                                         if fileSize(symlinkPath) == nil {
-                                            let _ = try? FileManager.default.linkItem(atPath: data.storagePath, toPath: symlinkPath)
+                                            link(data.storagePath, symlinkPath)
                                         }
                                     }) else { subscriber.putCompletion(); return }
                                     subscriber.putNext(MediaResourceData(path: symlinkPath, offset: data.offset, size: data.size, complete: data.complete))
@@ -1822,7 +1823,7 @@ public final class MediaBox {
                         let symlinkPath = paths.complete + ".\(pathExtension)"
                         guard self.resourceStorageAccess.perform(lease, recording: symlinkPath, {
                             if fileSize(symlinkPath) == nil {
-                                let _ = try? FileManager.default.linkItem(atPath: paths.complete, toPath: symlinkPath)
+                                link(paths.complete, symlinkPath)
                             }
                         }) else { subscriber.putCompletion(); return }
                         subscriber.putNext(MediaResourceData(path: symlinkPath, offset: 0, size: size, complete: true))
@@ -1852,7 +1853,7 @@ public final class MediaBox {
                                     let symlinkPath = data.storagePath + ".\(pathExtension)"
                                     guard self.resourceStorageAccess.perform(lease, recording: symlinkPath, {
                                         if fileSize(symlinkPath) == nil {
-                                            let _ = try? FileManager.default.linkItem(atPath: data.storagePath, toPath: symlinkPath)
+                                            link(data.storagePath, symlinkPath)
                                         }
                                     }) else { subscriber.putCompletion(); return }
                                     subscriber.putNext(MediaResourceData(path: symlinkPath, offset: data.offset, size: data.size, complete: data.complete))
@@ -2310,7 +2311,7 @@ public final class MediaBox {
                 if let enumerator = FileManager.default.enumerator(at: URL(fileURLWithPath: self.basePath + "/cache"), includingPropertiesForKeys: [.fileSizeKey], options: [.skipsHiddenFiles, .skipsSubdirectoryDescendants], errorHandler: nil) {
                     loop: for url in enumerator {
                         if let url = url as? URL {
-                            if let prefix = url.lastPathComponent.components(separatedBy: ":").first, excludePrefixes.contains(prefix) {
+                            if let prefix = MediaBoxCacheFileName.decoded(url.lastPathComponent).components(separatedBy: ":").first, excludePrefixes.contains(prefix) {
                                 continue loop
                             }
                             
@@ -2326,7 +2327,7 @@ public final class MediaBox {
                     if let enumerator = FileManager.default.enumerator(at: URL(fileURLWithPath: directoryPath), includingPropertiesForKeys: [.fileSizeKey, .isDirectoryKey], options: [.skipsHiddenFiles, .skipsSubdirectoryDescendants], errorHandler: nil) {
                         loop: for url in enumerator {
                             if let url = url as? URL {
-                                if let prefix = url.lastPathComponent.components(separatedBy: ":").first, excludePrefixes.contains(prefix) {
+                                if let prefix = MediaBoxCacheFileName.decoded(url.lastPathComponent).components(separatedBy: ":").first, excludePrefixes.contains(prefix) {
                                     continue loop
                                 }
                                 
@@ -2346,7 +2347,7 @@ public final class MediaBox {
                 if let enumerator = FileManager.default.enumerator(at: URL(fileURLWithPath: self.basePath + "/short-cache"), includingPropertiesForKeys: [.fileSizeKey], options: [.skipsHiddenFiles, .skipsSubdirectoryDescendants], errorHandler: nil) {
                     loop: for url in enumerator {
                         if let url = url as? URL {
-                            if let prefix = url.lastPathComponent.components(separatedBy: ":").first, excludePrefixes.contains(prefix) {
+                            if let prefix = MediaBoxCacheFileName.decoded(url.lastPathComponent).components(separatedBy: ":").first, excludePrefixes.contains(prefix) {
                                 continue loop
                             }
                             
